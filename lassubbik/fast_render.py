@@ -596,6 +596,14 @@ def _log(text: str) -> None:
         pass
 
 
+def _blur_size(n: int) -> int:
+    """Размер уменьшенной копии для размытия: кратный 32 (у цвета тогда кратный 16).
+
+    В FFmpeg 8 размытие gblur на некоторых процессорах портит последние столбцы цвета, если ширина картинки
+    некратная, — у края маски вылезала зелёная полоса. На кратных размерах этого нет, а размытию всё равно."""
+    return max(32, (n + 31) // 32 * 32)
+
+
 def _encoder_args(settings, gpu: bool) -> list[str]:
     from .render import CODECS, card_encoder, encoder_options
     software = CODECS[settings.codec][0]
@@ -819,7 +827,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                 decoder = CUVID[infos[clip.path]["codec"]]
                 for layer in layers:
                     k = max(1, min(8, layer["radius"] // 3))
-                    sw, sh = max(16, (layer["w"] // k) & ~1), max(16, (layer["h"] // k) & ~1)
+                    sw, sh = _blur_size(layer["w"] // k), _blur_size(layer["h"] // k)
                     crop = f"{layer['y']}x{height - layer['y'] - layer['h']}x{layer['x']}x{width - layer['x'] - layer['w']}"
                     cmd += ["-hwaccel", "cuda", "-hwaccel_device", "gpu", "-c:v", decoder, "-crop", crop, "-resize", f"{sw}x{sh}",
                             "-ss", seek(clip, a), "-t", f"{(b - a) / 1000.0:.3f}", "-i", clip.path]
@@ -885,7 +893,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                 last = "[base]"
                 for i, layer in enumerate(layers):      # размытие: уменьшенная размытая копия области, наложенная через «дырку» маски
                     k = max(1, min(8, layer["radius"] // 3))
-                    sw, sh = max(2, layer["w"] // k), max(2, layer["h"] // k)
+                    sw, sh = _blur_size(layer["w"] // k), _blur_size(layer["h"] // k)
                     sigma = max(0.6, layer["radius"] / k * 0.85)
                     graph.append(f"{last}split[k{i}][c{i}]")
                     graph.append(f"[c{i}]crop={layer['w']}:{layer['h']}:{layer['x']}:{layer['y']},scale={sw}:{sh}:flags=bilinear,"

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
-from .project import ANIMATIONS, KEY_PROPS, Project, Sub, fmt_time
+from .project import ANIMATIONS, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 
 NO_PRESET = "— свой стиль —"
@@ -232,6 +232,19 @@ class SubsPanel(QWidget):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             keys.addWidget(btn)
         keys.addStretch(1)
+        self.ease_box = QComboBox()
+        for mode, text in EASINGS.items():
+            self.ease_box.addItem(text, mode)
+        self.ease_box.setToolTip("Плавность: как текст едет от ключа, где стоит курсор, к следующему.\n"
+                                 "Ровно — с одной скоростью; Плавно — трогается и останавливается мягко;\n"
+                                 "Разгон — сначала медленно; Торможение — к ключу замедляется; Скачком — стоит и перескакивает")
+        self.ease_box.activated.connect(lambda _i: self._set_ease(all_keys=False))
+        self.ease_all = QPushButton("Всем")
+        self.ease_all.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.ease_all.setToolTip("Эту плавность — всем отрезкам текста")
+        self.ease_all.clicked.connect(lambda: self._set_ease(all_keys=True))
+        keys.addWidget(self.ease_box)
+        keys.addWidget(self.ease_all)
         self.key_add.setToolTip("Движение текста: поставьте ключ, перейдите на другой кадр и передвиньте текст на видео —\n"
                                 "там появится второй ключ, и между ними текст поедет сам. Так же меняются размер,\n"
                                 "поворот и прозрачность.")
@@ -530,12 +543,36 @@ class SubsPanel(QWidget):
             sub.remove_key(self.playhead)
             self.changed.emit()
 
+    def _set_ease(self, all_keys: bool) -> None:
+        sub = self.current_sub()
+        mode = self.ease_box.currentData()
+        if sub is None or len(sub.keys) < 2:
+            return
+        targets = sub.keys[:-1] if all_keys else [segment_key(sub.keys, self.playhead - sub.start)]
+        targets = [k for k in targets if k is not None and k.get("ease", "linear") != mode]
+        if not targets:
+            return
+        self.aboutToChange.emit()
+        for key in targets:
+            if mode == "linear":
+                key.pop("ease", None)
+            else:
+                key["ease"] = mode
+        self.changed.emit()
+
     def _update_keys(self) -> None:
         sub = self.current_sub()
         inside = sub is not None and sub.start <= self.playhead <= sub.end
         on_key = inside and sub.key_near(self.playhead, 60) is not None
         self.key_add.setEnabled(inside and not on_key)
         self.key_remove.setEnabled(bool(on_key))
+        segment = segment_key(sub.keys, self.playhead - sub.start) if inside else None
+        self.ease_box.setEnabled(segment is not None)
+        self.ease_all.setEnabled(sub is not None and len(sub.keys) >= 2)
+        if segment is not None:
+            self.ease_box.blockSignals(True)
+            self.ease_box.setCurrentIndex(max(0, self.ease_box.findData(segment.get("ease", "linear"))))
+            self.ease_box.blockSignals(False)
         if sub is None:
             self.key_hint.setText("Движение текста: выберите субтитр, поставьте ключ, перейдите на другой кадр и передвиньте текст.")
         elif not sub.keys:

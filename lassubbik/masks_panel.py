@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import JumpSlider, Segmented, panel_header, plural, seg_box
 from .color_picker import ColorButton
-from .project import Mask, Project, fmt_time, full_box
+from .project import EASINGS, Mask, Project, fmt_time, full_box, segment_key
 from .settings import Settings
 
 SHAPES = {"rect": "Прямоугольник", "ellipse": "Овал", "poly": "Контур"}
@@ -203,6 +203,17 @@ class MasksPanel(QWidget):
         keys.addWidget(self.key_add)
         keys.addWidget(self.key_remove)
         keys.addStretch(1)
+        self.ease_box = QComboBox()
+        for mode, text in EASINGS.items():
+            self.ease_box.addItem(text, mode)
+        self.ease_box.setToolTip("Плавность: как маска едет от ключа, где стоит курсор, к следующему.\n"
+                                 "Ровно — с одной скоростью; Плавно — трогается и останавливается мягко;\n"
+                                 "Разгон — сначала медленно; Торможение — к ключу замедляется; Скачком — стоит и перескакивает")
+        self.ease_box.activated.connect(lambda _i: self._set_ease(all_keys=False))
+        self.ease_all = self._button("Всем", lambda: self._set_ease(all_keys=True))
+        self.ease_all.setToolTip("Эту плавность — всем отрезкам маски")
+        keys.addWidget(self.ease_box)
+        keys.addWidget(self.ease_all)
         grid.addLayout(keys, 5, 0, 1, 3)
         self.keys_hint = QLabel()
         self.keys_hint.setObjectName("progressDetail")
@@ -350,6 +361,23 @@ class MasksPanel(QWidget):
         self.changed.emit()
         self.reload()
 
+    def _set_ease(self, all_keys: bool) -> None:
+        mask = self.current()
+        mode = self.ease_box.currentData()
+        if mask is None or len(mask.keys) < 2:
+            return
+        targets = mask.keys[:-1] if all_keys else [segment_key(mask.keys, self.playhead - mask.start)]
+        targets = [k for k in targets if k is not None and k.get("ease", "linear") != mode]
+        if not targets:
+            return
+        self.aboutToChange.emit()
+        for key in targets:
+            if mode == "linear":
+                key.pop("ease", None)
+            else:
+                key["ease"] = mode
+        self.changed.emit()
+
     def add_key(self) -> None:
         mask = self.current()
         if mask and mask.start <= self.playhead <= mask.end and not mask.key_near(self.playhead):
@@ -417,6 +445,11 @@ class MasksPanel(QWidget):
             on_key = mask.key_near(self.playhead, 120) is not None
             self.key_add.setEnabled(inside and not on_key)
             self.key_remove.setEnabled(on_key)
+            segment = segment_key(mask.keys, self.playhead - mask.start) if inside else None
+            self.ease_box.setEnabled(segment is not None)
+            self.ease_all.setEnabled(len(mask.keys) > 2 or segment is not None)
+            if segment is not None:
+                self.ease_box.setCurrentIndex(max(0, self.ease_box.findData(segment.get("ease", "linear"))))
             self.track_fwd.setEnabled(inside and self.playhead < mask.end - 40)
             self.track_back.setEnabled(inside and self.playhead > mask.start + 40)
             self.warp_btn.setChecked(mask.warped and not mask.outlined)

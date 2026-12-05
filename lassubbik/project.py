@@ -66,7 +66,7 @@ class Sub:
             a = b = keys[-1]
         else:
             a, b = next((x, y) for x, y in zip(keys, keys[1:]) if x["t"] <= rel <= y["t"])
-        k = 0.0 if a is b else (rel - a["t"]) / max(1, b["t"] - a["t"])
+        k = 0.0 if a is b else ease((rel - a["t"]) / max(1, b["t"] - a["t"]), a.get("ease"))
         return {name: int(round(a[name] + (b[name] - a[name]) * k)) for name in KEY_PROPS}
 
     def key_near(self, t: int, tolerance: int = 25) -> dict | None:
@@ -94,6 +94,32 @@ class Sub:
 
 
 KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")     # что можно анимировать ключевыми кадрами
+
+# как ехать от ключа к следующему (записывается в ключ "ease"; нет записи — ровно)
+EASINGS = {"linear": "Ровно", "ease": "Плавно", "in": "Разгон", "out": "Торможение", "hold": "Скачком"}
+
+
+def ease(k: float, mode: str | None) -> float:
+    """Доля пути между двумя ключами с учётом плавности. k — доля времени (0…1)."""
+    k = max(0.0, min(1.0, k))
+    if mode == "ease":                          # медленно трогается, разгоняется и мягко останавливается
+        return k * k * (3 - 2 * k)
+    if mode == "in":                            # трогается медленно, к концу быстро
+        return k * k * k
+    if mode == "out":                           # начинает быстро, к ключу тормозит
+        return 1 - (1 - k) ** 3
+    if mode == "hold":                          # стоит до следующего ключа и перескакивает
+        return 0.0 if k < 1 else 1.0
+    return k
+
+
+def segment_key(keys: list, rel: int) -> dict | None:
+    """Ключ, с которого начинается отрезок, где сейчас стоит курсор (у него и настраивается плавность)."""
+    before = [k for k in keys if k["t"] <= rel + 25]
+    if not before or len(keys) < 2:
+        return None
+    key = before[-1]
+    return key if key is not keys[-1] else (keys[-2] if abs(key["t"] - rel) <= 25 else None)
 
 
 DEFAULT_STYLE = {
@@ -227,7 +253,7 @@ class Mask:
             return shaped(keys[-1]["box"])
         for a, b in zip(keys, keys[1:]):
             if a["t"] <= rel <= b["t"]:
-                k = (rel - a["t"]) / max(1, b["t"] - a["t"])
+                k = ease((rel - a["t"]) / max(1, b["t"] - a["t"]), a.get("ease"))
                 if len(a["box"]) > 12 or len(b["box"]) > 12:   # контур нейросети: берётся ближайший кадр
                     return shaped(a["box"] if k < 0.5 else b["box"])
                 if warped:                       # углы едут по прямой каждый сам по себе
@@ -677,7 +703,7 @@ class Project:
             return right
         if isinstance(clip, Mask):
             right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, points=[list(p) for p in clip.points],
-                            box=clip.box_at(t), keys=[{"t": k["t"] - left_len, "box": list(k["box"])} for k in clip.keys])
+                            box=clip.box_at(t), keys=[{**k, "t": k["t"] - left_len, "box": list(k["box"])} for k in clip.keys])
             clip.duration = left_len
             self.add_clip(ti, right)
             return right
