@@ -1,9 +1,9 @@
 """Общие мелкие элементы интерфейса."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QSize, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QButtonGroup, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSlider, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
 
 
 class JumpSlider(QSlider):
@@ -32,6 +32,82 @@ class JumpSlider(QSlider):
 
 
 BIG = 16777215          # «без ограничения» для высоты виджета
+
+
+class FitScroll(QScrollArea):
+    """Прокрутка только по вертикали, но не уже своего содержимого.
+    Минимальная ширина считается заново при каждом изменении содержимого (открыли раздел, поменялся
+    шрифт или масштаб Windows) — поэтому кнопки и поля справа никогда не уезжают за край панели."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def setWidget(self, widget: QWidget) -> None:
+        super().setWidget(widget)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.widget() and event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(obj, event)
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        body = self.widget()
+        if body is None:
+            return hint
+        bar = self.verticalScrollBar().sizeHint().width()          # место под полосу прокрутки — всегда
+        width = body.minimumSizeHint().width() + bar + 2 * self.frameWidth()
+        return QSize(max(hint.width(), width), hint.height())
+
+
+class Squeeze(QObject):
+    """Когда полосе не хватает ширины (маленький экран, крупный масштаб Windows), по очереди
+    упрощает второстепенное — прячет подписи, номер кадра, громкость — вместо того чтобы
+    кнопки уезжали за край окна. Шаги — функции step(compact: bool), первые убираются первыми."""
+
+    def __init__(self, host: QWidget, steps, lower_minimum: bool = False) -> None:
+        super().__init__(host)
+        self.host = host
+        self.steps = list(steps)
+        self.lower_minimum = lower_minimum       # и окну разрешить быть уже: минимум — как в самом сжатом виде
+        self._busy = False
+        host.installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.host and event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Polish):
+            self.apply()
+        return False
+
+    def _need(self) -> int:
+        layout = self.host.layout()
+        if layout is not None:
+            layout.invalidate()
+            return layout.sizeHint().width()
+        return self.host.sizeHint().width()
+
+    def apply(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            if self.lower_minimum and self.host.minimumWidth() == 0:
+                for step in self.steps:
+                    step(True)
+                layout = self.host.layout()
+                layout.invalidate()
+                self.host.setMinimumWidth(layout.minimumSize().width())
+            for step in reversed(self.steps):
+                step(False)
+            for step in self.steps:
+                if self._need() <= self.host.width():
+                    break
+                step(True)
+        finally:
+            self._busy = False
 
 
 def fade_in(widget: QWidget, ms: int = 150) -> None:

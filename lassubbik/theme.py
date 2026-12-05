@@ -1,7 +1,29 @@
 """Тёмная минималистичная тема."""
 
+import os
+
+UI_FONT = "Inter"
+UI_FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_fonts")
+
+
+def load_ui_font(app) -> None:
+    """Шрифт интерфейса Inter едет вместе с программой: одинаково на любом компьютере.
+    Цифры одной ширины (tnum) — таймкод и числа в полях не прыгают при смене значения."""
+    from PySide6.QtGui import QFont, QFontDatabase
+    loaded = False
+    for name in sorted(os.listdir(UI_FONT_DIR)) if os.path.isdir(UI_FONT_DIR) else []:
+        if name.lower().endswith((".ttf", ".otf")):
+            loaded |= QFontDatabase.addApplicationFont(os.path.join(UI_FONT_DIR, name)) >= 0
+    font = QFont(UI_FONT if loaded else "Segoe UI", 10)
+    try:
+        font.setFeature(QFont.Tag("tnum"), 1)
+    except (AttributeError, TypeError):
+        pass
+    app.setFont(font)
+
+
 QSS = """
-* { font-family: "Segoe UI", "Inter", sans-serif; font-size: 10pt; }
+* { font-family: "Inter", "Segoe UI", sans-serif; font-size: 10pt; }
 QMainWindow, QWidget { background: #1c1c21; color: #dcdce4; }
 QToolBar { background: #1c1c21; border: none; border-bottom: 1px solid #2c2c33; padding: 4px 6px; spacing: 4px; }
 QToolButton, QPushButton {
@@ -31,7 +53,7 @@ QPushButton::menu-indicator { image: none; width: 0; }
 #statusInfo { color: #8a8a97; padding: 0 8px; }
 QStatusBar::item { border: none; }
 #bar { background: #1c1c21; border-top: 1px solid #2c2c33; border-bottom: 1px solid #2c2c33; }
-#timecode { color: #f1f1f5; font-family: "Consolas", "Cascadia Mono", monospace; font-size: 9.5pt; padding: 0 4px; }
+#timecode { color: #f1f1f5; font-size: 10pt; font-weight: 600; padding: 0 4px; }
 #playButton { background: #2d4470; color: #ffffff; min-width: 26px; padding: 2px 6px; font-size: 9pt; }
 #playRound { background: #4a74c4; border: none; border-radius: 14px; padding: 0; }
 #playRound:hover { background: #5b87da; }
@@ -68,7 +90,7 @@ QTableWidget QLineEdit { background: #101014; color: #ffffff; border: 1px solid 
 QComboBox, QSpinBox, QLineEdit {
     background: #25252c; border: 1px solid #33333c; border-radius: 6px; padding: 3px 8px; min-height: 20px; color: #ececf1;
 }
-QSpinBox { border-color: transparent; font-family: "Consolas", "Cascadia Mono", monospace; }
+QSpinBox { border-color: transparent; }
 QSpinBox:focus, QLineEdit:focus { border-color: #5b8be0; }
 QSpinBox:hover { border-color: #4a4a57; }
 /* выпадающий список: тонкая стрелка вместо серого квадрата, раскрытый — карточкой с отметкой выбранного */
@@ -141,8 +163,7 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #addColorButton:hover { background: #3a3a44; }
 QDialog { background: #1b1b20; }
 #dialogTitle { font-size: 11pt; font-weight: 600; color: #ffffff; }
-QPlainTextEdit { background: #101014; color: #e6e6ee; border: 1px solid #33333c; border-radius: 6px; padding: 6px;
-    font-family: "Consolas", "Cascadia Mono", monospace; }
+QPlainTextEdit { background: #101014; color: #e6e6ee; border: 1px solid #33333c; border-radius: 6px; padding: 6px; }
 #progressCard { background: #1f1f25; border: 1px solid #3a3a44; border-radius: 12px; }
 #progressTitle { font-size: 12pt; font-weight: 600; color: #ffffff; background: transparent; }
 #progressDetail { color: #8a8a97; background: transparent; }

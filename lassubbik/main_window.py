@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
-from .widgets import JumpSlider, SlidePill, Toast, fade_in, panel_header
+from .widgets import FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
@@ -340,10 +340,10 @@ class MainWindow(QMainWindow):
         top.addWidget(top_sep())
         self.project_label = QLabel("Новый проект")
         self.project_label.setObjectName("projectName")
-        top.addWidget(self.project_label)
+        name_actions = [top.addWidget(self.project_label)]
         self.project_state = QLabel()               # «· изменён», пока есть несохранённые правки
         self.project_state.setObjectName("projectState")
-        top.addWidget(self.project_state)
+        name_actions.append(top.addWidget(self.project_state))
 
         def stretch() -> QWidget:
             gap = QWidget()
@@ -391,6 +391,14 @@ class MainWindow(QMainWindow):
         top.addWidget(render_btn)
         self.addToolBar(top)
         self._top_bar = top
+
+        def mode_titles(compact: bool) -> None:      # узко — у режимов остаются значки, название в подсказке
+            for (title, index) in MODES:
+                btn = self.mode_buttons[index]
+                btn.setText("" if compact else " " + title)
+                btn.setToolTip(title if compact else "")
+            self.mode_pill.update()
+        self._top_squeeze = Squeeze(top, [lambda c: [a.setVisible(not c) for a in name_actions], mode_titles])
 
         bar = QWidget()
         bar.setObjectName("bar")
@@ -481,6 +489,12 @@ class MainWindow(QMainWindow):
         row.addLayout(left, 1)                  # края одинаковой ширины — кнопки стоят ровно под серединой
         row.addLayout(middle, 0)
         row.addLayout(right, 1)
+        frame_sep, volume_sep = [w for w in bar.findChildren(QWidget) if w.objectName() == "barSep"][:2]
+
+        def hide(*widgets):
+            return lambda compact: [w.setVisible(not compact) for w in widgets]
+        self._bar_squeeze = Squeeze(bar, [hide(self.frame_info, frame_sep), hide(volume_icon, self.volume, volume_sep)],
+                                    lower_minimum=True)
 
         # инструменты таймлайна — узкой полосой слева от него
         rail = QWidget()
@@ -519,10 +533,7 @@ class MainWindow(QMainWindow):
         self._transport_bar = bar
 
         def scrolled(widget: QWidget) -> QScrollArea:
-            area = QScrollArea()
-            area.setWidgetResizable(True)
-            area.setFrameShape(QScrollArea.Shape.NoFrame)
-            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            area = FitScroll()
             holder = QWidget()
             lay = QVBoxLayout(holder)
             lay.setContentsMargins(0, 0, 0, 0)
@@ -545,7 +556,6 @@ class MainWindow(QMainWindow):
             spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.tabs.currentChanged.connect(self._mode_changed)
         self.set_mode(MODE_MONTAGE)
-        self.tabs.setMinimumWidth(self.subs_panel.minimumWidth())    # иначе правый край панели обрезается
         upper = QSplitter(Qt.Orientation.Horizontal)
         upper.addWidget(centre)
         upper.addWidget(self.tabs)
@@ -699,10 +709,6 @@ class MainWindow(QMainWindow):
         self.act_razor.setChecked(tool == "razor")
         self.timeline.set_tool(tool)
 
-    def resizeEvent(self, e) -> None:
-        super().resizeEvent(e)
-        self.overlay.setGeometry(self.rect())
-
     def _refresh_ui(self) -> None:
         name = os.path.basename(self.project.path) if self.project.path else "Новый проект"
         self.setWindowTitle(f"{name}{' •' if self.dirty else ''} — {APP_NAME}")
@@ -815,6 +821,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
+        if hasattr(self, "overlay"):
+            self.overlay.setGeometry(self.rect())
         if self.toast_box.isVisible():
             self.toast_box.place()
         self._place_start()
@@ -1180,6 +1188,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "mode_hint"):
             return
         self.mode_hint.setText(self.MODE_HINTS.get(self.tabs.currentIndex(), ""))
+        self.mode_hint.setToolTip(self.mode_hint.text())       # в узком окне подсказка обрезана — целиком во всплывающей
         self.status_snap.setText("Магнит включён" if self.timeline.snap_on else "Магнит выключен")
         self.status_zoom.setText(f"Видео {round(self.view.zoom_level * 100)} %")
         self.status_frame.setText(f"{self.project.width}×{self.project.height}")

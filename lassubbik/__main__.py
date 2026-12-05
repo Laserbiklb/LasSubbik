@@ -14,7 +14,7 @@ from .main_window import MainWindow
 from .audio import is_audio
 from .media import is_video
 from .paths import LOG_PATH
-from .theme import build_qss, style_combos
+from .theme import build_qss, load_ui_font, style_combos
 from .winshell import close_splash, set_app_id, set_relaunch
 
 
@@ -40,6 +40,7 @@ def main() -> int:
     set_app_id()                             # своя иконка на панели задач вместо значка Python
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")))
     app.setStyle("Fusion")
+    load_ui_font(app)                            # Inter из папки программы
     app.setStyleSheet(build_qss())
     style_combos(app)                            # раскрытые списки — карточкой с галочкой у выбранного
     window = MainWindow()

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .widgets import JumpSlider, Section, panel_header, plural, seg_box
+from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import ANIMATIONS, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
@@ -117,14 +117,10 @@ class SubsPanel(QWidget):
         self.sliders: dict[str, QSlider] = {}
         self.row_labels: dict[str, QLabel] = {}
         self.playhead = 0
-        self.setMinimumWidth(380)
 
         # всё содержимое лежит в прокручиваемой области: если окно низкое, появляется полоса прокрутки,
         # а поля не сплющиваются и не наезжают друг на друга
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll = FitScroll(self)
         body = QWidget()
         scroll.setWidget(body)
         outer = QVBoxLayout(self)
@@ -243,8 +239,9 @@ class SubsPanel(QWidget):
         self.ease_all.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.ease_all.setToolTip("Эту плавность — всем отрезкам текста")
         self.ease_all.clicked.connect(lambda: self._set_ease(all_keys=True))
-        keys.addWidget(self.ease_box)
-        keys.addWidget(self.ease_all)
+        ease_row = QHBoxLayout()                 # плавность — своей строкой, чтобы ряд кнопок не распирал панель
+        ease_row.addWidget(self.ease_box, 1)
+        ease_row.addWidget(self.ease_all)
         self.key_add.setToolTip("Движение текста: поставьте ключ, перейдите на другой кадр и передвиньте текст на видео —\n"
                                 "там появится второй ключ, и между ними текст поедет сам. Так же меняются размер,\n"
                                 "поворот и прозрачность.")
@@ -360,14 +357,14 @@ class SubsPanel(QWidget):
         motion.addWidget(self.anim_play, 0, 3)
         add(1, "   длительность", "anim_ms", to="anim")
         motion.addLayout(keys, 2, 0, 1, 4)
-        motion.addWidget(self.key_hint, 3, 0, 1, 4)
+        motion.addWidget(QLabel("Плавность"), 3, 0)
+        motion.addLayout(ease_row, 3, 1, 1, 3)
+        motion.addWidget(self.key_hint, 4, 0, 1, 4)
         for section in self.sections.values():
             section.finish()
             root.addWidget(section)
 
         root.addStretch(1)
-        # панель не уже своего содержимого: иначе правый край (кнопки, числа) обрезался бы
-        self.setMinimumWidth(max(380, body.minimumSizeHint().width() + 24))
         self.no_wheel = NoWheel(self)
         self.no_wheel.protect(self)
         self.reload()
