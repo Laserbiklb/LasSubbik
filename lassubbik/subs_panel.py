@@ -14,7 +14,7 @@ from .color_picker import ColorButton
 from .project import ANIMATIONS, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 
-NO_PRESET = "— свой стиль —"
+NO_PRESET = "Свой стиль"
 
 
 class NoWheel(QObject):

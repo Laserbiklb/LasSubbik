@@ -70,8 +70,19 @@ QComboBox, QSpinBox, QLineEdit {
 }
 QSpinBox { border-color: transparent; font-family: "Consolas", "Cascadia Mono", monospace; }
 QSpinBox:focus, QLineEdit:focus { border-color: #5b8be0; }
-QComboBox:hover, QSpinBox:hover { border-color: #4a4a57; }
-QComboBox QAbstractItemView { background: #1f1f25; selection-background-color: #2d4470; border: 1px solid #33333c; }
+QSpinBox:hover { border-color: #4a4a57; }
+/* выпадающий список: тонкая стрелка вместо серого квадрата, раскрытый — карточкой с отметкой выбранного */
+QComboBox { border-radius: 8px; padding: 4px 8px 4px 12px; min-height: 22px; }
+QComboBox:hover { background: #2a2a32; border-color: #4a4a57; color: #ffffff; }
+QComboBox:on { border-color: #5b8be0; color: #ffffff; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 22px; border: none; background: transparent; }
+QComboBox::down-arrow { image: url(CHEVRON_DOWN); width: 12px; height: 12px; }
+QComboBox::down-arrow:hover { image: url(CHEVRON_HOVER); }
+QComboBox::down-arrow:on { image: url(CHEVRON_UP); }
+QComboBox::down-arrow:disabled { image: url(CHEVRON_OFF); }
+QComboBox QAbstractItemView { background: #1f1f25; border: 1px solid #33333c; border-radius: 10px; padding: 5px; outline: none;
+    selection-background-color: transparent; color: #dcdce4; }
+QComboBoxPrivateContainer { background: transparent; border: none; }
 QCheckBox { background: transparent; spacing: 8px; }
 QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #7a7a88; border-radius: 4px; background: #1f1f25; }
 QCheckBox::indicator:hover { border-color: #8fb4ff; }
@@ -158,4 +169,83 @@ def build_qss() -> str:
     painter.drawPolyline([QPointF(7, 16), QPointF(13, 22), QPointF(23, 9)])
     painter.end()
     image.save(path)
-    return QSS.replace("CHECK_MARK", path.replace("\\", "/"))
+    qss = QSS.replace("CHECK_MARK", path.replace("\\", "/"))
+    # стрелки выпадающего списка: обычная, при наведении, раскрытая (вверх, синяя), выключенная
+    for name, colour, up in (("CHEVRON_DOWN", "#9a9aa8", False), ("CHEVRON_HOVER", "#dcdce4", False),
+                             ("CHEVRON_UP", "#8fb4ff", True), ("CHEVRON_OFF", "#55555f", False)):
+        file = os.path.join(tempfile.gettempdir(), f"lassubbik_{name.lower()}.png")
+        image = QImage(36, 36, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(colour), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        points = [QPointF(8, 22), QPointF(18, 12), QPointF(28, 22)] if up else [QPointF(8, 13), QPointF(18, 23), QPointF(28, 13)]
+        painter.drawPolyline(points)
+        painter.end()
+        image.save(file)
+        qss = qss.replace(name, file.replace("\\", "/"))
+    return qss
+
+
+def style_combos(app) -> None:
+    """Раскрытые списки: строки со скруглённой подсветкой и галочкой у выбранного пункта, как на макете.
+
+    Стандартный список Qt рисует строки сам и стилям не поддаётся, поэтому каждому новому выпадающему списку
+    (кроме списка шрифтов — у него свои строки с образцами) ставим свою отрисовку строк."""
+    from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+    from PySide6.QtWidgets import QComboBox, QFontComboBox, QListView, QStyle, QStyledItemDelegate
+
+    class Rows(QStyledItemDelegate):
+        def __init__(self, combo: QComboBox) -> None:
+            super().__init__(combo)
+            self.combo = combo
+
+        def sizeHint(self, option, index):
+            size = super().sizeHint(option, index)
+            size.setHeight(max(30, size.height()))
+            return size
+
+        def paint(self, p: QPainter, option, index) -> None:
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = QRectF(option.rect).adjusted(0, 1, 0, -1)
+            chosen = index.row() == self.combo.currentIndex()
+            hover = bool(option.state & QStyle.StateFlag.State_MouseOver) or bool(option.state & QStyle.StateFlag.State_Selected)
+            enabled = bool(index.flags() & Qt.ItemFlag.ItemIsEnabled)
+            if chosen or hover:
+                path = QPainterPath()
+                path.addRoundedRect(r, 6, 6)
+                p.fillPath(path, QColor("#2d3a55" if chosen else "#2a2a32"))
+            if chosen:                                    # галочка у выбранного
+                p.setPen(QPen(QColor("#8fb4ff"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                cy = r.center().y()
+                p.drawPolyline([QPointF(r.left() + 10, cy), QPointF(r.left() + 13.5, cy + 3.5), QPointF(r.left() + 20, cy - 4)])
+            p.setPen(QColor("#ffffff" if chosen or hover else "#dcdce4") if enabled else QColor("#5a5a64"))
+            p.setFont(option.font)
+            text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+            icon = index.data(Qt.ItemDataRole.DecorationRole)
+            left = r.left() + 30
+            if icon is not None and not icon.isNull():
+                icon.paint(p, int(left), int(r.center().y() - 8), 16, 16)
+                left += 22
+            p.drawText(QRectF(left, r.top(), r.right() - left - 8, r.height()),
+                       int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+            p.restore()
+
+    class Watcher(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Polish and isinstance(obj, QComboBox) and not isinstance(obj, QFontComboBox) \
+                    and not obj.property("_rows"):
+                obj.setProperty("_rows", True)
+                view = QListView()
+                view.setMouseTracking(True)
+                obj.setView(view)
+                obj.setItemDelegate(Rows(obj))
+                popup = view.window()
+                popup.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, False)
+                popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            return False
+
+    app._combo_watcher = Watcher(app)          # держим ссылку, иначе фильтр удалится
+    app.installEventFilter(app._combo_watcher)

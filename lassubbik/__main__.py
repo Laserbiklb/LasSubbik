@@ -14,7 +14,7 @@ from .main_window import MainWindow
 from .audio import is_audio
 from .media import is_video
 from .paths import LOG_PATH
-from .theme import build_qss
+from .theme import build_qss, style_combos
 from .winshell import close_splash, set_app_id, set_relaunch
 
 
@@ -41,6 +41,7 @@ def main() -> int:
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")))
     app.setStyle("Fusion")
     app.setStyleSheet(build_qss())
+    style_combos(app)                            # раскрытые списки — карточкой с галочкой у выбранного
     window = MainWindow()
     window.restore_layout()                      # размер окна и панелей — как в прошлый раз
     if window.settings.window.get("max"):
