@@ -38,8 +38,15 @@ def make_parts(texts: list[str]) -> list[list[int]]:
     return [p for p in parts if p]
 
 
+TAGS_RULE = ("- В некоторых репликах есть теги оформления <i>, <b>, <u>, <s>, <font color=…>. Оставь их "
+             "вокруг тех слов перевода, которые соответствуют выделенным словам оригинала.\n")
+
+
 def build_prompt(texts: list[str], part: list[int], part_no: int, total_parts: int) -> str:
+    from .richtext import is_rich
     head = INSTRUCTION
+    if any(is_rich(texts[i]) for i in part):
+        head += TAGS_RULE
     if total_parts > 1:
         head += f"\nЭто часть {part_no} из {total_parts} одного и того же видео.\n"
     body = "\n".join(f"[{i + 1}] {' '.join(texts[i].split())}" for i in part)

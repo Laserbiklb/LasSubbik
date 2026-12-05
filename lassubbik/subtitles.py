@@ -30,12 +30,12 @@ def make_font(style: dict, scale: float) -> QFont:
     return font
 
 
-def _greedy(words: list[str], fm: QFontMetricsF, max_width: float) -> list[list[str]]:
+def _greedy(words: list, width_of, max_width: float) -> list[list]:
     """Обычный перенос: слова в строку, пока влезают."""
     current = [words[0]]
-    rows: list[list[str]] = [current]
+    rows: list[list] = [current]
     for word in words[1:]:
-        if fm.horizontalAdvance(" ".join(current + [word])) <= max_width:
+        if width_of(current + [word]) <= max_width:
             current.append(word)
         else:
             current = [word]
@@ -43,40 +43,125 @@ def _greedy(words: list[str], fm: QFontMetricsF, max_width: float) -> list[list[
     return rows
 
 
+def _wrap_rows(words: list, width_of, max_width: float, last_char) -> list[list]:
+    """Переносит слова по строкам, а строки делает примерно равными по ширине — как в плеерах (libass, перенос
+    по умолчанию): вместо «длинная строка и одно слово под ней» получаются две-три ровные строки. Число строк
+    от этого не растёт. width_of(слова) — ширина строки из этих слов, last_char(слово) — его последняя буква."""
+    rows = _greedy(words, width_of, max_width)
+    if len(rows) >= 2:
+        # самая узкая ширина, при которой строк столько же: ищем делением пополам
+        longest = max(width_of([w]) for w in words)
+        lo, hi = longest, max_width
+        for _ in range(14):
+            mid = (lo + hi) / 2
+            if len(_greedy(words, width_of, mid)) <= len(rows):
+                hi = mid
+            else:
+                lo = mid
+        balanced = _greedy(words, width_of, hi)
+        if len(balanced) == len(rows):
+            rows = balanced
+        if len(rows) == 2:                      # две строки: если рядом есть место после запятой или точки — рвём там
+            widest = max(width_of(r) for r in rows)
+            options = []
+            for k in range(1, len(words)):
+                left, right = width_of(words[:k]), width_of(words[k:])
+                if max(left, right) <= min(max_width, widest * 1.15) and last_char(words[k - 1]) in ",.!?:;…—":
+                    options.append((max(left, right), k))
+            if options:
+                k = min(options)[1]
+                rows = [words[:k], words[k:]]
+    return rows
+
+
 def wrap_text(text: str, fm: QFontMetricsF, max_width: float) -> list[str]:
-    """Переносит по словам, а строки делает примерно равными по ширине — как в плеерах (libass, перенос по умолчанию):
-    вместо «длинная строка и одно слово под ней» получаются две-три ровные строки. Число строк от этого не растёт."""
+    """Перенос обычного текста по словам (см. _wrap_rows)."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
         words = paragraph.split()
         if not words:
             continue
-        rows = _greedy(words, fm, max_width)
-        if len(rows) >= 2:
-            # самая узкая ширина, при которой строк столько же: ищем делением пополам
-            longest = max(fm.horizontalAdvance(w) for w in words)
-            lo, hi = longest, max_width
-            for _ in range(14):
-                mid = (lo + hi) / 2
-                if len(_greedy(words, fm, mid)) <= len(rows):
-                    hi = mid
-                else:
-                    lo = mid
-            balanced = _greedy(words, fm, hi)
-            if len(balanced) == len(rows):
-                rows = balanced
-            if len(rows) == 2:                      # две строки: если рядом есть место после запятой или точки — рвём там
-                widest = max(fm.horizontalAdvance(" ".join(r)) for r in rows)
-                options = []
-                for k in range(1, len(words)):
-                    left, right = fm.horizontalAdvance(" ".join(words[:k])), fm.horizontalAdvance(" ".join(words[k:]))
-                    if max(left, right) <= min(max_width, widest * 1.15) and words[k - 1][-1] in ",.!?:;…—":
-                        options.append((max(left, right), k))
-                if options:
-                    k = min(options)[1]
-                    rows = [words[:k], words[k:]]
+        rows = _wrap_rows(words, lambda ws: fm.horizontalAdvance(" ".join(ws)), max_width, lambda w: w[-1])
         lines += [" ".join(r) for r in rows]
     return lines
+
+
+def _fmt_font(font: QFont, fmt: dict) -> QFont:
+    """Шрифт куска строки: курсив и жирный поверх шрифта стиля."""
+    if not (fmt.get("i") or fmt.get("b")):
+        return font
+    f = QFont(font)
+    if fmt.get("b"):
+        f.setBold(True)
+    if fmt.get("i"):
+        f.setItalic(True)
+    return f
+
+
+def wrap_rich(text: str, font: QFont, max_width: float) -> list[list[tuple[str, dict]]]:
+    """Перенос текста с оформлением части строки: строки из кусков (текст, оформление)."""
+    from .richtext import runs
+    metrics: dict = {}
+
+    def advance(chunk: str, fmt: dict) -> float:
+        key = (bool(fmt.get("b")), bool(fmt.get("i")))
+        if key not in metrics:
+            metrics[key] = QFontMetricsF(_fmt_font(font, fmt))
+        return metrics[key].horizontalAdvance(chunk)
+
+    def line_of(ws: list) -> list[tuple[str, dict]]:
+        out: list[tuple[str, dict]] = []
+        for word in ws:
+            if out:                                   # пробел внутри подчёркнутой или цветной фразы — с её оформлением
+                left, right = out[-1][1], word[0][1]
+                out.append((" ", {k: v for k, v in left.items() if right.get(k) == v}))
+            out += word
+        merged: list[list] = []
+        for chunk, fmt in out:
+            if merged and merged[-1][1] == fmt:
+                merged[-1][0] += chunk
+            else:
+                merged.append([chunk, fmt])
+        return [(c, f) for c, f in merged]
+
+    def width_of(ws: list) -> float:
+        return sum(advance(c, f) for c, f in line_of(ws))
+
+    paragraphs: list[list[tuple[str, dict]]] = [[]]
+    for chunk, fmt in runs(text):
+        for i, piece in enumerate(chunk.split("\n")):
+            if i:
+                paragraphs.append([])
+            if piece:
+                paragraphs[-1].append((piece, fmt))
+    lines = []
+    for para in paragraphs:
+        words: list[list[tuple[str, dict]]] = []
+        current: list[tuple[str, dict]] = []
+        for chunk, fmt in para:
+            for piece in re.split(r"(\s+)", chunk):
+                if not piece:
+                    continue
+                if piece.isspace():
+                    if current:
+                        words.append(current)
+                        current = []
+                else:
+                    current.append((piece, fmt))
+        if current:
+            words.append(current)
+        if not words:
+            continue
+        rows = _wrap_rows(words, width_of, max_width, lambda w: w[-1][0][-1])
+        lines += [line_of(r) for r in rows]
+    return lines
+
+
+def line_width(line, font: QFont, fm: QFontMetricsF) -> float:
+    """Ширина строки: обычной или собранной из кусков с разным оформлением."""
+    if isinstance(line, str):
+        return fm.horizontalAdvance(line)
+    return sum(QFontMetricsF(_fmt_font(font, f)).horizontalAdvance(c) for c, f in line)
 
 
 def _box_blur(a: np.ndarray, radius: int, axis: int) -> np.ndarray:
@@ -159,7 +244,9 @@ CORNER_INSET = 34      # отступ водяного знака от краё�
 
 def corner_position(text: str, style: dict, width: float, height: float, corner: int) -> dict:
     """Положение надписи в углу кадра. corner: 0 — справа внизу, 1 — слева внизу, 2 — слева вверху, 3 — справа вверху."""
+    from .richtext import plain
     fm = QFontMetricsF(make_font(style, 1.0))
+    text = plain(text)
     lines = wrap_text(text, fm, width / height * REF_HEIGHT * MAX_WIDTH) or [text]
     text_w = max(fm.horizontalAdvance(line) for line in lines)
     text_h = fm.lineSpacing() * len(lines)
@@ -264,13 +351,14 @@ def _layout(text: str, style: dict, width: float, height: float):
     scale = height / REF_HEIGHT
     font = make_font(style, scale)
     fm = QFontMetricsF(font)
-    lines = wrap_text(text, fm, width * MAX_WIDTH)
+    from .richtext import is_rich
+    lines = wrap_rich(text, font, width * MAX_WIDTH) if is_rich(text) else wrap_text(text, fm, width * MAX_WIDTH)
     if not lines:
         return None
     line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
     block_h = line_h * (len(lines) - 1) + fm.lineSpacing()
     top = height - style["margin"] * scale - block_h
-    widths = [fm.horizontalAdvance(line) for line in lines]
+    widths = [line_width(line, font, fm) for line in lines]
     shift = style.get("offset_x", 0) * scale
     bounds = QRectF((width - max(widths)) / 2 + shift, top, max(widths), block_h)
     return font, fm, lines, widths, line_h, top, shift, bounds
@@ -437,8 +525,43 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         p.drawRoundedRect(box, radius, radius)
 
     path = QPainterPath()
+    plain_part = QPainterPath()              # куски без своего цвета (заливаются цветом стиля)
+    colored: dict[str, QPainterPath] = {}    # куски своего цвета
+    emojis: list[tuple[float, float, str, QFont]] = []
+    rich = any(not isinstance(line, str) for line in lines)
+    if rich:
+        path.setFillRule(Qt.FillRule.WindingFill)        # подчёркивание поверх букв не должно вырезать в них дырки
+        plain_part.setFillRule(Qt.FillRule.WindingFill)
     for i, line in enumerate(lines):
         x0, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
+        if not isinstance(line, str):
+            x = x0
+            for chunk, fmt in line:
+                f = _fmt_font(font, fmt)
+                m = QFontMetricsF(f)
+                piece = QPainterPath()
+                piece.setFillRule(Qt.FillRule.WindingFill)
+                last = 0
+                for em in list(EMOJI.finditer(chunk)) + [None]:
+                    end = em.start() if em else len(chunk)
+                    if chunk[last:end]:
+                        piece.addText(QPointF(x + m.horizontalAdvance(chunk[:last]), base), f, chunk[last:end])
+                    if em:
+                        emojis.append((x + m.horizontalAdvance(chunk[:em.start()]), base, em.group(), f))
+                    last = em.end() if em else last
+                advance = m.horizontalAdvance(chunk)
+                thick = max(1.0, m.lineWidth())
+                if fmt.get("u"):
+                    piece.addRect(QRectF(x, base + m.underlinePos(), advance, thick))
+                if fmt.get("s"):
+                    piece.addRect(QRectF(x, base - m.strikeOutPos() - thick / 2, advance, thick))
+                path.addPath(piece)
+                if fmt.get("color"):
+                    colored.setdefault(fmt["color"], QPainterPath()).addPath(piece)
+                else:
+                    plain_part.addPath(piece)
+                x += advance
+            continue
         if not EMOJI.search(line):
             path.addText(QPointF(x0, base), font, line)
             continue
@@ -492,10 +615,22 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             p.restore()
         else:
             p.strokePath(path, pen)
-    p.fillPath(path, fill)
+    if rich:
+        p.fillPath(plain_part, fill)
+        for name, piece in colored.items():
+            colour = qcolor(name if len(name) > 7 else name + str(style["color"])[7:9])
+            p.fillPath(piece, colour)
+    else:
+        p.fillPath(path, fill)
+    for x, y, emoji, f in emojis:                   # цветные эмодзи из кусков с оформлением
+        p.setFont(f)
+        p.setPen(fill)
+        p.drawText(QPointF(x, y), emoji)
     # Буквы, которых нет в выбранном шрифте (кириллица в латинском шрифте), Qt сам берёт из другого шрифта.
     # Цветные эмодзи контуром не нарисовать — их кладём поверх обычным текстом, тогда они остаются цветными.
     for i, line in enumerate(lines):
+        if not isinstance(line, str):
+            continue
         for m in EMOJI.finditer(line):
             x = (width - widths[i]) / 2 + shift + fm.horizontalAdvance(line[:m.start()])
             p.setFont(font)
@@ -686,4 +821,5 @@ def to_srt(subs) -> str:
         h, m = divmod(m, 60)
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-    return "\n".join(f"{i}\n{stamp(s.start)} --> {stamp(s.end)}\n{s.text}\n" for i, s in enumerate(subs, 1))
+    from .richtext import for_srt
+    return "\n".join(f"{i}\n{stamp(s.start)} --> {stamp(s.end)}\n{for_srt(s.text)}\n" for i, s in enumerate(subs, 1))

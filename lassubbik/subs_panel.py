@@ -1,18 +1,19 @@
 """Правая панель: список субтитров, оформление и пресеты."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QFont, QPainter, QPalette, QTextDocument
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QLineEdit, QScrollArea, QFontComboBox, QGridLayout, QHBoxLayout,
+    QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFrame, QLineEdit, QScrollArea, QFontComboBox, QGridLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
 from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import ANIMATIONS, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
+from .richtext import plain, to_html
 
 NO_PRESET = "Свой стиль"
 
@@ -95,6 +96,79 @@ class FontBox(QFontComboBox):
         self.popupClosed.emit()
 
 
+MARKUP = Qt.ItemDataRole.UserRole + 1
+
+
+class RichDelegate(QStyledItemDelegate):
+    """Текст реплики в списке — с курсивом, жирным и цветом слов; правка — тем же полем, что и на видео."""
+
+    def __init__(self, settings, parent=None) -> None:
+        super().__init__(parent)
+        self.settings = settings
+
+    def _doc(self, index, option) -> QTextDocument:
+        doc = QTextDocument()
+        doc.setDefaultFont(option.font)
+        doc.setDocumentMargin(2)
+        doc.setHtml(to_html(index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or ""))
+        doc.setTextWidth(max(10, option.rect.width() - 8))
+        return doc
+
+    def paint(self, painter, option, index) -> None:
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        doc = self._doc(index, opt)
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        colour = opt.palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text)
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.palette.setColor(QPalette.ColorRole.Text, colour)
+        painter.save()
+        painter.translate(opt.rect.left() + 4, opt.rect.top() + max(0, (opt.rect.height() - doc.size().height()) / 2))
+        doc.documentLayout().draw(painter, ctx)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        view = opt.widget
+        if view is not None and hasattr(view, "columnWidth"):
+            opt.rect.setWidth(view.columnWidth(index.column()))
+        doc = self._doc(index, opt)
+        return QSize(int(doc.idealWidth()) + 8, int(doc.size().height()) + 6)
+
+    def createEditor(self, parent, option, index):
+        from .rich_edit import RichEdit
+        editor = RichEdit(parent)
+        editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        editor.installEventFilter(self)
+        return editor
+
+    def setEditorData(self, editor, index) -> None:
+        editor.set_markup(index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or "")
+        editor.selectAll()
+
+    def setModelData(self, editor, model, index) -> None:
+        text = editor.markup().strip()
+        if text:
+            model.setData(index, plain(text), Qt.ItemDataRole.DisplayRole)
+            model.setData(index, text, MARKUP)
+
+    def updateEditorGeometry(self, editor, option, index) -> None:
+        editor.setGeometry(option.rect.adjusted(0, 0, 0, max(0, 56 - option.rect.height())))
+
+    def eventFilter(self, editor, event) -> bool:
+        # Enter — готово, Shift+Enter — новая строка, Esc — отмена
+        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor, QStyledItemDelegate.EndEditHint.NoHint)
+            return True
+        return super().eventFilter(editor, event)
+
+
 class SubsPanel(QWidget):
     preview = Signal()          # стиль временно изменён для показа (без шага отмены) — нужно перерисовать видео
     aboutToChange = Signal()
@@ -167,6 +241,7 @@ class SubsPanel(QWidget):
         self.table.setFixedHeight(self.settings.list_height)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.setItemDelegateForColumn(1, RichDelegate(self.settings, self.table))
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.table)
@@ -696,7 +771,8 @@ class SubsPanel(QWidget):
                 time_item.setToolTip(f"{fmt_time(sub.start, millis=True)} — {fmt_time(sub.end, millis=True)}")
                 time_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
                 time_item.setData(Qt.ItemDataRole.UserRole, sub.id)
-                text_item = QTableWidgetItem(sub.text)
+                text_item = QTableWidgetItem(plain(sub.text))
+                text_item.setData(MARKUP, sub.text)          # с оформлением — его рисует и правит RichDelegate
                 if sub.source:
                     text_item.setToolTip("Оригинал: " + sub.source)
                 self.table.setItem(r, 0, time_item)
@@ -762,9 +838,10 @@ class SubsPanel(QWidget):
         if self._loading or item.column() != 1:
             return
         found = self.project.find(self.table.item(item.row(), 0).data(Qt.ItemDataRole.UserRole))
-        if found and found[1].text != item.text():
+        text = (item.data(MARKUP) or item.text()).strip()
+        if found and text and found[1].text != text:
             self.aboutToChange.emit()
-            found[1].text = item.text().strip()
+            found[1].text = text
             self.changed.emit()
 
     def _table_menu(self, pos) -> None:

@@ -154,6 +154,10 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #sectionSummary { color: #8a8a97; }
 #toast { background: #2b3550; color: #ffffff; border: 1px solid #4f7fd9; border-radius: 9px; padding: 11px 14px; }
 #textEditor { background: #101013; color: #ffffff; border: 2px solid #5b8be0; border-radius: 8px; padding: 6px; font-size: 13pt; }
+#formatBar { background: #1f1f25; border: 1px solid #3a3a44; border-radius: 8px; }
+#formatButton { background: transparent; border: none; border-radius: 5px; padding: 0; color: #dcdce4; font-size: 10.5pt; }
+#formatButton:hover { background: #2d2d35; }
+#formatButton:checked { background: #3d62a8; color: #ffffff; }
 #coverThumb { background: #101014; border: 1px solid #2c2c33; border-radius: 6px; color: #6f6f7a; }
 #colorPopup { background: #1f1f25; border: 1px solid #3a3a44; border-radius: 8px; }
 #colorPopup QLabel { background: transparent; }

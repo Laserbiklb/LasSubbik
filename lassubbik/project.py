@@ -54,7 +54,8 @@ class Sub:
 
     @property
     def name(self) -> str:
-        return self.text.replace("\n", " ") + (" ◆" if self.keys else "")
+        from .richtext import plain
+        return plain(self.text).replace("\n", " ") + (" ◆" if self.keys else "")
 
     def values_at(self, t: int) -> dict:
         """Положение, размер, поворот и прозрачность в момент t таймлайна — плавный переход между ключами."""
@@ -744,11 +745,12 @@ class Project:
             self.add_clip(ti, right)
             return right
         if isinstance(clip, Sub):
-            words = clip.text.split()
+            from .richtext import join_words, words as rich_words
+            words = rich_words(clip.text)              # слова вместе с их курсивом, цветом и т. п.
             k = max(1, min(len(words) - 1, round(len(words) * left_len / clip.duration))) if len(words) > 1 else len(words)
-            right = Sub(t, clip.duration - left_len, " ".join(words[k:]) or clip.text, "", style=dict(clip.style) if clip.style else None,
+            right = Sub(t, clip.duration - left_len, join_words(words[k:]) or clip.text, "", style=dict(clip.style) if clip.style else None,
                         keys=[{**key, "t": key["t"] - left_len} for key in clip.keys])
-            clip.text = " ".join(words[:k]) or clip.text
+            clip.text = join_words(words[:k]) or clip.text
             clip.duration = left_len
             self.add_clip(ti, right)
             return right

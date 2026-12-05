@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from . import richtext
 from .project import DEFAULT_STYLE, Sub
 
 REF = 1080.0
@@ -153,18 +154,18 @@ def read_ass(text: str, width: int, height: int) -> dict | None:
         name = row.get("style", "Default").strip().lower().lstrip("*")
         base = dict(styles.get(name, default))
         body = row.get("text", "")
-        tags = " ".join(_BLOCK.findall(body))
-        if re.search(r"\\p[1-9]", tags):           # векторный рисунок, а не текст
+        if re.search(r"\\p[1-9]", " ".join(_BLOCK.findall(body))):     # векторный рисунок, а не текст
             continue
-        plain = _BLOCK.sub("", body).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
-        plain = "\n".join(line.strip() for line in plain.split("\n") if line.strip())
-        if not plain:
+        # теги в начале — оформление всей строки; теги посреди — оформление отдельных слов (курсив, цвет…)
+        lead, rest, parts = richtext.ass_parts(body)
+        style, keys = _apply_tags(base, lead + " " + rest, sx, sy)
+        text = _inline(parts, style)
+        if not text:
             continue
-        style, keys = _apply_tags(base, tags, sx, sy)
         margins = [_num(row, k) for k in ("marginl", "marginr", "marginv")]
-        style = _place(style, plain, margins, sx, sy, ref_w, keys)
+        style = _place(style, richtext.plain(text), margins, sx, sy, ref_w, keys)
         used[name] = used.get(name, 0) + 1
-        cues.append((start, end, plain, style, keys))
+        cues.append((start, end, text, style, keys))
     if not cues:
         return {"cues": [], "main": default, "styled": bool(styles)}
     main_name = max(used, key=used.get)
@@ -201,6 +202,38 @@ def _style_from_row(row: dict, sx: float, sy: float) -> dict:
     st["_an"] = int(_num(row, "alignment", 2)) or 2
     st["_margins"] = [_num(row, k) for k in ("marginl", "marginr", "marginv")]
     return st
+
+
+def _inline(parts: list, style: dict) -> str:
+    """Куски реплики с тегами посреди строки → текст с разметкой. Если весь текст курсивный (жирный, одного цвета) —
+    это уходит в стиль строки; если только часть — эта часть размечается, а стиль строки остаётся обычным."""
+    clean = []
+    for chunk, ov in parts:
+        piece = chunk.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+        if piece:
+            clean.append((piece, ov))
+    base = {"i": bool(style.get("italic")), "b": bool(style.get("bold")), "u": False, "s": False}
+    base_color = str(style.get("color", "#ffffff"))[:7].lower()
+    absolute = [(c, {**{k: ov.get(k, base[k]) for k in base}, "color": ov.get("color", base_color)}) for c, ov in clean]
+    visible = [f for c, f in absolute if c.strip()]
+    if not visible:
+        return ""
+    for key, style_key in (("i", "italic"), ("b", "bold")):
+        values = {f[key] for f in visible}
+        style[style_key] = values.pop() if len(values) == 1 else False
+        base[key] = style[style_key]
+    colors = {f["color"] for f in visible}
+    if len(colors) == 1 and colors != {base_color}:      # вся строка другого цвета — это цвет строки
+        style["color"] = colors.pop() + str(style.get("color", "#ffffff"))[7:9]
+        base_color = style["color"][:7]
+    pieces = []
+    for chunk, f in absolute:
+        fmt = {k: True for k in ("i", "b", "u", "s") if f[k] and not base[k]}
+        if f["color"] != base_color:
+            fmt["color"] = f["color"]
+        pieces.append((chunk, fmt))
+    lines = [line.strip() for line in richtext.build(pieces).split("\n")]
+    return richtext.normalize("\n".join(line for line in lines if richtext.plain(line).strip()))
 
 
 def _apply_tags(style: dict, tags: str, sx: float, sy: float) -> tuple[dict, list]:
@@ -367,7 +400,7 @@ def write_ass(subs: list[Sub], style_for, width: int, height: int) -> str:
                         round(REF - key.get("margin", st.get("margin", 60))))
             (x1, y1), (x2, y2) = point(a), point(b)
             tags += f"\\an2\\move({x1},{y1},{x2},{y2},{int(a['t'])},{int(b['t'])})"
-        text = sub.text.replace("\n", "\\N")
+        text = richtext.to_ass(sub.text, st)        # курсив, жирный и цвет части строки — тегами посреди строки
         events.append(f"Dialogue: 0,{_stamp(sub.start)},{_stamp(sub.end)},{names[sig]},,0,0,0,,"
                       + (f"{{{tags}}}" if tags else "") + text)
     return "\n".join([

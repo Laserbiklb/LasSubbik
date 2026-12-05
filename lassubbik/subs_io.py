@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from . import richtext
+
 SUB_EXT = (".srt", ".vtt", ".ass", ".ssa")
 _TIME = r"(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})"
 _CUE = re.compile(_TIME + r"\s*-->\s*" + _TIME)
@@ -42,7 +44,7 @@ def parse_cues(text: str) -> list[tuple[int, int, str]]:
         g = m.groups()
         body = []
         while i < len(lines) and lines[i].strip() and not _CUE.search(lines[i]):
-            body.append(_TAGS.sub("", lines[i]).strip())
+            body.append(richtext.from_srt(lines[i]).strip())     # <i>, <b>, {\\i1}… — оформление слов, прочие теги убираются
             i += 1
         if body and body[-1].isdigit() and i < len(lines) and _CUE.search(lines[i]):
             body.pop()                      # номер следующей реплики, прилипший без пустой строки
@@ -70,7 +72,7 @@ def parse_ass(text: str) -> list[tuple[int, int, str]]:
             m = re.fullmatch(r"(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})", row.get(key, ""))
             if m:
                 times.append(_ms(*m.groups()))
-        content = _TAGS.sub("", row.get("text", "")).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+        content = richtext.from_srt(row.get("text", "")).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
         if len(times) == 2 and content and times[1] > times[0]:
             cues.append((times[0], times[1], content))
     return cues

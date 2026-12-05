@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
+from . import richtext
 from .widgets import FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
@@ -654,8 +655,8 @@ class MainWindow(QMainWindow):
                 if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                     self._finish_text_edit(save=True)
                     return True
-            elif event.type() == QEvent.Type.FocusOut:
-                QTimer.singleShot(0, lambda: self._finish_text_edit(save=True))
+            elif event.type() == QEvent.Type.FocusOut and not obj.busy and event.reason() != Qt.FocusReason.PopupFocusReason:
+                QTimer.singleShot(0, self._maybe_finish_text_edit)
             return False
         arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
         if event.type() == QEvent.Type.KeyRelease:
@@ -878,31 +879,46 @@ class MainWindow(QMainWindow):
         self.transport.pause()
         self.timeline.select(sub.id)
         rect = self.view.mapFromScene(item.text_rect).boundingRect().adjusted(-24, -14, 24, 14)
-        editor = QPlainTextEdit(self.view.viewport())
+        from .rich_edit import FormatBar, RichEdit
+        editor = RichEdit(self.view.viewport())
         editor.setObjectName("textEditor")
-        editor.setPlainText(sub.text)
+        editor.set_markup(sub.text)
+        bar = FormatBar(editor, self.settings, self.view.viewport())      # Ж К Ч З и цвет — для выделенных слов
+        bar.adjustSize()
         width, height = max(320, rect.width()), max(74, rect.height())
         x = max(4, min(self.view.viewport().width() - width - 4, rect.center().x() - width // 2))
-        y = max(4, min(self.view.viewport().height() - height - 4, rect.center().y() - height // 2))
+        y = max(4 + bar.height() + 4, min(self.view.viewport().height() - height - 4, rect.center().y() - height // 2))
         editor.setGeometry(x, y, width, height)
-        editor.setToolTip("Enter — готово · Shift+Enter — новая строка · Esc — отмена")
+        bar.move(x, y - bar.height() - 4)
+        bar.show()
+        editor.bar = bar
+        editor.setToolTip("Enter — готово · Shift+Enter — новая строка · Esc — отмена\n"
+                          "Выделите слово: Ctrl+I — курсив, Ctrl+B — жирный, Ctrl+U — подчёркнутый")
         editor.sub_id = sub.id
         editor.installEventFilter(self)
         self._text_editor = editor
         editor.show()
         editor.setFocus()
         editor.selectAll()
-        self.statusBar().showMessage("Правка текста: Enter — готово, Shift+Enter — новая строка, Esc — отмена")
+        self.statusBar().showMessage("Правка текста: Enter — готово, Shift+Enter — новая строка, Esc — отмена · "
+                                     "выделите слово: Ctrl+I курсив, Ctrl+B жирный, Ctrl+U подчёркнутый")
+
+    def _maybe_finish_text_edit(self) -> None:
+        editor = self._text_editor
+        if editor is not None and not editor.busy and not editor.hasFocus():     # фокус не вернулся (не окошко цвета)
+            self._finish_text_edit(save=True)
 
     def _finish_text_edit(self, save: bool) -> None:
         editor, self._text_editor = self._text_editor, None
         if editor is None:
             return
         found = self.project.find(editor.sub_id)
-        text = editor.toPlainText().strip()
+        text = editor.markup().strip()
         editor.removeEventFilter(self)
         editor.hide()
         editor.deleteLater()
+        editor.bar.hide()
+        editor.bar.deleteLater()
         self.statusBar().clearMessage()
         if save and found and text and text != found[1].text:
             self._push_undo()
@@ -1908,7 +1924,7 @@ class MainWindow(QMainWindow):
             if found:
                 sub = found[1]
                 sub.source = sub.source or sub.text
-                sub.text = text
+                sub.text = richtext.normalize(text)         # теги, которые ChatGPT оставил вокруг слов, — оформление
         self._project_changed()
         self.statusBar().showMessage(f"Переведено реплик: {len(by_id)}. Оригинал виден в подсказке при наведении на строку.", 6000)
 
