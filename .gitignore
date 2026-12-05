@@ -10,4 +10,3 @@ uv.lock
 __pycache__/
 *.pyc
 *.old
-dist/

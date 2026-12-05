@@ -1,8 +1,8 @@
 """Обновления через GitHub.
 
-Новая версия — это выпуск (release) в открытом репозитории с файлом LasSubbik-update.zip внутри: в нём папка
-lassubbik, pyproject.toml и запускалка. Программа раз в несколько часов спрашивает GitHub о последнем выпуске
-и, если он новее, предлагает обновиться. Обновление заменяет только файлы программы: настройки, модели,
+Новая версия — это метка (тег) vНОМЕР в открытом репозитории: программа раз в несколько часов спрашивает GitHub
+о метках и, если есть номер новее своего, предлагает обновиться. Скачивается архив кода на этой метке
+(в нём папка lassubbik, pyproject.toml и запускалка), а что нового — из файла release_notes.md на той же метке. Обновление заменяет только файлы программы: настройки, модели,
 кэш, дополнения для видеокарты и проекты остаются как были. Новые библиотеки (если они понадобились)
 программа докачает сама при следующем запуске.
 """
@@ -21,8 +21,9 @@ from . import __version__
 from .paths import APP_DIR
 
 REPO = "Laserbiklb/LasSubbik"
-ASSET = "LasSubbik-update.zip"
-API = f"https://api.github.com/repos/{REPO}/releases/latest"
+TAGS = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
+NOTES = "https://raw.githubusercontent.com/" + REPO + "/{tag}/release_notes.md"
+ARCHIVE = "https://codeload.github.com/" + REPO + "/zip/refs/tags/{tag}"
 UPDATE_DIR = os.path.join(APP_DIR, "cache", "update")
 CHECK_EVERY = 6 * 3600                    # спрашиваем GitHub не чаще раза в 6 часов
 KEEP = {"__pycache__", "host"}            # эти папки внутри lassubbik обновление не трогает
@@ -35,24 +36,33 @@ def version_key(v: str) -> tuple:
     return tuple(out)
 
 
+def _get(url: str, accept: str = "application/vnd.github+json") -> bytes:
+    req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "LasSubbik"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.read()
+
+
 def latest(force: bool = False, last_check: float = 0.0) -> dict | None:
-    """Последний выпуск на GitHub: {"version", "notes", "url", "size", "page"} или None (новее нет / не время / нет сети)."""
+    """Новая версия на GitHub: {"version", "notes", "url", "size", "page"} или None (новее нет / не время / нет сети)."""
     if not force and time.time() - last_check < CHECK_EVERY:
         return None
-    req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "LasSubbik"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.load(resp)
+        tags = json.loads(_get(TAGS))
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:                       # выпусков ещё нет
+        if exc.code == 404:
             return None
         raise
-    version = str(data.get("tag_name", "")).lstrip("vV")
-    asset = next((a for a in data.get("assets", []) if a.get("name") == ASSET), None)
-    if not version or asset is None or version_key(version) <= version_key(__version__):
+    names = [t.get("name", "") for t in tags if str(t.get("name", "")).lower().startswith("v")]
+    names = [n for n in names if version_key(n) > version_key(__version__)]
+    if not names:
         return None
-    return {"version": version, "notes": (data.get("body") or "").strip(), "url": asset["browser_download_url"],
-            "size": int(asset.get("size", 0)), "page": data.get("html_url", "")}
+    tag = max(names, key=version_key)
+    try:
+        notes = _get(NOTES.format(tag=tag), "text/plain").decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 — файла «что нового» может не быть
+        notes = ""
+    return {"version": tag.lstrip("vV"), "notes": notes.strip(), "url": ARCHIVE.format(tag=tag),
+            "size": 1_500_000, "page": f"https://github.com/{REPO}/tree/{tag}"}
 
 
 def install(report, release: dict) -> str:
@@ -70,17 +80,19 @@ def install(report, release: dict) -> str:
         got[0] += n
         report(min(80, got[0] * 80 // total), f"Скачиваю версию {release['version']} · {got[0] // 1024} КБ")
 
-    if os.path.exists(archive):
-        os.remove(archive)
+    for leftover in (archive, archive + ".part"):     # прошлая недокачанная попытка — начинаем заново
+        _remove(leftover)
     _fetch_single([release["url"]], archive, progress, report.check)
     report(82, "Проверяю архив…")
     with zipfile.ZipFile(archive) as z:
         if z.testzip() is not None:
             raise RuntimeError("архив обновления повреждён — попробуйте ещё раз")
         names = z.namelist()
-        prefix = "LasSubbik/" if all(n.startswith("LasSubbik/") for n in names) else ""
-        if f"{prefix}lassubbik/__main__.py" not in names:
+        # у архива GitHub всё лежит в одной папке вида «LasSubbik-1.0.1/»
+        main = next((n for n in names if n.endswith("lassubbik/__main__.py") and n.count("/") <= 2), None)
+        if main is None:
             raise RuntimeError("в архиве обновления нет программы")
+        prefix = main[: -len("lassubbik/__main__.py")]
         fresh = os.path.join(UPDATE_DIR, "fresh")
         shutil.rmtree(fresh, ignore_errors=True)
         z.extractall(fresh)
