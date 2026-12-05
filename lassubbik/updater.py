@@ -1,14 +1,14 @@
 """Обновления через GitHub.
 
-Новая версия — это метка (тег) vНОМЕР в открытом репозитории: программа раз в несколько часов спрашивает GitHub
-о метках и, если есть номер новее своего, предлагает обновиться. Скачивается архив кода на этой метке
-(в нём папка lassubbik, pyproject.toml и запускалка), а что нового — из файла release_notes.md на той же метке. Обновление заменяет только файлы программы: настройки, модели,
+В открытом репозитории две ветки: main — работа идёт тут, release — то, что получают все. «Выпустить версию» —
+значит перенести main в release. Программа раз в несколько часов смотрит номер версии в ветке release и, если он
+новее своего, предлагает обновиться: скачивается архив ветки (папка lassubbik, pyproject.toml и запускалка),
+а что нового — из файла release_notes.md в той же ветке. Обновление заменяет только файлы программы: настройки, модели,
 кэш, дополнения для видеокарты и проекты остаются как были. Новые библиотеки (если они понадобились)
 программа докачает сама при следующем запуске.
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import sys
@@ -21,9 +21,10 @@ from . import __version__
 from .paths import APP_DIR
 
 REPO = "Laserbiklb/LasSubbik"
-TAGS = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
-NOTES = "https://raw.githubusercontent.com/" + REPO + "/{tag}/release_notes.md"
-ARCHIVE = "https://codeload.github.com/" + REPO + "/zip/refs/tags/{tag}"
+BRANCH = "release"
+VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/lassubbik/__init__.py"
+NOTES_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/release_notes.md"
+ARCHIVE_URL = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
 UPDATE_DIR = os.path.join(APP_DIR, "cache", "update")
 CHECK_EVERY = 6 * 3600                    # спрашиваем GitHub не чаще раза в 6 часов
 KEEP = {"__pycache__", "host"}            # эти папки внутри lassubbik обновление не трогает
@@ -46,23 +47,23 @@ def latest(force: bool = False, last_check: float = 0.0) -> dict | None:
     """Новая версия на GitHub: {"version", "notes", "url", "size", "page"} или None (новее нет / не время / нет сети)."""
     if not force and time.time() - last_check < CHECK_EVERY:
         return None
+    import re
     try:
-        tags = json.loads(_get(TAGS))
+        code = _get(VERSION_URL, "text/plain").decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+        if exc.code == 404:                       # ветки выпуска ещё нет
             return None
         raise
-    names = [t.get("name", "") for t in tags if str(t.get("name", "")).lower().startswith("v")]
-    names = [n for n in names if version_key(n) > version_key(__version__)]
-    if not names:
+    found = re.search(r'__version__\s*=\s*"([^"]+)"', code)
+    if not found or version_key(found.group(1)) <= version_key(__version__):
         return None
-    tag = max(names, key=version_key)
+    version = found.group(1)
     try:
-        notes = _get(NOTES.format(tag=tag), "text/plain").decode("utf-8", "replace")
+        notes = _get(NOTES_URL, "text/plain").decode("utf-8", "replace")
     except Exception:  # noqa: BLE001 — файла «что нового» может не быть
         notes = ""
-    return {"version": tag.lstrip("vV"), "notes": notes.strip(), "url": ARCHIVE.format(tag=tag),
-            "size": 1_500_000, "page": f"https://github.com/{REPO}/tree/{tag}"}
+    return {"version": version, "notes": notes.strip(), "url": ARCHIVE_URL, "size": 1_500_000,
+            "page": f"https://github.com/{REPO}/tree/{BRANCH}"}
 
 
 def install(report, release: dict) -> str:
@@ -88,7 +89,7 @@ def install(report, release: dict) -> str:
         if z.testzip() is not None:
             raise RuntimeError("архив обновления повреждён — попробуйте ещё раз")
         names = z.namelist()
-        # у архива GitHub всё лежит в одной папке вида «LasSubbik-1.0.1/»
+        # у архива GitHub всё лежит в одной папке вида «LasSubbik-release/»
         main = next((n for n in names if n.endswith("lassubbik/__main__.py") and n.count("/") <= 2), None)
         if main is None:
             raise RuntimeError("в архиве обновления нет программы")
