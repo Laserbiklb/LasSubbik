@@ -2243,9 +2243,11 @@ class MainWindow(QMainWindow):
         self._push_undo()
         self.timeline.select(sub.id)
 
-    def _ass_move(self, sub, pos) -> None:
+    def _ass_move(self, sub, values: dict) -> None:
+        """Мышь на видео: перенос (\\pos), кружок — поворот (\\frz), уголок — масштаб (\\fscx, \\fscy)."""
         from . import ass_mode
-        ass_mode.set_value(self.project, sub, self.transport.shown_t - sub.start, "pos", pos)
+        for prop, value in values.items():
+            ass_mode.set_value(self.project, sub, self.transport.shown_t - sub.start, prop, value)
         self.ass_layer.refresh()
 
     def _ass_release(self, sub, moved: bool) -> None:

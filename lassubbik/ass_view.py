@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -101,10 +102,23 @@ class AssLayer(QGraphicsItem):
         box = self._box_of(self.selected_id)
         if box is not None and not box.isEmpty():
             painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             unit = self.project.height / 1080.0
+            frame = box.adjusted(-6 * unit, -6 * unit, 6 * unit, 6 * unit)
             painter.setPen(QPen(QColor("#5b8be0"), 2 * unit, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(box.adjusted(-6 * unit, -6 * unit, 6 * unit, 6 * unit))
+            painter.drawRect(frame)
+            knob, corner = self._handles(box)
+            painter.setPen(QPen(QColor("#5b8be0"), 2 * unit))
+            painter.drawLine(QPointF(frame.center().x(), frame.top()), knob)
+            painter.setBrush(QColor("#ffffff"))
+            size = 7 * unit
+            painter.drawEllipse(knob, size * 1.2, size * 1.2)                  # кружок — поворот (\frz)
+            painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))   # уголок — масштаб
+            anchor = self._anchor()
+            if anchor is not None:                                              # точка, вокруг которой вращает libass
+                painter.setBrush(QColor("#5b8be0"))
+                painter.drawEllipse(anchor, size * 0.6, size * 0.6)
             painter.restore()
 
     # ---------- где какая строка ----------
@@ -154,8 +168,16 @@ class AssLayer(QGraphicsItem):
     def shape(self):
         from PySide6.QtGui import QPainterPath
         path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)          # рамки строк и ручки перекрываются — без «дырок»
         if self.project.subs_mode != "ass":
             return path
+        sub = self._selected_sub()
+        box = self._box_of(sub.id) if sub else None
+        if box is not None:                                        # ручки тоже ловят мышь
+            knob, corner = self._handles(box)
+            reach = 22 * self.project.height / 1080.0
+            path.addEllipse(knob, reach, reach)
+            path.addRect(QRectF(corner.x() - reach, corner.y() - reach, reach * 2, reach * 2))
         for sub in self.project.subs_at(self.t):
             box = self._box_of(sub.id)
             if box is not None:
@@ -163,17 +185,63 @@ class AssLayer(QGraphicsItem):
                 path.addRect(box.adjusted(-pad, -pad, pad, pad))
         return path
 
+    # ---------- ручки ----------
+    def _handles(self, box: QRectF) -> tuple[QPointF, QPointF]:
+        unit = self.project.height / 1080.0
+        frame = box.adjusted(-6 * unit, -6 * unit, 6 * unit, 6 * unit)
+        return QPointF(frame.center().x(), frame.top() - 34 * unit), frame.bottomRight()
+
+    def _selected_sub(self):
+        found = self.project.find(self.selected_id) if self.selected_id else None
+        sub = found[1] if found else None
+        return sub if sub is not None and sub.ass is not None and sub.start <= self.t < sub.end else None
+
+    def _anchor(self, sub=None) -> QPointF | None:
+        """Точка привязки строки (\\pos) на сцене: вокруг неё libass вращает и от неё растягивает текст."""
+        sub = sub or self._selected_sub()
+        if sub is None:
+            return None
+        rx, ry = ass_mode.play_res(self.project)
+        x, y = ass_mode.value_at(self.project, sub, self.t - sub.start, "pos")
+        return QPointF(x * self.project.width / rx, y * self.project.height / ry)
+
+    def _handle_at(self, pos: QPointF) -> str | None:
+        sub = self._selected_sub()
+        box = self._box_of(sub.id) if sub else None
+        if box is None or self.project.is_locked(sub.id):
+            return None
+        knob, corner = self._handles(box)
+        reach = 14 * self.project.height / 1080.0
+        if (pos - knob).manhattanLength() <= reach * 1.6:
+            return "rotate"
+        if (pos - corner).manhattanLength() <= reach * 1.6:
+            return "scale"
+        return None
+
     # ---------- мышь ----------
     def hoverMoveEvent(self, e) -> None:
-        self.setCursor(Qt.CursorShape.SizeAllCursor if self.sub_at(e.pos()) else Qt.CursorShape.ArrowCursor)
+        handle = self._handle_at(e.pos())
+        if handle == "rotate":
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif handle == "scale":
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        else:
+            self.setCursor(Qt.CursorShape.SizeAllCursor if self.sub_at(e.pos()) else Qt.CursorShape.ArrowCursor)
 
     def mousePressEvent(self, e) -> None:
-        sub = self.sub_at(e.pos())
+        handle = self._handle_at(e.pos())
+        sub = self._selected_sub() if handle else self.sub_at(e.pos())
         if sub is None:
             e.ignore()
             return
         self.selected_id = sub.id
-        self._drag = {"sub": sub, "from": e.pos(), "pos": ass_mode.base_value(self.project, sub, "pos"), "moved": False}
+        rel = self.t - sub.start
+        self._drag = {"sub": sub, "from": e.pos(), "mode": handle or "move", "moved": False,
+                      "pos": ass_mode.value_at(self.project, sub, rel, "pos"),
+                      "frz": float(ass_mode.value_at(self.project, sub, rel, "frz")),
+                      "fscx": float(ass_mode.value_at(self.project, sub, rel, "fscx")),
+                      "fscy": float(ass_mode.value_at(self.project, sub, rel, "fscy")),
+                      "anchor": self._anchor(sub)}
         if self.on_press:
             self.on_press(sub)
         e.accept()
@@ -182,18 +250,49 @@ class AssLayer(QGraphicsItem):
         d = self._drag
         if d is None:
             return
+        d["moved"] = True
+        shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if d["mode"] == "rotate":
+            a = d["anchor"]
+            start = math.atan2(d["from"].y() - a.y(), d["from"].x() - a.x())
+            now = math.atan2(e.pos().y() - a.y(), e.pos().x() - a.x())
+            # на экране y растёт вниз: поворот мыши по часовой — это минус для \frz (он против часовой)
+            angle = d["frz"] - math.degrees(now - start)
+            angle = (angle + 180) % 360 - 180
+            if shift:                                              # Shift — шагами по 15°
+                angle = round(angle / 15) * 15
+            if self.on_move:
+                self.on_move(d["sub"], {"frz": round(angle, 2)})
+            return
+        if d["mode"] == "scale":
+            a = d["anchor"]
+            phi = math.radians(d["frz"])
+
+            def local(p: QPointF) -> tuple[float, float]:     # в осях самого текста (без его поворота)
+                x, y = p.x() - a.x(), p.y() - a.y()
+                return x * math.cos(phi) - y * math.sin(phi), x * math.sin(phi) + y * math.cos(phi)
+            x0, y0 = local(d["from"])
+            x1, y1 = local(e.pos())
+            if shift:                                              # Shift — без искажения пропорций
+                k = math.hypot(x1, y1) / max(1e-6, math.hypot(x0, y0))
+                kx = ky = k
+            else:
+                kx = abs(x1) / abs(x0) if abs(x0) > 3 else 1.0
+                ky = abs(y1) / abs(y0) if abs(y0) > 3 else 1.0
+            if self.on_move:
+                self.on_move(d["sub"], {"fscx": round(max(1.0, d["fscx"] * kx), 1), "fscy": round(max(1.0, d["fscy"] * ky), 1)})
+            return
         rx, ry = ass_mode.play_res(self.project)
         dx = (e.pos().x() - d["from"].x()) * rx / self.project.width
         dy = (e.pos().y() - d["from"].y()) * ry / self.project.height
-        d["moved"] = True
         x, y = d["pos"][0] + dx, d["pos"][1] + dy
-        if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:        # Shift — только по одной оси
+        if shift:                                                  # Shift — только по одной оси
             if abs(dx) >= abs(dy):
                 y = d["pos"][1]
             else:
                 x = d["pos"][0]
         if self.on_move:
-            self.on_move(d["sub"], (round(x, 1), round(y, 1)))
+            self.on_move(d["sub"], {"pos": (round(x, 1), round(y, 1))})
 
     def mouseReleaseEvent(self, _e) -> None:
         d, self._drag = self._drag, None

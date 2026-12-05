@@ -607,6 +607,8 @@ def load_into(project, text: str, on_top: bool = False) -> int:
     project.subs_mode = "ass"
     new = [Sub(start, end - start, text.replace("\\N", "\n").replace("\\n", "\n"), ass={**meta, "over": {}})
            for start, end, text, meta in parsed["events"]]
+    for sub in new:                                   # \pos, \move, \t и простые теги начала строки — на панель
+        absorb_tags(project, sub)
     layers: list[list[Sub]] = []
     for sub in sorted(new, key=lambda s: (s.ass.get("layer", 0), s.start)):
         layer = next((lay for lay in layers if lay[-1].end <= sub.start and lay[-1].ass.get("layer", 0) == sub.ass.get("layer", 0)), None)
@@ -699,3 +701,218 @@ def plain_text(text: str) -> str:
     if re.search(r"\\p[1-9]", text or ""):                 # векторный рисунок: в списке — пометка, а не координаты
         return "▲ рисунок (\\p)"
     return re.sub(r"\{[^}]*\}", "", text or "").replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+
+
+# ---------- обратно: теги начала строки → значения панели и ключи ----------
+_TAG_NAMES = sorted(["xbord", "ybord", "xshad", "yshad", "fscx", "fscy", "fsp", "frx", "fry", "frz", "fax", "fay", "bord",
+                     "shad", "blur", "alpha", "move", "pos", "org", "fade", "fad", "clip", "iclip", "an", "a", "fn", "fs",
+                     "fe", "fr", "be", "1c", "2c", "3c", "4c", "1a", "2a", "3a", "4a", "c", "b", "i", "u", "s", "q", "r",
+                     "t", "pbo", "p", "kf", "ko", "k", "K"], key=len, reverse=True)
+_NUM_TAGS = {"fs": "fs", "fscx": "fscx", "fscy": "fscy", "fsp": "fsp", "frz": "frz", "fr": "frz", "frx": "frx", "fry": "fry",
+             "fax": "fax", "fay": "fay", "bord": "bord", "shad": "shad", "blur": "blur", "be": "be"}
+_COLOR_TAGS = {"c": "1c", "1c": "1c", "3c": "3c", "4c": "4c"}
+
+
+def _tokens(block: str) -> list[tuple[str, str, str]]:
+    """Теги блока {…}: (имя, аргумент, как записан). Скобки внутри \\t и \\clip учитываются."""
+    out, i, n = [], 0, len(block)
+    while i < n:
+        j = block.find("\\", i)
+        if j < 0:
+            if block[i:].strip():
+                out.append(("?", "", block[i:]))
+            break
+        if j > i and block[i:j].strip():
+            out.append(("?", "", block[i:j]))
+        name = next((nm for nm in _TAG_NAMES if block.startswith(nm, j + 1)), "")
+        k = j + 1 + len(name)
+        if not name:
+            end = block.find("\\", j + 1)
+            end = n if end < 0 else end
+            out.append(("?", "", block[j:end]))
+            i = end
+            continue
+        if k < n and block[k] == "(":
+            depth, m = 0, k
+            while m < n:
+                if block[m] == "(":
+                    depth += 1
+                elif block[m] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                m += 1
+            arg, end = block[k + 1:m], min(n, m + 1)
+        else:
+            end = block.find("\\", k)
+            end = n if end < 0 else end
+            arg = block[k:end]
+        out.append((name, arg, block[j:end]))
+        i = end
+    return out
+
+
+def _prop_of(name: str, arg: str):
+    """Тег → (свойство панели, значение) или None, если ключами это не задаётся."""
+    from .richtext import ass_color
+    arg = arg.strip()
+    if name in _NUM_TAGS:
+        try:
+            return _NUM_TAGS[name], float(arg)
+        except ValueError:
+            return None
+    if name in _COLOR_TAGS:
+        color = ass_color(arg) if arg else None
+        return (_COLOR_TAGS[name], color) if color else None
+    if name == "alpha":
+        m = re.fullmatch(r"&?[Hh]?([0-9A-Fa-f]{1,2})&?", arg)
+        return ("opacity", (255 - int(m.group(1), 16)) / 2.55) if m else None
+    return None
+
+
+def absorb_tags(project, sub: Sub) -> bool:
+    """Теги начала строки, которые панель умеет показывать и анимировать, переходят в значения строки и ключи:
+    \\pos, \\move, \\fad, простые \\fs, \\frz, \\fscx, цвета… и \\t с ускорением 1 или 3 (как «Ровно» и «Разгон»).
+    Если что-то перевести без изменения вида нельзя — строка остаётся как была. True — что-то перенесено."""
+    text = sub.text or ""
+    head_m = re.match(r"(?:\{[^}]*\})+", text)
+    if not head_m or sub.ass is None:
+        return False
+    blocks = re.findall(r"\{([^}]*)\}", head_m.group(0))
+    dur = sub.duration
+    static: dict = {}
+    transforms: list[tuple[int, int, float, str, object]] = []    # (t1, t2, ускорение, свойство, конечное значение)
+    move = None
+    fade = None
+    kept_blocks: list[list[str]] = []
+    animated: set[str] = set()
+    for block in blocks:
+        kept: list[str] = []
+        for name, arg, raw in _tokens(block):
+            prop = _prop_of(name, arg)
+            if prop is not None:
+                if prop[0] in animated:                 # статичный тег после \t того же свойства — так не переносим
+                    return False
+                static[prop[0]] = prop[1]
+                continue
+            if name == "pos":
+                try:
+                    x, y = (float(v) for v in arg.split(",")[:2])
+                except ValueError:
+                    kept.append(raw)
+                    continue
+                if move is not None:
+                    return False
+                static["pos"] = (x, y)
+                continue
+            if name == "move":
+                try:
+                    vals = [float(v) for v in arg.split(",")]
+                except ValueError:
+                    return False
+                if len(vals) not in (4, 6) or "pos" in static or move is not None:
+                    return False
+                t1, t2 = (int(vals[4]), int(vals[5])) if len(vals) == 6 else (0, dur)
+                if t2 < t1 or (len(vals) == 6 and t1 == t2 == 0):
+                    t1, t2 = 0, dur
+                move = (max(0, t1), min(dur, t2), (vals[0], vals[1]), (vals[2], vals[3]))
+                continue
+            if name == "fad":
+                try:
+                    a, b = (int(float(v)) for v in arg.split(",")[:2])
+                except ValueError:
+                    kept.append(raw)
+                    continue
+                if a == b and fade is None and 40 <= a and 2 * a <= dur:     # пресет «Плавно» делает ровно так
+                    fade = a
+                    continue
+                kept.append(raw)
+                continue
+            if name == "t":
+                params, _, inner = arg.partition("\\")
+                inner = "\\" + inner
+                nums = [p.strip() for p in params.split(",") if p.strip()]
+                try:
+                    nums = [float(v) for v in nums]
+                except ValueError:
+                    return False
+                if len(nums) == 0:
+                    t1, t2, accel = 0, dur, 1.0
+                elif len(nums) == 1:
+                    t1, t2, accel = 0, dur, nums[0]
+                elif len(nums) == 2:
+                    t1, t2, accel = int(nums[0]), int(nums[1]), 1.0
+                else:
+                    t1, t2, accel = int(nums[0]), int(nums[1]), nums[2]
+                if accel not in (1.0, 3.0) or t2 <= t1:
+                    return False
+                for tname, targ, _traw in _tokens(inner):
+                    prop = _prop_of(tname, targ)
+                    if prop is None:
+                        return False
+                    transforms.append((max(0, t1), min(dur, t2), accel, prop[0], prop[1]))
+                    animated.add(prop[0])
+                continue
+            kept.append(raw)
+        kept_blocks.append(kept)
+    if not (static or transforms or move or fade is not None):
+        return False
+    # значения свойств во времени — так же, как считает libass
+    def timeline(prop: str):
+        start = static.get(prop, base_value(project, sub, prop))
+        steps = sorted((t for t in transforms if t[3] == prop), key=lambda t: t[0])
+        for a, b in zip(steps, steps[1:]):
+            if b[0] < a[1]:
+                raise ValueError("перекрываются")
+        return start, steps
+
+    def value_of(prop: str, t: float):
+        if prop == "pos" and move is not None:
+            t1, t2, p0, p1 = move
+            k = 0.0 if t <= t1 else 1.0 if t >= t2 else (t - t1) / (t2 - t1)
+            return mix(p0, p1, k, "pos")
+        start, steps = timeline(prop)
+        cur = start
+        for t1, t2, accel, _p, v1 in steps:
+            if t <= t1:
+                return cur
+            if t < t2:
+                return mix(cur, v1, ((t - t1) / (t2 - t1)) ** accel, PROPS[prop])
+            cur = v1
+        return cur
+
+    try:
+        for prop in animated:
+            timeline(prop)
+    except ValueError:
+        return False
+    times = sorted({t for tr in transforms for t in tr[:2]} | ({move[0], move[1]} if move else set()))
+    segments = []
+    for a, b in zip(times, times[1:]):
+        active = [tr for tr in transforms if tr[0] <= a and tr[1] >= b]
+        moving = bool(move and move[0] <= a and move[1] >= b and move[2] != move[3])
+        if any(tr[2] == 3.0 for tr in active):           # «Разгон» точно переносится, только если отрезок целиком его
+            if moving or any(tr[2] != 3.0 or tr[0] != a or tr[1] != b for tr in active):
+                return False
+            segments.append("in")
+        else:
+            segments.append("linear")
+    over = sub.ass.setdefault("over", {})
+    keyed = set(animated) | ({"pos"} if move else set())
+    for prop, value in static.items():
+        if prop not in keyed:
+            over[prop] = value
+    if keyed:
+        keys = []
+        for i, t in enumerate(times):
+            key = {"t": int(t), "ease": segments[i] if i < len(segments) else "linear"}
+            for prop in keyed:
+                v = value_of(prop, t)
+                key[prop] = (round(v[0], 3), round(v[1], 3)) if PROPS[prop] == "pos" else (round(v, 4) if isinstance(v, float) else v)
+            keys.append(key)
+        sub.keys = keys
+    if fade is not None:
+        sub.ass["anim"], sub.ass["anim_ms"] = "fade", fade
+    head = "".join("{" + "".join(k) + "}" for k in kept_blocks if k)
+    sub.text = head + text[head_m.end():]
+    return True
