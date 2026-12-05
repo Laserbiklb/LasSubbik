@@ -215,8 +215,13 @@ class Segmented(QWidget):
         self._data: list = []
         self._group.idClicked.connect(self.activated.emit)
 
-    def addItem(self, text: str, data=None) -> None:
+    def addItem(self, text: str, data=None, icon=None, tip: str = "") -> None:
         btn = QPushButton(text)
+        if icon is not None:                     # вариант значком: подпись — во всплывающей подсказке
+            btn.setIcon(icon)
+            btn.setIconSize(QSize(18, 18))
+        if tip:
+            btn.setToolTip(tip)
         btn.setObjectName("segButton")
         btn.setCheckable(True)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)

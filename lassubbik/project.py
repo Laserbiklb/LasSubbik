@@ -1,6 +1,8 @@
 """Модель проекта: дорожки, клипы, сохранение в файл .lassubbik (JSON)."""
 from __future__ import annotations
 
+import math
+
 import copy
 import json
 import os
@@ -168,6 +170,35 @@ def animate(style: dict, rel: int, duration: int) -> dict:
         out["_scale"] = round(0.85 + 0.15 * k_out, 3)
     out["opacity"] = int(round(style.get("opacity", 100) * min(visible, k_out)))
     return out
+
+
+class FrameGrid:
+    """Сетка кадров так, как её видит окно просмотра: кадр n показывает время ceil(n · 1000 / fps) мс.
+
+    Рендер раскладывает все смены картинки (начало и конец субтитров, маски, ключи, анимация) по этой же сетке —
+    поэтому в готовом видео всё появляется на том же кадре, что и в редакторе. Для кусков фонового рендера
+    учитывается сдвиг куска: сетка остаётся сеткой всего ролика."""
+
+    def __init__(self, fps: float, shift: int = 0) -> None:
+        self.step = 1000.0 / max(1.0, float(fps or 30.0))
+        self.shift = int(shift or 0)
+        self.first = int(round(self.shift / self.step))
+
+    def frame(self, ms: float) -> int:
+        """Первый кадр, на котором уже виден момент ms."""
+        return int(math.floor((ms + self.shift - 1 + 1e-6) / self.step)) + 1 - self.first
+
+    def time(self, n: int) -> int:
+        """Время кадра n в мс — то, что показывает окно просмотра на этом кадре."""
+        return int(math.ceil((n + self.first) * self.step - 1e-6)) - self.shift
+
+    def snap(self, ms: float) -> int:
+        return self.time(self.frame(ms))
+
+    def switch(self, n: int) -> float:
+        """Секунда, где в списке картинок для FFmpeg меняется картинка: за четверть кадра до кадра n.
+        Не ровно посередине: FFmpeg переводит время в шаги кадров и середину может округлить в любую сторону."""
+        return 0.0 if n <= 0 else (n - 0.25) * self.step / 1000.0
 
 
 NO_WARP = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]       # углы рамки без перспективы

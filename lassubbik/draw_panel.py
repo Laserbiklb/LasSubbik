@@ -6,13 +6,14 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGraphicsItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QGraphicsItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
-from .widgets import JumpSlider, panel_header
+from .icons import icon
+from .widgets import JumpSlider, Segmented, panel_header
 from .color_picker import ColorButton
 from .project import Drawing, Project
 from .settings import Settings
-from .subtitles import PaintCache, draw_strokes
+from .subtitles import PaintCache
 
 
 def stroke_bounds(strokes: list, width: float, height: float) -> QRectF:
@@ -56,7 +57,9 @@ def erase(strokes: list, x: float, y: float, radius: float, aspect: float) -> li
                 run.append([round(p[0], 5), round(p[1], 5), round(p[2], 3)])
                 continue
             if len(run) >= 2:
-                out.append({**stroke, "points": run})
+                piece = {**stroke, "points": run}
+                piece.pop("fill", None)            # от разорванной фигуры остаётся контур, без заливки по хорде
+                out.append(piece)
             run = []
     return out if touched else None
 
@@ -227,6 +230,22 @@ class DrawPanel(QWidget):
         tools.addWidget(self.pen, 1)
         tools.addWidget(self.eraser, 1)
         root.addLayout(tools)
+        # чем рисует перо: от руки или фигурой
+        self.shape = Segmented()
+        for kind, tip in (("free", "От руки"), ("rect", "Прямоугольник (Shift — квадрат)"), ("ellipse", "Овал (Shift — круг)"),
+                          ("line", "Линия (Shift — ровно по горизонтали, вертикали или под 45°)"), ("arrow", "Стрелка (Shift — ровно)")):
+            self.shape.addItem("", kind, icon(kind), tip)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(settings.pen_shape)))
+        self.shape.activated.connect(self._shape_changed)
+        self.fill = QCheckBox("Залить")
+        self.fill.setToolTip("Прямоугольник и овал — сплошные, цветом пера. Удобно закрыть кусок кадра.")
+        self.fill.setChecked(settings.pen_fill)
+        self.fill.toggled.connect(self._fill_changed)
+        shapes = QHBoxLayout()
+        shapes.setSpacing(10)
+        shapes.addWidget(self.shape, 1)
+        shapes.addWidget(self.fill)
+        root.addLayout(shapes)
         self.hint = QLabel()
         self.hint.setObjectName("progressDetail")
         self.hint.setWordWrap(True)
@@ -269,6 +288,7 @@ class DrawPanel(QWidget):
         self.state.setWordWrap(True)
         root.addWidget(self.state)
         root.addStretch(1)
+        self.fill.setEnabled(settings.pen_shape in ("rect", "ellipse"))
         self._pen_toggled(False)
         self.reload()
 
@@ -277,6 +297,29 @@ class DrawPanel(QWidget):
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.clicked.connect(lambda: slot())
         return btn
+
+    SHAPE_HINTS = {
+        "rect": "Тяните мышью по видео от угла до угла — получится прямоугольник. С Shift — квадрат.",
+        "ellipse": "Тяните мышью по видео — получится овал. С Shift — ровный круг.",
+        "line": "Тяните мышью от начала до конца линии. С Shift — ровно по горизонтали, вертикали или под 45°.",
+        "arrow": "Тяните мышью от хвоста к острию стрелки. С Shift — ровно по горизонтали, вертикали или под 45°.",
+    }
+
+    def _shape_changed(self, _index: int = 0) -> None:
+        kind = self.shape.currentData() or "free"
+        self.settings.pen_shape = kind
+        self.settings.save()
+        self.fill.setEnabled(kind in ("rect", "ellipse"))
+        self.penChanged.emit()
+        if self.pen.isChecked():
+            self._pen_toggled(True)                # подсказка — под выбранную фигуру
+        else:
+            self.set_pen(True)                     # выбрали фигуру — сразу можно рисовать
+
+    def _fill_changed(self, on: bool) -> None:
+        self.settings.pen_fill = on
+        self.settings.save()
+        self.penChanged.emit()
 
     def _eraser_toggled(self, on: bool) -> None:
         if on:
@@ -294,7 +337,9 @@ class DrawPanel(QWidget):
     def _pen_toggled(self, on: bool) -> None:
         if on:
             self.set_eraser(False)
+        kind = self.settings.pen_shape
         self.hint.setText(
+            (self.SHAPE_HINTS[kind] + " Esc или правая кнопка мыши — закончить.") if on and kind in self.SHAPE_HINTS else
             "Пишите прямо по видео, зажав левую кнопку мыши. С графическим планшетом толщина линии зависит от нажима пера. "
             "Ctrl+Z убирает последний штрих. Esc или правая кнопка мыши — закончить." if on else
             "Нажмите кнопку и пишите по видео мышью или пером планшета. Рисунок появится клипом на таймлайне: "
@@ -332,7 +377,9 @@ class DrawPanel(QWidget):
         drawing = self.current()
         if drawing and drawing.strokes:
             self.aboutToChange.emit()
-            drawing.strokes.pop()
+            group = drawing.strokes.pop().get("group")
+            while group and drawing.strokes and drawing.strokes[-1].get("group") == group:
+                drawing.strokes.pop()             # фигура из нескольких штрихов (стрелка) уходит целиком
             if not drawing.strokes:
                 self.project.remove(drawing.id)
             self.changed.emit()

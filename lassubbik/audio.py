@@ -9,7 +9,7 @@ import hashlib
 import os
 
 import numpy as np
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QElapsedTimer, QObject, QTimer
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from .paths import APP_DIR
@@ -160,7 +160,8 @@ def mix(project: Project, cache: AudioCache, pos: int, count: int) -> np.ndarray
 class AudioEngine(QObject):
     """Играет сведённый звук. Время берёт у транспорта и подстраивается, если разошлось с картинкой."""
 
-    DRIFT_MS = 120
+    DRIFT_MS = 250
+    GRACE_MS = 1000              # первую секунду устройство разгоняется — не поправляем
     SCRUB_MS = 70
 
     def __init__(self, project: Project, cache: AudioCache, get_time, parent=None) -> None:
@@ -169,6 +170,8 @@ class AudioEngine(QObject):
         self.playing = False
         self.pos = 0                 # до какого отсчёта таймлайна звук уже отдан устройству
         self._drift_ticks = 0
+        self._started = QElapsedTimer()
+        self._started.start()
         self.sink: QAudioSink | None = None
         self.io = None
         try:
@@ -200,6 +203,7 @@ class AudioEngine(QObject):
     def _restart(self, t_ms: int) -> None:
         self.pos = ms_to_samples(t_ms)
         self._drift_ticks = 0
+        self._started.restart()
         if self.sink and (self.io is None or self._buffered() > 0):   # устройство уже ждёт пустым — не трогаем
             self.sink.stop()
             self.io = self.sink.start()
@@ -225,14 +229,18 @@ class AudioEngine(QObject):
     def _feed(self) -> None:
         if not self.playing or not self.sink or self.io is None:
             return
-        heard = self.pos - self._buffered()
-        drift_ms = (heard - ms_to_samples(self.get_time())) * 1000.0 / RATE
-        if abs(drift_ms) > self.DRIFT_MS:
-            self._drift_ticks += 1
-            if self._drift_ticks >= 3:        # звук разошёлся с картинкой — начинаем с правильного места
-                self._restart(self.get_time())
-        else:
-            self._drift_ticks = 0
+        # Звук никогда не отматывается назад — именно это давало повтор начала после «Пуска».
+        # Если он отстал от часов (звуковое устройство задумалось), пропускаем кусок вперёд.
+        if self._started.elapsed() > self.GRACE_MS:
+            heard = self.pos - self._buffered()
+            behind_ms = (ms_to_samples(self.get_time()) - heard) * 1000.0 / RATE
+            if behind_ms > self.DRIFT_MS:
+                self._drift_ticks += 1
+                if self._drift_ticks >= 3:
+                    self.pos += ms_to_samples(behind_ms)
+                    self._drift_ticks = 0
+            else:
+                self._drift_ticks = 0
         count = min(self.sink.bytesFree() // FRAME_BYTES, RATE // 10)
         if count > 0:
             self.io.write(mix(self.project, self.cache, self.pos, count).tobytes())

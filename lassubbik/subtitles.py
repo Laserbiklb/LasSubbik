@@ -7,7 +7,7 @@ import re
 import numpy as np
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QTransform
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
 from .colors import qcolor
@@ -170,6 +170,55 @@ def corner_position(text: str, style: dict, width: float, height: float, corner:
             "margin": int(round(CORNER_INSET if bottom else REF_HEIGHT - CORNER_INSET - text_h))}
 
 
+SHAPES = ("rect", "ellipse", "line", "arrow")
+
+
+def shape_strokes(kind: str, a: tuple, b: tuple, aspect: float, size: float, fill: bool = False, even: bool = False) -> list:
+    """Фигура пером: прямоугольник, овал, линия или стрелка от точки a до b (доли кадра).
+
+    Фигура сразу становится обычными штрихами-ломаными — поэтому её так же двигают, растягивают, стирают
+    ластиком и рисуют в рендере. even (Shift) — квадрат, круг или линия под углом, кратным 45°.
+    aspect — ширина кадра к высоте, size — толщина пера в единицах кадра 1080."""
+    (x0, y0), (x1, y1) = a, b
+    dx, dy = (x1 - x0) * aspect, y1 - y0               # в одних единицах (доли высоты), чтобы круг был кругом
+    if even:
+        if kind in ("rect", "ellipse"):
+            side = max(abs(dx), abs(dy))
+            dx, dy = math.copysign(side, dx or 1), math.copysign(side, dy or 1)
+        else:
+            angle = round(math.atan2(dy, dx) / (math.pi / 4)) * (math.pi / 4)
+            length = math.hypot(dx, dy)
+            dx, dy = length * math.cos(angle), length * math.sin(angle)
+    x1, y1 = x0 + dx / aspect, y0 + dy
+
+    def pt(x: float, y: float) -> list:
+        return [round(x, 5), round(y, 5), 1.0]
+
+    if kind == "rect":
+        corners = [pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1), pt(x0, y0)]
+        return [{"points": corners, "sharp": True, **({"fill": True} if fill else {})}]
+    if kind == "ellipse":
+        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, abs(x1 - x0) / 2, abs(y1 - y0) / 2
+        n = 72
+        ring = [pt(cx + rx * math.cos(2 * math.pi * k / n), cy + ry * math.sin(2 * math.pi * k / n)) for k in range(n + 1)]
+        return [{"points": ring, **({"fill": True} if fill else {})}]
+    line = {"points": [pt(x0, y0), pt(x1, y1)]}
+    if kind != "arrow":
+        return [line]
+    length = math.hypot(dx, dy)
+    if length < 1e-4:
+        return [line]
+    head = min(length * 0.45, max(0.03, size / 1080.0 * 4.5))     # наконечник растёт с толщиной, но не длиннее половины
+    ux, uy = dx / length, dy / length
+    wings = []
+    for turn in (-1, 1):
+        ang = math.radians(28) * turn
+        wx = -(ux * math.cos(ang) - uy * math.sin(ang)) * head
+        wy = -(ux * math.sin(ang) + uy * math.cos(ang)) * head
+        wings.append(pt(x1 + wx / aspect, y1 + wy))
+    return [line, {"points": [wings[0], pt(x1, y1), wings[1]]}]
+
+
 def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRectF:
     """Рисунок от руки: штрихи с толщиной по нажиму пера. Возвращает занятый прямоугольник."""
     unit = height / REF_HEIGHT
@@ -189,13 +238,22 @@ def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRe
         def pen(w: float) -> QPen:
             return QPen(colour, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
 
+        if stroke.get("fill") and len(pts) >= 3:         # залитая фигура
+            p.setPen(pen(thick(1.0)))
+            p.setBrush(colour)
+            p.drawPolygon(QPolygonF([QPointF(q[0] * width, q[1] * height) for q in pts]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        if stroke.get("sharp") and len(pts) >= 2:         # прямоугольник — с острыми углами
+            p.setPen(QPen(colour, thick(1.0), Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
+            p.drawPolyline(QPolygonF([QPointF(q[0] * width, q[1] * height) for q in pts]))
+            pts = []
         if len(pts) == 1:
             p.setPen(pen(thick(pts[0][2])))
             p.drawPoint(QPointF(pts[0][0] * width, pts[0][1] * height))
         for a, b in zip(pts, pts[1:]):
             p.setPen(pen(thick((a[2] + b[2]) / 2)))
             p.drawLine(QPointF(a[0] * width, a[1] * height), QPointF(b[0] * width, b[1] * height))
-        xs, ys = [q[0] * width for q in pts], [q[1] * height for q in pts]
+        xs, ys = [q[0] * width for q in stroke["points"]], [q[1] * height for q in stroke["points"]]
         bounds = bounds.united(QRectF(min(xs) - size, min(ys) - size, max(xs) - min(xs) + 2 * size, max(ys) - min(ys) + 2 * size))
     p.restore()
     return bounds
@@ -516,7 +574,7 @@ class SubtitleItem(QGraphicsItem):
             path = self._rotation().map(path)
         return path
 
-    anim: tuple | None = None           # (мс от начала субтитра, его длительность), пока идёт проигрывание
+    anim: tuple | None = None           # (мс от начала субтитра, его длительность) — для анимации появления и исчезновения
     anim_override: dict | None = None   # показ анимации из панели: какую и с какой длительностью, не меняя стиль
 
     def set_text(self, text: str, style: dict | None = None) -> None:
@@ -528,7 +586,7 @@ class SubtitleItem(QGraphicsItem):
 
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
         style = self._style()
-        if self.anim:                          # анимация видна при проигрывании и при её показе из панели
+        if self.anim and not self._mode:       # анимация видна всегда; пока текст тянут мышью — целиком
             style = animate({**style, **self.anim_override} if self.anim_override else style, *self.anim)
         if getattr(self, "_cache", None) is None:
             self._cache = PaintCache()

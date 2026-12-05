@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView
 from .audio import AudioCache, AudioEngine
 from .project import Clip, Project
 from .proxy import view_path
-from .subtitles import draw_strokes
+from .subtitles import draw_strokes, shape_strokes
 
 
 class PlayerView(QGraphicsView):
@@ -20,6 +20,7 @@ class PlayerView(QGraphicsView):
     maskDrawn = Signal(str, list, list)     # форма, рамка [cx, cy, w, h] в долях кадра, точки контура в долях рамки
     drawCancelled = Signal()
     strokeDrawn = Signal(list)              # штрих пера: точки [x, y, нажим] в долях кадра
+    shapeDrawn = Signal(list)               # фигура пером: готовые штрихи {"points": …, "fill"?, "sharp"?}
     eraseBegin = Signal()                   # ластик (draw_tool == "eraser"): нажали, провели по точке, отпустили
     erasePoint = Signal(float, float)
     eraseEnd = Signal()
@@ -36,6 +37,10 @@ class PlayerView(QGraphicsView):
         self.pen_color, self.pen_size = "#101010", 10.0      # перо рисунка от руки (draw_tool == "pen")
         self._stroke: list[list[float]] = []
         self._stroking = False
+        self.pen_shape, self.pen_fill = "free", False         # фигура пером: rect, ellipse, line, arrow
+        self._shape_a: tuple[float, float] | None = None
+        self._shape_b: tuple[float, float] | None = None
+        self._shape_even = False
         self.zoom_level = 1.0
         self.guides: list[tuple[str, float]] = []     # линии-подсказки при перетаскивании: ("v", x) или ("h", y) в пикселях кадра
         self._pan: QPointF | None = None
@@ -115,9 +120,14 @@ class PlayerView(QGraphicsView):
         if stroke:
             self.strokeDrawn.emit(stroke)
 
+    def _shape_parts(self) -> list:
+        rect = self.scene().sceneRect()
+        return shape_strokes(self.pen_shape, self._shape_a, self._shape_b, rect.width() / max(1.0, rect.height()),
+                             self.pen_size, self.pen_fill, self._shape_even)
+
     def tabletEvent(self, e) -> None:
         """Графический планшет: то же перо, но с настоящим нажимом."""
-        if self.draw_tool != "pen":
+        if self.draw_tool != "pen" or self.pen_shape != "free":
             e.ignore()                        # пусть планшет работает как обычная мышь
             return
         kind = e.type()
@@ -156,6 +166,10 @@ class PlayerView(QGraphicsView):
         if self._stroke:
             scene = self.scene().sceneRect()
             draw_strokes(painter, [{"color": self.pen_color, "size": self.pen_size, "points": self._stroke}], scene.width(), scene.height())
+        if self._shape_a is not None and self._shape_b is not None:      # фигура, пока её тянут
+            scene = self.scene().sceneRect()
+            parts = [{"color": self.pen_color, "size": self.pen_size, **part} for part in self._shape_parts()]
+            draw_strokes(painter, parts, scene.width(), scene.height())
         if self.draw_tool and (self._draw_from is not None or self._poly):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -185,6 +199,7 @@ class PlayerView(QGraphicsView):
         self.draw_tool = tool
         self._erasing, self._hover = False, None
         self._draw_from = self._draw_to = None
+        self._shape_a = self._shape_b = None
         self._poly = []
         self.viewport().setCursor(Qt.CursorShape.CrossCursor if tool else Qt.CursorShape.ArrowCursor)
         if tool:
@@ -217,6 +232,10 @@ class PlayerView(QGraphicsView):
             self.erasePoint.emit(*self._norm(self.mapToScene(e.position().toPoint())))
             return
         if self.draw_tool == "pen" and e.button() == Qt.MouseButton.LeftButton:
+            if self.pen_shape != "free":                # фигура: тянем от угла до угла (Shift — ровная)
+                self._shape_a = self._shape_b = self._norm(self.mapToScene(e.position().toPoint()))
+                self._shape_even = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                return
             self._pen_begin(e.position(), 1.0)          # у мыши нажима нет — линия полной толщины
             return
         if not self.draw_tool or e.button() != Qt.MouseButton.LeftButton:
@@ -256,7 +275,11 @@ class PlayerView(QGraphicsView):
             self.viewport().update()
             return
         if self.draw_tool == "pen":
-            if self._stroking:
+            if self._shape_a is not None:
+                self._shape_b = self._norm(self.mapToScene(e.position().toPoint()))
+                self._shape_even = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self.viewport().update()
+            elif self._stroking:
                 self._pen_point(e.position(), 1.0)
             return
         if not self.draw_tool:
@@ -277,7 +300,16 @@ class PlayerView(QGraphicsView):
                 self.eraseEnd.emit()
             return
         if self.draw_tool == "pen":
-            if self._stroking and e.button() == Qt.MouseButton.LeftButton:
+            if self._shape_a is not None and e.button() == Qt.MouseButton.LeftButton:
+                self._shape_b = self._norm(self.mapToScene(e.position().toPoint()))
+                self._shape_even = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                (ax, ay), (bx, by) = self._shape_a, self._shape_b
+                parts = self._shape_parts()
+                self._shape_a = self._shape_b = None
+                self.viewport().update()
+                if abs(ax - bx) + abs(ay - by) > 0.008:        # случайный щелчок фигуру не создаёт
+                    self.shapeDrawn.emit(parts)
+            elif self._stroking and e.button() == Qt.MouseButton.LeftButton:
                 self._pen_end()
             return
         if not self.draw_tool or self.draw_tool == "poly":
@@ -345,11 +377,17 @@ class Transport(QObject):
         self._seek_timer.timeout.connect(self._seek_tick)
         view.video_item.videoSink().videoFrameChanged.connect(self._on_frame)
 
-        self._gap_clock = QElapsedTimer()
-        self._gap_base = 0
-        self._gap_timer = QTimer(self)
-        self._gap_timer.setInterval(16)
-        self._gap_timer.timeout.connect(self._gap_tick)
+        # Время при воспроизведении идёт по своим часам, а не по видеоплееру: плеер после «Пуска»
+        # и после перемотки разгоняется с задержкой, и звук, привязанный к нему, перезапускался.
+        # Теперь картинка подстраивается под время, а звук просто идёт вместе с часами.
+        self._clock = QElapsedTimer()
+        self._clock_base = 0
+        self._starting = False              # нажали «Пуск», ждём, пока видео реально тронется
+        self._start_wait = QElapsedTimer()
+        self._fix_clock = QElapsedTimer()   # когда последний раз подтягивали картинку к времени
+        self._play_timer = QTimer(self)
+        self._play_timer.setInterval(15)
+        self._play_timer.timeout.connect(self._play_tick)
 
     # ---------- управление ----------
     def toggle(self) -> None:
@@ -379,12 +417,30 @@ class Transport(QObject):
             self.t = 0
         self._set_playing(True)
         self._sync()
-        self.engine.start(self.t)
+        if self._clip is not None:          # звук и часы стартуют, когда видео покажет первый кадр
+            self._starting = True
+            self._start_wait.restart()
+        else:
+            self._begin()
+        self._play_timer.start()
         self.timeChanged.emit(self.t)
 
+    def _begin(self) -> None:
+        self._starting = False
+        self._clock_base = self.t
+        self._clock.restart()
+        self._fix_clock.restart()
+        self.engine.start(self.t)
+
+    START_WAIT_MS = 400         # дольше видео не ждём — идём без него, оно догонит
+    VIDEO_DRIFT_MS = 220        # картинка отстала или убежала больше — перематываем её к нужному месту
+
     def pause(self) -> None:
+        if self.playing and not self._starting:
+            self.t = min(self._clock_base + self._clock.elapsed(), self.project.duration)
+        self._starting = False
         self._set_playing(False)
-        self._gap_timer.stop()
+        self._play_timer.stop()
         self.player.pause()
         self.engine.stop()
 
@@ -405,7 +461,7 @@ class Transport(QObject):
         self.hover_t = None
         if self.playing:
             self._sync()
-            self.engine.start(self.t)
+            self._begin()
         else:
             self._request_frame()
         if sound and not self.playing:
@@ -441,6 +497,8 @@ class Transport(QObject):
             self._await_clock.restart()
 
     def _on_frame(self, _frame) -> None:
+        if self.playing and self._starting and self._pending is None:
+            self._begin()
         if self._awaiting:
             self._awaiting = False
             if self._seek_dirty and not self.playing:
@@ -470,12 +528,7 @@ class Transport(QObject):
         if clip is None:
             self.player.pause()
             self.view.video_item.setVisible(False)
-            if self.playing:
-                self._gap_base = self.t
-                self._gap_clock.restart()
-                self._gap_timer.start()
             return
-        self._gap_timer.stop()
         self.view.video_item.setVisible(True)
         src_pos = clip.src_in + (now - clip.start)
         shown = view_path(clip.path)             # для 4K показываем лёгкую копию, если она готова
@@ -495,41 +548,36 @@ class Transport(QObject):
             pos, self._pending = self._pending, None
             self.player.setPosition(pos)
             self.player.play() if self.playing else self.player.pause()
-        elif status == S.EndOfMedia and self.playing and self._clip is not None:
-            self.t = self._clip.end
-            self._after_boundary()
         elif status == S.InvalidMedia:
             self._pending = None
 
     def _on_position(self, pos: int) -> None:
+        """Во время воспроизведения время ведут часы; плеер только сверяем и подтягиваем к ним."""
         clip = self._clip
-        if not self.playing or clip is None or self._pending is not None:
+        if not self.playing or self._starting or clip is None or self._pending is not None:
             return
-        t = clip.start + (pos - clip.src_in)
-        if t >= clip.end:
-            self.t = clip.end
-            self._after_boundary()
-            return
-        if t < self.t - 500:  # запоздавшее событие от прошлой перемотки
-            return
-        self.t = max(self.t, t)
-        top = self.project.top_clip_at(self.t)
-        if top is None or top.id != clip.id:
-            self._sync()
-        self.timeChanged.emit(self.t)
+        video_t = clip.start + (pos - clip.src_in)
+        if abs(video_t - self.t) > self.VIDEO_DRIFT_MS and self._fix_clock.elapsed() > 1500:
+            self._fix_clock.restart()                      # не чаще раза в полторы секунды — слабому ноутбуку не дёргаться
+            lead = 80                                       # перемотка сама занимает время — целимся чуть вперёд
+            target = min(clip.end, self.t + lead)
+            self.player.setPosition(clip.src_in + (target - clip.start))
 
-    def _after_boundary(self) -> None:
-        if self.t >= self.project.duration:
-            self.pause()
-        else:
-            self._sync()
-        self.timeChanged.emit(self.t)
-
-    def _gap_tick(self) -> None:
-        self.t = self._gap_base + self._gap_clock.elapsed()
-        if self.t >= self.project.duration:
+    def _play_tick(self) -> None:
+        if not self.playing:
+            return
+        if self._starting:
+            if self._start_wait.elapsed() < self.START_WAIT_MS:
+                return
+            self._begin()
+        t = self._clock_base + self._clock.elapsed()
+        if t >= self.project.duration:
             self.t = self.project.duration
             self.pause()
-        elif self.project.top_clip_at(self.t) is not None:
-            self._sync()
+            self.timeChanged.emit(self.t)
+            return
+        self.t = t
+        top = self.project.top_clip_at(t)
+        if (top.id if top else None) != (self._clip.id if self._clip else None):
+            self._sync()                                    # следующий клип или пустой промежуток
         self.timeChanged.emit(self.t)

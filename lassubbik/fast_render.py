@@ -27,7 +27,7 @@ from . import hardware
 from .audio import RATE, AudioCache, mix, ms_to_samples
 from .models import _fetch
 from .paths import APP_DIR, TOOLS_DIR
-from .project import Project
+from .project import FrameGrid, Project
 from .subtitles import draw_subtitle
 
 FFMPEG_URLS = ["https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"]
@@ -97,6 +97,27 @@ def video_segments(project: Project, duration: int) -> list[tuple[object, int, i
     return [tuple(seg) for seg in out]
 
 
+def _grid(project: Project, fps: float = 0.0) -> FrameGrid:
+    return FrameGrid(fps or project.fps, getattr(project, "time_shift", 0))
+
+
+def _on_grid(points, grid: FrameGrid, duration: int) -> list[int]:
+    """Моменты смены картинки, перенесённые на кадры — как их показывает окно просмотра."""
+    snapped = {grid.snap(p) for p in points}
+    return sorted({0, duration} | {p for p in snapped if 0 < p < duration})
+
+
+# Картинки в списке читаются демуксером изображений, у которого время по умолчанию идёт шагами 1/25 с:
+# при 60 кадр/с смена субтитра или маски уезжала на кадр. С этой строкой время — в миллисекундах.
+_PRECISE = "option framerate 1000\n"
+
+
+def _seconds(grid: FrameGrid, a: int, b: int) -> str:
+    """Длительность картинки в списке для FFmpeg: от середины между кадрами до середины между кадрами.
+    Считается от сетки кадров, а не складывается из округлённых кусков — ошибка не копится."""
+    return f"{max(0.0, grid.switch(grid.frame(b)) - grid.switch(grid.frame(a))):.6f}"
+
+
 def _mask_points(masks, fps: float, duration: int) -> set[int]:
     """Моменты, когда картинка масок меняется: начало, конец и каждый кадр, пока маска едет между ключами."""
     points: set[int] = set()
@@ -113,7 +134,8 @@ def _mask_points(masks, fps: float, duration: int) -> set[int]:
     return points
 
 
-def build_mask_layers(report, project: Project, duration: int, width: int, height: int, folder: str, lead_ms: float = 0.0) -> list[dict]:
+def build_mask_layers(report, project: Project, duration: int, width: int, height: int, folder: str, lead_ms: float = 0.0,
+                      fps: float = 0.0) -> list[dict]:
     """Маски размытия для FFmpeg: на каждую силу размытия — область кадра и поток чёрно-белых картинок-«дырок».
 
     Возвращает [{"list": файл списка, "x", "y", "w", "h": область, "radius": радиус размытия в пикселях}].
@@ -122,10 +144,11 @@ def build_mask_layers(report, project: Project, duration: int, width: int, heigh
     from .masks import REF_HEIGHT, _placement, blur_groups, group_alpha
 
     layers = []
+    grid = _grid(project, fps)
     scale = height / REF_HEIGHT
     for g, (strength, masks) in enumerate(sorted(blur_groups(project.visible_masks).items())):
         radius = max(1, int(round(strength * scale)))
-        cuts = sorted({0, duration} | _mask_points(masks, project.fps, duration))
+        cuts = _on_grid(_mask_points(masks, fps or project.fps, duration), grid, duration)
         states = []
         for a, b in zip(cuts, cuts[1:]):
             now = [(m, m.box_at(a)) for m in masks if m.start <= a < m.end]
@@ -161,10 +184,10 @@ def build_mask_layers(report, project: Project, duration: int, width: int, heigh
                 if () not in files:
                     files[()] = os.path.join(folder, f"mask_{g}_empty.png")
                     QImage(np.zeros((h, w), dtype=np.uint8).data, w, h, w, QImage.Format.Format_Grayscale8).save(files[()], "PNG", 100)
-                f.write(f"file '{_quote(files[()])}'\nduration {lead_ms / 1000.0:.6f}\n")
+                f.write(f"file '{_quote(files[()])}'\n{_PRECISE}duration {lead_ms / 1000.0:.6f}\n")
             for a, b, key in merged:
-                f.write(f"file '{_quote(files[key])}'\nduration {(b - a) / 1000.0:.3f}\n")
-            f.write(f"file '{_quote(files[merged[-1][2]])}'\n")
+                f.write(f"file '{_quote(files[key])}'\n{_PRECISE}duration {_seconds(grid, a, b)}\n")
+            f.write(f"file '{_quote(files[merged[-1][2]])}'\n{_PRECISE}")
         layers.append({"list": listing, "x": x0, "y": y0, "w": w, "h": h, "radius": radius})
     return layers
 
@@ -192,9 +215,10 @@ def build_smart_layer(report, project: Project, duration: int, width: int, heigh
         return None
     frame_ms = 1000.0 / fps
     total = max(1, int(math.ceil(duration / frame_ms)))
+    grid = _grid(project, fps)
     jobs = []                                  # (номер кадра, время, маски в этот момент)
     for i in range(total):
-        t = int(i * frame_ms)
+        t = grid.time(i)                       # то же время кадра, что в окне просмотра
         now = [(m, m.box_at(t)) for m in project.masks_at(t) if m.fill == "smart"]
         if now:
             jobs.append((i, t, now))
@@ -408,13 +432,14 @@ def build_smart_layer(report, project: Project, duration: int, width: int, heigh
     return {"path": path, "x": x0, "y": y0, "frames": len(jobs), "note": note}
 
 
-def subtitle_states(project: Project, duration: int, subs: bool = True, color_masks: bool = False) -> list[tuple[int, int, list]]:
+def subtitle_states(project: Project, duration: int, subs: bool = True, color_masks: bool = False,
+                    fps: float = 0.0) -> list[tuple[int, int, list]]:
     """Отрезки времени, на которых набор надписей поверх кадра (субтитры, водяной знак) не меняется."""
     points = {0, duration}
     if color_masks:
-        points |= _mask_points([m for m in project.visible_masks if m.fill == "color"], project.fps, duration)
+        points |= _mask_points([m for m in project.visible_masks if m.fill == "color"], fps or project.fps, duration)
     if subs:
-        step = 1000.0 / max(1.0, project.fps)
+        step = 1000.0 / max(1.0, fps or project.fps)
         for sub in project.subs:
             points.update(p for p in (sub.start, sub.end) if 0 < p < duration)
             style = project.style_for(sub)
@@ -439,17 +464,18 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
     if project.watermark_visible and wm["corners"]:       # знак меняет угол — это тоже смена картинки
         every, shift = wm["every"] * 1000, project.time_shift       # углы меняются по времени всего ролика, а не куска
         points.update(p for p in range(every - shift % every, duration, every) if 0 < p < duration)
-    cuts = sorted(points)
+    cuts = _on_grid(points, _grid(project, fps), duration)
     return [(a, b, project.draw_items(a, subs, color_masks)) for a, b in zip(cuts, cuts[1:])]
 
 
 def build_overlays(report, project: Project, duration: int, width: int, height: int, folder: str,
-                   subs: bool = True, lead_ms: float = 0.0, color_masks: bool = False):
+                   subs: bool = True, lead_ms: float = 0.0, color_masks: bool = False, fps: float = 0.0):
     """Рисует картинки надписей и список для FFmpeg. Возвращает (файл списка, x, y) или None, если рисовать нечего.
 
     lead_ms — на сколько всё сдвинуто вперёд (перед роликом стоит кадр обложки).
     """
-    states = subtitle_states(project, duration, subs, color_masks)
+    states = subtitle_states(project, duration, subs, color_masks, fps)
+    grid = _grid(project, fps)
     if not any(items for _a, _b, items in states):
         return None
     drawn: dict[tuple, tuple[QImage, tuple[int, int, int, int]] | None] = {}
@@ -496,15 +522,15 @@ def build_overlays(report, project: Project, duration: int, width: int, height: 
         f.write("ffconcat version 1.0\n")
         merged: list[list] = []
         if lead_ms > 0:                         # на кадре обложки надписей нет
-            f.write(f"file '{_quote(files[()])}'\nduration {lead_ms / 1000.0:.6f}\n")
+            f.write(f"file '{_quote(files[()])}'\n{_PRECISE}duration {lead_ms / 1000.0:.6f}\n")
         for a, b, key in order:                 # соседние одинаковые отрезки склеиваем
             if merged and merged[-1][2] == key:
                 merged[-1][1] = b
             else:
                 merged.append([a, b, key])
         for a, b, key in merged:
-            f.write(f"file '{_quote(files[key])}'\nduration {(b - a) / 1000.0:.3f}\n")
-        f.write(f"file '{_quote(files[merged[-1][2]])}'\n")     # последний кадр повторяется: так требует формат списка
+            f.write(f"file '{_quote(files[key])}'\n{_PRECISE}duration {_seconds(grid, a, b)}\n")
+        f.write(f"file '{_quote(files[merged[-1][2]])}'\n{_PRECISE}")     # последний кадр повторяется: так требует формат списка
     return listing, x0, y0
 
 
@@ -736,8 +762,9 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
         cover = project.cover_path
         lead_ms = 1000.0 / fps if cover else 0.0
         overlay = build_overlays(lambda p, t="": report(p * 5 // 100, t), project, duration, width, height, folder,
-                                 settings.burn_subs, lead_ms, color_masks=True)
-        layers = build_mask_layers(lambda p, t="": report(5 + p // 100, t), project, duration, width, height, folder, lead_ms)
+                                 settings.burn_subs, lead_ms, color_masks=True, fps=fps)
+        layers = build_mask_layers(lambda p, t="": report(5 + p // 100, t), project, duration, width, height, folder, lead_ms,
+                                   fps=fps)
         has_smart = any(m.fill == "smart" for m in project.visible_masks)
         ff_from = 70 if has_smart else 10        # с умной заливкой основное время уходит на неё, а не на сам рендер
 
@@ -753,9 +780,12 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
         # Каждому отрезку — точное число кадров: тогда склейка и стыки кусков сходятся кадр в кадр.
         total_frames = only_frames or max(1, int(math.ceil(duration / 1000.0 * fps - 1e-6)))
         segments = []
+        grid = _grid(project, fps)
         for clip, a, b in video_segments(project, duration):
-            first = min(total_frames, int(round(a * fps / 1000.0)))
-            last = total_frames if b >= duration else min(total_frames, int(round(b * fps / 1000.0)))
+            # склейка — на том же кадре, что в окне просмотра; читать клип — с того места, что показано на этом кадре
+            first = min(total_frames, max(0, grid.frame(a)))
+            last = total_frames if b >= duration else min(total_frames, grid.frame(b))
+            a = grid.time(first) if a > 0 else a
             if (clip is None and b >= duration and (b - a) < 1000.0 / fps and segments
                     and segments[-1][0] is not None):          # хвост короче кадра — это ещё кадр предыдущего клипа, а не чёрный
                 clip0, a0, _b0, n0 = segments[-1]

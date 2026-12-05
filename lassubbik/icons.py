@@ -134,7 +134,32 @@ def _redo(p: QPainter, c: QColor) -> None:
     p.drawPath(path)
 
 
-_SHAPES = {"undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "montage": _montage,
+def _free(p: QPainter, c: QColor) -> None:           # линия от руки
+    path = QPainterPath()
+    path.moveTo(12, 50)
+    path.cubicTo(20, 18, 32, 18, 36, 36)
+    path.cubicTo(40, 54, 52, 54, 60, 22)
+    p.drawPath(path)
+
+
+def _rect(p: QPainter, c: QColor) -> None:
+    p.drawRoundedRect(QRectF(12, 18, 48, 36), 2, 2)
+
+
+def _ellipse(p: QPainter, c: QColor) -> None:
+    p.drawEllipse(QRectF(11, 16, 50, 40))
+
+
+def _line(p: QPainter, c: QColor) -> None:
+    p.drawLine(QPointF(14, 58), QPointF(58, 14))
+
+
+def _arrow(p: QPainter, c: QColor) -> None:
+    p.drawLine(QPointF(14, 58), QPointF(56, 16))
+    p.drawPolyline(QPolygonF([QPointF(32, 16), QPointF(56, 16), QPointF(56, 40)]))
+
+
+_SHAPES = {"free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "montage": _montage,
            "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark}
 
 

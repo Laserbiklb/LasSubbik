@@ -21,7 +21,7 @@ from . import chunks, gpu_runtime, hardware
 from .inpaint import Inpainter, apply_smart_yuv
 from .masks import apply_yuv, blur_groups
 from .models import LAMA
-from .project import Project
+from .project import FrameGrid, Project
 from .subtitles import draw_subtitle
 from .tasks import Cancelled
 
@@ -327,7 +327,7 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
     else:
         _log(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} · FFmpeg не найден, работает запасной рендер")
     total = max(1, int(round(duration / 1000.0 * fps)))
-    frame_ms = 1000.0 / fps
+    grid = FrameGrid(fps, project.time_shift)
     tmp = settings.path + ".part" + os.path.splitext(settings.path)[1]
     readers: dict[str, ClipReader] = {}
     overlays: dict[tuple, Overlay] = {}
@@ -400,7 +400,7 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
                         eta = f"{int(left // 60)} мин {int(left % 60)} с" if left >= 60 else f"{int(left) + 1} с"
                         text += f" · {speed:.0f} кадр/с · осталось {eta}"
                     report(int(index / total * 100), text)
-                t = int(index * frame_ms)
+                t = grid.time(index)                    # то же время кадра, что в окне просмотра
                 clip = project.top_clip_at(t)
                 subs = project.draw_items(t, settings.burn_subs)      # субтитры и водяной знак: (текст, стиль)
                 frame_masks = [(m, m.box_at(t)) for m in project.masks_at(t)]

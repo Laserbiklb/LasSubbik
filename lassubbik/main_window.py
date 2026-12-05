@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import time
+import uuid
 
 import subprocess
 import sys
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
         self.draw_layer.on_release = self._sub_drag_end
         self.view.scene().addItem(self.draw_layer)
         self.view.strokeDrawn.connect(self._stroke_drawn)
+        self.view.shapeDrawn.connect(self._shape_drawn)
         self.view.emptyClicked.connect(self._deselect)
         self.view.contextRequested.connect(self._view_menu)
         self._text_editor: QPlainTextEdit | None = None
@@ -766,7 +768,7 @@ class MainWindow(QMainWindow):
             item = self._sub_layer(i)
             item.sub = sub
             if self._anim_show is None:
-                item.anim = (t - sub.start, sub.duration) if self.transport.playing else None
+                item.anim = (t - sub.start, sub.duration)     # появление и исчезновение видны и на паузе, кадр за кадром
             item.key_values = sub.values_at(t) or None        # текст с ключевыми кадрами стоит там, где должен быть сейчас
             free = not self.project.is_locked(sub.id)         # текст на заблокированной дорожке мышью не двигается
             item.setAcceptedMouseButtons(Qt.MouseButton.AllButtons if free else Qt.MouseButton.NoButton)
@@ -1316,6 +1318,7 @@ class MainWindow(QMainWindow):
     # ---------- рисунок от руки ----------
     def _pen_setup(self) -> None:
         self.view.pen_color, self.view.pen_size = self.settings.pen_color, float(self.settings.pen_size)
+        self.view.pen_shape, self.view.pen_fill = self.settings.pen_shape, self.settings.pen_fill
         self.view.eraser_size = max(10.0, self.settings.pen_size * 1.5)
 
     def _update_drawings(self) -> None:
@@ -1377,9 +1380,19 @@ class MainWindow(QMainWindow):
         self._update_drawings()
 
     def _stroke_drawn(self, points: list) -> None:
-        """Готовый штрих: добавляем к рисунку под курсором времени или создаём новый рисунок."""
+        self._add_strokes([{"points": points}])
+
+    def _shape_drawn(self, parts: list) -> None:
+        self._add_strokes(parts)
+
+    def _add_strokes(self, parts: list) -> None:
+        """Готовый штрих или фигура: добавляем к рисунку под курсором времени или создаём новый рисунок."""
         t = self.transport.t
-        stroke = {"color": self.settings.pen_color, "size": self.settings.pen_size, "points": points}
+        strokes = [{"color": self.settings.pen_color, "size": self.settings.pen_size, **part} for part in parts]
+        if len(strokes) > 1:                    # стрелка из двух штрихов убирается одним «Убрать последний штрих»
+            group = uuid.uuid4().hex[:8]
+            for stroke in strokes:
+                stroke["group"] = group
         self._push_undo()
         drawing = self.draw_panel.current()
         if drawing is None:
@@ -1389,7 +1402,7 @@ class MainWindow(QMainWindow):
             drawing = Drawing(t, duration)
             self.project.add_clip(self.project.track_for("draw", t, duration), drawing)
             self.statusBar().showMessage("Рисунок создан. Когда и как долго он виден, меняется на таймлайне.", 6000)
-        drawing.strokes.append(stroke)
+        drawing.strokes.extend(strokes)
         self._project_changed()
         self.timeline.select(drawing.id, notify=False)
         self.draw_panel.selected = drawing.id
