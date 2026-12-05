@@ -6,8 +6,11 @@ from PySide6.QtGui import (
     QColor, QCursor, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
     QRegularExpressionValidator,
 )
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
+)
 
+from .colors import css, qcolor, to_text
 from .settings import Settings
 
 DEFAULT_COLORS = (
@@ -108,7 +111,7 @@ class Swatch(QPushButton):
         self.setFixedSize(21, 21)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(f"QPushButton {{ background: {color}; border: 1px solid #3a3a44; border-radius: 4px; padding: 0; }}"
+        self.setStyleSheet(f"QPushButton {{ background: {css(color)}; border: 1px solid #3a3a44; border-radius: 4px; padding: 0; }}"
                            "QPushButton:hover { border: 2px solid #ffffff; }")
         self.setToolTip(color.upper() + ("\nПравая кнопка — убрать" if removable else ""))
 
@@ -244,12 +247,33 @@ class ColorPopup(QFrame):
         row.addWidget(self.hue, 1)
         root.addLayout(row)
 
+        # непрозрачность: 100 % — сплошной цвет, 0 % — невидимый
+        row = QHBoxLayout()
+        label = QLabel("Непрозр.")
+        label.setObjectName("progressDetail")
+        label.setToolTip("Непрозрачность цвета: 100 % — сплошной, 0 % — совсем прозрачный")
+        self.alpha_bar = QSlider(Qt.Orientation.Horizontal)
+        self.alpha_bar.setRange(0, 100)
+        self.alpha_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.alpha_spin = QSpinBox()
+        self.alpha_spin.setRange(0, 100)
+        self.alpha_spin.setSuffix(" %")
+        self.alpha_spin.setFixedWidth(62)
+        self.alpha_bar.valueChanged.connect(self.alpha_spin.setValue)
+        self.alpha_spin.valueChanged.connect(self._from_alpha)
+        row.addWidget(label)
+        row.addWidget(self.alpha_bar, 1)
+        row.addWidget(self.alpha_spin)
+        root.addLayout(row)
+        self.alpha = 255
+
         row = QHBoxLayout()
         label = QLabel("Hex")
         label.setObjectName("progressDetail")
         self.hex = QLineEdit()
-        self.hex.setMaxLength(7)
-        self.hex.setValidator(QRegularExpressionValidator(r"#?[0-9a-fA-F]{0,6}"))
+        self.hex.setMaxLength(9)
+        self.hex.setToolTip("RRGGBB или RRGGBBAA — последние две цифры задают прозрачность (FF — сплошной, 00 — невидимый)")
+        self.hex.setValidator(QRegularExpressionValidator(r"#?[0-9a-fA-F]{0,8}"))
         self.hex.textEdited.connect(self._from_hex)
         row.addWidget(label)
         row.addWidget(self.hex, 1)
@@ -265,12 +289,37 @@ class ColorPopup(QFrame):
 
     # ---------- цвет ----------
     def color(self) -> str:
-        return QColor.fromHsvF(self.square.hue, self.square.sat, self.square.val).name()
+        c = QColor.fromHsvF(self.square.hue, self.square.sat, self.square.val)
+        c.setAlpha(self.alpha)
+        return to_text(c)
 
-    def set_color(self, color: str, emit: bool = False) -> None:
-        c = QColor(color)
+    def _show_alpha(self) -> None:
+        for widget in (self.alpha_bar, self.alpha_spin):
+            widget.blockSignals(True)
+        self.alpha_spin.setValue(round(self.alpha * 100 / 255))
+        self.alpha_bar.setValue(round(self.alpha * 100 / 255))
+        for widget in (self.alpha_bar, self.alpha_spin):
+            widget.blockSignals(False)
+
+    def _from_alpha(self, value: int) -> None:
+        self.alpha_bar.blockSignals(True)
+        self.alpha_bar.setValue(value)
+        self.alpha_bar.blockSignals(False)
+        if self._updating:
+            return
+        self.alpha = round(value * 255 / 100)
+        if not self.hex.hasFocus():
+            self.hex.setText(self.color().upper().lstrip("#"))
+        self.colorChanged.emit(self.color())
+
+    def set_color(self, color: str, emit: bool = False, keep_alpha: bool = False) -> None:
+        c = qcolor(color)
         if not c.isValid():
             return
+        if keep_alpha:                        # пипетка берёт только сам цвет, прозрачность остаётся прежней
+            c.setAlpha(self.alpha)
+        self.alpha = c.alpha()
+        self._show_alpha()
         h, s, v, _a = c.getHsvF()
         self._updating = True
         if h >= 0 and s > 0:                 # у серых цветов тона нет — оставляем прежний
@@ -279,10 +328,10 @@ class ColorPopup(QFrame):
         self.hue.update()
         self.square.update()
         if not self.hex.hasFocus():
-            self.hex.setText(c.name().upper().lstrip("#"))
+            self.hex.setText(to_text(c).upper().lstrip("#"))
         self._updating = False
         if emit:
-            self.colorChanged.emit(c.name())
+            self.colorChanged.emit(to_text(c))
 
     def _from_widgets(self) -> None:
         if self._updating:
@@ -294,7 +343,9 @@ class ColorPopup(QFrame):
 
     def _from_hex(self, text: str) -> None:
         text = text.lstrip("#")
-        if len(text) == 6:
+        if len(text) == 6:                    # без прозрачности — сплошной
+            self.set_color("#" + text, emit=True)
+        elif len(text) == 8:
             self.set_color("#" + text, emit=True)
 
     # ---------- мои цвета ----------
@@ -336,7 +387,7 @@ class ColorPopup(QFrame):
 
     def _start_picker(self) -> None:
         self._picker = ScreenPicker()
-        self._picker.picked.connect(lambda c: self.set_color(c, emit=True))
+        self._picker.picked.connect(lambda c: self.set_color(c, emit=True, keep_alpha=True))
         self._picker.start()
 
     def show_under(self, widget: QWidget) -> None:
@@ -372,7 +423,7 @@ class ColorButton(QPushButton):
             return
         self.color = self._shown_color = color
         # селектор по имени — чтобы цвет кнопки не «протёк» в её окошко выбора
-        self.setStyleSheet(f"#colorButton {{ background: {color}; border: 1px solid #55555f; border-radius: 5px; }}"
+        self.setStyleSheet(f"#colorButton {{ background: {css(color)}; border: 1px solid #55555f; border-radius: 5px; }}"
                            "#colorButton:disabled { background: #26262c; border-color: #33333c; }")
 
     def open_popup(self) -> None:

@@ -5,6 +5,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QTransform
 
+from .colors import alpha as color_alpha, qcolor
 from .project import NO_WARP, Mask
 
 
@@ -149,7 +150,7 @@ def _blurred(plane: np.ndarray, x0: int, y0: int, x1: int, y1: int, radius: int)
 
 
 def yuv_of(color: str, hd: bool) -> tuple[float, float, float]:
-    c = QColor(color)
+    c = qcolor(color)
     r, g, b = c.red(), c.green(), c.blue()
     if hd:
         return (16 + 0.18259 * r + 0.61423 * g + 0.06201 * b, 128 - 0.10064 * r - 0.33857 * g + 0.43922 * b,
@@ -171,6 +172,9 @@ def apply_yuv(planes: list[np.ndarray], masks: list[tuple[Mask, list]], width: i
         cx0, cy0, cx1, cy1 = x0 // 2, y0 // 2, x1 // 2, y1 // 2
         if mask.fill == "color":
             fy, fu, fv = yuv_of(mask.color, hd)
+            see = color_alpha(mask.color)            # полупрозрачный цвет: кадр немного просвечивает
+            if see < 1:
+                alpha, alpha_c = alpha * see, alpha_c * see
             targets = ((y, fy, alpha, (y0, y1, x0, x1)), (u, fu, alpha_c, (cy0, cy1, cx0, cx1)), (v, fv, alpha_c, (cy0, cy1, cx0, cx1)))
             for plane, value, a, (r0, r1, c0, c1) in targets:
                 part = plane[r0:r1, c0:c1]
@@ -199,10 +203,10 @@ def preview_patches(frame: np.ndarray | None, masks: list[tuple[Mask, list]]) ->
             bw, bh = max(8, int(round(box[2] * (w or 960)))), max(8, int(round(box[3] * (h or 540))))
             scale = (h or 540) / REF_HEIGHT
             alpha = shape_alpha(mask, bw, bh, int(round(mask.feather * scale)), geometry(box))
-            c = QColor(mask.color) if mask.fill == "color" else QColor(128, 128, 128)
+            c = qcolor(mask.color) if mask.fill == "color" else QColor(128, 128, 128)
             rgba = np.empty((bh, bw, 4), dtype=np.uint8)
             rgba[..., 0], rgba[..., 1], rgba[..., 2] = c.red(), c.green(), c.blue()
-            rgba[..., 3] = np.round(alpha * (255 if mask.fill == "color" else 150))
+            rgba[..., 3] = np.round(alpha * (c.alpha() if mask.fill == "color" else 150))
             out.append((QImage(rgba.data, bw, bh, bw * 4, QImage.Format.Format_RGBA8888).copy(), list(box)))
             continue
         height, width = frame.shape[:2]
@@ -230,7 +234,8 @@ def paint_color_mask(p, data: dict, width: float, height: float) -> QRectF:
     mask = Mask(0, 1, shape=data["shape"], points=data["points"], color=data["color"], feather=data["feather"], box=data["box"])
     bw, bh, left, top, _x0, _y0, _x1, _y1 = _placement(data["box"], width, height, even=False)
     alpha = shape_alpha(mask, bw, bh, int(round(mask.feather * height / REF_HEIGHT)), geometry(data["box"]))
-    c = QColor(mask.color)
+    c = qcolor(mask.color)
+    alpha = alpha * c.alphaF()                                       # полупрозрачный цвет маски
     rgba = np.empty((bh, bw, 4), dtype=np.uint8)                      # порядок байтов B, G, R, A; цвет умножен на прозрачность
     rgba[..., 0], rgba[..., 1], rgba[..., 2] = np.rint(alpha * c.blue()), np.rint(alpha * c.green()), np.rint(alpha * c.red())
     rgba[..., 3] = np.rint(alpha * 255)

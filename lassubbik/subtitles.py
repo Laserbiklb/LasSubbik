@@ -7,9 +7,10 @@ import re
 import numpy as np
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
+from .colors import qcolor
 from .project import Project, animate
 
 REF_HEIGHT = 1080.0     # размеры в стиле заданы для кадра высотой 1080
@@ -113,7 +114,7 @@ def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, stren
     radius = max(1, int(round(reach / k * 0.55)))
     for _ in range(3):                              # три прохода простого размытия дают мягкое пятно
         alpha = _box_blur(_box_blur(alpha, radius, 0), radius, 1)
-    alpha = np.clip(alpha * (0.6 + strength * 2.6), 0.0, 1.0) * min(1.0, 0.25 + strength)
+    alpha = np.clip(alpha * (0.6 + strength * 2.6), 0.0, 1.0) * min(1.0, 0.25 + strength) * color.alphaF()
     out = np.empty((h, w, 4), dtype=np.uint8)       # порядок B, G, R, A; цвет умножен на A
     out[..., 0] = np.round(color.blue() * alpha)
     out[..., 1] = np.round(color.green() * alpha)
@@ -121,6 +122,36 @@ def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, stren
     out[..., 3] = np.round(255 * alpha)
     image = QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
     return image, rect
+
+
+def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor) -> tuple[QImage, QRectF]:
+    """Размытая тень: силуэт букв (с обводкой) в уменьшенном виде, размытый и растянутый обратно — как сияние."""
+    margin = blur * 2.5 + outline + 2
+    rect = path.boundingRect().adjusted(-margin, -margin, margin, margin)
+    k = max(1.0, blur / 4.0)
+    w, h = max(4, math.ceil(rect.width() / k)), max(4, math.ceil(rect.height() / k))
+    mask = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    mask.fill(0)
+    mp = QPainter(mask)
+    mp.setRenderHint(QPainter.RenderHint.Antialiasing)
+    mp.scale(w / rect.width(), h / rect.height())
+    mp.translate(-rect.topLeft())
+    white = QColor("#ffffff")
+    mp.fillPath(path, white)
+    if outline > 0:
+        mp.strokePath(path, QPen(white, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    mp.end()
+    alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
+    radius = max(1, int(round(blur / k * 0.5)))
+    for _ in range(3):
+        alpha = _box_blur(_box_blur(alpha, radius, 0), radius, 1)
+    alpha = np.clip(alpha, 0.0, 1.0) * color.alphaF()
+    out = np.empty((h, w, 4), dtype=np.uint8)
+    out[..., 0] = np.round(color.blue() * alpha)
+    out[..., 1] = np.round(color.green() * alpha)
+    out[..., 2] = np.round(color.red() * alpha)
+    out[..., 3] = np.round(255 * alpha)
+    return QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy(), rect
 
 
 CORNER_INSET = 34      # отступ водяного знака от краёв кадра (в размерах для высоты 1080)
@@ -149,7 +180,7 @@ def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRe
         pts = stroke.get("points") or []
         if not pts:
             continue
-        colour = QColor(stroke.get("color", "#000000"))
+        colour = qcolor(stroke.get("color", "#000000"))
         size = max(0.5, float(stroke.get("size", 8)) * unit)
 
         def thick(pressure: float) -> float:
@@ -200,7 +231,7 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     bounds = placed[-1]
     pad = 6 * scale + style.get("outline", 0) * scale
     if style.get("shadow"):
-        pad += style.get("shadow_offset", 0) * scale
+        pad += style.get("shadow_offset", 0) * scale + style.get("shadow_blur", 0) * scale * 2.6
     if style.get("glow"):
         pad += style.get("glow_size", 0) * scale * 3
     box_pad = style.get("box_pad", 20) * scale if style.get("box") else 0
@@ -341,8 +372,8 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         pad_y = pad_x * 0.45
         radius = style.get("box_radius", 8) * scale
         box = bounds.adjusted(-pad_x, -pad_y, pad_x, pad_y)
-        color = QColor(style["box_color"])
-        color.setAlphaF(max(0.0, min(1.0, style["box_opacity"] / 100.0)))
+        color = qcolor(style["box_color"])
+        color.setAlphaF(max(0.0, min(1.0, style["box_opacity"] / 100.0 * color.alphaF())))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(color)
         p.drawRoundedRect(box, radius, radius)
@@ -364,30 +395,53 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     outline = style["outline"] * scale if style.get("outline_on", True) else 0.0
     if style.get("glow") and style.get("glow_strength", 0) > 0 and style.get("glow_size", 0) > 0:
         glow_image, glow_rect = _glow(path, style["glow_size"] * scale, outline,
-                                      QColor(style.get("glow_color", "#ffffff")), style["glow_strength"] / 100.0)
+                                      qcolor(style.get("glow_color", "#ffffff")), style["glow_strength"] / 100.0)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.drawImage(glow_rect, glow_image)
-    pen = QPen(QColor(style["outline_color"]), outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    if style["shadow"] and style["shadow_offset"] > 0:
+    pen = QPen(qcolor(style["outline_color"]), outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    blur = style.get("shadow_blur", 0) * scale
+    if style["shadow"] and (style["shadow_offset"] > 0 or blur > 0):
         offset = style["shadow_offset"] * scale
-        shadow = QColor(style["shadow_color"])
-        shadow.setAlphaF(0.75)
+        shadow = qcolor(style["shadow_color"])
+        if len(str(style["shadow_color"])) <= 7:     # цвет без своей прозрачности — тень, как раньше, на 75 %
+            shadow.setAlphaF(0.75)
         p.save()
         p.translate(offset, offset)
-        if outline > 0:
-            p.strokePath(path, QPen(shadow, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.fillPath(path, shadow)
+        if blur > 0:                                 # мягкая тень
+            shadow_image, shadow_rect = _soft_shadow(path, blur, outline, shadow)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(shadow_rect, shadow_image)
+        else:
+            # тень одним куском: обводка и буквы вместе, чтобы полупрозрачная тень не темнела там, где они перекрываются
+            silhouette = path
+            if outline > 0:
+                stroker = QPainterPathStroker()
+                stroker.setWidth(outline * 2)
+                stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+                stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                silhouette = stroker.createStroke(path).united(path)
+            p.fillPath(silhouette, shadow)
         p.restore()
+    fill = qcolor(style["color"])
     if outline > 0:
-        p.strokePath(path, pen)
-    p.fillPath(path, QColor(style["color"]))
+        if fill.alpha() < 255:
+            # буквы полупрозрачные: обводка только снаружи, иначе её внутренняя половина просвечивала бы сквозь буквы
+            p.save()
+            outside = QPainterPath()
+            outside.addRect(path.boundingRect().adjusted(-outline * 3, -outline * 3, outline * 3, outline * 3))
+            p.setClipPath(outside.subtracted(path), Qt.ClipOperation.IntersectClip)
+            p.strokePath(path, pen)
+            p.restore()
+        else:
+            p.strokePath(path, pen)
+    p.fillPath(path, fill)
     # Буквы, которых нет в выбранном шрифте (кириллица в латинском шрифте), Qt сам берёт из другого шрифта.
     # Цветные эмодзи контуром не нарисовать — их кладём поверх обычным текстом, тогда они остаются цветными.
     for i, line in enumerate(lines):
         for m in EMOJI.finditer(line):
             x = (width - widths[i]) / 2 + shift + fm.horizontalAdvance(line[:m.start()])
             p.setFont(font)
-            p.setPen(QColor(style["color"]))
+            p.setPen(fill)
             p.drawText(QPointF(x, top + i * line_h + fm.ascent()), m.group())
     p.restore()
     return bounds

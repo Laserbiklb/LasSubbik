@@ -42,6 +42,10 @@ def _color(value: str) -> tuple[str, int] | None:
     return f"#{r:02x}{g:02x}{b:02x}", round((255 - a) * 100 / 255)
 
 
+def _with_alpha(color: str, opacity: int) -> str:
+    return color if opacity >= 100 else f"{color}{round(max(0, opacity) * 255 / 100):02x}"
+
+
 def _alpha(value: str) -> int | None:
     v = value.strip().strip("&").lstrip("Hh").rstrip("&")
     try:
@@ -53,7 +57,8 @@ def _alpha(value: str) -> int | None:
 def _ass_color(color: str, opacity: int = 100) -> str:
     c = color.lstrip("#")
     r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
-    a = 255 - round(max(0, min(100, opacity)) * 255 / 100)
+    own = int(c[6:8], 16) / 255 if len(c) >= 8 else 1.0      # у цвета своя прозрачность (#rrggbbaa)
+    a = 255 - round(max(0, min(100, opacity)) * 255 / 100 * own)
     return f"&H{a:02X}{b:02X}{g:02X}{r:02X}"
 
 
@@ -180,16 +185,15 @@ def _style_from_row(row: dict, sx: float, sy: float) -> dict:
     for key, target in (("primarycolour", "color"), ("outlinecolour", "outline_color"), ("backcolour", "shadow_color")):
         parsed = _color(row.get(key, ""))
         if parsed:
-            st[target] = parsed[0]
-            if key == "primarycolour":
-                st["opacity"] = max(5, parsed[1])
+            # прозрачность ASS у каждого цвета своя — так же и у нас (#rrggbbaa)
+            st[target] = _with_alpha(parsed[0], parsed[1])
             if key == "outlinecolour":
                 st["_outline_alpha"] = parsed[1]
     st["letter_spacing"] = round(_num(row, "spacing") * sx, 1)
     st["rotation"] = int(round(-_num(row, "angle")))
     outline, shadow = _num(row, "outline", 2) * sy, _num(row, "shadow", 2) * sy
     if int(_num(row, "borderstyle", 1)) == 3:     # непрозрачная плашка под текстом
-        st.update(box=True, box_color=st["outline_color"], box_opacity=st.pop("_outline_alpha", 100),
+        st.update(box=True, box_color=st["outline_color"][:7], box_opacity=st.pop("_outline_alpha", 100),
                   box_pad=max(4, int(round(outline * 2 + 6))), outline_on=False, shadow=False)
     else:
         st.update(box=False, outline_on=outline > 0, outline=max(0, int(round(outline))),
@@ -221,7 +225,7 @@ def _apply_tags(style: dict, tags: str, sx: float, sy: float) -> tuple[dict, lis
             elif name == "fn" and v:
                 st["font"] = v
             elif name in ("c", "1c") and v:
-                st["color"] = (_color(v) or (st["color"], 0))[0]
+                st["color"] = (_color(v) or (st["color"], 0))[0] + st["color"][7:9]
             elif name == "3c" and v:
                 st["outline_color"] = (_color(v) or (st["outline_color"], 0))[0]
                 if st.get("box"):
@@ -231,7 +235,7 @@ def _apply_tags(style: dict, tags: str, sx: float, sy: float) -> tuple[dict, lis
             elif name in ("alpha", "1a") and v:
                 a = _alpha(v)
                 if a is not None:
-                    st["opacity"] = max(5, a)
+                    st["color"] = _with_alpha(st["color"][:7], a)
             elif name == "bord" and v:
                 w = float(v) * sy
                 st["outline_on"], st["outline"] = w > 0, int(round(w))
@@ -334,7 +338,8 @@ def _style_line(name: str, st: dict, ref_w: float) -> str:
         shadow = st.get("shadow_offset", 0) if st.get("shadow") else 0
     return ("Style: " + ",".join(str(v) for v in (
         name, st["font"], round(size), _ass_color(st["color"], opacity), _ass_color(st["color"], opacity), outline_color,
-        _ass_color(st.get("shadow_color", "#000000"), round(opacity * 0.75)), -1 if st["bold"] else 0,
+        _ass_color(st.get("shadow_color", "#000000"), round(opacity * (1 if len(st.get("shadow_color", "")) > 7 else 0.75))),
+        -1 if st["bold"] else 0,
         -1 if st["italic"] else 0, 0, 0, 100, 100, round(st.get("letter_spacing", 0), 1), -st.get("rotation", 0),
         border, round(outline, 1), round(shadow, 1), 2, round(ml), round(mr), round(st.get("margin", 60)), 1)))
 

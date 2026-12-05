@@ -100,6 +100,7 @@ DEFAULT_STYLE = {
     "font": "Arial", "size": 56, "bold": True, "italic": False, "color": "#ffffff",
     "outline_on": True, "outline": 4, "outline_color": "#000000",
     "shadow": True, "shadow_offset": 3, "shadow_color": "#000000",
+    "shadow_blur": 0,   # размытие тени: 0 — чёткая, больше — мягче
     "box": False, "box_color": "#000000", "box_opacity": 60,
     "box_pad": 20, "box_radius": 8,                 # поля вокруг текста и скругление углов фона
     "glow": False, "glow_color": "#ffffff", "glow_strength": 60, "glow_size": 18,   # сияние вокруг букв

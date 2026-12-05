@@ -271,6 +271,7 @@ class SubsPanel(QWidget):
         self.shadow = self._check("Тень", "shadow")
         self.shadow_offset = self._spin(0, 300, "shadow_offset", slider=(0, 40))
         self.shadow_color = self._color("Цвет тени", "shadow_color")
+        self.shadow_blur = self._spin(0, 300, "shadow_blur", slider=(0, 60))
         self.box = self._check("Фон", "box")
         self.box_opacity = self._spin(0, 100, "box_opacity", suffix=" %", slider=(0, 100))
         self.box_color = self._color("Цвет фона", "box_color")
@@ -330,6 +331,7 @@ class SubsPanel(QWidget):
         add(4, "Между строками", "line_spacing")
         add(0, self.outline_on, "outline", self.outline_color, to="edge")
         add(1, self.shadow, "shadow_offset", self.shadow_color, to="edge")
+        add(2, "   размытие", "shadow_blur", to="edge")
         add(0, self.box, "box_opacity", self.box_color, to="back")
         add(1, "   поля", "box_pad", to="back")
         add(2, "   скругление", "box_radius", to="back")
@@ -438,7 +440,7 @@ class SubsPanel(QWidget):
     # какие настройки принадлежат какой галочке: пока она выключена, они серые и не меняются
     EFFECTS = {
         "outline_on": ("outline", "outline_color"),
-        "shadow": ("shadow_offset", "shadow_color"),
+        "shadow": ("shadow_offset", "shadow_color", "shadow_blur"),
         "box": ("box_opacity", "box_color", "box_pad", "box_radius"),
         "glow": ("glow_strength", "glow_color", "glow_size"),
     }
@@ -574,9 +576,9 @@ class SubsPanel(QWidget):
         self.own_box.setEnabled(sub is not None)
         self.own_box.setChecked(sub is not None and sub.style is not None)
         self.font.setCurrentFont(QFont(s["font"]))
-        for key in ("size", "outline", "shadow_offset", "box_opacity", "box_pad", "box_radius", "glow_strength",
+        for key in ("size", "outline", "shadow_offset", "shadow_blur", "box_opacity", "box_pad", "box_radius", "glow_strength",
                     "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity"):
-            getattr(self, key).setValue(int(s[key]))
+            getattr(self, key).setValue(int(s.get(key, 0)))
         self.anim_ms.setValue(int(s.get("anim_ms", 250)))
         self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
         for key in ("bold", "italic", "outline_on", "shadow", "box", "glow"):
