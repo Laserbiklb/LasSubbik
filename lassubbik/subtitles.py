@@ -527,7 +527,7 @@ class SubtitleItem(QGraphicsItem):
     key_values: dict | None = None      # значения ключевых кадров для текущего момента (поверх стиля)
 
     def _style(self) -> dict:
-        style = self.style or self.project.style
+        style = {**self.project.style, **self.style} if self.style else self.project.style    # недостающее — из общего стиля
         return {**style, **self.key_values} if self.key_values else style
 
     def _unit(self) -> float:

@@ -417,6 +417,11 @@ class Project:
                   hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)))
             for t in d.get("tracks", [])
         ]
+        for track in self.tracks:              # своё оформление строки — всегда полный стиль (в 1.0.1 после ASS бывал неполный)
+            if track.kind == "subs":
+                for sub in track.clips:
+                    if sub.style:
+                        sub.style = {**self.style, **sub.style}
         self.time_shift = int(d.get("_shift", 0))
         self.fixed_duration = int(d.get("_duration", 0))
         if not any(t.kind == "video" for t in self.tracks):

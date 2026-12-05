@@ -2066,7 +2066,7 @@ class MainWindow(QMainWindow):
             new = []
             for start, end, text, st, keys in styled["cues"]:
                 own = {k: v for k, v in st.items() if base.get(k) != v} if keep_look else {}
-                sub = Sub(start, end - start, text, style=own or None)
+                sub = Sub(start, end - start, text, style={**base, **own} if own else None)    # своё оформление — полным стилем
                 if keep_look and keys:
                     for key in keys:
                         if key["t"] < 0:
