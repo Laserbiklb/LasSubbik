@@ -1,0 +1,577 @@
+"""Отрисовка субтитров. Одна функция рисует и в окне просмотра, и (позже) при экспорте."""
+from __future__ import annotations
+
+import math
+import re
+
+import numpy as np
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtWidgets import QGraphicsItem
+
+from .project import Project, animate
+
+REF_HEIGHT = 1080.0     # размеры в стиле заданы для кадра высотой 1080
+MAX_WIDTH = 0.86        # доля ширины кадра, которую может занять строка
+# эмодзи целиком: сам значок, модификаторы цвета кожи, вариант «цветной», склейки вроде 👨‍👩‍👧
+EMOJI = re.compile("(?:[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF]"
+                   "[\U0001F3FB-\U0001F3FF\uFE0F]*(?:\u200D[\U0001F000-\U0001FAFF\u2600-\u27BF][\U0001F3FB-\U0001F3FF\uFE0F]*)*)")
+
+
+def make_font(style: dict, scale: float) -> QFont:
+    font = QFont(style["font"])
+    font.setPixelSize(max(4, int(round(style["size"] * scale))))
+    font.setBold(bool(style["bold"]))
+    font.setItalic(bool(style["italic"]))
+    if style.get("letter_spacing", 0):
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, style["letter_spacing"] * scale)
+    return font
+
+
+def _greedy(words: list[str], fm: QFontMetricsF, max_width: float) -> list[list[str]]:
+    """Обычный перенос: слова в строку, пока влезают."""
+    current = [words[0]]
+    rows: list[list[str]] = [current]
+    for word in words[1:]:
+        if fm.horizontalAdvance(" ".join(current + [word])) <= max_width:
+            current.append(word)
+        else:
+            current = [word]
+            rows.append(current)
+    return rows
+
+
+def wrap_text(text: str, fm: QFontMetricsF, max_width: float) -> list[str]:
+    """Переносит по словам, а строки делает примерно равными по ширине — как в плеерах (libass, перенос по умолчанию):
+    вместо «длинная строка и одно слово под ней» получаются две-три ровные строки. Число строк от этого не растёт."""
+    lines: list[str] = []
+    for paragraph in text.split("\n"):
+        words = paragraph.split()
+        if not words:
+            continue
+        rows = _greedy(words, fm, max_width)
+        if len(rows) >= 2:
+            # самая узкая ширина, при которой строк столько же: ищем делением пополам
+            longest = max(fm.horizontalAdvance(w) for w in words)
+            lo, hi = longest, max_width
+            for _ in range(14):
+                mid = (lo + hi) / 2
+                if len(_greedy(words, fm, mid)) <= len(rows):
+                    hi = mid
+                else:
+                    lo = mid
+            balanced = _greedy(words, fm, hi)
+            if len(balanced) == len(rows):
+                rows = balanced
+            if len(rows) == 2:                      # две строки: если рядом есть место после запятой или точки — рвём там
+                widest = max(fm.horizontalAdvance(" ".join(r)) for r in rows)
+                options = []
+                for k in range(1, len(words)):
+                    left, right = fm.horizontalAdvance(" ".join(words[:k])), fm.horizontalAdvance(" ".join(words[k:]))
+                    if max(left, right) <= min(max_width, widest * 1.15) and words[k - 1][-1] in ",.!?:;…—":
+                        options.append((max(left, right), k))
+                if options:
+                    k = min(options)[1]
+                    rows = [words[:k], words[k:]]
+        lines += [" ".join(r) for r in rows]
+    return lines
+
+
+def _box_blur(a: np.ndarray, radius: int, axis: int) -> np.ndarray:
+    pad = [(0, 0), (0, 0)]
+    pad[axis] = (radius + 1, radius)
+    c = np.cumsum(np.pad(a, pad), axis=axis, dtype=np.float32)
+    n = a.shape[axis]
+    window = 2 * radius + 1
+    if axis == 0:
+        return (c[window:window + n] - c[:n]) / window
+    return (c[:, window:window + n] - c[:, :n]) / window
+
+
+def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, strength: float) -> tuple[QImage, QRectF]:
+    """Сияние: силуэт букв рисуется в уменьшенном виде, размывается и растягивается обратно.
+
+    Размытие маленькой картинки занимает миллисекунды, а после растяжения выглядит так же мягко.
+    """
+    margin = reach * 2.2 + outline + 2
+    rect = path.boundingRect().adjusted(-margin, -margin, margin, margin)
+    k = max(1.0, reach / 5.0)                       # во сколько раз уменьшаем
+    w, h = max(4, math.ceil(rect.width() / k)), max(4, math.ceil(rect.height() / k))
+    mask = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    mask.fill(0)
+    mp = QPainter(mask)
+    mp.setRenderHint(QPainter.RenderHint.Antialiasing)
+    mp.scale(w / rect.width(), h / rect.height())
+    mp.translate(-rect.topLeft())
+    white = QColor("#ffffff")
+    mp.fillPath(path, white)
+    if outline > 0:
+        mp.strokePath(path, QPen(white, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    mp.end()
+    alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
+    radius = max(1, int(round(reach / k * 0.55)))
+    for _ in range(3):                              # три прохода простого размытия дают мягкое пятно
+        alpha = _box_blur(_box_blur(alpha, radius, 0), radius, 1)
+    alpha = np.clip(alpha * (0.6 + strength * 2.6), 0.0, 1.0) * min(1.0, 0.25 + strength)
+    out = np.empty((h, w, 4), dtype=np.uint8)       # порядок B, G, R, A; цвет умножен на A
+    out[..., 0] = np.round(color.blue() * alpha)
+    out[..., 1] = np.round(color.green() * alpha)
+    out[..., 2] = np.round(color.red() * alpha)
+    out[..., 3] = np.round(255 * alpha)
+    image = QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+    return image, rect
+
+
+CORNER_INSET = 34      # отступ водяного знака от краёв кадра (в размерах для высоты 1080)
+
+
+def corner_position(text: str, style: dict, width: float, height: float, corner: int) -> dict:
+    """Положение надписи в углу кадра. corner: 0 — справа внизу, 1 — слева внизу, 2 — слева вверху, 3 — справа вверху."""
+    fm = QFontMetricsF(make_font(style, 1.0))
+    lines = wrap_text(text, fm, width / height * REF_HEIGHT * MAX_WIDTH) or [text]
+    text_w = max(fm.horizontalAdvance(line) for line in lines)
+    text_h = fm.lineSpacing() * len(lines)
+    half = width / height * REF_HEIGHT / 2 - CORNER_INSET - text_w / 2
+    right = corner in (0, 3)
+    bottom = corner in (0, 1)
+    return {"offset_x": int(round(half if right else -half)),
+            "margin": int(round(CORNER_INSET if bottom else REF_HEIGHT - CORNER_INSET - text_h))}
+
+
+def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRectF:
+    """Рисунок от руки: штрихи с толщиной по нажиму пера. Возвращает занятый прямоугольник."""
+    unit = height / REF_HEIGHT
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    bounds = QRectF()
+    for stroke in strokes:
+        pts = stroke.get("points") or []
+        if not pts:
+            continue
+        colour = QColor(stroke.get("color", "#000000"))
+        size = max(0.5, float(stroke.get("size", 8)) * unit)
+
+        def thick(pressure: float) -> float:
+            return max(0.6, size * (0.25 + 0.75 * max(0.0, min(1.0, pressure))))
+
+        def pen(w: float) -> QPen:
+            return QPen(colour, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+
+        if len(pts) == 1:
+            p.setPen(pen(thick(pts[0][2])))
+            p.drawPoint(QPointF(pts[0][0] * width, pts[0][1] * height))
+        for a, b in zip(pts, pts[1:]):
+            p.setPen(pen(thick((a[2] + b[2]) / 2)))
+            p.drawLine(QPointF(a[0] * width, a[1] * height), QPointF(b[0] * width, b[1] * height))
+        xs, ys = [q[0] * width for q in pts], [q[1] * height for q in pts]
+        bounds = bounds.united(QRectF(min(xs) - size, min(ys) - size, max(xs) - min(xs) + 2 * size, max(ys) - min(ys) + 2 * size))
+    p.restore()
+    return bounds
+
+
+def _layout(text: str, style: dict, width: float, height: float):
+    """Раскладка текста по строкам: шрифт, строки, их ширины и место на кадре. None, если рисовать нечего."""
+    scale = height / REF_HEIGHT
+    font = make_font(style, scale)
+    fm = QFontMetricsF(font)
+    lines = wrap_text(text, fm, width * MAX_WIDTH)
+    if not lines:
+        return None
+    line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
+    block_h = line_h * (len(lines) - 1) + fm.lineSpacing()
+    top = height - style["margin"] * scale - block_h
+    widths = [fm.horizontalAdvance(line) for line in lines]
+    shift = style.get("offset_x", 0) * scale
+    bounds = QRectF((width - max(widths)) / 2 + shift, top, max(widths), block_h)
+    return font, fm, lines, widths, line_h, top, shift, bounds
+
+
+def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | None:
+    """Область кадра, которую надпись может закрасить: текст с обводкой, тенью, сиянием, фоном, поворотом и анимацией."""
+    if "strokes" in style or "mask" in style:
+        return QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height)
+    if not text.strip():
+        return None
+    placed = _layout(text, style, width, height)
+    if placed is None:
+        return None
+    scale = height / REF_HEIGHT
+    bounds = placed[-1]
+    pad = 6 * scale + style.get("outline", 0) * scale
+    if style.get("shadow"):
+        pad += style.get("shadow_offset", 0) * scale
+    if style.get("glow"):
+        pad += style.get("glow_size", 0) * scale * 3
+    box_pad = style.get("box_pad", 20) * scale if style.get("box") else 0
+    rect = bounds.adjusted(-pad - box_pad, -pad - box_pad, pad + box_pad, pad + box_pad)
+    grow = max(1.0, float(style.get("_scale", 1)))
+    if style.get("rotation", 0) or grow != 1:              # поворот и увеличение: берём круг, в который надпись влезает при любом угле
+        reach = math.hypot(rect.width(), rect.height()) / 2 * grow
+        c = bounds.center()
+        rect = QRectF(c.x() - reach, c.y() - reach, reach * 2, reach * 2)
+    if style.get("_dy"):
+        rect = rect.translated(0, style["_dy"] * scale).united(rect)
+    return rect
+
+
+class PaintCache:
+    """Нарисованные надписи, сохранённые картинками.
+
+    Окно просмотра перерисовывается постоянно — при каждом движении мыши, кадре, сдвиге соседнего объекта.
+    Пока текст и стиль те же, заново рисовать буквы с обводкой и тенью незачем: выводится готовая картинка.
+    Положение надписи в отпечаток не входит: когда текст двигают мышью или ползунком, та же картинка
+    просто выводится в новом месте."""
+
+    KEEP = 8                                     # столько последних надписей помним (ходим мышью по таймлайну туда-сюда)
+    PLACE = ("margin", "offset_x")
+
+    def __init__(self) -> None:
+        self.items: dict = {}
+
+    def draw(self, painter: QPainter, text: str, style: dict, width: float, height: float, extra=None) -> QRectF:
+        device = painter.device()
+        zoom = abs(painter.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
+        zoom = round(max(0.05, min(2.0, zoom)), 6)         # картинка хранится в размере экрана, а не кадра 4K
+        fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
+        if fixed:
+            key, bounds = (extra, width, height, zoom), QRectF()
+        else:
+            if not text.strip():
+                return QRectF()
+            placed = _layout(text, style, width, height)
+            if placed is None:
+                return QRectF()
+            bounds = placed[-1]
+            look = repr(sorted((k, v) for k, v in style.items() if k not in self.PLACE))
+            key = (text, look, width, height, zoom)
+        entry = self.items.pop(key, None)
+        if entry is None:
+            ink = ink_rect(text, style, width, height)
+            if ink is None:
+                return QRectF()
+            iw, ih = int(math.ceil(ink.width() * zoom)) + 2, int(math.ceil(ink.height() * zoom)) + 2
+            if iw < 1 or ih < 1 or iw * ih > 36_000_000:    # слишком большая картинка — рисуем напрямую, без запоминания
+                return draw_subtitle(painter, text, style, width, height)
+            image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            ink.moveTo(math.floor(ink.left() * zoom) / zoom, math.floor(ink.top() * zoom) / zoom)     # начало — на целом пикселе
+            q = QPainter(image)
+            q.scale(zoom, zoom)
+            q.translate(-ink.left(), -ink.top())
+            drawn = draw_subtitle(q, text, style, width, height)
+            q.end()
+            origin = QPointF(0, 0) if fixed else bounds.topLeft()
+            # запоминаем картинку и её место относительно левого верхнего угла текста
+            entry = (image, QRectF(ink.left() - origin.x(), ink.top() - origin.y(), iw / zoom, ih / zoom), drawn if fixed else None)
+        self.items[key] = entry                             # свежая запись — в конец; лишние старые выбрасываем
+        while len(self.items) > self.KEEP:
+            self.items.pop(next(iter(self.items)))
+        image, rel, drawn = entry
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        target = rel if fixed else rel.translated(bounds.topLeft())
+        # ставим картинку ровно по пикселям экрана: при дробном сдвиге буквы слегка размывались бы
+        t = painter.deviceTransform()
+        ratio = device.devicePixelRatioF() if device is not None else 1.0
+        sx, sy = t.m11() * ratio, t.m22() * ratio
+        if sx > 0 and sy > 0 and not t.m12() and not t.m21():
+            px, py = round(target.left() * sx + t.dx() * ratio), round(target.top() * sy + t.dy() * ratio)
+            target.moveTo((px - t.dx() * ratio) / sx, (py - t.dy() * ratio) / sy)
+        painter.drawImage(target, image)
+        painter.restore()
+        return drawn if fixed else bounds
+
+
+def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: float) -> QRectF:
+    """Рисует субтитр и возвращает прямоугольник, который он занял (пустой, если рисовать нечего)."""
+    if "strokes" in style:               # это не текст, а рисунок от руки
+        return draw_strokes(p, style["strokes"], width, height)
+    if "mask" in style:                  # маска с заливкой цветом
+        from .masks import paint_color_mask
+        return paint_color_mask(p, style["mask"], width, height)
+    if not text.strip():
+        return QRectF()
+    opacity = max(0, min(100, style.get("opacity", 100)))
+    if opacity < 100:
+        # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью —
+        # иначе обводка просвечивала бы сквозь буквы
+        solid = {**style, "opacity": 100}
+        ink = ink_rect(text, solid, width, height)       # слой нужен только под самой надписью: на 4K весь кадр — это 33 МБ
+        if ink is None:
+            return QRectF()
+        ink = ink.intersected(QRectF(-width, -height, 3 * width, 3 * height)).toAlignedRect()
+        if ink.width() < 1 or ink.height() < 1:
+            return QRectF()
+        layer = QImage(ink.width(), ink.height(), QImage.Format.Format_ARGB32_Premultiplied)
+        layer.fill(Qt.GlobalColor.transparent)
+        layer_painter = QPainter(layer)
+        layer_painter.translate(-ink.left(), -ink.top())
+        bounds = draw_subtitle(layer_painter, text, solid, width, height)
+        layer_painter.end()
+        p.save()
+        p.setOpacity(opacity / 100.0)
+        p.drawImage(ink.left(), ink.top(), layer)
+        p.restore()
+        return bounds
+    scale = height / REF_HEIGHT
+    placed = _layout(text, style, width, height)
+    if placed is None:
+        return QRectF()
+    font, fm, lines, widths, line_h, top, shift, bounds = placed
+
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if style.get("_dy"):                        # анимация: выезд снизу
+        p.translate(0, style["_dy"] * scale)
+    if style.get("_scale", 1) != 1:             # анимация: увеличение от середины надписи
+        center = bounds.center()
+        p.translate(center)
+        p.scale(style["_scale"], style["_scale"])
+        p.translate(-center)
+    angle = style.get("rotation", 0)
+    if angle:
+        center = bounds.center()
+        p.translate(center)
+        p.rotate(angle)
+        p.translate(-center)
+
+    if style["box"]:
+        pad_x = style.get("box_pad", 20) * scale
+        pad_y = pad_x * 0.45
+        radius = style.get("box_radius", 8) * scale
+        box = bounds.adjusted(-pad_x, -pad_y, pad_x, pad_y)
+        color = QColor(style["box_color"])
+        color.setAlphaF(max(0.0, min(1.0, style["box_opacity"] / 100.0)))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawRoundedRect(box, radius, radius)
+
+    path = QPainterPath()
+    for i, line in enumerate(lines):
+        x0, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
+        if not EMOJI.search(line):
+            path.addText(QPointF(x0, base), font, line)
+            continue
+        # эмодзи в контур не попадают (их рисуем отдельно, цветными), остальной текст — кусками на своих местах
+        last = 0
+        for m in list(EMOJI.finditer(line)) + [None]:
+            end = m.start() if m else len(line)
+            if line[last:end]:
+                path.addText(QPointF(x0 + fm.horizontalAdvance(line[:last]), base), font, line[last:end])
+            last = m.end() if m else last
+
+    outline = style["outline"] * scale if style.get("outline_on", True) else 0.0
+    if style.get("glow") and style.get("glow_strength", 0) > 0 and style.get("glow_size", 0) > 0:
+        glow_image, glow_rect = _glow(path, style["glow_size"] * scale, outline,
+                                      QColor(style.get("glow_color", "#ffffff")), style["glow_strength"] / 100.0)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(glow_rect, glow_image)
+    pen = QPen(QColor(style["outline_color"]), outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    if style["shadow"] and style["shadow_offset"] > 0:
+        offset = style["shadow_offset"] * scale
+        shadow = QColor(style["shadow_color"])
+        shadow.setAlphaF(0.75)
+        p.save()
+        p.translate(offset, offset)
+        if outline > 0:
+            p.strokePath(path, QPen(shadow, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.fillPath(path, shadow)
+        p.restore()
+    if outline > 0:
+        p.strokePath(path, pen)
+    p.fillPath(path, QColor(style["color"]))
+    # Буквы, которых нет в выбранном шрифте (кириллица в латинском шрифте), Qt сам берёт из другого шрифта.
+    # Цветные эмодзи контуром не нарисовать — их кладём поверх обычным текстом, тогда они остаются цветными.
+    for i, line in enumerate(lines):
+        for m in EMOJI.finditer(line):
+            x = (width - widths[i]) / 2 + shift + fm.horizontalAdvance(line[:m.start()])
+            p.setFont(font)
+            p.setPen(QColor(style["color"]))
+            p.drawText(QPointF(x, top + i * line_h + fm.ascent()), m.group())
+    p.restore()
+    return bounds
+
+
+class SubtitleItem(QGraphicsItem):
+    """Слой субтитров поверх видео. Текст можно тащить мышью, за углы — менять размер, за кружок сверху — вращать."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+        self.text = ""
+        self.style: dict | None = None        # стиль показанной строки (общий или её собственный)
+        self.text_rect = QRectF()
+        self.on_press = self.on_edit = self.on_release = None   # обработчики задаёт главное окно
+        self._mode: str | None = None
+        self._hover = False
+        self._press = QPointF()
+        self._orig: dict = {}
+        self.setZValue(100)
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setAcceptHoverEvents(True)
+
+    # ---------- геометрия ----------
+    key_values: dict | None = None      # значения ключевых кадров для текущего момента (поверх стиля)
+
+    def _style(self) -> dict:
+        style = self.style or self.project.style
+        return {**style, **self.key_values} if self.key_values else style
+
+    def _unit(self) -> float:
+        return self.project.height / REF_HEIGHT
+
+    def _frame(self) -> QRectF:
+        pad = 10 * self._unit()
+        return self.text_rect.adjusted(-pad, -pad, pad, pad)
+
+    def _knob(self) -> QPointF:
+        frame = self._frame()
+        return QPointF(frame.center().x(), frame.top() - 42 * self._unit())
+
+    def _rotation(self) -> QTransform:
+        c = self.text_rect.center()
+        return QTransform().translate(c.x(), c.y()).rotate(self._style().get("rotation", 0)).translate(-c.x(), -c.y())
+
+    def _hit(self, pos: QPointF) -> str | None:
+        """Что под мышью: угол (размер), кружок (поворот) или сам текст (перенос)."""
+        if self.text_rect.isEmpty():
+            return None
+        inverse, ok = self._rotation().inverted()
+        local = inverse.map(pos) if ok else pos
+        frame, grab = self._frame(), 16 * self._unit()
+        knob = self._knob()
+        if abs(local.x() - knob.x()) <= grab and abs(local.y() - knob.y()) <= grab:
+            return "rotate"
+        for corner in (frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()):
+            if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
+                return "scale"
+        return "move" if frame.contains(local) else None
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(0, 0, self.project.width, self.project.height)
+
+    def shape(self) -> QPainterPath:
+        """Мышь «видит» только текст с рамкой и ручками, остальной кадр прозрачен для щелчков."""
+        path = QPainterPath()
+        if not self.text_rect.isEmpty():
+            grab = 16 * self._unit()
+            frame, knob = self._frame(), self._knob()
+            path.addRect(frame.adjusted(-grab, -grab, grab, grab))
+            path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, frame.top() - knob.y() + grab))
+            path = self._rotation().map(path)
+        return path
+
+    anim: tuple | None = None           # (мс от начала субтитра, его длительность), пока идёт проигрывание
+    anim_override: dict | None = None   # показ анимации из панели: какую и с какой длительностью, не меняя стиль
+
+    def set_text(self, text: str, style: dict | None = None) -> None:
+        self.text, self.style = text, style
+        if not text and not self.text_rect.isEmpty():
+            self.prepareGeometryChange()
+            self.text_rect = QRectF()
+        self.update()
+
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        style = self._style()
+        if self.anim:                          # анимация видна при проигрывании и при её показе из панели
+            style = animate({**style, **self.anim_override} if self.anim_override else style, *self.anim)
+        if getattr(self, "_cache", None) is None:
+            self._cache = PaintCache()
+        rect = self._cache.draw(painter, self.text, style, self.project.width, self.project.height)
+        if rect != self.text_rect:
+            self.prepareGeometryChange()
+            self.text_rect = rect
+        if rect.isEmpty() or not (self._hover or self._mode):
+            return
+        unit = self._unit()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setTransform(self._rotation(), True)
+        frame, knob = self._frame(), self._knob()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor("#5b8be0"), 2 * unit))
+        painter.drawRect(frame)
+        painter.drawLine(QPointF(frame.center().x(), frame.top()), knob)
+        painter.setBrush(QColor("#ffffff"))
+        size = 7 * unit
+        for corner in (frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()):
+            painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
+        painter.drawEllipse(knob, size * 1.2, size * 1.2)
+        painter.restore()
+
+    # ---------- мышь ----------
+    def hoverEnterEvent(self, _e) -> None:
+        self._hover = True
+        self.update()
+
+    on_double = None                    # двойной щелчок по тексту: правка прямо на видео
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        self._mode = None
+        if self.on_double:
+            self.on_double()
+        e.accept()
+
+    def hoverMoveEvent(self, e) -> None:
+        hit = self._hit(e.pos())
+        self.setCursor({"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor}.get(
+            hit, Qt.CursorShape.SizeAllCursor))
+
+    def hoverLeaveEvent(self, _e) -> None:
+        self._hover = False
+        self.update()
+
+    def mousePressEvent(self, e) -> None:
+        self._mode = self._hit(e.pos()) or "move"
+        self._press = e.scenePos()
+        style = self._style()
+        self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
+                      "rotation": style.get("rotation", 0), "center": self.text_rect.center()}
+        if self.on_press:
+            self.on_press()
+        e.accept()
+
+    def mouseMoveEvent(self, e) -> None:
+        if not self._mode or not self.on_edit:
+            return
+        pos, o, unit = e.scenePos(), self._orig, self._unit()
+        shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if self._mode == "move":
+            delta = pos - self._press
+            dx, dy = delta.x(), delta.y()
+            if shift:                                   # с Shift — только по одной оси, той, куда тянут сильнее
+                dx, dy = (dx, 0.0) if abs(dx) >= abs(dy) else (0.0, dy)
+            self.on_edit({"offset_x": int(round(o["offset_x"] + dx / unit)),
+                          "margin": int(round(o["margin"] - dy / unit))})
+        elif self._mode == "scale":
+            c = o["center"]
+            before = math.hypot(self._press.x() - c.x(), self._press.y() - c.y()) or 1.0
+            now = math.hypot(pos.x() - c.x(), pos.y() - c.y())
+            self.on_edit({"size": int(max(8, min(300, round(o["size"] * now / before))))})
+        else:
+            c = o["center"]
+            start = math.degrees(math.atan2(self._press.y() - c.y(), self._press.x() - c.x()))
+            angle = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x()))
+            value = (o["rotation"] + angle - start + 180) % 360 - 180
+            if shift:                           # с Shift — шагами по 15°, как в графических редакторах
+                value = round(value / 15) * 15
+            elif abs(value) < 3:                # рядом с нулём прилипает к ровному положению
+                value = 0
+            self.on_edit({"rotation": int(round(value))})
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self._mode = None
+        if self.on_release:
+            self.on_release()
+        self.update()
+
+
+def to_srt(subs) -> str:
+    def stamp(ms: int) -> str:
+        s, ms = divmod(int(ms), 1000)
+        m, s = divmod(s, 60)
+        h, m = divmod(m, 60)
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    return "\n".join(f"{i}\n{stamp(s.start)} --> {stamp(s.end)}\n{s.text}\n" for i, s in enumerate(subs, 1))

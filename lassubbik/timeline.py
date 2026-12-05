@@ -1,0 +1,1060 @@
+"""Таймлайн: линейка, дорожки, клипы, курсор воспроизведения.
+
+Alt + колёсико — прокрутка, Ctrl + колёсико — масштаб,
+V — курсор (выделение, перенос, подрезка краёв), C — обрезка (разрез клипа).
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import replace
+
+import numpy as np
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import QGridLayout, QMenu, QScrollBar, QWidget
+
+from .audio import PEAK_MS, AudioCache
+from .thumbs import Thumbs
+from .project import MIN_CLIP_MS, Project, _new_id, fmt_time
+
+HEADER_W = 140
+RULER_H = 26
+TRACK_H = 54
+EDGE_PX = 7
+SNAP_PX = 12
+MIN_PPS, MAX_PPS = 1.0, 8000.0      # при самом крупном масштабе на экране видны отдельные сотые доли секунды
+RULER_STEPS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600)
+
+C_BG = QColor("#16161a")
+C_TRACK_A = QColor("#18181c")
+C_TRACK_B = QColor("#1a1a1f")
+C_HEADER = QColor("#1c1c21")
+C_LINE = QColor("#2a2a31")
+C_TEXT = QColor("#d6d6de")
+C_DIM = QColor("#6f6f7a")
+C_CLIP = QColor("#3b5b8f")
+C_CLIP_SEL = QColor("#5b8be0")
+C_AUDIO = QColor("#256f5c")
+C_AUDIO_SEL = QColor("#35a386")
+C_WAVE = QColor("#a9f0dc")
+C_MASK = QColor("#9a5a1e")
+C_MASK_SEL = QColor("#d98a35")
+C_DRAW = QColor("#1f7f86")
+C_DRAW_SEL = QColor("#35b5be")
+C_SUB = QColor("#6a4c93")
+C_SUB_SEL = QColor("#9b6fd6")
+C_PLAYHEAD = QColor("#ff4d5e")
+C_MARKER = QColor("#ffd166")
+MARKER_PX = 7
+
+
+class Timeline(QWidget):
+    seekRequested = Signal(int)
+    aboutToChange = Signal()     # перед правкой — чтобы сохранить шаг для отмены
+    changed = Signal()           # после правки
+    viewChanged = Signal()       # масштаб или прокрутка
+    selectionChanged = Signal(object)   # id выделенного клипа или субтитра
+    activated = Signal(str)             # двойной щелчок
+    message = Signal(str)               # короткая подсказка в строку состояния
+    addTrackRequested = Signal()        # «+ Дорожка» в углу над названиями дорожек
+    hoverTime = Signal(object)          # время под мышью (или None) — для просмотра без сдвига курсора
+
+    def __init__(self, project: Project, cache: AudioCache | None = None) -> None:
+        super().__init__()
+        self.project = project
+        self.cache = cache
+        self.pps = 60.0          # пикселей на секунду
+        self.scroll = 0.0        # прокрутка, пиксели
+        self.playhead = 0
+        self.tool = "select"
+        self._corner: str | None = None        # кнопка в углу под мышью
+        self.cache_ranges: list[tuple[int, int, str]] = []     # фоновый рендер: какие куски ролика уже готовы
+        self.selected: str | None = None      # основной выделенный клип (его видит панель субтитров)
+        self.multi: set[str] = set()          # все выделенные клипы, если их несколько
+        self._band: QRectF | None = None      # рамка выделения мышью
+        self._snap_line: int | None = None    # время, к которому сейчас прицепился перетаскиваемый край
+        self.thumbs = Thumbs()                # кадры для видеоклипов считаются в фоне
+        self.thumbs.ready.connect(self.update)
+        self.vscroll = 0.0                    # прокрутка дорожек по вертикали, пиксели
+        self._seek_x = 0.0                    # где мышь, пока тянут курсор времени
+        self._edge_timer = QTimer(self)       # курсор утащили за край окна — таймлайн едет следом
+        self._edge_timer.setInterval(30)
+        self._edge_timer.timeout.connect(self._edge_tick)
+        self.snap_on = True                   # «магнит»: края клипов и курсор цепляются за соседей
+        self.selected_marker: int | None = None
+        self.clipboard: tuple | None = None   # (вид дорожки, копия клипа, номер исходной дорожки)
+        self._drag: dict | None = None
+        self._hover_x: int | None = None
+        self._ghost_x: float | None = None    # «призрачный» курсор, который ходит за мышью
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.sync_height()
+
+    # ---------- геометрия ----------
+    VISIBLE_TRACKS = 4       # больше дорожек — таймлайн не растёт, а прокручивается колёсиком
+
+    def sync_height(self) -> None:
+        self.setMinimumHeight(RULER_H + TRACK_H * min(self.VISIBLE_TRACKS, max(2, len(self.project.tracks))) + 4)
+        self.set_vscroll(self.vscroll)
+        self.update()
+
+    def max_vscroll(self) -> float:
+        return max(0.0, TRACK_H * len(self.project.tracks) + 4 - (self.height() - RULER_H))
+
+    def set_vscroll(self, value: float) -> None:
+        value = max(0.0, min(float(value), self.max_vscroll()))
+        if value != self.vscroll:
+            self.vscroll = value
+            self.update()
+        self.viewChanged.emit()
+
+    def _ty(self, ti: int) -> float:
+        """Верх дорожки на экране (с учётом прокрутки по вертикали)."""
+        return RULER_H + ti * TRACK_H - self.vscroll
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.set_vscroll(self.vscroll)
+
+    def x_of(self, t: float) -> float:
+        return HEADER_W + t / 1000.0 * self.pps - self.scroll
+
+    def t_of(self, x: float) -> int:
+        return max(0, int(round((x - HEADER_W + self.scroll) / self.pps * 1000.0)))
+
+    def track_at(self, y: float) -> int | None:
+        i = int((y - RULER_H + self.vscroll) // TRACK_H)
+        return i if y >= RULER_H and 0 <= i < len(self.project.tracks) else None
+
+    def clip_rect(self, ti: int, clip) -> QRectF:
+        x0, x1 = self.x_of(clip.start), self.x_of(clip.end)
+        return QRectF(x0, self._ty(ti) + 5, max(2.0, x1 - x0), TRACK_H - 10)
+
+    def clip_at(self, x: float, y: float):
+        ti = self.track_at(y)
+        if ti is None or x < HEADER_W:
+            return None
+        if self.project.tracks[ti].locked:      # заблокированную дорожку мышь не трогает
+            return None
+        for clip in self.project.tracks[ti].clips:
+            if self.clip_rect(ti, clip).contains(x, y):
+                return ti, clip
+        return None
+
+    def header_button(self, x: float, y: float) -> tuple[int, str] | None:
+        """Кнопка в названии дорожки под мышью: (номер дорожки, "hidden" | "locked")."""
+        ti = self.track_at(y)
+        if ti is None or x >= HEADER_W:
+            return None
+        if HEADER_W - 44 <= x < HEADER_W - 24:
+            return ti, "hidden"
+        if HEADER_W - 24 <= x < HEADER_W - 4:
+            return ti, "locked"
+        return None
+
+    def content_width(self) -> float:
+        return self.project.duration / 1000.0 * self.pps
+
+    def max_scroll(self) -> float:
+        visible = max(50, self.width() - HEADER_W)
+        return max(0.0, self.content_width() - visible * 0.5)
+
+    # ---------- внешнее управление ----------
+    def set_tool(self, tool: str) -> None:
+        self.tool = tool
+        self._hover_x = None
+        self.setCursor(Qt.CursorShape.SplitHCursor if tool == "razor" else Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    def set_playhead(self, t: int, follow: bool = False) -> None:
+        self.playhead = t
+        if follow and self._drag is None:       # пока курсор тянут мышью, таймлайн двигает прокрутка у края окна
+            x = self.x_of(t)
+            visible = self.width() - HEADER_W
+            if x > self.width() - 30:           # ушёл за правый край — листаем вперёд, курсор оказывается слева
+                self.set_scroll(t / 1000.0 * self.pps - visible * 0.1)
+            elif x < HEADER_W:                  # ушёл за левый край — листаем назад, курсор оказывается справа
+                self.set_scroll(t / 1000.0 * self.pps - visible * 0.9)
+        self.update()
+
+    def set_scroll(self, value: float) -> None:
+        value = max(0.0, min(value, self.max_scroll()))
+        if value != self.scroll:
+            self.scroll = value
+            self.viewChanged.emit()
+            self.update()
+
+    def zoom(self, factor: float, anchor_x: float) -> None:
+        t = (anchor_x - HEADER_W + self.scroll) / self.pps
+        self.pps = max(MIN_PPS, min(MAX_PPS, self.pps * factor))
+        self.scroll = max(0.0, min(t * self.pps - (anchor_x - HEADER_W), self.max_scroll()))
+        self.viewChanged.emit()
+        self.update()
+
+    def zoom_to_fit(self) -> None:
+        if self.project.duration > 0:
+            self.pps = max(MIN_PPS, min(MAX_PPS, (self.width() - HEADER_W - 40) / (self.project.duration / 1000.0)))
+            self.scroll = 0.0
+            self.viewChanged.emit()
+            self.update()
+
+    # ---------- маркеры ----------
+    def marker_at(self, x: float, y: float) -> int | None:
+        if y > RULER_H or x < HEADER_W:
+            return None
+        near = [m for m in self.project.markers if abs(self.x_of(m) - x) <= MARKER_PX]
+        return min(near, key=lambda m: abs(self.x_of(m) - x)) if near else None
+
+    def add_marker(self, t: int | None = None) -> None:
+        t = self.playhead if t is None else t
+        if t not in self.project.markers:
+            self.aboutToChange.emit()
+            self.project.add_marker(t)
+            self.selected_marker = t
+            self.changed.emit()
+            self.update()
+
+    def delete_marker(self, t: int) -> None:
+        if t in self.project.markers:
+            self.aboutToChange.emit()
+            self.project.markers.remove(t)
+            self.selected_marker = None
+            self.changed.emit()
+            self.update()
+
+    # ---------- копирование ----------
+    # ---------- выделение нескольких клипов ----------
+    def group(self) -> dict:
+        """Все выделенные клипы вместе со сцепленными с ними: {id: (номер дорожки, клип)}."""
+        out: dict = {}
+        for cid in set(self.multi) | ({self.selected} if self.selected else set()):
+            found = self.project.find(cid)
+            if found:
+                out[cid] = found
+                other = self.project.partner(found[1])
+                if other:
+                    out[other[1].id] = other
+        return out
+
+    def select_all(self) -> None:
+        ids = [c.id for t in self.project.tracks for c in t.clips]
+        self.multi = set(ids)
+        self.select(ids[0] if ids else None, keep_multi=True)
+        self.update()
+
+    def _group_fits(self, group: dict, starts: dict) -> bool:
+        """Можно ли поставить все клипы группы на новые места, не наехав на чужие клипы."""
+        for cid, (ti, clip) in group.items():
+            start = starts[cid]
+            if start < 0:
+                return False
+            end = start + clip.duration
+            if any(c.id not in group and start < c.end and end > c.start for c in self.project.tracks[ti].clips):
+                return False
+        return True
+
+    def copy_selected(self) -> bool:
+        group = self.group()
+        if not group:
+            return False
+        items = [(self.project.tracks[ti].kind, replace(clip), ti) for ti, clip in group.values()]
+        items.sort(key=lambda it: (it[1].start, it[2]))
+        self.clipboard = (min(it[1].start for it in items), items)
+        count = len(items)
+        self.message.emit(f"Скопировано клипов: {count}. Ctrl+V вставит на место курсора воспроизведения.")
+        return True
+
+    def cut_selected(self) -> None:
+        if self.copy_selected():
+            self.delete_selected()
+
+    def paste(self, t: int | None = None) -> None:
+        if not self.clipboard:
+            return
+        base, items = self.clipboard
+        at = self.playhead if t is None else t
+        tracks = self.project.tracks
+        self.aboutToChange.emit()
+        links: dict[str, str] = {}              # сцепленные пары остаются сцепленными, но уже между собой
+        new_ids = []
+        for kind, data, origin in items:
+            start = max(0, at + (data.start - base))
+            # если место занято на всех дорожках этого вида — появится новая (так субтитр ложится поверх другого)
+            prefer = origin if 0 <= origin < len(tracks) and tracks[origin].kind == kind else None
+            ti = self.project.track_for(kind, start, data.duration, prefer)
+            clip = replace(copy.deepcopy(data), id=_new_id(), start=start)      # копия не должна делить с оригиналом ключи и штрихи
+            if getattr(clip, "link", ""):
+                clip.link = links.setdefault(clip.link, _new_id())
+            self.project.add_clip(ti, clip)
+            new_ids.append(clip.id)
+        for link in links.values():             # если пара скопирована наполовину, сцепка не нужна
+            members = [c for tr in tracks for c in tr.clips if getattr(c, "link", "") == link]
+            if len(members) < 2:
+                for c in members:
+                    c.link = ""
+        self.multi = set(new_ids)
+        self.select(new_ids[0], keep_multi=True)
+        self.sync_height()
+        self.changed.emit()
+
+    def unlink_selected(self) -> None:
+        found = self.project.find(self.selected)
+        if found and self.project.partner(found[1]):
+            self.aboutToChange.emit()
+            self.project.unlink(self.selected)
+            self.changed.emit()
+            self.update()
+
+    def add_track(self, kind: str) -> None:
+        self.aboutToChange.emit()
+        self.project.add_track(kind)
+        self.sync_height()
+        self.changed.emit()
+
+    def remove_track(self, ti: int) -> None:
+        if self.project.can_remove_track(ti):
+            self.aboutToChange.emit()
+            self.project.remove_track(ti)
+            self.select(None)
+            self.sync_height()
+            self.changed.emit()
+
+    def contextMenuEvent(self, e) -> None:
+        x, y = e.pos().x(), e.pos().y()
+        menu = QMenu(self)
+        marker = self.marker_at(x, y)
+        ti = self.track_at(y)
+        hit = self.clip_at(x, y)
+        t = self.t_of(x)
+        if marker is not None:
+            menu.addAction("Удалить маркер", lambda: self.delete_marker(marker))
+        elif y <= RULER_H and x >= HEADER_W:
+            menu.addAction("Поставить маркер здесь", lambda: self.add_marker(t))
+        elif x < HEADER_W and ti is not None:
+            act = menu.addAction("Удалить дорожку", lambda: self.remove_track(ti))
+            act.setEnabled(self.project.can_remove_track(ti))
+            menu.addSeparator()
+            menu.addAction("Добавить видеодорожку", lambda: self.add_track("video"))
+            menu.addAction("Добавить звуковую дорожку", lambda: self.add_track("audio"))
+            menu.addAction("Добавить дорожку субтитров", lambda: self.add_track("subs"))
+            menu.addAction("Добавить дорожку масок", lambda: self.add_track("masks"))
+            menu.addAction("Добавить дорожку рисунка", lambda: self.add_track("draw"))
+        elif hit:
+            self.select(hit[1].id)
+            menu.addAction("Копировать", self.copy_selected)
+            menu.addAction("Вырезать", self.cut_selected)
+            menu.addAction("Разрезать здесь", lambda: self._split(hit[1], t))
+            if self.project.partner(hit[1]):
+                menu.addAction("Отцепить звук от видео", self.unlink_selected)
+            menu.addAction("Удалить", self.delete_selected)
+        elif ti is not None:
+            act = menu.addAction("Вставить", lambda: self.paste(t))
+            act.setEnabled(self.clipboard is not None)
+            menu.addAction("Поставить маркер здесь", lambda: self.add_marker(t))
+        if not menu.isEmpty():
+            menu.exec(e.globalPos())
+
+    def delete_selected(self) -> None:
+        if self.selected_marker is not None:
+            self.delete_marker(self.selected_marker)
+            return
+        group = self.group()
+        if group:
+            self.aboutToChange.emit()
+            for cid in group:
+                self.project.remove(cid)
+            self.select(None)
+            self.changed.emit()
+            self.update()
+
+    def split_at_playhead(self) -> None:
+        """Режет выделенный клип (или видимый под курсором воспроизведения) по курсору."""
+        found = self.project.find(self.selected)
+        clip = found[1] if found else self.project.top_clip_at(self.playhead)
+        if clip and clip.start < self.playhead < clip.end:
+            self._split(clip, self.playhead)
+
+    def _split(self, clip, t: int) -> None:
+        if t - clip.start < MIN_CLIP_MS or clip.end - t < MIN_CLIP_MS:
+            return
+        self.aboutToChange.emit()
+        self.project.split_group(clip.id, t)
+        self.changed.emit()
+        self.update()
+
+    # ---------- колёсико ----------
+    def wheelEvent(self, e) -> None:
+        delta = e.angleDelta().y() or e.angleDelta().x()  # с зажатым Alt Windows отдаёт дельту по оси X
+        if not delta:
+            return
+        mods = e.modifiers()
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            self.zoom(1.2 ** (delta / 120.0), e.position().x())
+        elif not mods & (Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier) and self.max_vscroll() > 0:
+            self.set_vscroll(self.vscroll - delta / 120.0 * TRACK_H)       # дорожек больше, чем помещается: листаем их
+        else:
+            self.set_scroll(self.scroll - delta / 120.0 * 90.0)
+        e.accept()
+
+    # ---------- мышь ----------
+    def _snap(self, t: int, ignore) -> int:
+        """Притягивает время к краям других клипов, курсору воспроизведения и нулю."""
+        if not self.snap_on:
+            self._snap_line = None
+            return t
+        skip = set(ignore) if isinstance(ignore, (set, dict)) else {ignore}
+        for cid in list(skip):                  # сцепленный клип (звук этого видео) двигается вместе с ним —
+            found = self.project.find(cid)      # цепляться за него нельзя, иначе край «залипает» сам на себя
+            partner = self.project.partner(found[1]) if found else None
+            if partner:
+                skip.add(partner[1].id)
+        points = [0, self.playhead, *self.project.markers]
+        for track in self.project.tracks:
+            for c in track.clips:
+                if c.id not in skip:
+                    points += (c.start, c.end)
+        best = min(points, key=lambda p: abs(p - t))
+        caught = abs(best - t) / 1000.0 * self.pps <= SNAP_PX
+        self._snap_line = best if caught else None      # жёлтая линия показывает, к чему край прицепился
+        return best if caught else t
+
+    def _snap_seek(self, t: int) -> int:
+        """Курсор времени цепляется за края клипов и маркеры (за себя самого — нет)."""
+        if not self.snap_on:
+            return t
+        points = [0, *self.project.markers]
+        for track in self.project.tracks:
+            for c in track.clips:
+                points += (c.start, c.end)
+        best = min(points, key=lambda p: abs(p - t))
+        caught = abs(best - t) / 1000.0 * self.pps <= SNAP_PX
+        self._snap_line = best if caught else None
+        return best if caught else t
+
+    def _edge_tick(self) -> None:
+        """Курсор времени тянут у самого края: прокручиваем таймлайн в ту же сторону."""
+        if not self._drag or self._drag.get("mode") != "seek":
+            self._edge_timer.stop()
+            return
+        edge = 36
+        over = self._seek_x - (self.width() - edge) if self._seek_x > self.width() - edge else \
+            self._seek_x - (HEADER_W + edge) if self._seek_x < HEADER_W + edge else 0.0
+        if not over:
+            return
+        before = self.scroll
+        self.set_scroll(self.scroll + max(-60.0, min(60.0, over * 0.6)))
+        if self.scroll != before:
+            self.seekRequested.emit(self.t_of(max(HEADER_W, min(self._seek_x, self.width()))))
+
+    def _set_ghost(self, x: float | None) -> None:
+        if x != self._ghost_x:
+            self._ghost_x = x
+            self.hoverTime.emit(None if x is None else self.t_of(x))
+            self.update()
+
+    def mousePressEvent(self, e) -> None:
+        self._set_ghost(None)
+        if e.button() != Qt.MouseButton.LeftButton:
+            return
+        x, y = e.position().x(), e.position().y()
+        corner = self.corner_button(x, y)
+        if corner == "add":
+            self.addTrackRequested.emit()
+            return
+        if corner == "fit":
+            self.zoom_to_fit()
+            return
+        if x < HEADER_W:
+            hit = self.header_button(x, y)
+            if hit:                             # глаз/динамик и замок в названии дорожки
+                track = self.project.tracks[hit[0]]
+                self.aboutToChange.emit()
+                setattr(track, hit[1], not getattr(track, hit[1]))
+                if track.locked and self.selected in {c.id for c in track.clips}:
+                    self.select(None)
+                self.changed.emit()
+                self.update()
+            return
+        marker = self.marker_at(x, y)
+        if marker is not None:                  # щелчок по маркеру переносит курсор точно на него
+            self.select(None)
+            self.selected_marker = marker
+            self.seekRequested.emit(marker)
+            self.update()
+            return
+        self.selected_marker = None
+        if y < RULER_H:
+            self._drag = {"mode": "seek"}
+            self._seek_x = x
+            self._edge_timer.start()
+            self.seekRequested.emit(self._snap_seek(self.t_of(x)))
+            self.update()
+            return
+        hit = self.clip_at(x, y)
+        if self.tool == "razor":
+            if hit:
+                near_playhead = abs(self.x_of(self.playhead) - x) <= SNAP_PX
+                self._split(hit[1], self.playhead if near_playhead else self.t_of(x))
+            return
+        ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if not hit:                             # пустое место: щелчок ставит курсор, протяжка рисует рамку выделения
+            keep = self.group() if ctrl else {}
+            if not ctrl:
+                self.select(None)
+            self._drag = {"mode": "band", "x": x, "y": y, "dirty": False, "base": set(keep)}
+            self.update()
+            return
+        ti, clip = hit
+        if ctrl:                                # Ctrl+щелчок добавляет клип к выделению или убирает из него
+            current = set(self.multi) | ({self.selected} if self.selected else set())
+            current ^= {clip.id}
+            self.multi = current
+            self.select(clip.id if clip.id in current else next(iter(current), None), keep_multi=True)
+            self.update()
+            return
+        group = self.group()
+        in_group = clip.id in group and len(group) > 1 and len(self.multi) > 1
+        self.select(clip.id, keep_multi=in_group)
+        rect = self.clip_rect(ti, clip)
+        mode = "move"
+        if rect.width() > EDGE_PX * 3:
+            if x - rect.left() <= EDGE_PX:
+                mode = "trim_l"
+            elif rect.right() - x <= EDGE_PX:
+                mode = "trim_r"
+        if in_group and mode == "move":         # несколько выделенных клипов двигаются вместе
+            self._drag = {"mode": "move_group", "id": clip.id, "x": x, "dirty": False, "start": clip.start,
+                          "starts": {cid: c.start for cid, (_ti, c) in group.items()}}
+            self.update()
+            return
+        self._drag = {
+            "mode": mode, "id": clip.id, "x": x, "ti": ti, "dirty": False,
+            "start": clip.start, "src_in": getattr(clip, "src_in", None), "duration": clip.duration,
+            "bounds": self.project.neighbours(ti, clip),
+            "keys": [dict(k) for k in getattr(clip, "keys", [])],
+            "partner": None,
+        }
+        other = self.project.partner(clip)
+        if other:
+            oti, oclip = other
+            self._drag["partner"] = {
+                "clip": oclip, "start": oclip.start, "src_in": oclip.src_in, "duration": oclip.duration,
+                "offset": oclip.start - clip.start, "bounds": self.project.neighbours(oti, oclip),
+            }
+        self.update()
+
+    def mouseMoveEvent(self, e) -> None:
+        x, y = e.position().x(), e.position().y()
+        d = self._drag
+        if d is None:
+            self._hover(x, y)
+            return
+        if d["mode"] == "seek":
+            self._seek_x = x
+            self.seekRequested.emit(self._snap_seek(self.t_of(max(HEADER_W, min(x, self.width())))))
+            self.update()
+            return
+        if d["mode"] == "band":
+            if not d["dirty"] and abs(x - d["x"]) + abs(y - d["y"]) < 5:
+                return
+            d["dirty"] = True
+            self._band = QRectF(QPointF(d["x"], d["y"]), QPointF(max(HEADER_W, x), max(RULER_H, y))).normalized()
+            hits = [c.id for ti, track in enumerate(self.project.tracks) if not track.locked for c in track.clips
+                    if self.clip_rect(ti, c).intersects(self._band)]
+            self.multi = set(d["base"]) | set(hits)
+            primary = hits[0] if hits else next(iter(self.multi), None)
+            if primary != self.selected:
+                self.select(primary, keep_multi=True)
+            self.update()
+            return
+        if d["mode"] == "move_group":
+            if not d["dirty"]:
+                if abs(x - d["x"]) < 3:
+                    return
+                d["dirty"] = True
+                self.aboutToChange.emit()
+            group = self.group()
+            dt = int(round((x - d["x"]) / self.pps * 1000.0))
+            lowest = min(d["starts"].values())
+            wanted = max(-lowest, dt)
+            snapped = self._snap(d["start"] + wanted, group) - d["start"]
+            for delta in (max(-lowest, snapped), wanted):
+                starts = {cid: d["starts"][cid] + delta for cid in group if cid in d["starts"]}
+                if len(starts) == len(group) and self._group_fits(group, starts):
+                    for cid, (_ti, c) in group.items():
+                        c.start = starts[cid]
+                    for track in self.project.tracks:
+                        track.sort()
+                    break
+            self.update()
+            return
+        found = self.project.find(d["id"])
+        if not found:
+            return
+        ti, clip = found
+        dt = int(round((x - d["x"]) / self.pps * 1000.0))
+        if not d["dirty"]:
+            if abs(x - d["x"]) < 3:
+                return
+            d["dirty"] = True
+            self.aboutToChange.emit()
+        if d["mode"] == "move":
+            start = max(0, d["start"] + dt)
+            snapped = self._snap(start, clip.id)
+            if snapped == start:  # левый край не притянулся — пробуем правый
+                end = self._snap(start + clip.duration, clip.id)
+                snapped = max(0, end - clip.duration)
+            target = self.track_at(y)
+            if target is None or self.project.tracks[target].kind != self.project.tracks[ti].kind:
+                target = ti
+            for cand_ti, cand_start in ((target, snapped), (target, start), (ti, snapped), (ti, start)):
+                if self.project.move_group(clip.id, cand_ti, cand_start):
+                    break
+        elif d["mode"] == "trim_l":
+            end = d["start"] + d["duration"]
+            lo = d["bounds"][0] if d["src_in"] is None else max(d["bounds"][0], d["start"] - d["src_in"])
+            pr = d["partner"]
+            if pr:                              # сцепленный клип подрезается так же и ограничивает подрезку
+                lo = max(lo, pr["bounds"][0] - pr["offset"], d["start"] - pr["src_in"])
+            start = max(lo, min(self._snap(d["start"] + dt, clip.id), end - MIN_CLIP_MS))
+            if d["src_in"] is not None:
+                clip.src_in = d["src_in"] + (start - d["start"])
+            clip.start = start
+            clip.duration = end - start
+            if d["keys"]:                       # ключевые кадры маски остаются на своих местах таймлайна
+                for key, orig in zip(clip.keys, d["keys"]):
+                    key["t"] = orig["t"] - (start - d["start"])
+            if pr:
+                delta = start - d["start"]
+                pr["clip"].start = pr["start"] + delta
+                pr["clip"].src_in = pr["src_in"] + delta
+                pr["clip"].duration = pr["duration"] - delta
+        else:  # trim_r
+            hi = None if d["src_in"] is None else d["start"] + (clip.src_duration - d["src_in"])
+            if d["bounds"][1] is not None:
+                hi = d["bounds"][1] if hi is None else min(hi, d["bounds"][1])
+            if hi is None:
+                hi = d["start"] + d["duration"] + max(0, dt) + int(SNAP_PX / self.pps * 1000) + 1   # запас, чтобы край мог прицепиться чуть дальше мыши
+            pr = d["partner"]
+            if pr:
+                hi = min(hi, d["start"] + d["duration"] + (pr["clip"].src_duration - pr["src_in"] - pr["duration"]))
+                if pr["bounds"][1] is not None:
+                    hi = min(hi, pr["bounds"][1] - pr["offset"] + (d["duration"] - pr["duration"]))
+            end = max(d["start"] + MIN_CLIP_MS, min(self._snap(d["start"] + d["duration"] + dt, clip.id), hi))
+            clip.duration = end - d["start"]
+            if pr:
+                pr["clip"].duration = pr["duration"] + (end - d["start"] - d["duration"])
+        self.update()
+
+    def select(self, clip_id: str | None, notify: bool = True, keep_multi: bool = False) -> None:
+        if not keep_multi:
+            self.multi = {clip_id} if clip_id else set()
+        if clip_id is not None:
+            self.selected_marker = None
+        if clip_id != self.selected:
+            self.selected = clip_id
+            if notify:
+                self.selectionChanged.emit(clip_id)
+            self.update()
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        hit = self.clip_at(e.position().x(), e.position().y())
+        if hit and self.tool == "select":
+            self.activated.emit(hit[1].id)
+
+    def mouseReleaseEvent(self, e) -> None:
+        d, self._drag = self._drag, None
+        self._edge_timer.stop()
+        self._snap_line = None
+        if d and d["mode"] == "band":
+            self._band = None
+            if not d["dirty"]:                  # это был простой щелчок по пустому месту
+                self.seekRequested.emit(self._snap_seek(self.t_of(d["x"])))
+                self._snap_line = None
+            self.update()
+            return
+        if d and d.get("dirty"):
+            self.changed.emit()
+        self.update()
+
+    def leaveEvent(self, e) -> None:
+        self._set_ghost(None)
+        self._corner = None
+        self._hover_x = None
+        self.update()
+
+    def corner_button(self, x: float, y: float) -> str | None:
+        """Кнопки в углу над названиями дорожек: «+ Дорожка» и «показать весь таймлайн»."""
+        if not 0 <= y < RULER_H or x >= HEADER_W:
+            return None
+        if x >= HEADER_W - 30:
+            return "fit"
+        return "add" if x < 92 else None
+
+    def _hover(self, x: float, y: float) -> None:
+        corner = self.corner_button(x, y)
+        if corner != self._corner:
+            self._corner = corner
+            self.setToolTip({"add": "Добавить дорожку", "fit": "Показать весь таймлайн (Shift+Z)"}.get(corner, ""))
+            self.update(0, 0, HEADER_W, RULER_H)
+        if corner:
+            self._set_ghost(None)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            return
+        self._set_ghost(x if x >= HEADER_W else None)
+        hit = self.clip_at(x, y)
+        if self.tool == "razor":
+            self._hover_x = int(x) if hit else None
+            self.update()
+            return
+        cursor = Qt.CursorShape.ArrowCursor
+        if hit:
+            rect = self.clip_rect(*hit)
+            if rect.width() > EDGE_PX * 3 and (x - rect.left() <= EDGE_PX or rect.right() - x <= EDGE_PX):
+                cursor = Qt.CursorShape.SizeHorCursor
+        self.setCursor(cursor)
+
+    # ---------- отрисовка ----------
+    def _draw_track_buttons(self, p: QPainter, track, y: int) -> None:
+        """Две кнопки в названии дорожки: видно/слышно и замок."""
+        k = 0.7                                 # значки мелкие, чтобы не спорили с названием дорожки
+        ex, lx, cy = (HEADER_W - 33) / k, (HEADER_W - 14) / k, (y + TRACK_H / 2) / k
+        on, off = QColor("#c9c9d2"), QColor("#5c5c66")
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(k, k)
+        colour = off if track.hidden else on
+        p.setPen(QPen(colour, 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if track.kind == "audio":               # динамик
+            p.setBrush(colour)
+            p.drawPolygon(QPolygonF([QPointF(ex - 7, cy - 3), QPointF(ex - 3, cy - 3), QPointF(ex + 2, cy - 7),
+                                     QPointF(ex + 2, cy + 7), QPointF(ex - 3, cy + 3), QPointF(ex - 7, cy + 3)]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if not track.hidden:
+                p.drawArc(QRectF(ex + 1, cy - 5, 7, 10), -60 * 16, 120 * 16)
+        else:                                   # глаз
+            eye = QPainterPath()
+            eye.moveTo(ex - 8, cy)
+            eye.quadTo(ex, cy - 9, ex + 8, cy)
+            eye.quadTo(ex, cy + 9, ex - 8, cy)
+            p.drawPath(eye)
+            p.setBrush(colour)
+            p.drawEllipse(QPointF(ex, cy), 2.4, 2.4)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        if track.hidden:                        # выключено — перечёркнуто
+            p.drawLine(QPointF(ex - 8, cy + 7), QPointF(ex + 8, cy - 7))
+        colour = QColor("#ffb347") if track.locked else off
+        p.setPen(QPen(colour, 1.5))
+        p.setBrush(colour if track.locked else Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(lx - 6, cy - 1, 12, 9), 2, 2)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(lx - 4, cy - 8, 8, 12), 0, 180 * 16)
+        p.restore()
+
+    def _draw_thumbs(self, p: QPainter, clip, rect: QRectF, width: int, tint: QColor) -> None:
+        """Кадры видео вдоль клипа, чтобы ориентироваться по картинке."""
+        entry = self.thumbs.get(clip.path)
+        if not entry or rect.width() < 40:
+            return
+        images, step, tw = entry["images"], entry["step"], entry.get("width", 78)
+        scale = rect.height() / 44.0
+        tile = tw * scale
+        p.save()
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, 5, 5)
+        p.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+        first = max(0, int((HEADER_W - rect.left()) // tile))
+        x = rect.left() + first * tile
+        while x < min(rect.right(), width):
+            t_src = clip.src_in + (self.t_of(x + tile / 2) - clip.start)
+            index = int(max(0, min(len(images) - 1, t_src // max(1.0, step))))
+            image = images[index]
+            if image is not None:
+                p.drawImage(QRectF(x, rect.top(), tile, rect.height()), image)
+            x += tile
+        shade = QColor(tint)
+        shade.setAlpha(95)                      # лёгкая тонировка цветом клипа: название читается, выделение видно
+        p.fillRect(rect, shade)
+        p.restore()
+
+    def _draw_wave(self, p: QPainter, clip, rect: QRectF, width: int) -> None:
+        """Форма волны звукового клипа: по столбику на каждый пиксель."""
+        peaks = self.cache.peaks(clip.path) if self.cache else None
+        x0, x1 = int(max(rect.left(), HEADER_W)), int(min(rect.right(), width))
+        if peaks is None or not len(peaks) or x1 - x0 < 2:
+            return
+        xs = np.arange(x0, x1 + 1)
+        times = clip.src_in + (xs - rect.left()) / self.pps * 1000.0
+        idx = np.clip((times / PEAK_MS).astype(np.int64), 0, len(peaks) - 1)
+        starts = idx[:-1]
+        if starts[-1] > starts[0]:
+            values = np.maximum.reduceat(peaks[starts[0]: idx[-1] + 1], starts - starts[0])
+        else:
+            values = peaks[starts]
+        mid, half = rect.center().y(), rect.height() / 2 - 3
+        heights = np.maximum(0.6, (values.astype(np.float32) / 255.0) ** 0.6 * half)   # тихие места тоже видны
+        p.setPen(QPen(C_WAVE, 1))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.drawLines([QLineF(float(x), mid - float(hh), float(x), mid + float(hh)) for x, hh in zip(xs[:-1], heights)])
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    def _static_key(self, w: int, h: int, ratio: float) -> tuple:
+        """Всё, от чего зависит неподвижная часть таймлайна: клипы, дорожки, масштаб, прокрутка, выделение, кадры и волны."""
+        tracks = []
+        for track in self.project.tracks:
+            clips = []
+            for c in track.clips:
+                extra = None
+                if track.kind == "video":
+                    entry = self.thumbs.get(c.path)
+                    extra = (c.src_in, id(entry), sum(1 for im in entry["images"] if im is not None)) if entry else c.src_in
+                elif track.kind == "audio":
+                    peaks = self.cache.peaks(c.path) if self.cache else None
+                    extra = (c.src_in, 0 if peaks is None else len(peaks))
+                elif track.kind in ("masks", "subs"):
+                    extra = tuple(k["t"] for k in c.keys) if c.keys else None
+                clips.append((c.id, c.start, c.duration, c.name, extra))
+            tracks.append((track.name, track.kind, track.hidden, track.locked, tuple(clips)))
+        return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker,
+                tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
+
+    def paintEvent(self, _e) -> None:
+        # Неподвижная часть (клипы, кадры, волны, линейка, названия) рисуется в картинку и переиспользуется.
+        # Курсор времени при проигрывании и мышь над таймлайном перерисовывают только лёгкие линии поверх неё.
+        w, h = self.width(), self.height()
+        ratio = self.devicePixelRatioF()
+        key = self._static_key(w, h, ratio)
+        if key != getattr(self, "_static_for", None) or getattr(self, "_static", None) is None:
+            pixmap = QPixmap(max(1, int(w * ratio)), max(1, int(h * ratio)))
+            pixmap.setDevicePixelRatio(ratio)
+            painter = QPainter(pixmap)
+            painter.setFont(self.font())
+            self._paint_static(painter, w, h)
+            painter.end()
+            self._static, self._static_for = pixmap, key
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._static)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
+        self._paint_overlay(p, w, h)
+        p.setClipping(False)
+        if self.x_of(self.playhead) < HEADER_W + 8 or (self._ghost_x is not None and self._ghost_x < HEADER_W + 2):
+            self._draw_corner(p)                # линия у самого края не должна залезать на угол с кнопками
+
+    def _paint_static(self, p: QPainter, w: int, h: int) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(QRectF(0, 0, w, h), C_BG)
+
+        for i, track in enumerate(self.project.tracks):
+            y = int(self._ty(i))
+            p.fillRect(HEADER_W, y, w - HEADER_W, TRACK_H, C_TRACK_A if i % 2 == 0 else C_TRACK_B)
+
+        p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
+        fm = QFontMetrics(p.font())
+        selected_ids = set(self.group())
+        for ti, track in enumerate(self.project.tracks):
+            for clip in track.clips:
+                rect = self.clip_rect(ti, clip)
+                if rect.right() < HEADER_W or rect.left() > w:
+                    continue
+                selected = clip.id in selected_ids
+                normal, bright = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL),
+                                  "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
+                p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
+                p.setPen(QPen(QColor("#dfe9ff"), 1.5) if selected else Qt.PenStyle.NoPen)
+                p.setBrush(bright if selected else normal)
+                p.drawRoundedRect(rect, 5, 5)
+                if track.kind == "video":
+                    self._draw_thumbs(p, clip, rect, w, bright if selected else normal)
+                if track.kind == "audio":
+                    self._draw_wave(p, clip, rect, w)
+                    continue
+                if track.kind in ("masks", "subs"):  # ключевые кадры маски или текста — ромбики на клипе
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor("#ffffff"))
+                    drawn = -1e9
+                    for key in clip.keys:
+                        kx, ky = self.x_of(clip.start + key["t"]), rect.bottom() - 7
+                        if kx - drawn < 6:              # ключи на каждом кадре (форма от нейросети) сливаются в полосу
+                            continue
+                        drawn = kx
+                        if rect.left() - 4 <= kx <= rect.right() + 4:
+                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 4), QPointF(kx + 4, ky), QPointF(kx, ky + 4), QPointF(kx - 4, ky)]))
+                if rect.width() > 30:
+                    p.setPen(QColor("#f1f4fb"))
+                    text_rect = rect.adjusted(8, 0, -6, 0)
+                    left_visible = max(text_rect.left(), HEADER_W + 6.0)
+                    text_rect.setLeft(min(left_visible, text_rect.right()))
+                    p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                               fm.elidedText(clip.name, Qt.TextElideMode.ElideRight, int(text_rect.width())))
+
+        p.setOpacity(1.0)
+        # линейка
+        p.fillRect(HEADER_W, 0, w - HEADER_W, RULER_H, C_HEADER)
+        step = next((s for s in RULER_STEPS if s * self.pps >= 96), RULER_STEPS[-1])
+        first = int(self.scroll / self.pps / step)
+        p.setPen(C_DIM)
+        k = first
+        while True:
+            sec = k * step
+            x = self.x_of(sec * 1000.0)
+            if x > w:
+                break
+            if x >= HEADER_W - 1:
+                p.drawLine(QPointF(x, RULER_H - 7), QPointF(x, RULER_H))
+                p.drawText(QPointF(x + 4, RULER_H - 9), fmt_time(int(round(sec * 1000)), tenths=False, millis=step < 1))
+            k += 1
+        p.setPen(C_LINE)
+        p.drawLine(HEADER_W, RULER_H, w, RULER_H)
+
+        # маркеры
+        for m in self.project.markers:
+            mx = self.x_of(m)
+            if HEADER_W - MARKER_PX <= mx <= w + MARKER_PX:
+                line = QColor(C_MARKER)
+                line.setAlpha(70)
+                p.setPen(QPen(line, 1))
+                p.drawLine(QPointF(mx, RULER_H), QPointF(mx, h))
+                p.setPen(QPen(QColor("#ffffff"), 1.5) if m == self.selected_marker else Qt.PenStyle.NoPen)
+                p.setBrush(C_MARKER)
+                p.drawPolygon(QPolygonF([QPointF(mx - 5, RULER_H - 14), QPointF(mx + 5, RULER_H - 14),
+                                         QPointF(mx + 5, RULER_H - 6), QPointF(mx, RULER_H), QPointF(mx - 5, RULER_H - 6)]))
+
+        p.setClipping(False)
+        self._paint_headers(p, w, h, fm)
+
+    def _paint_overlay(self, p: QPainter, w: int, h: int) -> None:
+        """То, что меняется постоянно: курсор времени, линии под мышью, рамка выделения."""
+        # линия разреза под мышью
+        if self.tool == "razor" and self._hover_x is not None:
+            p.setPen(QPen(QColor("#ffd166"), 1, Qt.PenStyle.DashLine))
+            p.drawLine(self._hover_x, RULER_H, self._hover_x, h)
+
+        # рамка выделения
+        if self._band is not None:
+            p.setPen(QPen(QColor("#8fb4ff"), 1))
+            p.setBrush(QColor(91, 139, 224, 45))
+            p.drawRect(self._band)
+
+        # призрачный курсор под мышью
+        if self._ghost_x is not None:
+            p.setPen(QPen(QColor(255, 255, 255, 110), 1))
+            p.drawLine(QPointF(self._ghost_x, 0), QPointF(self._ghost_x, h))
+
+        if self._snap_line is not None and self._drag:
+            sx = self.x_of(self._snap_line)
+            p.setPen(QPen(QColor("#ffd84d"), 1.5))
+            p.drawLine(QPointF(sx, RULER_H), QPointF(sx, h))
+        # курсор воспроизведения
+        px = self.x_of(self.playhead)
+        if px >= HEADER_W - 1:
+            p.setPen(QPen(C_PLAYHEAD, 1.5))
+            p.drawLine(QPointF(px, 0), QPointF(px, h))
+            p.setBrush(C_PLAYHEAD)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawPolygon(QPolygonF([QPointF(px - 6, 0), QPointF(px + 6, 0), QPointF(px, 10)]))
+
+    def _paint_headers(self, p: QPainter, w: int, h: int, fm: QFontMetrics) -> None:
+        # названия дорожек
+        p.fillRect(0, 0, HEADER_W, h, C_HEADER)
+        p.setClipRect(0, RULER_H, w, h - RULER_H)          # при прокрутке названия не залезают на линейку
+        for i, track in enumerate(self.project.tracks):
+            y = int(self._ty(i))
+            dot = {"subs": C_SUB_SEL, "audio": C_AUDIO_SEL, "masks": C_MASK_SEL, "draw": C_DRAW_SEL}.get(track.kind, C_CLIP_SEL)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(C_DIM if track.hidden else dot)        # метка цвета: чьи клипы лежат на дорожке
+            p.drawRoundedRect(QRectF(11, y + TRACK_H / 2 - 3.5, 7, 7), 2, 2)
+            p.setPen(C_DIM if track.hidden else C_TEXT)
+            p.drawText(QRectF(26, y, HEADER_W - 74, TRACK_H), Qt.AlignmentFlag.AlignVCenter,
+                       fm.elidedText(track.name, Qt.TextElideMode.ElideRight, HEADER_W - 74))
+            self._draw_track_buttons(p, track, y)
+            p.setPen(C_LINE)
+            p.drawLine(0, y + TRACK_H, w, y + TRACK_H)
+        p.setClipping(False)
+        p.setPen(C_LINE)
+        p.drawLine(HEADER_W, 0, HEADER_W, h)
+        self._draw_corner(p)
+        # полоска фонового рендера по верхнему краю линейки: зелёное — кусок готов, жёлтое — рендерится сейчас
+        colours = {"ready": QColor("#3fae6a"), "now": QColor("#e8c547")}
+        p.setClipRect(HEADER_W, 0, w - HEADER_W, 3)
+        for a, b, state in self.cache_ranges:
+            if state in colours:
+                x0, x1 = self.x_of(a), self.x_of(b)
+                if x1 > HEADER_W and x0 < w:
+                    p.fillRect(QRectF(x0, 0, max(1.0, x1 - x0 - 1), 2), colours[state])
+        p.setClipping(False)
+
+    def set_cache_ranges(self, ranges: list[tuple[int, int, str]]) -> None:
+        if ranges != self.cache_ranges:
+            self.cache_ranges = ranges
+            self.update()
+
+    def _draw_corner(self, p: QPainter) -> None:
+        """Угол над названиями дорожек: управление самим таймлайном."""
+        cy = RULER_H / 2
+        for key, rect in (("add", QRectF(4, 3, 86, RULER_H - 6)), ("fit", QRectF(HEADER_W - 28, 3, 24, RULER_H - 6))):
+            if self._corner == key:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#2a2a31"))
+                p.drawRoundedRect(rect, 5, 5)
+        hot = QColor("#ffffff")
+        colour = hot if self._corner == "add" else QColor("#9fb4dd")
+        p.setPen(QPen(colour, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(15, cy - 4.5), QPointF(15, cy + 4.5))
+        p.drawLine(QPointF(10.5, cy), QPointF(19.5, cy))
+        font = QFont(p.font())
+        small = QFont(font)
+        small.setPointSizeF(max(7.0, font.pointSizeF() - 1))
+        p.setFont(small)
+        p.setPen(hot if self._corner == "add" else QColor("#a6a6b2"))
+        p.drawText(QRectF(26, 0, 64, RULER_H), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "Дорожка")
+        p.setFont(font)
+        x = HEADER_W - 16
+        p.setPen(QPen(hot if self._corner == "fit" else QColor("#a6a6b2"), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawLine(QPointF(x - 7, cy - 5), QPointF(x - 7, cy + 5))
+        p.drawLine(QPointF(x + 7, cy - 5), QPointF(x + 7, cy + 5))
+        p.drawLine(QPointF(x - 4, cy), QPointF(x + 4, cy))
+        p.drawPolyline(QPolygonF([QPointF(x - 2, cy - 2.5), QPointF(x - 4.5, cy), QPointF(x - 2, cy + 2.5)]))
+        p.drawPolyline(QPolygonF([QPointF(x + 2, cy - 2.5), QPointF(x + 4.5, cy), QPointF(x + 2, cy + 2.5)]))
+
+
+class TimelinePanel(QWidget):
+    """Таймлайн с полосой прокрутки."""
+
+    def __init__(self, project: Project, cache: AudioCache | None = None) -> None:
+        super().__init__()
+        self.timeline = Timeline(project, cache)
+        self.bar = QScrollBar(Qt.Orientation.Horizontal)
+        self.vbar = QScrollBar(Qt.Orientation.Vertical)        # появляется, когда дорожек больше, чем помещается
+        lay = QGridLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.timeline, 0, 0)
+        lay.addWidget(self.vbar, 0, 1)
+        lay.addWidget(self.bar, 1, 0)
+        lay.setRowStretch(0, 1)
+        lay.setColumnStretch(0, 1)
+        self.vbar.valueChanged.connect(lambda v: self.timeline.set_vscroll(float(v)))
+        self.bar.valueChanged.connect(lambda v: self.timeline.set_scroll(float(v)))
+        self.timeline.viewChanged.connect(self.sync_bar)
+        self.timeline.changed.connect(self.sync_bar)
+
+    def sync_bar(self) -> None:
+        tl = self.timeline
+        self.bar.blockSignals(True)
+        self.bar.setRange(0, int(tl.max_scroll()))
+        self.bar.setPageStep(max(10, tl.width() - HEADER_W))
+        self.bar.setValue(int(tl.scroll))
+        self.bar.blockSignals(False)
+        self.vbar.blockSignals(True)
+        self.vbar.setRange(0, int(tl.max_vscroll()))
+        self.vbar.setPageStep(max(10, tl.height() - RULER_H))
+        self.vbar.setSingleStep(TRACK_H)
+        self.vbar.setValue(int(tl.vscroll))
+        self.vbar.blockSignals(False)
+        self.vbar.setVisible(tl.max_vscroll() > 0)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.sync_bar()

@@ -1,0 +1,353 @@
+"""Вкладка «Рисунок»: надписи от руки поверх видео — мышью или пером планшета с нажимом."""
+from __future__ import annotations
+
+import copy
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QGraphicsItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget
+
+from .widgets import JumpSlider, panel_header
+from .color_picker import ColorButton
+from .project import Drawing, Project
+from .settings import Settings
+from .subtitles import PaintCache, draw_strokes
+
+
+def stroke_bounds(strokes: list, width: float, height: float) -> QRectF:
+    """Прямоугольник, который занимают штрихи, в пикселях кадра."""
+    xs = [p[0] * width for s in strokes for p in s["points"]]
+    ys = [p[1] * height for s in strokes for p in s["points"]]
+    if not xs:
+        return QRectF()
+    pad = max(float(s.get("size", 8)) for s in strokes) * height / 1080.0 / 2 + 2
+    return QRectF(min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + 2 * pad, max(ys) - min(ys) + 2 * pad)
+
+
+def erase(strokes: list, x: float, y: float, radius: float, aspect: float) -> list | None:
+    """Стирает кусочки штрихов в круге (x, y — доли кадра, radius — доля высоты кадра). None, если ничего не задето."""
+    out, touched = [], False
+    for stroke in strokes:
+        pts = stroke["points"]
+        width = float(stroke.get("size", 8)) / 1080.0 / 2
+        reach = radius + width
+
+        def inside(p) -> bool:
+            return ((p[0] - x) * aspect) ** 2 + (p[1] - y) ** 2 <= reach * reach
+
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        if max(xs) < x - reach / aspect or min(xs) > x + reach / aspect or max(ys) < y - reach or min(ys) > y + reach:
+            out.append(stroke)
+            continue
+        dense = [pts[0]]                       # длинные прямые отрезки дробим, иначе ластик снёс бы их целиком
+        step = max(radius / 2, 0.002)
+        for a, b in zip(pts, pts[1:]):
+            n = int(math.hypot((b[0] - a[0]) * aspect, b[1] - a[1]) / step)
+            dense += [[a[i] + (b[i] - a[i]) * k / (n + 1) for i in range(3)] for k in range(1, n + 1)]
+            dense.append(b)
+        if not any(inside(p) for p in dense):
+            out.append(stroke)
+            continue
+        touched = True
+        run: list = []
+        for p in dense + [None]:
+            if p is not None and not inside(p):
+                run.append([round(p[0], 5), round(p[1], 5), round(p[2], 3)])
+                continue
+            if len(run) >= 2:
+                out.append({**stroke, "points": run})
+            run = []
+    return out if touched else None
+
+
+class DrawLayer(QGraphicsItem):
+    """Слой в окне просмотра: показывает рисунки текущего момента, даёт двигать их и менять размер за углы."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+        self.active: list[Drawing] = []
+        self.selected: str | None = None
+        self.on_select = self.on_press = self.on_edit = self.on_release = None
+        self._drag: dict | None = None
+        self.setAcceptHoverEvents(True)
+        self.setZValue(60)
+
+    def _size(self) -> tuple[float, float]:
+        return float(self.project.width), float(self.project.height)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-200, -200, self.project.width + 400, self.project.height + 400)
+
+    def shape(self) -> QPainterPath:
+        path = QPainterPath()
+        grab = self._grab()
+        for drawing in self.active:
+            path.addRect(stroke_bounds(drawing.strokes, *self._size()).adjusted(-grab, -grab, grab, grab))
+        return path
+
+    def _grab(self) -> float:
+        return 12 * self.project.height / 1080.0
+
+    def set_state(self, active: list[Drawing], selected: str | None) -> None:
+        if active or self.active:
+            self.prepareGeometryChange()
+            self.active, self.selected = active, selected
+            self.update()
+
+    def _hit(self, pos: QPointF):
+        grab = self._grab()
+        ordered = sorted(self.active, key=lambda d: d.id != self.selected)      # выбранный рисунок проверяем первым
+        for drawing in ordered:
+            if self.project.is_locked(drawing.id):     # рисунок на заблокированной дорожке мышь не трогает
+                continue
+            rect = stroke_bounds(drawing.strokes, *self._size())
+            if drawing.id == self.selected:
+                corners = {"tl": rect.topLeft(), "tr": rect.topRight(), "bl": rect.bottomLeft(), "br": rect.bottomRight()}
+                for name, corner in corners.items():
+                    if abs(pos.x() - corner.x()) <= grab and abs(pos.y() - corner.y()) <= grab:
+                        return drawing, rect, name
+            if rect.adjusted(-grab / 2, -grab / 2, grab / 2, grab / 2).contains(pos):
+                return drawing, rect, "move"
+        return None
+
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        w, h = self._size()
+        unit = h / 1080.0
+        caches = self.__dict__.setdefault("_caches", {})
+        for stale in set(caches) - {d.id for d in self.active}:
+            del caches[stale]
+        for drawing in self.active:
+            # Готовый рисунок выводится сохранённой картинкой; заново штрихи чертятся, только когда он изменился.
+            # Отпечаток: число штрихов и у каждого цвет, толщина, число точек, первая и последняя точка.
+            mark = tuple((s.get("color"), s.get("size"), len(s["points"]), tuple(s["points"][0]), tuple(s["points"][-1]))
+                         for s in drawing.strokes if s.get("points"))
+            cache = caches.setdefault(drawing.id, PaintCache())
+            cache.draw(painter, "", {"strokes": drawing.strokes}, w, h, extra=mark)
+            if drawing.id == self.selected and drawing.strokes:
+                rect = stroke_bounds(drawing.strokes, w, h)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(0, 0, 0, 150), 3 * unit))
+                painter.drawRect(rect)
+                painter.setPen(QPen(QColor("#5fd6de"), 1.5 * unit, Qt.PenStyle.DashLine))
+                painter.drawRect(rect)
+                painter.setPen(QPen(QColor("#5fd6de"), 1.5 * unit))
+                painter.setBrush(QColor("#ffffff"))
+                size = 7 * unit
+                for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                    painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
+
+    def hoverMoveEvent(self, e) -> None:
+        hit = self._hit(e.pos())
+        cursors = {"tl": Qt.CursorShape.SizeFDiagCursor, "br": Qt.CursorShape.SizeFDiagCursor,
+                   "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
+        self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, e) -> None:
+        hit = self._hit(e.pos())
+        if not hit or e.button() != Qt.MouseButton.LeftButton:
+            e.ignore()
+            return
+        drawing, rect, mode = hit
+        if self.on_select and drawing.id != self.selected:
+            self.on_select(drawing.id)
+        self._drag = {"id": drawing.id, "mode": mode, "pos": e.scenePos(), "rect": QRectF(rect),
+                      "strokes": copy.deepcopy(drawing.strokes), "moved": False}
+        e.accept()
+
+    def mouseMoveEvent(self, e) -> None:
+        d = self._drag
+        if not d or not self.on_edit:
+            return
+        w, h = self._size()
+        dx, dy = e.scenePos().x() - d["pos"].x(), e.scenePos().y() - d["pos"].y()
+        if not d["moved"]:
+            if abs(dx) + abs(dy) < 2:
+                return
+            d["moved"] = True
+            if self.on_press:
+                self.on_press()
+        rect = d["rect"]
+        if d["mode"] == "move":
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:          # Shift — только по одной оси
+                dx, dy = (dx, 0.0) if abs(dx) >= abs(dy) else (0.0, dy)
+            strokes = [{**s, "points": [[p[0] + dx / w, p[1] + dy / h, p[2]] for p in s["points"]]} for s in d["strokes"]]
+        else:                                   # тянем угол: рисунок растёт целиком, противоположный угол стоит на месте
+            anchor = {"tl": rect.bottomRight(), "tr": rect.bottomLeft(), "bl": rect.topRight(), "br": rect.topLeft()}[d["mode"]]
+            corner = {"tl": rect.topLeft(), "tr": rect.topRight(), "bl": rect.bottomLeft(), "br": rect.bottomRight()}[d["mode"]]
+            before = math.hypot(corner.x() - anchor.x(), corner.y() - anchor.y())
+            after = math.hypot(corner.x() + dx - anchor.x(), corner.y() + dy - anchor.y())
+            k = max(0.05, min(20.0, after / max(1.0, before)))
+            ax, ay = anchor.x() / w, anchor.y() / h
+            strokes = [{**s, "size": round(max(0.5, float(s.get("size", 8)) * k), 2),
+                        "points": [[ax + (p[0] - ax) * k, ay + (p[1] - ay) * k, p[2]] for p in s["points"]]} for s in d["strokes"]]
+        self.on_edit(d["id"], strokes)
+
+    def mouseReleaseEvent(self, _e) -> None:
+        d, self._drag = self._drag, None
+        if d and d["moved"]:
+            if self.on_edit:                    # после переноса округляем координаты, чтобы проект не раздувался
+                found = self.project.find(d["id"])
+                if found:
+                    self.on_edit(d["id"], [{**s, "points": [[round(p[0], 5), round(p[1], 5), p[2]] for p in s["points"]]}
+                                           for s in found[1].strokes])
+            if self.on_release:
+                self.on_release()
+
+
+class DrawPanel(QWidget):
+    aboutToChange = Signal()
+    changed = Signal()
+    penToggled = Signal(bool)
+    eraserToggled = Signal(bool)
+    penChanged = Signal()
+
+    def __init__(self, project: Project, settings: Settings) -> None:
+        super().__init__()
+        self.project, self.settings = project, settings
+        self.selected: str | None = None
+        self.playhead = 0
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(8)
+        head, self.count_label = panel_header("Рисунок")
+        root.addLayout(head)
+        self.pen = QPushButton("Писать на видео")
+        self.pen.setObjectName("primaryButton")
+        self.pen.setCheckable(True)
+        self.pen.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pen.toggled.connect(self._pen_toggled)
+        self.eraser = QPushButton("Ластик")
+        self.eraser.setCheckable(True)
+        self.eraser.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.eraser.toggled.connect(self._eraser_toggled)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        tools.addWidget(self.pen, 1)
+        tools.addWidget(self.eraser, 1)
+        root.addLayout(tools)
+        self.hint = QLabel()
+        self.hint.setObjectName("progressDetail")
+        self.hint.setWordWrap(True)
+        root.addWidget(self.hint)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self.color = ColorButton("Цвет пера", settings)
+        self.color.set_color(settings.pen_color)
+        self.color.colorChanged.connect(self._color_changed)
+        self.size = QSpinBox()
+        self.size.setRange(1, 200)
+        self.size.setFixedWidth(74)
+        self.size.setKeyboardTracking(False)
+        self.size_bar = JumpSlider(Qt.Orientation.Horizontal)
+        self.size_bar.setRange(1, 60)
+        self.size_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.size.setValue(settings.pen_size)
+        self.size_bar.setValue(settings.pen_size)
+        self.size_bar.valueChanged.connect(self.size.setValue)
+        self.size.valueChanged.connect(self._size_changed)
+        grid.addWidget(QLabel("Цвет"), 0, 0)
+        grid.addWidget(self.color, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.addWidget(QLabel("Толщина"), 1, 0)
+        grid.addWidget(self.size_bar, 1, 1)
+        grid.addWidget(self.size, 1, 2)
+        grid.setColumnStretch(1, 1)
+        root.addLayout(grid)
+
+        row = QHBoxLayout()
+        self.undo_stroke = self._button("Убрать последний штрих", self.remove_last)
+        self.clear = self._button("Стереть рисунок", self.clear_all)
+        row.addWidget(self.undo_stroke)
+        row.addWidget(self.clear)
+        row.addStretch(1)
+        root.addLayout(row)
+        self.state = QLabel()
+        self.state.setObjectName("progressDetail")
+        self.state.setWordWrap(True)
+        root.addWidget(self.state)
+        root.addStretch(1)
+        self._pen_toggled(False)
+        self.reload()
+
+    def _button(self, text: str, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.clicked.connect(lambda: slot())
+        return btn
+
+    def _eraser_toggled(self, on: bool) -> None:
+        if on:
+            self.set_pen(False)
+            self.hint.setText("Водите по рисунку с зажатой левой кнопкой — стирается то, что под кружком. Размер ластика "
+                              "зависит от толщины пера. Esc или правая кнопка мыши — закончить.")
+        elif not self.pen.isChecked():
+            self._pen_toggled(False)
+        self.eraserToggled.emit(on)
+
+    def set_eraser(self, on: bool) -> None:
+        if self.eraser.isChecked() != on:
+            self.eraser.setChecked(on)
+
+    def _pen_toggled(self, on: bool) -> None:
+        if on:
+            self.set_eraser(False)
+        self.hint.setText(
+            "Пишите прямо по видео, зажав левую кнопку мыши. С графическим планшетом толщина линии зависит от нажима пера. "
+            "Ctrl+Z убирает последний штрих. Esc или правая кнопка мыши — закончить." if on else
+            "Нажмите кнопку и пишите по видео мышью или пером планшета. Рисунок появится клипом на таймлайне: "
+            "там меняется, когда и как долго он виден. Готовый рисунок можно таскать по видео и растягивать за углы. "
+            "Чтобы убрать с картинки оригинальный текст, закройте его маской.")
+        self.penToggled.emit(on)
+
+    def set_pen(self, on: bool) -> None:
+        if self.pen.isChecked() != on:
+            self.pen.setChecked(on)
+
+    def _color_changed(self, value: str) -> None:
+        self.settings.pen_color = value
+        self.settings.save()
+        self.penChanged.emit()
+
+    def _size_changed(self, value: int) -> None:
+        self.size_bar.blockSignals(True)
+        self.size_bar.setValue(value)
+        self.size_bar.blockSignals(False)
+        self.settings.pen_size = value
+        self.settings.save()
+        self.penChanged.emit()
+
+    # ---------- рисунок под курсором ----------
+    def current(self) -> Drawing | None:
+        """Рисунок, с которым сейчас работаем: выбранный на таймлайне или тот, что виден под курсором времени."""
+        found = self.project.find(self.selected)
+        if found and isinstance(found[1], Drawing) and found[1].start <= self.playhead < found[1].end:
+            return found[1]
+        here = self.project.drawings_at(self.playhead)
+        return here[-1] if here else None
+
+    def remove_last(self) -> None:
+        drawing = self.current()
+        if drawing and drawing.strokes:
+            self.aboutToChange.emit()
+            drawing.strokes.pop()
+            if not drawing.strokes:
+                self.project.remove(drawing.id)
+            self.changed.emit()
+
+    def clear_all(self) -> None:
+        drawing = self.current()
+        if drawing:
+            self.aboutToChange.emit()
+            self.project.remove(drawing.id)
+            self.changed.emit()
+
+    def reload(self) -> None:
+        drawing = self.current()
+        self.undo_stroke.setEnabled(bool(drawing))
+        self.clear.setEnabled(bool(drawing))
+        self.count_label.setText(f"штрихов: {len(drawing.strokes)}" if drawing else "здесь рисунка нет")
+        self.state.setText(f"В этом месте есть рисунок, штрихов: {len(drawing.strokes)}. Новые штрихи добавятся к нему." if drawing
+                           else "В этом месте рисунка пока нет: первый штрих создаст новый.")

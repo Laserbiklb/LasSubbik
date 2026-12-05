@@ -1,0 +1,540 @@
+{
+"row": [
+520,
+46
+],
+"fonts": [
+{
+"category": "Для роликов",
+"family": "Montserrat",
+"files": [
+"ofl/montserrat/Montserrat[wght].ttf"
+],
+"size": 744936
+},
+{
+"category": "Для роликов",
+"family": "Rubik",
+"files": [
+"ofl/rubik/Rubik[wght].ttf"
+],
+"size": 359804
+},
+{
+"category": "Для роликов",
+"family": "Unbounded",
+"files": [
+"ofl/unbounded/Unbounded[wght].ttf"
+],
+"size": 778272
+},
+{
+"category": "Для роликов",
+"family": "Golos Text",
+"files": [
+"ofl/golostext/GolosText[wght].ttf"
+],
+"size": 180364
+},
+{
+"category": "Для роликов",
+"family": "Manrope",
+"files": [
+"ofl/manrope/Manrope[wght].ttf"
+],
+"size": 164700
+},
+{
+"category": "Для роликов",
+"family": "Inter",
+"files": [
+"ofl/inter/Inter[opsz,wght].ttf"
+],
+"size": 876576
+},
+{
+"category": "Для роликов",
+"family": "Oswald",
+"files": [
+"ofl/oswald/Oswald[wght].ttf"
+],
+"size": 172088
+},
+{
+"category": "Для роликов",
+"family": "Russo One",
+"files": [
+"ofl/russoone/RussoOne-Regular.ttf"
+],
+"size": 39124
+},
+{
+"category": "Для роликов",
+"family": "Dela Gothic One",
+"files": [
+"ofl/delagothicone/DelaGothicOne-Regular.ttf"
+],
+"size": 2508848
+},
+{
+"category": "Для роликов",
+"family": "Rubik Mono One",
+"files": [
+"ofl/rubikmonoone/RubikMonoOne-Regular.ttf"
+],
+"size": 141088
+},
+{
+"category": "Для роликов",
+"family": "Tektur",
+"files": [
+"ofl/tektur/Tektur[wdth,wght].ttf"
+],
+"size": 163160
+},
+{
+"category": "Для роликов",
+"family": "Days One",
+"files": [
+"ofl/daysone/DaysOne-Regular.ttf"
+],
+"size": 65580
+},
+{
+"category": "Для роликов",
+"family": "Jost",
+"files": [
+"ofl/jost/Jost[wght].ttf"
+],
+"size": 134996
+},
+{
+"category": "Для роликов",
+"family": "Onest",
+"files": [
+"ofl/onest/Onest[wght].ttf"
+],
+"size": 193056
+},
+{
+"category": "Для роликов",
+"family": "Exo 2",
+"files": [
+"ofl/exo2/Exo2[wght].ttf"
+],
+"size": 303940
+},
+{
+"category": "Для роликов",
+"family": "Play",
+"files": [
+"ofl/play/Play-Regular.ttf",
+"ofl/play/Play-Bold.ttf"
+],
+"size": 399020
+},
+{
+"category": "Для роликов",
+"family": "Roboto Condensed",
+"files": [
+"ofl/robotocondensed/RobotoCondensed[wght].ttf"
+],
+"size": 371616
+},
+{
+"category": "Для роликов",
+"family": "Sofia Sans Extra Condensed",
+"files": [
+"ofl/sofiasansextracondensed/SofiaSansExtraCondensed[wght].ttf"
+],
+"size": 345304
+},
+{
+"category": "Для роликов",
+"family": "Cuprum",
+"files": [
+"ofl/cuprum/Cuprum[wght].ttf"
+],
+"size": 84324
+},
+{
+"category": "Для роликов",
+"family": "Yeseva One",
+"files": [
+"ofl/yesevaone/YesevaOne-Regular.ttf"
+],
+"size": 108016
+},
+{
+"category": "Для роликов",
+"family": "Nunito",
+"files": [
+"ofl/nunito/Nunito[wght].ttf"
+],
+"size": 276932
+},
+{
+"category": "Для роликов",
+"family": "Rubik One",
+"files": [
+"ofl/rubikone/RubikOne-Regular.ttf"
+],
+"size": 153084
+},
+{
+"category": "Комиксовые",
+"family": "Comic Relief",
+"files": [
+"ofl/comicrelief/ComicRelief-Regular.ttf",
+"ofl/comicrelief/ComicRelief-Bold.ttf"
+],
+"size": 280324
+},
+{
+"category": "Комиксовые",
+"family": "Balsamiq Sans",
+"files": [
+"ofl/balsamiqsans/BalsamiqSans-Regular.ttf",
+"ofl/balsamiqsans/BalsamiqSans-Bold.ttf"
+],
+"size": 607528
+},
+{
+"category": "Комиксовые",
+"family": "Neucha",
+"files": [
+"ofl/neucha/Neucha.ttf"
+],
+"size": 141432
+},
+{
+"category": "Комиксовые",
+"family": "Kablammo",
+"files": [
+"ofl/kablammo/Kablammo[MORF].ttf"
+],
+"size": 2209224
+},
+{
+"category": "Комиксовые",
+"family": "Shantell Sans",
+"files": [
+"ofl/shantellsans/ShantellSans[BNCE,INFM,SPAC,wght].ttf"
+],
+"size": 1284736
+},
+{
+"category": "Комиксовые",
+"family": "Pangolin",
+"files": [
+"ofl/pangolin/Pangolin-Regular.ttf"
+],
+"size": 593408
+},
+{
+"category": "Комиксовые",
+"family": "Comforter",
+"files": [
+"ofl/comforter/Comforter-Regular.ttf"
+],
+"size": 279684
+},
+{
+"category": "Комиксовые",
+"family": "Oi",
+"files": [
+"ofl/oi/Oi-Regular.ttf"
+],
+"size": 554780
+},
+{
+"category": "Комиксовые",
+"family": "Seymour One",
+"files": [
+"ofl/seymourone/SeymourOne-Regular.ttf"
+],
+"size": 93576
+},
+{
+"category": "Комиксовые",
+"family": "Ruslan Display",
+"files": [
+"ofl/ruslandisplay/RuslanDisplay-Regular.ttf"
+],
+"size": 55048
+},
+{
+"category": "Комиксовые",
+"family": "Stalinist One",
+"files": [
+"ofl/stalinistone/StalinistOne-Regular.ttf"
+],
+"size": 48808
+},
+{
+"category": "Комиксовые",
+"family": "Kelly Slab",
+"files": [
+"ofl/kellyslab/KellySlab-Regular.ttf"
+],
+"size": 77816
+},
+{
+"category": "Комиксовые",
+"family": "Underdog",
+"files": [
+"ofl/underdog/Underdog-Regular.ttf"
+],
+"size": 101480
+},
+{
+"category": "Комиксовые",
+"family": "Press Start 2P",
+"files": [
+"ofl/pressstart2p/PressStart2P-Regular.ttf"
+],
+"size": 118204
+},
+{
+"category": "Комиксовые",
+"family": "Pixelify Sans",
+"files": [
+"ofl/pixelifysans/PixelifySans[wght].ttf"
+],
+"size": 79160
+},
+{
+"category": "Комиксовые",
+"family": "Tiny5",
+"files": [
+"ofl/tiny5/Tiny5[BLED,JITT,ROND,wdth,wght].ttf"
+],
+"size": 433432
+},
+{
+"category": "Комиксовые",
+"family": "Handjet",
+"files": [
+"ofl/handjet/Handjet[ELGR,ELSH,wght].ttf"
+],
+"size": 283912
+},
+{
+"category": "Комиксовые",
+"family": "Playpen Sans",
+"files": [
+"ofl/playpensans/PlaypenSans[wght].ttf"
+],
+"size": 1567080
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Bubbles",
+"files": [
+"ofl/rubikbubbles/RubikBubbles-Regular.ttf"
+],
+"size": 219564
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Wet Paint",
+"files": [
+"ofl/rubikwetpaint/RubikWetPaint-Regular.ttf"
+],
+"size": 442628
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Dirt",
+"files": [
+"ofl/rubikdirt/RubikDirt-Regular.ttf"
+],
+"size": 1492292
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Glitch",
+"files": [
+"ofl/rubikglitch/RubikGlitch-Regular.ttf"
+],
+"size": 407304
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Doodle Shadow",
+"files": [
+"ofl/rubikdoodleshadow/RubikDoodleShadow-Regular.ttf"
+],
+"size": 1361560
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Spray Paint",
+"files": [
+"ofl/rubikspraypaint/RubikSprayPaint-Regular.ttf"
+],
+"size": 941576
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Puddles",
+"files": [
+"ofl/rubikpuddles/RubikPuddles-Regular.ttf"
+],
+"size": 404956
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Marker Hatch",
+"files": [
+"ofl/rubikmarkerhatch/RubikMarkerHatch-Regular.ttf"
+],
+"size": 363876
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Iso",
+"files": [
+"ofl/rubikiso/RubikIso-Regular.ttf"
+],
+"size": 132376
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Maze",
+"files": [
+"ofl/rubikmaze/RubikMaze-Regular.ttf"
+],
+"size": 459040
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Vinyl",
+"files": [
+"ofl/rubikvinyl/RubikVinyl-Regular.ttf"
+],
+"size": 414752
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Distressed",
+"files": [
+"ofl/rubikdistressed/RubikDistressed-Regular.ttf"
+],
+"size": 892544
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Burned",
+"files": [
+"ofl/rubikburned/RubikBurned-Regular.ttf"
+],
+"size": 605348
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Microbe",
+"files": [
+"ofl/rubikmicrobe/RubikMicrobe-Regular.ttf"
+],
+"size": 1444176
+},
+{
+"category": "Мультяшные",
+"family": "Rubik Scribble",
+"files": [
+"ofl/rubikscribble/RubikScribble-Regular.ttf"
+],
+"size": 583828
+},
+{
+"category": "Мультяшные",
+"family": "Lobster",
+"files": [
+"ofl/lobster/Lobster-Regular.ttf"
+],
+"size": 406076
+},
+{
+"category": "Мультяшные",
+"family": "Pacifico",
+"files": [
+"ofl/pacifico/Pacifico-Regular.ttf"
+],
+"size": 329380
+},
+{
+"category": "Мультяшные",
+"family": "Comfortaa",
+"files": [
+"ofl/comfortaa/Comfortaa[wght].ttf"
+],
+"size": 201756
+},
+{
+"category": "Мультяшные",
+"family": "Poiret One",
+"files": [
+"ofl/poiretone/PoiretOne-Regular.ttf"
+],
+"size": 130176
+},
+{
+"category": "Мультяшные",
+"family": "Amatic SC",
+"files": [
+"ofl/amaticsc/AmaticSC-Regular.ttf",
+"ofl/amaticsc/AmaticSC-Bold.ttf"
+],
+"size": 351624
+},
+{
+"category": "Рукописные",
+"family": "Caveat",
+"files": [
+"ofl/caveat/Caveat[wght].ttf"
+],
+"size": 403648
+},
+{
+"category": "Рукописные",
+"family": "Marck Script",
+"files": [
+"ofl/marckscript/MarckScript-Regular.ttf"
+],
+"size": 83664
+},
+{
+"category": "Рукописные",
+"family": "Bad Script",
+"files": [
+"ofl/badscript/BadScript-Regular.ttf"
+],
+"size": 184216
+},
+{
+"category": "Рукописные",
+"family": "Great Vibes",
+"files": [
+"ofl/greatvibes/GreatVibes-Regular.ttf"
+],
+"size": 457588
+},
+{
+"category": "Рукописные",
+"family": "Kurale",
+"files": [
+"ofl/kurale/Kurale-Regular.ttf"
+],
+"size": 265304
+},
+{
+"category": "Рукописные",
+"family": "Pattaya",
+"files": [
+"ofl/pattaya/Pattaya-Regular.ttf"
+],
+"size": 420092
+}
+]
+}

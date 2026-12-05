@@ -1,0 +1,156 @@
+"""Значки интерфейса, нарисованные в программе (не зависят от шрифтов системы)."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+
+SIZE = 72            # рисуем крупно, Qt уменьшает до нужного размера
+
+
+def _pen(colour: QColor, width: float = 5.5) -> QPen:
+    return QPen(colour, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+
+
+def _cursor(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(20, 10), QPointF(20, 56), QPointF(32, 45), QPointF(41, 63), QPointF(49, 59),
+                             QPointF(40, 42), QPointF(55, 41)]))
+
+
+def _razor(p: QPainter, c: QColor) -> None:
+    p.drawEllipse(QPointF(20, 54), 8, 8)
+    p.drawEllipse(QPointF(52, 54), 8, 8)
+    p.drawLine(QPointF(25, 47), QPointF(50, 10))
+    p.drawLine(QPointF(47, 47), QPointF(22, 10))
+
+
+def _marker(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(20, 10), QPointF(52, 10), QPointF(52, 44), QPointF(36, 60), QPointF(20, 44)]))
+
+
+def _magnet(p: QPainter, c: QColor) -> None:
+    path = QPainterPath()
+    path.moveTo(16, 12)
+    path.lineTo(16, 38)
+    path.cubicTo(16, 66, 56, 66, 56, 38)
+    path.lineTo(56, 12)
+    p.setPen(_pen(c, 11))
+    p.drawPath(path)
+
+
+def _key(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(36, 10), QPointF(60, 36), QPointF(36, 62), QPointF(12, 36)]))
+
+
+def _montage(p: QPainter, c: QColor) -> None:
+    p.drawRoundedRect(QRectF(10, 16, 52, 40), 5, 5)
+    for x in (24, 48):
+        p.drawLine(QPointF(x, 16), QPointF(x, 56))
+    p.drawLine(QPointF(10, 36), QPointF(24, 36))
+    p.drawLine(QPointF(48, 36), QPointF(62, 36))
+
+
+def _subs(p: QPainter, c: QColor) -> None:
+    p.drawRoundedRect(QRectF(8, 14, 56, 44), 7, 7)
+    p.drawLine(QPointF(20, 34), QPointF(52, 34))
+    p.drawLine(QPointF(26, 46), QPointF(46, 46))
+
+
+def _clean(p: QPainter, c: QColor) -> None:          # ластик
+    p.save()
+    p.translate(36, 36)
+    p.rotate(-40)
+    p.drawRoundedRect(QRectF(-26, -13, 52, 26), 6, 6)
+    p.drawLine(QPointF(-6, -13), QPointF(-6, 13))
+    p.restore()
+    p.drawLine(QPointF(30, 62), QPointF(62, 62))
+
+
+def _draw(p: QPainter, c: QColor) -> None:           # карандаш
+    p.drawPolygon(QPolygonF([QPointF(14, 58), QPointF(18, 42), QPointF(46, 14), QPointF(58, 26), QPointF(30, 54)]))
+    p.drawLine(QPointF(40, 20), QPointF(52, 32))
+
+
+def _mark(p: QPainter, c: QColor) -> None:           # картинка в рамке
+    p.drawRoundedRect(QRectF(10, 14, 52, 44), 5, 5)
+    p.drawPolyline(QPolygonF([QPointF(14, 50), QPointF(28, 34), QPointF(38, 44), QPointF(46, 36), QPointF(58, 50)]))
+    p.drawEllipse(QPointF(46, 26), 4, 4)
+
+
+def _play(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(25, 16), QPointF(55, 36), QPointF(25, 56)]))
+
+
+def _pause(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawRoundedRect(QRectF(20, 17, 10, 38), 2, 2)
+    p.drawRoundedRect(QRectF(42, 17, 10, 38), 2, 2)
+
+
+def _prev(p: QPainter, c: QColor) -> None:           # на кадр назад
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(52, 18), QPointF(27, 36), QPointF(52, 54)]))
+    p.drawLine(QPointF(18, 18), QPointF(18, 54))
+
+
+def _next(p: QPainter, c: QColor) -> None:           # на кадр вперёд
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(20, 18), QPointF(45, 36), QPointF(20, 54)]))
+    p.drawLine(QPointF(54, 18), QPointF(54, 54))
+
+
+def _volume(p: QPainter, c: QColor) -> None:
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(10, 27), QPointF(22, 27), QPointF(38, 13), QPointF(38, 59), QPointF(22, 45), QPointF(10, 45)]))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawArc(QRectF(36, 22, 20, 28), -60 * 16, 120 * 16)
+
+
+def _full(p: QPainter, c: QColor) -> None:           # четыре уголка — на весь экран
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        p.drawPolyline(QPolygonF([QPointF(36 + 24 * sx, 36 + 9 * sy), QPointF(36 + 24 * sx, 36 + 24 * sy), QPointF(36 + 9 * sx, 36 + 24 * sy)]))
+
+
+def _undo(p: QPainter, c: QColor) -> None:
+    p.drawPolyline(QPolygonF([QPointF(25, 13), QPointF(11, 27), QPointF(25, 41)]))
+    path = QPainterPath()
+    path.moveTo(11, 27)
+    path.lineTo(43, 27)
+    path.arcTo(QRectF(27, 27, 32, 32), 90, -180)
+    path.lineTo(27, 59)
+    p.drawPath(path)
+
+
+def _redo(p: QPainter, c: QColor) -> None:
+    p.drawPolyline(QPolygonF([QPointF(47, 13), QPointF(61, 27), QPointF(47, 41)]))
+    path = QPainterPath()
+    path.moveTo(61, 27)
+    path.lineTo(29, 27)
+    path.arcTo(QRectF(13, 27, 32, 32), 90, 180)
+    path.lineTo(45, 59)
+    p.drawPath(path)
+
+
+_SHAPES = {"undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "montage": _montage,
+           "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark}
+
+
+def icon(name: str, colour: str = "#a6a6b2", active: str = "#ffffff") -> QIcon:
+    """Значок по имени: обычный цвет и цвет для нажатой (включённой) кнопки."""
+    result = QIcon()
+    for value, state in ((colour, QIcon.State.Off), (active, QIcon.State.On)):
+        pixmap = QPixmap(SIZE, SIZE)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QColor(value)
+        p.setPen(_pen(c))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        _SHAPES[name](p, c)
+        p.end()
+        result.addPixmap(pixmap, QIcon.Mode.Normal, state)
+        result.addPixmap(pixmap, QIcon.Mode.Active, state)
+    return result

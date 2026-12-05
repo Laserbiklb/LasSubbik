@@ -1,0 +1,750 @@
+"""Модель проекта: дорожки, клипы, сохранение в файл .lassubbik (JSON)."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import uuid
+from dataclasses import asdict, dataclass, field, replace
+
+FORMAT_VERSION = 2
+MIN_CLIP_MS = 100
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:8]
+
+
+@dataclass
+class Clip:
+    path: str            # исходный файл
+    start: int           # позиция на таймлайне, мс
+    src_in: int          # с какого места исходника начинается клип, мс
+    duration: int        # длина на таймлайне, мс
+    src_duration: int    # полная длина исходника, мс
+    id: str = field(default_factory=_new_id)
+    link: str = ""       # одинаковая метка у видеоклипа и его звука: они двигаются и режутся вместе
+
+    @property
+    def end(self) -> int:
+        return self.start + self.duration
+
+    @property
+    def name(self) -> str:
+        return os.path.basename(self.path)
+
+
+@dataclass
+class Sub:
+    """Один субтитр. Ведёт себя на таймлайне как клип."""
+    start: int
+    duration: int
+    text: str
+    source: str = ""     # оригинал на английском (заполняется при переводе)
+    id: str = field(default_factory=_new_id)
+    style: dict | None = None   # свой стиль этой строки; None — общий стиль проекта
+    # ключевые кадры движения текста: [{"t": мс от начала субтитра, "offset_x", "margin", "size", "rotation", "opacity"}]
+    keys: list = field(default_factory=list)
+
+    @property
+    def end(self) -> int:
+        return self.start + self.duration
+
+    @property
+    def name(self) -> str:
+        return self.text.replace("\n", " ") + (" ◆" if self.keys else "")
+
+    def values_at(self, t: int) -> dict:
+        """Положение, размер, поворот и прозрачность в момент t таймлайна — плавный переход между ключами."""
+        if not self.keys:
+            return {}
+        rel = t - self.start
+        keys = self.keys
+        if rel <= keys[0]["t"]:
+            a = b = keys[0]
+        elif rel >= keys[-1]["t"]:
+            a = b = keys[-1]
+        else:
+            a, b = next((x, y) for x, y in zip(keys, keys[1:]) if x["t"] <= rel <= y["t"])
+        k = 0.0 if a is b else (rel - a["t"]) / max(1, b["t"] - a["t"])
+        return {name: int(round(a[name] + (b[name] - a[name]) * k)) for name in KEY_PROPS}
+
+    def key_near(self, t: int, tolerance: int = 25) -> dict | None:
+        rel = t - self.start
+        near = [k for k in self.keys if abs(k["t"] - rel) <= tolerance]
+        return min(near, key=lambda k: abs(k["t"] - rel)) if near else None
+
+    def set_key(self, t: int, base: dict, values: dict | None = None) -> dict:
+        """Ставит (или правит) ключ в момент t. base — стиль субтитра, из него берётся то, чего в ключах ещё нет."""
+        key = self.key_near(t)
+        if key is None:
+            now = self.values_at(t) or {name: int(base.get(name, DEFAULT_STYLE[name])) for name in KEY_PROPS}
+            key = {"t": int(max(0, min(self.duration, t - self.start))), **now}
+            self.keys.append(key)
+            self.keys.sort(key=lambda k: k["t"])
+        if values:
+            key.update({name: int(v) for name, v in values.items() if name in KEY_PROPS})
+        return key
+
+    def remove_key(self, t: int) -> bool:
+        key = self.key_near(t, 60)
+        if key:
+            self.keys.remove(key)
+        return bool(key)
+
+
+KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")     # что можно анимировать ключевыми кадрами
+
+
+DEFAULT_STYLE = {
+    "font": "Arial", "size": 56, "bold": True, "italic": False, "color": "#ffffff",
+    "outline_on": True, "outline": 4, "outline_color": "#000000",
+    "shadow": True, "shadow_offset": 3, "shadow_color": "#000000",
+    "box": False, "box_color": "#000000", "box_opacity": 60,
+    "box_pad": 20, "box_radius": 8,                 # поля вокруг текста и скругление углов фона
+    "glow": False, "glow_color": "#ffffff", "glow_strength": 60, "glow_size": 18,   # сияние вокруг букв
+    "margin": 60,
+    "offset_x": 0,      # сдвиг по горизонтали от центра: минус — влево, плюс — вправо
+    "rotation": 0,      # поворот текста в градусах
+    "letter_spacing": 0,    # добавка к расстоянию между буквами (может быть отрицательной)
+    "line_spacing": 100,    # расстояние между строками, % от обычного
+    "opacity": 100,     # непрозрачность всего субтитра, %: 100 — сплошной, 0 — невидимый
+    "anim": "none",     # появление и исчезновение: none — сразу, fade — плавно, pop — увеличение, slide — выезд снизу
+    "anim_ms": 250,     # сколько длится появление (и столько же исчезновение), мс
+}
+
+
+ANIMATIONS = {"none": "Нет", "fade": "Плавное появление", "pop": "Увеличение", "slide": "Выезд снизу"}
+
+
+def animate(style: dict, rel: int, duration: int) -> dict:
+    """Стиль субтитра в момент rel (мс от его начала) с учётом анимации появления и исчезновения.
+
+    Возвращает тот же словарь, если анимации в этот момент нет. Служебные ключи: _scale — масштаб, _dy — сдвиг вниз.
+    """
+    kind = style.get("anim", "none")
+    if kind not in ("fade", "pop", "slide"):
+        return style
+    ms = max(40, min(int(style.get("anim_ms", 250)), duration // 2))
+    k_in, k_out = min(1.0, max(0.0, (rel + 20) / ms)), min(1.0, max(0.0, (duration - rel) / ms))
+    if k_in >= 1 and k_out >= 1:
+        return style
+    out = dict(style)
+    ease = 1 - (1 - k_in) ** 3                      # быстро в начале, мягко в конце
+    visible = min(k_in * 1.5, 1.0) if kind != "fade" else k_in
+    if k_in < 1 and kind == "pop":
+        over = 1 + 2.2 * (k_in - 1) ** 3 + 1.2 * (k_in - 1) ** 2      # чуть «перелетает» нужный размер и возвращается
+        out["_scale"] = round(0.6 + 0.4 * over, 3)
+    if k_in < 1 and kind == "slide":
+        out["_dy"] = round((1 - ease) * 70, 1)
+    if k_out < 1 and kind == "pop":
+        out["_scale"] = round(0.85 + 0.15 * k_out, 3)
+    out["opacity"] = int(round(style.get("opacity", 100) * min(visible, k_out)))
+    return out
+
+
+NO_WARP = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]       # углы рамки без перспективы
+
+
+def full_box(box: list) -> list:
+    """Рамка маски с углами перспективы (если их не было — углы совпадают с рамкой). Контур, если был, отбрасывается."""
+    return list(box[:4]) + (list(box[4:12]) if len(box) >= 12 else NO_WARP)
+
+
+def corners_of(box: list) -> list[tuple[float, float]]:
+    """Четыре угла маски в долях кадра: левый верхний, правый верхний, правый нижний, левый нижний."""
+    cx, cy, w, h = box[:4]
+    warp = box[4:12] if len(box) >= 12 else NO_WARP
+    return [(cx - w / 2 + warp[2 * i] * w, cy - h / 2 + warp[2 * i + 1] * h) for i in range(4)]
+
+
+def box_from_corners(corners: list) -> list:
+    """Рамка маски по четырём углам (доли кадра): описанный прямоугольник и углы в его долях."""
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    x0, y0 = min(xs), min(ys)
+    w, h = max(max(xs) - x0, 1e-4), max(max(ys) - y0, 1e-4)
+    warp = [v for x, y in corners for v in ((x - x0) / w, (y - y0) / h)]
+    return [x0 + w / 2, y0 + h / 2, w, h] + warp
+
+
+@dataclass
+class Mask:
+    """Маска-«заплатка»: закрывает область кадра размытием или цветом. На таймлайне ведёт себя как клип.
+
+    Все координаты — в долях кадра (0…1), поэтому маска не зависит от разрешения.
+    """
+    start: int
+    duration: int
+    shape: str = "rect"                                   # rect — прямоугольник, ellipse — круг/овал, poly — контур пером
+    box: list = field(default_factory=lambda: [0.5, 0.5, 0.3, 0.2])    # центр x, центр y, ширина, высота
+    points: list = field(default_factory=list)            # для контура: точки [x, y] в долях рамки box
+    fill: str = "blur"                                    # blur — размытие, color — заливка цветом, smart — умная заливка
+    color: str = "#000000"
+    strength: int = 30                                    # сила размытия
+    feather: int = 0                                      # мягкость края
+    keys: list = field(default_factory=list)              # ключевые кадры: [{"t": мс от начала маски, "box": [...]}]
+    id: str = field(default_factory=_new_id)
+
+    @property
+    def end(self) -> int:
+        return self.start + self.duration
+
+    @property
+    def name(self) -> str:
+        return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка"}.get(self.fill, self.fill) + (" ◆" if self.keys else "")
+
+    @property
+    def warped(self) -> bool:
+        """У маски есть перспектива или поворот: в рамке (box) после центра и размера лежат 4 угла."""
+        return len(self.box) > 4 or any(len(k["box"]) > 4 for k in self.keys)
+
+    @property
+    def outlined(self) -> bool:
+        """Форму маски на каждом кадре нашла нейросеть: в ключах лежит свой контур."""
+        return any(len(k["box"]) > 12 for k in self.keys)
+
+    def box_at(self, t: int) -> list:
+        """Положение и размер маски в момент t таймлайна (между ключевыми кадрами — плавный переход).
+
+        Рамка — [центр x, центр y, ширина, высота]; у маски с перспективой дальше 8 чисел — углы (левый верхний,
+        правый верхний, правый нижний, левый нижний) в долях этой рамки; у маски, форму которой нашла нейросеть,
+        ещё дальше — точки контура (x, y в долях рамки)."""
+        warped = self.warped
+        if not self.keys:
+            return full_box(self.box) if warped else list(self.box)
+
+        def shaped(box: list) -> list:
+            if len(box) > 12:
+                return full_box(box) + list(box[12:])
+            return full_box(box) if warped else list(box)
+
+        rel = t - self.start
+        keys = self.keys
+        if rel <= keys[0]["t"]:
+            return shaped(keys[0]["box"])
+        if rel >= keys[-1]["t"]:
+            return shaped(keys[-1]["box"])
+        for a, b in zip(keys, keys[1:]):
+            if a["t"] <= rel <= b["t"]:
+                k = (rel - a["t"]) / max(1, b["t"] - a["t"])
+                if len(a["box"]) > 12 or len(b["box"]) > 12:   # контур нейросети: берётся ближайший кадр
+                    return shaped(a["box"] if k < 0.5 else b["box"])
+                if warped:                       # углы едут по прямой каждый сам по себе
+                    ca, cb = corners_of(a["box"]), corners_of(b["box"])
+                    return box_from_corners([(p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k) for p, q in zip(ca, cb)])
+                return [x + (y - x) * k for x, y in zip(a["box"], b["box"])]
+        return shaped(keys[-1]["box"])
+
+    def key_near(self, t: int, tolerance: int = 45) -> dict | None:
+        rel = t - self.start
+        near = [k for k in self.keys if abs(k["t"] - rel) <= tolerance]
+        return min(near, key=lambda k: abs(k["t"] - rel)) if near else None
+
+    def set_box(self, t: int, box: list) -> None:
+        """Меняет положение. Если у маски есть ключевые кадры, правка записывается ключом в момент t."""
+        box = [float(v) for v in box]
+        if not self.keys:
+            self.box = box
+            return
+        key = self.key_near(t)
+        if key:
+            key["box"] = box
+        else:
+            self.keys.append({"t": int(t - self.start), "box": box})
+            self.keys.sort(key=lambda k: k["t"])
+
+    def add_key(self, t: int) -> None:
+        if not self.key_near(t):
+            self.keys.append({"t": int(t - self.start), "box": self.box_at(t)})
+            self.keys.sort(key=lambda k: k["t"])
+
+    def remove_key(self, t: int) -> bool:
+        key = self.key_near(t, 120)
+        if not key:
+            return False
+        self.keys.remove(key)
+        if not self.keys:
+            self.box = list(key["box"])       # последний ключ убран — маска остаётся там, где стояла
+        return True
+
+
+@dataclass
+class Drawing:
+    """Рисунок от руки поверх видео (например, перевод рукописного письма). На таймлайне ведёт себя как клип."""
+    start: int
+    duration: int
+    # штрихи: {"color": "#rrggbb", "size": толщина в единицах кадра 1080, "points": [[x, y, нажим 0…1], …]} — x, y в долях кадра
+    strokes: list = field(default_factory=list)
+    id: str = field(default_factory=_new_id)
+
+    @property
+    def end(self) -> int:
+        return self.start + self.duration
+
+    @property
+    def name(self) -> str:
+        return "Рисунок"
+
+
+# водяной знак рисуется тем же кодом, что и субтитры, поэтому у него такой же набор настроек
+WATERMARK_STYLE = {**DEFAULT_STYLE, "size": 34, "bold": False, "outline": 2, "shadow": False, "opacity": 55, "margin": 30}
+
+
+@dataclass
+class Track:
+    name: str
+    kind: str = "video"
+    clips: list[Clip] = field(default_factory=list)
+    hidden: bool = False     # дорожка выключена: её не видно и не слышно ни в окне, ни в готовом видео
+    locked: bool = False     # клипы нельзя случайно выбрать, сдвинуть или удалить на таймлайне
+
+    def sort(self) -> None:
+        self.clips.sort(key=lambda c: c.start)
+
+    @property
+    def end(self) -> int:
+        return max((c.end for c in self.clips), default=0)
+
+
+class Project:
+    """Дорожки хранятся сверху вниз: tracks[0] — верхняя, она перекрывает нижние."""
+
+    def __init__(self) -> None:
+        self.path: str | None = None
+        self.width = 1920
+        self.height = 1080
+        self.fps = 30.0
+        self.tracks: list[Track] = [Track("Видео 2"), Track("Видео 1"),
+                                    Track("Аудио 1", "audio"), Track("Аудио 2", "audio")]
+        self.style: dict = dict(DEFAULT_STYLE)
+        self.markers: list[int] = []          # метки на таймлайне, мс
+        self.watermark: dict = {"on": False, "text": "", "style": dict(WATERMARK_STYLE),
+                                "corners": False, "every": 10}    # corners — переходить из угла в угол раз в every секунд
+        self.cover: dict = {"on": False, "path": ""}     # картинка-обложка: первый кадр готового ролика
+        # Окно для рендера кусками: проект сдвинут так, что кусок начинается в нуле (клипы могут начинаться раньше нуля).
+        self.time_shift = 0                   # на сколько мс сдвинут — нужно тому, что зависит от времени всего ролика
+        self.fixed_duration = 0               # длина окна; 0 — обычный проект, длина считается по клипам
+
+    # ---------- сохранение ----------
+    def to_dict(self) -> dict:
+        return {
+            "version": FORMAT_VERSION,
+            "width": self.width,
+            "height": self.height,
+            "fps": self.fps,
+            "style": self.style,
+            "markers": self.markers,
+            "watermark": self.watermark,
+            "cover": self.cover,
+            "tracks": [asdict(t) for t in self.tracks],
+        }
+
+    def load_dict(self, d: dict) -> None:
+        if d.get("version", 1) > FORMAT_VERSION:
+            raise ValueError("Проект создан в более новой версии LasSubbik.")
+        self.width = int(d.get("width", 1920))
+        self.height = int(d.get("height", 1080))
+        self.fps = float(d.get("fps", 30.0))
+        self.style = {**DEFAULT_STYLE, **d.get("style", {})}
+        self.markers = sorted({int(m) for m in d.get("markers", [])})
+        wm = d.get("watermark", {})
+        self.watermark = {"on": bool(wm.get("on", False)), "text": str(wm.get("text", "")),
+                          "style": {**WATERMARK_STYLE, **wm.get("style", {})},
+                          "corners": bool(wm.get("corners", False)), "every": max(1, int(wm.get("every", 10)))}
+        cover = d.get("cover", {})
+        self.cover = {"on": bool(cover.get("on", False)), "path": str(cover.get("path", ""))}
+        self.tracks = [
+            Track(t["name"], t.get("kind", "video"),
+                  [{"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip)(**c) for c in t.get("clips", [])],
+                  hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)))
+            for t in d.get("tracks", [])
+        ]
+        self.time_shift = int(d.get("_shift", 0))
+        self.fixed_duration = int(d.get("_duration", 0))
+        if not any(t.kind == "video" for t in self.tracks):
+            self.tracks.append(Track("Видео 1"))
+        if d.get("version", 1) < 2:
+            self._add_missing_audio()
+
+    def _add_missing_audio(self) -> None:
+        """Проекты старого формата: звук жил внутри видеоклипа. Выносим его на звуковые дорожки."""
+        for clip in list(self.video_clips):
+            clip.link = clip.link or _new_id()
+            audio = Clip(clip.path, clip.start, clip.src_in, clip.duration, clip.src_duration, link=clip.link)
+            self.add_clip(self.track_for("audio", audio.start, audio.duration), audio)
+
+    def snapshot(self) -> str:
+        # Снимок для отмены делается при каждой правке, поэтому здесь важна скорость: дорожки и клипы пишутся
+        # прямо из своих полей, без промежуточной глубокой копии (как в to_dict). Результат тот же самый.
+        data = {"version": FORMAT_VERSION, "width": self.width, "height": self.height, "fps": self.fps, "style": self.style,
+                "markers": self.markers, "watermark": self.watermark, "cover": self.cover, "tracks": self.tracks}
+        return json.dumps(data, ensure_ascii=False, default=vars)
+
+    def restore(self, snap: str) -> None:
+        self.load_dict(json.loads(snap))
+
+    def save(self, path: str) -> None:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+        self.path = path
+
+    def load(self, path: str) -> None:
+        with open(path, encoding="utf-8") as f:
+            self.load_dict(json.load(f))
+        self.path = path
+
+    # ---------- запросы ----------
+    @property
+    def duration(self) -> int:
+        return self.fixed_duration or max((t.end for t in self.tracks), default=0)
+
+    @property
+    def is_empty(self) -> bool:
+        return all(not t.clips for t in self.tracks)
+
+    @property
+    def video_clips(self) -> list[Clip]:
+        return [c for t in self.tracks if t.kind == "video" for c in t.clips]
+
+    @property
+    def audio_clips(self) -> list[Clip]:
+        return [c for t in self.tracks if t.kind == "audio" for c in t.clips]
+
+    @property
+    def audible_clips(self) -> list[Clip]:
+        """Звуковые клипы с невыключенных дорожек — то, что слышно в окне и попадает в готовое видео."""
+        return [c for t in self.tracks if t.kind == "audio" and not t.hidden for c in t.clips]
+
+    @property
+    def visible_masks(self) -> list["Mask"]:
+        return [m for t in self.tracks if t.kind == "masks" and not t.hidden for m in t.clips]
+
+    @property
+    def watermark_visible(self) -> bool:
+        return bool(self.watermark["on"] and self.watermark["text"].strip())
+
+    @property
+    def cover_path(self) -> str:
+        """Файл обложки, если она включена и картинка на месте."""
+        path = self.cover["path"]
+        return path if self.cover["on"] and path and os.path.exists(path) else ""
+
+    def draw_items(self, t: int, subs: bool = True, color_masks: bool = False) -> list[tuple[str, dict]]:
+        """Всё, что рисуется поверх кадра в момент t: субтитры и водяной знак — пары (текст, стиль).
+
+        color_masks=True — сюда же попадают маски с заливкой цветом (так их накладывает быстрый рендер).
+        """
+        items = []
+        if color_masks:
+            items += [("", {"mask": {"shape": m.shape, "points": m.points, "color": m.color, "feather": m.feather,
+                                     "box": [round(v, 5) for v in m.box_at(t)]}})
+                      for m in self.masks_at(t) if m.fill == "color"]
+        items += [("", {"strokes": d.strokes}) for d in self.drawings_at(t) if d.strokes]     # рисунки лежат под субтитрами
+        if subs:
+            items += [(s.text, animate(self.style_at(s, t), t - s.start, s.duration)) for s in self.subs_at(t) if s.text.strip()]
+        if self.watermark_visible:
+            items.append((self.watermark["text"], self.watermark_style(t)))
+        return items
+
+    def watermark_style(self, t: int) -> dict:
+        """Стиль водяного знака в момент t. В режиме «по углам» положение считается само, остальное берётся из настроек."""
+        wm = self.watermark
+        if not wm["corners"]:
+            return wm["style"]
+        from .subtitles import corner_position      # здесь нужен размер текста, его умеет мерить только модуль отрисовки
+        corner = (max(0, int(t) + self.time_shift) // (wm["every"] * 1000)) % 4
+        return {**wm["style"], "rotation": 0, **corner_position(wm["text"], wm["style"], self.width, self.height, corner)}
+
+    def is_locked(self, clip_id: str) -> bool:
+        """Лежит ли объект на заблокированной дорожке."""
+        found = self.find(clip_id)
+        return bool(found) and self.tracks[found[0]].locked
+
+    def style_at(self, sub: "Sub", t: int) -> dict:
+        """Стиль субтитра в момент t с учётом его ключевых кадров."""
+        style = self.style_for(sub)
+        return {**style, **sub.values_at(t)} if sub.keys else style
+
+    def style_for(self, sub: "Sub") -> dict:
+        return {**self.style, **sub.style} if sub.style else self.style
+
+    def track_for(self, kind: str, start: int, duration: int, prefer: int | None = None) -> int:
+        """Дорожка нужного вида, где свободно это место. Если все заняты — создаёт новую."""
+        order = [i for i, t in enumerate(self.tracks) if t.kind == kind]
+        if kind != "audio":
+            order.reverse()                 # видео и субтитры кладём снизу вверх, звук — сверху вниз
+        if prefer is not None and prefer in order:
+            order = [prefer] + [i for i in order if i != prefer]
+        for i in order:
+            if self.can_place(i, start, duration):
+                return i
+        return self.tracks.index(self.add_track(kind))
+
+    def partner(self, clip) -> tuple[int, Clip] | None:
+        """Сцепленный клип: звук для видео или видео для звука."""
+        link = getattr(clip, "link", "")
+        if not link:
+            return None
+        for ti, t in enumerate(self.tracks):
+            for c in t.clips:
+                if c.id != clip.id and getattr(c, "link", "") == link:
+                    return ti, c
+        return None
+
+    def unlink(self, clip_id: str) -> None:
+        found = self.find(clip_id)
+        if found:
+            other = self.partner(found[1])
+            found[1].link = ""
+            if other:
+                other[1].link = ""
+
+    def move_group(self, clip_id: str, ti: int, start: int) -> bool:
+        """Двигает клип вместе со сцепленным. Сцепленный остаётся на своей дорожке."""
+        found = self.find(clip_id)
+        if not found:
+            return False
+        old_ti, clip = found
+        other = self.partner(clip)
+        if not other:
+            return self.move(clip_id, ti, start)
+        oti, oclip = other
+        new_other = oclip.start + (start - clip.start)
+        if self.tracks[ti].kind != self.tracks[old_ti].kind or new_other < 0:
+            return False
+        if not self.can_place(ti, start, clip.duration, ignore=clip.id):
+            return False
+        if not self.can_place(oti, new_other, oclip.duration, ignore=oclip.id):
+            return False
+        self.move(oclip.id, oti, new_other)
+        return self.move(clip_id, ti, start)
+
+    def remove_group(self, clip_id: str) -> bool:
+        found = self.find(clip_id)
+        if not found:
+            return False
+        other = self.partner(found[1])
+        if other:
+            self.remove(other[1].id)
+        return self.remove(clip_id)
+
+    def split_group(self, clip_id: str, t: int):
+        """Режет клип и сцепленный с ним. Правые половины остаются сцепленными между собой."""
+        found = self.find(clip_id)
+        if not found:
+            return None
+        other = self.partner(found[1])
+        right = self.split(clip_id, t)
+        if right is not None and other:
+            other_right = self.split(other[1].id, t)
+            right.link = other_right.link = _new_id() if other_right is not None else ""
+            if other_right is None:
+                right.link = ""
+        return right
+
+    # ---------- субтитры ----------
+    @property
+    def subs(self) -> list[Sub]:
+        """Все субтитры со всех дорожек субтитров, по времени."""
+        return sorted((s for t in self.tracks if t.kind == "subs" for s in t.clips), key=lambda s: s.start)
+
+    @property
+    def masks(self) -> list[Mask]:
+        return sorted((m for t in self.tracks if t.kind == "masks" for m in t.clips), key=lambda m: m.start)
+
+    @property
+    def drawings(self) -> list[Drawing]:
+        return sorted((d for t in self.tracks if t.kind == "draw" for d in t.clips), key=lambda d: d.start)
+
+    def drawings_at(self, t: int) -> list[Drawing]:
+        """Рисунки, видимые в момент t, снизу вверх."""
+        return [d for track in reversed(self.tracks) if track.kind == "draw" and not track.hidden
+                for d in track.clips if d.start <= t < d.end]
+
+    def masks_at(self, t: int) -> list[Mask]:
+        """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней)."""
+        return [m for track in reversed(self.tracks) if track.kind == "masks" and not track.hidden
+                for m in track.clips if m.start <= t < m.end]
+
+    def subs_at(self, t: int) -> list[Sub]:
+        """Субтитры, видимые в момент t. Их может быть несколько: по одному с каждой дорожки."""
+        return [s for track in reversed(self.tracks) if track.kind == "subs" and not track.hidden
+                for s in track.clips if s.start <= t < s.end]
+
+    def subs_track_index(self, create: bool = False) -> int | None:
+        found = [i for i, t in enumerate(self.tracks) if t.kind == "subs"]
+        if found:
+            return found[-1]                # основная дорожка — нижняя из дорожек субтитров
+        if not create:
+            return None
+        self.add_track("subs")
+        return 0
+
+    def set_subs(self, subs: list[Sub]) -> None:
+        track = self.tracks[self.subs_track_index(create=True)]
+        track.clips = list(subs)
+        track.sort()
+
+    def sub_at(self, t: int) -> Sub | None:
+        return next(iter(self.subs_at(t)), None)
+
+    def find(self, clip_id: str | None) -> tuple[int, Clip] | None:
+        if clip_id is None:
+            return None
+        for ti, t in enumerate(self.tracks):
+            for c in t.clips:
+                if c.id == clip_id:
+                    return ti, c
+        return None
+
+    def top_clip_at(self, t: int) -> Clip | None:
+        """Клип, который виден в момент t (с самой верхней дорожки)."""
+        for track in self.tracks:
+            if track.kind != "video" or track.hidden:
+                continue
+            for c in track.clips:
+                if c.start <= t < c.end:
+                    return c
+        return None
+
+    def can_place(self, ti: int, start: int, duration: int, ignore: str | None = None) -> bool:
+        if start < 0 or not (0 <= ti < len(self.tracks)):
+            return False
+        end = start + duration
+        return all(c.id == ignore or end <= c.start or start >= c.end for c in self.tracks[ti].clips)
+
+    def neighbours(self, ti: int, clip: Clip) -> tuple[int, int | None]:
+        """Границы, в которых клип может растягиваться: конец соседа слева и начало соседа справа."""
+        left, right = 0, None
+        for c in self.tracks[ti].clips:
+            if c.id == clip.id:
+                continue
+            if c.end <= clip.start:
+                left = max(left, c.end)
+            elif c.start >= clip.end:
+                right = c.start if right is None else min(right, c.start)
+        return left, right
+
+    # ---------- изменения ----------
+    def add_clip(self, ti: int, clip: Clip) -> None:
+        self.tracks[ti].clips.append(clip)
+        self.tracks[ti].sort()
+
+    def remove(self, clip_id: str) -> bool:
+        found = self.find(clip_id)
+        if not found:
+            return False
+        ti, clip = found
+        track = self.tracks[ti]
+        track.clips.remove(clip)
+        # опустевшая дорожка убирается вместе с последним объектом; по одной видео- и звуковой дорожке остаётся всегда
+        if not track.clips and (track.kind not in ("video", "audio") or sum(1 for t in self.tracks if t.kind == track.kind) > 1):
+            del self.tracks[ti]
+        return True
+
+    def move(self, clip_id: str, ti: int, start: int) -> bool:
+        found = self.find(clip_id)
+        if not found:
+            return False
+        old_ti, clip = found
+        if self.tracks[ti].kind != self.tracks[old_ti].kind:
+            return False
+        if not self.can_place(ti, start, clip.duration, ignore=clip.id):
+            return False
+        if old_ti != ti:
+            self.tracks[old_ti].clips.remove(clip)
+            self.tracks[ti].clips.append(clip)
+        clip.start = start
+        self.tracks[ti].sort()
+        return True
+
+    def split(self, clip_id: str, t: int):
+        """Режет клип в момент t. Возвращает правую половину или None, если резать негде."""
+        found = self.find(clip_id)
+        if not found:
+            return None
+        ti, clip = found
+        if t - clip.start < MIN_CLIP_MS or clip.end - t < MIN_CLIP_MS:
+            return None
+        left_len = t - clip.start
+        if isinstance(clip, Drawing):
+            right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, strokes=copy.deepcopy(clip.strokes))
+            clip.duration = left_len
+            self.add_clip(ti, right)
+            return right
+        if isinstance(clip, Mask):
+            right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, points=[list(p) for p in clip.points],
+                            box=clip.box_at(t), keys=[{"t": k["t"] - left_len, "box": list(k["box"])} for k in clip.keys])
+            clip.duration = left_len
+            self.add_clip(ti, right)
+            return right
+        if isinstance(clip, Sub):
+            words = clip.text.split()
+            k = max(1, min(len(words) - 1, round(len(words) * left_len / clip.duration))) if len(words) > 1 else len(words)
+            right = Sub(t, clip.duration - left_len, " ".join(words[k:]) or clip.text, "", style=dict(clip.style) if clip.style else None,
+                        keys=[{**key, "t": key["t"] - left_len} for key in clip.keys])
+            clip.text = " ".join(words[:k]) or clip.text
+            clip.duration = left_len
+            self.add_clip(ti, right)
+            return right
+        right = Clip(clip.path, t, clip.src_in + left_len, clip.duration - left_len, clip.src_duration, link=clip.link)
+        clip.duration = left_len
+        self.add_clip(ti, right)
+        return right
+
+    def can_remove_track(self, ti: int) -> bool:
+        """Последнюю видеодорожку удалить нельзя."""
+        if not (0 <= ti < len(self.tracks)):
+            return False
+        return self.tracks[ti].kind != "video" or sum(1 for t in self.tracks if t.kind == "video") > 1
+
+    def remove_track(self, ti: int) -> bool:
+        if not self.can_remove_track(ti):
+            return False
+        del self.tracks[ti]
+        return True
+
+    def add_marker(self, t: int) -> bool:
+        if t in self.markers:
+            return False
+        self.markers = sorted(self.markers + [int(t)])
+        return True
+
+    def add_track(self, kind: str = "video") -> Track:
+        n = sum(1 for t in self.tracks if t.kind == kind) + 1
+        if kind == "subs":                  # новая дорожка субтитров ложится поверх остальных
+            track = Track("Субтитры" if n == 1 else f"Субтитры {n}", "subs")
+            self.tracks.insert(0, track)
+            return track
+        if kind == "draw":                  # рисунки от руки — под субтитрами, но поверх масок
+            track = Track("Рисунок" if n == 1 else f"Рисунок {n}", "draw")
+            at = next((i for i, t in enumerate(self.tracks) if t.kind != "subs"), len(self.tracks))
+            self.tracks.insert(at, track)
+            return track
+        if kind == "masks":                 # дорожки масок — между рисунками и видео
+            track = Track("Маски" if n == 1 else f"Маски {n}", "masks")
+            at = next((i for i, t in enumerate(self.tracks) if t.kind not in ("subs", "draw")), len(self.tracks))
+            self.tracks.insert(at, track)
+            return track
+        if kind == "audio":                 # звуковые дорожки идут вниз
+            track = Track(f"Аудио {n}", "audio")
+            self.tracks.append(track)
+            return track
+        track = Track(f"Видео {n}")
+        first_video = next((i for i, t in enumerate(self.tracks) if t.kind == "video"), len(self.tracks))
+        self.tracks.insert(first_video, track)
+        return track
+
+
+def fmt_time(ms: int, tenths: bool = True, millis: bool = False) -> str:
+    """Время как ММ:СС. millis — с миллисекундами (00:01.250), tenths — с десятыми долями."""
+    ms = max(0, int(ms))
+    s, rest = divmod(ms, 1000)
+    m, s = divmod(s, 60)
+    h, m = divmod(m, 60)
+    out = f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+    if millis:
+        return f"{out}.{rest:03d}"
+    return f"{out}.{rest // 100}" if tenths else out

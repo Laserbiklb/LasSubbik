@@ -1,0 +1,172 @@
+"""Окно настроек рендера."""
+from __future__ import annotations
+
+import os
+
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+)
+
+from .project import Project, fmt_time
+from .render import CODECS, FORMATS, FPS_CHOICES, HEIGHTS, QUALITY, RenderSettings, gpu_available, output_size
+from .settings import Settings
+
+
+class RenderDialog(QDialog):
+    def __init__(self, parent, project: Project, settings: Settings) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Рендер")
+        self.setMinimumWidth(520)
+        self.project, self.settings = project, settings
+        saved = settings.render
+        self.result_settings: RenderSettings | None = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(12)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+
+        def combo(row: int, label: str, items, key: str) -> QComboBox:
+            box = QComboBox()
+            box.addItems(list(items))
+            if saved.get(key) in items:
+                box.setCurrentText(saved[key])
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(box, row, 1)
+            return box
+
+        self.height_box = combo(0, "Разрешение", HEIGHTS, "height")
+        self.fps_box = combo(1, "Кадров в секунду", FPS_CHOICES, "fps")
+        self.format_box = combo(2, "Формат", FORMATS, "format")
+        self.codec_box = combo(3, "Кодек", CODECS, "codec")
+        self.quality_box = combo(4, "Качество", QUALITY, "quality")
+        if "quality" not in saved:
+            self.quality_box.setCurrentText("Обычное")
+        grid.setColumnStretch(1, 1)
+        root.addLayout(grid)
+
+        self.subs_box = QCheckBox("Вшить субтитры в картинку (хардсабы)")
+        self.subs_box.setChecked(saved.get("burn_subs", True))
+        root.addWidget(self.subs_box)
+        self.gpu_box = QCheckBox("Кодировать видеокартой (обычно быстрее)")
+        self.gpu_box.setVisible(gpu_available())
+        self.gpu_box.setChecked(saved.get("use_gpu", True))
+        self.gpu_box.setToolTip("NVIDIA, AMD или Intel — программа сама знает, какая видеокарта стоит. Если на этом "
+                                "компьютере процессор окажется быстрее или видеокарта не подойдёт, программа сама "
+                                "переключится на процессор.")
+        root.addWidget(self.gpu_box)
+        self.quick_box = QCheckBox("Быстрее, но файл больше")
+        self.quick_box.setChecked(saved.get("quick", False))
+        self.quick_box.setToolTip("Кодировщик работает в более быстром режиме: рендер быстрее, но сжимает он хуже, "
+                                  "поэтому файл выходит больше (процессором — примерно на треть).")
+        root.addWidget(self.quick_box)
+
+        folder, name = os.path.split(os.path.splitext(self._default_path())[0])
+        files = QGridLayout()
+        files.setHorizontalSpacing(12)
+        files.setVerticalSpacing(8)
+        self.name = QLineEdit(name)
+        self.name.setPlaceholderText("Название видео")
+        self.name.textChanged.connect(self._update_info)
+        self.folder = QLineEdit(folder)
+        browse = QPushButton("Обзор…")
+        browse.setAutoDefault(False)
+        browse.clicked.connect(self._browse)
+        files.addWidget(QLabel("Название файла"), 0, 0)
+        files.addWidget(self.name, 0, 1, 1, 2)
+        files.addWidget(QLabel("Папка"), 1, 0)
+        files.addWidget(self.folder, 1, 1)
+        files.addWidget(browse, 1, 2)
+        files.setColumnStretch(1, 1)
+        root.addLayout(files)
+
+        self.info = QLabel()
+        self.info.setObjectName("progressDetail")
+        root.addWidget(self.info)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Отмена")
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        start = QPushButton("Начать рендер")
+        start.setObjectName("primaryButton")
+        start.setDefault(True)
+        start.clicked.connect(self._start)
+        row.addWidget(cancel)
+        row.addWidget(start)
+        root.addLayout(row)
+
+        for box in (self.height_box, self.fps_box):
+            box.currentTextChanged.connect(self._update_info)
+        self.format_box.currentTextChanged.connect(self._update_info)
+        self._update_info()
+        self.name.setFocus()
+        self.name.selectAll()
+
+    def _default_path(self) -> str:
+        ext = FORMATS[self.format_box.currentText()]
+        if self.settings.render.get("folder") and os.path.isdir(self.settings.render["folder"]):
+            folder = self.settings.render["folder"]
+        elif self.project.path:
+            folder = os.path.dirname(self.project.path)
+        elif self.project.video_clips:
+            folder = os.path.dirname(self.project.video_clips[0].path)
+        else:
+            folder = os.path.expanduser("~")
+        if self.project.path:
+            name = os.path.splitext(os.path.basename(self.project.path))[0]
+        elif self.project.video_clips:
+            name = os.path.splitext(self.project.video_clips[0].name)[0] + "_ru"
+        else:
+            name = "видео"
+        return os.path.join(folder, name + ext)
+
+    def _clean_name(self) -> str:
+        """Название без символов, которые Windows не допускает в именах файлов, и без расширения в конце."""
+        name = "".join(ch for ch in self.name.text() if ch not in '\\/:*?"<>|' and ord(ch) >= 32).strip().rstrip(".")
+        for ext in FORMATS.values():
+            if name.lower().endswith(ext):
+                name = name[: -len(ext)].rstrip(". ")
+        return " ".join(name.split())
+
+    def output_path(self) -> str:
+        return os.path.join(self.folder.text().strip(), self._clean_name() + FORMATS[self.format_box.currentText()])
+
+    def _browse(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Папка для готового видео", self.folder.text())
+        if folder:
+            self.folder.setText(os.path.normpath(folder))
+
+    def _update_info(self, *_args) -> None:
+        w, h = output_size(self.project, HEIGHTS[self.height_box.currentText()])
+        fps = FPS_CHOICES[self.fps_box.currentText()] or self.project.fps
+        name = self._clean_name()
+        file_name = (name + FORMATS[self.format_box.currentText()]) if name else "введите название"
+        self.info.setText(f"Файл: {file_name}\n"
+                          f"{w}×{h}, {fps:g} кадр/с, длина {fmt_time(self.project.duration, tenths=False)}")
+
+    def _start(self) -> None:
+        if not self._clean_name():
+            self.name.setFocus()
+            return
+        if not os.path.isdir(self.folder.text().strip()):
+            self.info.setText("Такой папки нет. Выберите папку кнопкой «Обзор».")
+            return
+        path = self.output_path()
+        self.settings.render = {
+            "height": self.height_box.currentText(), "fps": self.fps_box.currentText(),
+            "format": self.format_box.currentText(), "codec": self.codec_box.currentText(),
+            "quality": self.quality_box.currentText(), "burn_subs": self.subs_box.isChecked(),
+            "use_gpu": self.gpu_box.isChecked(), "quick": self.quick_box.isChecked(), "folder": os.path.dirname(path),
+        }
+        self.settings.save()
+        self.result_settings = RenderSettings(
+            path=path, height=HEIGHTS[self.height_box.currentText()], fps=FPS_CHOICES[self.fps_box.currentText()],
+            codec=self.codec_box.currentText(), crf=QUALITY[self.quality_box.currentText()],
+            burn_subs=self.subs_box.isChecked(), use_gpu=self.gpu_box.isVisible() and self.gpu_box.isChecked(),
+            quick=self.quick_box.isChecked(),
+        )
+        self.accept()

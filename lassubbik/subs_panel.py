@@ -1,0 +1,760 @@
+"""Правая панель: список субтитров, оформление и пресеты."""
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import (
+    QAbstractItemView, QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QLineEdit, QScrollArea, QFontComboBox, QGridLayout, QHBoxLayout,
+    QHeaderView, QInputDialog, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from .widgets import JumpSlider, Section, panel_header, plural, seg_box
+from .color_picker import ColorButton
+from .project import ANIMATIONS, KEY_PROPS, Project, Sub, fmt_time
+from .settings import Settings
+
+NO_PRESET = "— свой стиль —"
+
+
+class NoWheel(QObject):
+    """Колёсико мыши не меняет значение ползунка, числа или списка — оно прокручивает панель."""
+
+    def eventFilter(self, _obj, event) -> bool:
+        if event.type() == QEvent.Type.Wheel:
+            parent = _obj.parent() if isinstance(_obj, QWidget) else None
+            while parent is not None and not isinstance(parent, QScrollArea):
+                parent = parent.parent()
+            if parent is not None:              # прокручиваем панель сами, значение под мышью не трогаем
+                bar = parent.verticalScrollBar()
+                bar.setValue(bar.value() - event.angleDelta().y())
+            event.accept()
+            return True
+        return False
+
+    def protect(self, root: QWidget) -> None:
+        for kind in (QSlider, QAbstractSpinBox, QComboBox):
+            for widget in root.findChildren(kind):
+                widget.installEventFilter(self)
+                for child in widget.findChildren(QLineEdit):
+                    child.installEventFilter(self)
+
+
+class Grip(QWidget):
+    """Полоска под списком субтитров: за неё список тянут вниз или вверх, меняя его высоту."""
+
+    dragged = Signal(int)       # на сколько пикселей сдвинули
+    released = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(12)
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setToolTip("Потяните, чтобы изменить высоту списка")
+        self._last: float | None = None
+        self._hover = False
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#8fb4ff" if self._hover or self._last is not None else "#4a4a57"))
+        p.drawRoundedRect(self.width() / 2 - 22, self.height() / 2 - 2, 44, 4, 2, 2)
+
+    def enterEvent(self, _e) -> None:
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, _e) -> None:
+        self._hover = False
+        self.update()
+
+    def mousePressEvent(self, e) -> None:
+        self._last = e.globalPosition().y()
+        self.update()
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._last is not None:
+            y = e.globalPosition().y()
+            self.dragged.emit(int(y - self._last))
+            self._last = y
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self._last = None
+        self.released.emit()
+        self.update()
+
+
+class FontBox(QFontComboBox):
+    """Список шрифтов, который сообщает, когда его закрыли."""
+
+    popupClosed = Signal()
+
+    def hidePopup(self) -> None:
+        super().hidePopup()
+        self.popupClosed.emit()
+
+
+class SubsPanel(QWidget):
+    preview = Signal()          # стиль временно изменён для показа (без шага отмены) — нужно перерисовать видео
+    aboutToChange = Signal()
+    changed = Signal()
+    subSelected = Signal(str)
+    autoRequested = Signal()
+    translateRequested = Signal()
+    exportSrtRequested = Signal()
+    exportAssRequested = Signal()
+    importSubsRequested = Signal()
+    catalogRequested = Signal()
+    animPreview = Signal(str, int)       # показать анимацию на видео: какую (пусто — ту, что в стиле) и длительность
+
+    def __init__(self, project: Project, settings: Settings) -> None:
+        super().__init__()
+        self.project = project
+        self.settings = settings
+        self._loading = False
+        self._merge_key: str | None = None    # пока открыт выбор цвета, все его изменения — один шаг отмены
+        self.sliders: dict[str, QSlider] = {}
+        self.row_labels: dict[str, QLabel] = {}
+        self.playhead = 0
+        self.setMinimumWidth(380)
+
+        # всё содержимое лежит в прокручиваемой области: если окно низкое, появляется полоса прокрутки,
+        # а поля не сплющиваются и не наезжают друг на друга
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        scroll.setWidget(body)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll)
+        root = QVBoxLayout(body)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(8)
+
+        # --- заголовок панели и главные действия режима ---
+        head, self.count_label = panel_header("Субтитры")
+        root.addLayout(head)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_auto = self._button("Автосубтитры", self.autoRequested.emit, "primaryButton")
+        self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени")
+        self.btn_translate = self._button("Перевести", self.translateRequested.emit)
+        self.btn_translate.setToolTip("Перевод через чат ChatGPT: программа готовит текст, вы вставляете ответ")
+        self.btn_file = QPushButton("Файл…")
+        self.btn_file.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_file.setToolTip("Загрузить готовые субтитры или сохранить их в .srt или .ass")
+        file_menu = QMenu(self.btn_file)
+        file_menu.addAction("Загрузить субтитры…", self.importSubsRequested.emit)
+        file_menu.addAction("Сохранить в .srt…", self.exportSrtRequested.emit)
+        file_menu.addAction("Сохранить в .ass (с оформлением)…", self.exportAssRequested.emit)
+        self.btn_file.setMenu(file_menu)
+        row.addWidget(self.btn_auto, 1)
+        row.addWidget(self.btn_translate, 1)
+        row.addWidget(self.btn_file)
+        root.addLayout(row)
+
+        # --- список ---
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Время", "Текст"])
+        self.table.horizontalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.table.setWordWrap(True)
+        self.table.setShowGrid(False)
+        self.table.setFixedHeight(self.settings.list_height)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.itemChanged.connect(self._item_changed)
+        self.table.itemSelectionChanged.connect(self._row_selected)
+        root.addWidget(self.table)
+        self.grip = Grip()
+        self.grip.dragged.connect(self._resize_list)
+        self.grip.released.connect(self.settings.save)
+        root.addWidget(self.grip)
+
+        # под списком: что выбрано и кнопка «добавить»
+        row = QHBoxLayout()
+        self.current_label = QLabel()
+        self.current_label.setObjectName("sectionTitle")
+        self.current_time = QLabel()
+        self.current_time.setObjectName("panelCount")
+        add_btn = self._button("+ Субтитр", self.add_sub, "linkButton")
+        add_btn.setToolTip("Новый субтитр на месте курсора времени")
+        row.addWidget(self.current_label)
+        row.addWidget(self.current_time)
+        row.addStretch(1)
+        row.addWidget(add_btn)
+        root.addLayout(row)
+
+        # --- оформление: стиль, «только эта строка» и редкие действия в меню ---
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.preset = QComboBox()
+        self.preset.setToolTip("Стиль оформления субтитров")
+        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setMinimumContentsLength(8)
+        self.preset.activated.connect(self._preset_chosen)
+        self.own_box = QPushButton("Только эта строка")
+        self.own_box.setCheckable(True)
+        self.own_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.own_box.setToolTip("Выключено: оформление общее для всех субтитров.\n"
+                                "Включено: всё, что вы меняете ниже и двигаете на видео, касается только выбранной строки.")
+        self.own_box.clicked.connect(self._own_toggled)
+        more = QPushButton("⋯")
+        more.setFixedWidth(34)
+        more.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        more.setToolTip("Сохранить или удалить стиль, выбрать стиль для новых субтитров")
+        more_menu = QMenu(more)
+        more_menu.addAction("Сохранить как стиль…", self.save_preset)
+        more_menu.addAction("Удалить этот стиль", self.delete_preset)
+        more_menu.addSeparator()
+        self.default_box = more_menu.addAction("Новые субтитры создавать в этом стиле")
+        self.default_box.setCheckable(True)
+        self.default_box.setToolTip("Доступно, когда выбран сохранённый стиль.")
+        self.default_box.triggered.connect(self._default_toggled)
+        more.setMenu(more_menu)
+        row.addWidget(self.preset, 1)
+        row.addWidget(self.own_box)
+        row.addWidget(more)
+        root.addLayout(row)
+        # движение текста по ключевым кадрам
+        keys = QHBoxLayout()
+        self.key_add = QPushButton("◆ Ключ на этом кадре")
+        self.key_remove = QPushButton("Убрать ключ")
+        for btn in (self.key_add, self.key_remove):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            keys.addWidget(btn)
+        keys.addStretch(1)
+        self.key_add.setToolTip("Движение текста: поставьте ключ, перейдите на другой кадр и передвиньте текст на видео —\n"
+                                "там появится второй ключ, и между ними текст поедет сам. Так же меняются размер,\n"
+                                "поворот и прозрачность.")
+        self.key_add.clicked.connect(self._add_key)
+        self.key_remove.clicked.connect(self._remove_key)
+        self.key_hint = QLabel()
+        self.key_hint.setObjectName("progressDetail")
+        self.key_hint.setWordWrap(True)
+
+        # оформление разложено по сворачиваемым разделам: открыт только тот, с которым работают
+        opened = settings.sections
+        self.sections = {
+            "font": Section("Шрифт", opened.get("font", True)),
+            "edge": Section("Обводка и тень", opened.get("edge", False)),
+            "back": Section("Фон и сияние", opened.get("back", False)),
+            "place": Section("Положение и поворот", opened.get("place", False)),
+            "anim": Section("Анимация и ключи", opened.get("anim", False)),
+        }
+        for name, section in self.sections.items():
+            section.toggled.connect(lambda on, n=name: self._section_toggled(n, on))
+        grid = self.sections["font"].grid
+        self.font = FontBox()                # показывает все шрифты, установленные в системе
+        self.font.setEditable(False)
+        self._font_before: str | None = None  # шрифт до открытия списка, пока идёт примерка
+        self.font.currentFontChanged.connect(self._font_chosen)
+        self.font.highlighted.connect(self._font_hovered)
+        self.font.popupClosed.connect(lambda: QTimer.singleShot(0, self._font_popup_closed))
+        # у каждого числа — ползунок и поле. Ползунок ходит в обычных пределах,
+        # а в поле можно вписать значение больше руками
+        self.size = self._spin(8, 2000, "size", slider=(8, 500))
+        self.bold = self._toggle("Жирный", "bold")
+        self.italic = self._toggle("Курсив", "italic")
+        self.color = self._color("Цвет текста", "color")
+        self.outline_on = self._check("Обводка", "outline_on")
+        self.outline = self._spin(0, 300, "outline", slider=(0, 40))
+        self.outline_color = self._color("Цвет обводки", "outline_color")
+        self.shadow = self._check("Тень", "shadow")
+        self.shadow_offset = self._spin(0, 300, "shadow_offset", slider=(0, 40))
+        self.shadow_color = self._color("Цвет тени", "shadow_color")
+        self.box = self._check("Фон", "box")
+        self.box_opacity = self._spin(0, 100, "box_opacity", suffix=" %", slider=(0, 100))
+        self.box_color = self._color("Цвет фона", "box_color")
+        self.box_pad = self._spin(0, 600, "box_pad", slider=(0, 120))
+        self.box_radius = self._spin(0, 600, "box_radius", slider=(0, 80))
+        self.glow = self._check("Сияние", "glow")
+        self.glow_strength = self._spin(0, 100, "glow_strength", suffix=" %", slider=(0, 100))
+        self.glow_color = self._color("Цвет сияния", "glow_color")
+        self.glow_size = self._spin(0, 500, "glow_size", slider=(0, 80))
+        self.letter_spacing = self._spin(-50, 500, "letter_spacing", slider=(-20, 100))
+        self.line_spacing = self._spin(10, 500, "line_spacing", suffix=" %", slider=(50, 300))
+        self.margin = self._spin(-2000, 4000, "margin", slider=(-100, 1080))
+        self.offset_x = self._spin(-6000, 6000, "offset_x", slider=(-960, 960))
+        self.rotation = self._spin(-180, 180, "rotation", suffix="°", slider=(-180, 180))
+        self.opacity = self._spin(0, 100, "opacity", suffix=" %", slider=(0, 100))
+        self.anim_ms = self._spin(50, 3000, "anim_ms", suffix=" мс", slider=(50, 1000))
+        self.anim = QComboBox()
+        for key, title in ANIMATIONS.items():
+            self.anim.addItem(title, key)
+        self.anim.activated.connect(lambda _i: (self._set("anim", self.anim.currentData()), self._update_enabled(),
+                                                self.animPreview.emit(self.anim.currentData(), self.anim_ms.value())))
+        # наводишь мышь на строку списка — анимация сразу проигрывается на видео, как примерка шрифта
+        self.anim.highlighted.connect(lambda i: self.animPreview.emit(self.anim.itemData(i), self.anim_ms.value()))
+        self.anim_ms.valueChanged.connect(lambda v: None if self._loading else self.animPreview.emit("", v))
+        self.anim_play = QPushButton("▶")
+        self.anim_play.setFixedWidth(34)
+        self.anim_play.setToolTip("Показать анимацию на видео")
+        self.anim_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.anim_play.clicked.connect(lambda: self.animPreview.emit("", self.anim_ms.value()))
+
+        def add(r: int, label: str | QWidget, key: str, extra: QWidget | None = None, to: str = "font") -> None:
+            target = self.sections[to].grid
+            if isinstance(label, str):
+                label = self.row_labels[key] = QLabel(label)
+            target.addWidget(label, r, 0)
+            target.addWidget(self.sliders[key], r, 1)
+            target.addWidget(getattr(self, key), r, 2)
+            if extra is not None:
+                target.addWidget(extra, r, 3)
+
+        grid.addWidget(QLabel("Гарнитура"), 0, 0)
+        font_row = QHBoxLayout()
+        font_row.setSpacing(6)
+        self.catalog = QPushButton("Каталог…")
+        self.catalog.setToolTip("Шрифты с русскими буквами: для роликов, комиксовые, мультяшные — посмотреть и скачать")
+        self.catalog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.catalog.clicked.connect(lambda: self.catalogRequested.emit())
+        self.font.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.font.setMinimumContentsLength(8)      # иначе список шрифтов требует ширину по самому длинному названию
+        font_row.addWidget(self.font, 1)
+        font_row.addWidget(self.catalog)
+        grid.addLayout(font_row, 0, 1, 1, 3)
+        grid.addWidget(QLabel("Начертание"), 1, 0)
+        grid.addWidget(seg_box(self.bold, self.italic), 1, 1, 1, 3)
+        add(2, "Размер", "size", self.color)
+        add(3, "Между буквами", "letter_spacing")
+        add(4, "Между строками", "line_spacing")
+        add(0, self.outline_on, "outline", self.outline_color, to="edge")
+        add(1, self.shadow, "shadow_offset", self.shadow_color, to="edge")
+        add(0, self.box, "box_opacity", self.box_color, to="back")
+        add(1, "   поля", "box_pad", to="back")
+        add(2, "   скругление", "box_radius", to="back")
+        add(3, self.glow, "glow_strength", self.glow_color, to="back")
+        add(4, "   ширина", "glow_size", to="back")
+        add(0, "Отступ снизу", "margin", to="place")
+        add(1, "Сдвиг вбок", "offset_x", to="place")
+        add(2, "Поворот", "rotation", to="place")
+        add(3, "Непрозрачность", "opacity", to="place")
+        motion = self.sections["anim"].grid
+        motion.addWidget(QLabel("Анимация"), 0, 0)
+        motion.addWidget(self.anim, 0, 1, 1, 2)
+        motion.addWidget(self.anim_play, 0, 3)
+        add(1, "   длительность", "anim_ms", to="anim")
+        motion.addLayout(keys, 2, 0, 1, 4)
+        motion.addWidget(self.key_hint, 3, 0, 1, 4)
+        for section in self.sections.values():
+            section.finish()
+            root.addWidget(section)
+
+        root.addStretch(1)
+        # панель не уже своего содержимого: иначе правый край (кнопки, числа) обрезался бы
+        self.setMinimumWidth(max(380, body.minimumSizeHint().width() + 24))
+        self.no_wheel = NoWheel(self)
+        self.no_wheel.protect(self)
+        self.reload()
+
+    # ---------- мелкие конструкторы ----------
+    def _button(self, text: str, slot, name: str | None = None) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.clicked.connect(lambda: slot())
+        if name:
+            btn.setObjectName(name)
+        return btn
+
+    def _spin(self, lo: int, hi: int, key: str, suffix: str = "", slider: tuple[int, int] | None = None) -> QSpinBox:
+        spin = QSpinBox()
+        spin.setRange(lo, hi)
+        spin.setSuffix(suffix)
+        spin.setFixedWidth(66)
+        spin.setKeyboardTracking(False)        # число применяется по Enter, а не на каждой цифре: один шаг отмены
+        bar = JumpSlider(Qt.Orientation.Horizontal)
+        bar.setRange(*(slider or (lo, hi)))
+        bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        bar.setMinimumWidth(70)
+        self.sliders[key] = bar
+
+        def from_spin(value: int) -> None:
+            bar.blockSignals(True)
+            bar.setValue(value)                 # если в поле число больше предела ползунка, он просто стоит у края
+            bar.blockSignals(False)
+            self._set(key, value, merge=bar.isSliderDown())
+
+        bar.sliderPressed.connect(lambda: setattr(self, "_merge_key", None))   # одно движение ползунка — один шаг отмены
+        bar.valueChanged.connect(spin.setValue)
+        spin.valueChanged.connect(from_spin)
+        return spin
+
+    def _toggle(self, text: str, key: str) -> QPushButton:
+        """Кнопка-переключатель для плашки из нескольких вариантов (ведёт себя как галочка)."""
+        btn = QPushButton(text)
+        btn.setCheckable(True)
+        btn.toggled.connect(lambda v: self._set(key, v))
+        return btn
+
+    def _check(self, text: str, key: str) -> QCheckBox:
+        box = QCheckBox(text)
+        box.toggled.connect(lambda v: self._set(key, v))
+        return box
+
+    def _color(self, title: str, key: str) -> ColorButton:
+        btn = ColorButton(title, self.settings)
+        btn.editStarted.connect(lambda: setattr(self, "_merge_key", None))
+        btn.colorChanged.connect(lambda v: self._set(key, v, merge=True))
+        return btn
+
+    # ---------- оформление ----------
+    def _resize_list(self, delta: int) -> None:
+        height = max(90, min(1500, self.table.height() + delta))
+        self.table.setFixedHeight(height)
+        self.settings.list_height = height
+
+    # ---------- шрифт: примерка прямо на видео, пока листаешь список ----------
+    def _font_hovered(self, index: int) -> None:
+        if self._loading:
+            return
+        style = self.target_style()
+        if self._font_before is None:
+            self._font_before = style["font"]
+        style["font"] = self.font.itemText(index)
+        self.preview.emit()
+
+    def _font_chosen(self, font: QFont) -> None:
+        if self._font_before is None:           # выбор без открытого списка (клавишами)
+            self._set("font", font.family())
+
+    def _font_popup_closed(self) -> None:
+        if self._font_before is None:
+            return
+        before, self._font_before = self._font_before, None
+        self.target_style()["font"] = before    # возвращаем как было…
+        self.preview.emit()
+        self._set("font", self.font.currentFont().family())   # …и применяем выбранный шрифт одним шагом отмены
+
+    # какие настройки принадлежат какой галочке: пока она выключена, они серые и не меняются
+    EFFECTS = {
+        "outline_on": ("outline", "outline_color"),
+        "shadow": ("shadow_offset", "shadow_color"),
+        "box": ("box_opacity", "box_color", "box_pad", "box_radius"),
+        "glow": ("glow_strength", "glow_color", "glow_size"),
+    }
+
+    def _update_enabled(self) -> None:
+        style = self.target_style()
+        for switch, keys in self.EFFECTS.items():
+            on = bool(style.get(switch, True))
+            for key in keys:
+                for widget in (getattr(self, key), self.sliders.get(key), self.row_labels.get(key)):
+                    if widget is not None:
+                        widget.setEnabled(on)
+        moving = style.get("anim", "none") != "none"
+        for widget in (self.anim_ms, self.sliders.get("anim_ms"), self.row_labels.get("anim_ms")):
+            if widget is not None:
+                widget.setEnabled(moving)
+
+    def current_sub(self) -> Sub | None:
+        found = self.project.find(self.selected_id())
+        return found[1] if found and isinstance(found[1], Sub) else None
+
+    def target_style(self) -> dict:
+        """Стиль, который сейчас правится: свой у выбранной строки или общий."""
+        sub = self.current_sub()
+        return sub.style if sub is not None and sub.style is not None else self.project.style
+
+    def _own_toggled(self, on: bool) -> None:
+        sub = self.current_sub()
+        if sub is None:
+            return
+        self.aboutToChange.emit()
+        sub.style = dict(self.project.style) if on else None
+        self.changed.emit()
+
+    def apply_font(self, family: str) -> None:
+        """Шрифт из каталога: применяем так же, как выбранный в списке."""
+        self._set("font", family)
+        self.reload()
+
+    def _section_toggled(self, name: str, on: bool) -> None:
+        self.settings.sections[name] = on
+        self.settings.save()
+
+    def open_section(self, name: str) -> None:
+        self.sections[name].set_open(True)
+
+    def _update_summaries(self, s: dict) -> None:
+        """Краткая сводка в заголовке свёрнутого раздела: что там сейчас выставлено."""
+        sub = self.current_sub()
+        self.sections["font"].set_summary(f"{s['font']} · {int(s['size'])}")
+        edge = [name for on, name in ((s.get("outline_on", True), f"обводка {int(s['outline'])}"), (s["shadow"], "тень")) if on]
+        self.sections["edge"].set_summary(" · ".join(edge) or "выкл")
+        back = [name for on, name in ((s["box"], "фон"), (s.get("glow"), "сияние")) if on]
+        self.sections["back"].set_summary(" · ".join(back) or "выкл")
+        centred = abs(int(s.get("offset_x", 0))) < 10 and not int(s.get("rotation", 0))
+        self.sections["place"].set_summary("внизу по центру" if centred and int(s["margin"]) < 200 else "своё место")
+        motion = [] if s.get("anim", "none") == "none" else [ANIMATIONS.get(s.get("anim"), "")]
+        if sub is not None and sub.keys:
+            motion.append(f"ключей: {len(sub.keys)}")
+        self.sections["anim"].set_summary(" · ".join(motion) or "нет")
+
+    def set_playhead(self, t: int) -> None:
+        if t != self.playhead:
+            self.playhead = t
+            sub = self.current_sub()
+            if sub is not None:
+                self._update_keys()
+                if sub.keys:                    # у текста с ключами значения в полях зависят от момента времени
+                    self._show_target_style()
+
+    def _keyed_sub(self) -> Sub | None:
+        """Выбранный субтитр, если у него есть ключевые кадры и курсор времени стоит на нём."""
+        sub = self.current_sub()
+        return sub if sub is not None and sub.keys and sub.start <= self.playhead <= sub.end else None
+
+    def _add_key(self) -> None:
+        sub = self.current_sub()
+        if sub is not None and sub.start <= self.playhead <= sub.end and not sub.key_near(self.playhead):
+            self.aboutToChange.emit()
+            sub.set_key(self.playhead, self.project.style_for(sub))
+            self.changed.emit()
+
+    def _remove_key(self) -> None:
+        sub = self.current_sub()
+        if sub is not None and sub.key_near(self.playhead, 60):
+            self.aboutToChange.emit()
+            sub.remove_key(self.playhead)
+            self.changed.emit()
+
+    def _update_keys(self) -> None:
+        sub = self.current_sub()
+        inside = sub is not None and sub.start <= self.playhead <= sub.end
+        on_key = inside and sub.key_near(self.playhead, 60) is not None
+        self.key_add.setEnabled(inside and not on_key)
+        self.key_remove.setEnabled(bool(on_key))
+        if sub is None:
+            self.key_hint.setText("Движение текста: выберите субтитр, поставьте ключ, перейдите на другой кадр и передвиньте текст.")
+        elif not sub.keys:
+            self.key_hint.setText("У этого текста нет ключей — он стоит на месте.")
+        else:
+            self.key_hint.setText(f"Ключей: {len(sub.keys)}. Двигайте текст на видео или ползунками — на этом кадре появится ключ. "
+                                  "Ключи видны ромбиками на клипе.")
+
+    def _set(self, key: str, value, merge: bool = False) -> None:
+        keyed = self._keyed_sub() if key in KEY_PROPS else None
+        if keyed is not None:                   # это свойство у текста анимировано: правка ставит ключ на текущем кадре
+            if self._loading or keyed.values_at(self.playhead).get(key) == value:
+                return
+            if not (merge and self._merge_key == key):
+                self.aboutToChange.emit()
+            self._merge_key = key if merge else None
+            keyed.set_key(self.playhead, self.project.style_for(keyed), {key: value})
+            self.changed.emit()
+            return
+        if self._loading or self.target_style().get(key) == value:
+            return
+        if not (merge and self._merge_key == key):
+            self.aboutToChange.emit()
+        self._merge_key = key if merge else None
+        self.target_style()[key] = value
+        if key in self.EFFECTS:
+            self._update_enabled()
+        self._sync_preset_combo()
+        self.changed.emit()
+
+    def _load_style(self) -> None:
+        s = self.target_style()
+        sub = self.current_sub()
+        keyed = self._keyed_sub()
+        if keyed is not None:
+            s = {**s, **keyed.values_at(self.playhead)}
+        self._update_keys()
+        self.own_box.setEnabled(sub is not None)
+        self.own_box.setChecked(sub is not None and sub.style is not None)
+        self.font.setCurrentFont(QFont(s["font"]))
+        for key in ("size", "outline", "shadow_offset", "box_opacity", "box_pad", "box_radius", "glow_strength",
+                    "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity"):
+            getattr(self, key).setValue(int(s[key]))
+        self.anim_ms.setValue(int(s.get("anim_ms", 250)))
+        self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
+        for key in ("bold", "italic", "outline_on", "shadow", "box", "glow"):
+            getattr(self, key).setChecked(bool(s[key]))
+        for key in ("color", "outline_color", "shadow_color", "box_color", "glow_color"):
+            getattr(self, key).set_color(s[key])
+        self._update_summaries(s)
+        self._update_enabled()
+
+    def _matching_preset(self) -> str | None:
+        return next((n for n, st in self.settings.presets.items() if st == self.target_style()), None)
+
+    def _sync_preset_combo(self) -> None:
+        was, self._loading = self._loading, True
+        self.preset.clear()
+        self.preset.addItem(NO_PRESET)
+        self.preset.addItems(sorted(self.settings.presets))
+        match = self._matching_preset()
+        self.preset.setCurrentText(match or NO_PRESET)
+        self.default_box.setEnabled(match is not None)
+        self.default_box.setChecked(match is not None and match == self.settings.default_preset)
+        self._loading = was
+
+    def _preset_chosen(self, _index: int) -> None:
+        name = self.preset.currentText()
+        target = self.target_style()
+        if name in self.settings.presets and self.settings.presets[name] != target:
+            self.aboutToChange.emit()
+            target.clear()
+            target.update(self.settings.presets[name])
+            self.changed.emit()
+        else:
+            self._sync_preset_combo()
+
+    def save_preset(self) -> None:
+        current = self._matching_preset() or ""
+        name, ok = QInputDialog.getText(self, "Пресет", "Название пресета:", text=current)
+        name = name.strip()
+        if ok and name and name != NO_PRESET:
+            self.settings.presets[name] = dict(self.target_style())
+            if not self.settings.default_preset:
+                self.settings.default_preset = name
+            self.settings.save()
+            self._sync_preset_combo()
+
+    def delete_preset(self) -> None:
+        name = self.preset.currentText()
+        if name in self.settings.presets:
+            del self.settings.presets[name]
+            if self.settings.default_preset == name:
+                self.settings.default_preset = None
+            self.settings.save()
+            self._sync_preset_combo()
+
+    def _default_toggled(self, on: bool) -> None:
+        name = self._matching_preset()
+        self.settings.default_preset = name if on and name else None
+        self.settings.save()
+
+    # ---------- список субтитров ----------
+    def reload(self) -> None:
+        """Перечитывает всё из проекта. Вызывается после любой правки."""
+        self._loading = True
+        selected = self.selected_id()
+        subs = self.project.subs
+        # список перестраиваем только там, где строки действительно изменились: полная перестройка
+        # на каждое движение ползунка заметно тормозила программу при сотнях реплик
+        rows = [(sub.id, sub.start, sub.end, sub.text, sub.source, sub.style is not None) for sub in subs]
+        old = getattr(self, "_rows", [])
+        if rows != old:
+            self.table.setUpdatesEnabled(False)
+            self.table.setRowCount(len(subs))
+            reflow = len(rows) != len(old)
+            retyped = []                          # строки, где сменился текст: высоту пересчитываем только у них
+            for r, sub in enumerate(subs):
+                if r < len(old) and old[r] == rows[r]:
+                    continue
+                if r >= len(old) or old[r][3] != sub.text:
+                    retyped.append(r)
+                time_item = QTableWidgetItem(fmt_time(sub.start, millis=True) + (" ✎" if sub.style is not None else ""))
+                time_item.setToolTip(f"{fmt_time(sub.start, millis=True)} — {fmt_time(sub.end, millis=True)}")
+                time_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
+                time_item.setData(Qt.ItemDataRole.UserRole, sub.id)
+                text_item = QTableWidgetItem(sub.text)
+                if sub.source:
+                    text_item.setToolTip("Оригинал: " + sub.source)
+                self.table.setItem(r, 0, time_item)
+                self.table.setItem(r, 1, text_item)
+            if reflow or len(retyped) > 20:
+                self.table.resizeRowsToContents()
+            else:
+                for r in retyped:
+                    self.table.resizeRowToContents(r)
+            self.table.setUpdatesEnabled(True)
+            self._rows = rows
+        self.btn_translate.setEnabled(bool(subs))
+        self.count_label.setText(plural(len(subs), "реплика", "реплики", "реплик") if subs else "пока нет")
+        self._loading = False
+        self.select(selected, scroll=False)
+        self._show_target_style()
+
+    def _show_current(self) -> None:
+        """Под списком: какая реплика выбрана и когда она на экране."""
+        sub = self.current_sub()
+        if sub is None:
+            self.current_label.setText("Оформление всех субтитров")
+            self.current_time.setText("")
+            return
+        subs = self.project.subs
+        number = subs.index(sub) + 1 if sub in subs else 0
+        self.current_label.setText(f"Реплика {number}")
+        self.current_time.setText(f"{fmt_time(sub.start, millis=True)} – {fmt_time(sub.end, millis=True)}")
+
+    def _show_target_style(self) -> None:
+        self._show_current()
+        was, self._loading = self._loading, True
+        self._load_style()
+        self._sync_preset_combo()
+        self._loading = was
+
+    def selected_id(self) -> str | None:
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        item = self.table.item(rows[0].row(), 0) if rows else None
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def select(self, sub_id: str | None, scroll: bool = True, edit: bool = False) -> None:
+        was, self._loading = self._loading, True
+        self.table.clearSelection()
+        for r in range(self.table.rowCount()):
+            if sub_id and self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == sub_id:
+                self.table.selectRow(r)
+                if scroll:
+                    self.table.scrollToItem(self.table.item(r, 0))
+                if edit:
+                    self.table.editItem(self.table.item(r, 1))
+                break
+        self._loading = was
+        self._show_target_style()
+
+    def _row_selected(self) -> None:
+        self._show_target_style()
+        sub_id = self.selected_id()
+        if not self._loading and sub_id:
+            self.subSelected.emit(sub_id)
+
+    def _item_changed(self, item: QTableWidgetItem) -> None:
+        if self._loading or item.column() != 1:
+            return
+        found = self.project.find(self.table.item(item.row(), 0).data(Qt.ItemDataRole.UserRole))
+        if found and found[1].text != item.text():
+            self.aboutToChange.emit()
+            found[1].text = item.text().strip()
+            self.changed.emit()
+
+    def _table_menu(self, pos) -> None:
+        """Правая кнопка по строке списка: изменить текст или удалить субтитр."""
+        item = self.table.itemAt(pos)
+        if item is None:
+            return
+        row = item.row()
+        self.table.selectRow(row)
+        sub_id = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        menu.addAction("Изменить текст", lambda: self.table.editItem(self.table.item(row, 1)))
+        menu.addAction("Удалить", lambda: self.delete_sub(sub_id))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def delete_sub(self, sub_id: str) -> None:
+        if self.project.find(sub_id):
+            self.aboutToChange.emit()
+            self.project.remove(sub_id)
+            self.changed.emit()
+
+    def add_sub(self) -> None:
+        start, duration = self.playhead, 2000
+        self.aboutToChange.emit()
+        sub = Sub(start, duration, "Текст")
+        # если в этом месте уже есть субтитр, новый ложится на дорожку выше — поверх него
+        self.project.add_clip(self.project.track_for("subs", start, duration), sub)
+        self.changed.emit()
+        self.select(sub.id, edit=True)

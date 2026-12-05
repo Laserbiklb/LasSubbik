@@ -1,0 +1,2278 @@
+"""Главное окно LasSubbik."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import time
+
+import subprocess
+import sys
+
+import numpy as np
+
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+)
+
+from .widgets import JumpSlider, SlidePill, Toast, fade_in, panel_header
+from . import APP_NAME
+from .asr import transcribe_best
+from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
+from .media import VIDEO_EXT, is_video, probe_files
+from .models import ASR, LAMA, OCR, SAM2, VAD, fmt_size, missing_size, prepare
+from .player import PlayerView, Transport
+from .proxy import build_proxies, missing as missing_proxies
+from .project import Clip, Drawing, Mask, Project, Sub, fmt_time
+from .draw_panel import DrawLayer, DrawPanel, erase
+from .extras_panel import ExtrasPanel
+from .fonts_catalog import FontCatalogDialog, download as download_fonts, load_installed
+from . import gpu_runtime
+from .icons import icon
+from .inpaint import SmartPreview, preview_key
+from .mask_items import MaskLayer
+from .masks import preview_patches
+from .masks_panel import MasksPanel
+from .ocr import find_all
+from .tracker import simplify, track, track_shape
+from .fast_render import FFMPEG_SIZE, download_ffmpeg, find_ffmpeg
+from .paths import APP_DIR, AUTOSAVE_PATH
+from .report import build_report
+from .render import ClipReader, render
+from .render_dialog import RenderDialog
+from .settings import Settings
+from .bg_render import BackgroundRender
+from .start_screen import StartScreen, make_thumb
+from .subs_io import SUB_EXT, is_subs, load_subs
+from .subs_panel import SubsPanel
+from .subtitles import SubtitleItem, to_srt
+from .tasks import ProgressOverlay, TaskRunner
+from .timeline import TimelinePanel
+from .translate_dialog import TranslateDialog
+
+PROJECT_FILTER = "Проект LasSubbik (*.lassubbik)"
+VIDEO_FILTER = ("Видео и звук (" + " ".join("*" + e for e in VIDEO_EXT + AUDIO_EXT) + ");;Все файлы (*)")
+EMPTY_HINT = "Перетащите видео или звук в окно или нажмите «Импорт»"
+MAX_UNDO = 100
+HOLD_DELAY_MS = 350      # сколько держать стрелку, прежде чем начнётся быстрая перемотка
+HOLD_FRAMES = 4          # кадров за один шаг быстрой перемотки (шаги идут 30 раз в секунду)
+
+
+MODE_MONTAGE = 4
+MODE_ICONS = {4: "montage", 0: "subs", 1: "clean", 2: "draw", 3: "mark"}
+# режимы в верхней полосе: название и номер страницы правой панели
+MODES = (("Монтаж", MODE_MONTAGE), ("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Знак и обложка", 3))
+
+def render_after_background(report, bg, data: dict, settings) -> dict:
+    """Фоновая задача рендера: сначала дожидается, пока фоновый рендер отпустит свои куски, потом рендерит."""
+    bg.stop()                                    # фон уже остановлен (идёт задача), но кусок мог быть на середине
+    limit = time.time() + 20
+    while bg.running and time.time() < limit:
+        report(0, "Останавливаю фоновый рендер…")
+        time.sleep(0.05)
+    return render(report, data, settings)
+
+
+class MainWindow(QMainWindow):
+    updateFound = Signal(object)                 # проверка обновлений идёт в стороне, ответ приходит сюда
+
+    def __init__(self) -> None:
+        super().__init__()
+        load_installed()                         # шрифты из папки fonts рядом с программой
+        self._ctrl_keys: dict[tuple[bool, int], QAction] = {}    # (Shift, код клавиши) → действие
+        self.settings = Settings()
+        self.project = Project()
+        self.project.style = self.settings.default_style()
+        self.undo_stack: list[str] = []
+        self.redo_stack: list[str] = []
+        self.dirty = False
+        self.setAcceptDrops(True)
+        self.resize(1280, 800)
+
+        self.view = PlayerView()
+        self.view.setAcceptDrops(False)          # иначе окно просмотра «съедает» перетаскивание файлов
+        self.view.viewport().setAcceptDrops(False)
+        self._anim_show: dict | None = None      # идёт показ анимации субтитра из панели
+        self._fullscreen = False
+        self._was_maximized = False
+        self.sub_items: list[SubtitleItem] = []  # по одному слою на каждый субтитр, видимый одновременно
+        self._sub_layer(0)
+        self.cache = AudioCache()
+        self.transport = Transport(self.project, self.view, self.cache)
+        self.panel = TimelinePanel(self.project, self.cache)
+        self.timeline = self.panel.timeline
+        self.subs_panel = SubsPanel(self.project, self.settings)
+        self.extras = ExtrasPanel(self.project, self.settings)
+        self.masks_panel = MasksPanel(self.project, self.settings)
+        self.masks_panel.aboutToChange.connect(self._push_undo)
+        self.masks_panel.changed.connect(self._project_changed)
+        self.masks_panel.drawRequested.connect(self.start_mask)
+        self.masks_panel.maskSelected.connect(self._mask_picked)
+        self.masks_panel.trackRequested.connect(self.track_mask)
+        self.masks_panel.hardsubsRequested.connect(self.find_hardsubs)
+        self.masks_panel.gpuRequested.connect(self.speed_up_with_gpu)
+        self._region_pick = False                # следующий нарисованный прямоугольник — место поиска вшитых субтитров
+        self.draw_panel = DrawPanel(self.project, self.settings)
+        self.draw_panel.aboutToChange.connect(self._push_undo)
+        self.draw_panel.changed.connect(self._project_changed)
+        self.draw_panel.penToggled.connect(self._pen_mode)
+        self.draw_panel.penChanged.connect(self._pen_setup)
+        self.draw_panel.eraserToggled.connect(self._eraser_mode)
+        self.view.eraseBegin.connect(self._erase_begin)
+        self.view.erasePoint.connect(self._erase_point)
+        self._erase_undo = False
+        self.draw_layer = DrawLayer(self.project)
+        self.draw_layer.on_select = lambda drawing_id: self.timeline.select(drawing_id)
+        self.draw_layer.on_press = lambda: (self.transport.pause(), self._push_undo())
+        self.draw_layer.on_edit = self._drawing_edit
+        self.draw_layer.on_release = self._sub_drag_end
+        self.view.scene().addItem(self.draw_layer)
+        self.view.strokeDrawn.connect(self._stroke_drawn)
+        self.view.emptyClicked.connect(self._deselect)
+        self.view.contextRequested.connect(self._view_menu)
+        self._text_editor: QPlainTextEdit | None = None
+        self.toast_box = Toast(self)
+        self.start = StartScreen(self)           # стартовый экран: виден, пока проект пуст
+        self.start.filesDropped.connect(self._open_paths)
+        self.start.chooseFiles.connect(self.import_dialog)
+        self.start.openProject.connect(self.open_dialog)
+        self.start.openRecent.connect(self._open_recent)
+        self.start.removeRecent.connect(self._forget_recent)
+        self.start.recoverChosen.connect(self._recovery_answer)
+        self._recovery_data: dict | None = None
+        self._autosave = QTimer(self)
+        self._autosave.setInterval(120_000)      # раз в две минуты
+        self._autosave.timeout.connect(self.autosave)
+        self._autosave.start()
+        self.view.zoomChanged.connect(lambda z: self.statusBar().showMessage(
+            f"Картинка приближена: {z * 100:.0f}% · двигать — колёсиком, Shift+колёсико или средней кнопкой мыши" if z > 1
+            else "Картинка показана целиком.", 4000))
+        self.view.zoomChanged.connect(lambda _z: self._update_status())
+        self._pen_setup()
+        self.mask_layer = MaskLayer(self.project)
+        self.mask_layer.on_select = lambda mask_id: self.timeline.select(mask_id)
+        self.mask_layer.on_press = lambda: (self.transport.pause(), self._push_undo())
+        self.mask_layer.on_edit = self._mask_drag
+        self.mask_layer.on_release = self._sub_drag_end
+        self.view.scene().addItem(self.mask_layer)
+        self.view.maskDrawn.connect(self._mask_drawn)
+        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False),
+                                                 self.draw_panel.set_pen(False), self.draw_panel.set_eraser(False)))
+        self.smart = SmartPreview()              # умная заливка для окна просмотра считается в фоне
+        self.smart.ready.connect(self._smart_ready)
+        self._smart_done: dict[str, tuple] = {}  # id маски → (ключ кадра, картинка, рамка)
+        self._smart_timer = QTimer(self)
+        self._smart_timer.setSingleShot(True)
+        self._smart_timer.setInterval(300)
+        self._smart_timer.timeout.connect(self._smart_request)
+        self._lama_asked = False
+        self._gpu_asked = False
+        self._smart_asked: list = []
+        self.masks_panel.changed.connect(self._check_smart_model)
+        self._video_frame = None                 # последний показанный кадр — из него берётся картинка для размытия
+        self._frame_rgb = None
+        self.view.video_item.videoSink().videoFrameChanged.connect(self._on_video_frame)
+        self.extras.aboutToChange.connect(self._push_undo)
+        self.extras.changed.connect(self._project_changed)
+        self.extras.captureFrameRequested.connect(self.capture_cover)
+        # водяной знак — такой же слой, как субтитр: его можно тащить, растягивать и вращать на видео
+        self.wm_item = SubtitleItem(self.project)
+        self.wm_item.setZValue(500)
+        self.wm_item.on_press = lambda: (self.transport.pause(), self._push_undo())
+        self.wm_item.on_edit = self._wm_drag
+        self.wm_item.on_release = self._sub_drag_end
+        self.view.scene().addItem(self.wm_item)
+
+        self._build_actions()
+        self._build_layout()
+
+        self.overlay = ProgressOverlay(self)
+        self.tasks = TaskRunner(self.overlay, self._task_failed)
+        from . import hardware
+        hardware.gpu_known()                         # спрашиваем драйвер видеокарты заранее, в стороне — потом ответ уже есть
+        hardware.adapters_known()                    # и список всех видеокарт (AMD, Intel) — тоже заранее, в стороне
+        self.updateFound.connect(self._update_answer)
+        QTimer.singleShot(5000, self.check_updates)  # новая версия на GitHub? (не чаще раза в 6 часов, в стороне)
+        QTimer.singleShot(15000, self._update_cleanup)
+        self.bg = BackgroundRender(self)             # фоновый рендер кусков ролика, пока идёт работа
+        self.bg.enabled = self.settings.bg_render
+        self.bg.changed.connect(self._bg_changed)
+        self.tasks.busyChanged.connect(self.bg.hold)
+        self.transport.playingChanged.connect(lambda on: None if on else self.bg.poke(600))
+
+        self.timeline.seekRequested.connect(self.transport.seek)
+        self.timeline.aboutToChange.connect(self._push_undo)
+        self.timeline.changed.connect(self._project_changed)
+        self.timeline.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
+        self.timeline.selectionChanged.connect(self._selection_changed)
+        self.timeline.activated.connect(lambda cid: self.subs_panel.select(cid, edit=True))
+        self.subs_panel.preview.connect(lambda: [item.update() for item in self.sub_items])
+        self.subs_panel.aboutToChange.connect(self._push_undo)
+        self.subs_panel.changed.connect(self._project_changed)
+        self.subs_panel.subSelected.connect(self._sub_selected)
+        self.subs_panel.autoRequested.connect(self.auto_subs)
+        self.subs_panel.translateRequested.connect(self.translate_subs)
+        self.subs_panel.exportSrtRequested.connect(self.export_srt)
+        self.subs_panel.exportAssRequested.connect(self.export_ass)
+        self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
+        self.extras.catalogRequested.connect(lambda: self.font_catalog(self.extras.apply_font))
+        self.subs_panel.animPreview.connect(self.preview_animation)
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._anim_tick)
+        self.subs_panel.importSubsRequested.connect(self.import_subs)
+        self.transport.timeChanged.connect(self._time_changed)
+        self.transport.frameTimeChanged.connect(self._show_sub_at)
+        self.timeline.hoverTime.connect(self.transport.preview)
+        self.transport.playingChanged.connect(lambda on: self.play_btn.setIcon(self._play_icons[1 if on else 0]))
+        self.transport.error.connect(lambda text: self.statusBar().showMessage(f"Ошибка воспроизведения: {text}", 8000))
+
+        self._step_dir = 0
+        self._hold_delay = QTimer(self)
+        self._hold_delay.setSingleShot(True)
+        self._hold_delay.setInterval(HOLD_DELAY_MS)
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(33)
+        self._hold_delay.timeout.connect(self._hold_timer.start)
+        self._hold_timer.timeout.connect(self._hold_tick)
+
+        self.transport.set_volume(self.settings.volume)
+        self._refresh_ui()
+        QApplication.instance().installEventFilter(self)
+
+    # ---------- интерфейс ----------
+    def _action(self, text: str, slot, *keys: str, checkable: bool = False) -> QAction:
+        act = QAction(text, self)
+        # Сочетания регистрируем только латиницей. Если добавить к тому же действию русскую букву,
+        # в русской раскладке совпадают оба варианта, Qt считает сочетание неоднозначным и не выполняет ничего.
+        # Раскладку вместо этого обрабатывает eventFilter — по коду самой клавиши.
+        keys = tuple(k for k in keys if k.isascii())
+        if keys:
+            act.setShortcuts([QKeySequence(k) for k in keys])
+            act.setToolTip(f"{text} ({keys[0]})")
+            for k in keys:
+                parts = k.split("+")
+                if len(parts[-1]) == 1 and parts[-1].isalpha() and set(parts[:-1]) <= {"Ctrl", "Shift"} and "Ctrl" in parts:
+                    self._ctrl_keys[("Shift" in parts, ord(parts[-1].upper()))] = act
+        act.setCheckable(checkable)
+        act.triggered.connect(slot)
+        self.addAction(act)
+        return act
+
+    def _build_actions(self) -> None:
+        a = self._action
+        self.act_import = a("Импорт", self.import_dialog, "Ctrl+I")
+        self.act_open = a("Открыть проект", self.open_dialog, "Ctrl+O")
+        self.act_save = a("Сохранить", self.save, "Ctrl+S")
+        self.act_save_as = a("Сохранить как…", self.save_as, "Ctrl+Shift+S")
+        self.act_render = a("Рендер", self.render_dialog, "Ctrl+M", "Ctrl+Ь")
+        self.act_undo = a("Отменить", self.undo, "Ctrl+Z", "Ctrl+Я")
+        self.act_redo = a("Вернуть", self.redo, "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+Shift+Я", "Ctrl+Н")
+        # одиночные клавиши (V, C, пробел, Delete…) ловит eventFilter ниже: так они работают
+        # в любой раскладке и не «умирают», когда фокус стоит в поле панели справа
+        self.act_select = a("Курсор", lambda: self.set_tool("select"), checkable=True)
+        self.act_razor = a("Обрезка", lambda: self.set_tool("razor"), checkable=True)
+        self.act_select.setToolTip("Курсор (V)")
+        self.act_razor.setToolTip("Обрезка (C)")
+        self.act_copy = a("Копировать", lambda: self.timeline.copy_selected(), "Ctrl+C", "Ctrl+С")
+        self.act_cut = a("Вырезать", lambda: self.timeline.cut_selected(), "Ctrl+X", "Ctrl+Ч")
+        self.act_paste = a("Вставить", lambda: self.timeline.paste(), "Ctrl+V", "Ctrl+М")
+        self.act_select_all = a("Выделить всё", lambda: self.timeline.select_all(), "Ctrl+A", "Ctrl+Ф")
+        self.act_marker = a("Маркер", lambda: self.timeline.add_marker())
+        self.act_marker.setToolTip("Поставить маркер на месте курсора (M)")
+        self.act_full = a("На весь экран", lambda: self.toggle_fullscreen(), "F11")
+        self.act_full.setToolTip("Показать видео на весь экран (F или F11). Выйти — Esc, F или F11")
+        self.act_report = a("Собрать отчёт о неполадке…", self.make_report)
+        self.act_hardware = a("Что программа знает о компьютере…", self.show_hardware)
+        self.act_update = a("Проверить обновления…", lambda: self.check_updates(manual=True))
+        self.act_bg = a("Фоновый рендер", self.toggle_bg_render)
+        self.act_bg.setCheckable(True)
+        self.act_bg.setChecked(self.settings.bg_render)
+        self.act_bg.setToolTip("Пока вы работаете, программа заранее рендерит куски ролика. Кнопке «Рендер» остаётся их склеить.")
+        self.act_key = a("Ключ на этом кадре", self.add_key_here)
+        self.act_key.setToolTip("Поставить ключевой кадр выбранной маске или субтитру")
+        self.act_snap = a("Магнит", self.toggle_snap, checkable=True)
+        self.act_snap.setToolTip("Магнит (S): курсор времени и края клипов цепляются за соседние клипы и маркеры")
+        self.act_snap.setChecked(self.settings.snap)
+        self.timeline.snap_on = self.settings.snap
+        self.act_split = a("Разрезать по курсору", lambda: self.timeline.split_at_playhead(), "Ctrl+B", "Ctrl+И")
+        self.act_delete = a("Удалить клип", lambda: self.timeline.delete_selected())
+        self.act_play = a("Воспроизведение", lambda: self.transport.toggle())
+        self.act_play.setToolTip("Воспроизведение (Пробел)")
+        self.act_home = a("В начало", lambda: self.transport.seek(0, sound=False))
+        self.act_end = a("В конец", lambda: self.transport.seek(self.project.duration))
+        self.act_fit = a("Показать весь таймлайн", lambda: self.timeline.zoom_to_fit(), "Shift+Z", "Shift+Я")
+        self.act_track = a("+ Дорожка", self.add_track_menu)
+        self.timeline.addTrackRequested.connect(self.add_track_menu)
+        self.act_select.setChecked(True)
+
+    def _build_layout(self) -> None:
+        # верхняя полоса: название, меню файла, режимы работы, отмена и рендер
+        top = QToolBar()
+        top.setMovable(False)
+        top.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        logo = QLabel(APP_NAME)
+        logo.setObjectName("logo")
+        top.addWidget(logo)
+        file_btn = QPushButton("Файл  ▾")
+        file_btn.setObjectName("flatButton")
+        file_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        file_menu = QMenu(file_btn)
+        for act in (self.act_import, None, self.act_open, self.act_save, self.act_save_as, None, self.act_bg, self.act_hardware,
+                    self.act_report, None, self.act_update):
+            file_menu.addSeparator() if act is None else file_menu.addAction(act)
+        file_btn.setMenu(file_menu)
+        top.addWidget(file_btn)
+        def top_sep() -> QWidget:
+            holder = QWidget()
+            lay = QHBoxLayout(holder)
+            lay.setContentsMargins(8, 0, 8, 0)
+            line = QWidget()
+            line.setObjectName("topSep")
+            line.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            line.setFixedSize(1, 18)
+            lay.addWidget(line)
+            return holder
+
+        top.addWidget(top_sep())
+        self.project_label = QLabel("Новый проект")
+        self.project_label.setObjectName("projectName")
+        top.addWidget(self.project_label)
+        self.project_state = QLabel()               # «· изменён», пока есть несохранённые правки
+        self.project_state.setObjectName("projectState")
+        top.addWidget(self.project_state)
+
+        def stretch() -> QWidget:
+            gap = QWidget()
+            gap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            return gap
+
+        top.addWidget(stretch())
+        modes = self.mode_pill = SlidePill()         # подсветка выбранного режима переезжает от кнопки к кнопке
+        modes_row = QHBoxLayout(modes)
+        modes_row.setContentsMargins(4, 4, 4, 4)
+        modes_row.setSpacing(4)
+        self.mode_buttons: dict[int, QPushButton] = {}
+        for title, index in MODES:
+            btn = QPushButton(" " + title)
+            btn.setIcon(icon(MODE_ICONS[index]))
+            btn.setIconSize(QSize(16, 16))
+            btn.setObjectName("modeButton")
+            btn.setCheckable(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _=False, i=index: self.set_mode(i))
+            self.mode_buttons[index] = btn
+            modes_row.addWidget(btn)
+        top.addWidget(modes)
+        top.addWidget(stretch())
+        for act, name, tip in ((self.act_undo, "undo", "Отменить (Ctrl+Z)"), (self.act_redo, "redo", "Вернуть (Ctrl+Shift+Z)")):
+            btn = QPushButton()
+            btn.setObjectName("iconButton")
+            pair = QIcon(icon(name, "#b9b9c4", "#b9b9c4"))
+            pair.addPixmap(icon(name, "#4a4a55", "#4a4a55").pixmap(32, 32), QIcon.Mode.Disabled)
+            btn.setIcon(pair)
+            btn.setIconSize(QSize(16, 16))
+            btn.setFixedSize(30, 28)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setToolTip(tip)
+            btn.clicked.connect(act.trigger)
+            btn.setEnabled(act.isEnabled())
+            act.enabledChanged.connect(btn.setEnabled)
+            top.addWidget(btn)
+        top.addWidget(top_sep())
+        render_btn = QPushButton("Рендер")
+        render_btn.setObjectName("primaryButton")
+        render_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        render_btn.setToolTip("Сохранить готовое видео с вшитыми субтитрами (Ctrl+M)")
+        render_btn.clicked.connect(self.act_render.trigger)
+        top.addWidget(render_btn)
+        self.addToolBar(top)
+        self._top_bar = top
+
+        bar = QWidget()
+        bar.setObjectName("bar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 5, 8, 5)
+        row.setSpacing(0)
+
+        def button(act: QAction, name: str | None = None) -> QPushButton:
+            btn = QPushButton(act.text())
+            btn.setToolTip(act.toolTip())
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCheckable(act.isCheckable())
+            btn.setChecked(act.isChecked())
+            btn.clicked.connect(act.trigger)
+            if act.isCheckable():
+                act.toggled.connect(btn.setChecked)
+            if name:
+                btn.setObjectName(name)
+            return btn
+
+        def icon_button(act: QAction, name: str, tip: str, box: int = 26, size: int = 15, colour: str = "#b9b9c4") -> QPushButton:
+            btn = button(act, "barIcon")
+            btn.setText("")
+            btn.setIcon(icon(name, colour, colour))
+            btn.setIconSize(QSize(size, size))
+            btn.setFixedSize(box, box)
+            btn.setToolTip(tip)
+            return btn
+
+        def separator() -> QWidget:
+            line = QWidget()
+            line.setObjectName("barSep")
+            line.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            line.setFixedSize(1, 18)
+            return line
+
+        # слева — время: текущее крупно, длительность приглушённо
+        self.timecode = QLabel()
+        self.timecode.setObjectName("timecode")
+        self.timecode.setTextFormat(Qt.TextFormat.RichText)
+        self.timecode.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        left = QHBoxLayout()
+        left.setContentsMargins(6, 0, 0, 0)
+        left.addWidget(self.timecode)
+        left.addStretch(1)
+        # по центру — воспроизведение и шаг на кадр
+        self._play_icons = (icon("play", "#ffffff", "#ffffff"), icon("pause", "#ffffff", "#ffffff"))
+        self.play_btn = button(self.act_play, "playRound")
+        self.play_btn.setText("")
+        self.play_btn.setIcon(self._play_icons[0])
+        self.play_btn.setIconSize(QSize(15, 15))
+        self.play_btn.setFixedSize(28, 28)
+        self.act_prev = self._action("На кадр назад", lambda: self._frame_button(-1))
+        self.act_next = self._action("На кадр вперёд", lambda: self._frame_button(1))
+        middle = QHBoxLayout()
+        middle.setSpacing(8)
+        middle.addWidget(icon_button(self.act_prev, "prev", "На кадр назад (←)"))
+        middle.addWidget(self.play_btn)
+        middle.addWidget(icon_button(self.act_next, "next", "На кадр вперёд (→)"))
+        # справа — второстепенное: номер кадра, громкость, полный экран
+        self.frame_info = QLabel()
+        self.frame_info.setObjectName("barInfo")
+        volume_icon = QLabel()
+        volume_icon.setPixmap(icon("volume", "#b9b9c4").pixmap(15, 15))
+        volume_icon.setToolTip("Громкость в программе. На готовое видео не влияет.")
+        self.volume = JumpSlider(Qt.Orientation.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(80)
+        self.volume.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.volume.setToolTip("Громкость в программе. На готовое видео не влияет.")
+        self.volume.setValue(self.settings.volume)
+        self.volume.valueChanged.connect(self._volume_changed)
+        self.volume.sliderReleased.connect(self.settings.save)
+        self.volume.installEventFilter(self.subs_panel.no_wheel)     # колёсико громкость не трогает
+        right = QHBoxLayout()
+        right.setSpacing(8)
+        right.addStretch(1)
+        right.addWidget(self.frame_info)
+        right.addSpacing(4)
+        right.addWidget(separator())
+        right.addSpacing(4)
+        right.addWidget(volume_icon)
+        right.addWidget(self.volume)
+        right.addSpacing(4)
+        right.addWidget(separator())
+        right.addWidget(icon_button(self.act_full, "full", self.act_full.toolTip()))
+        row.addLayout(left, 1)                  # края одинаковой ширины — кнопки стоят ровно под серединой
+        row.addLayout(middle, 0)
+        row.addLayout(right, 1)
+
+        # инструменты таймлайна — узкой полосой слева от него
+        rail = QWidget()
+        rail.setObjectName("rail")
+        rail.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        rail.setFixedWidth(40)
+        rail_col = QVBoxLayout(rail)
+        rail_col.setContentsMargins(6, 8, 6, 8)
+        rail_col.setSpacing(4)
+        for act, name, tip in ((self.act_select, "cursor", "Курсор — выделять и двигать клипы (V)"),
+                               (self.act_razor, "razor", "Обрезка — разрезать клип щелчком (C)"),
+                               (self.act_marker, "marker", "Маркер на месте курсора (M)"),
+                               (self.act_snap, "magnet", "Магнит — края и курсор цепляются за соседей (S)"),
+                               (self.act_key, "key", "Ключ на этом кадре для выбранной маски или субтитра")):
+            btn = button(act, "railButton")
+            btn.setText("")
+            btn.setIcon(icon(name))
+            btn.setIconSize(QSize(15, 15))
+            btn.setToolTip(tip)
+            btn.setFixedSize(28, 28)
+            rail_col.addWidget(btn)
+        rail_col.addStretch(1)
+        bottom = self._bottom = QWidget()
+        low = QHBoxLayout(bottom)
+        low.setContentsMargins(0, 0, 0, 0)
+        low.setSpacing(0)
+        low.addWidget(rail)
+        low.addWidget(self.panel, 1)
+        # видео и строка управления под ним
+        centre = QWidget()
+        centre_col = QVBoxLayout(centre)
+        centre_col.setContentsMargins(0, 0, 0, 0)
+        centre_col.setSpacing(0)
+        centre_col.addWidget(self.view, 1)
+        centre_col.addWidget(bar)
+        self._transport_bar = bar
+
+        def scrolled(widget: QWidget) -> QScrollArea:
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            area.setFrameShape(QScrollArea.Shape.NoFrame)
+            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            holder = QWidget()
+            lay = QVBoxLayout(holder)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(widget)
+            lay.addStretch(1)
+            area.setWidget(holder)
+            self.subs_panel.no_wheel.protect(widget)
+            return area
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self.subs_panel, "Субтитры")
+        self.tabs.addTab(scrolled(self.masks_panel), "Маски")
+        self.tabs.addTab(scrolled(self.draw_panel), "Рисунок")
+        self.tabs.addTab(scrolled(self.extras), "Знак и обложка")
+        self.tabs.addTab(scrolled(self._montage_panel()), "Монтаж")
+        self.tabs.tabBar().hide()               # режимы переключаются кнопками в верхней полосе
+        for spin in self.tabs.findChildren(QSpinBox):       # число — спокойная плашка справа от ползунка, без стрелочек
+            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.tabs.currentChanged.connect(self._mode_changed)
+        self.set_mode(MODE_MONTAGE)
+        self.tabs.setMinimumWidth(self.subs_panel.minimumWidth())    # иначе правый край панели обрезается
+        upper = QSplitter(Qt.Orientation.Horizontal)
+        upper.addWidget(centre)
+        upper.addWidget(self.tabs)
+        upper.setStretchFactor(0, 1)
+        upper.setStretchFactor(1, 0)
+        upper.setSizes([900, 380])
+
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(upper)
+        split.addWidget(bottom)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 1)
+        split.setSizes([540, 240])
+        self.setCentralWidget(split)
+        self._upper, self._split = upper, split
+        # строка состояния: слева подсказка под текущий режим, справа — постоянные сведения
+        self.mode_hint = QLabel()
+        self.mode_hint.setObjectName("statusInfo")
+        self.statusBar().addWidget(self.mode_hint, 1)
+        self.statusBar().setSizeGripEnabled(False)
+        self.status_bg, self.status_snap, self.status_zoom, self.status_frame = QLabel(), QLabel(), QLabel(), QLabel()
+        self.status_bg.setToolTip("Фоновый рендер: сколько кусков ролика уже готово. Готовые куски — зелёная полоска над таймлайном.")
+        for label in (self.status_bg, self.status_snap, self.status_zoom, self.status_frame):
+            label.setObjectName("statusInfo")
+            self.statusBar().addPermanentWidget(label)
+        self.statusBar().messageChanged.connect(lambda text: self.mode_hint.setVisible(not text))
+        self._update_status()
+
+    def _volume_changed(self, value: int) -> None:
+        self.settings.volume = value
+        self.transport.set_volume(value)
+
+    def _frame_button(self, direction: int) -> None:
+        """Кнопки «на кадр назад / вперёд» под видео."""
+        self.transport.pause()
+        self._step_dir = direction
+        self._step(1)
+
+    # ---------- покадровая перемотка стрелками ----------
+    def _step(self, frames: int) -> None:
+        index = self.transport.frame_index(self.transport.t) + self._step_dir * frames
+        self.transport.seek(self.transport.frame_time(index))
+
+    def _start_stepping(self, direction: int) -> None:
+        self.transport.pause()
+        self._step_dir = direction
+        self._step(1)
+        self._hold_timer.stop()
+        self._hold_delay.start()
+
+    def _stop_stepping(self) -> None:
+        self._hold_delay.stop()
+        self._hold_timer.stop()
+
+    def _hold_tick(self) -> None:
+        if QApplication.activeWindow() is not self:
+            self._stop_stepping()
+        else:
+            self._step(HOLD_FRAMES)
+
+    # русские буквы на тех же клавишах, что и латинские (раскладка ЙЦУКЕН)
+    _RU = dict(zip("ФИСВУАПРШОЛДЬТЩЗЙКЫЕГМЦЧНЯ", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+
+    def _latin_code(self, key: int) -> int:
+        """Код латинской клавиши для нажатой буквы, в том числе русской."""
+        if 0x41 <= key <= 0x5A:
+            return key
+        return ord(self._RU.get(chr(key).upper(), "\0")) if 0x0400 <= key <= 0x04FF else 0
+
+    # ---------- горячие клавиши из одной кнопки ----------
+    def _hotkey_action(self, event) -> QAction | None:
+        key = event.key()
+        vk = event.nativeVirtualKey() if sys.platform == "win32" else 0   # код клавиши не зависит от раскладки
+        K = Qt.Key
+        if vk == 0x56 or key in (K.Key_V, 0x041C):      # V / М
+            return self.act_select
+        if vk == 0x43 or key in (K.Key_C, 0x0421):      # C / С
+            return self.act_razor
+        if vk == 0x4D or key in (K.Key_M, 0x042C):      # M / Ь
+            return self.act_marker
+        if vk == 0x53 or key in (K.Key_S, 0x042B):      # S / Ы
+            return self.act_snap
+        if vk == 0x46 or key in (K.Key_F, 0x0410):      # F / А
+            return self.act_full
+        return {K.Key_Space: self.act_play, K.Key_Delete: self.act_delete, K.Key_Backspace: self.act_delete,
+                K.Key_Home: self.act_home, K.Key_End: self.act_end}.get(key)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self._text_editor and self._text_editor is not None:
+            if event.type() == QEvent.Type.KeyPress:
+                if event.key() == Qt.Key.Key_Escape:
+                    self._finish_text_edit(save=False)
+                    return True
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                    self._finish_text_edit(save=True)
+                    return True
+            elif event.type() == QEvent.Type.FocusOut:
+                QTimer.singleShot(0, lambda: self._finish_text_edit(save=True))
+            return False
+        arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
+        if event.type() == QEvent.Type.KeyRelease:
+            if event.key() in arrows and not event.isAutoRepeat():
+                self._stop_stepping()
+            return False
+        if event.type() != QEvent.Type.KeyPress:
+            return False
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if QApplication.activeWindow() is not self or QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return False
+        focus = QApplication.focusWidget()
+        in_spin = isinstance(focus, QAbstractSpinBox) or isinstance(focus.parent() if focus else None, QAbstractSpinBox)
+        typing = isinstance(focus, (QPlainTextEdit, QTextEdit)) or (isinstance(focus, QLineEdit) and not in_spin)
+        if typing:
+            return False                       # человек печатает текст — клавиши не трогаем
+        # Ctrl+Z и Ctrl+Y: поле с числом иначе забирает их себе, и отмена «не срабатывает»
+        ctrl, shift = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
+        if mods in (ctrl, ctrl | shift) and not event.isAutoRepeat():
+            # сюда нажатие доходит, только если обычное сочетание не сработало (другая раскладка, фокус в поле)
+            vk = event.nativeVirtualKey() if sys.platform == "win32" else 0
+            code = vk if 0x41 <= vk <= 0x5A else self._latin_code(event.key())
+            action = self._ctrl_keys.get((bool(mods & shift), code))
+            if action is not None and (not in_spin or action in (self.act_undo, self.act_redo)):
+                action.trigger()               # в поле с числом Ctrl+C и Ctrl+V остаются за самим полем
+                return True
+        if mods != Qt.KeyboardModifier.NoModifier:
+            return False
+        if self._fullscreen and event.key() == Qt.Key.Key_Escape and not self.view.draw_tool:
+            self.toggle_fullscreen(False)
+            return True
+        if event.key() in arrows:
+            if in_spin or isinstance(focus, QComboBox):
+                return False
+            if not event.isAutoRepeat():       # удержание обрабатывает свой таймер с постоянной скоростью
+                self._start_stepping(-1 if event.key() == Qt.Key.Key_Left else 1)
+            return True
+        if event.isAutoRepeat():
+            return False
+        action = self._hotkey_action(event)
+        if action is None:
+            return False
+        editing_keys = action in (self.act_delete, self.act_home, self.act_end)
+        if editing_keys and (in_spin or isinstance(focus, QComboBox)):
+            return False                       # Delete и Home нужны самому полю с числом
+        if action in (self.act_home, self.act_end) and isinstance(focus, QTableWidget):
+            return False                       # в списке Home и End листают строки
+        action.trigger()
+        return True
+
+    def set_tool(self, tool: str) -> None:
+        self.act_select.setChecked(tool == "select")
+        self.act_razor.setChecked(tool == "razor")
+        self.timeline.set_tool(tool)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.overlay.setGeometry(self.rect())
+
+    def _refresh_ui(self) -> None:
+        name = os.path.basename(self.project.path) if self.project.path else "Новый проект"
+        self.setWindowTitle(f"{name}{' •' if self.dirty else ''} — {APP_NAME}")
+        self.project_label.setText(os.path.splitext(name)[0])
+        self.project_state.setText("· изменён" if self.dirty and not self.project.is_empty else "")
+        self._update_status()
+        self.act_undo.setEnabled(bool(self.undo_stack))
+        self.act_redo.setEnabled(bool(self.redo_stack))
+        self.view.set_hint(EMPTY_HINT if self.project.is_empty else "")
+        self._update_start()
+        self.bg.poke()                           # что-то могло измениться — фоновый рендер проверит свои куски
+        layers = self.sub_items + [self.wm_item, self.mask_layer, self.draw_layer]
+        for item in layers:
+            item.prepareGeometryChange()
+        self.view.set_frame_size(self.project.width, self.project.height)
+        for item in layers:
+            item.update()
+        self.extras.reload()
+        self.masks_panel.reload()
+        self.draw_panel.reload()
+        self._update_masks()
+        self.subs_panel.reload()
+        self.timeline.sync_height()
+        self.panel.sync_bar()
+        self._time_changed(self.transport.t)
+
+    def _time_changed(self, t: int) -> None:
+        self.timeline.set_playhead(t, follow=True)       # экран всегда идёт за курсором: стрелки, проигрывание, переходы
+        self.subs_panel.set_playhead(t)
+        self.timecode.setText(f'<span style="font-size:11.5pt; color:#ffffff;">{fmt_time(t, millis=True)}</span>'
+                              f'<span style="color:#6f6f7a;">&nbsp;/ {fmt_time(self.project.duration, millis=True)}</span>')
+        self.frame_info.setText(f"кадр {self.transport.frame_index(t)}   ·   {self.project.fps:g} к/с")
+        self._show_sub_at(self.transport.shown_t)
+
+    @property
+    def sub_item(self) -> SubtitleItem:
+        return self.sub_items[0]
+
+    def _sub_layer(self, index: int) -> SubtitleItem:
+        while len(self.sub_items) <= index:
+            item = SubtitleItem(self.project)
+            item.sub = None
+            item.on_press = lambda it=item: self._sub_drag_start(it)
+            item.on_edit = lambda values, it=item: self._sub_drag(it, values)
+            item.on_double = lambda it=item: self.edit_sub_text(it)
+            item.on_release = self._sub_drag_end
+            item.setZValue(100 + len(self.sub_items))
+            self.view.scene().addItem(item)
+            self.sub_items.append(item)
+        return self.sub_items[index]
+
+    def _show_sub_at(self, t: int) -> None:
+        subs = self.project.subs_at(t)
+        for i, sub in enumerate(subs):
+            item = self._sub_layer(i)
+            item.sub = sub
+            if self._anim_show is None:
+                item.anim = (t - sub.start, sub.duration) if self.transport.playing else None
+            item.key_values = sub.values_at(t) or None        # текст с ключевыми кадрами стоит там, где должен быть сейчас
+            free = not self.project.is_locked(sub.id)         # текст на заблокированной дорожке мышью не двигается
+            item.setAcceptedMouseButtons(Qt.MouseButton.AllButtons if free else Qt.MouseButton.NoButton)
+            item.setAcceptHoverEvents(free)
+            item.set_text(sub.text, sub.style)
+        for item in self.sub_items[len(subs):]:
+            item.sub = None
+            item.key_values = None
+            item.set_text("")
+        wm = self.project.watermark
+        self.wm_item.set_text(wm["text"] if self.project.watermark_visible else "", self.project.watermark_style(t))
+        self._update_drawings()
+        if self.draw_panel.playhead != self.transport.t:
+            self.draw_panel.playhead = self.transport.t
+            self.draw_panel.reload()
+        if self.masks_panel.playhead != self.transport.t:
+            self.masks_panel.playhead = self.transport.t
+            if self.masks_panel.selected:
+                self.masks_panel.reload()        # кнопки ключей зависят от того, где стоит курсор
+        self._update_masks()
+
+    # ---------- маски ----------
+    def _selection_changed(self, clip_id) -> None:
+        """Выделение на таймлайне: открываем вкладку того, что выбрано."""
+        found = self.project.find(clip_id)
+        item = found[1] if found else None
+        self.subs_panel.select(clip_id)
+        self.masks_panel.select(clip_id)
+        self.draw_panel.selected = clip_id
+        self.draw_panel.reload()
+        self._update_drawings()
+        if isinstance(item, Drawing):
+            self.tabs.setCurrentIndex(2)
+        elif isinstance(item, Mask):
+            self.tabs.setCurrentIndex(1)
+        elif isinstance(item, Sub):
+            self.tabs.setCurrentIndex(0)
+        self._update_masks()
+
+    def _mask_picked(self, mask_id: str) -> None:
+        found = self.project.find(mask_id)
+        if found:
+            self.timeline.select(mask_id, notify=False)
+            if not (found[1].start <= self.transport.t < found[1].end) and not self.transport.playing:
+                self.transport.seek(found[1].start, sound=False)
+            self._update_masks()
+
+    # ---------- уведомления ----------
+    def toast(self, text: str) -> None:
+        """Короткое сообщение в углу окна вместо окна, которое нужно закрывать."""
+        self.toast_box.show_text(text)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self.toast_box.isVisible():
+            self.toast_box.place()
+        self._place_start()
+
+    # ---------- стартовый экран ----------
+    def _place_start(self) -> None:
+        centre = self.centralWidget()
+        if centre is not None:
+            self.start.setGeometry(centre.geometry())
+
+    def _update_start(self) -> None:
+        """Пока в проекте ничего нет, поверх редактора лежит стартовый экран; с первым видео он растворяется."""
+        if self.project.is_empty and not self.project.path:
+            self._place_start()
+            self.start.enter(self.settings.recent)
+            self.toast_box.raise_()
+        else:
+            self.start.leave()
+
+    def _remember_recent(self, path: str) -> None:
+        path = os.path.abspath(path)
+        same = os.path.normcase(path)
+        self.settings.recent = ([{"path": path, "time": time.time()}]
+                                + [r for r in self.settings.recent if os.path.normcase(r["path"]) != same])[:8]
+        make_thumb(self.project, path)
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _forget_recent(self, path: str) -> None:
+        self.settings.recent = [r for r in self.settings.recent if r["path"] != path]
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+        self.start.set_recent(self.settings.recent)
+
+    def _open_recent(self, path: str) -> None:
+        if not os.path.exists(path):
+            self.toast("Файл проекта не найден — возможно, его перенесли или удалили. Крестик на карточке уберёт его из списка.")
+            return
+        self.open_project(path)
+
+    # ---------- правка текста прямо на видео ----------
+    def edit_sub_text(self, item: SubtitleItem) -> None:
+        sub = item.sub
+        if sub is None or self.view.draw_tool:
+            return
+        self._finish_text_edit(save=True)
+        self.transport.pause()
+        self.timeline.select(sub.id)
+        rect = self.view.mapFromScene(item.text_rect).boundingRect().adjusted(-24, -14, 24, 14)
+        editor = QPlainTextEdit(self.view.viewport())
+        editor.setObjectName("textEditor")
+        editor.setPlainText(sub.text)
+        width, height = max(320, rect.width()), max(74, rect.height())
+        x = max(4, min(self.view.viewport().width() - width - 4, rect.center().x() - width // 2))
+        y = max(4, min(self.view.viewport().height() - height - 4, rect.center().y() - height // 2))
+        editor.setGeometry(x, y, width, height)
+        editor.setToolTip("Enter — готово · Shift+Enter — новая строка · Esc — отмена")
+        editor.sub_id = sub.id
+        editor.installEventFilter(self)
+        self._text_editor = editor
+        editor.show()
+        editor.setFocus()
+        editor.selectAll()
+        self.statusBar().showMessage("Правка текста: Enter — готово, Shift+Enter — новая строка, Esc — отмена")
+
+    def _finish_text_edit(self, save: bool) -> None:
+        editor, self._text_editor = self._text_editor, None
+        if editor is None:
+            return
+        found = self.project.find(editor.sub_id)
+        text = editor.toPlainText().strip()
+        editor.removeEventFilter(self)
+        editor.hide()
+        editor.deleteLater()
+        self.statusBar().clearMessage()
+        if save and found and text and text != found[1].text:
+            self._push_undo()
+            found[1].text = text
+            self._project_changed()
+        self.view.setFocus()
+
+    # ---------- меню по правой кнопке на видео ----------
+    def _view_menu(self, screen_pos, scene_pos) -> None:
+        t = self.transport.shown_t
+        target = None
+        for item in reversed(self.sub_items):
+            if item.sub is not None and not self.project.is_locked(item.sub.id) \
+                    and item.text_rect.adjusted(-12, -12, 12, 12).contains(scene_pos):
+                target = item.sub
+                break
+        if target is None:
+            hit = self.draw_layer._hit(scene_pos) or self.mask_layer._hit(scene_pos)
+            target = hit[0] if hit else None
+        if target is None:
+            return
+        self.timeline.select(target.id)
+        menu = QMenu(self)
+        if isinstance(target, Sub):
+            item = next(it for it in self.sub_items if it.sub is target)
+            menu.addAction("Изменить текст", lambda: self.edit_sub_text(item))
+        if isinstance(target, (Sub, Mask)):
+            on_key = target.key_near(t, 60) is not None
+            menu.addAction("Убрать ключ с этого кадра" if on_key else "◆ Ключ на этом кадре",
+                           (lambda: self._remove_key_here(target)) if on_key else self.add_key_here)
+        menu.addAction("Дублировать", lambda: self._duplicate(target))
+        menu.addSeparator()
+        menu.addAction("Удалить", self.timeline.delete_selected)
+        menu.exec(screen_pos)
+
+    def _remove_key_here(self, target) -> None:
+        self._push_undo()
+        target.remove_key(self.transport.shown_t)
+        self._project_changed()
+
+    def _duplicate(self, target) -> None:
+        """Копия субтитра, маски или рисунка на том же времени, на свободной дорожке."""
+        found = self.project.find(target.id)
+        if not found:
+            return
+        kind = self.project.tracks[found[0]].kind
+        self._push_undo()
+        twin = copy.deepcopy(target)
+        twin.id = Clip("", 0, 0, 1, 1).id
+        self.project.add_clip(self.project.track_for(kind, twin.start, twin.duration), twin)
+        self._project_changed()
+        self.timeline.select(twin.id)
+        self.toast("Копия создана на отдельной дорожке — она лежит поверх оригинала, сдвиньте её мышью.")
+
+    # ---------- отчёт о неполадке ----------
+    def make_report(self) -> None:
+        desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        folder = desktop if os.path.isdir(desktop) else os.path.expanduser("~")
+        default = os.path.join(folder, f"{APP_NAME}-отчёт-{time.strftime('%Y-%m-%d_%H-%M')}.zip")
+        path, _ = QFileDialog.getSaveFileName(self, "Куда сохранить отчёт", default, "Архив (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        p = self.project
+        summary = {"кадр": f"{p.width}x{p.height}", "кадров в секунду": p.fps, "длительность, с": round(p.duration / 1000, 1),
+                   "дорожки": [{"вид": t.kind, "клипов": len(t.clips), "выключена": t.hidden} for t in p.tracks],
+                   "маски": [m.fill for m in p.masks], "файлы": sorted({os.path.basename(c.path) for c in p.video_clips + p.audio_clips})}
+        self.tasks.run("Отчёт о неполадке", build_report, path, summary, on_done=self._report_ready)
+
+    def _report_ready(self, path: str) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setText(f"Отчёт готов: {os.path.basename(path)}\n\nВнутри журналы программы, её настройки и сведения о компьютере "
+                    "(система, видеокарта, версии библиотек, названия файлов проекта). Самих видео и текста субтитров там нет.")
+        show = box.addButton("Показать в папке", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is show:
+            self._show_in_folder(path)
+
+    def _show_in_folder(self, path: str) -> None:
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
+        except OSError:
+            pass
+
+    # ---------- автосохранение ----------
+    def autosave(self) -> None:
+        """Раз в две минуты кладёт несохранённый проект в служебный файл — на случай сбоя или отключения света."""
+        if not self.dirty or self.project.is_empty or self.tasks.busy:
+            return
+        try:
+            os.makedirs(os.path.dirname(AUTOSAVE_PATH), exist_ok=True)
+            tmp = AUTOSAVE_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"path": self.project.path, "project": self.project.to_dict()}, f, ensure_ascii=False)
+            os.replace(tmp, AUTOSAVE_PATH)
+        except OSError:
+            pass
+
+    def _drop_autosave(self) -> None:
+        try:
+            os.remove(AUTOSAVE_PATH)
+        except OSError:
+            pass
+
+    def offer_recovery(self) -> None:
+        """При запуске: если остался файл автосохранения, значит прошлый раз программа закрылась не сама."""
+        if not os.path.exists(AUTOSAVE_PATH):
+            return
+        try:
+            with open(AUTOSAVE_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            self._drop_autosave()
+            return
+        name = os.path.basename(data.get("path") or "") or "несохранённый проект"
+        try:
+            when = time.strftime("%H:%M", time.localtime(os.path.getmtime(AUTOSAVE_PATH)))
+        except OSError:
+            when = ""
+        self._recovery_data = data               # вопрос задаёт плашка на стартовом экране, а не отдельное окно
+        self.start.set_recovery(f"Есть несохранённая работа{' от ' + when if when else ''}: «{name}»")
+
+    def _recovery_answer(self, restore: bool) -> None:
+        data, self._recovery_data = self._recovery_data, None
+        self.start.set_recovery("")
+        if not restore or not data:
+            self._drop_autosave()
+            return
+        self.project.load_dict(data["project"])
+        self.project.path = data.get("path") or ""
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._project_changed()
+        self.timeline.zoom_to_fit()
+        self.transport.seek(0, sound=False)
+        self.cache.forget()
+        self._prepare_audio()
+        self.set_mode(0)
+        self.toast("Проект восстановлен. Сохраните его, чтобы не потерять.")
+
+    # ---------- раскладка окна ----------
+    def restore_layout(self) -> None:
+        saved = self.settings.window
+        try:
+            if saved.get("w") and saved.get("h"):
+                self.resize(int(saved["w"]), int(saved["h"]))
+            if len(saved.get("upper", [])) == 2:
+                self._upper.setSizes([int(v) for v in saved["upper"]])
+            if len(saved.get("split", [])) == 2:
+                self._split.setSizes([int(v) for v in saved["split"]])
+        except (TypeError, ValueError):
+            pass
+
+    def _remember_layout(self) -> None:
+        if self._fullscreen:
+            self.toggle_fullscreen(False)
+        size = self.normalGeometry().size() if self.isMaximized() else self.size()
+        self.settings.window = {"w": size.width(), "h": size.height(), "max": self.isMaximized(),
+                                "upper": self._upper.sizes(), "split": self._split.sizes()}
+
+    # ---------- режимы работы ----------
+    def set_mode(self, index: int) -> None:
+        self.tabs.setCurrentIndex(index)
+        self._mode_changed(index)
+
+    MODE_HINTS = {
+        MODE_MONTAGE: "Тяните клипы по таймлайну · C — обрезка, V — курсор · Alt + колёсико — прокрутка, Ctrl + колёсико — масштаб",
+        0: "Тяните текст на видео, чтобы подвинуть · двойной щелчок — правка текста · ← → — по одному кадру",
+        1: "Выберите фигуру и обведите место на видео · маску тяните за середину, размер — за угол · Delete — удалить",
+        2: "Включите перо и пишите прямо на видео · готовый рисунок двигается и растягивается мышью",
+        3: "Водяной знак двигается мышью прямо на видео · обложка добавляется первым кадром ролика",
+    }
+
+    def show_hardware(self) -> None:
+        """Показывает, что программа сама выяснила о компьютере и что из этого выбрала."""
+        from . import hardware
+        text = hardware.summary()
+        if "Способ рендера" not in text and "Сколько кусков" not in text:
+            text += ("\n\nЗамеров скорости пока нет. Они появятся сами после первых рендеров: программа сравнит способы "
+                     "рендера и подберёт, сколько кусков считать одновременно.")
+        box = QMessageBox(self)
+        box.setWindowTitle("Что программа знает о компьютере")
+        box.setText("Программа сама определяет видеокарту, проверяет, что на ней работает, и по замерам выбирает самый быстрый способ.")
+        box.setInformativeText(text)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+
+    # ---------- обновления через GitHub ----------
+    def check_updates(self, manual: bool = False) -> None:
+        """Спрашивает GitHub о новой версии в стороне. Сам — не чаще раза в 6 часов и молча; по кнопке — сразу."""
+        import threading
+
+        from . import updater
+
+        def work() -> None:
+            try:
+                found = updater.latest(force=manual, last_check=self.settings.update_checked)
+                error = ""
+            except Exception as exc:  # noqa: BLE001 — нет сети, GitHub недоступен
+                found, error = None, str(exc)
+            self.updateFound.emit({"release": found, "manual": manual, "error": error})
+        if not manual and time.time() - self.settings.update_checked < updater.CHECK_EVERY:
+            return
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_answer(self, answer: dict) -> None:
+        from . import __version__
+        release, manual = answer["release"], answer["manual"]
+        if not answer["error"]:
+            self.settings.update_checked = time.time()
+            self.settings.save()
+        if release is None:
+            if manual:
+                self.toast(f"Не получилось проверить обновления: {answer['error']}" if answer["error"]
+                           else f"У вас последняя версия ({__version__}).")
+            return
+        if not manual and release["version"] == self.settings.update_skip:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setText(f"Вышла новая версия {APP_NAME}: {release['version']} (у вас {__version__}).")
+        notes = release["notes"][:1500] or "Что нового — не написано."
+        box.setInformativeText(notes + "\n\nНастройки, модели и проекты останутся как есть. После обновления программа "
+                               "перезапустится.")
+        update_btn = box.addButton("Обновить", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
+        skip_btn = box.addButton("Пропустить эту версию", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is skip_btn:
+            self.settings.update_skip = release["version"]
+            self.settings.save()
+            return
+        if box.clickedButton() is not update_btn:
+            return
+        from . import updater
+        self.tasks.run("Обновление программы", updater.install, release, on_done=self._updated)
+
+    def _update_cleanup(self) -> None:
+        """Программа после обновления запустилась и работает — резервная копия старой версии больше не нужна."""
+        from . import updater
+        try:
+            updater.cleanup()
+        except OSError:
+            pass
+
+    def _updated(self, version: str) -> None:
+        if self.tasks.busy:                      # задача обновления ещё не освободила окно — чуть подождём
+            QTimer.singleShot(300, lambda: self._updated(version))
+            return
+        from . import updater
+        if not self.close():                     # не дали закрыть (несохранённый проект — «Отмена»)
+            self.toast(f"Версия {version} поставлена — она включится при следующем запуске программы.")
+            return
+        updater.restart()
+
+    def toggle_bg_render(self) -> None:
+        on = self.act_bg.isChecked()
+        self.settings.bg_render = on
+        self.settings.save()
+        self.bg.set_enabled(on)
+        self.toast("Фоновый рендер включён: готовые куски отмечаются зелёной полоской над таймлайном." if on
+                   else "Фоновый рендер выключен.")
+
+    def _bg_changed(self) -> None:
+        self.timeline.set_cache_ranges(self.bg.ranges())
+        if not hasattr(self, "status_bg"):
+            return
+        ready, total = self.bg.progress()
+        if self.bg.missing:
+            self.status_bg.setText("Фоновый рендер ждёт: нет исходного видео")
+        elif not total:
+            self.status_bg.setText("")
+        elif ready == total:
+            self.status_bg.setText("Рендер готов")
+        else:
+            self.status_bg.setText(f"Фоновый рендер {ready} из {total}")
+
+    def _update_status(self) -> None:
+        if not hasattr(self, "mode_hint"):
+            return
+        self.mode_hint.setText(self.MODE_HINTS.get(self.tabs.currentIndex(), ""))
+        self.status_snap.setText("Магнит включён" if self.timeline.snap_on else "Магнит выключен")
+        self.status_zoom.setText(f"Видео {round(self.view.zoom_level * 100)} %")
+        self.status_frame.setText(f"{self.project.width}×{self.project.height}")
+
+    def _mode_changed(self, index: int) -> None:
+        for i, btn in self.mode_buttons.items():
+            btn.setChecked(i == index)
+        if index in self.mode_buttons:
+            self.mode_pill.select(self.mode_buttons[index])
+        self._update_status()
+        page = self.tabs.widget(index)
+        if page is not None and self.isVisible() and index != getattr(self, "_shown_mode", None):
+            fade_in(page)                       # панель нового режима плавно проявляется
+        self._shown_mode = index
+
+    def _montage_panel(self) -> QWidget:
+        """Режим «Монтаж»: файлы проекта, дорожки и подсказки по клавишам."""
+        panel = QWidget()
+        col = QVBoxLayout(panel)
+        col.setContentsMargins(14, 12, 14, 12)
+        col.setSpacing(8)
+        head, _count = panel_header("Монтаж")
+        col.addLayout(head)
+
+        def title(text: str) -> None:
+            label = QLabel(text)
+            label.setObjectName("sectionTitle")
+            col.addWidget(label)
+
+        def action_button(act: QAction, text: str, primary: bool = False) -> QPushButton:
+            btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setMinimumHeight(30)
+            if primary:
+                btn.setObjectName("primaryButton")
+            btn.clicked.connect(act.trigger)
+            col.addWidget(btn)
+            return btn
+
+        title("Проект")
+        action_button(self.act_import, "Импорт видео или звука", primary=True)
+        row = QHBoxLayout()
+        for act, text in ((self.act_open, "Открыть проект"), (self.act_save, "Сохранить"), (self.act_save_as, "Сохранить как…")):
+            btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(act.trigger)
+            row.addWidget(btn)
+        col.addLayout(row)
+        title("Добавить дорожку")
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for n, (kind, text) in enumerate((("video", "Видео"), ("audio", "Звук"), ("subs", "Субтитры"), ("masks", "Маски"), ("draw", "Рисунок"))):
+            btn = QPushButton("+ " + text)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _=False, k=kind: self.timeline.add_track(k))
+            grid.addWidget(btn, n // 3, n % 3)
+        col.addLayout(grid)
+        title("Если что-то не работает")
+        action_button(self.act_report, "Собрать отчёт о неполадке…")
+        note = QLabel("Один архив с журналами программы и сведениями о компьютере — его достаточно переслать.")
+        note.setObjectName("progressDetail")
+        note.setWordWrap(True)
+        col.addWidget(note)
+        title("Клавиши")
+        keys = QLabel("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\nV — курсор, C — обрезка, M — маркер, S — магнит\n"
+                      "Ctrl+B — разрезать по курсору, Delete — удалить\nCtrl+C / Ctrl+V — копировать и вставить\n"
+                      "Ctrl+колёсико — масштаб таймлайна или видео\nAlt+колёсико — прокрутка таймлайна\nF — видео на весь экран")
+        keys.setObjectName("progressDetail")
+        keys.setWordWrap(True)
+        col.addWidget(keys)
+        col.addStretch(1)
+        return panel
+
+    def add_key_here(self) -> None:
+        """Кнопка ◆: ключевой кадр для того, что выбрано на таймлайне."""
+        found = self.project.find(self.timeline.selected)
+        item = found[1] if found else None
+        if isinstance(item, Mask):
+            self.masks_panel.add_key()
+        elif isinstance(item, Sub):
+            self.subs_panel.open_section("anim")
+            self.subs_panel._add_key()
+        else:
+            self.statusBar().showMessage("Чтобы поставить ключ, выберите маску или субтитр.", 4000)
+
+    def toggle_fullscreen(self, on: bool | None = None) -> None:
+        """Видео на весь экран: остаётся только картинка. Пробел, стрелки и остальные клавиши работают как обычно."""
+        on = (not self._fullscreen) if on is None else on
+        if on == self._fullscreen:
+            return
+        self._fullscreen = on
+        if on:
+            self._was_maximized = self.isMaximized()
+        for widget in (self._top_bar, self._bottom, self._transport_bar, self.tabs, self.statusBar()):
+            widget.setVisible(not on)
+        if on:
+            self.showFullScreen()
+            if not self.project.is_empty:
+                self.view.set_hint("Esc — выйти из полного экрана · Пробел — проигрывание")
+                QTimer.singleShot(2200, lambda: self.view.set_hint(EMPTY_HINT if self.project.is_empty else ""))
+        elif self._was_maximized:
+            self.showMaximized()
+        else:
+            self.showNormal()
+        self.view.setFocus()
+
+    def toggle_snap(self, on: bool | None = None) -> None:
+        on = (not self.timeline.snap_on) if on is None or not isinstance(on, bool) else on
+        self.timeline.snap_on = self.settings.snap = on
+        self.act_snap.setChecked(on)
+        self.settings.save()
+        self.statusBar().showMessage("Магнит включён." if on else "Магнит выключен: ничего не цепляется.", 3000)
+        self._update_status()
+
+    def _deselect(self) -> None:
+        """Щелчок по пустому месту кадра: снимаем выделение и убираем курсор ввода из полей."""
+        focused = QApplication.focusWidget()
+        if focused is not None and focused is not self.view:
+            focused.clearFocus()
+        self.view.setFocus()
+        if self.timeline.selected is not None or self.timeline.multi:
+            self.timeline.select(None)
+            self.timeline.update()
+
+    # ---------- рисунок от руки ----------
+    def _pen_setup(self) -> None:
+        self.view.pen_color, self.view.pen_size = self.settings.pen_color, float(self.settings.pen_size)
+        self.view.eraser_size = max(10.0, self.settings.pen_size * 1.5)
+
+    def _update_drawings(self) -> None:
+        chosen = self.project.find(self.timeline.selected)
+        selected = chosen[1].id if chosen and isinstance(chosen[1], Drawing) else None
+        if self.view.draw_tool in ("pen", "eraser"):      # пока пишем или стираем, рамка только мешала бы
+            selected = None
+        self.draw_layer.set_state(self.project.drawings_at(self.transport.shown_t), selected)
+
+    def _drawing_edit(self, drawing_id: str, strokes: list) -> None:
+        found = self.project.find(drawing_id)
+        if found:
+            found[1].strokes = strokes
+            self._update_drawings()
+
+    def _eraser_mode(self, on: bool) -> None:
+        if on and not self.project.drawings:
+            self.draw_panel.set_eraser(False)
+            return
+        if on:
+            self.transport.pause()
+            self.masks_panel.set_drawing(None)
+            self._region_pick = False
+        if on or self.view.draw_tool == "eraser":
+            self.view.start_drawing("eraser" if on else None)
+        self._update_drawings()
+
+    def _erase_begin(self) -> None:
+        self._erase_undo = True                  # шаг отмены появится, только если ластик что-то задел
+
+    def _erase_point(self, x: float, y: float) -> None:
+        p = self.project
+        changed = False
+        for drawing in p.drawings_at(self.transport.shown_t):
+            result = erase(drawing.strokes, x, y, self.view.eraser_size / 1080.0, p.width / max(1, p.height))
+            if result is None:
+                continue
+            if self._erase_undo:
+                self._push_undo()
+                self._erase_undo = False
+            drawing.strokes = result
+            if not result:
+                p.remove(drawing.id)
+            changed = True
+        if changed:
+            self._project_changed()
+
+    def _pen_mode(self, on: bool) -> None:
+        if on and self.project.duration <= 0:
+            self.toast("Сначала добавьте видео.")
+            self.draw_panel.set_pen(False)
+            return
+        if on:
+            self.transport.pause()
+            self.masks_panel.set_drawing(None)
+            self._region_pick = False
+        if on or self.view.draw_tool == "pen":
+            self.view.start_drawing("pen" if on else None)
+        self._update_drawings()
+
+    def _stroke_drawn(self, points: list) -> None:
+        """Готовый штрих: добавляем к рисунку под курсором времени или создаём новый рисунок."""
+        t = self.transport.t
+        stroke = {"color": self.settings.pen_color, "size": self.settings.pen_size, "points": points}
+        self._push_undo()
+        drawing = self.draw_panel.current()
+        if drawing is None:
+            clip = self.project.top_clip_at(t)
+            left = (clip.end if clip else self.project.duration) - t
+            duration = max(500, min(3000, left)) if left >= 500 else 3000
+            drawing = Drawing(t, duration)
+            self.project.add_clip(self.project.track_for("draw", t, duration), drawing)
+            self.statusBar().showMessage("Рисунок создан. Когда и как долго он виден, меняется на таймлайне.", 6000)
+        drawing.strokes.append(stroke)
+        self._project_changed()
+        self.timeline.select(drawing.id, notify=False)
+        self.draw_panel.selected = drawing.id
+        self.draw_panel.reload()
+
+    def start_mask(self, tool: str) -> None:
+        if self.project.duration <= 0:
+            self.toast("Сначала добавьте видео.")
+            self.masks_panel.set_drawing(None)
+            return
+        self.transport.pause()
+        self.draw_panel.set_pen(False)
+        self.draw_panel.set_eraser(False)
+        tool = None if self.view.draw_tool == tool else tool     # повторное нажатие отменяет рисование
+        self.view.start_drawing(tool)
+        self.masks_panel.set_drawing(tool)
+
+    def find_hardsubs(self, where: str, region: list | None = None) -> None:
+        """Вшитые субтитры: найти, закрыть умной заливкой и создать субтитры с их текстом."""
+        clips = [c for c in sorted(self.project.video_clips, key=lambda c: c.start) if os.path.exists(c.path)]
+        if not clips:
+            self.toast("Сначала добавьте видео.")
+            return
+        self.transport.pause()
+        if where == "draw" and region is None:
+            self._region_pick = True
+            self.view.start_drawing("rect")
+            self.statusBar().showMessage("Обведите на видео место, где появляются субтитры. Esc — отмена.")
+            return
+        region = region or ([0.0, 0.5, 1.0, 1.0] if where == "bottom" else [0.0, 0.0, 1.0, 1.0])
+        jobs = [(c.path, c.src_in, c.src_in + c.duration, c.start - c.src_in) for c in clips]
+        self._with_models([OCR], lambda: self.tasks.run("Поиск вшитых субтитров", find_all, jobs, region,
+                                                         on_done=self._hardsubs_found))
+
+    def _hardsubs_found(self, items: list[dict]) -> None:
+        if not items:
+            self.toast("Вшитых субтитров не нашлось. Если они есть, выберите "
+                                                    "«Обвести место мышью» и покажите, где они появляются.")
+            return
+        self._push_undo()
+        p = self.project
+        aspect = p.width / max(1, p.height)
+        for item in items:
+            x0, y0, x1, y1 = item["box"]
+            start, duration = item["start"], max(200, item["end"] - item["start"])
+            pad_y, pad_x = (y1 - y0) * 0.25, (y1 - y0) * 0.5 / aspect
+            box = [(x0 + x1) / 2, (y0 + y1) / 2, min(1.0, x1 - x0 + 2 * pad_x), min(1.0, y1 - y0 + 2 * pad_y)]
+            p.add_clip(p.track_for("masks", start, duration),
+                       Mask(start, duration, box=box, fill=self.settings.hard_fill, strength=self.settings.hard_strength,
+                            color=self.settings.hard_color))
+            sub = Sub(start, duration, item["text"])
+            if not (abs(box[0] - 0.5) < 0.08 and y1 > 0.72):      # надпись была не внизу по центру — ставим субтитр туда же
+                sub.style = {**p.style, "margin": int(round((1 - y1) * 1080)), "offset_x": int(round((box[0] - 0.5) * aspect * 1080))}
+            p.add_clip(p.track_for("subs", start, duration), sub)
+        self._project_changed()
+        self._check_smart_model()
+        self.toast(f"Найдено вшитых субтитров: {len(items)}.\n\nКаждый закрыт маской, и для каждого "
+                                "создан субтитр с английским текстом. Лишнее (например, логотип канала) удалите на "
+                                "таймлайне, затем нажмите «Перевести».")
+
+    def _mask_drawn(self, shape: str, box: list, points: list) -> None:
+        self.masks_panel.set_drawing(None)
+        if self._region_pick:
+            self._region_pick = False
+            self.statusBar().clearMessage()
+            cx, cy, w, h = box
+            self.find_hardsubs("draw", [max(0.0, cx - w / 2), max(0.0, cy - h / 2), min(1.0, cx + w / 2), min(1.0, cy + h / 2)])
+            return
+        t = self.transport.t
+        clip = self.project.top_clip_at(t)
+        end = clip.end if clip else self.project.duration
+        duration = max(500, min(3000, end - t)) if end - t >= 500 else 3000
+        self._push_undo()
+        mask = Mask(t, duration, shape=shape, box=[float(v) for v in box], points=points,
+                    fill=self.settings.mask_fill, strength=self.settings.mask_strength)
+        self.project.add_clip(self.project.track_for("masks", t, duration), mask)
+        self._project_changed()
+        self.timeline.select(mask.id)
+        self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, вид — на вкладке «Маски».", 6000)
+
+    def track_mask(self, backward: bool) -> None:
+        """Слежение: ведём выбранную маску за объектом от текущего кадра до конца (или начала) маски."""
+        mask = self.masks_panel.current()
+        t = self.transport.shown_t if not self.transport.playing else self.transport.t
+        self.transport.pause()
+        clip = self.project.top_clip_at(t)
+        if mask is None or not (mask.start <= t <= mask.end):
+            return
+        if clip is None or not os.path.exists(clip.path):
+            self.toast("Под маской в этом месте нет видео.")
+            return
+        t_from, t_to = (max(mask.start, clip.start), t) if backward else (t, min(mask.end, clip.end))
+        if t_to - t_from < 40:
+            return
+        to_src = clip.src_in - clip.start
+        box = mask.box_at(t)
+        mode = self.settings.track_mode
+        job = {"mask": mask.id, "from": t_from, "to": t_to, "offset": to_src, "box": box, "backward": backward}
+        if mode == "shape":                     # форму ищет нейросеть: модель скачивается один раз
+            def run() -> None:
+                self.tasks.run("Форма объекта", track_shape, clip.path, t_from + to_src, t_to + to_src, box, backward,
+                               on_done=lambda result: self._tracked(job, result))
+            self._with_models([SAM2], run)
+            return
+        self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
+                       on_done=lambda result: self._tracked(job, result))
+
+    def _tracked(self, job: dict, result: dict) -> None:
+        found = self.project.find(job["mask"])
+        shaped = result.get("method") == "форма"
+        points = result["points"] if shaped else simplify(result["points"])      # форма меняется на каждом кадре
+        if not found or len(result["points"]) < 2:
+            self.toast("Нейросеть не нашла объект в рамке. Обведите его рамкой поплотнее." if shaped else
+                       "Не получилось зацепиться за объект: под маской слишком однородная "
+                       "картинка. Попробуйте обвести участок с заметными деталями.")
+            return
+        mask = found[1]
+        self._push_undo()
+        first = result["points"][0][0] - job["offset"] - mask.start
+        last = result["points"][-1][0] - job["offset"] - mask.start
+        if not mask.keys:                       # маска стояла на месте: вне отрезка слежения она там и останется
+            still = list(mask.box)
+            if not job["backward"] and first > 40:
+                mask.keys.append({"t": 0, "box": still})
+        mask.keys = [k for k in mask.keys if not (first - 20 <= k["t"] <= last + 20)]
+        for ms, box in points:
+            mask.keys.append({"t": int(ms - job["offset"] - mask.start), "box": [round(float(v), 5) for v in box]})
+        mask.keys.sort(key=lambda k: k["t"])
+        self._project_changed()
+        self.timeline.select(mask.id, notify=False)
+        note = f"Слежение готово ({result.get('method', 'объект')}), ключей: {len(points)}."
+        if shaped:
+            note += f" Считалось на: {result.get('device', '')}."
+        if result["lost"] is not None:
+            at = result["lost"] - job["offset"]
+            self.transport.seek(at, sound=False)
+            self.toast(f"Объект потерян на {fmt_time(at, millis=True)} — курсор стоит на этом месте.\n\n"
+                                    "Поправьте маску мышью и нажмите слежение ещё раз, оно продолжит отсюда.")
+        self.statusBar().showMessage(note, 6000)
+
+    def _mask_drag(self, mask_id: str, box: list) -> None:
+        found = self.project.find(mask_id)
+        if found:
+            old = found[1].box_at(self.transport.shown_t)
+            guides = []
+            if self.timeline.snap_on and abs(box[2] - old[2]) < 1e-6 and abs(box[3] - old[3]) < 1e-6:    # перенос, а не размер
+                if abs(box[0] - 0.5) < 0.012:
+                    box = [0.5] + list(box[1:])
+                    guides.append(("v", self.project.width / 2))
+                if abs(box[1] - 0.5) < 0.02:
+                    box = [box[0], 0.5] + list(box[2:])
+                    guides.append(("h", self.project.height / 2))
+            self.view.set_guides(guides)
+            found[1].set_box(self.transport.shown_t, box)
+            self._update_masks()
+
+    def _on_video_frame(self, frame) -> None:
+        # На паузе плеер часто присылает тот же самый кадр ещё раз (после любой правки). Узнаём его по времени
+        # и не переводим в картинку заново — на 4K это самая дорогая часть обновления размытия.
+        stamp = (frame.startTime(), frame.width(), frame.height()) if frame.isValid() else None
+        same = stamp is not None and stamp[0] >= 0 and stamp == getattr(self, "_frame_stamp", None) and not self.transport.playing
+        self._video_frame = frame
+        self._frame_stamp = stamp
+        if not same:
+            self._frame_rgb = None
+            self._frame_serial = getattr(self, "_frame_serial", 0) + 1
+        if self.mask_layer.active or self.project.masks:
+            self._update_masks()
+
+    def _frame_pixels(self):
+        """Текущий кадр как массив RGB уменьшенного размера (для размытия в окне просмотра)."""
+        if self._frame_rgb is None and self._video_frame is not None and self._video_frame.isValid():
+            image = self._video_frame.toImage()
+            if not image.isNull():
+                if image.width() > 960:
+                    image = image.scaledToWidth(960, Qt.TransformationMode.FastTransformation)
+                image = image.convertToFormat(QImage.Format.Format_RGB888)
+                data = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
+                # обязательно копия: память картинки освобождается сразу после выхода отсюда
+                self._frame_rgb = data[:, : image.width() * 3].reshape(image.height(), image.width(), 3).copy()
+        return self._frame_rgb
+
+    def _update_masks(self) -> None:
+        t = self.transport.shown_t
+        active = [(m, m.box_at(t)) for m in self.project.masks_at(t)]
+        if not active and not self.mask_layer.active:
+            return
+        on_video = self.project.top_clip_at(t) is not None
+        selected = self.timeline.selected if isinstance((self.project.find(self.timeline.selected) or (0, None))[1], Mask) else None
+        # Одна правка вызывает это обновление несколько раз подряд. Если ни кадр, ни маски не изменились,
+        # размытие заново не считаем — иначе ползунки заметно отстают от мыши.
+        state = (getattr(self, "_frame_serial", 0), on_video, selected, self.mask_layer.active, self.transport.playing,
+                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points),
+                        self._smart_done.get(m.id, (None,))[0] if m.fill == "smart" else None) for m, box in active))
+        if state == getattr(self, "_masks_state", None):
+            return
+        self._masks_state = state
+        frame = self._frame_pixels() if on_video and any(m.fill != "color" for m, _b in active) else None
+        patches = preview_patches(frame, active)
+        if frame is not None and len(patches) == len(active):
+            waiting = False
+            for i, (mask, box) in enumerate(active):
+                if mask.fill == "smart":
+                    done = self._smart_done.get(mask.id)
+                    if done and done[0] == preview_key(mask, box, t):
+                        patches[i] = (done[1], done[2])
+                    else:
+                        waiting = True
+            if waiting and not self.transport.playing and LAMA.ready:
+                self._smart_timer.start()         # считаем, когда кадр «устоится»: не на каждое движение мыши
+        self.mask_layer.set_state(active, patches, selected)
+
+    def _check_smart_model(self) -> None:
+        """Первая маска с умной заливкой: предлагаем скачать нейросеть."""
+        if not any(m.fill == "smart" for m in self.project.masks):
+            return
+        if not LAMA.ready:
+            if not self._lama_asked:
+                self._lama_asked = True
+                self._with_models([LAMA], lambda: self._with_gpu(self._update_masks))
+        elif not self._gpu_asked:
+            self._with_gpu(self._update_masks)
+
+    def _with_gpu(self, then) -> None:
+        """Один раз предлагает скачать дополнение, с которым умная заливка считается на видеокарте."""
+        kind = gpu_runtime.offer()
+        if not kind or self._gpu_asked:
+            then()
+            return
+        self._gpu_asked = True
+        size = fmt_size(gpu_runtime.CUDA_SIZE if kind == "cuda" else gpu_runtime.SIZE)
+        text = ("Умную заливку можно считать на видеокарте NVIDIA через CUDA — обычно это в разы быстрее.\n\n"
+                if kind == "cuda" else
+                "Нейросети (автосубтитры, умная заливка) можно считать на видеокарте. Насколько это быстрее, "
+                "зависит от видеокарты: программа сама замерит и будет считать там, где быстрее.\n\n")
+        if self._ask(text + f"Скачать для этого дополнение ({size})? Нужно один раз.", yes="Скачать"):
+            def done(problem: str) -> None:
+                self._gpu_checked(problem)
+                then()
+            self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check, on_done=done)
+        else:
+            then()
+
+    def speed_up_with_gpu(self) -> None:
+        """Кнопка «Ускорить видеокартой»: скачать дополнение и проверить, что умная заливка пошла на видеокарту."""
+        self._gpu_asked = True
+        self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check, on_done=self._gpu_checked)
+
+    def _gpu_checked(self, problem: str) -> None:
+        self.smart.retry_device = True           # предпросмотр тоже переходит на видеокарту
+        self.masks_panel.reload()
+        self.bg.poke(300)                        # фоновый рендер теперь может считать умную заливку заранее
+        if not problem:
+            self.toast("Готово: умная заливка теперь считается видеокартой.")
+            return
+        self._log_gpu_problem(problem)
+        if problem.startswith("CUDA не завелась, считает DirectML"):
+            QMessageBox.information(self, APP_NAME, "Дополнение CUDA на этом компьютере не завелось — я его удалил, чтобы "
+                                    "не занимало место. Умная заливка по-прежнему считается видеокартой через DirectML.\n\n"
+                                    "Подробности — в файле lassubbik-gpu.log в папке программы.")
+            return
+        QMessageBox.warning(self, APP_NAME, "Дополнение скачано, но видеокарта умную заливку не посчитала — "
+                            "она будет считаться процессором, как раньше.\n\n"
+                            f"Причина: {problem[:400]}\n\nПодробности — в файле lassubbik-gpu.log в папке программы.")
+
+    def _log_gpu_problem(self, problem: str) -> None:
+        try:
+            with open(gpu_runtime.LOG, "a", encoding="utf-8") as f:
+                f.write(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')} проверка по кнопке «Ускорить видеокартой»: {problem}\n")
+        except OSError:
+            pass
+
+    def _smart_request(self) -> None:
+        t = self.transport.shown_t
+        frame = self._frame_pixels()
+        if frame is None or self.transport.playing or self.project.top_clip_at(t) is None:
+            return
+        items = [(m, m.box_at(t), preview_key(m, m.box_at(t), t)) for m in self.project.masks_at(t) if m.fill == "smart"]
+        items = [(copy.deepcopy(m), box, key) for m, box, key in items]
+        keys = [key for _m, _b, key in items]
+        if keys != self._smart_asked and any(self._smart_done.get(m.id, (None,))[0] != key for m, _b, key in items):
+            self._smart_asked = keys              # один и тот же кадр дважды не просим
+            self.statusBar().showMessage("Умная заливка: считаю этот кадр…")
+            self.smart.request(frame.copy(), items)
+
+    def _smart_ready(self, results: list) -> None:
+        for mask_id, key, image, box in results:
+            self._smart_done[mask_id] = (key, image, box)
+        self.statusBar().clearMessage()
+        self._update_masks()
+
+    def _wm_drag(self, values: dict) -> None:
+        if self.project.watermark["corners"]:           # в режиме «по углам» место выбирает программа
+            values = {k: v for k, v in values.items() if k == "size"}
+        self.project.watermark["style"].update(values)
+        self.wm_item.set_text(self.wm_item.text, self.project.watermark_style(self.transport.shown_t))
+
+    def capture_cover(self) -> None:
+        """Берёт кадр, на котором стоит курсор воспроизведения, и делает его обложкой."""
+        t = self.transport.t
+        clip = self.project.top_clip_at(t)
+        if clip is None:
+            self.toast("В этом месте таймлайна нет видео. Поставьте курсор на нужный кадр.")
+            return
+        try:
+            reader = ClipReader(clip.path)
+            try:
+                frame = reader.frame_at(clip.src_in + (t - clip.start))
+                pixels = frame.to_ndarray(format="rgb24")
+            finally:
+                reader.close()
+            height, width = pixels.shape[:2]
+            image = QImage(pixels.tobytes(), width, height, width * 3, QImage.Format.Format_RGB888)
+            folder = os.path.join(APP_DIR, "cache", "covers")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"cover_{Clip('', 0, 0, 1, 1).id}.png")
+            if not image.save(path, "PNG"):
+                raise OSError("не удалось записать файл")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, APP_NAME, f"Не получилось взять кадр:\n{exc}")
+            return
+        self.extras.set_cover(path)
+        self.statusBar().showMessage("Кадр взят как обложка", 4000)
+
+    # ---------- перенос, размер и поворот субтитра прямо на видео ----------
+    def _sub_drag_start(self, item: SubtitleItem) -> None:
+        self.transport.pause()
+        self._push_undo()
+        if item.sub:
+            self.timeline.select(item.sub.id)
+
+    def _sub_drag(self, item: SubtitleItem, values: dict) -> None:
+        sub = item.sub
+        if "offset_x" in values and "margin" in values:          # перенос: показываем центр кадра и цепляемся за него
+            values = self._snap_text(item, dict(values))
+        if sub is not None and sub.keys:        # у текста есть ключевые кадры: правка мышью ставит ключ на этом кадре
+            t = self.transport.shown_t
+            sub.set_key(t, self.project.style_for(sub), values)
+            item.key_values = sub.values_at(t)
+            item.update()
+            return
+        if sub is not None and sub.style is None:
+            sub = self._split_twin(sub)
+        target = sub.style if sub is not None and sub.style is not None else self.project.style
+        target.update(values)
+        for it in self.sub_items:
+            it.update()
+
+    def _split_twin(self, sub: Sub) -> Sub:
+        """Два текста с общим оформлением стоят в кадре точь-в-точь друг на друге, и двигать их можно только вместе.
+
+        Поэтому тот, который тянут мышью (если на таймлайне выбран один из них — именно выбранный),
+        получает свой стиль и дальше двигается один."""
+        t = self.transport.shown_t
+        twins = [s for s in self.project.subs_at(t) if s.style is None and not s.keys and not self.project.is_locked(s.id)]
+        if len(twins) < 2 or sub not in twins:
+            return sub
+        chosen = next((s for s in twins if s.id == self.timeline.selected), sub)
+        chosen.style = dict(self.project.style)
+        self.timeline.select(chosen.id)
+        self._show_sub_at(t)
+        self.toast("Тексты стояли друг на друге. Этому включён «Свой стиль» — теперь он двигается отдельно.")
+        return chosen
+
+    def _snap_text(self, item: SubtitleItem, values: dict) -> dict:
+        """Текст тянут мышью: рядом с серединой кадра он встаёт ровно по центру, и там появляется линия."""
+        p = self.project
+        unit = p.height / 1080.0
+        guides = []
+        catch = 14 if self.timeline.snap_on else 0           # выключенный магнит отключает и это прилипание
+        if abs(values["offset_x"]) <= catch:
+            values["offset_x"] = 0
+            guides.append(("v", p.width / 2))
+        height = item.text_rect.height() / unit if not item.text_rect.isEmpty() else 0
+        middle = int(round((1080 - height) / 2))             # отступ снизу, при котором текст стоит по центру по высоте
+        if height and abs(values["margin"] - middle) <= catch:
+            values["margin"] = middle
+            guides.append(("h", p.height / 2))
+        self.view.set_guides(guides)
+        return values
+
+    def _sub_drag_end(self) -> None:
+        self.view.set_guides([])
+        self.dirty = True
+        self._refresh_ui()
+
+    # ---------- правки и отмена ----------
+    def _push_undo(self) -> None:
+        self.undo_stack.append(self.project.snapshot())
+        del self.undo_stack[:-MAX_UNDO]
+        self.redo_stack.clear()
+
+    def _project_changed(self) -> None:
+        self.dirty = True
+        self.transport.refresh()
+        self._refresh_ui()
+
+    def _swap_history(self, source: list[str], target: list[str]) -> None:
+        if self.tasks.busy:
+            return
+        current = self.project.snapshot()
+        while source and source[-1] == current:     # пустые шаги (щёлкнул и ничего не изменил) пропускаем
+            source.pop()
+        if not source:
+            self._refresh_ui()
+            return
+        self.transport.pause()
+        target.append(current)
+        self.project.restore(source.pop())
+        self.timeline.select(None)
+        self.timeline.selected_marker = None
+        self._project_changed()
+
+    def undo(self) -> None:
+        self._swap_history(self.undo_stack, self.redo_stack)
+
+    def redo(self) -> None:
+        self._swap_history(self.redo_stack, self.undo_stack)
+
+    def add_track_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Видеодорожка", lambda: self.timeline.add_track("video"))
+        menu.addAction("Звуковая дорожка", lambda: self.timeline.add_track("audio"))
+        menu.addAction("Дорожка субтитров", lambda: self.timeline.add_track("subs"))
+        menu.addAction("Дорожка масок", lambda: self.timeline.add_track("masks"))
+        menu.addAction("Дорожка рисунка", lambda: self.timeline.add_track("draw"))
+        menu.exec(self.cursor().pos())
+
+    # ---------- субтитры ----------
+    def _ask(self, text: str, yes: str = "Да", no: str = "Отмена") -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setText(text)
+        ok = box.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(no, QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is ok
+
+    def _sub_selected(self, sub_id: str) -> None:
+        found = self.project.find(sub_id)
+        if found:
+            self.timeline.select(sub_id, notify=False)
+            if not self.transport.playing:
+                self.transport.seek(found[1].start)
+
+    def _with_models(self, specs: list, then) -> None:
+        """Перед первым использованием функции предлагает скачать её модели."""
+        size = missing_size(specs)
+        if size == 0:
+            then()
+            return
+        names = "\n".join("• " + s.title for s in specs if not s.ready)
+        if self._ask(f"Для этой функции нужно один раз скачать модели ({fmt_size(size)}):\n{names}\n\n"
+                     "После загрузки всё работает без интернета. Если связь оборвётся, загрузка продолжится с того же места.",
+                     yes="Скачать"):
+            self.tasks.run("Загрузка моделей", prepare, list(specs), on_done=lambda _ok: then())
+
+    def auto_subs(self) -> None:
+        # распознаём то, что слышно: звуковые клипы из видеофайлов (музыку и озвучку пропускаем)
+        clips = sorted((c for c in self.project.audio_clips if is_video(c.path)), key=lambda c: c.start)
+        if not clips:
+            self.toast("На звуковых дорожках нет звука из видео.")
+            return
+        if self.project.subs and not self._ask("Заменить существующие субтитры новыми?", yes="Заменить"):
+            return
+        self.transport.pause()
+        jobs = [(c.path, c.src_in, c.duration, c.start) for c in clips]
+        self._with_models([ASR, VAD],
+                          lambda: self._with_gpu(lambda: self.tasks.run(
+                              "Автосубтитры", transcribe_best, jobs, dict(self.settings.asr_speed), on_done=self._transcribed)))
+
+    def _transcribed(self, result: dict) -> None:
+        cues = result["cues"]
+        if result.get("gpu_failed"):
+            self.settings.asr_speed["gpu"] = 0.0          # видеокарта не справилась — больше её для этого не пробуем
+        self.settings.asr_speed[result["device"]] = round(result["speed"], 2)
+        self.settings.save()
+        where = "на видеокарте" if result["device"] == "gpu" else "на процессоре"
+        if not cues:
+            self.toast("Речь в видео не найдена.")
+            return
+        self._push_undo()
+        self.project.set_subs([Sub(c["start"], c["end"] - c["start"], c["text"]) for c in cues])
+        self._project_changed()
+        self.statusBar().showMessage(f"Создано субтитров: {len(cues)} · распознано {where} за {result['seconds']:.0f} с", 15000)
+
+    def translate_subs(self) -> None:
+        """Перевод вручную через чат ChatGPT: скопировать текст, вставить ответ."""
+        subs = list(self.project.subs)
+        if not subs:
+            return
+        self.transport.pause()
+        ids = [s.id for s in subs]
+        texts = [s.source or s.text for s in subs]     # повторный перевод всегда идёт с оригинала
+        dialog = TranslateDialog(self, texts)
+        dialog.translated.connect(lambda found: self._translated({ids[i]: text for i, text in found.items()}))
+        dialog.exec()
+
+    def _translated(self, by_id: dict[str, str]) -> None:
+        self._push_undo()
+        for sub_id, text in by_id.items():
+            found = self.project.find(sub_id)
+            if found:
+                sub = found[1]
+                sub.source = sub.source or sub.text
+                sub.text = text
+        self._project_changed()
+        self.statusBar().showMessage(f"Переведено реплик: {len(by_id)}. Оригинал виден в подсказке при наведении на строку.", 6000)
+
+    # ---------- показ анимации субтитров ----------
+    def preview_animation(self, kind: str, ms: int) -> None:
+        """Проигрывает анимацию на субтитре, который сейчас виден: появление, пауза, исчезновение."""
+        if self.transport.playing:
+            return                               # при проигрывании анимация видна и так
+        if not any(item.sub for item in self.sub_items):
+            self.statusBar().showMessage("Чтобы увидеть анимацию, поставьте курсор времени на любой субтитр.", 5000)
+            return
+        ms = max(40, int(ms))
+        self._anim_show = {"override": {"anim": kind, "anim_ms": ms} if kind else {"anim_ms": ms},
+                           "total": ms * 2 + 500, "clock": time.perf_counter()}
+        self._anim_timer.start()
+        self._anim_tick()
+
+    def _anim_tick(self) -> None:
+        show = self._anim_show
+        rel = int((time.perf_counter() - show["clock"]) * 1000) if show else 0
+        done = show is None or rel >= show["total"] or self.transport.playing
+        for item in self.sub_items:
+            item.anim = None if done or not item.sub else (rel, show["total"])
+            item.anim_override = None if done else show["override"]
+            item.update()
+        if done:
+            self._anim_timer.stop()
+            self._anim_show = None
+
+    # ---------- каталог шрифтов ----------
+    def font_catalog(self, apply=None) -> None:
+        """apply — куда поставить выбранный шрифт; по умолчанию в оформление субтитров."""
+        apply = apply or self.subs_panel.apply_font
+        self.transport.pause()
+        dialog = FontCatalogDialog(self)
+        if not dialog.exec() or not dialog.action:
+            return
+        kind, what = dialog.action
+        fonts = [what] if kind == "apply" else what
+
+        def done(count: int) -> None:
+            load_installed()
+            if kind == "apply":
+                apply(what["family"])
+                self.statusBar().showMessage(f"Шрифт «{what['family']}» применён.", 5000)
+            else:
+                self.statusBar().showMessage(f"Скачано шрифтов: {count}. Они появились в списке шрифтов.", 6000)
+
+        self.tasks.run("Загрузка шрифтов", download_fonts, fonts, on_done=done)
+
+    # ---------- рендер ----------
+    def render_dialog(self) -> None:
+        if self.project.duration <= 0:
+            self.toast("Сначала добавьте видео.")
+            return
+        self.transport.pause()
+        dialog = RenderDialog(self, self.project, self.settings)
+        if dialog.exec() and dialog.result_settings:
+            settings = dialog.result_settings
+            if os.path.exists(settings.path) and not self._ask(
+                    f"Файл {os.path.basename(settings.path)} уже есть. Заменить?", yes="Заменить"):
+                return
+            data = self.project.to_dict()
+
+            def run() -> None:
+                # Окно рендера появляется сразу. Пока фоновый кусок останавливается, в нём написано, чего ждём, —
+                # раньше программа ждала молча, до 10 секунд, и казалось, что кнопка не нажалась.
+                self.tasks.run("Рендер", render_after_background, self.bg, data, settings, on_done=self._rendered)
+
+            def start() -> None:
+                if any(m.fill == "smart" for m in self.project.masks):
+                    self._with_models([LAMA], lambda: self._with_gpu(run))      # без нейросети умную заливку не посчитать
+                else:
+                    run()
+
+            if find_ffmpeg() is None and self._ask(
+                    f"Для быстрого рендера нужен FFmpeg ({fmt_size(FFMPEG_SIZE)}), скачать его один раз?\n\n"
+                    "Без него рендер тоже сработает, но в несколько раз медленнее.", yes="Скачать"):
+                self.tasks.run("Загрузка FFmpeg", download_ffmpeg, on_done=lambda _ok: start())
+            else:
+                start()
+
+    def _rendered(self, info: dict) -> None:
+        size = info["size"] / 2**20
+        how = "видеокартой" if info["encoder"].endswith("_nvenc") else "процессором"
+        if info["encoder"] == "исходное видео":
+            how = "без пересжатия"
+        took = info.get("seconds", 0)
+        how += f". Рендер занял {int(took // 60)} мин {int(took % 60)} с" if took >= 60 else f". Рендер занял {took:.0f} с"
+        if info.get("method"):
+            how += f". Способ: {info['method'].lower()}"
+        if info.get("gpu_note"):
+            how += f".\n\nВидеокарта не запустилась, поэтому кодировал процессор. Причина: {info['gpu_note']}"
+        elif info.get("notes"):
+            how += (".\n\nБолее быстрый способ не сработал. Подробности записаны в файл lassubbik-render.log "
+                    "в папке программы — пришлите его, чтобы это можно было починить.")
+        if info.get("smart"):
+            how += ".\n\n" + info["smart"][0].upper() + info["smart"][1:]
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setText(f"Видео готово: {os.path.basename(info['path'])}\n"
+                    f"{info['width']}×{info['height']}, {info['fps']:g} кадр/с, {size:.1f} МБ. Кодировалось {how}.")
+        show = box.addButton("Показать в папке", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is show:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(info["path"])])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(info["path"])))
+
+    def import_subs(self, path: str | None = None) -> None:
+        """Загружает готовые субтитры из файла .srt, .vtt или .ass."""
+        if not path:
+            mask = " ".join("*" + e for e in SUB_EXT)
+            path, _ = QFileDialog.getOpenFileName(self, "Загрузить субтитры", "", f"Субтитры ({mask});;Все файлы (*)")
+        if not path:
+            return
+        styled = None
+        try:
+            if path.lower().endswith((".ass", ".ssa")):      # ASS: вместе с оформлением
+                from .ass import read_ass
+                from .subs_io import read_text
+                styled = read_ass(read_text(path), self.project.width or 1920, self.project.height or 1080)
+            cues = [(s, e, t) for s, e, t, _st, _k in styled["cues"]] if styled else load_subs(path)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Не удалось прочитать файл:\n{exc}")
+            return
+        if not cues:
+            self.toast("В этом файле не нашлось реплик с таймингами.")
+            return
+        on_top = False
+        if self.project.subs:
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setText(f"В файле реплик: {len(cues)}. В проекте уже есть субтитры.")
+            replace_btn = box.addButton("Заменить", QMessageBox.ButtonRole.AcceptRole)
+            top_btn = box.addButton("Добавить поверх", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is top_btn:
+                on_top = True
+            elif box.clickedButton() is not replace_btn:
+                return
+        keep_look = False
+        if styled and styled["styled"]:
+            keep_look = self._ask("В файле есть своё оформление: шрифт, цвета, обводка, положение на кадре.\n\n"
+                                  "Перенести его? Иначе реплики получат оформление проекта.", yes="Перенести", no="Не нужно")
+        self.transport.pause()
+        self._push_undo()
+        if styled:
+            if keep_look and not on_top:            # самое частое оформление файла становится общим стилем проекта
+                self.project.style = {**self.project.style, **styled["main"]}
+            base = self.project.style
+            new = []
+            for start, end, text, st, keys in styled["cues"]:
+                own = {k: v for k, v in st.items() if base.get(k) != v} if keep_look else {}
+                sub = Sub(start, end - start, text, style=own or None)
+                if keep_look and keys:
+                    for key in keys:
+                        if key["t"] < 0:
+                            key["t"] = sub.duration
+                    sub.keys = sorted(keys, key=lambda k: k["t"])
+                new.append(sub)
+            # надписи, идущие одновременно (вывеска вверху и реплика внизу), — на разные дорожки, а не обрезаются
+            layers: list[list[Sub]] = []
+            for sub in sorted(new, key=lambda x: x.start):
+                layer = next((lay for lay in layers if lay[-1].end <= sub.start), None)
+                if layer is None:
+                    layer = []
+                    layers.append(layer)
+                layer.append(sub)
+            if on_top:
+                for layer in layers:
+                    self.project.add_track("subs").clips = layer
+            else:
+                self.project.set_subs(layers[0])
+                for layer in layers[1:]:
+                    self.project.add_track("subs").clips = layer
+            extra = f", дорожек: {len(layers)}" if len(layers) > 1 else ""
+            self._project_changed()
+            self.timeline.zoom_to_fit()
+            self.statusBar().showMessage(f"Загружено реплик: {len(new)}{extra}" + (" — с оформлением файла" if keep_look else ""), 6000)
+            return
+        new = [Sub(start, end - start, text) for start, end, text in cues]
+        for a, b in zip(new, new[1:]):          # реплики одного файла не должны наезжать друг на друга
+            a.duration = max(100, min(a.duration, b.start - a.start)) if b.start > a.start else a.duration
+        if on_top:
+            track = self.project.add_track("subs")
+            track.clips = [s for i, s in enumerate(new) if i == 0 or s.start >= new[i - 1].end]
+        else:
+            self.project.set_subs([s for i, s in enumerate(new) if i == 0 or s.start >= new[i - 1].end])
+        self._project_changed()
+        self.timeline.zoom_to_fit()
+        self.statusBar().showMessage(f"Загружено реплик: {len(cues)}", 5000)
+
+    def export_ass(self) -> None:
+        """Субтитры отдельным файлом .ass — с нашим оформлением, плееры на libass покажут их почти как в ролике."""
+        if not self.project.subs:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить субтитры", "субтитры.ass", "Субтитры ASS (*.ass)")
+        if path:
+            from .ass import write_ass
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write(write_ass(self.project.subs, self.project.style_for, self.project.width or 1920,
+                                  self.project.height or 1080))
+            self.statusBar().showMessage("Субтитры сохранены в .ass", 3000)
+
+    def export_srt(self) -> None:
+        if not self.project.subs:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить субтитры", "субтитры.srt", "Субтитры SRT (*.srt)")
+        if path:
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write(to_srt(self.project.subs))
+            self.statusBar().showMessage("Субтитры сохранены", 3000)
+
+    # ---------- импорт ----------
+    def import_dialog(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Импорт видео и звука", "", VIDEO_FILTER)
+        self.import_files(paths)
+
+    def import_files(self, paths: list[str]) -> None:
+        if paths:
+            self.tasks.run("Импорт", self._import_task, list(paths), on_done=self._imported)
+
+    @staticmethod
+    def _import_task(report, paths: list[str]) -> list[dict]:
+        """Читает сведения о файлах и распаковывает их звук для волны и воспроизведения."""
+        infos = probe_files(lambda p, text="": report(p // 5, text), paths)
+        files = [i["path"] for i in infos]
+        heavy = bool(missing_proxies(files))        # большим видео делаем лёгкую копию для плавного просмотра
+        build_cache(lambda p, text="": report(20 + p * (3 if heavy else 8) // 10, text), files)
+        if heavy:
+            build_proxies(lambda p, text="": report(50 + p // 2, text), files)
+        report(100, "Готово")
+        return infos
+
+    def _prepare_audio(self) -> None:
+        """После открытия проекта: распаковать звук файлов, у которых ещё нет служебной копии."""
+        paths = sorted({c.path for c in self.project.audio_clips if os.path.exists(c.path) and not is_cached(c.path)})
+        if paths:
+            self.tasks.run("Подготовка звука", build_cache, paths, on_done=lambda _r: self._audio_ready())
+        videos = missing_proxies(sorted({c.path for c in self.project.video_clips}))
+        if videos:
+            self.tasks.run("Подготовка просмотра", build_proxies, videos, on_done=lambda _r: self.transport.refresh())
+
+    def _audio_ready(self) -> None:
+        self.cache.forget()
+        self.timeline.update()
+
+    def _imported(self, infos: list[dict]) -> None:
+        if not infos:
+            return
+        self._push_undo()
+        was_empty = self.project.is_empty
+        self.cache.forget()
+        first_video = next((i for i in infos if i["kind"] == "video"), None)
+        if first_video and not self.project.video_clips:
+            self.project.width, self.project.height, self.project.fps = (
+                first_video["width"], first_video["height"], first_video["fps"])
+        p = self.project
+        video_ti = max(i for i, t in enumerate(p.tracks) if t.kind == "video")      # нижняя видеодорожка
+        for info in infos:
+            path, length = info["path"], info["duration"]
+            if info["kind"] == "audio":       # музыка или озвучка: на свободную звуковую дорожку, от курсора
+                start = self.transport.t
+                p.add_clip(p.track_for("audio", start, length), Clip(path, start, 0, length, length))
+                continue
+            start = p.tracks[video_ti].end
+            if not self.cache.has_sound(path):
+                p.add_clip(video_ti, Clip(path, start, 0, length, length))
+                continue
+            link = Clip(path, 0, 0, 1, 1).id   # общая метка: видео и его звук двигаются вместе
+            p.add_clip(video_ti, Clip(path, start, 0, length, length, link=link))
+            p.add_clip(p.track_for("audio", start, length), Clip(path, start, 0, length, length, link=link))
+        self._project_changed()
+        if was_empty:
+            self.timeline.zoom_to_fit()
+            self.transport.seek(0, sound=False)
+            self.set_mode(0)                     # видео добавлено — сразу открываем «Субтитры»
+
+    def dragEnterEvent(self, e) -> None:
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        self._open_paths([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+
+    def _open_paths(self, paths: list[str]) -> None:
+        projects = [p for p in paths if p.lower().endswith(".lassubbik")]
+        subs = [p for p in paths if is_subs(p)]
+        if projects:
+            self.open_project(projects[0])
+        elif subs:
+            self.import_subs(subs[0])
+        else:
+            self.import_files([p for p in paths if is_video(p) or is_audio(p)])
+
+    # ---------- файл проекта ----------
+    def _confirm_discard(self) -> bool:
+        if not self.dirty:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setText("Сохранить изменения в проекте?")
+        save = box.addButton("Сохранить", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("Не сохранять", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is save:
+            return self.save()
+        return box.clickedButton() is discard
+
+    def open_dialog(self) -> None:
+        if not self._confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", PROJECT_FILTER)
+        if path:
+            self.open_project(path, confirmed=True)
+
+    def open_project(self, path: str, confirmed: bool = False) -> None:
+        if not confirmed and not self._confirm_discard():
+            return
+        self.transport.pause()
+        backup = self.project.snapshot()
+        try:
+            self.project.load(path)
+        except Exception as exc:  # noqa: BLE001
+            self.project.restore(backup)
+            QMessageBox.warning(self, APP_NAME, f"Не удалось открыть проект:\n{exc}")
+            return
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.timeline.select(None)
+        self._project_changed()
+        self.dirty = False
+        self._refresh_ui()
+        self.timeline.zoom_to_fit()
+        self.transport.seek(0, sound=False)
+        self.cache.forget()
+        self._prepare_audio()
+        self._remember_recent(path)
+        missing = sorted({c.name for t in self.project.tracks for c in t.clips
+                          if getattr(c, "path", None) and not os.path.exists(c.path)})
+        if missing:
+            QMessageBox.warning(self, APP_NAME, "Не найдены исходные файлы:\n" + "\n".join(missing))
+
+    def save(self) -> bool:
+        return self._save_to(self.project.path) if self.project.path else self.save_as()
+
+    def save_as(self) -> bool:
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить проект", self.project.path or "проект.lassubbik", PROJECT_FILTER)
+        if not path:
+            return False
+        if not path.lower().endswith(".lassubbik"):
+            path += ".lassubbik"
+        return self._save_to(path)
+
+    def _save_to(self, path: str) -> bool:
+        try:
+            self.project.save(path)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{exc}")
+            return False
+        self.dirty = False
+        self._drop_autosave()
+        self._refresh_ui()
+        self._remember_recent(path)
+        self.statusBar().showMessage("Проект сохранён", 3000)
+        return True
+
+    def _task_failed(self, title: str, message: str) -> None:
+        QMessageBox.warning(self, APP_NAME, f"{title}: не получилось.\n\n{message}")
+
+    def closeEvent(self, e) -> None:
+        if self.tasks.busy:
+            e.ignore()
+            return
+        if self._confirm_discard():
+            self.bg.set_enabled(False)
+            self.transport.pause()
+            self._finish_text_edit(save=False)
+            self._drop_autosave()                # закрылись по-хорошему — восстанавливать нечего
+            self._remember_layout()
+            self.settings.save()
+            e.accept()
+        else:
+            e.ignore()

@@ -1,0 +1,81 @@
+"""Настройки программы и пресеты оформления субтитров (файл settings.json рядом с программой)."""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from .paths import SETTINGS_PATH
+from .project import DEFAULT_STYLE
+
+
+class Settings:
+    def __init__(self, path: str = SETTINGS_PATH) -> None:
+        self.path = path
+        self.presets: dict[str, dict] = {}
+        self.default_preset: str | None = None
+        self.volume = 100
+        self.colors: list[str] = []           # «Мои цвета» в окне выбора цвета
+        self.render: dict = {}                # последние настройки рендера
+        self.list_height = 220                # высота списка субтитров в панели
+        self.snap = True                      # «магнит» на таймлайне
+        self.sections: dict = {}              # какие разделы оформления раскрыты
+        self.window: dict = {}                # размер окна и панелей с прошлого запуска
+        self.asr_speed: dict = {}             # замеры автосубтитров: {"gpu": секунд звука в секунду, "cpu": …}
+        self.mask_fill = "blur"               # чем закрывает новая маска: как у последней настроенной
+        self.mask_strength = 30
+        self.hard_fill = "smart"              # чем закрывать найденные вшитые субтитры: smart, blur или color
+        self.hard_strength = 40
+        self.hard_color = "#000000"
+        self.pen_color = "#101010"            # перо для рисунка от руки
+        self.pen_size = 10
+        self.bg_render = True                  # фоновый рендер кусков, пока идёт работа над проектом
+        self.track_mode = "object"            # как следить за объектом: object, plane или shape
+        self.update_checked = 0.0             # когда в последний раз спрашивали GitHub о новой версии
+        self.update_skip = ""                 # версия, которую попросили не предлагать
+        self.recent: list[dict] = []          # последние проекты: [{"path": …, "time": …}], новые первыми
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            self.presets = {str(k): {**DEFAULT_STYLE, **v} for k, v in data.get("presets", {}).items()}
+            self.default_preset = data.get("default_preset")
+            self.volume = max(0, min(100, int(data.get("volume", 100))))
+            self.colors = [str(c) for c in data.get("colors", [])]
+            self.render = dict(data.get("render", {}))
+            self.list_height = max(90, min(1500, int(data.get("list_height", 220))))
+            self.snap = bool(data.get("snap", True))
+            self.sections = {str(k): bool(v) for k, v in dict(data.get("sections", {})).items()}
+            self.window = dict(data.get("window", {}))
+            self.hard_fill = data.get("hard_fill", "smart") if data.get("hard_fill") in ("smart", "blur", "color") else "smart"
+            self.hard_strength = max(1, min(400, int(data.get("hard_strength", 40))))
+            self.hard_color = str(data.get("hard_color", "#000000"))
+            self.asr_speed = {k: float(v) for k, v in dict(data.get("asr_speed", {})).items() if k in ("gpu", "cpu")}
+            self.pen_color = str(data.get("pen_color", "#101010"))
+            self.pen_size = max(1, min(200, int(data.get("pen_size", 10))))
+            self.bg_render = bool(data.get("bg_render", True))
+            self.track_mode = data.get("track_mode", "object") if data.get("track_mode") in ("object", "plane", "shape") else "object"
+            self.update_checked = float(data.get("update_checked", 0.0))
+            self.update_skip = str(data.get("update_skip", ""))
+            self.recent = [{"path": str(r["path"]), "time": float(r.get("time", 0))} for r in data.get("recent", [])][:8]
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def save(self) -> None:
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
+                       "colors": self.colors, "render": self.render,
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "pen_color": self.pen_color, "pen_size": self.pen_size, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+        for attempt in range(6):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:          # Windows: файл на миг занят антивирусом или индексатором — подождём
+                time.sleep(0.05 * (attempt + 1))
+            except OSError:
+                break
+        # не получилось — не страшно: настройки запишутся при следующем изменении, программа из-за этого не падает
+
+    def default_style(self) -> dict:
+        """Стиль, в котором создаются новые субтитры."""
+        return dict(self.presets.get(self.default_preset or "", DEFAULT_STYLE))

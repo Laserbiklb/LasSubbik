@@ -1,0 +1,13 @@
+# всё, что программа создаёт сама на компьютере, — не в репозиторий
+.runtime/
+cache/
+models/
+fonts/
+settings.json
+uv.lock
+*.log
+*.lassubbik
+__pycache__/
+*.pyc
+*.old
+dist/

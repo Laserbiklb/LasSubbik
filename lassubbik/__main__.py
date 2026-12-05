@@ -1,0 +1,66 @@
+"""Запуск: python -m lassubbik [файл.lassubbik или видео]"""
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+from datetime import datetime
+
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from . import APP_NAME, __version__
+from .main_window import MainWindow
+from .audio import is_audio
+from .media import is_video
+from .paths import LOG_PATH
+from .theme import build_qss
+from .winshell import close_splash, set_app_id, set_relaunch
+
+
+
+def _excepthook(exc_type, exc, tb) -> None:
+    """Любая непойманная ошибка пишется в файл, который можно переслать, и показывается в окне."""
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    if sys.stderr is not None:
+        sys.stderr.write(text)
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} · {APP_NAME} {__version__} ===\n{text}")
+    except OSError:
+        pass
+    if QApplication.instance():
+        QMessageBox.critical(None, APP_NAME, f"Произошла ошибка:\n{exc}\n\nПодробности записаны в файл:\n{LOG_PATH}")
+
+
+def main() -> int:
+    sys.excepthook = _excepthook
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    set_app_id()                             # своя иконка на панели задач вместо значка Python
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")))
+    app.setStyle("Fusion")
+    app.setStyleSheet(build_qss())
+    window = MainWindow()
+    window.restore_layout()                      # размер окна и панелей — как в прошлый раз
+    if window.settings.window.get("max"):
+        window.showMaximized()
+    else:
+        window.show()
+    set_relaunch(int(window.winId()))            # закрепление на панели задач — через LasSubbik.exe
+    app.processEvents()
+    close_splash()                               # окно на экране: заставка запускалки больше не нужна
+    args = [a for a in sys.argv[1:] if os.path.exists(a)]
+    projects = [a for a in args if a.lower().endswith(".lassubbik")]
+    if projects:
+        window.open_project(projects[0])
+    elif args:
+        window.import_files([a for a in args if is_video(a) or is_audio(a)])
+    else:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(400, window.offer_recovery)     # не закрылась ли программа в прошлый раз аварийно
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

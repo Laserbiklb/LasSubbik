@@ -1,0 +1,190 @@
+"""Маски в окне просмотра: показ заплаток, рамка с ручками для правки и рисование новых масок."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QGraphicsItem
+
+from .masks import poly_of, shape_path, warp_of
+from .project import Mask, Project, box_from_corners, corners_of
+
+MIN_SIZE = 0.01     # наименьшая сторона маски в долях кадра
+
+
+class MaskLayer(QGraphicsItem):
+    """Рисует заплатки всех активных масок и даёт двигать их мышью: за середину — перенос, за углы — размер."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+        self.patches: list[tuple[QImage, list]] = []        # (картинка, рамка в долях кадра)
+        self.active: list[tuple[Mask, list]] = []           # (маска, её рамка сейчас)
+        self.selected: str | None = None
+        self.on_select = self.on_press = self.on_edit = self.on_release = None   # задаёт главное окно
+        self._hover_id: str | None = None
+        self._drag: dict | None = None
+        self.setZValue(50)                                  # над видео, под субтитрами
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setAcceptHoverEvents(True)
+
+    # ---------- геометрия ----------
+    def _size(self) -> tuple[float, float]:
+        return float(self.project.width), float(self.project.height)
+
+    def _rect(self, box: list) -> QRectF:
+        w, h = self._size()
+        return QRectF((box[0] - box[2] / 2) * w, (box[1] - box[3] / 2) * h, box[2] * w, box[3] * h)
+
+    def _corners(self, box: list) -> list[QPointF]:
+        w, h = self._size()
+        return [QPointF(x * w, y * h) for x, y in corners_of(box)]
+
+    def _grab(self) -> float:
+        return self.project.height * 0.018
+
+    def boundingRect(self) -> QRectF:
+        w, h = self._size()
+        return QRectF(-w, -h, w * 3, h * 3)                 # маска может частично уходить за кадр
+
+    def shape(self) -> QPainterPath:
+        path = QPainterPath()
+        g = self._grab()
+        for _mask, box in self.active:
+            path.addRect(self._rect(box).adjusted(-g, -g, g, g))
+        return path
+
+    def set_state(self, active: list[tuple[Mask, list]], patches: list[tuple[QImage, list]], selected: str | None) -> None:
+        self.prepareGeometryChange()
+        self.active, self.patches, self.selected = active, patches, selected
+        self.update()
+
+    def _hit(self, pos: QPointF):
+        """Маска под мышью и что именно схвачено: 'move' или угол 'tl' / 'tr' / 'bl' / 'br'."""
+        g = self._grab()
+        order = sorted(self.active, key=lambda mb: mb[0].id != self.selected)      # выделенная проверяется первой
+        for mask, box in order:
+            if self.project.is_locked(mask.id):        # маску на заблокированной дорожке мышь не трогает
+                continue
+            rect = self._rect(box)
+            if mask.id == self.selected:
+                if warp_of(box):                        # у маски с перспективой ручки — сами углы, их тянут по одному
+                    corners = {f"c{i}": p for i, p in enumerate(self._corners(box))}
+                else:
+                    corners = {"tl": rect.topLeft(), "tr": rect.topRight(), "bl": rect.bottomLeft(), "br": rect.bottomRight()}
+                for name, corner in corners.items():
+                    if abs(pos.x() - corner.x()) <= g and abs(pos.y() - corner.y()) <= g:
+                        return mask, box, name
+        for mask, box in reversed(order):
+            if self.project.is_locked(mask.id):
+                continue
+            if self._rect(box).adjusted(-g / 2, -g / 2, g / 2, g / 2).contains(pos):
+                return mask, box, "move"
+        return None
+
+    # ---------- отрисовка ----------
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for image, box in self.patches:
+            painter.drawImage(self._rect(box), image)
+        unit = self.project.height / 1080.0
+        for mask, box in self.active:
+            rect = self._rect(box)
+            chosen = mask.id == self.selected
+            if not chosen and mask.id != self._hover_id:      # рамка видна только у выбранной маски и под мышью
+                continue
+            warp = warp_of(box)
+            path = shape_path(mask, rect, warp, poly_of(box))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 0, 0, 150), 3 * unit))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor("#ffb347" if chosen else "#ffffff"), 1.5 * unit, Qt.PenStyle.DashLine))
+            painter.drawPath(path)
+            if chosen:
+                painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
+                size = 7 * unit
+                if warp:                                # перспектива: четырёхугольник и круглые ручки на углах
+                    quad = self._corners(box)
+                    if mask.shape != "rect":
+                        painter.drawPolygon(quad)
+                    painter.setBrush(QColor("#ffffff"))
+                    for corner in quad:
+                        painter.drawEllipse(corner, size * 1.1, size * 1.1)
+                    continue
+                if mask.shape != "rect":
+                    painter.drawRect(rect)
+                painter.setBrush(QColor("#ffffff"))
+                for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                    painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
+
+    # ---------- мышь ----------
+    def hoverLeaveEvent(self, _e) -> None:
+        if self._hover_id is not None:
+            self._hover_id = None
+            self.update()
+
+    def hoverMoveEvent(self, e) -> None:
+        hit = self._hit(e.pos())
+        hover = hit[0].id if hit else None
+        if hover != self._hover_id:
+            self._hover_id = hover
+            self.update()
+        cursors = {"c0": Qt.CursorShape.CrossCursor, "c1": Qt.CursorShape.CrossCursor,
+                   "c2": Qt.CursorShape.CrossCursor, "c3": Qt.CursorShape.CrossCursor,
+                   "tl": Qt.CursorShape.SizeFDiagCursor, "br": Qt.CursorShape.SizeFDiagCursor,
+                   "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
+        self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, e) -> None:
+        hit = self._hit(e.pos())
+        if not hit:
+            e.ignore()
+            return
+        mask, box, mode = hit
+        if self.on_select and mask.id != self.selected:
+            self.on_select(mask.id)
+        self._drag = {"id": mask.id, "mode": mode, "pos": e.scenePos(), "box": list(box), "moved": False}
+        e.accept()
+
+    def mouseMoveEvent(self, e) -> None:
+        d = self._drag
+        if not d or not self.on_edit:
+            return
+        w, h = self._size()
+        dx, dy = (e.scenePos().x() - d["pos"].x()) / w, (e.scenePos().y() - d["pos"].y()) / h
+        if d["mode"] == "move" and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:   # Shift — только по одной оси
+            dx, dy = (dx, 0.0) if abs(dx * w) >= abs(dy * h) else (0.0, dy)
+        if not d["moved"]:
+            if abs(dx) * w + abs(dy) * h < 2:
+                return
+            d["moved"] = True
+            if self.on_press:
+                self.on_press()
+        cx, cy, bw, bh = d["box"][:4]
+        rest = d["box"][4:]                                  # углы перспективы — в долях рамки, при переносе не меняются
+        if d["mode"] == "move":
+            box = [cx + dx, cy + dy, bw, bh] + rest
+        elif d["mode"].startswith("c"):                     # тянем один угол перспективы
+            corners = corners_of(d["box"])
+            n = int(d["mode"][1])
+            corners[n] = (corners[n][0] + dx, corners[n][1] + dy)
+            box = box_from_corners(corners)
+            if box[2] < MIN_SIZE or box[3] < MIN_SIZE:
+                return
+        else:                                               # тянем угол: противоположный остаётся на месте
+            left, right, top, bottom = cx - bw / 2, cx + bw / 2, cy - bh / 2, cy + bh / 2
+            if "l" in d["mode"]:
+                left = min(left + dx, right - MIN_SIZE)
+            else:
+                right = max(right + dx, left + MIN_SIZE)
+            if "t" in d["mode"]:
+                top = min(top + dy, bottom - MIN_SIZE)
+            else:
+                bottom = max(bottom + dy, top + MIN_SIZE)
+            box = [(left + right) / 2, (top + bottom) / 2, right - left, bottom - top] + rest
+        self.on_edit(d["id"], box)
+
+    def mouseReleaseEvent(self, _e) -> None:
+        d, self._drag = self._drag, None
+        if d and d["moved"] and self.on_release:
+            self.on_release()

@@ -1,0 +1,354 @@
+"""Общие мелкие элементы интерфейса."""
+from __future__ import annotations
+
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QButtonGroup, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
+
+
+class JumpSlider(QSlider):
+    """Ползунок, у которого щелчок по полосе сразу ставит бегунок в это место (и его можно тут же тянуть дальше)."""
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton and self.orientation() == Qt.Orientation.Horizontal:
+            option = QStyleOptionSlider()
+            self.initStyleOption(option)
+            style = self.style()
+            handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderHandle, self)
+            if not handle.contains(e.position().toPoint()):
+                groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, self)
+                span = max(1, groove.width() - handle.width())
+                x = int(e.position().x() - groove.x() - handle.width() / 2)
+                value = QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), max(0, min(span, x)), span)
+                changed = value != self.value()
+                self.blockSignals(True)            # сначала тихо ставим бегунок под мышь…
+                self.setValue(value)
+                self.blockSignals(False)
+                super().mousePressEvent(e)         # …затем обычное нажатие: бегунок «схвачен», можно тянуть
+                if changed:
+                    self.valueChanged.emit(self.value())
+                return
+        super().mousePressEvent(e)
+
+
+BIG = 16777215          # «без ограничения» для высоты виджета
+
+
+def fade_in(widget: QWidget, ms: int = 150) -> None:
+    """Плавное появление: виджет проявляется за ms. После показа эффект снимается, чтобы не тормозить отрисовку."""
+    old = getattr(widget, "_fade", None)
+    if old is not None:
+        old.stop()
+    effect = QGraphicsOpacityEffect(widget)
+    effect.setOpacity(0.0)
+    widget.setGraphicsEffect(effect)
+    anim = QPropertyAnimation(effect, b"opacity", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def done() -> None:
+        if widget.graphicsEffect() is effect:
+            widget.setGraphicsEffect(None)
+        widget._fade = None
+    anim.finished.connect(done)
+    widget._fade = anim
+    anim.start()
+
+
+class SlidePill(QWidget):
+    """Плашка-переключатель, в которой подсветка выбранной кнопки не перескакивает, а переезжает.
+
+    Передний край подсветки уходит быстрее заднего, поэтому на ходу она слегка растягивается, как резинка."""
+
+    def __init__(self, colour: str = "#3d62a8", ground: str = "#101013") -> None:
+        super().__init__()
+        self.colour, self.ground = QColor(colour), QColor(ground)
+        self._target: QWidget | None = None
+        self._from = QRectF()
+        self._shown = QRectF()
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(260)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.valueChanged.connect(self._step)
+        self._fast = QEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slow = QEasingCurve(QEasingCurve.Type.InOutCubic)
+
+    def select(self, button: QWidget) -> None:
+        """Подсветка переезжает к этой кнопке. Пока окно не показано — встаёт сразу."""
+        first = self._target is None or not self.isVisible() or self._shown.isEmpty()
+        self._target = button
+        if first:
+            self._anim.stop()
+            self._shown = QRectF(button.geometry())
+            self.update()
+            return
+        self._from = QRectF(self._shown)
+        self._anim.stop()
+        self._anim.start()
+
+    def _step(self, k: float) -> None:
+        if self._target is None:
+            return
+        goal, start = QRectF(self._target.geometry()), self._from
+        right = goal.center().x() >= start.center().x()
+        lead = self._fast.valueForProgress(k)
+        tail = 0.6 * lead + 0.4 * self._slow.valueForProgress(k)     # задний край чуть отстаёт: лёгкое растяжение, не резинка на пол-экрана
+        left = start.left() + (goal.left() - start.left()) * (tail if right else lead)
+        edge = start.right() + (goal.right() - start.right()) * (lead if right else tail)
+        self._shown = QRectF(left, goal.top(), max(8.0, edge - left), goal.height())
+        self.update()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self._target is not None and self._anim.state() != QVariantAnimation.State.Running:
+            self._shown = QRectF(self._target.geometry())
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.ground)
+        p.drawRoundedRect(QRectF(self.rect()), 9, 9)
+        if self._target is not None:
+            if self._anim.state() != QVariantAnimation.State.Running:
+                self._shown = QRectF(self._target.geometry())      # кнопки могли сдвинуться — подсветка всегда под своей
+            p.setBrush(self.colour)
+            p.drawRoundedRect(self._shown, 6, 6)
+
+
+class Segmented(QWidget):
+    """Переключатель из двух-трёх вариантов: все видны сразу, выбор — один щелчок.
+
+    Работает как выпадающий список (addItem, currentData, setCurrentIndex, findData, activated),
+    поэтому ставится на его место без переделки остального кода."""
+
+    activated = Signal(int)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("seg")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(3, 3, 3, 3)
+        self._row.setSpacing(2)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._data: list = []
+        self._group.idClicked.connect(self.activated.emit)
+
+    def addItem(self, text: str, data=None) -> None:
+        btn = QPushButton(text)
+        btn.setObjectName("segButton")
+        btn.setCheckable(True)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._group.addButton(btn, len(self._data))
+        self._data.append(data)
+        self._row.addWidget(btn, 1)
+        if len(self._data) == 1:
+            btn.setChecked(True)
+
+    def count(self) -> int:
+        return len(self._data)
+
+    def itemData(self, index: int):
+        return self._data[index] if 0 <= index < len(self._data) else None
+
+    def findData(self, data) -> int:
+        return self._data.index(data) if data in self._data else -1
+
+    def currentIndex(self) -> int:
+        return self._group.checkedId()
+
+    def currentData(self):
+        return self.itemData(self._group.checkedId())
+
+    def setCurrentIndex(self, index: int) -> None:
+        btn = self._group.button(index)
+        if btn is not None:
+            btn.setChecked(True)
+
+
+def seg_box(*buttons: QPushButton) -> QWidget:
+    """Несколько независимых кнопок-переключателей в одной плашке (например, «Жирный» и «Курсив»)."""
+    box = QWidget()
+    box.setObjectName("seg")
+    box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    row = QHBoxLayout(box)
+    row.setContentsMargins(3, 3, 3, 3)
+    row.setSpacing(2)
+    for btn in buttons:
+        btn.setObjectName("segButton")
+        btn.setCheckable(True)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        row.addWidget(btn, 1)
+    return box
+
+
+def panel_header(title: str) -> tuple[QHBoxLayout, QLabel]:
+    """Заголовок панели режима: название и справа от него короткая сводка («42 реплики»)."""
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    name = QLabel(title)
+    name.setObjectName("panelTitle")
+    count = QLabel()
+    count.setObjectName("panelCount")
+    row.addWidget(name)
+    row.addWidget(count)
+    row.addStretch(1)
+    return row, count
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """1 реплика, 2 реплики, 5 реплик."""
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} {one}"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} {few}"
+    return f"{n} {many}"
+
+
+class Section(QWidget):
+    """Раздел панели, который сворачивается по щелчку на заголовок. В свёрнутом виде справа видна краткая сводка."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, title: str, opened: bool = False) -> None:
+        super().__init__()
+        self.title = title
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        self.header = QPushButton()
+        self.header.setObjectName("sectionHeader")
+        self.header.setCheckable(True)
+        self.header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
+        row = QHBoxLayout(self.header)
+        row.setContentsMargins(2, 0, 4, 0)
+        self.caption = QLabel()
+        self.caption.setObjectName("sectionCaption")
+        self.summary = QLabel()
+        self.summary.setObjectName("sectionSummary")
+        for label in (self.caption, self.summary):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row.addWidget(self.caption)
+        row.addStretch(1)
+        row.addWidget(self.summary)
+        self.header.setFixedHeight(38)
+        self.body = QWidget()
+        self.grid = QGridLayout(self.body)
+        self.grid.setContentsMargins(2, 4, 0, 12)
+        self.grid.setHorizontalSpacing(8)
+        self.grid.setVerticalSpacing(6)
+        self.grid.setColumnMinimumWidth(0, 112)        # у всех разделов подписи одной ширины — ползунки стоят в линию
+        self.grid.setColumnStretch(1, 1)
+        col.addWidget(self.header)
+        col.addWidget(self.body)
+        self._slide = QPropertyAnimation(self.body, b"maximumHeight", self)
+        self._slide.setDuration(170)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.finished.connect(self._slide_done)
+        self.header.toggled.connect(self._apply)
+        self.header.setChecked(opened)
+        self._apply(opened)
+
+    def _apply(self, opened: bool) -> None:
+        self.caption.setText(("▾   " if opened else "▸   ") + self.title)
+        self.summary.setVisible(not opened)
+        self._slide.stop()
+        if not self.isVisible():                 # при сборке окна и в скрытой панели — сразу, без движения
+            self.body.setMaximumHeight(BIG)
+            self.body.setVisible(opened)
+        else:                                    # раздел плавно раскрывается и сворачивается
+            start = self.body.height() if self.body.isVisible() else 0
+            self.body.setMaximumHeight(start)
+            self.body.setVisible(True)
+            self._slide.setStartValue(start)
+            self._slide.setEndValue(self.body.sizeHint().height() if opened else 0)
+            self._slide.start()
+        self.toggled.emit(opened)
+
+    def _slide_done(self) -> None:
+        self.body.setVisible(self.header.isChecked())
+        self.body.setMaximumHeight(BIG)
+
+    def set_open(self, opened: bool) -> None:
+        self.header.setChecked(opened)
+
+    def is_open(self) -> bool:
+        return self.header.isChecked()
+
+    def set_summary(self, text: str) -> None:
+        self.summary.setText(text)
+
+    def finish(self) -> None:
+        """Вызывается после заполнения: строкам задаётся одинаковая высота."""
+        for r in range(self.grid.rowCount()):
+            self.grid.setRowMinimumHeight(r, 28)
+
+
+class Toast(QLabel):
+    """Короткое сообщение в углу окна: появляется на несколько секунд и исчезает само (или по щелчку)."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("toast")
+        self.setWordWrap(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setMaximumWidth(460)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.fade_out)
+        self._effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._effect)
+        self._fade = QPropertyAnimation(self._effect, b"opacity", self)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.finished.connect(self._fade_done)
+        self._rise = QPropertyAnimation(self, b"pos", self)
+        self._rise.setDuration(220)
+        self._rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.hide()
+
+    def show_text(self, text: str) -> None:
+        self.setText(text)
+        self.adjustSize()
+        self._fade.stop()
+        self._rise.stop()
+        self.place()
+        fresh = not self.isVisible()
+        self.show()
+        self.raise_()
+        if fresh:                                # всплывает снизу и проявляется
+            self._rise.setStartValue(self.pos() + QPoint(0, 14))
+            self._rise.setEndValue(self.pos())
+            self._rise.start()
+        self._fade.setDuration(200)
+        self._fade.setStartValue(self._effect.opacity() if not fresh else 0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.start()
+        self.timer.start(int(min(11000, 3200 + len(text) * 45)))      # длинный текст висит дольше
+
+    def fade_out(self) -> None:
+        self.timer.stop()
+        self._fade.stop()
+        self._fade.setDuration(260)
+        self._fade.setStartValue(self._effect.opacity())
+        self._fade.setEndValue(0.0)
+        self._fade.start()
+
+    def _fade_done(self) -> None:
+        if self._effect.opacity() <= 0.01:
+            self.hide()
+
+    def place(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            self.move(parent.width() - self.width() - 18, parent.height() - self.height() - 44)
+
+    def mousePressEvent(self, _e) -> None:
+        self.fade_out()

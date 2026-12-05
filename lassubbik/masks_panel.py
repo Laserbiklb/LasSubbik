@@ -1,0 +1,431 @@
+"""Вкладка «Маски»: рисование новых масок, список и настройки выбранной."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSlider, QSpinBox,
+    QVBoxLayout, QWidget,
+)
+
+from .widgets import JumpSlider, Segmented, panel_header, plural, seg_box
+from .color_picker import ColorButton
+from .project import Mask, Project, fmt_time, full_box
+from .settings import Settings
+
+SHAPES = {"rect": "Прямоугольник", "ellipse": "Овал", "poly": "Контур"}
+TRACK_MODES = {"object": "Объект", "plane": "Плоскость", "shape": "Форма"}
+TRACK_HINTS = {
+    "object": "Маска едет за объектом, растёт и уменьшается вместе с ним и поворачивается, если он поворачивается.",
+    "plane": "Для вывесок, экранов, листов бумаги: маска держится за плоскость и меняет перспективу вместе с ней. "
+             "Сначала включите «Углы» и поставьте четыре угла маски точно по углам вывески.",
+    "shape": "Обведите объект рамкой — нейросеть сама найдёт его точную форму (человек, лицо, машина) и будет "
+             "следить за ней на каждом кадре. Один раз скачивается модель (~150 МБ); на видеокарте намного быстрее.",
+}
+FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет"}
+
+
+class MasksPanel(QWidget):
+    aboutToChange = Signal()
+    changed = Signal()
+    drawRequested = Signal(str)
+    maskSelected = Signal(str)
+    trackRequested = Signal(bool)        # True — следить назад, к началу маски
+    hardsubsRequested = Signal(str)      # где искать вшитые субтитры: bottom, full или draw
+    gpuRequested = Signal()              # скачать дополнение, чтобы умная заливка считалась видеокартой
+
+    def __init__(self, project: Project, settings: Settings) -> None:
+        super().__init__()
+        self.project, self.settings = project, settings
+        self.playhead = 0
+        self.selected: str | None = None
+        self._loading = False
+        self._merge: str | None = None
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(8)
+
+        head, self.count_label = panel_header("Чистка кадра")
+        root.addLayout(head)
+        self.draw_hint = QLabel()
+        self.draw_hint.setObjectName("progressDetail")
+        self.draw_hint.setWordWrap(True)
+        root.addWidget(self.draw_hint)
+        self.draw_buttons: dict[str, QPushButton] = {}
+        for shape, text in SHAPES.items():
+            btn = QPushButton(text)
+            btn.clicked.connect(lambda _=False, s=shape: self.drawRequested.emit(s))
+            self.draw_buttons[shape] = btn
+        root.addWidget(seg_box(*self.draw_buttons.values()))     # фигура новой маски
+        self.set_drawing(None)
+
+        card = QWidget()                        # вшитые субтитры — отдельный блок со своей главной кнопкой
+        card.setObjectName("card")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        card_col = QVBoxLayout(card)
+        card_col.setContentsMargins(12, 10, 12, 12)
+        card_col.setSpacing(8)
+        root.addSpacing(4)
+        root.addWidget(card)
+        root.addSpacing(4)
+        hard_title = QLabel("Вшитые английские субтитры")
+        hard_title.setObjectName("sectionTitle")
+        hard_title.setStyleSheet("padding-top: 0;")
+        card_col.addWidget(hard_title)
+        hard = QHBoxLayout()
+        where_label = QLabel("Где искать")
+        where_label.setFixedWidth(92)
+        hard.addWidget(where_label)
+        self.hard_where = QComboBox()
+        for key, text in (("bottom", "Нижняя половина кадра"), ("full", "Весь кадр"),
+                          ("draw", "Обвести место мышью")):
+            self.hard_where.addItem(text, key)
+        self.hard_where.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.hard_where.setMinimumWidth(140)
+        self.hard_go = self._button("Найти и закрыть", lambda: self.hardsubsRequested.emit(self.hard_where.currentData()))
+        self.hard_go.setObjectName("primaryButton")
+        hard.addWidget(self.hard_where, 1)
+        card_col.addLayout(hard)
+        # чем закрыть найденные надписи — задаётся заранее
+        how = QHBoxLayout()
+        self.hard_fill = Segmented()
+        for key, text in (("smart", "Заливка"), ("blur", "Размытие"), ("color", "Цвет")):
+            self.hard_fill.addItem(text, key)
+        self.hard_fill.setCurrentIndex(max(0, self.hard_fill.findData(settings.hard_fill)))
+        self.hard_strength = QSpinBox()
+        self.hard_strength.setRange(1, 400)
+        self.hard_strength.setFixedWidth(74)
+        self.hard_strength.setValue(settings.hard_strength)
+        self.hard_strength.setToolTip("Сила размытия")
+        self.hard_bar = JumpSlider(Qt.Orientation.Horizontal)
+        self.hard_bar.setRange(1, 120)
+        self.hard_bar.setValue(settings.hard_strength)
+        self.hard_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.hard_bar.valueChanged.connect(self.hard_strength.setValue)
+        self.hard_strength.valueChanged.connect(self._hard_changed)
+        self.hard_color = ColorButton("Цвет, которым закрыть надписи", settings)
+        self.hard_color.set_color(settings.hard_color)
+        self.hard_color.colorChanged.connect(lambda _v: self._hard_changed())
+        self.hard_fill.activated.connect(lambda _i: self._hard_changed())
+        how_label = QLabel("Чем закрыть")
+        how_label.setFixedWidth(92)
+        how.addWidget(how_label)
+        how.addWidget(self.hard_fill, 1)
+        card_col.addLayout(how)
+        detail = QHBoxLayout()                  # сила размытия или цвет — только для выбранного способа
+        self.hard_detail = QLabel()
+        self.hard_detail.setFixedWidth(92)
+        detail.addWidget(self.hard_detail)
+        detail.addWidget(self.hard_bar, 1)
+        detail.addWidget(self.hard_strength)
+        detail.addWidget(self.hard_color)
+        detail.addStretch(0)
+        card_col.addLayout(detail)
+        card_col.addWidget(self.hard_go)
+        self._hard_changed()
+        hard_hint = QLabel("Программа найдёт надписи, закроет каждую маской выбранным способом и создаст субтитр "
+                           "с её текстом. Останется нажать «Перевести».")
+        hard_hint.setObjectName("progressDetail")
+        hard_hint.setWordWrap(True)
+        card_col.addWidget(hard_hint)
+
+        self.list_title = QLabel("Маски")
+        self.list_title.setObjectName("sectionTitle")
+        root.addWidget(self.list_title)
+        self.list = QListWidget()
+        self.list.setFixedHeight(128)
+        self.list.itemSelectionChanged.connect(self._row_selected)
+        root.addWidget(self.list)
+
+        self.box = QWidget()
+        grid = QGridLayout(self.box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self.fill = Segmented()
+        for key, text in FILLS.items():
+            self.fill.addItem(text, key)
+        self.fill.activated.connect(lambda _i: self._set("fill", self.fill.currentData()))
+        self.strength, self.strength_bar = self._slider(1, 400, (1, 120), "strength")
+        self.feather, self.feather_bar = self._slider(0, 200, (0, 60), "feather")
+        self.color = ColorButton("Цвет заливки", settings)
+        self.color.editStarted.connect(lambda: setattr(self, "_merge", None))
+        self.color.colorChanged.connect(lambda v: self._set("color", v, merge=True))
+        self.strength_label, self.color_label = QLabel("Сила размытия"), QLabel("Цвет")
+        color_hint = QLabel("в окне цвета есть пипетка")
+        color_hint.setObjectName("progressDetail")
+        self.color_hint = color_hint
+        grid.addWidget(QLabel("Чем закрыть"), 0, 0)
+        grid.addWidget(self.fill, 0, 1, 1, 2)
+        grid.addWidget(self.strength_label, 1, 0)
+        grid.addWidget(self.strength_bar, 1, 1)
+        grid.addWidget(self.strength, 1, 2)
+        grid.addWidget(self.color_label, 2, 0)
+        grid.addWidget(self.color, 2, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.addWidget(color_hint, 2, 1, 1, 2, Qt.AlignmentFlag.AlignRight)
+        self.smart_hint = QLabel("Фон на месте объекта дорисовывает нейросеть. В окне просмотра результат появляется "
+                                 "на паузе через пару секунд. Рендер с такой маской идёт заметно дольше.")
+        self.smart_hint.setObjectName("progressDetail")
+        self.smart_hint.setWordWrap(True)
+        # умная заливка считается процессором, а видеокарта может — даём ускорить одной кнопкой
+        self.gpu_box = QWidget()
+        self.gpu_box.setObjectName("card")
+        self.gpu_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        gpu_row = QHBoxLayout(self.gpu_box)
+        gpu_row.setContentsMargins(10, 8, 10, 8)
+        self.gpu_note = QLabel("Сейчас считается процессором — это в разы медленнее.")
+        self.gpu_note.setWordWrap(True)
+        self.gpu_btn = QPushButton("Ускорить видеокартой")
+        self.gpu_btn.setObjectName("primaryButton")
+        self.gpu_btn.setToolTip("Скачать дополнение (около 25 МБ, один раз), с которым умная заливка и автосубтитры считаются на видеокарте")
+        self.gpu_btn.clicked.connect(self.gpuRequested.emit)
+        gpu_row.addWidget(self.gpu_note, 1)
+        gpu_row.addWidget(self.gpu_btn)
+        self.smart_area = QWidget()             # пояснение умной заливки и кнопка ускорения — на месте силы и цвета
+        smart_col = QVBoxLayout(self.smart_area)
+        smart_col.setContentsMargins(0, 0, 0, 0)
+        smart_col.setSpacing(6)
+        smart_col.addWidget(self.smart_hint)
+        smart_col.addWidget(self.gpu_box)
+        grid.addWidget(self.smart_area, 1, 0, 2, 3)
+        grid.addWidget(QLabel("Мягкий край"), 3, 0)
+        grid.addWidget(self.feather_bar, 3, 1)
+        grid.addWidget(self.feather, 3, 2)
+        grid.setColumnStretch(1, 1)
+        for r in range(4):
+            grid.setRowMinimumHeight(r, 28)
+
+        keys_title = QLabel("Движение по ключевым кадрам")
+        keys_title.setObjectName("sectionTitle")
+        grid.addWidget(keys_title, 4, 0, 1, 3)
+        keys = QHBoxLayout()
+        self.key_add = self._button("◆  Ключ на этом кадре", self.add_key)
+        self.key_remove = self._button("Убрать ключ", self.remove_key)
+        keys.addWidget(self.key_add)
+        keys.addWidget(self.key_remove)
+        keys.addStretch(1)
+        grid.addLayout(keys, 5, 0, 1, 3)
+        self.keys_hint = QLabel()
+        self.keys_hint.setObjectName("progressDetail")
+        self.keys_hint.setWordWrap(True)
+        grid.addWidget(self.keys_hint, 6, 0, 1, 3)
+        track_title = QLabel("Слежение за объектом")
+        track_title.setObjectName("sectionTitle")
+        grid.addWidget(track_title, 7, 0, 1, 3)
+        self.track_mode = Segmented()
+        for mode, text in TRACK_MODES.items():
+            self.track_mode.addItem(text, mode)
+        self.track_mode.setCurrentIndex(max(0, self.track_mode.findData(settings.track_mode)))
+        self.track_mode.activated.connect(self._track_mode_changed)
+        grid.addWidget(self.track_mode, 8, 0, 1, 3)
+        tracks = QHBoxLayout()
+        self.track_back = self._button("‹  Следить назад", lambda: self.trackRequested.emit(True))
+        self.track_fwd = self._button("Следить вперёд  ›", lambda: self.trackRequested.emit(False))
+        tracks.addWidget(self.track_back)
+        tracks.addWidget(self.track_fwd)
+        tracks.addStretch(1)
+        self.warp_btn = self._button("Углы", self.toggle_warp)
+        self.warp_btn.setCheckable(True)
+        self.warp_btn.setToolTip("Четыре угла маски двигаются по отдельности: так маску можно положить на вывеску, "
+                                 "экран или лист с перспективой. Повторное нажатие — снова обычная рамка")
+        tracks.addWidget(self.warp_btn)
+        grid.addLayout(tracks, 9, 0, 1, 3)
+        self.track_hint = QLabel()
+        self.track_hint.setObjectName("progressDetail")
+        self.track_hint.setWordWrap(True)
+        grid.addWidget(self.track_hint, 10, 0, 1, 3)
+        delete = self._button("Удалить маску", self.delete_selected)
+        grid.addWidget(delete, 11, 0, 1, 3, Qt.AlignmentFlag.AlignLeft)
+        root.addWidget(self.box)
+        root.addStretch(1)
+        self.reload()
+
+    def _hard_changed(self, *_a) -> None:
+        """Настройки «чем закрыть вшитые субтитры» запоминаются и показывают только нужные поля."""
+        fill = self.hard_fill.currentData()
+        self.hard_bar.blockSignals(True)
+        self.hard_bar.setValue(self.hard_strength.value())
+        self.hard_bar.blockSignals(False)
+        for widget in (self.hard_bar, self.hard_strength):
+            widget.setVisible(fill == "blur")
+        self.hard_color.setVisible(fill == "color")
+        self.hard_detail.setText({"blur": "Сила", "color": "Цвет"}.get(fill, ""))
+        self.hard_detail.setVisible(fill != "smart")
+        self.settings.hard_fill, self.settings.hard_strength = fill, self.hard_strength.value()
+        self.settings.hard_color = self.hard_color.color
+        self.settings.save()
+
+    def _button(self, text: str, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.clicked.connect(lambda: slot())
+        return btn
+
+    def gpu_offer(self) -> bool:
+        """Есть видеокарта NVIDIA, а подходящего дополнения для неё ещё нет — тогда предлагаем ускорение."""
+        from . import gpu_runtime
+        kind = gpu_runtime.offer()
+        if kind == "cuda":
+            if gpu_runtime.dml_ready():
+                self.gpu_note.setText("Видеокарта NVIDIA может считать заливку в разы быстрее, чем сейчас.")
+            else:
+                self.gpu_note.setText("Сейчас считается процессором — это в разы медленнее.")
+            self.gpu_btn.setToolTip("Скачать дополнение CUDA для видеокарт NVIDIA (около 1,3 ГБ, один раз). "
+                                    "Если не заведётся — программа сама его удалит и будет считать как раньше")
+        elif kind == "dml":
+            self.gpu_note.setText("Сейчас считает процессор. Видеокарта может оказаться быстрее — программа "
+                                  "сама проверит и будет считать там, где быстрее.")
+            self.gpu_btn.setToolTip("Скачать дополнение (около 25 МБ, один раз), с которым умная заливка "
+                                    "и автосубтитры считаются на видеокарте")
+        return bool(kind)
+
+    def _slider(self, lo: int, hi: int, bar_range: tuple[int, int], key: str):
+        spin = QSpinBox()
+        spin.setRange(lo, hi)
+        spin.setFixedWidth(74)
+        spin.setKeyboardTracking(False)
+        bar = JumpSlider(Qt.Orientation.Horizontal)
+        bar.setRange(*bar_range)
+        bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        def from_spin(value: int) -> None:
+            bar.blockSignals(True)
+            bar.setValue(value)
+            bar.blockSignals(False)
+            self._set(key, value, merge=bar.isSliderDown())
+
+        bar.sliderPressed.connect(lambda: setattr(self, "_merge", None))
+        bar.valueChanged.connect(spin.setValue)
+        spin.valueChanged.connect(from_spin)
+        return spin, bar
+
+    # ---------- рисование ----------
+    def set_drawing(self, tool: str | None) -> None:
+        for shape, btn in self.draw_buttons.items():
+            btn.setChecked(shape == tool)
+        self.draw_hint.setText({
+            None: "Выберите форму и обведите на видео то, что нужно закрыть.",
+            "rect": "Зажмите мышь на видео и растяните прямоугольник. Esc — отмена.",
+            "ellipse": "Зажмите мышь на видео и растяните овал. Esc — отмена.",
+            "poly": "Щёлкайте по видео, ставя точки контура. Двойной щелчок, Enter или щелчок по первой точке — замкнуть. Esc — отмена.",
+        }[tool])
+
+    # ---------- выбранная маска ----------
+    def current(self) -> Mask | None:
+        found = self.project.find(self.selected)
+        return found[1] if found and isinstance(found[1], Mask) else None
+
+    def _set(self, key: str, value, merge: bool = False) -> None:
+        mask = self.current()
+        if self._loading or mask is None or getattr(mask, key) == value:
+            return
+        if not (merge and self._merge == key):
+            self.aboutToChange.emit()
+        self._merge = key if merge else None
+        setattr(mask, key, value)
+        self.changed.emit()
+
+    def _track_mode_changed(self, _index: int = 0) -> None:
+        self.settings.track_mode = self.track_mode.currentData()
+        self.settings.save()
+        self._track_hint()
+
+    def _track_hint(self) -> None:
+        self.track_hint.setText(TRACK_HINTS.get(self.settings.track_mode, "")
+                                + " Ключи расставятся сами — от этого кадра до конца (или начала) маски.")
+
+    def toggle_warp(self) -> None:
+        """Включает и выключает отдельные углы (перспективу) у выбранной маски — на всех её ключах сразу."""
+        mask = self.current()
+        if mask is None:
+            return
+        self.aboutToChange.emit()
+        if mask.warped:                           # обратно в обычную рамку: описанный прямоугольник остаётся
+            mask.box = list(mask.box[:4])
+            for key in mask.keys:
+                key["box"] = list(key["box"][:4])
+        else:
+            mask.box = full_box(mask.box)
+            for key in mask.keys:
+                key["box"] = full_box(key["box"])
+        self.changed.emit()
+        self.reload()
+
+    def add_key(self) -> None:
+        mask = self.current()
+        if mask and mask.start <= self.playhead <= mask.end and not mask.key_near(self.playhead):
+            self.aboutToChange.emit()
+            mask.add_key(self.playhead)
+            self.changed.emit()
+
+    def remove_key(self) -> None:
+        mask = self.current()
+        if mask and mask.key_near(self.playhead, 120):
+            self.aboutToChange.emit()
+            mask.remove_key(self.playhead)
+            self.changed.emit()
+
+    def delete_selected(self) -> None:
+        if self.current():
+            self.aboutToChange.emit()
+            self.project.remove(self.selected)
+            self.selected = None
+            self.changed.emit()
+
+    def select(self, mask_id: str | None) -> None:
+        self.selected = mask_id if mask_id and isinstance((self.project.find(mask_id) or (0, None))[1], Mask) else None
+        self.reload()
+
+    def _row_selected(self) -> None:
+        items = self.list.selectedItems()
+        if not self._loading and items:
+            self.selected = items[0].data(Qt.ItemDataRole.UserRole)
+            self.reload()
+            self.maskSelected.emit(self.selected)
+
+    def reload(self) -> None:
+        self._loading = True
+        masks = self.project.masks
+        if self.selected and not self.current():
+            self.selected = None
+        self.list.clear()
+        for mask in masks:
+            item = QListWidgetItem(f"{fmt_time(mask.start, millis=True)} – {fmt_time(mask.end, millis=True)}     {mask.name}")
+            item.setToolTip(SHAPES[mask.shape])
+            item.setData(Qt.ItemDataRole.UserRole, mask.id)
+            self.list.addItem(item)
+            if mask.id == self.selected:
+                item.setSelected(True)
+                self.list.scrollToItem(item)
+        self.list.setVisible(bool(masks))
+        self.list_title.setVisible(bool(masks))
+        self.count_label.setText(plural(len(masks), "маска", "маски", "масок") if masks else "масок пока нет")
+        mask = self.current()
+        self.box.setVisible(mask is not None)
+        if mask:
+            blur = mask.fill == "blur"
+            self.smart_area.setVisible(mask.fill == "smart")
+            self.gpu_box.setVisible(mask.fill == "smart" and self.gpu_offer())
+            self.fill.setCurrentIndex(self.fill.findData(mask.fill))
+            self.strength.setValue(int(mask.strength))
+            self.feather.setValue(int(mask.feather))
+            self.color.set_color(mask.color)
+            for widget in (self.strength, self.strength_bar, self.strength_label):
+                widget.setVisible(blur)
+            for widget in (self.color, self.color_label, self.color_hint):
+                widget.setVisible(mask.fill == "color")
+            inside = mask.start <= self.playhead <= mask.end
+            on_key = mask.key_near(self.playhead, 120) is not None
+            self.key_add.setEnabled(inside and not on_key)
+            self.key_remove.setEnabled(on_key)
+            self.track_fwd.setEnabled(inside and self.playhead < mask.end - 40)
+            self.track_back.setEnabled(inside and self.playhead > mask.start + 40)
+            self.warp_btn.setChecked(mask.warped and not mask.outlined)
+            self.warp_btn.setEnabled(not mask.outlined)          # у формы от нейросети углов нет
+            self._track_hint()
+            if not mask.keys:
+                self.keys_hint.setText("Маска стоит на месте. Чтобы она двигалась: поставьте ключ, перейдите на другой кадр "
+                                       "и перетащите маску — там появится второй ключ, между ними она поедет сама.")
+            else:
+                self.keys_hint.setText(f"Ключей: {len(mask.keys)}. Перетащите маску на любом кадре — там появится ключ. "
+                                       "На клипе маски ключи видны ромбиками.")
+        self._loading = False
