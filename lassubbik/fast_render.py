@@ -534,6 +534,75 @@ def build_overlays(report, project: Project, duration: int, width: int, height: 
     return listing, x0, y0
 
 
+_HAS_ASS: dict[str, bool] = {}
+
+
+def ffmpeg_has_ass(ffmpeg: str) -> bool:
+    """Есть ли в этом FFmpeg фильтр ass (собран с libass)."""
+    if ffmpeg not in _HAS_ASS:
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            out = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20,
+                                 creationflags=flags).stdout
+            _HAS_ASS[ffmpeg] = any(line.split()[1:2] == ["ass"] for line in out.splitlines() if len(line.split()) > 1)
+        except Exception:  # noqa: BLE001
+            _HAS_ASS[ffmpeg] = False
+    return _HAS_ASS[ffmpeg]
+
+
+def build_ass_overlay(report, project: Project, duration: int, width: int, height: int, folder: str,
+                      lead_ms: float = 0.0, fps: float = 0.0):
+    """Режим ASS, «точно как в просмотре»: кадры субтитров рисует та же libass, что и окно просмотра.
+    Картинка сохраняется только когда она меняется; список для FFmpeg — по той же сетке кадров, что и остальное."""
+    import numpy as np
+    from . import ass_mode, libass
+    grid = _grid(project, fps)
+    r = libass.AssRenderer()
+    r.set_script(ass_mode.build_script(project, offset=project.time_shift))
+    total = max(1, int(math.ceil(duration / 1000.0 * (fps or project.fps) - 1e-6)))
+    states: list[list] = []                     # [первый кадр, имя файла или "" для пустого]
+    blank = os.path.join(folder, "ass_blank.png")
+    empty = QImage(2, 2, QImage.Format.Format_ARGB32)
+    empty.fill(0)
+    previous = None
+    count = 0
+    for n in range(total):
+        if n % 25 == 0:
+            report(int(n / total * 100), f"Рисую субтитры ASS · кадр {n + 1} из {total}")
+        res = r.render(grid.time(n) + project.time_shift, width, height, (width, height))
+        if res is previous and states:
+            continue
+        previous = res
+        if res is None:
+            states.append([n, ""])
+            continue
+        arr, x, y = res
+        frame = np.zeros((height, width, 4), dtype=np.uint8)
+        frame[y:y + arr.shape[0], x:x + arr.shape[1]] = arr
+        image = QImage(frame.data, width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        name = os.path.join(folder, f"ass_{count:06d}.png")
+        image.convertToFormat(QImage.Format.Format_ARGB32).save(name, "PNG", 30)
+        count += 1
+        states.append([n, name])
+    r.close()
+    if not any(name for _n, name in states):
+        return None
+    full = QImage(width, height, QImage.Format.Format_ARGB32)
+    full.fill(0)
+    full.save(blank, "PNG")
+    listing = os.path.join(folder, "ass.txt")
+    with open(listing, "w", encoding="utf-8") as f:
+        f.write("ffconcat version 1.0\n")
+        if lead_ms > 0:
+            f.write(f"file '{_quote(blank)}'\n{_PRECISE}duration {lead_ms / 1000.0:.6f}\n")
+        ends = [s[0] for s in states[1:]] + [total]
+        for (first, name), last in zip(states, ends):
+            seconds = grid.switch(last) - grid.switch(first)
+            f.write(f"file '{_quote(name or blank)}'\n{_PRECISE}duration {max(0.0, seconds):.6f}\n")
+        f.write(f"file '{_quote(states[-1][1] or blank)}'\n{_PRECISE}")
+    return listing, 0, 0
+
+
 def _quote(path: str) -> str:
     return path.replace("\\", "/").replace("'", "'\\''")
 
@@ -552,12 +621,12 @@ def mix_to_wav(report, project: Project, cache: AudioCache, duration: int, path:
 
 
 # ---------- запуск FFmpeg ----------
-def _run(report, cmd: list[str], duration: int, label: str) -> None:
+def _run(report, cmd: list[str], duration: int, label: str, cwd: str | None = None) -> None:
     """Запускает FFmpeg, показывает прогресс, поддерживает отмену. При ошибке бросает RuntimeError с её текстом."""
     log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False, encoding="utf-8", errors="replace")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, text=True,
-                            encoding="utf-8", errors="replace", creationflags=flags)
+                            encoding="utf-8", errors="replace", creationflags=flags, cwd=cwd)
     fps = ""
     began = time.time()
     try:
@@ -765,6 +834,18 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                                  settings.burn_subs, lead_ms, color_masks=True, fps=fps)
         layers = build_mask_layers(lambda p, t="": report(5 + p // 100, t), project, duration, width, height, folder, lead_ms,
                                    fps=fps)
+        # режим ASS: субтитры вшивает libass — фильтром ass в FFmpeg или (точно как в просмотре) нашей libass картинками
+        ass_script = ass_overlay = None
+        if project.subs_mode == "ass" and settings.burn_subs and project.subs:
+            exact = getattr(settings, "ass_exact", False) or not ffmpeg_has_ass(ffmpeg) or bool((project.ass or {}).get("extra"))
+            if exact:
+                ass_overlay = build_ass_overlay(lambda p, t="": report(p * 5 // 100, t), project, duration, width, height,
+                                                folder, lead_ms, fps)
+            else:
+                from .ass_mode import build_script
+                ass_script = os.path.join(folder, "subs.ass")
+                with open(ass_script, "w", encoding="utf-8") as f:
+                    f.write(build_script(project, offset=project.time_shift))
         has_smart = any(m.fill == "smart" for m in project.visible_masks)
         ff_from = 70 if has_smart else 10        # с умной заливкой основное время уходит на неё, а не на сам рендер
 
@@ -846,6 +927,10 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
             if overlay:
                 cmd += ["-f", "concat", "-safe", "0", "-i", overlay[0]]
             first_layer = n + (1 if overlay else 0)
+            ass_index = first_layer
+            if ass_overlay:
+                cmd += ["-f", "concat", "-safe", "0", "-i", ass_overlay[0]]
+                first_layer += 1
             for layer in layers:
                 cmd += ["-f", "concat", "-safe", "0", "-i", layer["list"]]
             first_patch = first_layer + len(layers)
@@ -898,6 +983,11 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                     graph.append(f"[{n}:v]format=yuva420p,hwupload[ov]")
                     graph.append(f"{main}[ov]overlay_cuda=x={overlay[1]}:y={overlay[2]}:eof_action=pass[v]")
                     last = "[v]"
+                if ass_overlay:
+                    main = "[0:v]" if last == "0:v" else last
+                    graph.append(f"[{ass_index}:v]format=yuva420p,hwupload[ao]")
+                    graph.append(f"{main}[ao]overlay_cuda=x=0:y=0:eof_action=pass[va]")
+                    last = "[va]"
             else:
                 parts = ([("cover", 0, 0, 0)] if cover else []) + list(segments)
                 for i, (clip, _a, _b, count) in enumerate(parts):
@@ -938,6 +1028,16 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                 if overlay:
                     graph.append(f"{last}[{n}:v]overlay=x={overlay[1]}:y={overlay[2]}:format=auto:eof_action=pass[v]")
                     last = "[v]"
+                if ass_overlay:
+                    graph.append(f"{last}[{ass_index}:v]overlay=x=0:y=0:format=auto:eof_action=pass[va]")
+                    last = "[va]"
+                if ass_script:
+                    # libass в FFmpeg берёт время кадра в целых мс с отбрасыванием дробной части; кадр n у нас — это
+                    # ceil(n·1000/fps) мс (как в окне просмотра). Сдвиг на 0,999 мс даёт ровно то же число.
+                    back = f"{0.4 / fps - (project.time_shift + 0.999) / 1000.0:.6f}"
+                    there = f"{(project.time_shift + 0.999) / 1000.0 - 0.4 / fps:.6f}"
+                    graph.append(f"{last}settb=1/1000000,setpts=PTS+{there}/TB,ass=filename=subs.ass,setpts=PTS+{back}/TB[vs]")
+                    last = "[vs]"
             if graph:
                 cmd += ["-filter_complex_threads", "0", "-filter_complex", ";".join(graph)]
             cmd += ["-map", last if last != "0:v" else "0:v"]
@@ -959,7 +1059,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
         from .render import card_encoder
         on_card = card_encoder(settings.codec) if settings.use_gpu else None
         # «всё на видеокарте» (A) умеет только NVIDIA: декодер и наложение через CUDA; у AMD и Intel — способ B
-        modes = (["A"] if fit_a and (on_card or "").endswith("_nvenc") else []) + ["B"] if on_card else []
+        modes = (["A"] if fit_a and (on_card or "").endswith("_nvenc") and not ass_script else []) + ["B"] if on_card else []
         modes.append("C")
         # Порядок способов — по тому, что программа уже знает об этом компьютере: что здесь запускается и что быстрее.
         content = "+".join(name for name, on in (("размытие", layers), ("надписи", overlay), ("умная заливка", smart)) if on)
@@ -975,7 +1075,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
             began = time.time()
             log(f"способ {mode}: {subprocess.list2cmdline(cmd)}")
             try:
-                _run(lambda p, t="": report(ff_from + p * (100 - ff_from) // 100, t), cmd, duration, names[mode])
+                _run(lambda p, t="": report(ff_from + p * (100 - ff_from) // 100, t), cmd, duration, names[mode], cwd=folder)
                 used = mode
                 _FAILED[tag] = 0
                 frames = duration / 1000.0 * fps

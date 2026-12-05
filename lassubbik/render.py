@@ -45,6 +45,7 @@ class RenderSettings:
     quick: bool = False        # самый быстрый режим кодировщика: рендер быстрее, файл при том же качестве больше
     allow_fast: bool = True    # False — не использовать FFmpeg (нужно для проверок запасного рендера)
     chunked: bool = True       # рендер кусками с запоминанием: готовые куски берутся из кэша, ролик склеивается
+    ass_exact: bool = False    # режим ASS: True — вшивать той же libass, что и в окне просмотра (точно, но медленнее)
 
 
 def saved_settings(saved: dict, path: str = "") -> RenderSettings:
@@ -53,7 +54,8 @@ def saved_settings(saved: dict, path: str = "") -> RenderSettings:
         path=path, height=HEIGHTS.get(saved.get("height"), 0), fps=FPS_CHOICES.get(saved.get("fps"), 0.0),
         codec=saved.get("codec") if saved.get("codec") in CODECS else next(iter(CODECS)),
         crf=QUALITY.get(saved.get("quality"), QUALITY["Обычное"]), burn_subs=bool(saved.get("burn_subs", True)),
-        use_gpu=bool(saved.get("use_gpu", True)) and gpu_available(), quick=bool(saved.get("quick", False)))
+        use_gpu=bool(saved.get("use_gpu", True)) and gpu_available(), quick=bool(saved.get("quick", False)),
+        ass_exact=bool(saved.get("ass_exact", False)))
 
 
 def card_encoder(codec: str) -> str | None:
@@ -181,13 +183,14 @@ class Overlay:
     в цветовой формат видео. На каждом кадре остаётся только смешать небольшой прямоугольник.
     """
 
-    def __init__(self, items: list[tuple[str, dict]], width: int, height: int, hd: bool) -> None:
-        image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
-        image.fill(0)
-        painter = QPainter(image)
-        for text, style in items:
-            draw_subtitle(painter, text, style, width, height)
-        painter.end()
+    def __init__(self, items: list[tuple[str, dict]], width: int, height: int, hd: bool, image: QImage | None = None) -> None:
+        if image is None:                        # image — готовая картинка (режим ASS: её рисует libass)
+            image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+            painter = QPainter(image)
+            for text, style in items:
+                draw_subtitle(painter, text, style, width, height)
+            painter.end()
         pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
         pixels = pixels[:, : width * 4].reshape(height, width, 4)       # порядок B, G, R, A; цвета уже умножены на A
         alpha = pixels[..., 3]
@@ -331,6 +334,12 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
     tmp = settings.path + ".part" + os.path.splitext(settings.path)[1]
     readers: dict[str, ClipReader] = {}
     overlays: dict[tuple, Overlay] = {}
+    ass_track = None
+    ass_cache: list = [None, None]
+    if project.subs_mode == "ass" and settings.burn_subs and project.subs:
+        from . import ass_mode, libass
+        ass_track = libass.AssRenderer()
+        ass_track.set_script(ass_mode.build_script(project, offset=project.time_shift))
     hd = height >= 720
     gpu_note = ""
     started = time.time()
@@ -442,6 +451,17 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
                             overlays.clear()
                         overlay = overlays[key] = Overlay(subs, width, height, hd)
                     overlay.apply(frame)
+                if ass_track is not None:              # режим ASS: кадр субтитров рисует libass
+                    res = ass_track.render(t + project.time_shift, width, height, (width, height))
+                    if res is not None:
+                        if ass_cache[0] is not res:
+                            arr, ax, ay = res
+                            full = np.zeros((height, width, 4), dtype=np.uint8)
+                            full[ay:ay + arr.shape[0], ax:ax + arr.shape[1]] = arr
+                            img = QImage(full.data, width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+                            ass_cache[:] = [res, Overlay([], width, height, hd, img)]
+                        if not ass_cache[1].empty:
+                            ass_cache[1].apply(frame)
                 frame.pts = index + lead
                 frame.time_base = 1 / rate
                 frame.pict_type = 0        # тип кадра выбирает кодировщик

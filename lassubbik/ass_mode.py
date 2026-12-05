@@ -1,0 +1,701 @@
+"""Режим ASS для вкладки «Субтитры»: реплики — настоящие строки .ass (стили по имени, слои, теги), показ и рендер — libass.
+
+Что хранится в проекте (project.ass):
+  info     — [Script Info] как список пар (ключ, значение), PlayResX/PlayResY в том числе;
+  styles   — стили [V4+ Styles], словари с полями как в файле (name, fontname, fontsize, primarycolour, …);
+  comments — строки «Comment:» из [Events], как были;
+  extra    — прочие разделы файла как есть ([Fonts], [Graphics], служебные разделы Aegisub).
+У реплики (Sub) в режиме ASS: text — текст строки с тегами ({\\i1}, \\N …), sub.ass — стиль, слой, имя, поля, эффект,
+а также «over» — значения, выставленные на панели (положение, масштаб, поворот, цвета…), и пресет появления.
+
+Ключи панели (sub.keys) в режиме ASS хранят значения свойств ASS. При показе и рендере они превращаются в теги:
+\\t(…) для размера, поворота, цветов и прочего, \\move — для положения. Плавность «Разгон» — ускорение в \\t,
+«Плавно» и «Торможение» — несколько \\t подряд по кривой, «Скачком» — мгновенный \\t. Положение у ASS умеет
+двигаться только ровно и только одним \\move на строку — поэтому, если нужно больше, строка режется на куски.
+"""
+from __future__ import annotations
+
+import re
+
+from .project import FrameGrid, Sub, ease
+
+# ---------- поля и значения по умолчанию ----------
+STYLE_FORMAT = ("Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+                "MarginL, MarginR, MarginV, Encoding")
+STYLE_KEYS = [k.strip().lower() for k in STYLE_FORMAT.split(",")]
+EVENT_FORMAT = "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+EVENT_KEYS = [k.strip().lower() for k in EVENT_FORMAT.split(",")]
+
+DEFAULT_STYLE = {
+    "name": "Default", "fontname": "Arial", "fontsize": "56", "primarycolour": "&H00FFFFFF", "secondarycolour": "&H000000FF",
+    "outlinecolour": "&H00000000", "backcolour": "&H80000000", "bold": "-1", "italic": "0", "underline": "0",
+    "strikeout": "0", "scalex": "100", "scaley": "100", "spacing": "0", "angle": "0", "borderstyle": "1",
+    "outline": "3", "shadow": "1.5", "alignment": "2", "marginl": "40", "marginr": "40", "marginv": "50", "encoding": "1",
+}
+DEFAULT_INFO = [("ScriptType", "v4.00+"), ("PlayResX", "1920"), ("PlayResY", "1080"), ("WrapStyle", "0"),
+                ("ScaledBorderAndShadow", "yes"), ("YCbCr Matrix", "TV.709")]
+
+# Свойства, которые можно выставить на панели и анимировать ключами. Тип: pos — пара (x, y), num — число,
+# color — «#rrggbb», opacity — непрозрачность в % (в ASS это \alpha).
+PROPS = {
+    "pos": "pos", "fs": "num", "fscx": "num", "fscy": "num", "fsp": "num",
+    "frz": "num", "frx": "num", "fry": "num", "fax": "num", "fay": "num",
+    "bord": "num", "shad": "num", "blur": "num", "be": "num",
+    "opacity": "opacity", "1c": "color", "3c": "color", "4c": "color",
+}
+PROP_NAMES = {
+    "pos": "Положение", "fs": "Размер шрифта", "fscx": "Масштаб по ширине, %", "fscy": "Масштаб по высоте, %",
+    "fsp": "Между буквами", "frz": "Поворот", "frx": "Наклон вперёд-назад (3D)", "fry": "Поворот вокруг вертикали (3D)",
+    "fax": "Скос по горизонтали", "fay": "Скос по вертикали", "bord": "Обводка", "shad": "Тень", "blur": "Размытие краёв",
+    "be": "Размытие краёв (мягкое)", "opacity": "Непрозрачность, %", "1c": "Цвет текста", "3c": "Цвет обводки",
+    "4c": "Цвет тени",
+}
+
+
+# ---------- цвета ASS ----------
+def ass_to_hex(value: str) -> tuple[str, int]:
+    """&HAABBGGRR → («#rrggbb», непрозрачность 0…255)."""
+    m = re.search(r"([0-9A-Fa-f]{1,8})", str(value or ""))
+    v = (m.group(1) if m else "0").rjust(8, "0")[-8:]
+    return f"#{v[6:8]}{v[4:6]}{v[2:4]}".lower(), 255 - int(v[0:2], 16)
+
+
+def hex_to_ass(color: str, alpha: int = 255) -> str:
+    c = (color or "#000000").lstrip("#").ljust(6, "0")
+    return f"&H{255 - max(0, min(255, alpha)):02X}{c[4:6]}{c[2:4]}{c[0:2]}".upper().replace("&h", "&H")
+
+
+def _bgr(color: str) -> str:
+    c = (color or "#000000").lstrip("#").ljust(6, "0")
+    return f"&H{c[4:6]}{c[2:4]}{c[0:2]}&".upper()
+
+
+# ---------- разбор файла ----------
+def _raw_sections(text: str) -> list[tuple[str, list[str]]]:
+    """Разделы файла с сырыми строками (без отбрасывания «;» — в [Fonts] это часть данных)."""
+    out: list[tuple[str, list[str]]] = [("", [])]
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").split("\n"):
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            out.append((s[1:-1].strip(), []))
+        else:
+            out[-1][1].append(line.rstrip())
+    return out
+
+
+def _fields(line: str) -> list[str]:
+    return [f.strip().lower() for f in line.split(":", 1)[1].split(",")]
+
+
+def ms_of(stamp: str) -> int | None:
+    m = re.fullmatch(r"\s*(\d+):(\d{1,2}):(\d{1,2})[.,](\d{1,3})\s*", stamp or "")
+    if not m:
+        return None
+    h, mi, s, frac = m.groups()
+    return (int(h) * 3600 + int(mi) * 60 + int(s)) * 1000 + int(frac.ljust(3, "0")[:3]) if len(frac) == 3 \
+        else (int(h) * 3600 + int(mi) * 60 + int(s)) * 1000 + int(frac.ljust(2, "0")[:2]) * 10
+
+
+def stamp_of(ms: int) -> str:
+    cs = max(0, int(round(ms / 10)))
+    s, cs = divmod(cs, 100)
+    m, s = divmod(s, 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def parse_script(text: str) -> dict:
+    """Файл .ass → {"info", "styles", "comments", "extra", "events": [(начало, конец, текст, поля строки)]}."""
+    info: list[tuple[str, str]] = []
+    styles: list[dict] = []
+    events: list[tuple[int, int, str, dict]] = []
+    comments: list[str] = []
+    extra: list[str] = []
+    for name, lines in _raw_sections(text):
+        low = name.lower()
+        if low == "script info":
+            for line in lines:
+                if line.strip() and not line.lstrip().startswith(";") and ":" in line:
+                    k, _, v = line.partition(":")
+                    info.append((k.strip(), v.strip()))
+        elif low in ("v4+ styles", "v4 styles", "v4 styles+"):
+            fields: list[str] = []
+            for line in lines:
+                key = line.split(":", 1)[0].strip().lower()
+                if key == "format":
+                    fields = _fields(line)
+                elif key == "style" and fields:
+                    parts = line.split(":", 1)[1].split(",", len(fields) - 1)
+                    if len(parts) == len(fields):
+                        row = {f: p.strip() for f, p in zip(fields, parts)}
+                        if low == "v4 styles" and "alignment" in row:      # старый SSA: другая нумерация выравнивания
+                            row["alignment"] = str(_ssa_align(row["alignment"]))
+                        styles.append({k: row.get(k, DEFAULT_STYLE[k]) for k in STYLE_KEYS})
+        elif low == "events":
+            fields = []
+            for line in lines:
+                key = line.split(":", 1)[0].strip().lower()
+                if key == "format":
+                    fields = _fields(line)
+                elif key == "comment":
+                    comments.append(line)
+                elif key == "dialogue" and fields:
+                    rest = line.split(":", 1)[1].lstrip(" ")
+                    parts = rest.split(",", len(fields) - 1)
+                    if len(parts) != len(fields):
+                        continue
+                    row = dict(zip(fields, parts))
+                    start, end = ms_of(row.get("start", "")), ms_of(row.get("end", ""))
+                    if start is None or end is None or end <= start:
+                        continue
+                    meta = {"style": row.get("style", "Default").strip().lstrip("*") or "Default",
+                            "layer": _int(row.get("layer", "0")), "name": row.get("name", "").strip(),
+                            "marginl": _int(row.get("marginl", "0")), "marginr": _int(row.get("marginr", "0")),
+                            "marginv": _int(row.get("marginv", "0")), "effect": row.get("effect", "").strip()}
+                    events.append((start, end, row.get("text", ""), meta))
+        elif name:
+            extra.append(f"[{name}]")
+            extra += lines
+    if not styles:
+        styles = [dict(DEFAULT_STYLE)]
+    return {"info": info or list(DEFAULT_INFO), "styles": styles, "comments": comments,
+            "extra": "\n".join(extra).strip(), "events": events}
+
+
+def _int(v) -> int:
+    try:
+        return int(float(str(v).strip() or 0))
+    except ValueError:
+        return 0
+
+
+def _ssa_align(value: str) -> int:
+    v = _int(value)
+    base, row = v & 3, (1 if v & 4 else 0) + (2 if v & 8 else 0)      # 1..3 низ, +4 верх, +8 середина
+    return {0: base, 2: base + 3, 1: base + 6}.get(row, base or 2)
+
+
+def info_value(project, key: str, default: str = "") -> str:
+    for k, v in (project.ass or {}).get("info", []):
+        if k.lower() == key.lower():
+            return v
+    return default
+
+
+def play_res(project) -> tuple[float, float]:
+    """Размер «холста» скрипта (PlayResX × PlayResY): в этих координатах заданы \\pos, поля и размеры."""
+    try:
+        x = float(info_value(project, "PlayResX", "0") or 0)
+        y = float(info_value(project, "PlayResY", "0") or 0)
+    except ValueError:
+        x = y = 0.0
+    if not x and not y:
+        return 384.0, 288.0
+    if not y:
+        y = x * 3 / 4 if x == 1280 else x * project.height / max(1, project.width)
+    if not x:
+        x = y * 4 / 3 if y == 1024 else y * project.width / max(1, project.height)
+    return x, y
+
+
+def style_by_name(project, name: str) -> dict:
+    styles = (project.ass or {}).get("styles") or [DEFAULT_STYLE]
+    for st in styles:
+        if st["name"] == name:
+            return st
+    for st in styles:
+        if st["name"].lower() == (name or "").lower():
+            return st
+    return next((st for st in styles if st["name"].lower() == "default"), styles[0])
+
+
+# ---------- значения свойств ----------
+def base_value(project, sub: Sub, prop: str):
+    """Значение свойства без анимации: выставленное на панели или из стиля строки."""
+    over = (sub.ass or {}).get("over", {})
+    if prop in over:
+        return over[prop]
+    st = style_by_name(project, (sub.ass or {}).get("style", "Default"))
+    if prop == "pos":
+        return default_pos(project, sub)
+    num = {"fs": "fontsize", "fscx": "scalex", "fscy": "scaley", "fsp": "spacing", "frz": "angle",
+           "bord": "outline", "shad": "shadow"}
+    if prop in num:
+        try:
+            return float(st.get(num[prop], 0) or 0)
+        except ValueError:
+            return 0.0
+    if prop in ("frx", "fry", "fax", "fay", "blur", "be"):
+        return 0.0
+    if prop == "opacity":
+        return 100.0
+    color_key = {"1c": "primarycolour", "3c": "outlinecolour", "4c": "backcolour"}[prop]
+    return ass_to_hex(st.get(color_key, "&H00FFFFFF"))[0]
+
+
+def default_pos(project, sub: Sub) -> tuple[float, float]:
+    """Точка привязки строки без \\pos: по выравниванию стиля и полям (как считает libass)."""
+    st = style_by_name(project, (sub.ass or {}).get("style", "Default"))
+    rx, ry = play_res(project)
+    meta = sub.ass or {}
+    ml = meta.get("marginl") or _int(st.get("marginl", 0))
+    mr = meta.get("marginr") or _int(st.get("marginr", 0))
+    mv = meta.get("marginv") or _int(st.get("marginv", 0))
+    an = _int(st.get("alignment", 2)) or 2
+    m = re.search(r"\\an([1-9])", sub.text or "")
+    if m:
+        an = int(m.group(1))
+    col, row = (an - 1) % 3, (an - 1) // 3
+    x = ml if col == 0 else rx - mr if col == 2 else (rx + ml - mr) / 2
+    y = ry - mv if row == 0 else ry / 2 if row == 1 else mv
+    return round(x, 2), round(y, 2)
+
+
+def mix(a, b, f: float, kind: str):
+    if kind == "pos":
+        return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+    if kind == "color":
+        ca, cb = a.lstrip("#"), b.lstrip("#")
+        return "#" + "".join(f"{round(int(ca[i:i + 2], 16) + (int(cb[i:i + 2], 16) - int(ca[i:i + 2], 16)) * f):02x}"
+                             for i in (0, 2, 4))
+    return a + (b - a) * f
+
+
+def _num(v: float) -> str:
+    v = round(float(v), 2)
+    return str(int(v)) if v == int(v) else f"{v:g}"
+
+
+def tag(prop: str, value) -> str:
+    kind = PROPS[prop]
+    if kind == "pos":
+        return f"\\pos({_num(value[0])},{_num(value[1])})"
+    if kind == "opacity":
+        return f"\\alpha&H{255 - round(max(0.0, min(100.0, float(value))) * 2.55):02X}&"
+    if kind == "color":
+        return f"\\{prop}{_bgr(value)}"
+    return f"\\{prop}{_num(value)}"
+
+
+# ---------- плавность как набор \t ----------
+def _fit_pieces(mode: str, count: int = 4) -> list[tuple[float, float, float, float, float]]:
+    """Кривая плавности кусками: (доля времени от, до, доля пути от, до, ускорение \\t). Ускорение подбирается так,
+    чтобы степенная кривая ASS внутри куска легла на нашу кривую."""
+    pieces = []
+    for i in range(count):
+        k0, k1 = i / count, (i + 1) / count
+        f0, f1 = ease(k0, mode), ease(k1, mode)
+        best, best_err = 1.0, 1e9
+        if abs(f1 - f0) > 1e-9:
+            for step in range(-40, 41):
+                a = 2 ** (step / 10)
+                err = 0.0
+                for j in range(1, 10):
+                    u = j / 10
+                    want = (ease(k0 + (k1 - k0) * u, mode) - f0) / (f1 - f0)
+                    err += (u ** a - want) ** 2
+                if err < best_err:
+                    best, best_err = a, err
+        pieces.append((k0, k1, f0, f1, round(best, 3)))
+    return pieces
+
+
+CURVES = {"linear": [(0.0, 1.0, 0.0, 1.0, 1.0)], "in": [(0.0, 1.0, 0.0, 1.0, 3.0)],
+          "ease": _fit_pieces("ease"), "out": _fit_pieces("out")}
+
+
+def _transforms(prop: str, v0, v1, t0: int, t1: int, mode: str) -> str:
+    """Теги \\t, которые ведут свойство от v0 к v1 между t0 и t1 (мс от начала строки) с плавностью mode."""
+    kind = PROPS[prop]
+    if v0 == v1:
+        return ""
+    if mode == "hold":
+        return f"\\t({t1},{t1},{tag(prop, v1)})"
+    out = ""
+    span = t1 - t0
+    for k0, k1, f0, f1, accel in CURVES.get(mode, CURVES["linear"]):
+        a, b = t0 + round(span * k0), t0 + round(span * k1)
+        if b <= a:
+            continue
+        acc = "" if accel == 1.0 else f"{_num(accel)},"
+        out += f"\\t({a},{b},{acc}{tag(prop, mix(v0, v1, f1, kind))})"
+    return out
+
+
+# ---------- строка → строки .ass ----------
+def key_values(project, sub: Sub) -> tuple[list[dict], list[str]]:
+    """Ключи, у каждого — значения всех анимируемых свойств (недостающие — как у предыдущего ключа или базовые)."""
+    keys = sorted((k for k in (sub.keys or []) if 0 <= k.get("t", 0) <= sub.duration), key=lambda k: k["t"])
+    if not keys:
+        return [], []
+    props = [p for p in PROPS if any(p in k for k in keys)]
+    full = []
+    last = {p: base_value(project, sub, p) for p in props}
+    for k in keys:
+        cur = {p: (tuple(k[p]) if PROPS[p] == "pos" else k[p]) if p in k else last[p] for p in props}
+        last = cur
+        full.append({"t": int(k["t"]), "ease": k.get("ease", "linear"), **cur})
+    moving = [p for p in props if any(full[i][p] != full[0][p] for i in range(len(full)))]
+    return full, moving
+
+
+def _static_tags(project, sub: Sub, values: dict, skip_pos: bool = False) -> str:
+    over = (sub.ass or {}).get("over", {})
+    out = ""
+    for prop in PROPS:
+        if prop == "pos" and skip_pos:
+            continue
+        if prop in values:
+            out += tag(prop, values[prop])
+        elif prop in over:
+            out += tag(prop, over[prop])
+    return out
+
+
+def _preset(sub: Sub, project, start_off: int, length: int, pos_free: bool, base_pos) -> str:
+    """Появление и исчезновение строки (пресет панели) тегами. start_off — где внутри строки начинается этот кусок."""
+    meta = sub.ass or {}
+    kind = meta.get("anim", "none")
+    if kind not in ("fade", "pop", "slide"):
+        return ""
+    ms = max(40, min(int(meta.get("anim_ms", 250)), sub.duration // 2))
+    t1, t2, t3, t4 = -start_off, -start_off + ms, sub.duration - ms - start_off, sub.duration - start_off
+    if kind == "fade" or (kind == "slide" and not pos_free):
+        if start_off == 0 and length == sub.duration:
+            return f"\\fad({ms},{ms})"
+        return f"\\fade(255,0,255,{t1},{t2},{t3},{t4})"
+    if kind == "pop":
+        sx, sy = base_value(project, sub, "fscx"), base_value(project, sub, "fscy")
+        return (f"\\fscx{_num(sx * 0.6)}\\fscy{_num(sy * 0.6)}\\t({t1},{t2},0.5,\\fscx{_num(sx)}\\fscy{_num(sy)})"
+                f"\\t({t3},{t4},2,\\fscx{_num(sx * 0.85)}\\fscy{_num(sy * 0.85)})\\fade(255,0,255,{t1},{t2},{t3},{t4})")
+    x, y = base_pos
+    rx, ry = play_res(project)
+    drop = 70 * ry / 1080.0
+    return f"\\move({_num(x)},{_num(y + drop)},{_num(x)},{_num(y)},{max(0, t1)},{max(0, t2)})\\fade(255,0,255,{t1},{t2},{t3},{t4})"
+
+
+def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[int, int, str]]:
+    """Строки .ass для одной реплики: [(начало, конец, текст)]. Обычно одна; при сложном движении — несколько."""
+    text = sub.text or ""
+    keys, moving = key_values(project, sub)
+    over = (sub.ass or {}).get("over", {})
+    pos_moves = "pos" in moving
+    if not keys or not moving:
+        values = {p: keys[0][p] for p in (keys[0] if keys else {}) if p in PROPS}
+        pos = values.get("pos", over.get("pos"))
+        pos_free = pos is None
+        lead = _static_tags(project, sub, values, skip_pos=pos_free)
+        lead += _preset(sub, project, 0, sub.duration, pos_free, pos or default_pos(project, sub))
+        return [(sub.start, sub.end, _with_lead(text, lead))]
+    pos_segments = [i for i in range(len(keys) - 1) if keys[i]["pos"] != keys[i + 1]["pos"]] if pos_moves else []
+    single = len(pos_segments) <= 1 and all(keys[i]["ease"] == "linear" for i in pos_segments)
+    others = [p for p in moving if p != "pos"]
+    if single:
+        first = keys[0]
+        lead = _static_tags(project, sub, {p: first[p] for p in first if p in PROPS}, skip_pos=pos_moves)
+        if pos_moves:
+            i = pos_segments[0]
+            (x0, y0), (x1, y1) = keys[i]["pos"], keys[i + 1]["pos"]
+            lead += f"\\move({_num(x0)},{_num(y0)},{_num(x1)},{_num(y1)},{keys[i]['t']},{keys[i + 1]['t']})"
+        for i in range(len(keys) - 1):
+            for p in others:
+                lead += _transforms(p, keys[i][p], keys[i + 1][p], keys[i]["t"], keys[i + 1]["t"], keys[i]["ease"])
+        lead += _preset(sub, project, 0, sub.duration, False, first.get("pos") or default_pos(project, sub))
+        return [(sub.start, sub.end, _with_lead(text, lead))]
+    # сложное движение: режем строку по ключам; где положение едет не ровно — по кадрам
+    grid = grid or FrameGrid(project.fps)
+    out: list[tuple[int, int, str]] = []
+
+    def piece(a: int, b: int, values: dict, extra: str = "") -> None:
+        if b <= a:
+            return
+        lead = _static_tags(project, sub, values) + extra
+        lead += _preset(sub, project, a, b - a, False, values.get("pos") or default_pos(project, sub))
+        out.append((sub.start + a, sub.start + b, _with_lead(text, lead)))
+
+    first, last = keys[0], keys[-1]
+    piece(0, first["t"], {p: first[p] for p in first if p in PROPS})
+    for i in range(len(keys) - 1):
+        ka, kb = keys[i], keys[i + 1]
+        a, b = ka["t"], kb["t"]
+        if b <= a:
+            continue
+        mode = ka["ease"]
+        if ka["pos"] == kb["pos"] or mode in ("linear", "hold"):
+            values = {p: ka[p] for p in ka if p in PROPS}
+            extra = ""
+            if ka["pos"] != kb["pos"] and mode == "linear":
+                values.pop("pos")
+                (x0, y0), (x1, y1) = ka["pos"], kb["pos"]
+                extra += f"\\move({_num(x0)},{_num(y0)},{_num(x1)},{_num(y1)},0,{b - a})"
+            for p in others:
+                extra += _transforms(p, ka[p], kb[p], 0, b - a, mode)
+            piece(a, b, values, extra)
+            continue
+        # положение с плавностью: кусок на каждый кадр, внутри кадра — ровный \move до следующего кадра
+        n0, n1 = grid.frame(sub.start + a), grid.frame(sub.start + b)
+        times = sorted({a, b} | {grid.time(n) - sub.start for n in range(n0, n1 + 1) if a < grid.time(n) - sub.start < b})
+        for ta, tb in zip(times, times[1:]):
+            fa, fb = ease((ta - a) / (b - a), mode), ease((tb - a) / (b - a), mode)
+            values = {p: mix(ka[p], kb[p], fa, PROPS[p]) for p in moving}
+            values.update({p: ka[p] for p in ka if p in PROPS and p not in moving})
+            pb = mix(ka["pos"], kb["pos"], fb, "pos")
+            pa = values.pop("pos")
+            piece(ta, tb, values, f"\\move({_num(pa[0])},{_num(pa[1])},{_num(pb[0])},{_num(pb[1])},0,{tb - ta})")
+    piece(last["t"], sub.duration, {p: last[p] for p in last if p in PROPS})
+    return out
+
+
+def _with_lead(text: str, lead: str) -> str:
+    """Наши теги — отдельным блоком сразу после начальных тегов строки: они главнее тегов текста."""
+    if not lead:
+        return text
+    m = re.match(r"(\{[^}]*\})*", text)
+    head = m.group(0) if m else ""
+    return head + "{" + lead + "}" + text[len(head):]
+
+
+# ---------- проект → файл .ass ----------
+def build_script(project, subs: list[tuple[int, Sub]] | None = None, grid: FrameGrid | None = None, offset: int = 0) -> str:
+    """Весь скрипт .ass проекта. subs — пары (ранг дорожки, реплика); по умолчанию — все видимые дорожки субтитров.
+    offset — сдвиг всех времён (кусок фонового рендера: строки в нём сдвинуты к нулю, а анимации считаются от их начала)."""
+    data = project.ass or {}
+    info = list(data.get("info") or DEFAULT_INFO)
+    if not any(k.lower() == "scripttype" for k, _ in info):
+        info.insert(0, ("ScriptType", "v4.00+"))
+    if subs is None:
+        subs = []
+        ranks = [t for t in project.tracks if t.kind == "subs"]
+        for rank, track in enumerate(reversed(ranks)):        # верхняя дорожка рисуется поверх нижней
+            if track.hidden:
+                continue
+            subs += [(rank, s) for s in track.clips]
+    lines = ["[Script Info]", "; Сделано в LasSubbik"] + [f"{k}: {v}" for k, v in info]
+    lines += ["", "[V4+ Styles]", f"Format: {STYLE_FORMAT}"]
+    for st in data.get("styles") or [DEFAULT_STYLE]:
+        lines.append("Style: " + ",".join(str(st.get(k, DEFAULT_STYLE[k])) for k in STYLE_KEYS))
+    lines += ["", "[Events]", f"Format: {EVENT_FORMAT}"]
+    rows = []
+    for rank, sub in subs:
+        meta = sub.ass or {}
+        layer = int(meta.get("layer", 0)) + rank * 1000
+        for a, b, text in event_parts(project, sub, grid):
+            a, b = a + offset, b + offset
+            rows.append((a, f"Dialogue: {layer},{stamp_of(a)},{stamp_of(b)},{meta.get('style', 'Default')},"
+                            f"{meta.get('name', '')},{int(meta.get('marginl', 0))},{int(meta.get('marginr', 0))},"
+                            f"{int(meta.get('marginv', 0))},{meta.get('effect', '')},{text.replace(chr(10), chr(92) + 'N')}"))
+    rows.sort(key=lambda r: r[0])
+    lines += [r[1] for r in rows] + list(data.get("comments") or [])
+    if data.get("extra"):
+        lines += ["", data["extra"]]
+    return "\n".join(lines) + "\n"
+
+
+# ---------- переключение режима ----------
+def new_ass_data(project) -> dict:
+    return {"info": [("ScriptType", "v4.00+"), ("PlayResX", str(round(1080 * project.width / max(1, project.height)))),
+                     ("PlayResY", "1080"), ("WrapStyle", "0"), ("ScaledBorderAndShadow", "yes"), ("YCbCr Matrix", "TV.709")],
+            "styles": [], "comments": [], "extra": ""}
+
+
+def to_ass(project) -> None:
+    """Обычный режим → ASS: оформление проекта и своё оформление строк становятся стилями, ключи — ключами ASS."""
+    from .ass import write_ass
+    subs = project.subs
+    script = write_ass(subs, project.style_for, project.width, project.height)
+    parsed = parse_script(script)
+    project.ass = new_ass_data(project)
+    project.ass["info"] = parsed["info"]
+    project.ass["styles"] = parsed["styles"]
+    by_start: dict[int, list] = {}
+    for start, end, text, meta in parsed["events"]:
+        by_start.setdefault(start, []).append((text, meta))
+    for sub in subs:
+        found = by_start.get(sub.start, [])
+        text, meta = found.pop(0) if found else (sub.text, {"style": "Default"})
+        text = re.sub(r"^\{[^}]*\\move\([^}]*\}", "", text)       # \move из ключей — снова станут ключами
+        sub.ass = {**{"layer": 0, "name": "", "marginl": 0, "marginr": 0, "marginv": 0, "effect": ""}, **meta}
+        st = project.style_for(sub)
+        if st.get("anim") in ("fade", "pop", "slide"):
+            sub.ass["anim"], sub.ass["anim_ms"] = st["anim"], int(st.get("anim_ms", 250))
+            text = re.sub(r"\\fad\(\d+,\d+\)", "", text).replace("{}", "")
+        sub.text = text.replace("\\N", "\n")
+        sub.keys = _plain_keys_to_ass(project, sub)
+        sub.style = None
+    project.subs_mode = "ass"
+
+
+def _plain_keys_to_ass(project, sub: Sub) -> list:
+    if not sub.keys:
+        return []
+    rx, ry = play_res(project)
+    k = ry / 1080.0
+    base = default_pos(project, sub)
+    st = style_by_name(project, sub.ass.get("style", "Default"))
+    size0 = float(st.get("fontsize", 56) or 56)
+    out = []
+    for key in sub.keys:
+        nk = {"t": key["t"], "ease": key.get("ease", "linear")}
+        if "offset_x" in key or "margin" in key:
+            nk["pos"] = (round(rx / 2 + key.get("offset_x", 0) * k, 2), round(ry - key.get("margin", 60) * k, 2))
+        if "size" in key:
+            nk["fs"] = round(size0 * key["size"] / max(1.0, size0), 2)
+        if "rotation" in key:
+            nk["frz"] = -float(key["rotation"])
+        if "opacity" in key:
+            nk["opacity"] = float(key["opacity"])
+        out.append(nk)
+    if all("pos" not in k for k in out):
+        return out
+    for k in out:
+        k.setdefault("pos", base)
+    return out
+
+
+LOSSY = [(r"\\t\(", "плавные изменения тегами \\t"), (r"\\clip|\\iclip", "обрезка \\clip"), (r"\\p[1-9]", "рисование фигур \\p"),
+         (r"\\[kK][fo]?\d", "караоке \\k"), (r"\\fr[xy]", "3D-поворот \\frx/\\fry"), (r"\\fa[xy]", "скос \\fax/\\fay"),
+         (r"\\org", "точка поворота \\org"), (r"\\(?:blur|be)\d", "размытие \\blur"), (r"\\fsc[xy]", "масштаб \\fscx/\\fscy"),
+         (r"\\[1-4]a|\\alpha", "прозрачность частей"), (r"\\[24]c", "второй и четвёртый цвет")]
+
+
+def lossy_features(project) -> list[str]:
+    """Что пропадёт при переходе из ASS в обычный режим."""
+    found = []
+    texts = " ".join(event[2] for event in parse_script(build_script(project))["events"])
+    for pattern, title in LOSSY:
+        if re.search(pattern, texts) and title not in found:
+            found.append(title)
+    if len((project.ass or {}).get("styles") or []) > 1:
+        found.append("несколько именованных стилей (каждая строка получит своё оформление)")
+    if (project.ass or {}).get("comments"):
+        found.append("закомментированные строки")
+    return found
+
+
+def to_plain(project) -> None:
+    """ASS → обычный режим: строки переводятся через тот же разбор, что и при загрузке .ass (с потерей лишнего)."""
+    from .ass import read_ass
+    parsed = read_ass(build_script(project), project.width, project.height) or {"cues": [], "main": {}}
+    cues = parsed["cues"]
+    project.style = {**project.style, **parsed.get("main", {})}
+    subs = project.subs
+    by_start: dict[int, list] = {}
+    for start, end, text, st, keys in cues:
+        by_start.setdefault(start, []).append((text, st))
+    for sub in subs:
+        found = by_start.get(sub.start, [])
+        text, st = found.pop(0) if found else (sub.text, {})
+        own = {k: v for k, v in st.items() if project.style.get(k) != v}
+        sub.text = text
+        sub.style = {**project.style, **own} if own else None
+        sub.ass = None
+        sub.keys = []
+    project.subs_mode = "plain"
+
+
+def load_into(project, text: str, on_top: bool = False) -> int:
+    """Загружает файл .ass в проект в режиме ASS: стили, строки, комментарии, вложенные шрифты. Возвращает число строк."""
+    parsed = parse_script(text)
+    if project.subs_mode != "ass" or not on_top or not project.ass:
+        project.ass = {"info": parsed["info"], "styles": parsed["styles"], "comments": parsed["comments"],
+                       "extra": parsed["extra"]}
+    else:                                          # добавляем поверх: недостающие стили — к своим
+        names = {s["name"] for s in project.ass["styles"]}
+        project.ass["styles"] += [s for s in parsed["styles"] if s["name"] not in names]
+        project.ass["comments"] += parsed["comments"]
+    project.subs_mode = "ass"
+    new = [Sub(start, end - start, text.replace("\\N", "\n").replace("\\n", "\n"), ass={**meta, "over": {}})
+           for start, end, text, meta in parsed["events"]]
+    layers: list[list[Sub]] = []
+    for sub in sorted(new, key=lambda s: (s.ass.get("layer", 0), s.start)):
+        layer = next((lay for lay in layers if lay[-1].end <= sub.start and lay[-1].ass.get("layer", 0) == sub.ass.get("layer", 0)), None)
+        if layer is None:
+            layer = []
+            layers.append(layer)
+        layer.append(sub)
+    if not on_top:
+        project.set_subs(layers[0] if layers else [])
+        rest = layers[1:]
+    else:
+        rest = layers
+    for layer in rest:
+        project.add_track("subs").clips = layer
+    return len(new)
+
+
+def used_fonts(project) -> list[str]:
+    """Шрифты, которые просит скрипт: из стилей и тегов \\fn."""
+    names = {st.get("fontname", "").lstrip("@") for st in (project.ass or {}).get("styles", [])}
+    for sub in project.subs:
+        names |= {m.lstrip("@") for m in re.findall(r"\\fn([^\\}]+)", sub.text or "")}
+    return sorted(n.strip() for n in names if n.strip())
+
+
+# ---------- значения в момент времени и правка с панели / мышью ----------
+def value_at(project, sub: Sub, rel: int, prop: str):
+    """Значение свойства в момент rel (мс от начала строки) с учётом ключей и их плавности."""
+    keys, _moving = key_values(project, sub)
+    if not keys or prop not in keys[0]:
+        return base_value(project, sub, prop)
+    if rel <= keys[0]["t"]:
+        return keys[0][prop]
+    for a, b in zip(keys, keys[1:]):
+        if rel < b["t"]:
+            k = (rel - a["t"]) / max(1, b["t"] - a["t"])
+            return mix(a[prop], b[prop], ease(k, a.get("ease", "linear")), PROPS[prop])
+    return keys[-1][prop]
+
+
+def set_value(project, sub: Sub, rel: int, prop: str, value) -> None:
+    """Значение с панели или мышью. Есть ключи — ставится (или правится) ключ в этом месте; нет — значение строки."""
+    if sub.ass is None:
+        return
+    if PROPS[prop] == "pos":
+        value = (round(float(value[0]), 2), round(float(value[1]), 2))
+    if not sub.keys:
+        sub.ass.setdefault("over", {})[prop] = value
+        return
+    rel = max(0, min(sub.duration, int(rel)))
+    key = next((k for k in sub.keys if abs(k["t"] - rel) <= 1), None)
+    if key is None:
+        _keys, moving = key_values(project, sub)
+        key = {"t": rel, "ease": segment_ease(sub, rel)}
+        for p in set(moving) | {pp for k in sub.keys for pp in k if pp in PROPS}:
+            key[p] = value_at(project, sub, rel, p)
+        sub.keys.append(key)
+        sub.keys.sort(key=lambda k: k["t"])
+    if prop not in {pp for k in sub.keys for pp in k}:        # свойство раньше не анимировалось — у всех ключей база
+        base = base_value(project, sub, prop)
+        for k in sub.keys:
+            k[prop] = base
+    key[prop] = value
+
+
+def segment_ease(sub: Sub, rel: int) -> str:
+    before = [k for k in sub.keys if k["t"] <= rel]
+    return before[-1].get("ease", "linear") if before else "linear"
+
+
+def add_key(project, sub: Sub, rel: int) -> None:
+    """Ключ на этом кадре: запоминает текущие значения всего, что уже анимируется (или положение, если ничего)."""
+    if sub.ass is None:
+        return
+    rel = max(0, min(sub.duration, int(rel)))
+    if any(abs(k["t"] - rel) <= 1 for k in sub.keys):
+        return
+    props = {p for k in sub.keys for p in k if p in PROPS} or {"pos"}
+    key = {"t": rel, "ease": segment_ease(sub, rel)}
+    for p in props:
+        key[p] = value_at(project, sub, rel, p)
+    sub.keys.append(key)
+    sub.keys.sort(key=lambda k: k["t"])
+    if len(sub.keys) == 1:                                   # первый ключ: значения строки переходят в ключ
+        for p in props:
+            sub.ass.get("over", {}).pop(p, None)
+
+
+def plain_text(text: str) -> str:
+    if re.search(r"\\p[1-9]", text or ""):                 # векторный рисунок: в списке — пометка, а не координаты
+        return "▲ рисунок (\\p)"
+    return re.sub(r"\{[^}]*\}", "", text or "").replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")

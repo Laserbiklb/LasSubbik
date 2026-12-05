@@ -27,7 +27,7 @@ NOTES_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/release_notes.md
 ARCHIVE_URL = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
 UPDATE_DIR = os.path.join(APP_DIR, "cache", "update")
 CHECK_EVERY = 6 * 3600                    # спрашиваем GitHub не чаще раза в 6 часов
-KEEP = {"__pycache__", "host"}            # эти папки внутри lassubbik обновление не трогает
+KEEP = {"__pycache__", "host", "bin"}      # bin — libass.dll: она может быть загружена, её меняем по одному файлу            # эти папки внутри lassubbik обновление не трогает
 
 
 def version_key(v: str) -> tuple:
@@ -62,7 +62,7 @@ def latest(force: bool = False, last_check: float = 0.0) -> dict | None:
         notes = _get(NOTES_URL, "text/plain").decode("utf-8", "replace")
     except Exception:  # noqa: BLE001 — файла «что нового» может не быть
         notes = ""
-    return {"version": version, "notes": notes.strip(), "url": ARCHIVE_URL, "size": 1_500_000,
+    return {"version": version, "notes": notes.strip(), "url": ARCHIVE_URL, "size": 3_800_000,
             "page": f"https://github.com/{REPO}/tree/{BRANCH}"}
 
 
@@ -121,6 +121,13 @@ def install(report, release: dict) -> str:
                 shutil.copytree(source, target)
             else:
                 shutil.copy2(source, target)
+        for folder in ("host", "bin"):            # python.exe со значком и libass.dll — по одному файлу, даже если заняты
+            fresh_dir = os.path.join(src, "lassubbik", folder)
+            if folder == "host" or not os.path.isdir(fresh_dir):
+                continue
+            os.makedirs(os.path.join(app_pkg, folder), exist_ok=True)
+            for name in os.listdir(fresh_dir):
+                _replace_file(os.path.join(fresh_dir, name), os.path.join(app_pkg, folder, name))
         host = os.path.join(src, "lassubbik", "host")
         if os.path.isdir(host):                    # python.exe со значком программы — обновляем, если он поменялся
             os.makedirs(os.path.join(app_pkg, "host"), exist_ok=True)

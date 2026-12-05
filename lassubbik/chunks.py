@@ -85,6 +85,8 @@ def window_dict(data: dict, start: int, end: int, burn_subs: bool) -> dict:
            "tracks": tracks, "_shift": start, "_duration": end - start, "cover": {"on": False, "path": ""}}
     if has_subs:
         out["style"] = data.get("style", {})          # общий стиль важен только куску, где есть субтитры
+        if data.get("subs_mode") == "ass":            # режим ASS: стили и прочее скрипта
+            out["subs_mode"], out["ass"] = "ass", data.get("ass")
     watermark = data.get("watermark", {})
     if watermark.get("on") and watermark.get("text"):
         out["watermark"] = watermark

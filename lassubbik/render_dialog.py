@@ -50,6 +50,13 @@ class RenderDialog(QDialog):
         self.subs_box = QCheckBox("Вшить субтитры в картинку (хардсабы)")
         self.subs_box.setChecked(saved.get("burn_subs", True))
         root.addWidget(self.subs_box)
+        self.ass_exact = QCheckBox("Субтитры ASS — точно как в окне просмотра (медленнее)")
+        self.ass_exact.setToolTip("Обычно субтитры .ass вшивает сам FFmpeg — это быстро, и выглядят они так же.\n"
+                                  "С этой галочкой их рисует та же библиотека, что и окно просмотра, кадр за кадром:\n"
+                                  "совпадение полное, но с анимацией рендер дольше.")
+        self.ass_exact.setChecked(saved.get("ass_exact", False))
+        self.ass_exact.setVisible(project.subs_mode == "ass")
+        root.addWidget(self.ass_exact)
         self.gpu_box = QCheckBox("Кодировать видеокартой (обычно быстрее)")
         self.gpu_box.setVisible(gpu_available())
         self.gpu_box.setChecked(saved.get("use_gpu", True))
@@ -161,12 +168,13 @@ class RenderDialog(QDialog):
             "format": self.format_box.currentText(), "codec": self.codec_box.currentText(),
             "quality": self.quality_box.currentText(), "burn_subs": self.subs_box.isChecked(),
             "use_gpu": self.gpu_box.isChecked(), "quick": self.quick_box.isChecked(), "folder": os.path.dirname(path),
+            "ass_exact": self.ass_exact.isChecked(),
         }
         self.settings.save()
         self.result_settings = RenderSettings(
             path=path, height=HEIGHTS[self.height_box.currentText()], fps=FPS_CHOICES[self.fps_box.currentText()],
             codec=self.codec_box.currentText(), crf=QUALITY[self.quality_box.currentText()],
             burn_subs=self.subs_box.isChecked(), use_gpu=self.gpu_box.isVisible() and self.gpu_box.isChecked(),
-            quick=self.quick_box.isChecked(),
+            quick=self.quick_box.isChecked(), ass_exact=self.ass_exact.isChecked(),
         )
         self.accept()

@@ -47,6 +47,8 @@ class Sub:
     style: dict | None = None   # свой стиль этой строки; None — общий стиль проекта
     # ключевые кадры движения текста: [{"t": мс от начала субтитра, "offset_x", "margin", "size", "rotation", "opacity"}]
     keys: list = field(default_factory=list)
+    # режим ASS: стиль по имени, слой, имя, поля, эффект; over — значения с панели; anim/anim_ms — пресет появления
+    ass: dict | None = None
 
     @property
     def end(self) -> int:
@@ -55,6 +57,9 @@ class Sub:
     @property
     def name(self) -> str:
         from .richtext import plain
+        if self.ass is not None:                  # в режиме ASS — текст без тегов
+            from .ass_mode import plain_text
+            return plain_text(self.text).replace("\n", " ") + (" ◆" if self.keys else "")
         return plain(self.text).replace("\n", " ") + (" ◆" if self.keys else "")
 
     def values_at(self, t: int) -> dict:
@@ -381,6 +386,8 @@ class Project:
                                 "corners": False, "every": 10}    # corners — переходить из угла в угол раз в every секунд
         self.cover: dict = {"on": False, "path": ""}     # картинка-обложка: первый кадр готового ролика
         # Окно для рендера кусками: проект сдвинут так, что кусок начинается в нуле (клипы могут начинаться раньше нуля).
+        self.subs_mode = "plain"              # "ass" — вкладка «Субтитры» работает с настоящим .ass (показ и рендер — libass)
+        self.ass: dict | None = None          # стили, [Script Info] и прочее скрипта .ass (см. ass_mode)
         self.time_shift = 0                   # на сколько мс сдвинут — нужно тому, что зависит от времени всего ролика
         self.fixed_duration = 0               # длина окна; 0 — обычный проект, длина считается по клипам
 
@@ -395,6 +402,8 @@ class Project:
             "markers": self.markers,
             "watermark": self.watermark,
             "cover": self.cover,
+            "subs_mode": self.subs_mode,
+            "ass": self.ass,
             "tracks": [asdict(t) for t in self.tracks],
         }
 
@@ -412,6 +421,10 @@ class Project:
                           "corners": bool(wm.get("corners", False)), "every": max(1, int(wm.get("every", 10)))}
         cover = d.get("cover", {})
         self.cover = {"on": bool(cover.get("on", False)), "path": str(cover.get("path", ""))}
+        self.subs_mode = "ass" if d.get("subs_mode") == "ass" else "plain"
+        ass = d.get("ass")
+        self.ass = {"info": [tuple(x) for x in ass.get("info", [])], "styles": list(ass.get("styles", [])),
+                    "comments": list(ass.get("comments", [])), "extra": str(ass.get("extra", ""))} if ass else None
         self.tracks = [
             Track(t["name"], t.get("kind", "video"),
                   [{"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip)(**c) for c in t.get("clips", [])],
@@ -506,7 +519,7 @@ class Project:
                                      "box": [round(v, 5) for v in m.box_at(t)]}})
                       for m in self.masks_at(t) if m.fill == "color"]
         items += [("", {"strokes": d.strokes}) for d in self.drawings_at(t) if d.strokes]     # рисунки лежат под субтитрами
-        if subs:
+        if subs and self.subs_mode != "ass":        # в режиме ASS субтитры рисует libass
             items += [(s.text, animate(self.style_at(s, t), t - s.start, s.duration)) for s in self.subs_at(t) if s.text.strip()]
         if self.watermark_visible:
             items.append((self.watermark["text"], self.watermark_style(t)))

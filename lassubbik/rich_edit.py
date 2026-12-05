@@ -198,3 +198,149 @@ class FormatBar(QWidget):
             btn.setChecked(self.edit.state(key))
         brush = self.edit.currentCharFormat().foreground()
         self.color.set_color(brush.color().name() if brush.style() != Qt.BrushStyle.NoBrush else "#ffffff")
+
+
+# ---------- режим ASS: текст строки с тегами ----------
+import re as _re
+
+from PySide6.QtGui import QSyntaxHighlighter, QTextCursor
+from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
+
+_BLOCK = _re.compile(r"\{[^}]*\}")
+_FMT = _re.compile(r"\\(1c|c|b|i|u|s|r)(?![a-z])(&H[0-9A-Fa-f]+&?|[^\\}]*)")
+
+
+class AssHighlighter(QSyntaxHighlighter):
+    """Теги {…} — серым (или почти невидимыми, если «Показывать теги» выключено); курсив, жирный, подчёркивание,
+    зачёркивание и цвет из тегов видны прямо в тексте."""
+
+    def __init__(self, doc, show_tags: bool = True) -> None:
+        super().__init__(doc)
+        self.show_tags = show_tags
+
+    def highlightBlock(self, text: str) -> None:
+        state = max(0, self.previousBlockState())
+        flags = {"b": bool(state & 1), "i": bool(state & 2), "u": bool(state & 4), "s": bool(state & 8)}
+        color: str | None = None
+        pos = 0
+        for m in list(_BLOCK.finditer(text)) + [None]:
+            end = m.start() if m else len(text)
+            if end > pos:
+                fmt = QTextCharFormat()
+                if flags["b"]:
+                    fmt.setFontWeight(QFont.Weight.Bold)
+                fmt.setFontItalic(flags["i"])
+                fmt.setFontUnderline(flags["u"])
+                fmt.setFontStrikeOut(flags["s"])
+                if color:
+                    fmt.setForeground(QColor(color))
+                self.setFormat(pos, end - pos, fmt)
+            if m is None:
+                break
+            tag_fmt = QTextCharFormat()
+            if self.show_tags:
+                tag_fmt.setForeground(QColor("#7f8fb0"))
+            else:                                   # спрятаны: остаётся тонкая метка, текст тега не мешает читать
+                tag_fmt.setForeground(QColor(0, 0, 0, 0))
+                tag_fmt.setFontPointSize(1)
+                tag_fmt.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
+                tag_fmt.setFontLetterSpacing(-1)
+            self.setFormat(m.start(), m.end() - m.start(), tag_fmt)
+            for name, value in _FMT.findall(m.group(0)):
+                v = value.strip()
+                if name == "r":
+                    flags = dict.fromkeys(flags, False)
+                    color = None
+                elif name in ("c", "1c"):
+                    color = richtext.ass_color(v) if v else None
+                elif name in flags:
+                    flags[name] = v not in ("", "0") if name != "b" else (v == "1" or (v.isdigit() and int(v) >= 600))
+            pos = m.end()
+        self.setCurrentBlockState(int(flags["b"]) | int(flags["i"]) << 1 | int(flags["u"]) << 2 | int(flags["s"]) << 3)
+
+
+class AssEdit(QPlainTextEdit):
+    """Текст строки .ass. Ж/К/Ч/З и цвет оборачивают выделенное тегами {\\i1}…{\\i0} и т. п."""
+
+    formatChanged = Signal()
+    KEYS = RichEdit.KEYS
+
+    def __init__(self, parent: QWidget | None = None, show_tags: bool = True) -> None:
+        super().__init__(parent)
+        self.busy = False
+        self.highlighter = AssHighlighter(self.document(), show_tags)
+        self.cursorPositionChanged.connect(self.formatChanged)
+
+    def set_show_tags(self, on: bool) -> None:
+        self.highlighter.show_tags = on
+        self.highlighter.rehighlight()
+
+    def set_markup(self, text: str) -> None:
+        self.setPlainText(text.replace("\\N", "\n"))
+        self.moveCursor(QTextCursor.MoveOperation.End)
+
+    def markup(self) -> str:
+        return self.toPlainText()
+
+    def state(self, key: str) -> bool:
+        cursor = self.textCursor()
+        before = self.toPlainText()[:cursor.selectionStart()]
+        on = False
+        for name, value in _FMT.findall("".join(_BLOCK.findall(before))):
+            if name == "r":
+                on = False
+            elif name == key:
+                on = value.strip() not in ("", "0")
+        return on
+
+    def _wrap(self, open_tag: str, close_tag: str) -> None:
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.WordUnderCursor)
+        text = cursor.selectedText()
+        cursor.insertText("{" + open_tag + "}" + text + "{" + close_tag + "}")
+        self.setTextCursor(cursor)
+        self.formatChanged.emit()
+
+    def toggle(self, key: str) -> None:
+        on = not self.state(key)
+        self._wrap(f"\\{key}{1 if on else 0}", f"\\{key}{0 if on else 1}")
+
+    def set_color(self, color: str | None) -> None:
+        if color:
+            c = color.lstrip("#")[:6]
+            self._wrap(f"\\1c&H{c[4:6]}{c[2:4]}{c[0:2]}&".upper().replace("\\1C", "\\1c"), "\\1c")
+
+    def clear_format(self) -> None:
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(_BLOCK.sub("", cursor.selectedText()))
+        self.formatChanged.emit()
+
+    def keyPressEvent(self, e) -> None:
+        key = RichEdit._format_key(self, e)
+        if key:
+            self.toggle(key)
+            return
+        super().keyPressEvent(e)
+
+    def event(self, e) -> bool:
+        if e.type() == e.Type.ShortcutOverride and RichEdit._format_key(self, e):
+            e.accept()
+            return True
+        return super().event(e)
+
+
+def tags_checkbox(edit: AssEdit, settings) -> QCheckBox:
+    box = QCheckBox("Теги")
+    box.setToolTip("Показывать теги ASS ({\\i1}, {\\pos(…)} …) в тексте. Выключено — видно только оформление.")
+    box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    box.setChecked(getattr(settings, "show_ass_tags", True))
+
+    def changed(on: bool) -> None:
+        settings.show_ass_tags = on
+        settings.save()
+        edit.set_show_tags(on)
+    box.toggled.connect(changed)
+    return box

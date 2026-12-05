@@ -105,12 +105,17 @@ class RichDelegate(QStyledItemDelegate):
     def __init__(self, settings, parent=None) -> None:
         super().__init__(parent)
         self.settings = settings
+        self.ass_mode = False
 
     def _doc(self, index, option) -> QTextDocument:
         doc = QTextDocument()
         doc.setDefaultFont(option.font)
         doc.setDocumentMargin(2)
-        doc.setHtml(to_html(index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or ""))
+        if self.ass_mode:
+            from html import escape
+            doc.setHtml(escape(index.data(Qt.ItemDataRole.DisplayRole) or "").replace("\n", "<br>"))
+        else:
+            doc.setHtml(to_html(index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or ""))
         doc.setTextWidth(max(10, option.rect.width() - 8))
         return doc
 
@@ -140,8 +145,8 @@ class RichDelegate(QStyledItemDelegate):
         return QSize(int(doc.idealWidth()) + 8, int(doc.size().height()) + 6)
 
     def createEditor(self, parent, option, index):
-        from .rich_edit import RichEdit
-        editor = RichEdit(parent)
+        from .rich_edit import AssEdit, RichEdit
+        editor = AssEdit(parent, self.settings.show_ass_tags) if self.ass_mode else RichEdit(parent)
         editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         editor.installEventFilter(self)
         return editor
@@ -153,7 +158,11 @@ class RichDelegate(QStyledItemDelegate):
     def setModelData(self, editor, model, index) -> None:
         text = editor.markup().strip()
         if text:
-            model.setData(index, plain(text), Qt.ItemDataRole.DisplayRole)
+            if self.ass_mode:
+                from .ass_mode import plain_text
+                model.setData(index, plain_text(text), Qt.ItemDataRole.DisplayRole)
+            else:
+                model.setData(index, plain(text), Qt.ItemDataRole.DisplayRole)
             model.setData(index, text, MARKUP)
 
     def updateEditorGeometry(self, editor, option, index) -> None:
@@ -295,6 +304,14 @@ class SubsPanel(QWidget):
         row.addWidget(self.own_box)
         row.addWidget(more)
         root.addLayout(row)
+        self._plain_widgets = [self.preset, self.own_box, more]
+        # режим ASS: стили .ass, поля строки, свойства и ключи — своя панель на месте обычного оформления
+        from .ass_panel import AssPanel
+        self.ass_panel = AssPanel(project, settings)
+        self.ass_panel.aboutToChange.connect(self.aboutToChange)
+        self.ass_panel.changed.connect(self.changed)
+        self.ass_panel.hide()
+        root.addWidget(self.ass_panel)
         # движение текста по ключевым кадрам
         keys = QHBoxLayout()
         self.key_add = QPushButton("◆ Ключ на этом кадре")
@@ -588,6 +605,10 @@ class SubsPanel(QWidget):
         self.sections["anim"].set_summary(" · ".join(motion) or "нет")
 
     def set_playhead(self, t: int) -> None:
+        if t != self.playhead and self.project.subs_mode == "ass":
+            self.playhead = t
+            self.ass_panel.set_target(self.current_sub(), t)
+            return
         if t != self.playhead:
             self.playhead = t
             sub = self.current_sub()
@@ -748,8 +769,22 @@ class SubsPanel(QWidget):
         self.settings.save()
 
     # ---------- список субтитров ----------
+    def _apply_mode(self) -> None:
+        ass = self.project.subs_mode == "ass"
+        if getattr(self, "_shown_mode", None) != ass:
+            self._shown_mode = ass
+            for w in self._plain_widgets:
+                w.setVisible(not ass)
+            for section in self.sections.values():
+                section.setVisible(not ass)
+            self.ass_panel.setVisible(ass)
+            self.table.itemDelegateForColumn(1).ass_mode = ass
+        if ass:
+            self.ass_panel.set_target(self.current_sub(), self.playhead)
+
     def reload(self) -> None:
         """Перечитывает всё из проекта. Вызывается после любой правки."""
+        self._apply_mode()
         self._loading = True
         selected = self.selected_id()
         subs = self.project.subs
@@ -771,8 +806,13 @@ class SubsPanel(QWidget):
                 time_item.setToolTip(f"{fmt_time(sub.start, millis=True)} — {fmt_time(sub.end, millis=True)}")
                 time_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
                 time_item.setData(Qt.ItemDataRole.UserRole, sub.id)
-                text_item = QTableWidgetItem(plain(sub.text))
-                text_item.setData(MARKUP, sub.text)          # с оформлением — его рисует и правит RichDelegate
+                if sub.ass is not None:                       # режим ASS: в списке текст без тегов, правка — с тегами
+                    from .ass_mode import plain_text
+                    text_item = QTableWidgetItem(plain_text(sub.text))
+                    text_item.setData(MARKUP, sub.text)
+                else:
+                    text_item = QTableWidgetItem(plain(sub.text))
+                    text_item.setData(MARKUP, sub.text)      # с оформлением — его рисует и правит RichDelegate
                 if sub.source:
                     text_item.setToolTip("Оригинал: " + sub.source)
                 self.table.setItem(r, 0, time_item)
@@ -803,6 +843,10 @@ class SubsPanel(QWidget):
         self.current_time.setText(f"{fmt_time(sub.start, millis=True)} – {fmt_time(sub.end, millis=True)}")
 
     def _show_target_style(self) -> None:
+        if self.project.subs_mode == "ass":
+            self._show_current()
+            self.ass_panel.set_target(self.current_sub(), self.playhead)
+            return
         self._show_current()
         was, self._loading = self._loading, True
         self._load_style()

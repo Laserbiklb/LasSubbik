@@ -3,3 +3,4 @@
 *.ico binary
 *.bat text eol=crlf
 *.ttf binary
+*.dll binary

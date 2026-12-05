@@ -12,7 +12,7 @@ import sys
 
 import numpy as np
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -188,6 +188,16 @@ class MainWindow(QMainWindow):
         self.wm_item.on_edit = self._wm_drag
         self.wm_item.on_release = self._sub_drag_end
         self.view.scene().addItem(self.wm_item)
+        # режим ASS: субтитры рисует libass — со всеми тегами, как в плеерах
+        from .ass_view import AssLayer
+        self.ass_layer = AssLayer(self.project)
+        self.ass_layer.setZValue(100)
+        self.ass_layer.setVisible(False)
+        self.ass_layer.on_press = self._ass_press
+        self.ass_layer.on_move = self._ass_move
+        self.ass_layer.on_release = self._ass_release
+        self.ass_layer.on_double = lambda sub: self.edit_sub_text(None, sub)
+        self.view.scene().addItem(self.ass_layer)
 
         self._build_actions()
         self._build_layout()
@@ -324,7 +334,13 @@ class MainWindow(QMainWindow):
         file_btn.setObjectName("flatButton")
         file_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         file_menu = QMenu(file_btn)
-        for act in (self.act_import, None, self.act_open, self.act_save, self.act_save_as, None, self.act_bg, self.act_hardware,
+        self.act_ass_mode = QAction("Субтитры в режиме ASS (libass)", self)
+        self.act_ass_mode.setCheckable(True)
+        self.act_ass_mode.setToolTip("Вкладка «Субтитры» работает с настоящим .ass: стили по имени, все теги, показ и рендер через libass. "
+                                     "Настройка этого проекта.")
+        self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
+        for act in (self.act_import, None, self.act_open, self.act_save, self.act_save_as, None, self.act_ass_mode, None,
+                    self.act_bg, self.act_hardware,
                     self.act_report, None, self.act_update):
             file_menu.addSeparator() if act is None else file_menu.addAction(act)
         file_btn.setMenu(file_menu)
@@ -723,7 +739,9 @@ class MainWindow(QMainWindow):
         self.view.set_hint(EMPTY_HINT if self.project.is_empty else "")
         self._update_start()
         self.bg.poke()                           # что-то могло измениться — фоновый рендер проверит свои куски
-        layers = self.sub_items + [self.wm_item, self.mask_layer, self.draw_layer]
+        layers = self.sub_items + [self.wm_item, self.mask_layer, self.draw_layer, self.ass_layer]
+        self.ass_layer.refresh()
+        self.act_ass_mode.setChecked(self.project.subs_mode == "ass")
         for item in layers:
             item.prepareGeometryChange()
         self.view.set_frame_size(self.project.width, self.project.height)
@@ -765,6 +783,10 @@ class MainWindow(QMainWindow):
 
     def _show_sub_at(self, t: int) -> None:
         subs = self.project.subs_at(t)
+        if self.project.subs_mode == "ass":                 # субтитры рисует libass; наши слои пустые
+            self.ass_layer.selected_id = self.timeline.selected
+            self.ass_layer.set_time(t)
+            subs = []
         for i, sub in enumerate(subs):
             item = self._sub_layer(i)
             item.sub = sub
@@ -871,19 +893,27 @@ class MainWindow(QMainWindow):
         self.open_project(path)
 
     # ---------- правка текста прямо на видео ----------
-    def edit_sub_text(self, item: SubtitleItem) -> None:
-        sub = item.sub
+    def edit_sub_text(self, item: SubtitleItem | None, sub=None) -> None:
+        sub = sub if sub is not None else (item.sub if item is not None else None)
         if sub is None or self.view.draw_tool:
             return
         self._finish_text_edit(save=True)
         self.transport.pause()
         self.timeline.select(sub.id)
-        rect = self.view.mapFromScene(item.text_rect).boundingRect().adjusted(-24, -14, 24, 14)
-        from .rich_edit import FormatBar, RichEdit
-        editor = RichEdit(self.view.viewport())
+        from .rich_edit import AssEdit, FormatBar, RichEdit, tags_checkbox
+        if sub.ass is not None:                       # режим ASS: место строки знает libass, текст — с тегами
+            box = self.ass_layer._box_of(sub.id) or QRectF(self.project.width * 0.3, self.project.height * 0.8,
+                                                         self.project.width * 0.4, self.project.height * 0.08)
+            rect = self.view.mapFromScene(box).boundingRect().adjusted(-24, -14, 24, 14)
+            editor = AssEdit(self.view.viewport(), self.settings.show_ass_tags)
+        else:
+            rect = self.view.mapFromScene(item.text_rect).boundingRect().adjusted(-24, -14, 24, 14)
+            editor = RichEdit(self.view.viewport())
         editor.setObjectName("textEditor")
         editor.set_markup(sub.text)
         bar = FormatBar(editor, self.settings, self.view.viewport())      # Ж К Ч З и цвет — для выделенных слов
+        if sub.ass is not None:
+            bar.layout().addWidget(tags_checkbox(editor, self.settings))
         bar.adjustSize()
         width, height = max(320, rect.width()), max(74, rect.height())
         x = max(4, min(self.view.viewport().width() - width - 4, rect.center().x() - width // 2))
@@ -2043,6 +2073,9 @@ class MainWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, "Загрузить субтитры", "", f"Субтитры ({mask});;Все файлы (*)")
         if not path:
             return
+        if path.lower().endswith((".ass", ".ssa")) and (self.project.subs_mode == "ass" or not self.project.subs):
+            if self._import_ass_mode(path):           # .ass в пустой проект (или проект в режиме ASS) — как есть, через libass
+                return
         styled = None
         try:
             if path.lower().endswith((".ass", ".ssa")):      # ASS: вместе с оформлением
@@ -2110,6 +2143,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Загружено реплик: {len(new)}{extra}" + (" — с оформлением файла" if keep_look else ""), 6000)
             return
         new = [Sub(start, end - start, text) for start, end, text in cues]
+        if self.project.subs_mode == "ass":               # в режиме ASS курсив и цвет слов — тегами, стиль — Default
+            for sub in new:
+                sub.text = richtext.to_ass(sub.text, {}).replace("\\N", "\n")
+                sub.ass = {"style": "Default", "layer": 0, "name": "", "marginl": 0, "marginr": 0, "marginv": 0,
+                           "effect": "", "over": {}}
         for a, b in zip(new, new[1:]):          # реплики одного файла не должны наезжать друг на друга
             a.duration = max(100, min(a.duration, b.start - a.start)) if b.start > a.start else a.duration
         if on_top:
@@ -2121,12 +2159,111 @@ class MainWindow(QMainWindow):
         self.timeline.zoom_to_fit()
         self.statusBar().showMessage(f"Загружено реплик: {len(cues)}", 5000)
 
+    # ---------- режим ASS ----------
+    def _import_ass_mode(self, path: str) -> bool:
+        """Загрузка .ass в режиме ASS. False — libass недоступна, файл грузится обычным способом."""
+        from . import ass_mode, libass
+        from .subs_io import read_text
+        ok, why = libass.available()
+        if not ok:
+            if self.project.subs_mode == "ass":
+                QMessageBox.warning(self, APP_NAME, "Не загрузилась библиотека libass.\n\n" + why)
+                return True
+            self.toast("libass не загрузилась — файл .ass открыт в обычном режиме.")
+            return False
+        try:
+            text = read_text(path)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Не удалось прочитать файл:\n{exc}")
+            return True
+        on_top = False
+        if self.project.subs:
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setText("В проекте уже есть субтитры.")
+            replace_btn = box.addButton("Заменить", QMessageBox.ButtonRole.AcceptRole)
+            top_btn = box.addButton("Добавить поверх", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is top_btn:
+                on_top = True
+            elif box.clickedButton() is not replace_btn:
+                return True
+        self.transport.pause()
+        self._push_undo()
+        count = ass_mode.load_into(self.project, text, on_top)
+        self._project_changed()
+        self.timeline.zoom_to_fit()
+        self.statusBar().showMessage(f"Загружено строк: {count} — режим ASS, показывает libass", 6000)
+        QTimer.singleShot(300, self._check_ass_fonts)
+        return True
+
+    def _check_ass_fonts(self) -> None:
+        """Шрифтов из файла нет на компьютере — libass молча подставила бы другие. Говорим какие."""
+        r = self.ass_layer.renderer()
+        if r is None:
+            return
+        wanted = {n.lower(): n for n in __import__("lassubbik.ass_mode", fromlist=["x"]).used_fonts(self.project)}
+        del r
+        from . import ass_mode
+        probe = __import__("lassubbik.libass", fromlist=["x"]).AssRenderer()
+        probe.set_script(ass_mode.build_script(self.project))
+        missing = sorted({wanted[k] for k in wanted if k in {s.lower() for s in probe.missing_fonts([sub.start + 1 for sub in self.project.subs][:400])}})
+        probe.close()
+        if missing:
+            self.toast("Нет шрифтов: " + ", ".join(missing) + ". Вместо них подставлены похожие — "
+                       "поставьте эти шрифты или выберите другие в стилях.")
+
+    # (служебное)
+    def toggle_ass_mode(self) -> None:
+        from . import ass_mode, libass
+        self.act_ass_mode.setChecked(self.project.subs_mode == "ass")
+        self.transport.pause()
+        self._finish_text_edit(save=True)
+        if self.project.subs_mode != "ass":
+            ok, why = libass.available()
+            if not ok:
+                QMessageBox.warning(self, APP_NAME, "Режим ASS не включить: не загрузилась библиотека libass.\n\n" + why)
+                return
+            self._push_undo()
+            ass_mode.to_ass(self.project)
+            self.toast("Режим ASS: субтитры показывает и вшивает libass, все теги .ass работают.")
+        else:
+            lost = ass_mode.lossy_features(self.project)
+            if lost and not self._ask("В обычном режиме пропадёт:\n\n• " + "\n• ".join(lost) +
+                                      "\n\nПереключить всё равно? (Отменить можно через Ctrl+Z.)", yes="Переключить", no="Отмена"):
+                return
+            self._push_undo()
+            ass_mode.to_plain(self.project)
+            self.toast("Обычный режим субтитров.")
+        self._project_changed()
+
+    def _ass_press(self, sub) -> None:
+        self.transport.pause()
+        self._push_undo()
+        self.timeline.select(sub.id)
+
+    def _ass_move(self, sub, pos) -> None:
+        from . import ass_mode
+        ass_mode.set_value(self.project, sub, self.transport.shown_t - sub.start, "pos", pos)
+        self.ass_layer.refresh()
+
+    def _ass_release(self, sub, moved: bool) -> None:
+        if moved:
+            self.dirty = True
+            self._refresh_ui()
+
     def export_ass(self) -> None:
         """Субтитры отдельным файлом .ass — с нашим оформлением, плееры на libass покажут их почти как в ролике."""
         if not self.project.subs:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Сохранить субтитры", "субтитры.ass", "Субтитры ASS (*.ass)")
-        if path:
+        if path and self.project.subs_mode == "ass":          # режим ASS: сам скрипт, ключи — тегами
+            from .ass_mode import build_script
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write(build_script(self.project))
+            self.statusBar().showMessage("Субтитры сохранены в .ass", 3000)
+        elif path:
             from .ass import write_ass
             with open(path, "w", encoding="utf-8-sig") as f:
                 f.write(write_ass(self.project.subs, self.project.style_for, self.project.width or 1920,
