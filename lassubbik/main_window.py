@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
         self.view.contextRequested.connect(self._view_menu)
         self._text_editor: QPlainTextEdit | None = None
         self.toast_box = Toast(self)
+        self.toast_box.corner = self.settings.toast_pos   # где появляются сообщения (меню «Файл»)
         self.start = StartScreen(self)           # стартовый экран: виден, пока проект пуст
         self.start.filesDropped.connect(self._open_paths)
         self.start.chooseFiles.connect(self.import_dialog)
@@ -401,8 +402,16 @@ class MainWindow(QMainWindow):
             menu_save.setText("Сохранять без вопроса\t" + ("вкл" if self.settings.always_save else "выкл"))
         file_menu.aboutToShow.connect(show_states)
         show_states()
+        # где показывать сообщения внутри окна — четыре угла или посередине
+        toast_menu = QMenu("Где показывать сообщения", file_menu)
+        places = {"tl": "Слева сверху", "tr": "Справа сверху", "bl": "Слева снизу", "br": "Справа снизу", "c": "Посередине окна"}
+        for key, text in places.items():
+            act = toast_menu.addAction(text, lambda k=key: self._set_toast_pos(k))
+            act.setCheckable(True)
+            act.setData(key)
+        toast_menu.aboutToShow.connect(lambda: [a.setChecked(a.data() == self.settings.toast_pos) for a in toast_menu.actions()])
         groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
-                  (menu_ass, menu_bg, menu_save),
+                  (menu_ass, menu_bg, menu_save, toast_menu.menuAction()),
                   (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
         for n, acts in enumerate(groups):
             if n:
@@ -984,6 +993,12 @@ class MainWindow(QMainWindow):
             self._update_masks()
 
     # ---------- уведомления ----------
+    def _set_toast_pos(self, key: str) -> None:
+        self.settings.toast_pos = key
+        self.settings.save()
+        self.toast_box.corner = key
+        self.toast("Сообщения будут появляться здесь.")
+
     def toast(self, text: str) -> None:
         """Короткое сообщение в углу окна вместо окна, которое нужно закрывать."""
         self.toast_box.show_text(text)

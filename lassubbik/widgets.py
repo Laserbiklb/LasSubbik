@@ -481,10 +481,16 @@ class Toast(QLabel):
             self._tick.stop()
             self.hide()
 
+    corner = "br"        # где показывать: br, bl, tr, tl — углы, c — посередине окна
+
     def place(self) -> None:
         parent = self.parentWidget()
-        if parent is not None:
-            self.move(parent.width() - self.width() - 18, parent.height() - self.height() - 44)
+        if parent is None:
+            return
+        pw, ph, w, h = parent.width(), parent.height(), self.width(), self.height()
+        x = {"l": 18, "r": pw - w - 18}.get(self.corner[1:2], (pw - w) // 2)
+        y = {"t": 74, "b": ph - h - 44}.get(self.corner[:1], (ph - h) // 2)    # сверху — под верхней полосой окна
+        self.move(x, y)
 
     def mousePressEvent(self, e) -> None:
         if self._action is not None:             # щелчок по ссылке обработает QLabel
