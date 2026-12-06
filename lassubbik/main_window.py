@@ -28,7 +28,7 @@ from .asr import transcribe_best
 from . import torch_cuda
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
 from .media import VIDEO_EXT, is_video, probe_files
-from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, VAD, VIT, fmt_size, missing_size, prepare
+from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, SAM2V, VAD, VIT, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport
 from .proxy import build_proxies, missing as missing_proxies
 from .project import Clip, Drawing, Mask, Project, Sub, fmt_time
@@ -2076,11 +2076,13 @@ class MainWindow(QMainWindow):
         box = mask.box_at(t)
         mode = self.settings.track_mode
         job = {"mask": mask.id, "from": t_from, "to": t_to, "offset": to_src, "box": box, "backward": backward}
-        if mode == "shape":                     # форму ищет нейросеть: модель скачивается один раз
+        if mode == "shape":                     # SAM 2 в режиме видео: помнит объект и узнаёт его, даже если он мнётся
+            from .sam_video import track_best
+
             def run() -> None:
-                self.tasks.run("Форма объекта", track_shape, clip.path, t_from + to_src, t_to + to_src, box, backward,
+                self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward,
                                on_done=lambda result: self._tracked(job, result))
-            self._with_models([SAM2], run)
+            self._with_models([SAM2V], run)
             return
         def run_points() -> None:
             self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,

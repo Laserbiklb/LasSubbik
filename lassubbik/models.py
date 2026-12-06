@@ -68,6 +68,11 @@ OCR = ModelSpec(
     (("PP-OCRv4/en_PP-OCRv3_det_infer.onnx", 2_423_224), ("PP-OCRv3/en_PP-OCRv3_rec_infer.onnx", 8_967_018)),
 )
 
+SAM2V = ModelSpec(
+    "Слежение по форме объекта — SAM 2 (видео)", "sam2-video", "facebook/sam2.1-hiera-tiny",
+    (("config.json", 5_695), ("preprocessor_config.json", 683), ("processor_config.json", 95),
+     ("video_preprocessor_config.json", 705), ("model.safetensors", 155_908_064)),
+)
 VIT = ModelSpec(
     "Слежение за быстрым объектом — VitTrack", "vittrack", "opencv/object_tracking_vittrack",
     (("object_tracking_vittrack_2023sep.onnx", 714_726),),

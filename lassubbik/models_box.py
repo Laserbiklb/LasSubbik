@@ -13,13 +13,14 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import gpu_runtime, torch_cuda
-from .models import ALIGN, ASR, LAMA, OCR, SAM2, VAD, VIT, fmt_size
+from .models import ALIGN, ASR, LAMA, OCR, SAM2, SAM2V, VAD, VIT, fmt_size
 from .offline_mt import GEMMA, HY_BIG, HY_SMALL
 
 # (название, модели)
 GROUPS = (("Автосубтитры (Qwen3-ASR)", (ASR, ALIGN, VAD)),
           ("Умная заливка (LaMa)", (LAMA,)),
           ("Маска по объекту (SAM 2)", (SAM2,)),
+          ("Слежение по форме (SAM 2 видео)", (SAM2V,)),
           ("Слежение за быстрым объектом (VitTrack)", (VIT,)),
           ("Чтение текста (PP-OCR)", (OCR,)),
           ("Перевод: Hy-MT2 1.8B", (HY_SMALL,)),

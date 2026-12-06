@@ -128,15 +128,24 @@ def _log(text: str) -> None:
 
 def transcribe(report, clips) -> list[dict]:
     """Автосубтитры в отдельном процессе с torch для CUDA; его прогресс идёт в report."""
+    return _run(report, ["-m", "lassubbik.asr_worker"], [list(c) for c in clips])
+
+
+def run(report, module: str, func: str, args: list):
+    """Любая задача на torch с CUDA в отдельном процессе (torch_worker.py)."""
+    return _run(report, ["-m", "lassubbik.torch_worker", module, func], args)
+
+
+def _run(report, argv: list, payload):
     from .tasks import Cancelled
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([DIR, APP_DIR, env.get("PYTHONPATH", "")])
     env["PYTHONIOENCODING"] = "utf-8"
     with open(LOG, "ab") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "lassubbik.asr_worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = subprocess.Popen([sys.executable, *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=log, env=env, cwd=APP_DIR, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            proc.stdin.write(json.dumps([list(c) for c in clips]).encode("utf-8"))
+            proc.stdin.write(json.dumps(payload).encode("utf-8"))
             proc.stdin.close()
             error = "помощник закрылся без ответа"
             for raw in proc.stdout:
