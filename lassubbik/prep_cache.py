@@ -53,8 +53,32 @@ def part_of(data: dict, kinds: tuple[str, ...], with_files: bool = False) -> dic
     return out
 
 
+VERSION = "2"                  # меняется, когда меняется формат подготовленных файлов: старое удаляется целиком
+_checked = False
+
+
+def check_version() -> None:
+    """Подготовка прежних версий (несжатые PNG по 17 МБ) — удаляем один раз."""
+    global _checked
+    if _checked:
+        return
+    _checked = True
+    mark = os.path.join(ROOT, "version.txt")
+    try:
+        with open(mark, encoding="utf-8") as f:
+            if f.read().strip() == VERSION:
+                return
+    except OSError:
+        pass
+    shutil.rmtree(ROOT, ignore_errors=True)
+    os.makedirs(ROOT, exist_ok=True)
+    with open(mark, "w", encoding="utf-8") as f:
+        f.write(VERSION)
+
+
 def get_or_build(kind: str, key_obj, build):
     """build(папка) → результат (то, что умеет JSON). Возвращает (результат, взят ли готовым)."""
+    check_version()
     name = fingerprint(key_obj)
     folder = os.path.join(ROOT, kind, name)
     done = os.path.join(folder, "done.json")

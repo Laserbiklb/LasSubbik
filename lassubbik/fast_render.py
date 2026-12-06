@@ -110,6 +110,9 @@ def _on_grid(points, grid: FrameGrid, duration: int) -> list[int]:
 # Картинки в списке читаются демуксером изображений, у которого время по умолчанию идёт шагами 1/25 с:
 # при 60 кадр/с смена субтитра или маски уезжала на кадр. С этой строкой время — в миллисекундах.
 _PRECISE = "option framerate 1000\n"
+# Качество 100 у PNG в Qt — это «без сжатия»: картинка надписи 4K весила 17 МБ, маски — гигабайты в кэше.
+# 80 — лёгкое сжатие: файл в сотни раз меньше, а сохраняется даже быстрее. Картинка та же, PNG сжимает без потерь.
+PNG_QUALITY = 80
 # Размытая заплатка маски получается из того же кадра и несёт ровно его время. Наложение (overlay) при равном времени
 # берёт ПРЕДЫДУЩУЮ заплатку — размытие опаздывало на кадр. Сдвигаем заплатку на микросекунду раньше кадра.
 EARLIER = "settb=1/1000000,setpts=PTS-1"
@@ -196,7 +199,7 @@ def build_mask_layers(report, project: Project, duration: int, width: int, heigh
             if key not in files:
                 alpha = group_alpha(now, width, height, (x0, y0, x1, y1)) if now else np.zeros((h, w), dtype=np.uint8)
                 files[key] = os.path.join(folder, f"mask_{g}_{len(files):05d}.png")
-                QImage(alpha.data, w, h, w, QImage.Format.Format_Grayscale8).save(files[key], "PNG", 100)
+                QImage(alpha.data, w, h, w, QImage.Format.Format_Grayscale8).save(files[key], "PNG", PNG_QUALITY)
             if merged and merged[-1][2] == key:
                 merged[-1][1] = b
             else:
@@ -207,7 +210,7 @@ def build_mask_layers(report, project: Project, duration: int, width: int, heigh
             if lead_ms > 0:                                 # кадр обложки маски не трогают
                 if () not in files:
                     files[()] = os.path.join(folder, f"mask_{g}_empty.png")
-                    QImage(np.zeros((h, w), dtype=np.uint8).data, w, h, w, QImage.Format.Format_Grayscale8).save(files[()], "PNG", 100)
+                    QImage(np.zeros((h, w), dtype=np.uint8).data, w, h, w, QImage.Format.Format_Grayscale8).save(files[()], "PNG", PNG_QUALITY)
                 f.write(f"file '{_quote(files[()])}'\n{_PRECISE}duration {lead_ms / 1000.0:.6f}\n")
             for a, b, key in merged:
                 f.write(f"file '{_quote(files[key])}'\n{_PRECISE}duration {_seconds(grid, a, b)}\n")
@@ -517,6 +520,7 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
     import numpy as np
 
     from . import prep_cache
+    prep_cache.check_version()
     store = os.path.join(prep_cache.ROOT, "subs")
     if cache:
         os.makedirs(store, exist_ok=True)
@@ -583,7 +587,7 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
     blank = QImage(w, h, QImage.Format.Format_ARGB32)
     blank.fill(0)
     files[()] = os.path.join(folder, "blank.png")
-    blank.save(files[()], "PNG", 100)
+    blank.save(files[()], "PNG", PNG_QUALITY)
     for i, (key, box) in enumerate(bboxes.items()):
         if not box:
             continue
@@ -603,7 +607,7 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
         if key not in images:
             keep(key, draw(key, items_of[key]))
         if cache and not os.path.exists(own):
-            images[key].convertToFormat(QImage.Format.Format_ARGB32).save(own + ".tmp.png", "PNG", 100)
+            images[key].convertToFormat(QImage.Format.Format_ARGB32).save(own + ".tmp.png", "PNG", PNG_QUALITY)
             os.replace(own + ".tmp.png", own)
         canvas = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
         canvas.fill(0)
@@ -611,7 +615,7 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
         painter.drawImage(box[0] - x0, box[1] - y0, images.pop(key))
         painter.end()
         part = files[key] + ".tmp.png"
-        canvas.convertToFormat(QImage.Format.Format_ARGB32).save(part, "PNG", 100)
+        canvas.convertToFormat(QImage.Format.Format_ARGB32).save(part, "PNG", PNG_QUALITY)
         os.replace(part, files[key])
     if cache:
         _trim_store(store)
