@@ -1,4 +1,7 @@
-"""Поиск вшитых в картинку субтитров: находим строки текста в кадре и читаем их (английский). Работает на процессоре."""
+"""Поиск вшитых в картинку субтитров: находим строки текста в кадре и читаем их (английский).
+
+Считает процессор или видеокарта (отдельный процесс ocr_worker.py с onnxruntime для CUDA или DirectML) —
+что на этом компьютере быстрее, программа замеряет сама и запоминает."""
 from __future__ import annotations
 
 import difflib
@@ -16,11 +19,17 @@ _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
+PROVIDERS: list = ["CPUExecutionProvider"]     # в процессе-помощнике заменяется на видеокарту
+FIRST = "CPUExecutionProvider"
+
+
 class Ocr:
     def __init__(self) -> None:
         import onnxruntime as ort
-        self.det = ort.InferenceSession(OCR.path(OCR.files[0][0]), providers=["CPUExecutionProvider"])
-        self.rec = ort.InferenceSession(OCR.path(OCR.files[1][0]), providers=["CPUExecutionProvider"])
+        self.det = ort.InferenceSession(OCR.path(OCR.files[0][0]), providers=PROVIDERS)
+        self.rec = ort.InferenceSession(OCR.path(OCR.files[1][0]), providers=PROVIDERS)
+        if FIRST not in self.det.get_providers():
+            raise RuntimeError(f"{FIRST} не завёлся")
         chars = self.rec.get_modelmeta().custom_metadata_map["character"].split("\n")
         while chars and chars[-1] == "":
             chars.pop()
@@ -159,7 +168,7 @@ def find_hardsubs(report: Reporter, path: str, src_from: int, src_to: int, regio
         frames = _Frames(container, height)
         for n, f in enumerate(found):
             report(99, f"Уточняю кадры надписей · {n + 1} из {len(found)}")
-            text = max(set(f["texts"]), key=f["texts"].count)    # тот вариант, что читался чаще всего
+            text = max(dict.fromkeys(f["texts"]), key=f["texts"].count)    # тот вариант, что читался чаще всего (при равенстве — первый)
             item = {"text": text, "box": f["box"]}
             item.update(_refine(ocr, frames, f, src_from, src_to, report))
             out.append(item)
@@ -359,3 +368,131 @@ def read_region(report: Reporter, path: str, src_ms: int, region: list) -> dict:
     rw, rh = (x1 - x0) / w, (y1 - y0) / h
     box = [x0 / w + bx0 * rw, y0 / h + by0 * rh, x0 / w + bx1 * rw, y0 / h + by1 * rh]
     return {"text": "\n".join(i["text"] for i in blocks), "box": box}
+
+
+# ---------- процессор или видеокарта ----------
+_gpu_failed: set[str] = set()
+
+
+def _speeds() -> dict:
+    from . import hardware
+    return dict(hardware._load().get("ocr_speed", {}))
+
+
+def _note_speed(device: str, value: float) -> None:
+    """value — секунд видео в секунду работы (0 — не завелось). Среднее по последним замерам."""
+    from . import hardware
+    with hardware._lock:
+        data = hardware._load()
+        stats = data.setdefault("ocr_speed", {})
+        old = stats.get(device)
+        count = min(int(old[1]), 9) if old and old[0] > 0 and value > 0 else 0
+        stats[device] = [round(value if not count else (old[0] * count + value) / (count + 1), 3), count + 1]
+        hardware._save(data)
+
+
+def _gpu_kind() -> str:
+    from . import gpu_runtime
+    if not gpu_runtime.supported():
+        return ""
+    if gpu_runtime.cuda_ready() and "cuda" not in _gpu_failed:
+        return "cuda"
+    if gpu_runtime.dml_ready() and "dml" not in _gpu_failed:
+        return "dml"
+    return ""
+
+
+def choose_device() -> str:
+    """"cuda", "dml" или "cpu". Незамеренную видеокарту пробуем; потом один раз меряем процессор и берём быстрого."""
+    kind = _gpu_kind()
+    if not kind:
+        return "cpu"
+    speeds = _speeds()
+    gpu, cpu = speeds.get(kind), speeds.get("cpu")
+    if gpu is not None and gpu[0] <= 0:
+        return "cpu"                       # видеокарта уже не завелась
+    if gpu is None:
+        return kind
+    if cpu is None:
+        return "cpu"
+    return kind if gpu[0] >= cpu[0] else "cpu"
+
+
+def find_best(report: Reporter, jobs: list[tuple], region: list) -> list[dict]:
+    """Фоновая задача: find_all на том, что быстрее, — процессоре или видеокарте. Замер запоминается."""
+    import time
+
+    from .tasks import Cancelled
+    total = sum(max(0, b - a) for _p, a, b, _s in jobs) / 1000.0
+    device = choose_device()
+    started = time.time()
+    if device != "cpu":
+        try:
+            out = _find_on_gpu(report, device, jobs, region)
+            if total >= 20:                                  # короткий отрывок почти весь — загрузка сети, не мерим
+                _note_speed(device, total / max(0.1, time.time() - started))
+            return out
+        except Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 — видеокарта не справилась: считаем процессором
+            _gpu_failed.add(device)
+            _note_speed(device, 0)
+            from . import gpu_runtime
+            try:
+                with open(gpu_runtime.LOG, "a", encoding="utf-8") as f:
+                    f.write(f"OCR on {device} failed, CPU used: {exc}\n")
+            except OSError:
+                pass
+            started = time.time()
+    out = find_all(report, jobs, region)
+    if total >= 20 and _gpu_kind():                         # мерим процессор, только если есть с чем сравнивать
+        _note_speed("cpu", total / max(0.1, time.time() - started))
+    return out
+
+
+def _find_on_gpu(report: Reporter, kind: str, jobs: list[tuple], region: list) -> list[dict]:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    from . import gpu_runtime
+    from .paths import APP_DIR
+    from .tasks import Cancelled
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([gpu_runtime.CUDA_DIR if kind == "cuda" else gpu_runtime.DML_DIR, APP_DIR,
+                                         env.get("PYTHONPATH", "")])
+    env["PYTHONIOENCODING"] = "utf-8"
+    name = "видеокарта"
+    with open(gpu_runtime.LOG, "ab") as log:
+        proc = subprocess.Popen([sys.executable, "-m", "lassubbik.ocr_worker", kind], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=log, env=env, cwd=APP_DIR,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            proc.stdin.write(json.dumps({"jobs": [list(j) for j in jobs], "region": region}).encode("utf-8"))
+            proc.stdin.close()
+            error = "помощник закрылся без ответа"
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                try:
+                    report.check()
+                except Cancelled:
+                    proc.kill()
+                    raise
+                if line.startswith("P "):
+                    parts = line.split(" ", 2)
+                    report(int(parts[1]), (parts[2] if len(parts) > 2 else "") + " · " + name)
+                elif line.startswith("R "):
+                    proc.wait(30)
+                    items = json.loads(line[2:])
+                    for item in items:
+                        if item.get("keys"):
+                            item["keys"] = [(ms, box) for ms, box in item["keys"]]
+                    return items
+                elif line.startswith("E "):
+                    error = line[2:]
+            proc.wait(30)
+            raise RuntimeError(error)
+        finally:
+            if proc.poll() is None:
+                proc.kill()

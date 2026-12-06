@@ -41,7 +41,7 @@ from .inpaint import SmartPreview, preview_key
 from .mask_items import MaskLayer
 from .masks import preview_patches
 from .masks_panel import MasksPanel
-from .ocr import find_all, read_region
+from .ocr import find_best, read_region
 from .tracker import simplify, track, track_shape
 from .fast_render import FFMPEG_SIZE, download_ffmpeg, find_ffmpeg
 from .paths import APP_DIR, AUTOSAVE_PATH
@@ -1649,7 +1649,7 @@ class MainWindow(QMainWindow):
             return
         region = region or ([0.0, 0.5, 1.0, 1.0] if where == "bottom" else [0.0, 0.0, 1.0, 1.0])
         jobs = [(c.path, c.src_in, c.src_in + c.duration, c.start - c.src_in) for c in clips]
-        self._with_models([OCR], lambda: self.tasks.run("Поиск вшитых субтитров", find_all, jobs, region,
+        self._with_models([OCR], lambda: self.tasks.run("Поиск вшитых субтитров", find_best, jobs, region,
                                                          on_done=self._hardsubs_found))
 
     def _hardsubs_found(self, items: list[dict]) -> None:
