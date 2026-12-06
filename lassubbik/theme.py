@@ -171,6 +171,10 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #dangerLink { background: transparent; border: none; color: #ff8b8f; padding: 2px 4px; }
 #dangerLink:hover { color: #ffffff; background: transparent; }
 #deviceChip { background: #1d3326; color: #c9f0d8; border-radius: 6px; padding: 6px 9px; }
+#dlChip { background: #23324f; color: #cfe0ff; border: none; border-radius: 8px; padding: 1px 9px; }
+#dlChip:hover { background: #2c3e62; }
+#dlChip[ready="true"] { background: #1d3326; color: #8fe0b0; }
+#dlChip[ready="true"]:hover { background: #24402f; }
 #gpuChip { background: #1d3326; color: #8fe0b0; border-radius: 8px; padding: 1px 8px; }
 #statusProgress { background: #33333c; border: none; border-radius: 3px; }
 #statusProgress::chunk { background: #36b37e; border-radius: 3px; }

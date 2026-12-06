@@ -174,3 +174,83 @@ class TaskRunner(QObject):
         if th:
             th.deleteLater()
         self._next()
+
+
+class Downloads(QObject):
+    """Загрузки в фоне: окно не закрывается заслонкой, программой можно пользоваться.
+
+    Качают по одной, по очереди. Прогресс — в строке состояния (сигнал changed).
+    then — (подпись, действие): что предложить сделать, когда скачалось (например, «Запустить слежение»).
+    """
+
+    changed = Signal()
+    ready = Signal(str, str, object)          # заголовок, подпись действия, действие — скачалось, можно продолжать
+
+    def __init__(self, parent: QObject, on_error: Callable[[str, str], None]) -> None:
+        super().__init__(parent)
+        self.on_error = on_error
+        self.queue: deque = deque()
+        self.thread: _TaskThread | None = None
+        self.title = ""
+        self.percent = 0
+        self.detail = ""
+        self.cancelling = False
+
+    @property
+    def busy(self) -> bool:
+        return self.thread is not None
+
+    def titles(self) -> list[str]:
+        return ([self.title] if self.busy else []) + [item[0] for item in self.queue]
+
+    def run(self, title: str, fn: Callable, *args, on_done: Callable | None = None, then=None) -> None:
+        self.queue.append((title, fn, args, on_done, then))
+        if not self.busy:
+            self._next()
+        else:
+            self.changed.emit()
+
+    def cancel(self) -> None:
+        self.queue.clear()
+        if self.thread:
+            self.cancelling = True
+            self.thread.cancel_event.set()
+        self.changed.emit()
+
+    def wait(self, ms: int) -> None:
+        if self.thread:
+            self.thread.wait(ms)
+
+    def _progress(self, percent: int, detail: str) -> None:
+        self.percent, self.detail = max(0, min(100, int(percent))), detail
+        self.changed.emit()
+
+    def _next(self) -> None:
+        self.cancelling = False
+        if not self.queue:
+            self.title, self.percent, self.detail = "", 0, ""
+            self.changed.emit()
+            return
+        title, fn, args, on_done, then = self.queue.popleft()
+        self.title, self.percent, self.detail = title, 0, ""
+        th = _TaskThread(fn, args)
+        self.thread = th
+        th.progress.connect(self._progress)
+
+        def finished_ok(result, on_done=on_done, then=then, title=title) -> None:
+            if on_done:
+                on_done(result)
+            if then:
+                self.ready.emit(title, then[0], then[1])
+
+        th.result.connect(finished_ok)
+        th.error.connect(lambda msg, t=title: self.on_error(t, msg))
+        th.finished.connect(self._finished)
+        th.start()
+        self.changed.emit()
+
+    def _finished(self) -> None:
+        th, self.thread = self.thread, None
+        if th:
+            th.deleteLater()
+        self._next()

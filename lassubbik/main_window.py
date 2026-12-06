@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -208,6 +208,9 @@ class MainWindow(QMainWindow):
         self.ass_layer.on_double = lambda sub: self.edit_sub_text(None, sub)
         self.view.scene().addItem(self.ass_layer)
 
+        from .tasks import Downloads
+        self.downloads = Downloads(self, self._task_failed)   # загрузки — в фоне, программой можно пользоваться
+        self._dl_ready = None                                 # (заголовок, подпись, действие) — скачалось, можно продолжить
         self._build_actions()
         self._build_layout()
         from .action_bar import ActionBar
@@ -667,6 +670,14 @@ class MainWindow(QMainWindow):
         self.status_gpu = QLabel()                    # горит, когда нейросети считает видеокарта
         self.status_gpu.setObjectName("gpuChip")
         self.status_gpu.setVisible(False)
+        self.status_dl = QPushButton()               # загрузка в фоне: проценты; щелчок — отменить или продолжить
+        self.status_dl.setObjectName("dlChip")
+        self.status_dl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.status_dl.setVisible(False)
+        self.status_dl.clicked.connect(self._dl_menu)
+        self.downloads.changed.connect(self._dl_show)
+        self.downloads.ready.connect(self._dl_done)
+        self.statusBar().addPermanentWidget(self.status_dl)
         self.statusBar().addPermanentWidget(self.status_bg)
         self.statusBar().addPermanentWidget(self.status_bar_fill)
         self.statusBar().addPermanentWidget(self.status_gpu)
@@ -1651,7 +1662,7 @@ class MainWindow(QMainWindow):
         from .models_box import ModelsBox
         self.models_box = ModelsBox()
         self.models_box.downloadRequested.connect(
-            lambda specs: self.tasks.run("Загрузка моделей", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
+            lambda specs: self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
         self.models_box.addonRequested.connect(self._get_addon)
         self.models_box.removeRequested.connect(self._remove_download)
         col.addSpacing(4)
@@ -1689,7 +1700,7 @@ class MainWindow(QMainWindow):
 
     def _get_addon(self, key: str) -> None:
         if key == "torch":
-            self.tasks.run("Дополнение CUDA для автосубтитров", torch_cuda.install_safe,
+            self.downloads.run("Дополнение CUDA", torch_cuda.install_safe,
                            on_done=lambda problem: (self.toast(f"Не скачалось: {problem[:200]}") if problem else
                                                     self.toast("Готово: автосубтитры теперь считает видеокарта."),
                                                     self.models_box.refresh()))
@@ -1700,8 +1711,8 @@ class MainWindow(QMainWindow):
         """Кнопка «Удалить» в блоке «Модели и ускорение»."""
         import shutil
         from .models_box import ADDON_DIRS
-        if self.tasks.busy:
-            self.toast("Сейчас идёт задача — удалить можно, когда она закончится.")
+        if self.tasks.busy or self.downloads.busy:
+            self.toast("Сейчас идёт задача или загрузка — удалить можно, когда она закончится.")
             return
         if kind == "model":
             title = ", ".join(s.title for s in what)
@@ -2119,13 +2130,13 @@ class MainWindow(QMainWindow):
                              yes="Скачать", no="Считать процессором"):
                     def installed(problem: str) -> None:
                         if problem:
-                            self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — считаю процессором.")
+                            self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — слежение посчитает процессор.")
                         self.models_box.refresh()
-                        run()
-                    self.tasks.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed)
+                    self.downloads.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed,
+                                       then=("Запустить слежение", run))
                 else:
                     run()
-            self._with_models([SAM2V], with_gpu)
+            self._with_models([SAM2V], with_gpu, "Запустить слежение")
             return
         def run_points() -> None:
             self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
@@ -2134,7 +2145,8 @@ class MainWindow(QMainWindow):
             run_points()
             return
         # нейросеть, которая подхватывает быстрый объект, когда точки потерялись, — 0,7 МБ, качается один раз и сама
-        self.tasks.run("Загрузка нейросети слежения", prepare, [VIT], on_done=lambda _ok: run_points())
+        self.downloads.run("Нейросеть слежения", prepare, [VIT], on_done=lambda _ok: self.models_box.refresh(),
+                           then=("Запустить слежение", run_points))
 
     def _tracked(self, job: dict, result: dict) -> None:
         found = self.project.find(job["mask"])
@@ -2288,11 +2300,11 @@ class MainWindow(QMainWindow):
         if not LAMA.ready:
             if not self._lama_asked:
                 self._lama_asked = True
-                self._with_models([LAMA], lambda: self._with_gpu(self._update_masks))
+                self._with_models([LAMA], lambda: self._with_gpu(self._update_masks, None), None)
         elif not self._gpu_asked:
-            self._with_gpu(self._update_masks)
+            self._with_gpu(self._update_masks, None)
 
-    def _with_gpu(self, then) -> None:
+    def _with_gpu(self, then, label: str | None = "Продолжить") -> None:
         """Один раз предлагает скачать дополнение, с которым умная заливка считается на видеокарте."""
         kind = gpu_runtime.offer()
         if not kind or self._gpu_asked:
@@ -2305,10 +2317,8 @@ class MainWindow(QMainWindow):
                 "Умную заливку можно считать на видеокарте. Насколько это быстрее, "
                 "зависит от видеокарты: программа сама замерит и будет считать там, где быстрее.\n\n")
         if self._ask(text + f"Скачать для этого дополнение ({size})? Нужно один раз.", yes="Скачать"):
-            def done(problem: str) -> None:
-                self._gpu_checked(problem)
-                then()
-            self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check, on_done=done)
+            self.downloads.run("Ускорение видеокартой", gpu_runtime.install_and_check, on_done=self._gpu_checked,
+                               then=(label, then))
         else:
             then()
 
@@ -2316,8 +2326,8 @@ class MainWindow(QMainWindow):
         """Кнопка «Ускорить видеокартой»: скачать дополнение и проверить, что умная заливка пошла на видеокарту."""
         self._gpu_asked = True
         # проверка идёт делом — нейросетью умной заливки, поэтому сначала нужна она сама
-        self._with_models([LAMA], lambda: self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check,
-                                                         on_done=self._gpu_checked))
+        self._with_models([LAMA], lambda: self.downloads.run("Ускорение видеокартой", gpu_runtime.install_and_check,
+                                                             on_done=self._gpu_checked), None)
 
     def _gpu_checked(self, problem: str) -> None:
         self.smart.retry_device = True           # предпросмотр тоже переходит на видеокарту
@@ -2543,8 +2553,11 @@ class MainWindow(QMainWindow):
             if not self.transport.playing:
                 self.transport.seek(found[1].start)
 
-    def _with_models(self, specs: list, then) -> None:
-        """Перед первым использованием функции предлагает скачать её модели."""
+    def _with_models(self, specs: list, then, label: str | None = "Продолжить") -> None:
+        """Перед первым использованием функции предлагает скачать её модели.
+
+        Качаются в фоне; когда готово, label — что предложить уведомлением (None — продолжить сразу самому).
+        """
         size = missing_size(specs)
         if size == 0:
             then()
@@ -2553,7 +2566,8 @@ class MainWindow(QMainWindow):
         if self._ask(f"Для этой функции нужно один раз скачать модели ({fmt_size(size)}):\n{names}\n\n"
                      "После загрузки всё работает без интернета. Если связь оборвётся, загрузка продолжится с того же места.",
                      yes="Скачать"):
-            self.tasks.run("Загрузка моделей", prepare, list(specs), on_done=lambda _ok: then())
+            self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh(),
+                               then=(label, then))
 
     def auto_subs(self) -> None:
         # распознаём то, что слышно: звуковые клипы из видеофайлов (музыку и озвучку пропускаем)
@@ -2582,14 +2596,15 @@ class MainWindow(QMainWindow):
                          yes="Скачать", no="Считать процессором"):
                 def installed(problem: str) -> None:
                     if problem:
-                        self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — считаю процессором.")
-                    start()
+                        self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — автосубтитры посчитает процессор.")
+                    self.models_box.refresh()
 
-                self.tasks.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed)
+                self.downloads.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed,
+                                   then=("Запустить автосубтитры", start))
             else:
                 start()
 
-        self._with_models([ASR, ALIGN, VAD], with_gpu)
+        self._with_models([ASR, ALIGN, VAD], with_gpu, "Запустить автосубтитры")
 
     def _transcribed(self, result: dict) -> None:
         cues = result["cues"]
@@ -2663,13 +2678,13 @@ class MainWindow(QMainWindow):
                            on_done=done)
 
         def with_model() -> None:
-            self._with_models([spec], run)
+            self._with_models([spec], run, "Перевести")
 
         if offline_mt.runtime_ready():
             with_model()
         elif self._ask("Для перевода без интернета нужна программа llama.cpp, которая запускает нейросеть "
                        f"(~{offline_mt.LLAMA_SIZE // 2**20} МБ, скачивается один раз).", yes="Скачать"):
-            self.tasks.run("Загрузка llama.cpp", offline_mt.install_runtime, on_done=lambda _ok: with_model())
+            self.downloads.run("llama.cpp", offline_mt.install_runtime, then=("Перевести", with_model))
 
     def _translated(self, by_id: dict[str, str]) -> None:
         self._push_undo()
@@ -2727,7 +2742,7 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(f"Скачано шрифтов: {count}. Они появились в списке шрифтов.", 6000)
 
-        self.tasks.run("Загрузка шрифтов", download_fonts, fonts, on_done=done)
+        self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
 
     # ---------- рендер ----------
     def render_dialog(self) -> None:
@@ -2741,23 +2756,22 @@ class MainWindow(QMainWindow):
             if os.path.exists(settings.path) and not self._ask(
                     f"Файл {os.path.basename(settings.path)} уже есть. Заменить?", yes="Заменить"):
                 return
-            data = self.project.to_dict()
-
             def run() -> None:
+                data = self.project.to_dict()        # берём проект на момент запуска: пока качалось, его могли поменять
                 # Окно рендера появляется сразу. Пока фоновый кусок останавливается, в нём написано, чего ждём, —
                 # раньше программа ждала молча, до 10 секунд, и казалось, что кнопка не нажалась.
                 self.tasks.run("Рендер", render_after_background, self.bg, data, settings, on_done=self._rendered)
 
             def start() -> None:
                 if any(m.fill == "smart" for m in self.project.masks):
-                    self._with_models([LAMA], lambda: self._with_gpu(run))      # без нейросети умную заливку не посчитать
+                    self._with_models([LAMA], lambda: self._with_gpu(run, "Начать рендер"), "Начать рендер")  # без нейросети умную заливку не посчитать
                 else:
                     run()
 
             if find_ffmpeg() is None and self._ask(
                     f"Для быстрого рендера нужен FFmpeg ({fmt_size(FFMPEG_SIZE)}), скачать его один раз?\n\n"
                     "Без него рендер тоже сработает, но в несколько раз медленнее.", yes="Скачать"):
-                self.tasks.run("Загрузка FFmpeg", download_ffmpeg, on_done=lambda _ok: start())
+                self.downloads.run("FFmpeg", download_ffmpeg, then=("Начать рендер", start))
             else:
                 start()
 
@@ -3264,6 +3278,51 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Проект сохранён", 3000)
         return True
 
+    # ---------- загрузки в фоне ----------
+    def _dl_show(self) -> None:
+        d = self.downloads
+        if d.busy:
+            more = len(d.titles()) - 1
+            text = "Останавливаю загрузку…" if d.cancelling else f"⬇ {d.title} · {d.percent} %" + (f"  (+{more})" if more else "")
+            self.status_dl.setText(text)
+            self.status_dl.setToolTip((d.detail + "\n" if d.detail else "") + "Щелчок — отменить загрузку")
+            self.status_dl.setProperty("ready", False)
+        elif self._dl_ready:
+            self.status_dl.setText(f"✓ Скачано · {self._dl_ready[1]} ▸")
+            self.status_dl.setToolTip(f"{self._dl_ready[0]}: скачано. Щелчок — {self._dl_ready[1].lower()}")
+            self.status_dl.setProperty("ready", True)
+        self.status_dl.setVisible(d.busy or self._dl_ready is not None)
+        self.status_dl.style().unpolish(self.status_dl)
+        self.status_dl.style().polish(self.status_dl)
+
+    def _dl_done(self, title: str, label, action) -> None:
+        """Скачалось то, что было нужно для действия: предлагаем его продолжить (label None — продолжаем сами)."""
+        if label is None:
+            action()
+            return
+        self._dl_ready = (title, label, action)
+        self._dl_show()
+        self.toast_box.show_action(f"{title}: скачано.", label, self._dl_continue, seconds=30)
+
+    def _dl_continue(self) -> None:
+        ready, self._dl_ready = self._dl_ready, None
+        self._dl_show()
+        if ready is not None:
+            ready[2]()
+
+    def _dl_menu(self) -> None:
+        menu = QMenu(self)
+        if self.downloads.busy:
+            for t in self.downloads.titles()[1:]:
+                menu.addAction(f"В очереди: {t}").setEnabled(False)
+            menu.addAction("Отменить загрузку", self.downloads.cancel)
+        if self._dl_ready is not None:
+            if self.downloads.busy:
+                menu.addSeparator()
+            menu.addAction(self._dl_ready[1], self._dl_continue)
+            menu.addAction("Не нужно", lambda: (setattr(self, "_dl_ready", None), self._dl_show()))
+        menu.exec(self.status_dl.mapToGlobal(self.status_dl.rect().topLeft()) - QPoint(0, menu.sizeHint().height()))
+
     def _task_failed(self, title: str, message: str) -> None:
         QMessageBox.warning(self, APP_NAME, f"{title}: не получилось.\n\n{message}")
 
@@ -3271,6 +3330,13 @@ class MainWindow(QMainWindow):
         if self.tasks.busy:
             e.ignore()
             return
+        if self.downloads.busy:
+            if not self._ask(f"Идёт загрузка: {self.downloads.title}. Прервать её и закрыть программу?\n\n"
+                             "В следующий раз загрузка продолжится с того же места.", yes="Закрыть"):
+                e.ignore()
+                return
+            self.downloads.cancel()
+            self.downloads.wait(5000)
         if self._confirm_discard():
             self.bg.set_enabled(False)
             self.transport.pause()
