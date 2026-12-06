@@ -751,6 +751,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, self._maybe_finish_text_edit)
             return False
         if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._maybe_stop_pen(obj)
             self._maybe_empty_click(obj, event)
             return False
         arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
@@ -1753,6 +1754,18 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self.statusBar().showMessage("Магнит включён." if on else "Магнит выключен: ничего не цепляется.", 3000)
         self._update_status()
+
+    def _maybe_stop_pen(self, obj) -> None:
+        """Перо или ластик включены, а щёлкнули мимо видео (таймлайн, другие панели) — рисование выключается.
+        Щелчки по самой панели «Рисунок» (цвет, толщина, форма) его не трогают."""
+        if self.view.draw_tool not in ("pen", "eraser") or not isinstance(obj, QWidget) or obj.window() is not self:
+            return
+        if obj is self.view or self.view.isAncestorOf(obj) or obj is self.draw_panel or self.draw_panel.isAncestorOf(obj):
+            return
+        if QApplication.activePopupWidget():
+            return
+        self.view.start_drawing(None)
+        self.view.drawCancelled.emit()
 
     def _maybe_empty_click(self, obj, event) -> None:
         """Щелчок по пустому месту где угодно в окне (фон панели, пустая часть списка, полоса под видео) снимает

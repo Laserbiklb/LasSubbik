@@ -226,6 +226,11 @@ class PlayerView(QGraphicsView):
             self._pan = e.position()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             return
+        if self.draw_tool in ("pen", "eraser") and e.button() == Qt.MouseButton.LeftButton \
+                and not self.scene().sceneRect().contains(self.mapToScene(e.position().toPoint())):
+            self.start_drawing(None)                # щелчок мимо кадра — рисование выключается
+            self.drawCancelled.emit()
+            return
         if self.draw_tool == "eraser" and e.button() == Qt.MouseButton.LeftButton:
             self._erasing = True
             self.eraseBegin.emit()
