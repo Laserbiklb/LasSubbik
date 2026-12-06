@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         self.masks_panel.gpuRequested.connect(self.speed_up_with_gpu)
         self._region_pick = False                # следующий нарисованный прямоугольник — место поиска вшитых субтитров
         self._read_pick = False                  # следующий нарисованный прямоугольник — прочитать в нём текст
+        self._object_pick = False                # следующая рамка — маска по форме объекта (нейросеть SAM)
         self.draw_panel = DrawPanel(self.project, self.settings)
         self.draw_panel.aboutToChange.connect(self._push_undo)
         self.draw_panel.changed.connect(self._project_changed)
@@ -170,7 +171,7 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_release = self._sub_drag_end
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
-        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False),
+        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False), setattr(self, "_object_pick", False),
                                                  self.draw_panel.set_pen(False), self.draw_panel.set_eraser(False)))
         self.smart = SmartPreview()              # умная заливка для окна просмотра считается в фоне
         self.smart.ready.connect(self._smart_ready)
@@ -1869,8 +1870,10 @@ class MainWindow(QMainWindow):
         self.transport.pause()
         self.draw_panel.set_pen(False)
         self.draw_panel.set_eraser(False)
-        tool = None if self.view.draw_tool == tool else tool     # повторное нажатие отменяет рисование
-        self.view.start_drawing(tool)
+        same = (tool == "object") == self._object_pick and self.view.draw_tool == ("rect" if tool == "object" else tool)
+        tool = None if same else tool                            # повторное нажатие отменяет рисование
+        self._object_pick = tool == "object"                     # «По объекту»: рамкой, форму найдёт нейросеть
+        self.view.start_drawing("rect" if tool == "object" else tool)
         self.masks_panel.set_drawing(tool)
 
     def find_hardsubs(self, where: str, region: list | None = None) -> None:
@@ -2001,6 +2004,35 @@ class MainWindow(QMainWindow):
         self._project_changed()
         self.timeline.select(mask.id)
         self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, вид — на вкладке «Маски».", 6000)
+        if self._object_pick:
+            self._object_pick = False
+            self._shape_once(mask, t)
+
+    def _shape_once(self, mask: Mask, t: int) -> None:
+        """«По объекту»: нейросеть находит точную форму предмета в рамке на этом кадре; маска её повторяет."""
+        clip = self.project.top_clip_at(t)
+        if clip is None or not os.path.exists(clip.path):
+            self.toast("Под рамкой нет видео — оставил прямоугольник.")
+            return
+        src = clip.src_in + (t - clip.start)
+        box = list(mask.box)
+
+        def done(result: dict) -> None:
+            found = self.project.find(mask.id)
+            points = result.get("points") or []
+            if not found or not points:
+                self.toast("Нейросеть не нашла предмет в рамке — оставил прямоугольник. Обведите плотнее.")
+                return
+            _ms, shaped = min(points, key=lambda p: abs(p[0] - src))
+            self._push_undo()
+            mask.box = [float(v) for v in shaped]
+            mask.keys = [{"t": max(0, t - mask.start), "box": list(mask.box)}]   # как у слежения «Форма»: контур в ключе
+            self._project_changed()
+            self.masks_panel.reload()
+
+        self._with_models([SAM2], lambda: self.tasks.run("Форма объекта", track_shape, clip.path, src,
+                                                         src + max(60, int(2000 / max(1.0, self.project.fps))), box, False,
+                                                         on_done=done))
 
     def track_mask(self, backward: bool) -> None:
         """Слежение: ведём выбранную маску за объектом от текущего кадра до конца (или начала) маски."""
