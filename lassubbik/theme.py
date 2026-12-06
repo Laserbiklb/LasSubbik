@@ -124,7 +124,7 @@ QScrollBar::handle:vertical { background: #3a3a44; border-radius: 4px; min-heigh
 QToolTip { background: #1f1f25; color: #d6d6de; border: 1px solid #3a3a44; padding: 4px; }
 QMenu { background: #1f1f25; border: 1px solid #3a3a44; padding: 6px; }
 QMenu::item { padding: 6px 26px 6px 22px; border-radius: 5px; }
-QMenu::separator { height: 1px; background: #34343e; margin: 6px 8px; }
+QMenu::separator { height: 1px; background: #44444f; margin: 7px 6px; }
 #menuSection { color: #7f7f8c; font-size: 8pt; font-weight: 600; padding: 6px 22px 2px 22px; background: transparent; letter-spacing: 1px; }
 QMenu::item:selected { background: #2d4470; color: #ffffff; }
 QMenu::item:disabled { color: #5a5a64; }

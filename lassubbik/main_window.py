@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QWidgetAction, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -369,19 +369,13 @@ class MainWindow(QMainWindow):
         self.act_ass_mode.setToolTip("Вкладка «Субтитры» работает с настоящим .ass: стили по имени, все теги, показ и рендер через libass. "
                                      "Настройка этого проекта.")
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
-        # меню по разделам с подписями: проект, настройки работы, помощь — а не один длинный список
-        groups = (("Проект", (self.act_import, self.act_open, self.act_save, self.act_save_as)),
-                  ("Настройки", (self.act_ass_mode, self.act_bg)),
-                  ("Помощь", (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history)))
-        for n, (caption, acts) in enumerate(groups):
+        # меню по разделам — проект, настройки, помощь — с заметными полосками между ними
+        groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
+                  (self.act_ass_mode, self.act_bg),
+                  (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
+        for n, acts in enumerate(groups):
             if n:
                 file_menu.addSeparator()
-            title = QLabel(caption.upper())
-            title.setObjectName("menuSection")
-            holder = QWidgetAction(file_menu)
-            holder.setDefaultWidget(title)
-            holder.setEnabled(False)
-            file_menu.addAction(holder)
             for act in acts:
                 file_menu.addAction(act)
         file_btn.setMenu(file_menu)
