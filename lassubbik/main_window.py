@@ -1136,6 +1136,14 @@ class MainWindow(QMainWindow):
             item = next(it for it in self.sub_items if it.sub is target)
             menu.addAction("Изменить текст", lambda: self.edit_sub_text(item))
             self._persp_actions(menu, item)
+        if isinstance(target, Mask):            # то, что раньше было в полоске над маской, — теперь здесь
+            fills = menu.addMenu(f"Заливка: {FILLS.get(target.fill, target.fill)}")
+            for key, text in FILLS.items():
+                act = fills.addAction(text, lambda k=key: self._set_mask_fill(target, k))
+                act.setCheckable(True)
+                act.setChecked(target.fill == key)
+        if not (isinstance(target, Mask) and target.fill == "tracker"):
+            self.timeline._attach_menu(menu, target)      # «К трекеру» / «За трекером»
         if isinstance(target, (Sub, Mask)):
             on_key = target.key_near(t, 60) is not None
             menu.addAction("Убрать ключ с этого кадра" if on_key else "◆ Ключ на этом кадре",
@@ -1184,6 +1192,9 @@ class MainWindow(QMainWindow):
         return self.view.mapFromScene(scene).boundingRect()
 
     def _update_action_bar(self) -> None:
+        # Полоска кнопок над выделенным убрана по просьбе: всё то же — в меню правой кнопки мыши
+        self.action_bar.clear()
+        return
         target = self._action_target()
         rect = self._action_rect(target) if target is not None else None
         if rect is None or not self.view.viewport().rect().intersects(rect):
