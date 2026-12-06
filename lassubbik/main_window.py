@@ -40,6 +40,7 @@ from .icons import icon
 from .inpaint import SmartPreview, preview_key
 from .mask_items import MaskLayer
 from .masks import preview_patches
+from .mask_preview import MaskPreview
 from .masks_panel import MasksPanel
 from .ocr import find_best, read_region
 from .tracker import simplify, track, track_shape
@@ -161,6 +162,8 @@ class MainWindow(QMainWindow):
         self.view.zoomChanged.connect(lambda _z: self._update_status())
         self._pen_setup()
         self.mask_layer = MaskLayer(self.project)
+        self.mask_preview = MaskPreview(self)          # размытие под масками при проигрывании — в отдельном потоке
+        self.mask_preview.ready.connect(self._mask_preview_ready)
         self.mask_layer.on_select = lambda mask_id: self.timeline.select(mask_id)
         self.mask_layer.on_press = lambda: (self.transport.pause(), self._push_undo())
         self.mask_layer.on_edit = self._mask_drag
@@ -1862,33 +1865,39 @@ class MainWindow(QMainWindow):
                 self._update_masks()
 
     def _masks_while_playing(self) -> None:
-        """Во время проигрывания размытие под масками обновляется не на каждом кадре, а сколько успевает компьютер.
-
-        Перевод кадра в картинку и размытие идут в окне программы. На слабом ноутбуке, да ещё при 60 кадрах
-        в секунду, это занимало всё время окна — оно переставало отвечать. Теперь после каждого обновления
-        выжидаем втрое больше, чем оно заняло (но не чаще ~15 раз в секунду): видео и звук идут плавно,
-        а размытие лишь чуть реже успевает за картинкой."""
-        now = time.perf_counter()
-        wait = getattr(self, "_mask_next", 0.0) - now
-        if wait > 0:
-            timer = getattr(self, "_mask_timer", None)
-            if timer is None:
-                timer = self._mask_timer = QTimer(self)
-                timer.setSingleShot(True)
-                timer.timeout.connect(self._masks_while_playing)
-            if not timer.isActive():
-                timer.start(int(wait * 1000) + 1)
+        """Во время проигрывания кадр уходит помощнику в отдельном потоке (mask_preview): перевод кадра в картинку
+        и размытие идут там, окно программы не ждёт. Пока помощник занят, кадры не копятся — берётся свежий."""
+        t = self.transport.shown_t
+        active = [(m, self.project.mask_box(m, t)) for m in self.project.masks_at(t, trackers=True)]
+        if not active and not self.mask_layer.active:
             return
-        self._update_masks()
-        spent = time.perf_counter() - now
-        self._mask_next = time.perf_counter() + max(1 / 15, spent * 3)
+        on_video = self.project.top_clip_at(t) is not None
+        covers = [(m, box) for m, box in active if m.fill != "tracker"]
+        frame = self._video_frame if on_video else None
+        self._masks_state = None                    # после остановки слой обновится заново, уже на полном кадре
+        self.mask_preview.request(frame, active, covers)
+
+    def _mask_preview_ready(self, serial: int, active: list, result: tuple) -> None:
+        if not self.transport.playing or serial < getattr(self, "_mask_shown", 0):
+            return                                  # уже остановились (там слой обновился сам) или ответ устарел
+        self._mask_shown = serial
+        has_frame, patches = result
+        covers = [(m, box) for m, box in active if m.fill != "tracker"]
+        if has_frame and len(patches) == len(covers):
+            t = self.transport.shown_t
+            for i, (mask, box) in enumerate(covers):
+                done = self._smart_done.get(mask.id) if mask.fill == "smart" else None
+                if done and done[0] == preview_key(mask, box, t):
+                    patches[i] = (done[1], done[2])
+        selected = self.timeline.selected if isinstance((self.project.find(self.timeline.selected) or (0, None))[1], Mask) else None
+        self.mask_layer.set_state(active, patches, selected)
 
     def _frame_pixels(self):
         """Текущий кадр как массив RGB уменьшенного размера (для размытия в окне просмотра)."""
         if self._frame_rgb is None and self._video_frame is not None and self._video_frame.isValid():
             image = self._video_frame.toImage()
             if not image.isNull():
-                limit = 640 if self.transport.playing else 960     # при проигрывании хватает и меньшего
+                limit = 960
                 if image.width() > limit:
                     image = image.scaledToWidth(limit, Qt.TransformationMode.FastTransformation)
                 image = image.convertToFormat(QImage.Format.Format_RGB888)
