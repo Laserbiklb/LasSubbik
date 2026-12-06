@@ -639,9 +639,23 @@ class MainWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(False)
         self.status_bg, self.status_snap, self.status_zoom, self.status_frame = QLabel(), QLabel(), QLabel(), QLabel()
         self.status_bg.setToolTip("Фоновый рендер: сколько кусков ролика уже готово. Готовые куски — зелёная полоска над таймлайном.")
+        from PySide6.QtWidgets import QProgressBar
+        self.status_bar_fill = QProgressBar()        # сколько ролика уже отрендерено заранее — полоской
+        self.status_bar_fill.setObjectName("statusProgress")
+        self.status_bar_fill.setTextVisible(False)
+        self.status_bar_fill.setFixedSize(70, 6)
+        self.status_bar_fill.setRange(0, 100)
+        self.status_bar_fill.setVisible(False)
+        self.status_gpu = QLabel()                    # горит, когда нейросети считает видеокарта
+        self.status_gpu.setObjectName("gpuChip")
+        self.status_gpu.setVisible(False)
+        self.statusBar().addPermanentWidget(self.status_bg)
+        self.statusBar().addPermanentWidget(self.status_bar_fill)
+        self.statusBar().addPermanentWidget(self.status_gpu)
         for label in (self.status_bg, self.status_snap, self.status_zoom, self.status_frame):
             label.setObjectName("statusInfo")
-            self.statusBar().addPermanentWidget(label)
+            if label is not self.status_bg:
+                self.statusBar().addPermanentWidget(label)
         self.statusBar().messageChanged.connect(lambda text: self.mode_hint.setVisible(not text))
         self._update_status()
 
@@ -1521,7 +1535,20 @@ class MainWindow(QMainWindow):
         elif ready == total:
             self.status_bg.setText("Рендер готов")
         else:
-            self.status_bg.setText(f"Фоновый рендер {ready} из {total}")
+            self.status_bg.setText(f"Рендер готов на {ready * 100 // total} %")
+        self.status_bar_fill.setVisible(bool(total) and not self.bg.missing)
+        self.status_bar_fill.setValue(ready * 100 // total if total else 0)
+        self._update_gpu_chip()
+
+    def _update_gpu_chip(self) -> None:
+        on = gpu_runtime.cuda_ready() or gpu_runtime.dml_ready() or torch_cuda.ready()
+        self.status_gpu.setVisible(bool(on))
+        self.status_gpu.setText("● Видеокарта")
+        parts = [name for ok, name in ((gpu_runtime.cuda_ready(), "умная заливка и поиск надписей (CUDA)"),
+                                       (gpu_runtime.dml_ready() and not gpu_runtime.cuda_ready(),
+                                        "умная заливка и поиск надписей (DirectML), если быстрее процессора"),
+                                       (torch_cuda.ready(), "автосубтитры")) if ok]
+        self.status_gpu.setToolTip("На видеокарте считаются: " + "; ".join(parts) if parts else "")
 
     def _update_status(self) -> None:
         if not hasattr(self, "mode_hint"):

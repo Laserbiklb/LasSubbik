@@ -40,6 +40,7 @@ C_CLIP_SEL = QColor("#5b8be0")
 C_AUDIO = QColor("#256f5c")
 C_AUDIO_SEL = QColor("#35a386")
 C_WAVE = QColor("#a9f0dc")
+from .masks_panel import FILL_COLORS  # noqa: E402
 C_MASK = QColor("#9a5a1e")
 C_MASK_SEL = QColor("#d98a35")
 C_DRAW = QColor("#1f7f86")
@@ -476,6 +477,20 @@ class Timeline(QWidget):
         e.accept()
 
     # ---------- мышь ----------
+    def _snap_group(self, group: dict, starts: dict, delta: int) -> int:
+        """Несколько клипов едут вместе: к курсору, маркеру или соседу цепляется любой их край, а не только
+        начало клипа, за который тянут, — какой ближе."""
+        best_delta, best_gap, line = delta, None, None
+        for cid, (_ti, c) in group.items():
+            if cid not in starts:
+                continue
+            for edge in (starts[cid] + delta, starts[cid] + c.duration + delta):
+                got = self._snap(edge, group)
+                if self._snap_line is not None and (best_gap is None or abs(got - edge) < best_gap):
+                    best_gap, best_delta, line = abs(got - edge), delta + got - edge, self._snap_line
+        self._snap_line = line
+        return best_delta
+
     def _snap(self, t: int, ignore) -> int:
         """Притягивает время к краям других клипов, курсору воспроизведения и нулю."""
         if not self.snap_on:
@@ -674,7 +689,7 @@ class Timeline(QWidget):
             dt = int(round((x - d["x"]) / self.pps * 1000.0))
             lowest = min(d["starts"].values())
             wanted = max(-lowest, dt)
-            snapped = self._snap(d["start"] + wanted, group) - d["start"]
+            snapped = self._snap_group(group, d["starts"], wanted)
             for delta in (max(-lowest, snapped), wanted):
                 starts = {cid: d["starts"][cid] + delta for cid in group if cid in d["starts"]}
                 if len(starts) == len(group) and self._group_fits(group, starts):
@@ -974,6 +989,9 @@ class Timeline(QWidget):
                 selected = clip.id in selected_ids
                 normal, bright = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL),
                                   "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
+                if track.kind == "masks":                       # у каждого способа закрыть свой цвет — как в панели
+                    normal = QColor(FILL_COLORS.get(getattr(clip, "fill", ""), C_MASK.name()))
+                    bright = normal.lighter(140)
                 p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
                 p.setPen(QPen(QColor("#dfe9ff"), 1.5) if selected else Qt.PenStyle.NoPen)
                 p.setBrush(bright if selected else normal)
@@ -999,8 +1017,9 @@ class Timeline(QWidget):
                     text_rect = rect.adjusted(8, 0, -6, 0)
                     left_visible = max(text_rect.left(), HEADER_W + 6.0)
                     text_rect.setLeft(min(left_visible, text_rect.right()))
+                    name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name   # прицеплен к трекеру
                     p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                               fm.elidedText(clip.name, Qt.TextElideMode.ElideRight, int(text_rect.width())))
+                               fm.elidedText(name, Qt.TextElideMode.ElideRight, int(text_rect.width())))
 
         p.setOpacity(1.0)
         # линейка

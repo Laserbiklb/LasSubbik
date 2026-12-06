@@ -169,6 +169,9 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #dangerLink { background: transparent; border: none; color: #ff8b8f; padding: 2px 4px; }
 #dangerLink:hover { color: #ffffff; background: transparent; }
 #deviceChip { background: #1d3326; color: #c9f0d8; border-radius: 6px; padding: 6px 9px; }
+#gpuChip { background: #1d3326; color: #8fe0b0; border-radius: 8px; padding: 1px 8px; }
+#statusProgress { background: #33333c; border: none; border-radius: 3px; }
+#statusProgress::chunk { background: #36b37e; border-radius: 3px; }
 #railButton { background: transparent; border: none; border-radius: 7px; color: #a6a6b2; font-weight: 600; padding: 0; }
 #railButton:hover { background: #2a2a31; color: #ffffff; }
 #railButton:checked { background: #3d62a8; color: #ffffff; }

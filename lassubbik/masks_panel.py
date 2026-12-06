@@ -1,7 +1,7 @@
 """Вкладка «Маски»: рисование новых масок, список и настройки выбранной."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
@@ -22,6 +22,21 @@ TRACK_HINTS = {
              "следить за ней на каждом кадре. Один раз скачивается модель (~150 МБ); на видеокарте намного быстрее.",
 }
 FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет", "tracker": "Трекер"}
+# цвет каждого способа — один и тот же в списке, в выборе и на таймлайне: сразу видно, что есть что
+FILL_COLORS = {"smart": "#b8742a", "blur": "#4a6fb0", "color": "#6b6b78", "tracker": "#a8467f"}
+
+
+def fill_icon(fill: str):
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+    pix = QPixmap(12, 12)
+    pix.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QColor(0, 0, 0, 0))
+    p.setBrush(QColor(FILL_COLORS.get(fill, "#888888")))
+    p.drawRoundedRect(1, 1, 10, 10, 3, 3)
+    p.end()
+    return QIcon(pix)
 
 
 class MasksPanel(QWidget):
@@ -144,6 +159,9 @@ class MasksPanel(QWidget):
         self.fill = Segmented()
         for key, text in FILLS.items():
             self.fill.addItem(text, key)
+            dot = self.fill._group.button(self.fill.count() - 1)
+            dot.setIcon(fill_icon(key))
+            dot.setIconSize(QSize(10, 10))
         self.fill.activated.connect(lambda _i: self._set("fill", self.fill.currentData()))
         self.strength, self.strength_bar = self._slider(1, 400, (1, 120), "strength")
         self.feather, self.feather_bar = self._slider(0, 200, (0, 60), "feather")
@@ -431,7 +449,9 @@ class MasksPanel(QWidget):
             self.selected = None
         self.list.clear()
         for mask in masks:
-            item = QListWidgetItem(f"{fmt_time(mask.start, millis=True)} – {fmt_time(mask.end, millis=True)}     {mask.name}")
+            attached = "   · за трекером" if getattr(mask, "attach", None) else ""
+            item = QListWidgetItem(fill_icon(mask.fill),
+                                   f"{fmt_time(mask.start, millis=True)} – {fmt_time(mask.end, millis=True)}     {mask.name}{attached}")
             item.setToolTip(SHAPES[mask.shape])
             item.setData(Qt.ItemDataRole.UserRole, mask.id)
             self.list.addItem(item)
