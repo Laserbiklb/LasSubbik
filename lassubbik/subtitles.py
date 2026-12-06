@@ -404,6 +404,51 @@ def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
     return t if QTransform.quadToQuad(src, warp_quad(rect, warp, scale), t) else None
 
 
+COMPOSITION = {"multiply": QPainter.CompositionMode.CompositionMode_Multiply,
+               "overlay": QPainter.CompositionMode.CompositionMode_Overlay,
+               "soft_light": QPainter.CompositionMode.CompositionMode_SoftLight,
+               "screen": QPainter.CompositionMode.CompositionMode_Screen}
+
+
+def blend_of(style: dict) -> str:
+    mode = style.get("blend", "normal")
+    return mode if mode in COMPOSITION else "normal"
+
+
+def _lattice(ix: np.ndarray, iy: np.ndarray, seed: int) -> np.ndarray:
+    """Случайное, но всегда одинаковое число 0…1 для каждого узла сетки (узор не зависит от того, какой кусок считаем)."""
+    h = (ix.astype(np.int64) * 374761393 + iy.astype(np.int64) * 668265263 + int(seed) * 2147483647) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((h ^ (h >> 16)) & 0xFFFF).astype(np.float32) / 65535.0
+
+
+def value_noise(w: int, h: int, cell: float, seed: int, ox: float, oy: float) -> np.ndarray:
+    """Плавный шум (h, w) с ячейкой cell пикселей; ox, oy — где начало картинки на узоре."""
+    xs = (np.arange(w, dtype=np.float32) + ox) / cell
+    ys = (np.arange(h, dtype=np.float32) + oy) / cell
+    x0, y0 = np.floor(xs), np.floor(ys)
+    fx, fy = xs - x0, ys - y0
+    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    gx0, gy0 = x0[None, :], y0[:, None]
+    a = _lattice(gx0, gy0, seed)
+    b = _lattice(gx0 + 1, gy0, seed)
+    c = _lattice(gx0, gy0 + 1, seed)
+    d = _lattice(gx0 + 1, gy0 + 1, seed)
+    top = a + (b - a) * fx[None, :]
+    bottom = c + (d - c) * fx[None, :]
+    return top + (bottom - top) * fy[:, None]
+
+
+def wear_mask(w: int, h: int, size_px: float, amount: float, seed: int, ox: float, oy: float) -> np.ndarray:
+    """Сколько краски осталось (0…1): крупные пятна стёртости и мелкая зернистость, привязанные к началу текста."""
+    big = value_noise(w, h, max(2.0, size_px * 0.55), seed, ox, oy)
+    mid = value_noise(w, h, max(1.5, size_px * 0.16), seed + 7, ox, oy)
+    fine = value_noise(w, h, max(1.0, size_px * 0.045), seed + 13, ox, oy)
+    n = big * 0.5 + mid * 0.3 + fine * 0.2
+    t = -0.15 + max(0.0, min(100.0, amount)) / 100.0 * 0.75
+    return np.clip((n - t) / 0.12, 0.0, 1.0)
+
+
 def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | None:
     """Область кадра, которую надпись может закрасить: текст с обводкой, тенью, сиянием, фоном, поворотом и анимацией."""
     if "strokes" in style or "mask" in style:
@@ -486,7 +531,7 @@ class PaintCache:
             q = QPainter(image)
             q.scale(zoom, zoom)
             q.translate(-ink.left(), -ink.top())
-            drawn = draw_subtitle(q, text, style, width, height)
+            drawn = draw_subtitle(q, text, {**style, "blend": "normal"} if not fixed else style, width, height)
             q.end()
             origin = QPointF(0, 0) if fixed else bounds.topLeft()
             # запоминаем картинку и её место относительно левого верхнего угла текста
@@ -496,6 +541,8 @@ class PaintCache:
             self.items.pop(next(iter(self.items)))
         image, rel, drawn = entry
         painter.save()
+        if not fixed and blend_of(style) != "normal":       # смешивание с кадром: картинка ложится выбранным способом
+            painter.setCompositionMode(COMPOSITION[blend_of(style)])
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = rel if fixed else rel.translated(bounds.topLeft())
         # ставим картинку ровно по пикселям экрана: при дробном сдвиге буквы слегка размывались бы
@@ -527,10 +574,11 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         p.restore()
         return bounds
     opacity = max(0, min(100, style.get("opacity", 100)))
-    if opacity < 100:
-        # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью —
-        # иначе обводка просвечивала бы сквозь буквы
-        solid = {**style, "opacity": 100}
+    wear, blend = float(style.get("wear", 0) or 0), blend_of(style)
+    if opacity < 100 or wear > 0 or blend != "normal":
+        # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью (иначе обводка просвечивала бы
+        # сквозь буквы), со стёртостью и нужным способом смешивания с кадром
+        solid = {**style, "opacity": 100, "wear": 0, "blend": "normal"}
         ink = ink_rect(text, solid, width, height)       # слой нужен только под самой надписью: на 4K весь кадр — это 33 МБ
         if ink is None:
             return QRectF()
@@ -543,7 +591,16 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         layer_painter.translate(-ink.left(), -ink.top())
         bounds = draw_subtitle(layer_painter, text, solid, width, height)
         layer_painter.end()
+        if wear > 0 and not bounds.isEmpty():
+            px = np.frombuffer(layer.bits(), dtype=np.uint8).reshape(layer.height(), layer.bytesPerLine())
+            px = px[:, : layer.width() * 4].reshape(layer.height(), layer.width(), 4)
+            size_px = float(style.get("size", 56)) * height / REF_HEIGHT
+            keep = wear_mask(layer.width(), layer.height(), size_px, wear, int(style.get("wear_seed", 1)),
+                             ink.left() - bounds.left(), ink.top() - bounds.top())
+            px[:] = np.round(px * keep[..., None]).astype(np.uint8)       # цвета умножены на прозрачность — режем всё
         p.save()
+        if blend != "normal":
+            p.setCompositionMode(COMPOSITION[blend])
         p.setOpacity(opacity / 100.0)
         p.drawImage(ink.left(), ink.top(), layer)
         p.restore()

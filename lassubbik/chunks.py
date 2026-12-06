@@ -115,7 +115,8 @@ def _key(window: dict, settings, files: dict) -> str:
 def usable(data: dict) -> bool:
     """Кусками рендерится всё, кроме проектов с обложкой: её кадр сдвигает весь ролик."""
     cover = data.get("cover", {})
-    return not (cover.get("on") and cover.get("path"))
+    from .project import blend_used
+    return not (cover.get("on") and cover.get("path")) and not blend_used(data)
 
 
 def plan(data: dict, settings, duration: int, fps: float) -> list[Chunk]:

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
-from .project import ANIMATIONS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
+from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 from .richtext import plain, to_html
 
@@ -406,6 +406,20 @@ class SubsPanel(QWidget):
         self.offset_x = self._spin(-6000, 6000, "offset_x", slider=(-960, 960))
         self.rotation = self._spin(-180, 180, "rotation", suffix="°", slider=(-180, 180))
         self.opacity = self._spin(0, 100, "opacity", suffix=" %", slider=(0, 100))
+        self.blend = QComboBox()
+        for key, title in BLENDS.items():
+            self.blend.addItem(title, key)
+        self.blend.setToolTip("Как надпись ложится на видео. «Перекрытие» и «Мягкий свет» — как краска на стене: "
+                              "сквозь буквы видны швы и фактура. «Умножение» — только темнее, «Осветление» — только светлее.\n"
+                              "Такой текст рендерится покадрово — заметно дольше. В режиме ASS недоступно.")
+        self.blend.activated.connect(lambda _i: self._set("blend", self.blend.currentData()))
+        self.wear = self._spin(0, 100, "wear", suffix=" %", slider=(0, 100))
+        self.wear.setToolTip("Потёртость: краска местами стёрта, края букв неровные")
+        self.sliders["wear"].setToolTip(self.wear.toolTip())
+        self.wear_seed = QPushButton("Узор")
+        self.wear_seed.setToolTip("Другой узор потёртости")
+        self.wear_seed.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.wear_seed.clicked.connect(lambda: self._set("wear_seed", int(self.target_style().get("wear_seed", 1)) % 997 + 1))
         self.anim_ms = self._spin(50, 3000, "anim_ms", suffix=" мс", slider=(50, 1000))
         self.anim = QComboBox()
         for key, title in ANIMATIONS.items():
@@ -462,6 +476,10 @@ class SubsPanel(QWidget):
         add(1, "Сдвиг вбок", "offset_x", to="place")
         add(2, "Поворот", "rotation", to="place")
         add(3, "Непрозрачность", "opacity", to="place")
+        place = self.sections["place"].grid
+        place.addWidget(QLabel("Наложение"), 4, 0)
+        place.addWidget(self.blend, 4, 1, 1, 2)
+        add(5, "Потёртость", "wear", self.wear_seed, to="place")
         motion = self.sections["anim"].grid
         motion.addWidget(QLabel("Анимация"), 0, 0)
         motion.addWidget(self.anim, 0, 1, 1, 2)
@@ -729,10 +747,11 @@ class SubsPanel(QWidget):
         self.font.setCurrentFont(QFont(s["font"]))
         for key in ("size", "outline", "shadow_offset", "shadow_blur", "box_opacity", "box_pad", "box_radius", "glow_strength",
                     "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity",
-                    "grad_angle", "outline_grad_angle"):
+                    "grad_angle", "outline_grad_angle", "wear"):
             getattr(self, key).setValue(int(s.get(key, DEFAULT_STYLE.get(key, 0))))
         self.anim_ms.setValue(int(s.get("anim_ms", 250)))
         self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
+        self.blend.setCurrentIndex(max(0, self.blend.findData(s.get("blend", "normal"))))
         for key in ("bold", "italic", "vertical", "outline_on", "shadow", "box", "glow", "grad_on", "outline_grad_on"):
             getattr(self, key).setChecked(bool(s.get(key, DEFAULT_STYLE.get(key))))
         for key in ("color", "outline_color", "shadow_color", "box_color", "glow_color", "grad_color", "outline_grad_color"):

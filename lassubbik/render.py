@@ -21,7 +21,7 @@ from . import chunks, gpu_runtime, hardware
 from .inpaint import Inpainter, apply_smart_yuv
 from .masks import apply_yuv, blur_groups
 from .models import LAMA
-from .project import FrameGrid, Project
+from .project import blend_used, FrameGrid, Project
 from .subtitles import draw_subtitle
 from .tasks import Cancelled
 
@@ -175,22 +175,129 @@ def _black_frame(width: int, height: int):
     return frame
 
 
+def _yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray, hd: bool) -> np.ndarray:
+    """Кусок кадра в «телевизионном» YUV → RGB 0…1 (цвет уже растянут на полный размер)."""
+    y, u, v = (y.astype(np.float32) - 16) / 219.0, (u.astype(np.float32) - 128) / 224.0, (v.astype(np.float32) - 128) / 224.0
+    if hd:
+        r, g, b = y + 1.5748 * v, y - 0.18732 * u - 0.46812 * v, y + 1.8556 * u
+    else:
+        r, g, b = y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u
+    return np.clip(np.stack([r, g, b], axis=-1), 0.0, 1.0)
+
+
+def _rgb_to_yuv(rgb: np.ndarray, hd: bool):
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    if hd:
+        y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        u, v = (b - y) / 1.8556, (r - y) / 1.5748
+    else:
+        y = 0.299 * r + 0.587 * g + 0.114 * b
+        u, v = (b - y) / 1.772, (r - y) / 1.402
+    return 16 + 219 * y, 128 + 224 * u, 128 + 224 * v
+
+
+def blend_rgb(mode: str, cb: np.ndarray, cs: np.ndarray) -> np.ndarray:
+    """Способ смешивания (как в Qt и в CSS): cb — кадр, cs — цвет надписи, оба 0…1."""
+    if mode == "multiply":
+        return cb * cs
+    if mode == "screen":
+        return cb + cs - cb * cs
+    if mode == "overlay":
+        return np.where(cb <= 0.5, 2 * cb * cs, 1 - 2 * (1 - cb) * (1 - cs))
+    if mode == "soft_light":
+        d = np.where(cb <= 0.25, ((16 * cb - 12) * cb + 4) * cb, np.sqrt(cb))
+        return np.where(cs <= 0.5, cb - (1 - 2 * cs) * cb * (1 - cb), cb + (2 * cs - 1) * (d - cb))
+    return cs
+
+
+def _draw_items(items: list[tuple[str, dict]], width: int, height: int) -> QImage:
+    image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    painter = QPainter(image)
+    for text, style in items:
+        draw_subtitle(painter, text, style, width, height)
+    painter.end()
+    return image
+
+
+class _BlendPart:
+    """Надпись, которая смешивается с кадром: её цвет считается вместе с цветом видео под ней на каждом кадре."""
+
+    def __init__(self, mode: str, image: QImage, width: int, height: int, hd: bool) -> None:
+        self.mode, self.hd = mode, hd
+        pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
+        pixels = pixels[:, : width * 4].reshape(height, width, 4)
+        alpha = pixels[..., 3]
+        rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
+        self.empty = len(rows) == 0
+        if self.empty:
+            return
+        self.y0, self.x0 = int(rows[0]) & ~1, int(cols[0]) & ~1
+        self.y1 = min(height - height % 2, (int(rows[-1]) + 2) & ~1)
+        self.x1 = min(width - width % 2, (int(cols[-1]) + 2) & ~1)
+        crop = pixels[self.y0:self.y1, self.x0:self.x1].astype(np.float32) / 255.0
+        self.alpha = crop[..., 3:4]
+        self.color = np.where(self.alpha > 0, crop[..., 2::-1] / np.maximum(self.alpha, 1e-6), 0.0).clip(0, 1)
+
+    def apply(self, frame) -> None:
+        if self.empty:
+            return
+        y, u, v = _planes(frame)
+        cy0, cy1, cx0, cx1 = self.y0 // 2, self.y1 // 2, self.x0 // 2, self.x1 // 2
+        py = y[self.y0:self.y1, self.x0:self.x1]
+        pu, pv = u[cy0:cy1, cx0:cx1], v[cy0:cy1, cx0:cx1]
+        up = np.repeat(np.repeat(pu, 2, axis=0), 2, axis=1)
+        vp = np.repeat(np.repeat(pv, 2, axis=0), 2, axis=1)
+        cb = _yuv_to_rgb(py, up, vp, self.hd)
+        out = (1 - self.alpha) * cb + self.alpha * blend_rgb(self.mode, cb, self.color)
+        ny, nu, nv = _rgb_to_yuv(out, self.hd)
+        py[:] = np.clip(np.round(ny), 0, 255).astype(np.uint8)
+
+        def half(m: np.ndarray) -> np.ndarray:
+            return m.reshape(m.shape[0] // 2, 2, m.shape[1] // 2, 2).mean(axis=(1, 3))
+        pu[:] = np.clip(np.round(half(nu)), 0, 255).astype(np.uint8)
+        pv[:] = np.clip(np.round(half(nv)), 0, 255).astype(np.uint8)
+
+
 class Overlay:
     """Субтитры, нарисованные один раз и готовые к наложению на кадр.
 
     Рисование текста с обводкой, тенью и сиянием — самая дорогая операция рендера. Поэтому картинка
     субтитров рисуется один раз на реплику, обрезается до занятой области и заранее переводится
     в цветовой формат видео. На каждом кадре остаётся только смешать небольшой прямоугольник.
+    Надписи со смешиванием (умножение, перекрытие…) кладутся отдельно и по порядку — им нужен цвет кадра.
     """
 
     def __init__(self, items: list[tuple[str, dict]], width: int, height: int, hd: bool, image: QImage | None = None) -> None:
+        from .subtitles import blend_of
+        self.parts: list = []
         if image is None:                        # image — готовая картинка (режим ASS: её рисует libass)
-            image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
-            image.fill(0)
-            painter = QPainter(image)
-            for text, style in items:
-                draw_subtitle(painter, text, style, width, height)
-            painter.end()
+            group: list = []
+            end = ("", {"blend": "__end"})
+            for item in items + [end]:
+                text, style = item
+                mode = "__end" if item is end else blend_of(style)
+                if mode == "normal":                    # обычные надписи, рисунки и маски цветом — одной картинкой
+                    group.append((text, style))
+                    continue
+                if group:
+                    self.parts.append(_YuvPart(_draw_items(group, width, height), width, height, hd))
+                    group = []
+                if mode not in ("normal", "__end"):
+                    plain = {**style, "blend": "normal"}
+                    self.parts.append(_BlendPart(mode, _draw_items([(text, plain)], width, height), width, height, hd))
+        else:
+            self.parts.append(_YuvPart(image, width, height, hd))
+        self.parts = [part for part in self.parts if not part.empty]
+        self.empty = not self.parts
+
+    def apply(self, frame) -> None:
+        for part in self.parts:
+            part.apply(frame)
+
+
+class _YuvPart:
+    def __init__(self, image: QImage, width: int, height: int, hd: bool) -> None:
         pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
         pixels = pixels[:, : width * 4].reshape(height, width, 4)       # порядок B, G, R, A; цвета уже умножены на A
         alpha = pixels[..., 3]
@@ -292,6 +399,9 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
     # Сначала быстрый путь через FFmpeg. Если его нет или он не справился — запасной рендер ниже.
     fast_error = ""
     ffmpeg = find_ffmpeg() if settings.allow_fast else None
+    if ffmpeg and blend_used(project_data):
+        _log(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} · текст смешивается с кадром, работает покадровый рендер")
+        ffmpeg = None
     if ffmpeg and len(blur_groups(project.visible_masks)) > 4:
         _log(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} · слишком много разных размытий, работает покадровый рендер")
         ffmpeg = None

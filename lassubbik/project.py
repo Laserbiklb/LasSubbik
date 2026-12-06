@@ -159,7 +159,27 @@ DEFAULT_STYLE = {
     "opacity": 100,     # непрозрачность всего субтитра, %: 100 — сплошной, 0 — невидимый
     "anim": "none",     # появление и исчезновение: none — сразу, fade — плавно, pop — увеличение, slide — выезд снизу
     "anim_ms": 250,     # сколько длится появление (и столько же исчезновение), мс
+    # как надпись ложится на картинку: normal — поверх; multiply, overlay, soft_light, screen — смешивается с кадром
+    "blend": "normal",
+    "wear": 0, "wear_seed": 1,      # потёртость, %: краска местами стёрта (узор задаёт wear_seed)
 }
+
+def blend_used(data) -> bool:
+    """Есть ли в проекте (снимок to_dict) надпись, смешанная с кадром. Такую надпись нельзя заранее нарисовать
+    картинкой для FFmpeg — ей нужен каждый кадр видео, поэтому рендер идёт покадрово."""
+    if isinstance(data, dict):
+        if data.get("subs_mode") == "ass":
+            data = {k: v for k, v in data.items() if k != "tracks"}       # в режиме ASS субтитры рисует libass
+        if data.get("blend", "normal") not in ("normal", None):
+            return True
+        return any(blend_used(v) for v in data.values() if isinstance(v, (dict, list)))
+    if isinstance(data, list):
+        return any(blend_used(v) for v in data)
+    return False
+
+
+BLENDS = {"normal": "Обычное", "multiply": "Умножение", "overlay": "Перекрытие", "soft_light": "Мягкий свет",
+          "screen": "Осветление"}
 
 
 ANIMATIONS = {"none": "Нет", "fade": "Плавное появление", "pop": "Увеличение", "slide": "Выезд снизу"}
