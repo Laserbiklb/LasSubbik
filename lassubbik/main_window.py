@@ -1892,7 +1892,9 @@ class MainWindow(QMainWindow):
     def speed_up_with_gpu(self) -> None:
         """Кнопка «Ускорить видеокартой»: скачать дополнение и проверить, что умная заливка пошла на видеокарту."""
         self._gpu_asked = True
-        self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check, on_done=self._gpu_checked)
+        # проверка идёт делом — нейросетью умной заливки, поэтому сначала нужна она сама
+        self._with_models([LAMA], lambda: self.tasks.run("Ускорение видеокартой", gpu_runtime.install_and_check,
+                                                         on_done=self._gpu_checked))
 
     def _gpu_checked(self, problem: str) -> None:
         self.smart.retry_device = True           # предпросмотр тоже переходит на видеокарту
@@ -1900,6 +1902,10 @@ class MainWindow(QMainWindow):
         self.bg.poke(300)                        # фоновый рендер теперь может считать умную заливку заранее
         if not problem:
             self.toast("Готово: умная заливка теперь считается видеокартой.")
+            return
+        if problem == gpu_runtime.NO_MODEL:
+            self.toast("Дополнение для видеокарты скачано. Сработает ли оно, программа проверит сама, "
+                       "когда в первый раз понадобится умная заливка.")
             return
         self._log_gpu_problem(problem)
         if problem.startswith("CUDA не завелась, считает DirectML"):

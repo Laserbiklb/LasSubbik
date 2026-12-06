@@ -285,6 +285,9 @@ def drop_shared(reason: str = "") -> None:
             last_note = reason
 
 
+NO_MODEL = "no-model"          # дополнение стоит, а проверить его нечем — проверка пройдёт при первой умной заливке
+
+
 def install_and_check(report) -> str:
     """Фоновая задача кнопки «Ускорить видеокартой»: скачивает дополнение и сразу проверяет его делом.
 
@@ -301,6 +304,9 @@ def install_and_check(report) -> str:
             _cuda_failed = False
         else:
             install(part)
+    if not LAMA.ready:                             # проверять нечем: нейросеть умной заливки ещё не скачана
+        report(100, "Готово")
+        return NO_MODEL
     report(88, "Проверяю видеокарту: первый запуск готовит нейросеть, это до минуты…")
     drop_shared()                                  # прежний отказ (до установки дополнения) больше не в счёт
     helper = shared()
