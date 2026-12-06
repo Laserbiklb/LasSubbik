@@ -113,6 +113,8 @@ QCheckBox::indicator:disabled { border-color: #3a3a44; background: #1b1b20; }
 QCheckBox::indicator:checked:disabled { background: #3a4a6a; border-color: #3a4a6a; }
 QCheckBox:disabled { color: #5a5a64; }
 QRadioButton { spacing: 8px; }
+QPushButton#errorsLink { background: transparent; border: none; color: #ffb347; padding: 2px 4px; font-weight: 600; }
+QPushButton#errorsLink:hover { color: #ffd08a; text-decoration: underline; }
 QRadioButton::indicator { width: 15px; height: 15px; border: 1px solid #7a7a88; border-radius: 8px; background: #1f1f25; }
 QRadioButton::indicator:hover { border-color: #8fb4ff; }
 QRadioButton::indicator:checked { border: 4px solid #5b8be0; background: #ffffff; width: 9px; height: 9px; border-radius: 8px; }

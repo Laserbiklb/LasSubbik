@@ -126,6 +126,7 @@ class RichDelegate(QStyledItemDelegate):
         style = opt.widget.style() if opt.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
         doc = self._doc(index, opt)
+        self._underline(doc, index.data(Qt.ItemDataRole.DisplayRole) or "")
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
         colour = opt.palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text)
         ctx = QAbstractTextDocumentLayout.PaintContext()
@@ -134,6 +135,23 @@ class RichDelegate(QStyledItemDelegate):
         painter.translate(opt.rect.left() + 4, opt.rect.top() + max(0, (opt.rect.height() - doc.size().height()) / 2))
         doc.documentLayout().draw(painter, ctx)
         painter.restore()
+
+    @staticmethod
+    def _underline(doc: QTextDocument, shown: str) -> None:
+        """Ошибки, которые нашла проверка на лету, — волнистой чертой прямо в списке."""
+        from .rich_edit import OTHER, SPELLING, live_issues
+        found = live_issues(shown)
+        if not found or doc.toPlainText() != shown:
+            return
+        from PySide6.QtGui import QTextCharFormat, QTextCursor
+        for x in found:
+            cursor = QTextCursor(doc)
+            cursor.setPosition(x["offset"])
+            cursor.setPosition(min(len(shown), x["offset"] + x["length"]), QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+            fmt.setUnderlineColor(SPELLING if x["spelling"] else OTHER)
+            cursor.mergeCharFormat(fmt)
 
     def sizeHint(self, option, index):
         opt = QStyleOptionViewItem(option)
@@ -224,8 +242,14 @@ class SubsPanel(QWidget):
         self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени")
         self.btn_translate = self._button("Перевести", self.translateRequested.emit)
         self.btn_translate.setToolTip("Перевод на русский: ChatGPT вручную, DeepL через интернет или нейросеть без интернета")
-        self.btn_spell = self._button("Проверка", self.spellRequested.emit)
-        self.btn_spell.setToolTip("Орфография, грамматика и пунктуация всех реплик (LanguageTool; без интернета — только орфография)")
+        # ошибки ищутся сами; здесь — только сколько их и переход к списку (появляется, когда ошибки есть)
+        self.btn_spell = self._button("", self.spellRequested.emit)
+        self.btn_spell.setObjectName("errorsLink")
+        self.btn_spell.setToolTip("Реплики проверяются сами: ошибки подчёркнуты в списке и в поле правки "
+                                  "(красным — орфография, оранжевым — грамматика и запятые). Правый щелчок по "
+                                  "подчёркнутому слову при правке — варианты. Эта кнопка открывает все ошибки списком.")
+        self.btn_spell.setVisible(False)
+        head.addWidget(self.btn_spell)
         self.btn_file = QPushButton("Файл…")
         self.btn_file.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_file.setToolTip("Загрузить готовые субтитры или сохранить их в .srt или .ass")
@@ -238,7 +262,6 @@ class SubsPanel(QWidget):
         self.btn_file.setMenu(file_menu)
         row.addWidget(self.btn_auto, 1)
         row.addWidget(self.btn_translate, 1)
-        row.addWidget(self.btn_spell)
         row.addWidget(self.btn_file)
         root.addLayout(row)
 
@@ -823,6 +846,27 @@ class SubsPanel(QWidget):
         if ass:
             self.ass_panel.set_target(self.current_sub(), self.playhead)
 
+    def spell_refresh(self) -> None:
+        """Проверка на лету что-то нашла: перерисовать подчёркивания, подсказки строк и счётчик ошибок."""
+        from .rich_edit import live_issues
+        total = 0
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 1)
+            if item is None:
+                continue
+            found = live_issues(item.text()) or []
+            total += len(found)
+            sub = self.project.find(self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) or "")
+            tip = ["Оригинал: " + sub[1].source] if sub and sub[1].source else []
+            for x in found[:6]:
+                word = item.text()[x["offset"]:x["offset"] + x["length"]]
+                fix = f" → {', '.join(x['replacements'][:3])}" if x["replacements"] else ""
+                tip.append(f"«{word}»: {x['message']}{fix}")
+            item.setToolTip("\n".join(tip))
+        self.btn_spell.setText(f"⚠ {plural(total, 'ошибка', 'ошибки', 'ошибок')}")
+        self.btn_spell.setVisible(total > 0)
+        self.table.viewport().update()
+
     def reload(self) -> None:
         """Перечитывает всё из проекта. Вызывается после любой правки."""
         self._apply_mode()
@@ -866,6 +910,7 @@ class SubsPanel(QWidget):
             self.table.setUpdatesEnabled(True)
             self._rows = rows
         self.btn_translate.setEnabled(bool(subs))
+        self.spell_refresh()
         self.count_label.setText(plural(len(subs), "реплика", "реплики", "реплик") if subs else "пока нет")
         self._loading = False
         self.select(selected, scroll=False)

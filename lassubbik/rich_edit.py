@@ -9,26 +9,49 @@ from . import richtext
 
 
 SPELL_IGNORE: set[str] = set()          # слова «не ошибка» из настроек (обновляет главное окно)
+ON_IGNORE = None                        # «Это не ошибка — запомнить слово»: функция главного окна (слово)
+SPELLING, OTHER = QColor("#ff5b5b"), QColor("#ffb347")    # орфография — красным, грамматика и запятые — оранжевым
 
 
-def _spell_underline(highlighter, text: str) -> None:
-    """Красная волнистая черта под словами с ошибкой (словарь на компьютере — мгновенно, без интернета)."""
+def live_issues(full: str) -> list[dict] | None:
+    """Ошибки, которые уже нашла проверка на лету для этого текста (None — ещё не проверен)."""
+    from . import live_spell
+    return live_spell.LIVE.issues(full) if live_spell.LIVE is not None else None
+
+
+def _wave(highlighter, start: int, length: int, colour: QColor) -> None:
+    for pos in range(start, start + length):
+        fmt = QTextCharFormat(highlighter.format(pos))
+        fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+        fmt.setUnderlineColor(colour)
+        highlighter.setFormat(pos, 1, fmt)
+
+
+def _spell_underline(highlighter, text: str, live: bool = False) -> None:
+    """Волнистая черта под ошибками. Если реплика уже проверена на лету — её ошибки (орфография, грамматика,
+    запятые); иначе — словарь на компьютере (мгновенно, без интернета)."""
+    if live:
+        block = highlighter.currentBlock()
+        found = live_issues(highlighter.document().toPlainText())
+        if found is not None:
+            a, b = block.position(), block.position() + len(text)
+            for x in found:
+                s, e = max(a, x["offset"]), min(b, x["offset"] + x["length"])
+                if e > s:
+                    _wave(highlighter, s - a, e - s, SPELLING if x["spelling"] else OTHER)
+            return
     try:
         from .spellcheck import offline_words
         bad = offline_words(text, SPELL_IGNORE)
     except Exception:  # noqa: BLE001
         return
     for off, length in bad:
-        for pos in range(off, off + length):
-            fmt = QTextCharFormat(highlighter.format(pos))
-            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-            fmt.setUnderlineColor(QColor("#ff5b5b"))
-            highlighter.setFormat(pos, 1, fmt)
+        _wave(highlighter, off, length, SPELLING)
 
 
 class SpellHighlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:
-        _spell_underline(self, text)
+        _spell_underline(self, text, live=True)
 
 
 class RichEdit(QTextEdit):
@@ -146,6 +169,24 @@ class RichEdit(QTextEdit):
 
     def contextMenuEvent(self, e) -> None:
         menu: QMenu = self.createStandardContextMenu()
+        first = menu.actions()[0] if menu.actions() else None
+        pos = self.cursorForPosition(e.pos()).position()
+        full = self.document().toPlainText()
+        issue = next((x for x in (live_issues(full) or []) if x["offset"] <= pos <= x["offset"] + x["length"]), None)
+        if issue is not None:                 # правый щелчок по ошибке: варианты исправления — сверху
+            note = QAction(issue["message"][:90] or issue["kind"], menu)
+            note.setEnabled(False)
+            menu.insertAction(first, note)
+            for value in issue["replacements"][:5]:
+                act = QAction(f"→ {value}", menu)
+                act.triggered.connect(lambda _=False, x=issue, v=value: self._fix(x, v))
+                menu.insertAction(first, act)
+            if issue["spelling"] and ON_IGNORE is not None:
+                word = full[issue["offset"]:issue["offset"] + issue["length"]]
+                act = QAction("Это не ошибка — запомнить слово", menu)
+                act.triggered.connect(lambda _=False, w=word: ON_IGNORE(w))
+                menu.insertAction(first, act)
+            menu.insertSeparator(first)
         menu.addSeparator()
         for act in self.actions_by_key.values():
             menu.addAction(act)
@@ -156,6 +197,14 @@ class RichEdit(QTextEdit):
         finally:
             self.busy = False
             self.setFocus()
+
+
+    def _fix(self, issue: dict, value: str) -> None:
+        cursor = self.textCursor()
+        cursor.setPosition(issue["offset"])
+        cursor.setPosition(issue["offset"] + issue["length"], cursor.MoveMode.KeepAnchor)
+        cursor.insertText(value)              # оформление слова остаётся то же, что было у него
+        self.setTextCursor(cursor)
 
 
 class FormatBar(QWidget):

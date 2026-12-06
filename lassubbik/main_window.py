@@ -232,6 +232,12 @@ class MainWindow(QMainWindow):
         self.subs_panel.autoRequested.connect(self.auto_subs)
         self.subs_panel.translateRequested.connect(self.translate_subs)
         self.subs_panel.spellRequested.connect(self.check_spelling)
+        # ошибки в репликах ищутся сами, пока вы работаете, и подчёркиваются в списке и в поле правки
+        from . import live_spell, rich_edit
+        live_spell.LIVE = self.live_spell = live_spell.LiveSpell(self)
+        self.live_spell.ignore = {w.lower() for w in self.settings.spell_ignore}
+        self.live_spell.updated.connect(self._spell_updated)
+        rich_edit.ON_IGNORE = self._spell_ignore_word
         self.subs_panel.readTextRequested.connect(self.read_text_pick)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
@@ -740,7 +746,34 @@ class MainWindow(QMainWindow):
         self.act_razor.setChecked(tool == "razor")
         self.timeline.set_tool(tool)
 
+    def _spell_texts(self) -> list[str]:
+        """Тексты реплик так, как они видны в списке (без тегов и разметки) — их и проверяем."""
+        from .ass_mode import plain_text
+        return [plain_text(s.text) if s.ass is not None else richtext.plain(s.text) for s in self.project.subs]
+
+    def _spell_updated(self) -> None:
+        self.subs_panel.spell_refresh()
+        editor = getattr(self, "_text_editor", None)
+        if editor is not None and hasattr(editor, "spell"):
+            editor.spell.rehighlight()
+        for edit in self.subs_panel.findChildren(QTextEdit):      # открытая правка строки в списке
+            if hasattr(edit, "spell"):
+                edit.spell.rehighlight()
+
+    def _spell_ignore_word(self, word: str) -> None:
+        """«Это не ошибка — запомнить слово»: больше не подчёркивается нигде."""
+        from . import rich_edit
+        words = set(self.settings.spell_ignore) | {word.lower()}
+        self.settings.spell_ignore = sorted(words)
+        self.settings.save()
+        rich_edit.SPELL_IGNORE = set(self.settings.spell_ignore)
+        self.live_spell.ignore = set(self.settings.spell_ignore)
+        self._spell_updated()
+
     def _refresh_ui(self) -> None:
+        if hasattr(self, "live_spell"):
+            self.live_spell.ignore = {w.lower() for w in self.settings.spell_ignore}
+            self.live_spell.request(self._spell_texts())
         name = os.path.basename(self.project.path) if self.project.path else "Новый проект"
         self.setWindowTitle(f"{name}{' •' if self.dirty else ''} — {APP_NAME}")
         self.project_label.setText(os.path.splitext(name)[0])
