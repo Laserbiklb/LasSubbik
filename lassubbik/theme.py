@@ -166,6 +166,9 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #tabButton { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 7px 7px; color: #a3a3b0; }
 #tabButton:hover { color: #ffffff; background: transparent; }
 #tabButton:checked { color: #ffffff; border-bottom-color: #4a74c4; font-weight: 600; background: transparent; }
+#dangerLink { background: transparent; border: none; color: #ff8b8f; padding: 2px 4px; }
+#dangerLink:hover { color: #ffffff; background: transparent; }
+#deviceChip { background: #1d3326; color: #c9f0d8; border-radius: 6px; padding: 6px 9px; }
 #railButton { background: transparent; border: none; border-radius: 7px; color: #a6a6b2; font-weight: 600; padding: 0; }
 #railButton:hover { background: #2a2a31; color: #ffffff; }
 #railButton:checked { background: #3d62a8; color: #ffffff; }

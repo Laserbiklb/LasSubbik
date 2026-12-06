@@ -71,7 +71,7 @@ HOLD_FRAMES = 4          # кадров за один шаг быстрой пе
 MODE_MONTAGE = 4
 MODE_ICONS = {4: "montage", 0: "subs", 1: "clean", 2: "draw", 3: "mark"}
 # режимы в верхней полосе: название и номер страницы правой панели
-MODES = (("Монтаж", MODE_MONTAGE), ("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Знак и обложка", 3))
+MODES = (("Монтаж", MODE_MONTAGE), ("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2))
 
 def render_after_background(report, bg, data: dict, settings) -> dict:
     """Фоновая задача рендера: сначала дожидается, пока фоновый рендер отпустит свои куски, потом рендерит."""
@@ -326,6 +326,7 @@ class MainWindow(QMainWindow):
         self.act_hardware = a("Что программа знает о компьютере…", self.show_hardware)
         self.act_update = a("Проверить обновления…", lambda: self.check_updates(manual=True))
         self.act_history = a("Что нового (история версий)…", self.show_history)
+        self.act_keys = a("Клавиши", self.show_keys, "F1")
         self.act_bg = a("Фоновый рендер", self.toggle_bg_render)
         self.act_bg.setCheckable(True)
         self.act_bg.setChecked(self.settings.bg_render)
@@ -608,7 +609,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.subs_panel, "Субтитры")
         self.tabs.addTab(scrolled(self.masks_panel), "Маски")
         self.tabs.addTab(scrolled(self.draw_panel), "Рисунок")
-        self.tabs.addTab(scrolled(self.extras), "Знак и обложка")
+        self.tabs.addTab(QWidget(), "")          # место бывшего режима «Знак и обложка» — теперь он внутри «Монтажа»
         self.tabs.addTab(scrolled(self._montage_panel()), "Монтаж")
         self.tabs.tabBar().hide()               # режимы переключаются кнопками в верхней полосе
         for spin in self.tabs.findChildren(QSpinBox):       # число — спокойная плашка справа от ползунка, без стрелочек
@@ -1351,7 +1352,7 @@ class MainWindow(QMainWindow):
         self._mode_changed(index)
 
     MODE_HINTS = {
-        MODE_MONTAGE: "Тяните клипы по таймлайну · C — обрезка, V — курсор · Alt + колёсико — прокрутка, Ctrl + колёсико — масштаб",
+        MODE_MONTAGE: "Тяните клипы по таймлайну · водяной знак двигается мышью на видео · F1 — все клавиши",
         0: "Тяните текст на видео, чтобы подвинуть · двойной щелчок — правка текста · ← → — по одному кадру",
         1: "Выберите фигуру и обведите место на видео · маску тяните за середину, размер — за угол · Delete — удалить",
         2: "Включите перо и пишите прямо на видео · готовый рисунок двигается и растягивается мышью",
@@ -1532,6 +1533,8 @@ class MainWindow(QMainWindow):
         self.status_frame.setText(f"{self.project.width}×{self.project.height}")
 
     def _mode_changed(self, index: int) -> None:
+        if index == MODE_MONTAGE and hasattr(self, "models_box"):
+            self.models_box.refresh()
         for i, btn in self.mode_buttons.items():
             btn.setChecked(i == index)
         if index in self.mode_buttons:
@@ -1584,21 +1587,78 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, k=kind: self.timeline.add_track(k))
             grid.addWidget(btn, n // 3, n % 3)
         col.addLayout(grid)
-        title("Если что-то не работает")
-        action_button(self.act_report, "Собрать отчёт о неполадке…")
-        note = QLabel("Один архив с журналами программы и сведениями о компьютере — его достаточно переслать.")
-        note.setObjectName("progressDetail")
-        note.setWordWrap(True)
-        col.addWidget(note)
-        title("Клавиши")
-        keys = QLabel("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\nV — курсор, C — обрезка, M — маркер, S — магнит, R — запись ключей\n"
-                      "Ctrl+B — разрезать по курсору, Delete — удалить\nCtrl+C / Ctrl+V — копировать и вставить\n"
-                      "Ctrl+колёсико — масштаб таймлайна или видео\nAlt+колёсико — прокрутка таймлайна\nF — видео на весь экран")
-        keys.setObjectName("progressDetail")
-        keys.setWordWrap(True)
-        col.addWidget(keys)
+        from .models_box import ModelsBox
+        self.models_box = ModelsBox()
+        self.models_box.downloadRequested.connect(
+            lambda specs: self.tasks.run("Загрузка моделей", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
+        self.models_box.addonRequested.connect(self._get_addon)
+        self.models_box.removeRequested.connect(self._remove_download)
+        col.addSpacing(4)
+        col.addWidget(self.models_box)
+        # водяной знак и обложка — здесь же: отдельный режим ради двух галочек был лишним
+        card = QWidget()
+        card.setObjectName("card")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        card_col = QVBoxLayout(card)
+        card_col.setContentsMargins(0, 0, 0, 4)
+        card_col.addWidget(self.extras)
+        col.addWidget(card)
+        row = QHBoxLayout()
+        keys = QPushButton("Клавиши  (F1)")
+        keys.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        keys.clicked.connect(self.show_keys)
+        report = QPushButton("Отчёт о неполадке…")
+        report.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        report.setToolTip("Один архив с журналами программы и сведениями о компьютере — его достаточно переслать.")
+        report.clicked.connect(self.act_report.trigger)
+        row.addWidget(keys)
+        row.addWidget(report)
+        col.addLayout(row)
         col.addStretch(1)
         return panel
+
+    KEYS_TEXT = ("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\n"
+                 "V — курсор, C — обрезка, M — маркер, S — магнит, R — запись ключей\n"
+                 "Ctrl+B — разрезать по курсору, Delete — удалить\nCtrl+C / Ctrl+V — копировать и вставить\n"
+                 "Ctrl+Z / Ctrl+Shift+Z — отменить и вернуть\nCtrl+колёсико — масштаб таймлайна или видео\n"
+                 "Alt+колёсико — прокрутка таймлайна\nF — видео на весь экран\nF1 — эта подсказка")
+
+    def show_keys(self) -> None:
+        QMessageBox.information(self, "Клавиши", self.KEYS_TEXT)
+
+    def _get_addon(self, key: str) -> None:
+        if key == "torch":
+            self.tasks.run("Дополнение CUDA для автосубтитров", torch_cuda.install_safe,
+                           on_done=lambda problem: (self.toast(f"Не скачалось: {problem[:200]}") if problem else
+                                                    self.toast("Готово: автосубтитры теперь считает видеокарта."),
+                                                    self.models_box.refresh()))
+        else:
+            self.speed_up_with_gpu()
+
+    def _remove_download(self, kind: str, what) -> None:
+        """Кнопка «Удалить» в блоке «Модели и ускорение»."""
+        import shutil
+        from .models_box import ADDON_DIRS
+        if self.tasks.busy:
+            self.toast("Сейчас идёт задача — удалить можно, когда она закончится.")
+            return
+        if kind == "model":
+            title = ", ".join(s.title for s in what)
+            folders = [s.dir for s in what]
+        else:
+            title = {"cuda": "дополнение CUDA", "dml": "дополнение DirectML", "torch": "дополнение CUDA для автосубтитров"}[what]
+            folders = [ADDON_DIRS[what]]
+        if not self._ask(f"Удалить с диска: {title}?\n\nЕсли понадобится снова, программа предложит скачать.", yes="Удалить"):
+            return
+        gpu_runtime.drop_shared()                # помощник на видеокарте держит файлы — отпускаем
+        failed = []
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+            if os.path.exists(folder):
+                failed.append(folder)
+        self.models_box.refresh()
+        if failed:
+            self.toast("Часть файлов занята и не удалилась — закройте программу и удалите папку вручную:\n" + failed[0])
 
     def add_key_here(self) -> None:
         """Кнопка ◆: ключевой кадр для того, что выбрано на таймлайне."""

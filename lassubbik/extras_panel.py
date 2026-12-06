@@ -33,10 +33,12 @@ class ExtrasPanel(QWidget):
         self._loading = False
         self._merge: str | None = None      # правки одного поля подряд — один шаг отмены
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
+        root.setContentsMargins(12, 10, 12, 6)
         root.setSpacing(8)
-        head, self.count_label = panel_header("Знак и обложка")
-        root.addLayout(head)
+        title = QLabel("Оформление ролика")             # теперь это раздел панели «Монтаж»
+        title.setObjectName("sectionTitle")
+        root.addWidget(title)
+        self.count_label = QLabel()
 
         # ---------- водяной знак ----------
         self.wm_on = QCheckBox("Водяной знак")
