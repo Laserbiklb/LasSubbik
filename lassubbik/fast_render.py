@@ -494,7 +494,7 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
 
 
 def build_overlays(report, project: Project, duration: int, width: int, height: int, folder: str,
-                   subs: bool = True, lead_ms: float = 0.0, color_masks: bool = False, fps: float = 0.0):
+                   subs: bool = True, lead_ms: float = 0.0, color_masks: bool = False, fps: float = 0.0, cache: bool = False):
     """Рисует картинки надписей и список для FFmpeg. Возвращает (файл списка, x, y) или None, если рисовать нечего.
 
     lead_ms — на сколько всё сдвинуто вперёд (перед роликом стоит кадр обложки).
@@ -503,28 +503,71 @@ def build_overlays(report, project: Project, duration: int, width: int, height: 
     grid = _grid(project, fps)
     if not any(items for _a, _b, items in states):
         return None
-    drawn: dict[tuple, tuple[QImage, tuple[int, int, int, int]] | None] = {}
-    order = []
+    return _draw_overlays(report, states, grid, width, height, folder, lead_ms, cache)
+
+
+def _draw_overlays(report, states: list, grid, width: int, height: int, folder: str, lead_ms: float, cache: bool = False):
+    """cache=True — картинки каждой надписи хранятся в cache/prep/subs и рисуются заново, только если надпись новая
+    или изменилась. После правки одной реплики перерисовывается одна картинка, а не все."""
     import json
+
     import numpy as np
 
+    from . import prep_cache
+    store = os.path.join(prep_cache.ROOT, "subs")
+    if cache:
+        os.makedirs(store, exist_ok=True)
+    images: dict[tuple, QImage] = {}
+    bboxes: dict[tuple, tuple | None] = {}
+    names: dict[tuple, str] = {}
+
+    def draw(key: tuple, items: list) -> QImage:
+        image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        painter = QPainter(image)
+        for text, style in items:
+            draw_subtitle(painter, text, style, width, height)
+        painter.end()
+        return image
+
+    def keep(key: tuple, image: QImage) -> None:
+        """В памяти держим только саму надпись, а не весь кадр: на 4K кадр — 33 МБ."""
+        box = bboxes.get(key)
+        if box:
+            images[key] = image.copy(box[0], box[1], box[2] - box[0], box[3] - box[1])
+
+    order = []
+    items_of: dict[tuple, list] = {}
     for n, (a, b, items) in enumerate(states):
         if n % 10 == 0:
             report(int(n / len(states) * 100), f"Рисую субтитры · {n + 1} из {len(states)}")
-        key = tuple((text, json.dumps(style, sort_keys=True)) for text, style in items)
-        if key and key not in drawn:
-            image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
-            image.fill(0)
-            painter = QPainter(image)
-            for text, style in items:
-                draw_subtitle(painter, text, style, width, height)
-            painter.end()
-            alpha = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())[:, 3:width * 4:4]
-            rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
-            drawn[key] = (image, (int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1)) if len(rows) else None
-        order.append((a, b, key if key and drawn.get(key) else ()))
+        key = tuple((text, json.dumps(style, sort_keys=True, default=str)) for text, style in items)
+        if key and key not in bboxes:
+            items_of[key] = items
+            names[key] = prep_cache.fingerprint([width, height, key])
+            known = os.path.join(store, names[key] + ".json")
+            bbox = None
+            if cache and os.path.exists(known):
+                try:
+                    with open(known, encoding="utf-8") as f:
+                        bbox = json.load(f)["bbox"]
+                    bboxes[key] = tuple(bbox) if bbox else None
+                    os.utime(known)
+                except (OSError, ValueError, KeyError):
+                    pass
+            if key not in bboxes:
+                image = draw(key, items)
+                alpha = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())[:, 3:width * 4:4]
+                rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
+                bboxes[key] = (int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1) if len(rows) else None
+                keep(key, image)
+                if cache:
+                    with open(known + ".tmp", "w", encoding="utf-8") as f:
+                        json.dump({"bbox": bboxes[key]}, f)
+                    os.replace(known + ".tmp", known)
+        order.append((a, b, key if key and bboxes.get(key) else ()))
 
-    boxes = [box for item in drawn.values() if item for box in [item[1]]]
+    boxes = [box for box in bboxes.values() if box]
     if not boxes:
         return None
     # все картинки одного размера — по общей области, которую занимают субтитры (обычно полоса внизу кадра)
@@ -538,10 +581,37 @@ def build_overlays(report, project: Project, duration: int, width: int, height: 
     blank.fill(0)
     files[()] = os.path.join(folder, "blank.png")
     blank.save(files[()], "PNG", 100)
-    for i, (key, item) in enumerate(drawn.items()):
-        if item:
+    for i, (key, box) in enumerate(bboxes.items()):
+        if not box:
+            continue
+        if cache:
+            files[key] = os.path.join(store, f"{names[key]}_{x0}_{y0}_{w}_{h}.png")
+            if os.path.exists(files[key]):
+                os.utime(files[key])
+                images.pop(key, None)
+                continue
+        else:
             files[key] = os.path.join(folder, f"sub_{i:05d}.png")
-            item[0].copy(x0, y0, w, h).convertToFormat(QImage.Format.Format_ARGB32).save(files[key], "PNG", 100)
+        own = os.path.join(store, names[key] + ".png")
+        if key not in images and cache and os.path.exists(own):
+            loaded = QImage(own)                     # сама надпись уже нарисована раньше — только переносим на новый холст
+            if not loaded.isNull():
+                images[key] = loaded.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        if key not in images:
+            keep(key, draw(key, items_of[key]))
+        if cache and not os.path.exists(own):
+            images[key].convertToFormat(QImage.Format.Format_ARGB32).save(own + ".tmp.png", "PNG", 100)
+            os.replace(own + ".tmp.png", own)
+        canvas = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        canvas.fill(0)
+        painter = QPainter(canvas)
+        painter.drawImage(box[0] - x0, box[1] - y0, images.pop(key))
+        painter.end()
+        part = files[key] + ".tmp.png"
+        canvas.convertToFormat(QImage.Format.Format_ARGB32).save(part, "PNG", 100)
+        os.replace(part, files[key])
+    if cache:
+        _trim_store(store)
     listing = os.path.join(folder, "subs.txt")
     with open(listing, "w", encoding="utf-8") as f:
         f.write("ffconcat version 1.0\n")
@@ -556,7 +626,26 @@ def build_overlays(report, project: Project, duration: int, width: int, height: 
         for a, b, key in merged:
             f.write(f"file '{_quote(files[key])}'\n{_PRECISE}duration {_seconds(grid, a, b)}\n")
         f.write(f"file '{_quote(files[merged[-1][2]])}'\n{_PRECISE}")     # последний кадр повторяется: так требует формат списка
-    return listing, x0, y0
+    return [listing, x0, y0]
+
+
+SUBS_STORE_LIMIT = 600 * 2**20     # картинки надписей: столько байт держим, лишнее — самое давнее — удаляем
+
+
+def _trim_store(store: str) -> None:
+    try:
+        entries = [(e.stat().st_mtime, e.stat().st_size, e.path) for e in os.scandir(store) if e.is_file()]
+    except OSError:
+        return
+    total = sum(size for _t, size, _p in entries)
+    for _t, size, path in sorted(entries):
+        if total <= SUBS_STORE_LIMIT:
+            break
+        try:
+            os.remove(path)
+            total -= size
+        except OSError:
+            pass
 
 
 _HAS_ASS: dict[str, bool] = {}
@@ -824,6 +913,73 @@ def passthrough(report, ffmpeg: str, project: Project, settings, width: int, hei
                 pass
 
 
+def prepare_parts(report, project: Project, settings, width: int, height: int, fps: float, folder: str, lead_ms: float,
+                  video_only: bool = False, use_cache: bool = False) -> dict:
+    """Всё, что готовится до запуска FFmpeg: картинки надписей, маски размытия, умная заливка, звук.
+
+    use_cache — брать готовое из prep_cache и класть туда новое (полный рендер и фоновая подготовка к нему)."""
+    from . import prep_cache
+    duration = project.duration
+    data = project.to_dict() if use_cache else None
+    common = [width, height, round(fps, 6), round(lead_ms, 3), duration]
+
+    def cached(kind: str, key, build):
+        if not use_cache:
+            return build(folder)
+        result, _hit = prep_cache.get_or_build(kind, [kind, common, key], build)
+        return result
+
+    overlay = build_overlays(lambda p, t="": report(p * 5 // 100, t), project, duration, width, height, folder,
+                             settings.burn_subs, lead_ms, color_masks=True, fps=fps, cache=use_cache)
+    report.check()
+    layers = cached("masks", data and prep_cache.part_of(data, ("masks",)),
+                    lambda d: build_mask_layers(lambda p, t="": report(5 + p // 100, t), project, duration, width, height, d,
+                                                lead_ms, fps=fps))
+    report.check()
+
+    def smart_report(p: int, t: str = "") -> None:
+        report(10 + p * 60 // 100, t)
+    smart_report.check = report.check
+    smart = None
+    if any(m.fill == "smart" for m in project.visible_masks) and not getattr(settings, "no_smart", False):
+        from .models import LAMA
+        build = lambda d: build_smart_layer(smart_report, project, duration, width, height, fps, d, lead_ms,  # noqa: E731
+                                            background=getattr(settings, "background", False))
+        if not LAMA.ready:
+            smart = None
+        elif use_cache:
+            smart, hit = prep_cache.get_or_build("smart", ["smart", common, prep_cache.part_of(data, ("masks", "video"), True)], build)
+            if hit and smart:
+                smart["note"] = f"умная заливка: {smart.get('frames', 0)} кадр., готова заранее"
+        else:
+            smart = build(folder)
+    wav = ""
+    if not video_only:
+        def make_wav(d: str) -> str:
+            path = os.path.join(d, "audio.wav")
+            mix_to_wav(lambda p, t="": report(6 + p * 4 // 100, t), project, AudioCache(), duration, path, lead_ms)
+            return path
+        wav = cached("wav", data and prep_cache.part_of(data, ("video", "audio"), True), make_wav)
+    return {"overlay": overlay, "layers": layers, "smart": smart, "wav": wav}
+
+
+def prepare(report, project_data: dict, settings, width: int, height: int, fps: float) -> None:
+    """Фон: заранее готовит части полного рендера (см. prepare_parts), чтобы кнопка «Рендер» их не ждала."""
+    project = Project()
+    project.load_dict(project_data)
+    if project.duration <= 0:
+        return
+    lead_ms = 1000.0 / fps if project.cover_path else 0.0
+    folder = tempfile.mkdtemp(prefix="lassubbik_prep_")
+    try:
+        import copy
+        piece = copy.copy(settings)
+        piece.background = True             # процессор нейросети не отдаём: человек в это время работает в программе
+        prepare_parts(report, project, piece, width, height, fps, folder, lead_ms, use_cache=True)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def fast_render(report, ffmpeg: str, project: Project, settings, width: int, height: int, fps: float) -> dict:
     """Рендер через FFmpeg. Бросает RuntimeError, если ни один из способов не сработал."""
     from .tasks import Cancelled
@@ -855,10 +1011,9 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
     try:
         cover = project.cover_path
         lead_ms = 1000.0 / fps if cover else 0.0
-        overlay = build_overlays(lambda p, t="": report(p * 5 // 100, t), project, duration, width, height, folder,
-                                 settings.burn_subs, lead_ms, color_masks=True, fps=fps)
-        layers = build_mask_layers(lambda p, t="": report(5 + p // 100, t), project, duration, width, height, folder, lead_ms,
-                                   fps=fps)
+        use_cache = getattr(settings, "prep_cache", not quiet)     # куски фона кэш не засоряют: у них свои отпечатки
+        parts = prepare_parts(report, project, settings, width, height, fps, folder, lead_ms, video_only, use_cache)
+        overlay, layers, smart, wav = parts["overlay"], parts["layers"], parts["smart"], parts["wav"]
         # режим ASS: субтитры вшивает libass — фильтром ass в FFmpeg или (точно как в просмотре) нашей libass картинками
         ass_script = ass_overlay = None
         if project.subs_mode == "ass" and settings.burn_subs and project.subs:
@@ -873,15 +1028,6 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                     f.write(build_script(project, offset=project.time_shift))
         has_smart = any(m.fill == "smart" for m in project.visible_masks)
         ff_from = 70 if has_smart else 10        # с умной заливкой основное время уходит на неё, а не на сам рендер
-
-        def smart_report(p: int, t: str = "") -> None:
-            report(10 + p * 60 // 100, t)
-        smart_report.check = report.check
-        smart = (build_smart_layer(smart_report, project, duration, width, height, fps, folder, lead_ms,
-                                  background=getattr(settings, "background", False)) if has_smart else None)
-        wav = os.path.join(folder, "audio.wav")
-        if not video_only:
-            mix_to_wav(lambda p, t="": report(6 + p * 4 // 100, t), project, cache, duration, wav, lead_ms)
         prepared = time.time()
         # Каждому отрезку — точное число кадров: тогда склейка и стыки кусков сходятся кадр в кадр.
         total_frames = only_frames or max(1, int(math.ceil(duration / 1000.0 * fps - 1e-6)))

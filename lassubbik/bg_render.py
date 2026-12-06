@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import copy
 import os
 import threading
 import time
@@ -16,6 +17,9 @@ from .fast_render import find_ffmpeg
 from .models import LAMA
 from .render import output_size, saved_settings
 from .tasks import Cancelled, Reporter
+
+
+PREP = "prepare"                    # в списке работающих — фоновая подготовка полного рендера
 
 
 class BackgroundRender(QObject):
@@ -32,6 +36,7 @@ class BackgroundRender(QObject):
         self._last_error = ""   # куски, которые не удалось отрендерить: в фоне их больше не трогаем
         self.running: dict = {}         # куски, которые рендерятся сейчас: отпечаток → событие отмены
         self._job = None                # (данные проекта, настройки, ширина, высота, частота кадров, ffmpeg)
+        self._prepared = ""             # отпечаток проекта, для которого подготовка полного рендера уже сделана
         self._hold = False              # идёт настоящий рендер или другая тяжёлая задача — фон молчит
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -130,6 +135,7 @@ class BackgroundRender(QObject):
             return
         data, settings, width, height, fps, ffmpeg = self._job
         limit = chunks.workers_for(data, settings)
+        self._start_prepare()
         while len(self.running) < limit:
             chunk = self._next()
             if chunk is None:
@@ -154,7 +160,44 @@ class BackgroundRender(QObject):
             threading.Thread(target=work, name="lassubbik-bg-render", daemon=True).start()
         self.changed.emit()
 
+    def _start_prepare(self) -> None:
+        """Подготовка полного рендера (картинки надписей, маски, звук, умная заливка на видеокарте) — в первую очередь.
+        Если готовых кусков к нажатию «Рендер» окажется мало, ролик соберётся целиком, но уже без этой подготовки."""
+        from . import prep_cache
+        data, settings, width, height, fps, _ffmpeg = self._job
+        print_ = prep_cache.fingerprint([data, settings.height, settings.fps, settings.burn_subs, width, height, fps])
+        if print_ == self._prepared or PREP in self.running:
+            return
+        cancel = threading.Event()
+        self.running[PREP] = cancel
+        piece = copy.copy(settings)
+        piece.no_smart = not (LAMA.ready and gpu_runtime.ready())     # на процессоре умная заливка заняла бы компьютер
+
+        def work() -> None:
+            error = ""
+            try:
+                from .fast_render import prepare
+                prepare(Reporter(lambda p, t="": None, cancel), data, piece, width, height, fps)
+            except Cancelled:
+                error = "cancelled"
+            except Exception as exc:  # noqa: BLE001 — не вышло: подготовка пройдёт при обычном рендере
+                error = str(exc) or type(exc).__name__
+            if not error:
+                self._prepared = print_
+            self._done.emit(PREP, error)
+
+        threading.Thread(target=work, name="lassubbik-bg-prepare", daemon=True).start()
+
     def _finished(self, key: str, error: str) -> None:
+        if key == PREP:
+            self.running.pop(key, None)
+            if error and error != "cancelled":
+                from .fast_render import _log
+                _log(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} · фоновая подготовка рендера не удалась: {error[:600]}")
+                self._prepared = "failed"
+            if error != "cancelled":
+                self._start()
+            return
         self.running.pop(key, None)
         if error and error != "cancelled":
             self.failed.add(key)
