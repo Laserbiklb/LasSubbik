@@ -47,7 +47,7 @@ def addons() -> list[tuple[str, str, bool]]:
             out.append(("cuda", "Видеокарта NVIDIA: умная заливка и поиск надписей (CUDA)", gpu_runtime.cuda_ready()))
         out.append(("dml", "Видеокарта: умная заливка и поиск надписей (DirectML)", gpu_runtime.dml_ready()))
         if torch_cuda.ready() or torch_cuda.possible():
-            out.append(("torch", "Видеокарта NVIDIA: автосубтитры", torch_cuda.ready()))
+            out.append(("torch", "Видеокарта NVIDIA: автосубтитры и слежение по форме", torch_cuda.ready()))
     return out
 
 

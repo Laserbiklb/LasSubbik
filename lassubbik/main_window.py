@@ -1698,7 +1698,8 @@ class MainWindow(QMainWindow):
             title = ", ".join(s.title for s in what)
             folders = [s.dir for s in what]
         else:
-            title = {"cuda": "дополнение CUDA", "dml": "дополнение DirectML", "torch": "дополнение CUDA для автосубтитров"}[what]
+            title = {"cuda": "дополнение CUDA", "dml": "дополнение DirectML",
+                     "torch": "дополнение CUDA для автосубтитров и слежения по форме"}[what]
             folders = [ADDON_DIRS[what]]
         if not self._ask(f"Удалить с диска: {title}?\n\nЕсли понадобится снова, программа предложит скачать.", yes="Удалить"):
             return
@@ -2082,7 +2083,28 @@ class MainWindow(QMainWindow):
             def run() -> None:
                 self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward,
                                on_done=lambda result: self._tracked(job, result))
-            self._with_models([SAM2V], run)
+
+            def with_gpu() -> None:
+                # видеокарта NVIDIA без torch с CUDA: один раз предлагаем скачать — слежение по форме в разы быстрее
+                if torch_cuda.ready() or self.settings.shape_cuda_asked or not torch_cuda.possible():
+                    run()
+                    return
+                self.settings.shape_cuda_asked = True
+                self.settings.save()
+                if self._ask("Слежение по форме можно считать на видеокарте NVIDIA — это в разы быстрее, чем процессором "
+                             "(на процессоре — секунды на каждый кадр).\n\nДля этого нужно один раз скачать дополнение "
+                             "(около 2 ГБ, на диске займёт около 4 ГБ). Оно же ускоряет автосубтитры. "
+                             "Если связь оборвётся, загрузка продолжится с того же места.",
+                             yes="Скачать", no="Считать процессором"):
+                    def installed(problem: str) -> None:
+                        if problem:
+                            self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — считаю процессором.")
+                        self.models_box.refresh()
+                        run()
+                    self.tasks.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed)
+                else:
+                    run()
+            self._with_models([SAM2V], with_gpu)
             return
         def run_points() -> None:
             self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
@@ -2535,14 +2557,14 @@ class MainWindow(QMainWindow):
             self.settings.save()
             if self._ask("Автосубтитры можно считать на видеокарте NVIDIA — это в разы быстрее, чем процессором.\n\n"
                          "Для этого нужно один раз скачать дополнение (около 2 ГБ, на диске займёт около 4 ГБ). "
-                         "Если связь оборвётся, загрузка продолжится с того же места.",
+                         "Оно же ускоряет слежение по форме. Если связь оборвётся, загрузка продолжится с того же места.",
                          yes="Скачать", no="Считать процессором"):
                 def installed(problem: str) -> None:
                     if problem:
                         self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — считаю процессором.")
                     start()
 
-                self.tasks.run("Дополнение CUDA для автосубтитров", torch_cuda.install_safe, on_done=installed)
+                self.tasks.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed)
             else:
                 start()
 

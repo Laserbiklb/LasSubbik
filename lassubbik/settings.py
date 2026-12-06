@@ -21,7 +21,8 @@ class Settings:
         self.snap = True                      # «магнит» на таймлайне
         self.sections: dict = {}              # какие разделы оформления раскрыты
         self.window: dict = {}                # размер окна и панелей с прошлого запуска
-        self.asr_cuda_asked = False           # уже спрашивали, качать ли torch с CUDA для автосубтитров
+        self.asr_cuda_asked = False
+        self.shape_cuda_asked = False         # уже спрашивали про torch с CUDA для слежения по форме           # уже спрашивали, качать ли torch с CUDA для автосубтитров
         self.asr_speed: dict = {}             # замеры автосубтитров: {"gpu": секунд звука в секунду, "cpu": …}
         self.mask_fill = "blur"               # чем закрывает новая маска: как у последней настроенной
         self.mask_strength = 30
@@ -58,6 +59,7 @@ class Settings:
             self.hard_strength = max(1, min(400, int(data.get("hard_strength", 40))))
             self.hard_color = str(data.get("hard_color", "#000000"))
             self.asr_cuda_asked = bool(data.get("asr_cuda_asked", False))
+            self.shape_cuda_asked = bool(data.get("shape_cuda_asked", False))
             self.asr_speed = {k: float(v) for k, v in dict(data.get("asr_speed", {})).items() if k in ("gpu", "cpu")}
             self.pen_color = str(data.get("pen_color", "#101010"))
             self.pen_size = max(1, min(200, int(data.get("pen_size", 10))))
@@ -82,7 +84,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)
