@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -1821,6 +1821,8 @@ class MainWindow(QMainWindow):
         if isinstance(parent, QAbstractItemView) and obj is parent.viewport():
             if parent.indexAt(event.position().toPoint()).isValid():
                 return                                   # строка списка — это выбор, а не пустое место
+        elif isinstance(parent, QAbstractScrollArea) and obj is parent.viewport() and not isinstance(parent, QScrollArea):
+            return                                       # поле ввода текста (его внутренняя область) — ставим курсор, а не снимаем выделение
         elif type(obj) not in (QWidget, QLabel, QFrame, QScrollArea) and obj.objectName() not in ("bar", "seg"):
             return                                       # кнопка, поле, ползунок — у них свои дела
         if self.view.isAncestorOf(obj) or obj is self.view or self.timeline.isAncestorOf(obj) or obj is self.timeline:
