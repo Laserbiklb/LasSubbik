@@ -19,7 +19,10 @@ from .project import MIN_CLIP_MS, Project, _new_id, fmt_time
 
 HEADER_W = 140
 RULER_H = 26
-TRACK_H = 54
+TRACK_H = 54              # обычная высота дорожки
+MIN_TRACK_H = 22          # ниже дорожки сами не ужимаются — дальше таймлайн прокручивается
+MANUAL_MIN, MANUAL_MAX = 16, 240     # пределы, в которых дорожку можно растянуть мышью
+EDGE_GRAB = 4             # за сколько пикселей от нижнего края названия дорожки ловится растягивание
 EDGE_PX = 7
 SNAP_PX = 12
 MIN_PPS, MAX_PPS = 1.0, 8000.0      # при самом крупном масштабе на экране видны отдельные сотые доли секунды
@@ -98,8 +101,23 @@ class Timeline(QWidget):
         self.set_vscroll(self.vscroll)
         self.update()
 
+    def heights(self) -> list[int]:
+        """Высота каждой дорожки. Растянутые мышью держат свою; остальные делят оставшееся место поровну —
+        не выше обычной и не ниже MIN_TRACK_H (если и так не влезают — таймлайн прокручивается)."""
+        tracks = self.project.tracks
+        room = max(0, self.height() - RULER_H - 4)
+        manual = sum(t.height for t in tracks if t.height)
+        auto = [t for t in tracks if not t.height]
+        each = TRACK_H
+        if auto:
+            each = int(max(MIN_TRACK_H, min(TRACK_H, (room - manual) // len(auto))))
+        return [t.height or each for t in tracks]
+
+    def track_h(self, ti: int) -> int:
+        return self.heights()[ti]
+
     def max_vscroll(self) -> float:
-        return max(0.0, TRACK_H * len(self.project.tracks) + 4 - (self.height() - RULER_H))
+        return max(0.0, sum(self.heights()) + 4 - (self.height() - RULER_H))
 
     def set_vscroll(self, value: float) -> None:
         value = max(0.0, min(float(value), self.max_vscroll()))
@@ -110,7 +128,7 @@ class Timeline(QWidget):
 
     def _ty(self, ti: int) -> float:
         """Верх дорожки на экране (с учётом прокрутки по вертикали)."""
-        return RULER_H + ti * TRACK_H - self.vscroll
+        return RULER_H + sum(self.heights()[:ti]) - self.vscroll
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
@@ -123,12 +141,31 @@ class Timeline(QWidget):
         return max(0, int(round((x - HEADER_W + self.scroll) / self.pps * 1000.0)))
 
     def track_at(self, y: float) -> int | None:
-        i = int((y - RULER_H + self.vscroll) // TRACK_H)
-        return i if y >= RULER_H and 0 <= i < len(self.project.tracks) else None
+        if y < RULER_H:
+            return None
+        pos = y - RULER_H + self.vscroll
+        for i, h in enumerate(self.heights()):
+            if pos < h:
+                return i
+            pos -= h
+        return None
+
+    def track_edge(self, x: float, y: float) -> int | None:
+        """Нижний край названия дорожки под мышью — за него дорожку растягивают."""
+        if x >= HEADER_W or y < RULER_H:
+            return None
+        bottom = RULER_H - self.vscroll
+        for i, h in enumerate(self.heights()):
+            bottom += h
+            if abs(y - bottom) <= EDGE_GRAB:
+                return i
+        return None
 
     def clip_rect(self, ti: int, clip) -> QRectF:
         x0, x1 = self.x_of(clip.start), self.x_of(clip.end)
-        return QRectF(x0, self._ty(ti) + 5, max(2.0, x1 - x0), TRACK_H - 10)
+        h = self.track_h(ti)
+        pad = 5 if h >= 40 else max(2, h // 8)         # в узкой дорожке клип почти во всю высоту
+        return QRectF(x0, self._ty(ti) + pad, max(2.0, x1 - x0), h - pad * 2)
 
     def clip_at(self, x: float, y: float):
         ti = self.track_at(y)
@@ -497,6 +534,10 @@ class Timeline(QWidget):
         if corner == "fit":
             self.zoom_to_fit()
             return
+        edge = self.track_edge(x, y)
+        if edge is not None:                    # тянем нижний край названия дорожки — меняем её высоту
+            self._drag = {"mode": "height", "ti": edge, "y": y, "h": self.track_h(edge), "dirty": False}
+            return
         if x < HEADER_W:
             hit = self.header_button(x, y)
             if hit:                             # глаз/динамик и замок в названии дорожки
@@ -581,6 +622,15 @@ class Timeline(QWidget):
         d = self._drag
         if d is None:
             self._hover(x, y)
+            return
+        if d["mode"] == "height":
+            if not d["dirty"]:
+                d["dirty"] = True
+                self.aboutToChange.emit()
+            track = self.project.tracks[d["ti"]]
+            track.height = int(max(MANUAL_MIN, min(MANUAL_MAX, d["h"] + (y - d["y"]))))
+            self.set_vscroll(self.vscroll)
+            self.update()
             return
         if d["mode"] == "seek":
             self._seek_x = x
@@ -691,6 +741,13 @@ class Timeline(QWidget):
             self.update()
 
     def mouseDoubleClickEvent(self, e) -> None:
+        edge = self.track_edge(e.position().x(), e.position().y())
+        if edge is not None and self.project.tracks[edge].height:     # двойной щелчок по краю — высота снова сама
+            self.aboutToChange.emit()
+            self.project.tracks[edge].height = None
+            self.changed.emit()
+            self.update()
+            return
         hit = self.clip_at(e.position().x(), e.position().y())
         if hit and self.tool == "select":
             self.activated.emit(hit[1].id)
@@ -735,6 +792,15 @@ class Timeline(QWidget):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             return
         self._set_ghost(x if x >= HEADER_W else None)
+        if self.track_edge(x, y) is not None:
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+            if not getattr(self, "_edge_tip", False):
+                self._edge_tip = True
+                self.setToolTip("Потяните, чтобы сделать дорожку выше или ниже. Двойной щелчок — высота снова сама")
+            return
+        if getattr(self, "_edge_tip", False):
+            self._edge_tip = False
+            self.setToolTip("")
         hit = self.clip_at(x, y)
         if self.tool == "razor":
             self._hover_x = int(x) if hit else None
@@ -748,10 +814,10 @@ class Timeline(QWidget):
         self.setCursor(cursor)
 
     # ---------- отрисовка ----------
-    def _draw_track_buttons(self, p: QPainter, track, y: int) -> None:
+    def _draw_track_buttons(self, p: QPainter, track, y: int, track_h: int = TRACK_H) -> None:
         """Две кнопки в названии дорожки: видно/слышно и замок."""
         k = 0.7                                 # значки мелкие, чтобы не спорили с названием дорожки
-        ex, lx, cy = (HEADER_W - 33) / k, (HEADER_W - 14) / k, (y + TRACK_H / 2) / k
+        ex, lx, cy = (HEADER_W - 33) / k, (HEADER_W - 14) / k, (y + track_h / 2) / k
         on, off = QColor("#c9c9d2"), QColor("#5c5c66")
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -879,9 +945,9 @@ class Timeline(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(QRectF(0, 0, w, h), C_BG)
 
-        for i, track in enumerate(self.project.tracks):
+        for i, (track, th) in enumerate(zip(self.project.tracks, self.heights())):
             y = int(self._ty(i))
-            p.fillRect(HEADER_W, y, w - HEADER_W, TRACK_H, C_TRACK_A if i % 2 == 0 else C_TRACK_B)
+            p.fillRect(HEADER_W, y, w - HEADER_W, th, C_TRACK_A if i % 2 == 0 else C_TRACK_B)
 
         p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
         fm = QFontMetrics(p.font())
@@ -992,18 +1058,22 @@ class Timeline(QWidget):
         # названия дорожек
         p.fillRect(0, 0, HEADER_W, h, C_HEADER)
         p.setClipRect(0, RULER_H, w, h - RULER_H)          # при прокрутке названия не залезают на линейку
-        for i, track in enumerate(self.project.tracks):
+        for i, (track, th) in enumerate(zip(self.project.tracks, self.heights())):
             y = int(self._ty(i))
             dot = {"subs": C_SUB_SEL, "audio": C_AUDIO_SEL, "masks": C_MASK_SEL, "draw": C_DRAW_SEL}.get(track.kind, C_CLIP_SEL)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(C_DIM if track.hidden else dot)        # метка цвета: чьи клипы лежат на дорожке
-            p.drawRoundedRect(QRectF(11, y + TRACK_H / 2 - 3.5, 7, 7), 2, 2)
+            p.drawRoundedRect(QRectF(11, y + th / 2 - 3.5, 7, 7), 2, 2)
             p.setPen(C_DIM if track.hidden else C_TEXT)
-            p.drawText(QRectF(26, y, HEADER_W - 74, TRACK_H), Qt.AlignmentFlag.AlignVCenter,
+            p.drawText(QRectF(26, y, HEADER_W - 74, th), Qt.AlignmentFlag.AlignVCenter,
                        fm.elidedText(track.name, Qt.TextElideMode.ElideRight, HEADER_W - 74))
-            self._draw_track_buttons(p, track, y)
+            if th >= 18:
+                self._draw_track_buttons(p, track, y, th)
             p.setPen(C_LINE)
-            p.drawLine(0, y + TRACK_H, w, y + TRACK_H)
+            p.drawLine(0, y + th, w, y + th)
+            if track.height:                     # растянута вручную: маленькая метка у края (двойной щелчок — сбросить)
+                p.setPen(QPen(QColor("#5c5c66"), 1))
+                p.drawLine(QPointF(HEADER_W / 2 - 6, y + th - 2.5), QPointF(HEADER_W / 2 + 6, y + th - 2.5))
         p.setClipping(False)
         p.setPen(C_LINE)
         p.drawLine(HEADER_W, 0, HEADER_W, h)

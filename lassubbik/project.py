@@ -449,6 +449,7 @@ class Track:
     clips: list[Clip] = field(default_factory=list)
     hidden: bool = False     # дорожка выключена: её не видно и не слышно ни в окне, ни в готовом видео
     locked: bool = False     # клипы нельзя случайно выбрать, сдвинуть или удалить на таймлайне
+    height: int | None = None    # высота на таймлайне, которую выставили мышью; None — подстраивается сама
 
     def sort(self) -> None:
         self.clips.sort(key=lambda c: c.start)
@@ -517,7 +518,8 @@ class Project:
         self.tracks = [
             Track(t["name"], t.get("kind", "video"),
                   [{"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip)(**c) for c in t.get("clips", [])],
-                  hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)))
+                  hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)),
+                  height=int(t["height"]) if t.get("height") else None)
             for t in d.get("tracks", [])
         ]
         for track in self.tracks:              # своё оформление строки — всегда полный стиль (в 1.0.1 после ASS бывал неполный)
