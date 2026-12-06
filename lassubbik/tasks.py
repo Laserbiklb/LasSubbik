@@ -33,6 +33,9 @@ class ProgressOverlay(QWidget):
         self.title.setObjectName("progressTitle")
         self.detail = QLabel()
         self.detail.setObjectName("progressDetail")
+        self.detail.setWordWrap(True)              # длинная строка («… осталось 2 мин») переносится, а не обрезается
+        lines = self.detail.fontMetrics().lineSpacing()
+        self.detail.setFixedHeight(lines * 2 + 4)  # место под две строки сразу: карточка не прыгает при смене текста
         self.bar = QProgressBar()
         self.bar.setRange(0, 100)
         self.bar.setTextVisible(False)
