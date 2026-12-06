@@ -2730,8 +2730,6 @@ class MainWindow(QMainWindow):
         if not clips:
             self.toast("На звуковых дорожках нет звука из видео.")
             return
-        if self.project.subs and not self._ask("Заменить существующие субтитры новыми?", yes="Заменить"):
-            return
         self.transport.pause()
         jobs = [(c.path, c.src_in, c.duration, c.start) for c in clips]
 
@@ -2770,9 +2768,22 @@ class MainWindow(QMainWindow):
             self.toast("Речь в видео не найдена.")
             return
         self._push_undo()
-        self.project.set_subs([Sub(c["start"], c["end"] - c["start"], c["text"]) for c in cues])
+        subs = [Sub(c["start"], c["end"] - c["start"], c["text"]) for c in cues]
+        if self.project.subs:                   # уже есть субтитры — новые ложатся на свою дорожку, старые не трогаем
+            track = self.project.add_track("subs")
+            names = {t.name for t in self.project.tracks}
+            n = 1
+            while (name := "Автосубтитры" if n == 1 else f"Автосубтитры {n}") in names:
+                n += 1
+            track.name = name
+            track.clips = subs
+            track.sort()
+            note = f" · на новой дорожке «{name}»"
+        else:
+            self.project.set_subs(subs)
+            note = ""
         self._project_changed()
-        self.statusBar().showMessage(f"Создано субтитров: {len(cues)} · распознано {where} за {result['seconds']:.0f} с", 15000)
+        self.statusBar().showMessage(f"Создано субтитров: {len(cues)}{note} · распознано {where} за {result['seconds']:.0f} с", 15000)
 
     def translate_subs(self) -> None:
         """Перевод: ChatGPT вручную, DeepL через интернет или нейросеть на компьютере без интернета."""

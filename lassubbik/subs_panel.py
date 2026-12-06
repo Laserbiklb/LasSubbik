@@ -1097,6 +1097,14 @@ class SubsPanel(QWidget):
         sub_id = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
         menu = QMenu(self)
         menu.addAction("Изменить текст", lambda: self.table.editItem(self.table.item(row, 1)))
+        found = self.project.find(sub_id)
+        if found and self.project.subs_mode != "ass":
+            own = menu.addAction("Своё оформление — только эта строка")
+            own.setCheckable(True)
+            own.setChecked(found[1].style is not None)
+            own.setToolTip(self.own_box.toolTip())
+            own.toggled.connect(lambda on: (self.select(sub_id, scroll=False), self._own_toggled(on)))
+        menu.addSeparator()
         menu.addAction("Удалить", lambda: self.delete_sub(sub_id))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
