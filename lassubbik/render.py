@@ -412,7 +412,7 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
                 t = grid.time(index)                    # то же время кадра, что в окне просмотра
                 clip = project.top_clip_at(t)
                 subs = project.draw_items(t, settings.burn_subs)      # субтитры и водяной знак: (текст, стиль)
-                frame_masks = [(m, m.box_at(t)) for m in project.masks_at(t)]
+                frame_masks = [(m, project.mask_box(m, t)) for m in project.masks_at(t)]
                 source = None
                 if clip is not None:
                     reader = readers.get(clip.path)

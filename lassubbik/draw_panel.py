@@ -191,10 +191,10 @@ class DrawLayer(QGraphicsItem):
         d, self._drag = self._drag, None
         if d and d["moved"]:
             if self.on_edit:                    # после переноса округляем координаты, чтобы проект не раздувался
-                found = self.project.find(d["id"])
-                if found:
+                shown = next((x for x in self.active if x.id == d["id"]), None)     # то, что видно (у прицепленного — копия)
+                if shown:
                     self.on_edit(d["id"], [{**s, "points": [[round(p[0], 5), round(p[1], 5), p[2]] for p in s["points"]]}
-                                           for s in found[1].strokes])
+                                           for s in shown.strokes])
             if self.on_release:
                 self.on_release()
 

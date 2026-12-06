@@ -118,7 +118,26 @@ def _seconds(grid: FrameGrid, a: int, b: int) -> str:
     return f"{max(0.0, grid.switch(grid.frame(b)) - grid.switch(grid.frame(a))):.6f}"
 
 
-def _mask_points(masks, fps: float, duration: int) -> set[int]:
+def _every_frame(points: set[int], a: int, b: int, fps: float, duration: int) -> None:
+    step = 1000.0 / max(1.0, fps)
+    k = math.ceil(max(0, a) / step)
+    while k * step <= b:
+        if 0 < k * step < duration:
+            points.add(int(math.ceil(k * step - 1e-6)))
+        k += 1
+
+
+def _attached_points(project, owner_attach, a: int, b: int, fps: float, duration: int, points: set[int]) -> None:
+    """Объект прицеплен к трекеру: пока трекер едет, картинка меняется каждый кадр."""
+    if not owner_attach:
+        return
+    found = project.find(owner_attach.get("to", ""))
+    if found and len(found[1].keys) > 1:
+        _every_frame(points, max(a, found[1].start + found[1].keys[0]["t"]),
+                     min(b, found[1].start + found[1].keys[-1]["t"]), fps, duration)
+
+
+def _mask_points(masks, fps: float, duration: int, project=None) -> set[int]:
     """Моменты, когда картинка масок меняется: начало, конец и каждый кадр, пока маска едет между ключами."""
     points: set[int] = set()
     step = 1000.0 / max(1.0, fps)
@@ -131,6 +150,8 @@ def _mask_points(masks, fps: float, duration: int) -> set[int]:
                 if 0 < k * step < duration:
                     points.add(int(round(k * step)))
                 k += 1
+        if project is not None:
+            _attached_points(project, mask.attach, mask.start, mask.end, fps, duration, points)
     return points
 
 
@@ -148,10 +169,10 @@ def build_mask_layers(report, project: Project, duration: int, width: int, heigh
     scale = height / REF_HEIGHT
     for g, (strength, masks) in enumerate(sorted(blur_groups(project.visible_masks).items())):
         radius = max(1, int(round(strength * scale)))
-        cuts = _on_grid(_mask_points(masks, fps or project.fps, duration), grid, duration)
+        cuts = _on_grid(_mask_points(masks, fps or project.fps, duration, project), grid, duration)
         states = []
         for a, b in zip(cuts, cuts[1:]):
-            now = [(m, m.box_at(a)) for m in masks if m.start <= a < m.end]
+            now = [(m, project.mask_box(m, a)) for m in masks if m.start <= a < m.end]
             states.append((a, b, now))
         boxes = [_placement(box, width, height, even=False)[4:] for _a, _b, now in states for _m, box in now]
         boxes = [b for b in boxes if b[2] > b[0] and b[3] > b[1]]
@@ -219,7 +240,7 @@ def build_smart_layer(report, project: Project, duration: int, width: int, heigh
     jobs = []                                  # (номер кадра, время, маски в этот момент)
     for i in range(total):
         t = grid.time(i)                       # то же время кадра, что в окне просмотра
-        now = [(m, m.box_at(t)) for m in project.masks_at(t) if m.fill == "smart"]
+        now = [(m, project.mask_box(m, t)) for m in project.masks_at(t) if m.fill == "smart"]
         if now:
             jobs.append((i, t, now))
     boxes = [_placement(box, width, height, even=True)[4:] for _i, _t, now in jobs for _m, box in now]
@@ -437,12 +458,13 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
     """Отрезки времени, на которых набор надписей поверх кадра (субтитры, водяной знак) не меняется."""
     points = {0, duration}
     if color_masks:
-        points |= _mask_points([m for m in project.visible_masks if m.fill == "color"], fps or project.fps, duration)
+        points |= _mask_points([m for m in project.visible_masks if m.fill == "color"], fps or project.fps, duration, project)
     if subs:
         step = 1000.0 / max(1.0, fps or project.fps)
         for sub in project.subs:
             points.update(p for p in (sub.start, sub.end) if 0 < p < duration)
             style = project.style_for(sub)
+            _attached_points(project, sub.attach, sub.start, sub.end, fps or project.fps, duration, points)
             if len(sub.keys) > 1:                             # текст едет между ключами — картинка меняется каждый кадр
                 a, b = max(sub.start, sub.start + sub.keys[0]["t"]), min(sub.end, sub.start + sub.keys[-1]["t"])
                 k = math.ceil(a / step)
@@ -460,7 +482,10 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
                         k += 1
     for drawing in project.drawings:                      # рисунки от руки вшиваются всегда
         points.update(p for p in (drawing.start, drawing.end) if 0 < p < duration)
+        _attached_points(project, drawing.attach, drawing.start, drawing.end, fps or project.fps, duration, points)
     wm = project.watermark
+    if project.watermark_visible:
+        _attached_points(project, wm.get("attach"), 0, duration, fps or project.fps, duration, points)
     if project.watermark_visible and wm["corners"]:       # знак меняет угол — это тоже смена картинки
         every, shift = wm["every"] * 1000, project.time_shift       # углы меняются по времени всего ролика, а не куска
         points.update(p for p in range(every - shift % every, duration, every) if 0 < p < duration)

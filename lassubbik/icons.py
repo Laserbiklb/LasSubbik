@@ -44,6 +44,18 @@ def _key(p: QPainter, c: QColor) -> None:
     p.drawPolygon(QPolygonF([QPointF(36, 10), QPointF(60, 36), QPointF(36, 62), QPointF(12, 36)]))
 
 
+def _record(p: QPainter, c: QColor) -> None:
+    p.drawEllipse(QPointF(36, 36), 24, 24)
+    p.setBrush(QColor("#ff5a5a") if c.lightness() > 200 else c)
+    p.drawEllipse(QPointF(36, 36), 12, 12)
+
+
+def _tracker(p: QPainter, c: QColor) -> None:
+    p.drawEllipse(QPointF(36, 36), 16, 16)
+    for a, b in (((36, 6), (36, 24)), ((36, 48), (36, 66)), ((6, 36), (24, 36)), ((48, 36), (66, 36))):
+        p.drawLine(QPointF(*a), QPointF(*b))
+
+
 def _montage(p: QPainter, c: QColor) -> None:
     p.drawRoundedRect(QRectF(10, 16, 52, 40), 5, 5)
     for x in (24, 48):
@@ -159,7 +171,7 @@ def _arrow(p: QPainter, c: QColor) -> None:
     p.drawPolyline(QPolygonF([QPointF(32, 16), QPointF(56, 16), QPointF(56, 40)]))
 
 
-_SHAPES = {"free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "montage": _montage,
+_SHAPES = {"free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
            "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark}
 
 

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import JumpSlider, panel_header
 from .color_picker import ColorButton
-from .project import Project
+from .project import Project, fmt_time
 from .settings import Settings
 
 IMAGE_FILTER = "Картинки (*.png *.jpg *.jpeg *.webp *.bmp);;Все файлы (*)"
@@ -140,6 +140,12 @@ class ExtrasPanel(QWidget):
         self.wm_hint.setObjectName("progressDetail")
         self.wm_hint.setWordWrap(True)
         grid.addWidget(self.wm_hint, 15, 0, 1, 4)
+        self.playhead = 0                       # курсор времени: от этого кадра знак повторяет движение трекера
+        self.wm_tracker = QComboBox()
+        self.wm_tracker.setToolTip("Знак едет, крутится и растёт вместе с трекером (маска «Трекер» на дорожке масок)")
+        self.wm_tracker.activated.connect(self._wm_attach)
+        grid.addWidget(QLabel("За трекером"), 16, 0)
+        grid.addWidget(self.wm_tracker, 16, 1, 1, 3)
         grid.setColumnStretch(1, 1)
         for r in range(15):
             grid.setRowMinimumHeight(r, 28)
@@ -229,6 +235,19 @@ class ExtrasPanel(QWidget):
         target[key] = value
         self.changed.emit()
 
+    def _wm_attach(self, _index: int = 0) -> None:
+        tracker_id = self.wm_tracker.currentData()
+        wm = self.project.watermark
+        if (wm.get("attach") or {}).get("to") == tracker_id:
+            return
+        self.aboutToChange.emit()
+        self._merge = None
+        if tracker_id:
+            self.project.attach_to(wm, tracker_id, self.playhead)
+        else:
+            wm["attach"] = None
+        self.changed.emit()
+
     def apply_font(self, family: str) -> None:
         """Шрифт из каталога."""
         self._wm_set("font", family, merge=False)
@@ -281,6 +300,12 @@ class ExtrasPanel(QWidget):
         self.wm_corners.setChecked(wm["corners"])
         self.wm_every.setValue(int(wm["every"]))
         self.wm_every.setEnabled(wm["corners"])
+        self.wm_tracker.clear()
+        self.wm_tracker.addItem("Не прицеплен", None)
+        for tr in self.project.trackers:
+            self.wm_tracker.addItem(f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}", tr.id)
+        self.wm_tracker.setCurrentIndex(max(0, self.wm_tracker.findData((wm.get("attach") or {}).get("to"))))
+        self.wm_tracker.setEnabled(not wm["corners"])
         self.wm_hint.setText("Положение выбирается само, оформление берётся из настроек выше." if wm["corners"] else
                              "Положение: перетащите надпись прямо на видео. За углы меняется размер, за кружок — поворот.")
         cover = self.project.cover

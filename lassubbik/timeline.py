@@ -346,6 +346,7 @@ class Timeline(QWidget):
             menu.addAction("Разрезать здесь", lambda: self._split(hit[1], t))
             if self.project.partner(hit[1]):
                 menu.addAction("Отцепить звук от видео", self.unlink_selected)
+            self._attach_menu(menu, hit[1])
             menu.addAction("Удалить", self.delete_selected)
         elif ti is not None:
             act = menu.addAction("Вставить", lambda: self.paste(t))
@@ -353,6 +354,38 @@ class Timeline(QWidget):
             menu.addAction("Поставить маркер здесь", lambda: self.add_marker(t))
         if not menu.isEmpty():
             menu.exec(e.globalPos())
+
+    def _attach_menu(self, menu: QMenu, clip) -> None:
+        """Текст, маску или рисунок можно прицепить к трекеру — тогда они повторяют его движение."""
+        from .project import Drawing, Mask, Sub
+        ids = set(self.multi) | {clip.id}
+        items = [f[1] for f in (self.project.find(i) for i in ids) if f]
+        items = [c for c in items if isinstance(c, (Sub, Mask, Drawing)) and not (isinstance(c, Mask) and c.fill == "tracker")]
+        if not items:
+            return
+        trackers = self.project.trackers
+        sub_menu = menu.addMenu("Прицепить к трекеру")
+        if not trackers:
+            act = sub_menu.addAction("Трекеров нет — создайте маску и выберите «Трекер»")
+            act.setEnabled(False)
+        for tr in trackers:
+            name = f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}"
+            act = sub_menu.addAction(name, lambda tid=tr.id: self._attach(items, tid))
+            act.setCheckable(True)
+            act.setChecked(all((c.attach or {}).get("to") == tr.id for c in items))
+        if any(c.attach for c in items):
+            menu.addAction("Отцепить от трекера", lambda: self._attach(items, None))
+
+    def _attach(self, items: list, tracker_id: str | None) -> None:
+        self.aboutToChange.emit()
+        for c in items:
+            if tracker_id is None:
+                c.attach = None
+            else:
+                self.project.attach_to(c, tracker_id, self.playhead)
+        self.changed.emit()
+        self.message.emit("Отцеплено от трекера." if tracker_id is None else
+                          "Прицеплено: теперь объект повторяет движение, поворот и размер трекера.")
 
     def delete_selected(self) -> None:
         if self.selected_marker is not None:

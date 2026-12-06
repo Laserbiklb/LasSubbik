@@ -21,7 +21,7 @@ TRACK_HINTS = {
     "shape": "Обведите объект рамкой — нейросеть сама найдёт его точную форму (человек, лицо, машина) и будет "
              "следить за ней на каждом кадре. Один раз скачивается модель (~150 МБ); на видеокарте намного быстрее.",
 }
-FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет"}
+FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет", "tracker": "Трекер"}
 
 
 class MasksPanel(QWidget):
@@ -187,7 +187,15 @@ class MasksPanel(QWidget):
         smart_col.addWidget(self.smart_hint)
         smart_col.addWidget(self.gpu_box)
         grid.addWidget(self.smart_area, 1, 0, 2, 3)
-        grid.addWidget(QLabel("Мягкий край"), 3, 0)
+        self.tracker_hint = QLabel("Трекер ничего не закрывает — за ним ездят другие объекты. Обведите им предмет "
+                                   "и нажмите «Следить вперёд»; затем правый щелчок по тексту, маске или рисунку на таймлайне "
+                                   "→ «Прицепить к трекеру». Они повторят его движение, поворот и размер. "
+                                   "Знак цепляется на его панели.")
+        self.tracker_hint.setObjectName("progressDetail")
+        self.tracker_hint.setWordWrap(True)
+        grid.addWidget(self.tracker_hint, 1, 0, 2, 3)
+        self.feather_label = QLabel("Мягкий край")
+        grid.addWidget(self.feather_label, 3, 0)
         grid.addWidget(self.feather_bar, 3, 1)
         grid.addWidget(self.feather, 3, 2)
         grid.setColumnStretch(1, 1)
@@ -438,6 +446,9 @@ class MasksPanel(QWidget):
         if mask:
             blur = mask.fill == "blur"
             self.smart_area.setVisible(mask.fill == "smart")
+            self.tracker_hint.setVisible(mask.fill == "tracker")
+            for widget in (self.feather, self.feather_bar, self.feather_label):
+                widget.setVisible(mask.fill != "tracker")
             self.gpu_box.setVisible(mask.fill == "smart" and self.gpu_offer())
             self.fill.setCurrentIndex(self.fill.findData(mask.fill))
             self.strength.setValue(int(mask.strength))

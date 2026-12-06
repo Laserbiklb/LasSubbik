@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import os
 import time
@@ -308,6 +309,9 @@ class MainWindow(QMainWindow):
         self.act_bg.setToolTip("Пока вы работаете, программа заранее рендерит куски ролика. Кнопке «Рендер» остаётся их склеить.")
         self.act_key = a("Ключ на этом кадре", self.add_key_here)
         self.act_key.setToolTip("Поставить ключевой кадр выбранной маске или субтитру")
+        self.act_record = a("Запись ключей", lambda on: self._record_changed(on), checkable=True)
+        self.act_record.setToolTip("Запись ключей (R): пока включена, любая правка мышью на видео ставит "
+                                   "ключевой кадр на этом кадре — у текста, маски, трекера")
         self.act_snap = a("Магнит", self.toggle_snap, checkable=True)
         self.act_snap.setToolTip("Магнит (S): курсор времени и края клипов цепляются за соседние клипы и маркеры")
         self.act_snap.setChecked(self.settings.snap)
@@ -528,7 +532,8 @@ class MainWindow(QMainWindow):
                                (self.act_razor, "razor", "Обрезка — разрезать клип щелчком (C)"),
                                (self.act_marker, "marker", "Маркер на месте курсора (M)"),
                                (self.act_snap, "magnet", "Магнит — края и курсор цепляются за соседей (S)"),
-                               (self.act_key, "key", "Ключ на этом кадре для выбранной маски или субтитра")):
+                               (self.act_key, "key", "Ключ на этом кадре для выбранной маски или субтитра"),
+                               (self.act_record, "record", "Запись ключей (R): правки мышью сразу ставят ключевые кадры")):
             btn = button(act, "railButton")
             btn.setText("")
             btn.setIcon(icon(name))
@@ -658,6 +663,8 @@ class MainWindow(QMainWindow):
             return self.act_marker
         if vk == 0x53 or key in (K.Key_S, 0x042B):      # S / Ы
             return self.act_snap
+        if vk == 0x52 or key in (K.Key_R, 0x041A):      # R / К
+            return self.act_record
         if vk == 0x46 or key in (K.Key_F, 0x0410):      # F / А
             return self.act_full
         return {K.Key_Space: self.act_play, K.Key_Delete: self.act_delete, K.Key_Backspace: self.act_delete,
@@ -793,7 +800,7 @@ class MainWindow(QMainWindow):
             item.sub = sub
             if self._anim_show is None:
                 item.anim = (t - sub.start, sub.duration)     # появление и исчезновение видны и на паузе, кадр за кадром
-            item.key_values = sub.values_at(t) or None        # текст с ключевыми кадрами стоит там, где должен быть сейчас
+            item.key_values = self._sub_values(sub, t)        # текст с ключевыми кадрами стоит там, где должен быть сейчас
             free = not self.project.is_locked(sub.id)         # текст на заблокированной дорожке мышью не двигается
             item.setAcceptedMouseButtons(Qt.MouseButton.AllButtons if free else Qt.MouseButton.NoButton)
             item.setAcceptHoverEvents(free)
@@ -803,6 +810,7 @@ class MainWindow(QMainWindow):
             item.key_values = None
             item.set_text("")
         wm = self.project.watermark
+        self.extras.playhead = t
         self.wm_item.set_text(wm["text"] if self.project.watermark_visible else "", self.project.watermark_style(t))
         self._update_drawings()
         if self.draw_panel.playhead != self.transport.t:
@@ -1307,7 +1315,7 @@ class MainWindow(QMainWindow):
         note.setWordWrap(True)
         col.addWidget(note)
         title("Клавиши")
-        keys = QLabel("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\nV — курсор, C — обрезка, M — маркер, S — магнит\n"
+        keys = QLabel("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\nV — курсор, C — обрезка, M — маркер, S — магнит, R — запись ключей\n"
                       "Ctrl+B — разрезать по курсору, Delete — удалить\nCtrl+C / Ctrl+V — копировать и вставить\n"
                       "Ctrl+колёсико — масштаб таймлайна или видео\nAlt+колёсико — прокрутка таймлайна\nF — видео на весь экран")
         keys.setObjectName("progressDetail")
@@ -1378,12 +1386,18 @@ class MainWindow(QMainWindow):
         selected = chosen[1].id if chosen and isinstance(chosen[1], Drawing) else None
         if self.view.draw_tool in ("pen", "eraser"):      # пока пишем или стираем, рамка только мешала бы
             selected = None
-        self.draw_layer.set_state(self.project.drawings_at(self.transport.shown_t), selected)
+        t = self.transport.shown_t
+        shown = [dataclasses.replace(d, strokes=self.project.drawing_strokes(d, t)) if d.attach else d
+                 for d in self.project.drawings_at(t)]          # прицепленный рисунок показываем там, где трекер
+        self.draw_layer.set_state(shown, selected)
 
     def _drawing_edit(self, drawing_id: str, strokes: list) -> None:
         found = self.project.find(drawing_id)
         if found:
-            found[1].strokes = strokes
+            drawing = found[1]
+            if drawing.attach:                  # с экрана — обратно в собственные координаты рисунка
+                strokes = self.project.drawing_strokes(drawing, self.transport.shown_t, inverse=True, strokes=strokes)
+            drawing.strokes = strokes
             self._update_drawings()
 
     def _eraser_mode(self, on: bool) -> None:
@@ -1405,7 +1419,12 @@ class MainWindow(QMainWindow):
         p = self.project
         changed = False
         for drawing in p.drawings_at(self.transport.shown_t):
-            result = erase(drawing.strokes, x, y, self.view.eraser_size / 1080.0, p.width / max(1, p.height))
+            ex, ey = x, y
+            delta = p.parent_delta(drawing.attach, self.transport.shown_t)
+            if delta is not None:               # ластик ведём по собственным координатам прицепленного рисунка
+                ex, ey = p._move_point(x * p.width, y * p.height, delta, inverse=True)
+                ex, ey = ex / p.width, ey / p.height
+            result = erase(drawing.strokes, ex, ey, self.view.eraser_size / 1080.0, p.width / max(1, p.height))
             if result is None:
                 continue
             if self._erase_undo:
@@ -1598,7 +1617,8 @@ class MainWindow(QMainWindow):
     def _mask_drag(self, mask_id: str, box: list) -> None:
         found = self.project.find(mask_id)
         if found:
-            old = found[1].box_at(self.transport.shown_t)
+            mask, t = found[1], self.transport.shown_t
+            old = self.project.mask_box(mask, t)
             guides = []
             if self.timeline.snap_on and abs(box[2] - old[2]) < 1e-6 and abs(box[3] - old[3]) < 1e-6:    # перенос, а не размер
                 if abs(box[0] - 0.5) < 0.012:
@@ -1608,7 +1628,11 @@ class MainWindow(QMainWindow):
                     box = [box[0], 0.5] + list(box[2:])
                     guides.append(("h", self.project.height / 2))
             self.view.set_guides(guides)
-            found[1].set_box(self.transport.shown_t, box)
+            if mask.attach:                     # маска едет за трекером: возвращаем рамку в её собственные координаты
+                box = self.project.mask_box(mask, t, inverse=True, box=box)
+            if self._recording and not mask.keys:   # запись ключей: первая правка превращает положение в ключ
+                mask.add_key(t)
+            mask.set_box(t, box)
             self._update_masks()
 
     def _on_video_frame(self, frame) -> None:
@@ -1639,7 +1663,7 @@ class MainWindow(QMainWindow):
 
     def _update_masks(self) -> None:
         t = self.transport.shown_t
-        active = [(m, m.box_at(t)) for m in self.project.masks_at(t)]
+        active = [(m, self.project.mask_box(m, t)) for m in self.project.masks_at(t, trackers=True)]
         if not active and not self.mask_layer.active:
             return
         on_video = self.project.top_clip_at(t) is not None
@@ -1652,11 +1676,12 @@ class MainWindow(QMainWindow):
         if state == getattr(self, "_masks_state", None):
             return
         self._masks_state = state
-        frame = self._frame_pixels() if on_video and any(m.fill != "color" for m, _b in active) else None
-        patches = preview_patches(frame, active)
-        if frame is not None and len(patches) == len(active):
+        covers = [(m, box) for m, box in active if m.fill != "tracker"]      # трекер ничего не закрывает
+        frame = self._frame_pixels() if on_video and any(m.fill != "color" for m, _b in covers) else None
+        patches = preview_patches(frame, covers)
+        if frame is not None and len(patches) == len(covers):
             waiting = False
-            for i, (mask, box) in enumerate(active):
+            for i, (mask, box) in enumerate(covers):
                 if mask.fill == "smart":
                     done = self._smart_done.get(mask.id)
                     if done and done[0] == preview_key(mask, box, t):
@@ -1732,7 +1757,8 @@ class MainWindow(QMainWindow):
         frame = self._frame_pixels()
         if frame is None or self.transport.playing or self.project.top_clip_at(t) is None:
             return
-        items = [(m, m.box_at(t), preview_key(m, m.box_at(t), t)) for m in self.project.masks_at(t) if m.fill == "smart"]
+        items = [(m, b, preview_key(m, b, t)) for m in self.project.masks_at(t) if m.fill == "smart"
+                 for b in [self.project.mask_box(m, t)]]
         items = [(copy.deepcopy(m), box, key) for m, box, key in items]
         keys = [key for _m, _b, key in items]
         if keys != self._smart_asked and any(self._smart_done.get(m.id, (None,))[0] != key for m, _b, key in items):
@@ -1749,7 +1775,12 @@ class MainWindow(QMainWindow):
     def _wm_drag(self, values: dict) -> None:
         if self.project.watermark["corners"]:           # в режиме «по углам» место выбирает программа
             values = {k: v for k, v in values.items() if k == "size"}
-        self.project.watermark["style"].update(values)
+        wm = self.project.watermark
+        if wm.get("attach") and not wm["corners"]:
+            t = self.transport.shown_t
+            own = self.project.parent_style({**self.project.watermark_style(t), **values}, wm["attach"], t, inverse=True)
+            values = {k: own[k] for k in values}
+        wm["style"].update(values)
         self.wm_item.set_text(self.wm_item.text, self.project.watermark_style(self.transport.shown_t))
 
     def capture_cover(self) -> None:
@@ -1790,18 +1821,40 @@ class MainWindow(QMainWindow):
         sub = item.sub
         if "offset_x" in values and "margin" in values:          # перенос: показываем центр кадра и цепляемся за него
             values = self._snap_text(item, dict(values))
-        if sub is not None and sub.keys:        # у текста есть ключевые кадры: правка мышью ставит ключ на этом кадре
-            t = self.transport.shown_t
+        t = self.transport.shown_t
+        if sub is not None and sub.attach:      # текст едет за трекером: из того, что видно, — в его собственные значения
+            shown = {**self.project.style_at(sub, t), **values}
+            own = self.project.parent_style(shown, sub.attach, t, inverse=True)
+            values = {k: own[k] for k in values}
+        if sub is not None and (sub.keys or self._recording):   # ключевые кадры (или запись): ставим ключ на этом кадре
             sub.set_key(t, self.project.style_for(sub), values)
-            item.key_values = sub.values_at(t)
+            item.key_values = self._sub_values(sub, t)
             item.update()
             return
         if sub is not None and sub.style is None:
             sub = self._split_twin(sub)
         target = sub.style if sub is not None and sub.style is not None else self.project.style
         target.update(values)
+        if sub is not None and sub.attach:
+            item.key_values = self._sub_values(sub, t)
         for it in self.sub_items:
             it.update()
+
+    def _sub_values(self, sub: Sub, t: int) -> dict | None:
+        """Что добавить к стилю текста в момент t: ключевые кадры и движение трекера, к которому он прицеплен."""
+        values = sub.values_at(t)
+        if sub.attach:
+            style = self.project.style_at(sub, t)
+            values = {**values, **{k: style[k] for k in ("offset_x", "margin", "size", "rotation")}}
+        return values or None
+
+    def _record_changed(self, on: bool) -> None:
+        self.statusBar().showMessage("Запись ключей включена: правки мышью ставят ключевые кадры." if on
+                                     else "Запись ключей выключена.", 3000)
+
+    @property
+    def _recording(self) -> bool:
+        return self.act_record.isChecked()
 
     def _split_twin(self, sub: Sub) -> Sub:
         """Два текста с общим оформлением стоят в кадре точь-в-точь друг на друге, и двигать их можно только вместе.
@@ -2282,8 +2335,13 @@ class MainWindow(QMainWindow):
     def _ass_move(self, sub, values: dict) -> None:
         """Мышь на видео: перенос (\\pos), кружок — поворот (\\frz), уголок — масштаб (\\fscx, \\fscy)."""
         from . import ass_mode
+        rel = self.transport.shown_t - sub.start
+        if sub.attach:                          # строка едет за трекером: обратно в её собственные значения
+            values = ass_mode.attached_values(self.project, sub, rel, inverse=True, values=dict(values))
+        if self._recording and not sub.keys:    # запись ключей: первая правка превращает значения строки в ключ
+            ass_mode.add_key(self.project, sub, rel)
         for prop, value in values.items():
-            ass_mode.set_value(self.project, sub, self.transport.shown_t - sub.start, prop, value)
+            ass_mode.set_value(self.project, sub, rel, prop, value)
         self.ass_layer.refresh()
 
     def _ass_release(self, sub, moved: bool) -> None:

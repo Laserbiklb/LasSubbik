@@ -91,6 +91,8 @@ class MaskLayer(QGraphicsItem):
         for mask, box in self.active:
             rect = self._rect(box)
             chosen = mask.id == self.selected
+            if mask.fill == "tracker":                  # трекер виден всегда: перекрестие в центре (в рендер не попадает)
+                self._paint_cross(painter, box, chosen or mask.id == self._hover_id, unit)
             if not chosen and mask.id != self._hover_id:      # рамка видна только у выбранной маски и под мышью
                 continue
             warp = warp_of(box)
@@ -116,6 +118,23 @@ class MaskLayer(QGraphicsItem):
                 painter.setBrush(QColor("#ffffff"))
                 for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                     painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
+
+    def _paint_cross(self, painter: QPainter, box: list, bright: bool, unit: float) -> None:
+        quad = self._corners(box)
+        cx = sum(p.x() for p in quad) / 4
+        cy = sum(p.y() for p in quad) / 4
+        top = QPointF((quad[0].x() + quad[1].x()) / 2, (quad[0].y() + quad[1].y()) / 2)
+        r = 14 * unit
+        colour = QColor("#5fd6de")
+        if not bright:
+            colour.setAlpha(170)
+        for width, c in ((3.5 * unit, QColor(0, 0, 0, 140)), (1.6 * unit, colour)):
+            painter.setPen(QPen(c, width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(cx, cy), r * 0.55, r * 0.55)
+            painter.drawLine(QPointF(cx - r, cy), QPointF(cx + r, cy))
+            painter.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
+            painter.drawLine(QPointF(cx, cy), top)            # чёрточка к верху рамки показывает поворот
 
     # ---------- мышь ----------
     def hoverLeaveEvent(self, _e) -> None:

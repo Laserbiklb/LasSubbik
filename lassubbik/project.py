@@ -49,6 +49,7 @@ class Sub:
     keys: list = field(default_factory=list)
     # режим ASS: стиль по имени, слой, имя, поля, эффект; over — значения с панели; anim/anim_ms — пресет появления
     ass: dict | None = None
+    attach: dict | None = None             # прицеплен к трекеру: {"to": id трекера, "ref": [x, y, угол, размер] при прицеплении}
 
     @property
     def end(self) -> int:
@@ -252,6 +253,7 @@ class Mask:
     feather: int = 0                                      # мягкость края
     keys: list = field(default_factory=list)              # ключевые кадры: [{"t": мс от начала маски, "box": [...]}]
     id: str = field(default_factory=_new_id)
+    attach: dict | None = None                            # прицеплена к трекеру (см. Sub.attach)
 
     @property
     def end(self) -> int:
@@ -259,7 +261,7 @@ class Mask:
 
     @property
     def name(self) -> str:
-        return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка"}.get(self.fill, self.fill) + (" ◆" if self.keys else "")
+        return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка", "tracker": "⌖ Трекер"}.get(self.fill, self.fill) + (" ◆" if self.keys else "")
 
     @property
     def warped(self) -> bool:
@@ -344,6 +346,7 @@ class Drawing:
     # штрихи: {"color": "#rrggbb", "size": толщина в единицах кадра 1080, "points": [[x, y, нажим 0…1], …]} — x, y в долях кадра
     strokes: list = field(default_factory=list)
     id: str = field(default_factory=_new_id)
+    attach: dict | None = None             # прицеплен к трекеру (см. Sub.attach)
 
     @property
     def end(self) -> int:
@@ -422,7 +425,8 @@ class Project:
         wm = d.get("watermark", {})
         self.watermark = {"on": bool(wm.get("on", False)), "text": str(wm.get("text", "")),
                           "style": {**WATERMARK_STYLE, **wm.get("style", {})},
-                          "corners": bool(wm.get("corners", False)), "every": max(1, int(wm.get("every", 10)))}
+                          "corners": bool(wm.get("corners", False)), "every": max(1, int(wm.get("every", 10))),
+                          **({"attach": wm["attach"]} if wm.get("attach") else {})}
         cover = d.get("cover", {})
         self.cover = {"on": bool(cover.get("on", False)), "path": str(cover.get("path", ""))}
         self.subs_mode = "ass" if d.get("subs_mode") == "ass" else "plain"
@@ -500,7 +504,7 @@ class Project:
 
     @property
     def visible_masks(self) -> list["Mask"]:
-        return [m for t in self.tracks if t.kind == "masks" and not t.hidden for m in t.clips]
+        return [m for t in self.tracks if t.kind == "masks" and not t.hidden for m in t.clips if m.fill != "tracker"]
 
     @property
     def watermark_visible(self) -> bool:
@@ -520,9 +524,9 @@ class Project:
         items = []
         if color_masks:
             items += [("", {"mask": {"shape": m.shape, "points": m.points, "color": m.color, "feather": m.feather,
-                                     "box": [round(v, 5) for v in m.box_at(t)]}})
+                                     "box": [round(v, 5) for v in self.mask_box(m, t)]}})
                       for m in self.masks_at(t) if m.fill == "color"]
-        items += [("", {"strokes": d.strokes}) for d in self.drawings_at(t) if d.strokes]     # рисунки лежат под субтитрами
+        items += [("", {"strokes": self.drawing_strokes(d, t)}) for d in self.drawings_at(t) if d.strokes]   # рисунки — под субтитрами
         if subs and self.subs_mode != "ass":        # в режиме ASS субтитры рисует libass
             items += [(s.text, animate(self.style_at(s, t), t - s.start, s.duration)) for s in self.subs_at(t) if s.text.strip()]
         if self.watermark_visible:
@@ -533,7 +537,7 @@ class Project:
         """Стиль водяного знака в момент t. В режиме «по углам» положение считается само, остальное берётся из настроек."""
         wm = self.watermark
         if not wm["corners"]:
-            return wm["style"]
+            return self.parent_style(wm["style"], wm.get("attach"), t)
         from .subtitles import corner_position      # здесь нужен размер текста, его умеет мерить только модуль отрисовки
         corner = (max(0, int(t) + self.time_shift) // (wm["every"] * 1000)) % 4
         return {**wm["style"], "rotation": 0, **corner_position(wm["text"], wm["style"], self.width, self.height, corner)}
@@ -544,9 +548,107 @@ class Project:
         return bool(found) and self.tracks[found[0]].locked
 
     def style_at(self, sub: "Sub", t: int) -> dict:
-        """Стиль субтитра в момент t с учётом его ключевых кадров."""
+        """Стиль субтитра в момент t с учётом его ключевых кадров и трекера, к которому он прицеплен."""
         style = self.style_for(sub)
-        return {**style, **sub.values_at(t)} if sub.keys else style
+        style = {**style, **sub.values_at(t)} if sub.keys else style
+        return self.parent_style(style, sub.attach, t)
+
+    # ---------- трекеры: объекты едут, крутятся и растут вместе с отслеженным предметом ----------
+    @property
+    def trackers(self) -> list["Mask"]:
+        return [m for t in self.tracks if t.kind == "masks" for m in t.clips if m.fill == "tracker"]
+
+    def tracker_state(self, tracker_id: str, t: int) -> tuple[float, float, float, float] | None:
+        """Трекер в момент t: точка (пиксели кадра), угол (°, по часовой) и размер. Вне его клипа — как на краю."""
+        found = self.find(tracker_id)
+        m = found[1] if found else None
+        if not isinstance(m, Mask) or m.fill != "tracker":
+            return None
+        t = max(m.start, min(m.end - 1, int(t)))
+        pts = [(x * self.width, y * self.height) for x, y in corners_of(m.box_at(t))]
+        cx = sum(p[0] for p in pts) / 4
+        cy = sum(p[1] for p in pts) / 4
+        (x0, y0), (x1, y1) = pts[0], pts[1]
+        return cx, cy, math.degrees(math.atan2(y1 - y0, x1 - x0)), max(1e-6, math.hypot(x1 - x0, y1 - y0))
+
+    def attach_to(self, attach_owner, tracker_id: str, t: int) -> bool:
+        """Прицепить объект к трекеру: запоминается, где трекер был сейчас — дальше объект повторяет его движение."""
+        state = self.tracker_state(tracker_id, t)
+        if state is None:
+            return False
+        value = {"to": tracker_id, "ref": [round(v, 4) for v in state]}
+        if isinstance(attach_owner, dict):
+            attach_owner["attach"] = value
+        else:
+            attach_owner.attach = value
+        return True
+
+    def parent_delta(self, attach: dict | None, t: int):
+        """Как трекер сдвинулся от момента прицепления: (точка тогда, точка сейчас, поворот °, во сколько раз вырос)."""
+        if not attach:
+            return None
+        now = self.tracker_state(attach.get("to", ""), t)
+        if now is None:
+            return None
+        rx, ry, ra, rs = attach["ref"]
+        return (rx, ry), (now[0], now[1]), now[2] - ra, now[3] / max(1e-6, rs)
+
+    @staticmethod
+    def _move_point(x: float, y: float, delta, inverse: bool = False) -> tuple[float, float]:
+        (px, py), (qx, qy), da, ds = delta
+        a = math.radians(da)
+        if inverse:                                   # обратно: из того, что видно, — в собственные координаты объекта
+            dx, dy = (x - qx) / ds, (y - qy) / ds
+            c, s = math.cos(-a), math.sin(-a)
+            return px + dx * c - dy * s, py + dx * s + dy * c
+        dx, dy = x - px, y - py
+        c, s = math.cos(a), math.sin(a)
+        return qx + ds * (dx * c - dy * s), qy + ds * (dx * s + dy * c)
+
+    def parent_style(self, style: dict, attach: dict | None, t: int, inverse: bool = False) -> dict:
+        """Стиль текста (субтитра или знака) с учётом трекера: точка привязки, размер и поворот."""
+        delta = self.parent_delta(attach, t)
+        if delta is None:
+            return style
+        k = self.height / 1080.0
+        ax = self.width / 2 + float(style.get("offset_x", 0)) * k
+        ay = self.height - float(style.get("margin", 0)) * k
+        x, y = self._move_point(ax, ay, delta, inverse)
+        _p, _q, da, ds = delta
+        out = dict(style)
+        out["offset_x"] = round((x - self.width / 2) / k, 2)
+        out["margin"] = round((self.height - y) / k, 2)
+        out["size"] = round(float(style.get("size", 60)) * (1 / ds if inverse else ds), 2)
+        out["rotation"] = round(float(style.get("rotation", 0)) + (-da if inverse else da), 2)
+        return out
+
+    def mask_box(self, mask: "Mask", t: int, inverse: bool = False, box: list | None = None) -> list:
+        """Рамка маски в момент t с учётом трекера (углы поворачиваются и растягиваются вместе с ним)."""
+        box = list(box if box is not None else mask.box_at(t))
+        delta = self.parent_delta(mask.attach, t)
+        if delta is None:
+            return box
+        corners = []
+        for x, y in corners_of(box):
+            px, py = self._move_point(x * self.width, y * self.height, delta, inverse)
+            corners.append((px / self.width, py / self.height))
+        return box_from_corners(corners)
+
+    def drawing_strokes(self, drawing: "Drawing", t: int, inverse: bool = False, strokes: list | None = None) -> list:
+        """Штрихи рисунка в момент t с учётом трекера; толщина растёт вместе с ним."""
+        strokes = strokes if strokes is not None else drawing.strokes
+        delta = self.parent_delta(drawing.attach, t)
+        if delta is None:
+            return strokes
+        ds = delta[3]
+        out = []
+        for st in strokes:
+            pts = []
+            for q in st["points"]:
+                x, y = self._move_point(q[0] * self.width, q[1] * self.height, delta, inverse)
+                pts.append([x / self.width, y / self.height] + list(q[2:]))
+            out.append({**st, "points": pts, "size": st.get("size", 10) * (1 / ds if inverse else ds)})
+        return out
 
     def style_for(self, sub: "Sub") -> dict:
         return {**self.style, **sub.style} if sub.style else self.style
@@ -644,10 +746,11 @@ class Project:
         return [d for track in reversed(self.tracks) if track.kind == "draw" and not track.hidden
                 for d in track.clips if d.start <= t < d.end]
 
-    def masks_at(self, t: int) -> list[Mask]:
-        """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней)."""
+    def masks_at(self, t: int, trackers: bool = False) -> list[Mask]:
+        """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней). Трекеры — только по просьбе:
+        они ничего не закрывают, за ними лишь ездят другие объекты."""
         return [m for track in reversed(self.tracks) if track.kind == "masks" and not track.hidden
-                for m in track.clips if m.start <= t < m.end]
+                for m in track.clips if m.start <= t < m.end and (trackers or m.fill != "tracker")]
 
     def subs_at(self, t: int) -> list[Sub]:
         """Субтитры, видимые в момент t. Их может быть несколько: по одному с каждой дорожки."""

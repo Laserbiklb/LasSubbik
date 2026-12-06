@@ -397,6 +397,8 @@ def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[
     text = sub.text or ""
     if (sub.ass or {}).get("vertical"):              # буквы столбиком
         text = vertical_text(text)
+    if sub.attach and project.parent_delta(sub.attach, sub.start) is not None:
+        return _attached_parts(project, sub, text, grid)
     keys, moving = key_values(project, sub)
     over = (sub.ass or {}).get("over", {})
     pos_moves = "pos" in moving
@@ -463,6 +465,46 @@ def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[
             pa = values.pop("pos")
             piece(ta, tb, values, f"\\move({_num(pa[0])},{_num(pa[1])},{_num(pb[0])},{_num(pb[1])},0,{tb - ta})")
     piece(last["t"], sub.duration, {p: last[p] for p in last if p in PROPS})
+    return out
+
+
+def attached_values(project, sub: Sub, rel: int, inverse: bool = False, values: dict | None = None) -> dict:
+    """Положение, поворот и масштаб строки с учётом трекера в момент rel (мс от начала строки).
+    inverse=True — обратно: из того, что видно на кадре, в собственные значения строки."""
+    if values is None:
+        values = {p: value_at(project, sub, rel, p) for p in ("pos", "frz", "fscx", "fscy")}
+    delta = project.parent_delta(sub.attach, sub.start + rel)
+    if delta is None:
+        return values
+    rx, ry = play_res(project)
+    kx, ky = project.width / rx, project.height / ry
+    out = dict(values)
+    if "pos" in values:
+        x, y = project._move_point(values["pos"][0] * kx, values["pos"][1] * ky, delta, inverse)
+        out["pos"] = (round(x / kx, 2), round(y / ky, 2))
+    da, ds = delta[2], delta[3]
+    if "frz" in values:                                  # \frz считается против часовой, трекер — по часовой
+        out["frz"] = round(float(values["frz"]) + (da if inverse else -da), 2)
+    for p in ("fscx", "fscy"):
+        if p in values:
+            out[p] = round(float(values[p]) * (1 / ds if inverse else ds), 2)
+    return out
+
+
+def _attached_parts(project, sub: Sub, text: str, grid: FrameGrid | None) -> list[tuple[int, int, str]]:
+    """Строка прицеплена к трекеру: трекер движется как угодно — пишем строку по кадрам с точными значениями."""
+    grid = grid or FrameGrid(project.fps)
+    n0, n1 = grid.frame(sub.start), grid.frame(sub.end)
+    times = sorted({0, sub.duration} | {grid.time(n) - sub.start for n in range(n0, n1 + 1)
+                                       if 0 < grid.time(n) - sub.start < sub.duration})
+    _keys, moving = key_values(project, sub)
+    props = set(moving) | {"pos", "frz", "fscx", "fscy"}
+    out = []
+    for a, b in zip(times, times[1:]):
+        values = {p: value_at(project, sub, a, p) for p in props}
+        values = attached_values(project, sub, a, values=values)
+        lead = _static_tags(project, sub, values) + _preset(sub, project, a, b - a, False, values["pos"])
+        out.append((sub.start + a, sub.start + b, _with_lead(text, lead)))
     return out
 
 

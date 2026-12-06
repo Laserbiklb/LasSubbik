@@ -69,18 +69,21 @@ def window_dict(data: dict, start: int, end: int, burn_subs: bool) -> dict:
     has_subs = False
     for track in data["tracks"]:
         kind = track.get("kind", "video")
-        if kind == "audio" or track.get("hidden") or (kind == "subs" and not burn_subs):
+        hidden = bool(track.get("hidden"))
+        if kind == "audio" or (hidden and kind != "masks") or (kind == "subs" and not burn_subs):
             continue
         clips = []
         for clip in track["clips"]:
-            if clip["start"] < end and clip["start"] + clip["duration"] > start:
+            tracker = kind == "masks" and clip.get("fill") == "tracker"
+            # трекеры нужны куску целиком (даже со скрытой дорожки): за ними ездят прицепленные объекты
+            if tracker or (not hidden and clip["start"] < end and clip["start"] + clip["duration"] > start):
                 moved = dict(clip)
                 moved["start"] = clip["start"] - start
                 moved.pop("link", None)               # связь с аудиоклипом на картинку не влияет
                 clips.append(moved)
         if clips:
             has_subs = has_subs or kind == "subs"
-            tracks.append({"kind": kind, "name": "", "clips": clips, "hidden": False, "locked": False})
+            tracks.append({"kind": kind, "name": "", "clips": clips, "hidden": hidden, "locked": False})
     out = {"version": data.get("version", 1), "width": data["width"], "height": data["height"], "fps": data["fps"],
            "tracks": tracks, "_shift": start, "_duration": end - start, "cover": {"on": False, "path": ""}}
     if has_subs:

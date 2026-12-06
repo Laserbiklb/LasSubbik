@@ -202,7 +202,7 @@ class AssLayer(QGraphicsItem):
         if sub is None:
             return None
         rx, ry = ass_mode.play_res(self.project)
-        x, y = ass_mode.value_at(self.project, sub, self.t - sub.start, "pos")
+        x, y = ass_mode.attached_values(self.project, sub, self.t - sub.start)["pos"]     # с учётом трекера
         return QPointF(x * self.project.width / rx, y * self.project.height / ry)
 
     def _handle_at(self, pos: QPointF) -> str | None:
@@ -235,12 +235,10 @@ class AssLayer(QGraphicsItem):
             e.ignore()
             return
         self.selected_id = sub.id
-        rel = self.t - sub.start
+        shown = ass_mode.attached_values(self.project, sub, self.t - sub.start)   # как видно на кадре (с трекером)
         self._drag = {"sub": sub, "from": e.pos(), "mode": handle or "move", "moved": False,
-                      "pos": ass_mode.value_at(self.project, sub, rel, "pos"),
-                      "frz": float(ass_mode.value_at(self.project, sub, rel, "frz")),
-                      "fscx": float(ass_mode.value_at(self.project, sub, rel, "fscx")),
-                      "fscy": float(ass_mode.value_at(self.project, sub, rel, "fscy")),
+                      "pos": shown["pos"], "frz": float(shown["frz"]),
+                      "fscx": float(shown["fscx"]), "fscy": float(shown["fscy"]),
                       "anchor": self._anchor(sub)}
         if self.on_press:
             self.on_press(sub)
