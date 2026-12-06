@@ -306,6 +306,7 @@ class MainWindow(QMainWindow):
         self.act_report = a("Собрать отчёт о неполадке…", self.make_report)
         self.act_hardware = a("Что программа знает о компьютере…", self.show_hardware)
         self.act_update = a("Проверить обновления…", lambda: self.check_updates(manual=True))
+        self.act_history = a("Что нового (история версий)…", self.show_history)
         self.act_bg = a("Фоновый рендер", self.toggle_bg_render)
         self.act_bg.setCheckable(True)
         self.act_bg.setChecked(self.settings.bg_render)
@@ -349,7 +350,7 @@ class MainWindow(QMainWindow):
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
         for act in (self.act_import, None, self.act_open, self.act_save, self.act_save_as, None, self.act_ass_mode, None,
                     self.act_bg, self.act_hardware,
-                    self.act_report, None, self.act_update):
+                    self.act_report, None, self.act_update, self.act_history):
             file_menu.addSeparator() if act is None else file_menu.addAction(act)
         file_btn.setMenu(file_menu)
         top.addWidget(file_btn)
@@ -1234,24 +1235,76 @@ class MainWindow(QMainWindow):
             return
         if not manual and release["version"] == self.settings.update_skip:
             return
-        box = QMessageBox(self)
-        box.setWindowTitle(APP_NAME)
-        box.setText(f"Вышла новая версия {APP_NAME}: {release['version']} (у вас {__version__}).")
-        notes = release["notes"][:1500] or "Что нового — не написано."
-        box.setInformativeText(notes + "\n\nНастройки, модели и проекты останутся как есть. После обновления программа "
-                               "перезапустится.")
-        update_btn = box.addButton("Обновить", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
-        skip_btn = box.addButton("Пропустить эту версию", QMessageBox.ButtonRole.DestructiveRole)
-        box.exec()
-        if box.clickedButton() is skip_btn:
+        from . import updater
+        fresh = updater.notes_after(release["notes"], __version__)       # все выпуски после вашей версии, а не только последний
+        if not fresh and release["notes"].strip():
+            fresh = [(release["version"], release["notes"].strip())]
+        intro = (f"Вышла новая версия {APP_NAME}: {release['version']} (у вас {__version__})."
+                 + (f" С вашей версии вышло обновлений: {len(fresh)} — ниже всё, что изменилось." if len(fresh) > 1 else ""))
+        footer = "Настройки, модели и проекты останутся как есть. После обновления программа перезапустится."
+        answer = self._notes_dialog("Обновление", intro, updater.to_html(fresh) or "<p>Что нового — не написано.</p>",
+                                    footer, [("Обновить", "update"), ("Позже", "later"), ("Пропустить эту версию", "skip")])
+        if answer == "skip":
             self.settings.update_skip = release["version"]
             self.settings.save()
             return
-        if box.clickedButton() is not update_btn:
+        if answer != "update":
             return
-        from . import updater
         self.tasks.run("Обновление программы", updater.install, release, on_done=self._updated)
+
+    def _notes_dialog(self, title: str, intro: str, html: str, footer: str, buttons: list[tuple[str, str]]) -> str:
+        """Окно с историей изменений: текст прокручивается, сколько бы выпусков в нём ни было."""
+        from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{APP_NAME} — {title}")
+        dialog.resize(620, 560)
+        col = QVBoxLayout(dialog)
+        col.setContentsMargins(16, 14, 16, 14)
+        top = QLabel(intro)
+        top.setObjectName("dialogTitle")
+        top.setWordWrap(True)
+        col.addWidget(top)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setHtml(html)
+        col.addWidget(view, 1)
+        if footer:
+            low = QLabel(footer)
+            low.setObjectName("progressDetail")
+            low.setWordWrap(True)
+            col.addWidget(low)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        chosen = {"key": ""}
+        for i, (text, key) in enumerate(buttons):
+            btn = QPushButton(text)
+            btn.setAutoDefault(False)
+            if i == 0:
+                btn.setObjectName("primaryButton")
+            btn.clicked.connect(lambda _c=False, k=key: (chosen.update(key=k), dialog.accept()))
+            row.addWidget(btn)
+        col.addLayout(row)
+        dialog.exec()
+        return chosen["key"]
+
+    def show_history(self) -> None:
+        """Файл → «Что нового…»: изменения всех версий, новые сверху."""
+        from . import __version__, updater
+        text = updater.local_history()
+        if not updater.sections(text):
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                text = updater.fetch_history()
+            except Exception:  # noqa: BLE001 — нет интернета: покажем, что есть
+                text = text or ""
+            finally:
+                QApplication.restoreOverrideCursor()
+        items = updater.sections(text)
+        if not items:
+            self.toast("Историю версий не получилось открыть: файла нет, а до GitHub не достучаться.")
+            return
+        self._notes_dialog("Что нового", f"История версий · у вас {__version__}", updater.to_html(items, __version__),
+                           "", [("Закрыть", "close")])
 
     def _update_cleanup(self) -> None:
         """Программа после обновления запустилась и работает — резервная копия старой версии больше не нужна."""

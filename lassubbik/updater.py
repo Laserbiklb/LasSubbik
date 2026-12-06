@@ -66,6 +66,67 @@ def latest(force: bool = False, last_check: float = 0.0) -> dict | None:
             "page": f"https://github.com/{REPO}/tree/{BRANCH}"}
 
 
+# ---------- история версий ----------
+HISTORY = os.path.join(APP_DIR, "release_notes.md")
+
+
+def sections(text: str) -> list[tuple[str, str]]:
+    """Разделы истории: [(номер версии, что в ней нового)] — в том порядке, как в файле (новые сверху)."""
+    import re
+    out: list[tuple[str, str]] = []
+    for block in re.split(r"(?m)^(?=Версия\s+\d)", text or ""):
+        m = re.match(r"Версия\s+([\d.]+)[^\n]*\n?(.*)", block.strip(), re.S)
+        if m:
+            out.append((m.group(1), m.group(2).strip()))
+    return out
+
+
+def notes_after(text: str, version: str) -> list[tuple[str, str]]:
+    """Всё, что вышло после версии version (если обновлялись через несколько выпусков — все сразу)."""
+    return [(v, body) for v, body in sections(text) if version_key(v) > version_key(version)]
+
+
+def local_history() -> str:
+    try:
+        with open(HISTORY, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def fetch_history() -> str:
+    """История с GitHub (если своего файла нет — например, обновлялись старой версией программы); сохраняется рядом."""
+    text = _get(NOTES_URL, "text/plain").decode("utf-8", "replace")
+    if sections(text):
+        try:
+            with open(HISTORY, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError:
+            pass
+    return text
+
+
+def to_html(items: list[tuple[str, str]], current: str = "") -> str:
+    """Разделы истории → HTML для окна: заголовок версии и список изменений."""
+    import html
+    parts = []
+    for version, body in items:
+        mark = " · у вас сейчас" if version == current else ""
+        parts.append(f"<h3 style='margin:12px 0 4px 0'>Версия {html.escape(version)}{mark}</h3>")
+        items_html, para = [], []
+        for line in body.splitlines():
+            line = line.strip()
+            if line.startswith(("- ", "• ")):
+                items_html.append(f"<li>{html.escape(line[2:])}</li>")
+            elif line:
+                para.append(html.escape(line))
+        if para:
+            parts.append("<p>" + "<br>".join(para) + "</p>")
+        if items_html:
+            parts.append("<ul style='margin-top:2px'>" + "".join(items_html) + "</ul>")
+    return "".join(parts)
+
+
 def install(report, release: dict) -> str:
     """Фоновая задача: скачивает выпуск и ставит его поверх. Возвращает номер установленной версии.
 
@@ -133,7 +194,7 @@ def install(report, release: dict) -> str:
             os.makedirs(os.path.join(app_pkg, "host"), exist_ok=True)
             for name in os.listdir(host):
                 _replace_file(os.path.join(host, name), os.path.join(app_pkg, "host", name))
-        for name in ("pyproject.toml", "LasSubbik.bat", "LasSubbik.exe"):
+        for name in ("pyproject.toml", "LasSubbik.bat", "LasSubbik.exe", "release_notes.md"):
             if os.path.exists(os.path.join(src, name)):
                 _replace_file(os.path.join(src, name), os.path.join(APP_DIR, name))
     except Exception:
