@@ -297,3 +297,16 @@ def to_ass(text: str, style: dict) -> str:
         now = want
         out.append((f"{{{tags}}}" if tags else "") + chunk.replace("\n", "\\N"))
     return "".join(out)
+
+
+def vertical(text: str) -> str:
+    """Буквы столбиком: каждая буква — своя строка. Пробел и перенос строки — пустая строка между словами.
+    Курсив, цвет и прочее у букв сохраняются."""
+    gap = "\u200b"                               # пустая строка, которую перенос по словам не выбросит
+    parts: list[tuple[str, dict]] = []
+    for chunk, fmt in runs(text):
+        for ch in chunk:
+            if parts:
+                parts.append(("\n", {}))
+            parts.append((gap if ch.isspace() else ch, fmt))
+    return build(parts) if any(f for _c, f in parts) else "".join(c for c, _f in parts)

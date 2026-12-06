@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
-from .project import ANIMATIONS, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
+from .project import ANIMATIONS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 from .richtext import plain, to_html
 
@@ -185,6 +185,7 @@ class SubsPanel(QWidget):
     subSelected = Signal(str)
     autoRequested = Signal()
     translateRequested = Signal()
+    spellRequested = Signal()
     exportSrtRequested = Signal()
     exportAssRequested = Signal()
     importSubsRequested = Signal()
@@ -222,6 +223,8 @@ class SubsPanel(QWidget):
         self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени")
         self.btn_translate = self._button("Перевести", self.translateRequested.emit)
         self.btn_translate.setToolTip("Перевод через чат ChatGPT: программа готовит текст, вы вставляете ответ")
+        self.btn_spell = self._button("Проверка", self.spellRequested.emit)
+        self.btn_spell.setToolTip("Орфография, грамматика и пунктуация всех реплик (LanguageTool; без интернета — только орфография)")
         self.btn_file = QPushButton("Файл…")
         self.btn_file.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_file.setToolTip("Загрузить готовые субтитры или сохранить их в .srt или .ass")
@@ -232,6 +235,7 @@ class SubsPanel(QWidget):
         self.btn_file.setMenu(file_menu)
         row.addWidget(self.btn_auto, 1)
         row.addWidget(self.btn_translate, 1)
+        row.addWidget(self.btn_spell)
         row.addWidget(self.btn_file)
         root.addLayout(row)
 
@@ -366,10 +370,20 @@ class SubsPanel(QWidget):
         self.size = self._spin(8, 2000, "size", slider=(8, 500))
         self.bold = self._toggle("Жирный", "bold")
         self.italic = self._toggle("Курсив", "italic")
+        self.vertical = self._toggle("Столбиком", "vertical")
+        self.vertical.setToolTip("Вертикальный текст: буквы стоят прямо, одна под другой")
         self.color = self._color("Цвет текста", "color")
         self.outline_on = self._check("Обводка", "outline_on")
         self.outline = self._spin(0, 300, "outline", slider=(0, 40))
         self.outline_color = self._color("Цвет обводки", "outline_color")
+        self.grad_on = self._check("Градиент", "grad_on")
+        self.grad_on.setToolTip("Буквы переливаются от цвета текста ко второму цвету. Ползунок — угол: 0° слева направо, 90° сверху вниз")
+        self.grad_angle = self._spin(0, 360, "grad_angle", suffix="°", slider=(0, 360))
+        self.grad_color = self._color("Второй цвет градиента", "grad_color")
+        self.outline_grad_on = self._check("   градиентом", "outline_grad_on")
+        self.outline_grad_on.setToolTip("Обводка переливается от цвета обводки ко второму цвету. Ползунок — угол")
+        self.outline_grad_angle = self._spin(0, 360, "outline_grad_angle", suffix="°", slider=(0, 360))
+        self.outline_grad_color = self._color("Второй цвет обводки", "outline_grad_color")
         self.shadow = self._check("Тень", "shadow")
         self.shadow_offset = self._spin(0, 300, "shadow_offset", slider=(0, 40))
         self.shadow_color = self._color("Цвет тени", "shadow_color")
@@ -427,13 +441,15 @@ class SubsPanel(QWidget):
         font_row.addWidget(self.catalog)
         grid.addLayout(font_row, 0, 1, 1, 3)
         grid.addWidget(QLabel("Начертание"), 1, 0)
-        grid.addWidget(seg_box(self.bold, self.italic), 1, 1, 1, 3)
+        grid.addWidget(seg_box(self.bold, self.italic, self.vertical), 1, 1, 1, 3)
         add(2, "Размер", "size", self.color)
-        add(3, "Между буквами", "letter_spacing")
-        add(4, "Между строками", "line_spacing")
+        add(3, self.grad_on, "grad_angle", self.grad_color)
+        add(4, "Между буквами", "letter_spacing")
+        add(5, "Между строками", "line_spacing")
         add(0, self.outline_on, "outline", self.outline_color, to="edge")
-        add(1, self.shadow, "shadow_offset", self.shadow_color, to="edge")
-        add(2, "   размытие", "shadow_blur", to="edge")
+        add(1, self.outline_grad_on, "outline_grad_angle", self.outline_grad_color, to="edge")
+        add(2, self.shadow, "shadow_offset", self.shadow_color, to="edge")
+        add(3, "   размытие", "shadow_blur", to="edge")
         add(0, self.box, "box_opacity", self.box_color, to="back")
         add(1, "   поля", "box_pad", to="back")
         add(2, "   скругление", "box_radius", to="back")
@@ -541,7 +557,9 @@ class SubsPanel(QWidget):
 
     # какие настройки принадлежат какой галочке: пока она выключена, они серые и не меняются
     EFFECTS = {
-        "outline_on": ("outline", "outline_color"),
+        "outline_on": ("outline", "outline_color", "outline_grad_on"),
+        "grad_on": ("grad_angle", "grad_color"),
+        "outline_grad_on": ("outline_grad_angle", "outline_grad_color"),
         "shadow": ("shadow_offset", "shadow_color", "shadow_blur"),
         "box": ("box_opacity", "box_color", "box_pad", "box_radius"),
         "glow": ("glow_strength", "glow_color", "glow_size"),
@@ -550,7 +568,7 @@ class SubsPanel(QWidget):
     def _update_enabled(self) -> None:
         style = self.target_style()
         for switch, keys in self.EFFECTS.items():
-            on = bool(style.get(switch, True))
+            on = bool(style.get(switch, DEFAULT_STYLE.get(switch, True)))
             for key in keys:
                 for widget in (getattr(self, key), self.sliders.get(key), self.row_labels.get(key)):
                     if widget is not None:
@@ -707,14 +725,15 @@ class SubsPanel(QWidget):
         self.own_box.setChecked(sub is not None and sub.style is not None)
         self.font.setCurrentFont(QFont(s["font"]))
         for key in ("size", "outline", "shadow_offset", "shadow_blur", "box_opacity", "box_pad", "box_radius", "glow_strength",
-                    "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity"):
-            getattr(self, key).setValue(int(s.get(key, 0)))
+                    "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity",
+                    "grad_angle", "outline_grad_angle"):
+            getattr(self, key).setValue(int(s.get(key, DEFAULT_STYLE.get(key, 0))))
         self.anim_ms.setValue(int(s.get("anim_ms", 250)))
         self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
-        for key in ("bold", "italic", "outline_on", "shadow", "box", "glow"):
-            getattr(self, key).setChecked(bool(s[key]))
-        for key in ("color", "outline_color", "shadow_color", "box_color", "glow_color"):
-            getattr(self, key).set_color(s[key])
+        for key in ("bold", "italic", "vertical", "outline_on", "shadow", "box", "glow", "grad_on", "outline_grad_on"):
+            getattr(self, key).setChecked(bool(s.get(key, DEFAULT_STYLE.get(key))))
+        for key in ("color", "outline_color", "shadow_color", "box_color", "glow_color", "grad_color", "outline_grad_color"):
+            getattr(self, key).set_color(s.get(key, DEFAULT_STYLE.get(key)))
         self._update_summaries(s)
         self._update_enabled()
 

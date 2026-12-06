@@ -2,10 +2,33 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QTextCharFormat
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QTextEdit, QWidget
 
 from . import richtext
+
+
+SPELL_IGNORE: set[str] = set()          # слова «не ошибка» из настроек (обновляет главное окно)
+
+
+def _spell_underline(highlighter, text: str) -> None:
+    """Красная волнистая черта под словами с ошибкой (словарь на компьютере — мгновенно, без интернета)."""
+    try:
+        from .spellcheck import offline_words
+        bad = offline_words(text, SPELL_IGNORE)
+    except Exception:  # noqa: BLE001
+        return
+    for off, length in bad:
+        for pos in range(off, off + length):
+            fmt = QTextCharFormat(highlighter.format(pos))
+            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+            fmt.setUnderlineColor(QColor("#ff5b5b"))
+            highlighter.setFormat(pos, 1, fmt)
+
+
+class SpellHighlighter(QSyntaxHighlighter):
+    def highlightBlock(self, text: str) -> None:
+        _spell_underline(self, text)
 
 
 class RichEdit(QTextEdit):
@@ -20,6 +43,7 @@ class RichEdit(QTextEdit):
         self.busy = False                     # открыто окошко цвета — уход фокуса не завершает правку
         self.cursorPositionChanged.connect(self.formatChanged)
         self.selectionChanged.connect(self.formatChanged)
+        self.spell = SpellHighlighter(self.document())
         self.actions_by_key: dict[str, QAction] = {}
         for key, title, shortcut in (("b", "Жирный", "Ctrl+B"), ("i", "Курсив", "Ctrl+I"), ("u", "Подчёркнутый", "Ctrl+U"),
                                      ("s", "Зачёркнутый", "Ctrl+Shift+X")):
@@ -257,6 +281,7 @@ class AssHighlighter(QSyntaxHighlighter):
                     flags[name] = v not in ("", "0") if name != "b" else (v == "1" or (v.isdigit() and int(v) >= 600))
             pos = m.end()
         self.setCurrentBlockState(int(flags["b"]) | int(flags["i"]) << 1 | int(flags["u"]) << 2 | int(flags["s"]) << 3)
+        _spell_underline(self, _BLOCK.sub(lambda m: " " * len(m.group()), text).replace("\\N", "  ").replace("\\h", "  "))
 
 
 class AssEdit(QPlainTextEdit):

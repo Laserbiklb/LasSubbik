@@ -375,9 +375,28 @@ def _preset(sub: Sub, project, start_off: int, length: int, pos_free: bool, base
     return f"\\move({_num(x)},{_num(y + drop)},{_num(x)},{_num(y)},{max(0, t1)},{max(0, t2)})\\fade(255,0,255,{t1},{t2},{t3},{t4})"
 
 
+def vertical_text(text: str) -> str:
+    """Буквы столбиком: между видимыми буквами — перенос \\N, пробел — пустая строка. Теги {…} не трогаются."""
+    out: list[str] = []
+    first = True
+    for piece in re.split(r"(\{[^}]*\})", (text or "").replace("\n", "\\N")):
+        if piece.startswith("{") and piece.endswith("}"):
+            out.append(piece)
+            continue
+        for tok in re.findall(r"\\[Nnh]|.", piece, re.S):
+            ch = " " if tok in ("\\N", "\\n", "\\h") or tok.isspace() else tok
+            if not first:
+                out.append("\\N")
+            out.append("" if ch == " " else ch)
+            first = False
+    return "".join(out)
+
+
 def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[int, int, str]]:
     """Строки .ass для одной реплики: [(начало, конец, текст)]. Обычно одна; при сложном движении — несколько."""
     text = sub.text or ""
+    if (sub.ass or {}).get("vertical"):              # буквы столбиком
+        text = vertical_text(text)
     keys, moving = key_values(project, sub)
     over = (sub.ass or {}).get("over", {})
     pos_moves = "pos" in moving

@@ -138,6 +138,10 @@ DEFAULT_STYLE = {
     "box": False, "box_color": "#000000", "box_opacity": 60,
     "box_pad": 20, "box_radius": 8,                 # поля вокруг текста и скругление углов фона
     "glow": False, "glow_color": "#ffffff", "glow_strength": 60, "glow_size": 18,   # сияние вокруг букв
+    # градиент: буквы (и отдельно обводка) переливаются от основного цвета ко второму под углом (90° — сверху вниз)
+    "grad_on": False, "grad_color": "#ffd400", "grad_angle": 90,
+    "vertical": False,                          # буквы столбиком, сверху вниз
+    "outline_grad_on": False, "outline_grad_color": "#ff3b8a", "outline_grad_angle": 90,
     "margin": 60,
     "offset_x": 0,      # сдвиг по горизонтали от центра: минус — влево, плюс — вправо
     "rotation": 0,      # поворот текста в градусах

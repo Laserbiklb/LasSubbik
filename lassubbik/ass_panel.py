@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDoubleSpinBox, QFontComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu,
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu,
     QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import QFont
@@ -175,6 +175,9 @@ class AssPanel(QWidget):
         self.actor.lineEdit().editingFinished.connect(lambda: self._line_set("name", self.actor.currentText().strip()))
         g.addWidget(QLabel("Кто говорит"), 2, 0)
         g.addWidget(self.actor, 2, 1, 1, 2)
+        self.vertical = QCheckBox("Буквы столбиком (вертикальный текст)")
+        self.vertical.toggled.connect(lambda on: self._line_set("vertical", bool(on)))
+        g.addWidget(self.vertical, 3, 0, 1, 3)
         g.setColumnStretch(2, 1)
 
         # --- свойства и ключи ---
@@ -438,6 +441,7 @@ class AssPanel(QWidget):
             self.actor.clear()
             self.actor.addItems(actors)
             self.actor.setCurrentText(meta.get("name", ""))
+            self.vertical.setChecked(bool(meta.get("vertical", False)))
             self.anim.setCurrentIndex(max(0, self.anim.findData(meta.get("anim", "none"))))
             self.anim_ms.setValue(int(meta.get("anim_ms", 250)))
             rel = self.playhead - self.sub.start

@@ -7,7 +7,7 @@ import re
 import numpy as np
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
 from .colors import qcolor
@@ -247,6 +247,9 @@ def corner_position(text: str, style: dict, width: float, height: float, corner:
     from .richtext import plain
     fm = QFontMetricsF(make_font(style, 1.0))
     text = plain(text)
+    if style.get("vertical"):
+        from .richtext import vertical
+        text = vertical(text)
     lines = wrap_text(text, fm, width / height * REF_HEIGHT * MAX_WIDTH) or [text]
     text_w = max(fm.horizontalAdvance(line) for line in lines)
     text_h = fm.lineSpacing() * len(lines)
@@ -306,6 +309,18 @@ def shape_strokes(kind: str, a: tuple, b: tuple, aspect: float, size: float, fil
     return [line, {"points": [wings[0], pt(x1, y1), wings[1]]}]
 
 
+def gradient_brush(rect: QRectF, first: str, second: str, angle: float) -> QBrush:
+    """Линейный градиент по прямоугольнику текста: от first к second под углом angle (0° — слева направо, 90° — сверху вниз)."""
+    a = math.radians(angle)
+    dx, dy = math.cos(a), math.sin(a)
+    half = (abs(rect.width() * dx) + abs(rect.height() * dy)) / 2 or 1.0
+    c = rect.center()
+    grad = QLinearGradient(QPointF(c.x() - dx * half, c.y() - dy * half), QPointF(c.x() + dx * half, c.y() + dy * half))
+    grad.setColorAt(0.0, qcolor(first))
+    grad.setColorAt(1.0, qcolor(second))
+    return QBrush(grad)
+
+
 def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRectF:
     """Рисунок от руки: штрихи с толщиной по нажиму пера. Возвращает занятый прямоугольник."""
     unit = height / REF_HEIGHT
@@ -351,7 +366,9 @@ def _layout(text: str, style: dict, width: float, height: float):
     scale = height / REF_HEIGHT
     font = make_font(style, scale)
     fm = QFontMetricsF(font)
-    from .richtext import is_rich
+    from .richtext import is_rich, vertical
+    if style.get("vertical"):                  # вертикальный текст: буквы стоят прямо, столбиком
+        text = vertical(text)
     lines = wrap_rich(text, font, width * MAX_WIDTH) if is_rich(text) else wrap_text(text, fm, width * MAX_WIDTH)
     if not lines:
         return None
@@ -580,6 +597,10 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.drawImage(glow_rect, glow_image)
     pen = QPen(qcolor(style["outline_color"]), outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    if style.get("outline_grad_on") and outline > 0:        # обводка градиентом
+        pen.setBrush(gradient_brush(path.boundingRect().adjusted(-outline, -outline, outline, outline),
+                                    style["outline_color"], style.get("outline_grad_color", "#ffffff"),
+                                    style.get("outline_grad_angle", 90)))
     blur = style.get("shadow_blur", 0) * scale
     if style["shadow"] and (style["shadow_offset"] > 0 or blur > 0):
         offset = style["shadow_offset"] * scale
@@ -604,6 +625,13 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             p.fillPath(silhouette, shadow)
         p.restore()
     fill = qcolor(style["color"])
+    fill_brush = QBrush(fill)
+    if style.get("grad_on"):                                  # буквы градиентом
+        second = qcolor(style.get("grad_color", "#ffffff"))
+        fill_brush = gradient_brush(path.boundingRect(), style["color"], style.get("grad_color", "#ffffff"),
+                                    style.get("grad_angle", 90))
+        if second.alpha() < fill.alpha():
+            fill = second                                     # для решения «обводка только снаружи» важна самая прозрачная точка
     if outline > 0:
         if fill.alpha() < 255:
             # буквы полупрозрачные: обводка только снаружи, иначе её внутренняя половина просвечивала бы сквозь буквы
@@ -616,12 +644,12 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         else:
             p.strokePath(path, pen)
     if rich:
-        p.fillPath(plain_part, fill)
+        p.fillPath(plain_part, fill_brush)
         for name, piece in colored.items():
             colour = qcolor(name if len(name) > 7 else name + str(style["color"])[7:9])
             p.fillPath(piece, colour)
     else:
-        p.fillPath(path, fill)
+        p.fillPath(path, fill_brush)
     for x, y, emoji, f in emojis:                   # цветные эмодзи из кусков с оформлением
         p.setFont(f)
         p.setPen(fill)

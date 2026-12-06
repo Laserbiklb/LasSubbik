@@ -228,6 +228,7 @@ class MainWindow(QMainWindow):
         self.subs_panel.subSelected.connect(self._sub_selected)
         self.subs_panel.autoRequested.connect(self.auto_subs)
         self.subs_panel.translateRequested.connect(self.translate_subs)
+        self.subs_panel.spellRequested.connect(self.check_spelling)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
         self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
@@ -900,13 +901,18 @@ class MainWindow(QMainWindow):
         self._finish_text_edit(save=True)
         self.transport.pause()
         self.timeline.select(sub.id)
+        from . import rich_edit
         from .rich_edit import AssEdit, FormatBar, RichEdit, tags_checkbox
+        rich_edit.SPELL_IGNORE = set(self.settings.spell_ignore)
         if sub.ass is not None:                       # режим ASS: место строки знает libass, текст — с тегами
             box = self.ass_layer._box_of(sub.id) or QRectF(self.project.width * 0.3, self.project.height * 0.8,
                                                          self.project.width * 0.4, self.project.height * 0.08)
             rect = self.view.mapFromScene(box).boundingRect().adjusted(-24, -14, 24, 14)
             editor = AssEdit(self.view.viewport(), self.settings.show_ass_tags)
         else:
+            item = item or next((it for it in self.sub_items if it.sub is sub), None)
+            if item is None:
+                return
             rect = self.view.mapFromScene(item.text_rect).boundingRect().adjusted(-24, -14, 24, 14)
             editor = RichEdit(self.view.viewport())
         editor.setObjectName("textEditor")
@@ -2066,15 +2072,15 @@ class MainWindow(QMainWindow):
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(info["path"])))
 
-    def import_subs(self, path: str | None = None) -> None:
-        """Загружает готовые субтитры из файла .srt, .vtt или .ass."""
+    def import_subs(self, path: str | None = None, offset: int = 0) -> None:
+        """Загружает готовые субтитры из файла .srt, .vtt или .ass. offset — сдвиг всех реплик (видео стоит не с нуля)."""
         if not path:
             mask = " ".join("*" + e for e in SUB_EXT)
             path, _ = QFileDialog.getOpenFileName(self, "Загрузить субтитры", "", f"Субтитры ({mask});;Все файлы (*)")
         if not path:
             return
         if path.lower().endswith((".ass", ".ssa")) and (self.project.subs_mode == "ass" or not self.project.subs):
-            if self._import_ass_mode(path):           # .ass в пустой проект (или проект в режиме ASS) — как есть, через libass
+            if self._import_ass_mode(path, offset):   # .ass в пустой проект (или проект в режиме ASS) — как есть, через libass
                 return
         styled = None
         try:
@@ -2115,7 +2121,7 @@ class MainWindow(QMainWindow):
             new = []
             for start, end, text, st, keys in styled["cues"]:
                 own = {k: v for k, v in st.items() if base.get(k) != v} if keep_look else {}
-                sub = Sub(start, end - start, text, style={**base, **own} if own else None)    # своё оформление — полным стилем
+                sub = Sub(start + offset, end - start, text, style={**base, **own} if own else None)    # своё оформление — полным стилем
                 if keep_look and keys:
                     for key in keys:
                         if key["t"] < 0:
@@ -2142,7 +2148,7 @@ class MainWindow(QMainWindow):
             self.timeline.zoom_to_fit()
             self.statusBar().showMessage(f"Загружено реплик: {len(new)}{extra}" + (" — с оформлением файла" if keep_look else ""), 6000)
             return
-        new = [Sub(start, end - start, text) for start, end, text in cues]
+        new = [Sub(start + offset, end - start, text) for start, end, text in cues]
         if self.project.subs_mode == "ass":               # в режиме ASS курсив и цвет слов — тегами, стиль — Default
             for sub in new:
                 sub.text = richtext.to_ass(sub.text, {}).replace("\\N", "\n")
@@ -2159,8 +2165,33 @@ class MainWindow(QMainWindow):
         self.timeline.zoom_to_fit()
         self.statusBar().showMessage(f"Загружено реплик: {len(cues)}", 5000)
 
+    # ---------- проверка текста ----------
+    def check_spelling(self) -> None:
+        if not self.project.subs:
+            self.toast("Нет реплик для проверки.")
+            return
+        self._finish_text_edit(save=True)
+        from .spell_dialog import SpellDialog
+        dialog = getattr(self, "_spell_dialog", None)
+        if dialog is None:
+            dialog = self._spell_dialog = SpellDialog(self, self.project, self.settings, self.tasks)
+            dialog.aboutToChange.connect(self._push_undo)
+            dialog.changed.connect(lambda: (setattr(self, "dirty", True), self._project_changed()))
+            dialog.jump.connect(self._spell_jump)
+        dialog.project = self.project
+        dialog.show()
+        dialog.raise_()
+        dialog.run()
+
+    def _spell_jump(self, sub_id: str) -> None:
+        found = self.project.find(sub_id)
+        if found:
+            self.transport.pause()
+            self.timeline.select(sub_id)
+            self.transport.seek(found[1].start + min(200, found[1].duration // 2), sound=False)
+
     # ---------- режим ASS ----------
-    def _import_ass_mode(self, path: str) -> bool:
+    def _import_ass_mode(self, path: str, offset: int = 0) -> bool:
         """Загрузка .ass в режиме ASS. False — libass недоступна, файл грузится обычным способом."""
         from . import ass_mode, libass
         from .subs_io import read_text
@@ -2191,7 +2222,12 @@ class MainWindow(QMainWindow):
                 return True
         self.transport.pause()
         self._push_undo()
+        before = {s.id for s in self.project.subs}
         count = ass_mode.load_into(self.project, text, on_top)
+        if offset:
+            for sub in self.project.subs:
+                if sub.id not in before:
+                    sub.start += offset
         self._project_changed()
         self.timeline.zoom_to_fit()
         self.statusBar().showMessage(f"Загружено строк: {count} — режим ASS, показывает libass", 6000)
@@ -2327,6 +2363,7 @@ class MainWindow(QMainWindow):
                 first_video["width"], first_video["height"], first_video["fps"])
         p = self.project
         video_ti = max(i for i, t in enumerate(p.tracks) if t.kind == "video")      # нижняя видеодорожка
+        embedded: list[tuple[dict, int]] = []
         for info in infos:
             path, length = info["path"], info["duration"]
             if info["kind"] == "audio":       # музыка или озвучка: на свободную звуковую дорожку, от курсора
@@ -2334,6 +2371,8 @@ class MainWindow(QMainWindow):
                 p.add_clip(p.track_for("audio", start, length), Clip(path, start, 0, length, length))
                 continue
             start = p.tracks[video_ti].end
+            if info.get("subs"):
+                embedded.append((info, start))
             if not self.cache.has_sound(path):
                 p.add_clip(video_ti, Clip(path, start, 0, length, length))
                 continue
@@ -2345,6 +2384,67 @@ class MainWindow(QMainWindow):
             self.timeline.zoom_to_fit()
             self.transport.seek(0, sound=False)
             self.set_mode(0)                     # видео добавлено — сразу открываем «Субтитры»
+        if embedded:
+            QTimer.singleShot(0, lambda: self._offer_embedded(embedded))
+
+    LANGS = {"eng": "английский", "en": "английский", "rus": "русский", "ru": "русский", "ukr": "украинский",
+             "uk": "украинский", "jpn": "японский", "ja": "японский", "ger": "немецкий", "deu": "немецкий", "de": "немецкий",
+             "fre": "французский", "fra": "французский", "spa": "испанский", "es": "испанский", "chi": "китайский",
+             "zho": "китайский", "kor": "корейский", "ita": "итальянский", "por": "португальский", "pol": "польский"}
+
+    def _offer_embedded(self, embedded: list) -> None:
+        """В файле видео есть свои дорожки субтитров (не вшитые в картинку) — предлагаем сразу вставить."""
+        from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+        options, pictures = [], 0
+        for info, start in embedded:
+            for st in info["subs"]:
+                if not st["text"]:
+                    pictures += 1
+                    continue
+                lang = self.LANGS.get(st["language"].lower(), st["language"] if st["language"] not in ("", "und") else "")
+                kind = "ASS, с оформлением" if st["codec"] in ("ass", "ssa") else "текст"
+                name = " · ".join(x for x in (lang.capitalize() or ("" if st["title"] else f"Дорожка {len(options) + 1}"),
+                                              st["title"], kind) if x)
+                if len(embedded) > 1:
+                    name = os.path.basename(info["path"]) + " — " + name
+                options.append((name, info["path"], st["index"], start))
+        if not options:
+            if pictures:
+                self.toast("В видео есть субтитры картинками (PGS/VobSub) — вставить их как текст пока нельзя.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(APP_NAME)
+        box = QVBoxLayout(dialog)
+        box.addWidget(QLabel("В файле видео есть свои субтитры. Вставить их?"))
+        combo = QComboBox()
+        for name, *_rest in options:
+            combo.addItem(name)
+        box.addWidget(combo)
+        if pictures:
+            note = QLabel(f"Ещё дорожек картинками (PGS/VobSub): {pictures} — их как текст не вставить.")
+            note.setObjectName("progressDetail")
+            box.addWidget(note)
+        buttons = QDialogButtonBox()
+        buttons.addButton("Вставить", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("Не нужно", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        box.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        _name, path, index, start = options[combo.currentIndex()]
+        from .media import extract_subs
+        try:
+            ext, text = extract_subs(path, index)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, APP_NAME, f"Не удалось достать субтитры из видео:\n{exc}")
+            return
+        folder = os.path.join(APP_DIR, "cache", "embedded")
+        os.makedirs(folder, exist_ok=True)
+        out = os.path.join(folder, f"{os.path.splitext(os.path.basename(path))[0]}.{index}.{ext}")
+        with open(out, "w", encoding="utf-8-sig") as f:
+            f.write(text)
+        self.import_subs(out, offset=start)
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
