@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import json
 import os
+import threading
 import time
 import uuid
 
@@ -26,7 +27,7 @@ from . import APP_NAME
 from .asr import transcribe_best
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
 from .media import VIDEO_EXT, is_video, probe_files
-from .models import ASR, LAMA, OCR, SAM2, VAD, fmt_size, missing_size, prepare
+from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, VAD, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport
 from .proxy import build_proxies, missing as missing_proxies
 from .project import Clip, Drawing, Mask, Project, Sub, fmt_time
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):
         self.updateFound.connect(self._update_answer)
         QTimer.singleShot(5000, self.check_updates)  # новая версия на GitHub? (не чаще раза в 6 часов, в стороне)
         QTimer.singleShot(15000, self._update_cleanup)
+        QTimer.singleShot(8000, self._remove_old_asr)
         self.bg = BackgroundRender(self)             # фоновый рендер кусков ролика, пока идёт работа
         self.bg.enabled = self.settings.bg_render
         self.bg.changed.connect(self._bg_changed)
@@ -1339,6 +1341,14 @@ class MainWindow(QMainWindow):
         self._notes_dialog("Что нового", f"История версий · у вас {__version__}", updater.to_html(items, __version__),
                            "", [("Закрыть", "close")])
 
+    def _remove_old_asr(self) -> None:
+        """Прежняя модель распознавания речи (Parakeet, 2,4 ГБ) больше не нужна — удаляем её в фоне."""
+        import shutil
+        from .paths import MODELS_DIR
+        old = os.path.join(MODELS_DIR, OLD_ASR_DIR)
+        if os.path.isdir(old):
+            threading.Thread(target=shutil.rmtree, args=(old,), kwargs={"ignore_errors": True}, daemon=True).start()
+
     def _update_cleanup(self) -> None:
         """Программа после обновления запустилась и работает — резервная копия старой версии больше не нужна."""
         from . import updater
@@ -1912,7 +1922,7 @@ class MainWindow(QMainWindow):
         size = fmt_size(gpu_runtime.CUDA_SIZE if kind == "cuda" else gpu_runtime.SIZE)
         text = ("Умную заливку можно считать на видеокарте NVIDIA через CUDA — обычно это в разы быстрее.\n\n"
                 if kind == "cuda" else
-                "Нейросети (автосубтитры, умная заливка) можно считать на видеокарте. Насколько это быстрее, "
+                "Умную заливку можно считать на видеокарте. Насколько это быстрее, "
                 "зависит от видеокарты: программа сама замерит и будет считать там, где быстрее.\n\n")
         if self._ask(text + f"Скачать для этого дополнение ({size})? Нужно один раз.", yes="Скачать"):
             def done(problem: str) -> None:
@@ -2175,17 +2185,12 @@ class MainWindow(QMainWindow):
             return
         self.transport.pause()
         jobs = [(c.path, c.src_in, c.duration, c.start) for c in clips]
-        self._with_models([ASR, VAD],
-                          lambda: self._with_gpu(lambda: self.tasks.run(
-                              "Автосубтитры", transcribe_best, jobs, dict(self.settings.asr_speed), on_done=self._transcribed)))
+        self._with_models([ASR, ALIGN, VAD],
+                          lambda: self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed))
 
     def _transcribed(self, result: dict) -> None:
         cues = result["cues"]
-        if result.get("gpu_failed"):
-            self.settings.asr_speed["gpu"] = 0.0          # видеокарта не справилась — больше её для этого не пробуем
-        self.settings.asr_speed[result["device"]] = round(result["speed"], 2)
-        self.settings.save()
-        where = "на видеокарте" if result["device"] == "gpu" else "на процессоре"
+        where = "на " + result["device"]
         if not cues:
             self.toast("Речь в видео не найдена.")
             return

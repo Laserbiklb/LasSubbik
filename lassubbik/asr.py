@@ -1,9 +1,15 @@
-"""Автосубтитры: звук из видео → Parakeet TDT → реплики с таймингами."""
+"""Автосубтитры: звук из видео → Qwen3-ASR 1.7B (текст) → Qwen3 ForcedAligner (время каждого слова) → реплики.
+
+Речь в звуке сначала находит Silero VAD; соседние куски речи склеиваются в отрывки до ~3 минут — так модель
+слышит фразы целиком, с соседними словами, и не теряет смысл на стыках.
+"""
 from __future__ import annotations
+
+import re
 
 import numpy as np
 
-from .models import ASR, VAD
+from .models import ALIGN, ASR, VAD
 
 RATE = 16000
 MAX_CHARS = 84          # две строки по 42 знака
@@ -11,6 +17,12 @@ MAX_CUE_MS = 6000
 MIN_CUE_MS = 700
 PAUSE_MS = 700          # такая пауза между словами всегда начинает новую реплику
 SENTENCE_END = (".", "?", "!", "…")
+CHUNK_S = 170.0         # отрывок для модели — не длиннее этого (чем длиннее, тем лучше она держит имена и смысл)
+GAP_S = 20.0            # паузу длиннее этого внутри отрывка не оставляем — начинаем новый
+PAD_S = 0.25            # запас по краям отрывка, чтобы не срезать первые и последние звуки
+LANGUAGE = "English"
+
+_loaded: dict = {}      # модели загружаются один раз за запуск программы — это полминуты
 
 
 def load_audio(path: str, start_ms: int, duration_ms: int) -> np.ndarray:
@@ -43,26 +55,6 @@ def load_audio(path: str, start_ms: int, duration_ms: int) -> np.ndarray:
     audio = np.concatenate(chunks).astype(np.float32) / 32768.0
     skip = max(0, int(round((start_ms / 1000.0 - (first_time or 0.0)) * RATE)))
     return audio[skip: skip + int(duration_ms / 1000.0 * RATE)]
-
-
-def words_from_segments(segments) -> list[tuple[int, int, str]]:
-    """Сегменты распознавания → слова (начало мс, конец мс, текст)."""
-    words: list[tuple[int, int, str]] = []
-    for seg in segments:
-        seg_start, seg_end = int(seg.start * 1000), int(seg.end * 1000)
-        seg_words: list[list] = []
-        for token, ts in zip(seg.tokens or [], seg.timestamps or []):
-            t = min(seg_end, seg_start + int(ts * 1000))
-            if token.startswith(" ") or not seg_words:
-                seg_words.append([t, token.strip()])
-            else:
-                seg_words[-1][1] += token
-        for i, (t, text) in enumerate(seg_words):
-            nxt = seg_words[i + 1][0] if i + 1 < len(seg_words) else max(seg_end, t + 200)
-            if text:
-                # длину слова оцениваем по числу букв, чтобы паузы внутри сегмента оставались видны
-                words.append((t, max(t + 60, min(nxt, t + 200 + 80 * len(text))), text))
-    return words
 
 
 def cues_from_words(words: list[tuple[int, int, str]]) -> list[dict]:
@@ -102,95 +94,83 @@ def cues_from_words(words: list[tuple[int, int, str]]) -> list[dict]:
 
 
 def transcribe_best(report, clips: list[tuple[str, int, int, int]], speeds: dict) -> dict:
-    """Фоновая задача: автосубтитры на видеокарте или процессоре — на том, что на этом компьютере быстрее.
-
-    speeds — замеры прошлых запусков {"gpu": секунд звука в секунду, "cpu": …}. Незамеренный способ пробуем один раз.
-    Возвращает {"cues", "device", "seconds", "speed", "note"}.
-    """
+    """Фоновая задача: автосубтитры. Возвращает {"cues", "device", "seconds", "speed", "note"}."""
     import time
-
-    from . import gpu_runtime
-    from .tasks import Cancelled
     total = sum(d for _p, _s, d, _t in clips) / 1000.0
-    use_gpu = gpu_runtime.dml_ready()           # автосубтитры на видеокарте идут через DirectML
-    if use_gpu and "gpu" in speeds:
-        # видеокарту уже мерили: если процессор ещё нет — меряем его; иначе берём того, кто быстрее
-        use_gpu = "cpu" in speeds and speeds["gpu"] >= speeds["cpu"]
-    note = ""
     started = time.time()
-    if use_gpu:
-        try:
-            cues = _transcribe_gpu(report, clips)
-            took = time.time() - started
-            return {"cues": cues, "device": "gpu", "seconds": took, "speed": total / max(0.1, took), "note": ""}
-        except Cancelled:
-            raise
-        except Exception as exc:  # noqa: BLE001 — видеокарта не справилась: считаем на процессоре
-            note = str(exc)
-            started = time.time()
-    cues = transcribe(report, clips)
+    cues, device = transcribe(report, clips)
     took = time.time() - started
-    return {"cues": cues, "device": "cpu", "seconds": took, "speed": total / max(0.1, took), "note": note, "gpu_failed": bool(note)}
+    return {"cues": cues, "device": device, "seconds": took, "speed": total / max(0.1, took), "note": ""}
 
 
-def _transcribe_gpu(report, clips) -> list[dict]:
-    """Запускает asr_worker.py с библиотекой для видеокарты и передаёт его прогресс."""
-    import json
+def _models(report):
+    """Модель текста, модель времени слов и поиск речи. На видеокарте NVIDIA (если torch её видит) — там."""
+    if _loaded:
+        return _loaded
     import os
-    import subprocess
-    import sys
 
-    from . import gpu_runtime
-    from .paths import APP_DIR
-    from .tasks import Cancelled
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([gpu_runtime.DML_DIR, APP_DIR, env.get("PYTHONPATH", "")])
-    env["PYTHONIOENCODING"] = "utf-8"
-    with open(gpu_runtime.LOG, "ab") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "lassubbik.asr_worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=log, env=env, cwd=APP_DIR, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        try:
-            proc.stdin.write(json.dumps([list(c) for c in clips]).encode("utf-8"))
-            proc.stdin.close()
-            for raw in proc.stdout:
-                line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                try:
-                    report.check()
-                except Cancelled:
-                    proc.kill()
-                    raise
-                if line.startswith("P "):
-                    parts = line.split(" ", 2)
-                    report(int(parts[1]), (parts[2] if len(parts) > 2 else "") + " · видеокарта")
-                elif line.startswith("R "):
-                    return json.loads(line[2:])
-                elif line.startswith("E "):
-                    raise RuntimeError(line[2:])
-            raise RuntimeError("процесс распознавания завершился без результата")
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-
-
-def transcribe(report, clips: list[tuple[str, int, int, int]], providers: list | None = None) -> list[dict]:
-    """Фоновая задача. clips: (файл, начало в файле, длина, позиция на таймлайне) в мс.
-
-    Возвращает реплики [{start, end, text}] во времени таймлайна.
-    """
     import onnx_asr
+    import torch
+    from transformers import AutoModelForMultimodalLM, AutoModelForTokenClassification, AutoProcessor
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")          # всё уже скачано в папку моделей — в интернет не ходим
+    report(2, "Загружаю модель распознавания (первый раз за запуск — до минуты)")
+    cuda = torch.cuda.is_available()
+    if not cuda:
+        torch.set_num_threads(max(1, os.cpu_count() or 1))
+    device = "cuda" if cuda else "cpu"
+    asr = AutoModelForMultimodalLM.from_pretrained(ASR.dir, dtype=torch.bfloat16).to(device).eval()
+    report(4, "Загружаю модель времени слов")
+    align = AutoModelForTokenClassification.from_pretrained(ALIGN.dir, dtype=torch.bfloat16).to(device).eval()
+    _loaded.update(asr=asr, asr_proc=AutoProcessor.from_pretrained(ASR.dir), align=align,
+                   align_proc=AutoProcessor.from_pretrained(ALIGN.dir), vad=onnx_asr.load_vad("silero", VAD.dir),
+                   device="видеокарте" if cuda else "процессоре")
+    return _loaded
 
-    report(1, "Загружаю модель распознавания")
-    extra = {}
-    if providers:                              # видеокарта через DirectML требует таких настроек
-        import onnxruntime as ort
-        options = ort.SessionOptions()
-        options.enable_mem_pattern = False
-        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        extra = {"providers": providers, "sess_options": options}
-    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", ASR.dir, **extra)
-    vad = onnx_asr.load_vad("silero", VAD.dir)
-    recognizer = model.with_vad(vad).with_timestamps()
 
+def speech_chunks(vad, audio: np.ndarray) -> list[tuple[int, int]]:
+    """Где в звуке речь: отрывки (начало, конец) в отсчётах, каждый до CHUNK_S секунд."""
+    if len(audio) < RATE // 4:
+        return []
+    segments = list(next(iter(vad.segment_batch(audio[None, :], np.array([len(audio)], dtype=np.int64), RATE))))
+    out: list[list[int]] = []
+    for a, b in segments:
+        a, b = int(a), int(b)
+        while b - a > CHUNK_S * RATE:                      # очень длинная речь без пауз — режем ровно
+            out.append([a, a + int(CHUNK_S * RATE)])
+            a += int(CHUNK_S * RATE)
+        if out and a - out[-1][1] <= GAP_S * RATE and b - out[-1][0] <= CHUNK_S * RATE:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    pad = int(PAD_S * RATE)
+    return [(max(0, a - pad), min(len(audio), b + pad)) for a, b in out]
+
+
+_NORM = re.compile(r"[^\w']+", re.UNICODE)
+
+
+def _with_punctuation(transcript: str, items: list[dict]) -> list[tuple[float, float, str]]:
+    """Время слов от выравнивателя приходит без знаков препинания — берём слова из текста с ними."""
+    tokens = transcript.split()
+    out, k = [], 0
+    for item in items:
+        word = _NORM.sub("", str(item["text"])).lower()
+        found = None
+        for j in range(k, min(len(tokens), k + 4)):        # слово впереди, но недалеко
+            if _NORM.sub("", tokens[j]).lower() == word:
+                found = j
+                break
+        text = item["text"]
+        if found is not None:
+            text, k = tokens[found], found + 1
+        out.append((float(item["start_time"]), float(item["end_time"]), text))
+    return out
+
+
+def transcribe(report, clips: list[tuple[str, int, int, int]]) -> tuple[list[dict], str]:
+    """clips: (файл, начало в файле, длина, позиция на таймлайне) в мс. Возвращает (реплики во времени таймлайна, где считалось)."""
+    import torch
+    m = _models(report)
     total_ms = sum(d for _p, _s, d, _t in clips) or 1
     done_ms = 0
     cues: list[dict] = []
@@ -198,14 +178,31 @@ def transcribe(report, clips: list[tuple[str, int, int, int]], providers: list |
         report.check()
         report(5 + int(done_ms / total_ms * 95), "Читаю звук")
         audio = load_audio(path, src_in, duration)
-        segments = []
-        if len(audio) > RATE // 4:
-            for seg in recognizer.recognize(audio, sample_rate=RATE):
-                report.check()
-                segments.append(seg)
-                pos = done_ms + min(duration, int(seg.end * 1000))
-                report(5 + int(pos / total_ms * 95), "Распознаю речь")
-        for cue in cues_from_words(words_from_segments(segments)):
+        words: list[tuple[int, int, str]] = []
+        chunks = speech_chunks(m["vad"], audio)
+        for n, (a, b) in enumerate(chunks):
+            report.check()
+            report(5 + int((done_ms + a / RATE * 1000) / total_ms * 95), f"Распознаю речь · отрывок {n + 1} из {len(chunks)}")
+            piece = audio[a:b]
+            inputs = m["asr_proc"].apply_transcription_request(audio=piece, language=LANGUAGE)
+            inputs = inputs.to(m["asr"].device, m["asr"].dtype)
+            with torch.inference_mode():
+                out = m["asr"].generate(**inputs, max_new_tokens=512)
+            text = m["asr_proc"].decode(out[:, inputs["input_ids"].shape[1]:], return_format="transcription_only")[0].strip()
+            if not text:
+                continue
+            ai, lists = m["align_proc"].prepare_forced_aligner_inputs(audio=piece, transcript=text, language=LANGUAGE)
+            ai = ai.to(m["align"].device, m["align"].dtype)
+            with torch.inference_mode():
+                logits = m["align"](**ai).logits
+            items = m["align_proc"].decode_forced_alignment(logits=logits, input_ids=ai["input_ids"], word_lists=lists,
+                                                            timestamp_token_id=m["align"].config.timestamp_token_id)[0]
+            offset = a / RATE
+            for s, e, w in _with_punctuation(text, items):
+                start = int(round((offset + s) * 1000))
+                end = max(start + 60, int(round((offset + e) * 1000)))
+                words.append((start, end, w))
+        for cue in cues_from_words(words):
             start = min(cue["start"], duration - 100)
             end = min(cue["end"], duration)
             if end - start >= 100:
@@ -215,4 +212,4 @@ def transcribe(report, clips: list[tuple[str, int, int, int]], providers: list |
     for a, b in zip(cues, cues[1:]):   # клипы на разных дорожках могут пересечься
         a["end"] = min(a["end"], b["start"])
     report(100, "Готово")
-    return [c for c in cues if c["end"] - c["start"] >= 100]
+    return [c for c in cues if c["end"] - c["start"] >= 100], m["device"]

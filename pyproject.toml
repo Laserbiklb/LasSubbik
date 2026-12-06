@@ -11,6 +11,8 @@ dependencies = [
     "onnx>=1.16",
     "opencv-python-headless>=4.10",
     "pyspellchecker>=0.8",
+    "torch>=2.6",
+    "transformers>=5.13",
 ]
 
 [tool.uv]

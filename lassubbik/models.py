@@ -39,11 +39,17 @@ class ModelSpec:
 
 
 ASR = ModelSpec(
-    "Распознавание речи — Parakeet TDT 0.6b v2", "parakeet-tdt-0.6b-v2", "istupakov/parakeet-tdt-0.6b-v2-onnx",
-    (("config.json", 97), ("vocab.txt", 9_384), ("nemo128.onnx", 139_764),
-     ("decoder_joint-model.onnx", 35_792_059), ("encoder-model.onnx", 41_770_866),
-     ("encoder-model.onnx.data", 2_435_420_160)),
+    "Распознавание речи — Qwen3-ASR 1.7B", "qwen3-asr-1.7b", "Qwen/Qwen3-ASR-1.7B-hf",
+    (("config.json", 2_399), ("generation_config.json", 165), ("chat_template.jinja", 1_434),
+     ("processor_config.json", 487), ("tokenizer.json", 11_429_653), ("tokenizer_config.json", 998),
+     ("model.safetensors", 4_076_193_080)),
 )
+ALIGN = ModelSpec(
+    "Время каждого слова — Qwen3 ForcedAligner 0.6B", "qwen3-aligner-0.6b", "Qwen/Qwen3-ForcedAligner-0.6B-hf",
+    (("config.json", 248_029), ("chat_template.jinja", 551), ("processor_config.json", 487),
+     ("tokenizer.json", 11_429_842), ("tokenizer_config.json", 998), ("model.safetensors", 1_835_545_960)),
+)
+OLD_ASR_DIR = "parakeet-tdt-0.6b-v2"      # прежняя модель распознавания: удаляется, чтобы не занимала 2,4 ГБ
 VAD = ModelSpec(
     "Поиск речи в звуке — Silero VAD", "silero-vad", "istupakov/silero-vad-onnx",
     (("config.json", 30), ("silero_vad.onnx", 2_327_524)),
