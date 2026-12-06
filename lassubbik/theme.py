@@ -152,6 +152,16 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #modeButton:hover { color: #ffffff; }
 #modeButton:checked { background: transparent; color: #ffffff; }
 #rail { background: #1b1b20; border-right: 1px solid #2c2c33; }
+#recordButton, #toolToggle { background: transparent; border: 1px solid #33333c; border-radius: 7px; padding: 3px 9px; color: #dcdce4; }
+#recordButton:hover, #toolToggle:hover { background: #2a2a31; }
+#recordButton:checked { background: #3a1d20; border-color: #e5484d; color: #ffb3b5; font-weight: 600; }
+#toolToggle:checked { background: #2d4470; border-color: #3d62a8; color: #ffffff; }
+#actionBar { background: #25252c; border: 1px solid #3a3a45; border-radius: 9px; }
+#actionButton, #actionDanger { background: transparent; border: none; border-radius: 6px; padding: 5px 9px; color: #ececf1; }
+#actionButton:hover, #actionDanger:hover { background: #33333c; }
+#actionButton:checked { background: #3d62a8; color: #ffffff; }
+#actionDanger { color: #ff8b8f; }
+#actionSep { background: #3a3a45; }
 #railButton { background: transparent; border: none; border-radius: 7px; color: #a6a6b2; font-weight: 600; padding: 0; }
 #railButton:hover { background: #2a2a31; color: #ffffff; }
 #railButton:checked { background: #3d62a8; color: #ffffff; }

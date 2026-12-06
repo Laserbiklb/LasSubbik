@@ -243,11 +243,12 @@ class PlayerView(QGraphicsView):
                 self.start_drawing(None)
                 self.drawCancelled.emit()
                 return
-            hit = self.itemAt(e.position().toPoint())
-            if not self.draw_tool and e.button() == Qt.MouseButton.LeftButton and (hit is None or hit is self.video_item):
+            super().mousePressEvent(e)
+            # Пусто — если щелчок не взял ни один слой (субтитр, маска, рисунок, знак). Раньше смотрели только,
+            # что лежит под мышью, а слои масок и рисунка накрывают весь кадр — и выделение снималось лишь в «Чистке кадра».
+            if not self.draw_tool and e.button() == Qt.MouseButton.LeftButton and self.scene().mouseGrabberItem() is None:
                 self.setFocus()
                 self.emptyClicked.emit()
-            super().mousePressEvent(e)
             return
         pos = self.mapToScene(e.position().toPoint())
         if self.draw_tool == "poly":

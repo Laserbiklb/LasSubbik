@@ -15,9 +15,9 @@ import sys
 import numpy as np
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -41,7 +41,7 @@ from .inpaint import SmartPreview, preview_key
 from .mask_items import MaskLayer
 from .masks import preview_patches
 from .mask_preview import MaskPreview
-from .masks_panel import MasksPanel
+from .masks_panel import FILLS, MasksPanel
 from .ocr import find_best, read_region
 from .tracker import simplify, track, track_shape
 from .fast_render import FFMPEG_SIZE, download_ffmpeg, find_ffmpeg
@@ -209,6 +209,12 @@ class MainWindow(QMainWindow):
 
         self._build_actions()
         self._build_layout()
+        from .action_bar import ActionBar
+        self.action_bar = ActionBar(self.view.viewport())   # кнопки над выделенным на видео
+        self._action_timer = QTimer(self)
+        self._action_timer.setInterval(120)                  # следит за выделением, временем, масштабом и перетаскиванием
+        self._action_timer.timeout.connect(self._update_action_bar)
+        self._action_timer.start()
 
         self.overlay = ProgressOverlay(self)
         self.tasks = TaskRunner(self.overlay, self._task_failed)
@@ -483,8 +489,43 @@ class MainWindow(QMainWindow):
         self.timecode.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         left = QHBoxLayout()
         left.setContentsMargins(6, 0, 0, 0)
+        left.setSpacing(6)
         left.addWidget(self.timecode)
+        left.addSpacing(10)
+        # инструменты правки — тут же, под видео, с подписями: курсор и обрезка, запись ключей, магнит, маркер
+        tools = QWidget()
+        tools.setObjectName("seg")
+        tools.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        tools_row = QHBoxLayout(tools)
+        tools_row.setContentsMargins(2, 2, 2, 2)
+        tools_row.setSpacing(2)
+        labelled: list[tuple[QPushButton, str]] = []
+        for act, name, text in ((self.act_select, "cursor", "Курсор"), (self.act_razor, "razor", "Обрезка")):
+            btn = button(act, "segButton")
+            btn.setText(" " + text)
+            btn.setIcon(icon(name, "#e6e6ee", "#e6e6ee"))
+            btn.setIconSize(QSize(14, 14))
+            tools_row.addWidget(btn)
+            labelled.append((btn, text))
+        left.addWidget(tools)
+        record = button(self.act_record, "recordButton")
+        record.setText(" Запись ключей")
+        record.setIcon(icon("record", "#e5484d", "#e5484d"))
+        record.setIconSize(QSize(12, 12))
+        labelled.append((record, "Запись ключей"))
+        left.addWidget(record)
+        snap = button(self.act_snap, "toolToggle")
+        snap.setText(" Магнит")
+        snap.setIcon(icon("magnet", "#dcdce4", "#dcdce4"))
+        snap.setIconSize(QSize(14, 14))
+        labelled.append((snap, "Магнит"))
+        left.addWidget(snap)
+        left.addWidget(icon_button(self.act_marker, "marker", "Маркер на месте курсора (M)"))
         left.addStretch(1)
+
+        def tool_titles(compact: bool) -> None:      # узко — у инструментов остаются значки, название в подсказке
+            for btn, text in labelled:
+                btn.setText("" if compact else " " + text)
         # по центру — воспроизведение и шаг на кадр
         self._play_icons = (icon("play", "#ffffff", "#ffffff"), icon("pause", "#ffffff", "#ffffff"))
         self.play_btn = button(self.act_play, "playRound")
@@ -533,36 +574,13 @@ class MainWindow(QMainWindow):
 
         def hide(*widgets):
             return lambda compact: [w.setVisible(not compact) for w in widgets]
-        self._bar_squeeze = Squeeze(bar, [hide(self.frame_info, frame_sep), hide(volume_icon, self.volume, volume_sep)],
+        self._bar_squeeze = Squeeze(bar, [hide(self.frame_info, frame_sep), tool_titles, hide(volume_icon, self.volume, volume_sep)],
                                     lower_minimum=True)
 
-        # инструменты таймлайна — узкой полосой слева от него
-        rail = QWidget()
-        rail.setObjectName("rail")
-        rail.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        rail.setFixedWidth(40)
-        rail_col = QVBoxLayout(rail)
-        rail_col.setContentsMargins(6, 8, 6, 8)
-        rail_col.setSpacing(4)
-        for act, name, tip in ((self.act_select, "cursor", "Курсор — выделять и двигать клипы (V)"),
-                               (self.act_razor, "razor", "Обрезка — разрезать клип щелчком (C)"),
-                               (self.act_marker, "marker", "Маркер на месте курсора (M)"),
-                               (self.act_snap, "magnet", "Магнит — края и курсор цепляются за соседей (S)"),
-                               (self.act_key, "key", "Ключ на этом кадре для выбранной маски или субтитра"),
-                               (self.act_record, "record", "Запись ключей (R): правки мышью сразу ставят ключевые кадры")):
-            btn = button(act, "railButton")
-            btn.setText("")
-            btn.setIcon(icon(name))
-            btn.setIconSize(QSize(15, 15))
-            btn.setToolTip(tip)
-            btn.setFixedSize(28, 28)
-            rail_col.addWidget(btn)
-        rail_col.addStretch(1)
         bottom = self._bottom = QWidget()
         low = QHBoxLayout(bottom)
         low.setContentsMargins(0, 0, 0, 0)
         low.setSpacing(0)
-        low.addWidget(rail)
         low.addWidget(self.panel, 1)
         # видео и строка управления под ним
         centre = QWidget()
@@ -697,6 +715,9 @@ class MainWindow(QMainWindow):
                     return True
             elif event.type() == QEvent.Type.FocusOut and not obj.busy and event.reason() != Qt.FocusReason.PopupFocusReason:
                 QTimer.singleShot(0, self._maybe_finish_text_edit)
+            return False
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._maybe_empty_click(obj, event)
             return False
         arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
         if event.type() == QEvent.Type.KeyRelease:
@@ -1062,6 +1083,96 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Удалить", self.timeline.delete_selected)
         menu.exec(screen_pos)
+
+    # ---------- полоска действий над выделенным ----------
+    def _action_target(self):
+        """Выделенный на таймлайне субтитр, маска или рисунок, если он сейчас виден на кадре; иначе None."""
+        if (self.transport.playing or len(self.timeline.multi) > 1 or self._text_editor is not None or self.view.draw_tool
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton or not self.isActiveWindow()):
+            return None
+        found = self.project.find(self.timeline.selected)
+        target = found[1] if found else None
+        if not isinstance(target, (Sub, Mask, Drawing)) or self.project.is_locked(target.id):
+            return None
+        t = self.transport.shown_t
+        if not (target.start <= t < target.end):
+            return None
+        return target
+
+    def _action_rect(self, target):
+        """Где выделенное на экране (в координатах окна просмотра)."""
+        from PySide6.QtCore import QRectF
+        t = self.transport.shown_t
+        if isinstance(target, Sub):
+            if self.project.subs_mode == "ass":
+                box = self.ass_layer._box_of(target.id)
+                scene = self.ass_layer.mapRectToScene(box) if box else None
+            else:
+                item = next((it for it in self.sub_items if it.sub is target and it.isVisible()), None)
+                # рамка текста (с поворотом и перспективой), а не весь кадр, который занимает слой
+                scene = item.mapToScene(item._warp().map(QPolygonF(item._frame()))).boundingRect() \
+                    if item and not item.text_rect.isEmpty() else None
+        elif isinstance(target, Mask):
+            box = self.project.mask_box(target, t)
+            scene = self.mask_layer.mapRectToScene(self.mask_layer._rect(list(box[:4])))
+        else:
+            from .draw_panel import stroke_bounds
+            scene = self.draw_layer.mapRectToScene(QRectF(stroke_bounds(target.strokes, *self.draw_layer._size())))
+        if scene is None or scene.isEmpty():
+            return None
+        return self.view.mapFromScene(scene).boundingRect()
+
+    def _update_action_bar(self) -> None:
+        target = self._action_target()
+        rect = self._action_rect(target) if target is not None else None
+        if rect is None or not self.view.viewport().rect().intersects(rect):
+            self.action_bar.clear()
+            return
+        t = self.transport.shown_t
+        ass = self.project.subs_mode == "ass"
+        item = next((it for it in self.sub_items if it.sub is target), None) if isinstance(target, Sub) and not ass else None
+        persp = (self.ass_layer.persp_id == target.id) if ass else bool(item and item.persp_edit)
+        on_key = isinstance(target, (Sub, Mask)) and target.key_near(t, 60) is not None
+        attached = bool(getattr(target, "attach", None))
+        state = (target.id, persp, getattr(target, "fill", None), on_key, attached, len(self.project.trackers), ass)
+        if state != self.action_bar.key:
+            buttons: list = []
+            if isinstance(target, Sub):
+                if ass:
+                    buttons.append(("Перспектива", lambda: self.ass_layer.set_persp(None if persp else target.id),
+                                    "toggle-on" if persp else "toggle-off"))
+                elif item is not None:
+                    buttons.append(("Перспектива", lambda: item._toggle_persp(not persp), "toggle-on" if persp else "toggle-off"))
+            if isinstance(target, Mask):
+                fills = QMenu(self)
+                for key, text in FILLS.items():
+                    act = fills.addAction(text, lambda k=key: self._set_mask_fill(target, k))
+                    act.setCheckable(True)
+                    act.setChecked(target.fill == key)
+                buttons.append((f"Заливка: {FILLS.get(target.fill, target.fill)} ▾", fills, ""))
+            if not (isinstance(target, Mask) and target.fill == "tracker"):
+                holder = QMenu(self)
+                self.timeline._attach_menu(holder, target)
+                if holder.actions() and holder.actions()[0].menu():
+                    buttons.append(("За трекером ▾" if attached else "К трекеру ▾", holder.actions()[0].menu(), ""))
+                    holder.setParent(None)
+                    self._action_holder = holder           # подменю живёт, пока жив его хозяин
+            if isinstance(target, (Sub, Mask)):
+                buttons.append(("Убрать ключ" if on_key else "◆ Ключ",
+                                (lambda: self._remove_key_here(target)) if on_key else self.add_key_here, ""))
+            buttons += [None, ("Дублировать", lambda: self._duplicate(target), ""),
+                        ("Удалить", self.timeline.delete_selected, "danger")]
+            self.action_bar.set_buttons(state, buttons)
+        self.action_bar.place(rect)
+
+    def _set_mask_fill(self, mask: Mask, fill: str) -> None:
+        if mask.fill == fill:
+            return
+        self._push_undo()
+        mask.fill = fill
+        self._project_changed()
+        self.masks_panel.reload()
+        self._check_smart_model()
 
     def _persp_actions(self, menu: QMenu, item: SubtitleItem) -> None:
         """Перспектива текста: включить ручки на углах или убрать искажение."""
@@ -1511,6 +1622,25 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self.statusBar().showMessage("Магнит включён." if on else "Магнит выключен: ничего не цепляется.", 3000)
         self._update_status()
+
+    def _maybe_empty_click(self, obj, event) -> None:
+        """Щелчок по пустому месту где угодно в окне (фон панели, пустая часть списка, полоса под видео) снимает
+        выделение так же, как щелчок по пустому месту кадра. Окно просмотра и таймлайн решают это сами."""
+        if not isinstance(obj, QWidget) or obj.window() is not self or QApplication.activePopupWidget():
+            return
+        if obj is not QApplication.widgetAt(event.globalPosition().toPoint()):
+            return                                       # то же нажатие, всплывающее к родителям, — смотрим только самый верхний
+        parent = obj.parentWidget()
+        if isinstance(parent, QAbstractItemView) and obj is parent.viewport():
+            if parent.indexAt(event.position().toPoint()).isValid():
+                return                                   # строка списка — это выбор, а не пустое место
+        elif type(obj) not in (QWidget, QLabel, QFrame, QScrollArea) and obj.objectName() not in ("bar", "seg"):
+            return                                       # кнопка, поле, ползунок — у них свои дела
+        if self.view.isAncestorOf(obj) or obj is self.view or self.timeline.isAncestorOf(obj) or obj is self.timeline:
+            return
+        if isinstance(obj, QLabel) and obj.textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByMouse:
+            return
+        self._deselect()
 
     def _deselect(self) -> None:
         """Щелчок по пустому месту кадра: снимаем выделение и убираем курсор ввода из полей."""
