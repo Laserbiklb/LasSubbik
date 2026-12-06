@@ -1855,15 +1855,41 @@ class MainWindow(QMainWindow):
             self._frame_rgb = None
             self._frame_serial = getattr(self, "_frame_serial", 0) + 1
         if self.mask_layer.active or self.project.masks:
-            self._update_masks()
+            if self.transport.playing:
+                self._masks_while_playing()
+            else:
+                self._update_masks()
+
+    def _masks_while_playing(self) -> None:
+        """Во время проигрывания размытие под масками обновляется не на каждом кадре, а сколько успевает компьютер.
+
+        Перевод кадра в картинку и размытие идут в окне программы. На слабом ноутбуке, да ещё при 60 кадрах
+        в секунду, это занимало всё время окна — оно переставало отвечать. Теперь после каждого обновления
+        выжидаем втрое больше, чем оно заняло (но не чаще ~15 раз в секунду): видео и звук идут плавно,
+        а размытие лишь чуть реже успевает за картинкой."""
+        now = time.perf_counter()
+        wait = getattr(self, "_mask_next", 0.0) - now
+        if wait > 0:
+            timer = getattr(self, "_mask_timer", None)
+            if timer is None:
+                timer = self._mask_timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(self._masks_while_playing)
+            if not timer.isActive():
+                timer.start(int(wait * 1000) + 1)
+            return
+        self._update_masks()
+        spent = time.perf_counter() - now
+        self._mask_next = time.perf_counter() + max(1 / 15, spent * 3)
 
     def _frame_pixels(self):
         """Текущий кадр как массив RGB уменьшенного размера (для размытия в окне просмотра)."""
         if self._frame_rgb is None and self._video_frame is not None and self._video_frame.isValid():
             image = self._video_frame.toImage()
             if not image.isNull():
-                if image.width() > 960:
-                    image = image.scaledToWidth(960, Qt.TransformationMode.FastTransformation)
+                limit = 640 if self.transport.playing else 960     # при проигрывании хватает и меньшего
+                if image.width() > limit:
+                    image = image.scaledToWidth(limit, Qt.TransformationMode.FastTransformation)
                 image = image.convertToFormat(QImage.Format.Format_RGB888)
                 data = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
                 # обязательно копия: память картинки освобождается сразу после выхода отсюда
