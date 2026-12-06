@@ -86,6 +86,7 @@ class Timeline(QWidget):
         self._edge_timer.timeout.connect(self._edge_tick)
         self.snap_on = True                   # «магнит»: края клипов и курсор цепляются за соседей
         self.selected_marker: int | None = None
+        self.selected_key: tuple[str, int] | None = None     # (id клипа, время ключа в клипе) — выбранный ромбик
         self.clipboard: tuple | None = None   # (вид дорожки, копия клипа, номер исходной дорожки)
         self._drag: dict | None = None
         self._hover_x: int | None = None
@@ -187,6 +188,18 @@ class Timeline(QWidget):
             if self.clip_rect(ti, clip).contains(x, y):
                 return ti, clip
         return None
+
+    def key_at(self, x: float, y: float):
+        """Ромбик ключа маски или текста под мышью: (дорожка, клип, ключ) или None."""
+        hit = self.clip_at(x, y)
+        if not hit or self.project.tracks[hit[0]].kind not in ("masks", "subs"):
+            return None
+        ti, clip = hit
+        rect = self.clip_rect(ti, clip)
+        if abs(y - (rect.bottom() - 7)) > 7 or not clip.keys:
+            return None
+        key = min(clip.keys, key=lambda k: abs(self.x_of(clip.start + k["t"]) - x))
+        return (ti, clip, key) if abs(self.x_of(clip.start + key["t"]) - x) <= 6 else None
 
     def header_button(self, x: float, y: float) -> tuple[int, str] | None:
         """Кнопка в названии дорожки под мышью: (номер дорожки, "hidden" | "locked")."""
@@ -472,6 +485,17 @@ class Timeline(QWidget):
                           "Прицеплено: теперь объект повторяет движение, поворот и размер трекера.")
 
     def delete_selected(self) -> None:
+        if self.selected_key is not None:       # выбран ромбик — удаляется только этот ключ, а не весь клип
+            cid, t = self.selected_key
+            self.selected_key = None
+            found = self.project.find(cid)
+            key = next((k for k in found[1].keys if k["t"] == t), None) if found else None
+            if key is not None:
+                self.aboutToChange.emit()
+                found[1].keys.remove(key)
+                self.changed.emit()
+            self.update()
+            return
         if self.selected_marker is not None:
             self.delete_marker(self.selected_marker)
             return
@@ -628,6 +652,16 @@ class Timeline(QWidget):
             self._seek_x = x
             self._edge_timer.start()
             self.seekRequested.emit(self._snap_seek(self.t_of(x)))
+            self.update()
+            return
+        self.selected_key = None
+        key_hit = self.key_at(x, y) if self.tool != "razor" and not e.modifiers() else None
+        if key_hit:                             # щелчок по ромбику: выбрать этот ключ (Delete уберёт только его)
+            _ti, clip, key = key_hit
+            self.select(clip.id)
+            self.selected_key = (clip.id, key["t"])
+            self.seekRequested.emit(clip.start + key["t"])
+            self.message.emit("Выбран ключ — Delete уберёт только его.")
             self.update()
             return
         hit = self.clip_at(x, y)
@@ -796,6 +830,8 @@ class Timeline(QWidget):
         self.update()
 
     def select(self, clip_id: str | None, notify: bool = True, keep_multi: bool = False) -> None:
+        if self.selected_key and self.selected_key[0] != clip_id:
+            self.selected_key = None
         if not keep_multi:
             self.multi = {clip_id} if clip_id else set()
         if clip_id is not None:
@@ -981,7 +1017,7 @@ class Timeline(QWidget):
                     extra = tuple(k["t"] for k in c.keys) if c.keys else None
                 clips.append((c.id, c.start, c.duration, c.name, extra))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
-        return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker,
+        return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker, self.selected_key,
                 tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
 
     def paintEvent(self, _e) -> None:
@@ -1042,8 +1078,16 @@ class Timeline(QWidget):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor("#ffffff"))
                     drawn = -1e9
+                    chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
                     for key in clip.keys:
                         kx, ky = self.x_of(clip.start + key["t"]), rect.bottom() - 7
+                        if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
+                            p.setBrush(QColor("#ffd24a"))
+                            p.setPen(QPen(QColor("#1b1b20"), 1.5))
+                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 6), QPointF(kx + 6, ky), QPointF(kx, ky + 6), QPointF(kx - 6, ky)]))
+                            p.setPen(Qt.PenStyle.NoPen)
+                            p.setBrush(QColor("#ffffff"))
+                            continue
                         if kx - drawn < 6:              # ключи на каждом кадре (форма от нейросети) сливаются в полосу
                             continue
                         drawn = kx
