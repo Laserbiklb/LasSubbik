@@ -174,17 +174,18 @@ class AudioEngine(QObject):
         self._started.start()
         self.sink: QAudioSink | None = None
         self.io = None
-        try:
-            device = QMediaDevices.defaultAudioOutput()
-            if not device.isNull():
-                fmt = QAudioFormat()
-                fmt.setSampleRate(RATE)
-                fmt.setChannelCount(2)
-                fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
-                self.sink = QAudioSink(device, fmt, self)
-                self.sink.setBufferSize(int(RATE * FRAME_BYTES * 0.2))
-        except Exception:  # noqa: BLE001 — без звукового устройства программа просто работает молча
-            self.sink = None
+        self.volume = 1.0
+        self.device_id = b""
+        self._open_device()
+        # Наушники вставили или вынули — Windows переключает звук на другое устройство. Идём за ним:
+        # слушаем сообщение об изменении списка устройств и на всякий случай раз в 2 секунды сверяем,
+        # какое устройство сейчас главное.
+        self._devices = QMediaDevices(self)
+        self._devices.audioOutputsChanged.connect(self._check_device)
+        self._device_timer = QTimer(self)
+        self._device_timer.setInterval(2000)
+        self._device_timer.timeout.connect(self._check_device)
+        self._device_timer.start()
         self.timer = QTimer(self)
         self.timer.setInterval(20)
         self.timer.timeout.connect(self._feed)
@@ -192,13 +193,51 @@ class AudioEngine(QObject):
         # чтобы первая перемотка и начало воспроизведения не подвисали.
         QTimer.singleShot(0, self._warm_up)
 
+    def _open_device(self) -> None:
+        """Открывает главное звуковое устройство системы (то, что выбрано в Windows сейчас)."""
+        try:
+            device = QMediaDevices.defaultAudioOutput()
+            self.device_id = bytes(device.id()) if not device.isNull() else b""
+            if not device.isNull():
+                fmt = QAudioFormat()
+                fmt.setSampleRate(RATE)
+                fmt.setChannelCount(2)
+                fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+                self.sink = QAudioSink(device, fmt, self)
+                self.sink.setBufferSize(int(RATE * FRAME_BYTES * 0.2))
+                self.sink.setVolume(self.volume)
+        except Exception:  # noqa: BLE001 — без звукового устройства программа просто работает молча
+            self.sink = None
+
+    def _check_device(self) -> None:
+        """Главное устройство вывода сменилось — переоткрываем звук на новом, не останавливая воспроизведение."""
+        try:
+            device = QMediaDevices.defaultAudioOutput()
+        except Exception:  # noqa: BLE001
+            return
+        now = bytes(device.id()) if not device.isNull() else b""
+        if now == self.device_id:
+            return
+        playing = self.playing
+        if self.sink:
+            self.sink.stop()
+            self.sink.deleteLater()
+        self.sink, self.io = None, None
+        self._open_device()
+        if self.sink:
+            self.io = self.sink.start()
+            if playing:
+                self._restart(self.get_time())
+                self._feed()
+
     def _warm_up(self) -> None:
         if self.sink and self.io is None:
             self.io = self.sink.start()
 
     def set_volume(self, percent: int) -> None:
+        self.volume = max(0, min(100, percent)) / 100.0
         if self.sink:
-            self.sink.setVolume(max(0, min(100, percent)) / 100.0)
+            self.sink.setVolume(self.volume)
 
     def _restart(self, t_ms: int) -> None:
         self.pos = ms_to_samples(t_ms)
