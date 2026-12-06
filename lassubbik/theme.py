@@ -171,6 +171,8 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #dangerLink { background: transparent; border: none; color: #ff8b8f; padding: 2px 4px; }
 #dangerLink:hover { color: #ffffff; background: transparent; }
 #deviceChip { background: #1d3326; color: #c9f0d8; border-radius: 6px; padding: 6px 9px; }
+#resetValue { background: transparent; border: none; color: #8d8d99; padding: 0 2px; font-size: 13px; }
+#resetValue:hover { color: #ffffff; }
 #dlChip { background: #23324f; color: #cfe0ff; border: none; border-radius: 8px; padding: 1px 9px; }
 #dlChip:hover { background: #2c3e62; }
 #dlChip[ready="true"] { background: #1d3326; color: #8fe0b0; }

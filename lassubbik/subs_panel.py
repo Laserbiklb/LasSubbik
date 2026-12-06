@@ -6,7 +6,7 @@ from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QFont, QPainter, 
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFrame, QLineEdit, QScrollArea, QFontComboBox, QGridLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QTableWidget, QTableWidgetItem,
-    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
@@ -222,6 +222,7 @@ class SubsPanel(QWidget):
         self._loading = False
         self._merge_key: str | None = None    # пока открыт выбор цвета, все его изменения — один шаг отмены
         self.sliders: dict[str, QSlider] = {}
+        self.resets: dict[str, QToolButton] = {}     # ↺ у ползунков: вернуть исходное значение
         self.row_labels: dict[str, QLabel] = {}
         self.playhead = 0
 
@@ -477,7 +478,26 @@ class SubsPanel(QWidget):
                 label = self.row_labels[key] = QLabel(label)
             target.addWidget(label, r, 0)
             target.addWidget(self.sliders[key], r, 1)
-            target.addWidget(getattr(self, key), r, 2)
+            spin = getattr(self, key)
+            cell = QWidget()
+            cell_row = QHBoxLayout(cell)
+            cell_row.setContentsMargins(0, 0, 0, 0)
+            cell_row.setSpacing(2)
+            cell_row.addWidget(spin)
+            if key in DEFAULT_STYLE:                 # маленький ↺: вернуть исходное значение (виден, только если изменено)
+                reset = QToolButton()
+                reset.setObjectName("resetValue")
+                reset.setText("↺")
+                reset.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                reset.setToolTip(f"Вернуть исходное: {DEFAULT_STYLE[key]}{spin.suffix()}")
+                reset.clicked.connect(lambda _=False, sp=spin, k=key: sp.setValue(int(DEFAULT_STYLE[k])))
+                policy = reset.sizePolicy()
+                policy.setRetainSizeWhenHidden(True)  # место под значок остаётся — ряд не прыгает
+                reset.setSizePolicy(policy)
+                cell_row.addWidget(reset)
+                self.resets[key] = reset
+                spin.valueChanged.connect(lambda v, b=reset, k=key: b.setVisible(v != int(DEFAULT_STYLE[k])))
+            target.addWidget(cell, r, 2)
             if extra is not None:
                 target.addWidget(extra, r, 3)
 
@@ -979,6 +999,11 @@ class SubsPanel(QWidget):
         self._loading = False
         self.select(selected, scroll=False)
         self._show_target_style()
+        self._show_resets()
+
+    def _show_resets(self) -> None:
+        for key, btn in self.resets.items():
+            btn.setVisible(getattr(self, key).value() != int(DEFAULT_STYLE[key]))
 
     def _show_current(self) -> None:
         """Под списком: какая реплика выбрана и когда она на экране."""
@@ -993,6 +1018,7 @@ class SubsPanel(QWidget):
         self.current_time.setText(f"{fmt_time(sub.start, millis=True)} – {fmt_time(sub.end, millis=True)}")
 
     def _show_target_style(self) -> None:
+        QTimer.singleShot(0, self._show_resets)      # ↺ — у тех, что отличаются от исходного (после загрузки значений)
         if self.project.subs_mode == "ass":
             self._show_current()
             self.ass_panel.set_target(self.current_sub(), self.playhead)
