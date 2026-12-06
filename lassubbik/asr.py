@@ -96,11 +96,30 @@ def cues_from_words(words: list[tuple[int, int, str]]) -> list[dict]:
 def transcribe_best(report, clips: list[tuple[str, int, int, int]], speeds: dict) -> dict:
     """Фоновая задача: автосубтитры. Возвращает {"cues", "device", "seconds", "speed", "note"}."""
     import time
+
+    from . import torch_cuda
+    from .tasks import Cancelled
     total = sum(d for _p, _s, d, _t in clips) / 1000.0
+    note = ""
     started = time.time()
+    if torch_cuda.ready():     # torch с CUDA есть — считает видеокарта NVIDIA в отдельном процессе
+        try:
+            cues = torch_cuda.transcribe(report, clips)
+            took = time.time() - started
+            return {"cues": cues, "device": "видеокарте", "seconds": took, "speed": total / max(0.1, took), "note": ""}
+        except Cancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 — не завелось: убираем дополнение и считаем на процессоре
+            note = str(exc)
+            if any(k in note for k in ("не видит видеокарту", "ImportError", "OSError", "DLL", "закрылся без ответа")):
+                torch_cuda.remove(note)          # само дополнение не работает на этом компьютере
+            else:
+                torch_cuda._log(f"ASR on GPU failed, CPU used: {note}")
+            started = time.time()
     cues, device = transcribe(report, clips)
     took = time.time() - started
-    return {"cues": cues, "device": device, "seconds": took, "speed": total / max(0.1, took), "note": ""}
+    return {"cues": cues, "device": device, "seconds": took, "speed": total / max(0.1, took), "note": note,
+            "gpu_failed": bool(note)}
 
 
 def _models(report):

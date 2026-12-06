@@ -25,6 +25,7 @@ from . import richtext
 from .widgets import FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
+from . import torch_cuda
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
 from .media import VIDEO_EXT, is_video, probe_files
 from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, VAD, fmt_size, missing_size, prepare
@@ -2211,12 +2212,37 @@ class MainWindow(QMainWindow):
             return
         self.transport.pause()
         jobs = [(c.path, c.src_in, c.duration, c.start) for c in clips]
-        self._with_models([ASR, ALIGN, VAD],
-                          lambda: self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed))
+
+        def start() -> None:
+            self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed)
+
+        def with_gpu() -> None:
+            # видеокарта NVIDIA: один раз предлагаем torch с CUDA — распознавание на ней в разы быстрее
+            if torch_cuda.ready() or self.settings.asr_cuda_asked or not torch_cuda.possible():
+                start()
+                return
+            self.settings.asr_cuda_asked = True
+            self.settings.save()
+            if self._ask("Автосубтитры можно считать на видеокарте NVIDIA — это в разы быстрее, чем процессором.\n\n"
+                         "Для этого нужно один раз скачать дополнение (около 2 ГБ, на диске займёт около 4 ГБ). "
+                         "Если связь оборвётся, загрузка продолжится с того же места.",
+                         yes="Скачать", no="Считать процессором"):
+                def installed(problem: str) -> None:
+                    if problem:
+                        self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — считаю процессором.")
+                    start()
+
+                self.tasks.run("Дополнение CUDA для автосубтитров", torch_cuda.install_safe, on_done=installed)
+            else:
+                start()
+
+        self._with_models([ASR, ALIGN, VAD], with_gpu)
 
     def _transcribed(self, result: dict) -> None:
         cues = result["cues"]
         where = "на " + result["device"]
+        if result.get("gpu_failed"):
+            self.toast("Видеокарта не справилась с автосубтитрами — посчитал процессором. Подробности в lassubbik-gpu.log.")
         if not cues:
             self.toast("Речь в видео не найдена.")
             return

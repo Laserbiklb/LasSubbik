@@ -1,11 +1,15 @@
 // LasSubbik.exe — запускалка: то же, что LasSubbik.bat, но без окна консоли, со своей иконкой и заставкой.
 #include <windows.h>
 #include <wchar.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #define SPLASH_W 420
 #define SPLASH_H 224
 
 static HICON g_icon;
+static const wchar_t *g_note = L"Запускаю программу…";
+static const wchar_t *g_note2 = L"";
 static HFONT g_big, g_small;
 static int g_tick, g_alpha;
 
@@ -35,8 +39,10 @@ static void paint(HWND wnd) {
     DrawTextW(mem, L"LasSubbik", -1, &title, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     SelectObject(mem, g_small);
     SetTextColor(mem, RGB(138, 138, 151));
-    RECT note = {0, 146, SPLASH_W, 170};
-    DrawTextW(mem, L"Запускаю программу…", -1, &note, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    RECT note = {0, 146, SPLASH_W, 166};
+    DrawTextW(mem, g_note, -1, &note, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    RECT note2 = {0, 166, SPLASH_W, 184};
+    DrawTextW(mem, g_note2, -1, &note2, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     // бегущая полоска: видно, что программа не зависла
     int bx = 110, bw = 200, by = 190, chunk = 64;
     fill(mem, bx, by, bx + bw, by + 3, RGB(51, 51, 60));
@@ -102,7 +108,7 @@ static void pump(void) {
 }
 
 // Запускает команду и ждёт её конца. Заставка (если есть) висит, пока программа не сообщит, что окно показано.
-static DWORD run(wchar_t *cmd, DWORD flags, WORD show, HWND splash, HANDLE ready) {
+static DWORD run(wchar_t *cmd, DWORD flags, WORD show, HWND splash, HANDLE ready, int keep_splash) {
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof si);
@@ -119,19 +125,46 @@ static DWORD run(wchar_t *cmd, DWORD flags, WORD show, HWND splash, HANDLE ready
         DWORD count = (splash && ready) ? 2 : 1;
         DWORD got = MsgWaitForMultipleObjects(count, handles, FALSE, splash ? 100 : INFINITE, QS_ALLINPUT);
         if (got == WAIT_OBJECT_0) break;                                   // программа закрылась
-        if (splash && (got == WAIT_OBJECT_0 + 1 || GetTickCount() - started > 120000)) {
+        if (splash && !keep_splash && (got == WAIT_OBJECT_0 + 1 || GetTickCount() - started > 120000)) {
             DestroyWindow(splash);                                         // окно программы на экране — заставка больше не нужна
             splash = NULL;
         }
         pump();
     }
-    if (splash) DestroyWindow(splash);
+    if (splash && !keep_splash) DestroyWindow(splash);
     pump();
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return code;
+}
+
+// Метка «библиотеки скачаны под этот pyproject.toml»: время его изменения. Поменялся (пришло обновление) — докачиваем.
+static unsigned long long pyproject_time(void) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(L"pyproject.toml", GetFileExInfoStandard, &a)) return 0;
+    return ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+}
+
+static int synced(void) {
+    HANDLE f = CreateFileW(L".runtime\\synced.txt", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    char buf[32] = {0};
+    DWORD got = 0;
+    ReadFile(f, buf, 31, &got, NULL);
+    CloseHandle(f);
+    return _strtoui64(buf, NULL, 10) == pyproject_time();
+}
+
+static void mark_synced(void) {
+    HANDLE f = CreateFileW(L".runtime\\synced.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    char buf[32];
+    int len = _snprintf(buf, 31, "%llu", pyproject_time());
+    DWORD put = 0;
+    WriteFile(f, buf, (DWORD)len, &put, NULL);
+    CloseHandle(f);
 }
 
 static void set_env(const wchar_t *name, const wchar_t *dir, const wchar_t *tail) {
@@ -164,7 +197,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
             return 1;
         }
         wcscpy(cmd, L"cmd.exe /c LasSubbik.bat --prepare");
-        if (run(cmd, CREATE_NEW_CONSOLE, SW_SHOWNORMAL, NULL, NULL) != 0) return 1;      // ошибку показал сам батник
+        if (run(cmd, CREATE_NEW_CONSOLE, SW_SHOWNORMAL, NULL, NULL, 0) != 0) return 1;      // ошибку показал сам батник
+        mark_synced();
     }
     // программа, когда покажет своё окно, поднимет это событие — по нему заставка закрывается
     _snwprintf(ready_name, 63, L"LasSubbikReady-%lu", (unsigned long)GetCurrentProcessId());
@@ -175,9 +209,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
     if (GetModuleFileNameW(NULL, self_path, 4095)) SetEnvironmentVariableW(L"LASSUBBIK_EXE", self_path);
     HWND splash = ready ? show_splash(inst) : NULL;
     pump();
+    if (!synced()) {                                  // после обновления: новые библиотеки докачиваются до запуска
+        g_note = L"Докачиваю компоненты обновления…";
+        g_note2 = L"Так бывает только после обновления — несколько минут.";
+        if (splash) InvalidateRect(splash, NULL, FALSE);
+        pump();
+        wcscpy(cmd, L"\".runtime\\uv.exe\" sync --python 3.12");
+        if (run(cmd, CREATE_NO_WINDOW, SW_HIDE, splash, NULL, 1) != 0) {
+            if (splash) DestroyWindow(splash);
+            MessageBoxW(NULL, L"Не получилось докачать компоненты обновления.\nПроверьте интернет и запустите программу ещё раз. "
+                              L"Если не помогает — запустите LasSubbik.bat, в его окне будет видно, что не так.", L"LasSubbik", MB_ICONWARNING);
+            return 1;
+        }
+        mark_synced();
+        g_note = L"Запускаю программу…";
+        g_note2 = L"";
+        if (splash) InvalidateRect(splash, NULL, FALSE);
+    }
     _snwprintf(cmd, 32767, L"\".runtime\\uv.exe\" run --python 3.12 python -m lassubbik %ls", args ? args : L"");
     cmd[32767] = 0;
-    DWORD code = run(cmd, CREATE_NO_WINDOW, SW_HIDE, splash, ready);
+    DWORD code = run(cmd, CREATE_NO_WINDOW, SW_HIDE, splash, ready, 0);
     if (ready) CloseHandle(ready);
     if (code == (DWORD)-1) {
         MessageBoxW(NULL, L"Не получилось запустить программу.\nЗапустите LasSubbik.bat — в его окне будет видно, что пошло не так.", L"LasSubbik", MB_ICONERROR);
