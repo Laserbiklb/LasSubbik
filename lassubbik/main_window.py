@@ -54,7 +54,8 @@ from .subs_panel import SubsPanel
 from .subtitles import SubtitleItem, to_srt
 from .tasks import ProgressOverlay, TaskRunner
 from .timeline import TimelinePanel
-from .translate_dialog import TranslateDialog
+from .translate import join_ass, split_ass
+from .translate_dialog import TranslateChooser, TranslateDialog
 
 PROJECT_FILTER = "Проект LasSubbik (*.lassubbik)"
 VIDEO_FILTER = ("Видео и звук (" + " ".join("*" + e for e in VIDEO_EXT + AUDIO_EXT) + ");;Все файлы (*)")
@@ -2095,16 +2096,71 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Создано субтитров: {len(cues)} · распознано {where} за {result['seconds']:.0f} с", 15000)
 
     def translate_subs(self) -> None:
-        """Перевод вручную через чат ChatGPT: скопировать текст, вставить ответ."""
+        """Перевод: ChatGPT вручную, DeepL через интернет или нейросеть на компьютере без интернета."""
         subs = list(self.project.subs)
         if not subs:
             return
         self.transport.pause()
+        chooser = TranslateChooser(self, self.settings, sum(1 for s in subs if (s.source or s.text).strip()))
+        if not chooser.exec():
+            return
         ids = [s.id for s in subs]
         texts = [s.source or s.text for s in subs]     # повторный перевод всегда идёт с оригинала
-        dialog = TranslateDialog(self, texts)
-        dialog.translated.connect(lambda found: self._translated({ids[i]: text for i, text in found.items()}))
-        dialog.exec()
+        if chooser.choice == "chatgpt":
+            dialog = TranslateDialog(self, texts)
+            dialog.translated.connect(lambda found: self._translated({ids[i]: text for i, text in found.items()}))
+            dialog.exec()
+            return
+        ass = self.project.subs_mode == "ass"
+        parts = [split_ass(t) if ass else ("", t) for t in texts]
+        bodies = [body for _lead, body in parts]
+
+        def done(result: dict) -> None:
+            found = {i: join_ass(parts[i][0], text) if ass else text for i, text in result["done"].items()}
+            self._translated({ids[i]: text for i, text in found.items()})
+            if result.get("device"):
+                self.statusBar().showMessage(f"Переведено реплик: {len(found)} · нейросеть работала на {result['device']}", 8000)
+
+        if chooser.choice == "deepl":
+            from .deepl import NoInternet, translate as deepl_translate
+
+            def run_deepl(report, key, items):
+                try:
+                    return deepl_translate(report, key, items)
+                except NoInternet:
+                    return {"offline": True}
+
+            def after(result: dict) -> None:
+                if result.get("offline"):
+                    if self._ask("Нет связи с DeepL — похоже, интернета нет.\n\nПеревести нейросетью прямо на этом "
+                                 "компьютере? Она работает без интернета.", yes="Перевести без интернета"):
+                        self._translate_offline(self.settings.translate_offline or "", bodies, done)
+                    return
+                done(result)
+            self.tasks.run("Перевод через DeepL", run_deepl, self.settings.deepl_key, bodies, on_done=after)
+            return
+        self._translate_offline(chooser.engine, bodies, done)
+
+    def _translate_offline(self, engine: str, texts: list[str], done) -> None:
+        from . import offline_mt
+        engine = engine if engine in offline_mt.ENGINES else offline_mt.recommended()
+        if not offline_mt.supported():
+            self.toast("Перевод без интернета работает только в Windows.")
+            return
+        spec = offline_mt.ENGINES[engine][0]
+
+        def run() -> None:
+            self.tasks.run(f"Перевод без интернета · {offline_mt.ENGINES[engine][1]}", offline_mt.translate, engine, texts,
+                           on_done=done)
+
+        def with_model() -> None:
+            self._with_models([spec], run)
+
+        if offline_mt.runtime_ready():
+            with_model()
+        elif self._ask("Для перевода без интернета нужна программа llama.cpp, которая запускает нейросеть "
+                       f"(~{offline_mt.LLAMA_SIZE // 2**20} МБ, скачивается один раз).", yes="Скачать"):
+            self.tasks.run("Загрузка llama.cpp", offline_mt.install_runtime, on_done=lambda _ok: with_model())
 
     def _translated(self, by_id: dict[str, str]) -> None:
         self._push_undo()

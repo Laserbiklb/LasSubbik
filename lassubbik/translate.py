@@ -68,3 +68,18 @@ def parse_answer(answer: str, part: list[int]) -> tuple[dict[int, str], list[int
             break
     missing = [i + 1 for i in part if i not in found]
     return found, missing
+
+
+_TAGS = re.compile(r"\{[^}]*\}")
+
+
+def split_ass(text: str) -> tuple[str, str]:
+    """Строка ASS → (теги в начале, сам текст для переводчика). Теги посреди строки переводчику не нужны."""
+    m = re.match(r"(\s*\{[^}]*\})*", text)
+    lead = m.group(0) if m else ""
+    body = _TAGS.sub("", text[len(lead):]).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+    return lead, body
+
+
+def join_ass(lead: str, body: str) -> str:
+    return lead + body.strip().replace("\n", "\\N")

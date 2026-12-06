@@ -223,7 +223,7 @@ class SubsPanel(QWidget):
         self.btn_auto = self._button("Автосубтитры", self.autoRequested.emit, "primaryButton")
         self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени")
         self.btn_translate = self._button("Перевести", self.translateRequested.emit)
-        self.btn_translate.setToolTip("Перевод через чат ChatGPT: программа готовит текст, вы вставляете ответ")
+        self.btn_translate.setToolTip("Перевод на русский: ChatGPT вручную, DeepL через интернет или нейросеть без интернета")
         self.btn_spell = self._button("Проверка", self.spellRequested.emit)
         self.btn_spell.setToolTip("Орфография, грамматика и пунктуация всех реплик (LanguageTool; без интернета — только орфография)")
         self.btn_file = QPushButton("Файл…")

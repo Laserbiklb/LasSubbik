@@ -1,7 +1,7 @@
 """Окно «Перевод через ChatGPT»: скопировать текст → вставить ответ → применить."""
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
@@ -133,3 +133,109 @@ class TranslateDialog(QDialog):
             return
         self.index = next((i for i in todo if i > self.index), todo[0])
         self._show_part()
+
+
+class TranslateChooser(QDialog):
+    """Чем переводить: ChatGPT вручную, DeepL (интернет) или нейросеть прямо на компьютере (без интернета)."""
+
+    def __init__(self, parent, settings, count: int) -> None:
+        from PySide6.QtWidgets import QButtonGroup, QComboBox, QLineEdit, QRadioButton
+        from . import offline_mt
+        from .models import fmt_size
+        super().__init__(parent)
+        self.settings = settings
+        self.setWindowTitle("Перевод субтитров")
+        self.setMinimumWidth(520)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(8)
+        title = QLabel(f"Перевести {count} реплик с английского на русский")
+        title.setObjectName("dialogTitle")
+        root.addWidget(title)
+        self.group = QButtonGroup(self)
+
+        def option(key: str, text: str, hint: str) -> QRadioButton:
+            radio = QRadioButton(text)
+            radio.setProperty("key", key)
+            self.group.addButton(radio)
+            root.addWidget(radio)
+            note = QLabel(hint)
+            note.setObjectName("progressDetail")
+            note.setWordWrap(True)
+            note.setContentsMargins(24, 0, 0, 4)
+            root.addWidget(note)
+            return radio
+
+        self.r_chatgpt = option("chatgpt", "ChatGPT — вручную",
+                                "Лучше всех держит смысл диалога. Нужен интернет: копируете текст в чат и вставляете ответ.")
+        self.r_deepl = option("deepl", "DeepL — сам, через интернет",
+                              "Быстро и хорошо. Нужен бесплатный ключ DeepL API (500 000 знаков в месяц).")
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(24, 0, 0, 6)
+        self.key = QLineEdit(settings.deepl_key)
+        self.key.setPlaceholderText("Ключ DeepL API (например, xxxxxxxx-xxxx-…:fx)")
+        self.key.setEchoMode(QLineEdit.EchoMode.Password)
+        key_row.addWidget(self.key, 1)
+        from .deepl import KEYS_URL
+        key_row.addWidget(self._button("Где взять ключ", lambda: QDesktopServices.openUrl(QUrl(KEYS_URL))))
+        root.addLayout(key_row)
+        self.r_offline = option("offline", "Без интернета — нейросеть на этом компьютере",
+                                "Работает, даже когда интернета нет. Модель скачивается один раз.")
+        model_row = QHBoxLayout()
+        model_row.setContentsMargins(24, 0, 0, 6)
+        self.model = QComboBox()
+        best = offline_mt.recommended()
+        for key, (spec, name, hint) in offline_mt.ENGINES.items():
+            state = "скачана" if spec.ready else fmt_size(spec.files[0][1])
+            mark = " ★ подходит этому компьютеру" if key == best else ""
+            self.model.addItem(f"{name} · {state}{mark}", key)
+            self.model.setItemData(self.model.count() - 1, hint, Qt.ItemDataRole.ToolTipRole)
+        self.model.setCurrentIndex(max(0, self.model.findData(settings.translate_offline or best)))
+        model_row.addWidget(self.model, 1)
+        root.addLayout(model_row)
+        if not offline_mt.supported():
+            self.r_offline.setEnabled(False)
+            self.model.setEnabled(False)
+        chosen = {"chatgpt": self.r_chatgpt, "deepl": self.r_deepl, "offline": self.r_offline}.get(
+            settings.translate_with, self.r_chatgpt)
+        chosen.setChecked(True)
+        self.group.buttonToggled.connect(lambda *_a: self._update())
+        self.key.textChanged.connect(lambda *_a: self._update())
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.btn_go = self._button("Перевести", self._go, "primaryButton")
+        row.addWidget(self.btn_go)
+        row.addWidget(self._button("Отмена", self.reject))
+        root.addSpacing(6)
+        root.addLayout(row)
+        self._update()
+
+    def _button(self, text: str, slot, name: str | None = None) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setAutoDefault(False)
+        btn.clicked.connect(lambda: slot())
+        if name:
+            btn.setObjectName(name)
+        return btn
+
+    @property
+    def choice(self) -> str:
+        button = self.group.checkedButton()
+        return button.property("key") if button else "chatgpt"
+
+    @property
+    def engine(self) -> str:
+        return self.model.currentData()
+
+    def _update(self) -> None:
+        self.key.setEnabled(self.choice == "deepl")
+        self.model.setEnabled(self.choice == "offline")
+        self.btn_go.setEnabled(self.choice != "deepl" or bool(self.key.text().strip()))
+
+    def _go(self) -> None:
+        self.settings.translate_with = self.choice
+        self.settings.deepl_key = self.key.text().strip()
+        if self.choice == "offline":
+            self.settings.translate_offline = self.engine
+        self.settings.save()
+        self.accept()

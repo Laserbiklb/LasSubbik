@@ -37,6 +37,9 @@ class Settings:
         self.track_mode = "object"            # как следить за объектом: object, plane или shape
         self.update_checked = 0.0             # когда в последний раз спрашивали GitHub о новой версии
         self.update_skip = ""                 # версия, которую попросили не предлагать
+        self.translate_with = ""              # чем переводить: chatgpt, deepl или offline (пусто — ещё не выбирали)
+        self.translate_offline = ""           # какая нейросеть без интернета: hy-small, hy-big, gemma
+        self.deepl_key = ""                   # ключ DeepL API
         self.recent: list[dict] = []          # последние проекты: [{"path": …, "time": …}], новые первыми
         try:
             with open(path, encoding="utf-8") as f:
@@ -61,6 +64,9 @@ class Settings:
             self.pen_fill = bool(data.get("pen_fill", False))
             self.show_ass_tags = bool(data.get("show_ass_tags", True))
             self.spell_ignore = [str(w) for w in data.get("spell_ignore", [])][:5000]
+            self.translate_with = str(data.get("translate_with", ""))
+            self.translate_offline = str(data.get("translate_offline", ""))
+            self.deepl_key = str(data.get("deepl_key", ""))
             self.bg_render = bool(data.get("bg_render", True))
             self.track_mode = data.get("track_mode", "object") if data.get("track_mode") in ("object", "plane", "shape") else "object"
             self.update_checked = float(data.get("update_checked", 0.0))
@@ -74,7 +80,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)

@@ -112,6 +112,11 @@ QCheckBox::indicator:checked { background: #5b8be0; border-color: #5b8be0; image
 QCheckBox::indicator:disabled { border-color: #3a3a44; background: #1b1b20; }
 QCheckBox::indicator:checked:disabled { background: #3a4a6a; border-color: #3a4a6a; }
 QCheckBox:disabled { color: #5a5a64; }
+QRadioButton { spacing: 8px; }
+QRadioButton::indicator { width: 15px; height: 15px; border: 1px solid #7a7a88; border-radius: 8px; background: #1f1f25; }
+QRadioButton::indicator:hover { border-color: #8fb4ff; }
+QRadioButton::indicator:checked { border: 4px solid #5b8be0; background: #ffffff; width: 9px; height: 9px; border-radius: 8px; }
+QRadioButton:disabled { color: #5a5a64; }
 QScrollBar:vertical { background: transparent; width: 10px; border: none; }
 QScrollBar::handle:vertical { background: #3a3a44; border-radius: 4px; min-height: 30px; margin: 2px; }
 QToolTip { background: #1f1f25; color: #d6d6de; border: 1px solid #3a3a44; padding: 4px; }
