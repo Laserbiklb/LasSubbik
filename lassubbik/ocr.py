@@ -93,7 +93,12 @@ def _overlap(a: list, b: list) -> bool:
 def find_hardsubs(report: Reporter, path: str, src_from: int, src_to: int, region: list) -> list[dict]:
     """Ищет вшитые субтитры в исходнике на отрезке src_from…src_to (мс) внутри region = [x0, y0, x1, y1] в долях кадра.
 
-    Возвращает [{"start", "end" (мс исходника), "text", "box": [x0, y0, x1, y1] в долях кадра}].
+    Возвращает [{"start", "end" (мс исходника), "text", "box": [x0, y0, x1, y1] в долях кадра,
+                 "keys": [(мс, рамка), …] — где надпись на каждом кадре, если она двигается}].
+
+    Сначала кадры просматриваются с шагом STEP_MS (читать буквы на каждом кадре слишком долго). Потом у каждой
+    найденной надписи уточняется первый и последний кадр, а если она едет — её место на каждом кадре
+    (там уже только ищется рамка текста рядом с прошлым местом, без чтения букв — это быстро).
     """
     import av
     report(0, "Загрузка…")
@@ -131,27 +136,151 @@ def find_hardsubs(report: Reporter, path: str, src_from: int, src_to: int, regio
             still = []
             for item in items:
                 match = next((o for o in open_ if _overlap(o["box"], item["box"]) and _same(o["texts"][-1], item["text"])), None)
+                if match is None:          # та же надпись, но уехала из прежней рамки — это движение, а не новая надпись
+                    match = next((o for o in open_ if _same(o["texts"][-1], item["text"])
+                                  and _near(o["track"][-1][1], item["box"])), None)
                 if match:
                     open_.remove(match)
                     match["end"] = ms
                     match["texts"].append(item["text"])
+                    match["track"].append((ms, item["box"]))
                     b = match["box"]
                     match["box"] = [min(b[0], item["box"][0]), min(b[1], item["box"][1]), max(b[2], item["box"][2]), max(b[3], item["box"][3])]
                     still.append(match)
                 else:
-                    still.append({"start": ms, "end": ms, "texts": [item["text"]], "box": item["box"]})
+                    still.append({"start": ms, "end": ms, "texts": [item["text"]], "box": item["box"], "track": [(ms, item["box"])]})
             found += open_                                   # эти надписи с экрана пропали
             open_ = still
             report(min(99, (ms - src_from) * 100 // span), f"Поиск вшитых субтитров… найдено: {len(found) + len(open_)}")
     found += open_
+    found = [f for f in sorted(found, key=lambda f: f["start"]) if f["end"] - f["start"] + STEP_MS >= MIN_MS]
     out = []
-    for f in sorted(found, key=lambda f: f["start"]):
-        if f["end"] - f["start"] + STEP_MS < MIN_MS:
-            continue
-        text = max(set(f["texts"]), key=f["texts"].count)    # тот вариант, что читался чаще всего
-        out.append({"start": max(src_from, f["start"] - STEP_MS // 2), "end": min(src_to, f["end"] + STEP_MS // 2), "text": text, "box": f["box"]})
+    with av.open(path) as container:
+        frames = _Frames(container, height)
+        for n, f in enumerate(found):
+            report(99, f"Уточняю кадры надписей · {n + 1} из {len(found)}")
+            text = max(set(f["texts"]), key=f["texts"].count)    # тот вариант, что читался чаще всего
+            item = {"text": text, "box": f["box"]}
+            item.update(_refine(ocr, frames, f, src_from, src_to, report))
+            out.append(item)
     report(100, "Готово")
     return out
+
+
+def _near(a: list, b: list) -> bool:
+    """Рамки одной и той же надписи на соседних проверках: похожего размера и недалеко друг от друга."""
+    ha, hb = a[3] - a[1], b[3] - b[1]
+    if not (0.6 < (hb / max(1e-6, ha)) < 1.6):
+        return False
+    dx = abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2)
+    dy = abs((a[1] + a[3]) / 2 - (b[1] + b[3]) / 2)
+    return dx < 0.4 and dy < 0.4
+
+
+class _Frames:
+    """Кадры исходника в уменьшенном виде (как при поиске) — подряд на отрезке, с запасом назад."""
+
+    def __init__(self, container, height: int) -> None:
+        self.container, self.height = container, height
+        self.stream = container.streams.video[0]
+        self.stream.thread_type = "AUTO"
+
+    def between(self, a_ms: float, b_ms: float, check) -> list[tuple[int, np.ndarray]]:
+        """[(мс, картинка)] всех кадров, которые начинаются на отрезке [a_ms, b_ms]."""
+        self.container.seek(int(max(0, a_ms - 1500) * 1000), backward=True)
+        out = []
+        for frame in self.container.decode(self.stream):
+            check()
+            t = (frame.time or 0) * 1000
+            if t < a_ms - 0.5:
+                continue
+            if t > b_ms + 0.5:
+                break
+            out.append((int(round(t)), frame.reformat(WIDTH, self.height, "rgb24").to_ndarray()))
+        return out
+
+
+def _find_near(ocr: "Ocr", view: np.ndarray, box: list, margin: float) -> list | None:
+    """Рамка текста рядом с местом box (доли кадра) на картинке view или None — текста там нет."""
+    h, w = view.shape[:2]
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    mx, my = bw * margin + bh * 0.6, bh * (0.6 + margin)
+    x0, y0 = max(0, int((box[0] - mx) * w)), max(0, int((box[1] - my) * h))
+    x1, y1 = min(w, int(np.ceil((box[2] + mx) * w))), min(h, int(np.ceil((box[3] + my) * h)))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    lines = ocr.lines(view[y0:y1, x0:x1])
+    hits = [((x0 + a) / w, (y0 + b) / h, (x0 + c) / w, (y0 + d) / h) for a, b, c, d in lines]
+    if not hits:
+        return None
+    # строки той же надписи: высотой похожи на неё и стоят рядом друг с другом
+    hits = [b for b in hits if bh * 0.2 < (b[3] - b[1]) < bh * 1.6]     # строки этой надписи, а не крупный фон
+    if not hits:
+        return None
+    return [min(b[0] for b in hits), min(b[1] for b in hits), max(b[2] for b in hits), max(b[3] for b in hits)]
+
+
+def _refine(ocr: "Ocr", frames: _Frames, f: dict, src_from: int, src_to: int, report) -> dict:
+    """Точные первый и последний кадр надписи; если она двигается — её рамка на каждом кадре."""
+    track = f["track"]
+    first, last = track[0], track[-1]
+    # начало: между прошлой проверкой (надписи ещё не было) и первой, где она видна — ищем делением пополам
+    before = frames.between(max(src_from, first[0] - STEP_MS), first[0], report.check)
+    lo, hi = 0, len(before) - 1                   # before[hi] — надпись точно есть
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if _find_near(ocr, before[mid][1], first[1], 0.5) is not None:
+            hi = mid
+        else:
+            lo = mid + 1
+    start = before[hi][0] if before else first[0]
+    after = frames.between(last[0], min(src_to, last[0] + STEP_MS), report.check)
+    lo, hi = 0, len(after) - 1                    # after[lo] — надпись точно есть
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _find_near(ocr, after[mid][1], last[1], 0.5) is not None:
+            lo = mid
+        else:
+            hi = mid - 1
+    if after and lo + 1 < len(after):
+        end = after[lo + 1][0]                    # следующий кадр, где надписи уже нет
+    else:
+        step = (after[1][0] - after[0][0]) if len(after) > 1 else 33
+        end = (after[lo][0] if after else last[0]) + step
+    result = {"start": start, "end": min(src_to, end)}
+    centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for _ms, b in track]
+    moved = max(max(abs(c[0] - centres[0][0]), abs(c[1] - centres[0][1])) for c in centres)
+    if moved < 0.01:                              # стоит на месте — одной рамки достаточно
+        return result
+    # едет: ищем рамку на каждом кадре рядом с прошлым местом (между проверками помогает прошлое движение)
+    keys: list[tuple[int, list]] = []
+    known = sorted(track)
+    prev = list(first[1])
+    velocity = (0.0, 0.0)
+    for ms, view in frames.between(start, result["end"] - 1, report.check):
+        guess = [prev[0] + velocity[0], prev[1] + velocity[1], prev[2] + velocity[0], prev[3] + velocity[1]]
+        box = _find_near(ocr, view, guess, 0.35)
+        if box is None:                           # не нашлась (размытие, вспышка) — берём между проверками по прямой
+            box = _between(known, ms)
+        if keys:
+            velocity = ((box[0] + box[2] - prev[0] - prev[2]) / 2, (box[1] + box[3] - prev[1] - prev[3]) / 2)
+        keys.append((ms, [float(v) for v in box]))
+        prev = box
+    if keys:
+        result["keys"] = keys
+        result["box"] = [min(k[1][0] for k in keys), min(k[1][1] for k in keys),
+                         max(k[1][2] for k in keys), max(k[1][3] for k in keys)]
+    return result
+
+
+def _between(track: list, ms: int) -> list:
+    if ms <= track[0][0]:
+        return list(track[0][1])
+    for (ta, a), (tb, b) in zip(track, track[1:]):
+        if ms <= tb:
+            k = (ms - ta) / max(1, tb - ta)
+            return [x + (y - x) * k for x, y in zip(a, b)]
+    return list(track[-1][1])
 
 
 def _join_lines(items: list[dict]) -> list[dict]:
@@ -179,7 +308,8 @@ def find_all(report: Reporter, jobs: list[tuple], region: list) -> list[dict]:
             report((n * 100 + percent) // len(jobs), text)
         part.check = report.check
         for item in find_hardsubs(part, path, src_from, src_to, region):
-            out.append({**item, "start": item["start"] + shift, "end": item["end"] + shift})
+            moved = {"keys": [(ms + shift, box) for ms, box in item["keys"]]} if item.get("keys") else {}
+            out.append({**item, "start": item["start"] + shift, "end": item["end"] + shift, **moved})
     return sorted(out, key=lambda i: i["start"])
 
 

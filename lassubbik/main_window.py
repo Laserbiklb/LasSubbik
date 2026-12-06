@@ -1621,9 +1621,16 @@ class MainWindow(QMainWindow):
             start, duration = item["start"], max(200, item["end"] - item["start"])
             pad_y, pad_x = (y1 - y0) * 0.25, (y1 - y0) * 0.5 / aspect
             box = [(x0 + x1) / 2, (y0 + y1) / 2, min(1.0, x1 - x0 + 2 * pad_x), min(1.0, y1 - y0 + 2 * pad_y)]
-            p.add_clip(p.track_for("masks", start, duration),
-                       Mask(start, duration, box=box, fill=self.settings.hard_fill, strength=self.settings.hard_strength,
-                            color=self.settings.hard_color))
+            mask = Mask(start, duration, box=box, fill=self.settings.hard_fill, strength=self.settings.hard_strength,
+                        color=self.settings.hard_color)
+            if item.get("keys"):                  # надпись едет: маска следует за ней кадр в кадр
+                def padded(b: list) -> list:
+                    py, px = (b[3] - b[1]) * 0.25, (b[3] - b[1]) * 0.5 / aspect
+                    return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, min(1.0, b[2] - b[0] + 2 * px), min(1.0, b[3] - b[1] + 2 * py)]
+                path = simplify([(ms, padded(b)) for ms, b in item["keys"]], 0.0015)
+                mask.keys = [{"t": int(ms - start), "box": [round(float(v), 5) for v in b]} for ms, b in path]
+                mask.box = list(mask.keys[0]["box"])
+            p.add_clip(p.track_for("masks", start, duration), mask)
             sub = Sub(start, duration, item["text"])
             if not (abs(box[0] - 0.5) < 0.08 and y1 > 0.72):      # надпись была не внизу по центру — ставим субтитр туда же
                 sub.style = {**p.style, "margin": int(round((1 - y1) * 1080)), "offset_x": int(round((box[0] - 0.5) * aspect * 1080))}
