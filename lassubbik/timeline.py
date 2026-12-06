@@ -102,6 +102,15 @@ class Timeline(QWidget):
         self.update()
 
     def heights(self) -> list[int]:
+        key = (self.height(), tuple((t.height or 0) for t in self.project.tracks))
+        cached = getattr(self, "_heights", None)
+        if cached and cached[0] == key:
+            return cached[1]
+        out = self._compute_heights()
+        self._heights = (key, out)
+        return out
+
+    def _compute_heights(self) -> list[int]:
         """Высота каждой дорожки. Растянутые мышью держат свою; остальные делят оставшееся место поровну —
         не выше обычной и не ниже MIN_TRACK_H (если и так не влезают — таймлайн прокручивается)."""
         tracks = self.project.tracks
@@ -914,7 +923,7 @@ class Timeline(QWidget):
                 elif track.kind in ("masks", "subs"):
                     extra = tuple(k["t"] for k in c.keys) if c.keys else None
                 clips.append((c.id, c.start, c.duration, c.name, extra))
-            tracks.append((track.name, track.kind, track.hidden, track.locked, tuple(clips)))
+            tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker,
                 tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
 
