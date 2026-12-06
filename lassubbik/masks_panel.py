@@ -20,7 +20,8 @@ TRACK_HINTS = {
     "plane": "Для вывесок, экранов, листов бумаги: маска держится за плоскость и меняет перспективу вместе с ней. "
              "Сначала включите «Углы» и поставьте четыре угла маски точно по углам вывески.",
     "shape": "Обведите объект рамкой — нейросеть SAM 2 поймёт, что это за объект, и будет следить за его точной формой, "
-             "даже если он мнётся, поворачивается, смазан или ненадолго закрыт. Один раз скачивается модель (~160 МБ). "
+             "даже если он мнётся, поворачивается, смазан или ненадолго закрыт. Если берёт не то (тень, фон) — "
+             "«Точки»: щёлкните по объекту, Ctrl+щелчок по лишнему, и «Проверить на кадре». Один раз скачивается модель (~160 МБ). "
              "На процессоре — около секунды на кадр, на видеокарте NVIDIA — в разы быстрее.",
 }
 FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет", "tracker": "Трекер"}
@@ -49,6 +50,9 @@ class MasksPanel(QWidget):
     drawRequested = Signal(str)
     maskSelected = Signal(str)
     trackRequested = Signal(bool)        # True — следить назад, к началу маски
+    pointsToggled = Signal(bool)         # «Точки»: щелчками по видео подсказать «Форме», что обвести
+    pointsCleared = Signal()
+    pointsCheck = Signal()               # «Проверить»: найти форму по подсказкам только на этом кадре
     hardsubsRequested = Signal(str)      # где искать вшитые субтитры: bottom, full или draw
     gpuRequested = Signal()              # скачать дополнение, чтобы умная заливка считалась видеокартой
 
@@ -319,11 +323,28 @@ class MasksPanel(QWidget):
                                  "экран или лист с перспективой. Повторное нажатие — снова обычная рамка")
         tracks.addWidget(self.warp_btn)
         grid.addLayout(tracks, 1, 0, 1, 3)
+        # «Форма»: точками подсказать, что именно в рамке — объект (иначе нейросеть может взять тень или фон)
+        self.points_row = QWidget()
+        prow = QHBoxLayout(self.points_row)
+        prow.setContentsMargins(0, 0, 0, 0)
+        self.points_btn = self._button("Точки", lambda: self.pointsToggled.emit(self.points_btn.isChecked()))
+        self.points_btn.setCheckable(True)
+        self.points_btn.setToolTip("Подсказать нейросети, что обвести: щелчок по объекту — «это он» (зелёная точка), "
+                                   "Ctrl+щелчок — «это не он» (красная). Щелчок по точке убирает её.")
+        self.points_check = self._button("Проверить на кадре", self.pointsCheck.emit)
+        self.points_check.setToolTip("Найти форму только на этом кадре — видно, то ли обведётся, до слежения по всему ролику")
+        self.points_clear = self._button("Убрать точки", self.pointsCleared.emit)
+        self.points_info = QLabel()
+        self.points_info.setObjectName("progressDetail")
+        for w in (self.points_btn, self.points_check, self.points_clear):
+            prow.addWidget(w)
+        prow.addWidget(self.points_info, 1)
+        grid.addWidget(self.points_row, 2, 0, 1, 3)
         self.track_hint = QLabel()
         self.track_hint.setObjectName("progressDetail")
         self.track_hint.setWordWrap(True)
-        grid.addWidget(self.track_hint, 2, 0, 1, 3)
-        grid.setRowStretch(3, 1)
+        grid.addWidget(self.track_hint, 3, 0, 1, 3)
+        grid.setRowStretch(4, 1)
         delete = self._button("Удалить маску", self.delete_selected)
         box_col.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
         self.delete_btn = delete
@@ -464,6 +485,24 @@ class MasksPanel(QWidget):
         self.settings.track_mode = self.track_mode.currentData()
         self.settings.save()
         self._track_hint()
+        self.show_points()
+        if self.settings.track_mode != "shape" and self.points_btn.isChecked():
+            self.points_btn.setChecked(False)
+            self.pointsToggled.emit(False)
+
+    def show_points(self, picking: bool | None = None) -> None:
+        """Ряд «Точки» — только у «Формы»; сколько точек стоит и на каком кадре."""
+        mask = self.current()
+        self.points_row.setVisible(self.settings.track_mode == "shape" and mask is not None)
+        if picking is not None:
+            self.points_btn.setChecked(picking)
+        prompt = mask.prompt if mask is not None else None
+        pts = (prompt or {}).get("points") or []
+        self.points_clear.setEnabled(bool(pts))
+        self.points_check.setEnabled(bool(pts))
+        yes = sum(1 for p in pts if p[2])
+        self.points_info.setText(f"«это он» {yes} · «не он» {len(pts) - yes}" if pts else
+                                 ("щёлкайте по объекту на видео" if self.points_btn.isChecked() else ""))
 
     def _track_hint(self) -> None:
         self.track_hint.setText(TRACK_HINTS.get(self.settings.track_mode, "")
@@ -598,6 +637,7 @@ class MasksPanel(QWidget):
             self.warp_btn.setChecked(mask.warped and not mask.outlined)
             self.warp_btn.setEnabled(not mask.outlined)          # у формы от нейросети углов нет
             self._track_hint()
+            self.show_points()
             if not mask.keys:
                 self.keys_hint.setText("Маска стоит на месте. Чтобы она двигалась: поставьте ключ, перейдите на другой кадр "
                                        "и перетащите маску — там появится второй ключ, между ними она поедет сама.")

@@ -27,10 +27,12 @@ class PlayerView(QGraphicsView):
     contextRequested = Signal(object, object)   # правая кнопка мыши: место на экране и на кадре
     zoomChanged = Signal(float)             # приближение картинки (1 — весь кадр)
     emptyClicked = Signal()                 # щелчок по пустому месту кадра: не по субтитру, маске или рисунку
+    samPoint = Signal(float, float, bool)   # draw_tool == "sampoints": точка-подсказка (доли кадра, True — «это он»)
 
     def __init__(self) -> None:
         super().__init__()
         self.draw_tool: str | None = None    # "rect", "ellipse" или "poly", пока рисуется новая маска
+        self.sam_prompt = None               # ([x0, y0, x1, y1], [[x, y, метка]]) — подсказки «Форме» на этом кадре
         self._draw_from: QPointF | None = None
         self._draw_to: QPointF | None = None
         self._poly: list[QPointF] = []
@@ -186,6 +188,28 @@ class PlayerView(QGraphicsView):
                 shape = QRectF(self._draw_from, self._draw_to).normalized()
                 painter.drawEllipse(shape) if self.draw_tool == "ellipse" else painter.drawRect(shape)
             painter.restore()
+        if self.sam_prompt:                      # подсказки слежению «Форма»: рамка и точки «это он» / «это не он»
+            scene = self.scene().sceneRect()
+            box, pts = self.sam_prompt
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            width = scene.height() / 400.0
+            painter.setPen(QPen(QColor(255, 255, 255, 150), width, Qt.PenStyle.DotLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(QPointF(box[0] * scene.width(), box[1] * scene.height()),
+                                    QPointF(box[2] * scene.width(), box[3] * scene.height())))
+            px = 1.0 / max(1e-6, self.transform().m11())        # один экранный пиксель в единицах кадра
+            r, width = 8 * px, 1.5 * px
+            for x, y, lab in pts:
+                c = QPointF(x * scene.width(), y * scene.height())
+                painter.setPen(QPen(QColor("#ffffff"), width * 1.2))
+                painter.setBrush(QColor("#2fbf71") if lab else QColor("#e5484d"))
+                painter.drawEllipse(c, r, r)
+                painter.setPen(QPen(QColor("#ffffff"), width * 1.4))
+                painter.drawLine(QPointF(c.x() - r * 0.5, c.y()), QPointF(c.x() + r * 0.5, c.y()))
+                if lab:
+                    painter.drawLine(QPointF(c.x(), c.y() - r * 0.5), QPointF(c.x(), c.y() + r * 0.5))
+            painter.restore()
         if not self.hint:
             return
         painter.resetTransform()
@@ -194,6 +218,11 @@ class PlayerView(QGraphicsView):
         font.setPointSize(12)
         painter.setFont(font)
         painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, self.hint)
+
+    def set_sam_prompt(self, prompt) -> None:
+        if prompt != self.sam_prompt:
+            self.sam_prompt = prompt
+            self.viewport().update()
 
     def start_drawing(self, tool: str | None) -> None:
         self.draw_tool = tool
@@ -230,6 +259,14 @@ class PlayerView(QGraphicsView):
                 and not self.scene().sceneRect().contains(self.mapToScene(e.position().toPoint())):
             self.start_drawing(None)                # щелчок мимо кадра — рисование выключается
             self.drawCancelled.emit()
+            return
+        if self.draw_tool == "sampoints" and e.button() == Qt.MouseButton.LeftButton:
+            pos = self.mapToScene(e.position().toPoint())
+            if not self.scene().sceneRect().contains(pos):
+                self.start_drawing(None)            # щелчок мимо кадра — режим точек выключается
+                self.drawCancelled.emit()
+                return
+            self.samPoint.emit(*self._norm(pos), not bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier))
             return
         if self.draw_tool == "eraser" and e.button() == Qt.MouseButton.LeftButton:
             self._erasing = True
@@ -317,6 +354,8 @@ class PlayerView(QGraphicsView):
                     self.shapeDrawn.emit(parts)
             elif self._stroking and e.button() == Qt.MouseButton.LeftButton:
                 self._pen_end()
+            return
+        if self.draw_tool == "sampoints":
             return
         if not self.draw_tool or self.draw_tool == "poly":
             super().mouseReleaseEvent(e)

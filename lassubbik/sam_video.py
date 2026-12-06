@@ -32,8 +32,11 @@ def _processor():
     return proc
 
 
-def track_video(report: Reporter, path: str, src_from: int, src_to: int, box: list, backward: bool = False) -> dict:
-    """Возвращает {"points": [(мс исходника, рамка с контуром)], "lost": мс | None, "method": "форма", "device": …}."""
+def track_video(report: Reporter, path: str, src_from: int, src_to: int, box: list, backward: bool = False,
+                hints: list | None = None) -> dict:
+    """hints — подсказки на первом кадре: [x, y, 1 — «это он» / 0 — «это не он»] в долях кадра.
+
+    Возвращает {"points": [(мс исходника, рамка с контуром)], "lost": мс | None, "method": "форма", "device": …}."""
     import os
 
     import cv2
@@ -69,8 +72,12 @@ def track_video(report: Reporter, path: str, src_from: int, src_to: int, box: li
             if count == 0:                             # первый кадр: рамку задал человек
                 q = np.array([(x * fw, y * fh) for x, y in corners_of(box)])
                 prompt = [float(q[:, 0].min()), float(q[:, 1].min()), float(q[:, 0].max()), float(q[:, 1].max())]
+                extra = {}
+                if hints:                              # точки уточняют, что именно в рамке — объект
+                    extra = {"input_points": [[[[float(x) * fw, float(y) * fh] for x, y, _l in hints]]],
+                             "input_labels": [[[int(lab) for _x, _y, lab in hints]]]}
                 proc.add_inputs_to_inference_session(inference_session=session, frame_idx=0, obj_ids=1,
-                                                     input_boxes=[[prompt]], original_size=(fh, fw))
+                                                     input_boxes=[[prompt]], original_size=(fh, fw), **extra)
             with torch.inference_mode():
                 out = model(inference_session=session, frame=frame)
             count += 1
@@ -103,17 +110,19 @@ def track_video(report: Reporter, path: str, src_from: int, src_to: int, box: li
             "device": "видеокарта" if cuda else "процессор"}
 
 
-def track_best(report: Reporter, path: str, src_from: int, src_to: int, box: list, backward: bool = False) -> dict:
+def track_best(report: Reporter, path: str, src_from: int, src_to: int, box: list, backward: bool = False,
+               points: list | None = None) -> dict:
     """Фоновая задача: на видеокарте NVIDIA (если скачано дополнение torch с CUDA), иначе на процессоре."""
     from . import torch_cuda
     from .tasks import Cancelled
     if torch_cuda.ready():
         try:
-            result = torch_cuda.run(report, "lassubbik.sam_video", "track_video", [path, src_from, src_to, list(box), backward])
+            result = torch_cuda.run(report, "lassubbik.sam_video", "track_video", [path, src_from, src_to, list(box), backward,
+                                                                                 points or None])
             result["points"] = [(ms, b) for ms, b in result["points"]]
             return result
         except Cancelled:
             raise
         except Exception as exc:  # noqa: BLE001 — видеокарта не справилась: считаем процессором
             torch_cuda._log(f"SAM 2 video on GPU failed, CPU used: {exc}")
-    return track_video(report, path, src_from, src_to, box, backward)
+    return track_video(report, path, src_from, src_to, box, backward, points)

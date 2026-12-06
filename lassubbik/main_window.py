@@ -31,7 +31,7 @@ from .media import VIDEO_EXT, is_video, probe_files
 from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, SAM2V, VAD, VIT, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport
 from .proxy import build_proxies, missing as missing_proxies
-from .project import Clip, Drawing, Mask, Project, Sub, fmt_time
+from .project import Clip, Drawing, Mask, Project, Sub, corners_of, fmt_time
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
 from .fonts_catalog import FontCatalogDialog, download as download_fonts, load_installed
@@ -119,6 +119,9 @@ class MainWindow(QMainWindow):
         self.masks_panel.drawRequested.connect(self.start_mask)
         self.masks_panel.maskSelected.connect(self._mask_picked)
         self.masks_panel.trackRequested.connect(self.track_mask)
+        self.masks_panel.pointsToggled.connect(self._sam_points_mode)
+        self.masks_panel.pointsCleared.connect(self._sam_points_clear)
+        self.masks_panel.pointsCheck.connect(self._sam_points_check)
         self.masks_panel.hardsubsRequested.connect(self.find_hardsubs)
         self.masks_panel.gpuRequested.connect(self.speed_up_with_gpu)
         self._region_pick = False                # следующий нарисованный прямоугольник — место поиска вшитых субтитров
@@ -171,7 +174,8 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_release = self._sub_drag_end
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
-        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False), setattr(self, "_object_pick", False),
+        self.view.samPoint.connect(self._sam_point)
+        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), self.masks_panel.show_points(False), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False), setattr(self, "_object_pick", False),
                                                  self.draw_panel.set_pen(False), self.draw_panel.set_eraser(False)))
         self.smart = SmartPreview()              # умная заливка для окна просмотра считается в фоне
         self.smart.ready.connect(self._smart_ready)
@@ -240,6 +244,7 @@ class MainWindow(QMainWindow):
         self.timeline.changed.connect(self._project_changed)
         self.timeline.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
         self.timeline.selectionChanged.connect(self._selection_changed)
+        self.timeline.selectionChanged.connect(lambda _id: self._show_sam_prompt())
         self.timeline.activated.connect(lambda cid: self.subs_panel.select(cid, edit=True))
         self.subs_panel.preview.connect(lambda: [item.update() for item in self.sub_items])
         self.subs_panel.aboutToChange.connect(self._push_undo)
@@ -267,6 +272,7 @@ class MainWindow(QMainWindow):
         self.subs_panel.importSubsRequested.connect(self.import_subs)
         self.transport.timeChanged.connect(self._time_changed)
         self.transport.frameTimeChanged.connect(self._show_sub_at)
+        self.transport.frameTimeChanged.connect(lambda _t: self._show_sam_prompt())
         self.timeline.hoverTime.connect(self.transport.preview)
         self.transport.playingChanged.connect(lambda on: self.play_btn.setIcon(self._play_icons[1 if on else 0]))
         self.transport.error.connect(lambda text: self.statusBar().showMessage(f"Ошибка воспроизведения: {text}", 8000))
@@ -856,6 +862,8 @@ class MainWindow(QMainWindow):
         self.act_redo.setEnabled(bool(self.redo_stack))
         self.view.set_hint(EMPTY_HINT if self.project.is_empty else "")
         self._update_start()
+        if hasattr(self, "masks_panel"):
+            self._show_sam_prompt()               # точки-подсказки «Формы» — и после отмены правки
         self.bg.poke()                           # что-то могло измениться — фоновый рендер проверит свои куски
         layers = self.sub_items + [self.wm_item, self.mask_layer, self.draw_layer, self.ass_layer]
         self.ass_layer.refresh()
@@ -1612,6 +1620,11 @@ class MainWindow(QMainWindow):
         if index in self.mode_buttons:
             self.mode_pill.select(self.mode_buttons[index])
         self._update_status()
+        if index != 1 and self.view.draw_tool == "sampoints":     # точки ставятся только в «Чистке кадра»
+            self.view.start_drawing(None)
+            self.masks_panel.show_points(False)
+        if hasattr(self, "masks_panel"):
+            self._show_sam_prompt()
         page = self.tabs.widget(index)
         if page is not None and self.isVisible() and index != getattr(self, "_shown_mode", None):
             fade_in(page)                       # панель нового режима плавно проявляется
@@ -2091,6 +2104,111 @@ class MainWindow(QMainWindow):
                                                          src + max(60, int(2000 / max(1.0, self.project.fps))), box, False,
                                                          on_done=done))
 
+    # ---------- точки-подсказки для слежения «Форма» ----------
+    def _prompt_here(self, mask, t: int) -> dict | None:
+        """Подсказка маски, если она поставлена на этом кадре."""
+        prompt = getattr(mask, "prompt", None)
+        if not prompt or not prompt.get("points"):
+            return None
+        half = 500 / max(1.0, self.project.fps)
+        return prompt if abs(mask.start + prompt["t"] - t) <= half else None
+
+    def _show_sam_prompt(self) -> None:
+        mask = self.masks_panel.current() if self.tabs.currentIndex() == 1 else None
+        prompt = self._prompt_here(mask, self.transport.shown_t) if mask is not None else None
+        self.view.set_sam_prompt((prompt["box"], prompt["points"]) if prompt else None)
+
+    def _sam_points_mode(self, on: bool) -> None:
+        mask = self.masks_panel.current()
+        if on and mask is not None and mask.start <= self.transport.shown_t <= mask.end:
+            self.transport.pause()
+            self.view.start_drawing("sampoints")
+            self.statusBar().showMessage("Щелчок по объекту — «это он», Ctrl+щелчок — «это не он», по точке — убрать. "
+                                         "Esc или щелчок мимо кадра — готово.")
+        else:
+            if on:
+                self.toast("Поставьте курсор времени на маску — точки ставятся на кадре, с которого начнётся слежение.")
+            if self.view.draw_tool == "sampoints":
+                self.view.start_drawing(None)
+            self.statusBar().clearMessage()
+        self.masks_panel.show_points(self.view.draw_tool == "sampoints")
+
+    def _sam_point(self, x: float, y: float, positive: bool) -> None:
+        mask = self.masks_panel.current()
+        t = self.transport.shown_t
+        if mask is None or not (mask.start <= t <= mask.end):
+            return
+        self._push_undo()
+        prompt = self._prompt_here(mask, t)
+        if prompt is None:                       # первая точка на этом кадре: запоминаем и рамку, какой она была
+            q = corners_of(mask.box_at(t))
+            xs, ys = [p[0] for p in q], [p[1] for p in q]
+            clamp = lambda v: round(min(1.0, max(0.0, v)), 4)      # noqa: E731 — рамка может вылезать за кадр
+            prompt = {"t": t - mask.start, "box": [clamp(min(xs)), clamp(min(ys)), clamp(max(xs)), clamp(max(ys))],
+                      "points": []}
+            mask.prompt = prompt
+        pts = prompt["points"]
+        near = [p for p in pts if abs(p[0] - x) < 0.015 and abs(p[1] - y) < 0.015 * 16 / 9]
+        if near:
+            pts.remove(near[0])                  # щелчок по точке убирает её
+        else:
+            pts.append([round(x, 4), round(y, 4), 1 if positive else 0])
+        self._project_changed()
+        self._show_sam_prompt()
+        self.masks_panel.show_points()
+
+    def _sam_points_clear(self) -> None:
+        mask = self.masks_panel.current()
+        if mask is not None and getattr(mask, "prompt", None):
+            self._push_undo()
+            mask.prompt = None
+            self._project_changed()
+        self._show_sam_prompt()
+        self.masks_panel.show_points()
+
+    def _sam_points_check(self) -> None:
+        """Найти форму по рамке и точкам только на этом кадре — видно сразу, до слежения по всему ролику."""
+        mask = self.masks_panel.current()
+        t = self.transport.shown_t
+        prompt = self._prompt_here(mask, t) if mask is not None else None
+        clip = self.project.top_clip_at(t)
+        if prompt is None:
+            self.toast("Точки стоят на другом кадре — перейдите на него или поставьте точки здесь.")
+            return
+        if clip is None or not os.path.exists(clip.path):
+            self.toast("Под маской в этом месте нет видео.")
+            return
+        if self.view.draw_tool == "sampoints":
+            self.view.start_drawing(None)
+            self.masks_panel.show_points(False)
+        from .sam_video import track_best
+        src = clip.src_in + (t - clip.start)
+        step = int(1000 / max(1.0, self.project.fps)) + 1
+        x0, y0, x1, y1 = prompt["box"]
+        box = [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
+
+        def done(result: dict) -> None:
+            found = self.project.find(mask.id)
+            points = result.get("points") or []
+            if not found or not points:
+                self.toast("Нейросеть ничего не нашла по этим подсказкам — поставьте точку прямо на объект.")
+                return
+            _ms, shaped = min(points, key=lambda p: abs(p[0] - src))
+            self._push_undo()
+            rel = t - mask.start
+            mask.keys = [k for k in mask.keys if abs(k["t"] - rel) > step // 2]
+            mask.keys.append({"t": rel, "box": [float(v) for v in shaped]})
+            mask.keys.sort(key=lambda k: k["t"])
+            if len(mask.keys) == 1:
+                mask.box = [float(v) for v in shaped]
+            self._project_changed()
+            self.masks_panel.reload()
+            self.toast("Так обведётся на этом кадре. Если не то — добавьте точек и проверьте ещё раз, "
+                       "если то — «Следить вперёд» или «назад».")
+
+        self._with_models([SAM2V], lambda: self.tasks.run("Проверка формы на кадре", track_best, clip.path, src, src + step,
+                                                          box, False, prompt["points"], on_done=done), "Проверить")
+
     def track_mask(self, backward: bool) -> None:
         """Слежение: ведём выбранную маску за объектом от текущего кадра до конца (или начала) маски."""
         mask = self.masks_panel.current()
@@ -2111,9 +2229,21 @@ class MainWindow(QMainWindow):
         job = {"mask": mask.id, "from": t_from, "to": t_to, "offset": to_src, "box": box, "backward": backward}
         if mode == "shape":                     # SAM 2 в режиме видео: помнит объект и узнаёт его, даже если он мнётся
             from .sam_video import track_best
+            prompt = self._prompt_here(mask, t)
+            hints = None
+            if prompt:                          # точки-подсказки на этом кадре: рамка — та, к которой их ставили
+                x0, y0, x1, y1 = prompt["box"]
+                box = [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
+                hints = prompt["points"]
+            elif getattr(mask, "prompt", None) and mask.prompt.get("points"):
+                self.toast(f"Точки стоят на кадре {fmt_time(mask.start + mask.prompt['t'], millis=True)} — "
+                           "слежу отсюда только по рамке. Чтобы они учлись, начните слежение с того кадра.")
+            if self.view.draw_tool == "sampoints":
+                self.view.start_drawing(None)
+                self.masks_panel.show_points(False)
 
             def run() -> None:
-                self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward,
+                self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward, hints,
                                on_done=lambda result: self._tracked(job, result))
 
             def with_gpu() -> None:

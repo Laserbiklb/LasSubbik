@@ -347,6 +347,9 @@ class Mask:
     keys: list = field(default_factory=list)              # ключевые кадры: [{"t": мс от начала маски, "box": [...]}]
     id: str = field(default_factory=_new_id)
     attach: dict | None = None                            # прицеплена к трекеру (см. Sub.attach)
+    # подсказка слежению «Форма» на одном кадре: {"t": мс от начала маски, "box": [x0, y0, x1, y1],
+    # "points": [[x, y, 1 — «это он» / 0 — «это не он»]]} — всё в долях кадра
+    prompt: dict | None = None
 
     @property
     def end(self) -> int:
