@@ -370,8 +370,20 @@ class MainWindow(QMainWindow):
                                      "Настройка этого проекта.")
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
         # меню по разделам — проект, настройки, помощь — с заметными полосками между ними
+        # переключатели — без галочки слева (из-за неё всё меню уезжало вправо): «вкл» / «выкл» справа
+        menu_ass, menu_bg = QAction(file_menu), QAction(file_menu)
+        menu_ass.setToolTip(self.act_ass_mode.toolTip())
+        menu_bg.setToolTip(self.act_bg.toolTip())
+        menu_ass.triggered.connect(self.act_ass_mode.trigger)
+        menu_bg.triggered.connect(self.act_bg.trigger)
+
+        def show_states() -> None:
+            menu_ass.setText("Субтитры в режиме ASS (libass)\t" + ("вкл" if self.act_ass_mode.isChecked() else "выкл"))
+            menu_bg.setText("Фоновый рендер\t" + ("вкл" if self.act_bg.isChecked() else "выкл"))
+        file_menu.aboutToShow.connect(show_states)
+        show_states()
         groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
-                  (self.act_ass_mode, self.act_bg),
+                  (menu_ass, menu_bg),
                   (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
         for n, acts in enumerate(groups):
             if n:
