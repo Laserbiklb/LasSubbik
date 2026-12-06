@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -380,7 +380,10 @@ class MainWindow(QMainWindow):
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
         # меню по разделам — проект, настройки, помощь — с заметными полосками между ними
         # переключатели — без галочки слева (из-за неё всё меню уезжало вправо): «вкл» / «выкл» справа
-        menu_ass, menu_bg = QAction(file_menu), QAction(file_menu)
+        menu_ass, menu_bg, menu_save = QAction(file_menu), QAction(file_menu), QAction(file_menu)
+        menu_save.setToolTip("Включено: при закрытии программы или открытии другого проекта изменения сохраняются сами, без вопроса.")
+        menu_save.triggered.connect(lambda: (setattr(self.settings, "always_save", not self.settings.always_save),
+                                             self.settings.save()))
         menu_ass.setToolTip(self.act_ass_mode.toolTip())
         menu_bg.setToolTip(self.act_bg.toolTip())
         menu_ass.triggered.connect(self.act_ass_mode.trigger)
@@ -389,10 +392,11 @@ class MainWindow(QMainWindow):
         def show_states() -> None:
             menu_ass.setText("Субтитры в режиме ASS (libass)\t" + ("вкл" if self.act_ass_mode.isChecked() else "выкл"))
             menu_bg.setText("Фоновый рендер\t" + ("вкл" if self.act_bg.isChecked() else "выкл"))
+            menu_save.setText("Сохранять без вопроса\t" + ("вкл" if self.settings.always_save else "выкл"))
         file_menu.aboutToShow.connect(show_states)
         show_states()
         groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
-                  (menu_ass, menu_bg),
+                  (menu_ass, menu_bg, menu_save),
                   (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
         for n, acts in enumerate(groups):
             if n:
@@ -3375,14 +3379,22 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         if not self.dirty:
             return True
+        if self.settings.always_save and self.project.path:      # «Всегда сохранять» — без вопроса
+            return self.save()
         box = QMessageBox(self)
         box.setWindowTitle(APP_NAME)
         box.setText("Сохранить изменения в проекте?")
+        always = QCheckBox("Всегда сохранять, не спрашивать")
+        always.setToolTip("Выключить можно в меню «Файл» → «Сохранять без вопроса».")
+        box.setCheckBox(always)
         save = box.addButton("Сохранить", QMessageBox.ButtonRole.AcceptRole)
         discard = box.addButton("Не сохранять", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is save:
+            if always.isChecked():
+                self.settings.always_save = True
+                self.settings.save()
             return self.save()
         return box.clickedButton() is discard
 

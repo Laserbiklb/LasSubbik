@@ -35,6 +35,7 @@ class Settings:
         self.pen_fill = False                 # прямоугольник и овал — залитые
         self.show_ass_tags = True             # режим ASS: теги видны в поле правки текста
         self.spell_ignore: list[str] = []     # слова, которые проверка текста не считает ошибками (имена, сленг)
+        self.always_save = False               # при закрытии и открытии другого проекта сохранять без вопроса
         self.bg_render = True                  # фоновый рендер кусков, пока идёт работа над проектом
         self.track_mode = "object"            # как следить за объектом: object, plane или shape
         self.update_checked = 0.0             # когда в последний раз спрашивали GitHub о новой версии
@@ -72,6 +73,7 @@ class Settings:
             self.translate_offline = str(data.get("translate_offline", ""))
             self.deepl_key = str(data.get("deepl_key", ""))
             self.bg_render = bool(data.get("bg_render", True))
+            self.always_save = bool(data.get("always_save", False))
             self.track_mode = data.get("track_mode", "object") if data.get("track_mode") in ("object", "plane", "shape") else "object"
             self.update_checked = float(data.get("update_checked", 0.0))
             self.update_skip = str(data.get("update_skip", ""))
@@ -84,7 +86,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "recent": self.recent, "bg_render": self.bg_render, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)
