@@ -251,6 +251,7 @@ class MainWindow(QMainWindow):
         self.live_spell.updated.connect(self._spell_updated)
         rich_edit.ON_IGNORE = self._spell_ignore_word
         self.subs_panel.readTextRequested.connect(self.read_text_pick)
+        self.subs_panel.perspRequested.connect(self._persp_selected)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
         self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
@@ -1164,6 +1165,23 @@ class MainWindow(QMainWindow):
                         ("Удалить", self.timeline.delete_selected, "danger")]
             self.action_bar.set_buttons(state, buttons)
         self.action_bar.place(rect)
+
+    def _persp_selected(self) -> None:
+        """Кнопка «Тянуть углы на видео» в панели: ручки перспективы у выбранного текста."""
+        found = self.project.find(self.timeline.selected)
+        sub = found[1] if found and isinstance(found[1], Sub) else None
+        if sub is None:
+            self.toast("Выберите субтитр в списке или на таймлайне.")
+            return
+        if not (sub.start <= self.transport.shown_t < sub.end):
+            self.transport.seek(sub.start, sound=False)
+        if self.project.subs_mode == "ass":
+            self.ass_layer.set_persp(sub.id)
+            return
+        self._show_sub_at(self.transport.shown_t)
+        item = next((it for it in self.sub_items if it.sub is sub), None)
+        if item is not None:
+            item._toggle_persp(True)
 
     def _set_mask_fill(self, mask: Mask, fill: str) -> None:
         if mask.fill == fill:

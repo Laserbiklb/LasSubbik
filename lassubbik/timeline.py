@@ -508,7 +508,12 @@ class Timeline(QWidget):
         best = min(points, key=lambda p: abs(p - t))
         caught = abs(best - t) / 1000.0 * self.pps <= SNAP_PX
         self._snap_line = best if caught else None
-        return best if caught else t
+        if not caught:
+            return t
+        # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
+        # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
+        from .project import FrameGrid
+        return FrameGrid(self.project.fps).snap(best)
 
     def _edge_tick(self) -> None:
         """Курсор времени тянут у самого края: прокручиваем таймлайн в ту же сторону."""

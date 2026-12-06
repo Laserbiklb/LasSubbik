@@ -338,7 +338,18 @@ class Section(QWidget):
         self.header.setChecked(opened)
         self._apply(opened)
 
+    def as_tab(self, shown: bool) -> None:
+        """Раздел как вкладка: без своего заголовка, виден целиком или не виден вовсе."""
+        self.tabbed = True
+        self.header.hide()
+        self._slide.stop()
+        self.body.setMaximumHeight(BIG)
+        self.body.setVisible(True)
+        self.setVisible(shown)
+
     def _apply(self, opened: bool) -> None:
+        if getattr(self, "tabbed", False):
+            return
         self.caption.setText(("▾   " if opened else "▸   ") + self.title)
         self.summary.setVisible(not opened)
         self._slide.stop()

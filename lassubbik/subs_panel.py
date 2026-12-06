@@ -209,6 +209,7 @@ class SubsPanel(QWidget):
     exportAssRequested = Signal()
     importSubsRequested = Signal()
     catalogRequested = Signal()
+    perspRequested = Signal()            # включить ручки перспективы у выбранного текста на видео
     animPreview = Signal(str, int)       # показать анимацию на видео: какую (пусто — ту, что в стиле) и длительность
 
     def __init__(self, project: Project, settings: Settings) -> None:
@@ -381,6 +382,7 @@ class SubsPanel(QWidget):
             "back": Section("Фон и сияние", opened.get("back", False)),
             "place": Section("Положение и поворот", opened.get("place", False)),
             "anim": Section("Анимация и ключи", opened.get("anim", False)),
+            "fx": Section("Эффекты", False),
         }
         for name, section in self.sections.items():
             section.toggled.connect(lambda on, n=name: self._section_toggled(n, on))
@@ -505,10 +507,20 @@ class SubsPanel(QWidget):
         add(1, "Сдвиг вбок", "offset_x", to="place")
         add(2, "Поворот", "rotation", to="place")
         add(3, "Непрозрачность", "opacity", to="place")
-        place = self.sections["place"].grid
-        place.addWidget(QLabel("Наложение"), 4, 0)
-        place.addWidget(self.blend, 4, 1, 1, 2)
-        add(5, "Потёртость", "wear", self.wear_seed, to="place")
+        fx = self.sections["fx"].grid
+        fx.addWidget(QLabel("Наложение"), 0, 0)
+        fx.addWidget(self.blend, 0, 1, 1, 2)
+        add(1, "Потёртость", "wear", self.wear_seed, to="fx")
+        fx.addWidget(QLabel("Перспектива"), 2, 0)
+        self.persp_btn = QPushButton("Тянуть углы на видео")
+        self.persp_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.persp_btn.setToolTip("Текст ложится на стену, вывеску, экран: на видео появятся ручки на углах")
+        self.persp_btn.clicked.connect(self.perspRequested.emit)
+        fx.addWidget(self.persp_btn, 2, 1, 1, 3)
+        hint = QLabel("Прицепить к трекеру — кнопка над текстом на видео или правый щелчок по клипу на таймлайне.")
+        hint.setObjectName("progressDetail")
+        hint.setWordWrap(True)
+        fx.addWidget(hint, 3, 0, 1, 4)
         motion = self.sections["anim"].grid
         motion.addWidget(QLabel("Анимация"), 0, 0)
         motion.addWidget(self.anim, 0, 1, 1, 2)
@@ -518,9 +530,31 @@ class SubsPanel(QWidget):
         motion.addWidget(QLabel("Плавность"), 3, 0)
         motion.addLayout(ease_row, 3, 1, 1, 3)
         motion.addWidget(self.key_hint, 4, 0, 1, 4)
+        # разделы — вкладками: видно один, без длинной гармошки, которую надо листать
+        tabs = QHBoxLayout()
+        tabs.setSpacing(0)
+        self.tab_buttons: dict[str, QPushButton] = {}
+        names = {"font": "Шрифт", "edge": "Обводка", "back": "Фон", "place": "Место", "anim": "Анимация", "fx": "Эффекты"}
+        for name, title in names.items():
+            btn = QPushButton(title)
+            btn.setObjectName("tabButton")
+            btn.setCheckable(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _=False, n=name: self.open_section(n))
+            self.tab_buttons[name] = btn
+            tabs.addWidget(btn)
+        tabs.addStretch(1)
+        self.tab_row = QWidget()
+        self.tab_row.setObjectName("tabRow")
+        self.tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.tab_row.setLayout(tabs)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.tab_row)
         for section in self.sections.values():
             section.finish()
             root.addWidget(section)
+        self.tab = next((n for n in names if settings.sections.get("tab_" + n)), "font")
+        self._show_tab()
 
         root.addStretch(1)
         self.no_wheel = NoWheel(self)
@@ -582,6 +616,12 @@ class SubsPanel(QWidget):
         height = max(90, min(1500, self.table.height() + delta))
         self.table.setFixedHeight(height)
         self.settings.list_height = height
+
+    def _fit_list(self) -> None:
+        """Список не выше своих строк: при паре реплик под ним не висит пустое поле. Ручка задаёт наибольшую высоту."""
+        rows = sum(self.table.rowHeight(r) for r in range(min(self.table.rowCount(), 60)))
+        content = rows + 2 * self.table.frameWidth() + 4
+        self.table.setFixedHeight(max(64, min(self.settings.list_height, content)))
 
     # ---------- шрифт: примерка прямо на видео, пока листаешь список ----------
     def _font_hovered(self, index: int) -> None:
@@ -655,7 +695,17 @@ class SubsPanel(QWidget):
         self.settings.save()
 
     def open_section(self, name: str) -> None:
-        self.sections[name].set_open(True)
+        self.tab = name
+        for n in self.sections:
+            self.settings.sections["tab_" + n] = n == name      # какая вкладка открыта — помним до следующего запуска
+        self.settings.save()
+        self._show_tab()
+
+    def _show_tab(self) -> None:
+        ass = self.project.subs_mode == "ass"
+        for name, section in self.sections.items():
+            section.as_tab(name == self.tab and not ass)
+            self.tab_buttons[name].setChecked(name == self.tab)
 
     def _update_summaries(self, s: dict) -> None:
         """Краткая сводка в заголовке свёрнутого раздела: что там сейчас выставлено."""
@@ -845,8 +895,8 @@ class SubsPanel(QWidget):
             self._shown_mode = ass
             for w in self._plain_widgets:
                 w.setVisible(not ass)
-            for section in self.sections.values():
-                section.setVisible(not ass)
+            self.tab_row.setVisible(not ass)
+            self._show_tab()
             self.ass_panel.setVisible(ass)
             self.table.itemDelegateForColumn(1).ass_mode = ass
         if ass:
@@ -915,6 +965,7 @@ class SubsPanel(QWidget):
                     self.table.resizeRowToContents(r)
             self.table.setUpdatesEnabled(True)
             self._rows = rows
+            self._fit_list()
         self.btn_translate.setEnabled(bool(subs))
         self.spell_refresh()
         self.count_label.setText(plural(len(subs), "реплика", "реплики", "реплик") if subs else "пока нет")
