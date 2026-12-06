@@ -420,8 +420,45 @@ class Timeline(QWidget):
             act = sub_menu.addAction(name, lambda tid=tr.id: self._attach(items, tid))
             act.setCheckable(True)
             act.setChecked(all((c.attach or {}).get("to") == tr.id for c in items))
-        if any(c.attach for c in items):
+        attached = [c for c in items if c.attach]
+        if attached:
+            # что повторять за трекером и насколько сглаживать его дрожание — у каждого прицепленного своё
+            from .project import ATTACH_ALL, ATTACH_NAMES
+            sub_menu.addSeparator()
+            title = sub_menu.addAction("Повторять за трекером:")
+            title.setEnabled(False)
+            for key, name in ATTACH_NAMES.items():
+                on = all({**ATTACH_ALL, **(c.attach.get("use") or {})}[key] for c in attached)
+                act = sub_menu.addAction("   " + name, lambda k=key, v=not on: self._attach_option(attached, "use", k, v))
+                act.setCheckable(True)
+                act.setChecked(on)
+            smooth = sub_menu.addMenu("Сглаживание дрожания")
+            current = {int(c.attach.get("smooth", 0) or 0) for c in attached}
+            for value, name in ((0, "Нет"), (25, "Слабое"), (50, "Среднее"), (100, "Сильное")):
+                act = smooth.addAction(name, lambda v=value: self._attach_option(attached, "smooth", None, v))
+                act.setCheckable(True)
+                act.setChecked(current == {value})
+            sub_menu.addSeparator()
+            sub_menu.addAction("Отцепить", lambda: self._attach(items, None))
             menu.addAction("Отцепить от трекера", lambda: self._attach(items, None))
+
+    def _attach_option(self, items: list, field: str, key, value) -> None:
+        self.aboutToChange.emit()
+        for c in items:
+            if not c.attach:
+                continue
+            if field == "use":
+                use = {**(c.attach.get("use") or {}), key: bool(value)}
+                c.attach["use"] = {k: v for k, v in use.items() if not v} or None     # храним только выключенное
+                if c.attach["use"] is None:
+                    c.attach.pop("use")
+            else:
+                if value:
+                    c.attach["smooth"] = int(value)
+                else:
+                    c.attach.pop("smooth", None)
+        self.changed.emit()
+        self.message.emit("Готово: прицепленный объект повторяет за трекером только выбранное.")
 
     def _attach(self, items: list, tracker_id: str | None) -> None:
         self.aboutToChange.emit()

@@ -290,6 +290,18 @@ def _solve(a: list[list[float]], b: list[float]) -> list[float] | None:
 
 
 IDENTITY_H = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+# что прицепленный объект повторяет за трекером (по умолчанию — всё)
+ATTACH_ALL = {"pos": True, "rot": True, "scale": True, "persp": True}
+ATTACH_NAMES = {"pos": "Положение", "rot": "Поворот", "scale": "Размер", "persp": "Перспективу"}
+
+
+def _similarity(cx: float, cy: float, angle: float, scale: float, tx: float, ty: float) -> list[float]:
+    """Поворот на angle° и растяжение в scale раз вокруг (cx, cy), затем сдвиг на (tx, ty) — матрицей 3×3."""
+    a = math.radians(angle)
+    c, s_ = math.cos(a) * scale, math.sin(a) * scale
+    return [c, -s_, cx - c * cx + s_ * cy + tx,
+            s_, c, cy - s_ * cx - c * cy + ty,
+            0.0, 0.0, 1.0]
 
 
 def homography(src: list, dst: list) -> list[float]:
@@ -683,8 +695,44 @@ class Project:
             a = math.radians(ra)
             ux, uy, vx, vy = math.cos(a) * rs / 2, math.sin(a) * rs / 2, -math.sin(a) * rs / 2, math.cos(a) * rs / 2
             ref = [(rx - ux - vx, ry - uy - vy), (rx + ux - vx, ry + uy - vy), (rx + ux + vx, ry + uy + vy), (rx - ux + vx, ry - uy + vy)]
+        smooth = int(attach.get("smooth", 0) or 0)
+        if smooth > 0:
+            now = self._smooth_quad(attach.get("to", ""), t, now, smooth)
         (px, py, pa, ps), (qx, qy, qa, qs) = quad_state(ref), quad_state(now)
-        return (px, py), (qx, qy), qa - pa, qs / max(1e-6, ps), homography(ref, now)
+        use = {**ATTACH_ALL, **(attach.get("use") or {})}
+        if all(use.values()):
+            return (px, py), (qx, qy), qa - pa, qs / max(1e-6, ps), homography(ref, now)
+        # Повторяем только выбранное. Форма «сейчас» раскладывается на сдвиг, поворот, размер и то, что остаётся, —
+        # перспективу. Перспектива переносится на рамку «тогда» на её же месте, затем — выбранные сдвиг, поворот, размер.
+        da = (qa - pa) if use["rot"] else 0.0
+        ds = qs / max(1e-6, ps) if use["scale"] else 1.0
+        tx, ty = (qx - px, qy - py) if use["pos"] else (0.0, 0.0)
+        shape = ref
+        if use["persp"]:
+            full = _similarity(px, py, qa - pa, qs / max(1e-6, ps), qx - px, qy - py)
+            back = invert_h(full)
+            shape = [apply_h(back, x, y) for x, y in now]          # «сейчас», возвращённое на место и в размер «тогда»
+        chosen = _similarity(px, py, da, ds, tx, ty)
+        target = [apply_h(chosen, x, y) for x, y in shape]
+        return (px, py), (px + tx, py + ty), da, ds, homography(ref, target)
+
+    def _smooth_quad(self, tracker_id: str, t: int, now: list, smooth: int) -> list:
+        """Сглаживание дрожания трекера: углы усредняются по соседним кадрам (с весом — ближние важнее).
+        smooth 0…100 → до ±8 кадров в каждую сторону."""
+        radius = max(1, round(smooth / 100 * 8))
+        step = 1000.0 / max(1.0, self.fps or 30.0)
+        sums = [[0.0, 0.0] for _ in range(4)]
+        total = 0.0
+        for k in range(-radius, radius + 1):
+            quad = now if k == 0 else self.tracker_quad(tracker_id, int(round(t + k * step)))
+            if quad is None:
+                continue
+            w = math.exp(-0.5 * (k / (radius / 2 + 0.5)) ** 2)
+            total += w
+            for i, (x, y) in enumerate(quad):
+                sums[i][0] += x * w
+                sums[i][1] += y * w
+        return [(sx / total, sy / total) for sx, sy in sums] if total else now
 
     @staticmethod
     def _move_point(x: float, y: float, delta, inverse: bool = False) -> tuple[float, float]:

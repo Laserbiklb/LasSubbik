@@ -1169,7 +1169,8 @@ class MainWindow(QMainWindow):
         persp = (self.ass_layer.persp_id == target.id) if ass else bool(item and item.persp_edit)
         on_key = isinstance(target, (Sub, Mask)) and target.key_near(t, 60) is not None
         attached = bool(getattr(target, "attach", None))
-        state = (target.id, persp, getattr(target, "fill", None), on_key, attached, len(self.project.trackers), ass)
+        state = (target.id, persp, getattr(target, "fill", None), on_key, repr(getattr(target, "attach", None)),
+                 len(self.project.trackers), ass)
         if state != self.action_bar.key:
             buttons: list = []
             if isinstance(target, Sub):
