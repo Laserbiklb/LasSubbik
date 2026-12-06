@@ -106,6 +106,7 @@ class RichDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.settings = settings
         self.ass_mode = False
+        self.on_live = None          # (строка, разметка) — текст на видео меняется сразу, пока печатаешь
 
     def _doc(self, index, option) -> QTextDocument:
         doc = QTextDocument()
@@ -167,6 +168,8 @@ class RichDelegate(QStyledItemDelegate):
         editor = AssEdit(parent, self.settings.show_ass_tags) if self.ass_mode else RichEdit(parent)
         editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         editor.installEventFilter(self)
+        row = index.row()
+        editor.textChanged.connect(lambda: self.on_live and self.on_live(row, editor.markup().strip()))
         return editor
 
     def setEditorData(self, editor, index) -> None:
@@ -281,7 +284,11 @@ class SubsPanel(QWidget):
         self.table.setFixedHeight(self.settings.list_height)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
-        self.table.setItemDelegateForColumn(1, RichDelegate(self.settings, self.table))
+        delegate = RichDelegate(self.settings, self.table)
+        delegate.on_live = self._live_text
+        delegate.closeEditor.connect(lambda *_a: self._live_end())
+        self.table.setItemDelegateForColumn(1, delegate)
+        self._live_orig: dict[str, str] = {}   # id реплики → текст до начала правки (пока правка в списке открыта)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.table)
@@ -1021,15 +1028,38 @@ class SubsPanel(QWidget):
         if not self._loading and sub_id:
             self.subSelected.emit(sub_id)
 
+    def _live_text(self, row: int, text: str) -> None:
+        """Пока печатаешь в списке, текст на видео меняется сразу (без шага отмены — он будет один, по Enter)."""
+        cell = self.table.item(row, 0)
+        found = self.project.find(cell.data(Qt.ItemDataRole.UserRole)) if cell else None
+        if not found or not text:
+            return
+        self._live_orig.setdefault(found[1].id, found[1].text)
+        if found[1].text != text:
+            found[1].text = text
+            self.preview.emit()
+
+    def _live_end(self) -> None:
+        """Правку закрыли без сохранения (Esc) — на видео возвращается прежний текст."""
+        orig, self._live_orig = self._live_orig, {}
+        for sub_id, text in orig.items():
+            found = self.project.find(sub_id)
+            if found and found[1].text != text:
+                found[1].text = text
+                self.preview.emit()
+
     def _item_changed(self, item: QTableWidgetItem) -> None:
         if self._loading or item.column() != 1:
             return
         found = self.project.find(self.table.item(item.row(), 0).data(Qt.ItemDataRole.UserRole))
         text = (item.data(MARKUP) or item.text()).strip()
-        if found and text and found[1].text != text:
-            self.aboutToChange.emit()
-            found[1].text = text
-            self.changed.emit()
+        if found:
+            before = self._live_orig.pop(found[1].id, found[1].text)
+            if text and before != text:
+                found[1].text = before          # шаг отмены запоминает текст до правки
+                self.aboutToChange.emit()
+                found[1].text = text
+                self.changed.emit()
 
     def _table_menu(self, pos) -> None:
         """Правая кнопка по строке списка: изменить текст или удалить субтитр."""

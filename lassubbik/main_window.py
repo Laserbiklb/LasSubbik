@@ -246,7 +246,7 @@ class MainWindow(QMainWindow):
         self.timeline.selectionChanged.connect(self._selection_changed)
         self.timeline.selectionChanged.connect(lambda _id: self._show_sam_prompt())
         self.timeline.activated.connect(lambda cid: self.subs_panel.select(cid, edit=True))
-        self.subs_panel.preview.connect(lambda: [item.update() for item in self.sub_items])
+        self.subs_panel.preview.connect(self._subs_preview)
         self.subs_panel.aboutToChange.connect(self._push_undo)
         self.subs_panel.changed.connect(self._project_changed)
         self.subs_panel.subSelected.connect(self._sub_selected)
@@ -3475,6 +3475,14 @@ class MainWindow(QMainWindow):
             menu.addAction(self._dl_ready[1], self._dl_continue)
             menu.addAction("Не нужно", lambda: (setattr(self, "_dl_ready", None), self._dl_show()))
         menu.exec(self.status_dl.mapToGlobal(self.status_dl.rect().topLeft()) - QPoint(0, menu.sizeHint().height()))
+
+    def _subs_preview(self) -> None:
+        """Стиль или текст изменены для показа (без шага отмены) — перерисовать текст на видео."""
+        self._show_sub_at(self.transport.shown_t)     # заново берёт текст и стиль у реплик
+        for item in self.sub_items:
+            item.update()
+        if self.project.subs_mode == "ass":
+            self.ass_layer.refresh()
 
     def _task_failed(self, title: str, message: str) -> None:
         QMessageBox.warning(self, APP_NAME, f"{title}: не получилось.\n\n{message}")
