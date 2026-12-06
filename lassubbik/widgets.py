@@ -404,9 +404,51 @@ class Toast(QLabel):
         self._rise = QPropertyAnimation(self, b"pos", self)
         self._rise.setDuration(220)
         self._rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._action = None                      # (подпись ссылки, что сделать) — например «Отменить»
+        self._left = 0
+        self._tick = QTimer(self)
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._count)
+        self.linkActivated.connect(self._act)
         self.hide()
 
+    def show_action(self, text: str, label: str, callback, seconds: int = 5) -> None:
+        """Сообщение со ссылкой-действием и обратным отсчётом: «… Отменить (5)»."""
+        self._action = (text, label, callback)
+        self._left = seconds
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        wide = self.fontMetrics().horizontalAdvance(f"{text}    {label} (00)") + 40   # в одну строку, если влезает
+        self.setMinimumWidth(min(self.maximumWidth(), wide))
+        self.show_text(self._action_html())
+        self.timer.start(seconds * 1000)
+        self._tick.start()
+
+    def _action_html(self) -> str:
+        text, label, _cb = self._action
+        return (f"{text}&nbsp;&nbsp;<a href='act' style='color:#9cc0ff;font-weight:600;text-decoration:none'>"
+                f"{label} ({self._left})</a>")
+
+    def _count(self) -> None:
+        if self._action is None:
+            self._tick.stop()
+            return
+        self._left = max(0, self._left - 1)
+        if self._left:
+            self.setText(self._action_html())
+
+    def _act(self, _link: str) -> None:
+        action, self._action = self._action, None
+        self._tick.stop()
+        self.fade_out()
+        if action is not None:
+            action[2]()
+
     def show_text(self, text: str) -> None:
+        if not text.endswith("</a>"):            # обычное сообщение сменило сообщение с действием
+            self._action = None
+            self._tick.stop()
+            self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+            self.setMinimumWidth(0)
         self.setText(text)
         self.adjustSize()
         self._fade.stop()
@@ -435,6 +477,8 @@ class Toast(QLabel):
 
     def _fade_done(self) -> None:
         if self._effect.opacity() <= 0.01:
+            self._action = None
+            self._tick.stop()
             self.hide()
 
     def place(self) -> None:
@@ -442,5 +486,8 @@ class Toast(QLabel):
         if parent is not None:
             self.move(parent.width() - self.width() - 18, parent.height() - self.height() - 44)
 
-    def mousePressEvent(self, _e) -> None:
+    def mousePressEvent(self, e) -> None:
+        if self._action is not None:             # щелчок по ссылке обработает QLabel
+            super().mousePressEvent(e)
+            return
         self.fade_out()

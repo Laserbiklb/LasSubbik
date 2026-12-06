@@ -987,7 +987,14 @@ class MainWindow(QMainWindow):
             pass
 
     def _forget_recent(self, path: str) -> None:
-        self.settings.recent = [r for r in self.settings.recent if r["path"] != path]
+        old = list(self.settings.recent)
+        self._set_recent([r for r in old if r["path"] != path])
+        if len(old) != len(self.settings.recent):           # 5 секунд, чтобы вернуть случайно убранный
+            self.toast_box.show_action(f"«{os.path.basename(path)}» убран из списка.", "Вернуть",
+                                       lambda: self._set_recent(old))
+
+    def _set_recent(self, recent: list[dict]) -> None:
+        self.settings.recent = recent
         try:
             self.settings.save()
         except OSError:
