@@ -191,6 +191,11 @@ class PlayerView(QGraphicsView):
         if self.sam_prompt:                      # подсказки слежению «Форма»: рамка и точки «это он» / «это не он»
             scene = self.scene().sceneRect()
             box, pts = self.sam_prompt
+            box = list(box)
+            for x, y, lab in pts:                # рамка растёт, чтобы точки «это он» были внутри (как для нейросети)
+                if lab:
+                    box = [min(box[0], x - 0.03), min(box[1], y - 0.03), max(box[2], x + 0.03), max(box[3], y + 0.03)]
+            box = [max(0.0, box[0]), max(0.0, box[1]), min(1.0, box[2]), min(1.0, box[3])]
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             width = scene.height() / 400.0

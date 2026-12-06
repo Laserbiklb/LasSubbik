@@ -2118,6 +2118,20 @@ class MainWindow(QMainWindow):
         prompt = self._prompt_here(mask, self.transport.shown_t) if mask is not None else None
         self.view.set_sam_prompt((prompt["box"], prompt["points"]) if prompt else None)
 
+    @staticmethod
+    def _prompt_box(prompt: dict) -> list:
+        """Рамка для нейросети: та, к которой ставили точки, но расширенная, чтобы все точки «это он» были внутри.
+        Иначе нейросеть ищет только в старой рамке (часто — по контуру прошлой неудачной попытки) и точки снаружи
+        ничего не меняют."""
+        x0, y0, x1, y1 = prompt["box"]
+        pad = 0.03
+        for x, y, lab in prompt["points"]:
+            if lab:
+                x0, y0 = min(x0, x - pad), min(y0, y - pad)
+                x1, y1 = max(x1, x + pad), max(y1, y + pad)
+        x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(1.0, x1), min(1.0, y1)
+        return [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
+
     def _sam_points_mode(self, on: bool) -> None:
         mask = self.masks_panel.current()
         if on and mask is not None and mask.start <= self.transport.shown_t <= mask.end:
@@ -2184,8 +2198,7 @@ class MainWindow(QMainWindow):
         from .sam_video import track_best
         src = clip.src_in + (t - clip.start)
         step = int(1000 / max(1.0, self.project.fps)) + 1
-        x0, y0, x1, y1 = prompt["box"]
-        box = [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
+        box = self._prompt_box(prompt)
 
         def done(result: dict) -> None:
             found = self.project.find(mask.id)
@@ -2232,8 +2245,7 @@ class MainWindow(QMainWindow):
             prompt = self._prompt_here(mask, t)
             hints = None
             if prompt:                          # точки-подсказки на этом кадре: рамка — та, к которой их ставили
-                x0, y0, x1, y1 = prompt["box"]
-                box = [(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0]
+                box = self._prompt_box(prompt)
                 hints = prompt["points"]
             elif getattr(mask, "prompt", None) and mask.prompt.get("points"):
                 self.toast(f"Точки стоят на кадре {fmt_time(mask.start + mask.prompt['t'], millis=True)} — "
