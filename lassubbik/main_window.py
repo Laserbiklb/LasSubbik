@@ -28,7 +28,7 @@ from .asr import transcribe_best
 from . import torch_cuda
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
 from .media import VIDEO_EXT, is_video, probe_files
-from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, VAD, fmt_size, missing_size, prepare
+from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, VAD, VIT, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport
 from .proxy import build_proxies, missing as missing_proxies
 from .project import Clip, Drawing, Mask, Project, Sub, fmt_time
@@ -2082,8 +2082,14 @@ class MainWindow(QMainWindow):
                                on_done=lambda result: self._tracked(job, result))
             self._with_models([SAM2], run)
             return
-        self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
-                       on_done=lambda result: self._tracked(job, result))
+        def run_points() -> None:
+            self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
+                           on_done=lambda result: self._tracked(job, result))
+        if mode == "plane" or VIT.ready:
+            run_points()
+            return
+        # нейросеть, которая подхватывает быстрый объект, когда точки потерялись, — 0,7 МБ, качается один раз и сама
+        self.tasks.run("Загрузка нейросети слежения", prepare, [VIT], on_done=lambda _ok: run_points())
 
     def _tracked(self, job: dict, result: dict) -> None:
         found = self.project.find(job["mask"])
@@ -2109,6 +2115,8 @@ class MainWindow(QMainWindow):
         self._project_changed()
         self.timeline.select(mask.id, notify=False)
         note = f"Слежение готово ({result.get('method', 'объект')}), ключей: {len(points)}."
+        if result.get("gaps"):
+            note += f" Кадров, где объект не нашёлся: {result['gaps']} — там маска идёт между соседними ключами."
         if shaped:
             note += f" Считалось на: {result.get('device', '')}."
         if result["lost"] is not None:

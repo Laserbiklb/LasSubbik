@@ -9,6 +9,10 @@
 По оставшимся точкам с отбором выбросов (RANSAC) находится, как сдвинулась вся маска относительно первого кадра.
 Точек стало мало — добавляются новые внутри маски. Если зацепиться не за что (однотонная картинка),
 работает прежний способ: поиск того же кусочка картинки по сходству (только сдвиг).
+
+Если точки потерялись (объект быстро скачет, мнётся, смазан — как грудь в анимации), «объект» не останавливается:
+дальше его ведёт нейросеть VitTrack (≈0,7 МБ), которая узнаёт сам объект, а не точки. Где не нашла и она —
+ключа нет, маска пройдёт между соседними ключами плавно; таких кадров программа сообщает число.
 """
 from __future__ import annotations
 
@@ -202,7 +206,11 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
         return track_ncc(report, path, src_from, src_to, box, backward)
     report(0, "Чтение кадров…")
     span = max(1, src_to - src_from)
-    source = _source(path, src_from, src_to, backward, report, FEATURE_WIDTH)
+    source = _source(path, src_from, src_to, backward, report, FEATURE_WIDTH, "rgb24")
+    vit = None                                         # нейросеть подхватывает объект, когда точки потерялись
+    good_rgb = None                                    # последний кадр, где объект точно был, — с него она начинает
+    good_quad = None
+    gaps = 0                                           # кадров, где объект не нашёлся вовсе
     lk = dict(winSize=(21, 21), maxLevel=4, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
     plain = len(box) < 12                              # у маски не было своих углов
     points, lost, misses = [], None, 0
@@ -211,15 +219,32 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
     model = np.eye(3)
     angles = []
     fw = fh = 1
-    for ms, gray in source:
-        g8 = np.clip(gray, 0, 255).astype(np.uint8)
+    for ms, rgb in source:
+        g8 = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        if vit is not None:
+            centre = _vit_step(vit, rgb)
+            if centre is None:
+                gaps += 1
+                continue
+            quad = good_quad + (np.array(centre, dtype=np.float32) - good_quad.mean(axis=0))
+            corners = [(float(np.clip(x, -fw, 2 * fw)) / fw, float(np.clip(y, -fh, 2 * fh)) / fh) for x, y in quad]
+            points.append((ms, box_from_corners(corners)))
+            done = (src_to - ms) if backward else (ms - src_from)
+            report((40 if backward else 0) + done * (60 if backward else 100) // span, "Слежение за объектом… (нейросеть)")
+            continue
         if prev is None:
             fh, fw = g8.shape
             quad0 = np.array([(x * fw, y * fh) for x, y in corners_of(box)], dtype=np.float32)
             ref_pts = _features(g8, quad0)
-            if len(ref_pts) < MIN_POINTS:              # не за что зацепиться — ищем по сходству, как раньше
-                return track_ncc(report, path, src_from, src_to, box, backward)
+            if len(ref_pts) < MIN_POINTS:              # не за что зацепиться: ведёт нейросеть, а без неё — поиск по сходству
+                vit = _vit_start(rgb, quad0) if mode != "plane" else None
+                if vit is None:
+                    return track_ncc(report, path, src_from, src_to, box, backward)
+                good_quad = quad0.copy()
+                points.append((ms, list(box)))
+                continue
             cur_pts, first_count, prev = ref_pts.copy(), len(ref_pts), g8
+            good_rgb, good_quad = rgb, quad0.copy()
             points.append((ms, list(box)))
             continue
         nxt, st, _err = cv2.calcOpticalFlowPyrLK(prev, g8, cur_pts.reshape(-1, 1, 2), None, **lk)
@@ -243,8 +268,16 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
             misses += 1
             cur_pts, ref_pts = cur_ok, ref_ok
             if misses >= LOST_FRAMES or len(cur_pts) < 4:
-                lost = points[-1][0]
-                break
+                vit = _vit_start(good_rgb, good_quad) if mode != "plane" else None
+                if vit is None:
+                    lost = points[-1][0]
+                    break
+                centre = _vit_step(vit, rgb)               # этот кадр — уже нейросетью
+                if centre is None:
+                    gaps += 1
+                else:
+                    quad = good_quad + (np.array(centre, dtype=np.float32) - good_quad.mean(axis=0))
+                    points.append((ms, box_from_corners([(float(x) / fw, float(y) / fh) for x, y in quad])))
             continue                                    # кадр пропускаем: между соседними ключами маска пройдёт плавно
         misses = 0
         model, mask_in = found[0], found[1].ravel().astype(bool)
@@ -254,6 +287,7 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
             angles.append(math.degrees(math.atan2(model[1, 0], model[0, 0])))
         corners = [(float(np.clip(x, -fw, 2 * fw)) / fw, float(np.clip(y, -fh, 2 * fh)) / fh) for x, y in quad]
         points.append((ms, box_from_corners(corners)))
+        good_rgb, good_quad = rgb, quad.astype(np.float32)
         if len(cur_pts) < first_count * 0.5:           # точек осталось мало — добавляем новые внутри маски
             fresh = _features(g8, quad.astype(np.float32), want=max(20, first_count - len(cur_pts)))
             if len(fresh):
@@ -269,9 +303,42 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
     if plain and mode != "plane" and (not angles or max(abs(a) for a in angles) < 0.6):
         points = [(ms, b[:4]) if len(b) >= 12 else (ms, b) for ms, b in points]
         points = [(ms, _plain(b)) for ms, b in points]
+    if vit is not None and points and gaps and lost is None:
+        tail = points[-1][0]                           # в конце нейросеть так и не нашла объект — там и остановились
+        if (src_to - tail if not backward else tail - src_from) > 300:
+            lost = tail
     report(100, "Готово")
-    return {"points": sorted(points, key=lambda p: p[0]), "lost": lost,
-            "method": "плоскость" if mode == "plane" else "объект"}
+    return {"points": sorted(points, key=lambda p: p[0]), "lost": lost, "gaps": gaps,
+            "method": ("плоскость" if mode == "plane" else "объект + нейросеть" if vit is not None else "объект")}
+
+
+def _vit_start(rgb, quad):
+    """Нейросеть VitTrack, запущенная с места объекта на кадре rgb; None — модели нет или OpenCV её не знает."""
+    import cv2
+    from .models import VIT
+    if rgb is None or quad is None or not VIT.ready or not hasattr(cv2, "TrackerVit_create"):
+        return None
+    try:
+        params = cv2.TrackerVit_Params()
+        params.net = VIT.path()
+        tracker = cv2.TrackerVit_create(params)
+        x0, y0 = quad.min(axis=0)
+        x1, y1 = quad.max(axis=0)
+        tracker.init(np.ascontiguousarray(rgb[..., ::-1]), (int(x0), int(y0), max(4, int(x1 - x0)), max(4, int(y1 - y0))))
+        return tracker
+    except Exception:  # noqa: BLE001 — нейросеть не завелась: слежение остановится, как раньше
+        return None
+
+
+def _vit_step(tracker, rgb):
+    """Где объект на этом кадре: центр в пикселях или None — не нашла."""
+    try:
+        ok, (x, y, w, h) = tracker.update(np.ascontiguousarray(rgb[..., ::-1]))
+    except Exception:  # noqa: BLE001
+        return None
+    if not ok or w <= 0 or h <= 0:
+        return None
+    return (x + w / 2, y + h / 2)
 
 
 def _plain(box: list) -> list:

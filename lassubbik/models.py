@@ -68,6 +68,11 @@ OCR = ModelSpec(
     (("PP-OCRv4/en_PP-OCRv3_det_infer.onnx", 2_423_224), ("PP-OCRv3/en_PP-OCRv3_rec_infer.onnx", 8_967_018)),
 )
 
+VIT = ModelSpec(
+    "Слежение за быстрым объектом — VitTrack", "vittrack", "opencv/object_tracking_vittrack",
+    (("object_tracking_vittrack_2023sep.onnx", 714_726),),
+)
+
 
 def fmt_size(n: int) -> str:
     return f"{n / 2**30:.1f} ГБ" if n >= 2**30 else f"{max(1, round(n / 2**20))} МБ"
