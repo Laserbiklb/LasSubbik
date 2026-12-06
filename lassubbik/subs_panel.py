@@ -424,6 +424,10 @@ class SubsPanel(QWidget):
         self.glow_color = self._color("Цвет сияния", "glow_color")
         self.glow_size = self._spin(0, 500, "glow_size", slider=(0, 80))
         self.letter_spacing = self._spin(-50, 500, "letter_spacing", slider=(-20, 100))
+        self.scale_y = self._spin(5, 1000, "scale_y", suffix=" %", slider=(20, 300))
+        self.scale_x = self._spin(5, 1000, "scale_x", suffix=" %", slider=(20, 300))
+        self.scale_y.setToolTip("Высота букв: больше 100 % — вытянутые, меньше — приплюснутые")
+        self.scale_x.setToolTip("Ширина букв: больше 100 % — широкие, меньше — узкие")
         self.line_spacing = self._spin(10, 500, "line_spacing", suffix=" %", slider=(50, 300))
         self.margin = self._spin(-2000, 4000, "margin", slider=(-100, 1080))
         self.offset_x = self._spin(-6000, 6000, "offset_x", slider=(-960, 960))
@@ -484,8 +488,10 @@ class SubsPanel(QWidget):
         grid.addWidget(seg_box(self.bold, self.italic, self.vertical), 1, 1, 1, 3)
         add(2, "Размер", "size", self.color)
         add(3, self.grad_on, "grad_angle", self.grad_color)
-        add(4, "Между буквами", "letter_spacing")
-        add(5, "Между строками", "line_spacing")
+        add(4, "Высота букв", "scale_y")
+        add(5, "Ширина букв", "scale_x")
+        add(6, "Между буквами", "letter_spacing")
+        add(7, "Между строками", "line_spacing")
         add(0, self.outline_on, "outline", self.outline_color, to="edge")
         add(1, self.outline_grad_on, "outline_grad_angle", self.outline_grad_color, to="edge")
         add(2, self.shadow, "shadow_offset", self.shadow_color, to="edge")
@@ -770,7 +776,7 @@ class SubsPanel(QWidget):
         self.font.setCurrentFont(QFont(s["font"]))
         for key in ("size", "outline", "shadow_offset", "shadow_blur", "box_opacity", "box_pad", "box_radius", "glow_strength",
                     "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity",
-                    "grad_angle", "outline_grad_angle", "wear"):
+                    "grad_angle", "outline_grad_angle", "wear", "scale_x", "scale_y"):
             getattr(self, key).setValue(int(s.get(key, DEFAULT_STYLE.get(key, 0))))
         self.anim_ms.setValue(int(s.get("anim_ms", 250)))
         self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))

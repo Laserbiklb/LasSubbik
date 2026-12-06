@@ -381,6 +381,18 @@ def _layout(text: str, style: dict, width: float, height: float):
     return font, fm, lines, widths, line_h, top, shift, bounds
 
 
+def _stretch(style: dict) -> tuple[float, float]:
+    """Ширина и высота букв (в разах): 100 % — как есть."""
+    return (max(0.05, float(style.get("scale_x", 100) or 100) / 100.0),
+            max(0.05, float(style.get("scale_y", 100) or 100) / 100.0))
+
+
+def stretch_transform(rect: QRectF, style: dict) -> QTransform:
+    sx, sy = _stretch(style)
+    ax, ay = rect.center().x(), rect.bottom()
+    return QTransform().translate(ax, ay).scale(sx, sy).translate(-ax, -ay)
+
+
 def post_transform(style: dict) -> QTransform | None:
     """Перспектива трекера (матрица 3×3 по строкам, в пикселях кадра) как преобразование Qt."""
     h = style.get("_post")
@@ -468,6 +480,8 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     bounds = placed[-1]
     if style.get("warp") and any(style["warp"]):     # углы текста растянуты — берём описанный прямоугольник
         bounds = warp_quad(bounds, style["warp"], scale).boundingRect().united(bounds)
+    if _stretch(style) != (1.0, 1.0):                 # растянутые буквы занимают больше (или меньше) места
+        bounds = stretch_transform(placed[-1], style).mapRect(bounds).united(bounds)
     pad = 6 * scale + style.get("outline", 0) * scale
     if style.get("shadow"):
         pad += style.get("shadow_offset", 0) * scale + style.get("shadow_blur", 0) * scale * 2.6
@@ -626,6 +640,12 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         p.translate(center)
         p.rotate(angle)
         p.translate(-center)
+    sx, sy = _stretch(style)
+    if sx != 1 or sy != 1:                      # высота и ширина букв: тянем от нижней середины надписи
+        anchor = QPointF(bounds.center().x(), bounds.bottom())
+        p.translate(anchor)
+        p.scale(sx, sy)
+        p.translate(-anchor)
     warp = warp_transform(bounds, style.get("warp"), scale)
     if warp is not None:                        # перспектива: углы текста растянуты мышью
         p.setTransform(warp, True)
@@ -801,8 +821,10 @@ class SubtitleItem(QGraphicsItem):
         return self.text_rect.adjusted(-pad, -pad, pad, pad)
 
     def _rotation(self) -> QTransform:
+        """Растяжение букв, затем поворот — так же, как надпись нарисована."""
         c = self.text_rect.center()
-        return QTransform().translate(c.x(), c.y()).rotate(self._style().get("rotation", 0)).translate(-c.x(), -c.y())
+        turn = QTransform().translate(c.x(), c.y()).rotate(self._style().get("rotation", 0)).translate(-c.x(), -c.y())
+        return stretch_transform(self.text_rect, self._style()) * turn
 
     def _post(self) -> QTransform:
         return post_transform(self._style()) or QTransform()

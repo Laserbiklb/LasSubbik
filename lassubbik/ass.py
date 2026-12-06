@@ -191,6 +191,8 @@ def _style_from_row(row: dict, sx: float, sy: float) -> dict:
             if key == "outlinecolour":
                 st["_outline_alpha"] = parsed[1]
     st["letter_spacing"] = round(_num(row, "spacing") * sx, 1)
+    st["scale_x"] = int(round(_num(row, "scalex", 100) or 100))
+    st["scale_y"] = int(round(_num(row, "scaley", 100) or 100))
     st["rotation"] = int(round(-_num(row, "angle")))
     outline, shadow = _num(row, "outline", 2) * sy, _num(row, "shadow", 2) * sy
     if int(_num(row, "borderstyle", 1)) == 3:     # непрозрачная плашка под текстом
@@ -373,7 +375,8 @@ def _style_line(name: str, st: dict, ref_w: float) -> str:
         name, st["font"], round(size), _ass_color(st["color"], opacity), _ass_color(st["color"], opacity), outline_color,
         _ass_color(st.get("shadow_color", "#000000"), round(opacity * (1 if len(st.get("shadow_color", "")) > 7 else 0.75))),
         -1 if st["bold"] else 0,
-        -1 if st["italic"] else 0, 0, 0, 100, 100, round(st.get("letter_spacing", 0), 1), -st.get("rotation", 0),
+        -1 if st["italic"] else 0, 0, 0, round(st.get("scale_x", 100)), round(st.get("scale_y", 100)),
+        round(st.get("letter_spacing", 0), 1), -st.get("rotation", 0),
         border, round(outline, 1), round(shadow, 1), 2, round(ml), round(mr), round(st.get("margin", 60)), 1)))
 
 
