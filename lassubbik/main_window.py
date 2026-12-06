@@ -230,7 +230,13 @@ class MainWindow(QMainWindow):
         hardware.gpu_known()                         # спрашиваем драйвер видеокарты заранее, в стороне — потом ответ уже есть
         hardware.adapters_known()                    # и список всех видеокарт (AMD, Intel) — тоже заранее, в стороне
         self.updateFound.connect(self._update_answer)
-        QTimer.singleShot(5000, self.check_updates)  # новая версия на GitHub? (не чаще раза в 6 часов, в стороне)
+        self._update_found = None                    # найденный, но ещё не установленный выпуск (для значка внизу)
+        self._update_notified = ""                   # о какой версии уже было уведомление Windows
+        QTimer.singleShot(5000, lambda: self.check_updates(when="start"))   # при каждом запуске — новая версия на GitHub?
+        self._update_timer = QTimer(self)            # и каждый час, пока программа открыта
+        self._update_timer.setInterval(3600_000)
+        self._update_timer.timeout.connect(lambda: self.check_updates(when="hourly"))
+        self._update_timer.start()
         QTimer.singleShot(15000, self._update_cleanup)
         QTimer.singleShot(8000, self._remove_old_asr)
         self.bg = BackgroundRender(self)             # фоновый рендер кусков ролика, пока идёт работа
@@ -687,6 +693,13 @@ class MainWindow(QMainWindow):
         self.status_dl.clicked.connect(self._dl_menu)
         self.downloads.changed.connect(self._dl_show)
         self.downloads.ready.connect(self._dl_done)
+        self.status_update = QPushButton()           # «Есть обновление X» — щелчок открывает список изменений
+        self.status_update.setObjectName("updChip")
+        self.status_update.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.status_update.setToolTip("Вышла новая версия программы. Щелчок — что нового и обновить.")
+        self.status_update.setVisible(False)
+        self.status_update.clicked.connect(lambda: self._open_update())
+        self.statusBar().addPermanentWidget(self.status_update)
         self.statusBar().addPermanentWidget(self.status_dl)
         self.statusBar().addPermanentWidget(self.status_bg)
         self.statusBar().addPermanentWidget(self.status_bar_fill)
@@ -1456,21 +1469,19 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     # ---------- обновления через GitHub ----------
-    def check_updates(self, manual: bool = False) -> None:
-        """Спрашивает GitHub о новой версии в стороне. Сам — не чаще раза в 6 часов и молча; по кнопке — сразу."""
+    def check_updates(self, manual: bool = False, when: str = "") -> None:
+        """Спрашивает GitHub о новой версии в стороне: при запуске, каждый час и по кнопке."""
         import threading
 
         from . import updater
 
         def work() -> None:
             try:
-                found = updater.latest(force=manual, last_check=self.settings.update_checked)
+                found = updater.latest(force=True)
                 error = ""
             except Exception as exc:  # noqa: BLE001 — нет сети, GitHub недоступен
                 found, error = None, str(exc)
-            self.updateFound.emit({"release": found, "manual": manual, "error": error})
-        if not manual and time.time() - self.settings.update_checked < updater.CHECK_EVERY:
-            return
+            self.updateFound.emit({"release": found, "manual": manual, "error": error, "when": when})
         threading.Thread(target=work, daemon=True).start()
 
     def _update_answer(self, answer: dict) -> None:
@@ -1484,8 +1495,44 @@ class MainWindow(QMainWindow):
                 self.toast(f"Не получилось проверить обновления: {answer['error']}" if answer["error"]
                            else f"У вас последняя версия ({__version__}).")
             return
+        self._update_found = release
+        self.status_update.setText(f"⬆ Есть обновление {release['version']}")
+        self.status_update.setVisible(True)
+        if not manual and answer.get("when") == "hourly":
+            # посреди работы окно не открываем — значок внизу и уведомление Windows (по одному разу на версию)
+            if self._update_notified != release["version"] and release["version"] != self.settings.update_skip:
+                self._update_notified = release["version"]
+                self._notify_update(release["version"])
+            return
         if not manual and release["version"] == self.settings.update_skip:
             return
+        self._show_update(release)
+
+    def _notify_update(self, version: str) -> None:
+        """Уведомление Windows «Вышла новая версия»; щелчок по нему открывает окно со списком изменений."""
+        from PySide6.QtWidgets import QSystemTrayIcon
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if getattr(self, "_tray", None) is None:
+            self._tray = QSystemTrayIcon(QApplication.windowIcon(), self)
+            self._tray.setToolTip(APP_NAME)
+            self._tray.messageClicked.connect(self._open_update)
+            self._tray.activated.connect(lambda _r: self._open_update())
+        self._tray.show()
+        self._tray.showMessage(f"{APP_NAME}: вышла версия {version}",
+                               "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
+                               QSystemTrayIcon.MessageIcon.Information, 15000)
+        QTimer.singleShot(60_000, self._tray.hide)       # значок в трее нужен только на время уведомления
+
+    def _open_update(self) -> None:
+        if self._update_found is not None:
+            self.showNormal() if self.isMinimized() else None
+            self.raise_()
+            self.activateWindow()
+            self._show_update(self._update_found)
+
+    def _show_update(self, release: dict) -> None:
+        from . import __version__
         from . import updater
         fresh = updater.notes_after(release["notes"], __version__)       # все выпуски после вашей версии, а не только последний
         if not fresh and release["notes"].strip():
@@ -1498,6 +1545,7 @@ class MainWindow(QMainWindow):
         if answer == "skip":
             self.settings.update_skip = release["version"]
             self.settings.save()
+            self.status_update.setVisible(False)
             return
         if answer != "update":
             return
