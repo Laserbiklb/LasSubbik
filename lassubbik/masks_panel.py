@@ -170,11 +170,38 @@ class MasksPanel(QWidget):
         self.list.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.list)
 
+        # настройки выбранной маски — вкладками, как оформление субтитров: Вид · Ключи · Слежение
         self.box = QWidget()
-        grid = QGridLayout(self.box)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        box_col = QVBoxLayout(self.box)
+        box_col.setContentsMargins(0, 0, 0, 0)
+        box_col.setSpacing(8)
+        tab_row = QWidget()
+        tab_row.setObjectName("tabRow")
+        tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        tabs = QHBoxLayout(tab_row)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(0)
+        box_col.addWidget(tab_row)
+        self.mask_tabs: dict[str, tuple[QPushButton, QWidget]] = {}
+        grids = {}
+        for name, title in (("look", "Вид"), ("keys", "Ключи"), ("track", "Слежение")):
+            btn = QPushButton(title)
+            btn.setObjectName("tabButton")
+            btn.setCheckable(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _=False, n=name: self._open_tab(n))
+            tabs.addWidget(btn)
+            page = QWidget()
+            g = QGridLayout(page)
+            g.setContentsMargins(0, 4, 0, 0)
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(6)
+            g.setColumnStretch(1, 1)
+            box_col.addWidget(page)
+            self.mask_tabs[name] = (btn, page)
+            grids[name] = g
+        tabs.addStretch(1)
+        grid = grids["look"]
         self.fill = Segmented()
         for key, text in FILLS.items():
             self.fill.addItem(text, key)
@@ -235,12 +262,8 @@ class MasksPanel(QWidget):
         grid.addWidget(self.feather_bar, 3, 1)
         grid.addWidget(self.feather, 3, 2)
         grid.setColumnStretch(1, 1)
-        for r in range(4):
-            grid.setRowMinimumHeight(r, 28)
 
-        keys_title = QLabel("Движение по ключевым кадрам")
-        keys_title.setObjectName("sectionTitle")
-        grid.addWidget(keys_title, 4, 0, 1, 3)
+        grid = grids["keys"]
         keys = QHBoxLayout()
         self.key_add = self._button("◆  Ключ на этом кадре", self.add_key)
         self.key_remove = self._button("Убрать ключ", self.remove_key)
@@ -264,20 +287,19 @@ class MasksPanel(QWidget):
         keys_col.setSpacing(6)
         keys_col.addLayout(keys)
         keys_col.addLayout(ease_row)
-        grid.addLayout(keys_col, 5, 0, 1, 3)
+        grid.addLayout(keys_col, 0, 0, 1, 3)
         self.keys_hint = QLabel()
         self.keys_hint.setObjectName("progressDetail")
         self.keys_hint.setWordWrap(True)
-        grid.addWidget(self.keys_hint, 6, 0, 1, 3)
-        track_title = QLabel("Слежение за объектом")
-        track_title.setObjectName("sectionTitle")
-        grid.addWidget(track_title, 7, 0, 1, 3)
+        grid.addWidget(self.keys_hint, 1, 0, 1, 3)
+        grid.setRowStretch(2, 1)
+        grid = grids["track"]
         self.track_mode = Segmented()
         for mode, text in TRACK_MODES.items():
             self.track_mode.addItem(text, mode)
         self.track_mode.setCurrentIndex(max(0, self.track_mode.findData(settings.track_mode)))
         self.track_mode.activated.connect(self._track_mode_changed)
-        grid.addWidget(self.track_mode, 8, 0, 1, 3)
+        grid.addWidget(self.track_mode, 0, 0, 1, 3)
         tracks = QHBoxLayout()
         self.track_back = self._button("‹  Следить назад", lambda: self.trackRequested.emit(True))
         self.track_fwd = self._button("Следить вперёд  ›", lambda: self.trackRequested.emit(False))
@@ -289,13 +311,16 @@ class MasksPanel(QWidget):
         self.warp_btn.setToolTip("Четыре угла маски двигаются по отдельности: так маску можно положить на вывеску, "
                                  "экран или лист с перспективой. Повторное нажатие — снова обычная рамка")
         tracks.addWidget(self.warp_btn)
-        grid.addLayout(tracks, 9, 0, 1, 3)
+        grid.addLayout(tracks, 1, 0, 1, 3)
         self.track_hint = QLabel()
         self.track_hint.setObjectName("progressDetail")
         self.track_hint.setWordWrap(True)
-        grid.addWidget(self.track_hint, 10, 0, 1, 3)
+        grid.addWidget(self.track_hint, 2, 0, 1, 3)
+        grid.setRowStretch(3, 1)
         delete = self._button("Удалить маску", self.delete_selected)
-        grid.addWidget(delete, 11, 0, 1, 3, Qt.AlignmentFlag.AlignLeft)
+        box_col.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
+        self.mask_tab = next((n for n in self.mask_tabs if settings.sections.get("mtab_" + n)), "look")
+        self._open_tab(self.mask_tab, save=False)
         root.addWidget(self.box)
         root.addStretch(1)
         self.reload()
@@ -376,6 +401,16 @@ class MasksPanel(QWidget):
             "object": "Обведите предмет рамкой — нейросеть найдёт его точную форму на этом кадре. Esc — отмена.",
             "poly": "Щёлкайте по видео, ставя точки контура. Двойной щелчок, Enter или щелчок по первой точке — замкнуть. Esc — отмена.",
         }[tool])
+
+    def _open_tab(self, name: str, save: bool = True) -> None:
+        self.mask_tab = name
+        for n, (btn, page) in self.mask_tabs.items():
+            btn.setChecked(n == name)
+            page.setVisible(n == name)
+        if save:                                   # какая вкладка открыта — помним до следующего запуска
+            for n in self.mask_tabs:
+                self.settings.sections["mtab_" + n] = n == name
+            self.settings.save()
 
     def _fill_chosen(self, fill: str) -> None:
         """Плитка «чем закрыть»: для новых масок и найденных надписей, а если маска выбрана — и для неё."""
@@ -504,6 +539,8 @@ class MasksPanel(QWidget):
             if mask.id == self.selected:
                 item.setSelected(True)
                 self.list.scrollToItem(item)
+        rows = sum(self.list.sizeHintForRow(i) for i in range(min(self.list.count(), 6)))
+        self.list.setFixedHeight(min(160, max(40, rows + 2 * self.list.frameWidth() + 4)))   # не выше своих строк
         self.list.setVisible(bool(masks))
         self.list_title.setVisible(bool(masks))
         self.count_label.setText(plural(len(masks), "маска", "маски", "масок") if masks else "масок пока нет")
