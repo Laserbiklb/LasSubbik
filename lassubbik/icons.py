@@ -162,6 +162,29 @@ def _ellipse(p: QPainter, c: QColor) -> None:
     p.drawEllipse(QRectF(11, 16, 50, 40))
 
 
+def _poly(p: QPainter, c: QColor) -> None:           # контур по точкам
+    pts = [QPointF(14, 22), QPointF(40, 12), QPointF(60, 34), QPointF(44, 60), QPointF(16, 50)]
+    p.drawPolygon(QPolygonF(pts))
+    p.setBrush(c)
+    for q in pts:
+        p.drawEllipse(q, 4.5, 4.5)
+
+
+def _object(p: QPainter, c: QColor) -> None:         # рамка, а в ней — найденная форма предмета
+    dash = _pen(c, 4)
+    dash.setStyle(Qt.PenStyle.DashLine)
+    p.setPen(dash)
+    p.drawRect(QRectF(8, 10, 56, 52))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(c)
+    blob = QPainterPath()
+    blob.moveTo(36, 20)
+    blob.cubicTo(52, 20, 56, 36, 50, 46)
+    blob.cubicTo(44, 56, 24, 56, 20, 44)
+    blob.cubicTo(16, 32, 22, 20, 36, 20)
+    p.drawPath(blob)
+
+
 def _line(p: QPainter, c: QColor) -> None:
     p.drawLine(QPointF(14, 58), QPointF(58, 14))
 
@@ -172,7 +195,7 @@ def _arrow(p: QPainter, c: QColor) -> None:
 
 
 _SHAPES = {"free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
-           "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark}
+           "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark, "poly": _poly, "object": _object}
 
 
 def icon(name: str, colour: str = "#a6a6b2", active: str = "#ffffff") -> QIcon:

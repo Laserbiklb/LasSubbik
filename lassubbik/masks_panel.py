@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSlider, QSpinBox,
+    QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
+from .icons import icon
 from .widgets import JumpSlider, Segmented, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import EASINGS, Mask, Project, fmt_time, full_box, segment_key
@@ -68,29 +69,36 @@ class MasksPanel(QWidget):
         self.draw_hint.setObjectName("progressDetail")
         self.draw_hint.setWordWrap(True)
         root.addWidget(self.draw_hint)
-        # сначала — чем закрыть (плитки тех же цветов, что маски на таймлайне), потом — какой формой обвести
-        tiles = QGridLayout()
-        tiles.setSpacing(8)
-        self.fill_tiles: dict[str, QPushButton] = {}
-        for n, key in enumerate(("blur", "smart", "color", "tracker")):
-            tile = QPushButton("  " + FILLS[key])
-            tile.setObjectName("fillTile")
-            tile.setIcon(fill_icon(key))
-            tile.setIconSize(QSize(14, 14))
-            tile.setCheckable(True)
-            tile.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            tile.setToolTip(FILL_TIPS[key])
-            tile.clicked.connect(lambda _=False, k=key: self._fill_chosen(k))
-            self.fill_tiles[key] = tile
-            tiles.addWidget(tile, n // 2, n % 2)
-        root.addLayout(tiles)
+        # одна строка: чем закрыть (список с цветом, как маски на таймлайне) и какой формой обвести (значки)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.fill_btn = QPushButton()
+        self.fill_btn.setObjectName("fillPicker")
+        self.fill_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fill_btn.setIconSize(QSize(10, 10))
+        self.fill_btn.setMinimumWidth(150)
+        self.fill_btn.setToolTip("Чем закрыть: выберите способ, затем форму справа и обведите на видео. "
+                                 "Если маска выбрана — меняется у неё.")
+        fill_menu = QMenu(self.fill_btn)
+        for key in ("blur", "smart", "color", "tracker"):
+            act = fill_menu.addAction(fill_icon(key), FILLS[key], lambda k=key: self._fill_chosen(k))
+            act.setToolTip(FILL_TIPS[key])
+        fill_menu.setToolTipsVisible(True)
+        self.fill_btn.setMenu(fill_menu)
+        row.addWidget(self.fill_btn)
         self.draw_buttons: dict[str, QPushButton] = {}
-        for shape, text in {**SHAPES, "object": "По объекту"}.items():
-            btn = QPushButton(text)
+        tips = {"rect": "Прямоугольник", "ellipse": "Овал", "poly": "Контур по точкам",
+                "object": "По объекту: обведите предмет рамкой — нейросеть найдёт его точную форму"}
+        for shape, name in (("rect", "rect"), ("ellipse", "ellipse"), ("poly", "poly"), ("object", "object")):
+            btn = QPushButton()
+            btn.setIcon(icon(name))
+            btn.setIconSize(QSize(18, 18))
+            btn.setToolTip(tips[shape])
             btn.clicked.connect(lambda _=False, s=shape: self.drawRequested.emit(s))
             self.draw_buttons[shape] = btn
-        self.draw_buttons["object"].setToolTip("Обведите предмет рамкой — нейросеть сама найдёт его точную форму")
-        root.addWidget(seg_box(*self.draw_buttons.values()))     # фигура новой маски
+        shapes = seg_box(*self.draw_buttons.values())
+        row.addWidget(shapes, 1)
+        root.addLayout(row)
         self.set_drawing(None)
 
         card = QWidget()                        # вшитые субтитры — отдельный блок со своей главной кнопкой
@@ -394,6 +402,7 @@ class MasksPanel(QWidget):
     def set_drawing(self, tool: str | None) -> None:
         for shape, btn in self.draw_buttons.items():
             btn.setChecked(shape == tool)
+        self.draw_hint.setVisible(tool is not None)       # подсказка нужна, только пока рисуешь
         self.draw_hint.setText({
             None: "Чем закрыть — выберите плиткой, затем форму, и обведите на видео.",
             "rect": "Зажмите мышь на видео и растяните прямоугольник. Esc — отмена.",
@@ -433,8 +442,8 @@ class MasksPanel(QWidget):
     def _show_tiles(self) -> None:
         mask = self.current()
         chosen = mask.fill if mask is not None else self.settings.mask_fill
-        for key, tile in self.fill_tiles.items():
-            tile.setChecked(key == chosen)
+        self.fill_btn.setIcon(fill_icon(chosen))
+        self.fill_btn.setText("  " + FILLS.get(chosen, chosen) + "  ▾")
 
     # ---------- выбранная маска ----------
     def current(self) -> Mask | None:
