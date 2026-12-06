@@ -419,3 +419,95 @@ def summary() -> str:
     for device, (value, count) in sorted(data.get("smart_speed", {}).items()):
         lines.append(f"Умная заливка на «{device}»: {value:.2f} с на картинку ({count} зам.)")
     return "\n".join(lines)
+
+
+def _esc(text: str) -> str:
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def summary_html() -> str:
+    """То же, что summary(), но для окна: по разделам, человеческими словами, без сырых ошибок FFmpeg."""
+    from . import gpu_runtime, torch_cuda
+    data = _load()
+    card = gpu()
+    out = []
+
+    def section(title: str, rows: list[str]) -> None:
+        if rows:
+            out.append(f"<h3 style='margin:14px 0 4px 0; color:#ffffff'>{_esc(title)}</h3>")
+            out.append("<table cellspacing='0' cellpadding='3' width='100%'>" + "".join(rows) + "</table>")
+
+    def row(name: str, value: str, note: str = "") -> str:
+        extra = f"<br><span style='color:#8a8a97'>{note}</span>" if note else ""
+        return (f"<tr><td style='color:#a3a3b0; padding-right:14px' valign='top' width='38%'>{name}</td>"
+                f"<td style='color:#ececf1'>{value}{extra}</td></tr>")
+
+    def ok(flag: bool, yes: str = "работает", no: str = "не работает") -> str:
+        return f"<span style='color:#8fe0b0'>✓ {yes}</span>" if flag else f"<span style='color:#ff8b8f'>✗ {no}</span>"
+
+    rows = []
+    if card:
+        rows.append(row("NVIDIA", _esc(card["name"]),
+                        f"драйвер {_esc(card['driver'])} · память "
+                        + f"{int(card['total']) / 1024:.1f} ГБ, свободно {int(card['free']) / 1024:.1f} ГБ".replace(".", ",")))
+    for a in adapters_known():
+        if a["vendor"] != "nvidia":
+            rows.append(row("Ещё", _esc(a["name"])))
+    if not rows:
+        rows.append(row("Видеокарта", "не найдена — всё считает процессор"))
+    section("Видеокарта", rows)
+
+    rows = []
+    for tag, works in data.get("encoders", {}).items():
+        name, _sep, where = tag.partition("|")
+        rows.append(row(_esc(name.strip()), ok(works), "" if works else "рендер идёт процессором"))
+    section("Сжатие видео видеокартой", rows)
+
+    rows = []
+    chosen: dict[str, tuple] = {}
+    for key, modes in data.get("modes", {}).items():
+        parts = [p.strip() for p in key.split("|")]
+        if len(parts) < 5:
+            continue
+        what = f"{parts[1]} · {parts[2].split(' (')[0]} · {parts[4]}"
+        timed = [(fps, mode) for mode, (fps, count, _fails) in modes.items() if count]
+        broken = [MODE_NAMES.get(mode, mode) for mode, (_fps, count, fails) in modes.items() if not count and fails]
+        if not timed:
+            continue
+        fps, mode = max(timed)
+        if what in chosen and chosen[what][0] >= fps:
+            continue
+        chosen[what] = (fps, mode, broken)
+    for what, (fps, mode, broken) in sorted(chosen.items()):
+        note = ("не запускается здесь: " + ", ".join(broken)) if broken else ""
+        rows.append(row(_esc(what), f"{_esc(MODE_NAMES.get(mode, mode))} — <b>{fps:.0f} кадр/с</b>", note))
+    for key, levels in data.get("tuning", {}).items():
+        parts = [p.strip() for p in key.split("|")]
+        if not levels or len(parts) < 3:
+            continue
+        best, (fps, _count) = max(levels.items(), key=lambda kv: kv[1][0])
+        where = "видеокарта" if "процессор" not in parts[0] else "процессор"
+        rows.append(row(f"Кусков сразу · {parts[1]}", f"{best} одновременно ({where}, {fps:.0f} кадр/с)"))
+    section("Рендер — что выбрано по замерам", rows or [row("Замеров пока нет", "появятся сами после первых рендеров")])
+
+    rows = []
+    names = {"cpu": "процессор"}
+    smart = data.get("smart_speed", {})
+    if smart:
+        best = min(smart.items(), key=lambda kv: kv[1][0])
+        rows.append(row("Умная заливка", "; ".join(f"{_esc(names.get(d, d))} — {v:.2f} с на кадр".replace(".", ",")
+                                                     for d, (v, _c) in sorted(smart.items())),
+                        f"считает: {_esc(names.get(best[0], best[0]))}"))
+    ocr_speed = data.get("ocr_speed", {})
+    if ocr_speed:
+        label = {"cpu": "процессор", "cuda": "видеокарта (CUDA)", "dml": "видеокарта (DirectML)"}
+        rows.append(row("Поиск вшитых надписей", "; ".join(
+            (f"{label.get(d, d)} — {v:.1f}× быстрее реального времени".replace(".", ",") if v > 0 else f"{label.get(d, d)} — не завелась")
+            for d, (v, _c) in sorted(ocr_speed.items()))))
+    if gpu_runtime.supported():
+        rows.append(row("Дополнение CUDA", ok(gpu_runtime.cuda_ready(), "скачано", "не скачано")))
+        rows.append(row("Дополнение DirectML", ok(gpu_runtime.dml_ready(), "скачано", "не скачано")))
+        rows.append(row("Автосубтитры на видеокарте", ok(torch_cuda.ready(), "скачано", "не скачано")))
+    section("Нейросети", rows)
+    return ("<div style='font-size:10pt'><p style='color:#a3a3b0'>Программа сама определяет видеокарту, проверяет, что на ней "
+            "работает, и по замерам выбирает самый быстрый способ.</p>" + "".join(out) + "</div>")

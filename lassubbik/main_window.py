@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QWidgetAction, QAbstractSpinBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -369,10 +369,21 @@ class MainWindow(QMainWindow):
         self.act_ass_mode.setToolTip("Вкладка «Субтитры» работает с настоящим .ass: стили по имени, все теги, показ и рендер через libass. "
                                      "Настройка этого проекта.")
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
-        for act in (self.act_import, None, self.act_open, self.act_save, self.act_save_as, None, self.act_ass_mode, None,
-                    self.act_bg, self.act_hardware,
-                    self.act_report, None, self.act_update, self.act_history):
-            file_menu.addSeparator() if act is None else file_menu.addAction(act)
+        # меню по разделам с подписями: проект, настройки работы, помощь — а не один длинный список
+        groups = (("Проект", (self.act_import, self.act_open, self.act_save, self.act_save_as)),
+                  ("Настройки", (self.act_ass_mode, self.act_bg)),
+                  ("Помощь", (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history)))
+        for n, (caption, acts) in enumerate(groups):
+            if n:
+                file_menu.addSeparator()
+            title = QLabel(caption.upper())
+            title.setObjectName("menuSection")
+            holder = QWidgetAction(file_menu)
+            holder.setDefaultWidget(title)
+            holder.setEnabled(False)
+            file_menu.addAction(holder)
+            for act in acts:
+                file_menu.addAction(act)
         file_btn.setMenu(file_menu)
         top.addWidget(file_btn)
         def top_sep() -> QWidget:
@@ -1375,18 +1386,25 @@ class MainWindow(QMainWindow):
     }
 
     def show_hardware(self) -> None:
-        """Показывает, что программа сама выяснила о компьютере и что из этого выбрала."""
+        """Показывает, что программа сама выяснила о компьютере и что из этого выбрала — по разделам."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser
         from . import hardware
-        text = hardware.summary()
-        if "Способ рендера" not in text and "Сколько кусков" not in text:
-            text += ("\n\nЗамеров скорости пока нет. Они появятся сами после первых рендеров: программа сравнит способы "
-                     "рендера и подберёт, сколько кусков считать одновременно.")
-        box = QMessageBox(self)
-        box.setWindowTitle("Что программа знает о компьютере")
-        box.setText("Программа сама определяет видеокарту, проверяет, что на ней работает, и по замерам выбирает самый быстрый способ.")
-        box.setInformativeText(text)
-        box.setStandardButtons(QMessageBox.StandardButton.Ok)
-        box.exec()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Что программа знает о компьютере")
+        dialog.resize(680, 600)
+        col = QVBoxLayout(dialog)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(False)
+        view.setHtml(hardware.summary_html())
+        col.addWidget(view, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        copy = buttons.addButton("Скопировать подробности", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.setToolTip("Всё как есть, с текстами ошибок — для отчёта о неполадке")
+        copy.clicked.connect(lambda: (QApplication.clipboard().setText(hardware.summary()),
+                                      copy.setText("Скопировано")))
+        buttons.rejected.connect(dialog.reject)
+        col.addWidget(buttons)
+        dialog.exec()
 
     # ---------- обновления через GitHub ----------
     def check_updates(self, manual: bool = False) -> None:
