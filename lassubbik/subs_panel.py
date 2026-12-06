@@ -186,6 +186,7 @@ class SubsPanel(QWidget):
     autoRequested = Signal()
     translateRequested = Signal()
     spellRequested = Signal()
+    readTextRequested = Signal()      # прочитать текст с кадра рамкой
     exportSrtRequested = Signal()
     exportAssRequested = Signal()
     importSubsRequested = Signal()
@@ -229,6 +230,8 @@ class SubsPanel(QWidget):
         self.btn_file.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_file.setToolTip("Загрузить готовые субтитры или сохранить их в .srt или .ass")
         file_menu = QMenu(self.btn_file)
+        file_menu.addAction("Прочитать текст с кадра (обвести рамкой)…", self.readTextRequested.emit)
+        file_menu.addSeparator()
         file_menu.addAction("Загрузить субтитры…", self.importSubsRequested.emit)
         file_menu.addAction("Сохранить в .srt…", self.exportSrtRequested.emit)
         file_menu.addAction("Сохранить в .ass (с оформлением)…", self.exportAssRequested.emit)

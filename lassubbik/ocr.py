@@ -181,3 +181,51 @@ def find_all(report: Reporter, jobs: list[tuple], region: list) -> list[dict]:
         for item in find_hardsubs(part, path, src_from, src_to, region):
             out.append({**item, "start": item["start"] + shift, "end": item["end"] + shift})
     return sorted(out, key=lambda i: i["start"])
+
+
+def read_region(report: Reporter, path: str, src_ms: int, region: list) -> dict:
+    """Текст в рамке region = [x0, y0, x1, y1] (доли кадра) на кадре src_ms исходника — например, сообщения на экране
+    телефона. Строки одного «пузыря» склеиваются, разные пузыри идут с новой строки.
+
+    Возвращает {"text", "box": [x0, y0, x1, y1] — где нашёлся текст, в долях кадра}."""
+    from .render import ClipReader
+    report(0, "Загрузка нейросети…")
+    ocr = Ocr()
+    report(30, "Читаю кадр…")
+    reader = ClipReader(path)
+    try:
+        frame = reader.frame_at(int(src_ms))
+        rgb = frame.to_ndarray(format="rgb24") if frame is not None else None
+    finally:
+        reader.close()
+    if rgb is None:
+        return {"text": "", "box": region}
+    h, w = rgb.shape[:2]
+    x0, y0 = int(max(0.0, region[0]) * w), int(max(0.0, region[1]) * h)
+    x1, y1 = int(min(1.0, region[2]) * w), int(min(1.0, region[3]) * h)
+    crop = rgb[y0:y1, x0:x1]
+    if crop.shape[0] < 4 or crop.shape[1] < 4:
+        return {"text": "", "box": region}
+    # мелкий текст читается лучше, если рамку увеличить; огромную — уменьшаем, чтобы не считать долго
+    k = float(np.clip(1100.0 / max(crop.shape[1], crop.shape[0] * 1.6), 0.5, 4.0))
+    cw, ch = max(8, int(round(crop.shape[1] * k))), max(8, int(round(crop.shape[0] * k)))
+    view = _resize(crop, cw, ch) if (cw, ch) != (crop.shape[1], crop.shape[0]) else crop
+    view = np.ascontiguousarray(view[..., :3]).astype(np.uint8)
+    report(60, "Распознаю текст…")
+    items = []
+    for a, b, c, d in ocr.lines(view):
+        text, conf = ocr.read(view[b:d, a:c])
+        if text and conf >= 0.35:
+            items.append({"text": text, "box": [a / cw, b / ch, c / cw, d / ch]})
+    blocks = _join_lines(items)
+    blocks.sort(key=lambda i: (round(i["box"][1], 2), i["box"][0]))
+    report(100, "Готово")
+    if not blocks:
+        return {"text": "", "box": region}
+    bx0 = min(i["box"][0] for i in blocks)
+    by0 = min(i["box"][1] for i in blocks)
+    bx1 = max(i["box"][2] for i in blocks)
+    by1 = max(i["box"][3] for i in blocks)
+    rw, rh = (x1 - x0) / w, (y1 - y0) / h
+    box = [x0 / w + bx0 * rw, y0 / h + by0 * rh, x0 / w + bx1 * rw, y0 / h + by1 * rh]
+    return {"text": "\n".join(i["text"] for i in blocks), "box": box}

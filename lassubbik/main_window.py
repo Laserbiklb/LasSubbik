@@ -39,7 +39,7 @@ from .inpaint import SmartPreview, preview_key
 from .mask_items import MaskLayer
 from .masks import preview_patches
 from .masks_panel import MasksPanel
-from .ocr import find_all
+from .ocr import find_all, read_region
 from .tracker import simplify, track, track_shape
 from .fast_render import FFMPEG_SIZE, download_ffmpeg, find_ffmpeg
 from .paths import APP_DIR, AUTOSAVE_PATH
@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         self.masks_panel.hardsubsRequested.connect(self.find_hardsubs)
         self.masks_panel.gpuRequested.connect(self.speed_up_with_gpu)
         self._region_pick = False                # следующий нарисованный прямоугольник — место поиска вшитых субтитров
+        self._read_pick = False                  # следующий нарисованный прямоугольник — прочитать в нём текст
         self.draw_panel = DrawPanel(self.project, self.settings)
         self.draw_panel.aboutToChange.connect(self._push_undo)
         self.draw_panel.changed.connect(self._project_changed)
@@ -163,7 +164,7 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_release = self._sub_drag_end
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
-        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False),
+        self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False),
                                                  self.draw_panel.set_pen(False), self.draw_panel.set_eraser(False)))
         self.smart = SmartPreview()              # умная заливка для окна просмотра считается в фоне
         self.smart.ready.connect(self._smart_ready)
@@ -230,6 +231,7 @@ class MainWindow(QMainWindow):
         self.subs_panel.autoRequested.connect(self.auto_subs)
         self.subs_panel.translateRequested.connect(self.translate_subs)
         self.subs_panel.spellRequested.connect(self.check_spelling)
+        self.subs_panel.readTextRequested.connect(self.read_text_pick)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
         self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
@@ -991,9 +993,15 @@ class MainWindow(QMainWindow):
             hit = self.draw_layer._hit(scene_pos) or self.mask_layer._hit(scene_pos)
             target = hit[0] if hit else None
         if target is None:
+            if self.project.top_clip_at(t) is not None:
+                menu = QMenu(self)
+                menu.addAction("Прочитать текст в рамке…", self.read_text_pick)
+                menu.exec(screen_pos)
             return
         self.timeline.select(target.id)
         menu = QMenu(self)
+        menu.addAction("Прочитать текст в рамке…", self.read_text_pick)
+        menu.addSeparator()
         if isinstance(target, Sub) and ass:
             menu.addAction("Изменить текст", lambda: self.edit_sub_text(None, target))
             act = menu.addAction("Перспектива — тянуть углы")
@@ -1572,8 +1580,67 @@ class MainWindow(QMainWindow):
                                 "создан субтитр с английским текстом. Лишнее (например, логотип канала) удалите на "
                                 "таймлайне, затем нажмите «Перевести».")
 
+    def read_text_pick(self) -> None:
+        """Обвести мышью место на кадре — нейросеть прочитает там текст и создаст с ним субтитр."""
+        if self.project.top_clip_at(self.transport.shown_t) is None:
+            self.toast("Под курсором времени нет видео. Поставьте курсор на кадр с текстом.")
+            return
+        self.transport.pause()
+        self._region_pick = False
+        self._read_pick = True
+        self.view.start_drawing("rect")
+        self.statusBar().showMessage("Обведите рамкой текст на видео — его прочитает нейросеть. Esc — отмена.")
+
+    def _read_region(self, box: list) -> None:
+        t = self.transport.shown_t
+        clip = self.project.top_clip_at(t)
+        if clip is None or not os.path.exists(clip.path):
+            self.toast("Под рамкой нет видео.")
+            return
+        cx, cy, w, h = box[:4]
+        region = [max(0.0, cx - w / 2), max(0.0, cy - h / 2), min(1.0, cx + w / 2), min(1.0, cy + h / 2)]
+        src = clip.src_in + (t - clip.start)
+        self._with_models([OCR], lambda: self.tasks.run("Чтение текста с кадра", read_region, clip.path, src, region,
+                                                         on_done=lambda result: self._text_read(t, result)))
+
+    def _text_read(self, t: int, result: dict) -> None:
+        text = (result or {}).get("text", "").strip()
+        if not text:
+            self.toast("В рамке не получилось прочитать текст. Обведите его поплотнее; нейросеть читает английский.")
+            return
+        p = self.project
+        clip = p.top_clip_at(t)
+        end = clip.end if clip else p.duration
+        duration = max(500, min(3000, end - t)) if end - t >= 500 else 3000
+        self._push_undo()
+        sub = Sub(t, duration, text)
+        x0, y0, x1, y1 = result["box"]
+        aspect = p.width / max(1, p.height)
+        if not (abs((x0 + x1) / 2 - 0.5) < 0.08 and y1 > 0.72):   # текст был не внизу по центру — субтитр ставим туда же
+            sub.style = {**p.style, "margin": int(round((1 - y1) * 1080)), "offset_x": int(round(((x0 + x1) / 2 - 0.5) * aspect * 1080))}
+        if p.subs_mode == "ass":
+            from . import ass_mode
+            sub.ass = {"style": "Default", "layer": 0, "name": "", "marginl": 0, "marginr": 0, "marginv": 0,
+                       "effect": "", "over": {}}
+            sub.style = None
+            rx, ry = ass_mode.play_res(p)
+            if not (abs((x0 + x1) / 2 - 0.5) < 0.08 and y1 > 0.72):
+                sub.ass["over"]["pos"] = (round((x0 + x1) / 2 * rx, 1), round(y1 * ry, 1))
+        p.add_clip(p.track_for("subs", t, duration), sub)
+        self._project_changed()
+        self.timeline.select(sub.id)
+        self.tabs.setCurrentIndex(0)
+        QApplication.clipboard().setText(text)
+        self.toast("Текст прочитан: создан субтитр, текст также скопирован.\n\nПроверьте его — нейросеть может ошибиться "
+                   "в отдельных буквах. Двойной щелчок по субтитру — правка.")
+
     def _mask_drawn(self, shape: str, box: list, points: list) -> None:
         self.masks_panel.set_drawing(None)
+        if self._read_pick:
+            self._read_pick = False
+            self.statusBar().clearMessage()
+            self._read_region(box)
+            return
         if self._region_pick:
             self._region_pick = False
             self.statusBar().clearMessage()
