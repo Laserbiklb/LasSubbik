@@ -110,6 +110,9 @@ def _on_grid(points, grid: FrameGrid, duration: int) -> list[int]:
 # Картинки в списке читаются демуксером изображений, у которого время по умолчанию идёт шагами 1/25 с:
 # при 60 кадр/с смена субтитра или маски уезжала на кадр. С этой строкой время — в миллисекундах.
 _PRECISE = "option framerate 1000\n"
+# Размытая заплатка маски получается из того же кадра и несёт ровно его время. Наложение (overlay) при равном времени
+# берёт ПРЕДЫДУЩУЮ заплатку — размытие опаздывало на кадр. Сдвигаем заплатку на микросекунду раньше кадра.
+EARLIER = "settb=1/1000000,setpts=PTS-1"
 
 
 def _seconds(grid: FrameGrid, a: int, b: int) -> str:
@@ -1141,7 +1144,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                     graph.append(f"[{first_patch + i}:v]format=yuv420p,gblur=sigma={sigma:.2f}:steps=2,"
                                  f"scale={layer['w']}:{layer['h']}:flags=bilinear[b{i}]")
                     graph.append(f"[{first_layer + i}:v]format=gray[g{i}]")
-                    graph.append(f"[b{i}][g{i}]alphamerge,format=yuva420p,hwupload[m{i}]")
+                    graph.append(f"[b{i}][g{i}]alphamerge,{EARLIER},format=yuva420p,hwupload[m{i}]")
                     graph.append(f"{main}[m{i}]overlay_cuda=x={layer['x']}:y={layer['y']}:eof_action=pass[l{i}]")
                     last = f"[l{i}]"
                 if smart:
@@ -1179,7 +1182,9 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                 joined = "".join(f"[s{i}]" for i in range(n))
                 # Кадры сдвигаются на 0,4 кадра вперёд: надпись, назначенная на начало кадра, гарантированно попадает
                 # именно на него, а не на следующий (времена надписей округлены до миллисекунд).
-                nudge = f"setpts=PTS+{0.4 / fps:.6f}/TB"
+                # Шкала времени — микросекунды: у некоторых исходников шаг времени равен кадру, и сдвиг на 0,4 кадра
+                # там округлился бы до нуля.
+                nudge = f"settb=1/1000000,setpts=PTS+{0.4 / fps:.6f}/TB"
                 graph.append(f"{joined}concat=n={n}:v=1:a=0,{nudge}[base]" if n > 1 else f"[s0]{nudge}[base]")
                 last = "[base]"
                 for i, layer in enumerate(layers):      # размытие: уменьшенная размытая копия области, наложенная через «дырку» маски
@@ -1190,7 +1195,7 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                     graph.append(f"[c{i}]crop={layer['w']}:{layer['h']}:{layer['x']}:{layer['y']},scale={sw}:{sh}:flags=bilinear,"
                                  f"gblur=sigma={sigma:.2f}:steps=2,scale={layer['w']}:{layer['h']}:flags=bilinear,format=yuv420p[b{i}]")
                     graph.append(f"[{first_layer + i}:v]format=gray[g{i}]")
-                    graph.append(f"[b{i}][g{i}]alphamerge[m{i}]")
+                    graph.append(f"[b{i}][g{i}]alphamerge,{EARLIER}[m{i}]")
                     graph.append(f"[k{i}][m{i}]overlay=x={layer['x']}:y={layer['y']}:format=auto:eof_action=pass[l{i}]")
                     last = f"[l{i}]"
                 if smart:                           # заплатки умной заливки: те же цвета, что у кадра, без пересчёта

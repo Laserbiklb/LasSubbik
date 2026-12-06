@@ -531,6 +531,14 @@ class Transport(QObject):
             return
         self.view.video_item.setVisible(True)
         src_pos = clip.src_in + (now - clip.start)
+        if not self.playing:
+            # Плеер на паузе показывает кадр, который начался СТРОГО раньше позиции. Время кадра часто целое
+            # (на 60 к/с — каждый третий: 300 мс, 350 мс…), и тогда показывался предыдущий кадр: в окне
+            # просмотра картинка отставала на кадр от того, что потом выходило в рендере. Ставим позицию
+            # в середину кадра — так показывается ровно он.
+            fps = max(1.0, self.project.fps)
+            frame_start = self.frame_time(self.frame_index(now))
+            src_pos = clip.src_in + (frame_start - clip.start) + int(500.0 / fps)
         shown = view_path(clip.path)             # для 4K показываем лёгкую копию, если она готова
         if self._src != shown:
             self._src = shown
