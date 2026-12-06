@@ -55,7 +55,7 @@ def install(report) -> bool:
     report(0, "Ищу torch с CUDA…")
     url, size = "", 0
     for candidate in _urls():
-        hosts, size = _probe([candidate])
+        hosts, size = _probe([candidate], report.check)
         if hosts:
             url = candidate
             break

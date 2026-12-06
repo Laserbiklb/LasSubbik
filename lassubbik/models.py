@@ -100,7 +100,7 @@ def _open(url: str, start: int | None = None, end: int | None = None, timeout: f
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
-def _probe(urls: list[str]) -> tuple[list[str], int]:
+def _probe(urls: list[str], check=None) -> tuple[list[str], int]:
     """Проверяет адреса: какие отвечают, умеют ли отдавать файл кусками и какой из них быстрее.
 
     Возвращает адреса от быстрого к медленному и размер файла (0, если докачка кусками недоступна).
@@ -108,13 +108,21 @@ def _probe(urls: list[str]) -> tuple[list[str], int]:
     timed: list[tuple[float, str]] = []
     size = 0
     for url in urls:
+        if check:
+            check()
         try:
             began = time.time()
-            with _open(url, 0, 1 << 20, timeout=15) as resp:
+            with _open(url, 0, 1 << 20, timeout=10) as resp:
                 total = resp.headers.get("Content-Range", "").rpartition("/")[2]
                 if resp.status != 206 or not total.isdigit():
                     continue
-                got = len(resp.read())
+                got = 0
+                while chunk := resp.read(1 << 16):      # маленькими порциями — чтобы «Отмена» срабатывала сразу
+                    got += len(chunk)
+                    if check:
+                        check()
+                    if time.time() - began > 20:        # сервер еле отвечает — хватит замера
+                        break
             size = size or int(total)
             if int(total) == size:
                 timed.append(((time.time() - began) / max(1, got), url))
@@ -168,7 +176,7 @@ def _fetch(urls: list[str], dest: str, on_bytes, check) -> None:
     """
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     part, state_path = dest + ".part", dest + ".part.json"
-    hosts, size = _probe(urls)
+    hosts, size = _probe(urls, check)
     if not hosts or size < MULTI_MIN:
         if os.path.exists(state_path):      # остатки многопоточной загрузки одним потоком не продолжить
             for leftover in (part, state_path):
@@ -220,6 +228,8 @@ def _fetch(urls: list[str], dest: str, on_bytes, check) -> None:
                             break
                         chunk = chunk[: seg[1] - seg[2]]
                         with lock:
+                            if stop.is_set():          # отмена: файл уже закрывается, писать нельзя
+                                return
                             out.seek(seg[2])
                             out.write(chunk)
                             seg[2] += len(chunk)
@@ -251,11 +261,12 @@ def _fetch(urls: list[str], dest: str, on_bytes, check) -> None:
                     last_save = time.time()
                 check()
         finally:
-            stop.set()
-            for th in threads:
-                th.join(15)
-            with lock:
+            with lock:                           # после этого ни один поток уже ничего не запишет
+                stop.set()
                 out.flush()
+            deadline = time.time() + 2           # не ждём зависшие соединения: потоки фоновые, сами отвалятся
+            for th in threads:
+                th.join(max(0.0, deadline - time.time()))
             save_state()
     with lock:
         delta, counter[0] = counter[0], 0
