@@ -99,9 +99,7 @@ class MasksPanel(QWidget):
         card_col = QVBoxLayout(card)
         card_col.setContentsMargins(12, 10, 12, 12)
         card_col.setSpacing(8)
-        root.addSpacing(4)
-        root.addWidget(card)
-        root.addSpacing(4)
+        self.hard_card = card                   # блок живёт во вкладке «Вшитые надписи» под списком масок
         hard_title = QLabel("Вшитые английские субтитры")
         hard_title.setObjectName("sectionTitle")
         hard_title.setStyleSheet("padding-top: 0;")
@@ -184,7 +182,7 @@ class MasksPanel(QWidget):
         box_col.addWidget(tab_row)
         self.mask_tabs: dict[str, tuple[QPushButton, QWidget]] = {}
         grids = {}
-        for name, title in (("look", "Вид"), ("keys", "Ключи"), ("track", "Слежение")):
+        for name, title in (("look", "Вид"), ("keys", "Ключи"), ("track", "Слежение"), ("hard", "Вшитые надписи")):
             btn = QPushButton(title)
             btn.setObjectName("tabButton")
             btn.setCheckable(True)
@@ -201,6 +199,7 @@ class MasksPanel(QWidget):
             self.mask_tabs[name] = (btn, page)
             grids[name] = g
         tabs.addStretch(1)
+        grids["hard"].addWidget(self.hard_card, 0, 0, 1, 3)
         grid = grids["look"]
         self.fill = Segmented()
         for key, text in FILLS.items():
@@ -319,6 +318,7 @@ class MasksPanel(QWidget):
         grid.setRowStretch(3, 1)
         delete = self._button("Удалить маску", self.delete_selected)
         box_col.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
+        self.delete_btn = delete
         self.mask_tab = next((n for n in self.mask_tabs if settings.sections.get("mtab_" + n)), "look")
         self._open_tab(self.mask_tab, save=False)
         root.addWidget(self.box)
@@ -404,13 +404,21 @@ class MasksPanel(QWidget):
 
     def _open_tab(self, name: str, save: bool = True) -> None:
         self.mask_tab = name
-        for n, (btn, page) in self.mask_tabs.items():
-            btn.setChecked(n == name)
-            page.setVisible(n == name)
+        self._show_tab()
         if save:                                   # какая вкладка открыта — помним до следующего запуска
             for n in self.mask_tabs:
                 self.settings.sections["mtab_" + n] = n == name
             self.settings.save()
+
+    def _show_tab(self) -> None:
+        """Вкладки маски видны, когда маска выбрана; без неё открыта «Вшитые надписи»."""
+        has_mask = self.current() is not None
+        shown = self.mask_tab if has_mask or self.mask_tab == "hard" else "hard"
+        for n, (btn, page) in self.mask_tabs.items():
+            btn.setEnabled(has_mask or n == "hard")
+            btn.setChecked(n == shown)
+            page.setVisible(n == shown)
+        self.delete_btn.setVisible(has_mask)
 
     def _fill_chosen(self, fill: str) -> None:
         """Плитка «чем закрыть»: для новых масок и найденных надписей, а если маска выбрана — и для неё."""
@@ -508,13 +516,18 @@ class MasksPanel(QWidget):
             self.changed.emit()
 
     def select(self, mask_id: str | None) -> None:
+        before = self.selected
         self.selected = mask_id if mask_id and isinstance((self.project.find(mask_id) or (0, None))[1], Mask) else None
+        if self.selected and self.selected != before and self.mask_tab == "hard":
+            self.mask_tab = "look"                  # выбрали маску — показываем её настройки
         self.reload()
 
     def _row_selected(self) -> None:
         items = self.list.selectedItems()
         if not self._loading and items:
             self.selected = items[0].data(Qt.ItemDataRole.UserRole)
+            if self.mask_tab == "hard":
+                self.mask_tab = "look"
             self.reload()
             self.maskSelected.emit(self.selected)
 
@@ -546,7 +559,7 @@ class MasksPanel(QWidget):
         self.count_label.setText(plural(len(masks), "маска", "маски", "масок") if masks else "масок пока нет")
         mask = self.current()
         self._show_tiles()
-        self.box.setVisible(mask is not None)
+        self._show_tab()
         if mask:
             blur = mask.fill == "blur"
             self.smart_area.setVisible(mask.fill == "smart")
