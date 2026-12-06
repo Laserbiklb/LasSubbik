@@ -381,17 +381,48 @@ def _layout(text: str, style: dict, width: float, height: float):
     return font, fm, lines, widths, line_h, top, shift, bounds
 
 
+def post_transform(style: dict) -> QTransform | None:
+    """Перспектива трекера (матрица 3×3 по строкам, в пикселях кадра) как преобразование Qt."""
+    h = style.get("_post")
+    if not h:
+        return None
+    return QTransform(h[0], h[3], h[6], h[1], h[4], h[7], h[2], h[5], h[8])
+
+
+def warp_quad(rect: QRectF, warp, scale: float) -> QPolygonF:
+    """Углы текста с перспективой: левый верхний, правый верхний, правый нижний, левый нижний (сдвиги — в единицах кадра 1080)."""
+    corners = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())
+    w = list(warp or []) + [0.0] * 8
+    return QPolygonF([QPointF(c.x() + w[2 * i] * scale, c.y() + w[2 * i + 1] * scale) for i, c in enumerate(corners)])
+
+
+def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
+    if not warp or not any(warp) or rect.width() < 1 or rect.height() < 1:
+        return None
+    t = QTransform()
+    src = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
+    return t if QTransform.quadToQuad(src, warp_quad(rect, warp, scale), t) else None
+
+
 def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | None:
     """Область кадра, которую надпись может закрасить: текст с обводкой, тенью, сиянием, фоном, поворотом и анимацией."""
     if "strokes" in style or "mask" in style:
         return QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height)
     if not text.strip():
         return None
+    post = post_transform(style)
+    if post is not None:                        # перспектива трекера: прямоугольник надписи, пропущенный через неё
+        inner = ink_rect(text, {k: v for k, v in style.items() if k != "_post"}, width, height)
+        if inner is None:
+            return None
+        return post.map(QPolygonF(inner)).boundingRect()
     placed = _layout(text, style, width, height)
     if placed is None:
         return None
     scale = height / REF_HEIGHT
     bounds = placed[-1]
+    if style.get("warp") and any(style["warp"]):     # углы текста растянуты — берём описанный прямоугольник
+        bounds = warp_quad(bounds, style["warp"], scale).boundingRect().united(bounds)
     pad = 6 * scale + style.get("outline", 0) * scale
     if style.get("shadow"):
         pad += style.get("shadow_offset", 0) * scale + style.get("shadow_blur", 0) * scale * 2.6
@@ -428,6 +459,8 @@ class PaintCache:
         zoom = abs(painter.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
         zoom = round(max(0.05, min(2.0, zoom)), 6)         # картинка хранится в размере экрана, а не кадра 4K
         fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
+        if not fixed and (style.get("_post") or style.get("warp")):
+            return draw_subtitle(painter, text, style, width, height)     # перспектива: рисуем векторно, без картинки
         if fixed:
             key, bounds = (extra, width, height, zoom), QRectF()
         else:
@@ -486,6 +519,13 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         return paint_color_mask(p, style["mask"], width, height)
     if not text.strip():
         return QRectF()
+    post = post_transform(style)
+    if post is not None:                 # надпись едет за трекером: вся она проходит через его перспективу
+        p.save()
+        p.setTransform(post, True)
+        bounds = draw_subtitle(p, text, {k: v for k, v in style.items() if k != "_post"}, width, height)
+        p.restore()
+        return bounds
     opacity = max(0, min(100, style.get("opacity", 100)))
     if opacity < 100:
         # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью —
@@ -529,6 +569,9 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         p.translate(center)
         p.rotate(angle)
         p.translate(-center)
+    warp = warp_transform(bounds, style.get("warp"), scale)
+    if warp is not None:                        # перспектива: углы текста растянуты мышью
+        p.setTransform(warp, True)
 
     if style["box"]:
         pad_x = style.get("box_pad", 20) * scale
@@ -700,28 +743,58 @@ class SubtitleItem(QGraphicsItem):
         pad = 10 * self._unit()
         return self.text_rect.adjusted(-pad, -pad, pad, pad)
 
-    def _knob(self) -> QPointF:
-        frame = self._frame()
-        return QPointF(frame.center().x(), frame.top() - 42 * self._unit())
-
     def _rotation(self) -> QTransform:
         c = self.text_rect.center()
         return QTransform().translate(c.x(), c.y()).rotate(self._style().get("rotation", 0)).translate(-c.x(), -c.y())
 
+    def _post(self) -> QTransform:
+        return post_transform(self._style()) or QTransform()
+
+    def _view(self) -> QTransform:
+        """Из координат самой надписи — в кадр: её поворот, затем перспектива трекера."""
+        return self._rotation() * self._post()
+
+    def _warp(self) -> QTransform:
+        return warp_transform(self.text_rect, self._style().get("warp"), self._unit()) or QTransform()
+
+    def _pins(self) -> list[QPointF]:
+        """Четыре угла текста, которые тянут в режиме перспективы (в координатах надписи до поворота)."""
+        return list(warp_quad(self.text_rect, self._style().get("warp"), self._unit()))
+
+    def _local(self, pos: QPointF) -> QPointF:
+        inverse, ok = self._view().inverted()
+        return inverse.map(pos) if ok else pos
+
+    def _own(self, pos: QPointF) -> QPointF:
+        """Точка кадра → в координаты, где надпись стоит без трекера (там считаются сдвиг, размер и поворот)."""
+        inverse, ok = self._post().inverted()
+        return inverse.map(pos) if ok else pos
+
+    persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
+
     def _hit(self, pos: QPointF) -> str | None:
-        """Что под мышью: угол (размер), кружок (поворот) или сам текст (перенос)."""
+        """Что под мышью: угол (размер или перспектива), кружок (поворот) или сам текст (перенос)."""
         if self.text_rect.isEmpty():
             return None
-        inverse, ok = self._rotation().inverted()
-        local = inverse.map(pos) if ok else pos
+        local = self._local(pos)
         frame, grab = self._frame(), 16 * self._unit()
+        if self.persp_edit:
+            for i, pin in enumerate(self._pins()):
+                if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
+                    return f"c{i}"
+            return "move" if self._warp().map(QPolygonF(frame)).containsPoint(local, Qt.FillRule.OddEvenFill) else None
         knob = self._knob()
         if abs(local.x() - knob.x()) <= grab and abs(local.y() - knob.y()) <= grab:
             return "rotate"
-        for corner in (frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()):
+        for corner in self._warp().map(QPolygonF(frame)):
             if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
                 return "scale"
-        return "move" if frame.contains(local) else None
+        return "move" if self._warp().map(QPolygonF(frame)).containsPoint(local, Qt.FillRule.OddEvenFill) else None
+
+    def _knob(self) -> QPointF:
+        frame = self._frame()
+        top = self._warp().map(QPointF(frame.center().x(), frame.top()))
+        return QPointF(top.x(), top.y() - 42 * self._unit())
 
     def boundingRect(self) -> QRectF:
         return QRectF(0, 0, self.project.width, self.project.height)
@@ -732,9 +805,14 @@ class SubtitleItem(QGraphicsItem):
         if not self.text_rect.isEmpty():
             grab = 16 * self._unit()
             frame, knob = self._frame(), self._knob()
-            path.addRect(frame.adjusted(-grab, -grab, grab, grab))
-            path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, frame.top() - knob.y() + grab))
-            path = self._rotation().map(path)
+            quad = self._warp().map(QPolygonF(frame))
+            path.addPolygon(quad)
+            for corner in list(quad) + self._pins():
+                path.addRect(QRectF(corner.x() - grab, corner.y() - grab, grab * 2, grab * 2))
+            if not self.persp_edit:
+                path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, quad.boundingRect().top() - knob.y() + grab))
+            path.setFillRule(Qt.FillRule.WindingFill)
+            path = self._view().map(path)
         return path
 
     anim: tuple | None = None           # (мс от начала субтитра, его длительность) — для анимации появления и исчезновения
@@ -745,6 +823,8 @@ class SubtitleItem(QGraphicsItem):
         if not text and not self.text_rect.isEmpty():
             self.prepareGeometryChange()
             self.text_rect = QRectF()
+        if not text:
+            self.persp_edit = False
         self.update()
 
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
@@ -757,20 +837,32 @@ class SubtitleItem(QGraphicsItem):
         if rect != self.text_rect:
             self.prepareGeometryChange()
             self.text_rect = rect
-        if rect.isEmpty() or not (self._hover or self._mode):
+        if rect.isEmpty() or not (self._hover or self._mode or self.persp_edit):
             return
         unit = self._unit()
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setTransform(self._rotation(), True)
+        painter.setTransform(self._view(), True)
         frame, knob = self._frame(), self._knob()
+        quad = self._warp().map(QPolygonF(frame))
+        size = 7 * unit
+        if self.persp_edit:                     # перспектива: тонкая рамка и круглые оранжевые ручки на углах текста
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit, Qt.PenStyle.DashLine))
+            painter.drawPolygon(QPolygonF(self._pins()))
+            painter.setPen(QPen(QColor("#ffb347"), 2 * unit))
+            painter.setBrush(QColor("#ffffff"))
+            for pin in self._pins():
+                painter.drawEllipse(pin, size * 1.2, size * 1.2)
+            painter.restore()
+            return
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor("#5b8be0"), 2 * unit))
-        painter.drawRect(frame)
-        painter.drawLine(QPointF(frame.center().x(), frame.top()), knob)
+        painter.drawPolygon(quad)
+        top = self._warp().map(QPointF(frame.center().x(), frame.top()))
+        painter.drawLine(top, knob)
         painter.setBrush(QColor("#ffffff"))
-        size = 7 * unit
-        for corner in (frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()):
+        for corner in quad:
             painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
         painter.drawEllipse(knob, size * 1.2, size * 1.2)
         painter.restore()
@@ -790,6 +882,9 @@ class SubtitleItem(QGraphicsItem):
 
     def hoverMoveEvent(self, e) -> None:
         hit = self._hit(e.pos())
+        if hit and hit.startswith("c"):
+            self.setCursor(Qt.CursorShape.CrossCursor)
+            return
         self.setCursor({"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor}.get(
             hit, Qt.CursorShape.SizeAllCursor))
 
@@ -797,12 +892,30 @@ class SubtitleItem(QGraphicsItem):
         self._hover = False
         self.update()
 
+    def _toggle_persp(self, on: bool) -> None:
+        self.persp_edit = on
+        self.prepareGeometryChange()
+        self.update()
+
+    def _clear_persp(self) -> None:
+        if self.on_press:
+            self.on_press()
+        self.on_edit({"warp": [0.0] * 8})
+        if self.on_release:
+            self.on_release()
+        self.prepareGeometryChange()
+        self.update()
+
     def mousePressEvent(self, e) -> None:
+        if e.button() != Qt.MouseButton.LeftButton:
+            e.ignore()
+            return
         self._mode = self._hit(e.pos()) or "move"
         self._press = e.scenePos()
         style = self._style()
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
-                      "rotation": style.get("rotation", 0), "center": self.text_rect.center()}
+                      "rotation": style.get("rotation", 0), "center": self.text_rect.center(),
+                      "warp": list(style.get("warp") or [0.0] * 8)}
         if self.on_press:
             self.on_press()
         e.accept()
@@ -810,10 +923,19 @@ class SubtitleItem(QGraphicsItem):
     def mouseMoveEvent(self, e) -> None:
         if not self._mode or not self.on_edit:
             return
-        pos, o, unit = e.scenePos(), self._orig, self._unit()
+        o, unit = self._orig, self._unit()
+        pos, press = self._own(e.scenePos()), self._own(self._press)     # всё считаем там, где надпись без трекера
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        if self._mode == "move":
-            delta = pos - self._press
+        if self._mode.startswith("c"):          # угол перспективы: где он сейчас в координатах самой надписи
+            i = int(self._mode[1])
+            local = self._local(e.scenePos())
+            rect = self.text_rect
+            base = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())[i]
+            warp = list(o["warp"])
+            warp[2 * i], warp[2 * i + 1] = round((local.x() - base.x()) / unit, 2), round((local.y() - base.y()) / unit, 2)
+            self.on_edit({"warp": warp})
+        elif self._mode == "move":
+            delta = pos - press
             dx, dy = delta.x(), delta.y()
             if shift:                                   # с Shift — только по одной оси, той, куда тянут сильнее
                 dx, dy = (dx, 0.0) if abs(dx) >= abs(dy) else (0.0, dy)
@@ -821,12 +943,12 @@ class SubtitleItem(QGraphicsItem):
                           "margin": int(round(o["margin"] - dy / unit))})
         elif self._mode == "scale":
             c = o["center"]
-            before = math.hypot(self._press.x() - c.x(), self._press.y() - c.y()) or 1.0
+            before = math.hypot(press.x() - c.x(), press.y() - c.y()) or 1.0
             now = math.hypot(pos.x() - c.x(), pos.y() - c.y())
             self.on_edit({"size": int(max(8, min(300, round(o["size"] * now / before))))})
         else:
             c = o["center"]
-            start = math.degrees(math.atan2(self._press.y() - c.y(), self._press.x() - c.x()))
+            start = math.degrees(math.atan2(press.y() - c.y(), press.x() - c.x()))
             angle = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x()))
             value = (o["rotation"] + angle - start + 180) % 360 - 180
             if shift:                           # с Shift — шагами по 15°, как в графических редакторах

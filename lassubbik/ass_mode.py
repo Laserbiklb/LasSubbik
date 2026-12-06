@@ -15,9 +15,12 @@
 """
 from __future__ import annotations
 
+import math
 import re
 
-from .project import FrameGrid, Sub, ease
+import numpy as np
+
+from .project import FrameGrid, Sub, apply_h, ease, invert_h
 
 # ---------- поля и значения по умолчанию ----------
 STYLE_FORMAT = ("Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
@@ -39,13 +42,13 @@ DEFAULT_INFO = [("ScriptType", "v4.00+"), ("PlayResX", "1920"), ("PlayResY", "10
 # Свойства, которые можно выставить на панели и анимировать ключами. Тип: pos — пара (x, y), num — число,
 # color — «#rrggbb», opacity — непрозрачность в % (в ASS это \alpha).
 PROPS = {
-    "pos": "pos", "fs": "num", "fscx": "num", "fscy": "num", "fsp": "num",
+    "pos": "pos", "org": "pos", "fs": "num", "fscx": "num", "fscy": "num", "fsp": "num",
     "frz": "num", "frx": "num", "fry": "num", "fax": "num", "fay": "num",
     "bord": "num", "shad": "num", "blur": "num", "be": "num",
     "opacity": "opacity", "1c": "color", "3c": "color", "4c": "color",
 }
 PROP_NAMES = {
-    "pos": "Положение", "fs": "Размер шрифта", "fscx": "Масштаб по ширине, %", "fscy": "Масштаб по высоте, %",
+    "pos": "Положение", "org": "Центр поворота (\\org)", "fs": "Размер шрифта", "fscx": "Масштаб по ширине, %", "fscy": "Масштаб по высоте, %",
     "fsp": "Между буквами", "frz": "Поворот", "frx": "Наклон вперёд-назад (3D)", "fry": "Поворот вокруг вертикали (3D)",
     "fax": "Скос по горизонтали", "fay": "Скос по вертикали", "bord": "Обводка", "shad": "Тень", "blur": "Размытие краёв",
     "be": "Размытие краёв (мягкое)", "opacity": "Непрозрачность, %", "1c": "Цвет текста", "3c": "Цвет обводки",
@@ -217,8 +220,8 @@ def base_value(project, sub: Sub, prop: str):
     if prop in over:
         return over[prop]
     st = style_by_name(project, (sub.ass or {}).get("style", "Default"))
-    if prop == "pos":
-        return default_pos(project, sub)
+    if prop in ("pos", "org"):                         # без \org строка вращается вокруг своей точки привязки
+        return over.get("pos") or default_pos(project, sub)
     num = {"fs": "fontsize", "fscx": "scalex", "fscy": "scaley", "fsp": "spacing", "frz": "angle",
            "bord": "outline", "shad": "shadow"}
     if prop in num:
@@ -269,6 +272,8 @@ def _num(v: float) -> str:
 
 def tag(prop: str, value) -> str:
     kind = PROPS[prop]
+    if prop == "org":
+        return f"\\org({_num(value[0])},{_num(value[1])})"
     if kind == "pos":
         return f"\\pos({_num(value[0])},{_num(value[1])})"
     if kind == "opacity":
@@ -400,6 +405,8 @@ def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[
     if sub.attach and project.parent_delta(sub.attach, sub.start) is not None:
         return _attached_parts(project, sub, text, grid)
     keys, moving = key_values(project, sub)
+    if "org" in moving or ("pos" in moving and has_org(sub)):   # \org в ASS не анимируется — пишем по кадрам
+        return _attached_parts(project, sub, text, grid, attached=False)
     over = (sub.ass or {}).get("over", {})
     pos_moves = "pos" in moving
     if not keys or not moving:
@@ -468,14 +475,162 @@ def event_parts(project, sub: Sub, grid: FrameGrid | None = None) -> list[tuple[
     return out
 
 
-def attached_values(project, sub: Sub, rel: int, inverse: bool = False, values: dict | None = None) -> dict:
-    """Положение, поворот и масштаб строки с учётом трекера в момент rel (мс от начала строки).
+TRANSFORM = ("pos", "org", "frx", "fry", "frz", "fscx", "fscy")
+
+
+def has_org(sub: Sub) -> bool:
+    """Задан ли у строки свой центр поворота \\org (на панели или в ключах)."""
+    return "org" in (sub.ass or {}).get("over", {}) or any("org" in k for k in (sub.keys or []))
+
+
+def camera(project) -> float:
+    """Расстояние до «камеры» libass в единицах скрипта (312,5 пикселя видео — так считают libass и VSFilter)."""
+    _rx, ry = play_res(project)
+    return 312.5 * ry / max(1, project.height)
+
+
+def project_points(values: dict, pts, dist: float) -> np.ndarray:
+    """Куда libass ставит точки плоскости текста (u, v — от точки привязки при масштабе 100 %) с данными тегами."""
+    pts = np.asarray(pts, dtype=float)
+    px, py = values["pos"]
+    ox, oy = values.get("org") or values["pos"]
+    x1 = px + pts[:, 0] * float(values.get("fscx", 100)) / 100 - ox
+    y1 = py + pts[:, 1] * float(values.get("fscy", 100)) / 100 - oy
+    a, b, c = (math.radians(float(values.get(k, 0))) for k in ("frx", "fry", "frz"))
+    sx, cx, sy, cy, sz, cz = -math.sin(a), math.cos(a), math.sin(b), math.cos(b), -math.sin(c), math.cos(c)
+    x2, y2 = x1 * cz - y1 * sz, x1 * sz + y1 * cz
+    y3, z3 = y2 * cx, y2 * sx
+    x4, z4 = x2 * cy - z3 * sy, x2 * sy + z3 * cy
+    k = dist / np.maximum(z4 + dist, 1e-3)
+    return np.stack([ox + x4 * k, oy + y3 * k], axis=1)
+
+
+def _pack(v: dict) -> np.ndarray:
+    org = v.get("org") or v["pos"]
+    return np.array([v["pos"][0], v["pos"][1], org[0], org[1], float(v.get("frx", 0)), float(v.get("fry", 0)),
+                     float(v.get("frz", 0)), float(v.get("fscx", 100)), float(v.get("fscy", 100))])
+
+
+def _unpack(x) -> dict:
+    return {"pos": (round(float(x[0]), 2), round(float(x[1]), 2)), "org": (round(float(x[2]), 2), round(float(x[3]), 2)),
+            "frx": round(float(x[4]), 3), "fry": round(float(x[5]), 3), "frz": round(float(x[6]), 3),
+            "fscx": round(float(x[7]), 3), "fscy": round(float(x[8]), 3)}
+
+
+def fit_quad(project, pts, target, start: dict) -> dict:
+    """Теги \\pos, \\org, \\frx, \\fry, \\frz, \\fscx, \\fscy, при которых точки pts плоскости текста
+    встают в target (единицы скрипта). Подбор от start — меняется как можно меньше."""
+    dist = camera(project)
+    target = np.asarray(target, dtype=float)
+    x = _pack(start)
+    weights = np.array([1e-3, 1e-3, 1e-4, 1e-4, 1e-3, 1e-3, 1e-3, 1e-3, 1e-3])     # что охотнее менять
+    x0 = x.copy()
+    lam = 1e-2
+
+    def resid(v):
+        got = project_points(_unpack_raw(v), pts, dist)
+        return np.concatenate([(got - target).ravel(), (v - x0) * weights])
+
+    r = resid(x)
+    cost = float(r @ r)
+    steps = np.array([0.05, 0.05, 0.05, 0.05, 0.01, 0.01, 0.01, 0.01, 0.01])
+    for _ in range(60):
+        jac = np.empty((len(r), len(x)))
+        for i in range(len(x)):
+            d = np.zeros_like(x)
+            d[i] = steps[i]
+            jac[:, i] = (resid(x + d) - r) / steps[i]
+        a = jac.T @ jac
+        g = jac.T @ r
+        improved = False
+        for _try in range(8):
+            try:
+                dx = -np.linalg.solve(a + lam * np.diag(np.diag(a) + 1e-9), g)
+            except np.linalg.LinAlgError:
+                lam *= 10
+                continue
+            nx = x + dx
+            nx[7:9] = np.maximum(nx[7:9], 1.0)
+            nr = resid(nx)
+            nc = float(nr @ nr)
+            if nc < cost:
+                x, r, cost = nx, nr, nc
+                lam = max(1e-7, lam / 5)
+                improved = True
+                break
+            lam *= 10
+        if not improved or np.abs(dx).max() < 1e-5:
+            break
+    return _unpack(x)
+
+
+def _unpack_raw(x) -> dict:
+    return {"pos": (x[0], x[1]), "org": (x[2], x[3]), "frx": x[4], "fry": x[5], "frz": x[6], "fscx": x[7], "fscy": x[8]}
+
+
+_FIT_CACHE: dict = {}
+
+
+def _through(project, values: dict, h: list, guess: dict | None = None) -> dict:
+    """Строка с тегами values, пропущенная через перспективу h (пиксели кадра): новые теги."""
+    rx, ry = play_res(project)
+    kx, ky = project.width / rx, project.height / ry
+    size = max(20.0, float(values.get("fs", 0) or 0) * 0.5, 40.0)
+    pts = [(-size, -size), (size, -size), (size, size), (-size, size)]
+    src = project_points(values, pts, camera(project))
+    target = []
+    for x, y in src:
+        u, v = apply_h(h, x * kx, y * ky)
+        target.append((u / kx, v / ky))
+    key = (tuple(round(float(v), 3) for v in _pack(values)), tuple(round(v, 3) for q in target for v in q))
+    if key in _FIT_CACHE:
+        return dict(_FIT_CACHE[key])
+    start = guess or values
+    fitted = fit_quad(project, pts, target, {**values, **{k: start[k] for k in TRANSFORM if k in start}})
+    if len(_FIT_CACHE) > 20000:
+        _FIT_CACHE.clear()
+    _FIT_CACHE[key] = fitted
+    return dict(fitted)
+
+
+def _plain_line(sub: Sub, values: dict) -> bool:
+    """Строка без 3D и без своего \\org: трекер без перспективы двигает её простыми \\pos, \\frz и масштабом."""
+    return not has_org(sub) and not float(values.get("frx", 0) or 0) and not float(values.get("fry", 0) or 0)
+
+
+def _similar(h: list, project) -> bool:
+    rx, ry = play_res(project)
+    if abs(project.width / rx - project.height / ry) > 1e-6 or abs(h[6]) > 1e-9 or abs(h[7]) > 1e-9:
+        return False
+    return abs(h[0] - h[4]) < 1e-6 * max(1.0, abs(h[0])) and abs(h[1] + h[3]) < 1e-6 * max(1.0, abs(h[1]))
+
+
+def attached_values(project, sub: Sub, rel: int, inverse: bool = False, values: dict | None = None,
+                    guess: dict | None = None) -> dict:
+    """Положение, поворот, масштаб и перспектива строки с учётом трекера в момент rel (мс от начала строки).
     inverse=True — обратно: из того, что видно на кадре, в собственные значения строки."""
     if values is None:
-        values = {p: value_at(project, sub, rel, p) for p in ("pos", "frz", "fscx", "fscy")}
+        values = {p: value_at(project, sub, rel, p) for p in ("pos", "frz", "fscx", "fscy", "frx", "fry")
+                  + (("org",) if has_org(sub) else ())}
     delta = project.parent_delta(sub.attach, sub.start + rel)
     if delta is None:
         return values
+    h = delta[4]
+    if inverse:
+        own = {p: value_at(project, sub, rel, p) for p in TRANSFORM + ("fs",)}
+        shown = {**attached_values(project, sub, rel, values={k: own[k] for k in TRANSFORM}), **values}
+        if _plain_line(sub, own) and _similar(h, project) and "org" not in values:
+            return _simple(project, values, delta, True)
+        back = _through(project, {**own, **shown}, invert_h(h), guess=own)
+        return {k: back[k] for k in TRANSFORM}
+    full = {p: values.get(p, value_at(project, sub, rel, p)) for p in TRANSFORM + ("fs",)}
+    if _plain_line(sub, full) and _similar(h, project):
+        return {**values, **_simple(project, values, delta, False)}
+    out = _through(project, full, h, guess=guess)
+    return {**values, **out}
+
+
+def _simple(project, values: dict, delta, inverse: bool) -> dict:
     rx, ry = play_res(project)
     kx, ky = project.width / rx, project.height / ry
     out = dict(values)
@@ -491,18 +646,21 @@ def attached_values(project, sub: Sub, rel: int, inverse: bool = False, values: 
     return out
 
 
-def _attached_parts(project, sub: Sub, text: str, grid: FrameGrid | None) -> list[tuple[int, int, str]]:
-    """Строка прицеплена к трекеру: трекер движется как угодно — пишем строку по кадрам с точными значениями."""
+def _attached_parts(project, sub: Sub, text: str, grid: FrameGrid | None, attached: bool = True) -> list[tuple[int, int, str]]:
+    """Строка прицеплена к трекеру (или её \\org едет): пишем строку по кадрам с точными значениями."""
     grid = grid or FrameGrid(project.fps)
     n0, n1 = grid.frame(sub.start), grid.frame(sub.end)
     times = sorted({0, sub.duration} | {grid.time(n) - sub.start for n in range(n0, n1 + 1)
                                        if 0 < grid.time(n) - sub.start < sub.duration})
     _keys, moving = key_values(project, sub)
-    props = set(moving) | {"pos", "frz", "fscx", "fscy"}
+    props = set(moving) | {"pos", "frz", "fscx", "fscy"} | ({"org"} if has_org(sub) else set())
     out = []
+    guess = None
     for a, b in zip(times, times[1:]):
         values = {p: value_at(project, sub, a, p) for p in props}
-        values = attached_values(project, sub, a, values=values)
+        if attached:
+            values = attached_values(project, sub, a, values=values, guess=guess)
+            guess = values
         lead = _static_tags(project, sub, values) + _preset(sub, project, a, b - a, False, values["pos"])
         out.append((sub.start + a, sub.start + b, _with_lead(text, lead)))
     return out
@@ -699,6 +857,8 @@ def used_fonts(project) -> list[str]:
 def value_at(project, sub: Sub, rel: int, prop: str):
     """Значение свойства в момент rel (мс от начала строки) с учётом ключей и их плавности."""
     keys, _moving = key_values(project, sub)
+    if prop == "org" and not has_org(sub):              # \org не задан — центр поворота едет вместе с \pos
+        return value_at(project, sub, rel, "pos")
     if not keys or prop not in keys[0]:
         return base_value(project, sub, prop)
     if rel <= keys[0]["t"]:
@@ -730,8 +890,8 @@ def set_value(project, sub: Sub, rel: int, prop: str, value) -> None:
         sub.keys.sort(key=lambda k: k["t"])
     if prop not in {pp for k in sub.keys for pp in k}:        # свойство раньше не анимировалось — у всех ключей база
         base = base_value(project, sub, prop)
-        for k in sub.keys:
-            k[prop] = base
+        for k in sub.keys:                                   # центр поворота до сих пор ехал вместе с \pos
+            k[prop] = value_at(project, sub, k["t"], "pos") if prop == "org" else base
     key[prop] = value
 
 

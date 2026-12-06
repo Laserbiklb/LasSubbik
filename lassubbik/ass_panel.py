@@ -229,7 +229,7 @@ class AssPanel(QWidget):
         self._prop_row(g, r, "pos", pos_row)
         r += 1
         for prop, kind in PROPS.items():
-            if prop == "pos":
+            if prop in ("pos", "org"):            # центр поворота меняется мышью (перспектива), не на панели
                 continue
             if kind == "color":
                 btn = ColorButton(PROP_NAMES[prop], settings)

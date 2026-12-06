@@ -974,11 +974,19 @@ class MainWindow(QMainWindow):
     def _view_menu(self, screen_pos, scene_pos) -> None:
         t = self.transport.shown_t
         target = None
-        for item in reversed(self.sub_items):
-            if item.sub is not None and not self.project.is_locked(item.sub.id) \
-                    and item.text_rect.adjusted(-12, -12, 12, 12).contains(scene_pos):
+        ass = self.project.subs_mode == "ass"
+        if ass:
+            target = self.ass_layer.sub_at(scene_pos)
+        for item in ([] if ass else reversed(self.sub_items)):
+            if item.sub is not None and not self.project.is_locked(item.sub.id) and item._hit(scene_pos):
                 target = item.sub
                 break
+        if target is None and self.project.watermark_visible and not self.project.watermark["corners"] \
+                and self.wm_item._hit(scene_pos):              # водяной знак: только перспектива
+            menu = QMenu(self)
+            self._persp_actions(menu, self.wm_item)
+            menu.exec(screen_pos)
+            return
         if target is None:
             hit = self.draw_layer._hit(scene_pos) or self.mask_layer._hit(scene_pos)
             target = hit[0] if hit else None
@@ -986,9 +994,17 @@ class MainWindow(QMainWindow):
             return
         self.timeline.select(target.id)
         menu = QMenu(self)
-        if isinstance(target, Sub):
+        if isinstance(target, Sub) and ass:
+            menu.addAction("Изменить текст", lambda: self.edit_sub_text(None, target))
+            act = menu.addAction("Перспектива — тянуть углы")
+            act.setCheckable(True)
+            act.setChecked(self.ass_layer.persp_id == target.id)
+            act.toggled.connect(lambda on: self.ass_layer.set_persp(target.id if on else None))
+            menu.addAction("Убрать перспективу", lambda: self._ass_clear_persp(target))
+        elif isinstance(target, Sub):
             item = next(it for it in self.sub_items if it.sub is target)
             menu.addAction("Изменить текст", lambda: self.edit_sub_text(item))
+            self._persp_actions(menu, item)
         if isinstance(target, (Sub, Mask)):
             on_key = target.key_near(t, 60) is not None
             menu.addAction("Убрать ключ с этого кадра" if on_key else "◆ Ключ на этом кадре",
@@ -997,6 +1013,28 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Удалить", self.timeline.delete_selected)
         menu.exec(screen_pos)
+
+    def _persp_actions(self, menu: QMenu, item: SubtitleItem) -> None:
+        """Перспектива текста: включить ручки на углах или убрать искажение."""
+        act = menu.addAction("Перспектива — тянуть углы")
+        act.setCheckable(True)
+        act.setChecked(item.persp_edit)
+        act.toggled.connect(item._toggle_persp)
+        clear = menu.addAction("Убрать перспективу", item._clear_persp)
+        clear.setEnabled(bool(any(item._style().get("warp") or [])))
+        menu.addSeparator()
+
+    def _ass_clear_persp(self, sub: Sub) -> None:
+        """Режим ASS: строка снова плоская — без \\frx, \\fry и своего центра поворота."""
+        self._push_undo()
+        over = (sub.ass or {}).setdefault("over", {})
+        for prop in ("frx", "fry", "org"):
+            over.pop(prop, None)
+            for k in sub.keys or []:
+                k.pop(prop, None)
+        self.ass_layer.set_persp(None)
+        self.ass_layer.refresh()
+        self._project_changed()
 
     def _remove_key_here(self, target) -> None:
         self._push_undo()
@@ -1776,11 +1814,7 @@ class MainWindow(QMainWindow):
         if self.project.watermark["corners"]:           # в режиме «по углам» место выбирает программа
             values = {k: v for k, v in values.items() if k == "size"}
         wm = self.project.watermark
-        if wm.get("attach") and not wm["corners"]:
-            t = self.transport.shown_t
-            own = self.project.parent_style({**self.project.watermark_style(t), **values}, wm["attach"], t, inverse=True)
-            values = {k: own[k] for k in values}
-        wm["style"].update(values)
+        wm["style"].update(values)         # знак за трекером: значения уже пересчитаны в его собственные (это делает сам слой)
         self.wm_item.set_text(self.wm_item.text, self.project.watermark_style(self.transport.shown_t))
 
     def capture_cover(self) -> None:
@@ -1822,10 +1856,6 @@ class MainWindow(QMainWindow):
         if "offset_x" in values and "margin" in values:          # перенос: показываем центр кадра и цепляемся за него
             values = self._snap_text(item, dict(values))
         t = self.transport.shown_t
-        if sub is not None and sub.attach:      # текст едет за трекером: из того, что видно, — в его собственные значения
-            shown = {**self.project.style_at(sub, t), **values}
-            own = self.project.parent_style(shown, sub.attach, t, inverse=True)
-            values = {k: own[k] for k in values}
         if sub is not None and (sub.keys or self._recording):   # ключевые кадры (или запись): ставим ключ на этом кадре
             sub.set_key(t, self.project.style_for(sub), values)
             item.key_values = self._sub_values(sub, t)
@@ -1833,6 +1863,8 @@ class MainWindow(QMainWindow):
             return
         if sub is not None and sub.style is None:
             sub = self._split_twin(sub)
+        if sub is not None and sub.style is None and "warp" in values:     # перспектива — у одного текста, а не у всех
+            sub.style = dict(self.project.style)
         target = sub.style if sub is not None and sub.style is not None else self.project.style
         target.update(values)
         if sub is not None and sub.attach:
@@ -1844,8 +1876,9 @@ class MainWindow(QMainWindow):
         """Что добавить к стилю текста в момент t: ключевые кадры и движение трекера, к которому он прицеплен."""
         values = sub.values_at(t)
         if sub.attach:
-            style = self.project.style_at(sub, t)
-            values = {**values, **{k: style[k] for k in ("offset_x", "margin", "size", "rotation")}}
+            post = self.project.style_at(sub, t).get("_post")
+            if post:
+                values = {**values, "_post": post}
         return values or None
 
     def _record_changed(self, on: bool) -> None:
@@ -2336,8 +2369,13 @@ class MainWindow(QMainWindow):
         """Мышь на видео: перенос (\\pos), кружок — поворот (\\frz), уголок — масштаб (\\fscx, \\fscy)."""
         from . import ass_mode
         rel = self.transport.shown_t - sub.start
+        before = ass_mode.value_at(self.project, sub, rel, "pos")
         if sub.attach:                          # строка едет за трекером: обратно в её собственные значения
             values = ass_mode.attached_values(self.project, sub, rel, inverse=True, values=dict(values))
+        if "pos" in values and "org" not in values and ass_mode.has_org(sub):   # перенос: центр поворота едет с текстом
+            org = ass_mode.value_at(self.project, sub, rel, "org")
+            values = {**values, "org": (round(org[0] + values["pos"][0] - before[0], 2),
+                                        round(org[1] + values["pos"][1] - before[1], 2))}
         if self._recording and not sub.keys:    # запись ключей: первая правка превращает значения строки в ключ
             ass_mode.add_key(self.project, sub, rel)
         for prop, value in values.items():

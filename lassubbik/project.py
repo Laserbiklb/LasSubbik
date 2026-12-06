@@ -76,7 +76,10 @@ class Sub:
         else:
             a, b = next((x, y) for x, y in zip(keys, keys[1:]) if x["t"] <= rel <= y["t"])
         k = 0.0 if a is b else ease((rel - a["t"]) / max(1, b["t"] - a["t"]), a.get("ease"))
-        return {name: int(round(a[name] + (b[name] - a[name]) * k)) for name in KEY_PROPS}
+        out = {name: int(round(a[name] + (b[name] - a[name]) * k)) for name in KEY_PROPS}
+        if "warp" in a and "warp" in b:                 # перспектива (углы текста) тоже плавно переходит между ключами
+            out["warp"] = [round(x + (y - x) * k, 2) for x, y in zip(a["warp"], b["warp"])]
+        return out
 
     def key_near(self, t: int, tolerance: int = 25) -> dict | None:
         rel = t - self.start
@@ -93,6 +96,11 @@ class Sub:
             self.keys.sort(key=lambda k: k["t"])
         if values:
             key.update({name: int(v) for name, v in values.items() if name in KEY_PROPS})
+            if "warp" in values:
+                if any("warp" not in k for k in self.keys):     # перспектива раньше не анимировалась: у всех ключей база
+                    for k in self.keys:
+                        k.setdefault("warp", list(base.get("warp") or [0.0] * 8))
+                key["warp"] = [round(float(v), 2) for v in values["warp"]]
         return key
 
     def remove_key(self, t: int) -> bool:
@@ -234,6 +242,58 @@ def box_from_corners(corners: list) -> list:
     w, h = max(max(xs) - x0, 1e-4), max(max(ys) - y0, 1e-4)
     warp = [v for x, y in corners for v in ((x - x0) / w, (y - y0) / h)]
     return [x0 + w / 2, y0 + h / 2, w, h] + warp
+
+
+def quad_state(quad: list) -> tuple[float, float, float, float]:
+    """Центр четырёхугольника, угол его верхней стороны (°, по часовой) и её длина."""
+    cx = sum(p[0] for p in quad) / 4
+    cy = sum(p[1] for p in quad) / 4
+    (x0, y0), (x1, y1) = quad[0], quad[1]
+    return cx, cy, math.degrees(math.atan2(y1 - y0, x1 - x0)), max(1e-6, math.hypot(x1 - x0, y1 - y0))
+
+
+def _solve(a: list[list[float]], b: list[float]) -> list[float] | None:
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for c in range(n):
+        piv = max(range(c, n), key=lambda r: abs(m[r][c]))
+        if abs(m[piv][c]) < 1e-12:
+            return None
+        m[c], m[piv] = m[piv], m[c]
+        for r in range(n):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                for k in range(c, n + 1):
+                    m[r][k] -= f * m[c][k]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+IDENTITY_H = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+
+
+def homography(src: list, dst: list) -> list[float]:
+    """Перспективное преобразование (9 чисел по строкам), которое переводит четыре точки src в четыре точки dst."""
+    a, b = [], []
+    for (x, y), (u, v) in zip(src, dst):
+        a.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.append(u)
+        a.append([0, 0, 0, x, y, 1, -v * x, -v * y]); b.append(v)
+    h = _solve(a, b)
+    return IDENTITY_H[:] if h is None else h + [1.0]
+
+
+def apply_h(h: list, x: float, y: float) -> tuple[float, float]:
+    w = h[6] * x + h[7] * y + h[8]
+    w = w if abs(w) > 1e-9 else 1e-9
+    return (h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w
+
+
+def invert_h(h: list) -> list[float]:
+    a, b, c, d, e, f, g, k, i = h
+    inv = [e * i - f * k, c * k - b * i, b * f - c * e,
+           f * g - d * i, a * i - c * g, c * d - a * f,
+           d * k - e * g, b * g - a * k, a * e - b * d]
+    det = a * inv[0] + b * inv[3] + c * inv[6]
+    return [v / det for v in inv] if abs(det) > 1e-15 else IDENTITY_H[:]
 
 
 @dataclass
@@ -558,25 +618,26 @@ class Project:
     def trackers(self) -> list["Mask"]:
         return [m for t in self.tracks if t.kind == "masks" for m in t.clips if m.fill == "tracker"]
 
-    def tracker_state(self, tracker_id: str, t: int) -> tuple[float, float, float, float] | None:
-        """Трекер в момент t: точка (пиксели кадра), угол (°, по часовой) и размер. Вне его клипа — как на краю."""
+    def tracker_quad(self, tracker_id: str, t: int) -> list[tuple[float, float]] | None:
+        """Четыре угла трекера в момент t (пиксели кадра): левый верхний, правый верхний, правый нижний, левый нижний."""
         found = self.find(tracker_id)
         m = found[1] if found else None
         if not isinstance(m, Mask) or m.fill != "tracker":
             return None
-        t = max(m.start, min(m.end - 1, int(t)))
-        pts = [(x * self.width, y * self.height) for x, y in corners_of(m.box_at(t))]
-        cx = sum(p[0] for p in pts) / 4
-        cy = sum(p[1] for p in pts) / 4
-        (x0, y0), (x1, y1) = pts[0], pts[1]
-        return cx, cy, math.degrees(math.atan2(y1 - y0, x1 - x0)), max(1e-6, math.hypot(x1 - x0, y1 - y0))
+        t = max(m.start, min(m.end - 1, int(t)))         # вне клипа трекера — как на его краю
+        return [(x * self.width, y * self.height) for x, y in corners_of(m.box_at(t))]
+
+    def tracker_state(self, tracker_id: str, t: int) -> tuple[float, float, float, float] | None:
+        """Трекер в момент t: центр (пиксели), угол верхней стороны (°, по часовой) и её длина."""
+        quad = self.tracker_quad(tracker_id, t)
+        return None if quad is None else quad_state(quad)
 
     def attach_to(self, attach_owner, tracker_id: str, t: int) -> bool:
         """Прицепить объект к трекеру: запоминается, где трекер был сейчас — дальше объект повторяет его движение."""
-        state = self.tracker_state(tracker_id, t)
-        if state is None:
+        quad = self.tracker_quad(tracker_id, t)
+        if quad is None:
             return False
-        value = {"to": tracker_id, "ref": [round(v, 4) for v in state]}
+        value = {"to": tracker_id, "quad": [round(v, 3) for q in quad for v in q]}
         if isinstance(attach_owner, dict):
             attach_owner["attach"] = value
         else:
@@ -584,46 +645,38 @@ class Project:
         return True
 
     def parent_delta(self, attach: dict | None, t: int):
-        """Как трекер сдвинулся от момента прицепления: (точка тогда, точка сейчас, поворот °, во сколько раз вырос)."""
+        """Как трекер изменился от момента прицепления: (центр тогда, центр сейчас, поворот °, во сколько раз вырос,
+        перспектива — матрица 3×3, переводящая точку кадра «тогда» в точку «сейчас»)."""
         if not attach:
             return None
-        now = self.tracker_state(attach.get("to", ""), t)
+        now = self.tracker_quad(attach.get("to", ""), t)
         if now is None:
             return None
-        rx, ry, ra, rs = attach["ref"]
-        return (rx, ry), (now[0], now[1]), now[2] - ra, now[3] / max(1e-6, rs)
+        if "quad" in attach:
+            q = attach["quad"]
+            ref = [(q[0], q[1]), (q[2], q[3]), (q[4], q[5]), (q[6], q[7])]
+        else:                                          # старая запись: только центр, угол и размер
+            rx, ry, ra, rs = attach["ref"]
+            a = math.radians(ra)
+            ux, uy, vx, vy = math.cos(a) * rs / 2, math.sin(a) * rs / 2, -math.sin(a) * rs / 2, math.cos(a) * rs / 2
+            ref = [(rx - ux - vx, ry - uy - vy), (rx + ux - vx, ry + uy - vy), (rx + ux + vx, ry + uy + vy), (rx - ux + vx, ry - uy + vy)]
+        (px, py, pa, ps), (qx, qy, qa, qs) = quad_state(ref), quad_state(now)
+        return (px, py), (qx, qy), qa - pa, qs / max(1e-6, ps), homography(ref, now)
 
     @staticmethod
     def _move_point(x: float, y: float, delta, inverse: bool = False) -> tuple[float, float]:
-        (px, py), (qx, qy), da, ds = delta
-        a = math.radians(da)
-        if inverse:                                   # обратно: из того, что видно, — в собственные координаты объекта
-            dx, dy = (x - qx) / ds, (y - qy) / ds
-            c, s = math.cos(-a), math.sin(-a)
-            return px + dx * c - dy * s, py + dx * s + dy * c
-        dx, dy = x - px, y - py
-        c, s = math.cos(a), math.sin(a)
-        return qx + ds * (dx * c - dy * s), qy + ds * (dx * s + dy * c)
+        h = delta[4]
+        return apply_h(invert_h(h) if inverse else h, x, y)
 
-    def parent_style(self, style: dict, attach: dict | None, t: int, inverse: bool = False) -> dict:
-        """Стиль текста (субтитра или знака) с учётом трекера: точка привязки, размер и поворот."""
+    def parent_style(self, style: dict, attach: dict | None, t: int) -> dict:
+        """Стиль текста (субтитра или знака) с учётом трекера: вся надпись проходит через перспективу трекера."""
         delta = self.parent_delta(attach, t)
         if delta is None:
             return style
-        k = self.height / 1080.0
-        ax = self.width / 2 + float(style.get("offset_x", 0)) * k
-        ay = self.height - float(style.get("margin", 0)) * k
-        x, y = self._move_point(ax, ay, delta, inverse)
-        _p, _q, da, ds = delta
-        out = dict(style)
-        out["offset_x"] = round((x - self.width / 2) / k, 2)
-        out["margin"] = round((self.height - y) / k, 2)
-        out["size"] = round(float(style.get("size", 60)) * (1 / ds if inverse else ds), 2)
-        out["rotation"] = round(float(style.get("rotation", 0)) + (-da if inverse else da), 2)
-        return out
+        return {**style, "_post": [round(v, 9) for v in delta[4]]}
 
     def mask_box(self, mask: "Mask", t: int, inverse: bool = False, box: list | None = None) -> list:
-        """Рамка маски в момент t с учётом трекера (углы поворачиваются и растягиваются вместе с ним)."""
+        """Рамка маски в момент t с учётом трекера (углы едут, крутятся и сходятся в перспективе вместе с ним)."""
         box = list(box if box is not None else mask.box_at(t))
         delta = self.parent_delta(mask.attach, t)
         if delta is None:

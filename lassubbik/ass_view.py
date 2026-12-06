@@ -28,6 +28,7 @@ class AssLayer(QGraphicsItem):
         self._script_key = ""
         self._image: tuple | None = None                     # (ключ кадра, QImage, место на сцене)
         self._drag: dict | None = None
+        self.persp_id: str | None = None                     # строка в режиме перспективы: тянем четыре угла
         self.on_press = self.on_move = self.on_release = self.on_double = None
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setAcceptHoverEvents(True)
@@ -99,6 +100,21 @@ class AssLayer(QGraphicsItem):
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.drawImage(place, image)
             painter.restore()
+        state = self._persp_state()
+        if state is not None:                                   # перспектива: четыре угла текста, тянуть по одному
+            unit = self.project.height / 1080.0
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            from PySide6.QtGui import QPolygonF
+            painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(QPolygonF(state[3]))
+            painter.setPen(QPen(QColor("#ffb347"), 2 * unit))
+            painter.setBrush(QColor("#ffffff"))
+            for pin in state[3]:
+                painter.drawEllipse(pin, 8.4 * unit, 8.4 * unit)
+            painter.restore()
+            return
         box = self._box_of(self.selected_id)
         if box is not None and not box.isEmpty():
             painter.save()
@@ -120,6 +136,85 @@ class AssLayer(QGraphicsItem):
                 painter.setBrush(QColor("#5b8be0"))
                 painter.drawEllipse(anchor, size * 0.6, size * 0.6)
             painter.restore()
+
+    # ---------- перспектива ----------
+    def set_persp(self, sub_id: str | None) -> None:
+        self.persp_id = sub_id
+        if sub_id:
+            self.selected_id = sub_id
+        self.prepareGeometryChange()
+        self.update()
+
+    def _scale(self) -> tuple[float, float]:
+        rx, ry = ass_mode.play_res(self.project)
+        return self.project.width / rx, self.project.height / ry
+
+    def _flat_box(self, sub) -> tuple[float, float, float, float] | None:
+        """Где текст строки без поворотов и масштаба — относительно её \\pos, в единицах скрипта."""
+        import copy
+        meta = copy.deepcopy(sub.ass or {})
+        over = meta.setdefault("over", {})
+        rel = self.t - sub.start
+        pos = ass_mode.value_at(self.project, sub, rel, "pos")
+        for prop in ("frx", "fry", "frz", "fax", "fay", "org"):
+            over.pop(prop, None)
+        over.update({"pos": pos, "fscx": 100.0, "fscy": 100.0})
+        meta.pop("anim", None)
+        flat = copy.copy(sub)
+        flat.ass, flat.keys, flat.attach = meta, [], None
+        key = (flat.text, repr(sorted(meta.items(), key=lambda kv: kv[0])), repr(self.project.ass.get("styles") if self.project.ass else None))
+        cache = getattr(self, "_flat_cache", {})
+        if key in cache:
+            return cache[key]
+        probe = self._probe_renderer()
+        if probe is None:
+            return None
+        probe.set_script(ass_mode.build_script(self.project, [(0, flat)]))
+        w, h = self.project.width, self.project.height
+        res = probe.render(flat.start + flat.duration // 2, w, h, (w, h))
+        box = None
+        if res is not None:
+            arr, x, y = res
+            ys, xs = np.nonzero(arr[..., 3] > 8)
+            if len(xs):
+                kx, ky = self._scale()
+                box = ((x + xs.min()) / kx - pos[0], (y + ys.min()) / ky - pos[1],
+                       (x + xs.max() + 1) / kx - pos[0], (y + ys.max() + 1) / ky - pos[1])
+        if len(cache) > 64:
+            cache.clear()
+        cache[key] = box
+        self._flat_cache = cache
+        return box
+
+    def _persp_state(self):
+        """(строка, углы текста на плоскости, видимые значения тегов, углы на сцене) для строки в режиме перспективы."""
+        if not self.persp_id:
+            return None
+        found = self.project.find(self.persp_id)
+        sub = found[1] if found else None
+        if sub is None or sub.ass is None or not (sub.start <= self.t < sub.end):
+            return None
+        box = self._flat_box(sub)
+        if box is None:
+            return None
+        u0, v0, u1, v1 = box
+        plane = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        rel = self.t - sub.start
+        own = {p: ass_mode.value_at(self.project, sub, rel, p) for p in ass_mode.TRANSFORM + ("fs",)}
+        shown = {**own, **ass_mode.attached_values(self.project, sub, rel, values=dict(own))}
+        kx, ky = self._scale()
+        pts = ass_mode.project_points(shown, plane, ass_mode.camera(self.project))
+        return sub, plane, shown, [QPointF(x * kx, y * ky) for x, y in pts]
+
+    def _pin_at(self, pos: QPointF) -> int | None:
+        state = self._persp_state()
+        if state is None:
+            return None
+        reach = 16 * self.project.height / 1080.0
+        for i, pin in enumerate(state[3]):
+            if abs(pos.x() - pin.x()) <= reach and abs(pos.y() - pin.y()) <= reach:
+                return i
+        return None
 
     # ---------- где какая строка ----------
     def _probe_renderer(self) -> libass.AssRenderer | None:
@@ -171,9 +266,14 @@ class AssLayer(QGraphicsItem):
         path.setFillRule(Qt.FillRule.WindingFill)          # рамки строк и ручки перекрываются — без «дырок»
         if self.project.subs_mode != "ass":
             return path
+        state = self._persp_state()
+        if state is not None:
+            reach = 22 * self.project.height / 1080.0
+            for pin in state[3]:
+                path.addEllipse(pin, reach, reach)
         sub = self._selected_sub()
         box = self._box_of(sub.id) if sub else None
-        if box is not None:                                        # ручки тоже ловят мышь
+        if box is not None and state is None:                      # ручки тоже ловят мышь
             knob, corner = self._handles(box)
             reach = 22 * self.project.height / 1080.0
             path.addEllipse(knob, reach, reach)
@@ -229,7 +329,16 @@ class AssLayer(QGraphicsItem):
             self.setCursor(Qt.CursorShape.SizeAllCursor if self.sub_at(e.pos()) else Qt.CursorShape.ArrowCursor)
 
     def mousePressEvent(self, e) -> None:
-        handle = self._handle_at(e.pos())
+        pin = self._pin_at(e.pos())
+        if pin is not None:
+            sub, plane, shown, pins = self._persp_state()
+            self._drag = {"sub": sub, "mode": f"pin{pin}", "moved": False, "plane": plane, "shown": shown,
+                          "pins": [(p.x(), p.y()) for p in pins], "from": e.pos()}
+            if self.on_press:
+                self.on_press(sub)
+            e.accept()
+            return
+        handle = None if self.persp_id else self._handle_at(e.pos())
         sub = self._selected_sub() if handle else self.sub_at(e.pos())
         if sub is None:
             e.ignore()
@@ -249,6 +358,17 @@ class AssLayer(QGraphicsItem):
         if d is None:
             return
         d["moved"] = True
+        if d["mode"].startswith("pin"):                 # угол перспективы: подбираем теги, чтобы текст лёг в новый четырёхугольник
+            i = int(d["mode"][3:])
+            kx, ky = self._scale()
+            target = [(x / kx, y / ky) for x, y in d["pins"]]
+            target[i] = (e.pos().x() / kx, e.pos().y() / ky)
+            values = ass_mode.fit_quad(self.project, d["plane"], target, d["shown"])
+            d["shown"] = {**d["shown"], **values}
+            if self.on_move:
+                self.on_move(d["sub"], values)
+            self.prepareGeometryChange()
+            return
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         if d["mode"] == "rotate":
             a = d["anchor"]
