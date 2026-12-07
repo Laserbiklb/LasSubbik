@@ -576,8 +576,11 @@ class MainWindow(QMainWindow):
         left.addWidget(icon_button(self.act_marker, "marker", "Маркер на месте курсора (M)"))
         left.addStretch(1)
 
-        def tool_titles(compact: bool) -> None:      # узко — у инструментов остаются значки, название в подсказке
+        def tool_titles(compact: bool) -> None:      # у инструментов только значки, название — во всплывающей подсказке
+            compact = True
             for btn, text in labelled:
+                if not btn.toolTip():
+                    btn.setToolTip(text)
                 btn.setText("" if compact else " " + text)
                 btn.setMinimumWidth(0)
                 if not compact and btn.isCheckable():   # выбранная кнопка пишется жирным — место под жирный текст заранее
@@ -646,7 +649,8 @@ class MainWindow(QMainWindow):
             if row.stretch(0) == 1:              # середина ровно по центру: обоим краям нужна ширина большего из них
                 return 2 * max(l, r) + m + extra
             return l + m + r + extra
-        self._bar_squeeze = Squeeze(bar, [uncenter, hide(self.frame_info, frame_sep), tool_titles,
+        tool_titles(True)
+        self._bar_squeeze = Squeeze(bar, [hide(self.frame_info, frame_sep), uncenter,
                                           hide(volume_icon, self.volume, volume_sep)], lower_minimum=True, need=bar_need)
 
         bottom = self._bottom = QWidget()
