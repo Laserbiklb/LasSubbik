@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QMenu, QScrollBar, QWidget
 
@@ -22,6 +22,7 @@ HEADER_W = 140
 RULER_H = 26
 TRACK_H = 54              # обычная высота дорожки
 MIN_TRACK_H = 22          # ниже дорожки сами не ужимаются — дальше таймлайн прокручивается
+KEY_STRIP = 11            # полоска под ромбики ключей внизу клипа — подпись клипа над ней, не налезает
 MANUAL_MIN, MANUAL_MAX = 16, 240     # пределы, в которых дорожку можно растянуть мышью
 EDGE_GRAB = 4             # за сколько пикселей от нижнего края названия дорожки ловится растягивание
 EDGE_PX = 7
@@ -206,7 +207,7 @@ class Timeline(QWidget):
             return None
         ti, clip = hit
         rect = self.clip_rect(ti, clip)
-        if abs(y - (rect.bottom() - 7)) > 7 or not clip.keys:
+        if abs(y - (rect.bottom() - KEY_STRIP / 2)) > 7 or not clip.keys:
             return None
         key = min(clip.keys, key=lambda k: abs(self.x_of(clip.start + k["t"]) - x))
         return (ti, clip, key) if abs(self.x_of(clip.start + key["t"]) - x) <= 6 else None
@@ -382,7 +383,7 @@ class Timeline(QWidget):
                     rect = self.clip_rect(ti, clip)
                     a, b = pr["from"], pr["from"] + (pr["to"] - pr["from"]) * pr["frac"]
                     x0, x1 = sorted((self.x_of(a), self.x_of(b)))
-                    ky = rect.bottom() - 7
+                    ky = rect.bottom() - KEY_STRIP / 2
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor(255, 255, 255, 60))
                     p.drawRect(QRectF(x0, rect.bottom() - 3, max(1.0, x1 - x0), 2))
@@ -893,6 +894,22 @@ class Timeline(QWidget):
             }
         self.update()
 
+    def event(self, e) -> bool:
+        if e.type() == QEvent.Type.ToolTip:      # подсказка с названием клипа (на низкой дорожке подписи не видно)
+            from PySide6.QtWidgets import QToolTip
+            pos = e.pos()
+            hit = self.clip_at(pos.x(), pos.y()) if pos.x() > HEADER_W else None
+            if hit:
+                clip = hit[1]
+                name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name
+                keys = len(getattr(clip, "keys", []) or [])
+                QToolTip.showText(e.globalPos(), name + (f" · ключей: {keys}" if keys else ""), self)
+            else:
+                QToolTip.hideText()
+                e.ignore()
+            return True
+        return super().event(e)
+
     def mouseMoveEvent(self, e) -> None:
         before = self._snap_line
         self._mouse_move(e)
@@ -1308,28 +1325,37 @@ class Timeline(QWidget):
                 if track.kind == "audio":
                     self._draw_wave(p, clip, rect, w)
                     continue
-                if track.kind in ("masks", "subs"):  # ключевые кадры маски или текста — ромбики на клипе
+                keyed = track.kind in ("masks", "subs") and bool(clip.keys)
+                if keyed:                            # ключевые кадры — ромбики на своей полоске внизу клипа
+                    p.save()
+                    p.setClipRect(rect.adjusted(0, 0, 0, 0).intersected(QRectF(HEADER_W, 0, w - HEADER_W, h)))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(0, 0, 0, 70))
+                    p.drawRoundedRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP), 5, 5)
+                    p.drawRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP / 2))
+                    p.restore()
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor("#ffffff"))
                     drawn = -1e9
                     chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
                     for key in clip.keys:
-                        kx, ky = self.x_of(clip.start + key["t"]), rect.bottom() - 7
+                        kx, ky = self.x_of(clip.start + key["t"]), rect.bottom() - KEY_STRIP / 2
                         if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
                             p.setBrush(QColor("#ffd24a"))
-                            p.setPen(QPen(QColor("#1b1b20"), 1.5))
-                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 6), QPointF(kx + 6, ky), QPointF(kx, ky + 6), QPointF(kx - 6, ky)]))
+                            p.setPen(QPen(QColor("#1b1b20"), 1.2))
+                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 5), QPointF(kx + 5, ky), QPointF(kx, ky + 5), QPointF(kx - 5, ky)]))
                             p.setPen(Qt.PenStyle.NoPen)
                             p.setBrush(QColor("#ffffff"))
                             continue
                         if kx - drawn < 6:              # ключи на каждом кадре (форма от нейросети) сливаются в полосу
                             continue
                         drawn = kx
-                        if rect.left() - 4 <= kx <= rect.right() + 4:
-                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 4), QPointF(kx + 4, ky), QPointF(kx, ky + 4), QPointF(kx - 4, ky)]))
-                if rect.width() > 30:
+                        if rect.left() - 3 <= kx <= rect.right() + 3:
+                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 3.5), QPointF(kx + 3.5, ky), QPointF(kx, ky + 3.5), QPointF(kx - 3.5, ky)]))
+                text_room = rect.height() - (KEY_STRIP if keyed else 0)
+                if rect.width() > 30 and text_room >= fm.height() - 3:   # низкая дорожка: ромбики важнее, подпись — в подсказке
                     p.setPen(QColor("#f1f4fb"))
-                    text_rect = rect.adjusted(8, 0, -6, 0)
+                    text_rect = rect.adjusted(8, 0, -6, -(KEY_STRIP if keyed else 0))
                     left_visible = max(text_rect.left(), HEADER_W + 6.0)
                     text_rect.setLeft(min(left_visible, text_rect.right()))
                     name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name   # прицеплен к трекеру
