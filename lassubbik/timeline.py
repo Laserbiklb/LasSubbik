@@ -853,6 +853,7 @@ class Timeline(QWidget):
             return
         self._drag = {
             "mode": mode, "id": clip.id, "x": x, "y": y, "ti": ti, "dirty": False,
+            "had_clips": [t for t in self.project.tracks if t.clips],   # какие дорожки были не пустые — опустевшие уберём
             "start": clip.start, "src_in": getattr(clip, "src_in", None), "duration": clip.duration,
             "bounds": self.project.neighbours(ti, clip),
             "keys": [dict(k) for k in getattr(clip, "keys", [])],
@@ -1031,6 +1032,8 @@ class Timeline(QWidget):
             return
         if d and d.get("dirty") and d.get("new_track") and d["mode"] in ("move", "move_group"):
             self._to_new_tracks(list(d["starts"]) if d["mode"] == "move_group" else [d["id"]])
+        elif d and d.get("dirty") and d["mode"] == "move":
+            self._drop_emptied(d.get("had_clips", []))
         if d and d.get("dirty"):
             self.changed.emit()
         self.update()
@@ -1060,10 +1063,17 @@ class Timeline(QWidget):
                 new.clips.append(clip)
                 sources.append(track)
             new.sort()
-        for track in sources:
+        self._drop_emptied(sources)
+
+    def _drop_emptied(self, tracks) -> None:
+        """Дорожки, которые опустели после переноса клипа, убираются (кроме основных)."""
+        removed = False
+        for track in tracks:
             if not track.clips and track.name not in self.BASE_TRACKS and track in self.project.tracks:
                 self.project.tracks.remove(track)
-        self.sync_height()
+                removed = True
+        if removed:
+            self.sync_height()
 
     def leaveEvent(self, e) -> None:
         self._set_ghost(None)
