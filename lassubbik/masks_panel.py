@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import icon
-from .widgets import JumpSlider, Segmented, panel_header, plural, seg_box
+from .widgets import SlideGroup, JumpSlider, Segmented, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import EASINGS, Mask, Project, fmt_time, full_box, segment_key
 from .settings import Settings
@@ -101,6 +101,7 @@ class MasksPanel(QWidget):
             btn.clicked.connect(lambda _=False, s=shape: self.drawRequested.emit(s))
             self.draw_buttons[shape] = btn
         shapes = seg_box(*self.draw_buttons.values())
+        SlideGroup(shapes, self.draw_buttons.values())            # выбранная форма — плашка переезжает
         row.addWidget(shapes, 1)
         root.addLayout(row)
         self.set_drawing(None)
@@ -211,6 +212,7 @@ class MasksPanel(QWidget):
             self.mask_tabs[name] = (btn, page)
             grids[name] = g
         tabs.addStretch(1)
+        SlideGroup(tab_row, [b for b, _p in self.mask_tabs.values()], "line")   # полоска переезжает под выбранную вкладку
         grids["hard"].addWidget(self.hard_card, 0, 0, 1, 3)
         grid = grids["look"]
         self.fill = Segmented()

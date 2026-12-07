@@ -39,6 +39,8 @@ QPushButton::menu-indicator { image: none; width: 0; }
 #segButton { background: transparent; border: none; border-radius: 5px; padding: 3px 9px; color: #a3a3b0; }
 #segButton:hover { color: #ffffff; background: transparent; }
 #segButton:checked { background: #3d62a8; color: #ffffff; font-weight: 600; }
+#segButton[slid="true"]:checked { background: transparent; }
+#tabButton[slid="true"]:checked { border-bottom-color: transparent; }
 #segButton:disabled { color: #55555f; background: transparent; }
 #panelTitle { font-size: 11.5pt; font-weight: 600; color: #ffffff; }
 #panelCount { color: #8a8a97; }

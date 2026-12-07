@@ -195,6 +195,91 @@ class SlidePill(QWidget):
             p.drawRoundedRect(self._shown, 6, 6)
 
 
+class SlideGroup(QObject):
+    """Подсветка выбранной кнопки в группе переезжает к новой, а не перескакивает.
+
+    kind="pill" — плашка под кнопкой (переключатели «Курсор / Обрезка», «Объект / Плоскость / Форма»),
+    kind="line" — полоска под вкладкой («Шрифт · Обводка · …»). Рисуется самим контейнером под кнопками;
+    у самих кнопок выбранный фон или полоска становятся прозрачными (свойство slid в теме)."""
+
+    def __init__(self, container: QWidget, buttons, kind: str = "pill", colour: str = "") -> None:
+        super().__init__(container)
+        self.container, self.kind = container, kind
+        self.colour = QColor(colour or ("#3d62a8" if kind == "pill" else "#4a74c4"))
+        self.buttons = list(buttons)
+        self._from = QRectF()
+        self._shown = QRectF()
+        self._target: QWidget | None = None
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(200)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._step)
+        for btn in self.buttons:
+            btn.setProperty("slid", True)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.toggled.connect(lambda on, b=btn: on and self.select(b))
+            btn.installEventFilter(self)
+            if btn.isChecked():
+                self._target = btn
+        container.installEventFilter(self)
+
+    def _goal(self, btn: QWidget) -> QRectF:
+        g = QRectF(btn.geometry())
+        if self.kind == "line":
+            return QRectF(g.left(), self.container.height() - 2.0, g.width(), 2.0)
+        return g
+
+    def select(self, btn: QWidget) -> None:
+        first = self._target is None or not self.container.isVisible() or self._shown.isEmpty()
+        self._target = btn
+        if first:
+            self._anim.stop()
+            self._shown = self._goal(btn)
+            self.container.update()
+            return
+        self._from = QRectF(self._shown)
+        self._anim.stop()
+        self._anim.start()
+
+    def _step(self, k) -> None:
+        if self._target is None:
+            return
+        goal, start = self._goal(self._target), self._from
+        k = float(k)
+        self._shown = QRectF(start.left() + (goal.left() - start.left()) * k, start.top() + (goal.top() - start.top()) * k,
+                             start.width() + (goal.width() - start.width()) * k, start.height() + (goal.height() - start.height()) * k)
+        self.container.update()
+
+    def eventFilter(self, obj, e) -> bool:
+        if obj is not self.container:
+            if e.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+                self.container.update()          # кнопка сдвинулась или спряталась — подсветка за ней
+            return False
+        if e.type() != QEvent.Type.Paint:
+            return False
+        from PySide6.QtWidgets import QStyle, QStyleOption
+        p = QPainter(self.container)
+        opt = QStyleOption()
+        opt.initFrom(self.container)
+        self.container.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self.container)   # фон и рамка из темы
+        btn = self._target
+        if btn is not None and btn.isChecked() and btn.isVisible():
+            if self._anim.state() != QVariantAnimation.State.Running:
+                self._shown = self._goal(btn)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.colour)
+            if self.kind == "line":
+                p.drawRect(self._shown)
+            else:
+                p.drawRoundedRect(self._shown, 5, 5)
+        p.end()
+        return True
+
+
 class Segmented(QWidget):
     """Переключатель из двух-трёх вариантов: все видны сразу, выбор — один щелчок.
 
@@ -231,6 +316,14 @@ class Segmented(QWidget):
         self._row.addWidget(btn, 1)
         if len(self._data) == 1:
             btn.setChecked(True)
+        if getattr(self, "_slide", None) is None:
+            self._slide = SlideGroup(self, [])
+        self._slide.buttons.append(btn)          # выбор переезжает плашкой
+        btn.setProperty("slid", True)
+        btn.toggled.connect(lambda on, b=btn: on and self._slide.select(b))
+        btn.installEventFilter(self._slide)
+        if btn.isChecked():
+            self._slide.select(btn)
 
     def count(self) -> int:
         return len(self._data)

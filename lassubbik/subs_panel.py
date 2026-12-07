@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .widgets import FitScroll, JumpSlider, Section, panel_header, plural, seg_box
+from .widgets import SlideGroup, FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
 from .settings import Settings
@@ -576,6 +576,7 @@ class SubsPanel(QWidget):
         self.tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.tab_row.setLayout(tabs)
         tabs.setContentsMargins(0, 0, 0, 0)
+        SlideGroup(self.tab_row, self.tab_buttons.values(), "line")      # полоска переезжает под выбранную вкладку
         root.addWidget(self.tab_row)
         for section in self.sections.values():
             section.finish()

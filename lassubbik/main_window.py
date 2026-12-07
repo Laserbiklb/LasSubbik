@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import richtext
-from .widgets import FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
+from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
 from . import torch_cuda
@@ -556,6 +556,7 @@ class MainWindow(QMainWindow):
             tools_row.addWidget(btn)
             labelled.append((btn, text))
         left.addWidget(tools)
+        SlideGroup(tools, [b for b, _t in labelled])          # «Курсор / Обрезка»: плашка переезжает
         record = button(self.act_record, "recordButton")
         record.setText(" Запись ключей")
         record.setIcon(icon("record", "#e5484d", "#e5484d"))
