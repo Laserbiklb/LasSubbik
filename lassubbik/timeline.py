@@ -847,12 +847,12 @@ class Timeline(QWidget):
             elif rect.right() - x <= EDGE_PX:
                 mode = "trim_r"
         if in_group and mode == "move":         # несколько выделенных клипов двигаются вместе
-            self._drag = {"mode": "move_group", "id": clip.id, "x": x, "dirty": False, "start": clip.start,
+            self._drag = {"mode": "move_group", "id": clip.id, "x": x, "y": y, "dirty": False, "start": clip.start,
                           "starts": {cid: c.start for cid, (_ti, c) in group.items()}}
             self.update()
             return
         self._drag = {
-            "mode": mode, "id": clip.id, "x": x, "ti": ti, "dirty": False,
+            "mode": mode, "id": clip.id, "x": x, "y": y, "ti": ti, "dirty": False,
             "start": clip.start, "src_in": getattr(clip, "src_in", None), "duration": clip.duration,
             "bounds": self.project.neighbours(ti, clip),
             "keys": [dict(k) for k in getattr(clip, "keys", [])],
@@ -908,9 +908,15 @@ class Timeline(QWidget):
                 self.select(primary, keep_multi=True)
             self.update()
             return
+        if d["mode"] in ("move", "move_group"):
+            # клип утащили выше всех дорожек — отпустишь, и под него появится новая дорожка (синяя линия-вставка)
+            new_track = y < RULER_H
+            if new_track != d.get("new_track", False):
+                d["new_track"] = new_track
+                self.update()
         if d["mode"] == "move_group":
             if not d["dirty"]:
-                if abs(x - d["x"]) < 3:
+                if abs(x - d["x"]) < 3 and abs(y - d.get("y", y)) < 6:
                     return
                 d["dirty"] = True
                 self.aboutToChange.emit()
@@ -935,7 +941,7 @@ class Timeline(QWidget):
         ti, clip = found
         dt = int(round((x - d["x"]) / self.pps * 1000.0))
         if not d["dirty"]:
-            if abs(x - d["x"]) < 3:
+            if abs(x - d["x"]) < 3 and abs(y - d.get("y", y)) < 6:
                 return
             d["dirty"] = True
             self.aboutToChange.emit()
@@ -1023,9 +1029,41 @@ class Timeline(QWidget):
                 self._snap_line = None
             self.update()
             return
+        if d and d.get("dirty") and d.get("new_track") and d["mode"] in ("move", "move_group"):
+            self._to_new_tracks(list(d["starts"]) if d["mode"] == "move_group" else [d["id"]])
         if d and d.get("dirty"):
             self.changed.emit()
         self.update()
+
+    BASE_TRACKS = ("Видео 1", "Аудио 1", "Субтитры", "Маски")     # основные дорожки не удаляются, даже пустые
+
+    def _to_new_tracks(self, ids: list[str]) -> None:
+        """Клипы брошены выше всех дорожек: каждый вид — на свою новую дорожку (вверху своей группы).
+        Дорожки, которые после этого опустели, убираются (кроме основных)."""
+        moved: dict[str, list] = {}
+        sources = []
+        for cid in ids:
+            found = self.project.find(cid)
+            if not found:
+                continue
+            ti, clip = found
+            track = self.project.tracks[ti]
+            moved.setdefault(track.kind, []).append((track, clip))
+        for kind, items in moved.items():
+            new = self.project.add_track(kind)
+            if kind == "audio":                 # звук обычно добавляется вниз — а тут его тянули вверх
+                self.project.tracks.remove(new)
+                at = next((i for i, t in enumerate(self.project.tracks) if t.kind == "audio"), len(self.project.tracks))
+                self.project.tracks.insert(at, new)
+            for track, clip in items:
+                track.clips.remove(clip)
+                new.clips.append(clip)
+                sources.append(track)
+            new.sort()
+        for track in sources:
+            if not track.clips and track.name not in self.BASE_TRACKS and track in self.project.tracks:
+                self.project.tracks.remove(track)
+        self.sync_height()
 
     def leaveEvent(self, e) -> None:
         self._set_ghost(None)
@@ -1300,6 +1338,25 @@ class Timeline(QWidget):
 
     def _paint_overlay(self, p: QPainter, w: int, h: int) -> None:
         """То, что меняется постоянно: курсор времени, линии под мышью, рамка выделения."""
+        if self._drag and self._drag.get("new_track"):     # синяя линия там, где появится новая дорожка
+            ids = list(self._drag["starts"]) if self._drag["mode"] == "move_group" else [self._drag["id"]]
+            kinds = set()
+            for cid in ids:
+                found = self.project.find(cid)
+                if found:
+                    kinds.add(self.project.tracks[found[0]].kind)
+            heights = self.heights()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#4a8cff"))
+            for kind in kinds:
+                tracks = self.project.tracks
+                at = {"subs": 0,
+                      "draw": next((i for i, t in enumerate(tracks) if t.kind != "subs"), len(tracks)),
+                      "masks": next((i for i, t in enumerate(tracks) if t.kind not in ("subs", "draw")), len(tracks)),
+                      "audio": next((i for i, t in enumerate(tracks) if t.kind == "audio"), len(tracks))}.get(
+                    kind, next((i for i, t in enumerate(tracks) if t.kind == "video"), len(tracks)))
+                ly = max(RULER_H, RULER_H - self.vscroll + sum(heights[:at]))
+                p.drawRoundedRect(QRectF(HEADER_W, ly - 2, w - HEADER_W, 4), 2, 2)
         # линия разреза под мышью
         if self.tool == "razor" and self._hover_x is not None:
             p.setPen(QPen(QColor("#ffd166"), 1, Qt.PenStyle.DashLine))
