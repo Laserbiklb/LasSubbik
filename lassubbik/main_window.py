@@ -931,6 +931,7 @@ class MainWindow(QMainWindow):
         self._spell_updated()
 
     def _refresh_ui(self) -> None:
+        self.project.assign_numbers()            # одинаковых имён у клипов нет: «Трекер», «Трекер (1)»…
         if hasattr(self, "live_spell"):
             self.live_spell.ignore = {w.lower() for w in self.settings.spell_ignore}
             self.live_spell.request(self._spell_texts())
@@ -1395,6 +1396,8 @@ class MainWindow(QMainWindow):
         self._push_undo()
         twin = copy.deepcopy(target)
         twin.id = Clip("", 0, 0, 1, 1).id
+        if hasattr(twin, "num"):
+            twin.num = None                      # копии — свой номер к имени
         self.project.add_clip(self.project.track_for(kind, twin.start, twin.duration), twin)
         self._project_changed()
         self.timeline.select(twin.id)

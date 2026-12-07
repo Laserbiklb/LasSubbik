@@ -17,6 +17,17 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:8]
 
 
+def _build(cls, data: dict):
+    """Клип из сохранённого проекта; незнакомые поля (из более новой версии программы) пропускаются."""
+    known = cls.__dataclass_fields__
+    return cls(**{k: v for k, v in data.items() if k in known})
+
+
+def _num_suffix(clip) -> str:
+    """« (1)», « (2)»… — если у клипа есть номер к его нынешнему имени (как у папок в Windows)."""
+    return f" ({clip.num})" if clip.num and clip.num_base == clip.base_name else ""
+
+
 @dataclass
 class Clip:
     path: str            # исходный файл
@@ -26,14 +37,20 @@ class Clip:
     src_duration: int    # полная длина исходника, мс
     id: str = field(default_factory=_new_id)
     link: str = ""       # одинаковая метка у видеоклипа и его звука: они двигаются и режутся вместе
+    num: int | None = None   # номер к одинаковым именам: «a.mp4», «a.mp4 (1)», «a.mp4 (2)» (даётся при создании)
+    num_base: str = ""       # к какому имени относится номер
 
     @property
     def end(self) -> int:
         return self.start + self.duration
 
     @property
-    def name(self) -> str:
+    def base_name(self) -> str:
         return os.path.basename(self.path)
+
+    @property
+    def name(self) -> str:
+        return self.base_name + _num_suffix(self)
 
 
 @dataclass
@@ -350,14 +367,20 @@ class Mask:
     # подсказка слежению «Форма» на одном кадре: {"t": мс от начала маски, "box": [x0, y0, x1, y1],
     # "points": [[x, y, 1 — «это он» / 0 — «это не он»]]} — всё в долях кадра
     prompt: dict | None = None
+    num: int | None = None                                # номер к одинаковым именам: «Трекер», «Трекер (1)»…
+    num_base: str = ""
 
     @property
     def end(self) -> int:
         return self.start + self.duration
 
     @property
+    def base_name(self) -> str:
+        return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка", "tracker": "⌖ Трекер"}.get(self.fill, self.fill)
+
+    @property
     def name(self) -> str:
-        return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка", "tracker": "⌖ Трекер"}.get(self.fill, self.fill) + (" ◆" if self.keys else "")
+        return self.base_name + _num_suffix(self) + (" ◆" if self.keys else "")
 
     @property
     def warped(self) -> bool:
@@ -443,14 +466,18 @@ class Drawing:
     strokes: list = field(default_factory=list)
     id: str = field(default_factory=_new_id)
     attach: dict | None = None             # прицеплен к трекеру (см. Sub.attach)
+    num: int | None = None                 # номер к одинаковым именам: «Рисунок», «Рисунок (1)»…
+    num_base: str = ""
 
     @property
     def end(self) -> int:
         return self.start + self.duration
 
+    base_name = "Рисунок"
+
     @property
     def name(self) -> str:
-        return "Рисунок"
+        return self.base_name + _num_suffix(self)
 
 
 # водяной знак рисуется тем же кодом, что и субтитры, поэтому у него такой же набор настроек
@@ -532,7 +559,7 @@ class Project:
                     "comments": list(ass.get("comments", [])), "extra": str(ass.get("extra", ""))} if ass else None
         self.tracks = [
             Track(t["name"], t.get("kind", "video"),
-                  [{"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip)(**c) for c in t.get("clips", [])],
+                  [_build({"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip), c) for c in t.get("clips", [])],
                   hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)),
                   height=int(t["height"]) if t.get("height") else None)
             for t in d.get("tracks", [])
@@ -901,6 +928,32 @@ class Project:
     def sub_at(self, t: int) -> Sub | None:
         return next(iter(self.subs_at(t)), None)
 
+    def assign_numbers(self) -> None:
+        """Одинаковые имена не повторяются: новому клипу — свой номер, как у папок в Windows:
+        «Трекер», «Трекер (1)», «Трекер (2)». Номер даётся один раз и дальше не меняется; куски после разреза
+        оставляют имя целого. Если у маски сменили способ (Размытие → Трекер), номер берётся заново.
+        Субтитры не нумеруются — их и так видно по тексту."""
+        groups: dict[tuple, list] = {}
+        for ti, track in enumerate(self.tracks):
+            if track.kind == "subs":
+                continue
+            for clip in track.clips:
+                if not hasattr(clip, "num"):
+                    continue
+                kind = "video" if track.kind == "video" else track.kind
+                groups.setdefault((kind, clip.base_name), []).append((clip.start, ti, clip))
+        for (_kind, base), items in groups.items():
+            items.sort(key=lambda it: (it[0], it[1]))
+            used = {c.num or 0 for _s, _t, c in items if c.num is not None and c.num_base == base}
+            for _s, _t, clip in items:
+                if clip.num is not None and clip.num_base == base:
+                    continue
+                n = 0
+                while n in used:
+                    n += 1
+                clip.num, clip.num_base = n, base
+                used.add(n)
+
     def find(self, clip_id: str | None) -> tuple[int, Clip] | None:
         if clip_id is None:
             return None
@@ -1001,7 +1054,8 @@ class Project:
             clip.duration = left_len
             self.add_clip(ti, right)
             return right
-        right = Clip(clip.path, t, clip.src_in + left_len, clip.duration - left_len, clip.src_duration, link=clip.link)
+        right = Clip(clip.path, t, clip.src_in + left_len, clip.duration - left_len, clip.src_duration, link=clip.link,
+                     num=clip.num, num_base=clip.num_base)      # разрез не меняет имя
         clip.duration = left_len
         self.add_clip(ti, right)
         return right

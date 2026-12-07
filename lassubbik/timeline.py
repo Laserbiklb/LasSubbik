@@ -493,6 +493,8 @@ class Timeline(QWidget):
             prefer = origin if 0 <= origin < len(tracks) and tracks[origin].kind == kind else None
             ti = self.project.track_for(kind, start, data.duration, prefer)
             clip = replace(copy.deepcopy(data), id=_new_id(), start=start)      # копия не должна делить с оригиналом ключи и штрихи
+            if hasattr(clip, "num"):
+                clip.num = None                 # вставленная копия получит свой номер к имени
             if getattr(clip, "link", ""):
                 clip.link = links.setdefault(clip.link, _new_id())
             self.project.add_clip(ti, clip)
