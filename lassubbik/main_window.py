@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
@@ -579,6 +579,12 @@ class MainWindow(QMainWindow):
         def tool_titles(compact: bool) -> None:      # узко — у инструментов остаются значки, название в подсказке
             for btn, text in labelled:
                 btn.setText("" if compact else " " + text)
+                btn.setMinimumWidth(0)
+                if not compact and btn.isCheckable():   # выбранная кнопка пишется жирным — место под жирный текст заранее
+                    bold = QFont(btn.font())
+                    bold.setWeight(QFont.Weight.DemiBold)
+                    extra = QFontMetrics(bold).horizontalAdvance(btn.text()) - btn.fontMetrics().horizontalAdvance(btn.text())
+                    btn.setMinimumWidth(btn.sizeHint().width() + max(0, extra) + 2)
         # по центру — воспроизведение и шаг на кадр
         self._play_icons = (icon("play", "#ffffff", "#ffffff"), icon("pause", "#ffffff", "#ffffff"))
         self.play_btn = button(self.act_play, "playRound")
@@ -936,6 +942,14 @@ class MainWindow(QMainWindow):
         self.timecode.setText(f'<span style="font-size:11.5pt; color:#ffffff;">{fmt_time(t, millis=True)}</span>'
                               f'<span style="color:#6f6f7a;">&nbsp;/ {fmt_time(self.project.duration, millis=True)}</span>')
         self.frame_info.setText(f"кадр {self.transport.frame_index(t)}   ·   {self.project.fps:g} к/с")
+        grew = False
+        for label in (self.timecode, self.frame_info):   # текст стал длиннее (длинный ролик) — полоса заново решает, что сжать
+            need = label.sizeHint().width()
+            if label.isVisible() and need > label.minimumWidth():
+                label.setMinimumWidth(need + 4)
+                grew = True
+        if grew:
+            QTimer.singleShot(0, self._bar_squeeze.apply)
         self._show_sub_at(self.transport.shown_t)
 
     @property
