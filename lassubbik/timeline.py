@@ -680,12 +680,37 @@ class Timeline(QWidget):
         mods = e.modifiers()
         if mods & Qt.KeyboardModifier.ControlModifier:
             self.zoom_smooth(1.2 ** (delta / 120.0), e.position().x())
-        elif not mods & (Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier) and self.max_vscroll() > 0:
+        elif mods & Qt.KeyboardModifier.AltModifier:     # Alt+колёсико — все дорожки выше или ниже
+            self._zoom_heights(1.12 ** (delta / 120.0))
+        elif not mods & Qt.KeyboardModifier.ShiftModifier and self.max_vscroll() > 0:
             self.set_vscroll(self.vscroll - delta / 120.0 * TRACK_H)       # дорожек больше, чем помещается: листаем их
         else:
             base = self._scroll_goal if self._scroll_goal is not None else self.scroll
             self.scroll_smooth(base - delta / 120.0 * 90.0)
         e.accept()
+
+    def _zoom_heights(self, factor: float) -> None:
+        """Масштаб по вертикали: высота всех дорожек сразу. Сохраняется в проекте; серия прокруток — один шаг отмены."""
+        if not self.project.tracks:
+            return
+        if not getattr(self, "_vzoom_busy", False):
+            self._vzoom_busy = True
+            self.aboutToChange.emit()
+        heights = self.heights()
+        for track, h in zip(self.project.tracks, heights):
+            track.height = int(round(max(MANUAL_MIN, min(MANUAL_MAX, h * factor))))
+        self.set_vscroll(self.vscroll)
+        self.sync_height()
+        if not hasattr(self, "_vzoom_timer"):
+            self._vzoom_timer = QTimer(self)
+            self._vzoom_timer.setSingleShot(True)
+            self._vzoom_timer.setInterval(500)
+            self._vzoom_timer.timeout.connect(self._vzoom_done)
+        self._vzoom_timer.start()
+
+    def _vzoom_done(self) -> None:
+        self._vzoom_busy = False
+        self.changed.emit()
 
     # ---------- мышь ----------
     def _snap_group(self, group: dict, starts: dict, delta: int) -> int:
