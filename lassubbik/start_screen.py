@@ -141,13 +141,25 @@ class StartScreen(QWidget):
         if stamp == getattr(self, "_stamp", None):       # список не менялся — картинки заново не читаем
             return
         self._stamp = stamp
-        self.recent = []
+        old = list(getattr(self, "recent", []))
+        old_index = {e["path"]: i for i, e in enumerate(old)}
         for entry in recent[:MAX_RECENT]:
             path = entry["path"]
             pix = QPixmap(thumb_path(path)) if os.path.exists(thumb_path(path)) else QPixmap()
             self.recent.append({"path": path, "name": os.path.splitext(os.path.basename(path))[0],
                                 "when": when_text(entry.get("time", 0)), "pix": pix, "missing": not os.path.exists(path)})
+        # убранная карточка сжимается и гаснет, соседние переезжают на её место (и наоборот — при «Вернуть»)
+        now_paths = {e["path"] for e in self.recent}
+        gone = [(i, e) for i, e in enumerate(old) if e["path"] not in now_paths]
+        if old and self.isVisible() and len(gone) <= 1 and self.alpha >= 1:
+            self._gone = (gone[0][0], gone[0][1]) if gone else None
+            self._moved = {e["path"]: old_index.get(e["path"]) for e in self.recent}
+            self._shift_t0 = time.monotonic()
+            self.timer.setInterval(16)
         self.update()
+
+    def _shift(self) -> float:
+        return _ease((time.monotonic() - getattr(self, "_shift_t0", 0.0)) / 0.24)
 
     def set_recovery(self, text: str) -> None:
         self.recovery = text
@@ -157,7 +169,7 @@ class StartScreen(QWidget):
     def _tick(self) -> None:
         now = time.monotonic()
         dt, self._last = min(0.1, now - self._last), now
-        busy = now - self.t0 < 1.4
+        busy = now - self.t0 < 1.4 or now - getattr(self, "_shift_t0", 0.0) < 0.3
         if self.leaving:
             self.alpha -= dt / 0.28
             if self.alpha <= 0:
@@ -317,9 +329,32 @@ class StartScreen(QWidget):
             p.setFont(font(9.5))
             text = "Здесь появятся проекты, которые вы сохраните." if not self.recent else "Растяните окно, чтобы увидеть последние проекты."
             p.drawText(r["recent_title"].translated(0, dy + 30), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+        k = self._shift()
+        moved = getattr(self, "_moved", {}) if k < 1 else {}
         for i in range(count):
             dy = stage(4 + i)
-            self._card(p, i, r[f"card{i}"].translated(0, dy), font)
+            rect = r[f"card{i}"].translated(0, dy)
+            was = moved.get(self.recent[i]["path"]) if i < len(self.recent) else None
+            if was is not None and was != i and f"card{was}" in r:        # переезжает со старого места
+                a = r[f"card{was}"]
+                rect = QRectF(a.left() + (rect.left() - a.left()) * k, a.top() + (rect.top() - a.top()) * k, rect.width(), rect.height())
+            elif was is None and moved:                                    # вернулась — проявляется
+                p.setOpacity(self.alpha * k)
+            self._card(p, i, rect, font)
+        gone = getattr(self, "_gone", None)
+        if gone and k < 1 and f"card{gone[0]}" in r:                        # убранная — сжимается и гаснет
+            rect = r[f"card{gone[0]}"]
+            p.save()
+            p.setOpacity(self.alpha * (1 - k))
+            p.translate(rect.center())
+            p.scale(1 - 0.25 * k, 1 - 0.25 * k)
+            p.translate(-rect.center())
+            self.recent.append(gone[1])
+            try:
+                self._card(p, len(self.recent) - 1, rect, font)
+            finally:
+                self.recent.pop()
+            p.restore()
         p.end()
 
     def _arrow(self, p: QPainter, c: QPointF, color: QColor) -> None:

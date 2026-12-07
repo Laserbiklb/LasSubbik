@@ -14,10 +14,10 @@ import sys
 
 import numpy as np
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -232,6 +232,8 @@ class MainWindow(QMainWindow):
         hardware.adapters_known()                    # и список всех видеокарт (AMD, Intel) — тоже заранее, в стороне
         self.updateFound.connect(self._update_answer)
         self.tasks.progress.connect(self._track_progress)
+        self.tasks.done.connect(lambda title, secs: secs >= 3 and self._show_done(title))
+        self.downloads.done.connect(self._show_done)
         self.tasks.busyChanged.connect(self._track_stop)
         self._update_found = None                    # найденный, но ещё не установленный выпуск (для значка внизу)
         self._update_notified = ""                   # о какой версии уже было уведомление Windows
@@ -711,6 +713,13 @@ class MainWindow(QMainWindow):
         self.status_update.setToolTip("Вышла новая версия программы. Щелчок — что нового и обновить.")
         self.status_update.setVisible(False)
         self.status_update.clicked.connect(lambda: self._open_update())
+        self.status_done = QLabel()                  # «✓ Готово» после долгой задачи — короткая зелёная галочка
+        self.status_done.setObjectName("doneChip")
+        self.status_done.setVisible(False)
+        self._done_timer = QTimer(self)
+        self._done_timer.setSingleShot(True)
+        self._done_timer.timeout.connect(self.status_done.hide)
+        self.statusBar().addPermanentWidget(self.status_done)
         self.statusBar().addPermanentWidget(self.status_update)
         self.statusBar().addPermanentWidget(self.status_dl)
         self.statusBar().addPermanentWidget(self.status_bg)
@@ -785,6 +794,16 @@ class MainWindow(QMainWindow):
                 K.Key_Home: self.act_home, K.Key_End: self.act_end}.get(key)
 
     def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Show and isinstance(obj, QDialog) and obj.isWindow() \
+                and not obj.property("faded"):
+            obj.setProperty("faded", True)       # окна и вопросы проявляются за 0,15 с, а не выскакивают
+            obj.setWindowOpacity(0.0)
+            fade = QPropertyAnimation(obj, b"windowOpacity", obj)
+            fade.setDuration(150)
+            fade.setStartValue(0.0)
+            fade.setEndValue(1.0)
+            fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+            fade.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
         if obj is self._text_editor and self._text_editor is not None:
             if event.type() == QEvent.Type.KeyPress:
                 if event.key() == Qt.Key.Key_Escape:
@@ -2375,6 +2394,13 @@ class MainWindow(QMainWindow):
         # нейросеть, которая подхватывает быстрый объект, когда точки потерялись, — 0,7 МБ, качается один раз и сама
         self.downloads.run("Нейросеть слежения", prepare, [VIT], on_done=lambda _ok: self.models_box.refresh(),
                            then=("Запустить слежение", run_points))
+
+    def _show_done(self, title: str) -> None:
+        """Долгая задача или загрузка закончилась: зелёная галочка внизу на пару секунд."""
+        self.status_done.setText(f"✓ {title} — готово")
+        self.status_done.show()
+        fade_in(self.status_done, 200)
+        self._done_timer.start(3000)
 
     def _watch_track(self, mask_id: str, start: int, end: int) -> None:
         """Пока идёт слежение, на клипе маски по ходу встают ромбики — видно, докуда дошло."""

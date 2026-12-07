@@ -99,6 +99,55 @@ class FontBox(QFontComboBox):
 MARKUP = Qt.ItemDataRole.UserRole + 1
 
 
+class RowGlow(QWidget):
+    """Подсветка строк списка, которые только что появились или изменились: светлеют и гаснут за 1,2 с."""
+
+    def __init__(self, table) -> None:
+        super().__init__(table.viewport())
+        self.table = table
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.ids: set[str] = set()
+        self.t0 = 0.0
+        self.timer = QTimer(self)
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self._tick)
+        self.hide()
+
+    def start(self, ids) -> None:
+        import time
+        self.ids, self.t0 = set(ids), time.monotonic()
+        self.setGeometry(self.table.viewport().rect())
+        self.show()
+        self.raise_()
+        self.timer.start()
+
+    def _tick(self) -> None:
+        import time
+        if time.monotonic() - self.t0 > 1.2:
+            self.timer.stop()
+            self.hide()
+            return
+        self.setGeometry(self.table.viewport().rect())
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        import time
+        k = min(1.0, (time.monotonic() - self.t0) / 1.2)
+        alpha = int(90 * (1 - k) ** 2)
+        if alpha <= 0:
+            return
+        p = QPainter(self)
+        colour = QColor(120, 170, 255, alpha)
+        for row in range(self.table.rowCount()):
+            cell = self.table.item(row, 0)
+            if cell is None or cell.data(Qt.ItemDataRole.UserRole) not in self.ids:
+                continue
+            rect = self.table.visualRect(self.table.model().index(row, 0))
+            if rect.bottom() < 0 or rect.top() > self.height():
+                continue
+            p.fillRect(0, rect.top(), self.width(), rect.height(), colour)
+
+
 class RichDelegate(QStyledItemDelegate):
     """Текст реплики в списке — с курсивом, жирным и цветом слов; правка — тем же полем, что и на видео."""
 
@@ -290,6 +339,7 @@ class SubsPanel(QWidget):
         delegate.closeEditor.connect(lambda *_a: self._live_end())
         self.table.setItemDelegateForColumn(1, delegate)
         self._live_orig: dict[str, str] = {}   # id реплики → текст до начала правки (пока правка в списке открыта)
+        self._row_glow = RowGlow(self.table)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.table)
@@ -961,6 +1011,11 @@ class SubsPanel(QWidget):
         # на каждое движение ползунка заметно тормозила программу при сотнях реплик
         rows = [(sub.id, sub.start, sub.end, sub.text, sub.source, sub.style is not None) for sub in subs]
         old = getattr(self, "_rows", [])
+        if old and rows != old:                   # новые и изменённые строки (автосубтитры, перевод, отмена) коротко подсветятся
+            before = {r[0]: r[3] for r in old}
+            fresh = [r[0] for r in rows if (r[0] not in before or before[r[0]] != r[3]) and r[0] not in self._live_orig]
+            if fresh and len(fresh) <= 2000:
+                self._row_glow.start(fresh)
         if rows != old:
             self.table.setUpdatesEnabled(False)
             self.table.setRowCount(len(subs))

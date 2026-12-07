@@ -64,7 +64,12 @@ class ProgressOverlay(QWidget):
         self.set_progress(0, "")
         self.setGeometry(self.parentWidget().rect())
         self.raise_()
-        self.show()
+        if not self.isVisible():                 # затемнение проявляется за 0,15 с, а не выскакивает
+            from .widgets import fade_in
+            self.show()
+            fade_in(self, 150)
+        else:
+            self.show()
 
     def set_progress(self, percent: int, detail: str) -> None:
         percent = max(0, min(100, int(percent)))
@@ -191,6 +196,7 @@ class Downloads(QObject):
 
     changed = Signal()
     ready = Signal(str, str, object)          # заголовок, подпись действия, действие — скачалось, можно продолжать
+    done = Signal(str)                        # загрузка закончилась без ошибки
 
     def __init__(self, parent: QObject, on_error: Callable[[str, str], None]) -> None:
         super().__init__(parent)
@@ -244,6 +250,7 @@ class Downloads(QObject):
         th.progress.connect(self._progress)
 
         def finished_ok(result, on_done=on_done, then=then, title=title) -> None:
+            self.done.emit(title)
             if on_done:
                 on_done(result)
             if then:
