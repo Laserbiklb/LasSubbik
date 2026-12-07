@@ -367,6 +367,7 @@ class MainWindow(QMainWindow):
         self.act_snap.setToolTip("Магнит (S): курсор времени и края клипов цепляются за соседние клипы и маркеры")
         self.act_snap.setChecked(self.settings.snap)
         self.timeline.snap_on = self.settings.snap
+        self.timeline.touchpad = self.settings.touchpad
         self.act_split = a("Разрезать по курсору", lambda: self.timeline.split_at_playhead(), "Ctrl+B", "Ctrl+И")
         self.act_delete = a("Удалить клип", lambda: self.timeline.delete_selected())
         self.act_play = a("Воспроизведение", lambda: self.transport.toggle())
@@ -390,6 +391,7 @@ class MainWindow(QMainWindow):
         file_btn.setObjectName("flatButton")
         file_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         file_menu = QMenu(file_btn)
+        file_menu.setToolTipsVisible(True)       # у пунктов-переключателей подсказка, что они делают
         self.act_ass_mode = QAction("Субтитры в режиме ASS (libass)", self)
         self.act_ass_mode.setCheckable(True)
         self.act_ass_mode.setToolTip("Вкладка «Субтитры» работает с настоящим .ass: стили по имени, все теги, показ и рендер через libass. "
@@ -398,6 +400,12 @@ class MainWindow(QMainWindow):
         # меню по разделам — проект, настройки, помощь — с заметными полосками между ними
         # переключатели — без галочки слева (из-за неё всё меню уезжало вправо): «вкл» / «выкл» справа
         menu_ass, menu_bg, menu_save = QAction(file_menu), QAction(file_menu), QAction(file_menu)
+        menu_pad = QAction(file_menu)
+        menu_pad.setToolTip("Включите, если работаете с тачпада: свайп вверх-вниз листает дорожки, влево-вправо — время. "
+                            "Колесо мыши тогда листает только дорожки, время — Shift+колесо.")
+        menu_pad.triggered.connect(lambda: (setattr(self.settings, "touchpad", not self.settings.touchpad),
+                                            setattr(self.timeline, "touchpad", self.settings.touchpad),
+                                            self.settings.save()))
         menu_save.setToolTip("Включено: при закрытии программы или открытии другого проекта изменения сохраняются сами, без вопроса.")
         menu_save.triggered.connect(lambda: (setattr(self.settings, "always_save", not self.settings.always_save),
                                              self.settings.save()))
@@ -410,6 +418,7 @@ class MainWindow(QMainWindow):
             menu_ass.setText("Субтитры в режиме ASS (libass)\t" + ("вкл" if self.act_ass_mode.isChecked() else "выкл"))
             menu_bg.setText("Фоновый рендер\t" + ("вкл" if self.act_bg.isChecked() else "выкл"))
             menu_save.setText("Сохранять без вопроса\t" + ("вкл" if self.settings.always_save else "выкл"))
+            menu_pad.setText("Тачпад\t" + ("вкл" if self.settings.touchpad else "выкл"))
         file_menu.aboutToShow.connect(show_states)
         show_states()
         # где показывать сообщения внутри окна — четыре угла или посередине
@@ -421,7 +430,7 @@ class MainWindow(QMainWindow):
             act.setData(key)
         toast_menu.aboutToShow.connect(lambda: [a.setChecked(a.data() == self.settings.toast_pos) for a in toast_menu.actions()])
         groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
-                  (menu_ass, menu_bg, menu_save, toast_menu.menuAction()),
+                  (menu_ass, menu_bg, menu_save, menu_pad, toast_menu.menuAction()),
                   (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
         for n, acts in enumerate(groups):
             if n:

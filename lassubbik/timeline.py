@@ -94,6 +94,7 @@ class Timeline(QWidget):
         self._hover_x: int | None = None
         self._ghost_x: float | None = None    # «призрачный» курсор, который ходит за мышью
         # ---------- анимации ----------
+        self.touchpad = False                 # настройка «Тачпад»: свайп вверх-вниз — дорожки, вбок — время
         self._fx: list[dict] = []             # вспышки, появление/исчезание клипов, вспышка магнита
         self._known: dict[str, tuple] = {}    # клипы прошлого кадра: id → (прямоугольник, цвет) — заметить новые и удалённые
         self._progress: dict | None = None    # идёт слежение: {"id", "from", "to", "frac"} — ромбики по ходу
@@ -681,6 +682,17 @@ class Timeline(QWidget):
         if not delta:
             return
         mods = e.modifiers()
+        if self.touchpad and not mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                                         | Qt.KeyboardModifier.ShiftModifier):
+            # настройка «Тачпад»: вверх-вниз — дорожки, влево-вправо — время; ровно за пальцами, без доезда
+            dx, dy = e.angleDelta().x(), e.angleDelta().y()
+            self.stop_smooth()
+            if abs(dx) > abs(dy):
+                self.set_scroll(self.scroll - dx / 120.0 * 90.0)
+            elif self.max_vscroll() > 0:
+                self.set_vscroll(self.vscroll - dy / 120.0 * TRACK_H)
+            e.accept()
+            return
         if mods & Qt.KeyboardModifier.ControlModifier:
             self.zoom_smooth(1.2 ** (delta / 120.0), e.position().x())
         elif mods & Qt.KeyboardModifier.AltModifier:     # Alt+колёсико — все дорожки выше или ниже
