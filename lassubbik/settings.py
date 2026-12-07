@@ -44,6 +44,8 @@ class Settings:
         self.translate_with = ""              # чем переводить: chatgpt, deepl или offline (пусто — ещё не выбирали)
         self.translate_offline = ""           # какая нейросеть без интернета: hy-small, hy-big, gemma
         self.deepl_key = ""                   # ключ DeepL API
+        self.font_favorites: list[str] = []   # избранные шрифты — в начале списков шрифтов
+        self.task_history: dict = {}          # сколько шли задачи в прошлые разы — для оценки «осталось»
         self.groq_key = ""                    # ключ Groq: автосубтитры онлайн (бесплатный тариф)
         self.asr_where = "local"              # где распознавать автосубтитры: local — на компьютере, groq — онлайн
         self.recent: list[dict] = []          # последние проекты: [{"path": …, "time": …}], новые первыми
@@ -76,6 +78,8 @@ class Settings:
             self.translate_offline = str(data.get("translate_offline", ""))
             self.deepl_key = str(data.get("deepl_key", ""))
             self.groq_key = str(data.get("groq_key", ""))
+            self.font_favorites = [str(f) for f in data.get("font_favorites", [])] if isinstance(data.get("font_favorites"), list) else []
+            self.task_history = data.get("task_history", {}) if isinstance(data.get("task_history"), dict) else {}
             self.asr_where = data.get("asr_where", "local") if data.get("asr_where") in ("local", "groq") else "local"
             self.bg_render = bool(data.get("bg_render", True))
             self.always_save = bool(data.get("always_save", False))
@@ -92,7 +96,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)

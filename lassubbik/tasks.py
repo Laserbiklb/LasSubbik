@@ -131,6 +131,14 @@ class _TaskThread(QThread):
             self.error.emit(str(exc) or exc.__class__.__name__)
 
 
+def _left_text(seconds: float) -> str:
+    if seconds < 60:
+        return f"осталось ~{max(5, int(round(seconds / 5.0)) * 5)} с"
+    if seconds < 3600:
+        return f"осталось ~{int(round(seconds / 60.0))} мин"
+    return f"осталось ~{seconds / 3600:.1f} ч".replace(".", ",")
+
+
 class TaskRunner(QObject):
     """Выполняет задачи по одной. fn(report, *args), где report(percent, text)."""
 
@@ -144,7 +152,57 @@ class TaskRunner(QObject):
         self.on_error = on_error
         self.queue: deque = deque()
         self.thread: _TaskThread | None = None
+        self.history: dict = {}                  # прошлые запуски задач: {заголовок: {"warm", "rate", "total"}}
+        self.save_history: Callable[[], None] | None = None
+        self._eta = None                         # текущая задача: {"title", "began", "warm", "p0", "shown", "text"}
         overlay.cancelRequested.connect(self.cancel)
+
+    # ---------- «осталось примерно» ----------
+    def _progress(self, percent: int, text: str) -> None:
+        """Проценты задачи — в окно; если задача сама не пишет, сколько осталось, — дописываем оценку.
+        Оценка — по скорости этого запуска, а в начале, пока скорость неизвестна, — по прошлым разам."""
+        eta, now = self._eta, time.monotonic()
+        if eta is None or "осталось" in text:
+            self.overlay.set_progress(percent, text)
+            return
+        spent = now - eta["began"]
+        past = self.history.get(eta["title"], {})
+        if eta["warm"] is None and percent >= 1:  # подготовка (загрузка модели и т. п.) закончилась
+            eta["warm"], eta["p0"] = spent, percent
+        left = None
+        if eta["warm"] is not None and percent - eta["p0"] >= 3 and spent - eta["warm"] > 1.5:
+            rate = (spent - eta["warm"]) / (percent - eta["p0"])          # секунд на процент — в этот раз
+            if past.get("rate") and percent < 15:                          # пока мало данных — подмешиваем прошлые разы
+                k = (percent - eta["p0"]) / 15.0
+                rate = rate * k + past["rate"] * (1 - k)
+            left = rate * (100 - percent)
+        elif eta["warm"] is not None and past.get("rate"):   # своей скорости ещё нет — как в прошлый раз
+            left = past["rate"] * (100 - percent)
+        elif past.get("total") and spent > 0.5:              # ещё готовится — сколько шла вся задача в прошлый раз
+            left = past["total"] - spent if past["total"] > spent else None
+        if left is not None and (now - eta["shown"] > 1.0 or not eta["text"]):
+            eta["shown"] = now
+            eta["text"] = _left_text(left)
+        full = text + (f" · {eta['text']}" if eta["text"] and left is not None else "")
+        self.overlay.set_progress(percent, full)
+
+    def _learn(self, title: str, total: float) -> None:
+        """Запоминает, сколько шла задача: в следующий раз оценка «осталось» точнее с самого начала."""
+        eta = self._eta
+        if eta is None or eta["title"] != title or total < 3:
+            return
+        old = self.history.get(title, {})
+        new = {"total": total}
+        if eta["warm"] is not None and 100 - eta["p0"] > 5:
+            new["warm"] = eta["warm"]
+            new["rate"] = (total - eta["warm"]) / (100 - eta["p0"])
+        mixed = {k: (old[k] * 0.4 + v * 0.6 if k in old else v) for k, v in new.items()}
+        self.history[title] = {k: round(v, 3) for k, v in mixed.items()}
+        if self.save_history:
+            try:
+                self.save_history()
+            except OSError:
+                pass
 
     def cancel(self) -> None:
         self.queue.clear()
@@ -170,10 +228,12 @@ class TaskRunner(QObject):
         self.busyChanged.emit(True)
         th = _TaskThread(fn, args)
         self.thread = th
-        th.progress.connect(self.overlay.set_progress)
-        th.progress.connect(lambda p, _t: self.progress.emit(p))
         began = time.monotonic()
-        th.result.connect(lambda _r, t=title: self.done.emit(t, time.monotonic() - began))
+        self._eta = {"title": title, "began": began, "warm": None, "p0": 0, "shown": 0.0, "text": ""}
+        th.progress.connect(self._progress)
+        th.progress.connect(lambda p, _t: self.progress.emit(p))
+        th.result.connect(lambda _r, t=title: (self._learn(t, time.monotonic() - began),
+                                               self.done.emit(t, time.monotonic() - began)))
         if on_done:
             th.result.connect(on_done)
         th.error.connect(lambda msg, t=title: self.on_error(t, msg))

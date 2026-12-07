@@ -17,7 +17,7 @@ import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -227,16 +227,20 @@ class MainWindow(QMainWindow):
 
         self.overlay = ProgressOverlay(self)
         self.tasks = TaskRunner(self.overlay, self._task_failed)
+        self.tasks.history = self.settings.task_history       # «осталось примерно» с учётом прошлых запусков
+        self.tasks.save_history = self.settings.save
         from . import hardware
         hardware.gpu_known()                         # спрашиваем драйвер видеокарты заранее, в стороне — потом ответ уже есть
         hardware.adapters_known()                    # и список всех видеокарт (AMD, Intel) — тоже заранее, в стороне
         self.updateFound.connect(self._update_answer)
         self.tasks.progress.connect(self._track_progress)
-        self.tasks.done.connect(lambda title, secs: secs >= 3 and self._show_done(title))
-        self.downloads.done.connect(self._show_done)
+        self.tasks.done.connect(self._task_finished)
+        self.downloads.done.connect(lambda t: (self._show_done(t), self._away() and self._notify(
+            f"{APP_NAME}: {t} — скачано", "Щёлкните, чтобы открыть программу.")))
         self.tasks.busyChanged.connect(self._track_stop)
         self._update_found = None                    # найденный, но ещё не установленный выпуск (для значка внизу)
         self._update_notified = ""                   # о какой версии уже было уведомление Windows
+        self._tray_click = None
         QTimer.singleShot(5000, lambda: self.check_updates(when="start"))   # при каждом запуске — новая версия на GitHub?
         self._update_timer = QTimer(self)            # и каждый час, пока программа открыта
         self._update_timer.setInterval(3600_000)
@@ -819,6 +823,10 @@ class MainWindow(QMainWindow):
                 K.Key_Home: self.act_home, K.Key_End: self.act_end}.get(key)
 
     def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Show and isinstance(obj, QFontComboBox) and not obj.property("stars"):
+            obj.setProperty("stars", True)       # список шрифтов: звёздочки избранного, избранные в начале
+            from .font_favorites import install
+            install(obj, self.settings)
         if event.type() == QEvent.Type.Show and isinstance(obj, QDialog) and obj.isWindow() \
                 and not obj.property("faded"):
             obj.setProperty("faded", True)       # окна и вопросы проявляются за 0,15 с, а не выскакивают
@@ -1490,6 +1498,11 @@ class MainWindow(QMainWindow):
         try:
             if saved.get("w") and saved.get("h"):
                 self.resize(int(saved["w"]), int(saved["h"]))
+            if "x" in saved and "y" in saved:       # место окна — если тот монитор ещё есть, иначе Windows поставит само
+                from PySide6.QtCore import QPoint as _P
+                corner = _P(int(saved["x"]) + 40, int(saved["y"]) + 20)
+                if any(sc.availableGeometry().contains(corner) for sc in QApplication.screens()):
+                    self.move(int(saved["x"]), int(saved["y"]))
             if len(saved.get("upper", [])) == 2:
                 self._upper.setSizes([int(v) for v in saved["upper"]])
             if len(saved.get("split", [])) == 2:
@@ -1500,8 +1513,11 @@ class MainWindow(QMainWindow):
     def _remember_layout(self) -> None:
         if self._fullscreen:
             self.toggle_fullscreen(False)
-        size = self.normalGeometry().size() if self.isMaximized() else self.size()
+        normal = self.normalGeometry() if self.isMaximized() else self.geometry()
+        size = normal.size()
+        frame = self.frameGeometry() if not self.isMaximized() else normal
         self.settings.window = {"w": size.width(), "h": size.height(), "max": self.isMaximized(),
+                                "x": frame.x(), "y": frame.y(),
                                 "upper": self._upper.sizes(), "split": self._split.sizes()}
 
     # ---------- режимы работы ----------
@@ -1580,19 +1596,41 @@ class MainWindow(QMainWindow):
 
     def _notify_update(self, version: str) -> None:
         """Уведомление Windows «Вышла новая версия»; щелчок по нему открывает окно со списком изменений."""
+        self._notify(f"{APP_NAME}: вышла версия {version}", "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
+                     self._open_update)
+
+    def _notify(self, title: str, text: str, on_click=None, error: bool = False) -> None:
+        """Уведомление Windows; щелчок по нему — on_click (по умолчанию просто показать окно программы)."""
         from PySide6.QtWidgets import QSystemTrayIcon
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         if getattr(self, "_tray", None) is None:
             self._tray = QSystemTrayIcon(QApplication.windowIcon(), self)
             self._tray.setToolTip(APP_NAME)
-            self._tray.messageClicked.connect(self._open_update)
-            self._tray.activated.connect(lambda _r: self._open_update())
+            self._tray.messageClicked.connect(lambda: (self._tray_click or self._bring_front)())
+            self._tray.activated.connect(lambda _r: self._bring_front())
+        self._tray_click = on_click
         self._tray.show()
-        self._tray.showMessage(f"{APP_NAME}: вышла версия {version}",
-                               "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
-                               QSystemTrayIcon.MessageIcon.Information, 15000)
+        icon = QSystemTrayIcon.MessageIcon.Warning if error else QSystemTrayIcon.MessageIcon.Information
+        self._tray.showMessage(title, text, icon, 15000)
         QTimer.singleShot(60_000, self._tray.hide)       # значок в трее нужен только на время уведомления
+
+    def _bring_front(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _away(self) -> bool:
+        """Пользователь сейчас не смотрит на программу: окно свёрнуто или поверх другое окно."""
+        return self.isMinimized() or not self.isActiveWindow()
+
+    def _task_finished(self, title: str, seconds: float) -> None:
+        if seconds >= 3:
+            self._show_done(title)
+        if seconds >= 20 and self._away():       # долгая работа закончилась, а окно свёрнуто — скажем
+            minutes = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{seconds:.0f} с"
+            self._notify(f"{APP_NAME}: {title} — готово", f"Заняло {minutes}. Щёлкните, чтобы открыть программу.")
 
     def _open_update(self) -> None:
         if self._update_found is not None:
@@ -3128,6 +3166,10 @@ class MainWindow(QMainWindow):
         if not dialog.exec() or not dialog.action:
             return
         kind, what = dialog.action
+        if kind == "file":                       # свой шрифт из файла — уже подключён, просто применяем
+            apply(what)
+            self.statusBar().showMessage(f"Шрифт «{what}» подключён и применён.", 5000)
+            return
         fonts = [what] if kind == "apply" else what
 
         def done(count: int) -> None:
@@ -3736,6 +3778,8 @@ class MainWindow(QMainWindow):
             self.ass_layer.refresh()
 
     def _task_failed(self, title: str, message: str) -> None:
+        if self._away():                         # окно свёрнуто — об ошибке скажет и Windows
+            self._notify(f"{APP_NAME}: {title} — не получилось", message[:180], error=True)
         QMessageBox.warning(self, APP_NAME, f"{title}: не получилось.\n\n{message}")
 
     def closeEvent(self, e) -> None:

@@ -127,12 +127,17 @@ class FontCatalogDialog(QDialog):
         row = QHBoxLayout()
         self.all_btn = QPushButton()
         self.all_btn.clicked.connect(self._all)
+        from_file = QPushButton("Из файла…")
+        from_file.setToolTip("Подключить свой шрифт (.ttf или .otf) без установки в Windows: он скопируется в папку "
+                             "fonts программы и сразу применится")
+        from_file.clicked.connect(self._from_file)
         self.apply_btn = QPushButton("Применить")
         self.apply_btn.setObjectName("primaryButton")
         self.apply_btn.clicked.connect(self._apply)
         close = QPushButton("Закрыть")
         close.clicked.connect(self.reject)
         row.addWidget(self.all_btn)
+        row.addWidget(from_file)
         row.addStretch(1)
         row.addWidget(close)
         row.addWidget(self.apply_btn)
@@ -175,6 +180,30 @@ class FontCatalogDialog(QDialog):
         if font:
             self.action = ("apply", font)
             self.accept()
+
+    def _from_file(self) -> None:
+        """Свой шрифт из файла: копия в папку fonts — подключается только к программе, в Windows не ставится."""
+        import shutil
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        path, _f = QFileDialog.getOpenFileName(self, "Шрифт из файла", "", "Шрифты (*.ttf *.otf *.TTF *.OTF)")
+        if not path:
+            return
+        os.makedirs(FONTS_DIR, exist_ok=True)
+        target = os.path.join(FONTS_DIR, os.path.basename(path))
+        try:
+            if os.path.abspath(path) != os.path.abspath(target):
+                shutil.copyfile(path, target)
+        except OSError as exc:
+            QMessageBox.warning(self, "Шрифт из файла", f"Не получилось скопировать шрифт: {exc}")
+            return
+        font_id = QFontDatabase.addApplicationFont(target)
+        _loaded.add(target)
+        families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+        if not families:
+            QMessageBox.warning(self, "Шрифт из файла", "Этот файл не читается как шрифт.")
+            return
+        self.action = ("file", families[0])
+        self.accept()
 
     def _all(self) -> None:
         self.action = ("all", [FONTS[i] for i in self._visible()])
