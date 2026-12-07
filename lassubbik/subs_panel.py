@@ -254,6 +254,7 @@ class SubsPanel(QWidget):
     changed = Signal()
     subSelected = Signal(str)
     autoRequested = Signal()
+    autoWhereRequested = Signal(str)     # «local» / «groq» / «key» — меню у кнопки «Автосубтитры»
     translateRequested = Signal()
     spellRequested = Signal()
     readTextRequested = Signal()      # прочитать текст с кадра рамкой
@@ -314,7 +315,27 @@ class SubsPanel(QWidget):
         file_menu.addAction("Сохранить в .srt…", self.exportSrtRequested.emit)
         file_menu.addAction("Сохранить в .ass (с оформлением)…", self.exportAssRequested.emit)
         self.btn_file.setMenu(file_menu)
-        row.addWidget(self.btn_auto, 1)
+        # стрелка рядом: где распознавать — на этом компьютере или онлайн через Groq (бесплатно)
+        self.btn_auto_where = QPushButton("▾")
+        self.btn_auto_where.setObjectName("primaryButton")
+        self.btn_auto_where.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_auto_where.setFixedWidth(28)
+        self.btn_auto_where.setToolTip("Где распознавать речь: на этом компьютере или онлайн через Groq")
+        where_menu = QMenu(self.btn_auto_where)
+        self._where_acts = {}
+        for key, text in (("local", "На этом компьютере"), ("groq", "Онлайн — Groq (бесплатно, компьютер не нагружается)")):
+            act = where_menu.addAction(text, lambda k=key: self.autoWhereRequested.emit(k))
+            act.setCheckable(True)
+            self._where_acts[key] = act
+        where_menu.addSeparator()
+        where_menu.addAction("Ключ Groq…", lambda: self.autoWhereRequested.emit("key"))
+        where_menu.aboutToShow.connect(self.show_auto_where)
+        self.btn_auto_where.setMenu(where_menu)
+        auto_pair = QHBoxLayout()
+        auto_pair.setSpacing(2)
+        auto_pair.addWidget(self.btn_auto, 1)
+        auto_pair.addWidget(self.btn_auto_where)
+        row.addLayout(auto_pair, 1)
         row.addWidget(self.btn_translate, 1)
         row.addWidget(self.btn_file)
         root.addLayout(row)
@@ -1109,6 +1130,13 @@ class SubsPanel(QWidget):
         sub_id = self.selected_id()
         if not self._loading and sub_id:
             self.subSelected.emit(sub_id)
+
+    def show_auto_where(self) -> None:
+        where = self.settings.asr_where
+        for key, act in self._where_acts.items():
+            act.setChecked(key == where)
+        self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени — "
+                                 + ("онлайн через Groq" if where == "groq" else "на этом компьютере"))
 
     def _live_text(self, row: int, text: str) -> None:
         """Пока печатаешь в списке, текст на видео меняется сразу (без шага отмены — он будет один, по Enter)."""

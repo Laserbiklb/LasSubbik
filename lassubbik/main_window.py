@@ -262,6 +262,8 @@ class MainWindow(QMainWindow):
         self.subs_panel.changed.connect(self._project_changed)
         self.subs_panel.subSelected.connect(self._sub_selected)
         self.subs_panel.autoRequested.connect(self.auto_subs)
+        self.subs_panel.autoWhereRequested.connect(self._auto_where)
+        self.subs_panel.show_auto_where()
         self.subs_panel.translateRequested.connect(self.translate_subs)
         self.subs_panel.spellRequested.connect(self.check_spelling)
         # ошибки в репликах ищутся сами, пока вы работаете, и подчёркиваются в списке и в поле правки
@@ -2900,6 +2902,13 @@ class MainWindow(QMainWindow):
             return
         self.transport.pause()
         jobs = [(c.path, c.src_in, c.duration, c.start) for c in clips]
+        if self.settings.asr_where == "groq":     # онлайн: компьютер не нагружается, модели не нужны
+            if not self.settings.groq_key and not self._ask_groq_key():
+                return
+            from . import asr_online
+            self.tasks.run("Автосубтитры онлайн (Groq)", asr_online.transcribe, self.settings.groq_key, jobs,
+                           on_done=self._transcribed)
+            return
 
         def start() -> None:
             self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed)
@@ -2926,6 +2935,59 @@ class MainWindow(QMainWindow):
                 start()
 
         self._with_models([ASR, ALIGN, VAD], with_gpu, "Запустить автосубтитры")
+
+    def _auto_where(self, where: str) -> None:
+        """Меню у «Автосубтитров»: где распознавать, или ввести ключ Groq."""
+        if where == "key":
+            self._ask_groq_key()
+            return
+        if where == "groq" and not self.settings.groq_key and not self._ask_groq_key():
+            return
+        self.settings.asr_where = where
+        self.settings.save()
+        self.subs_panel.show_auto_where()
+        self.toast("Автосубтитры будут распознаваться онлайн через Groq." if where == "groq"
+                   else "Автосубтитры будут распознаваться на этом компьютере.")
+
+    def _ask_groq_key(self) -> bool:
+        """Окно для ключа Groq: где его взять и поле, куда вставить. True — ключ сохранён."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
+        from . import asr_online
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Ключ Groq")
+        col = QVBoxLayout(dialog)
+        col.setContentsMargins(18, 16, 18, 14)
+        col.setSpacing(10)
+        info = QLabel("Groq распознаёт речь у себя на сервере — компьютер не нагружается. Бесплатно и без срока: "
+                      "до 2 часов звука в час и 8 часов в сутки.<br><br>"
+                      f"1. Зайдите на <a href='{asr_online.KEY_PAGE}'>console.groq.com/keys</a> (вход через Google)."
+                      "<br>2. Нажмите «Create API Key» и скопируйте ключ.<br>3. Вставьте его сюда.")
+        info.setWordWrap(True)
+        info.setOpenExternalLinks(True)
+        info.setTextFormat(Qt.TextFormat.RichText)
+        col.addWidget(info)
+        field = QLineEdit(self.settings.groq_key)
+        field.setPlaceholderText("gsk_…")
+        field.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        col.addWidget(field)
+        note = QLabel("Звук роликов уходит на серверы Groq. Ключ хранится только в настройках программы на этом компьютере.")
+        note.setObjectName("progressDetail")
+        note.setWordWrap(True)
+        col.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        col.addWidget(buttons)
+        dialog.resize(480, 0)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not field.text().strip():
+            return False
+        self.settings.groq_key = field.text().strip()
+        self.settings.asr_where = "groq"
+        self.settings.save()
+        self.subs_panel.show_auto_where()
+        return True
 
     def _transcribed(self, result: dict) -> None:
         cues = result["cues"]
