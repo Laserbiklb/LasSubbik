@@ -1,7 +1,9 @@
 """Маски в окне просмотра: показ заплаток, рамка с ручками для правки и рисование новых масок."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+import time
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsItem
 
@@ -24,6 +26,11 @@ class MaskLayer(QGraphicsItem):
         self._hover_id: str | None = None
         self._drag: dict | None = None
         self.setZValue(50)                                  # над видео, под субтитрами
+        self._ants = 0.0                                    # сдвиг пунктира выбранной маски — «бегущие муравьи»
+        self._reveal: tuple[str, float] | None = None       # (id, время) — контур «рисуется» после «Проверить на кадре»
+        self._timer = QTimer()
+        self._timer.setInterval(60)
+        self._timer.timeout.connect(self._tick)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setAcceptHoverEvents(True)
 
@@ -56,7 +63,33 @@ class MaskLayer(QGraphicsItem):
     def set_state(self, active: list[tuple[Mask, list]], patches: list[tuple[QImage, list]], selected: str | None) -> None:
         self.prepareGeometryChange()
         self.active, self.patches, self.selected = active, patches, selected
+        self._run_timer()
         self.update()
+
+    def reveal(self, mask_id: str) -> None:
+        """Контур этой маски обводится за 0,3 с, как будто его рисуют."""
+        self._reveal = (mask_id, time.monotonic())
+        self._timer.setInterval(16)
+        self._run_timer()
+
+    def _run_timer(self) -> None:
+        shown = any(m.id == self.selected for m, _b in self.active)
+        if shown or self._reveal:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _tick(self) -> None:
+        self._ants = (self._ants + 0.6) % 1000.0             # пунктир медленно бежит
+        if self._reveal and time.monotonic() - self._reveal[1] > 0.35:
+            self._reveal = None
+            self._timer.setInterval(60)
+        self._run_timer()
+        for mask, box in self.active:                       # перерисовываем только место выбранной маски
+            if mask.id == self.selected or (self._reveal and mask.id == self._reveal[0]):
+                g = self._grab() * 2
+                self.update(self._rect(box).adjusted(-g, -g, g, g))
 
     def _hit(self, pos: QPointF):
         """Маска под мышью и что именно схвачено: 'move' или угол 'tl' / 'tr' / 'bl' / 'br'."""
@@ -98,9 +131,25 @@ class MaskLayer(QGraphicsItem):
             warp = warp_of(box)
             path = shape_path(mask, rect, warp, poly_of(box))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(0, 0, 0, 150), 3 * unit))
+            shadow = QPen(QColor(0, 0, 0, 150), 3 * unit)
+            if self._reveal and self._reveal[0] == mask.id:
+                k = 1 - (1 - min(1.0, (time.monotonic() - self._reveal[1]) / 0.3)) ** 2
+                length = max(1.0, path.length() / max(1e-6, shadow.widthF()))
+                shadow.setStyle(Qt.PenStyle.CustomDashLine)
+                shadow.setDashPattern([max(0.01, length * k), length + 10])
+            painter.setPen(shadow)
             painter.drawPath(path)
-            painter.setPen(QPen(QColor("#ffb347" if chosen else "#ffffff"), 1.5 * unit, Qt.PenStyle.DashLine))
+            pen = QPen(QColor("#ffb347" if chosen else "#ffffff"), 1.5 * unit, Qt.PenStyle.DashLine)
+            if chosen:
+                pen.setDashOffset(-self._ants)             # «бегущие муравьи»: выбранную видно на любом кадре
+            if self._reveal and self._reveal[0] == mask.id:     # контур обводится, как будто его рисуют
+                k = min(1.0, (time.monotonic() - self._reveal[1]) / 0.3)
+                k = 1 - (1 - k) ** 2
+                length = max(1.0, path.length() / max(1e-6, pen.widthF()))
+                pen.setStyle(Qt.PenStyle.CustomDashLine)
+                pen.setDashPattern([max(0.01, length * k), length + 10])
+                pen.setDashOffset(0)
+            painter.setPen(pen)
             painter.drawPath(path)
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))

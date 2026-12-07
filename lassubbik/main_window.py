@@ -231,6 +231,8 @@ class MainWindow(QMainWindow):
         hardware.gpu_known()                         # спрашиваем драйвер видеокарты заранее, в стороне — потом ответ уже есть
         hardware.adapters_known()                    # и список всех видеокарт (AMD, Intel) — тоже заранее, в стороне
         self.updateFound.connect(self._update_answer)
+        self.tasks.progress.connect(self._track_progress)
+        self.tasks.busyChanged.connect(self._track_stop)
         self._update_found = None                    # найденный, но ещё не установленный выпуск (для значка внизу)
         self._update_notified = ""                   # о какой версии уже было уведомление Windows
         QTimer.singleShot(5000, lambda: self.check_updates(when="start"))   # при каждом запуске — новая версия на GitHub?
@@ -2297,6 +2299,7 @@ class MainWindow(QMainWindow):
                 mask.box = [float(v) for v in shaped]
             self._project_changed()
             self.masks_panel.reload()
+            self.mask_layer.reveal(mask.id)          # найденный контур обводится, как будто его рисуют
             self.toast("Так обведётся на этом кадре. Если не то — добавьте точек и проверьте ещё раз, "
                        "если то — «Следить вперёд» или «назад».")
 
@@ -2336,6 +2339,7 @@ class MainWindow(QMainWindow):
                 self.masks_panel.show_points(False)
 
             def run() -> None:
+                self._watch_track(mask.id, t, t_from if backward else t_to)
                 self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward, hints,
                                on_done=lambda result: self._tracked(job, result))
 
@@ -2362,6 +2366,7 @@ class MainWindow(QMainWindow):
             self._with_models([SAM2V], with_gpu, "Запустить слежение")
             return
         def run_points() -> None:
+            self._watch_track(mask.id, t, t_from if backward else t_to)
             self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
                            on_done=lambda result: self._tracked(job, result))
         if mode == "plane" or VIT.ready:
@@ -2370,6 +2375,21 @@ class MainWindow(QMainWindow):
         # нейросеть, которая подхватывает быстрый объект, когда точки потерялись, — 0,7 МБ, качается один раз и сама
         self.downloads.run("Нейросеть слежения", prepare, [VIT], on_done=lambda _ok: self.models_box.refresh(),
                            then=("Запустить слежение", run_points))
+
+    def _watch_track(self, mask_id: str, start: int, end: int) -> None:
+        """Пока идёт слежение, на клипе маски по ходу встают ромбики — видно, докуда дошло."""
+        self._track_watch = (mask_id, start, end)
+        self.timeline.set_progress(mask_id, start, end, 0.0)
+
+    def _track_progress(self, percent: int) -> None:
+        watch = getattr(self, "_track_watch", None)
+        if watch:
+            self.timeline.set_progress(watch[0], watch[1], watch[2], percent / 100.0)
+
+    def _track_stop(self, busy: bool) -> None:
+        if not busy and getattr(self, "_track_watch", None):
+            self._track_watch = None
+            self.timeline.set_progress(None)
 
     def _tracked(self, job: dict, result: dict) -> None:
         found = self.project.find(job["mask"])
@@ -2739,10 +2759,33 @@ class MainWindow(QMainWindow):
             return
         self.transport.pause()
         target.append(current)
-        self.project.restore(source.pop())
+        restored = source.pop()
+        self.project.restore(restored)
         self.timeline.select(None)
         self.timeline.selected_marker = None
         self._project_changed()
+        self._flash_changes(current, restored)
+
+    def _flash_changes(self, before: str, after: str) -> None:
+        """После отмены или возврата то, что изменилось, коротко вспыхивает — на таймлайне и на видео."""
+        def clips(snap: str) -> dict[str, str]:
+            try:
+                data = json.loads(snap)
+            except ValueError:
+                return {}
+            return {c.get("id"): json.dumps(c, sort_keys=True) for t in data.get("tracks", []) for c in t.get("clips", [])}
+        old, new = clips(before), clips(after)
+        changed = [cid for cid, text in new.items() if old.get(cid) != text]
+        self.timeline.flash(changed)
+        ids, shapes = set(changed), []
+        for item in self.sub_items:              # тексты на видео
+            sub = getattr(item, "sub", None)
+            if sub is not None and sub.id in ids and item.isVisible():
+                shapes.append(item.mapToScene(item.boundingRect()))
+        for mask, box in self.mask_layer.active:  # маски на видео
+            if mask.id in ids:
+                shapes.append(QPolygonF(self.mask_layer._rect(box)))
+        self.view.flash_shapes(shapes)
 
     def undo(self) -> None:
         self._swap_history(self.undo_stack, self.redo_stack)

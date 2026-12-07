@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 from collections import deque
 from typing import Callable
@@ -129,6 +130,8 @@ class TaskRunner(QObject):
     """Выполняет задачи по одной. fn(report, *args), где report(percent, text)."""
 
     busyChanged = Signal(bool)
+    progress = Signal(int)                       # проценты текущей задачи (для анимаций по ходу)
+    done = Signal(str, float)                    # задача закончилась без ошибки: заголовок, сколько секунд шла
 
     def __init__(self, overlay: ProgressOverlay, on_error: Callable[[str, str], None]) -> None:
         super().__init__(overlay)
@@ -163,6 +166,9 @@ class TaskRunner(QObject):
         th = _TaskThread(fn, args)
         self.thread = th
         th.progress.connect(self.overlay.set_progress)
+        th.progress.connect(lambda p, _t: self.progress.emit(p))
+        began = time.monotonic()
+        th.result.connect(lambda _r, t=title: self.done.emit(t, time.monotonic() - began))
         if on_done:
             th.result.connect(on_done)
         th.error.connect(lambda msg, t=title: self.on_error(t, msg))

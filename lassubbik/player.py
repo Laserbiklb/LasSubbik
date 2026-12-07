@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import time
+
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtMultimedia import QMediaPlayer
@@ -33,6 +35,11 @@ class PlayerView(QGraphicsView):
         super().__init__()
         self.draw_tool: str | None = None    # "rect", "ellipse" или "poly", пока рисуется новая маска
         self.sam_prompt = None               # ([x0, y0, x1, y1], [[x, y, метка]]) — подсказки «Форме» на этом кадре
+        self._flash = None                   # (время, [QPolygonF]) — вспышка мест после отмены
+        self._point_born: dict[tuple, float] = {}   # когда появилась каждая точка-подсказка (для «щелчка»)
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._anim_tick)
         self._draw_from: QPointF | None = None
         self._draw_to: QPointF | None = None
         self._poly: list[QPointF] = []
@@ -204,8 +211,15 @@ class PlayerView(QGraphicsView):
             painter.drawRect(QRectF(QPointF(box[0] * scene.width(), box[1] * scene.height()),
                                     QPointF(box[2] * scene.width(), box[3] * scene.height())))
             px = 1.0 / max(1e-6, self.transform().m11())        # один экранный пиксель в единицах кадра
-            r, width = 8 * px, 1.5 * px
+            r0, width = 8 * px, 1.5 * px
+            now = time.monotonic()
+            seen = {}
             for x, y, lab in pts:
+                key = (round(x, 4), round(y, 4), lab)
+                born = self._point_born.get(key, now)
+                seen[key] = born
+                k = min(1.0, (now - born) / 0.22)
+                r = r0 * (1 + 0.45 * math.sin(math.pi * k) * (1 - k * 0.3)) if k < 1 else r0   # «щелчок»: больше и обратно
                 c = QPointF(x * scene.width(), y * scene.height())
                 painter.setPen(QPen(QColor("#ffffff"), width * 1.2))
                 painter.setBrush(QColor("#2fbf71") if lab else QColor("#e5484d"))
@@ -214,6 +228,20 @@ class PlayerView(QGraphicsView):
                 painter.drawLine(QPointF(c.x() - r * 0.5, c.y()), QPointF(c.x() + r * 0.5, c.y()))
                 if lab:
                     painter.drawLine(QPointF(c.x(), c.y() - r * 0.5), QPointF(c.x(), c.y() + r * 0.5))
+            if any(key not in self._point_born for key in seen):
+                self._anim_timer.start()
+            self._point_born = seen
+            painter.restore()
+        if self._flash:                          # вспышка после отмены: светлая заливка и рамка гаснут за 0,7 с
+            k = min(1.0, (time.monotonic() - self._flash[0]) / 0.7)
+            a = (1 - k) ** 2
+            px = 1.0 / max(1e-6, self.transform().m11())
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(255, 255, 255, int(235 * a)), (2 + 3 * k) * px))
+            painter.setBrush(QColor(255, 255, 255, int(90 * a)))
+            for shape in self._flash[1]:
+                painter.drawPolygon(shape)
             painter.restore()
         if not self.hint:
             return
@@ -223,6 +251,30 @@ class PlayerView(QGraphicsView):
         font.setPointSize(12)
         painter.setFont(font)
         painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, self.hint)
+
+    def flash_shapes(self, shapes: list) -> None:
+        """Короткая вспышка мест на кадре (после отмены — что именно вернулось). shapes — QPolygonF в координатах кадра."""
+        if not shapes:
+            return
+        self._flash = (time.monotonic(), list(shapes))
+        self._anim_timer.start()
+
+    def pop_points(self) -> None:
+        """Новая точка-подсказка появляется с лёгким «щелчком»: чуть больше, потом обычная."""
+        self._anim_timer.start()
+
+    def _anim_tick(self) -> None:
+        now = time.monotonic()
+        alive = False
+        if self._flash and now - self._flash[0] < 0.7:
+            alive = True
+        else:
+            self._flash = None
+        if any(now - t0 < 0.22 for t0 in self._point_born.values()):
+            alive = True
+        if not alive:
+            self._anim_timer.stop()
+        self.viewport().update()
 
     def set_sam_prompt(self, prompt) -> None:
         if prompt != self.sam_prompt:

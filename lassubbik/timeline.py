@@ -6,6 +6,7 @@ V — курсор (выделение, перенос, подрезка кра�
 from __future__ import annotations
 
 import copy
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -91,6 +92,15 @@ class Timeline(QWidget):
         self._drag: dict | None = None
         self._hover_x: int | None = None
         self._ghost_x: float | None = None    # «призрачный» курсор, который ходит за мышью
+        # ---------- анимации ----------
+        self._fx: list[dict] = []             # вспышки, появление/исчезание клипов, вспышка магнита
+        self._known: dict[str, tuple] = {}    # клипы прошлого кадра: id → (прямоугольник, цвет) — заметить новые и удалённые
+        self._progress: dict | None = None    # идёт слежение: {"id", "from", "to", "frac"} — ромбики по ходу
+        self._zoom_goal: dict | None = None   # плавное приближение колёсиком
+        self._scroll_goal: float | None = None  # плавная прокрутка
+        self._fx_timer = QTimer(self)
+        self._fx_timer.setInterval(16)
+        self._fx_timer.timeout.connect(self._fx_tick)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.sync_height()
@@ -232,9 +242,9 @@ class Timeline(QWidget):
             x = self.x_of(t)
             visible = self.width() - HEADER_W
             if x > self.width() - 30:           # ушёл за правый край — листаем вперёд, курсор оказывается слева
-                self.set_scroll(t / 1000.0 * self.pps - visible * 0.1)
+                self.scroll_smooth(t / 1000.0 * self.pps - visible * 0.1)
             elif x < HEADER_W:                  # ушёл за левый край — листаем назад, курсор оказывается справа
-                self.set_scroll(t / 1000.0 * self.pps - visible * 0.9)
+                self.scroll_smooth(t / 1000.0 * self.pps - visible * 0.9)
         self.update()
 
     def set_scroll(self, value: float) -> None:
@@ -250,6 +260,145 @@ class Timeline(QWidget):
         self.scroll = max(0.0, min(t * self.pps - (anchor_x - HEADER_W), self.max_scroll()))
         self.viewChanged.emit()
         self.update()
+
+    # ---------- плавность ----------
+    def scroll_smooth(self, value: float) -> None:
+        """Прокрутка не рывком, а за ~0,15 с."""
+        self._scroll_goal = max(0.0, min(value, self.max_scroll()))
+        self._fx_timer.start()
+
+    def zoom_smooth(self, factor: float, anchor_x: float) -> None:
+        """Приближение колёсиком — плавно; время под мышью остаётся под мышью."""
+        goal = self._zoom_goal["pps"] if self._zoom_goal else self.pps
+        self._scroll_goal = None
+        self._zoom_goal = {"pps": max(MIN_PPS, min(MAX_PPS, goal * factor)),
+                           "t": (anchor_x - HEADER_W + self.scroll) / self.pps, "x": anchor_x}
+        self._fx_timer.start()
+
+    def stop_smooth(self) -> None:
+        self._scroll_goal = self._zoom_goal = None
+
+    def flash(self, ids) -> None:
+        """Короткая вспышка клипов (после отмены — видно, что именно вернулось)."""
+        now = time.monotonic()
+        for cid in ids:
+            self._fx.append({"kind": "flash", "id": cid, "t0": now, "dur": 0.7})
+        if ids:
+            self._fx_timer.start()
+
+    def set_progress(self, clip_id: str | None, t_from: int = 0, t_to: int = 0, frac: float = 0.0) -> None:
+        """Идёт слежение за маской: ромбики встают на клипе по мере обработки кадров (t_from → t_to)."""
+        self._progress = None if clip_id is None else {"id": clip_id, "from": t_from, "to": t_to, "frac": max(0.0, min(1.0, frac))}
+        self.update()
+
+    def _fx_tick(self) -> None:
+        now = time.monotonic()
+        self._fx = [f for f in self._fx if now - f["t0"] < f["dur"]]
+        if self._zoom_goal:
+            g = self._zoom_goal
+            pps = self.pps + (g["pps"] - self.pps) * 0.35
+            if abs(pps - g["pps"]) <= g["pps"] * 0.004:
+                pps, self._zoom_goal = g["pps"], None
+            self.pps = pps
+            self.scroll = max(0.0, min(g["t"] * pps - (g["x"] - HEADER_W), self.max_scroll()))
+            self.viewChanged.emit()
+        elif self._scroll_goal is not None:
+            goal = max(0.0, min(self._scroll_goal, self.max_scroll()))
+            step = self.scroll + (goal - self.scroll) * 0.35
+            if abs(goal - step) < 0.8:
+                step, self._scroll_goal = goal, None
+            self.set_scroll(step)
+        if not self._fx and self._zoom_goal is None and self._scroll_goal is None:
+            self._fx_timer.stop()
+        self.update()
+
+    def _notice_clips(self) -> None:
+        """Сравнивает клипы с прошлым кадром: новые плавно вырастают, удалённые сжимаются и исчезают."""
+        now_clips: dict[str, tuple] = {}
+        for ti, track in enumerate(self.project.tracks):
+            for c in track.clips:
+                colour = {"subs": C_SUB, "audio": C_AUDIO, "masks": C_MASK, "draw": C_DRAW}.get(track.kind, C_CLIP)
+                if track.kind == "masks":
+                    colour = QColor(FILL_COLORS.get(getattr(c, "fill", ""), C_MASK.name()))
+                now_clips[c.id] = (self.clip_rect(ti, c), colour, ti)
+        old = self._known
+        self._known = now_clips
+        if not old or not (old.keys() & now_clips.keys()):
+            return                               # открыли проект или он был пуст — ничего не анимируем
+        added = [cid for cid in now_clips if cid not in old]
+        removed = [cid for cid in old if cid not in now_clips]
+        if not added and not removed or len(added) + len(removed) > 400:
+            return
+        t0 = time.monotonic()
+        for cid in added:
+            self._fx.append({"kind": "grow", "id": cid, "t0": t0, "dur": 0.16})
+        for cid in removed:
+            rect, colour, ti = old[cid]
+            self._fx.append({"kind": "shrink", "rect": rect, "colour": colour, "t0": t0, "dur": 0.16})
+        self._fx_timer.start()
+
+    def _paint_fx(self, p: QPainter, h: int) -> None:
+        now = time.monotonic()
+        rects = {cid: v for cid, v in self._known.items()}
+        for f in self._fx:
+            k = min(1.0, (now - f["t0"]) / f["dur"])
+            if f["kind"] == "flash" and f["id"] in rects:
+                rect = rects[f["id"]][0]
+                a = (1 - k) ** 2
+                p.setPen(QPen(QColor(255, 255, 255, int(230 * a)), 2))
+                p.setBrush(QColor(255, 255, 255, int(110 * a)))
+                grow = 3 * k
+                p.drawRoundedRect(rect.adjusted(-grow, -grow, grow, grow), 6, 6)
+            elif f["kind"] == "grow" and f["id"] in rects:
+                rect, colour, ti = rects[f["id"]]
+                e = 1 - (1 - k) ** 3
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(C_TRACK_A if ti % 2 == 0 else C_TRACK_B)       # клип ещё «не вырос» — закрываем его фоном дорожки
+                p.drawRect(rect.adjusted(-2, -2, 2, 2))
+                c = QColor(colour)
+                c.setAlpha(int(255 * (0.4 + 0.6 * e)))
+                p.setBrush(c)
+                w, hh = rect.width() * (0.15 + 0.85 * e), rect.height() * (0.55 + 0.45 * e)
+                p.drawRoundedRect(QRectF(rect.center().x() - w / 2, rect.center().y() - hh / 2, w, hh), 5, 5)
+            elif f["kind"] == "shrink":
+                rect, colour = f["rect"], QColor(f["colour"])
+                e = k ** 2
+                colour.setAlpha(int(230 * (1 - e)))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(colour)
+                w, hh = rect.width() * (1 - 0.85 * e), rect.height() * (1 - 0.45 * e)
+                p.drawRoundedRect(QRectF(rect.center().x() - w / 2, rect.center().y() - hh / 2, w, hh), 5, 5)
+            elif f["kind"] == "snap":
+                x = self.x_of(f["at"])
+                a = (1 - k) ** 1.5
+                p.setPen(QPen(QColor(255, 216, 77, int(255 * a)), 1.5 + 3 * (1 - k)))
+                p.drawLine(QPointF(x, RULER_H), QPointF(x, h))
+        if self._progress:                       # слежение идёт: ромбики до того места, докуда дошло
+            pr = self._progress
+            found = self.project.find(pr["id"])
+            if found:
+                ti, clip = found
+                if ti is not None:
+                    rect = self.clip_rect(ti, clip)
+                    a, b = pr["from"], pr["from"] + (pr["to"] - pr["from"]) * pr["frac"]
+                    x0, x1 = sorted((self.x_of(a), self.x_of(b)))
+                    ky = rect.bottom() - 7
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(255, 255, 255, 60))
+                    p.drawRect(QRectF(x0, rect.bottom() - 3, max(1.0, x1 - x0), 2))
+                    p.setBrush(QColor("#ffffff"))
+                    step = max(8.0, 1000.0 / max(1.0, self.project.fps) / 1000.0 * self.pps)
+                    x = self.x_of(a)
+                    direction = 1 if b >= a else -1
+                    end = self.x_of(b)
+                    n = 0
+                    while (x - end) * direction <= 0 and n < 2000:
+                        if rect.left() - 4 <= x <= rect.right() + 4:
+                            p.drawPolygon(QPolygonF([QPointF(x, ky - 4), QPointF(x + 4, ky), QPointF(x, ky + 4), QPointF(x - 4, ky)]))
+                        x += step * direction
+                        n += 1
+                    p.setBrush(QColor("#ffd24a"))         # «голова» — докуда дошло слежение
+                    p.drawPolygon(QPolygonF([QPointF(end, ky - 6), QPointF(end + 6, ky), QPointF(end, ky + 6), QPointF(end - 6, ky)]))
 
     def zoom_to_fit(self) -> None:
         if self.project.duration > 0:
@@ -530,11 +679,12 @@ class Timeline(QWidget):
             return
         mods = e.modifiers()
         if mods & Qt.KeyboardModifier.ControlModifier:
-            self.zoom(1.2 ** (delta / 120.0), e.position().x())
+            self.zoom_smooth(1.2 ** (delta / 120.0), e.position().x())
         elif not mods & (Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier) and self.max_vscroll() > 0:
             self.set_vscroll(self.vscroll - delta / 120.0 * TRACK_H)       # дорожек больше, чем помещается: листаем их
         else:
-            self.set_scroll(self.scroll - delta / 120.0 * 90.0)
+            base = self._scroll_goal if self._scroll_goal is not None else self.scroll
+            self.scroll_smooth(base - delta / 120.0 * 90.0)
         e.accept()
 
     # ---------- мышь ----------
@@ -718,6 +868,14 @@ class Timeline(QWidget):
         self.update()
 
     def mouseMoveEvent(self, e) -> None:
+        before = self._snap_line
+        self._mouse_move(e)
+        if self._drag and self._snap_line is not None and self._snap_line != before:
+            # магнит сработал — в месте прилипания на мгновение вспыхивает линия
+            self._fx.append({"kind": "snap", "at": self._snap_line, "t0": time.monotonic(), "dur": 0.35})
+            self._fx_timer.start()
+
+    def _mouse_move(self, e) -> None:
         x, y = e.position().x(), e.position().y()
         d = self._drag
         if d is None:
@@ -1027,6 +1185,7 @@ class Timeline(QWidget):
         ratio = self.devicePixelRatioF()
         key = self._static_key(w, h, ratio)
         if key != getattr(self, "_static_for", None) or getattr(self, "_static", None) is None:
+            self._notice_clips()
             pixmap = QPixmap(max(1, int(w * ratio)), max(1, int(h * ratio)))
             pixmap.setDevicePixelRatio(ratio)
             painter = QPainter(pixmap)
@@ -1038,6 +1197,8 @@ class Timeline(QWidget):
         p.drawPixmap(0, 0, self._static)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
+        if self._fx or self._progress:
+            self._paint_fx(p, h)
         self._paint_overlay(p, w, h)
         p.setClipping(False)
         if self.x_of(self.playhead) < HEADER_W + 8 or (self._ghost_x is not None and self._ghost_x < HEADER_W + 2):
@@ -1253,7 +1414,7 @@ class TimelinePanel(QWidget):
         lay.setRowStretch(0, 1)
         lay.setColumnStretch(0, 1)
         self.vbar.valueChanged.connect(lambda v: self.timeline.set_vscroll(float(v)))
-        self.bar.valueChanged.connect(lambda v: self.timeline.set_scroll(float(v)))
+        self.bar.valueChanged.connect(lambda v: (self.timeline.stop_smooth(), self.timeline.set_scroll(float(v))))
         self.timeline.viewChanged.connect(self.sync_bar)
         self.timeline.changed.connect(self.sync_bar)
 
