@@ -633,8 +633,21 @@ class MainWindow(QMainWindow):
 
         def hide(*widgets):
             return lambda compact: [w.setVisible(not compact) for w in widgets]
-        self._bar_squeeze = Squeeze(bar, [hide(self.frame_info, frame_sep), tool_titles, hide(volume_icon, self.volume, volume_sep)],
-                                    lower_minimum=True)
+
+        def uncenter(compact: bool) -> None:     # тесно — кнопки воспроизведения сдвигаются вправо, но подписи остаются
+            row.setStretchFactor(left, 0 if compact else 1)
+
+        def bar_need() -> int:
+            for part in (left, middle, right):
+                part.invalidate()
+            l, m, r = left.sizeHint().width(), middle.sizeHint().width(), right.sizeHint().width()
+            margins = row.contentsMargins()
+            extra = margins.left() + margins.right() + row.spacing() * 2
+            if row.stretch(0) == 1:              # середина ровно по центру: обоим краям нужна ширина большего из них
+                return 2 * max(l, r) + m + extra
+            return l + m + r + extra
+        self._bar_squeeze = Squeeze(bar, [uncenter, hide(self.frame_info, frame_sep), tool_titles,
+                                          hide(volume_icon, self.volume, volume_sep)], lower_minimum=True, need=bar_need)
 
         bottom = self._bottom = QWidget()
         low = QHBoxLayout(bottom)

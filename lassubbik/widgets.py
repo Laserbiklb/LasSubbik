@@ -69,9 +69,10 @@ class Squeeze(QObject):
     упрощает второстепенное — прячет подписи, номер кадра, громкость — вместо того чтобы
     кнопки уезжали за край окна. Шаги — функции step(compact: bool), первые убираются первыми."""
 
-    def __init__(self, host: QWidget, steps, lower_minimum: bool = False) -> None:
+    def __init__(self, host: QWidget, steps, lower_minimum: bool = False, need=None) -> None:
         super().__init__(host)
         self.host = host
+        self.need = need                         # своя мерка ширины (например, когда середина должна стоять по центру)
         self.steps = list(steps)
         self.lower_minimum = lower_minimum       # и окну разрешить быть уже: минимум — как в самом сжатом виде
         self._busy = False
@@ -83,6 +84,8 @@ class Squeeze(QObject):
         return False
 
     def _need(self) -> int:
+        if self.need is not None:
+            return self.need()
         layout = self.host.layout()
         if layout is not None:
             layout.invalidate()
