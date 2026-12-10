@@ -82,7 +82,7 @@ def window_dict(data: dict, start: int, end: int, burn_subs: bool) -> dict:
                 moved.pop("link", None)               # связь с аудиоклипом на картинку не влияет
                 clips.append(moved)
         if clips:
-            has_subs = has_subs or kind == "subs"
+            has_subs = has_subs or kind in ("subs", "images")
             tracks.append({"kind": kind, "name": "", "clips": clips, "hidden": hidden, "locked": False})
     out = {"version": data.get("version", 1), "width": data["width"], "height": data["height"], "fps": data["fps"],
            "tracks": tracks, "_shift": start, "_duration": end - start, "cover": {"on": False, "path": ""}}

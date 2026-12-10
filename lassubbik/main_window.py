@@ -31,7 +31,7 @@ from .media import VIDEO_EXT, is_video, probe_files
 from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, SAM2V, VAD, VIT, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport
 from .proxy import build_proxies, missing as missing_proxies
-from .project import Clip, Drawing, Mask, Project, Sub, corners_of, fmt_time
+from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, corners_of, fmt_time, is_image
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
 from .fonts_catalog import FontCatalogDialog, download as download_fonts, load_installed
@@ -61,7 +61,8 @@ from .translate import join_ass, split_ass
 from .translate_dialog import TranslateChooser, TranslateDialog
 
 PROJECT_FILTER = "Проект LasSubbik (*.lassubbik)"
-VIDEO_FILTER = ("Видео и звук (" + " ".join("*" + e for e in VIDEO_EXT + AUDIO_EXT) + ");;Все файлы (*)")
+VIDEO_FILTER = ("Видео, звук и картинки (" + " ".join("*" + e for e in VIDEO_EXT + AUDIO_EXT + IMAGE_EXT) + ");;"
+                "Картинки (" + " ".join("*" + e for e in IMAGE_EXT) + ");;Все файлы (*)")
 EMPTY_HINT = "Перетащите видео или звук в окно или нажмите «Импорт»"
 MAX_UNDO = 100
 HOLD_DELAY_MS = 350      # сколько держать стрелку, прежде чем начнётся быстрая перемотка
@@ -1012,6 +1013,7 @@ class MainWindow(QMainWindow):
             self.ass_layer.selected_id = self.timeline.selected
             self.ass_layer.set_time(t)
             subs = []
+        subs = self.project.pictures_at(t) + subs          # картинки — те же слои, только ниже текста
         for i, sub in enumerate(subs):
             item = self._sub_layer(i)
             item.sub = sub
@@ -1021,7 +1023,7 @@ class MainWindow(QMainWindow):
             free = not self.project.is_locked(sub.id)         # текст на заблокированной дорожке мышью не двигается
             item.setAcceptedMouseButtons(Qt.MouseButton.AllButtons if free else Qt.MouseButton.NoButton)
             item.setAcceptHoverEvents(free)
-            item.set_text(sub.text, sub.style)
+            item.set_text(" " if isinstance(sub, Picture) else sub.text, sub.style)
         for item in self.sub_items[len(subs):]:
             item.sub = None
             item.key_values = None
@@ -1053,7 +1055,7 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(2)
         elif isinstance(item, Mask):
             self.tabs.setCurrentIndex(1)
-        elif isinstance(item, Sub):
+        elif isinstance(item, Sub) and not isinstance(item, Picture):
             self.tabs.setCurrentIndex(0)
         self._update_masks()
 
@@ -1134,7 +1136,7 @@ class MainWindow(QMainWindow):
     # ---------- правка текста прямо на видео ----------
     def edit_sub_text(self, item: SubtitleItem | None, sub=None) -> None:
         sub = sub if sub is not None else (item.sub if item is not None else None)
-        if sub is None or self.view.draw_tool:
+        if sub is None or self.view.draw_tool or isinstance(sub, Picture):     # у картинки текста нет
             return
         self._finish_text_edit(save=True)
         self.transport.pause()
@@ -1207,7 +1209,9 @@ class MainWindow(QMainWindow):
         ass = self.project.subs_mode == "ass"
         if ass:
             target = self.ass_layer.sub_at(scene_pos)
-        for item in ([] if ass else reversed(self.sub_items)):
+        for item in (reversed(self.sub_items) if target is None else []):
+            if ass and not isinstance(item.sub, Picture):     # в режиме ASS наши слои — только картинки
+                continue
             if item.sub is not None and not self.project.is_locked(item.sub.id) and item._hit(scene_pos):
                 target = item.sub
                 break
@@ -1239,7 +1243,10 @@ class MainWindow(QMainWindow):
             menu.addAction("Убрать перспективу", lambda: self._ass_clear_persp(target))
         elif isinstance(target, Sub):
             item = next(it for it in self.sub_items if it.sub is target)
-            menu.addAction("Изменить текст", lambda: self.edit_sub_text(item))
+            if not isinstance(target, Picture):
+                menu.addAction("Изменить текст", lambda: self.edit_sub_text(item))
+            else:
+                self._picture_actions(menu, target)
             self._persp_actions(menu, item)
         if isinstance(target, Mask):            # то, что раньше было в полоске над маской, — теперь здесь
             fills = menu.addMenu(f"Заливка: {FILLS.get(target.fill, target.fill)}")
@@ -1368,6 +1375,81 @@ class MainWindow(QMainWindow):
         self._project_changed()
         self.masks_panel.reload()
         self._check_smart_model()
+
+    def _picture_actions(self, menu: QMenu, pic: Picture) -> None:
+        """Меню картинки на видео: прозрачность, смешивание с кадром, появление, исходный размер, замена файла."""
+        from .project import ANIMATIONS, BLENDS
+        t = self.transport.shown_t
+        style = self.project.style_at(pic, t)
+        opacity = menu.addMenu(f"Непрозрачность: {int(style.get('opacity', 100))} %")
+        for value in (100, 75, 50, 25):
+            act = opacity.addAction(f"{value} %", lambda v=value: self._picture_set(pic, {"opacity": v}))
+            act.setCheckable(True)
+            act.setChecked(int(style.get("opacity", 100)) == value)
+        opacity.addAction("Своё значение…", lambda: self._picture_opacity(pic))
+        blend = menu.addMenu(f"Смешивание: {BLENDS.get(style.get('blend', 'normal'), 'Обычное')}")
+        for key, name in BLENDS.items():
+            act = blend.addAction(name, lambda k=key: self._picture_set(pic, {"blend": k}))
+            act.setCheckable(True)
+            act.setChecked(style.get("blend", "normal") == key)
+        anim = menu.addMenu(f"Появление: {ANIMATIONS.get(style.get('anim', 'none'), 'Нет')}")
+        for key, name in ANIMATIONS.items():
+            act = anim.addAction(name, lambda k=key: self._picture_set(pic, {"anim": k}))
+            act.setCheckable(True)
+            act.setChecked(style.get("anim", "none") == key)
+        menu.addAction("Исходный размер и по центру", lambda: self._picture_reset(pic))
+        menu.addAction("Заменить картинку…", lambda: self._picture_replace(pic))
+        menu.addSeparator()
+
+    def _picture_set(self, pic: Picture, values: dict) -> None:
+        """Правка картинки из меню. Положение, размер, поворот и прозрачность при ключах (или записи) — ключом на кадре."""
+        self._push_undo()
+        keyed = {k: v for k, v in values.items() if k in ("offset_x", "margin", "size", "rotation", "opacity")}
+        t = self.transport.shown_t
+        if keyed and (pic.keys or self._recording):
+            pic.set_key(t, self.project.style_for(pic), keyed)
+            values = {k: v for k, v in values.items() if k not in keyed}
+        pic.style = {**(pic.style or {}), **values}
+        self._project_changed()
+        self._show_sub_at(t)
+
+    def _picture_opacity(self, pic: Picture) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        now = int(self.project.style_at(pic, self.transport.shown_t).get("opacity", 100))
+        value, ok = QInputDialog.getInt(self, APP_NAME, "Непрозрачность картинки, %:", now, 0, 100, 5)
+        if ok:
+            self._picture_set(pic, {"opacity": value})
+
+    def _picture_reset(self, pic: Picture) -> None:
+        from .subtitles import load_image
+        image = load_image(pic.path)
+        if image is None:
+            self.toast("Файл картинки не найден.")
+            return
+        p = self.project
+        size = max(8, min(6000, int(round(image.height() * 1080.0 / max(1, p.height)))))
+        self._push_undo()
+        pic.keys = []
+        pic.style = {**(pic.style or {}), "size": size, "margin": int(round((1080 - size) / 2)), "offset_x": 0,
+                     "rotation": 0, "scale_x": 100, "scale_y": 100, "warp": [0.0] * 8}
+        self._project_changed()
+        self._show_sub_at(self.transport.shown_t)
+
+    def _picture_replace(self, pic: Picture) -> None:
+        """Другой файл на том же месте: размер по высоте сохраняется, ширина — по пропорциям новой картинки."""
+        from .subtitles import load_image
+        path, _ = QFileDialog.getOpenFileName(self, "Заменить картинку", os.path.dirname(pic.path),
+                                              "Картинки (" + " ".join("*" + e for e in IMAGE_EXT) + ")")
+        if not path:
+            return
+        if load_image(path) is None:
+            self.toast("Не удалось открыть картинку: " + os.path.basename(path))
+            return
+        self._push_undo()
+        pic.path, pic.num = os.path.abspath(path), None
+        self.project.assign_numbers()
+        self._project_changed()
+        self._show_sub_at(self.transport.shown_t)
 
     def _persp_actions(self, menu: QMenu, item: SubtitleItem) -> None:
         """Перспектива текста: включить ручки на углах или убрать искажение."""
@@ -1838,7 +1920,7 @@ class MainWindow(QMainWindow):
             return btn
 
         title("Проект")
-        action_button(self.act_import, "Импорт видео или звука", primary=True)
+        action_button(self.act_import, "Импорт видео, звука или картинок", primary=True)
         row = QHBoxLayout()
         for act, text in ((self.act_open, "Открыть проект"), (self.act_save, "Сохранить"), (self.act_save_as, "Сохранить как…")):
             btn = QPushButton(text)
@@ -1935,6 +2017,15 @@ class MainWindow(QMainWindow):
         item = found[1] if found else None
         if isinstance(item, Mask):
             self.masks_panel.add_key()
+        elif isinstance(item, Picture):              # у картинки нет своей панели: ключ ставится сразу
+            t = self.transport.shown_t
+            if not (item.start <= t < item.end):
+                self.statusBar().showMessage("Поставьте курсор времени на картинку.", 4000)
+                return
+            self._push_undo()
+            item.set_key(t, self.project.style_for(item))
+            self._project_changed()
+            self._show_sub_at(t)
         elif isinstance(item, Sub):
             self.subs_panel.open_section("anim")
             self.subs_panel._add_key()
@@ -2909,6 +3000,7 @@ class MainWindow(QMainWindow):
         menu.addAction("Дорожка субтитров", lambda: self.timeline.add_track("subs"))
         menu.addAction("Дорожка масок", lambda: self.timeline.add_track("masks"))
         menu.addAction("Дорожка рисунка", lambda: self.timeline.add_track("draw"))
+        menu.addAction("Дорожка картинок", lambda: self.timeline.add_track("images"))
         menu.exec(self.cursor().pos())
 
     # ---------- субтитры ----------
@@ -3162,6 +3254,8 @@ class MainWindow(QMainWindow):
         rel = int((time.perf_counter() - show["clock"]) * 1000) if show else 0
         done = show is None or rel >= show["total"] or self.transport.playing
         for item in self.sub_items:
+            if isinstance(item.sub, Picture):
+                continue
             item.anim = None if done or not item.sub else (rel, show["total"])
             item.anim_override = None if done else show["override"]
             item.update()
@@ -3511,12 +3605,47 @@ class MainWindow(QMainWindow):
 
     # ---------- импорт ----------
     def import_dialog(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Импорт видео и звука", "", VIDEO_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Импорт видео, звука и картинок", "", VIDEO_FILTER)
         self.import_files(paths)
 
     def import_files(self, paths: list[str]) -> None:
+        pictures = [p for p in paths if is_image(p)]
+        paths = [p for p in paths if not is_image(p)]
+        if pictures:
+            self.import_pictures(pictures)
         if paths:
             self.tasks.run("Импорт", self._import_task, list(paths), on_done=self._imported)
+
+    def import_pictures(self, paths: list[str]) -> None:
+        """Картинки ложатся на дорожку «Картинки» от курсора на 5 секунд, по центру кадра, не больше половины кадра."""
+        from .subtitles import load_image
+        p = self.project
+        t = self.transport.t
+        added, broken = [], []
+        for path in paths:
+            image = load_image(path)
+            if image is None:
+                broken.append(os.path.basename(path))
+                continue
+            w, h = image.width() * 1080.0 / max(1, p.height), image.height() * 1080.0 / max(1, p.height)   # в единицах кадра 1080
+            frame_w = 1080.0 * p.width / max(1, p.height)
+            fit = min(1.0, frame_w * 0.5 / max(1.0, w), 540.0 / max(1.0, h))           # не больше половины кадра
+            size = max(8, int(round(h * fit)))
+            style = {**p.style, **PICTURE_STYLE, "size": size, "margin": int(round((1080 - size) / 2)), "offset_x": 0,
+                     "rotation": 0, "opacity": 100, "scale_x": 100, "scale_y": 100, "anim": "none", "blend": "normal",
+                     "warp": [0.0] * 8}
+            if not added:
+                self._push_undo()
+            pic = Picture(t, PICTURE_MS, "", path=os.path.abspath(path), style=style)
+            p.add_clip(p.track_for("images", t, PICTURE_MS), pic)
+            p.assign_numbers()                   # по одной: номера к одинаковым именам — в порядке добавления
+            added.append(pic)
+        if added:
+            self._project_changed()
+            self.timeline.select(added[-1].id)
+            self._show_sub_at(self.transport.shown_t)
+        if broken:
+            self.toast("Не удалось открыть картинку: " + ", ".join(broken))
 
     @staticmethod
     def _import_task(report, paths: list[str]) -> list[dict]:
@@ -3653,7 +3782,7 @@ class MainWindow(QMainWindow):
         elif subs:
             self.import_subs(subs[0])
         else:
-            self.import_files([p for p in paths if is_video(p) or is_audio(p)])
+            self.import_files([p for p in paths if is_video(p) or is_audio(p) or is_image(p)])
 
     # ---------- файл проекта ----------
     def _confirm_discard(self) -> bool:

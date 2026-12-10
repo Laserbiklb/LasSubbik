@@ -47,6 +47,8 @@ C_MASK = QColor("#9a5a1e")
 C_MASK_SEL = QColor("#d98a35")
 C_DRAW = QColor("#1f7f86")
 C_DRAW_SEL = QColor("#35b5be")
+C_IMG = QColor("#7a4fb0")        # картинки
+C_IMG_SEL = QColor("#a97de6")
 C_SUB = QColor("#6a4c93")
 C_SUB_SEL = QColor("#9b6fd6")
 C_PLAYHEAD = QColor("#ff4d5e")
@@ -204,7 +206,7 @@ class Timeline(QWidget):
     def key_at(self, x: float, y: float):
         """Ромбик ключа маски или текста под мышью: (дорожка, клип, ключ) или None."""
         hit = self.clip_at(x, y)
-        if not hit or self.project.tracks[hit[0]].kind not in ("masks", "subs"):
+        if not hit or self.project.tracks[hit[0]].kind not in ("masks", "subs", "images"):
             return None
         ti, clip = hit
         rect = self.clip_rect(ti, clip)
@@ -319,7 +321,7 @@ class Timeline(QWidget):
         now_clips: dict[str, tuple] = {}
         for ti, track in enumerate(self.project.tracks):
             for c in track.clips:
-                colour = {"subs": C_SUB, "audio": C_AUDIO, "masks": C_MASK, "draw": C_DRAW}.get(track.kind, C_CLIP)
+                colour = {"subs": C_SUB, "audio": C_AUDIO, "masks": C_MASK, "draw": C_DRAW, "images": C_IMG}.get(track.kind, C_CLIP)
                 if track.kind == "masks":
                     colour = QColor(FILL_COLORS.get(getattr(c, "fill", ""), C_MASK.name()))
                 now_clips[c.id] = (self.clip_rect(ti, c), colour, ti)
@@ -552,6 +554,7 @@ class Timeline(QWidget):
             menu.addAction("Добавить дорожку субтитров", lambda: self.add_track("subs"))
             menu.addAction("Добавить дорожку масок", lambda: self.add_track("masks"))
             menu.addAction("Добавить дорожку рисунка", lambda: self.add_track("draw"))
+            menu.addAction("Добавить дорожку картинок", lambda: self.add_track("images"))
         elif hit:
             self.select(hit[1].id)
             menu.addAction("Копировать", self.copy_selected)
@@ -1275,7 +1278,7 @@ class Timeline(QWidget):
                 elif track.kind == "audio":
                     peaks = self.cache.peaks(c.path) if self.cache else None
                     extra = (c.src_in, 0 if peaks is None else len(peaks))
-                elif track.kind in ("masks", "subs"):
+                elif track.kind in ("masks", "subs", "images"):
                     extra = tuple(k["t"] for k in c.keys) if c.keys else None
                 clips.append((c.id, c.start, c.duration, c.name, extra))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
@@ -1326,7 +1329,8 @@ class Timeline(QWidget):
                     continue
                 selected = clip.id in selected_ids
                 normal, bright = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL),
-                                  "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
+                                  "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL),
+                                  "images": (C_IMG, C_IMG_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
                 if track.kind == "masks":                       # у каждого способа закрыть свой цвет — как в панели
                     normal = QColor(FILL_COLORS.get(getattr(clip, "fill", ""), C_MASK.name()))
                     bright = normal.lighter(140)
@@ -1339,7 +1343,7 @@ class Timeline(QWidget):
                 if track.kind == "audio":
                     self._draw_wave(p, clip, rect, w)
                     continue
-                keyed = track.kind in ("masks", "subs") and bool(clip.keys)
+                keyed = track.kind in ("masks", "subs", "images") and bool(clip.keys)
                 if keyed:                            # ключевые кадры — ромбики на своей полоске внизу клипа
                     p.save()
                     p.setClipRect(rect.adjusted(0, 0, 0, 0).intersected(QRectF(HEADER_W, 0, w - HEADER_W, h)))
@@ -1426,8 +1430,9 @@ class Timeline(QWidget):
             for kind in kinds:
                 tracks = self.project.tracks
                 at = {"subs": 0,
-                      "draw": next((i for i, t in enumerate(tracks) if t.kind != "subs"), len(tracks)),
-                      "masks": next((i for i, t in enumerate(tracks) if t.kind not in ("subs", "draw")), len(tracks)),
+                      "images": next((i for i, t in enumerate(tracks) if t.kind != "subs"), len(tracks)),
+                      "draw": next((i for i, t in enumerate(tracks) if t.kind not in ("subs", "images")), len(tracks)),
+                      "masks": next((i for i, t in enumerate(tracks) if t.kind not in ("subs", "images", "draw")), len(tracks)),
                       "audio": next((i for i, t in enumerate(tracks) if t.kind == "audio"), len(tracks))}.get(
                     kind, next((i for i, t in enumerate(tracks) if t.kind == "video"), len(tracks)))
                 ly = max(RULER_H, RULER_H - self.vscroll + sum(heights[:at]))
@@ -1467,7 +1472,8 @@ class Timeline(QWidget):
         p.setClipRect(0, RULER_H, w, h - RULER_H)          # при прокрутке названия не залезают на линейку
         for i, (track, th) in enumerate(zip(self.project.tracks, self.heights())):
             y = int(self._ty(i))
-            dot = {"subs": C_SUB_SEL, "audio": C_AUDIO_SEL, "masks": C_MASK_SEL, "draw": C_DRAW_SEL}.get(track.kind, C_CLIP_SEL)
+            dot = {"subs": C_SUB_SEL, "audio": C_AUDIO_SEL, "masks": C_MASK_SEL, "draw": C_DRAW_SEL,
+                   "images": C_IMG_SEL}.get(track.kind, C_CLIP_SEL)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(C_DIM if track.hidden else dot)        # метка цвета: чьи клипы лежат на дорожке
             p.drawRoundedRect(QRectF(11, y + th / 2 - 3.5, 7, 7), 2, 2)

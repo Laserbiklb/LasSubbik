@@ -480,6 +480,38 @@ class Drawing:
         return self.base_name + _num_suffix(self)
 
 
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def is_image(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in IMAGE_EXT
+
+
+PICTURE_MS = 5000          # сколько картинка стоит на таймлайне, когда её только добавили
+
+# оформление картинки: у неё нет букв, обводки и тени — только место, размер, поворот, прозрачность и смешивание
+PICTURE_STYLE = {"outline_on": False, "outline": 0, "shadow": False, "glow": False, "box": False,
+                 "grad_on": False, "outline_grad_on": False, "vertical": False, "wear": 0}
+
+
+@dataclass
+class Picture(Sub):
+    """Картинка (PNG, JPG, WEBP) поверх видео. Двигается, растёт, крутится и цепляется к трекеру так же, как текст.
+
+    В её стиле "size" — высота картинки в единицах кадра 1080, "margin" — отступ её низа от низа кадра."""
+    path: str = ""
+    num: int | None = None                 # номер к одинаковым именам: «лого.png», «лого.png (1)»…
+    num_base: str = ""
+
+    @property
+    def base_name(self) -> str:
+        return os.path.basename(self.path)
+
+    @property
+    def name(self) -> str:
+        return self.base_name + _num_suffix(self) + (" ◆" if self.keys else "")
+
+
 # водяной знак рисуется тем же кодом, что и субтитры, поэтому у него такой же набор настроек
 WATERMARK_STYLE = {**DEFAULT_STYLE, "size": 34, "bold": False, "outline": 2, "shadow": False, "opacity": 55, "margin": 30}
 
@@ -559,7 +591,7 @@ class Project:
                     "comments": list(ass.get("comments", [])), "extra": str(ass.get("extra", ""))} if ass else None
         self.tracks = [
             Track(t["name"], t.get("kind", "video"),
-                  [_build({"subs": Sub, "masks": Mask, "draw": Drawing}.get(t.get("kind"), Clip), c) for c in t.get("clips", [])],
+                  [_build({"subs": Sub, "masks": Mask, "draw": Drawing, "images": Picture}.get(t.get("kind"), Clip), c) for c in t.get("clips", [])],
                   hidden=bool(t.get("hidden", False)), locked=bool(t.get("locked", False)),
                   height=int(t["height"]) if t.get("height") else None)
             for t in d.get("tracks", [])
@@ -652,6 +684,7 @@ class Project:
                                      "box": [round(v, 5) for v in self.mask_box(m, t)]}})
                       for m in self.masks_at(t) if m.fill == "color"]
         items += [("", {"strokes": self.drawing_strokes(d, t)}) for d in self.drawings_at(t) if d.strokes]   # рисунки — под субтитрами
+        items += [("", animate(self.style_at(p, t), t - p.start, p.duration)) for p in self.pictures_at(t)]   # картинки — под текстом
         if subs and self.subs_mode != "ass":        # в режиме ASS субтитры рисует libass
             items += [(s.text, animate(self.style_at(s, t), t - s.start, s.duration)) for s in self.subs_at(t) if s.text.strip()]
         if self.watermark_visible:
@@ -676,6 +709,8 @@ class Project:
         """Стиль субтитра в момент t с учётом его ключевых кадров и трекера, к которому он прицеплен."""
         style = self.style_for(sub)
         style = {**style, **sub.values_at(t)} if sub.keys else style
+        if isinstance(sub, Picture):
+            style = {**style, "image": sub.path}
         return self.parent_style(style, sub.attach, t)
 
     # ---------- трекеры: объекты едут, крутятся и растут вместе с отслеженным предметом ----------
@@ -900,6 +935,11 @@ class Project:
         return [d for track in reversed(self.tracks) if track.kind == "draw" and not track.hidden
                 for d in track.clips if d.start <= t < d.end]
 
+    def pictures_at(self, t: int) -> list[Picture]:
+        """Картинки, видимые в момент t, снизу вверх."""
+        return [c for track in reversed(self.tracks) if track.kind == "images" and not track.hidden
+                for c in track.clips if c.start <= t < c.end]
+
     def masks_at(self, t: int, trackers: bool = False) -> list[Mask]:
         """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней). Трекеры — только по просьбе:
         они ничего не закрывают, за ними лишь ездят другие объекты."""
@@ -1044,6 +1084,13 @@ class Project:
             clip.duration = left_len
             self.add_clip(ti, right)
             return right
+        if isinstance(clip, Picture):           # картинка режется как есть: обе половины — та же картинка
+            right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, style=dict(clip.style or {}),
+                            keys=[{**key, "t": key["t"] - left_len} for key in clip.keys],
+                            attach=dict(clip.attach) if clip.attach else None)
+            clip.duration = left_len
+            self.add_clip(ti, right)
+            return right
         if isinstance(clip, Sub):
             from .richtext import join_words, words as rich_words
             words = rich_words(clip.text)              # слова вместе с их курсивом, цветом и т. п.
@@ -1084,14 +1131,19 @@ class Project:
             track = Track("Субтитры" if n == 1 else f"Субтитры {n}", "subs")
             self.tracks.insert(0, track)
             return track
-        if kind == "draw":                  # рисунки от руки — под субтитрами, но поверх масок
-            track = Track("Рисунок" if n == 1 else f"Рисунок {n}", "draw")
+        if kind == "images":                # картинки — под субтитрами, поверх рисунков и масок
+            track = Track("Картинки" if n == 1 else f"Картинки {n}", "images")
             at = next((i for i, t in enumerate(self.tracks) if t.kind != "subs"), len(self.tracks))
+            self.tracks.insert(at, track)
+            return track
+        if kind == "draw":                  # рисунки от руки — под субтитрами и картинками, но поверх масок
+            track = Track("Рисунок" if n == 1 else f"Рисунок {n}", "draw")
+            at = next((i for i, t in enumerate(self.tracks) if t.kind not in ("subs", "images")), len(self.tracks))
             self.tracks.insert(at, track)
             return track
         if kind == "masks":                 # дорожки масок — между рисунками и видео
             track = Track("Маски" if n == 1 else f"Маски {n}", "masks")
-            at = next((i for i, t in enumerate(self.tracks) if t.kind not in ("subs", "draw")), len(self.tracks))
+            at = next((i for i, t in enumerate(self.tracks) if t.kind not in ("subs", "images", "draw")), len(self.tracks))
             self.tracks.insert(at, track)
             return track
         if kind == "audio":                 # звуковые дорожки идут вниз

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+import threading
 
 import numpy as np
 
@@ -11,7 +13,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearG
 from PySide6.QtWidgets import QGraphicsItem
 
 from .colors import qcolor
-from .project import Project, animate
+from .project import Picture, Project, animate
 
 REF_HEIGHT = 1080.0     # размеры в стиле заданы для кадра высотой 1080
 MAX_WIDTH = 0.86        # доля ширины кадра, которую может занять строка
@@ -361,8 +363,66 @@ def draw_strokes(p: QPainter, strokes: list, width: float, height: float) -> QRe
     return bounds
 
 
+_IMAGES: dict = {}                     # открытые картинки: (путь, время изменения файла) → QImage
+_IMAGES_LOCK = threading.Lock()        # рендер рисует кадры в нескольких потоках
+MAX_IMAGE_SIDE = 8192                  # больше незачем: кадр 4K меньше, а память кончается быстро
+
+
+def load_image(path: str) -> QImage | None:
+    """Картинка с диска (PNG, JPG, WEBP) с прозрачностью. None — файла нет или его не прочитать."""
+    try:
+        stamp = os.path.getmtime(path)
+    except (OSError, TypeError):
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), stamp)
+    with _IMAGES_LOCK:
+        image = _IMAGES.get(key)
+    if image is not None:
+        return image if not image.isNull() else None
+    image = QImage(path)
+    if image.isNull():                 # Qt без модуля WEBP — читаем через OpenCV
+        try:
+            import cv2
+            raw = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+            if raw is not None:
+                if raw.ndim == 2:
+                    raw = cv2.cvtColor(raw, cv2.COLOR_GRAY2RGBA)
+                elif raw.shape[2] == 3:
+                    raw = cv2.cvtColor(raw, cv2.COLOR_BGR2RGBA)
+                else:
+                    raw = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGBA)
+                raw = np.ascontiguousarray(raw)
+                image = QImage(raw.data, raw.shape[1], raw.shape[0], raw.shape[1] * 4, QImage.Format.Format_RGBA8888).copy()
+        except Exception:  # noqa: BLE001
+            image = QImage()
+    if not image.isNull():
+        if max(image.width(), image.height()) > MAX_IMAGE_SIDE:
+            image = image.scaled(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    with _IMAGES_LOCK:
+        _IMAGES[key] = image
+        while len(_IMAGES) > 24:
+            _IMAGES.pop(next(iter(_IMAGES)))
+    return image if not image.isNull() else None
+
+
+def _image_bounds(style: dict, width: float, height: float) -> QRectF | None:
+    """Где на кадре стоит картинка: "size" — её высота, "margin" — отступ низа, "offset_x" — сдвиг от центра."""
+    image = load_image(style["image"])
+    if image is None or image.height() < 1:
+        return None
+    scale = height / REF_HEIGHT
+    h = max(1.0, float(style.get("size", 300)) * scale)
+    w = h * image.width() / image.height()
+    return QRectF((width - w) / 2 + style.get("offset_x", 0) * scale, height - style.get("margin", 0) * scale - h, w, h)
+
+
 def _layout(text: str, style: dict, width: float, height: float):
     """Раскладка текста по строкам: шрифт, строки, их ширины и место на кадре. None, если рисовать нечего."""
+    if style.get("image"):                     # картинка: вместо строк — один прямоугольник
+        bounds = _image_bounds(style, width, height)
+        return None if bounds is None else (None, None, [], [], 0.0, bounds.top(), 0.0, bounds)
     scale = height / REF_HEIGHT
     font = make_font(style, scale)
     fm = QFontMetricsF(font)
@@ -465,7 +525,7 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     """Область кадра, которую надпись может закрасить: текст с обводкой, тенью, сиянием, фоном, поворотом и анимацией."""
     if "strokes" in style or "mask" in style:
         return QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height)
-    if not text.strip():
+    if not text.strip() and not style.get("image"):
         return None
     post = post_transform(style)
     if post is not None:                        # перспектива трекера: прямоугольник надписи, пропущенный через неё
@@ -523,7 +583,7 @@ class PaintCache:
         if fixed:
             key, bounds = (extra, width, height, zoom), QRectF()
         else:
-            if not text.strip():
+            if not text.strip() and not style.get("image"):
                 return QRectF()
             placed = _layout(text, style, width, height)
             if placed is None:
@@ -578,7 +638,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     if "mask" in style:                  # маска с заливкой цветом
         from .masks import paint_color_mask
         return paint_color_mask(p, style["mask"], width, height)
-    if not text.strip():
+    if not text.strip() and not style.get("image"):
         return QRectF()
     post = post_transform(style)
     if post is not None:                 # надпись едет за трекером: вся она проходит через его перспективу
@@ -649,6 +709,13 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     warp = warp_transform(bounds, style.get("warp"), scale)
     if warp is not None:                        # перспектива: углы текста растянуты мышью
         p.setTransform(warp, True)
+    if style.get("image"):                      # картинка: кладём её в свой прямоугольник, прозрачность сохраняется
+        image = load_image(style["image"])
+        if image is not None:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(bounds, image)
+        p.restore()
+        return bounds
 
     if style["box"]:
         pad_x = style.get("box_pad", 20) * scale
@@ -811,6 +878,8 @@ class SubtitleItem(QGraphicsItem):
 
     def _style(self) -> dict:
         style = {**self.project.style, **self.style} if self.style else self.project.style    # недостающее — из общего стиля
+        if isinstance(getattr(self, "sub", None), Picture):
+            style = {**style, "image": self.sub.path}
         return {**style, **self.key_values} if self.key_values else style
 
     def _unit(self) -> float:
@@ -1024,7 +1093,8 @@ class SubtitleItem(QGraphicsItem):
             c = o["center"]
             before = math.hypot(press.x() - c.x(), press.y() - c.y()) or 1.0
             now = math.hypot(pos.x() - c.x(), pos.y() - c.y())
-            self.on_edit({"size": int(max(8, min(300, round(o["size"] * now / before))))})
+            top = 6000 if self._style().get("image") else 300      # картинку можно растянуть сильно больше кадра
+            self.on_edit({"size": int(max(8, min(top, round(o["size"] * now / before))))})
         else:
             c = o["center"]
             start = math.degrees(math.atan2(press.y() - c.y(), press.x() - c.x()))

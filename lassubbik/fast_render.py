@@ -459,15 +459,27 @@ def build_smart_layer(report, project: Project, duration: int, width: int, heigh
     return {"path": path, "x": x0, "y": y0, "frames": len(jobs), "note": note}
 
 
+def _stamped(style: dict) -> dict:
+    """Картинка поверх кадра: в отпечаток надписи входит и время изменения файла — заменили файл, рисуем заново."""
+    if not style.get("image"):
+        return style
+    try:
+        stamp = os.path.getmtime(style["image"])
+    except OSError:
+        stamp = 0
+    return {**style, "_image_stamp": stamp}
+
+
 def subtitle_states(project: Project, duration: int, subs: bool = True, color_masks: bool = False,
                     fps: float = 0.0) -> list[tuple[int, int, list]]:
     """Отрезки времени, на которых набор надписей поверх кадра (субтитры, водяной знак) не меняется."""
     points = {0, duration}
     if color_masks:
         points |= _mask_points([m for m in project.visible_masks if m.fill == "color"], fps or project.fps, duration, project)
-    if subs:
-        step = 1000.0 / max(1.0, fps or project.fps)
-        for sub in project.subs:
+    step = 1000.0 / max(1.0, fps or project.fps)
+    pictures = [c for t in project.tracks if t.kind == "images" and not t.hidden for c in t.clips]   # картинки вшиваются всегда
+    if subs or pictures:
+        for sub in (project.subs if subs else []) + pictures:
             points.update(p for p in (sub.start, sub.end) if 0 < p < duration)
             style = project.style_for(sub)
             _attached_points(project, sub.attach, sub.start, sub.end, fps or project.fps, duration, points)
@@ -548,7 +560,7 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
     for n, (a, b, items) in enumerate(states):
         if n % 10 == 0:
             report(int(n / len(states) * 100), f"Рисую субтитры · {n + 1} из {len(states)}")
-        key = tuple((text, json.dumps(style, sort_keys=True, default=str)) for text, style in items)
+        key = tuple((text, json.dumps(_stamped(style), sort_keys=True, default=str)) for text, style in items)
         if key and key not in bboxes:
             items_of[key] = items
             names[key] = prep_cache.fingerprint([width, height, key])
