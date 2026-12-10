@@ -832,6 +832,13 @@ class MainWindow(QMainWindow):
                 K.Key_Home: self.act_home, K.Key_End: self.act_end}.get(key)
 
     def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Wheel:       # журнал колёсика: куда Windows его отдаёт (lassubbik-input.log)
+            from . import input_log
+            input_log.wheel("пришло в " + type(obj).__name__ + (f" «{obj.objectName()}»" if obj.objectName() else ""), event)
+        elif event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and event.key() == Qt.Key.Key_Alt \
+                and not event.isAutoRepeat():
+            from . import input_log
+            input_log.line(("нажат" if event.type() == QEvent.Type.KeyPress else "отпущен") + f" Alt (поймал {type(obj).__name__})")
         if event.type() == QEvent.Type.Show and isinstance(obj, QFontComboBox) and not obj.property("stars"):
             obj.setProperty("stars", True)       # список шрифтов: звёздочки избранного, избранные в начале
             from .font_favorites import install

@@ -678,8 +678,11 @@ class Timeline(QWidget):
 
     # ---------- колёсико ----------
     def wheelEvent(self, e) -> None:
+        from . import input_log
         delta = e.angleDelta().y() or e.angleDelta().x()  # с зажатым Alt Windows отдаёт дельту по оси X
+        info = f"тачпад={'вкл' if self.touchpad else 'выкл'} дорожек={len(self.project.tracks)} листать_дорожки={self.max_vscroll():.0f}"
         if not delta:
+            input_log.wheel("таймлайн", e, info + " -> пусто, ничего не делаю")
             return
         mods = e.modifiers()
         if self.touchpad and not mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
@@ -689,19 +692,30 @@ class Timeline(QWidget):
             self.stop_smooth()
             if abs(dx) > abs(dy):
                 self.set_scroll(self.scroll - dx / 120.0 * 90.0)
+                did = "тачпад: время"
             elif self.max_vscroll() > 0:
                 self.set_vscroll(self.vscroll - dy / 120.0 * TRACK_H)
+                did = "тачпад: дорожки"
+            else:
+                did = "тачпад: вверх-вниз, а листать дорожки некуда — ничего"
+            input_log.wheel("таймлайн", e, info + " -> " + did)
             e.accept()
             return
         if mods & Qt.KeyboardModifier.ControlModifier:
             self.zoom_smooth(1.2 ** (delta / 120.0), e.position().x())
+            did = "масштаб времени"
         elif mods & Qt.KeyboardModifier.AltModifier:     # Alt+колёсико — все дорожки выше или ниже
+            before = list(self.heights())
             self._zoom_heights(1.12 ** (delta / 120.0))
+            did = f"высота дорожек {before} -> {list(self.heights())}"
         elif not mods & Qt.KeyboardModifier.ShiftModifier and self.max_vscroll() > 0:
             self.set_vscroll(self.vscroll - delta / 120.0 * TRACK_H)       # дорожек больше, чем помещается: листаем их
+            did = "листаю дорожки"
         else:
             base = self._scroll_goal if self._scroll_goal is not None else self.scroll
             self.scroll_smooth(base - delta / 120.0 * 90.0)
+            did = "двигаю время"
+        input_log.wheel("таймлайн", e, info + " -> " + did)
         e.accept()
 
     def _zoom_heights(self, factor: float) -> None:
