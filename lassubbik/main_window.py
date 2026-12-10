@@ -3703,6 +3703,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self._refresh_ui()
         self.timeline.zoom_to_fit()
+        self.view.reset_zoom()                   # другой проект — приближение видео сбрасывается
         self.transport.seek(0, sound=False)
         self.cache.forget()
         self._prepare_audio()

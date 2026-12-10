@@ -70,8 +70,20 @@ class PlayerView(QGraphicsView):
         self.set_frame_size(1920, 1080)
 
     def set_frame_size(self, w: int, h: int) -> None:
+        """Размер кадра. Если он не поменялся — вид (приближение и место) не трогаем: иначе после каждой правки
+        на видео картинка в приближении прыгала бы в центр. Новое разрешение — приближение сбрасывается."""
+        rect = QRectF(0, 0, w, h)
+        if rect == self.scene().sceneRect() and getattr(self, "_sized", False):
+            return
+        self._sized = True
         self.video_item.setSize(QSizeF(w, h))
-        self.scene().setSceneRect(QRectF(0, 0, w, h))
+        self.scene().setSceneRect(rect)
+        self.zoom_level = 1.0
+        self._fit()
+
+    def reset_zoom(self) -> None:
+        """Весь кадр в окне, без приближения (открыли другой проект)."""
+        self.zoom_level = 1.0
         self._fit()
 
     def set_hint(self, text: str) -> None:
@@ -109,8 +121,17 @@ class PlayerView(QGraphicsView):
         e.accept()
 
     def resizeEvent(self, e) -> None:
+        # окно видео поменяло размер (например, панель справа стала выше) — что было по центру, остаётся по центру
+        old = e.oldSize()
+        centre = None
+        if self.zoom_level > 1.0 and old.isValid() and old.width() > 0:
+            from PySide6.QtCore import QPoint
+            frame = self.frameWidth()
+            centre = self.mapToScene(QPoint(old.width() // 2 - frame, old.height() // 2 - frame))
         super().resizeEvent(e)
         self._fit()
+        if centre is not None:
+            self.centerOn(centre)
 
     # ---------- рисунок от руки ----------
     def _pen_point(self, view_pos: QPointF, pressure: float) -> None:
