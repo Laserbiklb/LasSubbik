@@ -36,6 +36,15 @@ def _excepthook(exc_type, exc, tb) -> None:
 
 def main() -> int:
     sys.excepthook = _excepthook
+    try:                                         # жёсткое падение (не обычная ошибка Python) тоже оставит след в журнале
+        import faulthandler
+        crash = open(LOG_PATH, "a", encoding="utf-8")
+        crash.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} · {APP_NAME} {__version__} · запуск ===\n")
+        crash.flush()
+        faulthandler.enable(crash, all_threads=True)
+        main._crash_log = crash                  # файл должен жить, пока работает программа
+    except Exception:  # noqa: BLE001
+        pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     set_app_id()                             # своя иконка на панели задач вместо значка Python

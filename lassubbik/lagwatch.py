@@ -14,9 +14,11 @@ import collections
 import os
 import platform
 import sys
+import faulthandler
+import re
+import tempfile
 import threading
 import time
-import traceback
 
 from .paths import APP_DIR
 
@@ -28,19 +30,40 @@ KEEP = 4000                # столько последних задержек 
 PACKAGE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _where(frame) -> tuple[str, list[str]]:
-    """Место, где стоит программа: самая глубокая функция из её собственного кода и путь к ней (до шести шагов)."""
-    steps, inner = [], ""
-    for entry in traceback.extract_stack(frame):
-        if not entry.filename.startswith(PACKAGE):
+_FRAME = re.compile(r'^\s+File "(.*)", line \d+ in (.+?)\s*$')
+_THREAD = re.compile(r"^(?:Current thread|Thread) 0x([0-9a-fA-F]+)")
+
+
+def _stack_of(text: str, ident: int) -> list[tuple[str, str]]:
+    """Из распечатки faulthandler — стек нужного потока: [(файл, функция), …] от внешней функции к внутренней."""
+    out, mine = [], False
+    for line in text.splitlines():
+        head = _THREAD.match(line)
+        if head:
+            if mine:
+                break
+            mine = int(head.group(1), 16) == ident
             continue
-        name = f"{os.path.basename(entry.filename)[:-3]}.{entry.name}"
-        steps.append(name)
-    if steps:
-        inner = steps[-1]
-    last = traceback.extract_stack(frame)[-1]
-    if not last.filename.startswith(PACKAGE):       # стоим внутри Qt или библиотеки — назовём и её
-        outside = f"{os.path.basename(last.filename)}:{last.name}"
+        if mine:
+            found = _FRAME.match(line)
+            if found:
+                out.append((found.group(1), found.group(2)))
+    out.reverse()                                # faulthandler пишет от внутренней функции к внешней
+    return out
+
+
+def _where(stack: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """Место, где стоит программа: самая глубокая функция из её собственного кода и путь к ней (до шести шагов)."""
+    if not stack:
+        return "Qt: перерисовка окна или обработка событий", []
+    own = lambda path: os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(PACKAGE))  # noqa: E731
+    # запуск программы (__main__) есть в любом стеке и ничего не говорит о том, где стоим
+    steps = [f"{os.path.basename(path)[:-3]}.{name}" for path, name in stack
+             if own(path) and os.path.basename(path) != "__main__.py"]
+    inner = steps[-1] if steps else ""
+    last_path, last_name = stack[-1]
+    if not own(last_path):                       # стоим внутри Qt или библиотеки — назовём и её
+        outside = f"{os.path.basename(last_path)}:{last_name}"
         if not inner:                            # своего кода в стеке нет вовсе: окно занято внутри Qt
             return f"Qt: перерисовка окна или обработка событий ({outside})", []
         inner = f"{inner} → {outside}"
@@ -59,6 +82,7 @@ class LagWatch:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._main = threading.main_thread().ident
+        self._dump = None                        # временный файл, куда faulthandler пишет стеки
         self.events: collections.deque = collections.deque(maxlen=KEEP)     # (когда, мс, где, путь)
         self.plays: list[dict] = []
         self._play: dict | None = None
@@ -102,6 +126,20 @@ class LagWatch:
         self.play_end()
         self.save(force=True)
 
+    def _main_stack(self) -> list[tuple[str, str]]:
+        """Где сейчас стоит поток окна.
+
+        Раньше это место читалось через sys._current_frames(): оно создаёт объекты кадров чужого, работающего
+        потока, и на части компьютеров это роняло программу целиком (Python 3.12). faulthandler для такого и сделан:
+        он только читает стек и пишет его текстом, ничего не создавая и не трогая."""
+        if self._dump is None:
+            self._dump = tempfile.TemporaryFile()
+        self._dump.seek(0)
+        self._dump.truncate()
+        faulthandler.dump_traceback(self._dump, all_threads=True)
+        self._dump.seek(0)
+        return _stack_of(self._dump.read().decode("utf-8", "replace"), self._main)
+
     # ---------- пульс окна ----------
     def _tick(self) -> None:
         self._beat = time.perf_counter()
@@ -118,15 +156,12 @@ class LagWatch:
             seen: collections.Counter = collections.Counter()
             paths: dict[str, list[str]] = {}
             while not self._stop.is_set():
-                frame = sys._current_frames().get(self._main)
-                if frame is not None:
-                    try:
-                        inner, steps = _where(frame)
-                        seen[inner] += 1
-                        paths.setdefault(inner, steps)
-                    except Exception:            # кадр стека исчез, пока мы его читали — не страшно
-                        pass
-                    del frame
+                try:
+                    inner, steps = _where(self._main_stack())
+                    seen[inner] += 1
+                    paths.setdefault(inner, steps)
+                except Exception:                # не получилось посмотреть — задержку всё равно посчитаем
+                    seen.setdefault("не удалось определить место", 1)
                 if self._beat != began:          # окно снова отвечает
                     break
                 time.sleep(0.008)

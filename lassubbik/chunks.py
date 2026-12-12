@@ -49,6 +49,34 @@ class Chunk:
         return os.path.exists(self.path) and os.path.exists(self.meta)
 
 
+_seen_ready: dict = {}            # отпечаток куска → (когда смотрели, готов ли)
+
+
+def ready_lately(chunk: Chunk) -> bool:
+    """Готов ли кусок — для полоски над таймлайном и выбора следующего куска.
+
+    Точная проверка (Chunk.ready) — это два обращения к диску на кусок, а спрашивает окно часто и про все куски
+    сразу; с антивирусом это выходило в десятые доли секунды заминки. Поэтому ответ помним: «готов» — 5 секунд,
+    «не готов» — секунду. Когда кусок дорендерился, фон зовёт forget_ready — и ответ обновляется сразу.
+    Настоящий рендер по-прежнему проверяет диск точно."""
+    now = time.monotonic()
+    seen = _seen_ready.get(chunk.key)
+    if seen and now - seen[0] < (5.0 if seen[1] else 1.0):
+        return seen[1]
+    if len(_seen_ready) > 4000:
+        _seen_ready.clear()
+    value = chunk.ready
+    _seen_ready[chunk.key] = (now, value)
+    return value
+
+
+def forget_ready(key: str = "") -> None:
+    if key:
+        _seen_ready.pop(key, None)
+    else:
+        _seen_ready.clear()
+
+
 def _file_stamp(path: str, memo: dict) -> list:
     if path not in memo:
         try:

@@ -106,10 +106,10 @@ class BackgroundRender(QObject):
 
     def ranges(self) -> list[tuple[int, int, str]]:
         """Для полоски над таймлайном: (начало, конец, "ready" | "now" | "wait")."""
-        return [(c.start, c.end, "ready" if c.ready else "now" if c.key in self.running else "wait") for c in self.plan]
+        return [(c.start, c.end, "ready" if chunks.ready_lately(c) else "now" if c.key in self.running else "wait") for c in self.plan]
 
     def progress(self) -> tuple[int, int]:
-        return sum(1 for c in self.plan if c.ready), len(self.plan)
+        return sum(1 for c in self.plan if chunks.ready_lately(c)), len(self.plan)
 
     # ---------- работа ----------
     def _replan(self) -> None:
@@ -144,6 +144,8 @@ class BackgroundRender(QObject):
                 with quiet_gc():
                     data = Project.from_snapshot(snap).to_dict()
                     plan = chunks.plan(data, settings, duration, fps) if chunks.usable(data) else None
+                    for c in plan or []:               # что уже готово, узнаём здесь же, в фоне, а не в окне
+                        chunks._seen_ready[c.key] = (time.monotonic(), c.ready)
                     from . import prep_cache
                     mark = prep_cache.fingerprint([data, settings.height, settings.fps, settings.burn_subs, width, height,
                                                    fps]) if plan is not None else ""
@@ -180,7 +182,7 @@ class BackgroundRender(QObject):
         if not self._job:
             return None
         data = self._job[0]
-        waiting = [c for c in self.plan if not c.ready and c.key not in self.failed and c.key not in self.running
+        waiting = [c for c in self.plan if not chunks.ready_lately(c) and c.key not in self.failed and c.key not in self.running
                    and self._smart_ok(data, c)]
         if not waiting:
             return None
@@ -262,6 +264,7 @@ class BackgroundRender(QObject):
                 self._start()
             return
         self.running.pop(key, None)
+        chunks.forget_ready(key)                          # кусок только что дорендерился — спросим диск заново
         if error and error != "cancelled":
             self.failed.add(key)
             from .fast_render import _log
