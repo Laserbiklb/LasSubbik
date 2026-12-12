@@ -548,7 +548,8 @@ class SubsPanel(QWidget):
             "edge": Section("Обводка и тень", opened.get("edge", False)),
             "back": Section("Фон и сияние", opened.get("back", False)),
             "place": Section("Положение и поворот", opened.get("place", False)),
-            "anim": Section("Анимация и ключи", opened.get("anim", False)),
+            "anim": Section("Анимация", opened.get("anim", False)),
+            "keys": Section("Ключи", opened.get("keys", False)),
             "fx": Section("Эффекты", False),
         }
         for name, section in self.sections.items():
@@ -741,16 +742,18 @@ class SubsPanel(QWidget):
         add(2, "Длительность", "anim_in_ms", to="anim")
         add(3, "Длительность", "anim_out_ms", to="anim")
         add(4, "Скорость", "anim_loop_speed", to="anim")
-        motion.addLayout(keys, 5, 0, 1, 4)
-        motion.addWidget(QLabel("Плавность"), 6, 0)
-        motion.addLayout(ease_row, 6, 1, 1, 3)
-        motion.addWidget(self.key_hint, 7, 0, 1, 4)
+        key_grid = self.sections["keys"].grid          # ключи — своей вкладкой: под плитками анимаций их было не видно
+        key_grid.addLayout(keys, 0, 0, 1, 4)
+        key_grid.addWidget(QLabel("Плавность"), 1, 0)
+        key_grid.addLayout(ease_row, 1, 1, 1, 3)
+        key_grid.addWidget(self.key_hint, 2, 0, 1, 4)
         self._anim_tab_changed()
         # разделы — вкладками: видно один, без длинной гармошки, которую надо листать
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
         self.tab_buttons: dict[str, QPushButton] = {}
-        names = {"font": "Шрифт", "edge": "Обводка", "back": "Фон", "place": "Место", "anim": "Анимация", "fx": "Эффекты"}
+        names = {"font": "Шрифт", "edge": "Обводка", "back": "Фон", "place": "Место", "anim": "Анимация", "keys": "Ключи",
+                 "fx": "Эффекты"}
         for name, title in names.items():
             btn = QPushButton(title)
             btn.setObjectName("tabButton")
@@ -1029,7 +1032,7 @@ class SubsPanel(QWidget):
         return super().eventFilter(obj, event)
 
     picture: Picture | None = None       # выбранная картинка: панель правит её (без шрифта, обводки и фона)
-    PICTURE_TABS = ("place", "anim", "fx")
+    PICTURE_TABS = ("place", "anim", "keys", "fx")
 
     def current_sub(self) -> Sub | None:
         found = self.project.find(self.selected_id())
@@ -1170,7 +1173,7 @@ class SubsPanel(QWidget):
             return
         self.tab_row.setVisible(full and not ass)
         self.more_btn.setVisible(not full and not ass)
-        self.more_btn.setText(("Анимация · Эффекты" if pic else "Тень · Фон · Место · Анимация · Эффекты · ещё") + "   ▸")
+        self.more_btn.setText(("Анимация · Ключи · Эффекты" if pic else "Тень · Фон · Место · Анимация · Ключи · ещё") + "   ▸")
         self._move_outline(not full)
         grid = self.sections["font"].grid           # в коротком виде прячем редкие строки шрифта (градиент, интервалы…)
         for i in range(grid.count()):
@@ -1200,9 +1203,8 @@ class SubsPanel(QWidget):
         from .project import anim_spec
         kin, _a, kout, _b, loop, _speed = anim_spec(s)
         motion = [text for on, text in ((kin != "none", "ввод"), (kout != "none", "вывод"), (loop != "none", "цикл")) if on]
-        if sub is not None and sub.keys:
-            motion.append(f"ключей: {len(sub.keys)}")
         self.sections["anim"].set_summary(" · ".join(motion) or "нет")
+        self.sections["keys"].set_summary(f"ключей: {len(sub.keys)}" if sub is not None and sub.keys else "нет")
 
     def set_playhead(self, t: int) -> None:
         if t != self.playhead and self._ass_view():

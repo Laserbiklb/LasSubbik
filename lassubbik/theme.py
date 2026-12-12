@@ -195,6 +195,7 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #actionSep { background: #3a3a45; }
 #tabRow { border-bottom: 1px solid #2c2c33; }
 #tabButton { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 7px 7px; color: #a3a3b0; }
+#tabRow #tabButton { padding: 7px 3px; }
 #tabButton:hover { color: #ffffff; background: transparent; }
 #tabButton:checked { color: #ffffff; border-bottom-color: #4a74c4; background: transparent; }
 #dangerLink { background: transparent; border: none; color: #ff8b8f; padding: 2px 4px; }

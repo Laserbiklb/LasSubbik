@@ -736,8 +736,11 @@ def to_ass(project) -> None:
         text = re.sub(r"^\{[^}]*\\move\([^}]*\}", "", text)       # \move из ключей — снова станут ключами
         sub.ass = {**{"layer": 0, "name": "", "marginl": 0, "marginr": 0, "marginv": 0, "effect": ""}, **meta}
         st = project.style_for(sub)
-        if st.get("anim") in ("fade", "pop", "slide"):
-            sub.ass["anim"], sub.ass["anim_ms"] = st["anim"], int(st.get("anim_ms", 250))
+        from .project import anim_spec
+        kin, in_ms, kout, _out_ms, _loop, _speed = anim_spec(st)
+        if kin != "none" or kout != "none":         # у режима ASS свои три появления; остальные виды переходят в плавное
+            kind = {"zoom_in": "pop", "slide_up": "slide"}.get(kin if kin != "none" else kout, "fade")
+            sub.ass["anim"], sub.ass["anim_ms"] = kind, int(in_ms)
             text = re.sub(r"\\fad\(\d+,\d+\)", "", text).replace("{}", "")
         sub.text = text.replace("\\N", "\n")
         sub.keys = _plain_keys_to_ass(project, sub)
