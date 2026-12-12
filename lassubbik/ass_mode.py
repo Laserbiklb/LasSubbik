@@ -881,6 +881,20 @@ def set_value(project, sub: Sub, rel: int, prop: str, value) -> None:
         return
     rel = max(0, min(sub.duration, int(rel)))
     key = next((k for k in sub.keys if abs(k["t"] - rel) <= 1), None)
+    from . import project as _project
+    if key is None and not _project.RECORD:      # запись выключена: новый ключ не ставим
+        if prop not in {pp for k in sub.keys for pp in k}:
+            sub.ass.setdefault("over", {})[prop] = value         # свойство не анимировано — меняется у всей строки
+            return
+        was = value_at(project, sub, rel, prop)
+        for k in sub.keys:                       # анимировано — сдвигается всё движение на ту же величину
+            if isinstance(value, (tuple, list)) and isinstance(k.get(prop), (tuple, list)):
+                k[prop] = tuple(round(float(a) + float(n) - float(w), 2) for a, n, w in zip(k[prop], value, was))
+            elif isinstance(value, (int, float)) and isinstance(k.get(prop), (int, float)) and isinstance(was, (int, float)):
+                k[prop] = type(k[prop])(k[prop] + value - was) if isinstance(k[prop], int) else round(k[prop] + value - was, 3)
+            else:
+                k[prop] = value
+        return
     if key is None:
         _keys, moving = key_values(project, sub)
         key = {"t": rel, "ease": segment_ease(sub, rel)}

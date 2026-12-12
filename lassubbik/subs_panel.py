@@ -1119,8 +1119,8 @@ class SubsPanel(QWidget):
             self.key_hint.setText("У этой картинки нет ключей — она стоит на месте." if isinstance(sub, Picture)
                                   else "У этого текста нет ключей — он стоит на месте.")
         else:
-            self.key_hint.setText(f"Ключей: {len(sub.keys)}. Двигайте текст на видео или ползунками — на этом кадре появится ключ. "
-                                  "Ключи видны ромбиками на клипе.")
+            self.key_hint.setText(f"Ключей: {len(sub.keys)}. Запись ключей включена — правка на любом кадре ставит ключ. "
+                                  "Выключена — на кадре с ключом правится он, на другом сдвигается всё движение.")
 
     def _set(self, key: str, value, merge: bool = False) -> None:
         if key == "pic_size":                   # размер картинки — это её "size", просто с другим пределом

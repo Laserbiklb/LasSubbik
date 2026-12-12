@@ -113,9 +113,34 @@ class Sub:
         near = [k for k in self.keys if abs(k["t"] - rel) <= tolerance]
         return min(near, key=lambda k: abs(k["t"] - rel)) if near else None
 
+    def shift_keys(self, t: int, base: dict, values: dict) -> None:
+        """Правка анимированного текста на кадре без ключа при выключенной записи: всё движение сдвигается целиком —
+        каждый ключ меняется на ту же величину, новых ключей нет."""
+        now = self.values_at(t)
+        limits = {"opacity": (0, 100), "size": (4, 6000)}
+        for name, value in values.items():
+            if name in KEY_PROPS:
+                delta = int(value) - int(now.get(name, base.get(name, DEFAULT_STYLE[name])))
+                lo, hi = limits.get(name, (-10**7, 10**7))
+                for key in self.keys:
+                    key[name] = int(max(lo, min(hi, int(key.get(name, base.get(name, DEFAULT_STYLE[name]))) + delta)))
+        if "warp" in values:
+            start = list(base.get("warp") or [0.0] * 8)
+            for key in self.keys:
+                key.setdefault("warp", list(start))
+            was = now.get("warp") or start
+            delta = [float(v) - float(w) for v, w in zip(values["warp"], was)]
+            for key in self.keys:
+                key["warp"] = [round(float(v) + d, 2) for v, d in zip(key["warp"], delta)]
+
     def set_key(self, t: int, base: dict, values: dict | None = None) -> dict:
-        """Ставит (или правит) ключ в момент t. base — стиль субтитра, из него берётся то, чего в ключах ещё нет."""
+        """Ставит (или правит) ключ в момент t. base — стиль субтитра, из него берётся то, чего в ключах ещё нет.
+        Правка (values) при выключенной записи новый ключ не создаёт: на кадре с ключом правится он, на любом
+        другом сдвигается всё движение. Без values — это «поставить ключ здесь», он ставится всегда."""
         key = self.key_near(t)
+        if key is None and values and self.keys and not RECORD:
+            self.shift_keys(t, base, values)
+            return self.keys[0]
         if key is None:
             now = self.values_at(t) or {name: int(base.get(name, DEFAULT_STYLE[name])) for name in KEY_PROPS}
             key = {"t": int(max(0, min(self.duration, t - self.start))), **now}
@@ -138,6 +163,12 @@ class Sub:
 
 
 KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")
+RECORD = False          # кнопка «Запись ключей»: включена — правка на кадре без ключа ставит новый ключ
+
+
+def set_recording(on: bool) -> None:
+    global RECORD
+    RECORD = bool(on)
 
 KEY_TOL = 18.0          # «тот же кадр» для ключей, мс: чуть меньше половины кадра; главное окно ставит по частоте ролика
 
@@ -466,6 +497,12 @@ class Mask:
         key = self.key_near(t)
         if key:
             key["box"] = box
+        elif not RECORD:                          # запись выключена: новых ключей нет — сдвигается всё движение маски
+            delta = [new - old for new, old in zip(box, self.box_at(t))]
+            for k in self.keys:
+                moved = [v + d for v, d in zip(k["box"], delta)]
+                moved[2], moved[3] = max(0.002, moved[2]), max(0.002, moved[3])
+                k["box"] = moved
         else:
             self.keys.append({"t": int(t - self.start), "box": box})
             self.keys.sort(key=lambda k: k["t"])
