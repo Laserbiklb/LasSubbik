@@ -107,12 +107,17 @@ class MaskLayer(QGraphicsItem):
                 for name, corner in corners.items():
                     if abs(pos.x() - corner.x()) <= g and abs(pos.y() - corner.y()) <= g:
                         return mask, box, name
-        for mask, box in reversed(order):
-            if self.project.is_locked(mask.id):
-                continue
-            if self._rect(box).adjusted(-g / 2, -g / 2, g / 2, g / 2).contains(pos):
+        under = self._under(pos)
+        for mask, box in under:                         # выделенная под мышью остаётся в руке, даже если на ней лежит другая
+            if mask.id == self.selected:
                 return mask, box, "move"
-        return None
+        return (*under[-1], "move") if under else None   # иначе — верхняя из тех, что под мышью
+
+    def _under(self, pos: QPointF) -> list:
+        """Все маски под мышью, снизу вверх (заблокированные не в счёт)."""
+        g = self._grab()
+        return [(mask, box) for mask, box in self.active if not self.project.is_locked(mask.id)
+                and self._rect(box).adjusted(-g / 2, -g / 2, g / 2, g / 2).contains(pos)]
 
     # ---------- отрисовка ----------
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
@@ -209,9 +214,14 @@ class MaskLayer(QGraphicsItem):
             e.ignore()
             return
         mask, box, mode = hit
+        # маски лежат друг на друге: щелчок по уже выделенной (без перетаскивания) выбирает следующую под ней
+        under = [m.id for m, _b in self._under(e.pos())]
+        turn = None
+        if mode == "move" and mask.id == self.selected and len(under) > 1:
+            turn = under[under.index(mask.id) - 1]
         if self.on_select and mask.id != self.selected:
             self.on_select(mask.id)
-        self._drag = {"id": mask.id, "mode": mode, "pos": e.scenePos(), "box": list(box), "moved": False}
+        self._drag = {"id": mask.id, "mode": mode, "pos": e.scenePos(), "box": list(box), "moved": False, "turn": turn}
         e.accept()
 
     def mouseMoveEvent(self, e) -> None:
@@ -256,3 +266,5 @@ class MaskLayer(QGraphicsItem):
         d, self._drag = self._drag, None
         if d and d["moved"] and self.on_release:
             self.on_release()
+        elif d and d.get("turn") and self.on_select:
+            self.on_select(d["turn"])
