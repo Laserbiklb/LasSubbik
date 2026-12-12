@@ -728,6 +728,32 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     return rect
 
 
+def _place(p: QPainter, style: dict, bounds: QRectF, scale: float) -> None:
+    """Ставит художника так, как стоит надпись: сдвиг и масштаб анимации, поворот, растяжение букв, перспектива."""
+    if style.get("_dy") or style.get("_dx"):    # анимация: выезд, тряска, прыжки
+        p.translate(style.get("_dx", 0) * scale, style.get("_dy", 0) * scale)
+    if style.get("_scale", 1) != 1:             # анимация: увеличение от середины надписи
+        center = bounds.center()
+        p.translate(center)
+        p.scale(style["_scale"], style["_scale"])
+        p.translate(-center)
+    angle = style.get("rotation", 0) + style.get("_rot", 0)     # _rot — добавка анимации (поворот, покачивание)
+    if angle:
+        center = bounds.center()
+        p.translate(center)
+        p.rotate(angle)
+        p.translate(-center)
+    sx, sy = _stretch(style)
+    if sx != 1 or sy != 1:                      # высота и ширина букв: тянем от нижней середины надписи
+        anchor = QPointF(bounds.center().x(), bounds.bottom())
+        p.translate(anchor)
+        p.scale(sx, sy)
+        p.translate(-anchor)
+    warp = warp_transform(bounds, style.get("warp"), scale)
+    if warp is not None:                        # перспектива: углы текста растянуты мышью
+        p.setTransform(warp, True)
+
+
 class PaintCache:
     """Нарисованные надписи, сохранённые картинками.
 
@@ -742,13 +768,78 @@ class PaintCache:
     def __init__(self) -> None:
         self.items: dict = {}
 
+    # что не входит в «ровную» картинку надписи с перспективой: это накладывается потом, при выводе
+    LATER = ("warp", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend")
+
+    def _draw_warped(self, painter: QPainter, text: str, style: dict, width: float, height: float, zoom: float) -> QRectF:
+        """Надпись с перспективой (своей или от трекера). Раньше она при каждой перерисовке окна рисовалась заново,
+        буква за буквой, — на 4K это десятки миллисекунд на любое движение мыши. Теперь надпись один раз рисуется
+        ровной в картинку, а перспектива, поворот и растяжение накладываются на готовую картинку: тянуть углы,
+        двигать и анимировать такую надпись стало так же дёшево, как обычную."""
+        flat = {k: v for k, v in style.items() if k not in self.LATER}
+        placed = _layout(text, flat, width, height)
+        if placed is None:
+            return QRectF()
+        bounds = placed[-1]
+        scale = height / REF_HEIGHT
+        # насколько перспектива и растяжение увеличивают надпись: картинку готовим с запасом, чтобы не мылилась
+        turn = QTransform()
+        sx, sy = _stretch(style)
+        turn.scale(sx * float(style.get("_scale", 1) or 1), sy * float(style.get("_scale", 1) or 1))
+        warp = warp_transform(bounds, style.get("warp"), scale)
+        post = post_transform(style)
+        chain = (warp or QTransform()) * turn * (post or QTransform())
+        corners = [bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()]
+        grown = 1.0
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            was = math.hypot(b.x() - a.x(), b.y() - a.y())
+            ma, mb = chain.map(a), chain.map(b)
+            if was > 1:
+                grown = max(grown, math.hypot(mb.x() - ma.x(), mb.y() - ma.y()) / was)
+        sharp = round(max(0.05, min(3.0, zoom * min(grown, 3.0))), 3)
+        look = repr(sorted((k, v) for k, v in flat.items() if k not in self.PLACE))
+        key = ("warped", text, look, width, height, sharp)
+        entry = self.items.pop(key, None)
+        if entry is None:
+            ink = ink_rect(text, flat, width, height)
+            if ink is None:
+                return QRectF()
+            iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
+            if iw < 1 or ih < 1 or iw * ih > 36_000_000:
+                return draw_subtitle(painter, text, style, width, height)
+            image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            q = QPainter(image)
+            q.scale(sharp, sharp)
+            q.translate(-ink.left(), -ink.top())
+            draw_subtitle(q, text, {**flat, "opacity": 100, "blend": "normal"}, width, height)
+            q.end()
+            entry = (image, QRectF(ink.left() - bounds.left(), ink.top() - bounds.top(), iw / sharp, ih / sharp), None)
+        self.items[key] = entry
+        while len(self.items) > self.KEEP:
+            self.items.pop(next(iter(self.items)))
+        image, rel, _drawn = entry
+        painter.save()
+        if post is not None:
+            painter.setTransform(post, True)
+        _place(painter, style, bounds, scale)
+        if blend_of(style) != "normal":
+            painter.setCompositionMode(COMPOSITION[blend_of(style)])
+        painter.setOpacity(painter.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(rel.translated(bounds.topLeft()), image)
+        painter.restore()
+        return bounds
+
     def draw(self, painter: QPainter, text: str, style: dict, width: float, height: float, extra=None) -> QRectF:
         device = painter.device()
         zoom = abs(painter.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
         zoom = round(max(0.05, min(2.0, zoom)), 6)         # картинка хранится в размере экрана, а не кадра 4K
         fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
         if not fixed and (style.get("_post") or any(style.get("warp") or ())):
-            return draw_subtitle(painter, text, style, width, height)     # перспектива: рисуем векторно, без картинки
+            if style.get("image") or float(style.get("wear", 0) or 0) > 0 or not text.strip():
+                return draw_subtitle(painter, text, style, width, height)     # картинка и потёртость — по-старому
+            return self._draw_warped(painter, text, style, width, height, zoom)
         if fixed:
             key, bounds = (extra, width, height, zoom), QRectF()
         else:
@@ -988,28 +1079,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
 
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if style.get("_dy") or style.get("_dx"):    # анимация: выезд, тряска, прыжки
-        p.translate(style.get("_dx", 0) * scale, style.get("_dy", 0) * scale)
-    if style.get("_scale", 1) != 1:             # анимация: увеличение от середины надписи
-        center = bounds.center()
-        p.translate(center)
-        p.scale(style["_scale"], style["_scale"])
-        p.translate(-center)
-    angle = style.get("rotation", 0) + style.get("_rot", 0)     # _rot — добавка анимации (поворот, покачивание)
-    if angle:
-        center = bounds.center()
-        p.translate(center)
-        p.rotate(angle)
-        p.translate(-center)
-    sx, sy = _stretch(style)
-    if sx != 1 or sy != 1:                      # высота и ширина букв: тянем от нижней середины надписи
-        anchor = QPointF(bounds.center().x(), bounds.bottom())
-        p.translate(anchor)
-        p.scale(sx, sy)
-        p.translate(-anchor)
-    warp = warp_transform(bounds, style.get("warp"), scale)
-    if warp is not None:                        # перспектива: углы текста растянуты мышью
-        p.setTransform(warp, True)
+    _place(p, style, bounds, scale)
     if style.get("image"):                      # картинка: кладём её в свой прямоугольник, прозрачность сохраняется
         image = load_image(style["image"])
         if image is not None:
