@@ -2491,7 +2491,7 @@ class MainWindow(QMainWindow):
         self.project.add_clip(self.project.track_for("masks", t, duration), mask)
         self._project_changed()
         self.timeline.select(mask.id)
-        self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, чем закрыть — в «Чистке кадра», вкладка «Вид».", 6000)
+        self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, чем закрыть — в «Чистке кадра».", 6000)
         if self._object_pick:
             self._object_pick = False
             self._shape_once(mask, t)
