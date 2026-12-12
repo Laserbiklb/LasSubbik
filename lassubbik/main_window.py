@@ -74,7 +74,7 @@ HOLD_FRAMES = 4          # кадров за один шаг быстрой пе
 MODE_MONTAGE = 4
 MODE_ICONS = {4: "montage", 0: "subs", 1: "clean", 2: "draw", 3: "mark"}
 # режимы в верхней полосе: название и номер страницы правой панели
-MODES = (("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Монтаж", MODE_MONTAGE))
+MODES = (("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Оформление", MODE_MONTAGE))
 
 def render_after_background(report, bg, data: dict, settings) -> dict:
     """Фоновая задача рендера: сначала дожидается, пока фоновый рендер отпустит свои куски, потом рендерит."""
@@ -469,7 +469,7 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, i=index: self.set_mode(i))
             self.mode_buttons[index] = btn
             modes_row.addWidget(btn)
-        top.addWidget(modes)
+        self._start_hidden = [top.addWidget(modes)]      # на стартовом экране режимы и «Рендер» не нужны
         top.addWidget(stretch())
         for act, name, tip in ((self.act_undo, "undo", "Отменить ({undo})"), (self.act_redo, "redo", "Вернуть ({redo})")):
             btn = QPushButton()
@@ -491,7 +491,7 @@ class MainWindow(QMainWindow):
         render_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._tip(render_btn, "Сохранить готовое видео с вшитыми субтитрами ({render})")
         render_btn.clicked.connect(self.act_render.trigger)
-        top.addWidget(render_btn)
+        self._start_hidden.append(top.addWidget(render_btn))
         self.addToolBar(top)
         self._top_bar = top
 
@@ -692,7 +692,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(scrolled(self.masks_panel), "Маски")
         self.tabs.addTab(scrolled(self.draw_panel), "Рисунок")
         self.tabs.addTab(QWidget(), "")          # место бывшего режима «Знак и обложка» — теперь он внутри «Монтажа»
-        self.tabs.addTab(scrolled(self._montage_panel()), "Монтаж")
+        self.tabs.addTab(scrolled(self._montage_panel()), "Оформление")
         self.tabs.tabBar().hide()               # режимы переключаются кнопками в верхней полосе
         for spin in self.tabs.findChildren(QSpinBox):       # число — спокойная плашка справа от ползунка, без стрелочек
             spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
@@ -1118,7 +1118,13 @@ class MainWindow(QMainWindow):
 
     def _update_start(self) -> None:
         """Пока в проекте ничего нет, поверх редактора лежит стартовый экран; с первым видео он растворяется."""
-        if self.project.is_empty and not self.project.path:
+        empty = self.project.is_empty and not self.project.path
+        for act in getattr(self, "_start_hidden", ()):
+            act.setVisible(not empty)
+        if empty != getattr(self, "_on_start", None):
+            self._on_start = empty
+            self._update_status()
+        if empty:
             self._place_start()
             self.start.enter(self.settings.recent)
             self.toast_box.raise_()
@@ -1895,7 +1901,8 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         if not hasattr(self, "mode_hint"):
             return
-        self.mode_hint.setText(self._with_keys(self.MODE_HINTS.get(self.tabs.currentIndex(), "")))
+        hint = "" if getattr(self, "_on_start", False) else self.MODE_HINTS.get(self.tabs.currentIndex(), "")
+        self.mode_hint.setText(self._with_keys(hint))     # на стартовом экране подсказывать про видео рано
         self.mode_hint.setToolTip(self.mode_hint.text())       # в узком окне подсказка обрезана — целиком во всплывающей
         self.status_snap.setText("Магнит включён" if self.timeline.snap_on else "Магнит выключен")
         self.status_zoom.setText(f"Видео {round(self.view.zoom_level * 100)} %")
@@ -1923,7 +1930,7 @@ class MainWindow(QMainWindow):
         col = QVBoxLayout(panel)
         col.setContentsMargins(14, 12, 14, 12)
         col.setSpacing(8)
-        head, _count = panel_header("Монтаж")
+        head, _count = panel_header("Оформление")
         col.addLayout(head)
 
         # импорт — в меню «Файл» и на стартовом экране; модели и помощь — в «Настройках»
@@ -2353,7 +2360,7 @@ class MainWindow(QMainWindow):
         self.project.add_clip(self.project.track_for("masks", t, duration), mask)
         self._project_changed()
         self.timeline.select(mask.id)
-        self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, вид — на вкладке «Маски».", 6000)
+        self.statusBar().showMessage("Маска создана. Её длину меняйте на таймлайне, чем закрыть — в «Чистке кадра», вкладка «Вид».", 6000)
         if self._object_pick:
             self._object_pick = False
             self._shape_once(mask, t)

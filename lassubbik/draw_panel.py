@@ -222,6 +222,9 @@ class DrawPanel(QWidget):
         self.pen.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pen.toggled.connect(self._pen_toggled)
         self.eraser = QPushButton("Ластик")
+        self.pen.setToolTip("Рисунок появится клипом на таймлайне: там меняется, когда и как долго он виден.\n"
+                            "Готовый рисунок можно таскать по видео и растягивать за углы.\n"
+                            "Чтобы убрать с кадра оригинальный текст, закройте его маской в «Чистке кадра».")
         self.eraser.setCheckable(True)
         self.eraser.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.eraser.toggled.connect(self._eraser_toggled)
@@ -280,6 +283,7 @@ class DrawPanel(QWidget):
         self.undo_stroke = self._button("Убрать последний штрих", self.remove_last)
         self.clear = self._button("Стереть рисунок", self.clear_all)
         row.addWidget(self.undo_stroke)
+        self.undo_stroke.hide()                  # последний штрих убирает обычная отмена (Ctrl+Z)
         row.addWidget(self.clear)
         row.addStretch(1)
         root.addLayout(row)
@@ -342,9 +346,7 @@ class DrawPanel(QWidget):
             (self.SHAPE_HINTS[kind] + " Esc или правая кнопка мыши — закончить.") if on and kind in self.SHAPE_HINTS else
             "Пишите прямо по видео, зажав левую кнопку мыши. С графическим планшетом толщина линии зависит от нажима пера. "
             "Ctrl+Z убирает последний штрих. Esc или правая кнопка мыши — закончить." if on else
-            "Нажмите кнопку и пишите по видео мышью или пером планшета. Рисунок появится клипом на таймлайне: "
-            "там меняется, когда и как долго он виден. Готовый рисунок можно таскать по видео и растягивать за углы. "
-            "Чтобы убрать с картинки оригинальный текст, закройте его маской.")
+            "Нажмите «Писать на видео» и рисуйте мышью или пером планшета.")
         self.penToggled.emit(on)
 
     def set_pen(self, on: bool) -> None:

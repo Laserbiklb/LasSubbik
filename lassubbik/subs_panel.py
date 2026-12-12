@@ -644,10 +644,12 @@ class SubsPanel(QWidget):
         self.persp_btn.setToolTip("Текст ложится на стену, вывеску, экран: на видео появятся ручки на углах")
         self.persp_btn.clicked.connect(self.perspRequested.emit)
         fx.addWidget(self.persp_btn, 2, 1, 1, 3)
-        hint = QLabel("Прицепить к трекеру — кнопка над текстом на видео или правый щелчок по клипу на таймлайне.")
-        hint.setObjectName("progressDetail")
-        hint.setWordWrap(True)
-        fx.addWidget(hint, 3, 0, 1, 4)
+        fx.addWidget(QLabel("Прицепить к"), 3, 0)
+        self.attach_box = QComboBox()            # трекер, за которым ездит выбранный текст или картинка
+        self.attach_box.setToolTip("Текст или картинка повторяет движение, поворот и размер трекера.\n"
+                                   "Трекер — это маска со способом «Трекер» в «Чистке кадра».")
+        self.attach_box.activated.connect(self._attach_chosen)
+        fx.addWidget(self.attach_box, 3, 1, 1, 3)
         motion = self.sections["anim"].grid
         motion.addWidget(QLabel("Анимация"), 0, 0)
         motion.addWidget(self.anim, 0, 1, 1, 2)
@@ -981,7 +983,39 @@ class SubsPanel(QWidget):
         self._sync_preset_combo()
         self.changed.emit()
 
+    def _show_attach(self) -> None:
+        """Список трекеров для выбранной строки или картинки; без выбора — выключен."""
+        sub = self.current_sub()
+        box = self.attach_box
+        box.blockSignals(True)
+        box.clear()
+        trackers = self.project.trackers
+        if sub is None:
+            box.addItem("выберите субтитр или картинку", None)
+        elif not trackers:
+            box.addItem("трекеров нет — создайте маску «Трекер»", None)
+        else:
+            box.addItem("нет", None)
+            for tr in trackers:
+                box.addItem(f"⌖ {tr.name.replace('⌖ ', '').replace(' ◆', '')} · {fmt_time(tr.start)} – {fmt_time(tr.end)}", tr.id)
+            box.setCurrentIndex(max(0, box.findData((sub.attach or {}).get("to"))))
+        box.setEnabled(sub is not None and bool(trackers))
+        box.blockSignals(False)
+
+    def _attach_chosen(self, _index: int) -> None:
+        sub = self.current_sub()
+        tracker_id = self.attach_box.currentData()
+        if sub is None or (sub.attach or {}).get("to") == tracker_id:
+            return
+        self.aboutToChange.emit()
+        if tracker_id is None:
+            sub.attach = None
+        else:
+            self.project.attach_to(sub, tracker_id, self.playhead)
+        self.changed.emit()
+
     def _load_style(self) -> None:
+        self._show_attach()
         s = self.target_style()
         sub = self.current_sub()
         keyed = self._keyed_sub()

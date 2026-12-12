@@ -38,6 +38,7 @@ class ExtrasPanel(QWidget):
         title = QLabel("Оформление ролика")             # теперь это раздел панели «Монтаж»
         title.setObjectName("sectionTitle")
         root.addWidget(title)
+        title.hide()                                    # заголовок «Оформление» уже есть у самой панели
         self.count_label = QLabel()
 
         # ---------- водяной знак ----------

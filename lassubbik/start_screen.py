@@ -53,6 +53,8 @@ def make_thumb(project, project_path: str) -> None:
 
 def when_text(stamp: float) -> str:
     """«сегодня, 14:32», «вчера, 09:10», «3 дек»."""
+    if not stamp or stamp < 86400 * 365:       # время не записано — не показываем «1 янв 1970»
+        return ""
     then, now = time.localtime(stamp), time.localtime()
     days = (time.mktime(now[:3] + (0,) * 6) - time.mktime(then[:3] + (0,) * 6)) / 86400
     clock = time.strftime("%H:%M", then)

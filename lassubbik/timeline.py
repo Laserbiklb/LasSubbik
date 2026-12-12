@@ -47,8 +47,8 @@ C_MASK = QColor("#9a5a1e")
 C_MASK_SEL = QColor("#d98a35")
 C_DRAW = QColor("#1f7f86")
 C_DRAW_SEL = QColor("#35b5be")
-C_IMG = QColor("#7a4fb0")        # картинки
-C_IMG_SEL = QColor("#a97de6")
+C_IMG = QColor("#a03b63")        # картинки — розовые: не путаются с фиолетовыми субтитрами
+C_IMG_SEL = QColor("#d4537e")
 C_SUB = QColor("#6a4c93")
 C_SUB_SEL = QColor("#9b6fd6")
 C_PLAYHEAD = QColor("#ff4d5e")
@@ -324,8 +324,6 @@ class Timeline(QWidget):
         for ti, track in enumerate(self.project.tracks):
             for c in track.clips:
                 colour = {"subs": C_SUB, "audio": C_AUDIO, "masks": C_MASK, "draw": C_DRAW, "images": C_IMG}.get(track.kind, C_CLIP)
-                if track.kind == "masks":
-                    colour = QColor(FILL_COLORS.get(getattr(c, "fill", ""), C_MASK.name()))
                 now_clips[c.id] = (self.clip_rect(ti, c), colour, ti)
         old = self._known
         self._known = now_clips
@@ -1366,13 +1364,15 @@ class Timeline(QWidget):
                 normal, bright = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL),
                                   "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL),
                                   "images": (C_IMG, C_IMG_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
-                if track.kind == "masks":                       # у каждого способа закрыть свой цвет — как в панели
-                    normal = QColor(FILL_COLORS.get(getattr(clip, "fill", ""), C_MASK.name()))
-                    bright = normal.lighter(140)
                 p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
                 p.setPen(QPen(QColor("#dfe9ff"), 1.5) if selected else Qt.PenStyle.NoPen)
                 p.setBrush(bright if selected else normal)
                 p.drawRoundedRect(rect, 5, 5)
+                if track.kind == "masks" and rect.width() > 14:
+                    # все маски одного цвета (как их дорожка); чем закрывает — цветная полоска слева, как точка в списке масок
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(FILL_COLORS.get(getattr(clip, "fill", ""), "#888888")).lighter(125))
+                    p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 3, 4, rect.height() - 6), 2, 2)
                 if track.kind == "video":
                     self._draw_thumbs(p, clip, rect, w, bright if selected else normal)
                 if track.kind == "audio":
@@ -1408,7 +1408,7 @@ class Timeline(QWidget):
                 text_room = rect.height() - (KEY_STRIP if keyed else 0)
                 if rect.width() > 30 and text_room >= fm.height() - 3:   # низкая дорожка: ромбики важнее, подпись — в подсказке
                     p.setPen(QColor("#f1f4fb"))
-                    text_rect = rect.adjusted(8, 0, -6, -(KEY_STRIP if keyed else 0))
+                    text_rect = rect.adjusted(12 if track.kind == "masks" else 8, 0, -6, -(KEY_STRIP if keyed else 0))
                     left_visible = max(text_rect.left(), HEADER_W + 6.0)
                     text_rect.setLeft(min(left_visible, text_rect.right()))
                     name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name   # прицеплен к трекеру
