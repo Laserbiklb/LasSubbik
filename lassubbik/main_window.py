@@ -429,6 +429,9 @@ class MainWindow(QMainWindow):
             file_menu.addAction(act)
         file_menu.addSeparator()
         file_menu.addAction(self.act_settings)
+        file_menu.addSeparator()
+        file_menu.addAction(self.act_update)
+        file_menu.addAction(self.act_history)
         file_btn.setMenu(file_menu)
         top.addWidget(file_btn)
         def top_sep() -> QWidget:
