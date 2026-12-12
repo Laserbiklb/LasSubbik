@@ -271,6 +271,10 @@ DEFAULT_STYLE = {
     "opacity": 100,     # непрозрачность всего субтитра, %: 100 — сплошной, 0 — невидимый
     "anim": "none",     # появление и исчезновение: none — сразу, fade — плавно, pop — увеличение, slide — выезд снизу
     "anim_ms": 250,     # сколько длится появление (и столько же исчезновение), мс
+    # три отдельные анимации, как в CapCut (anim / anim_ms выше — прежняя одна на всё, читается из старых проектов):
+    "anim_in": "none", "anim_in_ms": 400,           # ввод и его длительность
+    "anim_out": "none", "anim_out_ms": 300,         # вывод и его длительность
+    "anim_loop": "none", "anim_loop_speed": 100,    # зациклено и скорость, % (100 — обычная)
     # как надпись ложится на картинку: normal — поверх; multiply, overlay, soft_light, screen — смешивается с кадром
     "blend": "normal",
     "wear": 0, "wear_seed": 1,      # потёртость, %: краска местами стёрта (узор задаёт wear_seed)
@@ -278,7 +282,7 @@ DEFAULT_STYLE = {
 
 # Оформление, которое тоже можно записать в ключи (кроме места, размера, поворота и прозрачности — они в KEY_PROPS).
 # Появление и исчезновение (anim) — отдельная анимация, в ключи не идёт.
-EXTRA_PROPS = frozenset(name for name in DEFAULT_STYLE if name not in KEY_PROPS and name not in ("anim", "anim_ms"))
+EXTRA_PROPS = frozenset(name for name in DEFAULT_STYLE if name not in KEY_PROPS and not name.startswith("anim"))
 
 
 def blend_used(data) -> bool:
@@ -299,32 +303,162 @@ BLENDS = {"normal": "Обычное", "multiply": "Умножение", "overlay
           "screen": "Осветление"}
 
 
-ANIMATIONS = {"none": "Нет", "fade": "Плавное появление", "pop": "Увеличение", "slide": "Выезд снизу"}
+ANIMATIONS = {"none": "Нет", "fade": "Плавное появление", "pop": "Увеличение", "slide": "Выезд снизу"}     # прежние названия
+
+# Ввод: как надпись появляется. Вывод — те же движения задом наперёд, поэтому подписи у него свои.
+ANIM_IN = {"none": "Нет", "fade": "Появление", "zoom_in": "Увеличение", "zoom_out": "Уменьшение", "spring": "Пружинка",
+           "slide_up": "Снизу", "slide_down": "Сверху", "slide_left": "Слева", "slide_right": "Справа",
+           "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам"}
+ANIM_OUT = {"none": "Нет", "fade": "Исчезание", "zoom_in": "Уменьшение", "zoom_out": "Увеличение", "spring": "Пружинка",
+            "slide_up": "Вниз", "slide_down": "Вверх", "slide_left": "Влево", "slide_right": "Вправо",
+            "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам"}
+ANIM_LOOP = {"none": "Нет", "pulse": "Пульс", "shake": "Тряска", "swing": "Покачивание", "bounce": "Прыжки",
+             "spin": "Вращение", "float": "Парение", "wave": "Волна", "jitter": "Дрожь букв", "blink": "Мигание",
+             "glow": "Мерцание", "rainbow": "Радуга"}
+ANIM_TEXT_ONLY = frozenset(("type", "letters", "words", "wave", "jitter", "glow", "rainbow"))    # у картинки букв нет
+_LEGACY_ANIM = {"fade": "fade", "pop": "zoom_in", "slide": "slide_up"}
+
+
+def anim_spec(style: dict) -> tuple:
+    """(ввод, мс, вывод, мс, зациклено, скорость %). Прежняя одна анимация (anim) читается как ввод и вывод сразу."""
+    kin, kout = style.get("anim_in") or "none", style.get("anim_out") or "none"
+    in_ms, out_ms = int(style.get("anim_in_ms", 400) or 400), int(style.get("anim_out_ms", 300) or 300)
+    old = _LEGACY_ANIM.get(style.get("anim", "none"))
+    if old and kin == "none" and kout == "none":
+        kin = kout = old
+        in_ms = out_ms = int(style.get("anim_ms", 250) or 250)
+    if kin not in ANIM_IN:
+        kin = "none"
+    if kout not in ANIM_OUT:
+        kout = "none"
+    loop = style.get("anim_loop") or "none"
+    return kin, in_ms, kout, out_ms, loop if loop in ANIM_LOOP else "none", int(style.get("anim_loop_speed", 100) or 100)
+
+
+def anim_times(style: dict, duration: int) -> tuple[int, int]:
+    """Сколько на самом деле длятся ввод и вывод: не дольше половины надписи каждый."""
+    _kin, in_ms, _kout, out_ms, _loop, _speed = anim_spec(style)
+    half = max(40, duration // 2)
+    return max(40, min(in_ms, half)), max(40, min(out_ms, half))
+
+
+def anim_windows(style: dict, start: int, duration: int) -> list[tuple[int, int]]:
+    """Отрезки времени, на которых надпись меняется каждый кадр из-за анимации (для рендера)."""
+    kin, _a, kout, _b, loop, _speed = anim_spec(style)
+    if loop != "none":
+        return [(start, start + duration)]
+    in_ms, out_ms = anim_times(style, duration)
+    return ([(start, start + in_ms)] if kin != "none" else []) + \
+           ([(start + duration - out_ms, start + duration)] if kout != "none" else [])
+
+
+def _noise(n: float) -> float:
+    """Одно и то же «случайное» число −0.5…0.5 для одного и того же n."""
+    x = math.sin(n * 12.9898) * 43758.5453
+    return x - math.floor(x) - 0.5
+
+
+def _enter(fx: dict, kind: str, k: float) -> None:
+    """Ввод в момент k (0 — ещё не видно, 1 — стоит на месте). Вывод считается им же: k идёт от 1 к 0."""
+    ease = 1 - (1 - k) ** 3                         # быстро в начале, мягко в конце
+    soon = min(k * 1.5, 1.0)
+    if kind == "fade":
+        fx["alpha"] *= k
+    elif kind == "zoom_in":
+        over = 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2        # чуть «перелетает» нужный размер и возвращается
+        fx["scale"] *= 0.6 + 0.4 * over
+        fx["alpha"] *= soon
+    elif kind == "zoom_out":
+        fx["scale"] *= 1 + 0.6 * (1 - ease)
+        fx["alpha"] *= soon
+    elif kind == "spring":
+        fx["scale"] *= max(0.05, 1 - math.exp(-5 * k) * math.cos(k * math.pi * 3.5))
+        fx["alpha"] *= min(k * 4, 1.0)
+    elif kind in ("slide_up", "slide_down"):
+        fx["dy"] += (1 - ease) * (90 if kind == "slide_up" else -90)
+        fx["alpha"] *= soon
+    elif kind in ("slide_left", "slide_right"):
+        fx["dx"] += (1 - ease) * (-160 if kind == "slide_left" else 160)
+        fx["alpha"] *= soon
+    elif kind == "spin":
+        fx["rot"] += (1 - ease) * -120
+        fx["scale"] *= 0.5 + 0.5 * ease
+        fx["alpha"] *= soon
+    elif kind == "blur":
+        fx["blur"] = max(fx["blur"], (1 - k) * 14)
+        fx["alpha"] *= min(k * 1.3, 1.0)
+    elif kind in ("type", "letters", "words"):
+        fx["letters"] = ({"type": "type", "letters": "rise", "words": "words"}[kind], round(k, 3))
+
+
+def _loop(fx: dict, out: dict, style: dict, kind: str, phase: float) -> None:
+    """Зацикленная анимация; phase — сколько кругов прошло с начала надписи."""
+    wave = math.sin(2 * math.pi * phase)
+    if kind == "pulse":
+        fx["scale"] *= 1 + 0.07 * wave
+    elif kind == "shake":
+        step = int(phase * 14)
+        fx["dx"] += _noise(step) * 10
+        fx["dy"] += _noise(step + 0.5) * 10
+    elif kind == "swing":
+        fx["rot"] += 5 * wave
+    elif kind == "bounce":
+        fx["dy"] -= abs(math.sin(math.pi * phase)) * 22
+    elif kind == "spin":
+        fx["rot"] += 360 * ((phase * 0.5) % 1)
+    elif kind == "float":
+        fx["dy"] += 9 * math.sin(math.pi * phase)
+    elif kind == "blink":
+        fx["alpha"] *= 0.3 + 0.7 * (0.5 + 0.5 * math.cos(2 * math.pi * phase))
+    elif kind == "glow":
+        base = int(style.get("glow_strength", 60)) if style.get("glow") else 80
+        out["glow"] = True
+        out["glow_strength"] = int(round(base * (0.35 + 0.65 * (0.5 + 0.5 * wave))))
+    elif fx["letters"] is None:                     # по буквам; ввод и вывод по буквам важнее — они идут первыми
+        if kind == "wave":
+            fx["letters"] = ("wave", round(phase % 1, 3))
+        elif kind == "jitter":
+            fx["letters"] = ("jit", int(phase * 12))
+        elif kind == "rainbow":
+            fx["letters"] = ("rainbow", round((phase * 0.5) % 1, 3))
 
 
 def animate(style: dict, rel: int, duration: int) -> dict:
-    """Стиль субтитра в момент rel (мс от его начала) с учётом анимации появления и исчезновения.
+    """Стиль надписи в момент rel (мс от её начала) с учётом ввода, вывода и зацикленной анимации.
 
-    Возвращает тот же словарь, если анимации в этот момент нет. Служебные ключи: _scale — масштаб, _dy — сдвиг вниз.
+    Возвращает тот же словарь, если анимации в этот момент нет. Служебные ключи: _scale — масштаб, _dx и _dy —
+    сдвиг, _rot — добавочный поворот, _blur — размытие, _letters — что делать с каждой буквой (вид, момент).
     """
-    kind = style.get("anim", "none")
-    if kind not in ("fade", "pop", "slide"):
+    kin, _a, kout, _b, loop, speed = anim_spec(style)
+    if kin == "none" and kout == "none" and loop == "none":
         return style
-    ms = max(40, min(int(style.get("anim_ms", 250)), duration // 2))
-    k_in, k_out = min(1.0, max(0.0, (rel + 20) / ms)), min(1.0, max(0.0, (duration - rel) / ms))
-    if k_in >= 1 and k_out >= 1:
+    in_ms, out_ms = anim_times(style, duration)
+    k_in = min(1.0, max(0.0, (rel + 20) / in_ms)) if kin != "none" else 1.0
+    k_out = min(1.0, max(0.0, (duration - rel) / out_ms)) if kout != "none" else 1.0
+    if k_in >= 1 and k_out >= 1 and loop == "none":
         return style
     out = dict(style)
-    ease = 1 - (1 - k_in) ** 3                      # быстро в начале, мягко в конце
-    visible = min(k_in * 1.5, 1.0) if kind != "fade" else k_in
-    if k_in < 1 and kind == "pop":
-        over = 1 + 2.2 * (k_in - 1) ** 3 + 1.2 * (k_in - 1) ** 2      # чуть «перелетает» нужный размер и возвращается
-        out["_scale"] = round(0.6 + 0.4 * over, 3)
-    if k_in < 1 and kind == "slide":
-        out["_dy"] = round((1 - ease) * 70, 1)
-    if k_out < 1 and kind == "pop":
-        out["_scale"] = round(0.85 + 0.15 * k_out, 3)
-    out["opacity"] = int(round(style.get("opacity", 100) * min(visible, k_out)))
+    fx = {"scale": 1.0, "dx": 0.0, "dy": 0.0, "rot": 0.0, "alpha": 1.0, "blur": 0.0, "letters": None}
+    if k_in < 1:
+        _enter(fx, kin, k_in)
+    if k_out < 1:
+        _enter(fx, kout, k_out)
+    if loop != "none":
+        _loop(fx, out, style, loop, rel * max(10, speed) / 100.0 / 1000.0)
+    if abs(fx["scale"] - 1) > 1e-4:
+        out["_scale"] = round(fx["scale"], 3)
+    if fx["dx"]:
+        out["_dx"] = round(fx["dx"], 1)
+    if fx["dy"]:
+        out["_dy"] = round(fx["dy"], 1)
+    if fx["rot"]:
+        out["_rot"] = round(fx["rot"], 2)
+    if fx["blur"] > 0.05:
+        out["_blur"] = round(fx["blur"], 2)
+    if fx["letters"] is not None:
+        out["_letters"] = fx["letters"]
+    if fx["alpha"] < 1:
+        out["opacity"] = int(round(style.get("opacity", 100) * max(0.0, fx["alpha"])))
     return out
 
 

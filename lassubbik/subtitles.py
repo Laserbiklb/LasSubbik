@@ -629,13 +629,19 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
         pad += style.get("glow_size", 0) * scale * 3
     box_pad = style.get("box_pad", 20) * scale if style.get("box") else 0
     rect = bounds.adjusted(-pad - box_pad, -pad - box_pad, pad + box_pad, pad + box_pad)
+    if style.get("_letters"):                   # буквы анимации выпрыгивают из строки
+        jump = float(style.get("size", 56)) * scale * 0.7
+        rect = rect.adjusted(-jump, -jump, jump, jump)
+    if style.get("_blur"):
+        soft = float(style["_blur"]) * scale * 3
+        rect = rect.adjusted(-soft, -soft, soft, soft)
     grow = max(1.0, float(style.get("_scale", 1)))
-    if style.get("rotation", 0) or grow != 1:              # поворот и увеличение: берём круг, в который надпись влезает при любом угле
+    if style.get("rotation", 0) or style.get("_rot") or grow != 1:   # поворот и увеличение: круг, в который надпись влезает при любом угле
         reach = math.hypot(rect.width(), rect.height()) / 2 * grow
         c = bounds.center()
         rect = QRectF(c.x() - reach, c.y() - reach, reach * 2, reach * 2)
-    if style.get("_dy"):
-        rect = rect.translated(0, style["_dy"] * scale).united(rect)
+    if style.get("_dy") or style.get("_dx"):
+        rect = rect.translated(style.get("_dx", 0) * scale, style.get("_dy", 0) * scale).united(rect)
     return rect
 
 
@@ -765,6 +771,61 @@ def _fill_together(p: QPainter, paths: list, colour) -> None:
     p.restore()
 
 
+class _Letters:
+    """Анимация по буквам: для каждой буквы — её контур со сдвигом, размером и поворотом (или None — буквы ещё нет)."""
+
+    def __init__(self, spec: tuple, lines: list, unit: float) -> None:
+        self.kind, self.value = spec
+        self.unit = unit                         # размер шрифта в пикселях: от него считаются сдвиги
+        text = ["".join(c for c, _f in line) if not isinstance(line, str) else line for line in lines]
+        clean = [EMOJI.sub("", line) for line in text]
+        self.total = sum(1 for line in clean for ch in line if not ch.isspace())
+        self.words = sum(len(line.split()) for line in clean)
+        self.i = self.word = 0
+        self.gap = True                          # перед буквой был пробел (или начало строки) — начинается новое слово
+
+    def line_end(self) -> None:
+        self.gap = True
+
+    def glyph(self, ch: str, pos: QPointF, font: QFont, metrics: QFontMetricsF):
+        if ch.isspace():
+            self.gap = True
+            return None
+        if self.gap and self.i:
+            self.word += 1
+        self.gap = False
+        i, self.i = self.i, self.i + 1
+        kind, v, unit = self.kind, self.value, self.unit
+        dx = dy = rot = 0.0
+        size, tint = 1.0, None
+        if kind == "type":
+            if i >= math.ceil(v * self.total - 1e-6):
+                return None
+        elif kind in ("rise", "words"):
+            k = (v * (self.total + 3) - i) / 3 if kind == "rise" else v * (self.words + 0.5) - self.word
+            k = max(0.0, min(1.0, k))
+            if k <= 0:
+                return None
+            ease = 1 - (1 - k) ** 3
+            dy, size = (1 - ease) * unit * 0.5, 0.4 + 0.6 * ease
+        elif kind == "wave":
+            dy = -0.16 * unit * math.sin(2 * math.pi * (v - i * 0.09))
+        elif kind == "jit":
+            from .project import _noise
+            dx, dy = _noise(i * 7.1 + v) * unit * 0.09, _noise(i * 3.7 + v + 0.3) * unit * 0.09
+            rot = _noise(i * 5.3 + v + 0.6) * 9
+        elif kind == "rainbow":
+            tint = QColor.fromHsvF((v + i * 0.07) % 1.0, 0.85, 1.0).name()
+        shape = QPainterPath()
+        shape.setFillRule(Qt.FillRule.WindingFill)
+        shape.addText(pos, font, ch)
+        if dx or dy or rot or size != 1:
+            c = QPointF(pos.x() + metrics.horizontalAdvance(ch) / 2, pos.y() - metrics.ascent() * 0.35)
+            turn = QTransform().translate(c.x() + dx, c.y() + dy).rotate(rot).scale(size, size).translate(-c.x(), -c.y())
+            shape = turn.map(shape)
+        return shape, tint
+
+
 def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: float) -> QRectF:
     """Рисует субтитр и возвращает прямоугольник, который он занял (пустой, если рисовать нечего)."""
     if "strokes" in style:               # это не текст, а рисунок от руки
@@ -783,7 +844,8 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         return bounds
     opacity = max(0, min(100, style.get("opacity", 100)))
     wear, blend = float(style.get("wear", 0) or 0), blend_of(style)
-    if style.get("image") and wear <= 0 and (opacity < 100 or blend != "normal"):
+    soft = float(style.get("_blur", 0) or 0)          # анимация «Размытие»
+    if style.get("image") and wear <= 0 and soft <= 0 and (opacity < 100 or blend != "normal"):
         # картинка без потёртости — один слой сама по себе: прозрачность и смешивание сразу, без лишнего слоя
         p.save()
         if blend != "normal":
@@ -792,11 +854,11 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         bounds = draw_subtitle(p, text, {**style, "opacity": 100, "blend": "normal"}, width, height)
         p.restore()
         return bounds
-    if opacity < 100 or wear > 0 or blend != "normal":
+    if opacity < 100 or wear > 0 or blend != "normal" or soft > 0:
         # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью (иначе обводка просвечивала бы
         # сквозь буквы), со стёртостью и нужным способом смешивания с кадром
-        solid = {**style, "opacity": 100, "wear": 0, "blend": "normal"}
-        ink = ink_rect(text, solid, width, height)       # слой нужен только под самой надписью: на 4K весь кадр — это 33 МБ
+        solid = {**style, "opacity": 100, "wear": 0, "blend": "normal", "_blur": 0}
+        ink = ink_rect(text, {**solid, "_blur": soft}, width, height)   # слой нужен только под самой надписью: на 4K весь кадр — это 33 МБ
         if ink is None:
             return QRectF()
         ink = ink.intersected(QRectF(-width, -height, 3 * width, 3 * height)).toAlignedRect()
@@ -822,6 +884,11 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             keep = wear_mask(layer.width(), layer.height(), size_px, wear, int(style.get("wear_seed", 1)),
                              (ink.left() - bounds.left()) * k, (ink.top() - bounds.top()) * k)
             px[:] = (px * keep[..., None] + 0.5).astype(np.uint8)       # цвета умножены на прозрачность — режем всё
+        if soft > 0 and not bounds.isEmpty():
+            import cv2
+            px = np.frombuffer(layer.bits(), dtype=np.uint8).reshape(layer.height(), layer.bytesPerLine())
+            px = px[:, : layer.width() * 4].reshape(layer.height(), layer.width(), 4)
+            px[:] = cv2.GaussianBlur(np.ascontiguousarray(px), (0, 0), max(0.3, soft * height / REF_HEIGHT * k))
         p.save()
         if blend != "normal":
             p.setCompositionMode(COMPOSITION[blend])
@@ -838,14 +905,14 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
 
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if style.get("_dy"):                        # анимация: выезд снизу
-        p.translate(0, style["_dy"] * scale)
+    if style.get("_dy") or style.get("_dx"):    # анимация: выезд, тряска, прыжки
+        p.translate(style.get("_dx", 0) * scale, style.get("_dy", 0) * scale)
     if style.get("_scale", 1) != 1:             # анимация: увеличение от середины надписи
         center = bounds.center()
         p.translate(center)
         p.scale(style["_scale"], style["_scale"])
         p.translate(-center)
-    angle = style.get("rotation", 0)
+    angle = style.get("rotation", 0) + style.get("_rot", 0)     # _rot — добавка анимации (поворот, покачивание)
     if angle:
         center = bounds.center()
         p.translate(center)
@@ -886,10 +953,47 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     colored: dict[str, QPainterPath] = {}    # куски своего цвета
     emojis: list[tuple[float, float, str, QFont]] = []
     rich = any(not isinstance(line, str) for line in lines)
-    if rich:
+    letters = _Letters(style["_letters"], lines, float(style.get("size", 56)) * scale) if style.get("_letters") else None
+    if rich or letters:
         path.setFillRule(Qt.FillRule.WindingFill)        # подчёркивание поверх букв не должно вырезать в них дырки
         plain_part.setFillRule(Qt.FillRule.WindingFill)
-    for i, line in enumerate(lines):
+    if letters:                              # анимация по буквам: каждая буква — отдельным контуром со своим сдвигом
+        rich = True
+        for i, line in enumerate(lines):
+            x, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
+            for chunk, fmt in ([(line, {})] if isinstance(line, str) else line):
+                f = _fmt_font(font, fmt) if fmt else font
+                m = QFontMetricsF(f)
+                marks = {em.start(): em for em in EMOJI.finditer(chunk)}
+                j = 0
+                while j < len(chunk):
+                    em = marks.get(j)
+                    if em:                   # эмодзи рисуются отдельно, цветными, и в анимации букв не участвуют
+                        if fmt:
+                            emojis.append((x + m.horizontalAdvance(chunk[:j]), base, em.group(), f))
+                        j = em.end()
+                        continue
+                    glyph = letters.glyph(chunk[j], QPointF(x + m.horizontalAdvance(chunk[:j]), base), f, m)
+                    if glyph is not None:
+                        shape, tint = glyph
+                        path.addPath(shape)
+                        colour = tint or fmt.get("color")
+                        if colour:
+                            colored.setdefault(colour, QPainterPath()).addPath(shape)
+                        else:
+                            plain_part.addPath(shape)
+                    j += 1
+                advance = m.horizontalAdvance(chunk)
+                thick = max(1.0, m.lineWidth())
+                for on, y in ((fmt.get("u"), base + m.underlinePos()), (fmt.get("s"), base - m.strikeOutPos() - thick / 2)):
+                    if on:
+                        line_path = QPainterPath()
+                        line_path.addRect(QRectF(x, y, advance, thick))
+                        path.addPath(line_path)
+                        plain_part.addPath(line_path)
+                x += advance
+            letters.line_end()
+    for i, line in enumerate([] if letters else lines):
         x0, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
         if not isinstance(line, str):
             x = x0

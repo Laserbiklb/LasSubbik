@@ -493,9 +493,9 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
                     if 0 < k * step < duration:
                         points.add(int(math.ceil(k * step - 1e-6)))
                     k += 1
-            if style.get("anim", "none") != "none":           # пока идёт анимация, картинка меняется каждый кадр
-                ms = max(40, min(int(style.get("anim_ms", 250)), sub.duration // 2))
-                for a, b in ((sub.start, sub.start + ms), (sub.end - ms, sub.end)):
+            if True:                                          # пока идёт анимация, картинка меняется каждый кадр
+                from .project import anim_windows
+                for a, b in anim_windows(style, sub.start, sub.duration):
                     k = math.ceil(a / step)
                     while k * step < b:
                         if 0 < k * step < duration:

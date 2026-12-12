@@ -392,9 +392,11 @@ def write_ass(subs: list[Sub], style_for, width: int, height: int) -> str:
             names[sig] = "Default" if not names else f"Style{len(names)}"
             lines_style.append(_style_line(names[sig], st, ref_w))
         tags = ""
-        if st.get("anim") in ("fade", "pop", "slide"):
-            ms = int(st.get("anim_ms", 250))
-            tags += f"\\fad({ms},{ms})"
+        from .project import anim_spec, anim_times
+        kin, _a, kout, _b, _loop, _speed = anim_spec(st)
+        if kin != "none" or kout != "none":         # в файле ASS любая анимация ввода и вывода — плавное появление
+            in_ms, out_ms = anim_times(st, sub.duration)
+            tags += f"\\fad({in_ms if kin != 'none' else 0},{out_ms if kout != 'none' else 0})"
         if sub.keys and len(sub.keys) >= 2:            # движение по ключам — двумя крайними точками (\move)
             a, b = sub.keys[0], sub.keys[-1]
 

@@ -1566,7 +1566,7 @@ class MainWindow(QMainWindow):
 
     def _picture_actions(self, menu: QMenu, pic: Picture) -> None:
         """Меню картинки на видео: прозрачность, смешивание с кадром, появление, исходный размер, замена файла."""
-        from .project import ANIMATIONS, BLENDS
+        from .project import ANIM_IN, ANIM_TEXT_ONLY, BLENDS, anim_spec
         t = self.transport.shown_t
         style = self.project.style_at(pic, t)
         opacity = menu.addMenu(f"Непрозрачность: {int(style.get('opacity', 100))} %")
@@ -1580,11 +1580,14 @@ class MainWindow(QMainWindow):
             act = blend.addAction(name, lambda k=key: self._picture_set(pic, {"blend": k}))
             act.setCheckable(True)
             act.setChecked(style.get("blend", "normal") == key)
-        anim = menu.addMenu(f"Появление: {ANIMATIONS.get(style.get('anim', 'none'), 'Нет')}")
-        for key, name in ANIMATIONS.items():
-            act = anim.addAction(name, lambda k=key: self._picture_set(pic, {"anim": k}))
+        shown_in = anim_spec(style)[0]
+        anim = menu.addMenu(f"Появление: {ANIM_IN.get(shown_in, 'Нет')}")
+        for key, name in ANIM_IN.items():
+            if key in ANIM_TEXT_ONLY:
+                continue
+            act = anim.addAction(name, lambda k=key: self._picture_set(pic, {"anim": "none", "anim_in": k, "anim_out": k}))
             act.setCheckable(True)
-            act.setChecked(style.get("anim", "none") == key)
+            act.setChecked(shown_in == key)
         menu.addAction("Исходный размер и по центру", lambda: self._picture_reset(pic))
         menu.addAction("Заменить картинку…", lambda: self._picture_replace(pic))
         menu.addSeparator()
@@ -3546,8 +3549,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Переведено реплик: {len(by_id)}. Оригинал — серым под каждой строкой списка.", 6000)
 
     # ---------- показ анимации субтитров ----------
-    def preview_animation(self, kind: str, ms: int) -> None:
-        """Проигрывает анимацию на субтитре, который сейчас виден: появление, пауза, исчезновение."""
+    def preview_animation(self, override: dict, total: int) -> None:
+        """Проигрывает анимацию на субтитре, который сейчас виден. override — чем заменить стиль на время показа
+        (одна примеряемая часть); пустой — всё, что выбрано: ввод, зацикленная, вывод."""
         if self.transport.playing:
             return                               # при проигрывании анимация видна и так
         pic = self.subs_panel.picture
@@ -3555,9 +3559,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Чтобы увидеть анимацию, поставьте курсор времени на " +
                                          ("картинку." if pic else "любой субтитр."), 5000)
             return
-        ms = max(40, int(ms))
-        self._anim_show = {"override": {"anim": kind, "anim_ms": ms} if kind else {"anim_ms": ms},
-                           "total": ms * 2 + 500, "clock": time.perf_counter()}
+        if not total:                            # всё вместе: ввод, пауза на зацикленную, вывод
+            from .project import anim_spec
+            shown = next(item.sub for item in self.sub_items
+                         if item.sub and (item.sub is pic if pic else not isinstance(item.sub, Picture)))
+            kin, in_ms, kout, out_ms, loop, _speed = anim_spec(self.project.style_for(shown))
+            total = (in_ms if kin != "none" else 0) + (out_ms if kout != "none" else 0) + (2000 if loop != "none" else 600)
+        self._anim_show = {"override": dict(override or {}), "total": max(200, int(total)), "clock": time.perf_counter()}
         self._anim_timer.start()
         self._anim_tick()
 

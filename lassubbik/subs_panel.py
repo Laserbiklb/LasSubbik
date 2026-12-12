@@ -10,9 +10,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import widgets as _widgets
-from .widgets import SlideGroup, FitScroll, JumpSlider, Section, nudge_in, panel_header, plural, seg_box, smooth_scroll, tween_height
+from .widgets import SlideGroup, FitScroll, JumpSlider, Section, nudge_in, panel_header, plural, seg_box, smooth_scroll, tween_height, Segmented
 from .color_picker import ColorButton
-from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, EXTRA_PROPS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
+from .project import ANIM_IN, ANIM_LOOP, ANIM_OUT, ANIM_TEXT_ONLY, BLENDS, DEFAULT_STYLE, EASINGS, EXTRA_PROPS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 from .richtext import plain, to_html
 
@@ -339,7 +339,7 @@ class SubsPanel(QWidget):
     catalogRequested = Signal()
     perspClearRequested = Signal()       # убрать перспективу у выбранного текста
     perspRequested = Signal()            # включить ручки перспективы у выбранного текста на видео
-    animPreview = Signal(str, int)       # показать анимацию на видео: какую (пусто — ту, что в стиле) и длительность
+    animPreview = Signal(object, int)    # показать анимацию на видео: чем заменить стиль на время показа и сколько мс показывать
 
     def __init__(self, project: Project, settings: Settings) -> None:
         super().__init__()
@@ -617,20 +617,28 @@ class SubsPanel(QWidget):
         self.wear_seed.setToolTip("Другой узор потёртости")
         self.wear_seed.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.wear_seed.clicked.connect(lambda: self._set("wear_seed", int(self.target_style().get("wear_seed", 1)) % 997 + 1))
-        self.anim_ms = self._spin(50, 3000, "anim_ms", suffix=" мс", slider=(50, 1000))
-        self.anim = QComboBox()
-        for key, title in ANIMATIONS.items():
-            self.anim.addItem(title, key)
-        self.anim.activated.connect(lambda _i: (self._set("anim", self.anim.currentData()), self._update_enabled(),
-                                                self.animPreview.emit(self.anim.currentData(), self.anim_ms.value())))
-        # наводишь мышь на строку списка — анимация сразу проигрывается на видео, как примерка шрифта
-        self.anim.highlighted.connect(lambda i: self.animPreview.emit(self.anim.itemData(i), self.anim_ms.value()))
-        self.anim_ms.valueChanged.connect(lambda v: None if self._loading else self.animPreview.emit("", v))
+        # три анимации, как в CapCut: ввод, вывод и зацикленная. Вкладка выбирает, какую настраиваем; плитки — её виды
+        self.anim_in_ms = self._spin(50, 5000, "anim_in_ms", suffix=" мс", slider=(50, 2000))
+        self.anim_out_ms = self._spin(50, 5000, "anim_out_ms", suffix=" мс", slider=(50, 2000))
+        self.anim_loop_speed = self._spin(10, 500, "anim_loop_speed", suffix=" %", slider=(25, 300))
+        self.anim_loop_speed.setToolTip("Скорость зацикленной анимации: 100 % — обычная")
+        for spin in (self.anim_in_ms, self.anim_out_ms, self.anim_loop_speed):
+            spin.valueChanged.connect(lambda _v: None if self._loading else self._anim_show(None))
+        self.anim_tab = Segmented()
+        for key, title in (("in", "Ввод"), ("out", "Вывод"), ("loop", "Зациклено")):
+            self.anim_tab.addItem(title, key)
+        self.anim_tab.setCurrentIndex(0)
+        self.anim_tab.activated.connect(lambda _i: self._anim_tab_changed())
+        self.anim_tiles = QWidget()
+        self.anim_grid = QGridLayout(self.anim_tiles)
+        self.anim_grid.setContentsMargins(0, 0, 0, 0)
+        self.anim_grid.setSpacing(4)
+        self._anim_buttons: dict = {}
         self.anim_play = QPushButton("▶")
         self.anim_play.setFixedWidth(34)
-        self.anim_play.setToolTip("Показать анимацию на видео")
+        self.anim_play.setToolTip("Показать на видео всё вместе: ввод, зацикленную и вывод")
         self.anim_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.anim_play.clicked.connect(lambda: self.animPreview.emit("", self.anim_ms.value()))
+        self.anim_play.clicked.connect(lambda: self.animPreview.emit({}, 0))
 
         self._child_labels: list = []
 
@@ -724,14 +732,20 @@ class SubsPanel(QWidget):
         self.attach_box.activated.connect(self._attach_chosen)
         fx.addWidget(self.attach_box, 3, 1, 1, 3)
         motion = self.sections["anim"].grid
-        motion.addWidget(QLabel("Анимация"), 0, 0)
-        motion.addWidget(self.anim, 0, 1, 1, 2)
-        motion.addWidget(self.anim_play, 0, 3)
-        add(1, "   длительность", "anim_ms", to="anim")
-        motion.addLayout(keys, 2, 0, 1, 4)
-        motion.addWidget(QLabel("Плавность"), 3, 0)
-        motion.addLayout(ease_row, 3, 1, 1, 3)
-        motion.addWidget(self.key_hint, 4, 0, 1, 4)
+        anim_head = QHBoxLayout()
+        anim_head.setSpacing(6)
+        anim_head.addWidget(self.anim_tab, 1)
+        anim_head.addWidget(self.anim_play)
+        motion.addLayout(anim_head, 0, 0, 1, 4)
+        motion.addWidget(self.anim_tiles, 1, 0, 1, 4)
+        add(2, "Длительность", "anim_in_ms", to="anim")
+        add(3, "Длительность", "anim_out_ms", to="anim")
+        add(4, "Скорость", "anim_loop_speed", to="anim")
+        motion.addLayout(keys, 5, 0, 1, 4)
+        motion.addWidget(QLabel("Плавность"), 6, 0)
+        motion.addLayout(ease_row, 6, 1, 1, 3)
+        motion.addWidget(self.key_hint, 7, 0, 1, 4)
+        self._anim_tab_changed()
         # разделы — вкладками: видно один, без длинной гармошки, которую надо листать
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
@@ -916,10 +930,103 @@ class SubsPanel(QWidget):
                 for widget in (getattr(self, key), self.sliders.get(key), self.row_labels.get(key)):
                     if widget is not None:
                         widget.setEnabled(on)
-        moving = style.get("anim", "none") != "none"
-        for widget in (self.anim_ms, self.sliders.get("anim_ms"), self.row_labels.get("anim_ms")):
+        self._anim_sync(style)
+
+    # ---------- анимация: ввод, вывод, зациклено ----------
+    ANIM_PARTS = {"in": ("anim_in", "anim_in_ms", ANIM_IN), "out": ("anim_out", "anim_out_ms", ANIM_OUT),
+                  "loop": ("anim_loop", "anim_loop_speed", ANIM_LOOP)}
+
+    def _anim_tab_changed(self) -> None:
+        """Плитки и ползунок — для выбранной вкладки: у ввода и вывода длительность, у зацикленной скорость."""
+        part = self.anim_tab.currentData() or "in"
+        key, _value_key, titles = self.ANIM_PARTS[part]
+        while self.anim_grid.count():
+            item = self.anim_grid.takeAt(0)
+            if item.widget() is not None:
+                item.widget().hide()
+                item.widget().setParent(None)
+                item.widget().deleteLater()
+        self._anim_buttons = {}
+        kinds = [k for k in titles if not (self.picture is not None and k in ANIM_TEXT_ONLY)]
+        for n, kind in enumerate(kinds):
+            btn = QPushButton(titles[kind])
+            btn.setObjectName("animTile")
+            btn.setCheckable(True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip("Наведите мышь — анимация проиграется на видео. Щелчок — выбрать.")
+            btn.clicked.connect(lambda _=False, k=kind: self._anim_pick(k))
+            btn.installEventFilter(self)
+            btn.setProperty("animKind", kind)
+            self.anim_grid.addWidget(btn, n // 3, n % 3)
+            self._anim_buttons[kind] = btn
+        for name, (_k, value_key, _t) in self.ANIM_PARTS.items():
+            for widget in (self.sliders.get(value_key), self.row_labels.get(value_key)):
+                if widget is not None:
+                    widget.setVisible(name == part)
+            cell = getattr(self, value_key).parentWidget()
+            if cell is not None and cell is not self:
+                cell.setVisible(name == part)
+        self._anim_sync(self._anim_style())
+
+    def _anim_style(self) -> dict:
+        try:
+            return self.target_style()
+        except Exception:                        # панель ещё собирается
+            return dict(DEFAULT_STYLE)
+
+    def _anim_sync(self, style: dict) -> None:
+        """Какая плитка нажата и доступен ли ползунок — по стилю (прежняя одна анимация читается как ввод и вывод)."""
+        from .project import anim_spec
+        kin, _a, kout, _b, loop, _speed = anim_spec(style)
+        part = self.anim_tab.currentData() or "in"
+        now = {"in": kin, "out": kout, "loop": loop}[part]
+        for kind, btn in self._anim_buttons.items():
+            btn.setChecked(kind == now)
+        value_key = self.ANIM_PARTS[part][1]
+        for widget in (getattr(self, value_key), self.sliders.get(value_key), self.row_labels.get(value_key)):
             if widget is not None:
-                widget.setEnabled(moving)
+                widget.setEnabled(now != "none")
+
+    def _anim_own(self) -> None:
+        """Прежняя одна анимация (anim) становится вводом и выводом — дальше их правят по отдельности."""
+        from .project import anim_spec
+        style = self.target_style()
+        if style.get("anim", "none") != "none":
+            kin, in_ms, kout, out_ms, _loop, _speed = anim_spec(style)
+            style.update({"anim": "none", "anim_in": kin, "anim_in_ms": in_ms, "anim_out": kout, "anim_out_ms": out_ms})
+
+    def _anim_pick(self, kind: str) -> None:
+        if self._loading:
+            return
+        key = self.ANIM_PARTS[self.anim_tab.currentData() or "in"][0]
+        self._anim_own()
+        self._set(key, kind)
+        self._anim_sync(self.target_style())
+        self._update_summaries(self.target_style())
+        self._anim_show(kind)
+
+    def _anim_show(self, kind: str | None) -> None:
+        """Проиграть на видео одну часть — ту, что на вкладке: kind — примерка плитки, None — то, что уже выбрано."""
+        from .project import anim_spec
+        part = self.anim_tab.currentData() or "in"
+        style = self.target_style()
+        kin, in_ms, kout, out_ms, loop, _speed = anim_spec(style)
+        kind = kind if kind is not None else {"in": kin, "out": kout, "loop": loop}[part]
+        quiet = {"anim": "none", "anim_in": "none", "anim_out": "none", "anim_loop": "none"}
+        if part == "in":
+            ms = self.anim_in_ms.value()
+            self.animPreview.emit({**quiet, "anim_in": kind, "anim_in_ms": ms}, ms + 600)
+        elif part == "out":
+            ms = self.anim_out_ms.value()
+            self.animPreview.emit({**quiet, "anim_out": kind, "anim_out_ms": ms}, ms + 500)
+        else:
+            self.animPreview.emit({**quiet, "anim_loop": kind, "anim_loop_speed": self.anim_loop_speed.value()}, 2500)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Enter and obj.property("animKind") is not None and not self._loading:
+            self._anim_show(obj.property("animKind"))        # навёл мышь на плитку — анимация проигрывается на видео
+        return super().eventFilter(obj, event)
 
     picture: Picture | None = None       # выбранная картинка: панель правит её (без шрифта, обводки и фона)
     PICTURE_TABS = ("place", "anim", "fx")
@@ -953,6 +1060,9 @@ class SubsPanel(QWidget):
         for widget in (self.pic_size, self.sliders["pic_size"], self.row_labels.get("pic_size"), self.resets.get("pic_size")):
             if widget is not None:
                 widget.setVisible(pic)
+        if getattr(self, "_anim_for_picture", None) != pic:      # у картинки нет анимаций по буквам — плитки свои
+            self._anim_for_picture = pic
+            self._anim_tab_changed()
         if pic and self.tab not in self.PICTURE_TABS:
             self.tab = "place"
         elif not pic:
@@ -1087,7 +1197,9 @@ class SubsPanel(QWidget):
         self.sections["back"].set_summary(" · ".join(back) or "выкл")
         centred = abs(int(s.get("offset_x", 0))) < 10 and not int(s.get("rotation", 0))
         self.sections["place"].set_summary("внизу по центру" if centred and int(s["margin"]) < 200 else "своё место")
-        motion = [] if s.get("anim", "none") == "none" else [ANIMATIONS.get(s.get("anim"), "")]
+        from .project import anim_spec
+        kin, _a, kout, _b, loop, _speed = anim_spec(s)
+        motion = [text for on, text in ((kin != "none", "ввод"), (kout != "none", "вывод"), (loop != "none", "цикл")) if on]
         if sub is not None and sub.keys:
             motion.append(f"ключей: {len(sub.keys)}")
         self.sections["anim"].set_summary(" · ".join(motion) or "нет")
@@ -1166,6 +1278,8 @@ class SubsPanel(QWidget):
                                   "плавно, переключатели и шрифт — сразу на ключе.")
 
     def _set(self, key: str, value, merge: bool = False) -> None:
+        if key.startswith("anim_") and not self._loading:
+            self._anim_own()
         if key == "pic_size":                   # размер картинки — это её "size", просто с другим пределом
             if self.picture is None:
                 return
@@ -1243,8 +1357,11 @@ class SubsPanel(QWidget):
                     "grad_angle", "outline_grad_angle", "wear", "scale_x", "scale_y"):
             getattr(self, key).setValue(int(s.get(key, DEFAULT_STYLE.get(key, 0))))
         self.pic_size.setValue(int(s.get("size", 300)))
-        self.anim_ms.setValue(int(s.get("anim_ms", 250)))
-        self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
+        from .project import anim_spec
+        _kin, in_ms, _kout, out_ms, _loop, speed = anim_spec(s)
+        self.anim_in_ms.setValue(in_ms)
+        self.anim_out_ms.setValue(out_ms)
+        self.anim_loop_speed.setValue(speed)
         self.blend.setCurrentIndex(max(0, self.blend.findData(s.get("blend", "normal"))))
         for key in ("bold", "italic", "vertical", "outline_on", "shadow", "box", "glow", "grad_on", "outline_grad_on"):
             getattr(self, key).setChecked(bool(s.get(key, DEFAULT_STYLE.get(key))))
