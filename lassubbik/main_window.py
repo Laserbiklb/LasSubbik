@@ -298,6 +298,7 @@ class MainWindow(QMainWindow):
         rich_edit.ON_IGNORE = self._spell_ignore_word
         self.subs_panel.readTextRequested.connect(self.read_text_pick)
         self.subs_panel.perspRequested.connect(self._persp_selected)
+        self.subs_panel.perspClearRequested.connect(self._persp_clear_selected)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
         self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
@@ -1632,6 +1633,32 @@ class MainWindow(QMainWindow):
         clear = menu.addAction("Убрать перспективу", item._clear_persp)
         clear.setEnabled(bool(any(item._style().get("warp") or [])))
         menu.addSeparator()
+
+    def _persp_clear_selected(self) -> None:
+        """Кнопка «Сбросить» рядом с перспективой: выбранный текст снова ровный, на всех кадрах."""
+        found = self.project.find(self.timeline.selected)
+        sub = found[1] if found and isinstance(found[1], Sub) else None
+        if sub is None:
+            self.toast("Выберите субтитр в списке или на таймлайне.")
+            return
+        if self.project.subs_mode == "ass":
+            self._ass_clear_persp(sub)
+            return
+        style = sub.style if sub.style is not None else self.project.style
+        if not any(style.get("warp") or ()) and not any(any(k.get("warp") or ()) for k in sub.keys):
+            self.toast("У этого текста перспективы нет.")
+            return
+        self._push_undo()
+        if any(style.get("warp") or ()):
+            style["warp"] = [0.0] * 8
+        for key in sub.keys:                     # перспектива могла быть записана ключами — убираем её из них
+            key.pop("warp", None)
+        for item in self.sub_items:
+            if item.sub is sub and item.persp_edit:
+                item._toggle_persp(False)
+        self._project_changed()
+        self._show_sub_at(self.transport.shown_t)
+        self.toast("Перспектива убрана.")
 
     def _ass_clear_persp(self, sub: Sub) -> None:
         """Режим ASS: строка снова плоская — без \\frx, \\fry и своего центра поворота."""

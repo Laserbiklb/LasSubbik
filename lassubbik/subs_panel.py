@@ -306,6 +306,7 @@ class SubsPanel(QWidget):
     exportAssRequested = Signal()
     importSubsRequested = Signal()
     catalogRequested = Signal()
+    perspClearRequested = Signal()       # убрать перспективу у выбранного текста
     perspRequested = Signal()            # включить ручки перспективы у выбранного текста на видео
     animPreview = Signal(str, int)       # показать анимацию на видео: какую (пусто — ту, что в стиле) и длительность
 
@@ -678,7 +679,12 @@ class SubsPanel(QWidget):
         self.persp_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.persp_btn.setToolTip("Текст ложится на стену, вывеску, экран: на видео появятся ручки на углах")
         self.persp_btn.clicked.connect(self.perspRequested.emit)
-        fx.addWidget(self.persp_btn, 2, 1, 1, 3)
+        fx.addWidget(self.persp_btn, 2, 1, 1, 2)
+        self.persp_clear = QPushButton("Сбросить")
+        self.persp_clear.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.persp_clear.setToolTip("Убрать перспективу: текст снова ровный, как до растягивания углов")
+        self.persp_clear.clicked.connect(self.perspClearRequested.emit)
+        fx.addWidget(self.persp_clear, 2, 3)
         fx.addWidget(QLabel("Прицепить к"), 3, 0)
         self.attach_box = QComboBox()            # трекер, за которым ездит выбранный текст или картинка
         self.attach_box.setToolTip("Текст или картинка повторяет движение, поворот и размер трекера.\n"
