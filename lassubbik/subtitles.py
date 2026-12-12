@@ -1113,7 +1113,11 @@ class SubtitleItem(QGraphicsItem):
             for corner in list(quad) + self._pins():
                 path.addRect(QRectF(corner.x() - grab, corner.y() - grab, grab * 2, grab * 2))
             if not self.persp_edit:
-                path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, quad.boundingRect().top() - knob.y() + grab))
+                # кружок поворота и дорожка к нему от верхнего края. Край берём там, где он под кружком, а не
+                # самый верх рамки: при перспективе один угол задран, и между рамкой и кружком оставалась дыра —
+                # мышь на ней «теряла» надпись, ручки гасли, и до кружка было не дотянуться
+                top = self._warp().map(QPointF(frame.center().x(), frame.top()))
+                path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, top.y() - knob.y() + grab * 2))
             path.setFillRule(Qt.FillRule.WindingFill)
             path = self._view().map(path)
         return path
