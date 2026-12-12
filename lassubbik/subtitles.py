@@ -1198,7 +1198,11 @@ class SubtitleItem(QGraphicsItem):
         if hit == "scale":
             self.setCursor(self._scale_cursor(e.pos()))
             return
-        self.setCursor(Qt.CursorShape.CrossCursor if hit == "rotate" else Qt.CursorShape.SizeAllCursor)
+        if hit == "rotate":
+            from .icons import rotate_cursor
+            self.setCursor(rotate_cursor())
+            return
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
 
     def _scale_cursor(self, pos: QPointF) -> Qt.CursorShape:
         """Стрелка размера смотрит от центра надписи к углу под мышью: у правого верхнего — в другую сторону,

@@ -322,7 +322,8 @@ class AssLayer(QGraphicsItem):
     def hoverMoveEvent(self, e) -> None:
         handle = self._handle_at(e.pos())
         if handle == "rotate":
-            self.setCursor(Qt.CursorShape.CrossCursor)
+            from .icons import rotate_cursor
+            self.setCursor(rotate_cursor())
         elif handle == "scale":
             self.setCursor(Qt.CursorShape.SizeFDiagCursor)
         else:

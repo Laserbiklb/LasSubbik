@@ -224,3 +224,52 @@ def icon(name: str, colour: str = "#a6a6b2", active: str = "#ffffff") -> QIcon:
         result.addPixmap(pixmap, QIcon.Mode.Normal, state)
         result.addPixmap(pixmap, QIcon.Mode.Active, state)
     return result
+
+
+_rotate_cursor = None
+
+
+def rotate_cursor():
+    """Курсор поворота: дуга со стрелкой на конце. Белая с тёмной каймой — видна и на светлом, и на тёмном кадре."""
+    global _rotate_cursor
+    if _rotate_cursor is None:
+        import math
+        from PySide6.QtGui import QCursor
+        side = 32
+        pm = QPixmap(side, side)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c, r = side / 2, 9.0
+        box = QRectF(c - r, c - r, r * 2, r * 2)
+        start, span = 80.0, 250.0                       # дуга идёт против часовой, стрелка — на её конце, справа
+        arc = QPainterPath()
+        arc.arcMoveTo(box, start)
+        arc.arcTo(box, start, span)
+
+        def head(angle: float, forward: int) -> QPolygonF:
+            a = math.radians(angle)
+            tip = QPointF(c + r * math.cos(a), c - r * math.sin(a))
+            tx, ty = -math.sin(a) * forward, -math.cos(a) * forward       # касательная: куда смотрит стрелка
+            nx, ny = math.cos(a), -math.sin(a)
+            back = QPointF(tip.x() - tx * 2.0, tip.y() - ty * 2.0)
+            return QPolygonF([QPointF(tip.x() + tx * 6.0, tip.y() + ty * 6.0),
+                              QPointF(back.x() + nx * 4.6, back.y() + ny * 4.6),
+                              QPointF(back.x() - nx * 4.6, back.y() - ny * 4.6)])
+
+        heads = [head(start + span, 1)]
+        for colour, width, edge in ((QColor(20, 20, 24), 5.0, 2.4), (QColor("#ffffff"), 2.2, 0.0)):
+            pen = QPen(colour, width)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(arc)
+            edge_pen = QPen(colour, edge) if edge else QPen(Qt.PenStyle.NoPen)
+            edge_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(edge_pen)
+            p.setBrush(colour)
+            for poly in heads:
+                p.drawPolygon(poly)
+        p.end()
+        _rotate_cursor = QCursor(pm, side // 2, side // 2)
+    return _rotate_cursor
