@@ -460,10 +460,10 @@ class SettingsDialog(QDialog):
                           self.models_box)
 
     def _page_help(self) -> QWidget:
-        from . import __version__
+        from . import shown
         w = self.win
         self.sw_update = self._switch(self.settings.auto_update, lambda on: self._set("auto_update", on))
-        author = QLabel(f"LasSubbik {__version__} · By Laserbik")      # подпись автора — мелко под разделом
+        author = QLabel(f"LasSubbik {shown()} · By Laserbik")      # подпись автора — мелко под разделом
         author.setObjectName("progressDetail")
         author.setAlignment(Qt.AlignmentFlag.AlignRight)
         author.setStyleSheet("font-size: 8.5pt;")
@@ -473,7 +473,7 @@ class SettingsDialog(QDialog):
                                           "просто отправить. Ключи туда не попадают.", button("Собрать…", w.make_report)),
                  row("Что программа знает о компьютере", "Видеокарта, процессор и что из этого программа выбрала.",
                      button("Показать", w.show_hardware)),
-                 row("Обновления", f"Установлена версия {__version__}.",
+                 row("Обновления", f"Установлена версия {shown()}.",
                      button("Проверить", lambda: w.check_updates(manual=True))),
                  row("Проверять обновления автоматически", "При запуске и раз в час. Выключено — только кнопкой "
                                                           "«Проверить».", self.sw_update),

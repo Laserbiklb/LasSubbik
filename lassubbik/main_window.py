@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from . import hotkeys, richtext
 from . import project as project_mod
+from . import shown as shown_version
 from . import widgets as _widgets
 from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header, plural
 from . import APP_NAME
@@ -1834,7 +1835,7 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _update_answer(self, answer: dict) -> None:
-        from . import __version__
+        from . import shown
         release, manual = answer["release"], answer["manual"]
         if not answer["error"]:
             self.settings.update_checked = time.time()
@@ -1842,10 +1843,10 @@ class MainWindow(QMainWindow):
         if release is None:
             if manual:
                 self.toast(f"Не получилось проверить обновления: {answer['error']}" if answer["error"]
-                           else f"У вас последняя версия ({__version__}).")
+                           else f"У вас последняя версия ({shown()}).")
             return
         self._update_found = release
-        self.status_update.setText(f"⬆ Есть обновление {release['version']}")
+        self.status_update.setText(f"⬆ Есть обновление {shown(release['version'])}")
         self.status_update.setVisible(True)
         if not manual and answer.get("when") == "hourly":
             # посреди работы окно не открываем — значок внизу и уведомление Windows (по одному разу на версию)
@@ -1859,7 +1860,7 @@ class MainWindow(QMainWindow):
 
     def _notify_update(self, version: str) -> None:
         """Уведомление Windows «Вышла новая версия»; щелчок по нему открывает окно со списком изменений."""
-        self._notify(f"{APP_NAME}: вышла версия {version}", "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
+        self._notify(f"{APP_NAME}: вышла версия {shown_version(version)}", "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
                      self._open_update)
 
     def _notify(self, title: str, text: str, on_click=None, error: bool = False, force: bool = False) -> None:
@@ -1999,7 +2000,7 @@ class MainWindow(QMainWindow):
         fresh = updater.notes_after(release["notes"], __version__)       # все выпуски после вашей версии, а не только последний
         if not fresh and release["notes"].strip():
             fresh = [(release["version"], release["notes"].strip())]
-        intro = (f"Вышла новая версия {APP_NAME}: {release['version']} (у вас {__version__})."
+        intro = (f"Вышла новая версия {APP_NAME}: {shown_version(release['version'])} (у вас {shown_version()})."
                  + (f" С вашей версии вышло обновлений: {len(fresh)} — ниже всё, что изменилось." if len(fresh) > 1 else ""))
         footer = "Настройки, модели и проекты останутся как есть. После обновления программа перезапустится."
         answer = self._notes_dialog("Обновление", intro, updater.to_html(fresh) or "<p>Что нового — не написано.</p>",
@@ -2064,7 +2065,7 @@ class MainWindow(QMainWindow):
         if not items:
             self.toast("Историю версий не получилось открыть: файла нет, а до GitHub не достучаться.")
             return
-        self._notes_dialog("Что нового", f"История версий · у вас {__version__}", updater.to_html(items, __version__),
+        self._notes_dialog("Что нового", f"История версий · у вас {shown_version()}", updater.to_html(items, __version__),
                            "", [("Закрыть", "close")])
 
     def _remove_old_asr(self) -> None:
@@ -2089,7 +2090,7 @@ class MainWindow(QMainWindow):
             return
         from . import updater
         if not self.close():                     # не дали закрыть (несохранённый проект — «Отмена»)
-            self.toast(f"Версия {version} поставлена — она включится при следующем запуске программы.")
+            self.toast(f"Версия {shown_version(version)} поставлена — она включится при следующем запуске программы.")
             return
         updater.restart()
 

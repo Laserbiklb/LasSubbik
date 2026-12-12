@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from . import __version__
+from . import __version__, shown
 from .paths import APP_DIR
 
 REPO = "Laserbiklb/LasSubbik"
@@ -112,7 +112,7 @@ def to_html(items: list[tuple[str, str]], current: str = "") -> str:
     parts = []
     for version, body in items:
         mark = " · у вас сейчас" if version == current else ""
-        parts.append(f"<h3 style='margin:12px 0 4px 0'>Версия {html.escape(version)}{mark}</h3>")
+        parts.append(f"<h3 style='margin:12px 0 4px 0'>Версия {html.escape(shown(version))}{mark}</h3>")
         items_html, para = [], []
         for line in body.splitlines():
             line = line.strip()
