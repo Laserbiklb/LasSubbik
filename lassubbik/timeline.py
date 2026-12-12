@@ -551,12 +551,10 @@ class Timeline(QWidget):
             act = menu.addAction("Удалить дорожку", lambda: self.remove_track(ti))
             act.setEnabled(self.project.can_remove_track(ti))
             menu.addSeparator()
-            menu.addAction("Добавить видеодорожку", lambda: self.add_track("video"))
-            menu.addAction("Добавить звуковую дорожку", lambda: self.add_track("audio"))
-            menu.addAction("Добавить дорожку субтитров", lambda: self.add_track("subs"))
-            menu.addAction("Добавить дорожку масок", lambda: self.add_track("masks"))
-            menu.addAction("Добавить дорожку рисунка", lambda: self.add_track("draw"))
-            menu.addAction("Добавить дорожку картинок", lambda: self.add_track("images"))
+            add = menu.addMenu("Добавить дорожку")             # один пункт, вид дорожки — в списке рядом
+            for kind, title in (("video", "Видео"), ("audio", "Звук"), ("subs", "Субтитры"), ("masks", "Маски"),
+                                ("draw", "Рисунок"), ("images", "Картинки")):
+                add.addAction(title, lambda k=kind: self.add_track(k))
         elif hit:
             self.select(hit[1].id)
             menu.addAction("Копировать", self.copy_selected)
