@@ -27,7 +27,7 @@ GROUPS = (("Автосубтитры (Qwen3-ASR)", (ASR, ALIGN, VAD), "asr"),
           ("Перевод: TranslateGemma 4B", (GEMMA,), "gemma"))
 
 GOOD, SLOW, SKIP = "good", "slow", "skip"
-MARKS = {GOOD: ("★", "#8fe0b0"), SLOW: ("◔", "#d9a35b"), SKIP: ("✕", "#7c7c88")}
+MARKS = {SLOW: ("◔", "#d9a35b"), SKIP: ("✕", "#7c7c88")}      # подходящие — без значка: отмечаем только «но»
 
 
 def advice(key: str) -> tuple[str, str]:
@@ -129,7 +129,7 @@ class ModelsBox(QWidget):
         head.addWidget(self.total, 0, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         head.setColumnStretch(0, 1)
         col.addLayout(head)
-        legend = QLabel("<span style='color:#8fe0b0'>★</span> стоит скачать на этот компьютер · "
+        legend = QLabel("Без значка — подходит этому компьютеру · "
                         "<span style='color:#d9a35b'>◔</span> будет медленно · "
                         "<span style='color:#7c7c88'>✕</span> этому компьютеру не подходит")
         legend.setObjectName("progressDetail")
