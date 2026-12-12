@@ -3315,7 +3315,7 @@ class MainWindow(QMainWindow):
                 sub.source = sub.source or sub.text
                 sub.text = richtext.normalize(text)         # теги, которые ChatGPT оставил вокруг слов, — оформление
         self._project_changed()
-        self.statusBar().showMessage(f"Переведено реплик: {len(by_id)}. Оригинал виден в подсказке при наведении на строку.", 6000)
+        self.statusBar().showMessage(f"Переведено реплик: {len(by_id)}. Оригинал — серым под каждой строкой списка.", 6000)
 
     # ---------- показ анимации субтитров ----------
     def preview_animation(self, kind: str, ms: int) -> None:

@@ -1,6 +1,7 @@
 """Перевод через DeepL (нужен интернет и бесплатный ключ API: 500 000 знаков в месяц).
 
-Ключ берётся на https://www.deepl.com/ru/your-account/keys (бесплатный тариф DeepL API Free).
+Ключ: оформить бесплатный тариф DeepL API Free на https://www.deepl.com/ru/pro/change-plan#api,
+потом скопировать ключ в личном кабинете DeepL.
 Реплики уходят пачками; соседние реплики идут как «контекст» — DeepL учитывает их, но не переводит и не считает.
 """
 from __future__ import annotations
@@ -10,7 +11,7 @@ import time
 import urllib.error
 import urllib.request
 
-KEYS_URL = "https://www.deepl.com/ru/your-account/keys"
+KEYS_URL = "https://www.deepl.com/ru/pro/change-plan#api"
 BATCH = 40                  # реплик в одном запросе
 CONTEXT_BEFORE = 6          # сколько предыдущих реплик идёт подсказкой
 

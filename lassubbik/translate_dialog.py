@@ -177,8 +177,16 @@ class TranslateChooser(QDialog):
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         key_row.addWidget(self.key, 1)
         from .deepl import KEYS_URL
-        key_row.addWidget(self._button("Где взять ключ", lambda: QDesktopServices.openUrl(QUrl(KEYS_URL))))
+        where = self._button("Где взять ключ", lambda: QDesktopServices.openUrl(QUrl(KEYS_URL)))
+        where.setToolTip("Откроется страница DeepL: выберите бесплатный тариф DeepL API Free")
+        key_row.addWidget(where)
         root.addLayout(key_row)
+        self.key_hint = key_hint = QLabel("На сайте DeepL выберите бесплатный тариф «DeepL API Free». При оформлении попросят адрес "
+                          "проживания — подойдёт любой, можно придумать. Ключ потом будет в личном кабинете DeepL.")
+        key_hint.setWordWrap(True)
+        key_hint.setObjectName("progressDetail")
+        key_hint.setContentsMargins(24, 0, 0, 6)
+        root.addWidget(key_hint)
         self.r_offline = option("offline", "Без интернета — нейросеть на этом компьютере",
                                 "Работает, даже когда интернета нет. Модель скачивается один раз.")
         model_row = QHBoxLayout()
@@ -229,6 +237,7 @@ class TranslateChooser(QDialog):
 
     def _update(self) -> None:
         self.key.setEnabled(self.choice == "deepl")
+        self.key_hint.setVisible(self.choice == "deepl")      # подсказка про регистрацию — только когда выбран DeepL
         self.model.setEnabled(self.choice == "offline")
         self.btn_go.setEnabled(self.choice != "deepl" or bool(self.key.text().strip()))
 

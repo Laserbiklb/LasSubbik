@@ -97,6 +97,7 @@ class FontBox(QFontComboBox):
 
 
 MARKUP = Qt.ItemDataRole.UserRole + 1
+SOURCE = Qt.ItemDataRole.UserRole + 2      # оригинал (английский) под переводом — чтобы сверять
 
 
 class RowGlow(QWidget):
@@ -169,6 +170,21 @@ class RichDelegate(QStyledItemDelegate):
         doc.setTextWidth(max(10, option.rect.width() - 8))
         return doc
 
+    def _src_doc(self, index, option) -> QTextDocument | None:
+        """Оригинал под переводом — мельче и серым. None — оригинала нет или показ выключен."""
+        source = (index.data(SOURCE) or "").strip()
+        if not source or not getattr(self.settings, "show_source", True):
+            return None
+        from html import escape
+        doc = QTextDocument()
+        font = QFont(option.font)
+        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.86))
+        doc.setDefaultFont(font)
+        doc.setDocumentMargin(2)
+        doc.setHtml(escape(source).replace("\n", "<br>"))
+        doc.setTextWidth(max(10, option.rect.width() - 8))
+        return doc
+
     def paint(self, painter, option, index) -> None:
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
@@ -181,9 +197,18 @@ class RichDelegate(QStyledItemDelegate):
         colour = opt.palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text)
         ctx = QAbstractTextDocumentLayout.PaintContext()
         ctx.palette.setColor(QPalette.ColorRole.Text, colour)
+        src = self._src_doc(index, opt)
+        total = doc.size().height() + (src.size().height() if src is not None else 0)
         painter.save()
-        painter.translate(opt.rect.left() + 4, opt.rect.top() + max(0, (opt.rect.height() - doc.size().height()) / 2))
+        painter.translate(opt.rect.left() + 4, opt.rect.top() + max(0, (opt.rect.height() - total) / 2))
         doc.documentLayout().draw(painter, ctx)
+        if src is not None:
+            painter.translate(0, doc.size().height())
+            grey = QAbstractTextDocumentLayout.PaintContext()
+            muted = QColor(colour)
+            muted.setAlpha(150)
+            grey.palette.setColor(QPalette.ColorRole.Text, muted)
+            src.documentLayout().draw(painter, grey)
         painter.restore()
 
     @staticmethod
@@ -210,7 +235,9 @@ class RichDelegate(QStyledItemDelegate):
         if view is not None and hasattr(view, "columnWidth"):
             opt.rect.setWidth(view.columnWidth(index.column()))
         doc = self._doc(index, opt)
-        return QSize(int(doc.idealWidth()) + 8, int(doc.size().height()) + 6)
+        src = self._src_doc(index, opt)
+        extra = src.size().height() if src is not None else 0
+        return QSize(int(doc.idealWidth()) + 8, int(doc.size().height() + extra) + 6)
 
     def createEditor(self, parent, option, index):
         from .rich_edit import AssEdit, RichEdit
@@ -1105,8 +1132,9 @@ class SubsPanel(QWidget):
                 else:
                     text_item = QTableWidgetItem(plain(sub.text))
                     text_item.setData(MARKUP, sub.text)      # с оформлением — его рисует и правит RichDelegate
-                if sub.source:
+                if sub.source and sub.source.strip() != plain(sub.text).strip():
                     text_item.setToolTip("Оригинал: " + sub.source)
+                    text_item.setData(SOURCE, plain(sub.source) if sub.ass is None else sub.source)
                 self.table.setItem(r, 0, time_item)
                 self.table.setItem(r, 1, text_item)
             if reflow or len(retyped) > 20:
@@ -1243,9 +1271,20 @@ class SubsPanel(QWidget):
             own.setChecked(found[1].style is not None)
             own.setToolTip(self.own_box.toolTip())
             own.toggled.connect(lambda on: (self.select(sub_id, scroll=False), self._own_toggled(on)))
+        if any(sub.source for sub in self.project.subs):
+            shown = menu.addAction("Показывать оригинал под переводом")
+            shown.setCheckable(True)
+            shown.setChecked(self.settings.show_source)
+            shown.toggled.connect(self._toggle_source)
         menu.addSeparator()
         menu.addAction("Удалить", lambda: self.delete_sub(sub_id))
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _toggle_source(self, on: bool) -> None:
+        self.settings.show_source = on
+        self.settings.save()
+        self.table.resizeRowsToContents()
+        self.table.viewport().update()
 
     def delete_sub(self, sub_id: str) -> None:
         if self.project.find(sub_id):
