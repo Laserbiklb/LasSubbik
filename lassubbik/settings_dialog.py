@@ -460,10 +460,10 @@ class SettingsDialog(QDialog):
                           self.models_box)
 
     def _page_help(self) -> QWidget:
-        from . import shown
+        from . import __version__, shown
         w = self.win
         self.sw_update = self._switch(self.settings.auto_update, lambda on: self._set("auto_update", on))
-        author = QLabel(f"LasSubbik {shown()} · By Laserbik")      # подпись автора — мелко под разделом
+        author = QLabel(f"LasSubbik beta {__version__} · By Laserbik")      # подпись автора — мелко под разделом
         author.setObjectName("progressDetail")
         author.setAlignment(Qt.AlignmentFlag.AlignRight)
         author.setStyleSheet("font-size: 8.5pt;")
