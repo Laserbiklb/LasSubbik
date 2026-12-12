@@ -477,8 +477,7 @@ class SettingsDialog(QDialog):
                      button("Проверить", lambda: w.check_updates(manual=True))),
                  row("Проверять обновления автоматически", "При запуске и раз в час. Выключено — только кнопкой "
                                                           "«Проверить».", self.sw_update),
-                 row("Что нового", "История версий.", button("Открыть", w.show_history)),
-                 row("Список клавиш", "Все горячие клавиши такими, какие они сейчас.", button("Показать", w.show_keys))),
+                 row("Что нового", "История версий.", button("Открыть", w.show_history))),
             author)
 
     def _page_project(self) -> QWidget:
