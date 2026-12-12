@@ -347,7 +347,7 @@ class SubsPanel(QWidget):
         self.btn_auto_where.setObjectName("primaryButton")
         self.btn_auto_where.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_auto_where.setFixedWidth(28)
-        self.btn_auto_where.setToolTip("Где распознавать речь: на этом компьютере или онлайн через Groq")
+        self.btn_auto_where.setToolTip("Где распознавать речь, а также загрузить или сохранить субтитры файлом")
         where_menu = QMenu(self.btn_auto_where)
         self._where_acts = {}
         for key, text in (("local", "На этом компьютере"), ("groq", "Онлайн — Groq (бесплатно, компьютер не нагружается)")):
@@ -356,15 +356,23 @@ class SubsPanel(QWidget):
             self._where_acts[key] = act
         where_menu.addSeparator()
         where_menu.addAction("Ключ Groq…", lambda: self.autoWhereRequested.emit("key"))
+        where_menu.addSeparator()                # всё остальное про субтитры — здесь же, а не отдельной кнопкой
+        where_menu.addAction("Прочитать текст с кадра (обвести рамкой)…", self.readTextRequested.emit)
+        where_menu.addAction("Загрузить субтитры из файла…", self.importSubsRequested.emit)
+        where_menu.addAction("Сохранить в .srt…", self.exportSrtRequested.emit)
+        where_menu.addAction("Сохранить в .ass (с оформлением)…", self.exportAssRequested.emit)
         where_menu.aboutToShow.connect(self.show_auto_where)
         self.btn_auto_where.setMenu(where_menu)
         auto_pair = QHBoxLayout()
         auto_pair.setSpacing(2)
-        auto_pair.addWidget(self.btn_auto, 1)
+        auto_pair.addWidget(self.btn_auto)
         auto_pair.addWidget(self.btn_auto_where)
-        row.addLayout(auto_pair, 1)
-        row.addWidget(self.btn_translate, 1)
-        row.addWidget(self.btn_file)
+        # одна главная кнопка на панель; «Перевести» — тихой ссылкой справа
+        self.btn_translate.setObjectName("linkButton")
+        self.btn_file.hide()
+        row.addLayout(auto_pair)
+        row.addStretch(1)
+        row.addWidget(self.btn_translate)
         root.addLayout(row)
 
         # --- список ---
@@ -379,6 +387,7 @@ class SubsPanel(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.setWordWrap(True)
         self.table.setShowGrid(False)
+        self.table.setObjectName("calmList")     # без рамки и линеек между строками
         self.table.setFixedHeight(self.settings.list_height)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
@@ -678,11 +687,24 @@ class SubsPanel(QWidget):
         self.tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.tab_row.setLayout(tabs)
         tabs.setContentsMargins(0, 0, 0, 0)
+        self.less_btn = QPushButton("Свернуть ▴")     # обратно к короткому виду
+        self.less_btn.setObjectName("linkButton")
+        self.less_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.less_btn.clicked.connect(lambda: self.set_full(False))
+        tabs.addWidget(self.less_btn)
         SlideGroup(self.tab_row, self.tab_buttons.values(), "line")      # полоска переезжает под выбранную вкладку
         root.addWidget(self.tab_row)
         for section in self.sections.values():
             section.finish()
             root.addWidget(section)
+        # короткий вид: только шрифт, начертание и размер с цветом; остальное — за этой строкой
+        self.more_btn = QPushButton()
+        self.more_btn.setObjectName("foldRow")
+        self.more_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.more_btn.clicked.connect(lambda: self.set_full(True))
+        root.addWidget(self.more_btn)
+        self.full = bool(settings.sections.get("subs_full", False))
         self.tab = next((n for n in names if settings.sections.get("tab_" + n)), "font")
         self._show_tab()
 
@@ -859,17 +881,49 @@ class SubsPanel(QWidget):
         self.settings.save()
 
     def open_section(self, name: str) -> None:
+        if not getattr(self, "full", True):         # просят конкретную вкладку — раскрываем полный вид
+            self.full = True
+            self.settings.sections["subs_full"] = True
         self.tab = name
         for n in self.sections:
             self.settings.sections["tab_" + n] = n == name      # какая вкладка открыта — помним до следующего запуска
         self.settings.save()
         self._show_tab()
 
+    BASIC_ROWS = 3          # в коротком виде от вкладки «Шрифт» видны гарнитура, начертание и размер с цветом
+
+    def set_full(self, on: bool) -> None:
+        """Короткий вид оформления (самое частое) или полный — все вкладки, как раньше. Выбор запоминается."""
+        self.full = on
+        self.settings.sections["subs_full"] = on
+        self.settings.save()
+        self._show_tab()
+
     def _show_tab(self) -> None:
         ass = self._ass_view()
+        pic = self.picture is not None
+        full = getattr(self, "full", True)
+        first = "place" if pic else "font"          # что видно в коротком виде
+        shown_tab = self.tab if full else first
         for name, section in self.sections.items():
-            section.as_tab(name == self.tab and not ass)
+            section.as_tab(name == shown_tab and not ass)
             self.tab_buttons[name].setChecked(name == self.tab)
+        if not hasattr(self, "more_btn"):
+            return
+        self.tab_row.setVisible(full and not ass)
+        self.more_btn.setVisible(not full and not ass)
+        self.more_btn.setText(("Анимация · Эффекты" if pic else "Обводка · Фон · Место · Анимация · Эффекты · ещё") + "   ▸")
+        grid = self.sections["font"].grid           # в коротком виде прячем редкие строки шрифта (градиент, интервалы…)
+        for i in range(grid.count()):
+            item = grid.itemAt(i)
+            row = grid.getItemPosition(i)[0]
+            if item.widget() is not None:
+                item.widget().setVisible(full or row < self.BASIC_ROWS)
+        for r in range(self.BASIC_ROWS, grid.rowCount()):   # у спрятанных строк не остаётся и пустого места
+            grid.setRowMinimumHeight(r, 28 if full else 0)
+        grid.setVerticalSpacing(6 if full else 0)
+        for r in range(self.BASIC_ROWS):
+            grid.setRowMinimumHeight(r, 28 if full else 34)
 
     def _update_summaries(self, s: dict) -> None:
         """Краткая сводка в заголовке свёрнутого раздела: что там сейчас выставлено."""
@@ -1097,7 +1151,6 @@ class SubsPanel(QWidget):
             self._shown_mode = ass
             for w in self._plain_widgets:
                 w.setVisible(not ass)
-            self.tab_row.setVisible(not ass)
             self._show_tab()
             self.ass_panel.setVisible(ass)
             self.table.itemDelegateForColumn(1).ass_mode = ass

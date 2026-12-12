@@ -100,6 +100,9 @@ class MasksPanel(QWidget):
             btn.clicked.connect(lambda _=False, s=shape: self.drawRequested.emit(s))
             self.draw_buttons[shape] = btn
         shapes = seg_box(*self.draw_buttons.values())
+        shapes_label = QLabel("Обвести")                          # тихая подпись в самой полосе: что делают значки
+        shapes_label.setObjectName("segLabel")
+        shapes.layout().insertWidget(0, shapes_label)
         SlideGroup(shapes, self.draw_buttons.values())            # выбранная форма — плашка переезжает
         row.addWidget(shapes, 1)
         root.addLayout(row)
@@ -180,7 +183,9 @@ class MasksPanel(QWidget):
         self.list_title = QLabel("Маски")
         self.list_title.setObjectName("sectionTitle")
         root.addWidget(self.list_title)
+        self.list_title.hide()                  # сколько масок — уже написано в заголовке панели
         self.list = QListWidget()
+        self.list.setObjectName("calmList")     # без рамки и линеек: меньше шума
         self.list.setFixedHeight(128)
         self.list.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.list)
@@ -197,6 +202,7 @@ class MasksPanel(QWidget):
         tabs.setContentsMargins(0, 0, 0, 0)
         tabs.setSpacing(0)
         box_col.addWidget(tab_row)
+        tab_row.hide()                          # вкладок больше нет: «Вид» всегда на виду, остальное сворачивается
         self.mask_tabs: dict[str, tuple[QPushButton, QWidget]] = {}
         grids = {}
         for name, title in (("look", "Вид"), ("keys", "Ключи"), ("track", "Слежение"), ("hard", "Вшитые надписи")):
@@ -356,8 +362,19 @@ class MasksPanel(QWidget):
         delete = self._button("Удалить маску", self.delete_selected)
         box_col.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
         self.delete_btn = delete
-        self.mask_tab = next((n for n in self.mask_tabs if settings.sections.get("mtab_" + n)), "look")
-        self._open_tab(self.mask_tab, save=False)
+        delete.hide()                           # удаление — клавишей Delete или правой кнопкой по маске
+        # редкое свёрнуто в две строки-раскрывашки; что раскрыто — помним
+        self.fold_more = self._fold("Ключи · Слежение", "mask_more")
+        self.fold_hard = self._fold("Найти вшитые надписи", "mask_hard")
+        self.keys_title, self.track_title = QLabel("Ключи"), QLabel("Слежение")
+        for label in (self.keys_title, self.track_title):
+            label.setObjectName("sectionTitle")
+        box_col.insertWidget(box_col.indexOf(self.mask_tabs["keys"][1]), self.fold_more)
+        box_col.insertWidget(box_col.indexOf(self.mask_tabs["keys"][1]), self.keys_title)
+        box_col.insertWidget(box_col.indexOf(self.mask_tabs["track"][1]), self.track_title)
+        box_col.insertWidget(box_col.indexOf(self.mask_tabs["hard"][1]), self.fold_hard)
+        self.mask_tab = "look"
+        self._show_tab()
         root.addWidget(self.box)
         root.addStretch(1)
         self.reload()
@@ -438,23 +455,42 @@ class MasksPanel(QWidget):
             "poly": "Щёлкайте по видео, ставя точки контура. Двойной щелчок, Enter или щелчок по первой точке — замкнуть. Esc — отмена.",
         }[tool])
 
-    def _open_tab(self, name: str, save: bool = True) -> None:
-        self.mask_tab = name
-        self._show_tab()
-        if save:                                   # какая вкладка открыта — помним до следующего запуска
-            for n in self.mask_tabs:
-                self.settings.sections["mtab_" + n] = n == name
+    def _fold(self, title: str, key: str) -> QPushButton:
+        """Строка-раскрывашка: щелчок показывает или прячет блок под ней."""
+        btn = QPushButton()
+        btn.setObjectName("foldRow")
+        btn.setCheckable(True)
+        btn.setChecked(bool(self.settings.sections.get(key, False)))
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setProperty("title", title)
+
+        def toggled(on: bool) -> None:
+            self.settings.sections[key] = on
             self.settings.save()
+            self._show_tab()
+        btn.toggled.connect(toggled)
+        return btn
+
+    def _open_tab(self, name: str, save: bool = True) -> None:
+        """Раскрыть блок по имени прежней вкладки (так его открывают остальные части программы)."""
+        if name in ("keys", "track"):
+            self.fold_more.setChecked(True)
+        elif name == "hard":
+            self.fold_hard.setChecked(True)
+        self._show_tab()
 
     def _show_tab(self) -> None:
-        """Вкладки маски видны, когда маска выбрана; без неё открыта «Вшитые надписи»."""
+        """Настройки маски («Вид») видны, когда маска выбрана; ключи со слежением и поиск надписей — по раскрывашкам."""
         has_mask = self.current() is not None
-        shown = self.mask_tab if has_mask or self.mask_tab == "hard" else "hard"
-        for n, (btn, page) in self.mask_tabs.items():
-            btn.setVisible(has_mask or n == "hard")      # без выбранной маски вкладки про неё не показываем
-            btn.setChecked(n == shown)
-            page.setVisible(n == shown)
-        self.delete_btn.setVisible(has_mask)
+        more, hard = self.fold_more.isChecked(), self.fold_hard.isChecked()
+        for btn in (self.fold_more, self.fold_hard):
+            btn.setText(f"{btn.property('title')}   {'▾' if btn.isChecked() else '▸'}")
+        self.mask_tabs["look"][1].setVisible(has_mask)
+        self.fold_more.setVisible(has_mask)
+        for widget in (self.keys_title, self.mask_tabs["keys"][1], self.track_title, self.mask_tabs["track"][1]):
+            widget.setVisible(has_mask and more)
+        self.mask_tabs["hard"][1].setVisible(hard)
 
     def _fill_chosen(self, fill: str) -> None:
         """«Чем закрыть» во вкладке «Вид»: меняется у выбранной маски."""
@@ -567,18 +603,13 @@ class MasksPanel(QWidget):
             self.changed.emit()
 
     def select(self, mask_id: str | None) -> None:
-        before = self.selected
         self.selected = mask_id if mask_id and isinstance((self.project.find(mask_id) or (0, None))[1], Mask) else None
-        if self.selected and self.selected != before and self.mask_tab == "hard":
-            self.mask_tab = "look"                  # выбрали маску — показываем её настройки
         self.reload()
 
     def _row_selected(self) -> None:
         items = self.list.selectedItems()
         if not self._loading and items:
             self.selected = items[0].data(Qt.ItemDataRole.UserRole)
-            if self.mask_tab == "hard":
-                self.mask_tab = "look"
             self.reload()
             self.maskSelected.emit(self.selected)
 
@@ -606,7 +637,6 @@ class MasksPanel(QWidget):
         rows = sum(self.list.sizeHintForRow(i) for i in range(min(self.list.count(), 6)))
         self.list.setFixedHeight(min(160, max(40, rows + 2 * self.list.frameWidth() + 4)))   # не выше своих строк
         self.list.setVisible(bool(masks))
-        self.list_title.setVisible(bool(masks))
         self.count_label.setText(plural(len(masks), "маска", "маски", "масок") if masks else "масок пока нет")
         mask = self.current()
         self._show_tiles()

@@ -53,6 +53,15 @@ QPushButton::menu-indicator { image: none; width: 0; }
 #setTitle { font-weight: 600; color: #ececf1; background: transparent; }
 #setLine { background: #2a2a31; border: none; }
 #card QLabel { background: transparent; }
+#segLabel { color: #8a8a97; background: transparent; padding: 0 8px 0 7px; }
+#foldRow { background: transparent; border: none; border-top: 1px solid #2a2a31; border-radius: 0; text-align: left;
+           color: #9a9aa6; padding: 9px 2px 5px 2px; }
+#foldRow:hover { color: #ffffff; background: transparent; }
+#foldRow:checked { color: #dcdce4; background: transparent; border-color: #2a2a31; }
+#calmList { background: transparent; border: none; }
+#calmList::item { border: none; border-radius: 6px; padding: 6px 8px; }
+#calmList::item:selected { background: #26324c; color: #ffffff; }
+#calmList::item:hover:!selected { background: #202026; }
 #linkButton { background: transparent; border: none; color: #9fb4dd; padding: 2px 4px; }
 #linkButton:hover { color: #ffffff; background: transparent; }
 #iconButton { background: transparent; border: none; border-radius: 6px; padding: 0; }
