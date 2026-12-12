@@ -504,7 +504,11 @@ class MasksPanel(QWidget):
         for widget in (self.keys_title, self.mask_tabs["keys"][1], self.track_title, self.mask_tabs["track"][1]):
             widget.setVisible(has_mask and more)
         self.mask_tabs["hard"][1].setVisible(hard)
-        tween_height(self.box, old)                 # блок маски и раскрывашки открываются плавно, остальное не прыгает
+        mask = self.current()
+        state = (has_mask, more, hard, mask.fill if mask is not None else None)
+        if state != getattr(self, "_shown_state", None):    # плавно — только когда блоки открылись или закрылись;
+            self._shown_state = state                       # на обычной правке (ползунок, перенос) ничего не пересчитываем
+            tween_height(self.box, old)
 
     def _fill_chosen(self, fill: str) -> None:
         """«Чем закрыть» во вкладке «Вид»: меняется у выбранной маски."""
