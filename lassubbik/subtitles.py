@@ -447,6 +447,31 @@ def load_image(path: str) -> QImage | None:
     return image
 
 
+_SMALLER: dict = {}                    # уменьшенные копии картинок: (cacheKey, ширина) → QImage
+
+
+def _image_for(image: QImage, need_w: float) -> QImage:
+    """Копия картинки не меньше нужной ширины в пикселях экрана (степенями двойки).
+
+    Огромную картинку, которая на экране занимает сотню пикселей, сжимать каждый раз заново дорого:
+    ползунки и перетаскивание тормозили бы. Уменьшенные копии делаются один раз и запоминаются."""
+    width = image.width()
+    while width >= 2 * max(64.0, need_w) and width > 64:
+        width //= 2
+    if width >= image.width():
+        return image
+    key = (image.cacheKey(), width)
+    with _IMAGES_LOCK:
+        small = _SMALLER.get(key)
+    if small is None:
+        small = image.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+        with _IMAGES_LOCK:
+            _SMALLER[key] = small
+            while len(_SMALLER) > 32:
+                _SMALLER.pop(next(iter(_SMALLER)))
+    return small
+
+
 def _image_bounds(style: dict, width: float, height: float) -> QRectF | None:
     """Где на кадре стоит картинка: "size" — её высота, "margin" — отступ низа, "offset_x" — сдвиг от центра."""
     image = load_image(style["image"])
@@ -632,7 +657,10 @@ class PaintCache:
             frame = QRectF(-2, -2, width + 4, height + 4)
             # картинку за краем кадра храним только видимым куском — иначе огромная картинка в памяти и тормоза
             cut = bool(style.get("image")) and not frame.contains(bounds)
-            look = repr(sorted((k, v) for k, v in style.items() if cut or k not in self.PLACE))
+            # у картинки без потёртости прозрачность не перерисовывает её: готовая картинка просто ложится бледнее
+            fade = bool(style.get("image")) and not float(style.get("wear", 0) or 0)
+            look = repr(sorted((k, v) for k, v in style.items()
+                               if (cut or k not in self.PLACE) and not (fade and k == "opacity")))
             key = (text, look, width, height, zoom)
         entry = self.items.pop(key, None)
         if entry is None:
@@ -652,7 +680,8 @@ class PaintCache:
             q = QPainter(image)
             q.scale(zoom, zoom)
             q.translate(-ink.left(), -ink.top())
-            drawn = draw_subtitle(q, text, {**style, "blend": "normal"} if not fixed else style, width, height)
+            raster = style if fixed else {**style, "blend": "normal", **({"opacity": 100} if fade else {})}
+            drawn = draw_subtitle(q, text, raster, width, height)
             q.end()
             origin = QPointF(0, 0) if fixed else bounds.topLeft()
             # запоминаем картинку и её место относительно левого верхнего угла текста
@@ -664,6 +693,8 @@ class PaintCache:
         painter.save()
         if not fixed and blend_of(style) != "normal":       # смешивание с кадром: картинка ложится выбранным способом
             painter.setCompositionMode(COMPOSITION[blend_of(style)])
+        if not fixed and fade:
+            painter.setOpacity(painter.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = rel if fixed else rel.translated(bounds.topLeft())
         # ставим картинку ровно по пикселям экрана: при дробном сдвиге буквы слегка размывались бы
@@ -696,6 +727,15 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         return bounds
     opacity = max(0, min(100, style.get("opacity", 100)))
     wear, blend = float(style.get("wear", 0) or 0), blend_of(style)
+    if style.get("image") and wear <= 0 and (opacity < 100 or blend != "normal"):
+        # картинка без потёртости — один слой сама по себе: прозрачность и смешивание сразу, без лишнего слоя
+        p.save()
+        if blend != "normal":
+            p.setCompositionMode(COMPOSITION[blend])
+        p.setOpacity(p.opacity() * opacity / 100.0)
+        bounds = draw_subtitle(p, text, {**style, "opacity": 100, "blend": "normal"}, width, height)
+        p.restore()
+        return bounds
     if opacity < 100 or wear > 0 or blend != "normal":
         # рисуем субтитр целиком на отдельном слое и накладываем слой с прозрачностью (иначе обводка просвечивала бы
         # сквозь буквы), со стёртостью и нужным способом смешивания с кадром
@@ -759,8 +799,10 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     if style.get("image"):                      # картинка: кладём её в свой прямоугольник, прозрачность сохраняется
         image = load_image(style["image"])
         if image is not None:
+            t = p.transform()
+            screen_w = bounds.width() * max(math.hypot(t.m11(), t.m12()), 1e-3)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawImage(bounds, image)
+            p.drawImage(bounds, _image_for(image, screen_w * 1.2))
         p.restore()
         return bounds
 

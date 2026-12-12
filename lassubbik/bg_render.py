@@ -48,6 +48,12 @@ class BackgroundRender(QObject):
         """Проект изменился: через пару секунд покоя пересчитаем, какие куски устарели."""
         self._timer.start(delay)
 
+    def edited(self) -> None:
+        """Человек правит проект (тянет ползунок, двигает объект): фон уступает ему процессор сразу,
+        а не дорисовывает устаревший кусок. Продолжит, когда правки затихнут."""
+        self.stop()
+        self.poke()
+
     def set_enabled(self, on: bool) -> None:
         self.enabled = on
         if on:

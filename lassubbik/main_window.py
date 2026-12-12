@@ -2862,6 +2862,7 @@ class MainWindow(QMainWindow):
     # ---------- перенос, размер и поворот субтитра прямо на видео ----------
     def _sub_drag_start(self, item: SubtitleItem) -> None:
         self.transport.pause()
+        self.bg.stop()                           # пока тянут мышью — фоновый рендер не отнимает процессор
         self._push_undo()
         if item.sub:
             self.timeline.select(item.sub.id)
@@ -2950,6 +2951,8 @@ class MainWindow(QMainWindow):
 
     def _project_changed(self) -> None:
         self.dirty = True
+        if hasattr(self, "bg"):
+            self.bg.edited()
         self.transport.refresh()
         self._refresh_ui()
 
