@@ -691,9 +691,10 @@ class SubsPanel(QWidget):
         motion.addWidget(self.anim_play, 0, 3)
         add(1, "   длительность", "anim_ms", to="anim")
         motion.addLayout(keys, 2, 0, 1, 4)
-        motion.addWidget(QLabel("Плавность"), 3, 0)
-        motion.addLayout(ease_row, 3, 1, 1, 3)
-        motion.addWidget(self.key_hint, 4, 0, 1, 4)
+        ease_holder = QWidget(self)              # строку «Плавность» убрали: текст между ключами едет ровно.
+        ease_holder.setLayout(ease_row)          # Сами виджеты живы (их читает остальной код), но не показаны
+        ease_holder.hide()
+        motion.addWidget(self.key_hint, 3, 0, 1, 4)
         # разделы — вкладками: видно один, без длинной гармошки, которую надо листать
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
