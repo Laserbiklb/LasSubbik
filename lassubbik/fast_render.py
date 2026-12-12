@@ -415,8 +415,11 @@ def build_smart_layer(report, project: Project, duration: int, width: int, heigh
             part_out.close()
             with av.open(file) as source:
                 for frame in source.decode(video=0):
-                    pts = frame.pts
-                    frame.pts, frame.time_base = pts, Fraction(1, 1000)
+                    # время кадра — в единицах файла-половины (у nut они свои), переводим в миллисекунды.
+                    # Раньше число переписывалось как есть: вторая половина уезжала далеко за конец маски,
+                    # и последняя заплатка первой половины висела на видео до самого конца ролика.
+                    ms = int(round(float(frame.pts * frame.time_base) * 1000)) if frame.time_base else int(frame.pts)
+                    frame.pts, frame.time_base = ms, Fraction(1, 1000)
                     out.mux(stream.encode(frame))
         out.mux(stream.encode(None))
     finally:
