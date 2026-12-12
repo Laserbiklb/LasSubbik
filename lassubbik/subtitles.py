@@ -769,7 +769,7 @@ class PaintCache:
         self.items: dict = {}
 
     # что не входит в «ровную» картинку надписи с перспективой: это накладывается потом, при выводе
-    LATER = ("warp", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend")
+    LATER = ("warp", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim")
 
     def _draw_warped(self, painter: QPainter, text: str, style: dict, width: float, height: float, zoom: float) -> QRectF:
         """Надпись с перспективой (своей или от трекера). Раньше она при каждой перерисовке окна рисовалась заново,
@@ -802,10 +802,16 @@ class PaintCache:
         entry = self.items.pop(key, None)
         # Пока угол тянут, нужная чёткость плавно меняется. Перерисовывать картинку на каждый шаг мыши нельзя —
         # это и был рывок в начале: готовая годится, пока она не мельче нужной на четверть и не крупнее вдвое.
-        if entry is not None and not (need * 0.78 <= entry[2] <= need * 2.2):
+        # надпись в этот момент стоит ровно (ни перспективы, ни поворота, ни растяжения): картинка нужна точно
+        # в размер экрана и ляжет по его точкам — иначе буквы слегка размылись бы
+        level = (post is None and warp is None and (sx, sy) == (1.0, 1.0) and float(style.get("_scale", 1) or 1) == 1
+                 and not style.get("rotation", 0) and not style.get("_rot", 0))
+        if level:
+            need = zoom
+        if entry is not None and (entry[2] != zoom if level else not (need * 0.78 <= entry[2] <= need * 2.2)):
             entry = None
         if entry is None:
-            sharp = round(min(2.0, need * 1.15), 3)          # с небольшим запасом — чтобы не перерисовывать сразу же
+            sharp = zoom if level else round(min(2.0, need * 1.15), 3)   # с запасом — чтобы не перерисовывать сразу же
             ink = ink_rect(text, flat, width, height)
             if ink is None:
                 return QRectF()
@@ -832,7 +838,16 @@ class PaintCache:
             painter.setCompositionMode(COMPOSITION[blend_of(style)])
         painter.setOpacity(painter.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawImage(rel.translated(bounds.topLeft()), image)
+        target = rel.translated(bounds.topLeft())
+        if level:                                # ровно по точкам экрана, как обычная надпись
+            device = painter.device()
+            t = painter.deviceTransform()
+            ratio = device.devicePixelRatioF() if device is not None else 1.0
+            kx, ky = t.m11() * ratio, t.m22() * ratio
+            if kx > 0 and ky > 0 and not t.m12() and not t.m21():
+                px, py = round(target.left() * kx + t.dx() * ratio), round(target.top() * ky + t.dy() * ratio)
+                target.moveTo((px - t.dx() * ratio) / kx, (py - t.dy() * ratio) / ky)
+        painter.drawImage(target, image)
         painter.restore()
         return bounds
 
@@ -841,7 +856,9 @@ class PaintCache:
         zoom = abs(painter.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
         zoom = round(max(0.05, min(2.0, zoom)), 6)         # картинка хранится в размере экрана, а не кадра 4K
         fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
-        if not fixed and (style.get("_post") or any(style.get("warp") or ())):
+        # перспектива, а ещё любой кадр анимации или движения по ключам: надпись двигается, вертится, растёт и
+        # гаснет каждый кадр — рисовать её заново незачем, достаточно по-новому положить готовую картинку
+        if not fixed and (style.get("_post") or style.get("_anim") or any(style.get("warp") or ())):
             if style.get("image") or float(style.get("wear", 0) or 0) > 0 or not text.strip():
                 return draw_subtitle(painter, text, style, width, height)     # картинка и потёртость — по-старому
             return self._draw_warped(painter, text, style, width, height, zoom)
@@ -1423,6 +1440,8 @@ class SubtitleItem(QGraphicsItem):
         style = self._style()
         if self.anim and not self._mode:       # анимация видна всегда; пока текст тянут мышью — целиком
             style = animate({**style, **self.anim_override} if self.anim_override else style, *self.anim)
+        if self.key_values and not style.get("_anim"):
+            style = {**style, "_anim": True}   # движение по ключам: поворот и прозрачность — на готовой картинке
         if getattr(self, "_cache", None) is None:
             self._cache = PaintCache()
         painter.save()

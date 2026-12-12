@@ -459,6 +459,7 @@ def animate(style: dict, rel: int, duration: int) -> dict:
         out["_letters"] = fx["letters"]
     if fx["alpha"] < 1:
         out["opacity"] = int(round(style.get("opacity", 100) * max(0.0, fx["alpha"])))
+    out["_anim"] = True                 # кадр анимации: окно просмотра двигает готовую картинку, а не рисует буквы заново
     return out
 
 
