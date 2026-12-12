@@ -576,12 +576,23 @@ def value_noise(w: int, h: int, cell: float, seed: int, ox: float, oy: float) ->
     return top + (bottom - top) * fy[:, None]
 
 
+_NOISE: dict = {}                      # узор стёртости зависит от места и размера, но не от силы — его считаем один раз
+
+
 def wear_mask(w: int, h: int, size_px: float, amount: float, seed: int, ox: float, oy: float) -> np.ndarray:
     """Сколько краски осталось (0…1): крупные пятна стёртости и мелкая зернистость, привязанные к началу текста."""
-    big = value_noise(w, h, max(2.0, size_px * 0.55), seed, ox, oy)
-    mid = value_noise(w, h, max(1.5, size_px * 0.16), seed + 7, ox, oy)
-    fine = value_noise(w, h, max(1.0, size_px * 0.045), seed + 13, ox, oy)
-    n = big * 0.5 + mid * 0.3 + fine * 0.2
+    key = (w, h, round(size_px, 2), seed, round(ox, 2), round(oy, 2))
+    with _IMAGES_LOCK:
+        n = _NOISE.get(key)
+    if n is None:
+        big = value_noise(w, h, max(2.0, size_px * 0.55), seed, ox, oy)
+        mid = value_noise(w, h, max(1.5, size_px * 0.16), seed + 7, ox, oy)
+        fine = value_noise(w, h, max(1.0, size_px * 0.045), seed + 13, ox, oy)
+        n = big * 0.5 + mid * 0.3 + fine * 0.2
+        with _IMAGES_LOCK:
+            _NOISE[key] = n
+            while len(_NOISE) > 6:
+                _NOISE.pop(next(iter(_NOISE)))
     t = -0.15 + max(0.0, min(100.0, amount)) / 100.0 * 0.75
     return np.clip((n - t) / 0.12, 0.0, 1.0)
 
@@ -746,24 +757,32 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         ink = ink.intersected(QRectF(-width, -height, 3 * width, 3 * height)).toAlignedRect()
         if ink.width() < 1 or ink.height() < 1:
             return QRectF()
-        layer = QImage(ink.width(), ink.height(), QImage.Format.Format_ARGB32_Premultiplied)
+        # слой — в пикселях экрана, а не кадра: в окне просмотра 4K-кадр уменьшен в 3–4 раза, и слой во столько же меньше
+        t = p.transform()
+        k = min(1.0, max(0.05, math.hypot(t.m11(), t.m12())))
+        lw, lh = max(1, int(math.ceil(ink.width() * k))), max(1, int(math.ceil(ink.height() * k)))
+        layer = QImage(lw, lh, QImage.Format.Format_ARGB32_Premultiplied)
         layer.fill(Qt.GlobalColor.transparent)
         layer_painter = QPainter(layer)
+        layer_painter.scale(k, k)
         layer_painter.translate(-ink.left(), -ink.top())
         bounds = draw_subtitle(layer_painter, text, solid, width, height)
         layer_painter.end()
         if wear > 0 and not bounds.isEmpty():
             px = np.frombuffer(layer.bits(), dtype=np.uint8).reshape(layer.height(), layer.bytesPerLine())
             px = px[:, : layer.width() * 4].reshape(layer.height(), layer.width(), 4)
-            size_px = float(style.get("size", 56)) * height / REF_HEIGHT
+            # у картинки «размер» — её высота: пятна по ней были бы огромными квадратами, берём зерно как у текста
+            grain = 80.0 if style.get("image") else float(style.get("size", 56))
+            size_px = grain * height / REF_HEIGHT * k
             keep = wear_mask(layer.width(), layer.height(), size_px, wear, int(style.get("wear_seed", 1)),
-                             ink.left() - bounds.left(), ink.top() - bounds.top())
-            px[:] = np.round(px * keep[..., None]).astype(np.uint8)       # цвета умножены на прозрачность — режем всё
+                             (ink.left() - bounds.left()) * k, (ink.top() - bounds.top()) * k)
+            px[:] = (px * keep[..., None] + 0.5).astype(np.uint8)       # цвета умножены на прозрачность — режем всё
         p.save()
         if blend != "normal":
             p.setCompositionMode(COMPOSITION[blend])
-        p.setOpacity(opacity / 100.0)
-        p.drawImage(ink.left(), ink.top(), layer)
+        p.setOpacity(p.opacity() * opacity / 100.0)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QRectF(ink), layer)
         p.restore()
         return bounds
     scale = height / REF_HEIGHT
