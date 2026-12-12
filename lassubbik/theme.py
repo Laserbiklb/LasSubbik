@@ -62,6 +62,7 @@ QPushButton::menu-indicator { image: none; width: 0; }
 #statusInfo { color: #8a8a97; padding: 0 8px; }
 QStatusBar::item { border: none; }
 #bar { background: #1c1c21; border-top: 1px solid #2c2c33; border-bottom: 1px solid #2c2c33; }
+#timeEdit { background: #101013; border: 1px solid #4a74c4; border-radius: 5px; color: #ffffff; font-size: 11pt; padding: 0 4px; }
 #timecode { color: #f1f1f5; font-size: 10pt; font-weight: 600; padding: 0 4px; }
 #playButton { background: #2d4470; color: #ffffff; min-width: 26px; padding: 2px 6px; font-size: 9pt; }
 #playRound { background: #4a74c4; border: none; border-radius: 14px; padding: 0; }

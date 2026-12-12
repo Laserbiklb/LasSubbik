@@ -553,6 +553,10 @@ class MainWindow(QMainWindow):
         self.timecode.setObjectName("timecode")
         self.timecode.setTextFormat(Qt.TextFormat.RichText)
         self.timecode.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.timecode.setCursor(Qt.CursorShape.IBeamCursor)
+        self.timecode.setToolTip("Щёлкните и введите время — курсор перейдёт туда.\n"
+                                 "Например: 1:23.5 · 83 (секунды) · +5 или -2.5 (сдвиг от текущего места) · 120к (номер кадра)")
+        self.timecode.installEventFilter(self)
         left = QHBoxLayout()
         left.setContentsMargins(6, 0, 0, 0)
         left.setSpacing(6)
@@ -831,6 +835,10 @@ class MainWindow(QMainWindow):
             fade.setEndValue(1.0)
             fade.setEasingCurve(QEasingCurve.Type.OutCubic)
             fade.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+        if obj is getattr(self, "timecode", None) and event.type() == QEvent.Type.MouseButtonPress \
+                and event.button() == Qt.MouseButton.LeftButton:
+            self._edit_timecode()
+            return True
         if obj is self._text_editor and self._text_editor is not None:
             if event.type() == QEvent.Type.KeyPress:
                 if event.key() == Qt.Key.Key_Escape:
@@ -1760,6 +1768,67 @@ class MainWindow(QMainWindow):
     def _away(self) -> bool:
         """Пользователь сейчас не смотрит на программу: окно свёрнуто или поверх другое окно."""
         return self.isMinimized() or not self.isActiveWindow()
+
+    # ---------- время с клавиатуры ----------
+    def _parse_time(self, text: str) -> int | None:
+        """«1:23.5», «0:01:23», «83», «+5», «-2.5», «120к» (кадр) → миллисекунды; None — не разобрать."""
+        text = text.strip().lower().replace(",", ".").replace(" ", "")
+        if not text:
+            return None
+        if text[-1] in "кkfк":                   # номер кадра
+            try:
+                return self.transport.frame_time(int(float(text[:-1])))
+            except ValueError:
+                return None
+        sign = 0
+        if text[0] in "+-":
+            sign = 1 if text[0] == "+" else -1
+            text = text[1:]
+        try:
+            parts = [float(p) for p in text.split(":")]
+        except ValueError:
+            return None
+        if not 1 <= len(parts) <= 3 or any(p < 0 for p in parts):
+            return None
+        seconds = 0.0
+        for part in parts:
+            seconds = seconds * 60 + part
+        ms = int(round(seconds * 1000))
+        return self.transport.t + sign * ms if sign else ms
+
+    def _edit_timecode(self) -> None:
+        """Щелчок по времени под видео: поле ввода на его месте. Enter — перейти, Esc — передумать."""
+        if self.project.duration <= 0 or getattr(self, "_time_edit", None) is not None:
+            return
+        self.transport.pause()
+        edit = QLineEdit(self.timecode.parentWidget())
+        edit.setObjectName("timeEdit")
+        edit.setText(fmt_time(self.transport.t, millis=True))
+        edit.setGeometry(self.timecode.geometry().adjusted(-2, 0, 2, 0))
+        edit.selectAll()
+        self._time_edit = edit
+
+        def close(go: bool) -> None:
+            if self._time_edit is None:
+                return
+            self._time_edit = None
+            value = self._parse_time(edit.text()) if go else None
+            edit.deleteLater()
+            self.view.setFocus()
+            if go and value is None:
+                self.toast("Не понял время. Примеры: 1:23.5, 83, +5, 120к (кадр).")
+            elif value is not None:
+                self.transport.seek(max(0, min(self.project.duration, value)), sound=False)
+
+        edit.returnPressed.connect(lambda: close(True))
+        edit.editingFinished.connect(lambda: close(False))     # ушли из поля, не нажав Enter, — ничего не меняем
+        cancel = QAction(edit)
+        cancel.setShortcut("Esc")
+        cancel.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        cancel.triggered.connect(lambda: close(False))
+        edit.addAction(cancel)
+        edit.show()
+        edit.setFocus()
 
     TRACK_TITLES = ("Форма объекта", "Слежение за объектом")
 
