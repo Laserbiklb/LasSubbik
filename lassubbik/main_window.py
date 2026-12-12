@@ -74,7 +74,7 @@ HOLD_FRAMES = 4          # кадров за один шаг быстрой пе
 MODE_MONTAGE = 4
 MODE_ICONS = {4: "montage", 0: "subs", 1: "clean", 2: "draw", 3: "mark"}
 # режимы в верхней полосе: название и номер страницы правой панели
-MODES = (("Монтаж", MODE_MONTAGE), ("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2))
+MODES = (("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Монтаж", MODE_MONTAGE))
 
 def render_after_background(report, bg, data: dict, settings) -> dict:
     """Фоновая задача рендера: сначала дожидается, пока фоновый рендер отпустит свои куски, потом рендерит."""
@@ -221,6 +221,13 @@ class MainWindow(QMainWindow):
         self._dl_ready = None                                 # (заголовок, подпись, действие) — скачалось, можно продолжить
         self._build_actions()
         self._build_layout()
+        from .settings_dialog import SettingsDialog
+        self.settings_dialog = SettingsDialog(self)        # Файл → «Настройки…»; живёт вместе с окном
+        self.models_box = self.settings_dialog.models_box
+        self.models_box.downloadRequested.connect(
+            lambda specs: self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
+        self.models_box.addonRequested.connect(self._get_addon)
+        self.models_box.removeRequested.connect(self._remove_download)
         from .action_bar import ActionBar
         self.action_bar = ActionBar(self.view.viewport())   # кнопки над выделенным на видео
         self._action_timer = QTimer(self)
@@ -413,46 +420,13 @@ class MainWindow(QMainWindow):
         self.act_ass_mode.setToolTip("Вкладка «Субтитры» работает с настоящим .ass: стили по имени, все теги, показ и рендер через libass. "
                                      "Настройка этого проекта.")
         self.act_ass_mode.triggered.connect(self.toggle_ass_mode)
-        # меню по разделам — проект, настройки, помощь — с заметными полосками между ними
-        # переключатели — без галочки слева (из-за неё всё меню уезжало вправо): «вкл» / «выкл» справа
-        menu_ass, menu_bg, menu_save = QAction(file_menu), QAction(file_menu), QAction(file_menu)
-        menu_pad = QAction(file_menu)
-        menu_pad.setToolTip("Включите, если работаете с тачпада: свайп вверх-вниз листает дорожки, влево-вправо — время. "
-                            "Колесо мыши тогда листает только дорожки, время — Shift+колесо.")
-        menu_pad.triggered.connect(lambda: (setattr(self.settings, "touchpad", not self.settings.touchpad),
-                                            setattr(self.timeline, "touchpad", self.settings.touchpad),
-                                            self.settings.save()))
-        menu_save.setToolTip("Включено: при закрытии программы или открытии другого проекта изменения сохраняются сами, без вопроса.")
-        menu_save.triggered.connect(lambda: (setattr(self.settings, "always_save", not self.settings.always_save),
-                                             self.settings.save()))
-        menu_ass.setToolTip(self.act_ass_mode.toolTip())
-        menu_bg.setToolTip(self.act_bg.toolTip())
-        menu_ass.triggered.connect(self.act_ass_mode.trigger)
-        menu_bg.triggered.connect(self.act_bg.trigger)
-
-        def show_states() -> None:
-            menu_ass.setText("Субтитры в режиме ASS (libass)\t" + ("вкл" if self.act_ass_mode.isChecked() else "выкл"))
-            menu_bg.setText("Фоновый рендер\t" + ("вкл" if self.act_bg.isChecked() else "выкл"))
-            menu_save.setText("Сохранять без вопроса\t" + ("вкл" if self.settings.always_save else "выкл"))
-            menu_pad.setText("Тачпад\t" + ("вкл" if self.settings.touchpad else "выкл"))
-        file_menu.aboutToShow.connect(show_states)
-        show_states()
-        # где показывать сообщения внутри окна — четыре угла или посередине
-        toast_menu = QMenu("Где показывать сообщения", file_menu)
-        places = {"tl": "Слева сверху", "tr": "Справа сверху", "bl": "Слева снизу", "br": "Справа снизу", "c": "Посередине окна"}
-        for key, text in places.items():
-            act = toast_menu.addAction(text, lambda k=key: self._set_toast_pos(k))
-            act.setCheckable(True)
-            act.setData(key)
-        toast_menu.aboutToShow.connect(lambda: [a.setChecked(a.data() == self.settings.toast_pos) for a in toast_menu.actions()])
-        groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
-                  (menu_ass, menu_bg, menu_save, menu_pad, toast_menu.menuAction()),
-                  (self.act_keys, self.act_hotkeys, self.act_hardware, self.act_report, self.act_update, self.act_history))
-        for n, acts in enumerate(groups):
-            if n:
-                file_menu.addSeparator()
-            for act in acts:
-                file_menu.addAction(act)
+        # в «Файле» — только работа с проектом; всё остальное — в окне «Настройки»
+        self.act_settings = QAction("Настройки…", self)
+        self.act_settings.triggered.connect(lambda: self.open_settings())
+        for act in (self.act_import, self.act_open, self.act_save, self.act_save_as):
+            file_menu.addAction(act)
+        file_menu.addSeparator()
+        file_menu.addAction(self.act_settings)
         file_btn.setMenu(file_menu)
         top.addWidget(file_btn)
         def top_sep() -> QWidget:
@@ -724,7 +698,7 @@ class MainWindow(QMainWindow):
             spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
             spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.tabs.currentChanged.connect(self._mode_changed)
-        self.set_mode(MODE_MONTAGE)
+        self.set_mode(0)
         upper = QSplitter(Qt.Orientation.Horizontal)
         upper.addWidget(centre)
         upper.addWidget(self.tabs)
@@ -949,10 +923,11 @@ class MainWindow(QMainWindow):
             self.mode_hint.setText(self._with_keys(self.MODE_HINTS.get(self.tabs.currentIndex(), "")))
 
     def edit_hotkeys(self) -> None:
-        dialog = hotkeys.HotkeysDialog(self.settings, self)
-        if dialog.exec():
-            self.apply_hotkeys()
-            self.toast("Горячие клавиши сохранены.")
+        self.open_settings("keys")
+
+    def open_settings(self, section: str | None = None) -> None:
+        """Файл → «Настройки…»: окно с разделами, всё применяется сразу."""
+        self.settings_dialog.open_at(section)
 
     def set_tool(self, tool: str) -> None:
         self.act_select.setChecked(tool == "select")
@@ -1927,8 +1902,6 @@ class MainWindow(QMainWindow):
         self.status_frame.setText(f"{self.project.width}×{self.project.height}")
 
     def _mode_changed(self, index: int) -> None:
-        if index == MODE_MONTAGE and hasattr(self, "models_box"):
-            self.models_box.refresh()
         for i, btn in self.mode_buttons.items():
             btn.setChecked(i == index)
         if index in self.mode_buttons:
@@ -1945,7 +1918,7 @@ class MainWindow(QMainWindow):
         self._shown_mode = index
 
     def _montage_panel(self) -> QWidget:
-        """Режим «Монтаж»: файлы проекта, дорожки и подсказки по клавишам."""
+        """Режим «Монтаж»: обложка (превью) и водяной знак ролика."""
         panel = QWidget()
         col = QVBoxLayout(panel)
         col.setContentsMargins(14, 12, 14, 12)
@@ -1953,33 +1926,7 @@ class MainWindow(QMainWindow):
         head, _count = panel_header("Монтаж")
         col.addLayout(head)
 
-        def title(text: str) -> None:
-            label = QLabel(text)
-            label.setObjectName("sectionTitle")
-            col.addWidget(label)
-
-        def action_button(act: QAction, text: str, primary: bool = False) -> QPushButton:
-            btn = QPushButton(text)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setMinimumHeight(30)
-            if primary:
-                btn.setObjectName("primaryButton")
-            btn.clicked.connect(act.trigger)
-            col.addWidget(btn)
-            return btn
-
-        title("Проект")
-        action_button(self.act_import, "Импорт видео, звука или картинок", primary=True)
-        # открыть и сохранить — в меню «Файл» слева сверху, как во всех монтажных программах;
-        # новая дорожка — правой кнопкой по дорожкам или «+ Дорожка» на таймлайне
-        from .models_box import ModelsBox
-        self.models_box = ModelsBox()
-        self.models_box.downloadRequested.connect(
-            lambda specs: self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
-        self.models_box.addonRequested.connect(self._get_addon)
-        self.models_box.removeRequested.connect(self._remove_download)
-        col.addSpacing(4)
-        col.addWidget(self.models_box)
+        # импорт — в меню «Файл» и на стартовом экране; модели и помощь — в «Настройках»
         # водяной знак и обложка — здесь же: отдельный режим ради двух галочек был лишним
         card = QWidget()
         card.setObjectName("card")
@@ -1988,18 +1935,6 @@ class MainWindow(QMainWindow):
         card_col.setContentsMargins(0, 0, 0, 4)
         card_col.addWidget(self.extras)
         col.addWidget(card)
-        row = QHBoxLayout()
-        keys = QPushButton("Клавиши")
-        keys.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._tip(keys, "Все горячие клавиши и их настройка ({keys})")
-        keys.clicked.connect(self.show_keys)
-        report = QPushButton("Отчёт о неполадке…")
-        report.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        report.setToolTip("Один архив с журналами программы и сведениями о компьютере — его достаточно переслать.")
-        report.clicked.connect(self.act_report.trigger)
-        row.addWidget(keys)
-        row.addWidget(report)
-        col.addLayout(row)
         col.addStretch(1)
         return panel
 

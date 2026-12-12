@@ -160,22 +160,26 @@ class KeyButton(QPushButton):
         super().focusOutEvent(e)
 
 
-class HotkeysDialog(QDialog):
-    """Окно «Горячие клавиши»: у каждой команды две клавиши, их можно поменять, убрать или вернуть как было."""
+class HotkeysEditor(QWidget):
+    """Таблица клавиш: у каждой команды две клавиши, их можно поменять, убрать или вернуть как было.
+    changed — после каждой правки (в настройках клавиши сохраняются сразу)."""
 
-    def __init__(self, settings, parent=None) -> None:
+    changed = Signal()
+
+    def __init__(self, settings, parent=None, hint: bool = True) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Горячие клавиши")
         self.settings = settings
         self.keys = current(settings)
         self.slots: dict[tuple[str, int], tuple[KeyButton, QToolButton]] = {}
         self.resets: dict[str, QToolButton] = {}
         root = QVBoxLayout(self)
-        hint = QLabel("Щёлкните по клавише и нажмите новую. ✕ — убрать клавишу: без клавиш команда отключена. "
-                      "↺ — вернуть как было. Русская и английская раскладка — одно и то же.")
-        hint.setWordWrap(True)
-        hint.setObjectName("progressDetail")
-        root.addWidget(hint)
+        root.setContentsMargins(0, 0, 0, 0)
+        if hint:
+            text = QLabel("Щёлкните по клавише и нажмите новую. ✕ — убрать клавишу: без клавиш команда отключена. "
+                          "↺ — вернуть как было. Русская и английская раскладка — одно и то же.")
+            text.setWordWrap(True)
+            text.setObjectName("progressDetail")
+            root.addWidget(text)
         body = QWidget()
         grid = QGridLayout(body)
         grid.setHorizontalSpacing(6)
@@ -220,7 +224,7 @@ class HotkeysDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(body)
-        scroll.setMinimumSize(560, 420)
+        scroll.setMinimumHeight(300)
         root.addWidget(scroll, 1)
         mouse = QLabel("Мышь (не меняется): " + MOUSE_HELP)
         mouse.setWordWrap(True)
@@ -234,13 +238,13 @@ class HotkeysDialog(QDialog):
         reset_all.clicked.connect(self._reset_all)
         bottom.addWidget(reset_all)
         bottom.addStretch(1)
-        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        box.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
-        box.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
-        box.accepted.connect(self._save)
-        box.rejected.connect(self.reject)
-        bottom.addWidget(box)
+        self.bottom = bottom
         root.addLayout(bottom)
+        self._show()
+
+    def reload(self) -> None:
+        self.keys = current(self.settings)
+        self.note.setText("")
         self._show()
 
     def _show(self) -> None:
@@ -269,6 +273,7 @@ class HotkeysDialog(QDialog):
         self.keys[cid] = [k for k in keys if k][:2]
         self.note.setText(note)
         self._show()
+        self.changed.emit()
 
     def _reset(self, cid: str) -> None:
         defaults = [canon(k) for k in DEFAULTS[cid]]
@@ -281,14 +286,37 @@ class HotkeysDialog(QDialog):
         self.keys[cid] = defaults
         self.note.setText(" ".join(notes))
         self._show()
+        self.changed.emit()
 
     def _reset_all(self) -> None:
         self.keys = {cid: [canon(k) for k in keys] for cid, keys in DEFAULTS.items()}
         self.note.setText("Все клавиши — как были.")
         self._show()
+        self.changed.emit()
 
-    def _save(self) -> None:
+    def save(self) -> None:
         # храним только то, что отличается от исходного: новые команды в будущих версиях получат свои клавиши
         self.settings.hotkeys = {cid: keys for cid, keys in self.keys.items() if keys != [canon(k) for k in DEFAULTS[cid]]}
         self.settings.save()
+
+
+class HotkeysDialog(QDialog):
+    """Отдельное окно с той же таблицей (из окна F1): правки сохраняются кнопкой «Сохранить»."""
+
+    def __init__(self, settings, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Горячие клавиши")
+        root = QVBoxLayout(self)
+        self.editor = HotkeysEditor(settings, self)
+        root.addWidget(self.editor, 1)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        box.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        box.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        box.accepted.connect(self._save)
+        box.rejected.connect(self.reject)
+        self.editor.bottom.addWidget(box)
+        self.resize(680, 640)
+
+    def _save(self) -> None:
+        self.editor.save()
         self.accept()

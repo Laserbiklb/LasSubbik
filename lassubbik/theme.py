@@ -45,6 +45,13 @@ QPushButton::menu-indicator { image: none; width: 0; }
 #panelTitle { font-size: 11.5pt; font-weight: 600; color: #ffffff; }
 #panelCount { color: #8a8a97; }
 #card { background: #16161a; border: 1px solid #2a2a31; border-radius: 8px; }
+#setNav { background: #18181d; border-right: 1px solid #2a2a31; }
+#setGroup { color: #7c7c88; font-size: 8.5pt; padding: 8px 10px 4px 10px; background: transparent; }
+#setNavButton { text-align: left; background: transparent; border: none; border-radius: 6px; padding: 7px 10px; color: #c9c9d2; }
+#setNavButton:hover { background: #24242b; color: #ffffff; }
+#setNavButton:checked { background: #2a3a5c; color: #ffffff; font-weight: 600; }
+#setTitle { font-weight: 600; color: #ececf1; background: transparent; }
+#setLine { background: #2a2a31; border: none; }
 #card QLabel { background: transparent; }
 #linkButton { background: transparent; border: none; color: #9fb4dd; padding: 2px 4px; }
 #linkButton:hover { color: #ffffff; background: transparent; }
