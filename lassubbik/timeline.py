@@ -265,7 +265,13 @@ class Timeline(QWidget):
         self.setCursor(Qt.CursorShape.SplitHCursor if tool == "razor" else Qt.CursorShape.ArrowCursor)
         self.update()
 
+    def _update_line(self, x: float | None) -> None:
+        """Перерисовать только полоску вокруг вертикальной линии (курсор времени, линия под мышью), а не весь таймлайн."""
+        if x is not None:
+            self.update(int(x) - 9, 0, 18, self.height())
+
     def set_playhead(self, t: int, follow: bool = False) -> None:
+        was, scroll = self.x_of(self.playhead), self.scroll
         self.playhead = t
         if follow and self._drag is None:       # пока курсор тянут мышью, таймлайн двигает прокрутка у края окна
             x = self.x_of(t)
@@ -274,7 +280,15 @@ class Timeline(QWidget):
                 self.scroll_smooth(t / 1000.0 * self.pps - visible * 0.1)
             elif x < HEADER_W:                  # ушёл за левый край — листаем назад, курсор оказывается справа
                 self.scroll_smooth(t / 1000.0 * self.pps - visible * 0.9)
-        self.update()
+        if scroll != self.scroll or self._fx or self._progress:
+            self.update()
+            return
+        # курсор времени сдвинулся: перерисовываем две узкие полоски — где он был и где стал. На широком мониторе
+        # это тысячи точек вместо миллионов на каждый кадр проигрывания
+        self._update_line(was)
+        self._update_line(self.x_of(t))
+        if min(was, self.x_of(t)) < HEADER_W + 12:
+            self.update(0, 0, HEADER_W + 12, RULER_H + 2)        # у левого края линия делит место с углом кнопок
 
     def set_scroll(self, value: float) -> None:
         value = max(0.0, min(value, self.max_scroll()))
@@ -836,9 +850,15 @@ class Timeline(QWidget):
             if caught is not None:
                 x = self.x_of(t)
         if x != self._ghost_x:
-            self._ghost_x = x
+            was, self._ghost_x = self._ghost_x, x
             self.hoverTime.emit(None if x is None else self.t_of(x))
-            self.update()
+            if self.tool == "razor" or self._drag or self._band is not None:
+                self.update()
+            else:                                # только линия под мышью: две полоски, а не весь таймлайн
+                self._update_line(was)
+                self._update_line(x)
+                if (was is not None and was < HEADER_W + 12) or (x is not None and x < HEADER_W + 12):
+                    self.update(0, 0, HEADER_W + 12, RULER_H + 2)
 
     def mousePressEvent(self, e) -> None:
         self._set_ghost(None)
@@ -1356,6 +1376,12 @@ class Timeline(QWidget):
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, self.selected_marker,
                 tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
 
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        # Таймлайн закрашивает себя целиком. Без этой отметки Qt перед каждой его перерисовкой заново закрашивал
+        # под ним всё окно, слой за слоем, — на большом мониторе это и было главным тормозом.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
     def paintEvent(self, e) -> None:
         # На время отрисовки запоминаем высоты и верх каждой дорожки: их спрашивают тысячи раз (по разу на клип).
         self._frame_geom = None
@@ -1371,7 +1397,7 @@ class Timeline(QWidget):
         finally:
             self._frame_geom = None
 
-    def _paint(self, _e) -> None:
+    def _paint(self, event) -> None:
         # Неподвижная часть (клипы, кадры, волны, линейка, названия) рисуется в картинку и переиспользуется.
         # Курсор времени при проигрывании и мышь над таймлайном перерисовывают только лёгкие линии поверх неё.
         w, h = self.width(), self.height()
@@ -1402,6 +1428,9 @@ class Timeline(QWidget):
                 painter.end()
                 self._static = pixmap
             self._static_for = chosen
+            fresh = True
+        if fresh and event is not None and event.rect() != self.rect():
+            self.update()                        # картинка обновилась, а просили перерисовать полоску — покажем всю
         p = QPainter(self)
         p.drawPixmap(0, 0, self._static)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)

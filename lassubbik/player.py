@@ -135,6 +135,9 @@ class PlayerView(QGraphicsView):
         self.setMouseTracking(True)
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor("#0d0d10"))
+        # Окно просмотра закрашивает себя целиком (фон и кадр). С этой отметкой Qt не перекрашивает под ним всё окно
+        # перед каждой перерисовкой — на большом мониторе это экономит миллионы точек на кадр.
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
