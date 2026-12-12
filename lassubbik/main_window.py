@@ -2101,16 +2101,31 @@ class MainWindow(QMainWindow):
             self._was_maximized = self.isMaximized()
         for widget in (self._top_bar, self._bottom, self._transport_bar, self.tabs, self.statusBar()):
             widget.setVisible(not on)
+        if not hasattr(self, "_fs_hint_timer"):          # один таймер: частые входы-выходы не путают время показа
+            self._fs_hint_timer = QTimer(self)
+            self._fs_hint_timer.setSingleShot(True)
+            self._fs_hint_timer.timeout.connect(self._hide_fs_hint)
         if on:
             self.showFullScreen()
             if not self.project.is_empty:
-                self.view.set_hint(self._with_keys("Esc — выйти из полного экрана · {play} — проигрывание"))
-                QTimer.singleShot(2200, lambda: self.view.set_hint(EMPTY_HINT if self.project.is_empty else ""))
-        elif self._was_maximized:
-            self.showMaximized()
+                full = self._with_keys("{full}").split(" или ")[0]
+                text = "Esc" + (f" или {full}" if full and full != "—" else "") + " — выйти из полного экрана"
+                play = self._with_keys("{play}")
+                if play and play != "—":
+                    text += f" · {play.split(' или ')[0]} — проигрывание"
+                self.view.set_hint(text, badge=True)
+                self._fs_hint_timer.start(2500)
         else:
+            self._fs_hint_timer.stop()
+            self._hide_fs_hint()                         # вышли — подсказка про выход больше не нужна
+        if not on and self._was_maximized:
+            self.showMaximized()
+        elif not on:
             self.showNormal()
         self.view.setFocus()
+
+    def _hide_fs_hint(self) -> None:
+        self.view.set_hint(EMPTY_HINT if self.project.is_empty else "")
 
     def toggle_snap(self, on: bool | None = None) -> None:
         on = (not self.timeline.snap_on) if on is None or not isinstance(on, bool) else on

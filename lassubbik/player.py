@@ -86,8 +86,11 @@ class PlayerView(QGraphicsView):
         self.zoom_level = 1.0
         self._fit()
 
-    def set_hint(self, text: str) -> None:
+    hint_badge = False                   # подсказка поверх видео — на тёмной плашке, иначе её не разглядеть
+
+    def set_hint(self, text: str, badge: bool = False) -> None:
         self.hint = text
+        self.hint_badge = badge and bool(text)
         self.viewport().update()
 
     def _fit(self) -> None:
@@ -267,11 +270,23 @@ class PlayerView(QGraphicsView):
         if not self.hint:
             return
         painter.resetTransform()
-        painter.setPen(QColor("#7d7d86"))
         font = painter.font()
         font.setPointSize(12)
         painter.setFont(font)
-        painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, self.hint)
+        if not self.hint_badge:
+            painter.setPen(QColor("#7d7d86"))
+            painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, self.hint)
+            return
+        # плашка сверху по центру: светлый текст на тёмном полупрозрачном фоне виден на любом кадре
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        metrics = painter.fontMetrics()
+        w, h = metrics.horizontalAdvance(self.hint) + 32, metrics.height() + 16
+        box = QRectF((self.viewport().width() - w) / 2, 28, w, h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(14, 14, 18, 215))
+        painter.drawRoundedRect(box, h / 2, h / 2)
+        painter.setPen(QColor("#f2f2f6"))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, self.hint)
 
     def flash_shapes(self, shapes: list) -> None:
         """Короткая вспышка мест на кадре (после отмены — что именно вернулось). shapes — QPolygonF в координатах кадра."""
