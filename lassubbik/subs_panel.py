@@ -543,7 +543,7 @@ class SubsPanel(QWidget):
         self.grad_on.setToolTip("Буквы переливаются от цвета текста ко второму цвету. Ползунок — угол: 0° слева направо, 90° сверху вниз")
         self.grad_angle = self._spin(0, 360, "grad_angle", suffix="°", slider=(0, 360))
         self.grad_color = self._color("Второй цвет градиента", "grad_color")
-        self.outline_grad_on = self._check("Градиент обводки", "outline_grad_on")
+        self.outline_grad_on = self._check("Градиент", "outline_grad_on")
         self.outline_grad_on.setToolTip("Обводка переливается от цвета обводки ко второму цвету. Ползунок — угол")
         self.outline_grad_angle = self._spin(0, 360, "outline_grad_angle", suffix="°", slider=(0, 360))
         self.outline_grad_color = self._color("Второй цвет обводки", "outline_grad_color")
