@@ -654,8 +654,12 @@ class Project:
         self.path = path
 
     def load(self, path: str) -> None:
+        from .bundle import absolute_paths
         with open(path, encoding="utf-8") as f:
-            self.load_dict(json.load(f))
+            data = json.load(f)
+        absolute_paths(data, os.path.dirname(os.path.abspath(path)))     # собранный проект: файлы лежат рядом с ним
+        self.load_dict(data)
+        self.shared_presets = dict(data.get("shared_presets") or {})     # стили, приехавшие вместе с проектом
         self.path = path
 
     # ---------- запросы ----------

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from . import hotkeys, richtext
 from . import project as project_mod
 from . import widgets as _widgets
-from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
+from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header, plural
 from . import APP_NAME
 from .asr import transcribe_best
 from . import torch_cuda
@@ -37,7 +37,7 @@ from .proxy import build_proxies, missing as missing_proxies
 from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, corners_of, fmt_time, is_image
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
-from .fonts_catalog import FontCatalogDialog, download as download_fonts, load_installed
+from .fonts_catalog import FontCatalogDialog, FONTS_DIR, download as download_fonts, files_for, load_installed
 from . import gpu_runtime
 from .icons import icon
 from .inpaint import SmartPreview, preview_key
@@ -50,7 +50,7 @@ from .tracker import simplify, track, track_shape
 from .fast_render import FFMPEG_SIZE, download_ffmpeg, find_ffmpeg
 from .paths import APP_DIR, AUTOSAVE_PATH
 from .report import build_report
-from .render import ClipReader, render
+from .render import ClipReader, output_size, render
 from .render_dialog import RenderDialog
 from .settings import Settings
 from .bg_render import BackgroundRender
@@ -64,6 +64,7 @@ from .translate import join_ass, split_ass
 from .translate_dialog import TranslateChooser, TranslateDialog
 
 PROJECT_FILTER = "Проект LasSubbik (*.lassubbik)"
+OPEN_FILTER = "Проект или собранный архив (*.lassubbik *.zip)"
 VIDEO_FILTER = ("Видео, звук и картинки (" + " ".join("*" + e for e in VIDEO_EXT + AUDIO_EXT + IMAGE_EXT) + ");;"
                 "Картинки (" + " ".join("*" + e for e in IMAGE_EXT) + ");;Все файлы (*)")
 EMPTY_HINT = "Перетащите видео или звук в окно или нажмите «Импорт»"
@@ -345,6 +346,10 @@ class MainWindow(QMainWindow):
         self.act_open = a("Открыть проект", self.open_dialog, "Ctrl+O")
         self.act_save = a("Сохранить", self.save, "Ctrl+S")
         self.act_save_as = a("Сохранить как…", self.save_as, "Ctrl+Shift+S")
+        self.act_bundle = a("Собрать проект в архив…", self.bundle_project)
+        self.act_bundle.setToolTip("Проект вместе с видео, картинками, шрифтами и стилями — одним zip-файлом, "
+                                   "чтобы открыть на другом компьютере")
+        self.act_frame = a("Сохранить кадр…", self.save_frame, "Ctrl+Shift+E")
         self.act_render = a("Рендер", self.render_dialog, "Ctrl+M", "Ctrl+Ь")
         self.act_undo = a("Отменить", self.undo, "Ctrl+Z", "Ctrl+Я")
         self.act_redo = a("Вернуть", self.redo, "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+Shift+Я", "Ctrl+Н")
@@ -391,7 +396,7 @@ class MainWindow(QMainWindow):
             "fit": self.act_fit, "copy": self.act_copy, "cut": self.act_cut, "paste": self.act_paste,
             "select_all": self.act_select_all, "undo": self.act_undo, "redo": self.act_redo, "import": self.act_import,
             "open": self.act_open, "save": self.act_save, "save_as": self.act_save_as, "render": self.act_render,
-            "keys": self.act_keys}
+            "keys": self.act_keys, "frame": self.act_frame}
         # подсказки с клавишами: {код} заменяется текущей клавишей; без клавиши « ({код})» просто пропадает
         self._tips: list = []
         self._menu_texts = {act: act.text() for act in (self.act_import, self.act_open, self.act_save, self.act_save_as,
@@ -433,8 +438,10 @@ class MainWindow(QMainWindow):
         # в «Файле» — только работа с проектом; всё остальное — в окне «Настройки»
         self.act_settings = QAction("Настройки…", self)
         self.act_settings.triggered.connect(lambda: self.open_settings())
-        for act in (self.act_import, self.act_open, self.act_save, self.act_save_as):
+        for act in (self.act_import, self.act_open, self.act_save, self.act_save_as, self.act_bundle):
             file_menu.addAction(act)
+        file_menu.addSeparator()
+        file_menu.addAction(self.act_frame)
         file_menu.addSeparator()
         file_menu.addAction(self.act_settings)
         file_menu.addSeparator()
@@ -1386,6 +1393,8 @@ class MainWindow(QMainWindow):
             if self.project.top_clip_at(t) is not None:
                 menu = QMenu(self)
                 menu.addAction("Прочитать текст в рамке…", self.read_text_pick)
+                menu.addSeparator()
+                menu.addAction(self.act_frame)
                 menu.exec(screen_pos)
             return
         self.timeline.select(target.id)
@@ -4065,7 +4074,7 @@ class MainWindow(QMainWindow):
             return
         if not self._confirm_discard():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", PROJECT_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", OPEN_FILTER)
         if path:
             self.open_project(path, confirmed=True)
 
@@ -4075,7 +4084,14 @@ class MainWindow(QMainWindow):
             return
         if not confirmed and not self._confirm_discard():
             return
+        from . import bundle
+        if bundle.is_bundle(path):               # собранный проект: сначала распаковываем, потом открываем, что внутри
+            self.tasks.run("Распаковка проекта", bundle.unpack, path,
+                           on_done=lambda inner: QTimer.singleShot(0, lambda: self.open_project(inner, confirmed=True)))
+            return
         self.transport.pause()
+        if bundle.install_fonts(path, FONTS_DIR):    # шрифты, приехавшие с проектом, — до того как рисовать текст
+            load_installed()
         backup = self.project.snapshot()
         try:
             self.project.load(path)
@@ -4097,8 +4113,100 @@ class MainWindow(QMainWindow):
         self._remember_recent(path)
         missing = sorted({c.name for t in self.project.tracks for c in t.clips
                           if getattr(c, "path", None) and not os.path.exists(c.path)})
+        added = bundle.merge_presets(getattr(self.project, "shared_presets", {}), self.settings.presets)
+        if added:                                # стили из собранного проекта — в общий список пресетов
+            self.settings.save()
+            self.subs_panel._sync_preset_combo()
+            self.toast("Добавлены стили из проекта: " + ", ".join(added))
         if missing:
             QMessageBox.warning(self, APP_NAME, "Не найдены исходные файлы:\n" + "\n".join(missing))
+
+    # ---------- кадр в картинку и проект в архив ----------
+    def _file_stem(self) -> str:
+        return os.path.splitext(os.path.basename(self.project.path))[0] if self.project.path else "проект"
+
+    def save_frame(self) -> None:
+        """Кадр под курсором времени — в PNG, в полном размере видео и со всем, что попадёт в рендер."""
+        if self.project.duration <= 0:
+            self.toast("Сначала добавьте видео.")
+            return
+        if self.tasks.busy:
+            self.toast(f"Идёт «{self.tasks.title}». Кадр можно сохранить, когда она закончится.")
+            return
+        self.transport.pause()
+        t = self.transport.shown_t
+        stamp = fmt_time(t, millis=True).replace(":", "-").replace(".", "-")
+        folder = self.settings.frame_dir if os.path.isdir(self.settings.frame_dir) else \
+            (os.path.dirname(self.project.path) if self.project.path else "")
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить кадр", os.path.join(folder, f"{self._file_stem()} {stamp}.png"),
+                                              "Картинка PNG (*.png)")
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        self.settings.frame_dir = os.path.dirname(path)
+        self.settings.save()
+        data = self.project.to_dict()
+        fps = self.project.fps or 30.0
+        width, height = output_size(self.project, 0)
+
+        def run() -> None:
+            from .still import save_frame
+            self.tasks.run("Сохранение кадра", save_frame, find_ffmpeg(), data, t, width, height, fps, path,
+                           on_done=lambda out: self.toast(f"Кадр сохранён: {os.path.basename(out)}"))
+
+        def start() -> None:
+            smart = any(m.fill == "smart" and m.start <= t < m.end for m in self.project.masks)
+            if smart:                            # умную заливку в кадре дорисовывает нейросеть — как при рендере
+                self._with_models([LAMA], run, "Сохранить кадр")
+            else:
+                run()
+
+        if find_ffmpeg() is None:
+            if self._ask(f"Чтобы сохранить кадр таким, каким он будет в готовом видео, нужен FFmpeg "
+                         f"({fmt_size(FFMPEG_SIZE)}). Скачать его один раз?", yes="Скачать"):
+                self.downloads.run("FFmpeg", download_ffmpeg, then=("Сохранить кадр", start))
+            return
+        start()
+
+    def bundle_project(self) -> None:
+        """Проект со всеми файлами, шрифтами и стилями — в один архив для другого компьютера."""
+        from . import bundle
+        if self.project.is_empty:
+            self.toast("В проекте пока ничего нет.")
+            return
+        if self.tasks.busy:
+            self.toast(f"Идёт «{self.tasks.title}». Проект можно собрать, когда она закончится.")
+            return
+        data = self.project.to_dict()
+        sources = bundle.media_paths(data)
+        size = sum(os.path.getsize(p) for p in sources if os.path.isfile(p))
+        folder = self.settings.bundle_dir if os.path.isdir(self.settings.bundle_dir) else \
+            (os.path.dirname(self.project.path) if self.project.path else "")
+        name = self._file_stem()
+        path, _ = QFileDialog.getSaveFileName(self, f"Собрать проект в архив (примерно {fmt_size(size)})",
+                                              os.path.join(folder, name + ".zip"), "Архив (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        self.settings.bundle_dir = os.path.dirname(path)
+        self.settings.save()
+        fonts = files_for(bundle.font_families(data))
+        presets = bundle.used_presets(data, self.settings.presets)
+        self.tasks.run("Сборка проекта", bundle.collect, data, name, path, fonts, presets,
+                       on_done=self._bundled, background=True)
+
+    def _bundled(self, info: dict) -> None:
+        parts = [plural(info["files"], "файл", "файла", "файлов")]
+        if info["fonts"]:
+            parts.append(plural(info["fonts"], "шрифт", "шрифта", "шрифтов"))
+        text = f"Проект собран: {os.path.basename(info['path'])}, {fmt_size(info['size'])} ({', '.join(parts)})."
+        if info["missing"]:
+            QMessageBox.warning(self, APP_NAME, text + "\n\nЭти файлы не найдены и в архив не попали:\n" + "\n".join(info["missing"]))
+        else:
+            self.toast(text + " Открывается через «Открыть проект».")
+        self._notify("Проект собран", os.path.basename(info["path"]))
 
     def save(self) -> bool:
         return self._save_to(self.project.path) if self.project.path else self.save_as()

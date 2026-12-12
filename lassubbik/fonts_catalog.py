@@ -37,6 +37,28 @@ def installed(font: dict) -> bool:
     return all(os.path.exists(_local(p)) for p in font["files"])
 
 
+_families: dict[str, list[str]] = {}
+
+
+def files_for(families: set[str]) -> list[str]:
+    """Файлы из папки fonts, в которых лежат эти шрифты (их кладут в собранный проект). Системные шрифты не входят."""
+    if not os.path.isdir(FONTS_DIR):
+        return []
+    wanted = {name.casefold() for name in families}
+    out = []
+    for name in sorted(os.listdir(FONTS_DIR)):
+        path = os.path.join(FONTS_DIR, name)
+        if not name.lower().endswith((".ttf", ".otf")):
+            continue
+        if path not in _families:
+            font_id = QFontDatabase.addApplicationFont(path)
+            _loaded.add(path)
+            _families[path] = list(QFontDatabase.applicationFontFamilies(font_id)) if font_id >= 0 else []
+        if any(family.casefold() in wanted for family in _families[path]):
+            out.append(path)
+    return out
+
+
 def load_installed() -> None:
     """Подключает к программе все шрифты из папки fonts (и скачанные из каталога, и положенные туда вручную)."""
     if not os.path.isdir(FONTS_DIR):

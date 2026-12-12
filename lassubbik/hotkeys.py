@@ -46,6 +46,7 @@ COMMANDS: list[tuple[str, str, list[str], str]] = [
     ("save", "Сохранить", ["Ctrl+S"], "Файл"),
     ("save_as", "Сохранить как…", ["Ctrl+Shift+S"], "Файл"),
     ("render", "Рендер", ["Ctrl+M"], "Файл"),
+    ("frame", "Сохранить кадр", ["Ctrl+Shift+E"], "Файл"),
     ("keys", "Список клавиш", ["F1"], "Файл"),
 ]
 TITLES = {cid: title for cid, title, _d, _g in COMMANDS}
