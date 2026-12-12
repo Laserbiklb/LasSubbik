@@ -411,7 +411,7 @@ class MainWindow(QMainWindow):
                                 "ключевой кадр на этом кадре — у текста, маски, трекера",
                self.act_snap: "Магнит ({snap}): курсор времени и края клипов цепляются за соседние клипы и маркеры",
                self.act_play: "Воспроизведение ({play})",
-               self.act_key: "Поставить ключевой кадр выбранной маске или субтитру ({key})"}
+               self.act_key: "Ключ на этом кадре: запомнить, где сейчас стоит выбранный текст, картинка или маска ({key})\nЗапись ключей для этого включать не нужно."}
         self._act_tips = {act: own.get(act, act.text() + " ({%s})" % cid) for cid, act in self._cmd_actions.items()}
         for act, template in self._act_tips.items():
             self._tip(act, template)
@@ -604,6 +604,8 @@ class MainWindow(QMainWindow):
         record.setIconSize(QSize(12, 12))
         labelled.append((record, "Запись ключей"))
         left.addWidget(record)
+        key_btn = icon_button(self.act_key, "key", self._act_tips.get(self.act_key, "Ключ на этом кадре"))
+        left.addWidget(key_btn)                  # ◆ — ключ только на этом кадре, без включения записи
         snap = button(self.act_snap, "toolToggle")
         snap.setText(" Магнит")
         snap.setIcon(icon("magnet", "#dcdce4", "#dcdce4"))
@@ -690,11 +692,11 @@ class MainWindow(QMainWindow):
         def pen_bar(on: bool) -> None:
             """Карандаш включён: в полосе остаются время, инструменты и «Пуск», остальное уступает место настройкам пера."""
             self._pen_bar_on = on
-            for widget in (record, snap, marker_btn, prev_btn, next_btn, full_btn):
+            for widget in (record, key_btn, snap, marker_btn, prev_btn, next_btn, full_btn):
                 widget.setVisible(not on)
             self.draw_panel.setVisible(on)
             if self.isVisible():                 # одно гаснет, другое проявляется: видно, что полоса сменила содержимое
-                for widget in ((self.draw_panel,) if on else (record, snap, marker_btn, prev_btn, next_btn, full_btn,
+                for widget in ((self.draw_panel,) if on else (record, key_btn, snap, marker_btn, prev_btn, next_btn, full_btn,
                                                                self.frame_info, self.volume)):
                     if widget.isVisible():
                         fade_in(widget, 150)
@@ -2246,10 +2248,16 @@ class MainWindow(QMainWindow):
             self._project_changed()
             self._show_sub_at(t)
         elif isinstance(item, Sub):
-            self.subs_panel.open_section("anim")
-            self.subs_panel._add_key()
+            t = self.transport.shown_t
+            if not (item.start <= t <= item.end):
+                self.statusBar().showMessage("Поставьте курсор времени на этот субтитр.", 4000)
+            elif item.key_near(t):
+                self.statusBar().showMessage("На этом кадре ключ уже стоит.", 4000)
+            else:
+                self.subs_panel._add_key()           # панель не трогаем: какая вкладка открыта, такая и остаётся
+                self.statusBar().showMessage("Ключ поставлен. Перейдите на другой кадр и подвиньте текст — он поедет сам.", 6000)
         else:
-            self.statusBar().showMessage("Чтобы поставить ключ, выберите маску или субтитр.", 4000)
+            self.statusBar().showMessage("Чтобы поставить ключ, выберите маску, субтитр или картинку.", 4000)
 
     def toggle_fullscreen(self, on: bool | None = None) -> None:
         """Видео на весь экран: остаётся только картинка. Пробел, стрелки и остальные клавиши работают как обычно."""
