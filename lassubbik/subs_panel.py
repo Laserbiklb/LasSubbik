@@ -793,12 +793,11 @@ class SubsPanel(QWidget):
 
     def _apply_focus(self) -> None:
         pic = self.picture is not None
-        for name, btn in self.tab_buttons.items():
-            usable = not pic or name in self.PICTURE_TABS
-            btn.setEnabled(usable)
-            btn.setToolTip("" if usable else "У картинки нет букв — эта вкладка только для текста")
-        for w in self._plain_widgets:
-            w.setEnabled(not pic)
+        for name, btn in self.tab_buttons.items():       # у картинки нет букв: вкладки про текст просто убираем
+            btn.setVisible(not pic or name in self.PICTURE_TABS)
+        ass = self.project.subs_mode == "ass"
+        for w in self._plain_widgets:                      # стили и «Только эта строка» — тоже только для текста
+            w.setVisible(not pic and not ass)
         for widget in (self.pic_size, self.sliders["pic_size"], self.row_labels.get("pic_size"), self.resets.get("pic_size")):
             if widget is not None:
                 widget.setVisible(pic)
