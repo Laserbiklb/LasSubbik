@@ -202,7 +202,7 @@ class ModelsBox(QWidget):
         mark, colour = MARKS.get(kind, ("", ""))
         head = f"<span style='color:{colour}'>{mark}</span> " if mark else "<span style='color:transparent'>★</span> "
         text = head + f"<span style='color:{'#8a8a97' if dim else '#ececf1'}'>{escape(title)}</span>"
-        if why:                                  # почему стоит или не стоит — мелкой строкой под названием
+        if why and kind != GOOD:                 # у подходящих хватит звёздочки; пояснение — только где есть «но»
             text += f"<br><span style='color:transparent'>★</span> <span style='color:{colour or '#7c7c88'}; font-size:8.5pt'>{escape(why)}</span>"
         name = QLabel(text)
         name.setTextFormat(Qt.TextFormat.RichText)
