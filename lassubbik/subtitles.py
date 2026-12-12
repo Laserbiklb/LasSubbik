@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 import os
 import re
 import threading
@@ -682,7 +683,17 @@ def wear_mask(w: int, h: int, size_px: float, amount: float, seed: int, ox: floa
 
 def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | None:
     """Область кадра, которую надпись может закрасить: текст с обводкой, тенью, сиянием, фоном, поворотом и анимацией."""
-    if "strokes" in style or "mask" in style:
+    if "strokes" in style:
+        # рисунок от руки занимает только место своих штрихов. Раньше под него бралась картинка больше всего кадра —
+        # на 4K это десятки мегабайт, которые перекладывались при каждой перерисовке окна
+        xs = [q[0] * width for stroke in style["strokes"] for q in stroke.get("points") or []]
+        ys = [q[1] * height for stroke in style["strokes"] for q in stroke.get("points") or []]
+        if not xs:
+            return None
+        pad = max(float(stroke.get("size", 8)) for stroke in style["strokes"]) * height / REF_HEIGHT * 1.5 + 6
+        tight = QRectF(min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + 2 * pad, max(ys) - min(ys) + 2 * pad)
+        return tight.intersected(QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height))
+    if "mask" in style:
         return QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height)
     if not text.strip() and not style.get("image"):
         return None
@@ -719,10 +730,14 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
         soft = float(style["_blur"]) * scale * 3
         rect = rect.adjusted(-soft, -soft, soft, soft)
     grow = max(1.0, float(style.get("_scale", 1)))
-    if style.get("rotation", 0) or style.get("_rot") or grow != 1:   # поворот и увеличение: круг, в который надпись влезает при любом угле
-        reach = math.hypot(rect.width(), rect.height()) / 2 * grow
+    angle = float(style.get("rotation", 0) or 0) + float(style.get("_rot", 0) or 0)
+    if angle or grow != 1:
+        # поворот и увеличение — вокруг середины надписи: берём прямоугольник, в который она попадает именно под этим
+        # углом. Раньше брали квадрат «на любой угол» — у длинной строки он в несколько раз больше, чем нужно,
+        # и картинка повёрнутой надписи рисовалась и хранилась зря огромной.
         c = bounds.center()
-        rect = QRectF(c.x() - reach, c.y() - reach, reach * 2, reach * 2)
+        turn = QTransform().translate(c.x(), c.y()).rotate(angle).scale(grow, grow).translate(-c.x(), -c.y())
+        rect = turn.mapRect(rect).adjusted(-2, -2, 2, 2)
     if style.get("_dy") or style.get("_dx"):
         rect = rect.translated(style.get("_dx", 0) * scale, style.get("_dy", 0) * scale).united(rect)
     return rect
@@ -874,8 +889,9 @@ class PaintCache:
             frame = QRectF(-2, -2, width + 4, height + 4)
             # картинку за краем кадра храним только видимым куском — иначе огромная картинка в памяти и тормоза
             cut = bool(style.get("image")) and not frame.contains(bounds)
-            # у картинки без потёртости прозрачность не перерисовывает её: готовая картинка просто ложится бледнее
-            fade = bool(style.get("image")) and not float(style.get("wear", 0) or 0)
+            # прозрачность не перерисовывает надпись: готовая картинка просто ложится бледнее. Это то же самое,
+            # что рисует draw_subtitle (он тоже сначала рисует сплошную надпись, а потом кладёт её с прозрачностью)
+            fade = True
             look = repr(sorted((k, v) for k, v in style.items()
                                if (cut or k not in self.PLACE) and not (fade and k == "opacity")))
             key = (text, look, width, height, zoom)
@@ -1436,12 +1452,34 @@ class SubtitleItem(QGraphicsItem):
             self.persp_edit = False
         self.update()
 
+    def _pose_settled(self) -> None:
+        try:
+            if time.monotonic() - getattr(self, "_pose_at", -10.0) >= 0.25:
+                self.update()
+        except RuntimeError:                     # надпись уже убрали со сцены
+            pass
+
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
         style = self._style()
         if self.anim and not self._mode:       # анимация видна всегда; пока текст тянут мышью — целиком
             style = animate({**style, **self.anim_override} if self.anim_override else style, *self.anim)
         if self.key_values and not style.get("_anim"):
             style = {**style, "_anim": True}   # движение по ключам: поворот и прозрачность — на готовой картинке
+        # Поворот и растяжение прямо сейчас крутят мышью или ползунком: пока значение меняется, вертим готовую
+        # картинку (быстро), а когда оно замрёт — через мгновение рисуем надпись начисто, чёткой.
+        pose = (style.get("rotation", 0), style.get("scale_x", 100), style.get("scale_y", 100))
+        if pose[0] and not style.get("_anim"):
+            # повёрнутая надпись дорога в отрисовке (её картинка намного больше самой строки), поэтому и любую
+            # другую её правку — размер, обводку, цвет — сначала показываем быстро, а начисто рисуем, когда замрёт
+            pose = (*pose, self.text, repr(sorted((k, v) for k, v in style.items() if k not in PaintCache.PLACE)))
+        now = time.monotonic()
+        if pose != getattr(self, "_pose", pose):
+            self._pose_at = now
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(260, self._pose_settled)
+        self._pose = pose
+        if now - getattr(self, "_pose_at", -10.0) < 0.25 and not style.get("_anim"):
+            style = {**style, "_anim": True}
         if getattr(self, "_cache", None) is None:
             self._cache = PaintCache()
         painter.save()

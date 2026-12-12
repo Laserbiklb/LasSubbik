@@ -1644,12 +1644,22 @@ class SubsPanel(QWidget):
 
     def select(self, sub_id: str | None, scroll: bool = True, edit: bool = False) -> None:
         was, self._loading = self._loading, True
-        self.table.clearSelection()
-        for r in range(self.table.rowCount()):
-            if sub_id and self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == sub_id:
+        # Эту функцию зовут после каждой правки, чаще всего с той же строкой. Снять выделение и поставить его
+        # обратно — значит дважды перезаполнить всю панель оформления (сначала общим стилем, потом стилем строки)
+        # и дважды её перерисовать. Поэтому выделение трогаем, только если оно действительно меняется.
+        chosen = {index.row() for index in self.table.selectedIndexes()}
+        wanted = next((r for r in range(self.table.rowCount())
+                       if sub_id and self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == sub_id), None)
+        if chosen != ({wanted} if wanted is not None else set()):
+            blocked = self.table.blockSignals(wanted is not None)   # промежуточное «ничего не выбрано» никому не шлём
+            self.table.clearSelection()
+            self.table.blockSignals(blocked)
+        for r in ([wanted] if wanted is not None else []):
+            if True:
                 bar = self.table.verticalScrollBar()
                 before = bar.value()
-                self.table.selectRow(r)
+                if chosen != {wanted}:
+                    self.table.selectRow(r)
                 if scroll:
                     self.table.scrollToItem(self.table.item(r, 0))
                     goal = bar.value()

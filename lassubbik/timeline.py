@@ -119,7 +119,17 @@ class Timeline(QWidget):
     def sync_height(self) -> None:
         self.setMinimumHeight(RULER_H + TRACK_H * min(self.VISIBLE_TRACKS, max(2, len(self.project.tracks))) + 4)
         self.set_vscroll(self.vscroll)
-        self.update()
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Перерисовать таймлайн, только если на нём что-то изменилось. Его зовут после каждой правки проекта —
+        а правка стиля или текста таймлайн не меняет, и перекрашивать миллионы точек на широком мониторе незачем."""
+        if self._fx or self._progress or self._drag or getattr(self, "_base", None) is None:
+            self.update()
+            return
+        key = self._static_key(self.width(), self.height(), self.devicePixelRatioF())
+        if key != getattr(self, "_base_for", None) or (tuple(self.group()), self.selected_key) != getattr(self, "_static_for", None):
+            self.update()
 
     def heights(self) -> list[int]:
         frame = self._frame_geom                 # пока идёт отрисовка, высоты дорожек не меняются — берём готовые
