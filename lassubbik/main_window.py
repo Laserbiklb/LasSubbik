@@ -18,7 +18,7 @@ import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPolygonF
 from PySide6.QtWidgets import (
-    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+    QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
@@ -1970,22 +1970,8 @@ class MainWindow(QMainWindow):
 
         title("Проект")
         action_button(self.act_import, "Импорт видео, звука или картинок", primary=True)
-        row = QHBoxLayout()
-        for act, text in ((self.act_open, "Открыть проект"), (self.act_save, "Сохранить"), (self.act_save_as, "Сохранить как…")):
-            btn = QPushButton(text)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.clicked.connect(act.trigger)
-            row.addWidget(btn)
-        col.addLayout(row)
-        title("Добавить дорожку")
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        for n, (kind, text) in enumerate((("video", "Видео"), ("audio", "Звук"), ("subs", "Субтитры"), ("masks", "Маски"), ("draw", "Рисунок"))):
-            btn = QPushButton("+ " + text)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.clicked.connect(lambda _=False, k=kind: self.timeline.add_track(k))
-            grid.addWidget(btn, n // 3, n % 3)
-        col.addLayout(grid)
+        # открыть и сохранить — в меню «Файл» слева сверху, как во всех монтажных программах;
+        # новая дорожка — правой кнопкой по дорожкам или «+ Дорожка» на таймлайне
         from .models_box import ModelsBox
         self.models_box = ModelsBox()
         self.models_box.downloadRequested.connect(
@@ -2003,8 +1989,9 @@ class MainWindow(QMainWindow):
         card_col.addWidget(self.extras)
         col.addWidget(card)
         row = QHBoxLayout()
-        keys = QPushButton("Клавиши  (F1)")
+        keys = QPushButton("Клавиши")
         keys.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._tip(keys, "Все горячие клавиши и их настройка ({keys})")
         keys.clicked.connect(self.show_keys)
         report = QPushButton("Отчёт о неполадке…")
         report.setFocusPolicy(Qt.FocusPolicy.NoFocus)
