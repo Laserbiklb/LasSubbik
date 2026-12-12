@@ -241,6 +241,9 @@ def rotate_cursor():
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         c, r = side / 2, 9.0
+        p.translate(c, c)
+        p.scale(0.72, 0.72)                             # рисунок собран под 32 пикселя, а на видео нужен поменьше
+        p.translate(-c, -c)
         box = QRectF(c - r, c - r, r * 2, r * 2)
         start, span = 80.0, 250.0                       # дуга идёт против часовой, стрелка — на её конце, справа
         arc = QPainterPath()
