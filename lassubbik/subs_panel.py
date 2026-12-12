@@ -871,6 +871,61 @@ class SubsPanel(QWidget):
             want = max(64, min(want, room))
         if want != self.table.height():
             self.table.setFixedHeight(want)
+        self._fit_sections()
+
+    # ---------- высокая панель: несколько разделов сразу ----------
+    def _stack(self, main: str) -> list[str]:
+        """Какие разделы показать разом: выбранная вкладка и столько других, сколько влезает по высоте без прокрутки.
+        На небольшом экране это одна вкладка, как раньше; на высоком — несколько друг под другом, остальные остаются
+        вкладками."""
+        if not getattr(self, "full", True) or self._ass_view() or not hasattr(self, "scroll") or not self.isVisible():
+            return [main]
+        view = self.scroll.viewport().height()
+        layout = self.scroll.widget().layout()
+        if view < 100 or layout is None:
+            return [main]
+        layout.activate()
+        gap = max(0, layout.spacing())
+
+        def tall(section, titled: bool) -> int:
+            return section.body.sizeHint().height() + (section.TITLE if titled else 0)
+
+        # всё остальное на панели (список, шапка, вкладки) считаем по самим блокам: общая высота раскладки
+        # обновляется с опозданием, и сразу после смены вида по ней выходило бы неверно
+        margins = layout.contentsMargins()
+        others = margins.top() + margins.bottom()
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            widget = item.widget()
+            if widget is not None and (widget.isHidden() or widget in self.sections.values()):
+                continue
+            if widget is not None:
+                fixed = widget.minimumHeight() == widget.maximumHeight()
+                others += (widget.height() if fixed else widget.sizeHint().height()) + gap
+            elif item.spacerItem() is not None:
+                others += item.minimumSize().height()
+            else:
+                others += item.sizeHint().height() + gap
+        room = view - others - tall(self.sections[main], False) - gap - 8
+        room -= self.sections[main].TITLE          # как только разделов несколько, подпись получает и выбранный
+        stack = [main]
+        allowed = self.PICTURE_TABS if self.picture is not None else tuple(self.sections)
+        for name in self.sections:
+            need = tall(self.sections[name], True) + gap
+            if name != main and name in allowed and need <= room:
+                stack.append(name)
+                room -= need
+        return stack
+
+    def _fit_sections(self) -> None:
+        """Высота панели или её содержимого изменилась — пересчитать, сколько разделов открыто."""
+        if not hasattr(self, "more_btn") or not getattr(self, "full", True) or self._ass_view():
+            return
+        stack = self._stack(self.tab)
+        now = [name for name, sec in self.sections.items() if not sec.isHidden()]
+        if sorted(stack) != sorted(now) or any(self.sections[n].header.isHidden() == (len(stack) > 1) for n in stack):
+            for name, section in self.sections.items():
+                section.as_tab(name in stack, titled=len(stack) > 1)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -971,6 +1026,8 @@ class SubsPanel(QWidget):
             if cell is not None and cell is not self:
                 cell.setVisible(name == part)
         self._anim_sync(self._anim_style())
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda: hasattr(self, "more_btn") and self._fit_list())    # плиток стало больше или меньше
 
     def _anim_style(self) -> dict:
         try:
@@ -1166,8 +1223,9 @@ class SubsPanel(QWidget):
         full = getattr(self, "full", True)
         first = "place" if pic else "font"          # что видно в коротком виде
         shown_tab = self.tab if full else first
+        stack = self._stack(shown_tab)
         for name, section in self.sections.items():
-            section.as_tab(name == shown_tab and not ass)
+            section.as_tab(name in stack and not ass, titled=len(stack) > 1)
             self.tab_buttons[name].setChecked(name == self.tab)
         if not hasattr(self, "more_btn"):
             return

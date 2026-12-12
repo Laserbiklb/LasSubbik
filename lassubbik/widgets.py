@@ -554,10 +554,18 @@ class Section(QWidget):
         self.header.setChecked(opened)
         self._apply(opened)
 
-    def as_tab(self, shown: bool) -> None:
-        """Раздел как вкладка: без своего заголовка, виден целиком или не виден вовсе."""
+    TITLE = 26               # высота подписи раздела, когда на панели открыто несколько разделов сразу
+
+    def as_tab(self, shown: bool, titled: bool = False) -> None:
+        """Раздел как вкладка: виден целиком или не виден вовсе. titled — с подписью сверху: так он выглядит,
+        когда на высокой панели открыто несколько разделов друг под другом."""
         self.tabbed = True
-        self.header.hide()
+        self.header.setVisible(titled)
+        if titled:
+            self.header.setFixedHeight(self.TITLE)
+            self.header.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.caption.setText(self.title)
+            self.summary.hide()
         self._slide.stop()
         self.body.setMaximumHeight(BIG)
         self.body.setVisible(True)
