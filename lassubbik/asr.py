@@ -150,7 +150,11 @@ def speech_chunks(vad, audio: np.ndarray) -> list[tuple[int, int]]:
     """Где в звуке речь: отрывки (начало, конец) в отсчётах, каждый до CHUNK_S секунд."""
     if len(audio) < RATE // 4:
         return []
-    segments = list(next(iter(vad.segment_batch(audio[None, :], np.array([len(audio)], dtype=np.int64), RATE))))
+    if hasattr(vad, "segment_batch"):                      # onnx-asr до 0.13: отрывки в отсчётах
+        segments = list(next(iter(vad.segment_batch(audio[None, :], np.array([len(audio)], dtype=np.int64), RATE))))
+    else:                                                  # onnx-asr 0.13 и новее: отрывки в секундах
+        mono = np.ascontiguousarray(audio, dtype=np.float32)
+        segments = [(a * RATE, b * RATE) for a, b in vad.segment(mono, sample_rate=RATE)]
     out: list[list[int]] = []
     for a, b in segments:
         a, b = int(a), int(b)

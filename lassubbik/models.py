@@ -52,7 +52,7 @@ ALIGN = ModelSpec(
 OLD_ASR_DIR = "parakeet-tdt-0.6b-v2"      # прежняя модель распознавания: удаляется, чтобы не занимала 2,4 ГБ
 VAD = ModelSpec(
     "Поиск речи в звуке — Silero VAD", "silero-vad", "istupakov/silero-vad-onnx",
-    (("config.json", 30), ("silero_vad.onnx", 2_327_524)),
+    (("config.json", 30), ("silero_vad.onnx", 2_204_103)),
 )
 LAMA = ModelSpec(
     "Умная заливка (убирает объекты с видео) — LaMa", "lama", "Carve/LaMa-ONNX",
