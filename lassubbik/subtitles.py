@@ -720,6 +720,47 @@ class PaintCache:
         return drawn if fixed else bounds
 
 
+def _fill_together(p: QPainter, paths: list, colour) -> None:
+    """Заливает несколько контуров как один: полупрозрачный цвет не темнеет там, где они перекрываются.
+
+    Раньше контуры склеивались (QPainterPath.united) — с толстой обводкой это занимало до секунды на каждый шаг
+    ползунка. Теперь непрозрачный цвет просто льётся по очереди, а полупрозрачный — сплошным на слое, который
+    потом ложится с нужной прозрачностью. Результат тот же."""
+    colour = QColor(colour)
+    if colour.alpha() >= 255 or len(paths) == 1:
+        for path in paths:
+            p.fillPath(path, colour)
+        return
+    if colour.alpha() == 0:
+        return
+    t = p.combinedTransform()
+    area = QRectF()
+    for path in paths:
+        area = area.united(t.mapRect(path.boundingRect()))
+    device = p.device()
+    if device is not None:
+        area = area.intersected(QRectF(0, 0, device.width(), device.height()))
+    rect = area.toAlignedRect().adjusted(-1, -1, 1, 1)
+    if rect.width() < 1 or rect.height() < 1:
+        return
+    layer = QImage(rect.width(), rect.height(), QImage.Format.Format_ARGB32_Premultiplied)
+    layer.fill(Qt.GlobalColor.transparent)
+    q = QPainter(layer)
+    q.setRenderHints(p.renderHints())
+    q.translate(-rect.left(), -rect.top())
+    q.setTransform(t, True)
+    solid = QColor(colour)
+    solid.setAlpha(255)
+    for path in paths:
+        q.fillPath(path, solid)
+    q.end()
+    p.save()
+    p.resetTransform()
+    p.setOpacity(p.opacity() * colour.alphaF())
+    p.drawImage(rect.topLeft(), layer)
+    p.restore()
+
+
 def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: float) -> QRectF:
     """Рисует субтитр и возвращает прямоугольник, который он занял (пустой, если рисовать нечего)."""
     if "strokes" in style:               # это не текст, а рисунок от руки
@@ -910,14 +951,14 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             p.drawImage(shadow_rect, shadow_image)
         else:
             # тень одним куском: обводка и буквы вместе, чтобы полупрозрачная тень не темнела там, где они перекрываются
-            silhouette = path
+            parts = [path]
             if outline > 0:
                 stroker = QPainterPathStroker()
                 stroker.setWidth(outline * 2)
                 stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
                 stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                silhouette = stroker.createStroke(path).united(path)
-            p.fillPath(silhouette, shadow)
+                parts.insert(0, stroker.createStroke(path))
+            _fill_together(p, parts, shadow)
         p.restore()
     fill = qcolor(style["color"])
     fill_brush = QBrush(fill)
