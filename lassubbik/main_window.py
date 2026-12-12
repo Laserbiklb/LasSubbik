@@ -2349,7 +2349,7 @@ class MainWindow(QMainWindow):
         duration = max(500, min(3000, end - t)) if end - t >= 500 else 3000
         self._push_undo()
         mask = Mask(t, duration, shape=shape, box=[float(v) for v in box], points=points,
-                    fill=self.settings.mask_fill, strength=self.settings.mask_strength)
+                    fill="blur", strength=self.settings.mask_strength)   # новая маска — размытие; способ меняют во «Виде»
         self.project.add_clip(self.project.track_for("masks", t, duration), mask)
         self._project_changed()
         self.timeline.select(mask.id)

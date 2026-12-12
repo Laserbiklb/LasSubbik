@@ -73,7 +73,8 @@ class MasksPanel(QWidget):
         self.draw_hint.setObjectName("progressDetail")
         self.draw_hint.setWordWrap(True)
         root.addWidget(self.draw_hint)
-        # одна строка: чем закрыть (список с цветом, как маски на таймлайне) и какой формой обвести (значки)
+        # наверху — только формы: новая маска всегда размытие (так все и начинают — видно, где она стоит);
+        # чем закрыть — меняется у выбранной маски во вкладке «Вид»
         row = QHBoxLayout()
         row.setSpacing(8)
         self.fill_btn = QPushButton()
@@ -81,15 +82,13 @@ class MasksPanel(QWidget):
         self.fill_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.fill_btn.setIconSize(QSize(10, 10))
         self.fill_btn.setMinimumWidth(150)
-        self.fill_btn.setToolTip("Чем закрыть: выберите способ, затем форму справа и обведите на видео. "
-                                 "Если маска выбрана — меняется у неё.")
+        self.fill_btn.setToolTip("Чем закрыть эту маску")
         fill_menu = QMenu(self.fill_btn)
         for key in ("blur", "smart", "color", "tracker"):
             act = fill_menu.addAction(fill_icon(key), FILLS[key], lambda k=key: self._fill_chosen(k))
             act.setToolTip(FILL_TIPS[key])
         fill_menu.setToolTipsVisible(True)
         self.fill_btn.setMenu(fill_menu)
-        row.addWidget(self.fill_btn)
         self.draw_buttons: dict[str, QPushButton] = {}
         tips = {"rect": "Прямоугольник", "ellipse": "Овал", "poly": "Контур по точкам",
                 "object": "По объекту: обведите предмет рамкой — нейросеть найдёт его точную форму"}
@@ -133,7 +132,12 @@ class MasksPanel(QWidget):
         card_col.addLayout(hard)
         # чем закрыть найденные надписи — задаётся заранее
         how = QHBoxLayout()
-        self.hard_fill = QLabel()               # чем закрыть надписи — тем, что выбрано плиткой выше
+        self.hard_fill = QComboBox()            # чем закрыть найденные надписи — свой выбор у этого блока
+        for key in ("smart", "blur", "color"):
+            self.hard_fill.addItem(fill_icon(key), FILLS[key], key)
+            self.hard_fill.setItemData(self.hard_fill.count() - 1, FILL_TIPS[key], Qt.ItemDataRole.ToolTipRole)
+        self.hard_fill.setCurrentIndex(max(0, self.hard_fill.findData(settings.hard_fill)))
+        self.hard_fill.activated.connect(lambda _i: self._hard_changed())
         self.hard_strength = QSpinBox()
         self.hard_strength.setRange(1, 400)
         self.hard_strength.setFixedWidth(74)
@@ -231,7 +235,9 @@ class MasksPanel(QWidget):
         color_hint = QLabel("в окне цвета есть пипетка")
         color_hint.setObjectName("progressDetail")
         self.color_hint = color_hint
-        self.fill.hide()                         # способ выбранной маски меняют плитки наверху панели
+        self.fill.hide()
+        grid.addWidget(QLabel("Чем закрыть"), 0, 0)
+        grid.addWidget(self.fill_btn, 0, 1, 1, 2, Qt.AlignmentFlag.AlignLeft)   # список «Размытие ▾» — здесь, у маски
         grid.addWidget(self.strength_label, 1, 0)
         grid.addWidget(self.strength_bar, 1, 1)
         grid.addWidget(self.strength, 1, 2)
@@ -358,9 +364,7 @@ class MasksPanel(QWidget):
 
     def _hard_changed(self, *_a) -> None:
         """Настройки «чем закрыть вшитые субтитры» запоминаются и показывают только нужные поля."""
-        chosen = self.settings.mask_fill
-        fill = chosen if chosen in ("smart", "blur", "color") else "blur"     # трекер ничего не закрывает
-        self.hard_fill.setText(f"как выбрано выше · {FILLS[fill]}" + ("  (трекер не закрывает)" if chosen == "tracker" else ""))
+        fill = self.hard_fill.currentData() or "smart"
         self.hard_bar.blockSignals(True)
         self.hard_bar.setValue(self.hard_strength.value())
         self.hard_bar.blockSignals(False)
@@ -427,7 +431,7 @@ class MasksPanel(QWidget):
             btn.setChecked(shape == tool)
         self.draw_hint.setVisible(tool is not None)       # подсказка нужна, только пока рисуешь
         self.draw_hint.setText({
-            None: "Чем закрыть — выберите плиткой, затем форму, и обведите на видео.",
+            None: "Выберите форму и обведите место на видео — оно закроется размытием.",
             "rect": "Зажмите мышь на видео и растяните прямоугольник. Esc — отмена.",
             "ellipse": "Зажмите мышь на видео и растяните овал. Esc — отмена.",
             "object": "Обведите предмет рамкой — нейросеть найдёт его точную форму на этом кадре. Esc — отмена.",
@@ -453,18 +457,15 @@ class MasksPanel(QWidget):
         self.delete_btn.setVisible(has_mask)
 
     def _fill_chosen(self, fill: str) -> None:
-        """Плитка «чем закрыть»: для новых масок и найденных надписей, а если маска выбрана — и для неё."""
-        self.settings.mask_fill = fill
-        self.settings.save()
+        """«Чем закрыть» во вкладке «Вид»: меняется у выбранной маски."""
         mask = self.current()
         if mask is not None and mask.fill != fill:
             self._set("fill", fill)
-        self._hard_changed()
         self.reload()
 
     def _show_tiles(self) -> None:
         mask = self.current()
-        chosen = mask.fill if mask is not None else self.settings.mask_fill
+        chosen = mask.fill if mask is not None else "blur"
         self.fill_btn.setIcon(fill_icon(chosen))
         self.fill_btn.setText("  " + FILLS.get(chosen, chosen) + "  ▾")
 
