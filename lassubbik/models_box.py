@@ -9,7 +9,7 @@ import os
 import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import gpu_runtime, torch_cuda
 from .models import ALIGN, ASR, LAMA, OCR, SAM2, SAM2V, VAD, VIT, fmt_size
@@ -27,7 +27,7 @@ GROUPS = (("Автосубтитры (Qwen3-ASR)", (ASR, ALIGN, VAD), "asr"),
           ("Перевод: TranslateGemma 4B", (GEMMA,), "gemma"))
 
 GOOD, SLOW, SKIP = "good", "slow", "skip"
-MARKS = {SLOW: ("◔", "#d9a35b"), SKIP: ("✕", "#7c7c88")}      # подходящие — без значка: отмечаем только «но»
+MARKS = {SLOW: ("●", "#d9a35b"), SKIP: ("✕", "#7c7c88")}      # подходящие — без значка: отмечаем только «но»
 
 
 def advice(key: str) -> tuple[str, str]:
@@ -130,7 +130,7 @@ class ModelsBox(QWidget):
         head.setColumnStretch(0, 1)
         col.addLayout(head)
         legend = QLabel("Без значка — подходит этому компьютеру · "
-                        "<span style='color:#d9a35b'>◔</span> будет медленно · "
+                        "<span style='color:#d9a35b'>●</span> будет медленно · "
                         "<span style='color:#7c7c88'>✕</span> этому компьютеру не подходит")
         legend.setObjectName("progressDetail")
         legend.setTextFormat(Qt.TextFormat.RichText)
@@ -139,7 +139,8 @@ class ModelsBox(QWidget):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(10)
         self.grid.setVerticalSpacing(4)
-        self.grid.setColumnStretch(0, 1)
+        self.grid.setColumnStretch(1, 1)             # 0 — значок, 1 — название с пояснением, дальше размер и кнопки
+
         col.addLayout(self.grid)
         self._sizes: dict = {}
         self._signal = _Sizes()
@@ -183,7 +184,7 @@ class ModelsBox(QWidget):
                       ("Скачать", lambda _=False, s=specs: self.downloadRequested.emit(list(s))),
                       dim=not ready, note=advice(key))
             if partial:
-                self._button(row, 3, "Докачать", lambda _=False, s=specs: self.downloadRequested.emit(list(s)))
+                self._button(row, 4, "Докачать", lambda _=False, s=specs: self.downloadRequested.emit(list(s)))
             row += 1
         extra = addons()
         if extra:
@@ -191,7 +192,7 @@ class ModelsBox(QWidget):
             line.setObjectName("barSep")
             line.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             line.setFixedHeight(1)
-            self.grid.addWidget(line, row, 0, 1, 4)
+            self.grid.addWidget(line, row, 0, 1, 5)
             row += 1
         for key, title, ready in extra:
             have = self._sizes.get("addon:" + key, 0)
@@ -212,32 +213,46 @@ class ModelsBox(QWidget):
         for label in getattr(self, "_names", []):
             try:
                 if label.width() > 50:
+                    label.setMinimumHeight(0)
                     label.setMinimumHeight(label.heightForWidth(label.width()))
             except RuntimeError:
                 pass
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._fit_rows()
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._fit_rows)         # ширина строк меняется чуть позже самого окна
 
     def _row(self, row: int, title: str, size: str, ready: bool, action: tuple, dim: bool,
              note: tuple[str, str] = ("", "")) -> None:
         from html import escape
         kind, why = note
         mark, colour = MARKS.get(kind, ("", ""))
-        head = f"<span style='color:{colour}'>{mark}</span> " if mark else "<span style='color:transparent'>★</span> "
-        text = head + f"<span style='color:{'#8a8a97' if dim else '#ececf1'}'>{escape(title)}</span>"
+        # значок — в своей узкой колонке рядом с названием: перенесённые строки не уезжают под него
+        sign = QLabel(mark)
+        sign.setFixedWidth(12)
+        sign.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        sign.setStyleSheet(f"color: {colour or '#7c7c88'}; background: transparent;")
+        text = f"<span style='color:{'#8a8a97' if dim else '#ececf1'}'>{escape(title)}</span>"
         if why:                                  # пояснение есть только там, где есть «но»: у точно подходящих его нет
-            text += f"<br><span style='color:transparent'>★</span> <span style='color:{colour or '#7c7c88'}; font-size:8.5pt'>{escape(why)}</span>"
+            text += f"<br><span style='color:{colour or '#7c7c88'}; font-size:8.5pt'>{escape(why)}</span>"
         name = QLabel(text)
         name.setTextFormat(Qt.TextFormat.RichText)
         name.setWordWrap(True)
         amount = QLabel(size)
         amount.setObjectName("panelCount")
         self._names.append(name)
-        self.grid.addWidget(name, row, 0)
-        self.grid.addWidget(amount, row, 1, Qt.AlignmentFlag.AlignRight)
-        self._button(row, 2, *action, danger=action[0] == "Удалить")
+        cell = QWidget()
+        cell.setObjectName("plainCell")
+        cell.setStyleSheet("#plainCell { background: transparent; }")
+        pair = QHBoxLayout(cell)
+        pair.setContentsMargins(0, 0, 0, 0)
+        pair.setSpacing(8)
+        pair.addWidget(sign, 0, Qt.AlignmentFlag.AlignTop)
+        pair.addWidget(name, 1)
+        self.grid.addWidget(cell, row, 0, 1, 2)
+        self.grid.addWidget(amount, row, 2, Qt.AlignmentFlag.AlignRight)
+        self._button(row, 3, *action, danger=action[0] == "Удалить")
 
     def _button(self, row: int, column: int, text: str, slot, danger: bool = False) -> None:
         btn = QPushButton(text)
