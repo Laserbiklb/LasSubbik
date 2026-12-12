@@ -102,6 +102,9 @@ class Sub:
             a, b = next((x, y) for x, y in zip(keys, keys[1:]) if x["t"] <= rel <= y["t"])
         k = 0.0 if a is b else ease((rel - a["t"]) / max(1, b["t"] - a["t"]), a.get("ease"))
         out = {name: int(round(a[name] + (b[name] - a[name]) * k)) for name in KEY_PROPS}
+        for name in a.keys() | b.keys():                # оформление, записанное в ключи: цвета, толщины, переключатели
+            if name in EXTRA_PROPS:
+                out[name] = _between(a.get(name, b.get(name)), b.get(name, a.get(name)), k)
         if "warp" in a and "warp" in b:                 # перспектива (углы текста) тоже плавно переходит между ключами
             out["warp"] = [round(x + (y - x) * k, 2) for x, y in zip(a["warp"], b["warp"])]
         return out
@@ -124,6 +127,15 @@ class Sub:
                 lo, hi = limits.get(name, (-10**7, 10**7))
                 for key in self.keys:
                     key[name] = int(max(lo, min(hi, int(key.get(name, base.get(name, DEFAULT_STYLE[name]))) + delta)))
+            elif name in EXTRA_PROPS and any(name in key for key in self.keys):
+                start = base.get(name, DEFAULT_STYLE[name])
+                if isinstance(value, (int, float)) and not isinstance(value, bool):     # число — сдвигается, как движение
+                    delta = value - now.get(name, start)
+                    for key in self.keys:
+                        key[name] = type(value)(key.get(name, start) + delta)
+                else:                                   # цвет или переключатель «сдвинуть» нельзя — он становится общим
+                    for key in self.keys:
+                        key[name] = value
         if "warp" in values:
             start = list(base.get("warp") or [0.0] * 8)
             for key in self.keys:
@@ -148,6 +160,11 @@ class Sub:
             self.keys.sort(key=lambda k: k["t"])
         if values:
             key.update({name: int(v) for name, v in values.items() if name in KEY_PROPS})
+            for name, v in values.items():
+                if name in EXTRA_PROPS:
+                    for k in self.keys:                 # свойство раньше не анимировалось: у остальных ключей — как было
+                        k.setdefault(name, base.get(name, DEFAULT_STYLE[name]))
+                    key[name] = v
             if "warp" in values:
                 if any("warp" not in k for k in self.keys):     # перспектива раньше не анимировалась: у всех ключей база
                     for k in self.keys:
@@ -155,11 +172,37 @@ class Sub:
                 key["warp"] = [round(float(v), 2) for v in values["warp"]]
         return key
 
+    def base_part(self, t: int, values: dict) -> dict:
+        """Какая часть правки относится ко всей надписи, а не к ключам. Оформление (цвет, обводка, шрифт…) попадает
+        в ключи, только если запись включена, курсор стоит на ключе или это свойство уже анимировано; иначе оно
+        меняется у надписи целиком, как у текста без ключей. Место, размер, поворот и прозрачность — всегда ключи."""
+        if not self.keys or RECORD or self.key_near(t) is not None:
+            return {}
+        return {name: v for name, v in values.items()
+                if name in EXTRA_PROPS and not any(name in key for key in self.keys)}
+
     def remove_key(self, t: int) -> bool:
         key = self.key_near(t)
         if key:
             self.keys.remove(key)
         return bool(key)
+
+
+def _between(a, b, k: float):
+    """Значение свойства между двумя ключами: числа и цвета переходят плавно, остальное переключается на втором ключе."""
+    if a == b or a is None or b is None:
+        return b if a is None else a
+    if isinstance(a, bool) or isinstance(b, bool):
+        return b if k >= 1 else a
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return int(round(a + (b - a) * k))
+    if isinstance(a, str) and isinstance(b, str) and len(a) == 7 and len(b) == 7 and a[0] == b[0] == "#":
+        try:
+            x, y = (int(a[i:i + 2], 16) for i in (1, 3, 5)), (int(b[i:i + 2], 16) for i in (1, 3, 5))
+            return "#" + "".join(f"{int(round(p + (q - p) * k)):02x}" for p, q in zip(x, y))
+        except ValueError:
+            pass
+    return b if k >= 1 else a
 
 
 KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")
@@ -232,6 +275,11 @@ DEFAULT_STYLE = {
     "blend": "normal",
     "wear": 0, "wear_seed": 1,      # потёртость, %: краска местами стёрта (узор задаёт wear_seed)
 }
+
+# Оформление, которое тоже можно записать в ключи (кроме места, размера, поворота и прозрачности — они в KEY_PROPS).
+# Появление и исчезновение (anim) — отдельная анимация, в ключи не идёт.
+EXTRA_PROPS = frozenset(name for name in DEFAULT_STYLE if name not in KEY_PROPS and name not in ("anim", "anim_ms"))
+
 
 def blend_used(data) -> bool:
     """Есть ли в проекте (снимок to_dict) надпись, смешанная с кадром. Такую надпись нельзя заранее нарисовать

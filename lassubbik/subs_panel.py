@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from . import widgets as _widgets
 from .widgets import SlideGroup, FitScroll, JumpSlider, Section, nudge_in, panel_header, plural, seg_box, smooth_scroll, tween_height
 from .color_picker import ColorButton
-from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
+from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, EXTRA_PROPS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 from .richtext import plain, to_html
 
@@ -907,6 +907,9 @@ class SubsPanel(QWidget):
 
     def _update_enabled(self) -> None:
         style = self.target_style()
+        keyed = self._keyed_sub()
+        if keyed is not None:                   # переключатели могут быть записаны в ключи
+            style = {**style, **keyed.values_at(self.playhead)}
         for switch, keys in self.EFFECTS.items():
             on = bool(style.get(switch, DEFAULT_STYLE.get(switch, True)))
             for key in keys:
@@ -1158,21 +1161,28 @@ class SubsPanel(QWidget):
                                   else "У этого текста нет ключей — он стоит на месте.")
         else:
             self.key_hint.setText(f"Ключей: {len(sub.keys)}. Запись ключей включена — правка на любом кадре ставит ключ. "
-                                  "Выключена — на кадре с ключом правится он, на другом сдвигается всё движение.")
+                                  "Выключена — на кадре с ключом правится он, на другом сдвигается всё движение. "
+                                  "В ключи идёт и оформление: цвета, обводка, тень, шрифт — числа и цвета меняются "
+                                  "плавно, переключатели и шрифт — сразу на ключе.")
 
     def _set(self, key: str, value, merge: bool = False) -> None:
         if key == "pic_size":                   # размер картинки — это её "size", просто с другим пределом
             if self.picture is None:
                 return
             key = "size"
-        keyed = self._keyed_sub() if key in KEY_PROPS else None
+        keyed = self._keyed_sub() if key in KEY_PROPS or key in EXTRA_PROPS else None
+        if keyed is not None and keyed.base_part(self.playhead, {key: value}):
+            keyed = None                        # оформление без записи и не на ключе — меняется у надписи целиком
         if keyed is not None:                   # это свойство у текста анимировано: правка ставит ключ на текущем кадре
-            if self._loading or keyed.values_at(self.playhead).get(key) == value:
+            shown = {**self.project.style_for(keyed), **keyed.values_at(self.playhead)}
+            if self._loading or shown.get(key) == value:
                 return
             if not (merge and self._merge_key == key):
                 self.aboutToChange.emit()
             self._merge_key = key if merge else None
             keyed.set_key(self.playhead, self.project.style_for(keyed), {key: value})
+            if key in self.EFFECTS:
+                self._update_enabled()
             self.changed.emit()
             return
         if self._loading or self.target_style().get(key) == value:

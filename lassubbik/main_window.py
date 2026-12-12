@@ -3168,10 +3168,15 @@ class MainWindow(QMainWindow):
             values = self._snap_text(item, dict(values))
         t = self.transport.shown_t
         if sub is not None and (sub.keys or self._recording):   # ключевые кадры (или запись): ставим ключ на этом кадре
-            sub.set_key(t, self.project.style_for(sub), values)
+            rest = sub.base_part(t, values)             # оформление без записи и не на ключе — всей надписи, не в ключи
+            keyed = {name: v for name, v in values.items() if name not in rest}
+            if keyed:
+                sub.set_key(t, self.project.style_for(sub), keyed)
             item.key_values = self._sub_values(sub, t)
             item.update()
-            return
+            if not rest:
+                return
+            values = rest
         if sub is not None and sub.style is None:
             sub = self._split_twin(sub)
         if sub is not None and sub.style is None and "warp" in values:     # перспектива — у одного текста, а не у всех
