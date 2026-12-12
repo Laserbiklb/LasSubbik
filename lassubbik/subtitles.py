@@ -619,6 +619,10 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     if _stretch(style) != (1.0, 1.0):                 # растянутые буквы занимают больше (или меньше) места
         bounds = stretch_transform(placed[-1], style).mapRect(bounds).united(bounds)
     pad = 6 * scale + style.get("outline", 0) * scale
+    # буквы выступают за свою «клетку»: у курсива сильно (хвост f, наклон последней буквы), у рукописных шрифтов
+    # и без него. Место под выступ берём с запасом — иначе край буквы срезается.
+    slanted = style.get("italic") or "<i" in text or "\\i1" in text
+    pad += float(style.get("size", 56)) * scale * (0.4 if slanted else 0.15)
     if style.get("shadow"):
         pad += style.get("shadow_offset", 0) * scale + style.get("shadow_blur", 0) * scale * 2.6
     if style.get("glow"):
@@ -1251,7 +1255,7 @@ class SubtitleItem(QGraphicsItem):
                 size = int(max(8, min(6000, round(o["size"] * now / before))))
                 self.on_edit({"size": size, "margin": int(round(o["margin"] - (size - o["size"]) / 2))})
             else:
-                self.on_edit({"size": int(max(8, min(300, round(o["size"] * now / before))))})
+                self.on_edit({"size": int(max(8, min(2000, round(o["size"] * now / before))))})   # предел тот же, что у поля «Размер»
         else:
             c = o["center"]
             start = math.degrees(math.atan2(press.y() - c.y(), press.x() - c.x()))

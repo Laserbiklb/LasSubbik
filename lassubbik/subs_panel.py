@@ -629,7 +629,7 @@ class SubsPanel(QWidget):
             if extra is not None:
                 target.addWidget(extra, r, 3)
 
-        grid.addWidget(QLabel("Гарнитура"), 0, 0)
+        grid.addWidget(QLabel("Шрифт"), 0, 0)
         font_row = QHBoxLayout()
         font_row.setSpacing(6)
         self.catalog = QPushButton("Каталог…")
