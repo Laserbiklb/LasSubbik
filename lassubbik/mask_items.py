@@ -56,6 +56,7 @@ class MaskLayer(QGraphicsItem):
     def shape(self) -> QPainterPath:
         path = QPainterPath()
         g = self._grab()
+        path.setFillRule(Qt.FillRule.WindingFill)        # иначе место, где две маски лежат друг на друге, — «дыра» для мыши
         for _mask, box in self.active:
             path.addRect(self._rect(box).adjusted(-g, -g, g, g))
         return path

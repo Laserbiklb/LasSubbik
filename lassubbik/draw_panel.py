@@ -85,6 +85,7 @@ class DrawLayer(QGraphicsItem):
 
     def shape(self) -> QPainterPath:
         path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)        # два рисунка друг на друге — без «дыры» для мыши
         grab = self._grab()
         for drawing in self.active:
             path.addRect(stroke_bounds(drawing.strokes, *self._size()).adjusted(-grab, -grab, grab, grab))
