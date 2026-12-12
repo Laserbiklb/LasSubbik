@@ -1219,13 +1219,26 @@ class SubsPanel(QWidget):
         self.default_box.setChecked(match is not None and match == self.settings.default_preset)
         self._loading = was
 
+    def _own_key(self) -> str:
+        """Чей стиль сейчас правится: своей строки или общий — для них «свой стиль» запоминается отдельно."""
+        sub = self.current_sub()
+        return sub.id if sub is not None and sub.style is not None else "all"
+
     def _preset_chosen(self, _index: int) -> None:
         name = self.preset.currentText()
         target = self.target_style()
+        kept = self.__dict__.setdefault("_own_styles", {})       # «свой стиль», каким он был до выбора пресета
         if name in self.settings.presets and self.settings.presets[name] != target:
+            if self._matching_preset() is None:      # сейчас стоит своё оформление — запоминаем, чтобы к нему вернуться
+                kept[self._own_key()] = dict(target)
             self.aboutToChange.emit()
             target.clear()
             target.update(self.settings.presets[name])
+            self.changed.emit()
+        elif name == NO_PRESET and self._own_key() in kept and kept[self._own_key()] != target:
+            self.aboutToChange.emit()                # снова «Свой стиль» — возвращаем оформление, которое было до пресета
+            target.clear()
+            target.update(kept[self._own_key()])
             self.changed.emit()
         else:
             self._sync_preset_combo()
