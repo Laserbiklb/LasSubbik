@@ -1253,12 +1253,19 @@ class SubtitleItem(QGraphicsItem):
             corner = self._corner_at(e.pos())           # как в Photoshop: Ctrl и угол рамки — перспектива без входа в её режим
             if corner is not None:
                 self._mode = f"c{corner}"
+        elif self._mode == "scale" and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            corner = self._corner_at(e.pos())           # Shift и угол — ширина и высота отдельно, без пропорций
+            if corner is not None:
+                self._mode = f"w{corner}"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
         style = self._style()
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
                       "rotation": style.get("rotation", 0), "center": self.text_rect.center(),
-                      "warp": list(style.get("warp") or [0.0] * 8)}
+                      "warp": list(style.get("warp") or [0.0] * 8),
+                      "scale_x": float(style.get("scale_x", 100) or 100), "scale_y": float(style.get("scale_y", 100) or 100),
+                      "anchor": QPointF(self.text_rect.center().x(), self.text_rect.bottom()),
+                      "height": self.text_rect.height()}
         if self.on_press:
             self.on_press()
         e.accept()
@@ -1290,6 +1297,8 @@ class SubtitleItem(QGraphicsItem):
             else:
                 warp[2 * i], warp[2 * i + 1] = x, y
             self.on_edit({"warp": warp})
+        elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
+            self._stretch_drag(int(self._mode[1]), e.scenePos())
         elif self._mode == "move":
             delta = pos - press
             dx, dy = delta.x(), delta.y()
@@ -1316,6 +1325,37 @@ class SubtitleItem(QGraphicsItem):
             elif abs(value) < 3:                # рядом с нулём прилипает к ровному положению
                 value = 0
             self.on_edit({"rotation": int(round(value))})
+
+    def _stretch_drag(self, corner: int, scene_pos: QPointF) -> None:
+        """Тянут угол с Shift. Буквы растягиваются от нижней середины надписи, поэтому ширина растёт в обе стороны,
+        верхний угол тянет высоту вверх, а нижний — вниз: тогда надпись заодно опускается, чтобы верх стоял на месте."""
+        o, unit = self._orig, self._unit()
+        c = o["center"]
+        turn = QTransform().translate(c.x(), c.y()).rotate(o["rotation"]).translate(-c.x(), -c.y()) * self._post()
+        inverse, ok = turn.inverted()                   # считаем там, где надпись стоит ровно
+        if not ok:
+            return
+        pos, press, anchor = inverse.map(scene_pos), inverse.map(self._press), o["anchor"]
+        edit = {}
+        reach = abs(press.x() - anchor.x())
+        if reach > 1:
+            side = 1 if press.x() >= anchor.x() else -1
+            edit["scale_x"] = int(max(5, min(1000, round(o["scale_x"] * max(0.0, (pos.x() - anchor.x()) * side) / reach))))
+        tall = o["height"] * o["scale_y"] / 100.0       # высота надписи на экране в момент нажатия
+        if tall > 1:
+            dy = pos.y() - press.y()
+            if corner in (0, 1):                        # верхние углы: низ стоит, верх идёт за мышью
+                rise = anchor.y() - press.y()
+                edit["scale_y"] = int(max(5, min(1000, round(o["scale_y"] * max(0.0, anchor.y() - pos.y()) / rise)))) \
+                    if rise > 1 else int(o["scale_y"])
+            else:
+                value = int(max(5, min(1000, round(o["scale_y"] * (tall + dy) / tall))))
+                edit["scale_y"] = value
+                if abs(o["rotation"]) < 1:              # у ровной надписи низ уезжает за мышью, верх остаётся
+                    grown = o["height"] * (value - o["scale_y"]) / 100.0
+                    edit["margin"] = int(round(o["margin"] - grown / unit))
+        if edit:
+            self.on_edit(edit)
 
     def mouseReleaseEvent(self, _e) -> None:
         self._mode = None
