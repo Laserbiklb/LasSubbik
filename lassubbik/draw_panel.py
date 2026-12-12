@@ -1,15 +1,15 @@
-"""Вкладка «Рисунок»: надписи от руки поверх видео — мышью или пером планшета с нажимом."""
+"""Рисунок: надписи от руки поверх видео — мышью или пером планшета с нажимом. Настройки пера — полоска под видео."""
 from __future__ import annotations
 
 import copy
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QCheckBox, QGraphicsItem, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QGraphicsItem, QHBoxLayout, QLabel, QPushButton, QSpinBox, QWidget
 
 from .icons import icon
-from .widgets import JumpSlider, Segmented, panel_header
+from .widgets import JumpSlider, Segmented
 from .color_picker import ColorButton
 from .project import Drawing, Project
 from .settings import Settings
@@ -211,90 +211,104 @@ class DrawPanel(QWidget):
         self.project, self.settings = project, settings
         self.selected: str | None = None
         self.playhead = 0
-        root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
+        # панель — узкая полоска: встаёт в строку под видео, пока включён карандаш
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
-        head, self.count_label = panel_header("Рисунок")
-        root.addLayout(head)
-        self.pen = QPushButton("Писать на видео")
-        self.pen.setObjectName("primaryButton")
+        self.count_label, self.hint, self.state = QLabel(self), QLabel(self), QLabel(self)   # тексты подсказок: их показывает окно
+        self.pen = QPushButton(self)             # «карандаш включён» — сама кнопка стоит рядом с курсором и ножницами
         self.pen.setCheckable(True)
-        self.pen.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pen.toggled.connect(self._pen_toggled)
-        self.eraser = QPushButton("Ластик")
-        self.pen.setToolTip("Рисунок появится клипом на таймлайне: там меняется, когда и как долго он виден.\n"
-                            "Готовый рисунок можно таскать по видео и растягивать за углы.\n"
-                            "Чтобы убрать с кадра оригинальный текст, закройте его маской в «Чистке кадра».")
-        self.eraser.setCheckable(True)
-        self.eraser.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.eraser.toggled.connect(self._eraser_toggled)
-        tools = QHBoxLayout()
-        tools.setSpacing(8)
-        tools.addWidget(self.pen, 1)
-        tools.addWidget(self.eraser, 1)
-        root.addLayout(tools)
+        for hidden in (self.count_label, self.hint, self.state, self.pen):
+            hidden.hide()
+        line = QWidget()
+        line.setObjectName("barSep")
+        line.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        line.setFixedSize(1, 18)
+        root.addWidget(line)
         # чем рисует перо: от руки или фигурой
         self.shape = Segmented()
         for kind, tip in (("free", "От руки"), ("rect", "Прямоугольник (Shift — квадрат)"), ("ellipse", "Овал (Shift — круг)"),
                           ("line", "Линия (Shift — ровно по горизонтали, вертикали или под 45°)"), ("arrow", "Стрелка (Shift — ровно)")):
             self.shape.addItem("", kind, icon(kind), tip)
+        for btn in self.shape.findChildren(QPushButton):
+            btn.setIconSize(QSize(15, 15))
+            btn.setFixedSize(28, 22)
+        self.shape.layout().setContentsMargins(2, 2, 2, 2)
         self.shape.setCurrentIndex(max(0, self.shape.findData(settings.pen_shape)))
         self.shape.activated.connect(self._shape_changed)
-        self.fill = QCheckBox("Залить")
-        self.fill.setToolTip("Прямоугольник и овал — сплошные, цветом пера. Удобно закрыть кусок кадра.")
-        self.fill.setChecked(settings.pen_fill)
-        self.fill.toggled.connect(self._fill_changed)
-        shapes = QHBoxLayout()
-        shapes.setSpacing(10)
-        shapes.addWidget(self.shape, 1)
-        shapes.addWidget(self.fill)
-        root.addLayout(shapes)
-        self.hint = QLabel()
-        self.hint.setObjectName("progressDetail")
-        self.hint.setWordWrap(True)
-        root.addWidget(self.hint)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        self.shape.setFixedWidth(self.shape.sizeHint().width())
+        root.addWidget(self.shape)
         self.color = ColorButton("Цвет пера", settings)
         self.color.set_color(settings.pen_color)
         self.color.colorChanged.connect(self._color_changed)
+        self.color.setToolTip("Цвет пера")
+        root.addWidget(self.color)
         self.size = QSpinBox()
         self.size.setRange(1, 200)
-        self.size.setFixedWidth(74)
+        self.size.setFixedWidth(46)
         self.size.setKeyboardTracking(False)
+        self.size.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.size.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.size.setToolTip("Толщина пера. От неё же зависит размер ластика.")
         self.size_bar = JumpSlider(Qt.Orientation.Horizontal)
         self.size_bar.setRange(1, 60)
+        self.size_bar.setFixedWidth(70)
         self.size_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.size_bar.setToolTip(self.size.toolTip())
         self.size.setValue(settings.pen_size)
         self.size_bar.setValue(settings.pen_size)
         self.size_bar.valueChanged.connect(self.size.setValue)
         self.size.valueChanged.connect(self._size_changed)
-        grid.addWidget(QLabel("Цвет"), 0, 0)
-        grid.addWidget(self.color, 0, 1, Qt.AlignmentFlag.AlignLeft)
-        grid.addWidget(QLabel("Толщина"), 1, 0)
-        grid.addWidget(self.size_bar, 1, 1)
-        grid.addWidget(self.size, 1, 2)
-        grid.setColumnStretch(1, 1)
-        root.addLayout(grid)
-
-        row = QHBoxLayout()
-        self.undo_stroke = self._button("Убрать последний штрих", self.remove_last)
-        self.clear = self._button("Стереть рисунок", self.clear_all)
-        row.addWidget(self.undo_stroke)
-        self.undo_stroke.hide()                  # последний штрих убирает обычная отмена (Ctrl+Z)
-        row.addWidget(self.clear)
-        row.addStretch(1)
-        root.addLayout(row)
-        self.state = QLabel()
-        self.state.setObjectName("progressDetail")
-        self.state.setWordWrap(True)
-        root.addWidget(self.state)
+        root.addWidget(self.size_bar)
+        root.addWidget(self.size)
+        self.fill = QCheckBox("Залить")
+        self.fill.setToolTip("Прямоугольник и овал — сплошные, цветом пера. Удобно закрыть кусок кадра.")
+        self.fill.setChecked(settings.pen_fill)
+        self.fill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fill.toggled.connect(self._fill_changed)
+        root.addWidget(self.fill)
         root.addStretch(1)
+        self.eraser = QPushButton()
+        self.eraser.setObjectName("toolToggle")
+        self.eraser.setIcon(icon("clean", "#dcdce4", "#ffffff"))
+        self.eraser.setIconSize(QSize(15, 15))
+        self.eraser.setToolTip("Ластик: водите по рисунку с зажатой левой кнопкой. Размер зависит от толщины пера.\n"
+                               "Нажмите ещё раз — вернётся перо.")
+        self.eraser.setCheckable(True)
+        self.eraser.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.eraser.toggled.connect(self._eraser_toggled)
+        self.eraser.clicked.connect(lambda on: None if on else self.set_pen(True))   # выключили ластик — снова перо
+        root.addWidget(self.eraser)
+        self.undo_stroke = self._button("", self.remove_last)
+        self.undo_stroke.hide()                  # последний штрих убирает обычная отмена (Ctrl+Z)
+        self.clear = self._button("", self.clear_all)
+        self.clear.setObjectName("barIcon")
+        self.clear.setIcon(icon("trash", "#b9b9c4", "#b9b9c4"))
+        self.clear.setIconSize(QSize(15, 15))
+        self.clear.setFixedSize(26, 26)
+        self.clear.setToolTip("Стереть рисунок, который сейчас на кадре")
+        root.addWidget(self.clear)
         self.fill.setEnabled(settings.pen_shape in ("rect", "ellipse"))
         self._pen_toggled(False)
         self.reload()
+        self._full_width = root.sizeHint().width()
+
+    def minimumSizeHint(self) -> QSize:
+        """Самое узкое: формы, цвет, ластик и «стереть» — меньше полоска не сжимается."""
+        gone = self.size_bar.width() + self.fill.sizeHint().width() + self.size.width() + 24
+        return QSize(self._full_width - gone, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:
+        """В узком окне по очереди уходят ползунок толщины, «Залить» и число — формы и цвет видны всегда."""
+        super().resizeEvent(event)
+        room = self.width()
+        need = self._full_width
+        self.size_bar.setVisible(room >= need)
+        need -= self.size_bar.width() + 8
+        self.fill.setVisible(room >= need)
+        need -= self.fill.sizeHint().width() + 8
+        self.size.setVisible(room >= need)
 
     def _button(self, text: str, slot) -> QPushButton:
         btn = QPushButton(text)
@@ -346,7 +360,7 @@ class DrawPanel(QWidget):
             (self.SHAPE_HINTS[kind] + " Esc или правая кнопка мыши — закончить.") if on and kind in self.SHAPE_HINTS else
             "Пишите прямо по видео, зажав левую кнопку мыши. С графическим планшетом толщина линии зависит от нажима пера. "
             "Ctrl+Z убирает последний штрих. Esc или правая кнопка мыши — закончить." if on else
-            "Нажмите «Писать на видео» и рисуйте мышью или пером планшета.")
+            "")
         self.penToggled.emit(on)
 
     def set_pen(self, on: bool) -> None:

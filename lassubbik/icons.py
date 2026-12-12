@@ -194,7 +194,17 @@ def _arrow(p: QPainter, c: QColor) -> None:
     p.drawPolyline(QPolygonF([QPointF(32, 16), QPointF(56, 16), QPointF(56, 40)]))
 
 
-_SHAPES = {"free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
+def _trash(p: QPainter, c: QColor) -> None:          # корзина
+    p.drawLine(QPointF(12, 20), QPointF(60, 20))
+    p.drawLine(QPointF(28, 20), QPointF(30, 11))
+    p.drawLine(QPointF(30, 11), QPointF(42, 11))
+    p.drawLine(QPointF(42, 11), QPointF(44, 20))
+    p.drawPolyline(QPolygonF([QPointF(18, 20), QPointF(22, 61), QPointF(50, 61), QPointF(54, 20)]))
+    p.drawLine(QPointF(30, 31), QPointF(31, 50))
+    p.drawLine(QPointF(42, 31), QPointF(41, 50))
+
+
+_SHAPES = {"trash": _trash, "free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
            "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark, "poly": _poly, "object": _object}
 
 

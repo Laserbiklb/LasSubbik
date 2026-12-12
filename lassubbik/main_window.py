@@ -74,7 +74,7 @@ HOLD_FRAMES = 4          # кадров за один шаг быстрой пе
 MODE_MONTAGE = 4
 MODE_ICONS = {4: "montage", 0: "subs", 1: "clean", 2: "draw", 3: "mark"}
 # режимы в верхней полосе: название и номер страницы правой панели
-MODES = (("Субтитры", 0), ("Чистка кадра", 1), ("Рисунок", 2), ("Оформление", MODE_MONTAGE))
+MODES = (("Субтитры", 0), ("Чистка кадра", 1), ("Оформление", MODE_MONTAGE))
 
 def render_after_background(report, bg, data: dict, settings) -> dict:
     """Фоновая задача рендера: сначала дожидается, пока фоновый рендер отпустит свои куски, потом рендерит."""
@@ -350,6 +350,7 @@ class MainWindow(QMainWindow):
         # в любой раскладке и не «умирают», когда фокус стоит в поле панели справа
         self.act_select = a("Курсор", lambda: self.set_tool("select"), checkable=True)
         self.act_razor = a("Обрезка", lambda: self.set_tool("razor"), checkable=True)
+        self.act_pen = a("Карандаш", self.toggle_pen, checkable=True)
 
         self.act_copy = a("Копировать", lambda: self.timeline.copy_selected(), "Ctrl+C", "Ctrl+С")
         self.act_cut = a("Вырезать", lambda: self.timeline.cut_selected(), "Ctrl+X", "Ctrl+Ч")
@@ -383,7 +384,7 @@ class MainWindow(QMainWindow):
         self.act_hotkeys = a("Горячие клавиши…", self.edit_hotkeys)
         self._cmd_actions = {
             "play": self.act_play, "home": self.act_home, "end": self.act_end, "full": self.act_full,
-            "select": self.act_select, "razor": self.act_razor, "split": self.act_split, "delete": self.act_delete,
+            "select": self.act_select, "razor": self.act_razor, "pen": self.act_pen, "split": self.act_split, "delete": self.act_delete,
             "marker": self.act_marker, "snap": self.act_snap, "record": self.act_record, "key": self.act_key,
             "fit": self.act_fit, "copy": self.act_copy, "cut": self.act_cut, "paste": self.act_paste,
             "select_all": self.act_select_all, "undo": self.act_undo, "redo": self.act_redo, "import": self.act_import,
@@ -394,6 +395,8 @@ class MainWindow(QMainWindow):
         self._menu_texts = {act: act.text() for act in (self.act_import, self.act_open, self.act_save, self.act_save_as,
                                                         self.act_keys)}
         own = {self.act_select: "Курсор ({select})", self.act_razor: "Обрезка ({razor})",
+               self.act_pen: "Карандаш: рисовать и писать прямо на видео ({pen})\nНастройки пера появляются в этой же полосе. "
+                             "Esc, правая кнопка мыши или «Курсор» — закончить.",
                self.act_marker: "Поставить маркер на месте курсора ({marker})",
                self.act_full: "Показать видео на весь экран ({full}). Выйти — Esc",
                self.act_record: "Запись ключей ({record}): пока включена, любая правка мышью на видео ставит "
@@ -573,15 +576,18 @@ class MainWindow(QMainWindow):
         tools_row.setContentsMargins(2, 2, 2, 2)
         tools_row.setSpacing(2)
         labelled: list[tuple[QPushButton, str]] = []
-        for act, name, text in ((self.act_select, "cursor", "Курсор"), (self.act_razor, "razor", "Обрезка")):
+        self._tool_buttons: dict = {}
+        for act, name, text in ((self.act_select, "cursor", "Курсор"), (self.act_razor, "razor", "Обрезка"),
+                                (self.act_pen, "draw", "Карандаш")):
             btn = button(act, "segButton")
             btn.setText(" " + text)
             btn.setIcon(icon(name, "#e6e6ee", "#e6e6ee"))
             btn.setIconSize(QSize(14, 14))
             tools_row.addWidget(btn)
             labelled.append((btn, text))
+            self._tool_buttons[act] = btn
         left.addWidget(tools)
-        SlideGroup(tools, [b for b, _t in labelled])          # «Курсор / Обрезка»: плашка переезжает
+        SlideGroup(tools, [b for b, _t in labelled])          # «Курсор / Обрезка / Карандаш»: плашка переезжает
         record = button(self.act_record, "recordButton")
         record.setText(" Запись ключей")
         record.setIcon(icon("record", "#e5484d", "#e5484d"))
@@ -594,7 +600,8 @@ class MainWindow(QMainWindow):
         snap.setIconSize(QSize(14, 14))
         labelled.append((snap, "Магнит"))
         left.addWidget(snap)
-        left.addWidget(icon_button(self.act_marker, "marker", "Маркер на месте курсора ({marker})"))
+        marker_btn = icon_button(self.act_marker, "marker", "Маркер на месте курсора ({marker})")
+        left.addWidget(marker_btn)
         left.addStretch(1)
 
         def tool_titles(compact: bool) -> None:      # у инструментов только значки, название — во всплывающей подсказке
@@ -620,9 +627,11 @@ class MainWindow(QMainWindow):
         self.act_next = self._action("На кадр вперёд", lambda: self._frame_button(1))
         middle = QHBoxLayout()
         middle.setSpacing(8)
-        middle.addWidget(icon_button(self.act_prev, "prev", "На кадр назад (←)"))
+        prev_btn = icon_button(self.act_prev, "prev", "На кадр назад (←)")
+        next_btn = icon_button(self.act_next, "next", "На кадр вперёд (→)")
+        middle.addWidget(prev_btn)
         middle.addWidget(self.play_btn)
-        middle.addWidget(icon_button(self.act_next, "next", "На кадр вперёд (→)"))
+        middle.addWidget(next_btn)
         # справа — второстепенное: номер кадра, громкость, полный экран
         self.frame_info = QLabel()
         self.frame_info.setObjectName("barInfo")
@@ -649,17 +658,36 @@ class MainWindow(QMainWindow):
         right.addWidget(self.volume)
         right.addSpacing(4)
         right.addWidget(separator())
-        right.addWidget(icon_button(self.act_full, "full", self._act_tips[self.act_full]))
+        full_btn = icon_button(self.act_full, "full", self._act_tips[self.act_full])
+        right.addWidget(full_btn)
         row.addLayout(left, 1)                  # края одинаковой ширины — кнопки стоят ровно под серединой
         row.addLayout(middle, 0)
+        row.addSpacing(8)
+        row.addWidget(self.draw_panel, 0)       # настройки карандаша: видны вместо правой части, пока он включён
+        self.draw_panel.hide()
+        self.draw_panel.size_bar.installEventFilter(self.subs_panel.no_wheel)
         row.addLayout(right, 1)
-        frame_sep, volume_sep = [w for w in bar.findChildren(QWidget) if w.objectName() == "barSep"][:2]
+        frame_sep, volume_sep = [w for w in bar.findChildren(QWidget)
+                                 if w.objectName() == "barSep" and not self.draw_panel.isAncestorOf(w)][:2]
+        self._pen_bar_on = False
 
         def hide(*widgets):
-            return lambda compact: [w.setVisible(not compact) for w in widgets]
+            return lambda compact: [w.setVisible(not compact and not self._pen_bar_on) for w in widgets]
 
         def uncenter(compact: bool) -> None:     # тесно — кнопки воспроизведения сдвигаются вправо, но подписи остаются
-            row.setStretchFactor(left, 0 if compact else 1)
+            row.setStretchFactor(left, 0 if compact or self._pen_bar_on else 1)
+
+        def pen_bar(on: bool) -> None:
+            """Карандаш включён: в полосе остаются время, инструменты и «Пуск», остальное уступает место настройкам пера."""
+            self._pen_bar_on = on
+            for widget in (record, snap, marker_btn, prev_btn, next_btn, full_btn):
+                widget.setVisible(not on)
+            self.draw_panel.setVisible(on)
+            middle.setContentsMargins(10 if on else 0, 0, 0, 0)      # «Пуск» не прилипает к инструментам
+            row.setStretchFactor(self.draw_panel, 1 if on else 0)
+            row.setStretchFactor(right, 0 if on else 1)
+            self._bar_squeeze.apply()
+        self._show_pen_bar = pen_bar
 
         def bar_need() -> int:
             for part in (left, middle, right):
@@ -667,6 +695,8 @@ class MainWindow(QMainWindow):
             l, m, r = left.sizeHint().width(), middle.sizeHint().width(), right.sizeHint().width()
             margins = row.contentsMargins()
             extra = margins.left() + margins.right() + row.spacing() * 2
+            if self._pen_bar_on:
+                return l + m + r + extra + self.draw_panel.sizeHint().width() + 16
             if row.stretch(0) == 1:              # середина ровно по центру: обоим краям нужна ширина большего из них
                 return 2 * max(l, r) + m + extra
             return l + m + r + extra
@@ -703,7 +733,7 @@ class MainWindow(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.subs_panel, "Субтитры")
         self.tabs.addTab(scrolled(self.masks_panel), "Маски")
-        self.tabs.addTab(scrolled(self.draw_panel), "Рисунок")
+        self.tabs.addTab(QWidget(), "")          # место бывшей вкладки «Рисунок» — карандаш теперь в полосе под видео
         self.tabs.addTab(QWidget(), "")          # место бывшего режима «Знак и обложка» — теперь он внутри «Монтажа»
         self.tabs.addTab(scrolled(self._montage_panel()), "Оформление")
         self.tabs.tabBar().hide()               # режимы переключаются кнопками в верхней полосе
@@ -956,6 +986,35 @@ class MainWindow(QMainWindow):
         self.act_select.setChecked(tool == "select")
         self.act_razor.setChecked(tool == "razor")
         self.timeline.set_tool(tool)
+        if hasattr(self, "draw_panel"):          # выбрали курсор или обрезку — рисование закончено
+            self.draw_panel.set_pen(False)
+            self.draw_panel.set_eraser(False)
+            self._sync_pen_bar()
+
+    def toggle_pen(self) -> None:
+        """Кнопка «Карандаш» под видео: включает рисование, повторное нажатие — выключает."""
+        drawing = self.draw_panel.pen.isChecked() or self.draw_panel.eraser.isChecked()
+        self.draw_panel.set_eraser(False)
+        self.draw_panel.set_pen(not drawing)
+        self._sync_pen_bar()
+
+    def _sync_pen_bar(self) -> None:
+        """Полоса под видео и три кнопки инструментов показывают, идёт ли рисование."""
+        on = self.draw_panel.pen.isChecked() or self.draw_panel.eraser.isChecked()
+        self.act_pen.setChecked(on)
+        buttons = getattr(self, "_tool_buttons", None)
+        if buttons:
+            buttons[self.act_pen].setChecked(on)
+            buttons[self.act_select].setChecked(self.act_select.isChecked() and not on)
+            buttons[self.act_razor].setChecked(self.act_razor.isChecked() and not on)
+        if on != getattr(self, "_pen_bar_on", False) and hasattr(self, "_show_pen_bar"):
+            self._show_pen_bar(on)
+        hint = self.draw_panel.hint.text()
+        if on and hint:
+            self.statusBar().showMessage(hint + " " + self.draw_panel.state.text(), 12000)
+        elif not on and getattr(self, "_pen_hinted", False):
+            self.statusBar().clearMessage()
+        self._pen_hinted = on
 
     def _spell_texts(self) -> list[str]:
         """Тексты реплик так, как они видны в списке (без тегов и разметки) — их и проверяем."""
@@ -1110,9 +1169,7 @@ class MainWindow(QMainWindow):
         self.draw_panel.selected = clip_id
         self.draw_panel.reload()
         self._update_drawings()
-        if isinstance(item, Drawing):
-            self.tabs.setCurrentIndex(2)
-        elif isinstance(item, Mask):
+        if isinstance(item, Mask):
             self.tabs.setCurrentIndex(1)
         elif isinstance(item, Sub):
             self.tabs.setCurrentIndex(0)                 # картинку правит та же панель — без вкладок про буквы
@@ -2200,10 +2257,10 @@ class MainWindow(QMainWindow):
 
     def _maybe_stop_pen(self, obj) -> None:
         """Перо или ластик включены, а щёлкнули мимо видео (таймлайн, другие панели) — рисование выключается.
-        Щелчки по самой панели «Рисунок» (цвет, толщина, форма) его не трогают."""
+        Щелчки по полосе под видео (настройки пера, «Пуск», время) его не трогают."""
         if self.view.draw_tool not in ("pen", "eraser") or not isinstance(obj, QWidget) or obj.window() is not self:
             return
-        if obj is self.view or self.view.isAncestorOf(obj) or obj is self.draw_panel or self.draw_panel.isAncestorOf(obj):
+        if obj is self.view or self.view.isAncestorOf(obj) or obj is self._transport_bar or self._transport_bar.isAncestorOf(obj):
             return
         if QApplication.activePopupWidget():
             return
@@ -2274,6 +2331,8 @@ class MainWindow(QMainWindow):
     def _eraser_mode(self, on: bool) -> None:
         if on and not self.project.drawings:
             self.draw_panel.set_eraser(False)
+            self.draw_panel.set_pen(True)        # стирать нечего — остаётся перо
+            self.toast("Стирать пока нечего: рисунков нет.")
             return
         if on:
             self.transport.pause()
@@ -2282,6 +2341,7 @@ class MainWindow(QMainWindow):
         if on or self.view.draw_tool == "eraser":
             self.view.start_drawing("eraser" if on else None)
         self._update_drawings()
+        self._sync_pen_bar()
 
     def _erase_begin(self) -> None:
         self._erase_undo = True                  # шаг отмены появится, только если ластик что-то задел
@@ -2312,6 +2372,7 @@ class MainWindow(QMainWindow):
         if on and self.project.duration <= 0:
             self.toast("Сначала добавьте видео.")
             self.draw_panel.set_pen(False)
+            self._sync_pen_bar()
             return
         if on:
             self.transport.pause()
@@ -2320,6 +2381,7 @@ class MainWindow(QMainWindow):
         if on or self.view.draw_tool == "pen":
             self.view.start_drawing("pen" if on else None)
         self._update_drawings()
+        self._sync_pen_bar()
 
     def _stroke_drawn(self, points: list) -> None:
         self._add_strokes([{"points": points}])
