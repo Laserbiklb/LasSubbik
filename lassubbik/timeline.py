@@ -776,23 +776,28 @@ class Timeline(QWidget):
         self._snap_line = best if caught else None      # жёлтая линия показывает, к чему край прицепился
         return best if caught else t
 
-    def _snap_seek(self, t: int) -> int:
-        """Курсор времени цепляется за края клипов и маркеры (за себя самого — нет)."""
+    def _seek_snap(self, t: int) -> tuple[int, int | None]:
+        """Куда притянется курсор времени из точки t: (время, точка притяжения или None).
+        Цепляется за края клипов, маркеры и ключи анимации (за себя самого — нет)."""
         if not self.snap_on:
-            return t
+            return t, None
         points = [0, *self.project.markers]
         for track in self.project.tracks:
             for c in track.clips:
                 points += (c.start, c.end)
+                for key in getattr(c, "keys", None) or ():       # ключи текста, картинок и масок — ромбики на клипе
+                    points.append(c.start + int(key.get("t", 0)))
         best = min(points, key=lambda p: abs(p - t))
-        caught = abs(best - t) / 1000.0 * self.pps <= SNAP_PX
-        self._snap_line = best if caught else None
-        if not caught:
-            return t
+        if abs(best - t) / 1000.0 * self.pps > SNAP_PX:
+            return t, None
         # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
         # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
         from .project import FrameGrid
-        return FrameGrid(self.project.fps).snap(best)
+        return FrameGrid(self.project.fps).snap(best), best
+
+    def _snap_seek(self, t: int) -> int:
+        t, self._snap_line = self._seek_snap(t)
+        return t
 
     def _edge_tick(self) -> None:
         """Курсор времени тянут у самого края: прокручиваем таймлайн в ту же сторону."""
@@ -810,6 +815,10 @@ class Timeline(QWidget):
             self.seekRequested.emit(self.t_of(max(HEADER_W, min(self._seek_x, self.width()))))
 
     def _set_ghost(self, x: float | None) -> None:
+        if x is not None and self.snap_on:        # магнит включён — линия под мышью встаёт туда же, куда встал бы курсор
+            t, caught = self._seek_snap(self.t_of(x))
+            if caught is not None:
+                x = self.x_of(t)
         if x != self._ghost_x:
             self._ghost_x = x
             self.hoverTime.emit(None if x is None else self.t_of(x))
