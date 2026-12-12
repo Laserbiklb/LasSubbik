@@ -1352,7 +1352,8 @@ class Timeline(QWidget):
                     extra = tuple(k["t"] for k in c.keys) if c.keys else None
                 clips.append((c.id, c.start, c.duration, c.name, extra))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
-        return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker, self.selected_key,
+        # выделение сюда не входит: выбранные клипы дорисовываются поверх готовой картинки (см. _paint)
+        return (w, h, ratio, self.pps, self.scroll, self.vscroll, self.selected_marker,
                 tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
 
     def paintEvent(self, e) -> None:
@@ -1376,7 +1377,8 @@ class Timeline(QWidget):
         w, h = self.width(), self.height()
         ratio = self.devicePixelRatioF()
         key = self._static_key(w, h, ratio)
-        if key != getattr(self, "_static_for", None) or getattr(self, "_static", None) is None:
+        fresh = key != getattr(self, "_base_for", None) or getattr(self, "_base", None) is None
+        if fresh:
             self._notice_clips()
             pixmap = QPixmap(max(1, int(w * ratio)), max(1, int(h * ratio)))
             pixmap.setDevicePixelRatio(ratio)
@@ -1384,7 +1386,22 @@ class Timeline(QWidget):
             painter.setFont(self.font())
             self._paint_static(painter, w, h)
             painter.end()
-            self._static, self._static_for = pixmap, key
+            self._base, self._base_for = pixmap, key
+        # Выделение — отдельным слоем: щелчок по клипу не перерисовывает весь таймлайн, а копирует готовую картинку
+        # и дорисовывает на ней только выбранные клипы. На широком мониторе это в разы быстрее.
+        chosen = (tuple(self.group()), self.selected_key)
+        if fresh or chosen != getattr(self, "_static_for", None) or getattr(self, "_static", None) is None:
+            if not chosen[0] and not chosen[1]:
+                self._static = self._base
+            else:
+                pixmap = self._base.copy()
+                pixmap.setDevicePixelRatio(ratio)
+                painter = QPainter(pixmap)
+                painter.setFont(self.font())
+                self._paint_selected(painter, w, h)
+                painter.end()
+                self._static = pixmap
+            self._static_for = chosen
         p = QPainter(self)
         p.drawPixmap(0, 0, self._static)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1396,6 +1413,97 @@ class Timeline(QWidget):
         if self.x_of(self.playhead) < HEADER_W + 8 or (self._ghost_x is not None and self._ghost_x < HEADER_W + 2):
             self._draw_corner(p)                # линия у самого края не должна залезать на угол с кнопками
 
+    _KINDS = None
+
+    def _draw_clip(self, p: QPainter, ti: int, track, clip, selected: bool, w: int, h: int, fm, key_grid) -> None:
+        """Один клип на таймлайне: плашка, кадры или волна, ромбики ключей и подпись."""
+        if Timeline._KINDS is None:
+            Timeline._KINDS = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL), "masks": (C_MASK, C_MASK_SEL),
+                               "draw": (C_DRAW, C_DRAW_SEL), "images": (C_IMG, C_IMG_SEL)}
+        kinds = Timeline._KINDS
+        sel_pen = QPen(QColor("#dfe9ff"), 1.5)
+        text_pen = QColor("#f1f4fb")
+        rect = self.clip_rect(ti, clip)
+        normal, bright = kinds.get(track.kind, (C_CLIP, C_CLIP_SEL))
+        p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
+        p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
+        p.setBrush(bright if selected else normal)
+        p.drawRoundedRect(rect, 5, 5)
+        if track.kind == "masks" and rect.width() > 14:
+            # все маски одного цвета (как их дорожка); чем закрывает — цветная полоска слева, как точка в списке масок
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(FILL_COLORS.get(getattr(clip, "fill", ""), "#888888")).lighter(125))
+            p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 3, 4, rect.height() - 6), 2, 2)
+        if track.kind == "video":
+            self._draw_thumbs(p, clip, rect, w, bright if selected else normal)
+        if track.kind == "audio":
+            self._draw_wave(p, clip, rect, w)
+            return
+        keyed = track.kind in ("masks", "subs", "images") and bool(clip.keys)
+        if keyed:                            # ключевые кадры — ромбики на своей полоске внизу клипа
+            p.save()
+            p.setClipRect(rect.adjusted(0, 0, 0, 0).intersected(QRectF(HEADER_W, 0, w - HEADER_W, h)))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 70))
+            p.drawRoundedRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP), 5, 5)
+            p.drawRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP / 2))
+            p.restore()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#ffffff"))
+            drawn = -1e9
+            chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
+            for key in clip.keys:
+                kx, ky = self.x_of(self.key_ms(clip, key, key_grid)), rect.bottom() - KEY_STRIP / 2
+                if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
+                    p.setBrush(QColor("#ffd24a"))
+                    p.setPen(QPen(QColor("#1b1b20"), 1.2))
+                    p.drawPolygon(QPolygonF([QPointF(kx, ky - 5), QPointF(kx + 5, ky), QPointF(kx, ky + 5), QPointF(kx - 5, ky)]))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor("#ffffff"))
+                    continue
+                if kx - drawn < 6:              # ключи на каждом кадре (форма от нейросети) сливаются в полосу
+                    continue
+                drawn = kx
+                if rect.left() - 3 <= kx <= rect.right() + 3:
+                    p.drawPolygon(QPolygonF([QPointF(kx, ky - 3.5), QPointF(kx + 3.5, ky), QPointF(kx, ky + 3.5), QPointF(kx - 3.5, ky)]))
+        text_room = rect.height() - (KEY_STRIP if keyed else 0)
+        if rect.width() > 30 and text_room >= fm.height() - 3:   # низкая дорожка: ромбики важнее, подпись — в подсказке
+            p.setPen(text_pen)
+            text_rect = rect.adjusted(12 if track.kind == "masks" else 8, 0, -6, -(KEY_STRIP if keyed else 0))
+            left_visible = max(text_rect.left(), HEADER_W + 6.0)
+            text_rect.setLeft(min(left_visible, text_rect.right()))
+            name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name   # прицеплен к трекеру
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       fm.elidedText(name, Qt.TextElideMode.ElideRight, int(text_rect.width())))
+
+    def _paint_selected(self, p: QPainter, w: int, h: int) -> None:
+        """Выбранные клипы (и клип с выбранным ключом) — поверх готовой картинки таймлайна."""
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipRect(HEADER_W, RULER_H + 1, w - HEADER_W, h - RULER_H - 1)      # линейку и названия дорожек не задеваем
+        fm = QFontMetrics(p.font())
+        from .project import FrameGrid
+        key_grid = FrameGrid(self.project.fps)
+        ids = set(self.group())
+        keyed = self.selected_key[0] if self.selected_key else None
+        rects = []
+        for ti, track in enumerate(self.project.tracks):
+            for clip in track.clips:
+                if clip.id not in ids and clip.id != keyed:
+                    continue
+                if self.x_of(clip.end) < HEADER_W or self.x_of(clip.start) > w:
+                    continue
+                self._draw_clip(p, ti, track, clip, clip.id in ids, w, h, fm, key_grid)
+                rects.append(self.clip_rect(ti, clip))
+        p.setOpacity(1.0)
+        line = QColor(C_MARKER)
+        line.setAlpha(70)
+        p.setPen(QPen(line, 1))
+        for m in self.project.markers:               # линии меток идут поверх клипов — возвращаем их на перерисованные
+            mx = self.x_of(m)
+            for rect in rects:
+                if rect.left() - 1 <= mx <= rect.right() + 1:
+                    p.drawLine(QPointF(mx, rect.top() - 1), QPointF(mx, rect.bottom() + 1))
+
     def _paint_static(self, p: QPainter, w: int, h: int) -> None:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(QRectF(0, 0, w, h), C_BG)
@@ -1406,70 +1514,13 @@ class Timeline(QWidget):
 
         p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
         fm = QFontMetrics(p.font())
-        selected_ids = set(self.group())
-        kinds = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL), "masks": (C_MASK, C_MASK_SEL),
-                 "draw": (C_DRAW, C_DRAW_SEL), "images": (C_IMG, C_IMG_SEL)}
-        sel_pen = QPen(QColor("#dfe9ff"), 1.5)
         from .project import FrameGrid
         key_grid = FrameGrid(self.project.fps)
-        text_pen = QColor("#f1f4fb")
         for ti, track in enumerate(self.project.tracks):
             for clip in track.clips:
                 if self.x_of(clip.end) < HEADER_W or self.x_of(clip.start) > w:
                     continue                         # клип за краем окна — не считаем и не рисуем
-                rect = self.clip_rect(ti, clip)
-                selected = clip.id in selected_ids
-                normal, bright = kinds.get(track.kind, (C_CLIP, C_CLIP_SEL))
-                p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
-                p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
-                p.setBrush(bright if selected else normal)
-                p.drawRoundedRect(rect, 5, 5)
-                if track.kind == "masks" and rect.width() > 14:
-                    # все маски одного цвета (как их дорожка); чем закрывает — цветная полоска слева, как точка в списке масок
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(FILL_COLORS.get(getattr(clip, "fill", ""), "#888888")).lighter(125))
-                    p.drawRoundedRect(QRectF(rect.left() + 3, rect.top() + 3, 4, rect.height() - 6), 2, 2)
-                if track.kind == "video":
-                    self._draw_thumbs(p, clip, rect, w, bright if selected else normal)
-                if track.kind == "audio":
-                    self._draw_wave(p, clip, rect, w)
-                    continue
-                keyed = track.kind in ("masks", "subs", "images") and bool(clip.keys)
-                if keyed:                            # ключевые кадры — ромбики на своей полоске внизу клипа
-                    p.save()
-                    p.setClipRect(rect.adjusted(0, 0, 0, 0).intersected(QRectF(HEADER_W, 0, w - HEADER_W, h)))
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(0, 0, 0, 70))
-                    p.drawRoundedRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP), 5, 5)
-                    p.drawRect(QRectF(rect.left(), rect.bottom() - KEY_STRIP, rect.width(), KEY_STRIP / 2))
-                    p.restore()
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor("#ffffff"))
-                    drawn = -1e9
-                    chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
-                    for key in clip.keys:
-                        kx, ky = self.x_of(self.key_ms(clip, key, key_grid)), rect.bottom() - KEY_STRIP / 2
-                        if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
-                            p.setBrush(QColor("#ffd24a"))
-                            p.setPen(QPen(QColor("#1b1b20"), 1.2))
-                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 5), QPointF(kx + 5, ky), QPointF(kx, ky + 5), QPointF(kx - 5, ky)]))
-                            p.setPen(Qt.PenStyle.NoPen)
-                            p.setBrush(QColor("#ffffff"))
-                            continue
-                        if kx - drawn < 6:              # ключи на каждом кадре (форма от нейросети) сливаются в полосу
-                            continue
-                        drawn = kx
-                        if rect.left() - 3 <= kx <= rect.right() + 3:
-                            p.drawPolygon(QPolygonF([QPointF(kx, ky - 3.5), QPointF(kx + 3.5, ky), QPointF(kx, ky + 3.5), QPointF(kx - 3.5, ky)]))
-                text_room = rect.height() - (KEY_STRIP if keyed else 0)
-                if rect.width() > 30 and text_room >= fm.height() - 3:   # низкая дорожка: ромбики важнее, подпись — в подсказке
-                    p.setPen(text_pen)
-                    text_rect = rect.adjusted(12 if track.kind == "masks" else 8, 0, -6, -(KEY_STRIP if keyed else 0))
-                    left_visible = max(text_rect.left(), HEADER_W + 6.0)
-                    text_rect.setLeft(min(left_visible, text_rect.right()))
-                    name = ("⌖ " if getattr(clip, "attach", None) else "") + clip.name   # прицеплен к трекеру
-                    p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                               fm.elidedText(name, Qt.TextElideMode.ElideRight, int(text_rect.width())))
+                self._draw_clip(p, ti, track, clip, False, w, h, fm, key_grid)
 
         p.setOpacity(1.0)
         # линейка

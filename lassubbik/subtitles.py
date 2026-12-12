@@ -241,6 +241,79 @@ def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor)
     return QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy(), rect
 
 
+def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
+    """Силуэт букв вместе с обводкой — картинкой в точках экрана: (место, покрытие с обводкой, покрытие самих букв).
+
+    Обводку и тень Qt рисует «честной» линией вокруг каждой буквы — на большом окне и в 4K это десятки миллисекунд
+    на одну надпись. Здесь то же самое считается по картинке: буквы заливаются один раз, а обводка — это все точки
+    не дальше её толщины от буквы (расстояние считает OpenCV). Форма та же — круглые углы, — а выходит в разы быстрее.
+    None — считать так нельзя (перспектива, растянутые буквы, экран с масштабом): тогда рисуем по-старому."""
+    device = p.device()
+    if device is None or device.devicePixelRatioF() != 1.0:
+        return None
+    t = p.combinedTransform()
+    if not t.isAffine() or abs(t.m11() - t.m22()) > 1e-6 or abs(t.m12() + t.m21()) > 1e-6:
+        return None                             # обводка должна тянуться вместе с буквами — это умеет только линия
+    k = math.hypot(t.m11(), t.m12())
+    r = outline * k
+    if r < 0.75 or r > 160:
+        return None
+    try:
+        import cv2
+    except Exception:
+        return None
+    pad = int(math.ceil(r)) + 3
+    rect = t.mapRect(path.boundingRect()).toAlignedRect().adjusted(-pad, -pad, pad, pad)
+    rect = rect.intersected(QRectF(0, 0, device.width(), device.height()).toAlignedRect().adjusted(-pad, -pad, pad, pad))
+    w, h = rect.width(), rect.height()
+    if w < 2 or h < 2 or w * h > 40_000_000:
+        return None
+    mask = QImage(w, h, QImage.Format.Format_Grayscale8)
+    mask.fill(0)
+    q = QPainter(mask)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing)
+    q.translate(-rect.left(), -rect.top())
+    q.setTransform(t, True)
+    q.fillPath(path, QColor("#ffffff"))
+    q.end()
+    cover = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, :w]
+    far = cv2.distanceTransform((cover < 128).astype(np.uint8), cv2.DIST_L2, 5)     # расстояние до ближайшей буквы
+    cover = cover.astype(np.float32) / 255.0
+    edge = np.maximum(np.clip(r + 1.0 - far, 0.0, 1.0), cover)
+    return rect, edge, cover
+
+
+def _tinted(alpha: np.ndarray, color: QColor, brush: QBrush | None = None, rect=None, t=None, area: QRectF | None = None) -> QImage:
+    """Картинка «цвет × покрытие»: сплошной цвет или кисть-градиент (ей нужны место картинки и преобразование)."""
+    h, w = alpha.shape
+    if brush is not None:
+        image = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        q = QPainter(image)
+        q.translate(-rect.left(), -rect.top())
+        q.setTransform(t, True)
+        q.fillRect(area, brush)
+        q.end()
+        px = np.frombuffer(image.bits(), dtype=np.uint8).reshape(h, image.bytesPerLine())[:, : w * 4].reshape(h, w, 4)
+        px[:] = (px * alpha[..., None] + 0.5).astype(np.uint8)
+        return image
+    alpha = alpha * color.alphaF()
+    out = np.empty((h, w, 4), dtype=np.uint8)
+    out[..., 0] = color.blue() * alpha + 0.5
+    out[..., 1] = color.green() * alpha + 0.5
+    out[..., 2] = color.red() * alpha + 0.5
+    out[..., 3] = 255 * alpha + 0.5
+    return QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+
+
+def _stamp(p: QPainter, image: QImage, x: float, y: float) -> None:
+    """Кладёт картинку, посчитанную в точках экрана, как есть — мимо поворота и масштаба художника."""
+    p.save()
+    p.resetTransform()
+    p.drawImage(QPointF(x, y), image)
+    p.restore()
+
+
 CORNER_INSET = 34      # отступ водяного знака от краёв кадра (в размерах для высоты 1080)
 
 
@@ -1045,6 +1118,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         pen.setBrush(gradient_brush(path.boundingRect().adjusted(-outline, -outline, outline, outline),
                                     style["outline_color"], style.get("outline_grad_color", "#ffffff"),
                                     style.get("outline_grad_angle", 90)))
+    edge = _edge_mask(p, path, outline) if outline > 0 else None       # буквы с обводкой — картинкой (быстро)
     blur = style.get("shadow_blur", 0) * scale
     if style["shadow"] and (style["shadow_offset"] > 0 or blur > 0):
         offset = style["shadow_offset"] * scale
@@ -1057,6 +1131,10 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             shadow_image, shadow_rect = _soft_shadow(path, blur, outline, shadow)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(shadow_rect, shadow_image)
+        elif edge is not None:                       # чёткая тень — тот же силуэт, сдвинутый и закрашенный
+            t = p.combinedTransform()
+            _stamp(p, _tinted(edge[1], shadow), edge[0].left() + (t.m11() + t.m21()) * offset,
+                   edge[0].top() + (t.m12() + t.m22()) * offset)       # сдвиг тени — в точках экрана
         else:
             # тень одним куском: обводка и буквы вместе, чтобы полупрозрачная тень не темнела там, где они перекрываются
             parts = [path]
@@ -1076,7 +1154,17 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
                                     style.get("grad_angle", 90))
         if second.alpha() < fill.alpha():
             fill = second                                     # для решения «обводка только снаружи» важна самая прозрачная точка
-    if outline > 0:
+    if outline > 0 and edge is not None:
+        rect, around, cover = edge
+        # буквы полупрозрачные — обводка только снаружи, иначе её внутренняя половина просвечивала бы сквозь буквы
+        coat = around * (1.0 - cover) if fill.alpha() < 255 else around
+        if style.get("outline_grad_on"):
+            image = _tinted(coat, QColor(), pen.brush(), rect, p.combinedTransform(),
+                            path.boundingRect().adjusted(-outline * 2, -outline * 2, outline * 2, outline * 2))
+        else:
+            image = _tinted(coat, qcolor(style["outline_color"]))
+        _stamp(p, image, rect.left(), rect.top())
+    elif outline > 0:
         if fill.alpha() < 255:
             # буквы полупрозрачные: обводка только снаружи, иначе её внутренняя половина просвечивала бы сквозь буквы
             p.save()
