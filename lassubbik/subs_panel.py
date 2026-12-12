@@ -307,6 +307,7 @@ class SubsPanel(QWidget):
         # всё содержимое лежит в прокручиваемой области: если окно низкое, появляется полоса прокрутки,
         # а поля не сплющиваются и не наезжают друг на друга
         scroll = FitScroll(self)
+        self.scroll = scroll
         body = QWidget()
         scroll.setWidget(body)
         outer = QVBoxLayout(self)
@@ -777,7 +778,19 @@ class SubsPanel(QWidget):
         """Список не выше своих строк: при паре реплик под ним не висит пустое поле. Ручка задаёт наибольшую высоту."""
         rows = sum(self.table.rowHeight(r) for r in range(min(self.table.rowCount(), 60)))
         content = rows + 2 * self.table.frameWidth() + 4
-        self.table.setFixedHeight(max(64, min(self.settings.list_height, content)))
+        want = max(64, min(self.settings.list_height, content))
+        # в коротком виде панель не должна прокручиваться из-за пары лишних точек: уступает список, у него своя прокрутка
+        if not getattr(self, "full", True) and hasattr(self, "more_btn") and self.scroll.viewport().height() > 100:
+            body = self.scroll.widget()
+            others = body.layout().minimumSize().height() - self.table.height()
+            room = self.scroll.viewport().height() - others
+            want = max(64, min(want, room))
+        if want != self.table.height():
+            self.table.setFixedHeight(want)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_list()
 
     # ---------- шрифт: примерка прямо на видео, пока листаешь список ----------
     def _font_hovered(self, index: int) -> None:
@@ -944,8 +957,10 @@ class SubsPanel(QWidget):
             grid.setRowMinimumHeight(r, 28 if full else 0)
         grid.setVerticalSpacing(6 if full else 0)
         for r in (*range(self.BASIC_ROWS), self.place_row):
-            grid.setRowMinimumHeight(r, 28 if full else 34)
-        grid.setRowMinimumHeight(self.place_row, 0 if full else 34)
+            grid.setRowMinimumHeight(r, 28 if full else 30)
+        grid.setRowMinimumHeight(self.place_row, 0 if full else 30)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._fit_list)         # вид сменился — список заново подстраивается под место
 
     def _update_summaries(self, s: dict) -> None:
         """Краткая сводка в заголовке свёрнутого раздела: что там сейчас выставлено."""
