@@ -161,7 +161,9 @@ class MainWindow(QMainWindow):
         self.start.recoverChosen.connect(self._recovery_answer)
         self._recovery_data: dict | None = None
         self._autosave = QTimer(self)
-        self._autosave.setInterval(120_000)      # раз в две минуты
+        self._autosave.setInterval(self.settings.autosave_min * 60_000)      # как часто — в «Настройках»
+        from . import chunks as _chunks
+        _chunks.CACHE_LIMIT = self.settings.cache_gb * 2**30
         self._autosave.timeout.connect(self.autosave)
         self._autosave.start()
         self.view.zoomChanged.connect(lambda z: self.statusBar().showMessage(
@@ -968,6 +970,13 @@ class MainWindow(QMainWindow):
             if hasattr(edit, "spell"):
                 edit.spell.rehighlight()
 
+    def _spell_words_changed(self) -> None:
+        """Словарь поменяли в «Настройках»: проверка на лету сразу учитывает."""
+        from . import rich_edit
+        rich_edit.SPELL_IGNORE = set(self.settings.spell_ignore)
+        self.live_spell.ignore = set(self.settings.spell_ignore)
+        self._spell_updated()
+
     def _spell_ignore_word(self, word: str) -> None:
         """«Это не ошибка — запомнить слово»: больше не подчёркивается нигде."""
         from . import rich_edit
@@ -1704,6 +1713,8 @@ class MainWindow(QMainWindow):
         import threading
 
         from . import updater
+        if not manual and not self.settings.auto_update:     # автоматическая проверка выключена в «Настройках»
+            return
 
         def work() -> None:
             try:
@@ -1743,10 +1754,10 @@ class MainWindow(QMainWindow):
         self._notify(f"{APP_NAME}: вышла версия {version}", "Щёлкните, чтобы посмотреть, что нового, и обновиться.",
                      self._open_update)
 
-    def _notify(self, title: str, text: str, on_click=None, error: bool = False) -> None:
+    def _notify(self, title: str, text: str, on_click=None, error: bool = False, force: bool = False) -> None:
         """Уведомление Windows; щелчок по нему — on_click (по умолчанию просто показать окно программы)."""
         from PySide6.QtWidgets import QSystemTrayIcon
-        if not QSystemTrayIcon.isSystemTrayAvailable():
+        if not QSystemTrayIcon.isSystemTrayAvailable() or not (self.settings.notify_on or force):
             return
         if getattr(self, "_tray", None) is None:
             self._tray = QSystemTrayIcon(QApplication.windowIcon(), self)

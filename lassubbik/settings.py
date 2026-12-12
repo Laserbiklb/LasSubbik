@@ -36,6 +36,10 @@ class Settings:
         self.show_ass_tags = True             # режим ASS: теги видны в поле правки текста
         self.spell_ignore: list[str] = []     # слова, которые проверка текста не считает ошибками (имена, сленг)
         self.toast_pos = "br"                  # где сообщения внутри окна: br, bl, tr, tl — углы, c — посередине
+        self.notify_on = True                  # уведомления Windows, когда долгая задача закончилась, а окно не на виду
+        self.auto_update = True                # проверять обновления при запуске и раз в час
+        self.autosave_min = 2                  # раз во сколько минут откладывать несохранённую работу на случай сбоя
+        self.cache_gb = 12                     # сколько места на диске можно занять заготовками фонового рендера
         self.show_source = True                # в списке субтитров под переводом серым — английский оригинал
         self.hotkeys: dict[str, list[str]] = {}   # горячие клавиши, которые человек поменял (код команды → клавиши)
         self.touchpad = False                  # таймлайн под тачпад: вверх-вниз — дорожки, вбок — время
@@ -88,6 +92,10 @@ class Settings:
             self.always_save = bool(data.get("always_save", False))
             self.touchpad = bool(data.get("touchpad", False))
             self.show_source = bool(data.get("show_source", True))
+            self.notify_on = bool(data.get("notify_on", True))
+            self.auto_update = bool(data.get("auto_update", True))
+            self.autosave_min = data.get("autosave_min") if data.get("autosave_min") in (1, 2, 5, 30, 60) else 2
+            self.cache_gb = data.get("cache_gb") if data.get("cache_gb") in (5, 12, 30) else 12
             hot = data.get("hotkeys", {})
             self.hotkeys = {str(k): [str(x) for x in v][:2] for k, v in hot.items() if isinstance(v, list)} \
                 if isinstance(hot, dict) else {}
@@ -104,7 +112,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "touchpad": self.touchpad, "hotkeys": self.hotkeys, "show_source": self.show_source, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "touchpad": self.touchpad, "hotkeys": self.hotkeys, "show_source": self.show_source, "notify_on": self.notify_on, "auto_update": self.auto_update, "autosave_min": self.autosave_min, "cache_gb": self.cache_gb, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)

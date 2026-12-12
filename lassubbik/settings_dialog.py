@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import os
+import threading
+
 from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
@@ -94,6 +97,7 @@ class SettingsDialog(QDialog):
     """Создаётся один раз и живёт вместе с окном: блок «Модели и ускорение» обновляется и когда окно закрыто."""
 
     projectChanged = Signal()
+    _disk_done = Signal(dict)                # размеры служебных папок посчитаны (считаем в стороне)
 
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -101,6 +105,7 @@ class SettingsDialog(QDialog):
         self.settings = window.settings
         self.setWindowTitle("Настройки")
         self.resize(920, 640)
+        self._disk_done.connect(self._show_disk)
         grid = QHBoxLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(0)
@@ -120,6 +125,8 @@ class SettingsDialog(QDialog):
         self._group("Программа · для всех проектов")
         self._add("general", "Общее", self._page_general())
         self._add("keys", "Горячие клавиши", self._page_keys())
+        self._add("spell", "Словарь проверки", self._page_spell())
+        self._add("disk", "Место на диске", self._page_disk())
         self._add("translate", "Перевод и автосубтитры", self._page_translate())
         self._add("models", "Модели и ускорение", self._page_models())
         self._add("help", "Помощь", self._page_help())
@@ -180,6 +187,10 @@ class SettingsDialog(QDialog):
             self.keys_editor.reload()
         if key == "project":
             self._sync_project()
+        if key == "disk":
+            self._count_disk()
+        if key == "spell":
+            self._show_words()
 
     def open_at(self, section: str | None = None) -> None:
         """Показать окно (section — сразу на нужном разделе)."""
@@ -215,6 +226,12 @@ class SettingsDialog(QDialog):
         for key, text in places.items():
             self.toast_box.addItem(text, key)
         self.toast_box.activated.connect(lambda _i: w._set_toast_pos(self.toast_box.currentData()))
+        self.sw_notify = self._switch(self.settings.notify_on, lambda on: self._set("notify_on", on))
+        self.autosave_box = QComboBox()
+        for minutes in (1, 2, 5, 30, 60):
+            self.autosave_box.addItem("раз в минуту" if minutes == 1 else "раз в час" if minutes == 60 else f"раз в {minutes} мин",
+                                      minutes)
+        self.autosave_box.activated.connect(lambda _i: self._autosave_chosen())
         return self._page(
             "Общее", "Как ведёт себя программа. Действует на все проекты.",
             card(row("Сохранять без вопроса", "При закрытии программы или открытии другого проекта изменения "
@@ -223,7 +240,140 @@ class SettingsDialog(QDialog):
                                        "остаётся их склеить.", self.sw_bg),
                  row("Тачпад", "Свайп вверх-вниз листает дорожки, влево-вправо — время. Колесо мыши тогда листает "
                                "только дорожки, время — Shift+колесо.", self.sw_pad),
-                 row("Где показывать сообщения", "Короткие сообщения внутри окна: углы или середина.", self.toast_box)))
+                 row("Где показывать сообщения", "Короткие сообщения внутри окна: углы или середина.", self.toast_box)),
+            card(row("Уведомления Windows", "Сообщать, когда долгая задача закончилась или не получилась, а окно "
+                                            "LasSubbik свёрнуто или закрыто другим окном.", self.sw_notify),
+                 row("Проверить", "Показать пробное уведомление.",
+                     button("Показать", lambda: w._notify("LasSubbik", "Так выглядит уведомление о готовой задаче.",
+                                                          force=True)))),
+            card(row("Автосохранение", "Как часто откладывать несохранённую работу на случай сбоя или отключения света. "
+                                       "Сам файл проекта при этом не меняется.", self.autosave_box)))
+
+    def _autosave_chosen(self) -> None:
+        self._set("autosave_min", self.autosave_box.currentData())
+        self.win._autosave.setInterval(self.settings.autosave_min * 60_000)
+
+    # ---------- словарь проверки ----------
+    def _page_spell(self) -> QWidget:
+        from PySide6.QtWidgets import QListWidget
+        self.words = QListWidget()
+        self.words.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.words.setMinimumHeight(260)
+        self.words_note = QLabel("")
+        self.words_note.setObjectName("progressDetail")
+        self.word_new = QLineEdit()
+        self.word_new.setPlaceholderText("Новое слово")
+        self.word_new.returnPressed.connect(self._add_word)
+        line = QWidget()
+        lay = QHBoxLayout(line)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.word_new, 1)
+        lay.addWidget(button("Добавить", self._add_word))
+        lay.addWidget(button("Убрать выбранные", self._remove_words))
+        return self._page("Словарь проверки",
+                          "Слова, которые проверка текста не считает ошибками: имена, сленг, названия. Сюда попадает "
+                          "всё, что вы отметили «это не ошибка».",
+                          self.words, line, self.words_note)
+
+    def _show_words(self) -> None:
+        self.words.clear()
+        self.words.addItems(sorted(self.settings.spell_ignore))
+        count = len(self.settings.spell_ignore)
+        self.words_note.setText(f"Слов в словаре: {count}." if count else "Словарь пуст.")
+
+    def _save_words(self, words) -> None:
+        self.settings.spell_ignore = sorted({w.strip().lower() for w in words if w.strip()})
+        self.settings.save()
+        self.win._spell_words_changed()
+        self._show_words()
+
+    def _add_word(self) -> None:
+        word = self.word_new.text().strip()
+        if word:
+            self.word_new.clear()
+            self._save_words(list(self.settings.spell_ignore) + [word])
+
+    def _remove_words(self) -> None:
+        gone = {item.text() for item in self.words.selectedItems()}
+        if gone:
+            self._save_words([w for w in self.settings.spell_ignore if w not in gone])
+
+    # ---------- место на диске ----------
+    def _disk_parts(self) -> list:
+        from . import audio, chunks, prep_cache, proxy
+        return [("render", "Заготовки рендера", "Готовые куски ролика от фонового рендера: кнопке «Рендер» остаётся их "
+                                               "склеить. Без них первый рендер пройдёт целиком.", [chunks.CACHE_DIR, prep_cache.ROOT]),
+                ("proxy", "Видео для просмотра", "Облегчённые копии тяжёлых роликов, чтобы окно просмотра не тормозило. "
+                                                 "Создаются заново при открытии проекта.", [proxy.PROXY_DIR]),
+                ("audio", "Звук", "Распакованный звук роликов для таймлайна и просмотра. Создаётся заново при открытии "
+                                  "проекта.", [audio.CACHE_DIR])]
+
+    def _page_disk(self) -> QWidget:
+        self.disk_sizes: dict[str, QLabel] = {}
+        rows = []
+        for key, title, hint, _dirs in self._disk_parts():
+            size = QLabel("…")
+            size.setObjectName("panelCount")
+            self.disk_sizes[key] = size
+            rows.append(row(title, hint, size, button("Очистить", lambda _=False, k=key: self._clear_disk(k))))
+        self.limit_box = QComboBox()
+        for gb in (5, 12, 30):
+            self.limit_box.addItem(f"до {gb} ГБ", gb)
+        self.limit_box.activated.connect(lambda _i: self._limit_chosen())
+        self.disk_note = QLabel("")
+        self.disk_note.setObjectName("progressDetail")
+        self.disk_note.setWordWrap(True)
+        return self._page("Место на диске",
+                          "Служебные файлы, которые программа создаёт сама, чтобы работать быстрее. Их можно удалить — "
+                          "проекты, настройки и скачанные модели не пострадают.",
+                          card(*rows),
+                          card(row("Сколько места можно занять заготовками рендера",
+                                   "Когда места больше — самые давние заготовки удаляются сами.", self.limit_box)),
+                          self.disk_note)
+
+    def _limit_chosen(self) -> None:
+        from . import chunks
+        self._set("cache_gb", self.limit_box.currentData())
+        chunks.CACHE_LIMIT = self.settings.cache_gb * 2**30
+        threading.Thread(target=lambda: (chunks.trim_cache(), self._disk_done.emit(self._measure())), daemon=True).start()
+
+    def _measure(self) -> dict:
+        from .models_box import folder_size
+        return {key: sum(folder_size(d) for d in dirs if os.path.isdir(d)) for key, _t, _h, dirs in self._disk_parts()}
+
+    def _count_disk(self) -> None:
+        threading.Thread(target=lambda: self._disk_done.emit(self._measure()), daemon=True).start()
+
+    def _show_disk(self, sizes: dict) -> None:
+        from .models import fmt_size
+        for key, label in self.disk_sizes.items():
+            label.setText(fmt_size(sizes.get(key, 0)) if sizes.get(key) else "пусто")
+
+    def _clear_disk(self, key: str) -> None:
+        """Удаляет служебные файлы. Занятые прямо сейчас (открытый ролик) Windows удалить не даст — они останутся."""
+        import shutil
+        w = self.win
+        if w.tasks.busy:
+            w.toast("Сейчас идёт задача — очистить можно, когда она закончится.")
+            return
+        w.bg.stop()                              # фоновый рендер как раз пишет в эти папки
+        dirs = next(d for k, _t, _h, d in self._disk_parts() if k == key)
+
+        def work() -> None:
+            for folder in dirs:
+                if not os.path.isdir(folder):
+                    continue
+                for name in os.listdir(folder):
+                    path = os.path.join(folder, name)
+                    try:
+                        shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+                    except OSError:
+                        pass                     # файл занят открытым проектом — пропускаем
+            self._disk_done.emit(self._measure())
+        self.disk_sizes[key].setText("…")
+        self.disk_note.setText("Если что-то осталось — эти файлы заняты открытым проектом. Они освободятся, "
+                               "когда проект будет закрыт.")
+        threading.Thread(target=work, daemon=True).start()
 
     def _touchpad(self, on: bool) -> None:
         self._set("touchpad", on)
@@ -299,15 +449,19 @@ class SettingsDialog(QDialog):
                           self.models_box)
 
     def _page_help(self) -> QWidget:
+        from . import __version__
         w = self.win
+        self.sw_update = self._switch(self.settings.auto_update, lambda on: self._set("auto_update", on))
         return self._page(
             "Помощь", "Если что-то сломалось или работает не так.",
             card(row("Отчёт о неполадке", "Журналы, настройки и сведения о компьютере в одном файле — его можно "
                                           "просто отправить. Ключи туда не попадают.", button("Собрать…", w.make_report)),
                  row("Что программа знает о компьютере", "Видеокарта, процессор и что из этого программа выбрала.",
                      button("Показать", w.show_hardware)),
-                 row("Обновления", "Программа и так проверяет их при запуске и раз в час.",
+                 row("Обновления", f"Установлена версия {__version__}.",
                      button("Проверить", lambda: w.check_updates(manual=True))),
+                 row("Проверять обновления автоматически", "При запуске и раз в час. Выключено — только кнопкой "
+                                                          "«Проверить».", self.sw_update),
                  row("Что нового", "История версий.", button("Открыть", w.show_history)),
                  row("Список клавиш", "Все горячие клавиши такими, какие они сейчас.", button("Показать", w.show_keys))))
 
@@ -341,7 +495,10 @@ class SettingsDialog(QDialog):
     def _sync(self) -> None:
         """Перед показом: значения могли поменяться в других местах программы."""
         s = self.settings
-        for sw, on in ((self.sw_save, s.always_save), (self.sw_pad, s.touchpad), (self.sw_bg, s.bg_render)):
+        self.autosave_box.setCurrentIndex(max(0, self.autosave_box.findData(s.autosave_min)))
+        self.limit_box.setCurrentIndex(max(0, self.limit_box.findData(s.cache_gb)))
+        for sw, on in ((self.sw_save, s.always_save), (self.sw_pad, s.touchpad), (self.sw_bg, s.bg_render),
+                       (self.sw_notify, s.notify_on), (self.sw_update, s.auto_update)):
             sw.blockSignals(True)
             sw.setChecked(on)
             sw.blockSignals(False)
