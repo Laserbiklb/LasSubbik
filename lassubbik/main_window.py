@@ -2105,6 +2105,11 @@ class MainWindow(QMainWindow):
         if focused is not None and focused is not self.view:
             focused.clearFocus()
         self.view.setFocus()
+        for item in self.sub_items + [self.wm_item]:      # режим перспективы (ручки на углах) тоже снимается
+            if item.persp_edit:
+                item._toggle_persp(False)
+        if getattr(self.ass_layer, "persp_id", None):
+            self.ass_layer.set_persp(None)
         if self.timeline.selected is not None or self.timeline.multi:
             self.timeline.select(None)
             self.timeline.update()
