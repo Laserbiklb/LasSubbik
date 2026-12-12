@@ -194,7 +194,8 @@ class RichDelegate(QStyledItemDelegate):
         doc = self._doc(index, opt)
         self._underline(doc, index.data(Qt.ItemDataRole.DisplayRole) or "")
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
-        colour = opt.palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text)
+        # в выделенной строке текст всегда белый: системный цвет выделенного текста на Windows бывает чёрным
+        colour = QColor("#ffffff") if selected else opt.palette.color(QPalette.ColorRole.Text)
         ctx = QAbstractTextDocumentLayout.PaintContext()
         ctx.palette.setColor(QPalette.ColorRole.Text, colour)
         src = self._src_doc(index, opt)
