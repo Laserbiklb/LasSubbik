@@ -1,4 +1,4 @@
-"""Блок «Модели и ускорение» в панели «Монтаж»: что скачано, сколько занимает, скачать или удалить.
+"""Блок «Модели и ускорение» в окне «Настройки»: что скачано, сколько занимает, скачать или удалить.
 
 Раньше нейросети и дополнения для видеокарты предлагались окнами в разных местах, а посмотреть, что лежит
 на диске, можно было только в папках программы. Теперь всё видно в одном месте.
@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -16,16 +15,58 @@ from . import gpu_runtime, torch_cuda
 from .models import ALIGN, ASR, LAMA, OCR, SAM2, SAM2V, VAD, VIT, fmt_size
 from .offline_mt import GEMMA, HY_BIG, HY_SMALL
 
-# (название, модели)
-GROUPS = (("Автосубтитры (Qwen3-ASR)", (ASR, ALIGN, VAD)),
-          ("Умная заливка (LaMa)", (LAMA,)),
-          ("Маска по объекту (SAM 2)", (SAM2,)),
-          ("Слежение по форме (SAM 2 видео)", (SAM2V,)),
-          ("Слежение за быстрым объектом (VitTrack)", (VIT,)),
-          ("Чтение текста (PP-OCR)", (OCR,)),
-          ("Перевод: Hy-MT2 1.8B", (HY_SMALL,)),
-          ("Перевод: Hy-MT2 7B", (HY_BIG,)),
-          ("Перевод: TranslateGemma 4B", (GEMMA,)))
+# (название, модели, ключ совета)
+GROUPS = (("Автосубтитры (Qwen3-ASR)", (ASR, ALIGN, VAD), "asr"),
+          ("Умная заливка (LaMa)", (LAMA,), "lama"),
+          ("Маска по объекту (SAM 2)", (SAM2,), "sam"),
+          ("Слежение по форме (SAM 2 видео)", (SAM2V,), "samv"),
+          ("Слежение за быстрым объектом (VitTrack)", (VIT,), "vit"),
+          ("Чтение текста (PP-OCR)", (OCR,), "ocr"),
+          ("Перевод: Hy-MT2 1.8B", (HY_SMALL,), "hy-small"),
+          ("Перевод: Hy-MT2 7B", (HY_BIG,), "hy-big"),
+          ("Перевод: TranslateGemma 4B", (GEMMA,), "gemma"))
+
+GOOD, SLOW, SKIP = "good", "slow", "skip"
+MARKS = {GOOD: ("★", "#8fe0b0"), SLOW: ("◔", "#d9a35b"), SKIP: ("✕", "#7c7c88")}
+
+
+def advice(key: str) -> tuple[str, str]:
+    """Стоит ли качать это на ЭТОТ компьютер: (оценка, одна строка почему). Оценка: GOOD, SLOW, SKIP или ""."""
+    from . import hardware, offline_mt
+    card = hardware.gpu_known() or {}
+    nvidia = bool(card) or gpu_runtime.cuda_possible()
+    vram = int(card.get("total", 0) or 0)                 # МБ; 0 — NVIDIA нет или драйвер ещё не ответил
+    any_card = nvidia or any(a.get("name") for a in hardware.adapters_known())
+    best = offline_mt.recommended()
+    if key == "asr":
+        return (GOOD, "с видеокартой NVIDIA распознаёт быстро") if nvidia else \
+            (SLOW, "без видеокарты NVIDIA — медленно; проще автосубтитры онлайн через Groq, они ничего не качают")
+    if key == "samv":
+        return (GOOD, "с видеокартой NVIDIA следит быстро") if nvidia else \
+            (SLOW, "без видеокарты NVIDIA — секунды на каждый кадр; обычное слежение работает и без неё")
+    if key == "lama":
+        return (GOOD, "маленькая; с видеокартой быстро, на процессоре — терпимо") if any_card else \
+            (SLOW, "без видеокарты считает процессор — на длинных масках долго")
+    if key in ("sam", "vit", "ocr"):
+        return GOOD, "маленькая, работает на любом компьютере"
+    if key == "hy-small":
+        return (GOOD, "лучший перевод без интернета для этого компьютера") if best == "hy-small" else \
+            ("", "запасной вариант: быстрее, но переводит проще, чем 7B")
+    if key == "hy-big":
+        if best == "hy-big":
+            return GOOD, "лучший перевод без интернета — видеокарта его тянет"
+        have = f"здесь {vram / 1024:.0f} ГБ" if vram else "такой здесь нет"
+        return SKIP, f"нужна видеокарта NVIDIA с памятью от 8 ГБ ({have}) — будет очень медленно"
+    if key == "gemma":
+        return "", "середина по качеству и скорости; ставьте, если перевод Hy-MT2 не нравится"
+    if key == "cuda":
+        return GOOD, "умная заливка и поиск надписей на видеокарте NVIDIA — в разы быстрее"
+    if key == "torch":
+        return GOOD, "автосубтитры и слежение по форме на видеокарте NVIDIA — в разы быстрее"
+    if key == "dml":
+        return (SKIP, "не нужно: для NVIDIA есть дополнение CUDA, оно быстрее") if nvidia else \
+            (GOOD, "умная заливка и поиск надписей на видеокарте AMD или Intel")
+    return "", ""
 
 
 def folder_size(path: str) -> int:
@@ -72,17 +113,22 @@ class ModelsBox(QWidget):
         col.setContentsMargins(12, 10, 12, 12)
         col.setSpacing(8)
         head = QGridLayout()
-        title = QLabel("Модели и ускорение")
-        title.setObjectName("sectionTitle")
-        self.total = QLabel()
-        self.total.setObjectName("panelCount")
-        head.addWidget(title, 0, 0)
-        head.addWidget(self.total, 0, 1, Qt.AlignmentFlag.AlignRight)
-        col.addLayout(head)
         self.device = QLabel()
         self.device.setObjectName("deviceChip")
         self.device.setWordWrap(True)
-        col.addWidget(self.device)
+        self.total = QLabel()
+        self.total.setObjectName("panelCount")
+        head.addWidget(self.device, 0, 0)
+        head.addWidget(self.total, 0, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        head.setColumnStretch(0, 1)
+        col.addLayout(head)
+        legend = QLabel("<span style='color:#8fe0b0'>★</span> стоит скачать на этот компьютер · "
+                        "<span style='color:#d9a35b'>◔</span> будет медленно · "
+                        "<span style='color:#7c7c88'>✕</span> этому компьютеру не подходит")
+        legend.setObjectName("progressDetail")
+        legend.setTextFormat(Qt.TextFormat.RichText)
+        legend.setWordWrap(True)
+        col.addWidget(legend)
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(10)
         self.grid.setVerticalSpacing(4)
@@ -102,7 +148,7 @@ class ModelsBox(QWidget):
             threading.Thread(target=self._count, daemon=True).start()
 
     def _count(self) -> None:
-        sizes = {spec.folder: folder_size(spec.dir) for _t, specs in GROUPS for spec in specs if os.path.isdir(spec.dir)}
+        sizes = {spec.folder: folder_size(spec.dir) for _t, specs, _k in GROUPS for spec in specs if os.path.isdir(spec.dir)}
         sizes.update({"addon:" + key: folder_size(path) for key, path in ADDON_DIRS.items() if os.path.isdir(path)})
         self._signal.done.emit(sizes)
 
@@ -117,7 +163,7 @@ class ModelsBox(QWidget):
             if item.widget():
                 item.widget().deleteLater()
         row = 0
-        for title, specs in GROUPS:
+        for title, specs, key in GROUPS:
             have = sum(self._sizes.get(s.folder, 0) for s in specs)
             ready = all(s.ready for s in specs)
             partial = not ready and any(os.path.isdir(s.dir) and os.listdir(s.dir) for s in specs)
@@ -126,7 +172,7 @@ class ModelsBox(QWidget):
             self._row(row, title, size, ready,
                       ("Удалить", lambda _=False, s=specs: self.removeRequested.emit("model", s)) if ready or partial else
                       ("Скачать", lambda _=False, s=specs: self.downloadRequested.emit(list(s))),
-                      dim=not ready)
+                      dim=not ready, note=advice(key))
             if partial:
                 self._button(row, 3, "Докачать", lambda _=False, s=specs: self.downloadRequested.emit(list(s)))
             row += 1
@@ -143,17 +189,24 @@ class ModelsBox(QWidget):
             size = fmt_size(have) if ready and have else ("" if ready else "≈ " + fmt_size(ADDON_SIZES[key]))
             self._row(row, title, size, ready,
                       ("Удалить", lambda _=False, k=key: self.removeRequested.emit("addon", k)) if ready else
-                      ("Скачать", lambda _=False, k=key: self.addonRequested.emit(k)), dim=not ready)
+                      ("Скачать", lambda _=False, k=key: self.addonRequested.emit(k)), dim=not ready, note=advice(key))
             row += 1
         total = sum(self._sizes.values())
         self.total.setText(f"на диске {fmt_size(total)}" if total else "")
         self.device.setText(self._device_text())
 
-    def _row(self, row: int, title: str, size: str, ready: bool, action: tuple, dim: bool) -> None:
-        name = QLabel(title)
+    def _row(self, row: int, title: str, size: str, ready: bool, action: tuple, dim: bool,
+             note: tuple[str, str] = ("", "")) -> None:
+        from html import escape
+        kind, why = note
+        mark, colour = MARKS.get(kind, ("", ""))
+        head = f"<span style='color:{colour}'>{mark}</span> " if mark else "<span style='color:transparent'>★</span> "
+        text = head + f"<span style='color:{'#8a8a97' if dim else '#ececf1'}'>{escape(title)}</span>"
+        if why:                                  # почему стоит или не стоит — мелкой строкой под названием
+            text += f"<br><span style='color:transparent'>★</span> <span style='color:{colour or '#7c7c88'}; font-size:8.5pt'>{escape(why)}</span>"
+        name = QLabel(text)
+        name.setTextFormat(Qt.TextFormat.RichText)
         name.setWordWrap(True)
-        if dim:
-            name.setObjectName("progressDetail")
         amount = QLabel(size)
         amount.setObjectName("panelCount")
         self.grid.addWidget(name, row, 0)
