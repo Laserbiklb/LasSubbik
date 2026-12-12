@@ -4130,6 +4130,7 @@ class MainWindow(QMainWindow):
                            on_done=lambda inner: QTimer.singleShot(0, lambda: self.open_project(inner, confirmed=True)))
             return
         self.transport.pause()
+        self._remember_view()                    # уходим из прежнего проекта — запоминаем, где в нём остановились
         if bundle.install_fonts(path, FONTS_DIR):    # шрифты, приехавшие с проектом, — до того как рисовать текст
             load_installed()
         backup = self.project.snapshot()
@@ -4148,6 +4149,7 @@ class MainWindow(QMainWindow):
         self.timeline.zoom_to_fit()
         self.view.reset_zoom()                   # другой проект — приближение видео сбрасывается
         self.transport.seek(0, sound=False)
+        self._restore_view(path)                 # курсор, масштаб и прокрутка таймлайна — как при прошлом закрытии
         self.cache.forget()
         self._prepare_audio()
         self._remember_recent(path)
@@ -4160,6 +4162,50 @@ class MainWindow(QMainWindow):
             self.toast("Добавлены стили из проекта: " + ", ".join(added))
         if missing:
             QMessageBox.warning(self, APP_NAME, "Не найдены исходные файлы:\n" + "\n".join(missing))
+
+    # ---------- где остановились в проекте ----------
+    VIEWS_KEPT = 40
+
+    @staticmethod
+    def _view_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def _remember_view(self) -> None:
+        """Запоминает для открытого проекта курсор времени, масштаб и прокрутку таймлайна, режим и выбранный клип."""
+        if not self.project.path or self.project.is_empty:
+            return
+        key = self._view_key(self.project.path)
+        self.settings.views.pop(key, None)       # свежая запись — в конец: старые проекты вытесняются первыми
+        self.settings.views[key] = {
+            "t": int(self.transport.shown_t), "pps": round(float(self.timeline.pps), 4),
+            "scroll": round(float(self.timeline.scroll), 1), "vscroll": round(float(self.timeline.vscroll), 1),
+            "mode": int(self.tabs.currentIndex()), "selected": self.timeline.selected or ""}
+        while len(self.settings.views) > self.VIEWS_KEPT:
+            self.settings.views.pop(next(iter(self.settings.views)))
+
+    def _restore_view(self, path: str) -> None:
+        from .timeline import MAX_PPS, MIN_PPS
+        view = self.settings.views.get(self._view_key(path))
+        if not view:
+            return
+        try:
+            timeline = self.timeline
+            timeline.pps = max(MIN_PPS, min(MAX_PPS, float(view.get("pps", timeline.pps))))
+            timeline.scroll = 0.0
+            timeline.set_scroll(float(view.get("scroll", 0)))
+            timeline.set_vscroll(float(view.get("vscroll", 0)))
+            timeline.viewChanged.emit()
+            timeline.update()
+            mode = int(view.get("mode", 0))
+            if mode in dict((i, t) for t, i in MODES):
+                self.set_mode(mode)
+            selected = view.get("selected")
+            if selected and self.project.find(selected):
+                timeline.select(selected)
+            t = int(max(0, min(self.project.duration, int(view.get("t", 0)))))
+            self.transport.seek(t, sound=False)
+        except (TypeError, ValueError):
+            pass                                 # запись испорчена — проект просто открывается с начала
 
     # ---------- кадр в картинку и проект в архив ----------
     def _file_stem(self) -> str:
@@ -4268,6 +4314,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self._drop_autosave()
         self._refresh_ui()
+        self._remember_view()                    # заодно — где остановились: не пропадёт, даже если программа вылетит
         self._remember_recent(path)
         self.statusBar().showMessage("Проект сохранён", 3000)
         return True
@@ -4347,6 +4394,7 @@ class MainWindow(QMainWindow):
             self.transport.pause()
             self._finish_text_edit(save=False)
             self._drop_autosave()                # закрылись по-хорошему — восстанавливать нечего
+            self._remember_view()
             self._remember_layout()
             self.settings.save()
             e.accept()
