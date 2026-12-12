@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import SlideGroup, FitScroll, JumpSlider, Section, panel_header, plural, seg_box
 from .color_picker import ColorButton
-from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Project, Sub, fmt_time, segment_key
+from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
 from .settings import Settings
 from .richtext import plain, to_html
 
@@ -514,6 +514,7 @@ class SubsPanel(QWidget):
         self.offset_x = self._spin(-6000, 6000, "offset_x", slider=(-960, 960))
         self.rotation = self._spin(-180, 180, "rotation", suffix="°", slider=(-180, 180))
         self.opacity = self._spin(0, 100, "opacity", suffix=" %", slider=(0, 100))
+        self.pic_size = self._spin(8, 6000, "pic_size", slider=(8, 2160))       # высота картинки (только для картинок)
         self.blend = QComboBox()
         for key, title in BLENDS.items():
             self.blend.addItem(title, key)
@@ -605,6 +606,7 @@ class SubsPanel(QWidget):
         add(1, "Сдвиг вбок", "offset_x", to="place")
         add(2, "Поворот", "rotation", to="place")
         add(3, "Непрозрачность", "opacity", to="place")
+        add(4, "Размер", "pic_size", to="place")
         fx = self.sections["fx"].grid
         fx.addWidget(QLabel("Наложение"), 0, 0)
         fx.addWidget(self.blend, 0, 1, 1, 2)
@@ -767,9 +769,44 @@ class SubsPanel(QWidget):
             if widget is not None:
                 widget.setEnabled(moving)
 
+    picture: Picture | None = None       # выбранная картинка: панель правит её (без шрифта, обводки и фона)
+    PICTURE_TABS = ("place", "anim", "fx")
+
     def current_sub(self) -> Sub | None:
         found = self.project.find(self.selected_id())
-        return found[1] if found and isinstance(found[1], Sub) else None
+        if found and isinstance(found[1], Sub):
+            return found[1]
+        return self.picture
+
+    def _ass_view(self) -> bool:
+        """Панель в виде ASS: только для субтитров. Картинку всегда правим обычными вкладками."""
+        return self.project.subs_mode == "ass" and self.picture is None
+
+    def set_picture(self, picture: Picture | None) -> None:
+        """Выбрана картинка (или выбор снят): вкладки, которые к ней не относятся, выключаются."""
+        if picture is not None and self.project.find(picture.id) is None:
+            picture = None
+        self.picture = picture
+        self._apply_mode()
+        self._apply_focus()
+        self._show_target_style()
+
+    def _apply_focus(self) -> None:
+        pic = self.picture is not None
+        for name, btn in self.tab_buttons.items():
+            usable = not pic or name in self.PICTURE_TABS
+            btn.setEnabled(usable)
+            btn.setToolTip("" if usable else "У картинки нет букв — эта вкладка только для текста")
+        for w in self._plain_widgets:
+            w.setEnabled(not pic)
+        for widget in (self.pic_size, self.sliders["pic_size"], self.row_labels.get("pic_size"), self.resets.get("pic_size")):
+            if widget is not None:
+                widget.setVisible(pic)
+        if pic and self.tab not in self.PICTURE_TABS:
+            self.tab = "place"
+        elif not pic:
+            self.tab = next((n for n in self.sections if self.settings.sections.get("tab_" + n)), self.tab)
+        self._show_tab()
 
     def target_style(self) -> dict:
         """Стиль, который сейчас правится: свой у выбранной строки или общий."""
@@ -801,7 +838,7 @@ class SubsPanel(QWidget):
         self._show_tab()
 
     def _show_tab(self) -> None:
-        ass = self.project.subs_mode == "ass"
+        ass = self._ass_view()
         for name, section in self.sections.items():
             section.as_tab(name == self.tab and not ass)
             self.tab_buttons[name].setChecked(name == self.tab)
@@ -822,7 +859,7 @@ class SubsPanel(QWidget):
         self.sections["anim"].set_summary(" · ".join(motion) or "нет")
 
     def set_playhead(self, t: int) -> None:
-        if t != self.playhead and self.project.subs_mode == "ass":
+        if t != self.playhead and self._ass_view():
             self.playhead = t
             self.ass_panel.set_target(self.current_sub(), t)
             return
@@ -886,12 +923,17 @@ class SubsPanel(QWidget):
         if sub is None:
             self.key_hint.setText("Движение текста: выберите субтитр, поставьте ключ, перейдите на другой кадр и передвиньте текст.")
         elif not sub.keys:
-            self.key_hint.setText("У этого текста нет ключей — он стоит на месте.")
+            self.key_hint.setText("У этой картинки нет ключей — она стоит на месте." if isinstance(sub, Picture)
+                                  else "У этого текста нет ключей — он стоит на месте.")
         else:
             self.key_hint.setText(f"Ключей: {len(sub.keys)}. Двигайте текст на видео или ползунками — на этом кадре появится ключ. "
                                   "Ключи видны ромбиками на клипе.")
 
     def _set(self, key: str, value, merge: bool = False) -> None:
+        if key == "pic_size":                   # размер картинки — это её "size", просто с другим пределом
+            if self.picture is None:
+                return
+            key = "size"
         keyed = self._keyed_sub() if key in KEY_PROPS else None
         if keyed is not None:                   # это свойство у текста анимировано: правка ставит ключ на текущем кадре
             if self._loading or keyed.values_at(self.playhead).get(key) == value:
@@ -920,13 +962,14 @@ class SubsPanel(QWidget):
         if keyed is not None:
             s = {**s, **keyed.values_at(self.playhead)}
         self._update_keys()
-        self.own_box.setEnabled(sub is not None)
+        self.own_box.setEnabled(sub is not None and self.picture is None)
         self.own_box.setChecked(sub is not None and sub.style is not None)
         self.font.setCurrentFont(QFont(s["font"]))
         for key in ("size", "outline", "shadow_offset", "shadow_blur", "box_opacity", "box_pad", "box_radius", "glow_strength",
                     "glow_size", "letter_spacing", "line_spacing", "margin", "offset_x", "rotation", "opacity",
                     "grad_angle", "outline_grad_angle", "wear", "scale_x", "scale_y"):
             getattr(self, key).setValue(int(s.get(key, DEFAULT_STYLE.get(key, 0))))
+        self.pic_size.setValue(int(s.get("size", 300)))
         self.anim_ms.setValue(int(s.get("anim_ms", 250)))
         self.anim.setCurrentIndex(max(0, self.anim.findData(s.get("anim", "none"))))
         self.blend.setCurrentIndex(max(0, self.blend.findData(s.get("blend", "normal"))))
@@ -989,7 +1032,7 @@ class SubsPanel(QWidget):
 
     # ---------- список субтитров ----------
     def _apply_mode(self) -> None:
-        ass = self.project.subs_mode == "ass"
+        ass = self._ass_view()
         if getattr(self, "_shown_mode", None) != ass:
             self._shown_mode = ass
             for w in self._plain_widgets:
@@ -1024,6 +1067,11 @@ class SubsPanel(QWidget):
 
     def reload(self) -> None:
         """Перечитывает всё из проекта. Вызывается после любой правки."""
+        if self.picture is not None:            # после отмены картинка — уже другой объект с тем же id
+            found = self.project.find(self.picture.id)
+            self.picture = found[1] if found and isinstance(found[1], Picture) else None
+            if self.picture is None:
+                self._apply_focus()
         self._apply_mode()
         self._loading = True
         selected = self.selected_id()
@@ -1089,6 +1137,10 @@ class SubsPanel(QWidget):
             self.current_label.setText("Оформление всех субтитров")
             self.current_time.setText("")
             return
+        if isinstance(sub, Picture):
+            self.current_label.setText("Картинка: " + sub.base_name)
+            self.current_time.setText(f"{fmt_time(sub.start, millis=True)} – {fmt_time(sub.end, millis=True)}")
+            return
         subs = self.project.subs
         number = subs.index(sub) + 1 if sub in subs else 0
         self.current_label.setText(f"Реплика {number}")
@@ -1096,7 +1148,7 @@ class SubsPanel(QWidget):
 
     def _show_target_style(self) -> None:
         QTimer.singleShot(0, self._show_resets)      # ↺ — у тех, что отличаются от исходного (после загрузки значений)
-        if self.project.subs_mode == "ass":
+        if self._ass_view():
             self._show_current()
             self.ass_panel.set_target(self.current_sub(), self.playhead)
             return
@@ -1126,6 +1178,10 @@ class SubsPanel(QWidget):
         self._show_target_style()
 
     def _row_selected(self) -> None:
+        if self.picture is not None and self.selected_id():     # выбрали строку — панель снова про текст
+            self.picture = None
+            self._apply_mode()
+            self._apply_focus()
         self._show_target_style()
         sub_id = self.selected_id()
         if not self._loading and sub_id:

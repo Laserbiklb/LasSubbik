@@ -1057,8 +1057,11 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(2)
         elif isinstance(item, Mask):
             self.tabs.setCurrentIndex(1)
-        elif isinstance(item, Sub) and not isinstance(item, Picture):
-            self.tabs.setCurrentIndex(0)
+        elif isinstance(item, Sub):
+            self.tabs.setCurrentIndex(0)                 # картинку правит та же панель — без вкладок про буквы
+        pic = item if isinstance(item, Picture) else None
+        if pic is not self.subs_panel.picture:
+            self.subs_panel.set_picture(pic)
         self._update_masks()
 
     def _mask_picked(self, mask_id: str) -> None:
@@ -3242,8 +3245,10 @@ class MainWindow(QMainWindow):
         """Проигрывает анимацию на субтитре, который сейчас виден: появление, пауза, исчезновение."""
         if self.transport.playing:
             return                               # при проигрывании анимация видна и так
-        if not any(item.sub for item in self.sub_items):
-            self.statusBar().showMessage("Чтобы увидеть анимацию, поставьте курсор времени на любой субтитр.", 5000)
+        pic = self.subs_panel.picture
+        if not any(item.sub and (item.sub is pic if pic else not isinstance(item.sub, Picture)) for item in self.sub_items):
+            self.statusBar().showMessage("Чтобы увидеть анимацию, поставьте курсор времени на " +
+                                         ("картинку." if pic else "любой субтитр."), 5000)
             return
         ms = max(40, int(ms))
         self._anim_show = {"override": {"anim": kind, "anim_ms": ms} if kind else {"anim_ms": ms},
@@ -3255,9 +3260,10 @@ class MainWindow(QMainWindow):
         show = self._anim_show
         rel = int((time.perf_counter() - show["clock"]) * 1000) if show else 0
         done = show is None or rel >= show["total"] or self.transport.playing
+        pic = self.subs_panel.picture
         for item in self.sub_items:
-            if isinstance(item.sub, Picture):
-                continue
+            if item.sub is not None and (item.sub is not pic if pic else isinstance(item.sub, Picture)):
+                continue                         # показываем анимацию только у того, что правится в панели
             item.anim = None if done or not item.sub else (rel, show["total"])
             item.anim_override = None if done else show["override"]
             item.update()
@@ -3627,7 +3633,8 @@ class MainWindow(QMainWindow):
         for path in paths:
             image = load_image(path)
             if image is None:
-                broken.append(os.path.basename(path))
+                from . import subtitles
+                broken.append(f"{os.path.basename(path)} — {subtitles.last_image_error}")
                 continue
             w, h = image.width() * 1080.0 / max(1, p.height), image.height() * 1080.0 / max(1, p.height)   # в единицах кадра 1080
             frame_w = 1080.0 * p.width / max(1, p.height)
@@ -3648,7 +3655,7 @@ class MainWindow(QMainWindow):
             self.timeline.select(added[-1].id)
             self._show_sub_at(self.transport.shown_t)
         if broken:
-            self.toast("Не удалось открыть картинку: " + ", ".join(broken))
+            self.toast("Не удалось открыть картинку: " + "; ".join(broken))
 
     @staticmethod
     def _import_task(report, paths: list[str]) -> list[dict]:

@@ -368,43 +368,83 @@ _IMAGES_LOCK = threading.Lock()        # рендер рисует кадры в
 MAX_IMAGE_SIDE = 8192                  # больше незачем: кадр 4K меньше, а память кончается быстро
 
 
+def _read_qt(path: str) -> QImage:
+    from PySide6.QtGui import QImageReader
+    QImageReader.setAllocationLimit(2048)      # по умолчанию Qt не открывает картинки больше 256 МБ в памяти
+    reader = QImageReader(path)
+    reader.setDecideFormatFromContent(True)    # .png, который на самом деле JPG или WEBP, тоже откроется
+    reader.setAutoTransform(True)              # фото с телефона — с правильным поворотом
+    image = reader.read()
+    return image
+
+
+def _from_rgba(raw) -> QImage:
+    raw = np.ascontiguousarray(raw)
+    return QImage(raw.data, raw.shape[1], raw.shape[0], raw.shape[1] * 4, QImage.Format.Format_RGBA8888).copy()
+
+
+def _read_cv(path: str) -> QImage:
+    import cv2
+    raw = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if raw is None:
+        return QImage()
+    if raw.dtype != np.uint8:                  # 16-битные PNG
+        raw = (raw / 257).astype(np.uint8)
+    if raw.ndim == 2:
+        raw = cv2.cvtColor(raw, cv2.COLOR_GRAY2RGBA)
+    elif raw.shape[2] == 3:
+        raw = cv2.cvtColor(raw, cv2.COLOR_BGR2RGBA)
+    else:
+        raw = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGBA)
+    return _from_rgba(raw)
+
+
+def _read_av(path: str) -> QImage:
+    """Последняя попытка — через FFmpeg: он читает почти всё (AVIF, странные PNG и WEBP)."""
+    import av
+    with av.open(path) as box:
+        for frame in box.decode(video=0):
+            return _from_rgba(frame.to_ndarray(format="rgba"))
+    return QImage()
+
+
+last_image_error = ""                  # почему не открылась последняя картинка — для сообщения
+
+
 def load_image(path: str) -> QImage | None:
     """Картинка с диска (PNG, JPG, WEBP) с прозрачностью. None — файла нет или его не прочитать."""
+    global last_image_error
     try:
         stamp = os.path.getmtime(path)
     except (OSError, TypeError):
+        last_image_error = "файл не найден"
         return None
     key = (os.path.normcase(os.path.abspath(path)), stamp)
     with _IMAGES_LOCK:
         image = _IMAGES.get(key)
     if image is not None:
-        return image if not image.isNull() else None
-    image = QImage(path)
-    if image.isNull():                 # Qt без модуля WEBP — читаем через OpenCV
+        return image
+    image, errors = QImage(), []
+    for read in (_read_qt, _read_cv, _read_av):
         try:
-            import cv2
-            raw = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
-            if raw is not None:
-                if raw.ndim == 2:
-                    raw = cv2.cvtColor(raw, cv2.COLOR_GRAY2RGBA)
-                elif raw.shape[2] == 3:
-                    raw = cv2.cvtColor(raw, cv2.COLOR_BGR2RGBA)
-                else:
-                    raw = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGBA)
-                raw = np.ascontiguousarray(raw)
-                image = QImage(raw.data, raw.shape[1], raw.shape[0], raw.shape[1] * 4, QImage.Format.Format_RGBA8888).copy()
-        except Exception:  # noqa: BLE001
+            image = read(path)
+        except Exception as error:  # noqa: BLE001
+            errors.append(str(error))
             image = QImage()
-    if not image.isNull():
-        if max(image.width(), image.height()) > MAX_IMAGE_SIDE:
-            image = image.scaled(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, Qt.AspectRatioMode.KeepAspectRatio,
-                                 Qt.TransformationMode.SmoothTransformation)
-        image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        if not image.isNull():
+            break
+    if image.isNull():                 # неудачу не запоминаем: файл могли докачать или пересохранить
+        last_image_error = "формат не распознан" + (f" ({errors[-1][:80]})" if errors else "")
+        return None
+    if max(image.width(), image.height()) > MAX_IMAGE_SIDE:
+        image = image.scaled(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+    image = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     with _IMAGES_LOCK:
         _IMAGES[key] = image
         while len(_IMAGES) > 24:
             _IMAGES.pop(next(iter(_IMAGES)))
-    return image if not image.isNull() else None
+    return image
 
 
 def _image_bounds(style: dict, width: float, height: float) -> QRectF | None:
@@ -589,13 +629,20 @@ class PaintCache:
             if placed is None:
                 return QRectF()
             bounds = placed[-1]
-            look = repr(sorted((k, v) for k, v in style.items() if k not in self.PLACE))
+            frame = QRectF(-2, -2, width + 4, height + 4)
+            # картинку за краем кадра храним только видимым куском — иначе огромная картинка в памяти и тормоза
+            cut = bool(style.get("image")) and not frame.contains(bounds)
+            look = repr(sorted((k, v) for k, v in style.items() if cut or k not in self.PLACE))
             key = (text, look, width, height, zoom)
         entry = self.items.pop(key, None)
         if entry is None:
             ink = ink_rect(text, style, width, height)
             if ink is None:
                 return QRectF()
+            if not fixed and cut:
+                ink = ink.intersected(frame)
+                if ink.isEmpty():               # картинка целиком за кадром: рисовать нечего, но ручки работают
+                    return bounds
             iw, ih = int(math.ceil(ink.width() * zoom)) + 2, int(math.ceil(ink.height() * zoom)) + 2
             if iw < 1 or ih < 1 or iw * ih > 36_000_000:    # слишком большая картинка — рисуем напрямую, без запоминания
                 return draw_subtitle(painter, text, style, width, height)
@@ -945,7 +992,9 @@ class SubtitleItem(QGraphicsItem):
         return QPointF(top.x(), top.y() - 42 * self._unit())
 
     def boundingRect(self) -> QRectF:
-        return QRectF(0, 0, self.project.width, self.project.height)
+        # с запасом за кадром: рамка и ручки текста или картинки, вытащенных за край, не оставляют следов
+        w, h = self.project.width, self.project.height
+        return QRectF(-w, -h, 3 * w, 3 * h)
 
     def shape(self) -> QPainterPath:
         """Мышь «видит» только текст с рамкой и ручками, остальной кадр прозрачен для щелчков."""
@@ -981,7 +1030,10 @@ class SubtitleItem(QGraphicsItem):
             style = animate({**style, **self.anim_override} if self.anim_override else style, *self.anim)
         if getattr(self, "_cache", None) is None:
             self._cache = PaintCache()
+        painter.save()
+        painter.setClipRect(QRectF(0, 0, self.project.width, self.project.height))   # за кадром — не видно, как в готовом видео
         rect = self._cache.draw(painter, self.text, style, self.project.width, self.project.height)
+        painter.restore()
         if rect != self.text_rect:
             self.prepareGeometryChange()
             self.text_rect = rect
