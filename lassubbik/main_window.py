@@ -497,6 +497,7 @@ class MainWindow(QMainWindow):
         self._tip(render_btn, "Сохранить готовое видео с вшитыми субтитрами ({render})")
         render_btn.clicked.connect(self.act_render.trigger)
         self._start_hidden.append(top.addWidget(render_btn))
+        self.render_btn = render_btn
         self.addToolBar(top)
         self._top_bar = top
 
@@ -1765,7 +1766,7 @@ class MainWindow(QMainWindow):
     def _task_show(self) -> None:
         """Плашка свёрнутой задачи внизу окна; заодно снимаем блокировку маски, когда её слежение кончилось."""
         tasks = self.tasks
-        if not hasattr(self, "status_task"):
+        if not hasattr(self, "status_task") or not hasattr(self, "render_btn"):
             return
         if tasks.busy and tasks.minimized:
             more = len(tasks.waiting())
@@ -1776,6 +1777,11 @@ class MainWindow(QMainWindow):
                                         "".join(f"В очереди: {t}\n" for t in tasks.waiting()) +
                                         "Щелчок — показать окно задачи (там же «Отмена»)")
         self.status_task.setVisible(tasks.busy and tasks.minimized)
+        # пока идёт задача (даже свёрнутая), рендер не запустить: в ролик попало бы недоделанное
+        self.act_render.setEnabled(not tasks.busy)
+        self.render_btn.setEnabled(not tasks.busy)
+        self.render_btn.setToolTip(f"Рендер будет доступен, когда закончится «{tasks.title}»" if tasks.busy else
+                                   self._with_keys("Сохранить готовое видео с вшитыми субтитрами ({render})"))
         watch = getattr(self, "_track_watch", None)
         if watch:
             if tasks.title in self.TRACK_TITLES:
