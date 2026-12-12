@@ -168,7 +168,9 @@ class ModelsBox(QWidget):
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget():
+                item.widget().hide()             # старые строки не просвечивают, пока их не убрали
                 item.widget().deleteLater()
+        self._names = []
         row = 0
         for title, specs, key in GROUPS:
             have = sum(self._sizes.get(s.folder, 0) for s in specs)
@@ -201,6 +203,22 @@ class ModelsBox(QWidget):
         total = sum(self._sizes.values())
         self.total.setText(f"на диске {fmt_size(total)}" if total else "")
         self.device.setText(self._device_text())
+        self._fit_rows()
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._fit_rows)
+
+    def _fit_rows(self) -> None:
+        """Строке с переносами даём высоту под её настоящую ширину — иначе последняя строчка пояснения обрезается."""
+        for label in getattr(self, "_names", []):
+            try:
+                if label.width() > 50:
+                    label.setMinimumHeight(label.heightForWidth(label.width()))
+            except RuntimeError:
+                pass
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_rows()
 
     def _row(self, row: int, title: str, size: str, ready: bool, action: tuple, dim: bool,
              note: tuple[str, str] = ("", "")) -> None:
@@ -216,6 +234,7 @@ class ModelsBox(QWidget):
         name.setWordWrap(True)
         amount = QLabel(size)
         amount.setObjectName("panelCount")
+        self._names.append(name)
         self.grid.addWidget(name, row, 0)
         self.grid.addWidget(amount, row, 1, Qt.AlignmentFlag.AlignRight)
         self._button(row, 2, *action, danger=action[0] == "Удалить")

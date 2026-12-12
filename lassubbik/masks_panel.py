@@ -41,7 +41,10 @@ def fill_icon(fill: str):
     p.setBrush(QColor(FILL_COLORS.get(fill, "#888888")))
     p.drawRoundedRect(1, 1, 10, 10, 3, 3)
     p.end()
-    return QIcon(pix)
+    icon = QIcon()
+    for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected, QIcon.Mode.Active):   # в выбранной строке цвет значка не меняется
+        icon.addPixmap(pix, mode)
+    return icon
 
 
 class MasksPanel(QWidget):

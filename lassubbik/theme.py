@@ -109,6 +109,8 @@ QTableWidget { background: #16161a; border: 1px solid #2a2a31; border-radius: 8p
 QTableWidget::item { padding: 5px 8px; border-bottom: 1px solid #222228; }
 QTableWidget::item:selected { background: #2d4470; color: #ffffff; }
 QHeaderView::section { background: #1b1b20; color: #8d8d98; border: none; border-bottom: 1px solid #2c2c33; padding: 4px 6px; }
+QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox { selection-background-color: #3d62a8; selection-color: #ffffff; }
+QTableWidget QTextEdit { background: #101014; color: #ffffff; border: 1px solid #4f7fd9; border-radius: 4px; }
 QTableWidget QLineEdit { background: #101014; color: #ffffff; border: 1px solid #4f7fd9; padding: 2px; }
 QComboBox, QSpinBox, QLineEdit {
     background: #25252c; border: 1px solid #33333c; border-radius: 6px; padding: 3px 8px; min-height: 20px; color: #ececf1;

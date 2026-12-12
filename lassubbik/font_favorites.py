@@ -24,6 +24,11 @@ class _StarDelegate(QStyledItemDelegate):
         return self.inner.sizeHint(option, index)
 
     def paint(self, painter, option, index) -> None:
+        from PySide6.QtGui import QPalette
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        option = QStyleOptionViewItem(option)        # цвета выбранной строки — свои, а не системные (там текст бывает чёрным)
+        option.palette.setColor(QPalette.ColorRole.Highlight, QColor("#2d3a55"))
+        option.palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         self.inner.paint(painter, option, index)
         family = index.data()
         on = family in self.settings.font_favorites
@@ -103,6 +108,7 @@ def install(combo: QFontComboBox, settings) -> None:
     """Подключает к списку шрифтов звёздочки избранного."""
     view = combo.view()
     view.setMouseTracking(True)
+    view.setMinimumWidth(330)                    # названия рисуются своим шрифтом и в узкий список не влезают
     view.setItemDelegate(_StarDelegate(view.itemDelegate(), settings, view))
     view.viewport().installEventFilter(_StarClicks(combo, settings))
     combo.setToolTip((combo.toolTip() + "\n" if combo.toolTip() else "") +
