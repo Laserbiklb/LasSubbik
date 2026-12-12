@@ -230,15 +230,28 @@ class RichDelegate(QStyledItemDelegate):
             cursor.mergeCharFormat(fmt)
 
     def sizeHint(self, option, index):
+        # Высота строки зависит только от текста, оригинала, ширины колонки и шрифта. Считать её дорого (раскладка
+        # текста), а спрашивают на каждую строку при любой вставке и удалении — поэтому готовые ответы запоминаем.
+        view = option.widget
+        width = view.columnWidth(index.column()) if view is not None and hasattr(view, "columnWidth") else option.rect.width()
+        show = getattr(self.settings, "show_source", True)
+        key = (self.ass_mode, index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or "",
+               (index.data(SOURCE) or "") if show else "", width, option.font.key())
+        sizes = self.__dict__.setdefault("_sizes", {})
+        known = sizes.get(key)
+        if known is not None:
+            return QSize(known)
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
-        view = opt.widget
-        if view is not None and hasattr(view, "columnWidth"):
-            opt.rect.setWidth(view.columnWidth(index.column()))
+        opt.rect.setWidth(width)
         doc = self._doc(index, opt)
         src = self._src_doc(index, opt)
         extra = src.size().height() if src is not None else 0
-        return QSize(int(doc.idealWidth()) + 8, int(doc.size().height() + extra) + 6)
+        size = QSize(int(doc.idealWidth()) + 8, int(doc.size().height() + extra) + 6)
+        if len(sizes) > 6000:
+            sizes.clear()
+        sizes[key] = size
+        return QSize(size)
 
     def createEditor(self, parent, option, index):
         from .rich_edit import AssEdit, RichEdit
@@ -1196,21 +1209,36 @@ class SubsPanel(QWidget):
 
     def spell_refresh(self) -> None:
         """Проверка на лету что-то нашла: перерисовать подчёркивания, подсказки строк и счётчик ошибок."""
+        from . import live_spell
         from .rich_edit import live_issues
+        live = live_spell.LIVE
+        stamp = (getattr(self, "_rows_gen", 0), self.table.rowCount(), getattr(live, "version", 0),
+                 tuple(sorted(live.ignore)) if live is not None else ())
+        if stamp == getattr(self, "_spell_stamp", None):
+            return                               # ни реплики, ни результаты проверки не менялись — пересчитывать нечего
+        self._spell_stamp = stamp
         total = 0
+        by_id = {sub.id: sub for sub in self.project.subs}      # один проход вместо поиска реплики на каждую строку
+        tips = self.__dict__.setdefault("_row_tips", {})
         for r in range(self.table.rowCount()):
             item = self.table.item(r, 1)
             if item is None:
                 continue
-            found = live_issues(item.text()) or []
+            text = item.text()
+            found = live_issues(text) or []
             total += len(found)
-            sub = self.project.find(self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) or "")
-            tip = ["Оригинал: " + sub[1].source] if sub and sub[1].source else []
+            sub = by_id.get(self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) or "")
+            tip = ["Оригинал: " + sub.source] if sub is not None and sub.source else []
             for x in found[:6]:
-                word = item.text()[x["offset"]:x["offset"] + x["length"]]
+                word = text[x["offset"]:x["offset"] + x["length"]]
                 fix = f" → {', '.join(x['replacements'][:3])}" if x["replacements"] else ""
                 tip.append(f"«{word}»: {x['message']}{fix}")
-            item.setToolTip("\n".join(tip))
+            tip = "\n".join(tip)
+            if tips.get(id(item)) != tip:            # подсказку ставим, только если она изменилась
+                tips[id(item)] = tip
+                item.setToolTip(tip)
+        if len(tips) > 4 * max(1, self.table.rowCount()) + 200:
+            tips.clear()
         self.btn_spell.setText(f"⚠ {plural(total, 'ошибка', 'ошибки', 'ошибок')}")
         self.btn_spell.setVisible(total > 0)
         self.table.viewport().update()
@@ -1268,6 +1296,7 @@ class SubsPanel(QWidget):
                     self.table.resizeRowToContents(r)
             self.table.setUpdatesEnabled(True)
             self._rows = rows
+            self._rows_gen = getattr(self, "_rows_gen", 0) + 1
             self._fit_list()
         self.btn_translate.setEnabled(bool(subs))
         self.spell_refresh()

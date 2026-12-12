@@ -120,6 +120,9 @@ class Timeline(QWidget):
         self.update()
 
     def heights(self) -> list[int]:
+        frame = self._frame_geom                 # пока идёт отрисовка, высоты дорожек не меняются — берём готовые
+        if frame is not None:
+            return frame[0]
         key = (self.height(), tuple((t.height or 0) for t in self.project.tracks))
         cached = getattr(self, "_heights", None)
         if cached and cached[0] == key:
@@ -153,8 +156,13 @@ class Timeline(QWidget):
             self.update()
         self.viewChanged.emit()
 
+    _frame_geom = None
+
     def _ty(self, ti: int) -> float:
         """Верх дорожки на экране (с учётом прокрутки по вертикали)."""
+        frame = self._frame_geom
+        if frame is not None and ti < len(frame[1]):
+            return frame[1][ti] - self.vscroll
         return RULER_H + sum(self.heights()[:ti]) - self.vscroll
 
     def resizeEvent(self, e) -> None:
@@ -1320,7 +1328,22 @@ class Timeline(QWidget):
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, tuple(self.group()), self.selected_marker, self.selected_key,
                 tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
 
-    def paintEvent(self, _e) -> None:
+    def paintEvent(self, e) -> None:
+        # На время отрисовки запоминаем высоты и верх каждой дорожки: их спрашивают тысячи раз (по разу на клип).
+        self._frame_geom = None
+        heights = self.heights()
+        tops, y = [], RULER_H
+        for h in heights:
+            tops.append(y)
+            y += h
+        tops.append(y)
+        self._frame_geom = (heights, tops)
+        try:
+            self._paint(e)
+        finally:
+            self._frame_geom = None
+
+    def _paint(self, _e) -> None:
         # Неподвижная часть (клипы, кадры, волны, линейка, названия) рисуется в картинку и переиспользуется.
         # Курсор времени при проигрывании и мышь над таймлайном перерисовывают только лёгкие линии поверх неё.
         w, h = self.width(), self.height()
@@ -1357,17 +1380,19 @@ class Timeline(QWidget):
         p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
         fm = QFontMetrics(p.font())
         selected_ids = set(self.group())
+        kinds = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL), "masks": (C_MASK, C_MASK_SEL),
+                 "draw": (C_DRAW, C_DRAW_SEL), "images": (C_IMG, C_IMG_SEL)}
+        sel_pen = QPen(QColor("#dfe9ff"), 1.5)
+        text_pen = QColor("#f1f4fb")
         for ti, track in enumerate(self.project.tracks):
             for clip in track.clips:
+                if self.x_of(clip.end) < HEADER_W or self.x_of(clip.start) > w:
+                    continue                         # клип за краем окна — не считаем и не рисуем
                 rect = self.clip_rect(ti, clip)
-                if rect.right() < HEADER_W or rect.left() > w:
-                    continue
                 selected = clip.id in selected_ids
-                normal, bright = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL),
-                                  "masks": (C_MASK, C_MASK_SEL), "draw": (C_DRAW, C_DRAW_SEL),
-                                  "images": (C_IMG, C_IMG_SEL)}.get(track.kind, (C_CLIP, C_CLIP_SEL))
+                normal, bright = kinds.get(track.kind, (C_CLIP, C_CLIP_SEL))
                 p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
-                p.setPen(QPen(QColor("#dfe9ff"), 1.5) if selected else Qt.PenStyle.NoPen)
+                p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
                 p.setBrush(bright if selected else normal)
                 p.drawRoundedRect(rect, 5, 5)
                 if track.kind == "masks" and rect.width() > 14:
@@ -1409,7 +1434,7 @@ class Timeline(QWidget):
                             p.drawPolygon(QPolygonF([QPointF(kx, ky - 3.5), QPointF(kx + 3.5, ky), QPointF(kx, ky + 3.5), QPointF(kx - 3.5, ky)]))
                 text_room = rect.height() - (KEY_STRIP if keyed else 0)
                 if rect.width() > 30 and text_room >= fm.height() - 3:   # низкая дорожка: ромбики важнее, подпись — в подсказке
-                    p.setPen(QColor("#f1f4fb"))
+                    p.setPen(text_pen)
                     text_rect = rect.adjusted(12 if track.kind == "masks" else 8, 0, -6, -(KEY_STRIP if keyed else 0))
                     left_visible = max(text_rect.left(), HEADER_W + 6.0)
                     text_rect.setLeft(min(left_visible, text_rect.right()))

@@ -443,8 +443,7 @@ class SettingsDialog(QDialog):
         self.win.subs_panel.show_auto_where()
 
     def _page_models(self) -> QWidget:
-        from .models_box import ModelsBox
-        self.models_box = ModelsBox()
+        self.models_box = self.win.models_box        # список живёт в главном окне, здесь он только показан
         return self._page("Модели и ускорение", "Какие нейросети скачаны, сколько места занимают и на чём считают.",
                           self.models_box)
 

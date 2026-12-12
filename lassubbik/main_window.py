@@ -223,9 +223,9 @@ class MainWindow(QMainWindow):
         self._dl_ready = None                                 # (заголовок, подпись, действие) — скачалось, можно продолжить
         self._build_actions()
         self._build_layout()
-        from .settings_dialog import SettingsDialog
-        self.settings_dialog = SettingsDialog(self)        # Файл → «Настройки…»; живёт вместе с окном
-        self.models_box = self.settings_dialog.models_box
+        from .models_box import ModelsBox
+        self.models_box = ModelsBox()            # список моделей нужен сразу; само окно настроек строится при первом открытии
+        self._settings_dialog = None
         self.models_box.downloadRequested.connect(
             lambda specs: self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh()))
         self.models_box.addonRequested.connect(self._get_addon)
@@ -853,12 +853,33 @@ class MainWindow(QMainWindow):
             return key
         return ord(self._RU.get(chr(key).upper(), "\0")) if 0x0400 <= key <= 0x04FF else 0
 
+    @property
+    def settings_dialog(self):
+        """Окно «Настройки»: создаётся, когда его впервые открывают, — запуск программы на этом не теряет времени."""
+        if self._settings_dialog is None:
+            from .settings_dialog import SettingsDialog
+            self._settings_dialog = SettingsDialog(self)
+        return self._settings_dialog
+
+    _INPUT_EVENTS = frozenset((QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.KeyPress,
+                               QEvent.Type.Wheel, QEvent.Type.TabletPress, QEvent.Type.TabletMove))
+
+    _EV_MOVE = QEvent.Type.MouseMove
+    _WATCHED_EVENTS = _INPUT_EVENTS | {QEvent.Type.MouseMove, QEvent.Type.Show, QEvent.Type.FocusOut, QEvent.Type.KeyRelease}
+
     def eventFilter(self, obj, event) -> bool:
-        if event.type() == QEvent.Type.Show and isinstance(obj, QFontComboBox) and not obj.property("stars"):
+        kind = event.type()
+        if kind not in self._WATCHED_EVENTS:
+            return False             # остальные события (их большинство) нас не касаются
+        if kind in self._INPUT_EVENTS or (kind == self._EV_MOVE and event.buttons()):
+            bg = getattr(self, "bg", None)       # человек работает руками — фоновый рендер на полсекунды замирает
+            if bg is not None:
+                bg.touched()
+        if kind == QEvent.Type.Show and isinstance(obj, QFontComboBox) and not obj.property("stars"):
             obj.setProperty("stars", True)       # список шрифтов: звёздочки избранного, избранные в начале
             from .font_favorites import install
             install(obj, self.settings)
-        if event.type() == QEvent.Type.Show and isinstance(obj, QDialog) and obj.isWindow() \
+        if kind == QEvent.Type.Show and isinstance(obj, QDialog) and obj.isWindow() \
                 and not obj.property("faded"):
             obj.setProperty("faded", True)       # окна и вопросы проявляются за 0,15 с, а не выскакивают
             obj.setWindowOpacity(0.0)
@@ -868,33 +889,33 @@ class MainWindow(QMainWindow):
             fade.setEndValue(1.0)
             fade.setEasingCurve(QEasingCurve.Type.OutCubic)
             fade.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
-        if obj is getattr(self, "timecode", None) and event.type() == QEvent.Type.MouseButtonPress \
+        if obj is getattr(self, "timecode", None) and kind == QEvent.Type.MouseButtonPress \
                 and event.button() == Qt.MouseButton.LeftButton:
             self._edit_timecode()
             return True
         if obj is self._text_editor and self._text_editor is not None:
-            if event.type() == QEvent.Type.KeyPress:
+            if kind == QEvent.Type.KeyPress:
                 if event.key() == Qt.Key.Key_Escape:
                     self._finish_text_edit(save=False)
                     return True
                 if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                     self._finish_text_edit(save=True)
                     return True
-            elif event.type() == QEvent.Type.FocusOut and not obj.busy and event.reason() != Qt.FocusReason.PopupFocusReason:
+            elif kind == QEvent.Type.FocusOut and not obj.busy and event.reason() != Qt.FocusReason.PopupFocusReason:
                 QTimer.singleShot(0, self._maybe_finish_text_edit)
             return False
-        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
             self._maybe_stop_pen(obj)
             self._maybe_empty_click(obj, event)
             return False
-        if event.type() == QEvent.Type.KeyRelease:
+        if kind == QEvent.Type.KeyRelease:
             if self._step_key and not event.isAutoRepeat():
                 name = hotkeys.event_name(event)
                 if name is not None and hotkeys.base(name) == self._step_key:
                     self._step_key = ""
                     self._stop_stepping()
             return False
-        if event.type() != QEvent.Type.KeyPress:
+        if kind != QEvent.Type.KeyPress:
             return False
         if QApplication.activeWindow() is not self or QApplication.activePopupWidget() or QApplication.activeModalWidget():
             return False

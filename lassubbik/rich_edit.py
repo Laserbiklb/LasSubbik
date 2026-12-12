@@ -5,6 +5,7 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QTextEdit, QWidget
 
+from . import live_spell as _live_spell
 from . import richtext
 
 
@@ -15,8 +16,8 @@ SPELLING, OTHER = QColor("#ff5b5b"), QColor("#ffb347")    # орфография
 
 def live_issues(full: str) -> list[dict] | None:
     """Ошибки, которые уже нашла проверка на лету для этого текста (None — ещё не проверен)."""
-    from . import live_spell
-    return live_spell.LIVE.issues(full) if live_spell.LIVE is not None else None
+    live = _live_spell.LIVE
+    return live.issues(full) if live is not None else None
 
 
 def _wave(highlighter, start: int, length: int, colour: QColor) -> None:

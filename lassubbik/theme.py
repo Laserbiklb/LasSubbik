@@ -328,8 +328,12 @@ def style_combos(app) -> None:
             p.restore()
 
     class Watcher(QObject):
-        def eventFilter(self, obj, event):
-            if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress) and isinstance(obj, QComboBox) \
+        def eventFilter(self, obj, event, PRESS=QEvent.Type.MouseButtonPress, KEY=QEvent.Type.KeyPress,
+                        POLISH=QEvent.Type.Polish):
+            kind = event.type()                      # фильтр видит каждое событие программы — лишнего не считаем
+            if kind != PRESS and kind != KEY and kind != POLISH:
+                return False
+            if kind != POLISH and isinstance(obj, QComboBox) \
                     and obj.property("_rows"):
                 # список шире самой кнопки, если пункты длиннее: слева место под галочку, справа — поле
                 metrics = obj.view().fontMetrics()
@@ -338,7 +342,7 @@ def style_combos(app) -> None:
                     extra = 22 if not obj.itemIcon(i).isNull() else 0
                     widest = max(widest, metrics.horizontalAdvance(obj.itemText(i)) + extra)
                 obj.view().setMinimumWidth(widest + 30 + 14 + 14)
-            if event.type() == QEvent.Type.Polish and isinstance(obj, QComboBox) and not isinstance(obj, QFontComboBox) \
+            if kind == POLISH and isinstance(obj, QComboBox) and not isinstance(obj, QFontComboBox) \
                     and not obj.property("_rows"):
                 obj.setProperty("_rows", True)
                 view = QListView()

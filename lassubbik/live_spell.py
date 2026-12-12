@@ -26,6 +26,7 @@ class LiveSpell(QObject):
         self.results: dict[str, list[dict]] = {}     # текст → ошибки в нём
         self.offline: set[str] = set()               # тексты, проверенные только словарём
         self.ignore: set[str] = set()
+        self.version = 0                             # растёт с каждой порцией результатов
         self.enabled = True
         self._wanted: list[str] = []
         self._busy = False
@@ -68,6 +69,7 @@ class LiveSpell(QObject):
 
     def _finished(self, found: dict, online: bool) -> None:
         self._busy = False
+        self.version += 1
         self.results.update(found)
         if online:
             self.offline.difference_update(found)

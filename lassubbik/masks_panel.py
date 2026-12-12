@@ -31,7 +31,16 @@ FILL_TIPS = {"blur": "Размыть то, что под маской", "smart":
 FILL_COLORS = {"smart": "#b8742a", "blur": "#4a6fb0", "color": "#6b6b78", "tracker": "#a8467f"}
 
 
+_FILL_ICONS: dict = {}
+
+
 def fill_icon(fill: str):
+    if fill not in _FILL_ICONS:                  # значков всего четыре — рисуем по одному разу
+        _FILL_ICONS[fill] = _fill_icon(fill)
+    return _FILL_ICONS[fill]
+
+
+def _fill_icon(fill: str):
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
     pix = QPixmap(12, 12)
     pix.fill(QColor(0, 0, 0, 0))
@@ -621,21 +630,35 @@ class MasksPanel(QWidget):
         masks = self.project.masks
         if self.selected and not self.current():
             self.selected = None
-        self.list.clear()
+        riders: dict = {}
+        if any(m.fill == "tracker" for m in masks):
+            for t in self.project.tracks:
+                for c in t.clips:
+                    to = (getattr(c, "attach", None) or {}).get("to")
+                    if to:
+                        riders[to] = riders.get(to, 0) + 1
+        rows = []
         for mask in masks:
             if mask.fill == "tracker":
-                riders = sum(1 for t in self.project.tracks for c in t.clips
-                             if (getattr(c, "attach", None) or {}).get("to") == mask.id)
-                tail = f"   · прицеплено: {riders}" if riders else ""
+                tail = f"   · прицеплено: {riders[mask.id]}" if riders.get(mask.id) else ""
             else:
                 tail = "   · за трекером" if getattr(mask, "attach", None) else ""
             length = f"{(mask.end - mask.start) / 1000:.1f}".replace(".", ",")
-            item = QListWidgetItem(fill_icon(mask.fill), f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}")
-            item.setToolTip(SHAPES.get(mask.shape, ""))
-            item.setData(Qt.ItemDataRole.UserRole, mask.id)
-            self.list.addItem(item)
-            if mask.id == self.selected:
-                item.setSelected(True)
+            rows.append((mask.id, mask.fill, f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}", mask.shape))
+        if rows != getattr(self, "_rows", None) or self.list.count() != len(rows):
+            self._rows = rows                    # список пересобираем, только когда строки изменились
+            self.list.clear()
+            for mask_id, fill, text, shape in rows:
+                item = QListWidgetItem(fill_icon(fill), text)
+                item.setToolTip(SHAPES.get(shape, ""))
+                item.setData(Qt.ItemDataRole.UserRole, mask_id)
+                self.list.addItem(item)
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            chosen = item.data(Qt.ItemDataRole.UserRole) == self.selected
+            if item.isSelected() != chosen:
+                item.setSelected(chosen)
+            if chosen:
                 self.list.scrollToItem(item)
         rows = sum(self.list.sizeHintForRow(i) for i in range(min(self.list.count(), 6)))
         self.list.setFixedHeight(min(160, max(40, rows + 2 * self.list.frameWidth() + 4)))   # не выше своих строк

@@ -53,6 +53,9 @@ class Clip:
         return self.base_name + _num_suffix(self)
 
 
+_PLAIN = None
+
+
 @dataclass
 class Sub:
     """Один субтитр. Ведёт себя на таймлайне как клип."""
@@ -74,11 +77,16 @@ class Sub:
 
     @property
     def name(self) -> str:
-        from .richtext import plain
-        if self.ass is not None:                  # в режиме ASS — текст без тегов
+        global _PLAIN
+        text = self.text
+        if self.ass is None and "<" not in text:  # обычный текст без разметки — как есть (имя спрашивают тысячи раз)
+            return text.replace("\n", " ") + (" ◆" if self.keys else "")
+        if _PLAIN is None:                        # функции подгружаем один раз, а не при каждом обращении
             from .ass_mode import plain_text
-            return plain_text(self.text).replace("\n", " ") + (" ◆" if self.keys else "")
-        return plain(self.text).replace("\n", " ") + (" ◆" if self.keys else "")
+            from .richtext import plain
+            _PLAIN = (plain, plain_text)
+        clean = _PLAIN[1](text) if self.ass is not None else _PLAIN[0](text)
+        return clean.replace("\n", " ") + (" ◆" if self.keys else "")
 
     def values_at(self, t: int) -> dict:
         """Положение, размер, поворот и прозрачность в момент t таймлайна — плавный переход между ключами."""

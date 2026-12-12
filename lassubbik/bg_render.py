@@ -22,6 +22,22 @@ from .tasks import Cancelled, Reporter
 PREP = "prepare"                    # в списке работающих — фоновая подготовка полного рендера
 
 
+class _Patient(Reporter):
+    """Отчёт фонового куска: пока человек щёлкает, печатает или крутит колесо, фон ждёт и не отнимает у окна процессор."""
+
+    def __init__(self, cancel_event, owner) -> None:
+        super().__init__(lambda p, t="": None, cancel_event)
+        self._owner = owner
+
+    def check(self) -> None:
+        super().check()
+        waited = 0.0
+        while time.monotonic() < self._owner.ui_until and waited < 5.0:     # не дольше пяти секунд подряд
+            time.sleep(0.03)
+            waited += 0.03
+            super().check()
+
+
 class BackgroundRender(QObject):
     changed = Signal()                  # состояние кусков изменилось — таймлайну пора перерисовать полоску
     _done = Signal(str, str)            # из рабочего потока: (отпечаток куска, текст ошибки или "")
@@ -37,6 +53,7 @@ class BackgroundRender(QObject):
         self.running: dict = {}         # куски, которые рендерятся сейчас: отпечаток → событие отмены
         self._job = None                # (данные проекта, настройки, ширина, высота, частота кадров, ffmpeg)
         self._prepared = ""             # отпечаток проекта, для которого подготовка полного рендера уже сделана
+        self.ui_until = 0.0             # до этого момента человек работает мышью или клавишами — фон ждёт
         self._hold = False              # идёт настоящий рендер или другая тяжёлая задача — фон молчит
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -47,6 +64,10 @@ class BackgroundRender(QObject):
     def poke(self, delay: int = 1500) -> None:
         """Проект изменился: через пару секунд покоя пересчитаем, какие куски устарели."""
         self._timer.start(delay)
+
+    def touched(self) -> None:
+        """Нажатие мыши, клавиша или колесо: на полсекунды фон замирает, чтобы окно отвечало сразу."""
+        self.ui_until = time.monotonic() + 0.5
 
     def edited(self) -> None:
         """Человек правит проект (тянет ползунок, двигает объект): фон уступает ему процессор сразу,
@@ -153,7 +174,7 @@ class BackgroundRender(QObject):
                 error = ""
                 busy = len(self.running)              # сколько кусков шло одновременно с этим
                 try:
-                    chunks.render_chunk(Reporter(lambda p, t="": None, cancel), ffmpeg, data, settings, chunk, width, height, fps,
+                    chunks.render_chunk(_Patient(cancel, self), ffmpeg, data, settings, chunk, width, height, fps,
                                         background=True)
                     if busy >= limit and len(self.running) >= limit:      # замер честный, только если всё время шла полная загрузка
                         hardware.report(chunks.tuning_key(data, settings), limit, chunk.frames, chunks.seconds_of(chunk))
@@ -183,7 +204,7 @@ class BackgroundRender(QObject):
             error = ""
             try:
                 from .fast_render import prepare
-                prepare(Reporter(lambda p, t="": None, cancel), data, piece, width, height, fps)
+                prepare(_Patient(cancel, self), data, piece, width, height, fps)
             except Cancelled:
                 error = "cancelled"
             except Exception as exc:  # noqa: BLE001 — не вышло: подготовка пройдёт при обычном рендере
