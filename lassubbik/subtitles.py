@@ -1203,8 +1203,11 @@ class SubtitleItem(QGraphicsItem):
     def _scale_cursor(self, pos: QPointF) -> Qt.CursorShape:
         """Стрелка размера смотрит от центра надписи к углу под мышью: у правого верхнего — в другую сторону,
         чем у левого верхнего, а у повёрнутой надписи поворачивается вместе с ней."""
-        c = self._view().map(self.text_rect.center())
-        angle = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())) % 180
+        view, c, local = self._view(), self.text_rect.center(), self._local(pos)
+        # не сама линия «центр — угол» (у длинной строки она почти лежит), а диагональ угла: ±45° плюс поворот надписи
+        step = QPointF(100.0 if local.x() >= c.x() else -100.0, 100.0 if local.y() >= c.y() else -100.0)
+        a, b = view.map(c), view.map(c + step)
+        angle = math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())) % 180
         return (Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeFDiagCursor, Qt.CursorShape.SizeVerCursor,
                 Qt.CursorShape.SizeBDiagCursor)[int((angle + 22.5) // 45) % 4]
 
