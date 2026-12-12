@@ -96,7 +96,10 @@ class ExtrasPanel(QWidget):
         def row(r: int, label, key: str, lo: int, hi: int, bar_range: tuple[int, int], suffix: str = "", extra=None) -> None:
             self.spins[key], self.bars[key] = self._slider(lo, hi, bar_range, lambda v, m, k=key: self._wm_set(k, v, merge=m), suffix)
             if isinstance(label, str):
-                label = self.labels[key] = QLabel(label)
+                child = label.startswith(" ")          # подчинённая настройка — с отступом под названием главной
+                label = self.labels[key] = QLabel(label.strip())
+                if child:
+                    label.setStyleSheet("padding-left: 26px;")
             grid.addWidget(label, r, 0)
             grid.addWidget(self.bars[key], r, 1)
             grid.addWidget(self.spins[key], r, 2)
