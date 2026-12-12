@@ -463,6 +463,10 @@ class SettingsDialog(QDialog):
         from . import __version__
         w = self.win
         self.sw_update = self._switch(self.settings.auto_update, lambda on: self._set("auto_update", on))
+        author = QLabel(f"LasSubbik {__version__} · By Laserbik")      # подпись автора — мелко под разделом
+        author.setObjectName("progressDetail")
+        author.setAlignment(Qt.AlignmentFlag.AlignRight)
+        author.setStyleSheet("font-size: 8.5pt;")
         return self._page(
             "Помощь", "Если что-то сломалось или работает не так.",
             card(row("Отчёт о неполадке", "Журналы, настройки и сведения о компьютере в одном файле — его можно "
@@ -474,7 +478,8 @@ class SettingsDialog(QDialog):
                  row("Проверять обновления автоматически", "При запуске и раз в час. Выключено — только кнопкой "
                                                           "«Проверить».", self.sw_update),
                  row("Что нового", "История версий.", button("Открыть", w.show_history)),
-                 row("Список клавиш", "Все горячие клавиши такими, какие они сейчас.", button("Показать", w.show_keys))))
+                 row("Список клавиш", "Все горячие клавиши такими, какие они сейчас.", button("Показать", w.show_keys))),
+            author)
 
     def _page_project(self) -> QWidget:
         self.sw_ass = Switch(False)
