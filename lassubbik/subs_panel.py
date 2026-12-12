@@ -543,9 +543,7 @@ class SubsPanel(QWidget):
         self.grad_on.setToolTip("Буквы переливаются от цвета текста ко второму цвету. Ползунок — угол: 0° слева направо, 90° сверху вниз")
         self.grad_angle = self._spin(0, 360, "grad_angle", suffix="°", slider=(0, 360))
         self.grad_color = self._color("Второй цвет градиента", "grad_color")
-        self.outline_grad_on = self._check("градиент", "outline_grad_on")
-        # подчинённая настройка обводки: галочка стоит с отступом, под словом «Обводка», как «размытие» под «Тенью»
-        self.outline_grad_on.setStyleSheet("QCheckBox { margin-left: 26px; }")
+        self.outline_grad_on = self._check("Градиент обводки", "outline_grad_on")
         self.outline_grad_on.setToolTip("Обводка переливается от цвета обводки ко второму цвету. Ползунок — угол")
         self.outline_grad_angle = self._spin(0, 360, "outline_grad_angle", suffix="°", slider=(0, 360))
         self.outline_grad_color = self._color("Второй цвет обводки", "outline_grad_color")
@@ -602,6 +600,8 @@ class SubsPanel(QWidget):
         self.anim_play.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.anim_play.clicked.connect(lambda: self.animPreview.emit("", self.anim_ms.value()))
 
+        self._child_labels: list = []
+
         def add(r: int, label: str | QWidget, key: str, extra: QWidget | None = None, to: str = "font") -> None:
             target = self.sections[to].grid
             if isinstance(label, str):
@@ -609,6 +609,7 @@ class SubsPanel(QWidget):
                 label = self.row_labels[key] = QLabel(label.strip())
                 if child:
                     label.setStyleSheet("padding-left: 26px;")
+                    self._child_labels.append(label)
             target.addWidget(label, r, 0)
             target.addWidget(self.sliders[key], r, 1)
             spin = getattr(self, key)
@@ -819,6 +820,20 @@ class SubsPanel(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_list()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not getattr(self, "_children_aligned", False):
+            self._children_aligned = True
+            # «размытие», «поля» и другие подчинённые подписи встают ровно под текстом строки с галочкой: отступ
+            # берём из настоящего места текста у галочки, поэтому он верен при любом масштабе экрана
+            from PySide6.QtWidgets import QStyle, QStyleOptionButton
+            option = QStyleOptionButton()
+            self.outline_on.initStyleOption(option)
+            left = self.outline_on.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, self.outline_on).left()
+            if left > 0:
+                for label in self._child_labels:
+                    label.setStyleSheet(f"padding-left: {left}px;")
 
     # ---------- шрифт: примерка прямо на видео, пока листаешь список ----------
     def _font_hovered(self, index: int) -> None:
