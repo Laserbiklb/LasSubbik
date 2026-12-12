@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
@@ -10,6 +11,35 @@ from PySide6.QtWidgets import (
 from .project import Project, fmt_time
 from .render import CODECS, FORMATS, FPS_CHOICES, HEIGHTS, QUALITY, RenderSettings, gpu_available, output_size
 from .settings import Settings
+
+
+def estimate_bytes(project: Project, height: int, fps: float, codec: str, crf: int, quick: bool, k: float = 1.0) -> int:
+    """Примерный размер готового файла. Точно заранее не узнать — зависит от картинки; поправка k
+    берётся из прошлых рендеров на этом компьютере (насколько настоящий размер отличался от прикидки)."""
+    w, h = output_size(project, height)
+    fps = fps or project.fps or 30.0
+    seconds = project.duration / 1000.0
+    bpp = 0.085 * 2 ** ((23 - crf) / 6.0)            # бит на пиксель кадра: каждые 6 единиц качества — вдвое
+    if "265" in codec:
+        bpp *= 0.6
+    if quick:
+        bpp *= 1.33
+    video = w * h * fps * bpp * seconds / 8
+    audio = 192_000 / 8 * seconds if project.audio_clips else 0
+    return int(video * max(0.1, min(10.0, k)) + audio)
+
+
+def size_text(size: int) -> str:
+    mb = size / 2**20
+    if mb >= 1024:
+        return f"{mb / 1024:.1f} ГБ".replace(".", ",")
+    return f"{max(1, round(mb / 5) * 5) if mb >= 20 else max(1, round(mb))} МБ"
+
+
+def section(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("sectionTitle")
+    return label
 
 
 class RenderDialog(QDialog):
@@ -23,7 +53,8 @@ class RenderDialog(QDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(12)
+        root.setSpacing(10)
+        root.addWidget(section("Видео"))
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(8)
@@ -70,6 +101,8 @@ class RenderDialog(QDialog):
                                   "поэтому файл выходит больше (процессором — примерно на треть).")
         root.addWidget(self.quick_box)
 
+        root.addSpacing(4)
+        root.addWidget(section("Куда сохранить"))
         folder, name = os.path.split(os.path.splitext(self._default_path())[0])
         files = QGridLayout()
         files.setHorizontalSpacing(12)
@@ -106,9 +139,9 @@ class RenderDialog(QDialog):
         row.addWidget(start)
         root.addLayout(row)
 
-        for box in (self.height_box, self.fps_box):
+        for box in (self.height_box, self.fps_box, self.format_box, self.codec_box, self.quality_box):
             box.currentTextChanged.connect(self._update_info)
-        self.format_box.currentTextChanged.connect(self._update_info)
+        self.quick_box.toggled.connect(self._update_info)
         self._update_info()
         self.name.setFocus()
         self.name.selectAll()
@@ -152,8 +185,17 @@ class RenderDialog(QDialog):
         fps = FPS_CHOICES[self.fps_box.currentText()] or self.project.fps
         name = self._clean_name()
         file_name = (name + FORMATS[self.format_box.currentText()]) if name else "введите название"
-        self.info.setText(f"Файл: {file_name}\n"
+        size = self._estimate()
+        self.info.setTextFormat(Qt.TextFormat.RichText)
+        self.info.setToolTip("Размер — прикидка: он зависит от самой картинки. После первых рендеров программа "
+                             "подстраивает её под ваши ролики.")
+        self.info.setText(f"Файл: {file_name} · <span style='color:#ececf1'>примерно {size_text(size)}</span><br>"
                           f"{w}×{h}, {fps:g} кадр/с, длина {fmt_time(self.project.duration, tenths=False)}")
+
+    def _estimate(self) -> int:
+        return estimate_bytes(self.project, HEIGHTS[self.height_box.currentText()], FPS_CHOICES[self.fps_box.currentText()],
+                              self.codec_box.currentText(), QUALITY[self.quality_box.currentText()],
+                              self.quick_box.isChecked(), float(self.settings.render.get("size_k", 1.0) or 1.0))
 
     def _start(self) -> None:
         if not self._clean_name():
@@ -169,6 +211,8 @@ class RenderDialog(QDialog):
             "quality": self.quality_box.currentText(), "burn_subs": self.subs_box.isChecked(),
             "use_gpu": self.gpu_box.isChecked(), "quick": self.quick_box.isChecked(), "folder": os.path.dirname(path),
             "ass_exact": self.ass_exact.isChecked(),
+            "size_k": float(self.settings.render.get("size_k", 1.0) or 1.0),
+            "size_guess": self._estimate() / max(0.1, float(self.settings.render.get("size_k", 1.0) or 1.0)),
         }
         self.settings.save()
         self.result_settings = RenderSettings(

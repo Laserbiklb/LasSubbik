@@ -3452,6 +3452,12 @@ class MainWindow(QMainWindow):
                 start()
 
     def _rendered(self, info: dict) -> None:
+        guess = float(self.settings.render.get("size_guess", 0) or 0)
+        if guess > 0 and info["encoder"] != "исходное видео":      # учимся: насколько прикидка размера промахнулась
+            old = float(self.settings.render.get("size_k", 1.0) or 1.0)
+            fresh = max(0.1, min(10.0, info["size"] / guess))
+            self.settings.render["size_k"] = round(old * 0.4 + fresh * 0.6, 3) if "size_k" in self.settings.render else round(fresh, 3)
+            self.settings.save()
         size = info["size"] / 2**20
         how = "видеокартой" if info["encoder"].endswith("_nvenc") else "процессором"
         if info["encoder"] == "исходное видео":
