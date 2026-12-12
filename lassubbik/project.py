@@ -713,8 +713,12 @@ class Project:
         corner = (max(0, int(t) + self.time_shift) // (wm["every"] * 1000)) % 4
         return {**wm["style"], "rotation": 0, **corner_position(wm["text"], wm["style"], self.width, self.height, corner)}
 
+    frozen: frozenset = frozenset()          # id объектов, занятых фоновой задачей; в файл проекта не пишется
+
     def is_locked(self, clip_id: str) -> bool:
         """Лежит ли объект на заблокированной дорожке."""
+        if clip_id in self.frozen:               # с объектом работает фоновая задача (слежение) — руками не трогаем
+            return True
         found = self.find(clip_id)
         return bool(found) and self.tracks[found[0]].locked
 

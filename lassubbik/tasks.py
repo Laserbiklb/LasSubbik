@@ -20,6 +20,7 @@ class ProgressOverlay(QWidget):
     """Полупрозрачная заслонка на всё окно с карточкой прогресса по центру."""
 
     cancelRequested = Signal()
+    minimizeRequested = Signal()             # «Свернуть»: задача идёт дальше в фоне, окно свободно
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -48,9 +49,20 @@ class ProgressOverlay(QWidget):
         self.cancel.setObjectName("cancelButton")
         self.cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.cancel.clicked.connect(self._cancel_clicked)
+        self.minimize = QPushButton("Свернуть")
+        self.minimize.setObjectName("cancelButton")
+        self.minimize.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.minimize.setToolTip("Задача продолжит работать в фоне, а программой можно пользоваться.\n"
+                                 "Прогресс — на плашке внизу окна; щелчок по ней вернёт это окно.")
+        self.minimize.clicked.connect(self.minimizeRequested.emit)
         for w in (self.title, self.detail, self.bar, self.percent):
             lay.addWidget(w)
-        lay.addWidget(self.cancel, 0, Qt.AlignmentFlag.AlignRight)
+        from PySide6.QtWidgets import QHBoxLayout
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.minimize)
+        buttons.addWidget(self.cancel)
+        lay.addLayout(buttons)
         self.hide()
 
     def _cancel_clicked(self) -> None:
@@ -58,10 +70,17 @@ class ProgressOverlay(QWidget):
         self.detail.setText("Останавливаю…")
         self.cancelRequested.emit()
 
-    def begin(self, title: str) -> None:
+    def begin(self, title: str, can_minimize: bool = False, shown: bool = True) -> None:
         self.title.setText(title)
         self.cancel.setEnabled(True)
+        self.minimize.setVisible(can_minimize)
         self.set_progress(0, "")
+        if not shown:                            # задача стартует свёрнутой (очередь за свёрнутой)
+            self.hide()
+            return
+        self.reveal()
+
+    def reveal(self) -> None:
         self.setGeometry(self.parentWidget().rect())
         self.raise_()
         if not self.isVisible():                 # затемнение проявляется за 0,15 с, а не выскакивает
@@ -143,6 +162,8 @@ class TaskRunner(QObject):
     """Выполняет задачи по одной. fn(report, *args), где report(percent, text)."""
 
     busyChanged = Signal(bool)
+    stateChanged = Signal()                      # для плашки свёрнутой задачи: проценты, текст, свёрнута ли
+    queued = Signal(str, str)                    # задача встала в очередь за свёрнутой: её название, название текущей
     progress = Signal(int)                       # проценты текущей задачи (для анимаций по ходу)
     done = Signal(str, float)                    # задача закончилась без ошибки: заголовок, сколько секунд шла
 
@@ -156,14 +177,44 @@ class TaskRunner(QObject):
         self.save_history: Callable[[], None] | None = None
         self._eta = None                         # текущая задача: {"title", "began", "warm", "p0", "shown", "text"}
         overlay.cancelRequested.connect(self.cancel)
+        overlay.minimizeRequested.connect(self.minimize)
+        self.minimized = False                   # текущая задача свёрнута в фон — окно не закрыто заслонкой
+        self.title = ""
+        self.percent = 0
+        self.detail = ""
+        self.cancelling = False
+        self._can_min = False
+
+    @property
+    def blocking(self) -> bool:
+        """Задача идёт и окно закрыто заслонкой (не свёрнута)."""
+        return self.busy and not self.minimized
+
+    def minimize(self) -> None:
+        if self.busy and self._can_min:
+            self.minimized = True
+            self.overlay.hide()
+            self.stateChanged.emit()
+
+    def restore(self) -> None:
+        if self.busy and self.minimized:
+            self.minimized = False
+            self.overlay.reveal()
+            self.stateChanged.emit()
+
+    def waiting(self) -> list[str]:
+        return [item[0] for item in self.queue]
 
     # ---------- «осталось примерно» ----------
     def _progress(self, percent: int, text: str) -> None:
         """Проценты задачи — в окно; если задача сама не пишет, сколько осталось, — дописываем оценку.
         Оценка — по скорости этого запуска, а в начале, пока скорость неизвестна, — по прошлым разам."""
         eta, now = self._eta, time.monotonic()
+        self.percent = max(0, min(100, int(percent)))
         if eta is None or "осталось" in text:
+            self.detail = text
             self.overlay.set_progress(percent, text)
+            self.stateChanged.emit()
             return
         spent = now - eta["began"]
         past = self.history.get(eta["title"], {})
@@ -184,7 +235,9 @@ class TaskRunner(QObject):
             eta["shown"] = now
             eta["text"] = _left_text(left)
         full = text + (f" · {eta['text']}" if eta["text"] and left is not None else "")
+        self.detail = full
         self.overlay.set_progress(percent, full)
+        self.stateChanged.emit()
 
     def _learn(self, title: str, total: float) -> None:
         """Запоминает, сколько шла задача: в следующий раз оценка «осталось» точнее с самого начала."""
@@ -207,25 +260,39 @@ class TaskRunner(QObject):
     def cancel(self) -> None:
         self.queue.clear()
         if self.thread:
+            self.cancelling = True
             self.thread.cancel_event.set()
+            self.stateChanged.emit()
 
     @property
     def busy(self) -> bool:
         return self.thread is not None
 
-    def run(self, title: str, fn: Callable, *args, on_done: Callable | None = None) -> None:
-        self.queue.append((title, fn, args, on_done))
+    def run(self, title: str, fn: Callable, *args, on_done: Callable | None = None, background: bool = False) -> None:
+        """background=True — у задачи есть кнопка «Свернуть»: она может идти в фоне, пока человек работает."""
+        self.queue.append((title, fn, args, on_done, background))
         if not self.busy:
             self._next()
+        elif self.minimized:                     # окно свободно, а задача занята — новая подождёт своей очереди
+            self.queued.emit(title, self.title)
+            self.stateChanged.emit()
 
     def _next(self) -> None:
         if not self.queue:
+            self.minimized = False
+            self.title = ""
             self.overlay.hide()
             self.busyChanged.emit(False)
+            self.stateChanged.emit()
             return
-        title, fn, args, on_done = self.queue.popleft()
-        self.overlay.begin(title)
+        title, fn, args, on_done, can_min = self.queue.popleft()
+        # следующая из очереди остаётся свёрнутой, если её можно сворачивать; иначе окно закрывается заслонкой
+        self.minimized = self.minimized and can_min
+        self._can_min = can_min
+        self.title, self.percent, self.detail, self.cancelling = title, 0, "", False
+        self.overlay.begin(title, can_min, shown=not self.minimized)
         self.busyChanged.emit(True)
+        self.stateChanged.emit()
         th = _TaskThread(fn, args)
         self.thread = th
         began = time.monotonic()

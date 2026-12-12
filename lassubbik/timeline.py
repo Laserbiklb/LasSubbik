@@ -201,6 +201,8 @@ class Timeline(QWidget):
         if self.project.tracks[ti].locked:      # заблокированную дорожку мышь не трогает
             return None
         for clip in self.project.tracks[ti].clips:
+            if clip.id in self.project.frozen:  # с клипом работает фоновая задача — мышь его не трогает
+                continue
             if self.clip_rect(ti, clip).contains(x, y):
                 return ti, clip
         return None
@@ -653,7 +655,7 @@ class Timeline(QWidget):
         if self.selected_marker is not None:
             self.delete_marker(self.selected_marker)
             return
-        group = self.group()
+        group = {cid: v for cid, v in self.group().items() if cid not in self.project.frozen}   # занятое слежением не удаляем
         if group:
             self.aboutToChange.emit()
             for cid in group:

@@ -245,6 +245,8 @@ class MainWindow(QMainWindow):
         self.updateFound.connect(self._update_answer)
         self.tasks.progress.connect(self._track_progress)
         self.tasks.done.connect(self._task_finished)
+        self.tasks.stateChanged.connect(self._task_show)
+        self.tasks.queued.connect(lambda new, now: self.toast(f"«{new}» начнётся, когда закончится «{now}»."))
         self.downloads.done.connect(lambda t: (self._show_done(t), self._away() and self._notify(
             f"{APP_NAME}: {t} — скачано", "Щёлкните, чтобы открыть программу.")))
         self.tasks.busyChanged.connect(self._track_stop)
@@ -736,6 +738,11 @@ class MainWindow(QMainWindow):
         self.status_dl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.status_dl.setVisible(False)
         self.status_dl.clicked.connect(self._dl_menu)
+        self.status_task = QPushButton()             # свёрнутая задача: название и проценты; щелчок — вернуть окно прогресса
+        self.status_task.setObjectName("dlChip")
+        self.status_task.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.status_task.setVisible(False)
+        self.status_task.clicked.connect(lambda: self.tasks.restore())
         self.downloads.changed.connect(self._dl_show)
         self.downloads.ready.connect(self._dl_done)
         self.status_update = QPushButton()           # «Есть обновление X» — щелчок открывает список изменений
@@ -752,6 +759,7 @@ class MainWindow(QMainWindow):
         self._done_timer.timeout.connect(self.status_done.hide)
         self.statusBar().addPermanentWidget(self.status_done)
         self.statusBar().addPermanentWidget(self.status_update)
+        self.statusBar().addPermanentWidget(self.status_task)
         self.statusBar().addPermanentWidget(self.status_dl)
         self.statusBar().addPermanentWidget(self.status_bg)
         self.statusBar().addPermanentWidget(self.status_bar_fill)
@@ -1563,7 +1571,7 @@ class MainWindow(QMainWindow):
     # ---------- автосохранение ----------
     def autosave(self) -> None:
         """Раз в две минуты кладёт несохранённый проект в служебный файл — на случай сбоя или отключения света."""
-        if not self.dirty or self.project.is_empty or self.tasks.busy:
+        if not self.dirty or self.project.is_empty or self.tasks.blocking:
             return
         try:
             os.makedirs(os.path.dirname(AUTOSAVE_PATH), exist_ok=True)
@@ -1749,7 +1757,32 @@ class MainWindow(QMainWindow):
         """Пользователь сейчас не смотрит на программу: окно свёрнуто или поверх другое окно."""
         return self.isMinimized() or not self.isActiveWindow()
 
+    TRACK_TITLES = ("Форма объекта", "Слежение за объектом")
+
+    def _task_show(self) -> None:
+        """Плашка свёрнутой задачи внизу окна; заодно снимаем блокировку маски, когда её слежение кончилось."""
+        tasks = self.tasks
+        if not hasattr(self, "status_task"):
+            return
+        if tasks.busy and tasks.minimized:
+            more = len(tasks.waiting())
+            text = f"Останавливаю «{tasks.title}»…" if tasks.cancelling else \
+                f"⏳ {tasks.title} · {tasks.percent} %" + (f"  (+{more} в очереди)" if more else "")
+            self.status_task.setText(text)
+            self.status_task.setToolTip((tasks.detail + "\n" if tasks.detail else "") +
+                                        "".join(f"В очереди: {t}\n" for t in tasks.waiting()) +
+                                        "Щелчок — показать окно задачи (там же «Отмена»)")
+        self.status_task.setVisible(tasks.busy and tasks.minimized)
+        watch = getattr(self, "_track_watch", None)
+        if watch:
+            if tasks.title in self.TRACK_TITLES:
+                self._track_started = True
+            elif getattr(self, "_track_started", False):      # слежение кончилось (или отменено) — маска снова свободна
+                self._track_stop(False)
+
     def _task_finished(self, title: str, seconds: float) -> None:
+        if self.tasks.minimized:                 # шла в фоне — скажем, что готово
+            self.toast(f"«{title}» — готово.")
         if seconds >= 3:
             self._show_done(title)
         if seconds >= 20 and self._away():       # долгая работа закончилась, а окно свёрнуто — скажем
@@ -2248,7 +2281,7 @@ class MainWindow(QMainWindow):
         region = region or ([0.0, 0.5, 1.0, 1.0] if where == "bottom" else [0.0, 0.0, 1.0, 1.0])
         jobs = [(c.path, c.src_in, c.src_in + c.duration, c.start - c.src_in) for c in clips]
         self._with_models([OCR], lambda: self.tasks.run("Поиск вшитых субтитров", find_best, jobs, region,
-                                                         on_done=self._hardsubs_found))
+                                                         on_done=self._hardsubs_found, background=True))
 
     def _hardsubs_found(self, items: list[dict]) -> None:
         if not items:
@@ -2545,7 +2578,7 @@ class MainWindow(QMainWindow):
             def run() -> None:
                 self._watch_track(mask.id, t, t_from if backward else t_to)
                 self.tasks.run("Форма объекта", track_best, clip.path, t_from + to_src, t_to + to_src, box, backward, hints,
-                               on_done=lambda result: self._tracked(job, result))
+                               on_done=lambda result: self._tracked(job, result), background=True)
 
             def with_gpu() -> None:
                 # видеокарта NVIDIA без torch с CUDA: один раз предлагаем скачать — слежение по форме в разы быстрее
@@ -2572,7 +2605,7 @@ class MainWindow(QMainWindow):
         def run_points() -> None:
             self._watch_track(mask.id, t, t_from if backward else t_to)
             self.tasks.run("Слежение за объектом", track, clip.path, t_from + to_src, t_to + to_src, box, backward, mode,
-                           on_done=lambda result: self._tracked(job, result))
+                           on_done=lambda result: self._tracked(job, result), background=True)
         if mode == "plane" or VIT.ready:
             run_points()
             return
@@ -2590,6 +2623,8 @@ class MainWindow(QMainWindow):
     def _watch_track(self, mask_id: str, start: int, end: int) -> None:
         """Пока идёт слежение, на клипе маски по ходу встают ромбики — видно, докуда дошло."""
         self._track_watch = (mask_id, start, end)
+        self._track_started = False
+        self.project.frozen = frozenset({mask_id})      # пока идёт слежение, эту маску руками не двигаем
         self.timeline.set_progress(mask_id, start, end, 0.0)
 
     def _track_progress(self, percent: int) -> None:
@@ -2600,6 +2635,8 @@ class MainWindow(QMainWindow):
     def _track_stop(self, busy: bool) -> None:
         if not busy and getattr(self, "_track_watch", None):
             self._track_watch = None
+            self._track_started = False
+            self.project.frozen = frozenset()
             self.timeline.set_progress(None)
 
     def _tracked(self, job: dict, result: dict) -> None:
@@ -2963,7 +3000,7 @@ class MainWindow(QMainWindow):
         self._refresh_ui()
 
     def _swap_history(self, source: list[str], target: list[str]) -> None:
-        if self.tasks.busy:
+        if self.tasks.blocking:
             return
         current = self.project.snapshot()
         while source and source[-1] == current:     # пустые шаги (щёлкнул и ничего не изменил) пропускаем
@@ -3063,11 +3100,11 @@ class MainWindow(QMainWindow):
                 return
             from . import asr_online
             self.tasks.run("Автосубтитры онлайн (Groq)", asr_online.transcribe, self.settings.groq_key, jobs,
-                           on_done=self._transcribed)
+                           on_done=self._transcribed, background=True)
             return
 
         def start() -> None:
-            self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed)
+            self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed, background=True)
 
         def with_gpu() -> None:
             # видеокарта NVIDIA: один раз предлагаем torch с CUDA — распознавание на ней в разы быстрее
@@ -3213,7 +3250,7 @@ class MainWindow(QMainWindow):
                         self._translate_offline(self.settings.translate_offline or "", bodies, done)
                     return
                 done(result)
-            self.tasks.run("Перевод через DeepL", run_deepl, self.settings.deepl_key, bodies, on_done=after)
+            self.tasks.run("Перевод через DeepL", run_deepl, self.settings.deepl_key, bodies, on_done=after, background=True)
             return
         self._translate_offline(chooser.engine, bodies, done)
 
@@ -3227,7 +3264,7 @@ class MainWindow(QMainWindow):
 
         def run() -> None:
             self.tasks.run(f"Перевод без интернета · {offline_mt.ENGINES[engine][1]}", offline_mt.translate, engine, texts,
-                           on_done=done)
+                           on_done=done, background=True)
 
         def with_model() -> None:
             self._with_models([spec], run, "Перевести")
@@ -3321,7 +3358,7 @@ class MainWindow(QMainWindow):
                 data = self.project.to_dict()        # берём проект на момент запуска: пока качалось, его могли поменять
                 # Окно рендера появляется сразу. Пока фоновый кусок останавливается, в нём написано, чего ждём, —
                 # раньше программа ждала молча, до 10 секунд, и казалось, что кнопка не нажалась.
-                self.tasks.run("Рендер", render_after_background, self.bg, data, settings, on_done=self._rendered)
+                self.tasks.run("Рендер", render_after_background, self.bg, data, settings, on_done=self._rendered, background=True)
 
             def start() -> None:
                 if any(m.fill == "smart" for m in self.project.masks):
@@ -3827,6 +3864,9 @@ class MainWindow(QMainWindow):
         return box.clickedButton() is discard
 
     def open_dialog(self) -> None:
+        if self.tasks.busy:
+            self.toast(f"Идёт «{self.tasks.title}». Другой проект можно открыть, когда она закончится.")
+            return
         if not self._confirm_discard():
             return
         path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", "", PROJECT_FILTER)
@@ -3834,6 +3874,9 @@ class MainWindow(QMainWindow):
             self.open_project(path, confirmed=True)
 
     def open_project(self, path: str, confirmed: bool = False) -> None:
+        if self.tasks.busy:                      # результат фоновой задачи лёг бы в чужой проект
+            self.toast(f"Идёт «{self.tasks.title}». Другой проект можно открыть, когда она закончится.")
+            return
         if not confirmed and not self._confirm_discard():
             return
         self.transport.pause()
@@ -3945,6 +3988,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:
         if self.tasks.busy:
+            self.tasks.restore()                 # свёрнутая задача: показываем её окно — там можно отменить
             e.ignore()
             return
         if self.downloads.busy:
