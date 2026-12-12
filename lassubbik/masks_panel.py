@@ -447,7 +447,7 @@ class MasksPanel(QWidget):
         has_mask = self.current() is not None
         shown = self.mask_tab if has_mask or self.mask_tab == "hard" else "hard"
         for n, (btn, page) in self.mask_tabs.items():
-            btn.setEnabled(has_mask or n == "hard")
+            btn.setVisible(has_mask or n == "hard")      # без выбранной маски вкладки про неё не показываем
             btn.setChecked(n == shown)
             page.setVisible(n == shown)
         self.delete_btn.setVisible(has_mask)
