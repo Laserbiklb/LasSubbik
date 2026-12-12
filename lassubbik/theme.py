@@ -37,8 +37,9 @@ QToolButton:disabled, QPushButton:disabled { color: #5a5a64; background: #202026
 QPushButton::menu-indicator { image: none; width: 0; }
 #seg { background: #101013; border-radius: 7px; }
 #segButton { background: transparent; border: none; border-radius: 5px; padding: 3px 9px; color: #a3a3b0; }
-#segButton:hover { color: #ffffff; background: transparent; }
+#segButton:hover { color: #ffffff; background: #2a2a33; }
 #segButton:checked { background: #3d62a8; color: #ffffff; font-weight: 600; }
+#segButton:checked:hover { background: #4a72c0; }
 #segButton[slid="true"]:checked { background: transparent; }
 #tabButton[slid="true"]:checked { border-bottom-color: transparent; }
 #segButton:disabled { color: #55555f; background: transparent; }
