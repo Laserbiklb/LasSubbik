@@ -463,6 +463,7 @@ class SettingsDialog(QDialog):
         from . import __version__, shown
         w = self.win
         self.sw_update = self._switch(self.settings.auto_update, lambda on: self._set("auto_update", on))
+        self.sw_lag = self._switch(self.settings.lag_log, w.set_lag_log)
         author = QLabel(f"LasSubbik beta {__version__} · By Laserbik")      # подпись автора — мелко под разделом
         author.setObjectName("progressDetail")
         author.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -471,6 +472,11 @@ class SettingsDialog(QDialog):
             "Помощь", "Если что-то сломалось или работает не так.",
             card(row("Отчёт о неполадке", "Журналы, настройки и сведения о компьютере в одном файле — его можно "
                                           "просто отправить. Ключи туда не попадают.", button("Собрать…", w.make_report)),
+                 row("Журнал лагов", "Программа записывает, когда окно замирает дольше 50 мс и на чём, и как ровно "
+                                     "идут кадры при проигрывании. Только названия действий и цифры — без текста и "
+                                     "имён файлов. Попадает в отчёт о неполадке.", self.sw_lag),
+                 row("Файл журнала лагов", "Что уже записано: сверху — где тормозит чаще всего.",
+                     button("Открыть", w.show_lag_log)),
                  row("Что программа знает о компьютере", "Видеокарта, процессор и что из этого программа выбрала.",
                      button("Показать", w.show_hardware)),
                  row("Обновления", f"Установлена версия {shown()}.",
@@ -514,7 +520,8 @@ class SettingsDialog(QDialog):
         self.limit_box.setCurrentIndex(max(0, self.limit_box.findData(s.cache_gb)))
         for sw, on in ((self.sw_save, s.always_save), (self.sw_pad, s.touchpad), (self.sw_bg, s.bg_render),
                        (self.sw_anim, s.animations),
-                       (self.sw_notify, s.notify_on), (self.sw_update, s.auto_update)):
+                       (self.sw_notify, s.notify_on), (self.sw_update, s.auto_update),
+                       *(((self.sw_lag, s.lag_log),) if hasattr(self, "sw_lag") else ())):
             sw.blockSignals(True)
             sw.setChecked(on)
             sw.blockSignals(False)

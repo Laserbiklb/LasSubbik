@@ -227,6 +227,12 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self._build_layout()
         _widgets.ANIMATE = self.settings.animations
+        from .lagwatch import LagWatch
+        self.lag = LagWatch(self._lag_context)   # журнал лагов (включается в настройках, раздел «Помощь»)
+        self.transport.playingChanged.connect(
+            lambda on: self.lag.play_begin(self.project.fps) if on else self.lag.play_end())
+        if self.settings.lag_log:
+            self.lag.start()
         from .models_box import ModelsBox
         self.models_box = ModelsBox()            # список моделей нужен сразу; само окно настроек строится при первом открытии
         self._settings_dialog = None
@@ -1711,6 +1717,50 @@ class MainWindow(QMainWindow):
         self.timeline.select(twin.id)
         self.toast("Копия создана на отдельной дорожке — она лежит поверх оригинала, сдвиньте её мышью.")
 
+    # ---------- журнал лагов ----------
+    def set_lag_log(self, on: bool) -> None:
+        self.settings.lag_log = on
+        self.settings.save()
+        if on:
+            self.lag.start()
+            self.toast("Журнал лагов включён. Поработайте как обычно, потом соберите отчёт о неполадке.")
+        else:
+            self.lag.stop()
+
+    def show_lag_log(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from .lagwatch import LAG_PATH
+        self.lag.save(force=True)
+        if not os.path.exists(LAG_PATH):
+            self.toast("Журнала пока нет — включите «Журнал лагов» и немного поработайте.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(LAG_PATH))
+
+    def _lag_context(self) -> dict:
+        """Что за окно и видео сейчас — для шапки журнала лагов. Имён файлов и текста здесь нет."""
+        screen = self.screen()
+        view = self.view.viewport()
+        p = self.project
+        clip = getattr(self.transport, "_clip", None)
+        light = "нет видео под курсором"
+        if clip is not None:
+            from .proxy import view_path
+            light = "да" if view_path(clip.path) != clip.path else "нет — показывается само видео"
+        frame = getattr(self, "_video_frame", None)
+        shown = f"{frame.width()}×{frame.height()}" if frame is not None and frame.isValid() else "—"
+        return {
+            "окно программы": f"{self.width()}×{self.height()}",
+            "экран": f"{screen.size().width()}×{screen.size().height()}, масштаб Windows {round(screen.devicePixelRatio() * 100)} %" if screen else "—",
+            "окно просмотра": f"{view.width()}×{view.height()}",
+            "кадр проекта": f"{p.width}×{p.height}, {p.fps:g} кадров/с",
+            "кадр, который показывает плеер": shown,
+            "лёгкая копия для просмотра": light,
+            "в проекте": f"реплик {len(p.subs)}, масок {len(p.masks)}, дорожек {len(p.tracks)}, длина {p.duration // 1000} с",
+            "анимация интерфейса": "вкл" if self.settings.animations else "выкл",
+            "фоновый рендер": "вкл" if getattr(self.settings, "bg_render", False) else "выкл",
+        }
+
     # ---------- отчёт о неполадке ----------
     def make_report(self) -> None:
         desktop = os.path.join(os.path.expanduser("~"), "Desktop")
@@ -2957,6 +3007,8 @@ class MainWindow(QMainWindow):
         same = stamp is not None and stamp[0] >= 0 and stamp == getattr(self, "_frame_stamp", None) and not self.transport.playing
         self._video_frame = frame
         self._frame_stamp = stamp
+        if self.transport.playing:
+            self.lag.frame()                     # журнал лагов считает, как ровно идут кадры
         if not same:
             self._frame_rgb = None
             self._frame_serial = getattr(self, "_frame_serial", 0) + 1
@@ -4457,6 +4509,7 @@ class MainWindow(QMainWindow):
             self._remember_view()
             self._remember_layout()
             self.settings.save()
+            self.lag.stop()                      # журнал лагов дописывается на диск
             e.accept()
         else:
             e.ignore()

@@ -93,7 +93,8 @@ def build_report(report, dest: str, project_summary: dict) -> str:
     report(70, "Упаковываю журналы…")
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("сведения.txt", info)
-        for path in (RENDER_LOG, GPU_LOG, LOG_PATH, SETTINGS_PATH):
+        from .lagwatch import LAG_PATH, PREVIOUS_PATH
+        for path in (RENDER_LOG, GPU_LOG, LOG_PATH, SETTINGS_PATH, LAG_PATH, PREVIOUS_PATH):
             if os.path.exists(path):
                 with open(path, "rb") as f:
                     data = f.read()
