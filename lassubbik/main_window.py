@@ -255,6 +255,7 @@ class MainWindow(QMainWindow):
         self._update_found = None                    # найденный, но ещё не установленный выпуск (для значка внизу)
         self._update_notified = ""                   # о какой версии уже было уведомление Windows
         self._tray_click = None
+        QTimer.singleShot(20000, self._sweep_caches)    # звук и копии роликов, не открывавшихся месяц, — удаляем
         QTimer.singleShot(5000, lambda: self.check_updates(when="start"))   # при каждом запуске — новая версия на GitHub?
         self._update_timer = QTimer(self)            # и каждый час, пока программа открыта
         self._update_timer.setInterval(3600_000)
@@ -969,6 +970,14 @@ class MainWindow(QMainWindow):
         for edit in self.subs_panel.findChildren(QTextEdit):      # открытая правка строки в списке
             if hasattr(edit, "spell"):
                 edit.spell.rehighlight()
+
+    def _sweep_caches(self) -> None:
+        """Раз за запуск, в стороне: служебный звук и копии для просмотра, которыми не пользовались 30 дней."""
+        import threading
+
+        from . import audio, proxy
+        from .paths import sweep_old
+        threading.Thread(target=lambda: [sweep_old(d) for d in (audio.CACHE_DIR, proxy.PROXY_DIR)], daemon=True).start()
 
     def _spell_words_changed(self) -> None:
         """Словарь поменяли в «Настройках»: проверка на лету сразу учитывает."""

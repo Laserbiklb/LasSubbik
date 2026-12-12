@@ -16,6 +16,9 @@ BIG_HEIGHT, BIG_WIDTH = 1200, 2100          # копия нужна только
 _big: dict[str, bool] = {}
 
 
+_marked: set = set()
+
+
 def proxy_path(path: str) -> str:
     try:
         st = os.stat(path)
@@ -28,7 +31,13 @@ def proxy_path(path: str) -> str:
 def view_path(path: str) -> str:
     """Файл, который показывает плеер: лёгкая копия, если она есть, иначе сам исходник."""
     proxy = proxy_path(path)
-    return proxy if os.path.exists(proxy) else path
+    if not os.path.exists(proxy):
+        return path
+    if proxy not in _marked:                # раз за запуск отмечаем копию как нужную — для автоочистки давних
+        _marked.add(proxy)
+        from .paths import mark_used
+        mark_used(proxy)
+    return proxy
 
 
 def is_big(path: str) -> bool:

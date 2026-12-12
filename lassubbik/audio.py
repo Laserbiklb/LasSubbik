@@ -42,7 +42,13 @@ def cache_paths(path: str) -> tuple[str, str]:
 
 
 def is_cached(path: str) -> bool:
-    return all(os.path.exists(p) for p in cache_paths(path))
+    files = cache_paths(path)
+    if not all(os.path.exists(p) for p in files):
+        return False
+    from .paths import mark_used
+    for p in files:                         # звук этого ролика нужен — не даём автоочистке счесть его давним
+        mark_used(p)
+    return True
 
 
 def build_cache(report, paths: list[str]) -> list[str]:
