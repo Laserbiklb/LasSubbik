@@ -1339,6 +1339,15 @@ class MainWindow(QMainWindow):
         bar.move(x, y - bar.height() - 4)
         bar.show()
         editor.bar = bar
+        source = (sub.source or "").strip() if self.settings.show_source else ""
+        if source and source != (sub.text or "").strip():      # оригинал — под полем: поле закрывает надпись на видео
+            from .subs_panel import source_hint
+            hint = source_hint(editor, source)
+            tall = hint.heightForWidth(width)
+            below = y + height if y + height + tall <= self.view.viewport().height() - 4 else bar.y() - tall - 2
+            hint.setGeometry(x, max(0, below), width, tall)
+            hint.show()
+            hint.raise_()
         editor.setToolTip("Enter — готово · Shift+Enter — новая строка · Esc — отмена\n"
                           "Выделите слово: Ctrl+I — курсив, Ctrl+B — жирный, Ctrl+U — подчёркнутый")
         editor.sub_id = sub.id
@@ -1366,6 +1375,8 @@ class MainWindow(QMainWindow):
         editor.deleteLater()
         editor.bar.hide()
         editor.bar.deleteLater()
+        if getattr(editor, "_source_hint", None) is not None:
+            editor._source_hint.hide()
         self.statusBar().clearMessage()
         if save and found and text and text != found[1].text:
             self._push_undo()

@@ -152,6 +152,25 @@ class RowGlow(QWidget):
             p.fillRect(0, rect.top(), self.width(), rect.height(), colour)
 
 
+def source_hint(editor, source: str):
+    """Плашка с оригиналом (английским) под полем ввода: исчезает вместе с полем."""
+    hint = getattr(editor, "_source_hint", None)
+    if hint is None:
+        from PySide6.QtWidgets import QLabel
+        hint = QLabel(editor.parentWidget())
+        hint.setObjectName("sourceHint")
+        hint.setWordWrap(True)
+        hint.setTextFormat(Qt.TextFormat.PlainText)
+        hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        hint.setStyleSheet("#sourceHint { background: #101013; color: #b9c0d0; border: 1px solid #2c3140; border-top: none;"
+                           " border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; padding: 4px 8px; }")
+        editor._source_hint = hint
+        editor.destroyed.connect(hint.deleteLater)
+    hint.setText(source)
+    hint.ensurePolished()                  # иначе высота считается без отступов из стиля
+    return hint
+
+
 class RichDelegate(QStyledItemDelegate):
     """Текст реплики в списке — с курсивом, жирным и цветом слов; правка — тем же полем, что и на видео."""
 
@@ -280,7 +299,19 @@ class RichDelegate(QStyledItemDelegate):
             model.setData(index, text, MARKUP)
 
     def updateEditorGeometry(self, editor, option, index) -> None:
-        editor.setGeometry(option.rect.adjusted(0, 0, 0, max(0, 56 - option.rect.height())))
+        rect = option.rect
+        source = (index.data(SOURCE) or "").strip() if getattr(self.settings, "show_source", True) else ""
+        if not source:
+            editor.setGeometry(rect.adjusted(0, 0, 0, max(0, 56 - rect.height())))
+            return
+        # под переводом в строке стоит оригинал — поле ввода его закрывало. Оригинал показываем сразу под полем:
+        # с ним и сверяют то, что печатают
+        hint = source_hint(editor, source)
+        height = max(56, rect.height() - hint.heightForWidth(rect.width()))
+        editor.setGeometry(rect.x(), rect.y(), rect.width(), height)
+        hint.setGeometry(rect.x(), rect.y() + height, rect.width(), hint.heightForWidth(rect.width()))
+        hint.show()
+        hint.raise_()
 
     def eventFilter(self, editor, event) -> bool:
         # Enter — готово, Shift+Enter — новая строка, Esc — отмена
