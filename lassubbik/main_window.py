@@ -1432,6 +1432,10 @@ class MainWindow(QMainWindow):
             else:
                 self._picture_actions(menu, target)
             self._persp_actions(menu, item)
+        if isinstance(target, Sub) and not isinstance(target, Picture) and (target.source or "").strip():
+            source = target.source.strip()
+            menu.addAction("Скопировать оригинал",
+                           lambda: (QApplication.clipboard().setText(source), self.toast("Оригинал скопирован")))
         if isinstance(target, Mask):            # то, что раньше было в полоске над маской, — теперь здесь
             fills = menu.addMenu(f"Заливка: {FILLS.get(target.fill, target.fill)}")
             for key, text in FILLS.items():

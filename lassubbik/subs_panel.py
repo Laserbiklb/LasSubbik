@@ -1538,6 +1538,9 @@ class SubsPanel(QWidget):
         menu = QMenu(self)
         menu.addAction("Изменить текст", lambda: self.table.editItem(self.table.item(row, 1)))
         found = self.project.find(sub_id)
+        if found and (found[1].source or "").strip():
+            source = found[1].source.strip()
+            menu.addAction("Скопировать оригинал", lambda: QApplication.clipboard().setText(source))
         if found and self.project.subs_mode != "ass":
             own = menu.addAction("Своё оформление — только эта строка")
             own.setCheckable(True)
