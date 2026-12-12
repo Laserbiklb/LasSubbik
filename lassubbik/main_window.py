@@ -1016,6 +1016,8 @@ class MainWindow(QMainWindow):
         subs = self.project.pictures_at(t) + subs          # картинки — те же слои, только ниже текста
         for i, sub in enumerate(subs):
             item = self._sub_layer(i)
+            if item.sub is not sub and item.persp_edit:      # слой достался другому объекту: режим перспективы не переносим
+                item._toggle_persp(False)
             item.sub = sub
             if self._anim_show is None:
                 item.anim = (t - sub.start, sub.duration)     # появление и исчезновение видны и на паузе, кадр за кадром
@@ -3632,12 +3634,13 @@ class MainWindow(QMainWindow):
             fit = min(1.0, frame_w * 0.5 / max(1.0, w), 540.0 / max(1.0, h))           # не больше половины кадра
             size = max(8, int(round(h * fit)))
             style = {**p.style, **PICTURE_STYLE, "size": size, "margin": int(round((1080 - size) / 2)), "offset_x": 0,
-                     "rotation": 0, "opacity": 100, "scale_x": 100, "scale_y": 100, "anim": "none", "blend": "normal",
-                     "warp": [0.0] * 8}
+                     "rotation": 0, "opacity": 100, "scale_x": 100, "scale_y": 100, "anim": "none", "blend": "normal"}
             if not added:
                 self._push_undo()
-            pic = Picture(t, PICTURE_MS, "", path=os.path.abspath(path), style=style)
-            p.add_clip(p.track_for("images", t, PICTURE_MS), pic)
+            end = max((c.end for tr in p.tracks if tr.kind == "video" for c in tr.clips), default=0)
+            length = PICTURE_MS if end - t < 1000 else min(PICTURE_MS, end - t)   # не тянем ролик чёрным хвостом за конец видео
+            pic = Picture(t, length, "", path=os.path.abspath(path), style=style)
+            p.add_clip(p.track_for("images", t, length), pic)
             p.assign_numbers()                   # по одной: номера к одинаковым именам — в порядке добавления
             added.append(pic)
         if added:

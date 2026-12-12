@@ -13,6 +13,7 @@ from . import APP_NAME, __version__
 from .main_window import MainWindow
 from .audio import is_audio
 from .media import is_video
+from .project import is_image
 from .paths import LOG_PATH
 from .theme import build_qss, load_ui_font, style_combos
 from .winshell import close_splash, set_app_id, set_relaunch
@@ -57,7 +58,7 @@ def main() -> int:
     if projects:
         window.open_project(projects[0])
     elif args:
-        window.import_files([a for a in args if is_video(a) or is_audio(a)])
+        window.import_files([a for a in args if is_video(a) or is_audio(a) or is_image(a)])
     else:
         from PySide6.QtCore import QTimer
         QTimer.singleShot(400, window.offer_recovery)     # не закрылась ли программа в прошлый раз аварийно

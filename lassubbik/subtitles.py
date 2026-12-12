@@ -578,7 +578,7 @@ class PaintCache:
         zoom = abs(painter.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
         zoom = round(max(0.05, min(2.0, zoom)), 6)         # картинка хранится в размере экрана, а не кадра 4K
         fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
-        if not fixed and (style.get("_post") or style.get("warp")):
+        if not fixed and (style.get("_post") or any(style.get("warp") or ())):
             return draw_subtitle(painter, text, style, width, height)     # перспектива: рисуем векторно, без картинки
         if fixed:
             key, bounds = (extra, width, height, zoom), QRectF()
@@ -1093,8 +1093,11 @@ class SubtitleItem(QGraphicsItem):
             c = o["center"]
             before = math.hypot(press.x() - c.x(), press.y() - c.y()) or 1.0
             now = math.hypot(pos.x() - c.x(), pos.y() - c.y())
-            top = 6000 if self._style().get("image") else 300      # картинку можно растянуть сильно больше кадра
-            self.on_edit({"size": int(max(8, min(top, round(o["size"] * now / before))))})
+            if self._style().get("image"):      # картинка растёт от своего центра — угол идёт за мышью
+                size = int(max(8, min(6000, round(o["size"] * now / before))))
+                self.on_edit({"size": size, "margin": int(round(o["margin"] - (size - o["size"]) / 2))})
+            else:
+                self.on_edit({"size": int(max(8, min(300, round(o["size"] * now / before))))})
         else:
             c = o["center"]
             start = math.degrees(math.atan2(press.y() - c.y(), press.x() - c.x()))
