@@ -991,9 +991,9 @@ class SubsPanel(QWidget):
         box.clear()
         trackers = self.project.trackers
         if sub is None:
-            box.addItem("выберите субтитр или картинку", None)
+            box.addItem("сначала выберите строку", None)
         elif not trackers:
-            box.addItem("трекеров нет — создайте маску «Трекер»", None)
+            box.addItem("трекеров пока нет", None)
         else:
             box.addItem("нет", None)
             for tr in trackers:
