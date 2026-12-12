@@ -28,17 +28,33 @@ def thumb_path(project_path: str) -> str:
     return os.path.join(RECENT_DIR, key + ".jpg")
 
 
+_thumb_made: dict = {}          # проект → из какого места видео уже сделана картинка (чтобы не делать её снова)
+
+
 def make_thumb(project, project_path: str) -> None:
-    """Кадр из первого видео проекта — картинка для списка последних проектов. Не получилось — карточка будет без кадра."""
+    """Кадр из первого видео проекта — картинка для списка последних проектов. Не получилось — карточка будет без кадра.
+
+    Декодировать кадр видео — доли секунды, а на 4K и больше, поэтому это делается в отдельном потоке, уже после
+    того как проект открыт или сохранён, и только если картинки ещё нет или первое видео сменилось."""
     clips = sorted(project.video_clips, key=lambda c: c.start)
     if not clips:
         return
+    clip = clips[0]
+    source = (clip.path, clip.src_in + min(clip.duration // 3, 5000))
+    target = thumb_path(project_path)
+    if _thumb_made.get(target) == source and os.path.exists(target):
+        return
+    _thumb_made[target] = source
+    import threading
+    threading.Thread(target=_write_thumb, args=(source[0], source[1], target), daemon=True, name="recent-thumb").start()
+
+
+def _write_thumb(video: str, at: int, target: str) -> None:
     try:
         from .render import ClipReader
-        clip = clips[0]
-        reader = ClipReader(clip.path)
+        reader = ClipReader(video)
         try:
-            frame = reader.frame_at(clip.src_in + min(clip.duration // 3, 5000))
+            frame = reader.frame_at(at)
             pixels = frame.to_ndarray(format="rgb24")
         finally:
             reader.close()
@@ -46,7 +62,8 @@ def make_thumb(project, project_path: str) -> None:
         image = QImage(pixels.tobytes(), w, h, w * 3, QImage.Format.Format_RGB888)
         image = image.scaledToWidth(480, Qt.TransformationMode.SmoothTransformation)
         os.makedirs(RECENT_DIR, exist_ok=True)
-        image.save(thumb_path(project_path), "JPG", 85)
+        image.save(target + ".tmp.jpg", "JPG", 85)
+        os.replace(target + ".tmp.jpg", target)
     except Exception:  # noqa: BLE001 — миниатюра не важнее сохранения проекта
         pass
 

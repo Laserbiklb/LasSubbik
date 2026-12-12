@@ -97,15 +97,22 @@ def window_dict(data: dict, start: int, end: int, burn_subs: bool) -> dict:
 
 
 def _key(window: dict, settings, files: dict) -> str:
-    stamp = copy.deepcopy(window)
+    # Отпечаток тот же, что и раньше, но без глубокой копии куска: копировать сотни тысяч чисел масок ради того,
+    # чтобы убрать у клипа «id» и подменить путь, — это и была секундная заминка окна после каждой правки.
+    stamp = dict(window)
     watermark = stamp.get("watermark")
     if not (watermark and watermark.get("corners")):
         stamp["_shift"] = 0                           # время всего ролика важно только знаку, который ходит по углам
+    tracks = []
     for track in stamp["tracks"]:
+        clips = []
         for clip in track["clips"]:
-            clip.pop("id", None)
-            if clip.get("path"):
-                clip["path"] = _file_stamp(clip["path"], files)
+            light = {k: v for k, v in clip.items() if k != "id"}
+            if light.get("path"):
+                light["path"] = _file_stamp(light["path"], files)
+            clips.append(light)
+        tracks.append({**track, "clips": clips})
+    stamp["tracks"] = tracks
     render = [ENGINE, settings.height, round(float(settings.fps), 4), settings.codec, settings.crf,
               bool(settings.use_gpu), bool(getattr(settings, "quick", False))]
     text = json.dumps([render, stamp], ensure_ascii=False, sort_keys=True)

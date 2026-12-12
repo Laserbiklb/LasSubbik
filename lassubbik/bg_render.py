@@ -41,6 +41,7 @@ class _Patient(Reporter):
 class BackgroundRender(QObject):
     changed = Signal()                  # состояние кусков изменилось — таймлайну пора перерисовать полоску
     _done = Signal(str, str)            # из рабочего потока: (отпечаток куска, текст ошибки или "")
+    _planned = Signal(int, object)      # из потока планирования: (номер запроса, что посчитано)
 
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -59,6 +60,9 @@ class BackgroundRender(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._replan)
         self._done.connect(self._finished)
+        self._planned.connect(self._plan_ready)
+        self._job_print = ""                # отпечаток проекта для подготовки полного рендера (считается с планом)
+        self._plan_gen = 0                  # номер последнего запроса на планирование: ответы на прежние не нужны
 
     # ---------- управление ----------
     def poke(self, delay: int = 1500) -> None:
@@ -117,9 +121,9 @@ class BackgroundRender(QObject):
             return
         project = win.project
         ffmpeg = find_ffmpeg()
-        data = project.to_dict()
         lost = [c for c in project.video_clips if not os.path.exists(c.path)]
-        if project.is_empty or project.duration <= 0 or not ffmpeg or not chunks.usable(data) or lost:
+        self._plan_gen += 1
+        if project.is_empty or project.duration <= 0 or not ffmpeg or lost:
             # без исходного видео рендерить нечего: фон молчит, пока файл не найдётся
             self.plan, self._job = [], None
             self.missing = bool(lost)
@@ -129,8 +133,37 @@ class BackgroundRender(QObject):
         settings = saved_settings(win.settings.render)
         width, height = output_size(project, settings.height)
         fps = settings.fps or project.fps or 30.0
-        self.plan = chunks.plan(data, settings, project.duration, fps)
+        # Какие куски устарели, считается по всему проекту — с масками от нейросети это доли секунды и больше.
+        # Раньше окно на это время замирало после каждой правки. Теперь окно только делает снимок проекта,
+        # а разбор идёт в отдельном потоке; ответ приходит сигналом (см. _plan_ready).
+        gen, snap, duration = self._plan_gen, project.snapshot(), project.duration
+
+        def work() -> None:
+            try:
+                from .project import Project, quiet_gc
+                with quiet_gc():
+                    data = Project.from_snapshot(snap).to_dict()
+                    plan = chunks.plan(data, settings, duration, fps) if chunks.usable(data) else None
+                    from . import prep_cache
+                    mark = prep_cache.fingerprint([data, settings.height, settings.fps, settings.burn_subs, width, height,
+                                                   fps]) if plan is not None else ""
+                self._planned.emit(gen, (data, plan, settings, width, height, fps, ffmpeg, mark))
+            except Exception:  # noqa: BLE001 — фон не должен ронять программу; попробуем при следующей правке
+                self._planned.emit(gen, None)
+
+        threading.Thread(target=work, daemon=True, name="bg-plan").start()
+
+    def _plan_ready(self, gen: int, result) -> None:
+        if gen != self._plan_gen or not self.enabled:
+            return                              # пока считали, проект снова поменяли — придёт свежий ответ
+        if result is None or result[1] is None:
+            self.plan, self._job = [], None
+            self.changed.emit()
+            return
+        data, plan, settings, width, height, fps, ffmpeg, mark = result
+        self.plan = plan
         self._job = (data, settings, width, height, fps, ffmpeg)
+        self._job_print = mark
         self.changed.emit()
         self._start()
 
@@ -192,7 +225,10 @@ class BackgroundRender(QObject):
         Если готовых кусков к нажатию «Рендер» окажется мало, ролик соберётся целиком, но уже без этой подготовки."""
         from . import prep_cache
         data, settings, width, height, fps, _ffmpeg = self._job
-        print_ = prep_cache.fingerprint([data, settings.height, settings.fps, settings.burn_subs, width, height, fps])
+        # отпечаток всего проекта — доли секунды на большом проекте; он считается один раз вместе с планом,
+        # в фоне, а не здесь: сюда программа заходит после каждого готового куска
+        print_ = self._job_print or prep_cache.fingerprint([data, settings.height, settings.fps, settings.burn_subs,
+                                                            width, height, fps])
         if print_ == self._prepared or PREP in self.running:
             return
         cancel = threading.Event()

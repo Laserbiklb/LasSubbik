@@ -227,6 +227,9 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self._build_layout()
         _widgets.ANIMATE = self.settings.animations
+        from .saver import Saver
+        self.saver = Saver(self)                 # проект пишется на диск в фоне — окно при сохранении не замирает
+        self.saver.failed.connect(self._save_failed)
         from .lagwatch import LagWatch
         self.lag = LagWatch(self._lag_context)   # журнал лагов (включается в настройках, раздел «Помощь»)
         self.transport.playingChanged.connect(
@@ -1802,16 +1805,15 @@ class MainWindow(QMainWindow):
         """Раз в две минуты кладёт несохранённый проект в служебный файл — на случай сбоя или отключения света."""
         if not self.dirty or self.project.is_empty or self.tasks.blocking:
             return
-        try:
-            os.makedirs(os.path.dirname(AUTOSAVE_PATH), exist_ok=True)
-            tmp = AUTOSAVE_PATH + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"path": self.project.path, "project": self.project.to_dict()}, f, ensure_ascii=False)
-            os.replace(tmp, AUTOSAVE_PATH)
-        except OSError:
+        try:                                     # снимок — в окне, запись — в фоне: работа не прерывается
+            where = self.project.path
+            self.saver.write(AUTOSAVE_PATH, self.project.snapshot(),
+                             lambda project: '{"path":' + json.dumps(where, ensure_ascii=False) + ',"project":' + project.dumps() + "}")
+        except Exception:  # noqa: BLE001
             pass
 
     def _drop_autosave(self) -> None:
+        self.saver.cancel(AUTOSAVE_PATH)          # если автосохранение ещё пишется или ждёт — оно уже не нужно
         try:
             os.remove(AUTOSAVE_PATH)
         except OSError:
@@ -3365,7 +3367,9 @@ class MainWindow(QMainWindow):
 
     def _flash_changes(self, before: str, after: str) -> None:
         """После отмены или возврата то, что изменилось, коротко вспыхивает — на таймлайне и на видео."""
-        def clips(snap: str) -> dict[str, str]:
+        def clips(snap) -> dict:
+            if not isinstance(snap, str):         # снимок нового вида: у каждого клипа свой упакованный кусок
+                return {cid: blob for _meta, track in snap[2] for cid, blob in track}
             try:
                 data = json.loads(snap)
             except ValueError:
@@ -4297,6 +4301,7 @@ class MainWindow(QMainWindow):
                            on_done=lambda inner: QTimer.singleShot(0, lambda: self.open_project(inner, confirmed=True)))
             return
         self.transport.pause()
+        self._flush_saves()                      # прежний проект мог ещё дописываться на диск
         self._remember_view()                    # уходим из прежнего проекта — запоминаем, где в нём остановились
         if bundle.install_fonts(path, FONTS_DIR):    # шрифты, приехавшие с проектом, — до того как рисовать текст
             load_installed()
@@ -4474,10 +4479,19 @@ class MainWindow(QMainWindow):
 
     def _save_to(self, path: str) -> bool:
         try:
-            self.project.save(path)
-        except OSError as exc:
-            QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{exc}")
-            return False
+            snap = self.project.snapshot()
+        except Exception:  # noqa: BLE001 — снимок не получился: сохраняем по-старому, сразу
+            snap = None
+        if snap is None:
+            try:
+                self.project.save(path)
+            except OSError as exc:
+                QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{exc}")
+                return False
+        else:
+            # окно делает только снимок (миллисекунды), а текст файла и запись на диск — в фоне (saver.py)
+            self.project.path = path
+            self.saver.write(path, snap, lambda project: project.dumps())
         self.dirty = False
         self._drop_autosave()
         self._refresh_ui()
@@ -4485,6 +4499,28 @@ class MainWindow(QMainWindow):
         self._remember_recent(path)
         self.statusBar().showMessage("Проект сохранён", 3000)
         return True
+
+    def _save_failed(self, path: str, error: str) -> None:
+        """Фоновая запись не удалась (нет места, диск отключён, файл занят)."""
+        if not self.saver.claim(path):
+            return                               # об этой ошибке уже сказали (см. _flush_saves)
+        self._tell_save_failed(path, error)
+
+    def _tell_save_failed(self, path: str, error: str) -> bool:
+        if os.path.normcase(path) == os.path.normcase(AUTOSAVE_PATH):
+            return False                         # автосохранение — служебное, о нём не шумим
+        self.dirty = True
+        self._refresh_ui()
+        QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{error}\n\nПроект остался несохранённым — "
+                                            "сохраните его ещё раз, можно в другое место («Файл» → «Сохранить как…»).")
+        return True
+
+    def _flush_saves(self) -> bool:
+        """Дождаться, пока проект допишется на диск. True — всё записано; False — запись не удалась (об этом сказано)."""
+        failed = False
+        for path, error in self.saver.flush():
+            failed = self._tell_save_failed(path, error) or failed
+        return not failed
 
     # ---------- загрузки в фоне ----------
     def _dl_show(self) -> None:
@@ -4556,7 +4592,11 @@ class MainWindow(QMainWindow):
                 return
             self.downloads.cancel()
             self.downloads.wait(5000)
+        self._flush_saves()                      # если недавняя запись не удалась — проект снова «изменён», ниже спросим
         if self._confirm_discard():
+            if not self._flush_saves():          # проект не записался — программу не закрываем, чтобы не потерять работу
+                e.ignore()
+                return
             self.bg.set_enabled(False)
             self.transport.pause()
             self._finish_text_edit(save=False)
@@ -4565,6 +4605,7 @@ class MainWindow(QMainWindow):
             self._remember_layout()
             self.settings.save()
             self.lag.stop()                      # журнал лагов дописывается на диск
+            self.saver.flush()
             e.accept()
         else:
             e.ignore()

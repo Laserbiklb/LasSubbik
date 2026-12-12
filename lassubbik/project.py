@@ -6,6 +6,7 @@ import math
 import copy
 import json
 import os
+import pickle
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 
@@ -21,6 +22,45 @@ def _build(cls, data: dict):
     """Клип из сохранённого проекта; незнакомые поля (из более новой версии программы) пропускаются."""
     known = cls.__dataclass_fields__
     return cls(**{k: v for k, v in data.items() if k in known})
+
+
+class quiet_gc:
+    """На время тяжёлой работы в фоновом потоке откладывает сборку мусора.
+
+    Большой проект — это миллионы мелких объектов; когда фоновый поток создаёт ещё столько же, Python запускает
+    полную сборку мусора, и она на десятки миллисекунд останавливает все потоки, включая окно. Мусора здесь нет
+    (обычные списки и словари), так что сборку можно спокойно отложить до конца работы."""
+    _lock = __import__("threading").Lock()
+    _depth = 0
+    _was = True
+
+    def __enter__(self):
+        import gc
+        with quiet_gc._lock:
+            if quiet_gc._depth == 0:
+                quiet_gc._was = gc.isenabled()
+                gc.disable()
+            quiet_gc._depth += 1
+        return self
+
+    def __exit__(self, *exc):
+        import gc
+        with quiet_gc._lock:
+            quiet_gc._depth -= 1
+            if quiet_gc._depth == 0 and quiet_gc._was:
+                gc.enable()
+        return False
+
+
+def _track_dict(track) -> dict:
+    """Дорожка обычным словарём — то же, что dataclasses.asdict, но в разы быстрее: глубокую копию клипа делает
+    pickle, а не обход по одному значению. У проекта с масками от нейросети это сотни тысяч чисел."""
+    clips = []
+    for clip in track.clips:
+        fields = type(clip).__dataclass_fields__
+        clips.append(pickle.loads(pickle.dumps({k: v for k, v in vars(clip).items() if k in fields}, 5)))
+    return {"name": track.name, "kind": track.kind, "clips": clips, "hidden": track.hidden, "locked": track.locked,
+            "height": track.height}
 
 
 def _num_suffix(clip) -> str:
@@ -293,10 +333,16 @@ def blend_used(data) -> bool:
             data = {k: v for k, v in data.items() if k != "tracks"}       # в режиме ASS субтитры рисует libass
         if data.get("blend", "normal") not in ("normal", None):
             return True
-        return any(blend_used(v) for v in data.values() if isinstance(v, (dict, list)))
+        # контуры масок, рамки и штрихи — сотни тысяч чисел, смешивания в них не бывает: не заглядываем
+        return any(blend_used(v) for k, v in data.items() if isinstance(v, (dict, list)) and k not in _NO_BLEND)
     if isinstance(data, list):
+        if data and isinstance(data[0], (int, float, str)):
+            return False
         return any(blend_used(v) for v in data)
     return False
+
+
+_NO_BLEND = frozenset(("points", "box", "strokes", "warp", "hint", "markers", "prompt"))
 
 
 BLENDS = {"normal": "Обычное", "multiply": "Умножение", "overlay": "Перекрытие", "soft_light": "Мягкий свет",
@@ -815,8 +861,22 @@ class Project:
             "cover": self.cover,
             "subs_mode": self.subs_mode,
             "ass": self.ass,
-            "tracks": [asdict(t) for t in self.tracks],
+            "tracks": [_track_dict(t) for t in self.tracks],
         }
+
+    def dumps(self) -> str:
+        """Проект одной строкой для файла. Пишем плотно, без отступов: файл с масками от нейросети выходит
+        в несколько раз меньше, а запись — в несколько раз быстрее."""
+        # Текст собирается по одному клипу, а не одним вызовом на весь проект: запись идёт в фоновом потоке,
+        # и один долгий вызов на это время останавливал бы и окно (потоки Python работают по очереди).
+        data = self.to_dict()
+        tracks = data.pop("tracks")
+        dump = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
+        parts = []
+        for track in tracks:
+            clips = track.pop("clips")
+            parts.append(dump(track)[:-1] + ',"clips":[' + ",".join(dump(c) for c in clips) + "]}")
+        return dump(data)[:-1] + ',"tracks":[' + ",".join(parts) + "]}"
 
     def load_dict(self, d: dict) -> None:
         if d.get("version", 1) > FORMAT_VERSION:
@@ -863,20 +923,53 @@ class Project:
             audio = Clip(clip.path, clip.start, clip.src_in, clip.duration, clip.src_duration, link=clip.link)
             self.add_clip(self.track_for("audio", audio.start, audio.duration), audio)
 
-    def snapshot(self) -> str:
-        # Снимок для отмены делается при каждой правке, поэтому здесь важна скорость: дорожки и клипы пишутся
-        # прямо из своих полей, без промежуточной глубокой копии (как в to_dict). Результат тот же самый.
-        data = {"version": FORMAT_VERSION, "width": self.width, "height": self.height, "fps": self.fps, "style": self.style,
-                "markers": self.markers, "watermark": self.watermark, "cover": self.cover, "tracks": self.tracks}
-        return json.dumps(data, ensure_ascii=False, default=vars)
+    def snapshot(self) -> tuple:
+        """Снимок проекта: для отмены, для записи на диск в фоне, для фонового рендера.
 
-    def restore(self, snap: str) -> None:
-        self.load_dict(json.loads(snap))
+        Делается при каждой правке, поэтому важна скорость. Каждый клип упаковывается отдельно (pickle — в разы
+        быстрее JSON). Клип, который с прошлого снимка не менялся, даёт те же байты — тогда берётся прежний кусок,
+        и десятки шагов отмены не держат в памяти десятки копий тяжёлых масок. Снимки можно сравнивать на ==."""
+        known = self.__dict__.get("_snap_blobs") or {}
+        seen: dict = {}
+        tracks = []
+        for track in self.tracks:
+            clips = []
+            for clip in track.clips:
+                blob = pickle.dumps(clip, 5)
+                old = known.get(clip.id)
+                if old is not None and old == blob:
+                    blob = old
+                seen[clip.id] = blob
+                clips.append((clip.id, blob))
+            tracks.append(((track.name, track.kind, track.hidden, track.locked, track.height), tuple(clips)))
+        self._snap_blobs = seen
+        head = pickle.dumps((self.width, self.height, self.fps, self.style, self.markers, self.watermark, self.cover,
+                             self.subs_mode, self.ass), 5)
+        return ("snap2", head, tuple(tracks))
+
+    def restore(self, snap) -> None:
+        if isinstance(snap, str):                 # снимок прежнего вида (JSON)
+            self.load_dict(json.loads(snap))
+            return
+        _tag, head, tracks = snap
+        (self.width, self.height, self.fps, self.style, self.markers, self.watermark, self.cover,
+         self.subs_mode, self.ass) = pickle.loads(head)
+        self.tracks = [Track(name, kind, [pickle.loads(blob) for _cid, blob in clips], hidden=hidden, locked=locked,
+                             height=height) for (name, kind, hidden, locked, height), clips in tracks]
+        if not any(t.kind == "video" for t in self.tracks):
+            self.tracks.append(Track("Видео 1"))
+
+    @classmethod
+    def from_snapshot(cls, snap) -> "Project":
+        """Отдельный проект из снимка — с ним можно работать в другом потоке, пока в окне правят настоящий."""
+        project = cls()
+        project.restore(snap)
+        return project
 
     def save(self, path: str) -> None:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, ensure_ascii=False, indent=1)
+            f.write(self.dumps())
         os.replace(tmp, path)
         self.path = path
 
