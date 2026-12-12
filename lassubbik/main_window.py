@@ -3448,6 +3448,13 @@ class MainWindow(QMainWindow):
             self.tasks.run("Автосубтитры онлайн (Groq)", asr_online.transcribe, self.settings.groq_key, jobs,
                            on_done=self._transcribed, background=True)
             return
+        if self.settings.asr_where == "assembly":
+            if not self.settings.assembly_key and not self._ask_assembly_key():
+                return
+            from . import asr_assembly
+            self.tasks.run("Автосубтитры онлайн (AssemblyAI)", asr_assembly.transcribe, self.settings.assembly_key, jobs,
+                           on_done=self._transcribed, background=True)
+            return
 
         def start() -> None:
             self.tasks.run("Автосубтитры", transcribe_best, jobs, {}, on_done=self._transcribed, background=True)
@@ -3476,17 +3483,65 @@ class MainWindow(QMainWindow):
         self._with_models([ASR, ALIGN, VAD], with_gpu, "Запустить автосубтитры")
 
     def _auto_where(self, where: str) -> None:
-        """Меню у «Автосубтитров»: где распознавать, или ввести ключ Groq."""
+        """Меню у «Автосубтитров»: где распознавать, или ввести ключ Groq или AssemblyAI."""
         if where == "key":
             self._ask_groq_key()
             return
+        if where == "key_assembly":
+            self._ask_assembly_key()
+            return
         if where == "groq" and not self.settings.groq_key and not self._ask_groq_key():
+            return
+        if where == "assembly" and not self.settings.assembly_key and not self._ask_assembly_key():
             return
         self.settings.asr_where = where
         self.settings.save()
         self.subs_panel.show_auto_where()
-        self.toast("Автосубтитры будут распознаваться онлайн через Groq." if where == "groq"
-                   else "Автосубтитры будут распознаваться на этом компьютере.")
+        self.toast({"groq": "Автосубтитры будут распознаваться онлайн через Groq.",
+                    "assembly": "Автосубтитры будут распознаваться онлайн через AssemblyAI."}.get(
+            where, "Автосубтитры будут распознаваться на этом компьютере."))
+
+    def _ask_assembly_key(self) -> bool:
+        """Окно для ключа AssemblyAI: где его взять и поле, куда вставить. True — ключ сохранён."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
+        from . import asr_assembly
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Ключ AssemblyAI")
+        col = QVBoxLayout(dialog)
+        col.setContentsMargins(18, 16, 18, 14)
+        col.setSpacing(10)
+        info = QLabel("AssemblyAI распознаёт речь у себя на сервере — компьютер не нагружается. Новому аккаунту дают "
+                      "50 долларов без карты (это сотни часов звука), дальше — платно, за час звука.<br><br>"
+                      f"1. Зарегистрируйтесь на <a href='{asr_assembly.SIGNUP_PAGE}'>assemblyai.com</a>."
+                      f"<br>2. На <a href='{asr_assembly.KEY_PAGE}'>главной странице кабинета</a> скопируйте ключ (API key)."
+                      "<br>3. Вставьте его сюда.")
+        info.setWordWrap(True)
+        info.setOpenExternalLinks(True)
+        info.setTextFormat(Qt.TextFormat.RichText)
+        col.addWidget(info)
+        field = QLineEdit(self.settings.assembly_key)
+        field.setPlaceholderText("ключ AssemblyAI")
+        field.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        col.addWidget(field)
+        note = QLabel("Звук роликов уходит на серверы AssemblyAI. Распознавание идёт не сразу: звук загружается и "
+                      "ждёт в очереди. Ключ хранится только в настройках программы на этом компьютере.")
+        note.setObjectName("progressDetail")
+        note.setWordWrap(True)
+        col.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        col.addWidget(buttons)
+        dialog.resize(500, 0)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not field.text().strip():
+            return False
+        self.settings.assembly_key = field.text().strip()
+        self.settings.asr_where = "assembly"
+        self.settings.save()
+        self.subs_panel.show_auto_where()
+        return True
 
     def _ask_groq_key(self) -> bool:
         """Окно для ключа Groq: где его взять и поле, куда вставить. True — ключ сохранён."""

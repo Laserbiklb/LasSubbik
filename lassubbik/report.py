@@ -84,6 +84,19 @@ def system_info(project_summary: dict) -> str:
     return "\n".join(lines)
 
 
+def _without_keys(data: bytes) -> bytes:
+    """Настройки без ключей сервисов (DeepL, Groq, AssemblyAI…): отчёт отправляют другим людям."""
+    try:
+        settings = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return b"{}"                               # не разобрали — лучше ничего, чем файл с ключами
+    if isinstance(settings, dict):
+        for name in list(settings):
+            if "key" in name.lower() and isinstance(settings[name], str):
+                settings[name] = "(есть, скрыт)" if settings[name] else ""
+    return json.dumps(settings, ensure_ascii=False, indent=1).encode("utf-8")
+
+
 def build_report(report, dest: str, project_summary: dict) -> str:
     """Фоновая задача: собирает архив-отчёт. Возвращает путь к нему."""
     from .fast_render import RENDER_LOG
@@ -98,6 +111,8 @@ def build_report(report, dest: str, project_summary: dict) -> str:
             if os.path.exists(path):
                 with open(path, "rb") as f:
                     data = f.read()
+                if path == SETTINGS_PATH:                 # ключи сервисов в отчёт не кладём — только отметку, что они есть
+                    data = _without_keys(data)
                 z.writestr(os.path.basename(path), data[-2_000_000:])      # от очень длинного журнала берём конец
     report(100, "Готово")
     return dest

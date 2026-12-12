@@ -405,7 +405,7 @@ class SettingsDialog(QDialog):
                           self.keys_editor, scroll=False)
 
     def _page_translate(self) -> QWidget:
-        from . import asr_online, offline_mt
+        from . import asr_assembly, asr_online, offline_mt
         from .deepl import KEYS_URL
         self.deepl = QLineEdit(self.settings.deepl_key)
         self.deepl.setPlaceholderText("xxxxxxxx-xxxx-…:fx")
@@ -420,6 +420,12 @@ class SettingsDialog(QDialog):
         self.where = QComboBox()
         self.where.addItem("На этом компьютере", "local")
         self.where.addItem("Онлайн через Groq", "groq")
+        self.where.addItem("Онлайн через AssemblyAI", "assembly")
+        self.assembly = QLineEdit(self.settings.assembly_key)
+        self.assembly.setPlaceholderText("ключ AssemblyAI")
+        self.assembly.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.assembly.setFixedWidth(230)
+        self.assembly.editingFinished.connect(self._assembly_saved)
         self.where.activated.connect(lambda _i: self._where(self.where.currentData()))
         self.offline = QComboBox()
         best = offline_mt.recommended()
@@ -435,11 +441,18 @@ class SettingsDialog(QDialog):
                      self.deepl, button("Где взять", lambda: QDesktopServices.openUrl(QUrl(KEYS_URL)))),
                  row("Перевод без интернета", "Нейросеть на этом компьютере. ★ — подходит этому компьютеру. "
                                               "Скачивается при первом переводе.", self.offline)),
-            card(row("Где распознавать автосубтитры", "Онлайн через Groq компьютер не нагружается, но звук "
-                                                     "роликов уходит на серверы Groq.", self.where),
+            card(row("Где распознавать автосубтитры", "Онлайн компьютер не нагружается, но звук роликов уходит "
+                                                     "на серверы выбранного сервиса.", self.where),
                  row("Ключ Groq", f"Бесплатно: до 2 часов звука в час. Ключ — на "
                                   f"<a style='color:#9fb4dd' href='{asr_online.KEY_PAGE}'>console.groq.com/keys</a> (вход через Google), "
-                                  "«Create API Key».", self.groq)))
+                                  "«Create API Key».", self.groq),
+                 row("Ключ AssemblyAI", f"Новому аккаунту — 50 долларов без карты, дальше платно за час звука. Ключ — в "
+                                        f"<a style='color:#9fb4dd' href='{asr_assembly.KEY_PAGE}'>кабинете AssemblyAI</a> "
+                                        "после регистрации.", self.assembly)))
+
+    def _assembly_saved(self) -> None:
+        self._set("assembly_key", self.assembly.text().strip())
+        self.win.subs_panel.show_auto_where()
 
     def _groq_saved(self) -> None:
         self._set("groq_key", self.groq.text().strip())
@@ -450,6 +463,11 @@ class SettingsDialog(QDialog):
             self.where.setCurrentIndex(0)
             self.groq.setFocus()
             self.win.toast("Сначала вставьте ключ Groq — строкой ниже.")
+            return
+        if where == "assembly" and not self.settings.assembly_key:
+            self.where.setCurrentIndex(0)
+            self.assembly.setFocus()
+            self.win.toast("Сначала вставьте ключ AssemblyAI — строкой ниже.")
             return
         self._set("asr_where", where)
         self.win.subs_panel.show_auto_where()
@@ -529,6 +547,7 @@ class SettingsDialog(QDialog):
         self.toast_box.setCurrentIndex(max(0, self.toast_box.findData(s.toast_pos)))
         self.deepl.setText(s.deepl_key)
         self.groq.setText(s.groq_key)
+        self.assembly.setText(s.assembly_key)
         self.where.setCurrentIndex(max(0, self.where.findData(s.asr_where)))
         self.offline.setCurrentIndex(max(0, self.offline.findData(s.translate_offline or "")))
         self.models_box.refresh()

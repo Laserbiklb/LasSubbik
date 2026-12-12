@@ -329,7 +329,7 @@ class SubsPanel(QWidget):
     changed = Signal()
     subSelected = Signal(str)
     autoRequested = Signal()
-    autoWhereRequested = Signal(str)     # «local» / «groq» / «key» — меню у кнопки «Автосубтитры»
+    autoWhereRequested = Signal(str)     # «local» / «groq» / «assembly» / «key» / «key_assembly» — меню у «Автосубтитров»
     translateRequested = Signal()
     spellRequested = Signal()
     readTextRequested = Signal()      # прочитать текст с кадра рамкой
@@ -400,12 +400,14 @@ class SubsPanel(QWidget):
         self.btn_auto_where.setToolTip("Где распознавать речь, а также загрузить или сохранить субтитры файлом")
         where_menu = QMenu(self.btn_auto_where)
         self._where_acts = {}
-        for key, text in (("local", "На этом компьютере"), ("groq", "Онлайн — Groq (бесплатно, компьютер не нагружается)")):
+        for key, text in (("local", "На этом компьютере"), ("groq", "Онлайн — Groq (бесплатно, компьютер не нагружается)"),
+                          ("assembly", "Онлайн — AssemblyAI (50 $ бесплатно, дальше платно)")):
             act = where_menu.addAction(text, lambda k=key: self.autoWhereRequested.emit(k))
             act.setCheckable(True)
             self._where_acts[key] = act
         where_menu.addSeparator()
         where_menu.addAction("Ключ Groq…", lambda: self.autoWhereRequested.emit("key"))
+        where_menu.addAction("Ключ AssemblyAI…", lambda: self.autoWhereRequested.emit("key_assembly"))
         where_menu.addSeparator()                # всё остальное про субтитры — здесь же, а не отдельной кнопкой
         where_menu.addAction("Прочитать текст с кадра (обвести рамкой)…", self.readTextRequested.emit)
         where_menu.addAction("Загрузить субтитры из файла…", self.importSubsRequested.emit)
@@ -1689,7 +1691,7 @@ class SubsPanel(QWidget):
         for key, act in self._where_acts.items():
             act.setChecked(key == where)
         self.btn_auto.setToolTip("Распознать речь в видео и расставить субтитры по времени — "
-                                 + ("онлайн через Groq" if where == "groq" else "на этом компьютере"))
+                                 + {"groq": "онлайн через Groq", "assembly": "онлайн через AssemblyAI"}.get(where, "на этом компьютере"))
 
     def _live_text(self, row: int, text: str) -> None:
         """Пока печатаешь в списке, текст на видео меняется сразу (без шага отмены — он будет один, по Enter)."""
