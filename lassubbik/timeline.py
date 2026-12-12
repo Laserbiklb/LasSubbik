@@ -57,6 +57,7 @@ MARKER_PX = 7
 
 
 class Timeline(QWidget):
+    fit_tip = "Показать весь таймлайн (Shift+Z)"      # главное окно подставляет текущую клавишу
     seekRequested = Signal(int)
     aboutToChange = Signal()     # перед правкой — чтобы сохранить шаг для отмены
     changed = Signal()           # после правки
@@ -1152,7 +1153,7 @@ class Timeline(QWidget):
         corner = self.corner_button(x, y)
         if corner != self._corner:
             self._corner = corner
-            self.setToolTip({"add": "Добавить дорожку", "fit": "Показать весь таймлайн (Shift+Z)"}.get(corner, ""))
+            self.setToolTip({"add": "Добавить дорожку", "fit": self.fit_tip}.get(corner, ""))
             self.update(0, 0, HEADER_W, RULER_H)
         if corner:
             self._set_ghost(None)

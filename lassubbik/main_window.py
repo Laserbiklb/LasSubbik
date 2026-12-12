@@ -10,18 +10,19 @@ import time
 import uuid
 
 import subprocess
+import re
 import sys
 
 import numpy as np
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPolygonF
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QGridLayout, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
-from . import richtext
+from . import hotkeys, richtext
 from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
@@ -305,6 +306,7 @@ class MainWindow(QMainWindow):
         self._hold_timer.timeout.connect(self._hold_tick)
 
         self.transport.set_volume(self.settings.volume)
+        self.apply_hotkeys()
         self._refresh_ui()
         QApplication.instance().installEventFilter(self)
 
@@ -314,14 +316,8 @@ class MainWindow(QMainWindow):
         # Сочетания регистрируем только латиницей. Если добавить к тому же действию русскую букву,
         # в русской раскладке совпадают оба варианта, Qt считает сочетание неоднозначным и не выполняет ничего.
         # Раскладку вместо этого обрабатывает eventFilter — по коду самой клавиши.
-        keys = tuple(k for k in keys if k.isascii())
-        if keys:
-            act.setShortcuts([QKeySequence(k) for k in keys])
-            act.setToolTip(f"{text} ({keys[0]})")
-            for k in keys:
-                parts = k.split("+")
-                if len(parts[-1]) == 1 and parts[-1].isalpha() and set(parts[:-1]) <= {"Ctrl", "Shift"} and "Ctrl" in parts:
-                    self._ctrl_keys[("Shift" in parts, ord(parts[-1].upper()))] = act
+        # Клавиши здесь не задаются: все горячие клавиши ловит eventFilter по таблице из hotkeys.py —
+        # так они работают в любой раскладке и их можно переназначить (Файл → «Горячие клавиши…»).
         act.setCheckable(checkable)
         act.triggered.connect(slot)
         self.addAction(act)
@@ -340,16 +336,13 @@ class MainWindow(QMainWindow):
         # в любой раскладке и не «умирают», когда фокус стоит в поле панели справа
         self.act_select = a("Курсор", lambda: self.set_tool("select"), checkable=True)
         self.act_razor = a("Обрезка", lambda: self.set_tool("razor"), checkable=True)
-        self.act_select.setToolTip("Курсор (V)")
-        self.act_razor.setToolTip("Обрезка (C)")
+
         self.act_copy = a("Копировать", lambda: self.timeline.copy_selected(), "Ctrl+C", "Ctrl+С")
         self.act_cut = a("Вырезать", lambda: self.timeline.cut_selected(), "Ctrl+X", "Ctrl+Ч")
         self.act_paste = a("Вставить", lambda: self.timeline.paste(), "Ctrl+V", "Ctrl+М")
         self.act_select_all = a("Выделить всё", lambda: self.timeline.select_all(), "Ctrl+A", "Ctrl+Ф")
         self.act_marker = a("Маркер", lambda: self.timeline.add_marker())
-        self.act_marker.setToolTip("Поставить маркер на месте курсора (M)")
         self.act_full = a("На весь экран", lambda: self.toggle_fullscreen(), "F11")
-        self.act_full.setToolTip("Показать видео на весь экран (F или F11). Выйти — Esc, F или F11")
         self.act_report = a("Собрать отчёт о неполадке…", self.make_report)
         self.act_hardware = a("Что программа знает о компьютере…", self.show_hardware)
         self.act_update = a("Проверить обновления…", lambda: self.check_updates(manual=True))
@@ -362,21 +355,41 @@ class MainWindow(QMainWindow):
         self.act_key = a("Ключ на этом кадре", self.add_key_here)
         self.act_key.setToolTip("Поставить ключевой кадр выбранной маске или субтитру")
         self.act_record = a("Запись ключей", lambda on: self._record_changed(on), checkable=True)
-        self.act_record.setToolTip("Запись ключей (R): пока включена, любая правка мышью на видео ставит "
-                                   "ключевой кадр на этом кадре — у текста, маски, трекера")
         self.act_snap = a("Магнит", self.toggle_snap, checkable=True)
-        self.act_snap.setToolTip("Магнит (S): курсор времени и края клипов цепляются за соседние клипы и маркеры")
         self.act_snap.setChecked(self.settings.snap)
         self.timeline.snap_on = self.settings.snap
         self.timeline.touchpad = self.settings.touchpad
         self.act_split = a("Разрезать по курсору", lambda: self.timeline.split_at_playhead(), "Ctrl+B", "Ctrl+И")
         self.act_delete = a("Удалить клип", lambda: self.timeline.delete_selected())
         self.act_play = a("Воспроизведение", lambda: self.transport.toggle())
-        self.act_play.setToolTip("Воспроизведение (Пробел)")
         self.act_home = a("В начало", lambda: self.transport.seek(0, sound=False))
         self.act_end = a("В конец", lambda: self.transport.seek(self.project.duration))
         self.act_fit = a("Показать весь таймлайн", lambda: self.timeline.zoom_to_fit(), "Shift+Z", "Shift+Я")
         self.act_track = a("+ Дорожка", self.add_track_menu)
+        self.act_hotkeys = a("Горячие клавиши…", self.edit_hotkeys)
+        self._cmd_actions = {
+            "play": self.act_play, "home": self.act_home, "end": self.act_end, "full": self.act_full,
+            "select": self.act_select, "razor": self.act_razor, "split": self.act_split, "delete": self.act_delete,
+            "marker": self.act_marker, "snap": self.act_snap, "record": self.act_record, "key": self.act_key,
+            "fit": self.act_fit, "copy": self.act_copy, "cut": self.act_cut, "paste": self.act_paste,
+            "select_all": self.act_select_all, "undo": self.act_undo, "redo": self.act_redo, "import": self.act_import,
+            "open": self.act_open, "save": self.act_save, "save_as": self.act_save_as, "render": self.act_render,
+            "keys": self.act_keys}
+        # подсказки с клавишами: {код} заменяется текущей клавишей; без клавиши « ({код})» просто пропадает
+        self._tips: list = []
+        self._menu_texts = {act: act.text() for act in (self.act_import, self.act_open, self.act_save, self.act_save_as,
+                                                        self.act_keys)}
+        own = {self.act_select: "Курсор ({select})", self.act_razor: "Обрезка ({razor})",
+               self.act_marker: "Поставить маркер на месте курсора ({marker})",
+               self.act_full: "Показать видео на весь экран ({full}). Выйти — Esc",
+               self.act_record: "Запись ключей ({record}): пока включена, любая правка мышью на видео ставит "
+                                "ключевой кадр на этом кадре — у текста, маски, трекера",
+               self.act_snap: "Магнит ({snap}): курсор времени и края клипов цепляются за соседние клипы и маркеры",
+               self.act_play: "Воспроизведение ({play})",
+               self.act_key: "Поставить ключевой кадр выбранной маске или субтитру ({key})"}
+        self._act_tips = {act: own.get(act, act.text() + " ({%s})" % cid) for cid, act in self._cmd_actions.items()}
+        for act, template in self._act_tips.items():
+            self._tip(act, template)
         self.timeline.addTrackRequested.connect(self.add_track_menu)
         self.act_select.setChecked(True)
 
@@ -432,7 +445,7 @@ class MainWindow(QMainWindow):
         toast_menu.aboutToShow.connect(lambda: [a.setChecked(a.data() == self.settings.toast_pos) for a in toast_menu.actions()])
         groups = ((self.act_import, self.act_open, self.act_save, self.act_save_as),
                   (menu_ass, menu_bg, menu_save, menu_pad, toast_menu.menuAction()),
-                  (self.act_keys, self.act_hardware, self.act_report, self.act_update, self.act_history))
+                  (self.act_keys, self.act_hotkeys, self.act_hardware, self.act_report, self.act_update, self.act_history))
         for n, acts in enumerate(groups):
             if n:
                 file_menu.addSeparator()
@@ -482,7 +495,7 @@ class MainWindow(QMainWindow):
             modes_row.addWidget(btn)
         top.addWidget(modes)
         top.addWidget(stretch())
-        for act, name, tip in ((self.act_undo, "undo", "Отменить (Ctrl+Z)"), (self.act_redo, "redo", "Вернуть (Ctrl+Shift+Z)")):
+        for act, name, tip in ((self.act_undo, "undo", "Отменить ({undo})"), (self.act_redo, "redo", "Вернуть ({redo})")):
             btn = QPushButton()
             btn.setObjectName("iconButton")
             pair = QIcon(icon(name, "#b9b9c4", "#b9b9c4"))
@@ -491,7 +504,7 @@ class MainWindow(QMainWindow):
             btn.setIconSize(QSize(16, 16))
             btn.setFixedSize(30, 28)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setToolTip(tip)
+            self._tip(btn, tip)
             btn.clicked.connect(act.trigger)
             btn.setEnabled(act.isEnabled())
             act.enabledChanged.connect(btn.setEnabled)
@@ -500,7 +513,7 @@ class MainWindow(QMainWindow):
         render_btn = QPushButton("Рендер")
         render_btn.setObjectName("primaryButton")
         render_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        render_btn.setToolTip("Сохранить готовое видео с вшитыми субтитрами (Ctrl+M)")
+        self._tip(render_btn, "Сохранить готовое видео с вшитыми субтитрами ({render})")
         render_btn.clicked.connect(self.act_render.trigger)
         top.addWidget(render_btn)
         self.addToolBar(top)
@@ -523,7 +536,10 @@ class MainWindow(QMainWindow):
 
         def button(act: QAction, name: str | None = None) -> QPushButton:
             btn = QPushButton(act.text())
-            btn.setToolTip(act.toolTip())
+            if act in self._act_tips:
+                self._tip(btn, self._act_tips[act])
+            else:
+                btn.setToolTip(act.toolTip())
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCheckable(act.isCheckable())
             btn.setChecked(act.isChecked())
@@ -540,7 +556,7 @@ class MainWindow(QMainWindow):
             btn.setIcon(icon(name, colour, colour))
             btn.setIconSize(QSize(size, size))
             btn.setFixedSize(box, box)
-            btn.setToolTip(tip)
+            self._tip(btn, tip)
             return btn
 
         def separator() -> QWidget:
@@ -589,7 +605,7 @@ class MainWindow(QMainWindow):
         snap.setIconSize(QSize(14, 14))
         labelled.append((snap, "Магнит"))
         left.addWidget(snap)
-        left.addWidget(icon_button(self.act_marker, "marker", "Маркер на месте курсора (M)"))
+        left.addWidget(icon_button(self.act_marker, "marker", "Маркер на месте курсора ({marker})"))
         left.addStretch(1)
 
         def tool_titles(compact: bool) -> None:      # у инструментов только значки, название — во всплывающей подсказке
@@ -644,7 +660,7 @@ class MainWindow(QMainWindow):
         right.addWidget(self.volume)
         right.addSpacing(4)
         right.addWidget(separator())
-        right.addWidget(icon_button(self.act_full, "full", self.act_full.toolTip()))
+        right.addWidget(icon_button(self.act_full, "full", self._act_tips[self.act_full]))
         row.addLayout(left, 1)                  # края одинаковой ширины — кнопки стоят ровно под серединой
         row.addLayout(middle, 0)
         row.addLayout(right, 1)
@@ -812,26 +828,6 @@ class MainWindow(QMainWindow):
             return key
         return ord(self._RU.get(chr(key).upper(), "\0")) if 0x0400 <= key <= 0x04FF else 0
 
-    # ---------- горячие клавиши из одной кнопки ----------
-    def _hotkey_action(self, event) -> QAction | None:
-        key = event.key()
-        vk = event.nativeVirtualKey() if sys.platform == "win32" else 0   # код клавиши не зависит от раскладки
-        K = Qt.Key
-        if vk == 0x56 or key in (K.Key_V, 0x041C):      # V / М
-            return self.act_select
-        if vk == 0x43 or key in (K.Key_C, 0x0421):      # C / С
-            return self.act_razor
-        if vk == 0x4D or key in (K.Key_M, 0x042C):      # M / Ь
-            return self.act_marker
-        if vk == 0x53 or key in (K.Key_S, 0x042B):      # S / Ы
-            return self.act_snap
-        if vk == 0x52 or key in (K.Key_R, 0x041A):      # R / К
-            return self.act_record
-        if vk == 0x46 or key in (K.Key_F, 0x0410):      # F / А
-            return self.act_full
-        return {K.Key_Space: self.act_play, K.Key_Delete: self.act_delete, K.Key_Backspace: self.act_delete,
-                K.Key_Home: self.act_home, K.Key_End: self.act_end}.get(key)
-
     def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.Show and isinstance(obj, QFontComboBox) and not obj.property("stars"):
             obj.setProperty("stars", True)       # список шрифтов: звёздочки избранного, избранные в начале
@@ -862,54 +858,99 @@ class MainWindow(QMainWindow):
             self._maybe_stop_pen(obj)
             self._maybe_empty_click(obj, event)
             return False
-        arrows = (Qt.Key.Key_Left, Qt.Key.Key_Right)
         if event.type() == QEvent.Type.KeyRelease:
-            if event.key() in arrows and not event.isAutoRepeat():
-                self._stop_stepping()
+            if self._step_key and not event.isAutoRepeat():
+                name = hotkeys.event_name(event)
+                if name is not None and hotkeys.base(name) == self._step_key:
+                    self._step_key = ""
+                    self._stop_stepping()
             return False
         if event.type() != QEvent.Type.KeyPress:
             return False
-        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
         if QApplication.activeWindow() is not self or QApplication.activePopupWidget() or QApplication.activeModalWidget():
             return False
         focus = QApplication.focusWidget()
         in_spin = isinstance(focus, QAbstractSpinBox) or isinstance(focus.parent() if focus else None, QAbstractSpinBox)
         typing = isinstance(focus, (QPlainTextEdit, QTextEdit)) or (isinstance(focus, QLineEdit) and not in_spin)
-        if typing:
-            return False                       # человек печатает текст — клавиши не трогаем
-        # Ctrl+Z и Ctrl+Y: поле с числом иначе забирает их себе, и отмена «не срабатывает»
-        ctrl, shift = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
-        if mods in (ctrl, ctrl | shift) and not event.isAutoRepeat():
-            # сюда нажатие доходит, только если обычное сочетание не сработало (другая раскладка, фокус в поле)
-            vk = event.nativeVirtualKey() if sys.platform == "win32" else 0
-            code = vk if 0x41 <= vk <= 0x5A else self._latin_code(event.key())
-            action = self._ctrl_keys.get((bool(mods & shift), code))
-            if action is not None and (not in_spin or action in (self.act_undo, self.act_redo)):
-                action.trigger()               # в поле с числом Ctrl+C и Ctrl+V остаются за самим полем
-                return True
-        if mods != Qt.KeyboardModifier.NoModifier:
+        name = hotkeys.event_name(event)
+        if name is None:
             return False
-        if self._fullscreen and event.key() == Qt.Key.Key_Escape and not self.view.draw_tool:
+        if self._fullscreen and name == "Esc" and not self.view.draw_tool:
             self.toggle_fullscreen(False)
             return True
-        if event.key() in arrows:
-            if in_spin or isinstance(focus, QComboBox):
+        cid = self._key_map.get(name)
+        if cid is None:
+            return False
+        key = hotkeys.base(name)
+        held = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier))
+        if typing:
+            # человек печатает: работают только сочетания с Ctrl/Alt и F1…F12, кроме тех, что нужны самому полю
+            if not held and not (key[:1] == "F" and key[1:].isdigit()):
                 return False
+            if held and key in self.TEXT_KEYS:
+                return False
+        if in_spin:                            # поле с числом: цифры, стрелки, Delete, Ctrl+C/V — его
+            if not held and key in self.SPIN_KEYS:
+                return False
+            if held and key in ("A", "C", "V", "X"):
+                return False
+        if isinstance(focus, QComboBox) and not held and key in ("Left", "Right", "Up", "Down", "Home", "End", "Del"):
+            return False
+        if isinstance(focus, QTableWidget) and not held and key in ("Home", "End", "Up", "Down"):
+            return False                       # в списке Home и End листают строки
+        if cid in ("step_back", "step_fwd"):
             if not event.isAutoRepeat():       # удержание обрабатывает свой таймер с постоянной скоростью
-                self._start_stepping(-1 if event.key() == Qt.Key.Key_Left else 1)
+                self._step_key = key
+                self._start_stepping(-1 if cid == "step_back" else 1)
             return True
         if event.isAutoRepeat():
-            return False
-        action = self._hotkey_action(event)
-        if action is None:
-            return False
-        editing_keys = action in (self.act_delete, self.act_home, self.act_end)
-        if editing_keys and (in_spin or isinstance(focus, QComboBox)):
-            return False                       # Delete и Home нужны самому полю с числом
-        if action in (self.act_home, self.act_end) and isinstance(focus, QTableWidget):
-            return False                       # в списке Home и End листают строки
-        action.trigger()
+            return True
+        self._cmd_actions[cid].trigger()
         return True
+
+    # клавиши, которые нужны полю ввода текста и полю с числом — горячими клавишами там не перехватываются
+    TEXT_KEYS = {"A", "C", "V", "X", "Z", "Y", "Left", "Right", "Up", "Down", "Home", "End", "Backspace", "Del"}
+    SPIN_KEYS = {"Del", "Backspace", "Home", "End", "Left", "Right", "Up", "Down", "-", ".", ",", "Return", "Enter",
+                 "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
+    _step_key = ""
+
+    # ---------- настройка горячих клавиш ----------
+    def _tip(self, target, template: str) -> None:
+        """Подсказка с клавишей: {код команды} подставляется заново после каждой смены клавиш."""
+        self._tips.append((target, template))
+        target.setToolTip(self._with_keys(template))
+
+    def _with_keys(self, text: str) -> str:
+        keys = getattr(self, "_keys", None) or hotkeys.current(self.settings)
+
+        def shown(cid: str) -> str:
+            return " или ".join(hotkeys.display(k) for k in keys.get(cid, []))
+        text = re.sub(r"\s?\(\{(\w+)\}\)", lambda m: f" ({shown(m.group(1))})" if shown(m.group(1)) else "", text)
+        return re.sub(r"\{(\w+)\}", lambda m: shown(m.group(1)) or "—", text)
+
+    def apply_hotkeys(self) -> None:
+        """Таблица «клавиша → команда» из настроек; подсказки и пункты меню показывают новые клавиши."""
+        self._keys = hotkeys.current(self.settings)
+        self._key_map = {name: cid for cid, names in self._keys.items() for name in names}
+        for target, template in self._tips:
+            try:
+                target.setToolTip(self._with_keys(template))
+            except RuntimeError:               # кнопка уже удалена
+                pass
+        cmd_of = {act: cid for cid, act in self._cmd_actions.items()}
+        for act, text in self._menu_texts.items():
+            names = self._keys.get(cmd_of.get(act, ""), [])
+            act.setText(text + ("\t" + hotkeys.display(names[0]) if names else ""))
+        if hasattr(self, "timeline"):
+            self.timeline.fit_tip = self._with_keys("Показать весь таймлайн ({fit})")
+        if hasattr(self, "mode_hint"):
+            self.mode_hint.setText(self._with_keys(self.MODE_HINTS.get(self.tabs.currentIndex(), "")))
+
+    def edit_hotkeys(self) -> None:
+        dialog = hotkeys.HotkeysDialog(self.settings, self)
+        if dialog.exec():
+            self.apply_hotkeys()
+            self.toast("Горячие клавиши сохранены.")
 
     def set_tool(self, tool: str) -> None:
         self.act_select.setChecked(tool == "select")
@@ -1625,9 +1666,9 @@ class MainWindow(QMainWindow):
         self._mode_changed(index)
 
     MODE_HINTS = {
-        MODE_MONTAGE: "Тяните клипы по таймлайну · водяной знак двигается мышью на видео · F1 — все клавиши",
-        0: "Тяните текст на видео, чтобы подвинуть · двойной щелчок — правка текста · ← → — по одному кадру",
-        1: "Выберите фигуру и обведите место на видео · маску тяните за середину, размер — за угол · Delete — удалить",
+        MODE_MONTAGE: "Тяните клипы по таймлайну · водяной знак двигается мышью на видео · {keys} — все клавиши",
+        0: "Тяните текст на видео, чтобы подвинуть · двойной щелчок — правка текста · {step_back} {step_fwd} — по одному кадру",
+        1: "Выберите фигуру и обведите место на видео · маску тяните за середину, размер — за угол · {delete} — удалить",
         2: "Включите перо и пишите прямо на видео · готовый рисунок двигается и растягивается мышью",
         3: "Водяной знак двигается мышью прямо на видео · обложка добавляется первым кадром ролика",
     }
@@ -1876,7 +1917,7 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         if not hasattr(self, "mode_hint"):
             return
-        self.mode_hint.setText(self.MODE_HINTS.get(self.tabs.currentIndex(), ""))
+        self.mode_hint.setText(self._with_keys(self.MODE_HINTS.get(self.tabs.currentIndex(), "")))
         self.mode_hint.setToolTip(self.mode_hint.text())       # в узком окне подсказка обрезана — целиком во всплывающей
         self.status_snap.setText("Магнит включён" if self.timeline.snap_on else "Магнит выключен")
         self.status_zoom.setText(f"Видео {round(self.view.zoom_level * 100)} %")
@@ -1972,14 +2013,27 @@ class MainWindow(QMainWindow):
         col.addStretch(1)
         return panel
 
-    KEYS_TEXT = ("Пробел — проигрывание\n← → — по кадрам, с зажатой клавишей — быстро\n"
-                 "V — курсор, C — обрезка, M — маркер, S — магнит, R — запись ключей\n"
-                 "Ctrl+B — разрезать по курсору, Delete — удалить\nCtrl+C / Ctrl+V — копировать и вставить\n"
-                 "Ctrl+Z / Ctrl+Shift+Z — отменить и вернуть\nCtrl+колёсико — масштаб таймлайна или видео\n"
-                 "Shift+колёсико — прокрутка таймлайна, Alt+колёсико — высота дорожек\nF — видео на весь экран\nF1 — эта подсказка")
-
     def show_keys(self) -> None:
-        QMessageBox.information(self, "Клавиши", self.KEYS_TEXT)
+        """F1: все клавиши такими, какие они сейчас (с учётом переназначенных), и кнопка «Настроить…»."""
+        keys = getattr(self, "_keys", None) or hotkeys.current(self.settings)
+        lines, group = [], None
+        for cid, title, _d, section in hotkeys.COMMANDS:
+            if section != group:
+                group = section
+                lines.append(f"<br><b>{section}</b>")
+            shown = " или ".join(hotkeys.display(k) for k in keys.get(cid, [])) or "<span style='color:#777'>нет клавиши</span>"
+            lines.append(f"{shown} — {title}")
+        lines.append("<br><b>Мышь</b>")
+        lines += hotkeys.MOUSE_HELP.split(" · ")
+        box = QMessageBox(self)
+        box.setWindowTitle("Клавиши")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText("<br>".join(lines[1:]))
+        setup = box.addButton("Настроить…", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is setup:
+            self.edit_hotkeys()
 
     def _get_addon(self, key: str) -> None:
         if key == "torch":
@@ -2050,7 +2104,7 @@ class MainWindow(QMainWindow):
         if on:
             self.showFullScreen()
             if not self.project.is_empty:
-                self.view.set_hint("Esc — выйти из полного экрана · Пробел — проигрывание")
+                self.view.set_hint(self._with_keys("Esc — выйти из полного экрана · {play} — проигрывание"))
                 QTimer.singleShot(2200, lambda: self.view.set_hint(EMPTY_HINT if self.project.is_empty else ""))
         elif self._was_maximized:
             self.showMaximized()
