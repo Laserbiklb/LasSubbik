@@ -677,7 +677,8 @@ class SubsPanel(QWidget):
         fx.addWidget(QLabel("Перспектива"), 2, 0)
         self.persp_btn = QPushButton("Тянуть углы на видео")
         self.persp_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.persp_btn.setToolTip("Текст ложится на стену, вывеску, экран: на видео появятся ручки на углах")
+        self.persp_btn.setToolTip("Текст ложится на стену, вывеску, экран: на видео появятся ручки на углах.\n"
+                                  "Без кнопки: Ctrl и тянуть угол рамки. Ctrl+Alt+Shift — ровная перспектива")
         self.persp_btn.clicked.connect(self.perspRequested.emit)
         fx.addWidget(self.persp_btn, 2, 1, 1, 2)
         self.persp_clear = QPushButton("Сбросить")

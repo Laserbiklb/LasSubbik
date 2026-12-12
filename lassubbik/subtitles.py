@@ -1092,6 +1092,14 @@ class SubtitleItem(QGraphicsItem):
                 return "scale"
         return "move" if self._warp().map(QPolygonF(frame)).containsPoint(local, Qt.FillRule.OddEvenFill) else None
 
+    def _corner_at(self, pos: QPointF) -> int | None:
+        """Какой угол рамки под мышью: 0 — левый верхний, дальше по часовой."""
+        local, grab = self._local(pos), 16 * self._unit()
+        for i, corner in enumerate(list(self._warp().map(QPolygonF(self._frame())))[:4]):
+            if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
+                return i
+        return None
+
     def _knob(self) -> QPointF:
         frame = self._frame()
         top = self._warp().map(QPointF(frame.center().x(), frame.top()))
@@ -1196,7 +1204,8 @@ class SubtitleItem(QGraphicsItem):
             self.setCursor(Qt.CursorShape.CrossCursor)
             return
         if hit == "scale":
-            self.setCursor(self._scale_cursor(e.pos()))
+            ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)      # с Ctrl угол тянет перспективу
+            self.setCursor(Qt.CursorShape.CrossCursor if ctrl else self._scale_cursor(e.pos()))
             return
         if hit == "rotate":
             from .icons import rotate_cursor
@@ -1239,6 +1248,13 @@ class SubtitleItem(QGraphicsItem):
             return
         self._mode = self._hit(e.pos()) or "move"
         self._press = e.scenePos()
+        self._grab = QPointF()
+        if self._mode == "scale" and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            corner = self._corner_at(e.pos())           # как в Photoshop: Ctrl и угол рамки — перспектива без входа в её режим
+            if corner is not None:
+                self._mode = f"c{corner}"
+        if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
+            self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
         style = self._style()
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
                       "rotation": style.get("rotation", 0), "center": self.text_rect.center(),
@@ -1255,11 +1271,24 @@ class SubtitleItem(QGraphicsItem):
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         if self._mode.startswith("c"):          # угол перспективы: где он сейчас в координатах самой надписи
             i = int(self._mode[1])
-            local = self._local(e.scenePos())
+            local = self._local(e.scenePos()) + self._grab
             rect = self.text_rect
             base = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())[i]
             warp = list(o["warp"])
-            warp[2 * i], warp[2 * i + 1] = round((local.x() - base.x()) / unit, 2), round((local.y() - base.y()) / unit, 2)
+            x, y = round((local.x() - base.x()) / unit, 2), round((local.y() - base.y()) / unit, 2)
+            mods = e.modifiers()
+            if shift and mods & Qt.KeyboardModifier.ControlModifier and mods & Qt.KeyboardModifier.AltModifier:
+                # Ctrl+Alt+Shift — ровная перспектива, как в Photoshop: угол идёт вдоль одной стороны,
+                # а сосед по этой стороне — зеркально навстречу
+                dx, dy = x - warp[2 * i], y - warp[2 * i + 1]
+                if abs(dx) >= abs(dy):
+                    j = i ^ 1                           # сосед по горизонтальной стороне
+                    warp[2 * i], warp[2 * j] = warp[2 * i] + dx, round(warp[2 * j] - dx, 2)
+                else:
+                    j = 3 - i                           # сосед по вертикальной стороне
+                    warp[2 * i + 1], warp[2 * j + 1] = warp[2 * i + 1] + dy, round(warp[2 * j + 1] - dy, 2)
+            else:
+                warp[2 * i], warp[2 * i + 1] = x, y
             self.on_edit({"warp": warp})
         elif self._mode == "move":
             delta = pos - press
