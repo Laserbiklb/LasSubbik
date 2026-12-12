@@ -782,14 +782,23 @@ class Timeline(QWidget):
         if not self.snap_on:
             return t, None
         points = [0, *self.project.markers]
+        keys: set[int] = set()
         for track in self.project.tracks:
             for c in track.clips:
                 points += (c.start, c.end)
                 for key in getattr(c, "keys", None) or ():       # ключи текста, картинок и масок — ромбики на клипе
-                    points.append(c.start + int(key.get("t", 0)))
+                    keys.add(c.start + int(key.get("t", 0)))
+        points += keys
         best = min(points, key=lambda p: abs(p - t))
         if abs(best - t) / 1000.0 * self.pps > SNAP_PX:
             return t, None
+        if best in keys:
+            # Ключ может стоять между кадрами (клип подвинули — ключи уехали вместе с ним). Берём БЛИЖАЙШИЙ кадр:
+            # на нём программа считает, что курсор стоит на ключе. Следующий кадр уже был бы «мимо».
+            from .project import FrameGrid
+            grid = FrameGrid(self.project.fps)
+            n = grid.frame(best)
+            return min((grid.time(n), grid.time(max(0, n - 1))), key=lambda at: abs(at - best)), best
         # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
         # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
         from .project import FrameGrid
