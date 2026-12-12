@@ -48,7 +48,14 @@ class MaskPreview(QObject):
         """Отдать кадр. active — маски с рамками для слоя; covers — те, под которыми нужно размытие.
         Возвращает номер запроса: ответ с меньшим номером, чем последний показанный, можно не показывать."""
         # маски копируем: пока помощник считает, их могут двигать мышью
-        snapshot = [(copy.deepcopy(m), list(box)) for m, box in covers]
+        # …но копируем налегке, без ключей: у маски от нейросети их сотни (контур на каждом кадре), и полная копия
+        # на каждый кадр видео сама тормозила проигрывание. Помощнику нужны только форма, точки и настройки.
+        snapshot = []
+        for m, box in covers:
+            light = copy.copy(m)
+            light.keys = []
+            light.points = [list(pt) for pt in m.points]
+            snapshot.append((light, list(box)))
         with self._cond:
             self._serial += 1
             self._job = (self._serial, video_frame, active, snapshot)

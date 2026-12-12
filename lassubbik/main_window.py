@@ -2966,10 +2966,30 @@ class MainWindow(QMainWindow):
             else:
                 self._update_masks()
 
+    def _mask_time(self) -> int:
+        """Момент, для которого ставить маски в окне просмотра: время кадра, который сейчас виден на экране.
+
+        Часы таймлайна и картинка расходятся: при проигрывании и быстрой перемотке плеер показывает кадр с опозданием.
+        Маска по часам уезжала бы вперёд — размытие «не успевало» за предметом. Поэтому, если видимый кадр отстал
+        больше чем на кадр, маски ставятся по нему, а не по часам."""
+        t = self.transport.shown_t
+        frame, clip = getattr(self, "_video_frame", None), getattr(self.transport, "_clip", None)
+        if frame is None or clip is None or not frame.isValid():
+            return t
+        stamp = frame.startTime()                    # микросекунды от начала файла; −1 — время неизвестно
+        if stamp < 0:
+            return t
+        at = clip.start + (stamp / 1000.0 - clip.src_in)
+        step = 1000.0 / max(1.0, float(self.project.fps or 30.0))
+        if abs(at - t) < step * 1.05 or abs(at - t) > 5000 or not (clip.start - step <= at <= clip.end + step):
+            return t                                 # тот же кадр (или время явно не от этого места) — по часам
+        from .project import FrameGrid
+        return FrameGrid(self.project.fps).time(int(round(at / step)))
+
     def _masks_while_playing(self) -> None:
         """Во время проигрывания кадр уходит помощнику в отдельном потоке (mask_preview): перевод кадра в картинку
         и размытие идут там, окно программы не ждёт. Пока помощник занят, кадры не копятся — берётся свежий."""
-        t = self.transport.shown_t
+        t = self._mask_time()
         active = [(m, self.project.mask_box(m, t)) for m in self.project.masks_at(t, trackers=True)]
         if not active and not self.mask_layer.active:
             return
@@ -2985,8 +3005,20 @@ class MainWindow(QMainWindow):
         self._mask_shown = serial
         has_frame, patches = result
         covers = [(m, box) for m, box in active if m.fill != "tracker"]
+        # пока помощник считал размытие, видео ушло вперёд: рамки и заплатки ставим туда, где маска на кадре,
+        # который виден сейчас (само размытое пятно то же — оно и так размыто, а место должно быть точным)
+        now = self._mask_time()
+        placed = {m.id: self.project.mask_box(m, now) for m, _b in active if m.start <= now <= m.end}
         if has_frame and len(patches) == len(covers):
-            t = self.transport.shown_t
+            moved = []
+            for (image, spot), (mask, was) in zip(patches, covers):     # заплатка едет на столько же, на сколько маска
+                to = placed.get(mask.id, was)
+                moved.append((image, [spot[0] + to[0] - was[0], spot[1] + to[1] - was[1], *spot[2:]]))
+            patches = moved
+        active = [(m, placed.get(m.id, box)) for m, box in active]
+        covers = [(m, box) for m, box in active if m.fill != "tracker"]
+        if has_frame and len(patches) == len(covers):
+            t = now
             for i, (mask, box) in enumerate(covers):
                 done = self._smart_done.get(mask.id) if mask.fill == "smart" else None
                 if done and done[0] == preview_key(mask, box, t):
@@ -3009,7 +3041,7 @@ class MainWindow(QMainWindow):
         return self._frame_rgb
 
     def _update_masks(self) -> None:
-        t = self.transport.shown_t
+        t = self._mask_time()
         active = [(m, self.project.mask_box(m, t)) for m in self.project.masks_at(t, trackers=True)]
         if not active and not self.mask_layer.active:
             return
