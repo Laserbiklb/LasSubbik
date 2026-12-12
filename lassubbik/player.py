@@ -5,7 +5,7 @@ import math
 import time
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView
@@ -14,6 +14,82 @@ from .audio import AudioCache, AudioEngine
 from .project import Clip, Project
 from .proxy import view_path
 from .subtitles import draw_strokes, shape_strokes
+
+
+class VideoItem(QGraphicsVideoItem):
+    """Кадр видео на сцене. Обычный QGraphicsVideoItem при каждой перерисовке заново переводит кадр в картинку и
+    растягивает её под окно — на большом мониторе с 4K-видео это десятки миллисекунд на любое движение мыши.
+    Здесь кадр уменьшается под размер окна один раз и дальше просто копируется, пока не придёт следующий."""
+
+    LIMIT = 20_000_000                  # картинка крупнее (сильное приближение) — рисуем по-старому, без копии
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._frame = None
+        self._shot = None               # кадр в размере окна
+        self._shot_key = None
+        self.videoSink().videoFrameChanged.connect(self._frame_changed)
+
+    def _frame_changed(self, frame) -> None:
+        try:
+            same = self._frame is not None and frame == self._frame     # тот же кадр прислали ещё раз (после правки)
+        except Exception:
+            same = False
+        self._frame = frame
+        if not same:
+            self._shot = None
+
+    def _scaled(self, image: QImage, w: int, h: int) -> QImage:
+        if image.width() == w and image.height() == h:
+            return image
+        try:
+            import cv2
+            import numpy as np
+            if image.format() not in (QImage.Format.Format_RGBX8888, QImage.Format.Format_RGBA8888,
+                                      QImage.Format.Format_RGB32, QImage.Format.Format_ARGB32,
+                                      QImage.Format.Format_ARGB32_Premultiplied):
+                image = image.convertToFormat(QImage.Format.Format_RGB32)
+            src = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
+            src = src[:, : image.width() * 4].reshape(image.height(), image.width(), 4)
+            # линейное уменьшение — в десять раз быстрее «честного» (INTER_AREA). Чтобы при сильном уменьшении
+            # не появлялась рябь, сначала уменьшаем до двойного размера, потом до нужного
+            if image.width() > w * 2.2:
+                src = cv2.resize(src, (w * 2, h * 2), interpolation=cv2.INTER_LINEAR)
+            out = cv2.resize(src, (w, h), interpolation=cv2.INTER_LINEAR)
+            out = np.ascontiguousarray(out)
+            return QImage(out.data, w, h, w * 4, image.format()).copy()
+        except Exception:               # нет OpenCV или необычный кадр — уменьшаем средствами Qt
+            return image.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        frame = self._frame
+        t = painter.transform()
+        device = painter.device()
+        if frame is None or not frame.isValid() or device is None or t.m12() or t.m21() or t.m11() <= 0 or t.m22() <= 0:
+            return super().paint(painter, option, widget)
+        ratio = device.devicePixelRatioF()
+        area = t.mapRect(self.boundingRect())                   # место кадра в окне
+        fw, fh = frame.width(), frame.height()
+        if fw < 2 or fh < 2 or area.width() < 2 or area.height() < 2:
+            return super().paint(painter, option, widget)
+        fit = min(area.width() / fw, area.height() / fh)        # кадр вписывается целиком, с сохранением пропорций
+        w, h = max(1, round(fw * fit * ratio)), max(1, round(fh * fit * ratio))
+        if w * h > self.LIMIT:
+            return super().paint(painter, option, widget)
+        if self._shot is None or self._shot_key != (w, h):
+            image = frame.toImage()
+            if image.isNull():
+                return super().paint(painter, option, widget)
+            self._shot, self._shot_key = self._scaled(image, w, h), (w, h)
+        shot = self._shot
+        shot.setDevicePixelRatio(ratio)
+        x = area.x() + (area.width() - w / ratio) / 2
+        y = area.y() + (area.height() - h / ratio) / 2
+        painter.save()
+        painter.resetTransform()                                # картинка уже в точках экрана — кладём как есть
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawImage(QPointF(round(x * ratio) / ratio, round(y * ratio) / ratio), shot)
+        painter.restore()
 
 
 class PlayerView(QGraphicsView):
@@ -64,7 +140,7 @@ class PlayerView(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.setMinimumHeight(200)
-        self.video_item = QGraphicsVideoItem()
+        self.video_item = VideoItem()
         self.scene().addItem(self.video_item)
         self.hint = ""
         self.set_frame_size(1920, 1080)
@@ -678,13 +754,17 @@ class Transport(QObject):
             frame_start = self.frame_time(self.frame_index(now))
             src_pos = clip.src_in + (frame_start - clip.start) + int(500.0 / fps)
         shown = view_path(clip.path)             # для 4K показываем лёгкую копию, если она готова
+        # На паузе после правки, которая не сдвинула кадр (текст, стиль, маска), плеер заново не перематываем:
+        # он бы снова декодировал тот же кадр — на 4K это заметная пауза после каждого движения ползунка.
+        same = not self.playing and getattr(self, "_shown_pos", None) == (shown, src_pos)
+        self._shown_pos = None if self.playing else (shown, src_pos)
         if self._src != shown:
             self._src = shown
             self._pending = src_pos
             self.player.setSource(QUrl.fromLocalFile(shown))
         elif self._pending is not None:
             self._pending = src_pos
-        else:
+        elif not same:
             self.player.setPosition(src_pos)
         self.player.play() if self.playing else self.player.pause()
 
