@@ -1195,8 +1195,18 @@ class SubtitleItem(QGraphicsItem):
         if hit and hit.startswith("c"):
             self.setCursor(Qt.CursorShape.CrossCursor)
             return
-        self.setCursor({"rotate": Qt.CursorShape.CrossCursor, "scale": Qt.CursorShape.SizeFDiagCursor}.get(
-            hit, Qt.CursorShape.SizeAllCursor))
+        if hit == "scale":
+            self.setCursor(self._scale_cursor(e.pos()))
+            return
+        self.setCursor(Qt.CursorShape.CrossCursor if hit == "rotate" else Qt.CursorShape.SizeAllCursor)
+
+    def _scale_cursor(self, pos: QPointF) -> Qt.CursorShape:
+        """Стрелка размера смотрит от центра надписи к углу под мышью: у правого верхнего — в другую сторону,
+        чем у левого верхнего, а у повёрнутой надписи поворачивается вместе с ней."""
+        c = self._view().map(self.text_rect.center())
+        angle = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())) % 180
+        return (Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeFDiagCursor, Qt.CursorShape.SizeVerCursor,
+                Qt.CursorShape.SizeBDiagCursor)[int((angle + 22.5) // 45) % 4]
 
     def hoverLeaveEvent(self, _e) -> None:
         self._hover = False
