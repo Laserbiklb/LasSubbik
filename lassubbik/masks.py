@@ -49,6 +49,16 @@ def box_blur(a: np.ndarray, radius: int, axis: int) -> np.ndarray:
 def blur(a: np.ndarray, radius: int) -> np.ndarray:
     """Мягкое размытие: три прохода простого дают результат, близкий к гауссову."""
     out = a.astype(np.float32)
+    if radius < 1:
+        return out
+    try:                                 # то же размытие средствами OpenCV — результат тот же, а считается в разы быстрее
+        import cv2
+        side = 2 * radius + 1
+        for _ in range(3):
+            out = cv2.blur(out, (side, side), borderType=cv2.BORDER_REPLICATE)
+        return out
+    except Exception:
+        out = a.astype(np.float32)
     for _ in range(3):
         out = box_blur(box_blur(out, radius, 0), radius, 1)
     return out

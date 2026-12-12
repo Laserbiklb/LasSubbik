@@ -166,6 +166,16 @@ def line_width(line, font: QFont, fm: QFontMetricsF) -> float:
     return sum(QFontMetricsF(_fmt_font(font, f)).horizontalAdvance(c) for c, f in line)
 
 
+def _blur_once(alpha: np.ndarray, radius: int) -> np.ndarray:
+    """Один проход размытия силуэта (для сияния и мягкой тени): OpenCV, а без него — по-старому."""
+    try:
+        import cv2
+        side = 2 * radius + 1
+        return cv2.blur(alpha, (side, side), borderType=cv2.BORDER_CONSTANT)       # за краем — пусто, как и раньше
+    except Exception:
+        return _box_blur(_box_blur(alpha, radius, 0), radius, 1)
+
+
 def _box_blur(a: np.ndarray, radius: int, axis: int) -> np.ndarray:
     pad = [(0, 0), (0, 0)]
     pad[axis] = (radius + 1, radius)
@@ -200,7 +210,7 @@ def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, stren
     alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
     radius = max(1, int(round(reach / k * 0.55)))
     for _ in range(3):                              # три прохода простого размытия дают мягкое пятно
-        alpha = _box_blur(_box_blur(alpha, radius, 0), radius, 1)
+        alpha = _blur_once(alpha, radius)
     alpha = np.clip(alpha * (0.6 + strength * 2.6), 0.0, 1.0) * min(1.0, 0.25 + strength) * color.alphaF()
     out = np.empty((h, w, 4), dtype=np.uint8)       # порядок B, G, R, A; цвет умножен на A
     out[..., 0] = np.round(color.blue() * alpha)
@@ -231,7 +241,7 @@ def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor)
     alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
     radius = max(1, int(round(blur / k * 0.5)))
     for _ in range(3):
-        alpha = _box_blur(_box_blur(alpha, radius, 0), radius, 1)
+        alpha = _blur_once(alpha, radius)
     alpha = np.clip(alpha, 0.0, 1.0) * color.alphaF()
     out = np.empty((h, w, 4), dtype=np.uint8)
     out[..., 0] = np.round(color.blue() * alpha)
