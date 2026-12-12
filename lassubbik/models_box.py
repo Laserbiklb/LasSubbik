@@ -39,33 +39,40 @@ def advice(key: str) -> tuple[str, str]:
     any_card = nvidia or any(a.get("name") for a in hardware.adapters_known())
     best = offline_mt.recommended()
     if key == "asr":
-        return (GOOD, "с видеокартой NVIDIA распознаёт быстро") if nvidia else \
+        if nvidia and vram >= 6000:
+            return GOOD, ""
+        if nvidia:                                        # памяти видеокарты может не хватить — тогда считает процессор
+            have = f"здесь {vram / 1024:.0f} ГБ" if vram else "сколько здесь — пока неизвестно"
+            return GOOD, f"подходит, но памяти видеокарты может не хватить ({have}) — тогда посчитает процессор, медленнее"
+        return \
             (SLOW, "без видеокарты NVIDIA — медленно; проще автосубтитры онлайн через Groq, они ничего не качают")
     if key == "samv":
-        return (GOOD, "с видеокартой NVIDIA следит быстро") if nvidia else \
+        return (GOOD, "") if nvidia else \
             (SLOW, "без видеокарты NVIDIA — секунды на каждый кадр; обычное слежение работает и без неё")
     if key == "lama":
-        return (GOOD, "маленькая; с видеокартой быстро, на процессоре — терпимо") if any_card else \
+        if nvidia:
+            return GOOD, ""
+        return (GOOD, "подходит; на слабой встроенной видеокарте скорость как у процессора") if any_card else \
             (SLOW, "без видеокарты считает процессор — на длинных масках долго")
     if key in ("sam", "vit", "ocr"):
-        return GOOD, "маленькая, работает на любом компьютере"
+        return GOOD, ""
     if key == "hy-small":
-        return (GOOD, "лучший перевод без интернета для этого компьютера") if best == "hy-small" else \
+        return (GOOD, "") if best == "hy-small" else \
             ("", "запасной вариант: быстрее, но переводит проще, чем 7B")
     if key == "hy-big":
         if best == "hy-big":
-            return GOOD, "лучший перевод без интернета — видеокарта его тянет"
+            return GOOD, ""
         have = f"здесь {vram / 1024:.0f} ГБ" if vram else "такой здесь нет"
         return SKIP, f"нужна видеокарта NVIDIA с памятью от 8 ГБ ({have}) — будет очень медленно"
     if key == "gemma":
         return "", "середина по качеству и скорости; ставьте, если перевод Hy-MT2 не нравится"
     if key == "cuda":
-        return GOOD, "умная заливка и поиск надписей на видеокарте NVIDIA — в разы быстрее"
+        return GOOD, ""
     if key == "torch":
-        return GOOD, "автосубтитры и слежение по форме на видеокарте NVIDIA — в разы быстрее"
+        return GOOD, ""
     if key == "dml":
         return (SKIP, "не нужно: для NVIDIA есть дополнение CUDA, оно быстрее") if nvidia else \
-            (GOOD, "умная заливка и поиск надписей на видеокарте AMD или Intel")
+            (GOOD, "подходит видеокартам AMD и Intel; на слабой встроенной выигрыша может не быть — программа сама выберет, что быстрее")
     return "", ""
 
 
@@ -202,7 +209,7 @@ class ModelsBox(QWidget):
         mark, colour = MARKS.get(kind, ("", ""))
         head = f"<span style='color:{colour}'>{mark}</span> " if mark else "<span style='color:transparent'>★</span> "
         text = head + f"<span style='color:{'#8a8a97' if dim else '#ececf1'}'>{escape(title)}</span>"
-        if why and kind != GOOD:                 # у подходящих хватит звёздочки; пояснение — только где есть «но»
+        if why:                                  # пояснение есть только там, где есть «но»: у точно подходящих его нет
             text += f"<br><span style='color:transparent'>★</span> <span style='color:{colour or '#7c7c88'}; font-size:8.5pt'>{escape(why)}</span>"
         name = QLabel(text)
         name.setTextFormat(Qt.TextFormat.RichText)
