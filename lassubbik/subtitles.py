@@ -796,11 +796,16 @@ class PaintCache:
             ma, mb = chain.map(a), chain.map(b)
             if was > 1:
                 grown = max(grown, math.hypot(mb.x() - ma.x(), mb.y() - ma.y()) / was)
-        sharp = round(max(0.05, min(3.0, zoom * min(grown, 3.0))), 3)
+        need = max(0.05, min(2.0, zoom * min(grown, 2.0)))       # крупнее вдвое не готовим: это предпросмотр, а картинка была бы огромной
         look = repr(sorted((k, v) for k, v in flat.items() if k not in self.PLACE))
-        key = ("warped", text, look, width, height, sharp)
+        key = ("warped", text, look, width, height)
         entry = self.items.pop(key, None)
+        # Пока угол тянут, нужная чёткость плавно меняется. Перерисовывать картинку на каждый шаг мыши нельзя —
+        # это и был рывок в начале: готовая годится, пока она не мельче нужной на четверть и не крупнее вдвое.
+        if entry is not None and not (need * 0.78 <= entry[2] <= need * 2.2):
+            entry = None
         if entry is None:
+            sharp = round(min(2.0, need * 1.15), 3)          # с небольшим запасом — чтобы не перерисовывать сразу же
             ink = ink_rect(text, flat, width, height)
             if ink is None:
                 return QRectF()
@@ -814,11 +819,11 @@ class PaintCache:
             q.translate(-ink.left(), -ink.top())
             draw_subtitle(q, text, {**flat, "opacity": 100, "blend": "normal"}, width, height)
             q.end()
-            entry = (image, QRectF(ink.left() - bounds.left(), ink.top() - bounds.top(), iw / sharp, ih / sharp), None)
+            entry = (image, QRectF(ink.left() - bounds.left(), ink.top() - bounds.top(), iw / sharp, ih / sharp), sharp)
         self.items[key] = entry
         while len(self.items) > self.KEEP:
             self.items.pop(next(iter(self.items)))
-        image, rel, _drawn = entry
+        image, rel, _sharp = entry
         painter.save()
         if post is not None:
             painter.setTransform(post, True)
