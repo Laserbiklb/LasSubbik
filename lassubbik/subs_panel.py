@@ -705,18 +705,9 @@ class SubsPanel(QWidget):
         self.more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.more_btn.clicked.connect(lambda: self.set_full(True))
         root.addWidget(self.more_btn)
-        # быстрые кнопки места — в коротком виде, чтобы за самым частым не ходить во вкладку «Место»
-        self.place_buttons = {name: QPushButton(title) for name, title in
-                              (("bottom", "Внизу"), ("middle", "По центру"), ("top", "Вверху"))}
-        for name, btn in self.place_buttons.items():
-            btn.clicked.connect(lambda _=False, n=name: self._quick_place(n))
-        self.place_seg = seg_box(*self.place_buttons.values())
-        self.place_label = QLabel("Место")
-        grid = self.sections["font"].grid
-        self.place_row = grid.rowCount()
-        grid.addWidget(self.place_label, self.place_row, 0)
-        grid.addWidget(self.place_seg, self.place_row, 1, 1, grid.columnCount() - 1)
-        self.margin.valueChanged.connect(lambda _=0: self._show_place())
+        # в коротком виде под «Размером» стоит обводка: её строка переезжает сюда из вкладки «Обводка» и обратно
+        self.place_row = self.sections["font"].grid.rowCount()
+        self._outline_short = False
         self.full = bool(settings.sections.get("subs_full", False))
         self.tab = next((n for n in names if settings.sections.get("tab_" + n)), "font")
         self._show_tab()
@@ -912,29 +903,21 @@ class SubsPanel(QWidget):
         self.settings.save()
         self._show_tab()
 
-    def _quick_spots(self) -> dict:
-        """Отступ снизу для трёх быстрых мест. Высоту надписи считаем по её тексту и шрифту."""
-        from .subtitles import corner_position, CORNER_INSET, REF_HEIGHT
-        sub = self.current_sub()
-        style = self.target_style()
-        w, h = (self.project.width or 1920), (self.project.height or 1080)
-        text = sub.text if sub is not None and sub.text.strip() else "Текст"
-        text_h = REF_HEIGHT - CORNER_INSET - corner_position(text, style, w, h, 2)["margin"]
-        low = int(DEFAULT_STYLE["margin"])
-        return {"bottom": low, "middle": int(round((REF_HEIGHT - text_h) / 2)), "top": int(round(REF_HEIGHT - low - text_h))}
-
-    def _quick_place(self, name: str) -> None:
-        self.margin.setValue(self._quick_spots()[name])
-        self._show_place()
-
-    def _show_place(self) -> None:
-        """Подсветить кнопку, если надпись уже стоит на одном из быстрых мест."""
-        if not hasattr(self, "place_buttons") or not self.place_seg.isVisible():
+    def _move_outline(self, short: bool) -> None:
+        """Строка «Обводка» (галочка, ползунок, число, цвет): в коротком виде — под «Размером», в полном — на своей вкладке."""
+        if short == self._outline_short:
             return
-        spots = self._quick_spots()
-        now = self.margin.value()
-        for name, btn in self.place_buttons.items():
-            btn.setChecked(abs(now - spots[name]) <= 2)
+        self._outline_short = short
+        font, edge = self.sections["font"].grid, self.sections["edge"].grid
+        src, dst = (edge, font) if short else (font, edge)
+        row_from, row_to = (0, self.place_row) if short else (self.place_row, 0)
+        for col in range(src.columnCount()):
+            item = src.itemAtPosition(row_from, col)
+            if item is not None and item.widget() is not None:
+                widget = item.widget()
+                src.removeWidget(widget)
+                dst.addWidget(widget, row_to, col)
+                widget.setVisible(True)
 
     def _show_tab(self) -> None:
         ass = self._ass_view()
@@ -949,7 +932,8 @@ class SubsPanel(QWidget):
             return
         self.tab_row.setVisible(full and not ass)
         self.more_btn.setVisible(not full and not ass)
-        self.more_btn.setText(("Анимация · Эффекты" if pic else "Обводка · Фон · Место · Анимация · Эффекты · ещё") + "   ▸")
+        self.more_btn.setText(("Анимация · Эффекты" if pic else "Тень · Фон · Место · Анимация · Эффекты · ещё") + "   ▸")
+        self._move_outline(not full)
         grid = self.sections["font"].grid           # в коротком виде прячем редкие строки шрифта (градиент, интервалы…)
         for i in range(grid.count()):
             item = grid.itemAt(i)
@@ -962,7 +946,6 @@ class SubsPanel(QWidget):
         for r in (*range(self.BASIC_ROWS), self.place_row):
             grid.setRowMinimumHeight(r, 28 if full else 34)
         grid.setRowMinimumHeight(self.place_row, 0 if full else 34)
-        self._show_place()
 
     def _update_summaries(self, s: dict) -> None:
         """Краткая сводка в заголовке свёрнутого раздела: что там сейчас выставлено."""
