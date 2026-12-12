@@ -59,6 +59,7 @@ MARKER_PX = 7
 class Timeline(QWidget):
     fit_tip = "Показать весь таймлайн (Shift+Z)"      # главное окно подставляет текущую клавишу
     seekRequested = Signal(int)
+    keysMoved = Signal(str)          # ромбик ключа тянут мышью — видео и панели показывают новое положение
     aboutToChange = Signal()     # перед правкой — чтобы сохранить шаг для отмены
     changed = Signal()           # после правки
     viewChanged = Signal()       # масштаб или прокрутка
@@ -855,7 +856,10 @@ class Timeline(QWidget):
             self.select(clip.id)
             self.selected_key = (clip.id, key["t"])
             self.seekRequested.emit(clip.start + key["t"])
-            self.message.emit("Выбран ключ — Delete уберёт только его.")
+            self.message.emit("Выбран ключ — тяните, чтобы сдвинуть; Delete уберёт только его.")
+            locked = self.project.tracks[_ti].locked
+            if not locked:                      # ромбик можно тянуть мышью: ключ переезжает на другой кадр
+                self._drag = {"mode": "key", "id": clip.id, "key": key, "t0": key["t"], "x": x, "dirty": False}
             self.update()
             return
         hit = self.clip_at(x, y)
@@ -955,6 +959,9 @@ class Timeline(QWidget):
             self._seek_x = x
             self.seekRequested.emit(self._snap_seek(self.t_of(max(HEADER_W, min(x, self.width())))))
             self.update()
+            return
+        if d["mode"] == "key":
+            self._drag_key(d, x)
             return
         if d["mode"] == "band":
             if not d["dirty"] and abs(x - d["x"]) + abs(y - d["y"]) < 5:
@@ -1079,10 +1086,39 @@ class Timeline(QWidget):
         if hit and self.tool == "select":
             self.activated.emit(hit[1].id)
 
+    def _drag_key(self, d: dict, x: float) -> None:
+        """Ромбик тянут: ключ встаёт на ближайший кадр, не дальше краёв клипа и не поверх другого ключа."""
+        from .project import FrameGrid
+        found = self.project.find(d["id"])
+        if not found:
+            return
+        clip = found[1]
+        if not d["dirty"]:
+            if abs(x - d["x"]) < 3:
+                return
+            d["dirty"] = True
+            self.aboutToChange.emit()
+        wanted = clip.start + d["t0"] + (x - d["x"]) / self.pps * 1000.0
+        at = FrameGrid(self.project.fps).snap(int(round(wanted))) - clip.start
+        at = int(max(0, min(clip.duration, at)))
+        key = d["key"]
+        if at != key["t"] and not any(k is not key and abs(k["t"] - at) < 2 for k in clip.keys):
+            key["t"] = at
+            clip.keys.sort(key=lambda k: k["t"])
+            self.selected_key = (clip.id, at)
+            self.seekRequested.emit(clip.start + at)      # видео показывает кадр, куда ключ переехал
+            self.keysMoved.emit(clip.id)
+        self.update()
+
     def mouseReleaseEvent(self, e) -> None:
         d, self._drag = self._drag, None
         self._edge_timer.stop()
         self._snap_line = None
+        if d and d["mode"] == "key":
+            if d["dirty"]:
+                self.changed.emit()
+            self.update()
+            return
         if d and d["mode"] == "band":
             self._band = None
             if not d["dirty"]:                  # это был простой щелчок по пустому месту

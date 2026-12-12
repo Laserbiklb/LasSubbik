@@ -553,7 +553,7 @@ class MasksPanel(QWidget):
 
     def remove_key(self) -> None:
         mask = self.current()
-        if mask and mask.key_near(self.playhead, 120):
+        if mask and mask.key_near(self.playhead):
             self.aboutToChange.emit()
             mask.remove_key(self.playhead)
             self.changed.emit()
@@ -626,7 +626,7 @@ class MasksPanel(QWidget):
             for widget in (self.color, self.color_label, self.color_hint):
                 widget.setVisible(mask.fill == "color")
             inside = mask.start <= self.playhead <= mask.end
-            on_key = mask.key_near(self.playhead, 120) is not None
+            on_key = mask.key_near(self.playhead) is not None
             self.key_add.setEnabled(inside and not on_key)
             self.key_remove.setEnabled(on_key)
             segment = segment_key(mask.keys, self.playhead - mask.start) if inside else None

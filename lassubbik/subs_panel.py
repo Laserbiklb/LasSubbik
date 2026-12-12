@@ -911,7 +911,7 @@ class SubsPanel(QWidget):
 
     def _remove_key(self) -> None:
         sub = self.current_sub()
-        if sub is not None and sub.key_near(self.playhead, 60):
+        if sub is not None and sub.key_near(self.playhead):
             self.aboutToChange.emit()
             sub.remove_key(self.playhead)
             self.changed.emit()
@@ -936,7 +936,7 @@ class SubsPanel(QWidget):
     def _update_keys(self) -> None:
         sub = self.current_sub()
         inside = sub is not None and sub.start <= self.playhead <= sub.end
-        on_key = inside and sub.key_near(self.playhead, 60) is not None
+        on_key = inside and sub.key_near(self.playhead) is not None
         self.key_add.setEnabled(inside and not on_key)
         self.key_remove.setEnabled(bool(on_key))
         segment = segment_key(sub.keys, self.playhead - sub.start) if inside else None

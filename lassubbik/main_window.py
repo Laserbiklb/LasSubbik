@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import hotkeys, richtext
+from . import project as project_mod
 from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
@@ -259,6 +260,7 @@ class MainWindow(QMainWindow):
         self.timeline.seekRequested.connect(self.transport.seek)
         self.timeline.aboutToChange.connect(self._push_undo)
         self.timeline.changed.connect(self._project_changed)
+        self.timeline.keysMoved.connect(lambda _cid: (self._show_sub_at(self.transport.shown_t), self._update_masks()))
         self.timeline.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
         self.timeline.selectionChanged.connect(self._selection_changed)
         self.timeline.selectionChanged.connect(lambda _id: self._show_sam_prompt())
@@ -983,6 +985,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_ui(self) -> None:
         self.project.assign_numbers()            # одинаковых имён у клипов нет: «Трекер», «Трекер (1)»…
+        project_mod.set_key_frame_rate(self.project.fps)   # «ключ на этом кадре» — по длине кадра этого ролика
         if hasattr(self, "live_spell"):
             self.live_spell.ignore = {w.lower() for w in self.settings.spell_ignore}
             self.live_spell.request(self._spell_texts())
@@ -1303,7 +1306,7 @@ class MainWindow(QMainWindow):
         if not (isinstance(target, Mask) and target.fill == "tracker"):
             self.timeline._attach_menu(menu, target)      # «К трекеру» / «За трекером»
         if isinstance(target, (Sub, Mask)):
-            on_key = target.key_near(t, 60) is not None
+            on_key = target.key_near(t) is not None
             menu.addAction("Убрать ключ с этого кадра" if on_key else "◆ Ключ на этом кадре",
                            (lambda: self._remove_key_here(target)) if on_key else self.add_key_here)
         menu.addAction("Дублировать", lambda: self._duplicate(target))
@@ -1362,7 +1365,7 @@ class MainWindow(QMainWindow):
         ass = self.project.subs_mode == "ass"
         item = next((it for it in self.sub_items if it.sub is target), None) if isinstance(target, Sub) and not ass else None
         persp = (self.ass_layer.persp_id == target.id) if ass else bool(item and item.persp_edit)
-        on_key = isinstance(target, (Sub, Mask)) and target.key_near(t, 60) is not None
+        on_key = isinstance(target, (Sub, Mask)) and target.key_near(t) is not None
         attached = bool(getattr(target, "attach", None))
         state = (target.id, persp, getattr(target, "fill", None), on_key, repr(getattr(target, "attach", None)),
                  len(self.project.trackers), ass)

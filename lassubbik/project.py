@@ -98,7 +98,9 @@ class Sub:
             out["warp"] = [round(x + (y - x) * k, 2) for x, y in zip(a["warp"], b["warp"])]
         return out
 
-    def key_near(self, t: int, tolerance: int = 25) -> dict | None:
+    def key_near(self, t: int, tolerance: float | None = None) -> dict | None:
+        """Ключ на этом же кадре (в пределах половины кадра), а не на соседнем."""
+        tolerance = KEY_TOL if tolerance is None else tolerance
         rel = t - self.start
         near = [k for k in self.keys if abs(k["t"] - rel) <= tolerance]
         return min(near, key=lambda k: abs(k["t"] - rel)) if near else None
@@ -121,13 +123,21 @@ class Sub:
         return key
 
     def remove_key(self, t: int) -> bool:
-        key = self.key_near(t, 60)
+        key = self.key_near(t)
         if key:
             self.keys.remove(key)
         return bool(key)
 
 
-KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")     # что можно анимировать ключевыми кадрами
+KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")
+
+KEY_TOL = 18.0          # «тот же кадр» для ключей, мс: чуть меньше половины кадра; главное окно ставит по частоте ролика
+
+
+def set_key_frame_rate(fps: float) -> None:
+    """Ключ на соседнем кадре — это уже другой ключ: допуск — 45 % длины кадра."""
+    global KEY_TOL
+    KEY_TOL = max(2.0, 0.45 * 1000.0 / max(1.0, float(fps or 30.0)))     # что можно анимировать ключевыми кадрами
 
 # как ехать от ключа к следующему (записывается в ключ "ease"; нет записи — ровно)
 EASINGS = {"linear": "Ровно", "ease": "Плавно", "in": "Разгон", "out": "Торможение", "hold": "Скачком"}
@@ -424,7 +434,10 @@ class Mask:
                 return [x + (y - x) * k for x, y in zip(a["box"], b["box"])]
         return shaped(keys[-1]["box"])
 
-    def key_near(self, t: int, tolerance: int = 45) -> dict | None:
+    def key_near(self, t: int, tolerance: float | None = None) -> dict | None:
+        """Ключ на этом же кадре (в пределах половины кадра). Раньше брали 45 мс — при 24 к/с это соседний
+        кадр, и новый ключ на следующем кадре не ставился: правка уходила в предыдущий."""
+        tolerance = KEY_TOL if tolerance is None else tolerance
         rel = t - self.start
         near = [k for k in self.keys if abs(k["t"] - rel) <= tolerance]
         return min(near, key=lambda k: abs(k["t"] - rel)) if near else None
@@ -448,7 +461,7 @@ class Mask:
             self.keys.sort(key=lambda k: k["t"])
 
     def remove_key(self, t: int) -> bool:
-        key = self.key_near(t, 120)
+        key = self.key_near(t)
         if not key:
             return False
         self.keys.remove(key)
