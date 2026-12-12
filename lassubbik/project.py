@@ -272,6 +272,11 @@ class FrameGrid:
     def snap(self, ms: float) -> int:
         return self.time(self.frame(ms))
 
+    def nearest(self, ms: float) -> int:
+        """Время кадра, ближайшего к моменту ms (а не первого после него, как snap)."""
+        n = self.frame(ms)
+        return min((self.time(n), self.time(max(0, n - 1))), key=lambda at: abs(at - ms))
+
     def switch(self, n: int) -> float:
         """Секунда, где в списке картинок для FFmpeg меняется картинка: за четверть кадра до кадра n.
         Не ровно посередине: FFmpeg переводит время в шаги кадров и середину может округлить в любую сторону."""

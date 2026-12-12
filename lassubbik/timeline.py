@@ -217,6 +217,15 @@ class Timeline(QWidget):
                 return ti, clip
         return None
 
+    def key_ms(self, clip, key, grid=None) -> int:
+        """Где ключ стоит на таймлайне: на ближайшем кадре. Сам ключ может лежать между кадрами (клип подвинули,
+        слежение считало по кадрам исходника), но курсор времени ходит только по кадрам — ромбик рисуется там же,
+        куда встаёт курсор, чтобы они совпадали."""
+        if grid is None:
+            from .project import FrameGrid
+            grid = FrameGrid(self.project.fps)
+        return grid.nearest(clip.start + key["t"])
+
     def key_at(self, x: float, y: float):
         """Ромбик ключа маски или текста под мышью: (дорожка, клип, ключ) или None."""
         hit = self.clip_at(x, y)
@@ -226,8 +235,10 @@ class Timeline(QWidget):
         rect = self.clip_rect(ti, clip)
         if abs(y - (rect.bottom() - KEY_STRIP / 2)) > 7 or not clip.keys:
             return None
-        key = min(clip.keys, key=lambda k: abs(self.x_of(clip.start + k["t"]) - x))
-        return (ti, clip, key) if abs(self.x_of(clip.start + key["t"]) - x) <= 6 else None
+        from .project import FrameGrid
+        grid = FrameGrid(self.project.fps)
+        key = min(clip.keys, key=lambda k: abs(self.x_of(self.key_ms(clip, k, grid)) - x))
+        return (ti, clip, key) if abs(self.x_of(self.key_ms(clip, key, grid)) - x) <= 6 else None
 
     def header_button(self, x: float, y: float) -> tuple[int, str] | None:
         """Кнопка в названии дорожки под мышью: (номер дорожки, "hidden" | "locked")."""
@@ -782,27 +793,23 @@ class Timeline(QWidget):
         if not self.snap_on:
             return t, None
         points = [0, *self.project.markers]
+        from .project import FrameGrid
+        grid = FrameGrid(self.project.fps)
         keys: set[int] = set()
         for track in self.project.tracks:
             for c in track.clips:
                 points += (c.start, c.end)
                 for key in getattr(c, "keys", None) or ():       # ключи текста, картинок и масок — ромбики на клипе
-                    keys.add(c.start + int(key.get("t", 0)))
+                    keys.add(self.key_ms(c, key, grid))          # там, где ромбик нарисован: на ближайшем кадре
         points += keys
         best = min(points, key=lambda p: abs(p - t))
         if abs(best - t) / 1000.0 * self.pps > SNAP_PX:
             return t, None
-        if best in keys:
-            # Ключ может стоять между кадрами (клип подвинули — ключи уехали вместе с ним). Берём БЛИЖАЙШИЙ кадр:
-            # на нём программа считает, что курсор стоит на ключе. Следующий кадр уже был бы «мимо».
-            from .project import FrameGrid
-            grid = FrameGrid(self.project.fps)
-            n = grid.frame(best)
-            return min((grid.time(n), grid.time(max(0, n - 1))), key=lambda at: abs(at - best)), best
+        if best in keys:                          # ромбик уже стоит на кадре — курсор встаёт ровно на него
+            return best, best
         # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
         # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
-        from .project import FrameGrid
-        return FrameGrid(self.project.fps).snap(best), best
+        return grid.snap(best), best
 
     def _snap_seek(self, t: int) -> int:
         t, self._snap_line = self._seek_snap(t)
@@ -881,7 +888,7 @@ class Timeline(QWidget):
             _ti, clip, key = key_hit
             self.select(clip.id)
             self.selected_key = (clip.id, key["t"])
-            self.seekRequested.emit(clip.start + key["t"])
+            self.seekRequested.emit(self.key_ms(clip, key))
             self.message.emit("Выбран ключ — тяните, чтобы сдвинуть; Delete уберёт только его.")
             locked = self.project.tracks[_ti].locked
             if not locked:                      # ромбик можно тянуть мышью: ключ переезжает на другой кадр
@@ -1403,6 +1410,8 @@ class Timeline(QWidget):
         kinds = {"subs": (C_SUB, C_SUB_SEL), "audio": (C_AUDIO, C_AUDIO_SEL), "masks": (C_MASK, C_MASK_SEL),
                  "draw": (C_DRAW, C_DRAW_SEL), "images": (C_IMG, C_IMG_SEL)}
         sel_pen = QPen(QColor("#dfe9ff"), 1.5)
+        from .project import FrameGrid
+        key_grid = FrameGrid(self.project.fps)
         text_pen = QColor("#f1f4fb")
         for ti, track in enumerate(self.project.tracks):
             for clip in track.clips:
@@ -1439,7 +1448,7 @@ class Timeline(QWidget):
                     drawn = -1e9
                     chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
                     for key in clip.keys:
-                        kx, ky = self.x_of(clip.start + key["t"]), rect.bottom() - KEY_STRIP / 2
+                        kx, ky = self.x_of(self.key_ms(clip, key, key_grid)), rect.bottom() - KEY_STRIP / 2
                         if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
                             p.setBrush(QColor("#ffd24a"))
                             p.setPen(QPen(QColor("#1b1b20"), 1.2))
