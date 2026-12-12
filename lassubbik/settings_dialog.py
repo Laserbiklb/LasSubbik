@@ -181,7 +181,11 @@ class SettingsDialog(QDialog):
             key = "general"
         for k, btn in self.nav.items():
             btn.setChecked(k == key)
+        changed = self.pages.currentIndex() != self.page_index[key]
         self.pages.setCurrentIndex(self.page_index[key])
+        if changed and self.isVisible():
+            from .widgets import nudge_in
+            nudge_in(self.pages.currentWidget())    # раздел встаёт на место коротким движением
         self.settings.sections["settings_page"] = key
         if key == "keys":
             self.keys_editor.reload()
@@ -211,6 +215,11 @@ class SettingsDialog(QDialog):
         sw.toggled.connect(slot)
         return sw
 
+    def _animations(self, on: bool) -> None:
+        from . import widgets
+        self._set("animations", on)
+        widgets.ANIMATE = on
+
     def _set(self, name: str, value) -> None:
         setattr(self.settings, name, value)
         self.settings.save()
@@ -220,6 +229,7 @@ class SettingsDialog(QDialog):
         self.sw_save = self._switch(self.settings.always_save, lambda on: self._set("always_save", on))
         self.sw_pad = self._switch(self.settings.touchpad, self._touchpad)
         self.sw_bg = self._switch(self.settings.bg_render, lambda on: w.act_bg.isChecked() != on and w.act_bg.trigger())
+        self.sw_anim = self._switch(self.settings.animations, self._animations)
         self.toast_box = QComboBox()
         places = {"tl": "Слева сверху", "tr": "Справа сверху", "bl": "Слева снизу", "br": "Справа снизу",
                   "c": "Посередине окна"}
@@ -240,7 +250,9 @@ class SettingsDialog(QDialog):
                                        "остаётся их склеить.", self.sw_bg),
                  row("Тачпад", "Свайп вверх-вниз листает дорожки, влево-вправо — время. Колесо мыши тогда листает "
                                "только дорожки, время — Shift+колесо.", self.sw_pad),
-                 row("Где показывать сообщения", "Короткие сообщения внутри окна: углы или середина.", self.toast_box)),
+                 row("Где показывать сообщения", "Короткие сообщения внутри окна: углы или середина.", self.toast_box),
+                 row("Анимация интерфейса", "Плашки переезжают, блоки раскрываются плавно. Выключите, если движение "
+                                            "мешает или компьютер слабый.", self.sw_anim)),
             card(row("Уведомления Windows", "Сообщать, когда долгая задача закончилась или не получилась, а окно "
                                             "LasSubbik свёрнуто или закрыто другим окном.", self.sw_notify),
                  row("Проверить", "Показать пробное уведомление.",
@@ -497,6 +509,7 @@ class SettingsDialog(QDialog):
         self.autosave_box.setCurrentIndex(max(0, self.autosave_box.findData(s.autosave_min)))
         self.limit_box.setCurrentIndex(max(0, self.limit_box.findData(s.cache_gb)))
         for sw, on in ((self.sw_save, s.always_save), (self.sw_pad, s.touchpad), (self.sw_bg, s.bg_render),
+                       (self.sw_anim, s.animations),
                        (self.sw_notify, s.notify_on), (self.sw_update, s.auto_update)):
             sw.blockSignals(True)
             sw.setChecked(on)

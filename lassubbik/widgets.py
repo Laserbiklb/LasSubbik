@@ -1,7 +1,7 @@
 """Общие мелкие элементы интерфейса."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QSize, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QSize, QPoint, QPropertyAnimation, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QButtonGroup, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSlider, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
 
@@ -60,7 +60,7 @@ class FitScroll(QScrollArea):
         if body is None:
             return hint
         bar = self.verticalScrollBar().sizeHint().width()          # место под полосу прокрутки — всегда
-        width = body.minimumSizeHint().width() + bar + 2 * self.frameWidth()
+        width = max(body.minimumSizeHint().width(), body.minimumWidth()) + bar + 2 * self.frameWidth()
         return QSize(max(hint.width(), width), hint.height())
 
 
@@ -113,11 +113,20 @@ class Squeeze(QObject):
             self._busy = False
 
 
+ANIMATE = True          # «Анимация интерфейса» в настройках: выключена — всё меняется сразу
+
+
 def fade_in(widget: QWidget, ms: int = 150) -> None:
-    """Плавное появление: виджет проявляется за ms. После показа эффект снимается, чтобы не тормозить отрисовку."""
+    """Плавное появление: виджет проявляется за ms. После показа эффект снимается, чтобы не тормозить отрисовку.
+    Годится для небольших деталей (кнопка, полоска): большую панель так проявлять дорого и текст в ней мутнеет."""
     old = getattr(widget, "_fade", None)
     if old is not None:
         old.stop()
+    if not ANIMATE:
+        if widget.graphicsEffect() is not None:
+            widget.setGraphicsEffect(None)
+        widget._fade = None
+        return
     effect = QGraphicsOpacityEffect(widget)
     effect.setOpacity(0.0)
     widget.setGraphicsEffect(effect)
@@ -136,6 +145,117 @@ def fade_in(widget: QWidget, ms: int = 150) -> None:
     anim.start()
 
 
+def tween_height(widget: QWidget, old: int, ms: int = 160) -> None:
+    """Блок изменил содержимое и стал выше или ниже: высота доезжает плавно, всё под ним не прыгает.
+    old — высота до изменения. Вызывать сразу после того, как содержимое показано или спрятано.
+
+    На время движения раскладка внутри блока замирает в готовом виде: содержимое не сплющивается, а открывается
+    из-под края, как из-под шторки."""
+    prev = getattr(widget, "_tween", None)
+    if prev is not None:
+        prev.stop()
+        _tween_end(widget)
+    layout = widget.layout()
+    if layout is None:
+        return
+    if not ANIMATE or not widget.isVisible() or old <= 0:
+        return
+    from PySide6.QtWidgets import QLayout
+    inner = widget.findChildren(QLayout)            # только что спрятанное и показанное ещё не учтено в размерах —
+    for lay in inner:                               # пересчитываем сразу, не дожидаясь очереди событий
+        lay.invalidate()
+    for lay in reversed(inner):                     # снизу вверх: вложенный блок сообщает свой новый размер внешнему
+        lay.activate()
+    layout.invalidate()
+    layout.activate()
+    new = widget.sizeHint().height()
+    if layout.hasHeightForWidth():                  # внутри есть текст с переносами: высота зависит от ширины блока
+        new = layout.totalHeightForWidth(widget.width())
+    if abs(new - old) < 3:
+        return
+    grow = new > old                    # растём — открываем по максимальной высоте, сжимаемся — держим минимальную
+    layout.setGeometry(QRect(0, 0, widget.width(), new))     # содержимое сразу встаёт так, как будет в конце…
+    layout.setEnabled(False)                                 # …и не двигается, пока блок доезжает
+    anim = QPropertyAnimation(widget, b"maximumHeight" if grow else b"minimumHeight", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(old)
+    anim.setEndValue(new)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    anim.finished.connect(lambda: _tween_end(widget))
+    area = widget.parentWidget()
+    while area is not None and not isinstance(area, QScrollArea):
+        area = area.parentWidget()
+    if area is not None and area.widget() is not None and area.widget().layout() is not None:
+        from PySide6.QtCore import QCoreApplication
+
+        def follow(_value=None) -> None:        # прокручиваемая панель растёт вместе с блоком, а не кадром позже
+            area.widget().layout().activate()
+            QCoreApplication.sendEvent(area, QEvent(QEvent.Type.LayoutRequest))
+        anim.valueChanged.connect(follow)
+        anim.finished.connect(follow)
+    widget._tween = anim
+    if grow:
+        widget.setMaximumHeight(old)
+    else:
+        widget.setMinimumHeight(old)
+    anim.start()
+
+
+def _tween_end(widget: QWidget) -> None:
+    widget._tween = None
+    widget.setMinimumHeight(0)
+    widget.setMaximumHeight(16777215)
+    layout = widget.layout()
+    if layout is not None and not layout.isEnabled():
+        layout.setEnabled(True)
+        layout.invalidate()
+        layout.activate()
+
+
+def nudge_in(widget: QWidget, dy: int = 7, ms: int = 110) -> None:
+    """Новое содержимое встаёт на место коротким движением снизу. Текст всё время чёткий, в отличие от проявления."""
+    prev = getattr(widget, "_nudge", None)
+    if prev is not None:
+        prev.stop()
+    if not ANIMATE or not widget.isVisible():
+        return
+    parent = widget.parentWidget()
+    if parent is not None and parent.layout() is not None:
+        parent.layout().activate()              # сначала пусть всё встанет по местам — от него и считаем
+    home = widget.pos()
+    anim = QPropertyAnimation(widget, b"pos", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(home + QPoint(0, dy))
+    anim.setEndValue(home)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def done() -> None:
+        widget._nudge = None
+        if parent is not None and parent.layout() is not None:
+            parent.layout().invalidate()        # если за это время всё переложили — встаём туда, куда положено
+            parent.layout().activate()
+    anim.finished.connect(done)
+    widget._nudge = anim
+    anim.start()
+
+
+def smooth_scroll(bar, target: int, ms: int = 150) -> None:
+    """Полоса прокрутки доезжает до места, а не перескакивает: видно, в какую сторону ушёл список."""
+    prev = getattr(bar, "_glide", None)
+    if prev is not None:
+        prev.stop()
+    if not ANIMATE or not bar.isVisible() and not bar.parentWidget().isVisible() or bar.value() == target:
+        bar.setValue(target)
+        return
+    anim = QPropertyAnimation(bar, b"value", bar)
+    anim.setDuration(ms)
+    anim.setStartValue(bar.value())
+    anim.setEndValue(target)
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    bar._glide = anim
+    anim.start()
+
+
 class SlidePill(QWidget):
     """Плашка-переключатель, в которой подсветка выбранной кнопки не перескакивает, а переезжает.
 
@@ -148,7 +268,7 @@ class SlidePill(QWidget):
         self._from = QRectF()
         self._shown = QRectF()
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(260)
+        self._anim.setDuration(180)
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(1.0)
         self._anim.valueChanged.connect(self._step)
@@ -157,7 +277,7 @@ class SlidePill(QWidget):
 
     def select(self, button: QWidget) -> None:
         """Подсветка переезжает к этой кнопке. Пока окно не показано — встаёт сразу."""
-        first = self._target is None or not self.isVisible() or self._shown.isEmpty()
+        first = self._target is None or not self.isVisible() or self._shown.isEmpty() or not ANIMATE
         self._target = button
         if first:
             self._anim.stop()
@@ -236,7 +356,7 @@ class SlideGroup(QObject):
         return g
 
     def select(self, btn: QWidget) -> None:
-        first = self._target is None or not self.container.isVisible() or self._shown.isEmpty()
+        first = self._target is None or not self.container.isVisible() or self._shown.isEmpty() or not ANIMATE
         self._target = btn
         if first:
             self._anim.stop()
@@ -554,7 +674,7 @@ class Toast(QLabel):
         self.show()
         self.raise_()
         if fresh:                                # всплывает снизу и проявляется
-            self._rise.setStartValue(self.pos() + QPoint(0, 14))
+            self._rise.setStartValue(self.pos() + QPoint(0, 14 if ANIMATE else 0))
             self._rise.setEndValue(self.pos())
             self._rise.start()
         self._fade.setDuration(200)

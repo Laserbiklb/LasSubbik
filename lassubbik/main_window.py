@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from . import hotkeys, richtext
 from . import project as project_mod
+from . import widgets as _widgets
 from .widgets import SlideGroup, FitScroll, JumpSlider, Squeeze, SlidePill, Toast, fade_in, panel_header
 from . import APP_NAME
 from .asr import transcribe_best
@@ -223,6 +224,7 @@ class MainWindow(QMainWindow):
         self._dl_ready = None                                 # (заголовок, подпись, действие) — скачалось, можно продолжить
         self._build_actions()
         self._build_layout()
+        _widgets.ANIMATE = self.settings.animations
         from .models_box import ModelsBox
         self.models_box = ModelsBox()            # список моделей нужен сразу; само окно настроек строится при первом открытии
         self._settings_dialog = None
@@ -683,6 +685,11 @@ class MainWindow(QMainWindow):
             for widget in (record, snap, marker_btn, prev_btn, next_btn, full_btn):
                 widget.setVisible(not on)
             self.draw_panel.setVisible(on)
+            if self.isVisible():                 # одно гаснет, другое проявляется: видно, что полоса сменила содержимое
+                for widget in ((self.draw_panel,) if on else (record, snap, marker_btn, prev_btn, next_btn, full_btn,
+                                                               self.frame_info, self.volume)):
+                    if widget.isVisible():
+                        fade_in(widget, 150)
             middle.setContentsMargins(10 if on else 0, 0, 0, 0)      # «Пуск» не прилипает к инструментам
             row.setStretchFactor(self.draw_panel, 1 if on else 0)
             row.setStretchFactor(right, 0 if on else 1)
@@ -880,7 +887,7 @@ class MainWindow(QMainWindow):
             from .font_favorites import install
             install(obj, self.settings)
         if kind == QEvent.Type.Show and isinstance(obj, QDialog) and obj.isWindow() \
-                and not obj.property("faded"):
+                and not obj.property("faded") and _widgets.ANIMATE:
             obj.setProperty("faded", True)       # окна и вопросы проявляются за 0,15 с, а не выскакивают
             obj.setWindowOpacity(0.0)
             fade = QPropertyAnimation(obj, b"windowOpacity", obj)
@@ -1236,7 +1243,12 @@ class MainWindow(QMainWindow):
         """Пока в проекте ничего нет, поверх редактора лежит стартовый экран; с первым видео он растворяется."""
         empty = self.project.is_empty and not self.project.path
         for act in getattr(self, "_start_hidden", ()):
+            appear = not empty and not act.isVisible()
             act.setVisible(not empty)
+            if appear and self.isVisible():      # режимы и «Рендер» проявляются вместе с проектом
+                widget = self._top_bar.widgetForAction(act)
+                if widget is not None:
+                    fade_in(widget, 200)
         if empty != getattr(self, "_on_start", None):
             self._on_start = empty
             self._update_status()
@@ -2128,10 +2140,7 @@ class MainWindow(QMainWindow):
             self.masks_panel.show_points(False)
         if hasattr(self, "masks_panel"):
             self._show_sam_prompt()
-        page = self.tabs.widget(index)
-        if page is not None and self.isVisible() and index != getattr(self, "_shown_mode", None):
-            fade_in(page)                       # панель нового режима плавно проявляется
-        self._shown_mode = index
+        self._shown_mode = index                # панель меняется сразу: смену режима показывает плашка наверху
 
     def _montage_panel(self) -> QWidget:
         """Режим «Монтаж»: обложка (превью) и водяной знак ролика."""

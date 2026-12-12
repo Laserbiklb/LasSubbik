@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .widgets import SlideGroup, FitScroll, JumpSlider, Section, panel_header, plural, seg_box
+from . import widgets as _widgets
+from .widgets import SlideGroup, FitScroll, JumpSlider, Section, nudge_in, panel_header, plural, seg_box, smooth_scroll, tween_height
 from .color_picker import ColorButton
 from .project import ANIMATIONS, BLENDS, DEFAULT_STYLE, EASINGS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
 from .settings import Settings
@@ -116,6 +117,8 @@ class RowGlow(QWidget):
 
     def start(self, ids) -> None:
         import time
+        if not _widgets.ANIMATE:
+            return
         self.ids, self.t0 = set(ids), time.monotonic()
         self.setGeometry(self.table.viewport().rect())
         self.show()
@@ -402,6 +405,8 @@ class SubsPanel(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.setWordWrap(True)
         self.table.setShowGrid(False)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)   # прокрутка по точкам: список едет плавно
+        self.table.verticalScrollBar().setSingleStep(24)
         self.table.setObjectName("calmList")     # без рамки и линеек между строками
         self.table.setFixedHeight(self.settings.list_height)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -702,7 +707,9 @@ class SubsPanel(QWidget):
         self.tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.tab_row.setLayout(tabs)
         tabs.setContentsMargins(0, 0, 0, 0)
-        self.less_btn = QPushButton("Свернуть ▴")     # обратно к короткому виду
+        self.less_btn = QPushButton("▴")              # обратно к короткому виду; значком — чтобы панель не становилась шире
+        self.less_btn.setToolTip("Свернуть: оставить шрифт, начертание, размер и обводку")
+        self.less_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.less_btn.setObjectName("linkButton")
         self.less_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.less_btn.clicked.connect(lambda: self.set_full(False))
@@ -723,6 +730,9 @@ class SubsPanel(QWidget):
         self.place_row = self.sections["font"].grid.rowCount()
         self._outline_short = False
         self.full = bool(settings.sections.get("subs_full", False))
+        # ширина панели одна и та же в коротком и полном виде: строка вкладок задаёт её заранее, видео не прыгает
+        margins = root.contentsMargins()
+        body.setMinimumWidth(self.tab_row.sizeHint().width() + margins.left() + margins.right())
         self.tab = next((n for n in names if settings.sections.get("tab_" + n)), "font")
         self._show_tab()
 
@@ -914,20 +924,51 @@ class SubsPanel(QWidget):
         if not getattr(self, "full", True):         # просят конкретную вкладку — раскрываем полный вид
             self.full = True
             self.settings.sections["subs_full"] = True
+        before = self._shown_section()
         self.tab = name
         for n in self.sections:
             self.settings.sections["tab_" + n] = n == name      # какая вкладка открыта — помним до следующего запуска
         self.settings.save()
         self._show_tab()
+        now = self._shown_section()
+        if now is not None and now is not before:
+            nudge_in(now)                           # содержимое вкладки встаёт на место вслед за полоской
 
     BASIC_ROWS = 3          # в коротком виде от вкладки «Шрифт» видны гарнитура, начертание и размер с цветом
 
     def set_full(self, on: bool) -> None:
         """Короткий вид оформления (самое частое) или полный — все вкладки, как раньше. Выбор запоминается."""
+        shown = self._shown_section()
+        old = shown.height() if shown is not None else 0
         self.full = on
         self.settings.sections["subs_full"] = on
         self.settings.save()
         self._show_tab()
+        if on:
+            self._fit_list()                     # список сразу встаёт на свою высоту — без кадра, где всё наезжает
+        elif _widgets.ANIMATE and self.isVisible():
+            # пока блок доезжает вверх, панель на миг выше окна — полосу прокрутки на это время не показываем
+            policy = self.scroll.verticalScrollBarPolicy()
+            self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(230, lambda: self.scroll.setVerticalScrollBarPolicy(policy))
+        now = self._shown_section()
+        if now is not None and now is shown:     # тот же раздел раскрылся или свернулся — высота доезжает плавно
+            tween_height(now, old)
+        elif now is not None:
+            nudge_in(now)
+        self._settle()
+
+    def _settle(self) -> None:
+        """Панель сразу принимает новую высоту — без кадра, в котором блоки наезжают друг на друга."""
+        from PySide6.QtCore import QCoreApplication
+        body = self.scroll.widget()
+        body.layout().invalidate()
+        body.layout().activate()
+        QCoreApplication.sendEvent(self.scroll, QEvent(QEvent.Type.LayoutRequest))
+
+    def _shown_section(self):
+        return next((sec for sec in self.sections.values() if sec.isVisible()), None)
 
     def _move_outline(self, short: bool) -> None:
         """Строка «Обводка» (галочка, ползунок, число, цвет): в коротком виде — под «Размером», в полном — на своей вкладке."""
@@ -1348,9 +1389,17 @@ class SubsPanel(QWidget):
         self.table.clearSelection()
         for r in range(self.table.rowCount()):
             if sub_id and self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == sub_id:
+                bar = self.table.verticalScrollBar()
+                before = bar.value()
                 self.table.selectRow(r)
                 if scroll:
                     self.table.scrollToItem(self.table.item(r, 0))
+                    goal = bar.value()
+                    if goal != before and self.table.isVisible():     # список доезжает до строки, а не перескакивает
+                        bar.setValue(before)
+                        smooth_scroll(bar, goal)
+                else:
+                    bar.setValue(before)
                 if edit:
                     self.table.editItem(self.table.item(r, 1))
                 break

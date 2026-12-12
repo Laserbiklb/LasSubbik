@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from .icons import icon
-from .widgets import SlideGroup, JumpSlider, Segmented, panel_header, plural, seg_box
+from .widgets import SlideGroup, JumpSlider, Segmented, panel_header, plural, seg_box, tween_height
 from .color_picker import ColorButton
 from .project import EASINGS, Mask, Project, fmt_time, full_box, segment_key
 from .settings import Settings
@@ -495,6 +495,7 @@ class MasksPanel(QWidget):
     def _show_tab(self) -> None:
         """Настройки маски («Вид») видны, когда маска выбрана; ключи со слежением и поиск надписей — по раскрывашкам."""
         has_mask = self.current() is not None
+        old = self.box.height() if self.box.isVisible() else 0
         more, hard = self.fold_more.isChecked(), self.fold_hard.isChecked()
         for btn in (self.fold_more, self.fold_hard):
             btn.setText(f"{btn.property('title')}   {'▾' if btn.isChecked() else '▸'}")
@@ -503,6 +504,7 @@ class MasksPanel(QWidget):
         for widget in (self.keys_title, self.mask_tabs["keys"][1], self.track_title, self.mask_tabs["track"][1]):
             widget.setVisible(has_mask and more)
         self.mask_tabs["hard"][1].setVisible(hard)
+        tween_height(self.box, old)                 # блок маски и раскрывашки открываются плавно, остальное не прыгает
 
     def _fill_chosen(self, fill: str) -> None:
         """«Чем закрыть» во вкладке «Вид»: меняется у выбранной маски."""

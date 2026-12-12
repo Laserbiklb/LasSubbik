@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import copy
 import time
+
+from . import widgets as _widgets
 from dataclasses import replace
 
 import numpy as np
@@ -312,7 +314,7 @@ class Timeline(QWidget):
         self._fx = [f for f in self._fx if now - f["t0"] < f["dur"]]
         if self._zoom_goal:
             g = self._zoom_goal
-            pps = self.pps + (g["pps"] - self.pps) * 0.35
+            pps = self.pps + (g["pps"] - self.pps) * (0.35 if _widgets.ANIMATE else 1.0)
             if abs(pps - g["pps"]) <= g["pps"] * 0.004:
                 pps, self._zoom_goal = g["pps"], None
             self.pps = pps
@@ -320,7 +322,7 @@ class Timeline(QWidget):
             self.viewChanged.emit()
         elif self._scroll_goal is not None:
             goal = max(0.0, min(self._scroll_goal, self.max_scroll()))
-            step = self.scroll + (goal - self.scroll) * 0.35
+            step = self.scroll + (goal - self.scroll) * (0.35 if _widgets.ANIMATE else 1.0)
             if abs(goal - step) < 0.8:
                 step, self._scroll_goal = goal, None
             self.set_scroll(step)
@@ -341,7 +343,7 @@ class Timeline(QWidget):
             return                               # открыли проект или он был пуст — ничего не анимируем
         added = [cid for cid in now_clips if cid not in old]
         removed = [cid for cid in old if cid not in now_clips]
-        if not added and not removed or len(added) + len(removed) > 400:
+        if not added and not removed or len(added) + len(removed) > 400 or not _widgets.ANIMATE:
             return
         t0 = time.monotonic()
         for cid in added:
