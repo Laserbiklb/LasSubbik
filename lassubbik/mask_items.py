@@ -7,6 +7,9 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
+import numpy as np
+
+from . import meshwarp
 from .masks import limit_mesh, mesh_grid, poly_of, shape_path, warp_of
 from .project import Mask, Project, corners_of, move_outline
 
@@ -59,6 +62,7 @@ class MaskLayer(QGraphicsItem):
         self.selected: str | None = None
         self.on_select = self.on_press = self.on_edit = self.on_release = None   # задаёт главное окно
         self.on_mesh = None                                 # главное окно: новая сетка деформации маски (id, сетка)
+        self.on_mesh_struct = None                          # главное окно: разрез или удаление линии сетки (маска, функция)
         self.mesh_edit: str | None = None                   # маска, у которой открыта сетка деформации
         self._hover_id: str | None = None
         self._drag: dict | None = None
@@ -99,8 +103,41 @@ class MaskLayer(QGraphicsItem):
         """16 точек сетки деформации маски на кадре."""
         rect, warp = self._rect(box), self._warp_transform(box)
         grid = mesh_grid(mask.mesh)
-        return [warp.map(QPointF(rect.left() + grid[i, j, 0] * rect.width(), rect.top() + grid[i, j, 1] * rect.height()))
-                for i in range(4) for j in range(4)]
+        return [warp.map(QPointF(rect.left() + float(x) * rect.width(), rect.top() + float(y) * rect.height()))
+                for x, y in grid.reshape(-1, 2)]
+
+    def mesh_pin_at(self, pos: QPointF):
+        """(маска, номер точки) открытой сетки деформации под мышью — или None."""
+        g = self._grab()
+        for mask, box in self.active:
+            if mask.id == self.mesh_edit and mask.id == self.selected:
+                for n, pin in enumerate(self._mesh_pins(mask, box)):
+                    if abs(pos.x() - pin.x()) <= g and abs(pos.y() - pin.y()) <= g:
+                        return mask, n
+        return None
+
+    def _sheet_uv(self, mask: Mask, box: list, pos: QPointF) -> tuple[float, float] | None:
+        """Какое место ровного листа маски сетка перенесла в точку pos (ищем перебором, всё мельче)."""
+        inverse, ok = self._warp_transform(box).inverted()
+        if not ok:
+            return None
+        spot = inverse.map(pos)
+        rect = self._rect(box)
+        if rect.width() <= 0 or rect.height() <= 0:
+            return None
+        us, vs, pts = meshwarp.net(mask.mesh)
+        x, y = (spot.x() - rect.left()) / rect.width(), (spot.y() - rect.top()) / rect.height()
+        lo_u, hi_u, lo_v, hi_v, best = 0.0, 1.0, 0.0, 1.0, (0.5, 0.5)
+        for _round in range(5):
+            gu, gv = np.linspace(lo_u, hi_u, 9), np.linspace(lo_v, hi_v, 9)
+            grid = meshwarp.evaluate_grid(pts, us, vs, gu, gv)
+            d = (grid[..., 0] - x) ** 2 + (grid[..., 1] - y) ** 2
+            b, a = np.unravel_index(int(np.argmin(d)), d.shape)
+            best = (float(gu[a]), float(gv[b]))
+            su, sv = (hi_u - lo_u) / 8, (hi_v - lo_v) / 8
+            lo_u, hi_u = max(0.0, best[0] - su), min(1.0, best[0] + su)
+            lo_v, hi_v = max(0.0, best[1] - sv), min(1.0, best[1] + sv)
+        return best
 
     def set_mesh_edit(self, mask_id: str | None) -> None:
         self.mesh_edit = mask_id
@@ -229,15 +266,21 @@ class MaskLayer(QGraphicsItem):
             painter.drawPath(path)
             if chosen and mask.id == self.mesh_edit:  # сетка деформации: линии между точками и сами точки
                 pins = self._mesh_pins(mask, box)
+                rows, cols = meshwarp.dims(mask.mesh)
                 painter.setPen(QPen(QColor(255, 255, 255, 170), 1.2 * unit))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                for i in range(4):
-                    painter.drawPolyline(QPolygonF(pins[4 * i:4 * i + 4]))
-                    painter.drawPolyline(QPolygonF(pins[i::4]))
+                for i in range(rows):
+                    painter.drawPolyline(QPolygonF(pins[cols * i:cols * i + cols]))
+                for j in range(cols):
+                    painter.drawPolyline(QPolygonF(pins[j::cols]))
                 painter.setPen(QPen(QColor("#1b1b20"), 1.2 * unit))
                 painter.setBrush(QColor("#ffb347"))
-                for pin in pins:
-                    painter.drawEllipse(pin, 6 * unit, 6 * unit)
+                for n, pin in enumerate(pins):
+                    r, c = divmod(n, cols)
+                    if r % 3 == 0 and c % 3 == 0:       # узлы (пересечения линий) — квадратами
+                        painter.drawRect(QRectF(pin.x() - 6 * unit, pin.y() - 6 * unit, 12 * unit, 12 * unit))
+                    else:
+                        painter.drawEllipse(pin, 5 * unit, 5 * unit)
                 continue
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
@@ -299,6 +342,14 @@ class MaskLayer(QGraphicsItem):
             e.ignore()
             return
         mask, box, mode = hit
+        if mask.id == self.mesh_edit and e.modifiers() & Qt.KeyboardModifier.AltModifier and self.on_mesh_struct:
+            # Alt+щелчок по маске с открытой сеткой — новые линии точек через это место (как «Разделить» в Photoshop)
+            spot = self._sheet_uv(mask, box, e.pos())
+            if spot is not None:
+                u, v = spot
+                self.on_mesh_struct(mask, lambda m, u=u, v=v: meshwarp.split(m, u, v))
+            e.accept()
+            return
         # маски лежат друг на друге: щелчок по уже выделенной (без перетаскивания) выбирает следующую под ней
         under = [m.id for m, _b in self._under(e.pos())]
         turn = None

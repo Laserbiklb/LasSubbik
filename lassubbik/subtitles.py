@@ -13,6 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
+from . import meshwarp
 from .colors import qcolor
 from .project import Picture, Project, animate
 
@@ -679,21 +680,37 @@ def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
 # с ней, а не остаётся прежнего размера на новом тексте.
 
 def has_mesh(style: dict) -> bool:
-    mesh = style.get("mesh")
-    return bool(mesh) and any(mesh)
+    return meshwarp.bent(style.get("mesh"))
+
+
+class MeshGeom:
+    """Сетка деформации на месте: границы кусков (us, vs) и места всех точек сетки в координатах кадра."""
+    __slots__ = ("us", "vs", "points", "rect")
+
+    def __init__(self, rect: QRectF, mesh, scale: float) -> None:
+        us, vs, pts = meshwarp.net(mesh_shares(mesh, rect, scale))
+        self.us, self.vs, self.rect = us, vs, rect
+        self.points = pts * (rect.width(), rect.height()) + (rect.left(), rect.top())
+
+    def qpoints(self) -> list[QPointF]:
+        return [QPointF(float(x), float(y)) for x, y in self.points.reshape(-1, 2)]
+
+
+def mesh_geom(rect: QRectF, mesh, scale: float) -> MeshGeom:
+    return MeshGeom(rect, mesh, scale)
 
 
 def mesh_points(rect: QRectF, mesh, scale: float) -> list[QPointF]:
-    """16 точек сетки (по строкам, слева направо, сверху вниз) в координатах кадра."""
-    m = mesh_shares(mesh, rect, scale)
-    return [QPointF(rect.left() + rect.width() * (j / 3 + m[2 * (4 * i + j)]),
-                    rect.top() + rect.height() * (i / 3 + m[2 * (4 * i + j) + 1]))
-            for i in range(4) for j in range(4)]
+    """Все точки сетки (по строкам, слева направо, сверху вниз) в координатах кадра. Ровная сетка — 16 точек;
+    после добавленных линий (Alt+щелчок) их больше."""
+    return MeshGeom(rect, mesh, scale).qpoints()
 
 
-def mesh_shares(mesh, rect: QRectF, scale: float) -> list[float]:
-    """Сдвиги точек сетки в долях ширины и высоты надписи. Первые сборки хранили их в единицах кадра — такие
+def mesh_shares(mesh, rect: QRectF, scale: float) -> list:
+    """Сетка в долях ширины и высоты надписи. Первые сборки хранили сдвиги в единицах кадра — такие
     значения (они заметно больше единицы) переводятся в доли на лету."""
+    if meshwarp.is_split(mesh):
+        return list(mesh)                     # сетка с добавленными линиями появилась позже — она всегда в долях
     m = [float(v) for v in (list(mesh or []) + [0.0] * 32)[:32]]
     if any(abs(v) > 8 for v in m) and rect.width() > 0 and rect.height() > 0:
         m = [v * scale / (rect.width() if n % 2 == 0 else rect.height()) for n, v in enumerate(m)]
@@ -705,30 +722,23 @@ def _bern(t: float) -> tuple[float, float, float, float]:
     return s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t
 
 
-def mesh_at(points: list[QPointF], u: float, v: float) -> QPointF:
-    """Куда лист переносит точку с долями (u, v) — бикубическая поверхность Безье, как в Photoshop."""
-    bu, bv = _bern(u), _bern(v)
-    x = y = 0.0
-    for i in range(4):
-        for j in range(4):
-            k = bv[i] * bu[j]
-            x += k * points[4 * i + j].x()
-            y += k * points[4 * i + j].y()
-    return QPointF(x, y)
+def mesh_at(geom, u: float, v: float) -> QPointF:
+    """Куда лист переносит точку с долями (u, v) — поверхность Безье, как в Photoshop. geom — сетка на месте
+    (MeshGeom) или, как раньше, список 16 точек ровной сетки 4×4."""
+    if not isinstance(geom, MeshGeom):
+        pts = np.array([[q.x(), q.y()] for q in geom], dtype=np.float64).reshape(4, 4, 2)
+        x, y = meshwarp.evaluate(pts, np.array([0.0, 1.0]), np.array([0.0, 1.0]), [u], [v])[0]
+        return QPointF(float(x), float(y))
+    x, y = meshwarp.evaluate(geom.points, geom.us, geom.vs, [u], [v])[0]
+    return QPointF(float(x), float(y))
 
 
-def _mesh_grid(points: list[QPointF], bounds: QRectF, xs, ys):
+def _mesh_grid(geom: MeshGeom, bounds: QRectF, xs, ys):
     """Куда лист переносит узлы сетки клеток (xs × ys) — сразу все, массивом (высота, ширина, 2)."""
-    import numpy as np
-    ctrl = np.array([[q.x(), q.y()] for q in points], dtype=np.float64).reshape(4, 4, 2)
-    u = (np.asarray(xs) - bounds.left()) / bounds.width()
-    v = (np.asarray(ys) - bounds.top()) / bounds.height()
+    u = (np.asarray(xs, dtype=np.float64) - bounds.left()) / bounds.width()
+    v = (np.asarray(ys, dtype=np.float64) - bounds.top()) / bounds.height()
     uc, vc = np.clip(u, 0.0, 1.0), np.clip(v, 0.0, 1.0)
-
-    def bern(t):
-        s_ = 1 - t
-        return np.stack([s_ ** 3, 3 * s_ * s_ * t, 3 * s_ * t * t, t ** 3], axis=1)
-    out = np.einsum("yi,xj,ijk->yxk", bern(vc), bern(uc), ctrl)
+    out = meshwarp.evaluate_grid(geom.points, geom.us, geom.vs, uc, vc)
     # поля картинки (обводка, тень) выходят за рамку сетки: там лист не гнём дальше, а продолжаем ровно от края —
     # иначе кубическая поверхность за своими пределами «улетает», и поля растягивает на полкадра
     out[..., 0] += ((u - uc) * bounds.width())[None, :]
@@ -739,7 +749,7 @@ def _mesh_grid(points: list[QPointF], bounds: QRectF, xs, ys):
 MESH_TOLERANCE = 3.0             # насколько клетка может быть не параллелограммом, в точках экрана
 
 
-def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, points: list[QPointF]) -> None:
+def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, points: MeshGeom) -> None:
     """Выводит картинку (она занимает target) через деформацию. bounds — прямоугольник, по углам которого стоит
     ровная сетка. Картинка режется на клетки, каждая кладётся на своё место простым сдвигом и наклоном — без
     перспективы (у перекошенной клетки перспектива «улетает за горизонт» и заливает кадр).
@@ -892,7 +902,7 @@ def _draw_mesh_subtitle(p: QPainter, text: str, style: dict, width: float, heigh
     if blend_of(style) != "normal":
         p.setCompositionMode(COMPOSITION[blend_of(style)])
     p.setOpacity(p.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
-    draw_meshed(p, image, rel.translated(bounds.topLeft()), bounds, mesh_points(bounds, style["mesh"], scale))
+    draw_meshed(p, image, rel.translated(bounds.topLeft()), bounds, mesh_geom(bounds, style["mesh"], scale))
     p.restore()
     return bounds
 
@@ -1202,7 +1212,7 @@ class PaintCache:
         картинка гнётся прямо при выводе. Но стоит форме замереть (та же сетка дольше десятой доли секунды), как
         согнутая надпись запоминается готовой картинкой: дальше она просто выводится — при проигрывании, при
         движении, повороте и прозрачности по анимации, при наведении мыши. Раньше гнулась заново каждый кадр."""
-        points = mesh_points(bounds, style["mesh"], scale)
+        points = mesh_geom(bounds, style["mesh"], scale)
         shape = (flat_key, tuple(style["mesh"]), round(bounds.width(), 2), round(bounds.height(), 2), sharp,
                  round(target.left() - bounds.left(), 2), round(target.top() - bounds.top(), 2))
         ready = self.__dict__.get("_bent")
@@ -1219,7 +1229,7 @@ class PaintCache:
             draw_meshed(painter, image, target, bounds, points)      # запоминать готовую картинку рано
             return
         # место согнутой надписи: точки сетки (лист лежит внутри них) плюс поля картинки вокруг рамки
-        xs, ys = [q.x() for q in points], [q.y() for q in points]
+        xs, ys = points.points[..., 0].reshape(-1).tolist(), points.points[..., 1].reshape(-1).tolist()
         pad_x = max(bounds.left() - target.left(), target.right() - bounds.right(), 0.0) + 2
         pad_y = max(bounds.top() - target.top(), target.bottom() - bounds.bottom(), 0.0) + 2
         box = QRectF(min(xs) - pad_x, min(ys) - pad_y, max(xs) - min(xs) + 2 * pad_x, max(ys) - min(ys) + 2 * pad_y)
@@ -1834,6 +1844,7 @@ class SubtitleItem(QGraphicsItem):
 
     persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
     mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
+    on_mesh_struct = None               # главное окно: поменять устройство сетки (разрез, удаление линии) во всех ключах
 
     def _mesh_edge(self) -> QPolygonF:
         """Край изогнутого листа (в координатах надписи до поворота)."""
@@ -1846,7 +1857,7 @@ class SubtitleItem(QGraphicsItem):
 
     def _mesh_edge_now(self) -> QPolygonF:
         warp = self._warp()
-        pts = mesh_points(self.text_rect, self._style().get("mesh"), self._unit())
+        pts = mesh_geom(self.text_rect, self._style().get("mesh"), self._unit())
         n = 16
         return QPolygonF([warp.map(mesh_at(pts, k / n, 0)) for k in range(n)] + [warp.map(mesh_at(pts, 1, k / n)) for k in range(n)]
                          + [warp.map(mesh_at(pts, 1 - k / n, 1)) for k in range(n)] + [warp.map(mesh_at(pts, 0, 1 - k / n)) for k in range(n)])
@@ -1866,7 +1877,7 @@ class SubtitleItem(QGraphicsItem):
 
     def _mesh_uv(self, spot: QPointF) -> tuple[float, float]:
         """Какой точке листа (доли u, v) соответствует место spot (в координатах надписи до перспективы)."""
-        pts = mesh_points(self.text_rect, self._style().get("mesh"), self._unit())
+        pts = mesh_geom(self.text_rect, self._style().get("mesh"), self._unit())
         best, lo_u, hi_u, lo_v, hi_v = (0.5, 0.5), 0.0, 1.0, 0.0, 1.0
         for _round in range(4):                  # сетка 9×9, потом всё мельче вокруг лучшей точки
             found = None
@@ -1884,9 +1895,19 @@ class SubtitleItem(QGraphicsItem):
         return best
 
     def _mesh_pins(self) -> list[QPointF]:
-        """16 точек сетки деформации в тех же координатах, что и углы перспективы."""
+        """Точки сетки деформации в тех же координатах, что и углы перспективы."""
         warp = self._warp()
         return [warp.map(q) for q in mesh_points(self.text_rect, self._style().get("mesh"), self._unit())]
+
+    def mesh_pin_at(self, pos: QPointF) -> int | None:
+        """Номер точки сетки под мышью (pos — в координатах сцены), если сетка открыта."""
+        if not self.mesh_edit or self.text_rect.isEmpty():
+            return None
+        local, grab = self._local(pos), 16 * self._unit()
+        for i, pin in enumerate(self._mesh_pins()):
+            if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
+                return i
+        return None
 
     def _toggle_mesh(self, on: bool) -> None:
         self.mesh_edit = on
@@ -1912,7 +1933,7 @@ class SubtitleItem(QGraphicsItem):
         frame, grab = self._frame(), 16 * self._unit()
         if self.mesh_edit:
             pins = self._mesh_pins()
-            near = min(range(16), key=lambda i: abs(local.x() - pins[i].x()) + abs(local.y() - pins[i].y()))
+            near = min(range(len(pins)), key=lambda i: abs(local.x() - pins[i].x()) + abs(local.y() - pins[i].y()))
             if abs(local.x() - pins[near].x()) <= grab and abs(local.y() - pins[near].y()) <= grab:
                 return f"g{near}"
             # внутри сетки, но не на точке: лист тянут прямо за это место, как в Photoshop
@@ -2050,24 +2071,28 @@ class SubtitleItem(QGraphicsItem):
         quad, corners, top = self._outline()
         size = 7 * unit
         if self.mesh_edit:                      # деформация: сетка 3×3 клетки и её точки — углы квадратами, остальные кружками
-            pts = mesh_points(self.text_rect, self._style().get("mesh"), unit)
+            mesh = self._style().get("mesh")
+            pts = mesh_geom(self.text_rect, mesh, unit)
             warp = self._warp()
             painter.setBrush(Qt.BrushStyle.NoBrush)
             rect = self.text_rect
-            fine = [rect.left() + rect.width() * n / 24 for n in range(25)], [rect.top() + rect.height() * n / 24 for n in range(25)]
-            rough = [rect.left() + rect.width() * k / 3 for k in range(4)], [rect.top() + rect.height() * k / 3 for k in range(4)]
-            rows = _mesh_grid(pts, rect, fine[0], rough[1])         # четыре линии вдоль
-            cols = _mesh_grid(pts, rect, rough[0], fine[1])         # четыре поперёк
-            lines = [QPolygonF([warp.map(QPointF(x, y)) for x, y in rows[k]]) for k in range(4)] \
-                + [QPolygonF([warp.map(QPointF(x, y)) for x, y in cols[:, k]]) for k in range(4)]
+            fine = [rect.left() + rect.width() * n / 48 for n in range(49)], [rect.top() + rect.height() * n / 48 for n in range(49)]
+            # линии — через ровные места точек: у ровной сетки это трети, у разрезанной — и добавленные линии
+            ax_u, ax_v = meshwarp._axis(pts.us), meshwarp._axis(pts.vs)
+            rough = [rect.left() + rect.width() * a for a in ax_u], [rect.top() + rect.height() * b for b in ax_v]
+            rows = _mesh_grid(pts, rect, fine[0], rough[1])         # линии вдоль
+            cols = _mesh_grid(pts, rect, rough[0], fine[1])         # линии поперёк
+            lines = [QPolygonF([warp.map(QPointF(x, y)) for x, y in rows[k]]) for k in range(len(rough[1]))] \
+                + [QPolygonF([warp.map(QPointF(x, y)) for x, y in cols[:, k]]) for k in range(len(rough[0]))]
             for pen in (QPen(QColor(0, 0, 0, 140), 3 * unit), QPen(QColor("#6fe3e1"), 1.4 * unit)):
                 painter.setPen(pen)
                 for line in lines:
                     painter.drawPolyline(line)
             painter.setPen(QPen(QColor("#1b1b20"), 1.5 * unit))
             painter.setBrush(QColor("#6fe3e1"))
+            ncols = meshwarp.dims(mesh)[1]
             for i, pin in enumerate(self._mesh_pins()):
-                if i in (0, 3, 12, 15):
+                if (i // ncols) % 3 == 0 and (i % ncols) % 3 == 0:     # узлы (пересечения линий) — квадратами
                     painter.drawRect(QRectF(pin.x() - size, pin.y() - size, size * 2, size * 2))
                 else:
                     painter.drawEllipse(pin, size * 0.9, size * 0.9)
@@ -2167,6 +2192,16 @@ class SubtitleItem(QGraphicsItem):
                 self._mode = f"w{corner}"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
+        if self.mesh_edit and e.modifiers() & Qt.KeyboardModifier.AltModifier and self._mode.startswith("g") \
+                and self.on_mesh_struct is not None:
+            # Alt+щелчок по листу — новые линии сетки через это место (как «Разделить» в Photoshop)
+            inverse, ok = self._warp().inverted()
+            spot = inverse.map(self._local(e.pos())) if ok else self._local(e.pos())
+            u, v = self._mesh_uv(spot)
+            self._mode = ""
+            self.on_mesh_struct(lambda mesh, u=u, v=v: meshwarp.split(mesh, u, v))
+            e.accept()
+            return
         if self._mode == "gf":                          # лист взяли за произвольное место: запоминаем, за какое
             inverse, ok = self._warp().inverted()
             spot = inverse.map(self._local(e.pos())) if ok else self._local(e.pos())
@@ -2221,30 +2256,32 @@ class SubtitleItem(QGraphicsItem):
             spot = inverse.map(self._local(e.scenePos())) if ok else self._local(e.scenePos())
             dx = (spot.x() - start.x()) / max(1.0, self.text_rect.width())
             dy = (spot.y() - start.y()) / max(1.0, self.text_rect.height())
-            bu, bv = _bern(u), _bern(v)
-            weights = [bv[i] * bu[j] for i in range(4) for j in range(4)]
-            total = sum(k * k for k in weights) or 1.0
-            mesh = list(o["mesh"])
-            for n, k in enumerate(weights):
-                mesh[2 * n], mesh[2 * n + 1] = round(mesh[2 * n] + dx * k / total, 4), round(mesh[2 * n + 1] + dy * k / total, 4)
-            self.on_edit({"mesh": mesh})
+            us, vs, off = meshwarp.parse(o["mesh"])
+            r0, c0, weights = meshwarp.weights(us, vs, u, v)
+            total = float((weights ** 2).sum()) or 1.0
+            off = off.copy()
+            off[r0:r0 + 4, c0:c0 + 4, 0] += dx * weights / total
+            off[r0:r0 + 4, c0:c0 + 4, 1] += dy * weights / total
+            self.on_edit({"mesh": meshwarp.dump(us, vs, off)})
         elif self._mode.startswith("g"):        # точка сетки деформации идёт за мышью
             i = int(self._mode[1:])
             local = self._local(e.scenePos()) + self._grab
             inverse, ok = self._warp().inverted()
             spot = inverse.map(local) if ok else local             # туда, где сетка до перспективы
-            rect, row, col = self.text_rect, i // 4, i % 4
-            base = QPointF(rect.left() + rect.width() * col / 3, rect.top() + rect.height() * row / 3)
-            mesh = list(o["mesh"])
-            dx = (spot.x() - base.x()) / max(1.0, rect.width()) - mesh[2 * i]
-            dy = (spot.y() - base.y()) / max(1.0, rect.height()) - mesh[2 * i + 1]
-            moved = [i]
-            if row in (0, 3) and col in (0, 3):     # угол тянет за собой свои усики и ближнюю внутреннюю точку, как в Photoshop
-                r2, c2 = (1 if row == 0 else 2), (1 if col == 0 else 2)
-                moved += [4 * row + c2, 4 * r2 + col, 4 * r2 + c2]
-            for j in moved:
-                mesh[2 * j], mesh[2 * j + 1] = round(mesh[2 * j] + dx, 4), round(mesh[2 * j + 1] + dy, 4)
-            self.on_edit({"mesh": mesh})
+            rect = self.text_rect
+            us, vs, off = meshwarp.parse(o["mesh"])
+            ncols = off.shape[1]
+            row, col = divmod(i, ncols)
+            flat = meshwarp.flat(us, vs)
+            dx = (spot.x() - rect.left()) / max(1.0, rect.width()) - flat[row, col, 0] - off[row, col, 0]
+            dy = (spot.y() - rect.top()) / max(1.0, rect.height()) - flat[row, col, 1] - off[row, col, 1]
+            off = off.copy()
+            # узел сетки тянет за собой свои ручки (как в Photoshop), ручка идёт одна
+            for j in meshwarp.moved_with(o["mesh"], i):
+                r, c = divmod(j, ncols)
+                off[r, c, 0] += dx
+                off[r, c, 1] += dy
+            self.on_edit({"mesh": meshwarp.dump(us, vs, off)})
         elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
             self._stretch_drag(int(self._mode[1]), e.scenePos())
         elif self._mode == "move":

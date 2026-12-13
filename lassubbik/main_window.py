@@ -184,6 +184,7 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_edit = self._mask_drag
         self.mask_layer.on_release = self._sub_drag_end
         self.mask_layer.on_mesh = self._mask_mesh
+        self.mask_layer.on_mesh_struct = lambda mask, fn: self._mesh_struct(mask, fn)
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
         self.view.samPoint.connect(self._sam_point)
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):
         self.wm_item.on_press = lambda: (self.transport.pause(), self._push_undo())
         self.wm_item.on_edit = self._wm_drag
         self.wm_item.on_release = self._sub_drag_end
+        self.wm_item.on_mesh_struct = lambda fn: self._mesh_struct(self.wm_item, fn)
         self.view.scene().addItem(self.wm_item)
         # режим ASS: субтитры рисует libass — со всеми тегами, как в плеерах
         from .ass_view import AssLayer
@@ -1251,6 +1253,7 @@ class MainWindow(QMainWindow):
             item.on_edit = lambda values, it=item: self._sub_drag(it, values)
             item.on_double = lambda it=item: self.edit_sub_text(it)
             item.on_release = self._sub_drag_end
+            item.on_mesh_struct = lambda fn, it=item: self._mesh_struct(it, fn)
             item.setZValue(100 + len(self.sub_items))
             self.view.scene().addItem(item)
             self.sub_items.append(item)
@@ -1485,6 +1488,8 @@ class MainWindow(QMainWindow):
 
     # ---------- меню по правой кнопке на видео ----------
     def _view_menu(self, screen_pos, scene_pos) -> None:
+        if self._mesh_pin_menu(scene_pos):      # открыта сетка деформации и щёлкнули по её точке
+            return
         t = self.transport.shown_t
         target = None
         ass = self.project.subs_mode == "ass"
@@ -1760,6 +1765,9 @@ class MainWindow(QMainWindow):
         act.setCheckable(True)
         act.setChecked(item.mesh_edit)
         act.toggled.connect(item._toggle_mesh)
+        act.toggled.connect(lambda on: on and self.statusBar().showMessage(
+            "Тяните точки сетки или сам лист. Alt+щелчок по сетке — новые линии точек, правый щелчок по добавленной "
+            "точке — убрать её линию. Enter или Esc — готово.", 8000))
         clear = menu.addAction("Убрать деформацию", item._clear_mesh)
         clear.setEnabled(bool(any(item._style().get("mesh") or [])))
         menu.addSeparator()
@@ -3177,6 +3185,85 @@ class MainWindow(QMainWindow):
             mask.set_box(t, box)
             self._update_masks()
 
+    def _mesh_struct(self, target, fn) -> bool:
+        """Поменять устройство сетки деформации (новые линии или удаление линии) — у текста, картинки, водяного
+        знака или маски. У текста с ключами — во всех ключах сразу: у всех ключей сетка должна быть одна и та же,
+        иначе изгиб не перетекал бы от ключа к ключу. Форма при разрезе не меняется. False — не вышло."""
+        from . import meshwarp
+        if isinstance(target, Mask):
+            new = fn(target.mesh)
+            if new is None:
+                return self._mesh_refused()
+            self._push_undo()
+            target.mesh = new
+            self._project_changed()
+            self.mask_layer.update()
+            return True
+        item = target
+        if item is self.wm_item:
+            style = self.project.watermark["style"]
+            keys = []
+        else:
+            sub = item.sub
+            if sub is None:
+                return False
+            new = fn(self.project.style_for(sub).get("mesh"))
+            if new is None:
+                return self._mesh_refused()
+            self._push_undo()
+            if sub.style is None:
+                sub.style = dict(self.project.style)
+            style, keys = sub.style, sub.keys
+        new = fn(style.get("mesh"))
+        if new is None:
+            return self._mesh_refused()
+        if item is self.wm_item:
+            self._push_undo()
+        style["mesh"] = new
+        for key in keys:
+            if key.get("mesh") is not None:
+                moved = fn(key["mesh"])
+                key["mesh"] = moved if moved is not None else meshwarp.with_offsets(new, meshwarp.parse(new)[2] * 0)
+        self._project_changed()
+        if item is self.wm_item:
+            self.wm_item.set_text(self.wm_item.text, self.project.watermark_style(self.transport.shown_t))
+        else:
+            self._show_sub_at(self.transport.shown_t)
+        item.update()
+        return True
+
+    def _mesh_refused(self) -> bool:
+        self.statusBar().showMessage("Здесь линию сетки не добавить: слишком близко к другой линии или их уже много "
+                                     "(не больше 8 кусков по каждой стороне).", 5000)
+        return False
+
+    def _mesh_pin_menu(self, scene_pos) -> bool:
+        """Правый щелчок по точке открытой сетки деформации: точку на добавленной линии — убрать вместе с линией."""
+        from . import meshwarp
+        for item in self.sub_items + [self.wm_item]:
+            pin = item.mesh_pin_at(scene_pos) if item.isVisible() else None
+            if pin is None:
+                continue
+            mesh = item._style().get("mesh")
+            row, col = divmod(pin, meshwarp.dims(mesh)[1])
+            if not meshwarp.removable(mesh, row, col):
+                self.statusBar().showMessage("Эту точку не убрать: убираются только точки на добавленных линиях "
+                                             "(Alt+щелчок по сетке добавляет линии).", 5000)
+                return True
+            self._mesh_struct(item, lambda m, r=row, c=col: meshwarp.remove(m, r, c))
+            return True
+        hit = self.mask_layer.mesh_pin_at(scene_pos)
+        if hit is not None:
+            mask, pin = hit
+            row, col = divmod(pin, meshwarp.dims(mask.mesh)[1])
+            if not meshwarp.removable(mask.mesh, row, col):
+                self.statusBar().showMessage("Эту точку не убрать: убираются только точки на добавленных линиях "
+                                             "(Alt+щелчок по сетке добавляет линии).", 5000)
+                return True
+            self._mesh_struct(mask, lambda m, r=row, c=col: meshwarp.remove(m, r, c))
+            return True
+        return False
+
     def _mask_mesh(self, mask_id: str, mesh: list) -> None:
         """Точку сетки деформации маски тянут мышью (ограничения уже наложены — см. masks.limit_mesh)."""
         found = self.project.find(mask_id)
@@ -3188,8 +3275,8 @@ class MainWindow(QMainWindow):
     def _mask_mesh_toggle(self, mask: Mask, on: bool) -> None:
         self.mask_layer.set_mesh_edit(mask.id if on else None)
         if on:
-            self.statusBar().showMessage("Тяните точки сетки — маска гнётся. Точки не выходят за рамку маски. "
-                                         "Enter или Esc — готово.", 6000)
+            self.statusBar().showMessage("Тяните точки сетки — маска гнётся. Alt+щелчок по сетке — новые линии точек, "
+                                         "правый щелчок по добавленной точке — убрать её линию. Enter или Esc — готово.", 8000)
 
     def _mask_mesh_clear(self, mask: Mask) -> None:
         if not mask.mesh:

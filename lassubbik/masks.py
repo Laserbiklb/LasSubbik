@@ -7,6 +7,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QTransform
 
+from . import meshwarp
 from .colors import alpha as color_alpha, qcolor
 from .project import NO_WARP, Mask
 
@@ -99,7 +100,7 @@ def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple 
     else:
         path = _plain_path(mask, rect)
     mesh = getattr(mask, "mesh", None)
-    if mesh and any(mesh):
+    if meshwarp.bent(mesh):
         path = mesh_path(path, rect, mesh)
     if warp:
         square = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
@@ -112,22 +113,15 @@ def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple 
 
 
 def mesh_grid(mesh) -> np.ndarray:
-    """16 точек сетки (4×4, по строкам) в долях рамки маски: ровное положение плюс сдвиги."""
-    m = np.asarray((list(mesh or []) + [0.0] * 32)[:32], dtype=np.float64).reshape(4, 4, 2)
-    base = np.stack(np.meshgrid(np.arange(4) / 3, np.arange(4) / 3), axis=-1)     # [строка, столбец] → (u, v)
-    return base + m
-
-
-def _bern(t: np.ndarray) -> np.ndarray:
-    s = 1 - t
-    return np.stack([s ** 3, 3 * s * s * t, 3 * s * t * t, t ** 3], axis=-1)
+    """Все точки сетки (строк, столбцов, 2) в долях рамки маски: ровное положение плюс сдвиги. Ровная сетка —
+    4×4; после добавленных линий (Alt+щелчок) точек больше."""
+    return meshwarp.net(mesh)[2]
 
 
 def mesh_map(uv: np.ndarray, mesh) -> np.ndarray:
     """Куда сетка переносит точки (u, v) в долях рамки — та же поверхность Безье, что у текста."""
-    ctrl = mesh_grid(mesh)
-    u, v = np.clip(uv[:, 0], 0.0, 1.0), np.clip(uv[:, 1], 0.0, 1.0)
-    return np.einsum("ni,nj,ijk->nk", _bern(v), _bern(u), ctrl)
+    us, vs, pts = meshwarp.net(mesh)
+    return meshwarp.evaluate(pts, us, vs, uv[:, 0], uv[:, 1])
 
 
 def mesh_path(path: QPainterPath, rect: QRectF, mesh) -> QPainterPath:
@@ -156,40 +150,48 @@ def mesh_path(path: QPainterPath, rect: QRectF, mesh) -> QPainterPath:
 
 
 def _net_ok(grid: np.ndarray, gap: float = 0.0015) -> bool:
-    """Сетка не вывернута: каждая из девяти клеток — выпуклый четырёхугольник, обойдённый в ту же сторону, что
-    и ровная сетка, и не сплющенный в полоску. Тогда лист нигде не складывается сам в себя."""
-    for i in range(3):
-        for j in range(3):
-            quad = (grid[i, j], grid[i, j + 1], grid[i + 1, j + 1], grid[i + 1, j])
-            for k in range(4):
-                a, b, c = quad[k], quad[(k + 1) % 4], quad[(k + 2) % 4]
-                if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < gap:
-                    return False
+    """Сетка не вывернута: каждая клетка — выпуклый четырёхугольник, обойдённый в ту же сторону, что и ровная
+    сетка, и не сплющенный в полоску. Тогда лист нигде не складывается сам в себя."""
+    a, b = grid[:-1, :-1], grid[:-1, 1:]
+    c, d = grid[1:, 1:], grid[1:, :-1]
+    quad = (a, b, c, d)
+    for k in range(4):
+        p, q, r = quad[k], quad[(k + 1) % 4], quad[(k + 2) % 4]
+        cross = (q[..., 0] - p[..., 0]) * (r[..., 1] - q[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - q[..., 0])
+        if (cross < gap / max(1, (grid.shape[0] - 1) * (grid.shape[1] - 1) / 9)).any():
+            return False
     return True
 
 
 def limit_mesh(mesh: list, index: int, u: float, v: float) -> list:
-    """Точку index сетки ставят в (u, v) — в долях рамки. Ограничение, чтобы маска не сломалась: точка остаётся
-    внутри рамки, а клетки сетки — выпуклыми (лист не выворачивается и не складывается). Если точку тянут
-    дальше, она останавливается на последнем месте, где сетка ещё цела."""
-    grid = mesh_grid(mesh)
-    i, j = divmod(index, 4)
-    start = grid[i, j].copy()
-    goal = np.array([min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)])
-    grid[i, j] = goal
+    """Точку index сетки ставят в (u, v) — в долях рамки (узел сетки едет вместе со своими ручками). Ограничение,
+    чтобы маска не сломалась: точки остаются внутри рамки, а клетки сетки — выпуклыми (лист не выворачивается
+    и не складывается). Если точку тянут дальше, она останавливается на последнем месте, где сетка ещё цела."""
+    us, vs, off = meshwarp.parse(mesh)
+    flat = meshwarp.flat(us, vs)
+    grid = flat + off
+    cols = grid.shape[1]
+    i, j = divmod(index, cols)
+    group = [divmod(n, cols) for n in meshwarp.moved_with(mesh, index)]
+    start = grid.copy()
+    goal = np.array([min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)]) - grid[i, j]
+
+    def place(k: float) -> np.ndarray:
+        out = start.copy()
+        for r, c in group:
+            out[r, c] = np.clip(start[r, c] + goal * k, 0.0, 1.0)
+        return out
+    grid = place(1.0)
     if not _net_ok(grid):
         lo, hi = 0.0, 1.0                     # ищем, докуда по пути к мыши сетка остаётся целой
         for _ in range(18):
             mid = (lo + hi) / 2
-            grid[i, j] = start + (goal - start) * mid
-            if _net_ok(grid):
+            if _net_ok(place(mid)):
                 lo = mid
             else:
                 hi = mid
-        grid[i, j] = start + (goal - start) * lo
-    out = [float(x) for x in (list(mesh or []) + [0.0] * 32)[:32]]
-    out[2 * index], out[2 * index + 1] = round(float(grid[i, j, 0]) - j / 3, 5), round(float(grid[i, j, 1]) - i / 3, 5)
-    return out
+        grid = place(lo)
+    return meshwarp.dump(us, vs, grid - flat)
 
 
 def _plain_path(mask: Mask, rect: QRectF) -> QPainterPath:
@@ -211,7 +213,7 @@ def shape_alpha(mask: Mask, w: int, h: int, feather: int, geo: tuple | None = No
     geo — своя форма маски на этом кадре (из рамки маски, см. geometry)."""
     mesh = getattr(mask, "mesh", None)
     key = (mask.shape, tuple(round(v, 4) for p in mask.points for v in p), w, h, feather, geo,
-           tuple(round(float(v), 5) for v in mesh) if mesh and any(mesh) else None)
+           tuple(round(float(v), 5) for v in mesh) if meshwarp.bent(mesh) else None)
     warp, poly = geo if geo else (None, None)
     cached = _alpha_cache.get(key)
     if cached is not None:
