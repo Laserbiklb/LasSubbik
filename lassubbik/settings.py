@@ -38,7 +38,8 @@ class Settings:
         self.toast_pos = "br"                  # где сообщения внутри окна: br, bl, tr, tl — углы, c — посередине
         self.notify_on = True                  # уведомления Windows, когда долгая задача закончилась, а окно не на виду
         self.auto_update = True                # проверять обновления при запуске и раз в час
-        self.autosave_min = 2                  # раз во сколько минут откладывать несохранённую работу на случай сбоя
+        self.autosave_min = 2                  # раз во сколько минут откладывать несохранённую работу на случай сбоя;
+        # 0 — после каждого действия, и прямо в файл проекта
         self.cache_gb = 12                     # сколько места на диске можно занять заготовками фонового рендера
         self.lag_log = False                   # журнал лагов: сторож записывает, когда окно замирает и на чём
         self.show_source = True                # в списке субтитров под переводом серым — английский оригинал
@@ -122,7 +123,7 @@ class Settings:
             self.show_source = bool(data.get("show_source", True))
             self.notify_on = bool(data.get("notify_on", True))
             self.auto_update = bool(data.get("auto_update", True))
-            self.autosave_min = data.get("autosave_min") if data.get("autosave_min") in (1, 2, 5, 30, 60) else 2
+            self.autosave_min = data.get("autosave_min") if data.get("autosave_min") in (0, 1, 2, 5, 30, 60) else 2
             self.cache_gb = data.get("cache_gb") if data.get("cache_gb") in (5, 12, 30) else 12
             hot = data.get("hotkeys", {})
             self.hotkeys = {str(k): [str(x) for x in v][:2] for k, v in hot.items() if isinstance(v, list)} \

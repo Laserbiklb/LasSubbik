@@ -253,6 +253,7 @@ class SettingsDialog(QDialog):
         self.toast_box.activated.connect(lambda _i: w._set_toast_pos(self.toast_box.currentData()))
         self.sw_notify = self._switch(self.settings.notify_on, lambda on: self._set("notify_on", on))
         self.autosave_box = QComboBox()
+        self.autosave_box.addItem("после каждого действия", 0)
         for minutes in (1, 2, 5, 30, 60):
             self.autosave_box.addItem("раз в минуту" if minutes == 1 else "раз в час" if minutes == 60 else f"раз в {minutes} мин",
                                       minutes)
@@ -277,12 +278,13 @@ class SettingsDialog(QDialog):
                  row("Проверить", "Показать пробное уведомление.",
                      button("Показать", lambda: w._notify("LasSubbik", "Так выглядит уведомление о готовой задаче.",
                                                           force=True)))),
-            card(row("Автосохранение", "Как часто откладывать несохранённую работу на случай сбоя или отключения света. "
-                                       "Сам файл проекта при этом не меняется.", self.autosave_box)))
+            card(row("Автосохранение", "Как часто откладывать несохранённую работу на случай сбоя или отключения света — "
+                                       "сам файл проекта при этом не меняется. «После каждого действия» — проект "
+                                       "сохраняется прямо в свой файл после любой правки.", self.autosave_box)))
 
     def _autosave_chosen(self) -> None:
         self._set("autosave_min", self.autosave_box.currentData())
-        self.win._autosave.setInterval(self.settings.autosave_min * 60_000)
+        self.win._autosave.setInterval(self.win.autosave_interval())
 
     # ---------- словарь проверки ----------
     def _page_spell(self) -> QWidget:

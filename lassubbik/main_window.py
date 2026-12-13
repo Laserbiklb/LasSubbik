@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
         self.start.recoverChosen.connect(self._recovery_answer)
         self._recovery_data: dict | None = None
         self._autosave = QTimer(self)
-        self._autosave.setInterval(self.settings.autosave_min * 60_000)      # как часто — в «Настройках»
+        self._autosave.setInterval(self.autosave_interval())                 # как часто — в «Настройках»
         from . import chunks as _chunks
         _chunks.CACHE_LIMIT = self.settings.cache_gb * 2**30
         self._autosave.timeout.connect(self.autosave)
@@ -1979,10 +1979,21 @@ class MainWindow(QMainWindow):
             pass
 
     # ---------- автосохранение ----------
+    def autosave_interval(self) -> int:
+        """Как часто срабатывает автосохранение, мс. «После каждого действия» — проверка каждые полсекунды."""
+        return 500 if self.settings.autosave_min == 0 else self.settings.autosave_min * 60_000
+
     def autosave(self) -> None:
-        """Раз в две минуты кладёт несохранённый проект в служебный файл — на случай сбоя или отключения света."""
+        """Раз в две минуты кладёт несохранённый проект в служебный файл — на случай сбоя или отключения света.
+        В режиме «после каждого действия» — сохраняет сам проект, как только правка закончена."""
         if not self.dirty or self.project.is_empty or self.tasks.blocking:
             return
+        if self.settings.autosave_min == 0:
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                return                           # мышь ещё тянет маску или текст — сохраним, когда отпустят
+            if self.project.path:
+                self._save_to(self.project.path, quiet=True)
+                return
         try:                                     # снимок — в окне, запись — в фоне: работа не прерывается
             where = self.project.path
             self.saver.write(AUTOSAVE_PATH, self.project.snapshot(),
@@ -4973,7 +4984,7 @@ class MainWindow(QMainWindow):
             path += ".lassubbik"
         return self._save_to(path)
 
-    def _save_to(self, path: str) -> bool:
+    def _save_to(self, path: str, quiet: bool = False) -> bool:
         try:
             snap = self.project.snapshot()
         except Exception:  # noqa: BLE001 — снимок не получился: сохраняем по-старому, сразу
@@ -4991,6 +5002,8 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self._drop_autosave()
         self._refresh_ui()
+        if quiet:                                # автосохранение после каждого действия: без сообщений и лишней записи
+            return True
         self._remember_view()                    # заодно — где остановились: не пропадёт, даже если программа вылетит
         self._remember_recent(path)
         self.statusBar().showMessage("Проект сохранён", 3000)
