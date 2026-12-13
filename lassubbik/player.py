@@ -5,7 +5,7 @@ import math
 import time
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView, QWidget
@@ -93,8 +93,8 @@ class VideoItem(QGraphicsVideoItem):
 
 
 class MiniMap(QWidget):
-    """Карта кадра в углу окна просмотра: видна, пока картинка приближена. Светлый прямоугольник — весь кадр,
-    бирюзовый — то, что сейчас видно. Щелчок или протяжка по карте двигает вид."""
+    """Карта кадра в углу окна просмотра: видна, пока картинка приближена. На ней уменьшенный кадр видео; то, что
+    сейчас видно, — в бирюзовой рамке, остальное притемнено. Щелчок или протяжка по карте двигает вид."""
 
     WIDTH = 132
 
@@ -103,7 +103,14 @@ class MiniMap(QWidget):
         self.view = view
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Что сейчас видно в кадре. Потяните — вид сдвинется.")
+        self.thumb: QImage | None = None         # уменьшенный кадр видео (его даёт главное окно)
+        self.need_thumb = None                   # главное окно: дать кадр сейчас (карту только что показали)
         self.hide()
+
+    def set_frame(self, image: QImage | None) -> None:
+        self.thumb = image
+        if self.isVisible():
+            self.update()
 
     def place(self) -> None:
         """Размер по пропорциям кадра, место — правый нижний угол окна просмотра."""
@@ -116,6 +123,8 @@ class MiniMap(QWidget):
         if h > 150:                                  # вертикальное видео: карта не выше 150
             w, h = max(24, int(round(150 * scene.width() / scene.height()))), 150
         self.setGeometry(self.view.width() - w - 14, self.view.height() - h - 14, w, h)
+        if not self.isVisible() and self.need_thumb is not None:
+            self.need_thumb()                    # карта появляется — сразу с кадром, а не после следующего кадра видео
         self.show()
         self.raise_()
         self.update()
@@ -130,12 +139,35 @@ class MiniMap(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
-        p.setBrush(QColor(200, 200, 206, 150))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
-        p.setPen(QPen(QColor(255, 255, 255, 210), 1))
-        p.setBrush(QColor(70, 200, 205, 215))
-        p.drawRoundedRect(self._seen().adjusted(0.5, 0.5, -0.5, -0.5), 2, 2)
+        whole = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        seen = self._seen()
+        if self.thumb is not None and not self.thumb.isNull():
+            frame = QPainterPath()
+            frame.addRoundedRect(whole, 3, 3)
+            p.save()
+            p.setClipPath(frame)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(whole, self.thumb)
+            outside = QPainterPath()             # то, что за краем окна, — притемнено: видимая часть читается сразу
+            outside.addRect(whole)
+            inner = QPainterPath()
+            inner.addRect(seen)
+            p.fillPath(outside.subtracted(inner), QColor(0, 0, 0, 120))
+            p.restore()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 140), 1))
+            p.drawRoundedRect(whole, 3, 3)
+            p.setPen(QPen(QColor(0, 0, 0, 160), 3))
+            p.drawRect(seen.adjusted(0.5, 0.5, -0.5, -0.5))
+            p.setPen(QPen(QColor(70, 220, 225), 1.5))
+            p.drawRect(seen.adjusted(0.5, 0.5, -0.5, -0.5))
+        else:                                    # кадра ещё нет (видео не загружено) — как раньше, схемой
+            p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+            p.setBrush(QColor(200, 200, 206, 150))
+            p.drawRoundedRect(whole, 3, 3)
+            p.setPen(QPen(QColor(255, 255, 255, 210), 1))
+            p.setBrush(QColor(70, 200, 205, 215))
+            p.drawRoundedRect(seen.adjusted(0.5, 0.5, -0.5, -0.5), 2, 2)
         p.end()
 
     def _go(self, pos) -> None:

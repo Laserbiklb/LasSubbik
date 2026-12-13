@@ -200,6 +200,7 @@ class MainWindow(QMainWindow):
         self._smart_asked: list = []
         self.masks_panel.changed.connect(self._check_smart_model)
         self._video_frame = None                 # последний показанный кадр — из него берётся картинка для размытия
+        self.view.minimap.need_thumb = lambda: self._minimap_thumb()
         self._frame_rgb = None
         self.view.video_item.videoSink().videoFrameChanged.connect(self._on_video_frame)
         self.extras.aboutToChange.connect(self._push_undo)
@@ -3155,6 +3156,17 @@ class MainWindow(QMainWindow):
             mask.set_box(t, box)
             self._update_masks()
 
+    def _minimap_thumb(self, frame=None) -> None:
+        """Уменьшенный кадр для карты в углу окна просмотра."""
+        frame = frame if frame is not None else self._video_frame
+        if frame is None or not frame.isValid():
+            return
+        image = frame.toImage()
+        if image.isNull():
+            return
+        width = self.view.minimap.width() * 2     # вдвое крупнее карты — на экранах с увеличением тоже чётко
+        self.view.minimap.set_frame(image.scaledToWidth(max(40, width), Qt.TransformationMode.SmoothTransformation))
+
     def _on_video_frame(self, frame) -> None:
         # На паузе плеер часто присылает тот же самый кадр ещё раз (после любой правки). Узнаём его по времени
         # и не переводим в картинку заново — на 4K это самая дорогая часть обновления размытия.
@@ -3167,6 +3179,11 @@ class MainWindow(QMainWindow):
         if not same:
             self._frame_rgb = None
             self._frame_serial = getattr(self, "_frame_serial", 0) + 1
+            if self.view.minimap.isVisible():    # карта кадра при приближении: на ней сам кадр, не чаще 5 раз в секунду
+                now = time.monotonic()
+                if not self.transport.playing or now - getattr(self, "_thumb_at", 0.0) > 0.2:
+                    self._thumb_at = now
+                    self._minimap_thumb(frame)
         if self.mask_layer.active or self.project.masks:
             if self.transport.playing:
                 self._masks_while_playing()
