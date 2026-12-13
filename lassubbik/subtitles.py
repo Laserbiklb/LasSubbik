@@ -658,6 +658,19 @@ def post_transform(style: dict) -> QTransform | None:
     return QTransform(h[0], h[3], h[6], h[1], h[4], h[7], h[2], h[5], h[8])
 
 
+def scale_warp(warp, old_size, new_size) -> list | None:
+    """Углы перспективы для текста другого размера. Сдвиги углов записаны в точках кадра, а не в долях надписи:
+    без этого при уменьшении текста перспектива оставалась прежней величины и надпись сильно перекашивало
+    (казалось, что она странно поворачивается), а при увеличении — почти выпрямлялась."""
+    try:
+        ratio = float(new_size) / float(old_size)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not warp or not any(warp) or ratio <= 0 or abs(ratio - 1) < 1e-9:
+        return None
+    return [round(float(v) * ratio, 3) for v in warp]
+
+
 def warp_quad(rect: QRectF, warp, scale: float) -> QPolygonF:
     """Углы текста с перспективой: левый верхний, правый верхний, правый нижний, левый нижний (сдвиги — в единицах кадра 1080)."""
     corners = (rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft())
@@ -2310,6 +2323,9 @@ class SubtitleItem(QGraphicsItem):
                       "margin": int(round(o["margin"] - (want.y() - centre.y() + grown) / unit))}
             if self._style().get("image"):
                 values["margin"] = int(round(o["margin"] - (size - o["size"]) / 2 - (want.y() - centre.y()) / unit))
+            warp = scale_warp(o.get("warp"), o["size"], size)
+            if warp is not None:
+                values["warp"] = warp
             self.on_edit(values)
         elif self._mode == "scale":
             c = o["center"]
@@ -2317,9 +2333,14 @@ class SubtitleItem(QGraphicsItem):
             now = math.hypot(pos.x() - c.x(), pos.y() - c.y())
             if self._style().get("image"):      # картинка растёт от своего центра — угол идёт за мышью
                 size = int(max(8, min(6000, round(o["size"] * now / before))))
-                self.on_edit({"size": size, "margin": int(round(o["margin"] - (size - o["size"]) / 2))})
+                values = {"size": size, "margin": int(round(o["margin"] - (size - o["size"]) / 2))}
             else:
-                self.on_edit({"size": int(max(8, min(2000, round(o["size"] * now / before))))})   # предел тот же, что у поля «Размер»
+                size = int(max(8, min(2000, round(o["size"] * now / before))))   # предел тот же, что у поля «Размер»
+                values = {"size": size}
+            warp = scale_warp(o.get("warp"), o["size"], size)    # перспектива — в том же масштабе, что и текст
+            if warp is not None:
+                values["warp"] = warp
+            self.on_edit(values)
         else:
             c = o["center"]
             start = math.degrees(math.atan2(press.y() - c.y(), press.x() - c.x()))

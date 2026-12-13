@@ -1372,7 +1372,14 @@ class SubsPanel(QWidget):
         if not (merge and self._merge_key == key):
             self.aboutToChange.emit()
         self._merge_key = key if merge else None
-        self.target_style()[key] = value
+        style = self.target_style()
+        old = style.get(key)
+        style[key] = value
+        if key == "size":                       # перспектива растёт и уменьшается вместе с текстом, иначе он перекашивается
+            from .subtitles import scale_warp
+            scaled = scale_warp(style.get("warp"), old, value)
+            if scaled is not None:
+                style["warp"] = scaled
         if key in self.EFFECTS:
             self._update_enabled()
         self._sync_preset_combo()
