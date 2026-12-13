@@ -694,8 +694,12 @@ def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, poin
             src = QRectF((wide.left() - target.left()) * kx, (wide.top() - target.top()) * ky, wide.width() * kx, wide.height() * ky)
             turns = [(dst[(k + 1) % 4].x() - dst[k].x()) * (dst[(k + 2) % 4].y() - dst[(k + 1) % 4].y())
                      - (dst[(k + 1) % 4].y() - dst[k].y()) * (dst[(k + 2) % 4].x() - dst[(k + 1) % 4].x()) for k in range(4)]
+            # Одним куском кладём только клетку, близкую к параллелограмму. У сильно скошенной клетки перспектива
+            # большая, и её поля внахлёст улетали «за горизонт» — от надписи через весь кадр тянулась полоса.
+            skew = math.hypot(dst[0].x() + dst[2].x() - dst[1].x() - dst[3].x(), dst[0].y() + dst[2].y() - dst[1].y() - dst[3].y())
+            short = min(math.hypot(dst[(k + 1) % 4].x() - dst[k].x(), dst[(k + 1) % 4].y() - dst[k].y()) for k in range(4))
             t = QTransform()
-            if min(turns) > 1e-6 and QTransform.quadToQuad(QPolygonF(cell), QPolygonF(dst), t):
+            if min(turns) > 1e-6 and skew < 0.2 * short and QTransform.quadToQuad(QPolygonF(cell), QPolygonF(dst), t):
                 p.save()                         # обычная клетка: выпуклый четырёхугольник — одним куском
                 p.setTransform(t, True)
                 p.drawImage(wide, image, src)
@@ -714,8 +718,14 @@ def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, poin
                 m11, m21 = (ux * by - vx * ay) / det, (vx * ax - ux * bx) / det
                 m12, m22 = (uy * by - vy * ay) / det, (vy * ax - uy * bx) / det
                 tri = QTransform(m11, m12, m21, m22, d0.x() - m11 * s0.x() - m21 * s0.y(), d0.y() - m12 * s0.x() - m22 * s0.y())
+                # треугольник чуть шире себя — чтобы между соседями не оставалось волосяных щелей
+                cx, cy = (s0.x() + s1.x() + s2.x()) / 3, (s0.y() + s1.y() + s2.y()) / 3
+                grown = []
+                for q in (s0, s1, s2):
+                    away = math.hypot(q.x() - cx, q.y() - cy) or 1.0
+                    grown.append(QPointF(q.x() + (q.x() - cx) / away * lap * 2, q.y() + (q.y() - cy) / away * lap * 2))
                 clip = QPainterPath()
-                clip.addPolygon(QPolygonF([s0, s1, s2, s0]))
+                clip.addPolygon(QPolygonF(grown + grown[:1]))
                 p.save()
                 p.setTransform(tri, True)
                 p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
