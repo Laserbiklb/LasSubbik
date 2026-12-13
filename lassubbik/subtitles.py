@@ -1494,7 +1494,14 @@ class SubtitleItem(QGraphicsItem):
         if getattr(self, "_cache", None) is None:
             self._cache = PaintCache()
         painter.save()
-        painter.setClipRect(QRectF(0, 0, self.project.width, self.project.height))   # за кадром — не видно, как в готовом видео
+        frame = QRectF(0, 0, self.project.width, self.project.height)
+        cut = getattr(self, "cut", None)
+        if cut is None:
+            painter.setClipRect(frame)             # за кадром — не видно, как в готовом видео
+        else:                                      # над надписью стоит трекер: в его области её не видно
+            seen = QPainterPath()
+            seen.addRect(frame)
+            painter.setClipPath(seen.subtracted(cut))
         rect = self._cache.draw(painter, self.text, style, self.project.width, self.project.height)
         painter.restore()
         if rect != self.text_rect:

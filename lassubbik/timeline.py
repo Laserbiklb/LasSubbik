@@ -211,6 +211,15 @@ class Timeline(QWidget):
             pos -= h
         return None
 
+    def _track_edges(self) -> list[float]:
+        """Высоты границ между дорожками на экране: верх первой, границы, низ последней."""
+        y = float(RULER_H - self.vscroll)
+        out = [y]
+        for h in self.heights():
+            y += h
+            out.append(y)
+        return out
+
     def track_edge(self, x: float, y: float) -> int | None:
         """Нижний край названия дорожки под мышью — за него дорожку растягивают."""
         if x >= HEADER_W or y < RULER_H:
@@ -994,6 +1003,10 @@ class Timeline(QWidget):
                     self.select(None)
                 self.changed.emit()
                 self.update()
+                return
+            ti = self.track_at(y)
+            if ti is not None:                  # взяли дорожку за название — её можно перетащить выше или ниже
+                self._drag = {"mode": "track", "ti": ti, "y": y, "dirty": False, "slot": ti}
             return
         marker = self.marker_at(x, y)
         if marker is not None:                  # щелчок по маркеру переносит курсор точно на него
@@ -1107,6 +1120,16 @@ class Timeline(QWidget):
         d = self._drag
         if d is None:
             self._hover(x, y)
+            return
+        if d["mode"] == "track":
+            if not d["dirty"] and abs(y - d["y"]) < 6:
+                return
+            if not d["dirty"]:
+                d["dirty"] = True
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            edges = self._track_edges()
+            d["slot"] = min(range(len(edges)), key=lambda k: abs(edges[k] - y))
+            self.update()
             return
         if d["mode"] == "height":
             if not d["dirty"]:
@@ -1280,6 +1303,19 @@ class Timeline(QWidget):
         d, self._drag = self._drag, None
         self._edge_timer.stop()
         self._snap_line = None
+        if d and d["mode"] == "track":
+            if d["dirty"]:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                src, slot = d["ti"], d["slot"]
+                dst = slot if slot <= src else slot - 1       # место в списке после того, как дорожку вынули
+                if dst != src and 0 <= src < len(self.project.tracks):
+                    self.aboutToChange.emit()
+                    name = self.project.tracks[src].name
+                    self.project.move_track(src, dst)
+                    self.changed.emit()
+                    self.message.emit(f"«{name}» переставлена. Верхняя дорожка — верхний слой: что выше, то и закрывает.")
+            self.update()
+            return
         if d and d["mode"] == "key":
             if d["dirty"]:
                 self.changed.emit()
@@ -1726,6 +1762,17 @@ class Timeline(QWidget):
         if self.tool == "razor" and self._hover_x is not None:
             p.setPen(QPen(QColor("#ffd166"), 1, Qt.PenStyle.DashLine))
             p.drawLine(self._hover_x, RULER_H, self._hover_x, h)
+
+        # дорожку тащат за название: линия показывает, куда она встанет
+        if self._drag and self._drag.get("mode") == "track" and self._drag.get("dirty"):
+            edges = self._track_edges()
+            ly = max(RULER_H, edges[self._drag["slot"]])
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(91, 139, 224, 60))
+            src = self._drag["ti"]
+            p.drawRect(QRectF(0, max(RULER_H, edges[src]), w, edges[src + 1] - max(RULER_H, edges[src])))
+            p.setBrush(QColor("#5b8be0"))
+            p.drawRoundedRect(QRectF(0, ly - 2, w, 4), 2, 2)
 
         # рамка выделения
         if self._band is not None:

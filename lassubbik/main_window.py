@@ -16,7 +16,7 @@ import sys
 import numpy as np
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPolygonF
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
@@ -42,7 +42,7 @@ from .fonts_catalog import FontCatalogDialog, FONTS_DIR, download as download_fo
 from . import gpu_runtime
 from .icons import icon
 from .inpaint import SmartPreview, preview_key
-from .mask_items import MaskLayer
+from .mask_items import MaskLayer, OverPatch
 from .masks import preview_patches
 from .mask_preview import MaskPreview
 from .masks_panel import FILLS, MasksPanel
@@ -1258,6 +1258,15 @@ class MainWindow(QMainWindow):
             if item.sub is not sub and item.persp_edit:      # слой достался другому объекту: режим перспективы не переносим
                 item._toggle_persp(False)
             item.sub = sub
+            found = self.project.find(sub.id)              # слой — по порядку дорожек: верхняя дорожка выше
+            if found:
+                z = self._layer_z(found[0])
+                if item.zValue() != z:
+                    item.setZValue(z)
+                cut = self._cut_path(found[0], t)
+                if cut is not None or getattr(item, "cut", None) is not None:
+                    item.cut = cut
+                    item.update()
             if self._anim_show is None:
                 item.anim = (t - sub.start, sub.duration)     # появление и исчезновение видны и на паузе, кадр за кадром
             item.key_values = self._sub_values(sub, t)        # текст с ключевыми кадрами стоит там, где должен быть сейчас
@@ -2538,6 +2547,10 @@ class MainWindow(QMainWindow):
         shown = [dataclasses.replace(d, strokes=self.project.drawing_strokes(d, t)) if d.attach else d
                  for d in self.project.drawings_at(t)]          # прицепленный рисунок показываем там, где трекер
         self.draw_layer.set_state(shown, selected)
+        tracks = [i for i, tr in enumerate(self.project.tracks) if tr.kind == "draw" and any(d.id == s.id for s in shown for d in tr.clips)]
+        z = self._layer_z(min(tracks)) if tracks else 60     # рисунки — одним слоем, на высоте верхней из своих дорожек
+        if self.draw_layer.zValue() != z:
+            self.draw_layer.setZValue(z)
 
     def _drawing_edit(self, drawing_id: str, strokes: list) -> None:
         found = self.project.find(drawing_id)
@@ -3151,6 +3164,53 @@ class MainWindow(QMainWindow):
                 if done and done[0] == preview_key(mask, box, t):
                     patches[i] = (done[1], done[2])
         selected = self.timeline.selected if isinstance((self.project.find(self.timeline.selected) or (0, None))[1], Mask) else None
+        self._set_mask_state(active, patches, selected)
+
+    # ---------- порядок слоёв в окне просмотра ----------
+    def _layer_z(self, ti: int) -> float:
+        """Высота слоя для объектов дорожки ti: верхняя дорожка — выше всех."""
+        return 100.0 + (len(self.project.tracks) - ti)
+
+    def _cut_path(self, ti: int, t: int):
+        """Область, где объекты дорожки ti не видны: над ними стоят трекеры (надпись «уходит за предмет»)."""
+        cutters = self.project.cutters_over(ti, t)
+        if not cutters:
+            return None
+        from .masks import poly_of, shape_path, warp_of
+        w, h = float(self.project.width), float(self.project.height)
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
+        for mask in cutters:
+            box = self.project.mask_box(mask, t)
+            rect = QRectF((box[0] - box[2] / 2) * w, (box[1] - box[3] / 2) * h, box[2] * w, box[3] * h)
+            path.addPath(shape_path(mask, rect, warp_of(box), poly_of(box)))
+        return path
+
+    def _set_mask_state(self, active: list, patches: list, selected) -> None:
+        """Маски в окне просмотра. Заливка цветом, поднятая над надписями, уходит на свой слой — выше текста."""
+        covers = [(m, box) for m, box in active if m.fill != "tracker"]
+        lifted = self.project.masks_over(self._mask_time()) if len(patches) == len(covers) else set()
+        pool = self.__dict__.setdefault("_over_patches", [])
+        used = 0
+        if lifted:
+            below = []
+            for (mask, _box), patch in zip(covers, patches):
+                if mask.id not in lifted:
+                    below.append(patch)
+                    continue
+                if used == len(pool):
+                    item = OverPatch(self.project)
+                    self.view.scene().addItem(item)
+                    pool.append(item)
+                found = self.project.find(mask.id)
+                pool[used].setZValue(self._layer_z(found[0]) if found else 50)
+                pool[used].set_patch(*patch)
+                pool[used].setVisible(True)
+                used += 1
+            patches = below
+        for item in pool[used:]:
+            if item.isVisible():
+                item.setVisible(False)
         self.mask_layer.set_state(active, patches, selected)
 
     def _frame_pixels(self):
@@ -3177,6 +3237,7 @@ class MainWindow(QMainWindow):
         # Одна правка вызывает это обновление несколько раз подряд. Если ни кадр, ни маски не изменились,
         # размытие заново не считаем — иначе ползунки заметно отстают от мыши.
         state = (getattr(self, "_frame_serial", 0), on_video, selected, self.mask_layer.active, self.transport.playing,
+                 tuple(sorted(self.project.masks_over(t))),            # какие маски подняты над надписями
                  tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points),
                         self._smart_done.get(m.id, (None,))[0] if m.fill == "smart" else None) for m, box in active))
         if state == getattr(self, "_masks_state", None):
@@ -3196,7 +3257,7 @@ class MainWindow(QMainWindow):
                         waiting = True
             if waiting and not self.transport.playing and LAMA.ready:
                 self._smart_timer.start()         # считаем, когда кадр «устоится»: не на каждое движение мыши
-        self.mask_layer.set_state(active, patches, selected)
+        self._set_mask_state(active, patches, selected)
 
     def _check_smart_model(self) -> None:
         """Первая маска с умной заливкой: предлагаем скачать нейросеть."""

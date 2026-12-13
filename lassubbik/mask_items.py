@@ -13,6 +13,35 @@ from .project import Mask, Project, box_from_corners, corners_of
 MIN_SIZE = 0.01     # наименьшая сторона маски в долях кадра
 
 
+class OverPatch(QGraphicsItem):
+    """Заплатка маски с заливкой цветом, которую подняли над надписями: рисуется отдельным слоем на своей высоте
+    (по порядку дорожек), а не вместе с остальными масками под текстом. Мышью не ловится — рамку двигает MaskLayer."""
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+        self.image: QImage | None = None
+        self.box: list | None = None
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def set_patch(self, image, box) -> None:
+        self.prepareGeometryChange()
+        self.image, self.box = image, box
+        self.update()
+
+    def boundingRect(self) -> QRectF:
+        w, h = float(self.project.width), float(self.project.height)
+        return QRectF(-w, -h, w * 3, h * 3)
+
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        if self.image is None or self.box is None:
+            return
+        w, h = float(self.project.width), float(self.project.height)
+        box = self.box
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(QRectF((box[0] - box[2] / 2) * w, (box[1] - box[3] / 2) * h, box[2] * w, box[3] * h), self.image)
+
+
 class MaskLayer(QGraphicsItem):
     """Рисует заплатки всех активных масок и даёт двигать их мышью: за середину — перенос, за углы — размер."""
 
