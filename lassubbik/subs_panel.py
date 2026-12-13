@@ -1771,6 +1771,10 @@ class SubsPanel(QWidget):
         start, duration = self.playhead, 2000
         self.aboutToChange.emit()
         sub = Sub(start, duration, "Текст")
+        if self.project.subs_mode != "ass":
+            # Субтитр, добавленный вручную, сразу со своим оформлением («Только эта строка»): его шрифт и цвета
+            # меняются отдельно и не трогают остальные. Автосубтитры и загруженные из файла — на общем стиле.
+            sub.style = dict(self.project.style)
         # если в этом месте уже есть субтитр, новый ложится на дорожку выше — поверх него
         self.project.add_clip(self.project.track_for("subs", start, duration), sub)
         self.changed.emit()
