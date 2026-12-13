@@ -164,6 +164,25 @@ class MaskLayer(QGraphicsItem):
         far = 26 * self._px()
         return QPointF(top.x() + dx / length * far, top.y() + dy / length * far), top
 
+    quiet = False           # выделен какой-то объект на видео: у невыделенных масок при наведении нет рамки
+
+    def selected_area(self) -> QPainterPath | None:
+        """Место выделенной маски вместе с её ручками и кружком поворота (в координатах кадра) — или None."""
+        g = self._grab()
+        for mask, box in self.active:
+            if mask.id != self.selected:
+                continue
+            path = QPainterPath()
+            if mask.id == self.mesh_edit:
+                for pin in self._mesh_pins(mask, box):
+                    path.addRect(QRectF(pin.x() - g, pin.y() - g, 2 * g, 2 * g))
+            path.addRect(self._rect(box).adjusted(-g, -g, g, g))
+            knob = self._knob(box)[0]
+            path.addRect(QRectF(knob.x() - g, knob.y() - g, 2 * g, 2 * g))
+            path.setFillRule(Qt.FillRule.WindingFill)
+            return path.simplified()
+        return None
+
     def _grab(self) -> float:
         return 10 * self._px()                              # ручку хватают в 10 точках экрана от неё
 
@@ -272,10 +291,11 @@ class MaskLayer(QGraphicsItem):
         for mask, box in self.active:
             rect = self._rect(box)
             chosen = mask.id == self.selected
-            if mask.is_tracker and (chosen or mask.id == self._hover_id or (self._drag and self._drag["id"] == mask.id)):
+            hovered = mask.id == self._hover_id and not self.quiet   # выделен другой объект — у остальных рамок нет
+            if mask.is_tracker and (chosen or hovered or (self._drag and self._drag["id"] == mask.id)):
                 # перекрестие трекера (в рендер не попадает) — только у выбранного и под мышью, с его именем
                 self._paint_cross(painter, box, True, unit, mask)
-            if not chosen and mask.id != self._hover_id:      # рамка видна только у выбранной маски и под мышью
+            if not chosen and not hovered:                   # рамка видна только у выбранной маски и под мышью
                 continue
             warp = warp_of(box)
             path = shape_path(mask, rect, warp, poly_of(box))

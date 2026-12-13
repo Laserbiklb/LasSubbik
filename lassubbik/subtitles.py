@@ -1856,6 +1856,10 @@ class SubtitleItem(QGraphicsItem):
         return inverse.map(pos) if ok else pos
 
     persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
+    # Выделен другой объект на видео (маска, другой текст, картинка): у этого при наведении нет рамки и ручек,
+    # его можно только взять целиком — щелчок выделяет. Иначе текст над выделенной маской мешал тянуть её углы.
+    quiet = False
+    yield_area = None                   # место выделенного объекта (с его ручками): там мышь достаётся ему, а не этому
     mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
     on_mesh_struct = None               # главное окно: поменять устройство сетки (разрез, удаление линии) во всех ключах
 
@@ -1956,6 +1960,8 @@ class SubtitleItem(QGraphicsItem):
                 if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
                     return f"c{i}"
             return "move" if self._outline()[0].containsPoint(local, Qt.FillRule.WindingFill) else None
+        if self.quiet:                          # выделен другой объект: ручек нет, текст можно только взять целиком
+            return "move" if self._outline()[0].containsPoint(local, Qt.FillRule.WindingFill) else None
         knob = self._knob()
         if abs(local.x() - knob.x()) <= grab and abs(local.y() - knob.y()) <= grab:
             return "rotate"
@@ -1987,8 +1993,10 @@ class SubtitleItem(QGraphicsItem):
         """Мышь «видит» только текст с рамкой и ручками, остальной кадр прозрачен для щелчков."""
         # форму спрашивают на каждое движение мыши над окном просмотра; пока надпись та же — отдаём готовую
         r = self.text_rect
+        area = self.yield_area
         key = (r.left(), r.top(), r.width(), r.height(), repr(self._style()), self.mesh_edit, self.persp_edit,
-               self.project.width, self.project.height)
+               self.project.width, self.project.height, self.quiet,
+               None if area is None else (area.boundingRect().getRect(), area.elementCount()))
         memo = getattr(self, "_shape_memo", None)
         if memo is not None and memo[0] == key:
             return QPainterPath(memo[1])
@@ -2015,6 +2023,12 @@ class SubtitleItem(QGraphicsItem):
                 path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, top.y() - knob.y() + grab * 2))
             path.setFillRule(Qt.FillRule.WindingFill)
             path = self._view().map(path)
+            if self.quiet and not (self.persp_edit or self.mesh_edit):     # без ручек: мышь ловит только сам текст
+                only = QPainterPath()
+                only.addPolygon(self._outline()[0])
+                path = self._view().map(only)
+            if self.yield_area is not None and not (self.persp_edit or self.mesh_edit):
+                path = path.subtracted(self.yield_area)
         return path
 
     anim: tuple | None = None           # (мс от начала субтитра, его длительность) — для анимации появления и исчезновения
@@ -2074,7 +2088,7 @@ class SubtitleItem(QGraphicsItem):
         if rect != self.text_rect:
             self.prepareGeometryChange()
             self.text_rect = rect
-        if rect.isEmpty() or not (self._hover or self._mode or self.persp_edit or self.mesh_edit):
+        if rect.isEmpty() or not ((self._hover and not self.quiet) or self._mode or self.persp_edit or self.mesh_edit):
             return
         unit = self._unit()
         painter.save()

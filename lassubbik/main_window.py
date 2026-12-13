@@ -1328,6 +1328,7 @@ class MainWindow(QMainWindow):
             item.sub = None
             item.key_values = None
             item.set_text("")
+        self._quiet_others()
         wm = self.project.watermark
         self.extras.playhead = t
         self.wm_item.set_text(wm["text"] if self.project.watermark_visible else "", self.project.watermark_style(t))
@@ -1359,6 +1360,33 @@ class MainWindow(QMainWindow):
         if pic is not self.subs_panel.picture:
             self.subs_panel.set_picture(pic)
         self._update_masks()
+        self._quiet_others()
+
+    def _quiet_others(self) -> None:
+        """Выделен объект на видео (маска, текст, картинка, рисунок) — у остальных при наведении нет рамок и ручек,
+        а там, где лежит выделенный объект с его ручками, мышь достаётся ему, даже если сверху другой текст."""
+        sel = self.timeline.selected
+        found = self.project.find(sel) if sel else None
+        obj = found[1] if found else None
+        on_video = isinstance(obj, (Mask, Sub, Drawing))
+        area = None
+        if isinstance(obj, Mask):
+            area = self.mask_layer.selected_area()
+        elif isinstance(obj, Sub):
+            owner = next((it for it in self.sub_items if it.sub is obj and it.text), None)
+            if owner is not None:
+                area = owner.mapToScene(owner.shape())
+        for item in self.sub_items:
+            mine = item.sub is not None and item.sub is obj
+            quiet = on_video and not mine
+            give = area if quiet and area is not None and not area.isEmpty() else None
+            if item.quiet != quiet or (item.yield_area is None) != (give is None) or \
+                    (give is not None and item.yield_area != give):
+                item.quiet, item.yield_area = quiet, give
+                item.update()
+        if self.mask_layer.quiet != on_video:
+            self.mask_layer.quiet = on_video
+            self.mask_layer.update()
 
     def _mask_picked(self, mask_id: str) -> None:
         found = self.project.find(mask_id)
@@ -3539,6 +3567,7 @@ class MainWindow(QMainWindow):
             if waiting and not self.transport.playing and LAMA.ready:
                 self._smart_timer.start()         # считаем, когда кадр «устоится»: не на каждое движение мыши
         self._set_mask_state(active, patches, selected)
+        self._quiet_others()                      # маска сдвинулась — место, где мышь достаётся ей, тоже
 
     def _check_smart_model(self) -> None:
         """Первая маска с умной заливкой: предлагаем скачать нейросеть."""
