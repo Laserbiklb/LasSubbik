@@ -692,21 +692,21 @@ def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, poin
             dst = [grid[b][a], grid[b][a + 1], grid[b + 1][a + 1], grid[b + 1][a]]
             wide = cell.adjusted(-lap, -lap, lap, lap).intersected(target)
             src = QRectF((wide.left() - target.left()) * kx, (wide.top() - target.top()) * ky, wide.width() * kx, wide.height() * ky)
-            turns = [(dst[(k + 1) % 4].x() - dst[k].x()) * (dst[(k + 2) % 4].y() - dst[(k + 1) % 4].y())
-                     - (dst[(k + 1) % 4].y() - dst[k].y()) * (dst[(k + 2) % 4].x() - dst[(k + 1) % 4].x()) for k in range(4)]
-            # Одним куском кладём только клетку, близкую к параллелограмму. У сильно скошенной клетки перспектива
-            # большая, и её поля внахлёст улетали «за горизонт» — от надписи через весь кадр тянулась полоса.
+            # Клетка, близкая к параллелограмму (а на плавном изгибе таких почти все), кладётся одним куском —
+            # простым сдвигом и наклоном, без перспективы. Перспектива здесь опасна: у перекошенной или почти
+            # схлопнувшейся клетки она «улетает за горизонт», и надпись заливает полкадра или даёт полосу.
             skew = math.hypot(dst[0].x() + dst[2].x() - dst[1].x() - dst[3].x(), dst[0].y() + dst[2].y() - dst[1].y() - dst[3].y())
-            short = min(math.hypot(dst[(k + 1) % 4].x() - dst[k].x(), dst[(k + 1) % 4].y() - dst[k].y()) for k in range(4))
-            t = QTransform()
-            if min(turns) > 1e-6 and skew < 0.2 * short and QTransform.quadToQuad(QPolygonF(cell), QPolygonF(dst), t):
-                p.save()                         # обычная клетка: выпуклый четырёхугольник — одним куском
-                p.setTransform(t, True)
+            if skew <= 0.75:                     # до ¾ точки расхождения в дальнем углу — глазом не видно
+                ux, uy = (dst[1].x() - dst[0].x()) / cell.width(), (dst[1].y() - dst[0].y()) / cell.width()
+                vx, vy = (dst[3].x() - dst[0].x()) / cell.height(), (dst[3].y() - dst[0].y()) / cell.height()
+                flat = QTransform(ux, uy, vx, vy, dst[0].x() - ux * cell.left() - vx * cell.top(),
+                                  dst[0].y() - uy * cell.left() - vy * cell.top())
+                p.save()
+                p.setTransform(flat, True)
                 p.drawImage(wide, image, src)
                 p.restore()
                 continue
-            # клетку вывернуло или сложило (точку утащили далеко): четырёхугольником её не положить — на нём появился бы
-            # «горизонт» и полоса через весь кадр. Кладём двумя треугольниками, каждый простым сдвигом и наклоном.
+            # остальные клетки — двумя треугольниками, каждый тоже простым сдвигом и наклоном
             corners = [cell.topLeft(), cell.topRight(), cell.bottomRight(), cell.bottomLeft()]
             for i0, i1, i2 in ((0, 1, 2), (0, 2, 3)):
                 s0, s1, s2, d0, d1, d2 = corners[i0], corners[i1], corners[i2], dst[i0], dst[i1], dst[i2]
