@@ -510,6 +510,18 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
     if project.watermark_visible and wm["corners"]:       # знак меняет угол — это тоже смена картинки
         every, shift = wm["every"] * 1000, project.time_shift       # углы меняются по времени всего ролика, а не куска
         points.update(p for p in range(every - shift % every, duration, every) if 0 < p < duration)
+    # порядок дорожек: трекер над надписями прячет их в своей области — картинка меняется, пока он едет;
+    # видео над надписями закрывает их — картинка меняется на краях его клипов
+    kinds = [t.kind for t in project.tracks]
+    lowest = max((i for i, k in enumerate(kinds) if k in ("subs", "images", "draw", "masks")), default=-1)
+    over = [m for i, t in enumerate(project.tracks) if t.kind == "masks" and not t.hidden
+            and any(k in ("subs", "images", "draw") for k in kinds[i + 1:]) for m in t.clips if m.fill == "tracker"]
+    if over:
+        points |= _mask_points(over, fps or project.fps, duration, project)
+    for i, t in enumerate(project.tracks):
+        if t.kind == "video" and not t.hidden and i < lowest:
+            for c in t.clips:
+                points.update(p for p in (c.start, c.end) if 0 < p < duration)
     cuts = _on_grid(points, _grid(project, fps), duration)
     return [(a, b, project.draw_items(a, subs, color_masks)) for a, b in zip(cuts, cuts[1:])]
 

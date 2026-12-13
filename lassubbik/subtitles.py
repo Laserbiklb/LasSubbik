@@ -693,7 +693,7 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
         pad = max(float(stroke.get("size", 8)) for stroke in style["strokes"]) * height / REF_HEIGHT * 1.5 + 6
         tight = QRectF(min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + 2 * pad, max(ys) - min(ys) + 2 * pad)
         return tight.intersected(QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height))
-    if "mask" in style:
+    if "mask" in style or "cut" in style:
         return QRectF(-0.1 * width, -0.1 * height, 1.2 * width, 1.2 * height)
     if not text.strip() and not style.get("image"):
         return None
@@ -1050,6 +1050,9 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     if "mask" in style:                  # маска с заливкой цветом
         from .masks import paint_color_mask
         return paint_color_mask(p, style["mask"], width, height)
+    if "cut" in style:                   # трекер над надписями: в его области всё нарисованное до него стирается
+        from .masks import paint_cut
+        return paint_cut(p, style["cut"], width, height)
     if not text.strip() and not style.get("image"):
         return QRectF()
     post = post_transform(style)

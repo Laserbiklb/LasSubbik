@@ -1021,20 +1021,97 @@ class Project:
         path = self.cover["path"]
         return path if self.cover["on"] and path and os.path.exists(path) else ""
 
-    def draw_items(self, t: int, subs: bool = True, color_masks: bool = False) -> list[tuple[str, dict]]:
-        """Всё, что рисуется поверх кадра в момент t: субтитры и водяной знак — пары (текст, стиль).
+    # ---------- порядок слоёв ----------
+    # Дорожки лежат друг на друге так же, как стоят в списке: верхняя дорожка — верхний слой. Субтитры, картинки,
+    # рисунки и маски с заливкой цветом рисуются по этому порядку. Видео закрывает всё, что стоит под ним.
+    # Трекер, поднятый над надписями, прячет их в своей области — надпись «уходит за предмет», за которым он следит.
+    # Размытие и умная заливка действуют на само видео и от порядка дорожек не зависят.
 
-        color_masks=True — сюда же попадают маски с заливкой цветом (так их накладывает быстрый рендер).
+    def top_video_index(self, t: int) -> int | None:
+        """Номер самой верхней видеодорожки, на которой в момент t есть клип (её кадр и виден)."""
+        for ti, track in enumerate(self.tracks):
+            if track.kind == "video" and not track.hidden and any(c.start <= t < c.end for c in track.clips):
+                return ti
+        return None
+
+    def _open_tracks(self, t: int, kind: str):
+        """Невыключенные дорожки этого вида, которые в момент t не закрыты видео сверху, — снизу вверх."""
+        top = self.top_video_index(t) if any(tr.kind == "video" for tr in self.tracks[:-1]) else None
+        for ti in range(len(self.tracks) - 1, -1, -1):
+            track = self.tracks[ti]
+            if track.kind == kind and not track.hidden and (top is None or ti < top):
+                yield track
+
+    def layers_at(self, t: int, subs: bool = True) -> list[tuple[str, object, int]]:
+        """Всё, что лежит поверх видео в момент t, снизу вверх: (вид, объект, номер дорожки).
+        Виды: "mask" — маска с заливкой цветом, "cut" — трекер, "draw", "image", "sub"."""
+        top = self.top_video_index(t)
+        ass = self.subs_mode == "ass"
+        out = []
+        for ti in range(len(self.tracks) - 1, -1, -1):
+            track = self.tracks[ti]
+            if track.hidden or track.kind in ("video", "audio") or (top is not None and ti > top):
+                continue
+            for clip in track.clips:
+                if not (clip.start <= t < clip.end):
+                    continue
+                if track.kind == "masks":
+                    if clip.fill == "tracker":
+                        out.append(("cut", clip, ti))
+                    elif clip.fill == "color" and not clip.off:
+                        out.append(("mask", clip, ti))
+                elif track.kind == "draw":
+                    if clip.strokes:
+                        out.append(("draw", clip, ti))
+                elif track.kind == "images":
+                    out.append(("image", clip, ti))
+                elif track.kind == "subs" and subs and not ass and clip.text.strip():
+                    out.append(("sub", clip, ti))
+        return out
+
+    def cutters_over(self, ti: int, t: int) -> list["Mask"]:
+        """Трекеры, которые в момент t стоят выше дорожки ti: в их области объекты этой дорожки не видны."""
+        return [m for i, track in enumerate(self.tracks[:ti]) if track.kind == "masks" and not track.hidden
+                for m in track.clips if m.fill == "tracker" and m.start <= t < m.end]
+
+    def masks_over(self, t: int) -> set:
+        """id масок с заливкой цветом, под которыми в момент t лежит надпись, картинка или рисунок: такие маски
+        рисуются вместе с надписями (по порядку дорожек), а не закрашиваются в кадре до них."""
+        seen, out = False, set()
+        for kind, obj, _ti in self.layers_at(t):
+            if kind == "mask":
+                if seen:
+                    out.add(obj.id)
+            elif kind != "cut":
+                seen = True
+        return out
+
+    def draw_items(self, t: int, subs: bool = True, color_masks=False) -> list[tuple[str, dict]]:
+        """Всё, что рисуется поверх кадра в момент t, снизу вверх по порядку дорожек — пары (текст, стиль).
+
+        color_masks=True — сюда же попадают все маски с заливкой цветом (так их накладывает быстрый рендер);
+        color_masks="over" — только те, что лежат над надписями (остальные запасной рендер закрашивает в кадре сам).
+        Трекер над надписями даёт пару с ключом "cut": в его области всё нарисованное до него стирается.
         """
-        items = []
-        if color_masks:
-            items += [("", {"mask": {"shape": m.shape, "points": m.points, "color": m.color, "feather": m.feather,
-                                     "box": [round(v, 5) for v in self.mask_box(m, t)]}})
-                      for m in self.masks_at(t) if m.fill == "color"]
-        items += [("", {"strokes": self.drawing_strokes(d, t)}) for d in self.drawings_at(t) if d.strokes]   # рисунки — под субтитрами
-        items += [("", animate(self.style_at(p, t), t - p.start, p.duration)) for p in self.pictures_at(t)]   # картинки — под текстом
-        if subs and self.subs_mode != "ass":        # в режиме ASS субтитры рисует libass
-            items += [(s.text, animate(self.style_at(s, t), t - s.start, s.duration)) for s in self.subs_at(t) if s.text.strip()]
+        items: list = []
+        over = self.masks_over(t) if color_masks == "over" else None
+        drawn = False                               # есть ли уже что стирать трекеру
+        for kind, obj, _ti in self.layers_at(t, subs):
+            if kind == "mask":
+                if color_masks is True or (over is not None and obj.id in over):
+                    items.append(("", {"mask": {"shape": obj.shape, "points": obj.points, "color": obj.color,
+                                                "feather": obj.feather, "box": [round(v, 5) for v in self.mask_box(obj, t)]}}))
+                    drawn = True
+            elif kind == "cut":
+                if drawn:
+                    items.append(("", {"cut": {"shape": obj.shape, "points": obj.points,
+                                               "box": [round(v, 5) for v in self.mask_box(obj, t)]}}))
+            elif kind == "draw":
+                items.append(("", {"strokes": self.drawing_strokes(obj, t)}))
+                drawn = True
+            else:                                   # картинка или субтитр
+                items.append((obj.text if kind == "sub" else "", animate(self.style_at(obj, t), t - obj.start, obj.duration)))
+                drawn = True
         if self.watermark_visible:
             items.append((self.watermark["text"], self.watermark_style(t)))
         return items
@@ -1307,25 +1384,23 @@ class Project:
 
     def drawings_at(self, t: int) -> list[Drawing]:
         """Рисунки, видимые в момент t, снизу вверх."""
-        return [d for track in reversed(self.tracks) if track.kind == "draw" and not track.hidden
-                for d in track.clips if d.start <= t < d.end]
+        return [d for track in self._open_tracks(t, "draw") for d in track.clips if d.start <= t < d.end]
 
     def pictures_at(self, t: int) -> list[Picture]:
         """Картинки, видимые в момент t, снизу вверх."""
-        return [c for track in reversed(self.tracks) if track.kind == "images" and not track.hidden
-                for c in track.clips if c.start <= t < c.end]
+        return [c for track in self._open_tracks(t, "images") for c in track.clips if c.start <= t < c.end]
 
     def masks_at(self, t: int, trackers: bool = False) -> list[Mask]:
         """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней). Трекеры — только по просьбе:
         они ничего не закрывают, за ними лишь ездят другие объекты."""
+        open_ = set(map(id, self._open_tracks(t, "masks")))
         return [m for track in reversed(self.tracks) if track.kind == "masks" and not track.hidden
-                for m in track.clips if m.start <= t < m.end and (m.fill == "tracker" or not m.off)
+                for m in track.clips if m.start <= t < m.end and (m.fill == "tracker" or (not m.off and id(track) in open_))
                 and (trackers or m.fill != "tracker")]
 
     def subs_at(self, t: int) -> list[Sub]:
         """Субтитры, видимые в момент t. Их может быть несколько: по одному с каждой дорожки."""
-        return [s for track in reversed(self.tracks) if track.kind == "subs" and not track.hidden
-                for s in track.clips if s.start <= t < s.end]
+        return [s for track in self._open_tracks(t, "subs") for s in track.clips if s.start <= t < s.end]
 
     def subs_track_index(self, create: bool = False) -> int | None:
         found = [i for i, t in enumerate(self.tracks) if t.kind == "subs"]
@@ -1482,6 +1557,16 @@ class Project:
         clip.duration = left_len
         self.add_clip(ti, right)
         return right
+
+    def move_track(self, src: int, dst: int) -> bool:
+        """Переставляет дорожку src на место dst (номер в списке после перестановки). Верхняя дорожка — верхний слой."""
+        if not (0 <= src < len(self.tracks)):
+            return False
+        dst = max(0, min(len(self.tracks) - 1, dst))
+        if dst == src:
+            return False
+        self.tracks.insert(dst, self.tracks.pop(src))
+        return True
 
     def can_remove_track(self, ti: int) -> bool:
         """Последнюю видеодорожку удалить нельзя."""

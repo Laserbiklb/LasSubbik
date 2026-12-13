@@ -254,6 +254,24 @@ def paint_color_mask(p, data: dict, width: float, height: float) -> QRectF:
     return QRectF(left, top, bw, bh)
 
 
+def paint_cut(p, data: dict, width: float, height: float) -> QRectF:
+    """Стирает уже нарисованное в области трекера (надпись «уходит за предмет»). Рисуется на прозрачном слое
+    надписей, поэтому в этом месте снова видно видео."""
+    from PySide6.QtGui import QPainter
+    width, height = int(width), int(height)
+    mask = Mask(0, 1, shape=data["shape"], points=data["points"], box=data["box"])
+    bw, bh, left, top, _x0, _y0, _x1, _y1 = _placement(data["box"], width, height, even=False)
+    alpha = shape_alpha(mask, bw, bh, 0, geometry(data["box"]))
+    rgba = np.zeros((bh, bw, 4), dtype=np.uint8)
+    rgba[..., 3] = np.rint(alpha * 255)
+    image = QImage(rgba.data, bw, bh, bw * 4, QImage.Format.Format_ARGB32_Premultiplied)
+    p.save()
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+    p.drawImage(left, top, image)
+    p.restore()
+    return QRectF(left, top, bw, bh)
+
+
 def blur_groups(masks: list[Mask]) -> dict[int, list[Mask]]:
     """Маски размытия, собранные по силе: у каждой группы в быстром рендере своя размытая копия кадра."""
     groups: dict[int, list[Mask]] = {}

@@ -521,8 +521,11 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
                     report(int(index / total * 100), text)
                 t = grid.time(index)                    # то же время кадра, что в окне просмотра
                 clip = project.top_clip_at(t)
-                subs = project.draw_items(t, settings.burn_subs)      # субтитры и водяной знак: (текст, стиль)
-                frame_masks = [(m, project.mask_box(m, t)) for m in project.masks_at(t)]
+                # субтитры, картинки, рисунки и водяной знак: (текст, стиль) — по порядку дорожек; маска с заливкой
+                # цветом, поднятая над надписью, рисуется вместе с ними, остальные закрашиваются прямо в кадре
+                subs = project.draw_items(t, settings.burn_subs, "over")
+                lifted = project.masks_over(t)
+                frame_masks = [(m, project.mask_box(m, t)) for m in project.masks_at(t) if m.id not in lifted]
                 source = None
                 if clip is not None:
                     reader = readers.get(clip.path)
