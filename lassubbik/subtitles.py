@@ -1532,6 +1532,42 @@ class SubtitleItem(QGraphicsItem):
     persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
     mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
 
+    def _outline(self) -> tuple[QPolygonF, list[QPointF], QPointF]:
+        """Рамка выделения: (контур, четыре угла, середина верхнего края) — там, где надпись на самом деле.
+        Без деформации это прямоугольник с перспективой; с деформацией — край изогнутого листа."""
+        frame, warp = self._frame(), self._warp()
+        style = self._style()
+        if not has_mesh(style):
+            quad = warp.map(QPolygonF(frame))
+            return quad, list(quad)[:4], warp.map(QPointF(frame.center().x(), frame.top()))
+        pts = mesh_points(self.text_rect, style.get("mesh"), self._unit())
+
+        def at(u: float, v: float) -> QPointF:
+            return warp.map(mesh_at(pts, u, v))
+        n = 16
+        edge = ([at(k / n, 0) for k in range(n)] + [at(1, k / n) for k in range(n)]
+                + [at(1 - k / n, 1) for k in range(n)] + [at(0, 1 - k / n) for k in range(n)])
+        return QPolygonF(edge), [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], at(0.5, 0)
+
+    def _mesh_uv(self, spot: QPointF) -> tuple[float, float]:
+        """Какой точке листа (доли u, v) соответствует место spot (в координатах надписи до перспективы)."""
+        pts = mesh_points(self.text_rect, self._style().get("mesh"), self._unit())
+        best, lo_u, hi_u, lo_v, hi_v = (0.5, 0.5), 0.0, 1.0, 0.0, 1.0
+        for _round in range(4):                  # сетка 9×9, потом всё мельче вокруг лучшей точки
+            found = None
+            for a in range(9):
+                for b in range(9):
+                    u, v = lo_u + (hi_u - lo_u) * a / 8, lo_v + (hi_v - lo_v) * b / 8
+                    q = mesh_at(pts, u, v)
+                    d = (q.x() - spot.x()) ** 2 + (q.y() - spot.y()) ** 2
+                    if found is None or d < found[0]:
+                        found = (d, u, v)
+            best = (found[1], found[2])
+            su, sv = (hi_u - lo_u) / 8, (hi_v - lo_v) / 8
+            lo_u, hi_u = max(0.0, best[0] - su), min(1.0, best[0] + su)
+            lo_v, hi_v = max(0.0, best[1] - sv), min(1.0, best[1] + sv)
+        return best
+
     def _mesh_pins(self) -> list[QPointF]:
         """16 точек сетки деформации в тех же координатах, что и углы перспективы."""
         warp = self._warp()
@@ -1564,32 +1600,33 @@ class SubtitleItem(QGraphicsItem):
             near = min(range(16), key=lambda i: abs(local.x() - pins[i].x()) + abs(local.y() - pins[i].y()))
             if abs(local.x() - pins[near].x()) <= grab and abs(local.y() - pins[near].y()) <= grab:
                 return f"g{near}"
-            hull = QPolygonF(pins).boundingRect().united(self._warp().map(QPolygonF(frame)).boundingRect())
-            return "move" if hull.contains(local) else None
+            # внутри сетки, но не на точке: лист тянут прямо за это место, как в Photoshop
+            return "gf" if self._outline()[0].containsPoint(local, Qt.FillRule.WindingFill) else None
         if self.persp_edit:
             for i, pin in enumerate(self._pins()):
                 if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
                     return f"c{i}"
-            return "move" if self._warp().map(QPolygonF(frame)).containsPoint(local, Qt.FillRule.OddEvenFill) else None
+            return "move" if self._outline()[0].containsPoint(local, Qt.FillRule.WindingFill) else None
         knob = self._knob()
         if abs(local.x() - knob.x()) <= grab and abs(local.y() - knob.y()) <= grab:
             return "rotate"
-        for corner in self._warp().map(QPolygonF(frame)):
+        outline, corners, _top = self._outline()
+        for corner in corners:
             if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
                 return "scale"
-        return "move" if self._warp().map(QPolygonF(frame)).containsPoint(local, Qt.FillRule.OddEvenFill) else None
+        return "move" if outline.containsPoint(local, Qt.FillRule.WindingFill) else None
 
     def _corner_at(self, pos: QPointF) -> int | None:
         """Какой угол рамки под мышью: 0 — левый верхний, дальше по часовой."""
         local, grab = self._local(pos), 16 * self._unit()
-        for i, corner in enumerate(list(self._warp().map(QPolygonF(self._frame())))[:4]):
+        for i, corner in enumerate(self._outline()[1]):
             if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
                 return i
         return None
 
     def _knob(self) -> QPointF:
         frame = self._frame()
-        top = self._warp().map(QPointF(frame.center().x(), frame.top()))
+        top = self._outline()[2]
         return QPointF(top.x(), top.y() - 42 * self._unit())
 
     def boundingRect(self) -> QRectF:
@@ -1603,9 +1640,9 @@ class SubtitleItem(QGraphicsItem):
         if not self.text_rect.isEmpty():
             grab = 16 * self._unit()
             frame, knob = self._frame(), self._knob()
-            quad = self._warp().map(QPolygonF(frame))
+            quad, corners, _top = self._outline()
             path.addPolygon(quad)
-            for corner in list(quad) + self._pins() + (self._mesh_pins() if self.mesh_edit else []):
+            for corner in corners + self._pins() + (self._mesh_pins() if self.mesh_edit else []):
                 path.addRect(QRectF(corner.x() - grab, corner.y() - grab, grab * 2, grab * 2))
             if self.mesh_edit:
                 path.addRect(QPolygonF(self._mesh_pins()).boundingRect())
@@ -1613,7 +1650,7 @@ class SubtitleItem(QGraphicsItem):
                 # кружок поворота и дорожка к нему от верхнего края. Край берём там, где он под кружком, а не
                 # самый верх рамки: при перспективе один угол задран, и между рамкой и кружком оставалась дыра —
                 # мышь на ней «теряла» надпись, ручки гасли, и до кружка было не дотянуться
-                top = self._warp().map(QPointF(frame.center().x(), frame.top()))
+                top = self._outline()[2]
                 path.addRect(QRectF(knob.x() - grab, knob.y() - grab, grab * 2, top.y() - knob.y() + grab * 2))
             path.setFillRule(Qt.FillRule.WindingFill)
             path = self._view().map(path)
@@ -1683,7 +1720,7 @@ class SubtitleItem(QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setTransform(self._view(), True)
         frame, knob = self._frame(), self._knob()
-        quad = self._warp().map(QPolygonF(frame))
+        quad, corners, top = self._outline()
         size = 7 * unit
         if self.mesh_edit:                      # деформация: сетка 3×3 клетки и её точки — углы квадратами, остальные кружками
             pts = mesh_points(self.text_rect, self._style().get("mesh"), unit)
@@ -1718,10 +1755,9 @@ class SubtitleItem(QGraphicsItem):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor("#5b8be0"), 2 * unit))
         painter.drawPolygon(quad)
-        top = self._warp().map(QPointF(frame.center().x(), frame.top()))
         painter.drawLine(top, knob)
         painter.setBrush(QColor("#ffffff"))
-        for corner in quad:
+        for corner in corners:
             painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
         painter.drawEllipse(knob, size * 1.2, size * 1.2)
         painter.restore()
@@ -1800,7 +1836,11 @@ class SubtitleItem(QGraphicsItem):
                 self._mode = f"w{corner}"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
-        if self._mode.startswith("g"):                  # точка сетки деформации — так же
+        if self._mode == "gf":                          # лист взяли за произвольное место: запоминаем, за какое
+            inverse, ok = self._warp().inverted()
+            spot = inverse.map(self._local(e.pos())) if ok else self._local(e.pos())
+            self._mesh_grab = (spot, *self._mesh_uv(spot))
+        elif self._mode.startswith("g"):                # точка сетки деформации — так же
             self._grab = self._mesh_pins()[int(self._mode[1:])] - self._local(e.pos())
         style = self._style()
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
@@ -1841,6 +1881,19 @@ class SubtitleItem(QGraphicsItem):
             else:
                 warp[2 * i], warp[2 * i + 1] = x, y
             self.on_edit({"warp": warp})
+        elif self._mode == "gf":                # лист тянут за произвольное место: оно идёт за мышью, а точки сетки
+            # сдвигаются тем сильнее, чем больше каждая влияет на это место (как в Photoshop)
+            start, u, v = self._mesh_grab
+            inverse, ok = self._warp().inverted()
+            spot = inverse.map(self._local(e.scenePos())) if ok else self._local(e.scenePos())
+            dx, dy = (spot.x() - start.x()) / unit, (spot.y() - start.y()) / unit
+            bu, bv = _bern(u), _bern(v)
+            weights = [bv[i] * bu[j] for i in range(4) for j in range(4)]
+            total = sum(k * k for k in weights) or 1.0
+            mesh = list(o["mesh"])
+            for n, k in enumerate(weights):
+                mesh[2 * n], mesh[2 * n + 1] = round(mesh[2 * n] + dx * k / total, 2), round(mesh[2 * n + 1] + dy * k / total, 2)
+            self.on_edit({"mesh": mesh})
         elif self._mode.startswith("g"):        # точка сетки деформации идёт за мышью
             i = int(self._mode[1:])
             local = self._local(e.scenePos()) + self._grab
