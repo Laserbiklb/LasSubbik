@@ -1129,6 +1129,10 @@ class Timeline(QWidget):
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
             edges = self._track_edges()
             d["slot"] = min(range(len(edges)), key=lambda k: abs(edges[k] - y))
+            copying = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)        # с Ctrl дорожка не переезжает, а копируется
+            if copying != d.get("copy", False):
+                d["copy"] = copying
+                self.setCursor(Qt.CursorShape.DragCopyCursor if copying else Qt.CursorShape.ClosedHandCursor)
             self.update()
             return
         if d["mode"] == "height":
@@ -1319,6 +1323,15 @@ class Timeline(QWidget):
         self._edge_timer.stop()
         self._snap_line = None
         if d and d["mode"] == "track":
+            if d["dirty"] and e.modifiers() & Qt.KeyboardModifier.ControlModifier and 0 <= d["ti"] < len(self.project.tracks):
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                self.aboutToChange.emit()
+                at = self.project.duplicate_track(d["ti"], d["slot"])
+                self.changed.emit()
+                if at is not None:
+                    self.message.emit(f"Дорожка скопирована: «{self.project.tracks[at].name}».")
+                self.update()
+                return
             if d["dirty"]:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
                 src, slot = d["ti"], d["slot"]
@@ -1815,8 +1828,13 @@ class Timeline(QWidget):
             p.setBrush(QColor(91, 139, 224, 60))
             src = self._drag["ti"]
             p.drawRect(QRectF(0, max(RULER_H, edges[src]), w, edges[src + 1] - max(RULER_H, edges[src])))
-            p.setBrush(QColor("#5b8be0"))
+            copying = self._drag.get("copy", False)
+            p.setBrush(QColor("#4fc38a" if copying else "#5b8be0"))   # зелёная линия — сюда встанет копия
             p.drawRoundedRect(QRectF(0, ly - 2, w, 4), 2, 2)
+            if copying:
+                p.setPen(QColor("#4fc38a"))
+                p.drawText(QRectF(8, ly - 20, HEADER_W - 12, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                           "+ копия")
 
         # рамка выделения
         if self._band is not None:
