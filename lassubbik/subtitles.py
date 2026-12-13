@@ -1553,22 +1553,26 @@ class SubtitleItem(QGraphicsItem):
     persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
     mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
 
+    def _mesh_edge(self) -> QPolygonF:
+        """Край изогнутого листа (в координатах надписи до поворота)."""
+        warp = self._warp()
+        pts = mesh_points(self.text_rect, self._style().get("mesh"), self._unit())
+        n = 16
+        return QPolygonF([warp.map(mesh_at(pts, k / n, 0)) for k in range(n)] + [warp.map(mesh_at(pts, 1, k / n)) for k in range(n)]
+                         + [warp.map(mesh_at(pts, 1 - k / n, 1)) for k in range(n)] + [warp.map(mesh_at(pts, 0, 1 - k / n)) for k in range(n)])
+
     def _outline(self) -> tuple[QPolygonF, list[QPointF], QPointF]:
         """Рамка выделения: (контур, четыре угла, середина верхнего края) — там, где надпись на самом деле.
-        Без деформации это прямоугольник с перспективой; с деформацией — край изогнутого листа."""
+        Без деформации это прямоугольник с перспективой. У деформированной надписи — обычный прямоугольник вокруг
+        всей её изогнутой формы: за его углы удобно менять размер, а кривая рамка по краю листа только мешала."""
         frame, warp = self._frame(), self._warp()
-        style = self._style()
-        if not has_mesh(style):
+        if not has_mesh(self._style()):
             quad = warp.map(QPolygonF(frame))
             return quad, list(quad)[:4], warp.map(QPointF(frame.center().x(), frame.top()))
-        pts = mesh_points(self.text_rect, style.get("mesh"), self._unit())
-
-        def at(u: float, v: float) -> QPointF:
-            return warp.map(mesh_at(pts, u, v))
-        n = 16
-        edge = ([at(k / n, 0) for k in range(n)] + [at(1, k / n) for k in range(n)]
-                + [at(1 - k / n, 1) for k in range(n)] + [at(0, 1 - k / n) for k in range(n)])
-        return QPolygonF(edge), [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], at(0.5, 0)
+        pad = frame.left() - self.text_rect.left()
+        box = self._mesh_edge().boundingRect().adjusted(pad, pad, -pad, -pad)
+        corners = [box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()]
+        return QPolygonF(corners), corners, QPointF(box.center().x(), box.top())
 
     def _mesh_uv(self, spot: QPointF) -> tuple[float, float]:
         """Какой точке листа (доли u, v) соответствует место spot (в координатах надписи до перспективы)."""
@@ -1622,7 +1626,7 @@ class SubtitleItem(QGraphicsItem):
             if abs(local.x() - pins[near].x()) <= grab and abs(local.y() - pins[near].y()) <= grab:
                 return f"g{near}"
             # внутри сетки, но не на точке: лист тянут прямо за это место, как в Photoshop
-            return "gf" if self._outline()[0].containsPoint(local, Qt.FillRule.WindingFill) else None
+            return "gf" if self._mesh_edge().containsPoint(local, Qt.FillRule.WindingFill) else None
         if self.persp_edit:
             for i, pin in enumerate(self._pins()):
                 if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
@@ -1870,6 +1874,8 @@ class SubtitleItem(QGraphicsItem):
                       "mesh": mesh_shares(style.get("mesh"), self.text_rect, self._unit()),
                       "scale_x": float(style.get("scale_x", 100) or 100), "scale_y": float(style.get("scale_y", 100) or 100),
                       "anchor": QPointF(self.text_rect.center().x(), self.text_rect.bottom()),
+                      # у деформированной надписи размер меняется от середины её рамки (прямоугольника вокруг формы)
+                      "box_center": self._view().map(self._outline()[0].boundingRect().center()) if has_mesh(style) else None,
                       "height": self.text_rect.height()}
         if self.on_press:
             self.on_press()
@@ -1942,6 +1948,26 @@ class SubtitleItem(QGraphicsItem):
                 dx, dy = (dx, 0.0) if abs(dx) >= abs(dy) else (0.0, dy)
             self.on_edit({"offset_x": int(round(o["offset_x"] + dx / unit)),
                           "margin": int(round(o["margin"] - dy / unit))})
+        elif self._mode == "scale" and o.get("box_center") is not None:
+            # деформированная надпись: тянем угол прямоугольной рамки, надпись растёт и уменьшается от середины рамки
+            scene = e.scenePos()
+            c = o["box_center"]
+            before = math.hypot(self._press.x() - c.x(), self._press.y() - c.y()) or 1.0
+            ratio = math.hypot(scene.x() - c.x(), scene.y() - c.y()) / before
+            limit = 6000 if self._style().get("image") else 2000
+            size = int(max(8, min(limit, round(o["size"] * ratio))))
+            ratio = size / max(1, o["size"])
+            centre = self._view().map(o["center"])                  # середина ровной надписи — на экране
+            want = QPointF(c.x() + (centre.x() - c.x()) * ratio, c.y() + (centre.y() - c.y()) * ratio)
+            grown = o["height"] * (ratio - 1) / 2                   # при том же отступе снизу середина уходит вверх на столько
+            if self._style().get("image"):
+                grown = 0.0                                         # картинка и так растёт от своей середины
+            values = {"size": size,
+                      "offset_x": int(round(o["offset_x"] + (want.x() - centre.x()) / unit)),
+                      "margin": int(round(o["margin"] - (want.y() - centre.y() + grown) / unit))}
+            if self._style().get("image"):
+                values["margin"] = int(round(o["margin"] - (size - o["size"]) / 2 - (want.y() - centre.y()) / unit))
+            self.on_edit(values)
         elif self._mode == "scale":
             c = o["center"]
             before = math.hypot(press.x() - c.x(), press.y() - c.y()) or 1.0
