@@ -1141,7 +1141,9 @@ def fast_render(report, ffmpeg: str, project: Project, settings, width: int, hei
                 if mode == "A":
                     cmd += ["-hwaccel", "cuda", "-hwaccel_device", "gpu", "-hwaccel_output_format", "cuda"]
                 elif gpu:
-                    cmd += ["-hwaccel", "cuda"]
+                    # CUDA есть только у NVIDIA. На AMD и Intel её нет (нет nvcuda.dll), и способ B раньше всегда падал —
+                    # рендер уходил на процессор. Там FFmpeg сам выбирает, чем читать видео, а если нечем — читает процессором.
+                    cmd += ["-hwaccel", "cuda" if (on_card or "").endswith("_nvenc") else "auto"]
                 cmd += ["-ss", seek(clip, a), "-t", length, "-i", clip.path]
             n = len(segments) + (1 if cover else 0)
             if overlay:

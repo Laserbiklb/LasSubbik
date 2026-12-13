@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
+from . import humane
 from . import hotkeys, richtext
 from . import project as project_mod
 from . import shown as shown_version
@@ -332,7 +333,8 @@ class MainWindow(QMainWindow):
         self.transport.frameTimeChanged.connect(lambda _t: self._show_sam_prompt())
         self.timeline.hoverTime.connect(self.transport.preview)
         self.transport.playingChanged.connect(lambda on: self.play_btn.setIcon(self._play_icons[1 if on else 0]))
-        self.transport.error.connect(lambda text: self.statusBar().showMessage(f"Ошибка воспроизведения: {text}", 8000))
+        self.transport.error.connect(lambda text: self.statusBar().showMessage(
+            "Видео не проигрывается: " + humane.plain(text, "плеер не смог прочитать этот файл."), 8000))
 
         self._step_dir = 0
         self._hold_delay = QTimer(self)
@@ -2091,7 +2093,7 @@ class MainWindow(QMainWindow):
             self.settings.save()
         if release is None:
             if manual:
-                self.toast(f"Не получилось проверить обновления: {answer['error']}" if answer["error"]
+                self.toast("Не получилось проверить обновления. " + humane.plain(answer["error"]) if answer["error"]
                            else f"У вас последняя версия ({shown()}).")
             return
         self._update_found = release
@@ -2447,7 +2449,7 @@ class MainWindow(QMainWindow):
     def _get_addon(self, key: str) -> None:
         if key == "torch":
             self.downloads.run("Дополнение CUDA", torch_cuda.install_safe,
-                           on_done=lambda problem: (self.toast(f"Не скачалось: {problem[:200]}") if problem else
+                           on_done=lambda problem: (self.toast("Не скачалось. " + humane.plain(problem)) if problem else
                                                     self.toast("Готово: автосубтитры теперь считает видеокарта."),
                                                     self.models_box.refresh()))
         else:
@@ -3111,7 +3113,7 @@ class MainWindow(QMainWindow):
                              yes="Скачать", no="Считать процессором"):
                     def installed(problem: str) -> None:
                         if problem:
-                            self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — слежение посчитает процессор.")
+                            self.toast("Дополнение CUDA не скачалось — слежение посчитает процессор. " + humane.plain(problem))
                         self.models_box.refresh()
                     self.downloads.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed,
                                        then=("Запустить слежение", run))
@@ -3591,9 +3593,8 @@ class MainWindow(QMainWindow):
                                     "не занимало место. Умная заливка по-прежнему считается видеокартой через DirectML.\n\n"
                                     "Подробности — в файле lassubbik-gpu.log в папке программы.")
             return
-        QMessageBox.warning(self, APP_NAME, "Дополнение скачано, но видеокарта умную заливку не посчитала — "
-                            "она будет считаться процессором, как раньше.\n\n"
-                            f"Причина: {problem[:400]}\n\nПодробности — в файле lassubbik-gpu.log в папке программы.")
+        humane.message_box(self, APP_NAME, "Дополнение скачано, но видеокарта умную заливку не посчитала — "
+                           "она будет считаться процессором, как раньше.", problem)
 
     def _log_gpu_problem(self, problem: str) -> None:
         try:
@@ -3913,7 +3914,7 @@ class MainWindow(QMainWindow):
                          yes="Скачать", no="Считать процессором"):
                 def installed(problem: str) -> None:
                     if problem:
-                        self.toast(f"Дополнение CUDA не скачалось ({problem[:160]}) — автосубтитры посчитает процессор.")
+                        self.toast("Дополнение CUDA не скачалось — автосубтитры посчитает процессор. " + humane.plain(problem))
                     self.models_box.refresh()
 
                 self.downloads.run("Дополнение CUDA", torch_cuda.install_safe, on_done=installed,
@@ -4279,7 +4280,9 @@ class MainWindow(QMainWindow):
         if info.get("method"):
             how += f". Способ: {info['method'].lower()}"
         if info.get("gpu_note"):
-            how += f".\n\nВидеокарта не запустилась, поэтому кодировал процессор. Причина: {info['gpu_note']}"
+            how += (".\n\nВидеокарта не помогла, поэтому видео сжимал процессор — оно получилось таким же, только медленнее. "
+                    + humane.explain(info["gpu_note"], "Почему — программа не поняла: технические подробности под кнопкой "
+                                                       "«Show Details…»."))
         elif info.get("notes"):
             how += (".\n\nБолее быстрый способ не сработал. Подробности записаны в файл lassubbik-render.log "
                     "в папке программы — пришлите его, чтобы это можно было починить.")
@@ -4289,6 +4292,8 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(APP_NAME)
         box.setText(f"Видео готово: {os.path.basename(info['path'])}\n"
                     f"{info['width']}×{info['height']}, {info['fps']:g} кадр/с, {size:.1f} МБ. Кодировалось {how}.")
+        if info.get("gpu_note"):
+            box.setDetailedText(str(info["gpu_note"]))     # исходный текст ошибки — под кнопкой, для отчёта
         show = box.addButton("Показать в папке", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -4316,7 +4321,7 @@ class MainWindow(QMainWindow):
                 styled = read_ass(read_text(path), self.project.width or 1920, self.project.height or 1080)
             cues = [(s, e, t) for s, e, t, _st, _k in styled["cues"]] if styled else load_subs(path)
         except OSError as exc:
-            QMessageBox.warning(self, APP_NAME, f"Не удалось прочитать файл:\n{exc}")
+            humane.message_box(self, APP_NAME, "Не удалось прочитать файл.", exc)
             return
         if not cues:
             self.toast("В этом файле не нашлось реплик с таймингами.")
@@ -4424,14 +4429,15 @@ class MainWindow(QMainWindow):
         ok, why = libass.available()
         if not ok:
             if self.project.subs_mode == "ass":
-                QMessageBox.warning(self, APP_NAME, "Не загрузилась библиотека libass.\n\n" + why)
+                humane.message_box(self, APP_NAME, "Не загрузилась библиотека libass, которая рисует субтитры ASS.", why,
+                                   "Её файл повреждён или его не пропустил антивирус. Переустановите программу.")
                 return True
             self.toast("libass не загрузилась — файл .ass открыт в обычном режиме.")
             return False
         try:
             text = read_text(path)
         except OSError as exc:
-            QMessageBox.warning(self, APP_NAME, f"Не удалось прочитать файл:\n{exc}")
+            humane.message_box(self, APP_NAME, "Не удалось прочитать файл.", exc)
             return True
         on_top = False
         if self.project.subs:
@@ -4485,7 +4491,8 @@ class MainWindow(QMainWindow):
         if self.project.subs_mode != "ass":
             ok, why = libass.available()
             if not ok:
-                QMessageBox.warning(self, APP_NAME, "Режим ASS не включить: не загрузилась библиотека libass.\n\n" + why)
+                humane.message_box(self, APP_NAME, "Режим ASS не включить: не загрузилась библиотека libass.", why,
+                                   "Её файл повреждён или его не пропустил антивирус. Переустановите программу.")
                 return
             self._push_undo()
             ass_mode.to_ass(self.project)
@@ -4710,7 +4717,7 @@ class MainWindow(QMainWindow):
         try:
             ext, text = extract_subs(path, index)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, APP_NAME, f"Не удалось достать субтитры из видео:\n{exc}")
+            humane.message_box(self, APP_NAME, "Не удалось достать субтитры из видео.", exc)
             return
         folder = os.path.join(APP_DIR, "cache", "embedded")
         os.makedirs(folder, exist_ok=True)
@@ -4790,7 +4797,7 @@ class MainWindow(QMainWindow):
             self.project.load(path)
         except Exception as exc:  # noqa: BLE001
             self.project.restore(backup)
-            QMessageBox.warning(self, APP_NAME, f"Не удалось открыть проект:\n{exc}")
+            humane.message_box(self, APP_NAME, "Не удалось открыть проект.", exc)
             return
         self.undo_stack.clear()
         self.redo_stack.clear()
@@ -4946,7 +4953,7 @@ class MainWindow(QMainWindow):
             try:
                 self.project.save(path)
             except OSError as exc:
-                QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{exc}")
+                humane.message_box(self, APP_NAME, "Не удалось сохранить проект.", exc)
                 return False
         else:
             # окно делает только снимок (миллисекунды), а текст файла и запись на диск — в фоне (saver.py)
@@ -4971,8 +4978,8 @@ class MainWindow(QMainWindow):
             return False                         # автосохранение — служебное, о нём не шумим
         self.dirty = True
         self._refresh_ui()
-        QMessageBox.warning(self, APP_NAME, f"Не удалось сохранить проект:\n{error}\n\nПроект остался несохранённым — "
-                                            "сохраните его ещё раз, можно в другое место («Файл» → «Сохранить как…»).")
+        humane.message_box(self, APP_NAME, "Не удалось сохранить проект. Он остался несохранённым — сохраните его ещё раз, "
+                           "можно в другое место («Файл» → «Сохранить как…»).", error)
         return True
 
     def _flush_saves(self) -> bool:
@@ -5037,8 +5044,8 @@ class MainWindow(QMainWindow):
 
     def _task_failed(self, title: str, message: str) -> None:
         if self._away():                         # окно свёрнуто — об ошибке скажет и Windows
-            self._notify(f"{APP_NAME}: {title} — не получилось", message[:180], error=True)
-        QMessageBox.warning(self, APP_NAME, f"{title}: не получилось.\n\n{message}")
+            self._notify(f"{APP_NAME}: {title} — не получилось", humane.plain(message)[:180], error=True)
+        humane.message_box(self, APP_NAME, f"{title}: не получилось.", message)
 
     def closeEvent(self, e) -> None:
         if self.tasks.busy:

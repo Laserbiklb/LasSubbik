@@ -31,7 +31,11 @@ def _excepthook(exc_type, exc, tb) -> None:
     except OSError:
         pass
     if QApplication.instance():
-        QMessageBox.critical(None, APP_NAME, f"Произошла ошибка:\n{exc}\n\nПодробности записаны в файл:\n{LOG_PATH}")
+        try:
+            from .humane import message_box
+            message_box(None, APP_NAME, "В программе произошла ошибка. Работа не потеряна — можно продолжать.", text)
+        except Exception:  # noqa: BLE001 — само окно с ошибкой не должно ронять программу
+            QMessageBox.critical(None, APP_NAME, f"Произошла ошибка:\n{exc}\n\nПодробности записаны в файл:\n{LOG_PATH}")
 
 
 def main() -> int:
