@@ -3464,31 +3464,49 @@ class MainWindow(QMainWindow):
         self.wm_item.set_text(self.wm_item.text, self.project.watermark_style(self.transport.shown_t))
 
     def capture_cover(self) -> None:
-        """Берёт кадр, на котором стоит курсор воспроизведения, и делает его обложкой."""
-        t = self.transport.t
-        clip = self.project.top_clip_at(t)
-        if clip is None:
+        """Берёт кадр, на котором стоит курсор воспроизведения, и делает его обложкой — таким, каким он будет
+        в готовом видео: с субтитрами, масками, рисунками и картинками (тот же код, что у «Сохранить кадр»)."""
+        t = self.transport.shown_t
+        if self.project.top_clip_at(t) is None:
             self.toast("В этом месте таймлайна нет видео. Поставьте курсор на нужный кадр.")
             return
-        try:
-            reader = ClipReader(clip.path)
-            try:
-                frame = reader.frame_at(clip.src_in + (t - clip.start))
-                pixels = frame.to_ndarray(format="rgb24")
-            finally:
-                reader.close()
-            height, width = pixels.shape[:2]
-            image = QImage(pixels.tobytes(), width, height, width * 3, QImage.Format.Format_RGB888)
-            folder = os.path.join(APP_DIR, "cache", "covers")
-            os.makedirs(folder, exist_ok=True)
-            path = os.path.join(folder, f"cover_{Clip('', 0, 0, 1, 1).id}.png")
-            if not image.save(path, "PNG"):
-                raise OSError("не удалось записать файл")
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, APP_NAME, f"Не получилось взять кадр:\n{exc}")
+        if self.tasks.busy:
+            self.toast(f"Идёт «{self.tasks.title}». Кадр можно взять, когда она закончится.")
             return
-        self.extras.set_cover(path)
-        self.statusBar().showMessage("Кадр взят как обложка", 4000)
+        self.transport.pause()
+        folder = os.path.join(APP_DIR, "cache", "covers")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"cover_{Clip('', 0, 0, 1, 1).id}.png")
+
+        def done(out: str) -> None:
+            self.extras.set_cover(out)
+            self.statusBar().showMessage("Кадр с надписями взят как обложка", 4000)
+
+        self._render_still(t, path, "Обложка из кадра", done)
+
+    def _render_still(self, t: int, path: str, title: str, on_done) -> None:
+        """Один кадр в PNG — так, как он будет в готовом видео (нужен FFmpeg; умной заливке — нейросеть)."""
+        data = self.project.to_dict()
+        fps = self.project.fps or 30.0
+        width, height = output_size(self.project, 0)
+
+        def run() -> None:
+            from .still import save_frame
+            self.tasks.run(title, save_frame, find_ffmpeg(), data, t, width, height, fps, path, on_done=on_done)
+
+        def start() -> None:
+            smart = any(m.fill == "smart" and m.start <= t < m.end for m in self.project.masks)
+            if smart:                            # умную заливку в кадре дорисовывает нейросеть — как при рендере
+                self._with_models([LAMA], run, title)
+            else:
+                run()
+
+        if find_ffmpeg() is None:
+            if self._ask(f"Чтобы взять кадр таким, каким он будет в готовом видео, нужен FFmpeg "
+                         f"({fmt_size(FFMPEG_SIZE)}). Скачать его один раз?", yes="Скачать"):
+                self.downloads.run("FFmpeg", download_ffmpeg, then=(title, start))
+            return
+        start()
 
     # ---------- перенос, размер и поворот субтитра прямо на видео ----------
     def _sub_drag_start(self, item: SubtitleItem) -> None:
@@ -4695,28 +4713,7 @@ class MainWindow(QMainWindow):
             path += ".png"
         self.settings.frame_dir = os.path.dirname(path)
         self.settings.save()
-        data = self.project.to_dict()
-        fps = self.project.fps or 30.0
-        width, height = output_size(self.project, 0)
-
-        def run() -> None:
-            from .still import save_frame
-            self.tasks.run("Сохранение кадра", save_frame, find_ffmpeg(), data, t, width, height, fps, path,
-                           on_done=lambda out: self.toast(f"Кадр сохранён: {os.path.basename(out)}"))
-
-        def start() -> None:
-            smart = any(m.fill == "smart" and m.start <= t < m.end for m in self.project.masks)
-            if smart:                            # умную заливку в кадре дорисовывает нейросеть — как при рендере
-                self._with_models([LAMA], run, "Сохранить кадр")
-            else:
-                run()
-
-        if find_ffmpeg() is None:
-            if self._ask(f"Чтобы сохранить кадр таким, каким он будет в готовом видео, нужен FFmpeg "
-                         f"({fmt_size(FFMPEG_SIZE)}). Скачать его один раз?", yes="Скачать"):
-                self.downloads.run("FFmpeg", download_ffmpeg, then=("Сохранить кадр", start))
-            return
-        start()
+        self._render_still(t, path, "Сохранение кадра", lambda out: self.toast(f"Кадр сохранён: {os.path.basename(out)}"))
 
     def bundle_project(self) -> None:
         """Проект со всеми файлами, шрифтами и стилями — в один архив для другого компьютера."""

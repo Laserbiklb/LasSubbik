@@ -167,6 +167,7 @@ class ExtrasPanel(QWidget):
         row = QHBoxLayout()
         from_file = QPushButton("Картинка с компьютера…")
         from_frame = QPushButton("Взять текущий кадр")
+        from_frame.setToolTip("Кадр под курсором времени — таким, каким он будет в готовом видео: с субтитрами, масками и картинками")
         for btn in (from_file, from_frame):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             row.addWidget(btn)
