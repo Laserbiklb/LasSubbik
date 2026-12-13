@@ -304,7 +304,8 @@ def apply_smart_yuv(planes: list[np.ndarray], masks: list[tuple[Mask, list]], wi
 
 
 def preview_key(mask: Mask, box: list, t: int) -> tuple:
-    return (t, tuple(round(float(b), 4) for b in box), mask.shape, int(mask.feather), repr(mask.points))
+    return (t, tuple(round(float(b), 4) for b in box), mask.shape, int(mask.feather), repr(mask.points),
+            repr(getattr(mask, "mesh", None)))
 
 
 class SmartPreview(QObject):

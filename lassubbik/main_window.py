@@ -183,6 +183,7 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_press = lambda: (self.transport.pause(), self._push_undo())
         self.mask_layer.on_edit = self._mask_drag
         self.mask_layer.on_release = self._sub_drag_end
+        self.mask_layer.on_mesh = self._mask_mesh
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
         self.view.samPoint.connect(self._sam_point)
@@ -1540,6 +1541,13 @@ class MainWindow(QMainWindow):
                 act = fills.addAction(text, lambda k=key: self._set_mask_fill(target, k))
                 act.setCheckable(True)
                 act.setChecked(target.fill == key)
+            act = menu.addAction("Деформация — тянуть сетку")     # как у текста: сетка 4×4 точек
+            act.setCheckable(True)
+            act.setChecked(self.mask_layer.mesh_edit == target.id)
+            act.toggled.connect(lambda on, m=target: self._mask_mesh_toggle(m, on))
+            clear = menu.addAction("Убрать деформацию", lambda m=target: self._mask_mesh_clear(m))
+            clear.setEnabled(bool(target.mesh))
+            menu.addSeparator()
         if not (isinstance(target, Mask) and target.fill == "tracker"):
             self.timeline._attach_menu(menu, target)      # «К трекеру» / «За трекером»
         if isinstance(target, (Sub, Mask)):
@@ -2581,6 +2589,9 @@ class MainWindow(QMainWindow):
         if getattr(self.ass_layer, "persp_id", None):
             self.ass_layer.set_persp(None)
             left = True
+        if self.mask_layer.mesh_edit:            # сетка деформации маски
+            self.mask_layer.set_mesh_edit(None)
+            left = True
         return left
 
     def _deselect(self) -> None:
@@ -3166,6 +3177,27 @@ class MainWindow(QMainWindow):
             mask.set_box(t, box)
             self._update_masks()
 
+    def _mask_mesh(self, mask_id: str, mesh: list) -> None:
+        """Точку сетки деформации маски тянут мышью (ограничения уже наложены — см. masks.limit_mesh)."""
+        found = self.project.find(mask_id)
+        if found and isinstance(found[1], Mask):
+            found[1].mesh = mesh if any(mesh) else None
+            self._update_masks()
+            self.mask_layer.update()
+
+    def _mask_mesh_toggle(self, mask: Mask, on: bool) -> None:
+        self.mask_layer.set_mesh_edit(mask.id if on else None)
+        if on:
+            self.statusBar().showMessage("Тяните точки сетки — маска гнётся. Точки не выходят за рамку маски. "
+                                         "Enter или Esc — готово.", 6000)
+
+    def _mask_mesh_clear(self, mask: Mask) -> None:
+        if not mask.mesh:
+            return
+        self._push_undo()
+        mask.mesh = None
+        self._project_changed()
+
     def _minimap_thumb(self, frame=None) -> None:
         """Уменьшенный кадр для карты в углу окна просмотра."""
         frame = frame if frame is not None else self._video_frame
@@ -3361,7 +3393,7 @@ class MainWindow(QMainWindow):
         # размытие заново не считаем — иначе ползунки заметно отстают от мыши.
         state = (getattr(self, "_frame_serial", 0), on_video, selected, self.mask_layer.active, self.transport.playing,
                  tuple(sorted(self.project.masks_over(t))),            # какие маски подняты над надписями
-                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points),
+                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points), str(m.mesh),
                         self._smart_done.get(m.id, (None,))[0] if m.fill == "smart" else None) for m, box in active))
         if state == getattr(self, "_masks_state", None):
             return

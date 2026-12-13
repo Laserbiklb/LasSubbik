@@ -1,6 +1,8 @@
 """Маски: расчёт формы и заливки. Один и тот же код закрывает область и в окне просмотра, и при рендере."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QTransform
@@ -88,13 +90,17 @@ def quick_blur(a: np.ndarray, radius: int) -> np.ndarray:
 
 
 def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple | None = None) -> QPainterPath:
-    """Контур маски внутри прямоугольника rect; warp — углы перспективы в долях rect, poly — свой контур кадра."""
+    """Контур маски внутри прямоугольника rect; warp — углы перспективы в долях rect, poly — свой контур кадра.
+    Деформация сеткой (mask.mesh) гнёт контур внутри рамки, перспектива накладывается после неё."""
     if poly:
         path = QPainterPath()
         path.addPolygon(QPolygonF([QPointF(rect.left() + u * rect.width(), rect.top() + v * rect.height()) for u, v in poly]))
         path.closeSubpath()
     else:
         path = _plain_path(mask, rect)
+    mesh = getattr(mask, "mesh", None)
+    if mesh and any(mesh):
+        path = mesh_path(path, rect, mesh)
     if warp:
         square = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
         quad = QPolygonF([QPointF(rect.left() + warp[2 * i] * rect.width(), rect.top() + warp[2 * i + 1] * rect.height())
@@ -103,6 +109,87 @@ def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple 
         if QTransform.quadToQuad(square, quad, transform):
             path = transform.map(path)
     return path
+
+
+def mesh_grid(mesh) -> np.ndarray:
+    """16 точек сетки (4×4, по строкам) в долях рамки маски: ровное положение плюс сдвиги."""
+    m = np.asarray((list(mesh or []) + [0.0] * 32)[:32], dtype=np.float64).reshape(4, 4, 2)
+    base = np.stack(np.meshgrid(np.arange(4) / 3, np.arange(4) / 3), axis=-1)     # [строка, столбец] → (u, v)
+    return base + m
+
+
+def _bern(t: np.ndarray) -> np.ndarray:
+    s = 1 - t
+    return np.stack([s ** 3, 3 * s * s * t, 3 * s * t * t, t ** 3], axis=-1)
+
+
+def mesh_map(uv: np.ndarray, mesh) -> np.ndarray:
+    """Куда сетка переносит точки (u, v) в долях рамки — та же поверхность Безье, что у текста."""
+    ctrl = mesh_grid(mesh)
+    u, v = np.clip(uv[:, 0], 0.0, 1.0), np.clip(uv[:, 1], 0.0, 1.0)
+    return np.einsum("ni,nj,ijk->nk", _bern(v), _bern(u), ctrl)
+
+
+def mesh_path(path: QPainterPath, rect: QRectF, mesh) -> QPainterPath:
+    """Контур маски, согнутый сеткой. Прямые стороны (у прямоугольника всего четыре точки) сначала делятся
+    на короткие отрезки — иначе они бы не гнулись."""
+    w, h = rect.width(), rect.height()
+    if w <= 0 or h <= 0:
+        return path
+    step = max(w, h) / 64.0
+    out = QPainterPath()
+    out.setFillRule(path.fillRule())
+    for poly in path.toFillPolygons():
+        pts = [(p.x(), p.y()) for p in poly]
+        if len(pts) < 3:
+            continue
+        dense = []
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+            n = max(1, int(math.ceil(math.hypot(x1 - x0, y1 - y0) / step)))
+            for k in range(n):
+                dense.append((x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n))
+        uv = (np.asarray(dense, dtype=np.float64) - (rect.left(), rect.top())) / (w, h)
+        xy = mesh_map(uv, mesh) * (w, h) + (rect.left(), rect.top())
+        out.addPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in xy]))
+        out.closeSubpath()
+    return out
+
+
+def _net_ok(grid: np.ndarray, gap: float = 0.0015) -> bool:
+    """Сетка не вывернута: каждая из девяти клеток — выпуклый четырёхугольник, обойдённый в ту же сторону, что
+    и ровная сетка, и не сплющенный в полоску. Тогда лист нигде не складывается сам в себя."""
+    for i in range(3):
+        for j in range(3):
+            quad = (grid[i, j], grid[i, j + 1], grid[i + 1, j + 1], grid[i + 1, j])
+            for k in range(4):
+                a, b, c = quad[k], quad[(k + 1) % 4], quad[(k + 2) % 4]
+                if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < gap:
+                    return False
+    return True
+
+
+def limit_mesh(mesh: list, index: int, u: float, v: float) -> list:
+    """Точку index сетки ставят в (u, v) — в долях рамки. Ограничение, чтобы маска не сломалась: точка остаётся
+    внутри рамки, а клетки сетки — выпуклыми (лист не выворачивается и не складывается). Если точку тянут
+    дальше, она останавливается на последнем месте, где сетка ещё цела."""
+    grid = mesh_grid(mesh)
+    i, j = divmod(index, 4)
+    start = grid[i, j].copy()
+    goal = np.array([min(max(u, 0.0), 1.0), min(max(v, 0.0), 1.0)])
+    grid[i, j] = goal
+    if not _net_ok(grid):
+        lo, hi = 0.0, 1.0                     # ищем, докуда по пути к мыши сетка остаётся целой
+        for _ in range(18):
+            mid = (lo + hi) / 2
+            grid[i, j] = start + (goal - start) * mid
+            if _net_ok(grid):
+                lo = mid
+            else:
+                hi = mid
+        grid[i, j] = start + (goal - start) * lo
+    out = [float(x) for x in (list(mesh or []) + [0.0] * 32)[:32]]
+    out[2 * index], out[2 * index + 1] = round(float(grid[i, j, 0]) - j / 3, 5), round(float(grid[i, j, 1]) - i / 3, 5)
+    return out
 
 
 def _plain_path(mask: Mask, rect: QRectF) -> QPainterPath:
@@ -122,7 +209,9 @@ def shape_alpha(mask: Mask, w: int, h: int, feather: int, geo: tuple | None = No
     """Насколько маска закрывает каждый пиксель своей рамки w×h: 0 — не трогает, 1 — закрывает полностью.
 
     geo — своя форма маски на этом кадре (из рамки маски, см. geometry)."""
-    key = (mask.shape, tuple(round(v, 4) for p in mask.points for v in p), w, h, feather, geo)
+    mesh = getattr(mask, "mesh", None)
+    key = (mask.shape, tuple(round(v, 4) for p in mask.points for v in p), w, h, feather, geo,
+           tuple(round(float(v), 5) for v in mesh) if mesh and any(mesh) else None)
     warp, poly = geo if geo else (None, None)
     cached = _alpha_cache.get(key)
     if cached is not None:
@@ -261,7 +350,8 @@ def preview_patches(frame: np.ndarray | None, masks: list[tuple[Mask, list]]) ->
 def paint_color_mask(p, data: dict, width: float, height: float) -> QRectF:
     """Рисует маску с заливкой цветом как обычную картинку поверх кадра (для быстрого рендера)."""
     width, height = int(width), int(height)
-    mask = Mask(0, 1, shape=data["shape"], points=data["points"], color=data["color"], feather=data["feather"], box=data["box"])
+    mask = Mask(0, 1, shape=data["shape"], points=data["points"], color=data["color"], feather=data["feather"], box=data["box"],
+                mesh=data.get("mesh"))
     bw, bh, left, top, _x0, _y0, _x1, _y1 = _placement(data["box"], width, height, even=False)
     alpha = shape_alpha(mask, bw, bh, int(round(mask.feather * height / REF_HEIGHT)), geometry(data["box"]))
     c = qcolor(mask.color)
@@ -279,7 +369,7 @@ def paint_cut(p, data: dict, width: float, height: float) -> QRectF:
     надписей, поэтому в этом месте снова видно видео."""
     from PySide6.QtGui import QPainter
     width, height = int(width), int(height)
-    mask = Mask(0, 1, shape=data["shape"], points=data["points"], box=data["box"])
+    mask = Mask(0, 1, shape=data["shape"], points=data["points"], box=data["box"], mesh=data.get("mesh"))
     bw, bh, left, top, _x0, _y0, _x1, _y1 = _placement(data["box"], width, height, even=False)
     alpha = shape_alpha(mask, bw, bh, 0, geometry(data["box"]))
     rgba = np.zeros((bh, bw, 4), dtype=np.uint8)

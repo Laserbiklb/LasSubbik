@@ -4,10 +4,10 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsItem
 
-from .masks import poly_of, shape_path, warp_of
+from .masks import limit_mesh, mesh_grid, poly_of, shape_path, warp_of
 from .project import Mask, Project, box_from_corners, corners_of
 
 MIN_SIZE = 0.01     # наименьшая сторона маски в долях кадра
@@ -58,6 +58,8 @@ class MaskLayer(QGraphicsItem):
         self.active: list[tuple[Mask, list]] = []           # (маска, её рамка сейчас)
         self.selected: str | None = None
         self.on_select = self.on_press = self.on_edit = self.on_release = None   # задаёт главное окно
+        self.on_mesh = None                                 # главное окно: новая сетка деформации маски (id, сетка)
+        self.mesh_edit: str | None = None                   # маска, у которой открыта сетка деформации
         self._hover_id: str | None = None
         self._drag: dict | None = None
         self.setZValue(50)                                  # над видео, под субтитрами
@@ -81,6 +83,29 @@ class MaskLayer(QGraphicsItem):
         w, h = self._size()
         return [QPointF(x * w, y * h) for x, y in corners_of(box)]
 
+    def _warp_transform(self, box: list) -> QTransform:
+        """Из ровной рамки маски — в её перспективу (если углы не тянули — ничего не меняется)."""
+        rect = self._rect(box)
+        warp = warp_of(box)
+        out = QTransform()
+        if warp:
+            square = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
+            quad = QPolygonF([QPointF(rect.left() + warp[2 * i] * rect.width(), rect.top() + warp[2 * i + 1] * rect.height())
+                              for i in range(4)])
+            QTransform.quadToQuad(square, quad, out)
+        return out
+
+    def _mesh_pins(self, mask: Mask, box: list) -> list[QPointF]:
+        """16 точек сетки деформации маски на кадре."""
+        rect, warp = self._rect(box), self._warp_transform(box)
+        grid = mesh_grid(mask.mesh)
+        return [warp.map(QPointF(rect.left() + grid[i, j, 0] * rect.width(), rect.top() + grid[i, j, 1] * rect.height()))
+                for i in range(4) for j in range(4)]
+
+    def set_mesh_edit(self, mask_id: str | None) -> None:
+        self.mesh_edit = mask_id
+        self.update()
+
     def _grab(self) -> float:
         return self.project.height * 0.018
 
@@ -92,8 +117,11 @@ class MaskLayer(QGraphicsItem):
         path = QPainterPath()
         g = self._grab()
         path.setFillRule(Qt.FillRule.WindingFill)        # иначе место, где две маски лежат друг на друге, — «дыра» для мыши
-        for _mask, box in self.active:
+        for mask, box in self.active:
             path.addRect(self._rect(box).adjusted(-g, -g, g, g))
+            if mask.id == self.mesh_edit:
+                for pin in self._mesh_pins(mask, box):
+                    path.addRect(QRectF(pin.x() - g, pin.y() - g, 2 * g, 2 * g))
         return path
 
     def set_state(self, active: list[tuple[Mask, list]], patches: list[tuple[QImage, list]], selected: str | None) -> None:
@@ -135,6 +163,11 @@ class MaskLayer(QGraphicsItem):
             if self.project.is_locked(mask.id):        # маску на заблокированной дорожке мышь не трогает
                 continue
             rect = self._rect(box)
+            if mask.id == self.selected and mask.id == self.mesh_edit:     # открыта сетка: тянут её точки
+                for n, pin in enumerate(self._mesh_pins(mask, box)):
+                    if abs(pos.x() - pin.x()) <= g and abs(pos.y() - pin.y()) <= g:
+                        return mask, box, f"m{n}"
+                continue
             if mask.id == self.selected:
                 if warp_of(box):                        # у маски с перспективой ручки — сами углы, их тянут по одному
                     corners = {f"c{i}": p for i, p in enumerate(self._corners(box))}
@@ -192,6 +225,18 @@ class MaskLayer(QGraphicsItem):
                 pen.setDashOffset(0)
             painter.setPen(pen)
             painter.drawPath(path)
+            if chosen and mask.id == self.mesh_edit:  # сетка деформации: линии между точками и сами точки
+                pins = self._mesh_pins(mask, box)
+                painter.setPen(QPen(QColor(255, 255, 255, 170), 1.2 * unit))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                for i in range(4):
+                    painter.drawPolyline(QPolygonF(pins[4 * i:4 * i + 4]))
+                    painter.drawPolyline(QPolygonF(pins[i::4]))
+                painter.setPen(QPen(QColor("#1b1b20"), 1.2 * unit))
+                painter.setBrush(QColor("#ffb347"))
+                for pin in pins:
+                    painter.drawEllipse(pin, 6 * unit, 6 * unit)
+                continue
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
                 size = 7 * unit
@@ -242,6 +287,8 @@ class MaskLayer(QGraphicsItem):
                    "c2": Qt.CursorShape.CrossCursor, "c3": Qt.CursorShape.CrossCursor,
                    "tl": Qt.CursorShape.SizeFDiagCursor, "br": Qt.CursorShape.SizeFDiagCursor,
                    "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
+        if hit and hit[2].startswith("m"):
+            cursors[hit[2]] = Qt.CursorShape.CrossCursor
         self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
 
     def mousePressEvent(self, e) -> None:
@@ -274,6 +321,18 @@ class MaskLayer(QGraphicsItem):
             d["moved"] = True
             if self.on_press:
                 self.on_press()
+        if d["mode"].startswith("m"):                       # точка сетки деформации: куда её поставить в долях рамки
+            mask = next((m for m, _b in self.active if m.id == d["id"]), None)
+            inverse, ok = self._warp_transform(d["box"]).inverted()
+            if mask is None or not ok or not self.on_mesh:
+                return
+            spot = inverse.map(e.scenePos())
+            rect = self._rect(d["box"])
+            if rect.width() <= 0 or rect.height() <= 0:
+                return
+            u, v = (spot.x() - rect.left()) / rect.width(), (spot.y() - rect.top()) / rect.height()
+            self.on_mesh(d["id"], limit_mesh(mask.mesh, int(d["mode"][1:]), u, v))
+            return
         cx, cy, bw, bh = d["box"][:4]
         rest = d["box"][4:]                                  # углы перспективы — в долях рамки, при переносе не меняются
         if d["mode"] == "move":

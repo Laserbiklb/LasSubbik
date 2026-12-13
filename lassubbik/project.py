@@ -730,6 +730,10 @@ class Mask:
     num_base: str = ""
     off: bool = False                                     # маска скрыта галочкой: её нет ни в окне, ни в готовом видео
     tracker: bool = False                                 # галочка «Трекер»: маска и закрывает, и за ней ездят другие объекты
+    # деформация сеткой 4×4 (как у текста): сдвиги 16 точек от ровного положения — 32 числа в долях рамки маски.
+    # Одна форма на всю маску: она едет вместе с рамкой по ключам и при слежении. Точки не выходят за рамку
+    # и не заходят за соседние — лист не выворачивается. None — маска ровная
+    mesh: list | None = None
 
     @property
     def end(self) -> int:
@@ -1187,12 +1191,14 @@ class Project:
             if kind == "mask":
                 if color_masks is True or (over is not None and obj.id in over):
                     items.append(("", {"mask": {"shape": obj.shape, "points": obj.points, "color": obj.color,
-                                                "feather": obj.feather, "box": [round(v, 5) for v in self.mask_box(obj, t)]}}))
+                                                "feather": obj.feather, "box": [round(v, 5) for v in self.mask_box(obj, t)],
+                                                **({"mesh": obj.mesh} if obj.mesh else {})}}))
                     drawn = True
             elif kind == "cut":
                 if drawn:
                     items.append(("", {"cut": {"shape": obj.shape, "points": obj.points,
-                                               "box": [round(v, 5) for v in self.mask_box(obj, t)]}}))
+                                               "box": [round(v, 5) for v in self.mask_box(obj, t)],
+                                               **({"mesh": obj.mesh} if obj.mesh else {})}}))
             elif kind == "draw":
                 items.append(("", {"strokes": self.drawing_strokes(obj, t)}))
                 drawn = True
@@ -1631,6 +1637,7 @@ class Project:
             return right
         if isinstance(clip, Mask):
             right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, points=[list(p) for p in clip.points],
+                            mesh=list(clip.mesh) if clip.mesh else None,
                             box=clip.box_at(t), keys=[{**k, "t": k["t"] - left_len, "box": list(k["box"])} for k in clip.keys])
             clip.duration = left_len
             self.add_clip(ti, right)
