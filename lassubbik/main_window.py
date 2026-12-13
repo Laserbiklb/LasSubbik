@@ -1257,6 +1257,8 @@ class MainWindow(QMainWindow):
             item = self._sub_layer(i)
             if item.sub is not sub and item.persp_edit:      # слой достался другому объекту: режим перспективы не переносим
                 item._toggle_persp(False)
+            if item.sub is not sub and item.mesh_edit:       # и режим деформации тоже
+                item._toggle_mesh(False)
             item.sub = sub
             found = self.project.find(sub.id)              # слой — по порядку дорожек: верхняя дорожка выше
             if found:
@@ -1737,6 +1739,12 @@ class MainWindow(QMainWindow):
         act.toggled.connect(item._toggle_persp)
         clear = menu.addAction("Убрать перспективу", item._clear_persp)
         clear.setEnabled(bool(any(item._style().get("warp") or [])))
+        act = menu.addAction("Деформация — тянуть сетку")     # как «Деформация» в Photoshop: сетка 4×4 точек
+        act.setCheckable(True)
+        act.setChecked(item.mesh_edit)
+        act.toggled.connect(item._toggle_mesh)
+        clear = menu.addAction("Убрать деформацию", item._clear_mesh)
+        clear.setEnabled(bool(any(item._style().get("mesh") or [])))
         menu.addSeparator()
 
     def _persp_clear_selected(self) -> None:
@@ -2522,6 +2530,8 @@ class MainWindow(QMainWindow):
         for item in self.sub_items + [self.wm_item]:      # режим перспективы (ручки на углах) тоже снимается
             if item.persp_edit:
                 item._toggle_persp(False)
+            if item.mesh_edit:
+                item._toggle_mesh(False)
         if getattr(self.ass_layer, "persp_id", None):
             self.ass_layer.set_persp(None)
         if self.timeline.selected is not None or self.timeline.multi:
@@ -3414,7 +3424,7 @@ class MainWindow(QMainWindow):
             values = rest
         if sub is not None and sub.style is None:
             sub = self._split_twin(sub)
-        if sub is not None and sub.style is None and "warp" in values:     # перспектива — у одного текста, а не у всех
+        if sub is not None and sub.style is None and ("warp" in values or "mesh" in values):     # перспектива и деформация — у одного текста, а не у всех
             sub.style = dict(self.project.style)
         target = sub.style if sub is not None and sub.style is not None else self.project.style
         target.update(values)

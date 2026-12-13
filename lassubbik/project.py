@@ -146,8 +146,9 @@ class Sub:
         for name in a.keys() | b.keys():                # оформление, записанное в ключи: цвета, толщины, переключатели
             if name in EXTRA_PROPS:
                 out[name] = _between(a.get(name, b.get(name)), b.get(name, a.get(name)), k)
-        if "warp" in a and "warp" in b:                 # перспектива (углы текста) тоже плавно переходит между ключами
-            out["warp"] = [round(x + (y - x) * k, 2) for x, y in zip(a["warp"], b["warp"])]
+        for name in LIST_PROPS:                         # перспектива и деформация тоже плавно переходят между ключами
+            if name in a and name in b:
+                out[name] = [round(x + (y - x) * k, 2) for x, y in zip(a[name], b[name])]
         return out
 
     def key_near(self, t: int, tolerance: float | None = None) -> dict | None:
@@ -177,14 +178,15 @@ class Sub:
                 else:                                   # цвет или переключатель «сдвинуть» нельзя — он становится общим
                     for key in self.keys:
                         key[name] = value
-        if "warp" in values:
-            start = list(base.get("warp") or [0.0] * 8)
-            for key in self.keys:
-                key.setdefault("warp", list(start))
-            was = now.get("warp") or start
-            delta = [float(v) - float(w) for v, w in zip(values["warp"], was)]
-            for key in self.keys:
-                key["warp"] = [round(float(v) + d, 2) for v, d in zip(key["warp"], delta)]
+        for name, size in LIST_PROPS.items():
+            if name in values:
+                start = list(base.get(name) or [0.0] * size)
+                for key in self.keys:
+                    key.setdefault(name, list(start))
+                was = now.get(name) or start
+                delta = [float(v) - float(w) for v, w in zip(values[name], was)]
+                for key in self.keys:
+                    key[name] = [round(float(v) + d, 2) for v, d in zip(key[name], delta)]
 
     def set_key(self, t: int, base: dict, values: dict | None = None) -> dict:
         """Ставит (или правит) ключ в момент t. base — стиль субтитра, из него берётся то, чего в ключах ещё нет.
@@ -206,11 +208,12 @@ class Sub:
                     for k in self.keys:                 # свойство раньше не анимировалось: у остальных ключей — как было
                         k.setdefault(name, base.get(name, DEFAULT_STYLE[name]))
                     key[name] = v
-            if "warp" in values:
-                if any("warp" not in k for k in self.keys):     # перспектива раньше не анимировалась: у всех ключей база
-                    for k in self.keys:
-                        k.setdefault("warp", list(base.get("warp") or [0.0] * 8))
-                key["warp"] = [round(float(v), 2) for v in values["warp"]]
+            for name, size in LIST_PROPS.items():
+                if name in values:
+                    if any(name not in k for k in self.keys):   # раньше не анимировалось: у всех ключей — как было
+                        for k in self.keys:
+                            k.setdefault(name, list(base.get(name) or [0.0] * size))
+                    key[name] = [round(float(v), 2) for v in values[name]]
         return key
 
     def base_part(self, t: int, values: dict) -> dict:
@@ -247,6 +250,8 @@ def _between(a, b, k: float):
 
 
 KEY_PROPS = ("offset_x", "margin", "size", "rotation", "opacity")
+# свойства-списки чисел, которые между ключами переходят плавно: перспектива (4 угла) и деформация (сетка 4×4 точек)
+LIST_PROPS = {"warp": 8, "mesh": 32}
 RECORD = False          # кнопка «Запись ключей»: включена — правка на кадре без ключа ставит новый ключ
 
 
@@ -343,7 +348,7 @@ def blend_used(data) -> bool:
     return False
 
 
-_NO_BLEND = frozenset(("points", "box", "strokes", "warp", "hint", "markers", "prompt"))
+_NO_BLEND = frozenset(("points", "box", "strokes", "warp", "mesh", "hint", "markers", "prompt"))
 
 
 BLENDS = {"normal": "Обычное", "multiply": "Умножение", "overlay": "Перекрытие", "soft_light": "Мягкий свет",

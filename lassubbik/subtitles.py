@@ -625,6 +625,138 @@ def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
     return t if QTransform.quadToQuad(src, warp_quad(rect, warp, scale), t) else None
 
 
+# ---------- деформация сеткой (как «Деформация» в Photoshop) ----------
+# Надпись или картинка лежит на «резиновом листе». Лист задают 16 точек — сетка 4×4: углы, по две точки на каждой
+# стороне и четыре внутри. В стиле хранятся сдвиги этих точек от ровного положения (32 числа, в единицах кадра 1080).
+
+def has_mesh(style: dict) -> bool:
+    mesh = style.get("mesh")
+    return bool(mesh) and any(mesh)
+
+
+def mesh_points(rect: QRectF, mesh, scale: float) -> list[QPointF]:
+    """16 точек сетки (по строкам, слева направо, сверху вниз) в координатах кадра."""
+    m = list(mesh or []) + [0.0] * 32
+    return [QPointF(rect.left() + rect.width() * j / 3 + m[2 * (4 * i + j)] * scale,
+                    rect.top() + rect.height() * i / 3 + m[2 * (4 * i + j) + 1] * scale)
+            for i in range(4) for j in range(4)]
+
+
+def _bern(t: float) -> tuple[float, float, float, float]:
+    s = 1 - t
+    return s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t
+
+
+def mesh_at(points: list[QPointF], u: float, v: float) -> QPointF:
+    """Куда лист переносит точку с долями (u, v) — бикубическая поверхность Безье, как в Photoshop."""
+    bu, bv = _bern(u), _bern(v)
+    x = y = 0.0
+    for i in range(4):
+        for j in range(4):
+            k = bv[i] * bu[j]
+            x += k * points[4 * i + j].x()
+            y += k * points[4 * i + j].y()
+    return QPointF(x, y)
+
+
+def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, points: list[QPointF]) -> None:
+    """Выводит картинку (она занимает target) через деформацию. bounds — прямоугольник, по углам которого стоит
+    ровная сетка. Картинка режется на мелкие клетки, каждая кладётся в свой четырёхугольник."""
+    if bounds.width() < 1 or bounds.height() < 1 or image.isNull():
+        return
+    nx = max(4, min(48, int(math.ceil(target.width() / 28))))
+    ny = max(4, min(32, int(math.ceil(target.height() / 28))))
+    kx, ky = image.width() / target.width(), image.height() / target.height()
+    xs = [target.left() + target.width() * a / nx for a in range(nx + 1)]
+    ys = [target.top() + target.height() * b / ny for b in range(ny + 1)]
+    def spot(x: float, y: float) -> QPointF:
+        # поля картинки (обводка, тень) выходят за рамку сетки: там лист не гнём дальше, а продолжаем ровно от края —
+        # иначе кубическая поверхность за своими пределами «улетает», и поля растягивает на полкадра
+        u, v = (x - bounds.left()) / bounds.width(), (y - bounds.top()) / bounds.height()
+        uc, vc = max(0.0, min(1.0, u)), max(0.0, min(1.0, v))
+        at = mesh_at(points, uc, vc)
+        return QPointF(at.x() + (u - uc) * bounds.width(), at.y() + (v - vc) * bounds.height())
+    # границы клеток проходят и по краям рамки, чтобы поля и сама надпись не попадали в одну клетку
+    xs = sorted(set(xs) | {max(target.left(), min(target.right(), bounds.left())), max(target.left(), min(target.right(), bounds.right()))})
+    ys = sorted(set(ys) | {max(target.top(), min(target.bottom(), bounds.top())), max(target.top(), min(target.bottom(), bounds.bottom()))})
+    nx, ny = len(xs) - 1, len(ys) - 1
+    grid = [[spot(x, y) for x in xs] for y in ys]
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    lap = 0.6 / max(1e-6, min(kx, ky))           # клетки чуть внахлёст — иначе между ними видны волосяные щели
+    for b in range(ny):
+        for a in range(nx):
+            cell = QRectF(xs[a], ys[b], xs[a + 1] - xs[a], ys[b + 1] - ys[b])
+            if cell.width() < 1e-6 or cell.height() < 1e-6:
+                continue
+            dst = [grid[b][a], grid[b][a + 1], grid[b + 1][a + 1], grid[b + 1][a]]
+            wide = cell.adjusted(-lap, -lap, lap, lap).intersected(target)
+            src = QRectF((wide.left() - target.left()) * kx, (wide.top() - target.top()) * ky, wide.width() * kx, wide.height() * ky)
+            turns = [(dst[(k + 1) % 4].x() - dst[k].x()) * (dst[(k + 2) % 4].y() - dst[(k + 1) % 4].y())
+                     - (dst[(k + 1) % 4].y() - dst[k].y()) * (dst[(k + 2) % 4].x() - dst[(k + 1) % 4].x()) for k in range(4)]
+            t = QTransform()
+            if min(turns) > 1e-6 and QTransform.quadToQuad(QPolygonF(cell), QPolygonF(dst), t):
+                p.save()                         # обычная клетка: выпуклый четырёхугольник — одним куском
+                p.setTransform(t, True)
+                p.drawImage(wide, image, src)
+                p.restore()
+                continue
+            # клетку вывернуло или сложило (точку утащили далеко): четырёхугольником её не положить — на нём появился бы
+            # «горизонт» и полоса через весь кадр. Кладём двумя треугольниками, каждый простым сдвигом и наклоном.
+            corners = [cell.topLeft(), cell.topRight(), cell.bottomRight(), cell.bottomLeft()]
+            for i0, i1, i2 in ((0, 1, 2), (0, 2, 3)):
+                s0, s1, s2, d0, d1, d2 = corners[i0], corners[i1], corners[i2], dst[i0], dst[i1], dst[i2]
+                ax, ay, bx, by = s1.x() - s0.x(), s1.y() - s0.y(), s2.x() - s0.x(), s2.y() - s0.y()
+                det = ax * by - ay * bx
+                if abs(det) < 1e-9:
+                    continue
+                ux, uy, vx, vy = d1.x() - d0.x(), d1.y() - d0.y(), d2.x() - d0.x(), d2.y() - d0.y()
+                m11, m21 = (ux * by - vx * ay) / det, (vx * ax - ux * bx) / det
+                m12, m22 = (uy * by - vy * ay) / det, (vy * ax - uy * bx) / det
+                tri = QTransform(m11, m12, m21, m22, d0.x() - m11 * s0.x() - m21 * s0.y(), d0.y() - m12 * s0.x() - m22 * s0.y())
+                clip = QPainterPath()
+                clip.addPolygon(QPolygonF([s0, s1, s2, s0]))
+                p.save()
+                p.setTransform(tri, True)
+                p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+                p.drawImage(wide, image, src)
+                p.restore()
+    p.restore()
+
+
+def _draw_mesh_subtitle(p: QPainter, text: str, style: dict, width: float, height: float) -> QRectF:
+    """Надпись или картинка с деформацией: рисуется ровной в картинку, картинка выводится через сетку, а поверх —
+    всё остальное, что двигает надпись (перспектива, растяжение, поворот, анимация)."""
+    flat = {k: v for k, v in style.items() if k not in PaintCache.LATER}
+    placed = _layout(text, flat, width, height)
+    ink = ink_rect(text, flat, width, height)
+    if placed is None or ink is None:
+        return QRectF()
+    bounds, scale = placed[-1], height / REF_HEIGHT
+    device = p.device()
+    zoom = abs(p.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
+    sharp = max(0.1, min(2.0, zoom * 1.3))
+    iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
+    if iw * ih > 36_000_000:
+        sharp = sharp * math.sqrt(36_000_000 / (iw * ih))
+        iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
+    image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    q = QPainter(image)
+    q.scale(sharp, sharp)
+    q.translate(-ink.left(), -ink.top())
+    draw_subtitle(q, text, {**flat, "opacity": 100, "blend": "normal"}, width, height)
+    q.end()
+    p.save()
+    _place(p, style, bounds, scale)
+    if blend_of(style) != "normal":
+        p.setCompositionMode(COMPOSITION[blend_of(style)])
+    p.setOpacity(p.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
+    draw_meshed(p, image, QRectF(ink.left(), ink.top(), iw / sharp, ih / sharp), bounds, mesh_points(bounds, style["mesh"], scale))
+    p.restore()
+    return bounds
+
+
 COMPOSITION = {"multiply": QPainter.CompositionMode.CompositionMode_Multiply,
                "overlay": QPainter.CompositionMode.CompositionMode_Overlay,
                "soft_light": QPainter.CompositionMode.CompositionMode_SoftLight,
@@ -784,7 +916,7 @@ class PaintCache:
         self.items: dict = {}
 
     # что не входит в «ровную» картинку надписи с перспективой: это накладывается потом, при выводе
-    LATER = ("warp", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim")
+    LATER = ("warp", "mesh", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim")
 
     def _draw_warped(self, painter: QPainter, text: str, style: dict, width: float, height: float, zoom: float) -> QRectF:
         """Надпись с перспективой (своей или от трекера). Раньше она при каждой перерисовке окна рисовалась заново,
@@ -820,7 +952,7 @@ class PaintCache:
         # надпись в этот момент стоит ровно (ни перспективы, ни поворота, ни растяжения): картинка нужна точно
         # в размер экрана и ляжет по его точкам — иначе буквы слегка размылись бы
         level = (post is None and warp is None and (sx, sy) == (1.0, 1.0) and float(style.get("_scale", 1) or 1) == 1
-                 and not style.get("rotation", 0) and not style.get("_rot", 0))
+                 and not style.get("rotation", 0) and not style.get("_rot", 0) and not has_mesh(style))
         if level:
             need = zoom
         if entry is not None and (entry[2] != zoom if level else not (need * 0.78 <= entry[2] <= need * 2.2)):
@@ -867,7 +999,10 @@ class PaintCache:
             if kx > 0 and ky > 0 and not t.m12() and not t.m21():
                 px, py = round(target.left() * kx + t.dx() * ratio), round(target.top() * ky + t.dy() * ratio)
                 target.moveTo((px - t.dx() * ratio) / kx, (py - t.dy() * ratio) / ky)
-        painter.drawImage(target, image)
+        if has_mesh(style):                      # деформация: готовая картинка выводится через сетку
+            draw_meshed(painter, image, target, bounds, mesh_points(bounds, style["mesh"], scale))
+        else:
+            painter.drawImage(target, image)
         painter.restore()
         return bounds
 
@@ -878,7 +1013,7 @@ class PaintCache:
         fixed = extra is not None                           # рисунок от руки: место задано самими штрихами
         # перспектива, а ещё любой кадр анимации или движения по ключам: надпись двигается, вертится, растёт и
         # гаснет каждый кадр — рисовать её заново незачем, достаточно по-новому положить готовую картинку
-        if not fixed and (style.get("_post") or style.get("_anim") or any(style.get("warp") or ())):
+        if not fixed and (style.get("_post") or style.get("_anim") or any(style.get("warp") or ()) or has_mesh(style)):
             if style.get("image") or float(style.get("wear", 0) or 0) > 0 or not text.strip():
                 return draw_subtitle(painter, text, style, width, height)     # картинка и потёртость — по-старому
             return self._draw_warped(painter, text, style, width, height, zoom)
@@ -1062,6 +1197,8 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         bounds = draw_subtitle(p, text, {k: v for k, v in style.items() if k != "_post"}, width, height)
         p.restore()
         return bounds
+    if has_mesh(style):                  # деформация сеткой
+        return _draw_mesh_subtitle(p, text, style, width, height)
     opacity = max(0, min(100, style.get("opacity", 100)))
     wear, blend = float(style.get("wear", 0) or 0), blend_of(style)
     soft = float(style.get("_blur", 0) or 0)          # анимация «Размытие»
@@ -1393,6 +1530,28 @@ class SubtitleItem(QGraphicsItem):
         return inverse.map(pos) if ok else pos
 
     persp_edit = False                  # режим перспективы: вместо рамки — четыре угла, их тянут по одному
+    mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
+
+    def _mesh_pins(self) -> list[QPointF]:
+        """16 точек сетки деформации в тех же координатах, что и углы перспективы."""
+        warp = self._warp()
+        return [warp.map(q) for q in mesh_points(self.text_rect, self._style().get("mesh"), self._unit())]
+
+    def _toggle_mesh(self, on: bool) -> None:
+        self.mesh_edit = on
+        if on:
+            self.persp_edit = False
+        self.prepareGeometryChange()
+        self.update()
+
+    def _clear_mesh(self) -> None:
+        if self.on_press:
+            self.on_press()
+        self.on_edit({"mesh": [0.0] * 32})
+        if self.on_release:
+            self.on_release()
+        self.prepareGeometryChange()
+        self.update()
 
     def _hit(self, pos: QPointF) -> str | None:
         """Что под мышью: угол (размер или перспектива), кружок (поворот) или сам текст (перенос)."""
@@ -1400,6 +1559,13 @@ class SubtitleItem(QGraphicsItem):
             return None
         local = self._local(pos)
         frame, grab = self._frame(), 16 * self._unit()
+        if self.mesh_edit:
+            pins = self._mesh_pins()
+            near = min(range(16), key=lambda i: abs(local.x() - pins[i].x()) + abs(local.y() - pins[i].y()))
+            if abs(local.x() - pins[near].x()) <= grab and abs(local.y() - pins[near].y()) <= grab:
+                return f"g{near}"
+            hull = QPolygonF(pins).boundingRect().united(self._warp().map(QPolygonF(frame)).boundingRect())
+            return "move" if hull.contains(local) else None
         if self.persp_edit:
             for i, pin in enumerate(self._pins()):
                 if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
@@ -1439,8 +1605,10 @@ class SubtitleItem(QGraphicsItem):
             frame, knob = self._frame(), self._knob()
             quad = self._warp().map(QPolygonF(frame))
             path.addPolygon(quad)
-            for corner in list(quad) + self._pins():
+            for corner in list(quad) + self._pins() + (self._mesh_pins() if self.mesh_edit else []):
                 path.addRect(QRectF(corner.x() - grab, corner.y() - grab, grab * 2, grab * 2))
+            if self.mesh_edit:
+                path.addRect(QPolygonF(self._mesh_pins()).boundingRect())
             if not self.persp_edit:
                 # кружок поворота и дорожка к нему от верхнего края. Край берём там, где он под кружком, а не
                 # самый верх рамки: при перспективе один угол задран, и между рамкой и кружком оставалась дыра —
@@ -1461,6 +1629,7 @@ class SubtitleItem(QGraphicsItem):
             self.text_rect = QRectF()
         if not text:
             self.persp_edit = False
+            self.mesh_edit = False
         self.update()
 
     def _pose_settled(self) -> None:
@@ -1507,7 +1676,7 @@ class SubtitleItem(QGraphicsItem):
         if rect != self.text_rect:
             self.prepareGeometryChange()
             self.text_rect = rect
-        if rect.isEmpty() or not (self._hover or self._mode or self.persp_edit):
+        if rect.isEmpty() or not (self._hover or self._mode or self.persp_edit or self.mesh_edit):
             return
         unit = self._unit()
         painter.save()
@@ -1516,6 +1685,26 @@ class SubtitleItem(QGraphicsItem):
         frame, knob = self._frame(), self._knob()
         quad = self._warp().map(QPolygonF(frame))
         size = 7 * unit
+        if self.mesh_edit:                      # деформация: сетка 3×3 клетки и её точки — углы квадратами, остальные кружками
+            pts = mesh_points(self.text_rect, self._style().get("mesh"), unit)
+            warp = self._warp()
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for k in range(4):
+                for along in (True, False):
+                    line = QPolygonF([warp.map(mesh_at(pts, n / 24, k / 3) if along else mesh_at(pts, k / 3, n / 24)) for n in range(25)])
+                    painter.setPen(QPen(QColor(0, 0, 0, 140), 3 * unit))
+                    painter.drawPolyline(line)
+                    painter.setPen(QPen(QColor("#6fe3e1"), 1.4 * unit))
+                    painter.drawPolyline(line)
+            painter.setPen(QPen(QColor("#1b1b20"), 1.5 * unit))
+            painter.setBrush(QColor("#6fe3e1"))
+            for i, pin in enumerate(self._mesh_pins()):
+                if i in (0, 3, 12, 15):
+                    painter.drawRect(QRectF(pin.x() - size, pin.y() - size, size * 2, size * 2))
+                else:
+                    painter.drawEllipse(pin, size * 0.9, size * 0.9)
+            painter.restore()
+            return
         if self.persp_edit:                     # перспектива: тонкая рамка и круглые оранжевые ручки на углах текста
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit, Qt.PenStyle.DashLine))
@@ -1611,10 +1800,13 @@ class SubtitleItem(QGraphicsItem):
                 self._mode = f"w{corner}"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
+        if self._mode.startswith("g"):                  # точка сетки деформации — так же
+            self._grab = self._mesh_pins()[int(self._mode[1:])] - self._local(e.pos())
         style = self._style()
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
                       "rotation": style.get("rotation", 0), "center": self.text_rect.center(),
                       "warp": list(style.get("warp") or [0.0] * 8),
+                      "mesh": (list(style.get("mesh") or []) + [0.0] * 32)[:32],
                       "scale_x": float(style.get("scale_x", 100) or 100), "scale_y": float(style.get("scale_y", 100) or 100),
                       "anchor": QPointF(self.text_rect.center().x(), self.text_rect.bottom()),
                       "height": self.text_rect.height()}
@@ -1649,6 +1841,23 @@ class SubtitleItem(QGraphicsItem):
             else:
                 warp[2 * i], warp[2 * i + 1] = x, y
             self.on_edit({"warp": warp})
+        elif self._mode.startswith("g"):        # точка сетки деформации идёт за мышью
+            i = int(self._mode[1:])
+            local = self._local(e.scenePos()) + self._grab
+            inverse, ok = self._warp().inverted()
+            spot = inverse.map(local) if ok else local             # туда, где сетка до перспективы
+            rect, row, col = self.text_rect, i // 4, i % 4
+            base = QPointF(rect.left() + rect.width() * col / 3, rect.top() + rect.height() * row / 3)
+            mesh = list(o["mesh"])
+            dx = round((spot.x() - base.x()) / unit, 2) - mesh[2 * i]
+            dy = round((spot.y() - base.y()) / unit, 2) - mesh[2 * i + 1]
+            moved = [i]
+            if row in (0, 3) and col in (0, 3):     # угол тянет за собой свои усики и ближнюю внутреннюю точку, как в Photoshop
+                r2, c2 = (1 if row == 0 else 2), (1 if col == 0 else 2)
+                moved += [4 * row + c2, 4 * r2 + col, 4 * r2 + c2]
+            for j in moved:
+                mesh[2 * j], mesh[2 * j + 1] = round(mesh[2 * j] + dx, 2), round(mesh[2 * j + 1] + dy, 2)
+            self.on_edit({"mesh": mesh})
         elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
             self._stretch_drag(int(self._mode[1]), e.scenePos())
         elif self._mode == "move":
