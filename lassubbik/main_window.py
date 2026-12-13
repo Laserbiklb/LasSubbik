@@ -3393,7 +3393,7 @@ class MainWindow(QMainWindow):
         # размытие заново не считаем — иначе ползунки заметно отстают от мыши.
         state = (getattr(self, "_frame_serial", 0), on_video, selected, self.mask_layer.active, self.transport.playing,
                  tuple(sorted(self.project.masks_over(t))),            # какие маски подняты над надписями
-                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points), str(m.mesh),
+                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points), str(m.mesh), m.hides,
                         self._smart_done.get(m.id, (None,))[0] if m.fill == "smart" else None) for m, box in active))
         if state == getattr(self, "_masks_state", None):
             return

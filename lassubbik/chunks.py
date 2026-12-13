@@ -135,7 +135,8 @@ def _key(window: dict, settings, files: dict) -> str:
     for track in stamp["tracks"]:
         clips = []
         for clip in track["clips"]:
-            light = {k: v for k, v in clip.items() if k != "id" and not (k == "mesh" and v is None)}   # маски без деформации — как раньше
+            light = {k: v for k, v in clip.items() if k != "id" and not (k == "mesh" and v is None)
+                     and not (k == "hides" and v is True)}   # маски без деформации и с обычным трекером — как раньше
             if light.get("path"):
                 light["path"] = _file_stamp(light["path"], files)
             keys = light.get("keys")

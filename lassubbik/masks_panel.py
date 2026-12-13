@@ -295,10 +295,16 @@ class MasksPanel(QWidget):
         smart_col.addWidget(self.smart_hint)
         smart_col.addWidget(self.gpu_box)
         grid.addWidget(self.smart_area, 2, 0, 1, 3)
-        self.tracker_hint = QLabel("Ничего не закрывает — только ведёт за собой то, что к ней прицеплено (шаг 3).")
+        self.tracker_hint = QLabel("Видео не закрывает — ведёт за собой то, что к ней прицеплено (шаг 3).")
         self.tracker_hint.setObjectName("progressDetail")
         self.tracker_hint.setWordWrap(True)
         grid.addWidget(self.tracker_hint, 3, 0, 1, 3)
+        self.hides_box = QCheckBox("Прячет текст, маски и рисунки, которые на дорожках ниже")
+        self.hides_box.setToolTip("Включено — то, что лежит на дорожках под трекером, в его области не видно "
+                                  "(текст «уходит за» предмет).\nВыключено — трекер ничего не прячет, только ведёт "
+                                  "прицепленное за собой.")
+        self.hides_box.toggled.connect(lambda on: self._set("hides", bool(on)))
+        grid.addWidget(self.hides_box, 5, 0, 1, 3)
         self.feather_label = QLabel("Мягкий край")
         self.feather_label.setFixedWidth(104)
         self.feather_label.setToolTip("Насколько плавно маска переходит в картинку по краю")
@@ -748,6 +754,8 @@ class MasksPanel(QWidget):
             blur, tracker = mask.fill == "blur", mask.fill == "tracker"
             self.smart_area.setVisible(mask.fill == "smart")
             self.tracker_hint.setVisible(tracker)
+            self.hides_box.setVisible(tracker)
+            self.hides_box.setChecked(bool(mask.hides))
             for widget in (self.feather, self.feather_bar, self.feather_label):
                 widget.setVisible(not tracker)
             self.gpu_box.setVisible(mask.fill == "smart" and self.gpu_offer())

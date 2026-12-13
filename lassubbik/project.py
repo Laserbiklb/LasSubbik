@@ -734,6 +734,7 @@ class Mask:
     # Одна форма на всю маску: она едет вместе с рамкой по ключам и при слежении. Точки не выходят за рамку
     # и не заходят за соседние — лист не выворачивается. None — маска ровная
     mesh: list | None = None
+    hides: bool = True                                    # трекер прячет то, что на дорожках под ним (текст, маски, рисунки)
 
     @property
     def end(self) -> int:
@@ -742,6 +743,12 @@ class Mask:
     @property
     def base_name(self) -> str:
         return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка", "tracker": "⌖ Трекер"}.get(self.fill, self.fill)
+
+    @property
+    def cuts(self) -> bool:
+        """Прячет ли маска то, что лежит на дорожках под ней: размытие и умная заливка — всегда (там видно
+        размытое или зачищенное видео), трекер — если у него включено «Прячет то, что под ним»."""
+        return (self.fill == "tracker" and self.hides) or (self.fill in ("blur", "smart") and not self.off)
 
     @property
     def is_tracker(self) -> bool:
@@ -1143,7 +1150,7 @@ class Project:
                 if not (clip.start <= t < clip.end):
                     continue
                 if track.kind == "masks":
-                    if clip.fill == "tracker" or (clip.fill in ("blur", "smart") and not clip.off):
+                    if clip.cuts:
                         # трекер, размытие и умная заливка над надписями прячут их в своей области: там видно
                         # видео (размытое или зачищенное), как будто надписи не было
                         out.append(("cut", clip, ti))
@@ -1163,7 +1170,7 @@ class Project:
         этой дорожки не видны."""
         return [m for i, track in enumerate(self.tracks[:ti]) if track.kind == "masks" and not track.hidden
                 for m in track.clips if m.start <= t < m.end
-                and (m.fill == "tracker" or (m.fill in ("blur", "smart") and not m.off))]
+                and m.cuts]
 
     def masks_over(self, t: int) -> set:
         """id масок с заливкой цветом, под которыми в момент t лежит надпись, картинка или рисунок: такие маски
