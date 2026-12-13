@@ -4,12 +4,12 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider, QSpinBox,
+    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
 from .icons import icon
-from .widgets import SlideGroup, JumpSlider, Segmented, panel_header, plural, seg_box, tween_height
+from .widgets import SlideGroup, JumpSlider, Segmented, panel_header, plural, seg_box
 from .color_picker import ColorButton
 from .project import EASINGS, Mask, Project, fmt_time, full_box, segment_key
 from .settings import Settings
@@ -25,6 +25,13 @@ TRACK_HINTS = {
              "«Точки»: щёлкните по объекту, Ctrl+щелчок по лишнему, и «Проверить на кадре». Один раз скачивается модель (~160 МБ). "
              "На процессоре — около секунды на кадр, на видеокарте NVIDIA — в разы быстрее.",
 }
+TRACK_SHORT = {          # одной строкой под выбором способа; подробно — во всплывающей подсказке
+    "object": "Едет, растёт и поворачивается вместе с объектом: люди, машины, предметы.",
+    "plane": "Держит перспективу: вывески, экраны, листы. Сначала нажмите «Углы по отдельности» и поставьте углы по краям.",
+    "shape": "Нейросеть повторяет точную форму объекта. Медленнее; один раз скачивается модель (~160 МБ).",
+}
+TILE_NOTES = {"blur": "размывает место", "smart": "стирает объект", "color": "закрашивает цветом",
+              "tracker": "ничего не закрывает"}
 FILLS = {"smart": "Умная заливка", "blur": "Размытие", "color": "Цвет", "tracker": "Трекер"}
 # цвет каждого способа — один и тот же в списке, в выборе и на таймлайне: сразу видно, что есть что
 FILL_TIPS = {"blur": "Размыть то, что под маской", "smart": "Нейросеть дорисует фон на месте объекта",
@@ -57,6 +64,43 @@ def _fill_icon(fill: str):
     return icon
 
 
+class _Tile(QPushButton):
+    """Плитка «что делает маска»: цветная метка, название и короткая подпись под ним."""
+
+    def __init__(self, key: str, title: str, note: str) -> None:
+        super().__init__()
+        self.setObjectName("fillTile")
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        col = QVBoxLayout(self)
+        col.setContentsMargins(10, 7, 8, 7)
+        col.setSpacing(1)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        dot = QLabel()
+        dot.setPixmap(fill_icon(key).pixmap(10, 10))
+        name = QLabel(title)
+        name.setObjectName("tileTitle")
+        top.addWidget(dot)
+        top.addWidget(name, 1)
+        col.addLayout(top)
+        sub = QLabel(note)
+        sub.setObjectName("tileNote")
+        sub.setWordWrap(True)
+        col.addWidget(sub)
+        for label in (dot, name, sub):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setMinimumHeight(52)
+
+    def sizeHint(self):
+        hint = self.layout().sizeHint()
+        return QSize(max(90, hint.width()), max(52, hint.height()))
+
+    def minimumSizeHint(self):
+        return QSize(70, 52)
+
+
 class MasksPanel(QWidget):
     aboutToChange = Signal()
     changed = Signal()
@@ -82,56 +126,44 @@ class MasksPanel(QWidget):
 
         head, self.count_label = panel_header("Чистка кадра")
         root.addLayout(head)
-        self.draw_hint = QLabel()
-        self.draw_hint.setObjectName("progressDetail")
-        self.draw_hint.setWordWrap(True)
-        root.addWidget(self.draw_hint)
-        # наверху — только формы: новая маска всегда размытие (так все и начинают — видно, где она стоит);
-        # чем закрыть — меняется у выбранной маски во вкладке «Вид»
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.fill_btn = QPushButton()
-        self.fill_btn.setObjectName("fillPicker")
-        self.fill_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.fill_btn.setIconSize(QSize(10, 10))
-        self.fill_btn.setMinimumWidth(150)
-        self.fill_btn.setToolTip("Чем закрыть эту маску")
-        fill_menu = QMenu(self.fill_btn)
-        for key in ("blur", "smart", "color", "tracker"):
-            act = fill_menu.addAction(fill_icon(key), FILLS[key], lambda k=key: self._fill_chosen(k))
-            act.setToolTip(FILL_TIPS[key])
-        fill_menu.setToolTipsVisible(True)
-        self.fill_btn.setMenu(fill_menu)
+        # 1) сверху — как сделать новую маску: обвести на видео или найти вшитые субтитры автоматически
+        new_label = QLabel("Новая маска — обведите место на видео")
+        new_label.setObjectName("progressDetail")
+        root.addWidget(new_label)
         self.draw_buttons: dict[str, QPushButton] = {}
-        tips = {"rect": "Прямоугольник", "ellipse": "Овал", "poly": "Контур по точкам",
-                "object": "По объекту: обведите предмет рамкой — нейросеть найдёт его точную форму"}
-        for shape, name in (("rect", "rect"), ("ellipse", "ellipse"), ("poly", "poly"), ("object", "object")):
-            btn = QPushButton()
-            btn.setIcon(icon(name))
-            btn.setIconSize(QSize(18, 18))
+        tips = {"rect": "Зажмите мышь на видео и растяните прямоугольник",
+                "ellipse": "Зажмите мышь на видео и растяните овал",
+                "poly": "Щёлкайте по видео, ставя точки контура",
+                "object": "Обведите предмет рамкой — нейросеть найдёт его точную форму"}
+        for shape, text in (("rect", "Прямоугольник"), ("ellipse", "Овал"), ("poly", "Контур"), ("object", "По объекту")):
+            btn = QPushButton(text)
+            btn.setIcon(icon(shape))
+            btn.setIconSize(QSize(16, 16))
             btn.setToolTip(tips[shape])
             btn.clicked.connect(lambda _=False, s=shape: self.drawRequested.emit(s))
             self.draw_buttons[shape] = btn
         shapes = seg_box(*self.draw_buttons.values())
-        shapes_label = QLabel("Обвести")                          # тихая подпись в самой полосе: что делают значки
-        shapes_label.setObjectName("segLabel")
-        shapes.layout().insertWidget(0, shapes_label)
         SlideGroup(shapes, self.draw_buttons.values())            # выбранная форма — плашка переезжает
-        row.addWidget(shapes, 1)
-        root.addLayout(row)
+        root.addWidget(shapes)
+        self.draw_hint = QLabel()
+        self.draw_hint.setObjectName("progressDetail")
+        self.draw_hint.setWordWrap(True)
+        root.addWidget(self.draw_hint)
+        self.hard_open = QPushButton("  Найти вшитые субтитры и закрыть автоматически…")
+        self.hard_open.setIcon(icon("subs"))
+        self.hard_open.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.hard_open.setToolTip("Программа найдёт английские надписи в кадре, закроет каждую маской и создаст субтитры с их текстом")
+        self.hard_open.clicked.connect(self.open_hardsubs)
+        root.addWidget(self.hard_open)
         self.set_drawing(None)
 
-        card = QWidget()                        # вшитые субтитры — отдельный блок со своей главной кнопкой
+        card = QWidget()                        # вшитые субтитры — своё окошко со своими настройками
         card.setObjectName("card")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         card_col = QVBoxLayout(card)
         card_col.setContentsMargins(12, 10, 12, 12)
         card_col.setSpacing(8)
-        self.hard_card = card                   # блок живёт во вкладке «Вшитые надписи» под списком масок
-        hard_title = QLabel("Вшитые английские субтитры")
-        hard_title.setObjectName("sectionTitle")
-        hard_title.setStyleSheet("padding-top: 0;")
-        card_col.addWidget(hard_title)
+        self.hard_card = card
         hard = QHBoxLayout()
         where_label = QLabel("Где искать")
         where_label.setFixedWidth(92)
@@ -142,13 +174,12 @@ class MasksPanel(QWidget):
             self.hard_where.addItem(text, key)
         self.hard_where.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.hard_where.setMinimumWidth(140)
-        self.hard_go = self._button("Найти и закрыть", lambda: self.hardsubsRequested.emit(self.hard_where.currentData()))
+        self.hard_go = self._button("Найти и закрыть", self._hard_go)
         self.hard_go.setObjectName("primaryButton")
         hard.addWidget(self.hard_where, 1)
         card_col.addLayout(hard)
-        # чем закрыть найденные надписи — задаётся заранее
         how = QHBoxLayout()
-        self.hard_fill = QComboBox()            # чем закрыть найденные надписи — свой выбор у этого блока
+        self.hard_fill = QComboBox()            # чем закрыть найденные надписи — свой выбор у этого окошка
         for key in ("smart", "blur", "color"):
             self.hard_fill.addItem(fill_icon(key), FILLS[key], key)
             self.hard_fill.setItemData(self.hard_fill.count() - 1, FILL_TIPS[key], Qt.ItemDataRole.ToolTipRole)
@@ -192,11 +223,9 @@ class MasksPanel(QWidget):
         hard_hint.setObjectName("progressDetail")
         hard_hint.setWordWrap(True)
         card_col.addWidget(hard_hint)
+        self.hard_dialog = None
 
-        self.list_title = QLabel("Маски")
-        self.list_title.setObjectName("sectionTitle")
-        root.addWidget(self.list_title)
-        self.list_title.hide()                  # сколько масок — уже написано в заголовке панели
+        # 2) список масок
         self.list = QListWidget()
         self.list.setObjectName("calmList")     # без рамки и линеек: меньше шума
         self.list.setFixedHeight(128)
@@ -204,68 +233,45 @@ class MasksPanel(QWidget):
         self.list.itemChanged.connect(self._row_checked)        # галочка в строке: показать или скрыть маску
         root.addWidget(self.list)
 
-        # настройки выбранной маски — вкладками, как оформление субтитров: Вид · Ключи · Слежение
+        # 3) выбранная маска — три шага: что делает, как двигается, что к ней прицепить
         self.box = QWidget()
         box_col = QVBoxLayout(self.box)
         box_col.setContentsMargins(0, 0, 0, 0)
         box_col.setSpacing(8)
-        tab_row = QWidget()
-        tab_row.setObjectName("tabRow")
-        tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        tabs = QHBoxLayout(tab_row)
-        tabs.setContentsMargins(0, 0, 0, 0)
-        tabs.setSpacing(0)
-        box_col.addWidget(tab_row)
-        tab_row.hide()                          # вкладок больше нет: «Вид» всегда на виду, остальное сворачивается
-        self.mask_tabs: dict[str, tuple[QPushButton, QWidget]] = {}
-        grids = {}
-        for name, title in (("look", "Вид"), ("keys", "Ключи"), ("track", "Слежение"), ("hard", "Вшитые надписи")):
-            btn = QPushButton(title)
-            btn.setObjectName("tabButton")
-            btn.setCheckable(True)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.clicked.connect(lambda _=False, n=name: self._open_tab(n))
-            tabs.addWidget(btn)
-            page = QWidget()
-            g = QGridLayout(page)
-            g.setContentsMargins(0, 4, 0, 0)
-            g.setHorizontalSpacing(8)
-            g.setVerticalSpacing(6)
-            g.setColumnStretch(1, 1)
-            box_col.addWidget(page)
-            self.mask_tabs[name] = (btn, page)
-            grids[name] = g
-        tabs.addStretch(1)
-        SlideGroup(tab_row, [b for b, _p in self.mask_tabs.values()], "line")   # полоска переезжает под выбранную вкладку
-        grids["hard"].addWidget(self.hard_card, 0, 0, 1, 3)
-        grid = grids["look"]
-        self.fill = Segmented()
-        for key, text in FILLS.items():
-            self.fill.addItem(text, key)
-            dot = self.fill._group.button(self.fill.count() - 1)
-            dot.setIcon(fill_icon(key))
-            dot.setIconSize(QSize(10, 10))
-        self.fill.activated.connect(lambda _i: self._set_fill(self.fill.currentData()))
+
+        box_col.addLayout(self._step(1, "Что делает маска"))
+        tiles = QHBoxLayout()
+        tiles.setSpacing(6)
+        self.fill_tiles: dict[str, QPushButton] = {}
+        for key in ("blur", "smart", "color", "tracker"):
+            tile = _Tile(key, FILLS[key], TILE_NOTES[key])
+            tile.setToolTip(FILL_TIPS[key])
+            tile.clicked.connect(lambda _=False, k=key: self._set_fill(k))
+            tiles.addWidget(tile, 1)
+            self.fill_tiles[key] = tile
+        box_col.addLayout(tiles)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
         self.strength, self.strength_bar = self._slider(1, 400, (1, 120), "strength")
         self.feather, self.feather_bar = self._slider(0, 200, (0, 60), "feather")
         self.color = ColorButton("Цвет заливки", settings)
         self.color.editStarted.connect(lambda: setattr(self, "_merge", None))
         self.color.colorChanged.connect(lambda v: self._set("color", v, merge=True))
         self.strength_label, self.color_label = QLabel("Сила размытия"), QLabel("Цвет")
+        for label in (self.strength_label, self.color_label):
+            label.setFixedWidth(104)
         color_hint = QLabel("в окне цвета есть пипетка")
         color_hint.setObjectName("progressDetail")
         self.color_hint = color_hint
-        self.fill.hide()
-        grid.addWidget(QLabel("Чем закрыть"), 0, 0)
-        grid.addWidget(self.fill_btn, 0, 1, 1, 2, Qt.AlignmentFlag.AlignLeft)   # список «Размытие ▾» — здесь, у маски
-        grid.addWidget(self.strength_label, 1, 0)
-        grid.addWidget(self.strength_bar, 1, 1)
-        grid.addWidget(self.strength, 1, 2)
-        grid.addWidget(self.color_label, 2, 0)
-        grid.addWidget(self.color, 2, 1, Qt.AlignmentFlag.AlignLeft)
-        grid.addWidget(color_hint, 2, 1, 1, 2, Qt.AlignmentFlag.AlignRight)
-        self.smart_hint = QLabel("Фон на месте объекта дорисовывает нейросеть. В окне просмотра результат появляется "
-                                 "на паузе через пару секунд. Рендер с такой маской идёт заметно дольше.")
+        grid.addWidget(self.strength_label, 0, 0)
+        grid.addWidget(self.strength_bar, 0, 1)
+        grid.addWidget(self.strength, 0, 2)
+        grid.addWidget(self.color_label, 1, 0)
+        grid.addWidget(self.color, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.addWidget(color_hint, 1, 1, 1, 2, Qt.AlignmentFlag.AlignRight)
+        self.smart_hint = QLabel("Фон дорисовывает нейросеть: на паузе — через пару секунд, рендер идёт дольше.")
         self.smart_hint.setObjectName("progressDetail")
         self.smart_hint.setWordWrap(True)
         # умная заливка считается процессором, а видеокарта может — даём ускорить одной кнопкой
@@ -282,34 +288,54 @@ class MasksPanel(QWidget):
         self.gpu_btn.clicked.connect(self.gpuRequested.emit)
         gpu_row.addWidget(self.gpu_note, 1)
         gpu_row.addWidget(self.gpu_btn)
-        self.smart_area = QWidget()             # пояснение умной заливки и кнопка ускорения — на месте силы и цвета
+        self.smart_area = QWidget()
         smart_col = QVBoxLayout(self.smart_area)
         smart_col.setContentsMargins(0, 0, 0, 0)
         smart_col.setSpacing(6)
         smart_col.addWidget(self.smart_hint)
         smart_col.addWidget(self.gpu_box)
-        grid.addWidget(self.smart_area, 1, 0, 2, 3)
-        self.tracker_hint = QLabel("Трекер ничего не закрывает — за ним ездят другие объекты. Обведите им предмет "
-                                   "и нажмите «Следить вперёд»; затем правый щелчок по тексту, маске или рисунку на таймлайне "
-                                   "→ «Прицепить к трекеру». Они повторят его движение, поворот и размер. "
-                                   "Знак цепляется на его панели.")
+        grid.addWidget(self.smart_area, 2, 0, 1, 3)
+        self.tracker_hint = QLabel("Ничего не закрывает — только ведёт за собой то, что к ней прицеплено (шаг 3).")
         self.tracker_hint.setObjectName("progressDetail")
         self.tracker_hint.setWordWrap(True)
-        grid.addWidget(self.tracker_hint, 1, 0, 2, 3)
+        grid.addWidget(self.tracker_hint, 3, 0, 1, 3)
         self.feather_label = QLabel("Мягкий край")
-        grid.addWidget(self.feather_label, 3, 0)
-        grid.addWidget(self.feather_bar, 3, 1)
-        grid.addWidget(self.feather, 3, 2)
-        self.tracker_box = QCheckBox("Трекер — за маской могут ездить другие")
-        self.tracker_box.setToolTip("Маска закрывает как обычно, а ещё к ней можно прицепить текст, маску, рисунок или знак:\n"
-                                    "правый щелчок по ним → «Прицепить к трекеру». Они повторят её движение, поворот и размер.")
-        self.tracker_box.toggled.connect(lambda on: self._set("tracker", bool(on)))
-        grid.addWidget(self.tracker_box, 4, 0, 1, 3)
-        grid.setColumnStretch(1, 1)
+        self.feather_label.setFixedWidth(104)
+        self.feather_label.setToolTip("Насколько плавно маска переходит в картинку по краю")
+        grid.addWidget(self.feather_label, 4, 0)
+        grid.addWidget(self.feather_bar, 4, 1)
+        grid.addWidget(self.feather, 4, 2)
+        box_col.addLayout(grid)
 
-        grid = grids["keys"]
+        box_col.addLayout(self._step(2, "Как маска двигается"))
+        self.move_view = Segmented()
+        for key, text, tip in (("still", "Стоит на месте", "Маска всё время на одном месте"),
+                               ("keys", "Ключами вручную", "Ставите маску на разных кадрах — между ними она едет сама"),
+                               ("track", "Следит сама", "Программа сама ведёт маску за объектом")):
+            self.move_view.addItem(text, key, tip=tip)
+        self.move_view.activated.connect(lambda _i: self._move_chosen(self.move_view.currentData()))
+        box_col.addWidget(self.move_view)
+        self._move_views: dict[str, str] = {}   # какой способ открыт у каждой маски
+
+        self.still_page = QWidget()
+        still = QHBoxLayout(self.still_page)
+        still.setContentsMargins(0, 0, 0, 0)
+        self.still_info = QLabel()
+        self.still_info.setObjectName("progressDetail")
+        self.still_info.setWordWrap(True)
+        self.still_clear = self._button("Убрать все ключи", self.clear_keys)
+        self.still_clear.setToolTip("Маска встанет на место, где она сейчас на этом кадре. Ctrl+Z вернёт")
+        still.addWidget(self.still_info, 1)
+        still.addWidget(self.still_clear)
+        box_col.addWidget(self.still_page)
+
+        self.keys_page = QWidget()
+        keys_col = QVBoxLayout(self.keys_page)
+        keys_col.setContentsMargins(0, 0, 0, 0)
+        keys_col.setSpacing(6)
         keys = QHBoxLayout()
-        self.key_add = self._button("◆  Ключ на этом кадре", self.add_key)
+        self.key_add = self._button("◆  Ключ здесь", self.add_key)
+        self.key_add.setToolTip("Поставить ключ на этом кадре")
         self.key_remove = self._button("Убрать ключ", self.remove_key)
         keys.addWidget(self.key_add)
         keys.addWidget(self.key_remove)
@@ -323,39 +349,37 @@ class MasksPanel(QWidget):
         self.ease_box.activated.connect(lambda _i: self._set_ease(all_keys=False))
         self.ease_all = self._button("Всем", lambda: self._set_ease(all_keys=True))
         self.ease_all.setToolTip("Эту плавность — всем отрезкам маски")
-        ease_row = QHBoxLayout()                 # плавность — своей строкой, чтобы ряд кнопок не распирал панель
-        ease_row.addWidget(QLabel("Плавность"))
-        ease_row.addWidget(self.ease_box, 1)
-        ease_row.addWidget(self.ease_all)
-        keys_col = QVBoxLayout()
-        keys_col.setSpacing(6)
+        ease_label = QLabel("Плавность")
+        ease_label.setObjectName("progressDetail")
+        keys.addWidget(ease_label)
+        keys.addWidget(self.ease_box)
+        keys.addWidget(self.ease_all)
         keys_col.addLayout(keys)
-        keys_col.addLayout(ease_row)
-        grid.addLayout(keys_col, 0, 0, 1, 3)
         self.keys_hint = QLabel()
         self.keys_hint.setObjectName("progressDetail")
         self.keys_hint.setWordWrap(True)
-        grid.addWidget(self.keys_hint, 1, 0, 1, 3)
-        grid.setRowStretch(2, 1)
-        grid = grids["track"]
+        keys_col.addWidget(self.keys_hint)
+        box_col.addWidget(self.keys_page)
+
+        self.track_page = QWidget()
+        track_col = QVBoxLayout(self.track_page)
+        track_col.setContentsMargins(0, 0, 0, 0)
+        track_col.setSpacing(6)
         self.track_mode = Segmented()
         for mode, text in TRACK_MODES.items():
-            self.track_mode.addItem(text, mode)
+            self.track_mode.addItem(text, mode, tip=TRACK_HINTS[mode])
         self.track_mode.setCurrentIndex(max(0, self.track_mode.findData(settings.track_mode)))
         self.track_mode.activated.connect(self._track_mode_changed)
-        grid.addWidget(self.track_mode, 0, 0, 1, 3)
-        tracks = QHBoxLayout()
-        self.track_back = self._button("‹  Следить назад", lambda: self.trackRequested.emit(True))
-        self.track_fwd = self._button("Следить вперёд  ›", lambda: self.trackRequested.emit(False))
-        tracks.addWidget(self.track_back)
-        tracks.addWidget(self.track_fwd)
-        tracks.addStretch(1)
-        self.warp_btn = self._button("Углы", self.toggle_warp)
+        track_col.addWidget(self.track_mode)
+        self.track_hint = QLabel()
+        self.track_hint.setObjectName("progressDetail")
+        self.track_hint.setWordWrap(True)
+        track_col.addWidget(self.track_hint)
+        # «Плоскость»: сначала углы маски — по углам вывески
+        self.warp_btn = self._button("Углы по отдельности", self.toggle_warp)
         self.warp_btn.setCheckable(True)
         self.warp_btn.setToolTip("Четыре угла маски двигаются по отдельности: так маску можно положить на вывеску, "
                                  "экран или лист с перспективой. Повторное нажатие — снова обычная рамка")
-        tracks.addWidget(self.warp_btn)
-        grid.addLayout(tracks, 1, 0, 1, 3)
         # «Форма»: точками подсказать, что именно в рамке — объект (иначе нейросеть может взять тень или фон)
         self.points_row = QWidget()
         prow = QHBoxLayout(self.points_row)
@@ -372,30 +396,98 @@ class MasksPanel(QWidget):
         for w in (self.points_btn, self.points_check, self.points_clear):
             prow.addWidget(w)
         prow.addWidget(self.points_info, 1)
-        grid.addWidget(self.points_row, 2, 0, 1, 3)
-        self.track_hint = QLabel()
-        self.track_hint.setObjectName("progressDetail")
-        self.track_hint.setWordWrap(True)
-        grid.addWidget(self.track_hint, 3, 0, 1, 3)
-        grid.setRowStretch(4, 1)
-        delete = self._button("Удалить маску", self.delete_selected)
-        box_col.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
-        self.delete_btn = delete
-        delete.hide()                           # удаление — клавишей Delete или правой кнопкой по маске
-        # редкое свёрнуто в две строки-раскрывашки; что раскрыто — помним
-        self.fold_more = self._fold("Ключи · Слежение", "mask_more")
-        self.fold_hard = self._fold("Найти вшитые надписи", "mask_hard")
-        self.keys_title, self.track_title = QLabel("Ключи"), QLabel("Слежение")
-        for label in (self.keys_title, self.track_title):
-            label.setObjectName("sectionTitle")
-        box_col.insertWidget(box_col.indexOf(self.mask_tabs["keys"][1]), self.fold_more)
-        box_col.insertWidget(box_col.indexOf(self.mask_tabs["keys"][1]), self.keys_title)
-        box_col.insertWidget(box_col.indexOf(self.mask_tabs["track"][1]), self.track_title)
-        box_col.insertWidget(box_col.indexOf(self.mask_tabs["hard"][1]), self.fold_hard)
-        self.mask_tab = "look"
-        self._show_tab()
+        extra = QHBoxLayout()
+        extra.addWidget(self.warp_btn)
+        extra.addWidget(self.points_row, 1)
+        extra.addStretch(0)
+        track_col.addLayout(extra)
+        tracks = QHBoxLayout()
+        self.track_back = self._button("‹  Назад от курсора", lambda: self.trackRequested.emit(True))
+        self.track_back.setToolTip("Вести маску от этого кадра к началу маски")
+        self.track_fwd = self._button("Вперёд от курсора  ›", lambda: self.trackRequested.emit(False))
+        self.track_fwd.setToolTip("Вести маску от этого кадра к концу маски")
+        self.track_fwd.setObjectName("primaryButton")
+        tracks.addWidget(self.track_back, 1)
+        tracks.addWidget(self.track_fwd, 1)
+        track_col.addLayout(tracks)
+        box_col.addWidget(self.track_page)
+
+        box_col.addLayout(self._step(3, "Прицепить к маске"))
+        self.tracker_box = QCheckBox("За этой маской могут ездить текст, другие маски и рисунки")
+        self.tracker_box.setToolTip("Маска закрывает как обычно, а ещё к ней можно прицепить текст, маску, рисунок или знак")
+        self.tracker_box.toggled.connect(lambda on: self._set("tracker", bool(on)))
+        box_col.addWidget(self.tracker_box)
+        self.attach_hint = QLabel()
+        self.attach_hint.setObjectName("progressDetail")
+        self.attach_hint.setWordWrap(True)
+        box_col.addWidget(self.attach_hint)
+
+        self.delete_btn = self._button("Удалить маску", self.delete_selected)   # удаление — Delete или правой кнопкой
+        self.delete_btn.hide()
         root.addWidget(self.box)
         root.addStretch(1)
+        self.reload()
+
+    def _step(self, number: int, title: str) -> QHBoxLayout:
+        """Заголовок шага у выбранной маски: номер в кружке и название."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 8, 0, 0)
+        row.setSpacing(8)
+        num = QLabel(str(number))
+        num.setObjectName("stepNum")
+        num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        num.setFixedSize(20, 20)
+        name = QLabel(title)
+        name.setObjectName("stepTitle")
+        row.addWidget(num)
+        row.addWidget(name)
+        row.addStretch(1)
+        return row
+
+    def open_hardsubs(self) -> None:
+        """Окошко «Вшитые субтитры»: где искать, чем закрыть — и «Найти и закрыть»."""
+        from PySide6.QtWidgets import QDialog
+        if self.hard_dialog is None:
+            dlg = QDialog(self.window())
+            dlg.setWindowTitle("Вшитые субтитры")
+            col = QVBoxLayout(dlg)
+            col.setContentsMargins(14, 12, 14, 14)
+            title = QLabel("Найти вшитые английские субтитры и закрыть")
+            title.setObjectName("sectionTitle")
+            col.addWidget(title)
+            col.addWidget(self.hard_card)
+            dlg.setMinimumWidth(460)
+            self.hard_dialog = dlg
+        self._hard_changed()
+        self.hard_dialog.show()
+        self.hard_dialog.raise_()
+        self.hard_dialog.activateWindow()
+
+    def _hard_go(self) -> None:
+        if self.hard_dialog is not None:
+            self.hard_dialog.hide()
+        self.hardsubsRequested.emit(self.hard_where.currentData())
+
+    def _move_chosen(self, view: str) -> None:
+        mask = self.current()
+        if mask is not None:
+            self._move_views[mask.id] = view
+        self.reload()
+
+    def _move_view(self, mask: Mask) -> str:
+        """Какой способ движения открыт у маски: выбранный раньше, а если не выбирали — по самой маске."""
+        return self._move_views.get(mask.id) or ("keys" if mask.keys else "still")
+
+    def clear_keys(self) -> None:
+        """«Стоит на месте»: все ключи убираются, маска остаётся там, где она на этом кадре."""
+        mask = self.current()
+        if mask is None or not mask.keys:
+            return
+        self.aboutToChange.emit()
+        t = min(max(self.playhead, mask.start), mask.end)
+        mask.box = list(mask.box_at(t))
+        mask.keys = []
+        self.changed.emit()
         self.reload()
 
     def _hard_changed(self, *_a) -> None:
@@ -474,63 +566,6 @@ class MasksPanel(QWidget):
             "poly": "Щёлкайте по видео, ставя точки контура. Двойной щелчок, Enter или щелчок по первой точке — замкнуть. Esc — отмена.",
         }[tool])
 
-    def _fold(self, title: str, key: str) -> QPushButton:
-        """Строка-раскрывашка: щелчок показывает или прячет блок под ней."""
-        btn = QPushButton()
-        btn.setObjectName("foldRow")
-        btn.setCheckable(True)
-        btn.setChecked(bool(self.settings.sections.get(key, False)))
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setProperty("title", title)
-
-        def toggled(on: bool) -> None:
-            self.settings.sections[key] = on
-            self.settings.save()
-            self._show_tab()
-        btn.toggled.connect(toggled)
-        return btn
-
-    def _open_tab(self, name: str, save: bool = True) -> None:
-        """Раскрыть блок по имени прежней вкладки (так его открывают остальные части программы)."""
-        if name in ("keys", "track"):
-            self.fold_more.setChecked(True)
-        elif name == "hard":
-            self.fold_hard.setChecked(True)
-        self._show_tab()
-
-    def _show_tab(self) -> None:
-        """Настройки маски («Вид») видны, когда маска выбрана; ключи со слежением и поиск надписей — по раскрывашкам."""
-        has_mask = self.current() is not None
-        old = self.box.height() if self.box.isVisible() else 0
-        more, hard = self.fold_more.isChecked(), self.fold_hard.isChecked()
-        for btn in (self.fold_more, self.fold_hard):
-            btn.setText(f"{btn.property('title')}   {'▾' if btn.isChecked() else '▸'}")
-        self.mask_tabs["look"][1].setVisible(has_mask)
-        self.fold_more.setVisible(has_mask)
-        for widget in (self.keys_title, self.mask_tabs["keys"][1], self.track_title, self.mask_tabs["track"][1]):
-            widget.setVisible(has_mask and more)
-        self.mask_tabs["hard"][1].setVisible(hard)
-        mask = self.current()
-        state = (has_mask, more, hard, mask.fill if mask is not None else None)
-        if state != getattr(self, "_shown_state", None):    # плавно — только когда блоки открылись или закрылись;
-            self._shown_state = state                       # на обычной правке (ползунок, перенос) ничего не пересчитываем
-            tween_height(self.box, old)
-
-    def _fill_chosen(self, fill: str) -> None:
-        """«Чем закрыть» во вкладке «Вид»: меняется у выбранной маски."""
-        mask = self.current()
-        if mask is not None and mask.fill != fill:
-            self._set("fill", fill)
-        self.reload()
-
-    def _show_tiles(self) -> None:
-        mask = self.current()
-        chosen = mask.fill if mask is not None else "blur"
-        self.fill_btn.setIcon(fill_icon(chosen))
-        self.fill_btn.setText("  " + FILLS.get(chosen, chosen) + "  ▾")
-
-    # ---------- выбранная маска ----------
     def current(self) -> Mask | None:
         found = self.project.find(self.selected)
         return found[1] if found and isinstance(found[1], Mask) else None
@@ -560,6 +595,7 @@ class MasksPanel(QWidget):
         self.settings.save()
         self._track_hint()
         self.show_points()
+        self.warp_btn.setVisible(self.settings.track_mode == "plane")
         if self.settings.track_mode != "shape" and self.points_btn.isChecked():
             self.points_btn.setChecked(False)
             self.pointsToggled.emit(False)
@@ -579,8 +615,7 @@ class MasksPanel(QWidget):
                                  ("щёлкайте по объекту на видео" if self.points_btn.isChecked() else ""))
 
     def _track_hint(self) -> None:
-        self.track_hint.setText(TRACK_HINTS.get(self.settings.track_mode, "")
-                                + " Ключи расставятся сами — от этого кадра до конца (или начала) маски.")
+        self.track_hint.setText(TRACK_SHORT.get(self.settings.track_mode, ""))
 
     def toggle_warp(self) -> None:
         """Включает и выключает отдельные углы (перспективу) у выбранной маски — на всех её ключах сразу."""
@@ -677,8 +712,7 @@ class MasksPanel(QWidget):
             tail = "   · за трекером" if getattr(mask, "attach", None) else ""
             if mask.is_tracker and riders.get(mask.id):
                 tail += f"   · прицеплено: {riders[mask.id]}"
-            length = f"{(mask.end - mask.start) / 1000:.1f}".replace(".", ",")
-            rows.append((mask.id, mask.fill, f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}", mask.shape,
+            rows.append((mask.id, mask.fill, f"{mask.name}     {fmt_time(mask.start)} – {fmt_time(mask.end)}{tail}", mask.shape,
                          mask.off))
         if rows != getattr(self, "_rows", None) or self.list.count() != len(rows):
             self._rows = rows                    # список пересобираем, только когда строки изменились
@@ -707,18 +741,16 @@ class MasksPanel(QWidget):
         self.list.setVisible(bool(masks))
         self.count_label.setText(plural(len(masks), "маска", "маски", "масок") if masks else "масок пока нет")
         mask = self.current()
-        self._show_tiles()
-        self._show_tab()
+        self.box.setVisible(mask is not None)
         if mask:
-            blur = mask.fill == "blur"
+            for key, tile in self.fill_tiles.items():
+                tile.setChecked(key == mask.fill)
+            blur, tracker = mask.fill == "blur", mask.fill == "tracker"
             self.smart_area.setVisible(mask.fill == "smart")
-            self.tracker_hint.setVisible(mask.fill == "tracker")
-            self.tracker_box.setVisible(mask.fill != "tracker")
-            self.tracker_box.setChecked(bool(mask.tracker))
+            self.tracker_hint.setVisible(tracker)
             for widget in (self.feather, self.feather_bar, self.feather_label):
-                widget.setVisible(mask.fill != "tracker")
+                widget.setVisible(not tracker)
             self.gpu_box.setVisible(mask.fill == "smart" and self.gpu_offer())
-            self.fill.setCurrentIndex(self.fill.findData(mask.fill))
             self.strength.setValue(int(mask.strength))
             self.feather.setValue(int(mask.feather))
             self.color.set_color(mask.color)
@@ -726,6 +758,18 @@ class MasksPanel(QWidget):
                 widget.setVisible(blur)
             for widget in (self.color, self.color_label, self.color_hint):
                 widget.setVisible(mask.fill == "color")
+
+            view = self._move_view(mask)
+            self.move_view.setCurrentIndex(max(0, self.move_view.findData(view)))
+            self.still_page.setVisible(view == "still")
+            self.keys_page.setVisible(view == "keys")
+            self.track_page.setVisible(view == "track")
+            count = len(mask.keys)
+            if count:
+                self.still_info.setText(f"У маски {plural(count, 'ключ', 'ключа', 'ключей')} — сейчас она двигается.")
+            else:
+                self.still_info.setText("Маска всё время на одном месте. Двигать её можно мышью на видео.")
+            self.still_clear.setVisible(bool(count))
             inside = mask.start <= self.playhead <= mask.end
             on_key = mask.key_near(self.playhead) is not None
             self.key_add.setEnabled(inside and not on_key)
@@ -735,16 +779,31 @@ class MasksPanel(QWidget):
             self.ease_all.setEnabled(len(mask.keys) > 2 or segment is not None)
             if segment is not None:
                 self.ease_box.setCurrentIndex(max(0, self.ease_box.findData(segment.get("ease", "linear"))))
+            if not mask.keys:
+                self.keys_hint.setText("Поставьте ключ, перейдите на другой кадр и сдвиньте маску — там встанет второй ключ, "
+                                       "между ними маска поедет сама.")
+            else:
+                self.keys_hint.setText(f"Ключей: {count}. Сдвиньте маску на другом кадре — там появится новый ключ.")
             self.track_fwd.setEnabled(inside and self.playhead < mask.end - 40)
             self.track_back.setEnabled(inside and self.playhead > mask.start + 40)
             self.warp_btn.setChecked(mask.warped and not mask.outlined)
             self.warp_btn.setEnabled(not mask.outlined)          # у формы от нейросети углов нет
+            self.warp_btn.setVisible(self.settings.track_mode == "plane")
             self._track_hint()
             self.show_points()
-            if not mask.keys:
-                self.keys_hint.setText("Маска стоит на месте. Чтобы она двигалась: поставьте ключ, перейдите на другой кадр "
-                                       "и перетащите маску — там появится второй ключ, между ними она поедет сама.")
+
+            self.tracker_box.setVisible(not tracker)
+            self.tracker_box.setChecked(bool(mask.tracker))
+            riders = sum(1 for t in self.project.tracks for c in t.clips
+                         if (getattr(c, "attach", None) or {}).get("to") == mask.id) if mask.is_tracker else 0
+            if tracker:
+                self.attach_hint.setText("Эта маска — трекер. Правый щелчок по тексту, маске или рисунку на таймлайне → "
+                                         "«Прицепить к трекеру»: они повторят её движение, поворот и размер."
+                                         + (f" Уже прицеплено: {riders}." if riders else ""))
+            elif mask.tracker:
+                self.attach_hint.setText("Правый щелчок по тексту, маске или рисунку на таймлайне → «Прицепить к трекеру»."
+                                         + (f" Уже прицеплено: {riders}." if riders else ""))
             else:
-                self.keys_hint.setText(f"Ключей: {len(mask.keys)}. Запись ключей включена — перенос на любом кадре ставит ключ. "
-                                       "Выключена — на кадре с ключом правится он, на другом сдвигается всё движение.")
+                self.attach_hint.setText("")
+            self.attach_hint.setVisible(bool(self.attach_hint.text()))
         self._loading = False

@@ -64,6 +64,14 @@ QPushButton::menu-indicator { image: none; width: 0; }
            color: #9a9aa6; padding: 9px 2px 5px 2px; }
 #foldRow:hover { color: #ffffff; background: transparent; }
 #foldRow:checked { color: #dcdce4; background: transparent; border-color: #2a2a31; }
+#fillTile { background: #1d1d23; border: 1px solid #2c2c36; border-radius: 8px; padding: 0; text-align: left; }
+#fillTile:hover { background: #24242c; border-color: #44485a; }
+#fillTile:checked { background: #26324c; border: 1px solid #5b8be0; }
+#tileTitle { color: #ececf1; font-weight: 600; background: transparent; }
+#tileNote { color: #8a8a97; font-size: 8.5pt; background: transparent; }
+#fillTile:checked #tileNote { color: #b4c3e2; }
+#stepNum { background: #2c2c36; color: #dcdce4; border-radius: 10px; font-size: 8.5pt; font-weight: 600; }
+#stepTitle { color: #ececf1; font-weight: 600; background: transparent; }
 #calmList { background: transparent; border: none; }
 #calmList::item { border: none; border-radius: 6px; padding: 6px 8px; }
 #calmList::item:selected, #calmList::item:selected:hover, #calmList::item:selected:active, #calmList::item:selected:!active
