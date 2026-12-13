@@ -61,6 +61,7 @@ MARKER_PX = 7
 class Timeline(QWidget):
     fit_tip = "Показать весь таймлайн (Shift+Z)"      # главное окно подставляет текущую клавишу
     seekRequested = Signal(int)
+    seekExact = Signal(int)              # перейти точно на это время (магнит зацепился за край, маркер, ключ)
     keysMoved = Signal(str)          # ромбик ключа тянут мышью — видео и панели показывают новое положение
     aboutToChange = Signal()     # перед правкой — чтобы сохранить шаг для отмены
     changed = Signal()           # после правки
@@ -829,17 +830,9 @@ class Timeline(QWidget):
         best = min(points, key=lambda p: abs(p - t))
         if abs(best - t) / 1000.0 * self.pps > SNAP_PX:
             return t, None
-        if best in keys:                          # ромбик уже стоит на кадре — курсор встаёт ровно на него
-            return best, best
-        # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
-        # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
-        landed = grid.snap(best)
-        # При сильном приближении кадр — это сотни точек экрана. Если край стоит не на границе кадра, курсор
-        # улетал от мыши и от самого края далеко в сторону — магнит выглядел сломанным. Притягиваем, только
-        # когда курсор действительно встанет на край (на глаз), иначе оставляем его под мышью.
-        if abs(landed - best) / 1000.0 * self.pps > SNAP_PX:
-            return t, None
-        return landed, best
+        # Курсор встаёт ровно на то, за что зацепился, — даже если край клипа стоит посреди кадра. Раньше он
+        # вставал на ближайший кадр, и при сильном приближении это было далеко от края: магнит выглядел сломанным.
+        return best, best
 
     def _cut_at(self, x: float) -> int:
         """Где пройдёт разрез ножницами, если щёлкнуть в точке x.
@@ -861,9 +854,13 @@ class Timeline(QWidget):
                 return best
         return grid.nearest(t)
 
-    def _snap_seek(self, t: int) -> int:
+    def _snap_seek(self, t: int) -> None:
+        """Перейти ко времени t с магнитом. Зацепился — курсор встаёт точно на край (seekExact), иначе на кадр."""
         t, self._snap_line = self._seek_snap(t)
-        return t
+        if self._snap_line is not None:
+            self.seekExact.emit(t)
+        else:
+            self.seekRequested.emit(t)
 
     def _edge_tick(self) -> None:
         """Курсор времени тянут у самого края: прокручиваем таймлайн в ту же сторону."""
@@ -935,7 +932,7 @@ class Timeline(QWidget):
             self._drag = {"mode": "seek"}
             self._seek_x = x
             self._edge_timer.start()
-            self.seekRequested.emit(self._snap_seek(self.t_of(x)))
+            self._snap_seek(self.t_of(x))
             self.update()
             return
         self.selected_key = None
@@ -1045,7 +1042,7 @@ class Timeline(QWidget):
             return
         if d["mode"] == "seek":
             self._seek_x = x
-            self.seekRequested.emit(self._snap_seek(self.t_of(max(HEADER_W, min(x, self.width())))))
+            self._snap_seek(self.t_of(max(HEADER_W, min(x, self.width()))))
             self.update()
             return
         if d["mode"] == "key":
@@ -1210,7 +1207,7 @@ class Timeline(QWidget):
         if d and d["mode"] == "band":
             self._band = None
             if not d["dirty"]:                  # это был простой щелчок по пустому месту
-                self.seekRequested.emit(self._snap_seek(self.t_of(d["x"])))
+                self._snap_seek(self.t_of(d["x"]))
                 self._snap_line = None
             self.update()
             return

@@ -283,6 +283,7 @@ class MainWindow(QMainWindow):
         self.transport.playingChanged.connect(lambda on: None if on else self.bg.poke(600))
 
         self.timeline.seekRequested.connect(self.transport.seek)
+        self.timeline.seekExact.connect(lambda t: self.transport.seek(t, exact=True))
         self.timeline.aboutToChange.connect(self._push_undo)
         self.timeline.changed.connect(self._project_changed)
         self.timeline.keysMoved.connect(lambda _cid: (self._show_sub_at(self.transport.shown_t), self._update_masks()))

@@ -668,12 +668,16 @@ class Transport(QObject):
     def frame_index(self, t: float) -> int:
         return int(math.floor(t * max(1.0, self.project.fps) / 1000.0 + 1e-6))
 
-    def seek(self, t: int, sound: bool = True) -> None:
+    def seek(self, t: int, sound: bool = True, exact: bool = False) -> None:
         t = max(0, min(int(t), self.project.duration))
-        if not self.playing:
-            # на паузе курсор всегда стоит ровно на кадре: ключи масок и текста, разрезы и маркеры попадают
-            # на границы кадров, и движение получается ровным
+        if exact:
+            self._exact_t = t
+        if not self.playing and t != getattr(self, "_exact_t", None):
+            # на паузе курсор стоит ровно на кадре: ключи масок и текста и маркеры попадают на границы кадров,
+            # и движение получается ровным. Исключение — магнит: зацепившись за край клипа, курсор встаёт точно
+            # на край (exact), даже если тот посреди кадра, и остаётся там, пока его не передвинут.
             t = min(self.frame_time(self.frame_index(t)), self.project.duration)
+            self._exact_t = None
         self.t = t
         self.hover_t = None
         if self.playing:
