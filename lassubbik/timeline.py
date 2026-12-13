@@ -58,6 +58,16 @@ C_MARKER = QColor("#ffd166")
 MARKER_PX = 7
 
 
+class _At:
+    """Положение мыши для повторного вызова обработчика движения (таймлайн прокрутился под неподвижной мышью)."""
+
+    def __init__(self, x: float, y: float) -> None:
+        self._p = QPointF(x, y)
+
+    def position(self) -> QPointF:
+        return self._p
+
+
 class Timeline(QWidget):
     fit_tip = "Показать весь таймлайн (Shift+Z)"      # главное окно подставляет текущую клавишу
     seekRequested = Signal(int)
@@ -90,6 +100,7 @@ class Timeline(QWidget):
         self.thumbs.ready.connect(self.update)
         self.vscroll = 0.0                    # прокрутка дорожек по вертикали, пиксели
         self._seek_x = 0.0                    # где мышь, пока тянут курсор времени
+        self._drag_at = None                  # где мышь, пока тянут клип или его край
         self._edge_timer = QTimer(self)       # курсор утащили за край окна — таймлайн едет следом
         self._edge_timer.setInterval(30)
         self._edge_timer.timeout.connect(self._edge_tick)
@@ -867,8 +878,25 @@ class Timeline(QWidget):
         else:
             self.seekRequested.emit(t)
 
+    _EDGE_MODES = ("move", "move_group", "trim_l", "trim_r")
+
     def _edge_tick(self) -> None:
-        """Курсор времени тянут у самого края: прокручиваем таймлайн в ту же сторону."""
+        """Курсор времени или клип тянут у самого края: прокручиваем таймлайн в ту же сторону."""
+        d = self._drag
+        if d and d.get("mode") in self._EDGE_MODES and d.get("dirty") and self._drag_at is not None:
+            x, y = self._drag_at                 # клип (или его край) у края окна — таймлайн едет следом за ним
+            edge = 48
+            over = x - (self.width() - edge) if x > self.width() - edge else \
+                x - (HEADER_W + edge) if x < HEADER_W + edge else 0.0
+            if not over:
+                return
+            before = self.scroll
+            self.set_scroll(self.scroll + max(-60.0, min(60.0, over * 0.6)))
+            moved = self.scroll - before
+            if moved:
+                d["x"] -= moved                  # точка, за которую взяли, уехала вместе с содержимым
+                self._mouse_move(_At(x, y))      # клип остаётся под мышью
+            return
         if not self._drag or self._drag.get("mode") != "seek":
             self._edge_timer.stop()
             return
@@ -1073,6 +1101,10 @@ class Timeline(QWidget):
                 self.select(primary, keep_multi=True)
             self.update()
             return
+        if d["mode"] in self._EDGE_MODES:
+            self._drag_at = (x, y)
+            if not self._edge_timer.isActive():
+                self._edge_timer.start()
         if d["mode"] in ("move", "move_group"):
             # клип утащили выше всех дорожек — отпустишь, и под него появится новая дорожка (синяя линия-вставка)
             new_track = y < RULER_H
