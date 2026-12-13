@@ -1077,11 +1077,52 @@ class PaintCache:
                 px, py = round(target.left() * kx + t.dx() * ratio), round(target.top() * ky + t.dy() * ratio)
                 target.moveTo((px - t.dx() * ratio) / kx, (py - t.dy() * ratio) / ky)
         if has_mesh(style):                      # деформация: готовая картинка выводится через сетку
-            draw_meshed(painter, image, target, bounds, mesh_points(bounds, style["mesh"], scale))
+            self._draw_bent(painter, image, target, bounds, style, scale, key, _sharp)
         else:
             painter.drawImage(target, image)
         painter.restore()
         return bounds
+
+    def _draw_bent(self, painter: QPainter, image: QImage, target: QRectF, bounds: QRectF, style: dict, scale: float,
+                   flat_key: tuple, sharp: float) -> None:
+        """Деформированная надпись. Пока сетку тянут мышью или она идёт по ключам, форма новая на каждом кадре —
+        картинка гнётся прямо при выводе. Но стоит форме замереть (та же сетка дольше десятой доли секунды), как
+        согнутая надпись запоминается готовой картинкой: дальше она просто выводится — при проигрывании, при
+        движении, повороте и прозрачности по анимации, при наведении мыши. Раньше гнулась заново каждый кадр."""
+        points = mesh_points(bounds, style["mesh"], scale)
+        shape = (flat_key, tuple(style["mesh"]), round(bounds.width(), 2), round(bounds.height(), 2), sharp,
+                 round(target.left() - bounds.left(), 2), round(target.top() - bounds.top(), 2))
+        ready = self.__dict__.get("_bent")
+        if ready is not None and ready[0] == shape:
+            box = ready[2].translated(bounds.topLeft())
+            painter.drawImage(box, ready[1])
+            return
+        seen, now = self.__dict__.get("_bent_seen"), time.monotonic()
+        if seen is None or seen[0] != shape:     # форма только что поменялась — гнём при выводе
+            self._bent, self._bent_seen = None, (shape, now)
+            draw_meshed(painter, image, target, bounds, points)
+            return
+        if now - seen[1] < 0.12:                 # форма та же, но совсем недавно: её, возможно, ещё тянут мышью —
+            draw_meshed(painter, image, target, bounds, points)      # запоминать готовую картинку рано
+            return
+        # место согнутой надписи: точки сетки (лист лежит внутри них) плюс поля картинки вокруг рамки
+        xs, ys = [q.x() for q in points], [q.y() for q in points]
+        pad_x = max(bounds.left() - target.left(), target.right() - bounds.right(), 0.0) + 2
+        pad_y = max(bounds.top() - target.top(), target.bottom() - bounds.bottom(), 0.0) + 2
+        box = QRectF(min(xs) - pad_x, min(ys) - pad_y, max(xs) - min(xs) + 2 * pad_x, max(ys) - min(ys) + 2 * pad_y)
+        iw, ih = int(math.ceil(box.width() * sharp)) + 2, int(math.ceil(box.height() * sharp)) + 2
+        if iw < 1 or ih < 1 or iw * ih > 30_000_000:
+            draw_meshed(painter, image, target, bounds, points)
+            return
+        bent = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
+        bent.fill(Qt.GlobalColor.transparent)
+        q = QPainter(bent)
+        q.scale(sharp, sharp)
+        q.translate(-box.left(), -box.top())
+        draw_meshed(q, image, target, bounds, points)
+        q.end()
+        self._bent = (shape, bent, QRectF(box.left() - bounds.left(), box.top() - bounds.top(), iw / sharp, ih / sharp))
+        painter.drawImage(self._bent[2].translated(bounds.topLeft()), bent)
 
     def draw(self, painter: QPainter, text: str, style: dict, width: float, height: float, extra=None) -> QRectF:
         device = painter.device()
