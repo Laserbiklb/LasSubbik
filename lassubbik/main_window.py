@@ -2524,6 +2524,44 @@ class MainWindow(QMainWindow):
             return
         self._deselect()
 
+    def _migrate_meshes(self) -> bool:
+        """Деформации, записанные первыми сборками в точках кадра, переводит в доли размера надписи — тогда они
+        растут и уменьшаются вместе с ней (иначе размер менялся, а изгиб оставался прежним). Форма на экране
+        при переводе остаётся такой, какая есть сейчас. True — что-то переведено."""
+        from .subtitles import _layout, mesh_shares
+        project, changed = self.project, False
+        w, h = project.width, project.height
+        scale = h / 1080.0
+
+        def shares(mesh, text: str, style: dict):
+            if not mesh or not any(abs(float(v)) > 8 for v in mesh):
+                return None                      # пусто или уже в долях
+            placed = _layout(text, {k: v for k, v in style.items() if k != "mesh"}, w, h)
+            if placed is None:
+                return None
+            return [round(v, 4) for v in mesh_shares(mesh, placed[-1], scale)]
+        for row in project.tracks:
+            if row.kind not in ("subs", "images"):
+                continue
+            for clip in row.clips:
+                picture = isinstance(clip, Picture)
+                base = project.style_for(clip)
+                if picture:
+                    base = {**base, "image": clip.path}
+                text = " " if picture else clip.text
+                if clip.style and clip.style.get("mesh"):
+                    new = shares(clip.style["mesh"], text, base)
+                    if new is not None:
+                        clip.style["mesh"] = new
+                        changed = True
+                for key in clip.keys:
+                    if key.get("mesh"):
+                        new = shares(key["mesh"], text, {**base, **{k: v for k, v in key.items() if k != "t"}})
+                        if new is not None:
+                            key["mesh"] = new
+                            changed = True
+        return changed
+
     def _leave_shape_modes(self) -> bool:
         """Выйти из деформации (сетка) и перспективы (ручки на углах). Сделанное остаётся; True — что-то было открыто."""
         left = False
@@ -4489,8 +4527,9 @@ class MainWindow(QMainWindow):
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.timeline.select(None)
+        moved = self._migrate_meshes()           # деформации из первых сборок — в новый вид записи
         self._project_changed()
-        self.dirty = False
+        self.dirty = moved
         self._refresh_ui()
         self.timeline.zoom_to_fit()
         self.view.reset_zoom()                   # другой проект — приближение видео сбрасывается
