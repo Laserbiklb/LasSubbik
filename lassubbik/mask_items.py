@@ -143,8 +143,16 @@ class MaskLayer(QGraphicsItem):
         self.mesh_edit = mask_id
         self.update()
 
+    def _px(self) -> float:
+        """Сколько единиц кадра в одной точке экрана. Ручки, перекрестие трекера и линии — постоянного размера на
+        экране: при сильном приближении они раньше росли вместе с картинкой и закрывали маленькую маску целиком."""
+        scene = self.scene()
+        views = scene.views() if scene is not None else []
+        scale = abs(views[0].transform().m11()) if views else 0.0
+        return 1.0 / scale if scale > 1e-6 else self.project.height / 1080.0 / 0.55
+
     def _grab(self) -> float:
-        return self.project.height * 0.018
+        return 10 * self._px()                              # ручку хватают в 10 точках экрана от неё
 
     def boundingRect(self) -> QRectF:
         w, h = self._size()
@@ -206,6 +214,14 @@ class MaskLayer(QGraphicsItem):
                         return mask, box, f"g{n}"      # g — точка сетки (не путать с "move")
                 continue
             if mask.id == self.selected:
+                # маленькая маска: середина — всегда перенос, а ручки углов ловятся только у самых углов —
+                # иначе ручки перекрывали всю маску и схватить её за середину было нельзя
+                side = min(rect.width(), rect.height())
+                centre = QPointF(sum(p.x() for p in self._corners(box)) / 4, sum(p.y() for p in self._corners(box)) / 4)
+                if abs(pos.x() - centre.x()) <= max(side * 0.25, g * 0.6) and abs(pos.y() - centre.y()) <= max(side * 0.25, g * 0.6) \
+                        and side < 4 * g:
+                    return mask, box, "move"
+                g_corner = min(g, max(side * 0.3, 3 * self._px()))
                 if len(box) >= 12:                      # у маски с перспективой ручки — сами углы, их тянут по одному
                     # (по длине рамки, а не по искажению: сразу после «Углы по отдельности» углы ещё стоят ровно,
                     # и раньше вместо угла хватался обычный размер — двигались все углы сразу)
@@ -213,7 +229,7 @@ class MaskLayer(QGraphicsItem):
                 else:
                     corners = {"tl": rect.topLeft(), "tr": rect.topRight(), "bl": rect.bottomLeft(), "br": rect.bottomRight()}
                 for name, corner in corners.items():
-                    if abs(pos.x() - corner.x()) <= g and abs(pos.y() - corner.y()) <= g:
+                    if abs(pos.x() - corner.x()) <= g_corner and abs(pos.y() - corner.y()) <= g_corner:
                         return mask, box, name
         under = self._under(pos)
         for mask, box in under:                         # выделенная под мышью остаётся в руке, даже если на ней лежит другая
@@ -233,12 +249,13 @@ class MaskLayer(QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         for image, box in self.patches:
             painter.drawImage(self._rect(box), image)
-        unit = self.project.height / 1080.0
+        unit = 0.6 * self._px()                             # толщины и размеры — в точках экрана (см. _px)
         for mask, box in self.active:
             rect = self._rect(box)
             chosen = mask.id == self.selected
-            if mask.is_tracker:                         # трекер виден всегда: перекрестие в центре (в рендер не попадает)
-                self._paint_cross(painter, box, chosen or mask.id == self._hover_id, unit)
+            if mask.is_tracker and (chosen or mask.id == self._hover_id or (self._drag and self._drag["id"] == mask.id)):
+                # перекрестие трекера (в рендер не попадает) — только у выбранного и под мышью, с его именем
+                self._paint_cross(painter, box, True, unit, mask)
             if not chosen and mask.id != self._hover_id:      # рамка видна только у выбранной маски и под мышью
                 continue
             warp = warp_of(box)
@@ -284,7 +301,7 @@ class MaskLayer(QGraphicsItem):
                 continue
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
-                size = 7 * unit
+                size = min(7 * unit, max(2 * unit, min(rect.width(), rect.height()) * 0.18))   # маленькой маске — ручки поменьше
                 if len(box) >= 12:                      # перспектива: четырёхугольник и круглые ручки на углах
                     quad = self._corners(box)
                     if mask.shape != "rect":
@@ -299,7 +316,7 @@ class MaskLayer(QGraphicsItem):
                 for corner in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                     painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
 
-    def _paint_cross(self, painter: QPainter, box: list, bright: bool, unit: float) -> None:
+    def _paint_cross(self, painter: QPainter, box: list, bright: bool, unit: float, mask: Mask | None = None) -> None:
         quad = self._corners(box)
         cx = sum(p.x() for p in quad) / 4
         cy = sum(p.y() for p in quad) / 4
@@ -315,6 +332,18 @@ class MaskLayer(QGraphicsItem):
             painter.drawLine(QPointF(cx - r, cy), QPointF(cx + r, cy))
             painter.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
             painter.drawLine(QPointF(cx, cy), top)            # чёрточка к верху рамки показывает поворот
+        if mask is not None:                                    # имя трекера — под перекрестием
+            name = mask.name.replace("⌖", "").replace("◆", "").strip()
+            font = painter.font()
+            font.setPointSizeF(max(1.0, 15 * unit))
+            font.setBold(True)
+            painter.setFont(font)
+            spot = QRectF(cx - 200 * unit, cy + r * 1.25, 400 * unit, 26 * unit)
+            painter.setPen(QColor(0, 0, 0, 200))
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                painter.drawText(spot.translated(dx * unit, dy * unit), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, name)
+            painter.setPen(colour)
+            painter.drawText(spot, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, name)
 
     # ---------- мышь ----------
     def hoverLeaveEvent(self, _e) -> None:
