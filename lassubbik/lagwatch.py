@@ -15,6 +15,7 @@ import os
 import platform
 import sys
 import faulthandler
+import linecache
 import re
 import tempfile
 import threading
@@ -88,6 +89,9 @@ _IDLE_FUNCS = {"wait", "sleep", "_wait_for_tstate_lock", "select", "_poll", "acc
                "_readerthread", "_wait", "wait_for", "_recv_bytes", "_loop"}
 
 
+_IDLE_CALLS = ("sleep(", ".wait(", ".join(", ".get(", ".acquire(", ".read(", ".recv(", ".select(", "urlopen(", ".readline(")
+
+
 def _busy(stacks: dict, main: int, names: dict) -> str:
     """Другие потоки программы, которые в этот момент что-то считают (а не ждут): кто из них мог отнять время у окна."""
     out = []
@@ -96,6 +100,9 @@ def _busy(stacks: dict, main: int, names: dict) -> str:
             continue
         path, line, name = stack[-1]
         if name in _IDLE_FUNCS or os.path.basename(path) in ("threading.py", "selectors.py", "queue.py", "lagwatch.py"):
+            continue
+        code = linecache.getline(path, line)
+        if any(word in code for word in _IDLE_CALLS):    # стоит в sleep/wait/чтении: поток ждёт, а не считает
             continue
         mine = [(p, ln, n) for p, ln, n in stack if _own(p)]
         where = f"{os.path.basename(mine[-1][0])[:-3]}.{mine[-1][2]}:{mine[-1][1]}" if mine else f"{os.path.basename(path)}:{name}"

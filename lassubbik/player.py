@@ -16,6 +16,24 @@ from .proxy import view_path
 from .subtitles import draw_strokes, shape_strokes
 
 
+_FRAME_IMAGE: list = []          # [(кадр видео, его картинка)] — последний переведённый в картинку кадр
+
+
+def frame_image(frame) -> QImage:
+    """Кадр видео картинкой. Один кадр нужен в нескольких местах сразу: окну просмотра, размытию масок, карте
+    кадра. Раньше каждое место переводило его само — на ноутбуке с двумя видеокартами кадр каждый раз
+    скачивается из памяти видеокарты, и это до 90 мс на каждое место. Теперь кадр переводится один раз."""
+    for was, image in _FRAME_IMAGE:
+        try:
+            if was == frame:
+                return image
+        except Exception:  # noqa: BLE001
+            break
+    image = frame.toImage()
+    _FRAME_IMAGE[:] = [(frame, image)]
+    return image
+
+
 class VideoItem(QGraphicsVideoItem):
     """Кадр видео на сцене. Обычный QGraphicsVideoItem при каждой перерисовке заново переводит кадр в картинку и
     растягивает её под окно — на большом мониторе с 4K-видео это десятки миллисекунд на любое движение мыши.
@@ -77,7 +95,7 @@ class VideoItem(QGraphicsVideoItem):
         if w * h > self.LIMIT:
             return super().paint(painter, option, widget)
         if self._shot is None or self._shot_key != (w, h):
-            image = frame.toImage()
+            image = frame_image(frame)
             if image.isNull():
                 return super().paint(painter, option, widget)
             self._shot, self._shot_key = self._scaled(image, w, h), (w, h)

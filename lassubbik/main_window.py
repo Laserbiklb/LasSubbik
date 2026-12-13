@@ -33,7 +33,7 @@ from . import torch_cuda
 from .audio import AUDIO_EXT, AudioCache, build_cache, is_audio, is_cached
 from .media import VIDEO_EXT, is_video, probe_files
 from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, SAM2V, VAD, VIT, fmt_size, missing_size, prepare
-from .player import PlayerView, Transport
+from .player import PlayerView, Transport, frame_image
 from .proxy import build_proxies, missing as missing_proxies
 from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, corners_of, fmt_time, is_image
 from .draw_panel import DrawLayer, DrawPanel, erase
@@ -3203,7 +3203,7 @@ class MainWindow(QMainWindow):
         frame = frame if frame is not None else self._video_frame
         if frame is None or not frame.isValid():
             return
-        image = frame.toImage()
+        image = frame_image(frame)
         if image.isNull():
             return
         width = self.view.minimap.width() * 2     # вдвое крупнее карты — на экранах с увеличением тоже чётко
@@ -3344,7 +3344,7 @@ class MainWindow(QMainWindow):
     def _frame_pixels(self):
         """Текущий кадр как массив RGB уменьшенного размера (для размытия в окне просмотра)."""
         if self._frame_rgb is None and self._video_frame is not None and self._video_frame.isValid():
-            image = self._video_frame.toImage()
+            image = frame_image(self._video_frame)
             if not image.isNull():
                 limit = 960
                 if image.width() > limit:
