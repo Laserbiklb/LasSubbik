@@ -1254,6 +1254,29 @@ class Project:
             self.remove(other[1].id)
         return self.remove(clip_id)
 
+    def close_gap(self, g0: int, g1: int) -> int:
+        """Вырезает из проекта время от g0 до g1 целиком: всё, что правее, съезжает влево на длину выреза —
+        видео, звук, субтитры, маски, картинки, рисунки и маркеры, чтобы ничего не разошлось. Что лежало внутри
+        выреза, убирается; что выходило за его край — подрезается по краю. Возвращает, сколько мс вырезано."""
+        g0, g1 = max(0, int(g0)), int(g1)
+        length = g1 - g0
+        if length <= 0:
+            return 0
+        for at in (g1, g0):                      # клипы, которые пересекают край выреза, режем по краю
+            for cid in [c.id for t in self.tracks for c in t.clips]:
+                found = self.find(cid)
+                if found and found[1].start < at < found[1].end:
+                    self.split_group(cid, at)
+        for cid in [c.id for t in self.tracks for c in t.clips if g0 <= c.start and c.end <= g1]:
+            self.remove(cid)
+        for track in self.tracks:
+            for clip in track.clips:
+                if clip.start >= g1:
+                    clip.start -= length
+            track.sort()
+        self.markers = sorted({m for m in self.markers if m < g0} | {m - length for m in self.markers if m >= g1})
+        return length
+
     def split_group(self, clip_id: str, t: int):
         """Режет клип и сцепленный с ним. Правые половины остаются сцепленными между собой."""
         found = self.find(clip_id)

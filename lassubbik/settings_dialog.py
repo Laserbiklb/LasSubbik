@@ -237,6 +237,14 @@ class SettingsDialog(QDialog):
         self.sw_pad = self._switch(self.settings.touchpad, self._touchpad)
         self.sw_bg = self._switch(self.settings.bg_render, lambda on: w.act_bg.isChecked() != on and w.act_bg.trigger())
         self.sw_anim = self._switch(self.settings.animations, self._animations)
+
+        def ripple(name: str):
+            def flip(on: bool) -> None:
+                self._set(name, on)
+                setattr(w.timeline, name, on)
+            return flip
+        self.sw_ripple_start = self._switch(self.settings.ripple_start, ripple("ripple_start"))
+        self.sw_ripple_gap = self._switch(self.settings.ripple_gap, ripple("ripple_gap"))
         self.toast_box = QComboBox()
         places = {"tl": "Слева сверху", "tr": "Справа сверху", "bl": "Слева снизу", "br": "Справа снизу",
                   "c": "Посередине окна"}
@@ -260,6 +268,10 @@ class SettingsDialog(QDialog):
                  row("Где показывать сообщения", "Короткие сообщения внутри окна: углы или середина.", self.toast_box),
                  row("Анимация интерфейса", "Плашки переезжают, блоки раскрываются плавно. Выключите, если движение "
                                             "мешает или компьютер слабый.", self.sw_anim)),
+            card(row("Сдвигать к началу", "Удалили кусок видео в начале — ролик съезжает к нулю, а с ним субтитры, маски "
+                                          "и всё остальное, чтобы ничего не разошлось.", self.sw_ripple_start),
+                 row("Закрывать дырки", "Удалили кусок видео из середины — всё, что правее, подъезжает влево вплотную. "
+                                        "Что лежало над удалённым куском, убирается вместе с ним.", self.sw_ripple_gap)),
             card(row("Уведомления Windows", "Сообщать, когда долгая задача закончилась или не получилась, а окно "
                                             "LasSubbik свёрнуто или закрыто другим окном.", self.sw_notify),
                  row("Проверить", "Показать пробное уведомление.",
@@ -544,7 +556,7 @@ class SettingsDialog(QDialog):
         self.autosave_box.setCurrentIndex(max(0, self.autosave_box.findData(s.autosave_min)))
         self.limit_box.setCurrentIndex(max(0, self.limit_box.findData(s.cache_gb)))
         for sw, on in ((self.sw_save, s.always_save), (self.sw_pad, s.touchpad), (self.sw_bg, s.bg_render),
-                       (self.sw_anim, s.animations),
+                       (self.sw_anim, s.animations), (self.sw_ripple_start, s.ripple_start), (self.sw_ripple_gap, s.ripple_gap),
                        (self.sw_notify, s.notify_on), (self.sw_update, s.auto_update),
                        *(((self.sw_lag, s.lag_log),) if hasattr(self, "sw_lag") else ())):
             sw.blockSignals(True)

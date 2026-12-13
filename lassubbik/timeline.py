@@ -112,6 +112,8 @@ class Timeline(QWidget):
         self._hover_x: int | None = None
         self._ghost_x: float | None = None    # «призрачный» курсор, который ходит за мышью
         # ---------- анимации ----------
+        self.ripple_gap = True                # после удаления куска видео закрывать дырку (настройка)
+        self.ripple_start = True              # …и подтягивать ролик к началу, если перед ним стало пусто (настройка)
         self.touchpad = False                 # настройка «Тачпад»: свайп вверх-вниз — дорожки, вбок — время
         self._fx: list[dict] = []             # вспышки, появление/исчезание клипов, вспышка магнита
         self._known: dict[str, tuple] = {}    # клипы прошлого кадра: id → (прямоугольник, цвет) — заметить новые и удалённые
@@ -715,11 +717,46 @@ class Timeline(QWidget):
         group = {cid: v for cid, v in self.group().items() if cid not in self.project.frozen}   # занятое слежением не удаляем
         if group:
             self.aboutToChange.emit()
+            kinds = {c.id: t.kind for t in self.project.tracks for c in t.clips}
+            cut = sorted((c.start, c.end) for cid, (_ti, c) in group.items() if kinds.get(cid) == "video")
             for cid in group:
                 self.project.remove(cid)
             self.select(None)
+            moved = self._close_after_delete(cut)
             self.changed.emit()
             self.update()
+            if moved:
+                self.message.emit(f"Вырезано {moved / 1000:.1f} с — всё, что правее, сдвинуто влево. "
+                                  "Ctrl+Z вернёт. Выключить: «Настройки» → «Общее».".replace(".", ",", 1))
+
+    def _close_after_delete(self, cut: list) -> int:
+        """Удалили куски видео: закрываем дырки («Настройки» → «Общее»). Возвращает, на сколько мс всё сдвинулось.
+
+        ripple_gap — закрывать любую дырку от удалённого видео; ripple_start — подтягивать ролик к нулю, когда перед
+        ним ничего не осталось. Сдвигается всё сразу, на всех дорожках, — иначе маски и субтитры разошлись бы с видео."""
+        project = self.project
+        if not cut or project.frozen or not (self.ripple_gap or self.ripple_start):
+            return 0
+        videos = lambda: [c for t in project.tracks if t.kind == "video" for c in t.clips]  # noqa: E731
+        playhead, total = self.playhead, 0
+
+        def close(g0: int, g1: int) -> None:
+            nonlocal playhead, total
+            length = project.close_gap(g0, g1)
+            total += length
+            if length:
+                playhead = playhead - length if playhead >= g1 else min(playhead, g0)
+        if self.ripple_gap:
+            for g0, g1 in reversed(cut):         # справа налево: сдвиг не трогает ещё не закрытые дырки левее
+                if not any(c.start < g1 and c.end > g0 for c in videos()):       # другое видео это место не занимает
+                    close(g0, g1)
+        if self.ripple_start and videos():
+            first = min(c.start for c in videos())
+            if first > 0 and cut[0][0] < first:  # удалили то, что стояло перед роликом, — перед ним теперь пусто
+                close(0, first)
+        if total and playhead != self.playhead:
+            self.seekExact.emit(max(0, playhead))
+        return total
 
     def split_at_playhead(self) -> None:
         """Режет выделенный клип (или видимый под курсором воспроизведения) по курсору."""

@@ -393,6 +393,8 @@ class MainWindow(QMainWindow):
         self.act_snap.setChecked(self.settings.snap)
         self.timeline.snap_on = self.settings.snap
         self.timeline.touchpad = self.settings.touchpad
+        self.timeline.ripple_gap = self.settings.ripple_gap
+        self.timeline.ripple_start = self.settings.ripple_start
         self.act_split = a("Разрезать по курсору", lambda: self.timeline.split_at_playhead(), "Ctrl+B", "Ctrl+И")
         self.act_delete = a("Удалить клип", lambda: self.timeline.delete_selected())
         self.act_play = a("Воспроизведение", lambda: self.transport.toggle())

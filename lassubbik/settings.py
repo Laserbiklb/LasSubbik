@@ -43,6 +43,8 @@ class Settings:
         self.lag_log = False                   # журнал лагов: сторож записывает, когда окно замирает и на чём
         self.show_source = True                # в списке субтитров под переводом серым — английский оригинал
         self.hotkeys: dict[str, list[str]] = {}   # горячие клавиши, которые человек поменял (код команды → клавиши)
+        self.ripple_gap = True                 # удалили кусок видео из середины — всё правее съезжает влево
+        self.ripple_start = True               # удалили кусок в начале — ролик со всем остальным съезжает к нулю
         self.touchpad = False                  # таймлайн под тачпад: вверх-вниз — дорожки, вбок — время
         self.views: dict = {}                  # где остановились в каждом проекте: {путь: {"t", "pps", "scroll", …}}
         self.frame_dir = ""                    # куда в прошлый раз сохраняли кадр и собранный проект
@@ -104,6 +106,8 @@ class Settings:
             self.views = {str(k): dict(v) for k, v in views.items() if isinstance(v, dict)} if isinstance(views, dict) else {}
             self.bundle_dir = str(data.get("bundle_dir", ""))
             self.touchpad = bool(data.get("touchpad", False))
+            self.ripple_gap = bool(data.get("ripple_gap", True))
+            self.ripple_start = bool(data.get("ripple_start", True))
             self.show_source = bool(data.get("show_source", True))
             self.notify_on = bool(data.get("notify_on", True))
             self.auto_update = bool(data.get("auto_update", True))
@@ -125,7 +129,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "assembly_key": self.assembly_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "animations": self.animations, "lag_log": self.lag_log, "frame_dir": self.frame_dir, "views": self.views, "bundle_dir": self.bundle_dir, "touchpad": self.touchpad, "hotkeys": self.hotkeys, "show_source": self.show_source, "notify_on": self.notify_on, "auto_update": self.auto_update, "autosave_min": self.autosave_min, "cache_gb": self.cache_gb, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "assembly_key": self.assembly_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "animations": self.animations, "lag_log": self.lag_log, "frame_dir": self.frame_dir, "views": self.views, "bundle_dir": self.bundle_dir, "touchpad": self.touchpad, "ripple_gap": self.ripple_gap, "ripple_start": self.ripple_start, "hotkeys": self.hotkeys, "show_source": self.show_source, "notify_on": self.notify_on, "auto_update": self.auto_update, "autosave_min": self.autosave_min, "cache_gb": self.cache_gb, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)
