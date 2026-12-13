@@ -973,7 +973,7 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     rect = bounds.adjusted(-pad - box_pad, -pad - box_pad, pad + box_pad, pad + box_pad)
     if style.get("_letters"):                   # буквы анимации выпрыгивают из строки
         kind, value = style["_letters"][0], style["_letters"][1]
-        reach = {"drop": 1.5, "fall": 2.4}.get(str(kind), 0.7)
+        reach = {"drop": 1.5, "fall": 2.4, "lift": 2.4}.get(str(kind), 0.7)
         if kind == "scatter":                   # разлёт: чем ближе буквы к местам, тем меньше нужно места вокруг
             k = max(0.0, min(1.0, (float(value) - 0.3) / 0.7))
             reach = max(0.7, 2.5 * (1 - k) ** 3 + 0.3)
@@ -1021,11 +1021,26 @@ def _place(p: QPainter, style: dict, bounds: QRectF, scale: float) -> None:
     if warp is not None:                        # перспектива: углы текста растянуты мышью
         p.setTransform(warp, True)
     wipe = style.get("_wipe")
-    if wipe is not None and wipe < 1:           # анимация «Шторка»: видна только левая часть надписи
-        pad = max(bounds.height(), float(style.get("size", 56)) * scale) * 1.5
-        reach = bounds.width() + 2 * pad
-        p.setClipRect(QRectF(bounds.left() - pad, bounds.top() - 4 * pad - bounds.height(), reach * float(wipe),
-                             bounds.height() + 8 * pad + bounds.height()), Qt.ClipOperation.IntersectClip)
+    if wipe is not None and wipe < 1:           # анимация «Шторка»: видна только открытая полосой часть надписи
+        # запас под обводку, тень и выступы букв — небольшой, иначе полоса долго шла бы по пустому месту
+        pad = (float(style.get("size", 56)) * 0.25 + float(style.get("outline", 0) or 0)
+               + (float(style.get("shadow_offset", 0) or 0) if style.get("shadow") else 0)) * scale
+        k = float(wipe)
+        full = bounds.adjusted(-pad, -pad, pad, pad)        # с запасом под обводку, тень и сияние
+        far = full.adjusted(-4 * full.height(), -4 * full.height(), 4 * full.height(), 4 * full.height())
+        way = style.get("_wipe_dir", "wipe")
+        if way == "wipe_left":                  # справа налево
+            seen = QRectF(full.right() - full.width() * k, far.top(), far.right() - full.right() + full.width() * k, far.height())
+        elif way == "wipe_up":                  # снизу вверх
+            seen = QRectF(far.left(), full.bottom() - full.height() * k, far.width(), far.bottom() - full.bottom() + full.height() * k)
+        elif way == "wipe_down":                # сверху вниз
+            seen = QRectF(far.left(), far.top(), far.width(), full.top() - far.top() + full.height() * k)
+        elif way == "wipe_mid":                 # из середины в стороны
+            half = full.width() * k / 2
+            seen = QRectF(full.center().x() - half, far.top(), 2 * half, far.height())
+        else:                                   # слева направо
+            seen = QRectF(far.left(), far.top(), full.left() - far.left() + full.width() * k, far.height())
+        p.setClipRect(seen, Qt.ClipOperation.IntersectClip)
 
 
 class PaintCache:
@@ -1044,7 +1059,7 @@ class PaintCache:
 
     # что не входит в «ровную» картинку надписи с перспективой: это накладывается потом, при выводе
     LATER = ("warp", "mesh", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim",
-             "_wipe")
+             "_wipe", "_wipe_dir")
 
     def _draw_warped(self, painter: QPainter, text: str, style: dict, width: float, height: float, zoom: float) -> QRectF:
         """Надпись с перспективой (своей или от трекера). Раньше она при каждой перерисовке окна рисовалась заново,
@@ -1320,6 +1335,7 @@ class _Letters:
         self.total = sum(1 for line in clean for ch in line if not ch.isspace())
         self.words = sum(len(line.split()) for line in clean)
         self.i = self.word = 0
+        self.order: dict | None = None           # порядок появления букв для «Вразнобой»
         self.gap = True                          # перед буквой был пробел (или начало строки) — начинается новое слово
 
     def line_end(self) -> None:
@@ -1342,6 +1358,25 @@ class _Letters:
             if i >= shown:
                 return None
             cursor = kind == "cursor" and i == shown - 1     # курсор стоит сразу за последней напечатанной буквой
+        elif kind == "shuffle":
+            # «Вразнобой»: буквы появляются по одной, но в случайном (и всегда одном и том же) порядке
+            if self.order is None:
+                from .project import _noise
+                ranked = sorted(range(self.total), key=lambda n: _noise(n * 6.13 + 0.7))
+                self.order = {n: r for r, n in enumerate(ranked)}
+            if self.order.get(i, 0) >= math.ceil(v * self.total - 1e-6):
+                return None
+        elif kind == "lift":
+            # «Улёт вверх» (вывод): буквы по очереди, начиная с первой, уезжают вверх и уменьшаются
+            j = self.total - 1 - i
+            k = max(0.0, min(1.0, (v * (self.total + 4) - j) / 4))
+            if k <= 0:
+                return None
+            dy, size = -(1 - k) ** 2 * unit * 2.2, 0.5 + 0.5 * k
+        elif kind == "colors":
+            # «Цветные буквы»: у каждой буквы свой яркий цвет, время от времени он меняется
+            from .project import _noise
+            tint = QColor.fromHsvF((_noise(i * 2.9 + v * 7.3) + 0.5) % 1.0, 0.8, 1.0).name()
         elif kind in ("drop", "fall"):
             # «Падение»: буквы по очереди падают сверху и подпрыгивают на месте; на выводе — падают вниз, первая первой
             j = i if kind == "drop" else self.total - 1 - i
