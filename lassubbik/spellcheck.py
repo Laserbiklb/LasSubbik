@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 import json
 import re
 import time
@@ -93,7 +94,7 @@ def _check_online(texts: list[str], report, cancel) -> list[dict]:
                 raise
         for m in answer.get("matches", []):
             off, length = int(m["offset"]), int(m["length"])
-            k = max(j for j, s in enumerate(starts) if s <= off)
+            k = max(0, bisect_right(starts, off) - 1)   # starts по возрастанию: строка с ошибкой — делением пополам
             i, local = batch[k], off - starts[k]
             if local + length > len(texts[i]):
                 continue

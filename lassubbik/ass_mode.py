@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import math
+import functools
 import re
 
 import numpy as np
@@ -936,6 +937,12 @@ def add_key(project, sub: Sub, rel: int) -> None:
 
 
 def plain_text(text: str) -> str:
+    return _plain_text(text or "")
+
+
+@functools.lru_cache(maxsize=8192)
+def _plain_text(text: str) -> str:
+    # текст строки ASS без тегов: его спрашивают на каждой перерисовке таймлайна и списка — запоминаем
     if re.search(r"\\p[1-9]", text or ""):                 # векторный рисунок: в списке — пометка, а не координаты
         return "▲ рисунок (\\p)"
     return re.sub(r"\{[^}]*\}", "", text or "").replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")

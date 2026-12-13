@@ -7,6 +7,7 @@ face — свой шрифт слов, size — их размер в проце�
 """
 from __future__ import annotations
 
+import functools
 import html
 import re
 
@@ -119,6 +120,13 @@ def plain(text: str) -> str:
     """Текст без разметки."""
     if "<" not in text:
         return text
+    return _plain(text)
+
+
+@functools.lru_cache(maxsize=8192)
+def _plain(text: str) -> str:
+    # имя реплики (текст без разметки) спрашивают таймлайн, список и проверка орфографии — на каждом кадре и правке;
+    # строка неизменяемая, поэтому разобранный ответ можно запомнить
     return "".join(t for t, _f in runs(text))
 
 

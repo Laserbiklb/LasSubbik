@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import time
+from operator import itemgetter
 
 from . import widgets as _widgets
 from dataclasses import replace
@@ -66,6 +67,9 @@ class _At:
 
     def position(self) -> QPointF:
         return self._p
+
+
+_KEY_T = itemgetter("t")
 
 
 class Timeline(QWidget):
@@ -1569,7 +1573,7 @@ class Timeline(QWidget):
                     peaks = self.cache.peaks(c.path) if self.cache else None
                     extra = (c.src_in, 0 if peaks is None else len(peaks))
                 elif track.kind in ("masks", "subs", "images"):
-                    extra = tuple(k["t"] for k in c.keys) if c.keys else None
+                    extra = tuple(map(_KEY_T, c.keys)) if c.keys else None    # без Python-цикла: ключей бывают тысячи
                 clips.append((c.id, c.start, c.duration, c.name, extra, getattr(c, "off", False)))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
         # выделение сюда не входит: выбранные клипы дорисовываются поверх готовой картинки (см. _paint)
@@ -1682,8 +1686,19 @@ class Timeline(QWidget):
             p.setBrush(QColor("#ffffff"))
             drawn = -1e9
             chosen = self.selected_key[1] if self.selected_key and self.selected_key[0] == clip.id else None
+            ky = rect.bottom() - KEY_STRIP / 2
+            left, right = max(rect.left(), float(HEADER_W)) - 6, min(rect.right(), float(w)) + 6
             for key in clip.keys:
-                kx, ky = self.x_of(self.key_ms(clip, key, key_grid)), rect.bottom() - KEY_STRIP / 2
+                # грубое место ключа — сразу; за краем окна и вплотную к уже нарисованному ключ не считаем точно
+                # (у маски после слежения ключ на каждом кадре — тысячи ромбиков сливаются в полосу)
+                rough = self.x_of(clip.start + key["t"])
+                if key["t"] != chosen and (rough < left or rough - drawn < 5):
+                    continue
+                if rough > right and key["t"] != chosen:
+                    if chosen is None or chosen < key["t"]:
+                        break
+                    continue
+                kx = self.x_of(self.key_ms(clip, key, key_grid))
                 if key["t"] == chosen:          # выбранный ключ — крупнее и с обводкой, рисуется всегда
                     p.setBrush(QColor("#ffd24a"))
                     p.setPen(QPen(QColor("#1b1b20"), 1.2))

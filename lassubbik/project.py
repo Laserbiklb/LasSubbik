@@ -8,7 +8,11 @@ import json
 import os
 import pickle
 import uuid
+from bisect import bisect_right
+from operator import itemgetter
 from dataclasses import asdict, dataclass, field, replace
+
+_T, _BOX = itemgetter("t"), itemgetter("box")     # время и рамка ключа — без лямбды в горячих местах
 
 FORMAT_VERSION = 2
 MIN_CLIP_MS = 100
@@ -748,12 +752,13 @@ class Mask:
     @property
     def warped(self) -> bool:
         """У маски есть перспектива или поворот: в рамке (box) после центра и размера лежат 4 угла."""
-        return len(self.box) > 4 or any(len(k["box"]) > 4 for k in self.keys)
+        # map/len/itemgetter идут без Python-цикла: у маски после слежения ключ на каждом кадре (тысячи)
+        return len(self.box) > 4 or (bool(self.keys) and max(map(len, map(_BOX, self.keys))) > 4)
 
     @property
     def outlined(self) -> bool:
         """Форму маски на каждом кадре нашла нейросеть: в ключах лежит свой контур."""
-        return any(len(k["box"]) > 12 for k in self.keys)
+        return bool(self.keys) and max(map(len, map(_BOX, self.keys))) > 12
 
     def box_at(self, t: int) -> list:
         """Положение и размер маски в момент t таймлайна (между ключевыми кадрами — плавный переход).
@@ -776,7 +781,8 @@ class Mask:
             return shaped(keys[0]["box"])
         if rel >= keys[-1]["t"]:
             return shaped(keys[-1]["box"])
-        for a, b in zip(keys, keys[1:]):
+        i = bisect_right(keys, rel, key=_T)                # ключи идут по времени: нужный отрезок — делением пополам
+        for a, b in ((keys[i - 1], keys[i]),) if 0 < i < len(keys) else zip(keys, keys[1:]):
             if a["t"] <= rel <= b["t"]:
                 k = ease((rel - a["t"]) / max(1, b["t"] - a["t"]), a.get("ease"))
                 if len(a["box"]) > 12 or len(b["box"]) > 12:   # контур нейросети: берётся ближайший кадр
