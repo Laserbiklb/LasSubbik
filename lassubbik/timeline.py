@@ -14,7 +14,7 @@ from . import widgets as _widgets
 from dataclasses import replace
 
 import numpy as np
-from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QMenu, QScrollBar, QWidget
 
@@ -1540,41 +1540,59 @@ class Timeline(QWidget):
         p.restore()
 
     def _draw_wave(self, p: QPainter, clip, rect: QRectF, width: int) -> None:
-        """Форма волны звукового клипа: по столбику на каждый пиксель."""
+        """Форма волны звукового клипа: по столбику на каждый пиксель.
+
+        Волна всего клипа рисуется картинкой один раз на масштаб и высоту дорожки; при прокрутке и проигрывании
+        (таймлайн едет за курсором) из неё просто вырезается видимый кусок. Раньше волна видимой части рисовалась
+        заново на каждый сдвиг прокрутки — до 150–250 мс на перерисовку."""
         peaks = self.cache.peaks(clip.path) if self.cache else None
         x0, x1 = int(max(rect.left(), HEADER_W)), int(min(rect.right(), width))
         if peaks is None or not len(peaks) or x1 - x0 < 2:
             return
-        xs = np.arange(x0, x1 + 1)
-        times = clip.src_in + (xs - rect.left()) / self.pps * 1000.0
-        idx = np.clip((times / PEAK_MS).astype(np.int64), 0, len(peaks) - 1)
-        starts = idx[:-1]
-        if starts[-1] > starts[0]:
-            values = np.maximum.reduceat(peaks[starts[0]: idx[-1] + 1], starts - starts[0])
-        else:
-            values = peaks[starts]
-        # волна — готовой картинкой: после любой правки таймлайн перерисовывается целиком, а волна та же, пока
-        # не сдвинули клип, масштаб или прокрутку. Раньше она рисовалась заново столбик за столбиком (до 250 мс)
         ratio = p.device().devicePixelRatioF() if p.device() is not None else 1.0
-        top, height = int(rect.top()), int(math.ceil(rect.height())) + 1
-        key = (clip.path, clip.src_in, x0, x1, round(rect.left(), 3), round(rect.height(), 3), top, self.pps, len(peaks), ratio)
+        full = int(math.ceil(rect.width()))                 # ширина всего клипа в точках экрана
+        height = max(1, int(math.ceil(rect.height())))
+        whole = full * ratio <= 30000                       # очень широкий клип (сильное приближение) — только видимое
+        start = 0 if whole else x0 - int(math.floor(rect.left()))
+        span = full if whole else x1 - x0 + 1
+        key = (clip.path, clip.src_in, clip.duration, round(self.pps, 6), height, len(peaks), ratio,
+               None if whole else (start, span))
         cache = self.__dict__.setdefault("_waves", {})
         image = cache.pop(key, None)
         if image is None:
-            from PySide6.QtGui import QPixmap
-            image = QPixmap(max(1, int((x1 - x0 + 1) * ratio)), max(1, int(height * ratio)))
+            from PySide6.QtGui import QImage, QPixmap
+            cols = max(1, int(span * ratio))
+            rows = max(1, int(height * ratio))
+            xs = np.arange(cols + 1) / ratio + start
+            times = clip.src_in + xs / self.pps * 1000.0
+            idx = np.clip((times / PEAK_MS).astype(np.int64), 0, len(peaks) - 1)
+            starts = idx[:-1]
+            if len(starts) > 1 and starts[-1] > starts[0]:
+                values = np.maximum.reduceat(peaks[starts[0]: idx[-1] + 1], starts - starts[0])
+            else:
+                values = peaks[starts]
+            half = (rect.height() / 2 - 3) * ratio
+            heights = np.maximum(0.6 * ratio, (values.astype(np.float32) / 255.0) ** 0.6 * half)   # тихие места тоже видны
+            mid = rect.height() / 2 * ratio
+            ys = np.abs(np.arange(rows, dtype=np.float32) + 0.5 - mid)[:, None]
+            cover = np.clip(heights[None, :] + 0.5 - ys, 0.0, 1.0)              # край столбика — с полутоном
+            c = QColor(C_WAVE)
+            rgba = np.empty((rows, cols, 4), dtype=np.uint8)
+            a = cover * c.alphaF()
+            rgba[..., 0], rgba[..., 1], rgba[..., 2] = (a * c.red()).astype(np.uint8), (a * c.green()).astype(np.uint8), (a * c.blue()).astype(np.uint8)
+            rgba[..., 3] = (a * 255).astype(np.uint8)
+            picture = QImage(rgba.data, cols, rows, cols * 4, QImage.Format.Format_RGBA8888_Premultiplied).copy()
+            image = QPixmap.fromImage(picture)
             image.setDevicePixelRatio(ratio)
-            image.fill(Qt.GlobalColor.transparent)
-            q = QPainter(image)
-            mid, half = rect.center().y() - top, rect.height() / 2 - 3
-            heights = np.maximum(0.6, (values.astype(np.float32) / 255.0) ** 0.6 * half)   # тихие места тоже видны
-            q.setPen(QPen(C_WAVE, 1))
-            q.drawLines([QLineF(float(x - x0), mid - float(hh), float(x - x0), mid + float(hh)) for x, hh in zip(xs[:-1], heights)])
-            q.end()
         cache[key] = image
         while len(cache) > 12:                   # помним волны последних клипов и масштабов
             cache.pop(next(iter(cache)))
-        p.drawPixmap(QPointF(x0, top), image)
+        if whole:
+            left = x0 - rect.left()                          # видимый кусок всей волны
+            p.drawPixmap(QRectF(x0, rect.top(), x1 - x0, height),
+                         image, QRectF(left * ratio, 0, (x1 - x0) * ratio, height * ratio))
+        else:
+            p.drawPixmap(QPointF(x0, rect.top()), image)
 
     def _static_key(self, w: int, h: int, ratio: float) -> tuple:
         """Всё, от чего зависит неподвижная часть таймлайна: клипы, дорожки, масштаб, прокрутка, выделение, кадры и волны."""

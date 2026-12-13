@@ -42,11 +42,26 @@ CUVID = {"h264": "h264_cuvid", "hevc": "hevc_cuvid", "av1": "av1_cuvid", "vp9": 
 RENDER_LOG = os.path.join(APP_DIR, "lassubbik-render.log")
 
 
+_FOUND_FFMPEG: list = []         # [путь, когда искали] — найденный FFmpeg (или None и время последнего поиска)
+
+
 def find_ffmpeg() -> str | None:
+    """Где FFmpeg: своя копия в папке программы, иначе — из PATH Windows. Поиск по PATH проверяет каждую папку
+    из длинного списка (у кого-то это сетевые диски) — до секунды и дольше, а спрашивают его после каждой
+    правки. Поэтому найденное запоминается; если FFmpeg не нашёлся, ищем снова не чаще раза в полминуты."""
     local = os.path.join(FFMPEG_DIR, "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    if _FOUND_FFMPEG:
+        path, when = _FOUND_FFMPEG
+        if path is not None and os.path.exists(path):      # одна проверка файла — быстро
+            return path
+        if path is None and time.monotonic() - when < 30 and not os.path.exists(local):
+            return None
     if os.path.exists(local):
-        return local
-    return shutil.which("ffmpeg")
+        found = local
+    else:
+        found = shutil.which("ffmpeg")
+    _FOUND_FFMPEG[:] = [found, time.monotonic()]
+    return found
 
 
 def download_ffmpeg(report) -> bool:
