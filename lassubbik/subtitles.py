@@ -835,6 +835,11 @@ class PaintCache:
                 return draw_subtitle(painter, text, style, width, height)
             image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
             image.fill(Qt.GlobalColor.transparent)
+            if level:
+                # начало картинки — на целой точке экрана, как у обычной надписи: буквы растрируются на тех же
+                # долях пикселя. Иначе в момент, когда анимация кончается, надпись сдвигалась на долю точки —
+                # это и был «рывок на один кадр» в конце ввода
+                ink.moveTo(math.floor(ink.left() * sharp) / sharp, math.floor(ink.top() * sharp) / sharp)
             q = QPainter(image)
             q.scale(sharp, sharp)
             q.translate(-ink.left(), -ink.top())
@@ -1164,7 +1169,10 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
                             emojis.append((x + m.horizontalAdvance(chunk[:j]), base, em.group(), f))
                         j = em.end()
                         continue
-                    glyph = letters.glyph(chunk[j], QPointF(x + m.horizontalAdvance(chunk[:j]), base), f, m)
+                    # место буквы — как в цельной строке: с учётом сближения с предыдущей буквой (кернинг),
+                    # иначе в конце анимации, когда буквы сменяются цельной строкой, они чуть сдвигались бы
+                    at = m.horizontalAdvance(chunk[:j + 1]) - m.horizontalAdvance(chunk[j])
+                    glyph = letters.glyph(chunk[j], QPointF(x + at, base), f, m)
                     if glyph is not None:
                         shape, tint = glyph
                         path.addPath(shape)
