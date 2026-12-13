@@ -12,7 +12,7 @@ import numpy as np
 
 from . import meshwarp
 from .masks import limit_mesh, mesh_grid, poly_of, shape_path, warp_of
-from .project import Mask, Project, corners_of, move_outline
+from .project import Mask, Project, corners_of, full_box, move_outline
 
 MIN_SIZE = 0.01     # наименьшая сторона маски в долях кадра
 
@@ -390,6 +390,8 @@ class MaskLayer(QGraphicsItem):
         if hit and hit[2].startswith("g"):
             cursors[hit[2]] = Qt.CursorShape.CrossCursor
         cursors["rot"] = Qt.CursorShape.PointingHandCursor
+        if hit and hit[2] in ("tl", "tr", "br", "bl") and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            cursors[hit[2]] = Qt.CursorShape.CrossCursor          # с Ctrl угол тянет перспективу
         self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
 
     def mousePressEvent(self, e) -> None:
@@ -413,7 +415,13 @@ class MaskLayer(QGraphicsItem):
             turn = under[under.index(mask.id) - 1]
         if self.on_select and mask.id != self.selected:
             self.on_select(mask.id)
-        self._drag = {"id": mask.id, "mode": mode, "pos": e.scenePos(), "box": list(box), "moved": False, "turn": turn}
+        persp = False
+        if mode in ("tl", "tr", "br", "bl") and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            # Ctrl + угол — перспектива, как у текста: угол тянется один, остальные стоят. Отдельные углы маске
+            # включаются на всех ключах сразу, когда угол действительно сдвинут (просто щелчок ничего не меняет)
+            mode, box, persp = f"c{('tl', 'tr', 'br', 'bl').index(mode)}", full_box(box), True
+        self._drag = {"id": mask.id, "mode": mode, "pos": e.scenePos(), "box": list(box), "moved": False, "turn": turn,
+                      "persp": persp}
         e.accept()
 
     def mouseMoveEvent(self, e) -> None:
@@ -430,6 +438,12 @@ class MaskLayer(QGraphicsItem):
             d["moved"] = True
             if self.on_press:
                 self.on_press()
+            if d.get("persp"):                              # Ctrl + угол: у маски появляются отдельные углы
+                mask = next((m for m, _b in self.active if m.id == d["id"]), None)
+                if mask is not None and len(mask.box) < 12:
+                    mask.box = full_box(mask.box)
+                    for key in mask.keys:
+                        key["box"] = full_box(key["box"])
         if d["mode"] == "rot":                              # поворот вокруг середины маски
             quad = [QPointF(x * w, y * h) for x, y in corners_of(d["box"])]
             cx, cy = sum(p.x() for p in quad) / 4, sum(p.y() for p in quad) / 4
