@@ -1263,10 +1263,6 @@ class MainWindow(QMainWindow):
                 z = self._layer_z(found[0])
                 if item.zValue() != z:
                     item.setZValue(z)
-                cut = self._cut_path(found[0], t)
-                if cut is not None or getattr(item, "cut", None) is not None:
-                    item.cut = cut
-                    item.update()
             if self._anim_show is None:
                 item.anim = (t - sub.start, sub.duration)     # появление и исчезновение видны и на паузе, кадр за кадром
             item.key_values = self._sub_values(sub, t)        # текст с ключевыми кадрами стоит там, где должен быть сейчас
@@ -3227,8 +3223,24 @@ class MainWindow(QMainWindow):
                 self._frame_rgb = data[:, : image.width() * 3].reshape(image.height(), image.width(), 3).copy()
         return self._frame_rgb
 
+    def _refresh_cuts(self, t: int) -> None:
+        """Какие части надписей и картинок спрятаны масками и трекерами, стоящими над ними. Пересчитывается при
+        каждом обновлении масок — и когда идёт время, и когда маску двигают или меняют мышью: надпись прячется
+        сразу, а не после следующего сдвига курсора времени."""
+        for item in self.sub_items:
+            sub = item.sub
+            found = self.project.find(sub.id) if sub is not None else None
+            cut = self._cut_path(found[0], t) if found else None
+            old = getattr(item, "cut", None)
+            if cut is None and old is None:
+                continue
+            if cut is None or old is None or cut != old:
+                item.cut = cut
+                item.update()
+
     def _update_masks(self) -> None:
         t = self._mask_time()
+        self._refresh_cuts(t)
         active = [(m, self.project.mask_box(m, t)) for m in self.project.masks_at(t, trackers=True)]
         if not active and not self.mask_layer.active:
             return

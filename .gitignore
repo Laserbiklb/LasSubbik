@@ -10,3 +10,5 @@ uv.lock
 __pycache__/
 *.pyc
 *.old
+lassubbik-lags.txt
+lassubbik-lags-prev.txt
