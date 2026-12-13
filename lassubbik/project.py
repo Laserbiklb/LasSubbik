@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 FORMAT_VERSION = 2
 MIN_CLIP_MS = 100
-MIN_CUT_MS = 10          # разрезать можно и ближе к краю: кусок в один кадр — обычное дело при точной нарезке
+MIN_CUT_MS = 1           # разрезать можно где угодно: хоть в миллисекунде от края
 
 
 def _new_id() -> str:
