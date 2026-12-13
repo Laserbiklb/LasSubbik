@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QGridLayout, QMenu, QScrollBar, QWidget
 
 from .audio import PEAK_MS, AudioCache
 from .thumbs import Thumbs
-from .project import MIN_CLIP_MS, Project, _new_id, fmt_time
+from .project import MIN_CLIP_MS, MIN_CUT_MS, Project, _new_id, fmt_time
 
 HEADER_W = 140
 RULER_H = 26
@@ -718,7 +718,8 @@ class Timeline(QWidget):
             self._split(clip, self.playhead)
 
     def _split(self, clip, t: int) -> bool:
-        if t - clip.start < MIN_CLIP_MS or clip.end - t < MIN_CLIP_MS:
+        if t - clip.start < MIN_CUT_MS or clip.end - t < MIN_CUT_MS:
+            self.message.emit("Здесь не разрезать: слишком близко к краю клипа.")
             return False
         self.aboutToChange.emit()
         self.project.split_group(clip.id, t)
@@ -1119,7 +1120,7 @@ class Timeline(QWidget):
             pr = d["partner"]
             if pr:                              # сцепленный клип подрезается так же и ограничивает подрезку
                 lo = max(lo, pr["bounds"][0] - pr["offset"], d["start"] - pr["src_in"])
-            start = max(lo, min(self._snap(d["start"] + dt, clip.id), end - MIN_CLIP_MS))
+            start = max(lo, min(self._snap(d["start"] + dt, clip.id), end - min(MIN_CLIP_MS, d["duration"])))
             if d["src_in"] is not None:
                 clip.src_in = d["src_in"] + (start - d["start"])
             clip.start = start
@@ -1143,7 +1144,7 @@ class Timeline(QWidget):
                 hi = min(hi, d["start"] + d["duration"] + (pr["clip"].src_duration - pr["src_in"] - pr["duration"]))
                 if pr["bounds"][1] is not None:
                     hi = min(hi, pr["bounds"][1] - pr["offset"] + (d["duration"] - pr["duration"]))
-            end = max(d["start"] + MIN_CLIP_MS, min(self._snap(d["start"] + d["duration"] + dt, clip.id), hi))
+            end = max(d["start"] + min(MIN_CLIP_MS, d["duration"]), min(self._snap(d["start"] + d["duration"] + dt, clip.id), hi))
             clip.duration = end - d["start"]
             if pr:
                 pr["clip"].duration = pr["duration"] + (end - d["start"] - d["duration"])

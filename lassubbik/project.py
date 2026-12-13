@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 FORMAT_VERSION = 2
 MIN_CLIP_MS = 100
+MIN_CUT_MS = 10          # разрезать можно и ближе к краю: кусок в один кадр — обычное дело при точной нарезке
 
 
 def _new_id() -> str:
@@ -1419,7 +1420,7 @@ class Project:
         if not found:
             return None
         ti, clip = found
-        if t - clip.start < MIN_CLIP_MS or clip.end - t < MIN_CLIP_MS:
+        if t - clip.start < MIN_CUT_MS or clip.end - t < MIN_CUT_MS:
             return None
         left_len = t - clip.start
         if isinstance(clip, Drawing):
