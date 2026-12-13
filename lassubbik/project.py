@@ -655,6 +655,7 @@ class Mask:
     prompt: dict | None = None
     num: int | None = None                                # номер к одинаковым именам: «Трекер», «Трекер (1)»…
     num_base: str = ""
+    off: bool = False                                     # маска скрыта галочкой: её нет ни в окне, ни в готовом видео
 
     @property
     def end(self) -> int:
@@ -1007,7 +1008,8 @@ class Project:
 
     @property
     def visible_masks(self) -> list["Mask"]:
-        return [m for t in self.tracks if t.kind == "masks" and not t.hidden for m in t.clips if m.fill != "tracker"]
+        return [m for t in self.tracks if t.kind == "masks" and not t.hidden for m in t.clips
+                if m.fill != "tracker" and not m.off]
 
     @property
     def watermark_visible(self) -> bool:
@@ -1294,7 +1296,8 @@ class Project:
         """Маски, действующие в момент t, снизу вверх (верхняя дорожка ложится последней). Трекеры — только по просьбе:
         они ничего не закрывают, за ними лишь ездят другие объекты."""
         return [m for track in reversed(self.tracks) if track.kind == "masks" and not track.hidden
-                for m in track.clips if m.start <= t < m.end and (trackers or m.fill != "tracker")]
+                for m in track.clips if m.start <= t < m.end and (m.fill == "tracker" or not m.off)
+                and (trackers or m.fill != "tracker")]
 
     def subs_at(self, t: int) -> list[Sub]:
         """Субтитры, видимые в момент t. Их может быть несколько: по одному с каждой дорожки."""

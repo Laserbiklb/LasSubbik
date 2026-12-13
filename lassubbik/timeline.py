@@ -1414,7 +1414,7 @@ class Timeline(QWidget):
                     extra = (c.src_in, 0 if peaks is None else len(peaks))
                 elif track.kind in ("masks", "subs", "images"):
                     extra = tuple(k["t"] for k in c.keys) if c.keys else None
-                clips.append((c.id, c.start, c.duration, c.name, extra))
+                clips.append((c.id, c.start, c.duration, c.name, extra, getattr(c, "off", False)))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
         # выделение сюда не входит: выбранные клипы дорисовываются поверх готовой картинки (см. _paint)
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, self.selected_marker,
@@ -1498,7 +1498,8 @@ class Timeline(QWidget):
         text_pen = QColor("#f1f4fb")
         rect = self.clip_rect(ti, clip)
         normal, bright = kinds.get(track.kind, (C_CLIP, C_CLIP_SEL))
-        p.setOpacity(0.35 if track.hidden else 1.0)       # выключенная дорожка нарисована бледно
+        # выключенная дорожка и маска, скрытая галочкой, нарисованы бледно
+        p.setOpacity(0.35 if track.hidden or getattr(clip, "off", False) else 1.0)
         p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
         p.setBrush(bright if selected else normal)
         p.drawRoundedRect(rect, 5, 5)

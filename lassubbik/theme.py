@@ -136,6 +136,9 @@ QComboBox QAbstractItemView { background: #1f1f25; border: 1px solid #33333c; bo
     selection-background-color: transparent; color: #dcdce4; }
 QComboBoxPrivateContainer { background: transparent; border: none; }
 QCheckBox { background: transparent; spacing: 8px; }
+QListWidget::indicator { width: 14px; height: 14px; border: 1px solid #7a7a88; border-radius: 4px; background: #1f1f25; }
+QListWidget::indicator:hover { border-color: #8fb4ff; }
+QListWidget::indicator:checked { background: #5b8be0; border-color: #5b8be0; image: url(CHECK_MARK); }
 QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #7a7a88; border-radius: 4px; background: #1f1f25; }
 QCheckBox::indicator:hover { border-color: #8fb4ff; }
 QCheckBox::indicator:checked { background: #5b8be0; border-color: #5b8be0; image: url(CHECK_MARK); }

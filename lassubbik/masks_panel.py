@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
@@ -200,6 +201,7 @@ class MasksPanel(QWidget):
         self.list.setObjectName("calmList")     # без рамки и линеек: меньше шума
         self.list.setFixedHeight(128)
         self.list.itemSelectionChanged.connect(self._row_selected)
+        self.list.itemChanged.connect(self._row_checked)        # галочка в строке: показать или скрыть маску
         root.addWidget(self.list)
 
         # настройки выбранной маски — вкладками, как оформление субтитров: Вид · Ключи · Слежение
@@ -624,6 +626,18 @@ class MasksPanel(QWidget):
         self.selected = mask_id if mask_id and isinstance((self.project.find(mask_id) or (0, None))[1], Mask) else None
         self.reload()
 
+    def _row_checked(self, item) -> None:
+        if self._loading:
+            return
+        mask = next((m for m in self.project.masks if m.id == item.data(Qt.ItemDataRole.UserRole)), None)
+        off = item.checkState() != Qt.CheckState.Checked
+        if mask is None or mask.off == off:
+            return
+        self.aboutToChange.emit()
+        mask.off = off
+        self.changed.emit()
+        self.reload()
+
     def _row_selected(self) -> None:
         items = self.list.selectedItems()
         if not self._loading and items:
@@ -650,14 +664,22 @@ class MasksPanel(QWidget):
             else:
                 tail = "   · за трекером" if getattr(mask, "attach", None) else ""
             length = f"{(mask.end - mask.start) / 1000:.1f}".replace(".", ",")
-            rows.append((mask.id, mask.fill, f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}", mask.shape))
+            rows.append((mask.id, mask.fill, f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}", mask.shape,
+                         mask.off))
         if rows != getattr(self, "_rows", None) or self.list.count() != len(rows):
             self._rows = rows                    # список пересобираем, только когда строки изменились
             self.list.clear()
-            for mask_id, fill, text, shape in rows:
+            for mask_id, fill, text, shape, off in rows:
                 item = QListWidgetItem(fill_icon(fill), text)
-                item.setToolTip(SHAPES.get(shape, ""))
                 item.setData(Qt.ItemDataRole.UserRole, mask_id)
+                if fill == "tracker":                # трекер ничего не закрывает — скрывать нечего
+                    item.setToolTip(SHAPES.get(shape, ""))
+                else:
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    item.setCheckState(Qt.CheckState.Unchecked if off else Qt.CheckState.Checked)
+                    item.setToolTip("Галочка: маска работает. Снимите — маска скрыта: её нет ни в окне, ни в готовом видео.")
+                    if off:
+                        item.setForeground(QColor("#7d7d86"))
                 self.list.addItem(item)
         for i in range(self.list.count()):
             item = self.list.item(i)
