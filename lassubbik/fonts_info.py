@@ -17,7 +17,7 @@ from .paths import APP_DIR
 
 FONTS_DIR = os.path.join(APP_DIR, "fonts")
 CACHE_PATH = os.path.join(APP_DIR, "cache", "fonts.json")
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 EXTENSIONS = (".ttf", ".otf", ".ttc", ".otc")
 NEW_DAYS = 14                    # сколько дней шрифт считается «недавно добавленным»
 
@@ -220,8 +220,10 @@ def scan(dirs: list[str] | None = None) -> dict:
                 out[path] = old
                 continue
             fresh = True
-            # когда файл появился на этом компьютере: у скопированного шрифта дата изменения старая, а создания — новая
-            added = max(st.st_mtime, getattr(st, "st_birthtime", st.st_ctime))
+            # Когда шрифт появился. Датам файла верить нельзя: у скопированного шрифта дата изменения старая, а после
+            # обновления Windows «новыми» оказались бы сотни системных. Поэтому новым считается то, чего не было
+            # при прошлом просмотре папок; при самом первом просмотре новых нет.
+            added = old.get("added", 0.0) if isinstance(old, dict) else (time.time() if known else 0.0)
             out[path] = {"mtime": st.st_mtime, "size": st.st_size, "added": added, "faces": read_faces(path)}
     if fresh or len(out) != len(known):
         try:
