@@ -42,17 +42,81 @@ CATALOG_ICONS = {"Для роликов": "film", "Комиксовые": "chat"
 
 
 class FontField(QFontComboBox):
-    """Поле шрифта в панелях: по щелчку открывается не выпадающий список, а меню шрифтов.
-    Колесо мыши и стрелки по-прежнему листают шрифты прямо в поле."""
+    """Поле шрифта в панелях: по щелчку раскрываются несколько недавних шрифтов и пункт «Все шрифты…»,
+    который открывает меню шрифтов. Колесо мыши и стрелки по-прежнему листают шрифты прямо в поле."""
 
     menuRequested = Signal()
 
     def __init__(self, *args) -> None:
         super().__init__(*args)
-        self.setToolTip("Щелчок — меню шрифтов: поиск, избранное, категории, каталог")
+        self.setProperty("stars", True)          # старые звёздочки выпадающего списка этому полю не нужны
+        self.setToolTip("Щелчок — недавние шрифты и «Все шрифты…»: поиск, избранное, категории, каталог")
 
     def showPopup(self) -> None:
         self.menuRequested.emit()
+
+
+QUICK_COUNT = 5                  # сколько недавних шрифтов показывает поле шрифта
+
+
+def remember_recent(settings, family: str) -> None:
+    """Шрифт применили — он первый в недавних."""
+    settings.font_recent = ([family] + [f for f in settings.font_recent if f != family])[:RECENT_MAX]
+    try:
+        settings.save()
+    except OSError:
+        pass
+
+
+def quick_menu(field: QWidget, settings, current: str, apply, on_try=None, open_full=None) -> None:
+    """Раскрывашка под полем шрифта: последние недавние шрифты, каждый своим шрифтом, и «Все шрифты…».
+
+    apply(семейство) — применить; on_try(семейство | None) — примерить на видео при наведении (None — вернуть);
+    open_full() — открыть полное меню шрифтов. Недавних ещё нет — сразу открывается полное меню."""
+    have = {f.casefold() for f in QFontDatabase.families()}
+    recent = [f for f in settings.font_recent if f.casefold() in have][:QUICK_COUNT]
+    if not recent and open_full is not None:
+        open_full()
+        return
+    menu = QMenu(field)
+    menu.setMinimumWidth(max(field.width(), 260))
+    if recent:
+        title = menu.addAction("НЕДАВНИЕ")
+        title.setEnabled(False)
+        title.setFont(_ui_font(menu.font(), 10.5, 600, 0.9))
+    for family in recent:
+        act = menu.addAction(family)
+        act.setData(family)
+        font = QFont(family)
+        font.setPixelSize(17)
+        act.setFont(font)
+        act.setCheckable(True)
+        act.setChecked(family.casefold() == (current or "").casefold())
+    if recent:
+        menu.addSeparator()
+    full = menu.addAction(QIcon(icon_pixmap("search", "#d3d3dc", 15)), "Все шрифты…")
+    full.setFont(_ui_font(menu.font(), 13, 500))
+    tried = [False]
+
+    def hovered(act) -> None:
+        if on_try is None:
+            return
+        family = act.data()
+        if family:                               # наведение на шрифт — он сразу виден на видео
+            tried[0] = True
+            on_try(family)
+        elif tried[0]:
+            on_try(None)
+    menu.hovered.connect(hovered)
+    chosen = menu.exec(field.mapToGlobal(QPoint(0, field.height() + 2)))
+    if tried[0] and on_try is not None:
+        on_try(None)                             # примерку снимаем; выбранный шрифт применится ниже одним шагом
+    if chosen is full:
+        if open_full is not None:
+            open_full()
+    elif chosen is not None and chosen.data():
+        remember_recent(settings, chosen.data())
+        apply(chosen.data())
 
 
 class FontLibrary(QObject):
@@ -1504,9 +1568,7 @@ class FontsDialog(QDialog):
             self._download([entry["font"]])
 
     def _accept(self, family: str) -> None:
-        recent = [family] + [f for f in self.settings.font_recent if f != family]
-        self.settings.font_recent = recent[:RECENT_MAX]
-        self._save()
+        remember_recent(self.settings, family)
         self.family = family
         self.accept()
 

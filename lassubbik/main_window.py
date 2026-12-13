@@ -39,7 +39,7 @@ from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, 
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
 from .fonts_catalog import FONTS_DIR, download as download_fonts, files_for, load_installed
-from .fonts_menu import FontLibrary, FontsDialog
+from .fonts_menu import FontLibrary, FontsDialog, quick_menu
 from . import gpu_runtime
 from .icons import icon
 from .inpaint import SmartPreview, preview_key
@@ -313,9 +313,9 @@ class MainWindow(QMainWindow):
         self.subs_panel.perspClearRequested.connect(self._persp_clear_selected)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
-        self.subs_panel.fontMenuRequested.connect(lambda: self.font_menu("subs"))
-        self.extras.fontMenuRequested.connect(lambda: self.font_menu("watermark"))
-        self.subs_panel.ass_panel.fontMenuRequested.connect(lambda: self.font_menu("ass"))
+        self.subs_panel.fontMenuRequested.connect(lambda: self.font_quick("subs"))
+        self.extras.fontMenuRequested.connect(lambda: self.font_quick("watermark"))
+        self.subs_panel.ass_panel.fontMenuRequested.connect(lambda: self.font_quick("ass"))
         self.subs_panel.animPreview.connect(self.preview_animation)
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
@@ -3943,26 +3943,37 @@ class MainWindow(QMainWindow):
             self._anim_show = None
 
     # ---------- меню шрифтов ----------
+    def _font_target(self, where: str):
+        """Чей шрифт выбирают: (поле, текущий шрифт, текст образца, примерка, применить)."""
+        if where == "watermark":
+            field = self.extras.wm_font
+            return field, field.currentFont().family(), str(self.project.watermark.get("text", "")), None, self.extras.apply_font
+        if where == "ass":
+            field = self.subs_panel.ass_panel.font
+
+            def apply(family: str) -> None:
+                field.setCurrentFont(QFont(family))
+            return field, field.currentFont().family(), "", None, apply
+        from .richtext import plain
+        field = self.subs_panel.font
+        sub = self.subs_panel.current_sub()
+        sample = plain(sub.text) if sub is not None and getattr(sub, "text", "") else ""
+        return field, field.currentFont().family(), sample, self.subs_panel.font_try, self.subs_panel.apply_font
+
+    def font_quick(self, where: str = "subs") -> None:
+        """Щелчок по полю шрифта: недавние шрифты и «Все шрифты…»."""
+        if getattr(self, "_font_menu_open", False):
+            return
+        self.transport.pause()
+        field, current, _sample, on_try, apply = self._font_target(where)
+        quick_menu(field, self.settings, current, apply, on_try, lambda: self.font_menu(where))
+
     def font_menu(self, where: str = "subs") -> None:
         """Окно со всеми шрифтами. where — чей шрифт выбирают: subs (оформление субтитров), watermark или ass."""
         if getattr(self, "_font_menu_open", False):
             return
         self.transport.pause()
-        if where == "watermark":
-            current = self.extras.wm_font.currentFont().family()
-            sample, on_try, apply = str(self.project.watermark.get("text", "")), None, self.extras.apply_font
-        elif where == "ass":
-            current = self.subs_panel.ass_panel.font.currentFont().family()
-            sample, on_try = "", None
-
-            def apply(family: str) -> None:
-                self.subs_panel.ass_panel.font.setCurrentFont(QFont(family))
-        else:
-            from .richtext import plain
-            current = self.subs_panel.font.currentFont().family()
-            sub = self.subs_panel.current_sub()
-            sample = plain(sub.text) if sub is not None and getattr(sub, "text", "") else ""
-            on_try, apply = self.subs_panel.font_try, self.subs_panel.apply_font
+        _field, current, sample, on_try, apply = self._font_target(where)
 
         def download(fonts: list, done) -> None:
             self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
