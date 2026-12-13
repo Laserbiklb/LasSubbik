@@ -8,7 +8,7 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSiz
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView, QWidget
 
 from .audio import AudioCache, AudioEngine
 from .project import Clip, Project
@@ -92,6 +92,79 @@ class VideoItem(QGraphicsVideoItem):
         painter.restore()
 
 
+class MiniMap(QWidget):
+    """Карта кадра в углу окна просмотра: видна, пока картинка приближена. Светлый прямоугольник — весь кадр,
+    бирюзовый — то, что сейчас видно. Щелчок или протяжка по карте двигает вид."""
+
+    WIDTH = 132
+
+    def __init__(self, view) -> None:
+        super().__init__(view)
+        self.view = view
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Что сейчас видно в кадре. Потяните — вид сдвинется.")
+        self.hide()
+
+    def place(self) -> None:
+        """Размер по пропорциям кадра, место — правый нижний угол окна просмотра."""
+        scene = self.view.scene().sceneRect()
+        if self.view.zoom_level <= 1.0 or scene.width() <= 0 or scene.height() <= 0:
+            self.hide()
+            return
+        w = self.WIDTH
+        h = max(24, int(round(w * scene.height() / scene.width())))
+        if h > 150:                                  # вертикальное видео: карта не выше 150
+            w, h = max(24, int(round(150 * scene.width() / scene.height()))), 150
+        self.setGeometry(self.view.width() - w - 14, self.view.height() - h - 14, w, h)
+        self.show()
+        self.raise_()
+        self.update()
+
+    def _seen(self) -> QRectF:
+        """Видимая часть кадра в координатах карты."""
+        scene = self.view.scene().sceneRect()
+        seen = self.view.mapToScene(self.view.viewport().rect()).boundingRect().intersected(scene)
+        kx, ky = self.width() / scene.width(), self.height() / scene.height()
+        return QRectF((seen.left() - scene.left()) * kx, (seen.top() - scene.top()) * ky, seen.width() * kx, seen.height() * ky)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setBrush(QColor(200, 200, 206, 150))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        p.setPen(QPen(QColor(255, 255, 255, 210), 1))
+        p.setBrush(QColor(70, 200, 205, 215))
+        p.drawRoundedRect(self._seen().adjusted(0.5, 0.5, -0.5, -0.5), 2, 2)
+        p.end()
+
+    def _go(self, pos) -> None:
+        scene = self.view.scene().sceneRect()
+        x = scene.left() + max(0.0, min(1.0, pos.x() / max(1, self.width()))) * scene.width()
+        y = scene.top() + max(0.0, min(1.0, pos.y() / max(1, self.height()))) * scene.height()
+        self.view.centerOn(QPointF(x, y))
+        self.update()
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._go(e.position())
+        e.accept()
+
+    def mouseMoveEvent(self, e) -> None:
+        if e.buttons() & Qt.MouseButton.LeftButton:
+            self._go(e.position())
+        e.accept()
+
+    def mouseReleaseEvent(self, e) -> None:
+        e.accept()
+
+    def wheelEvent(self, e) -> None:                 # колёсико над картой приближает, как и над видео с Ctrl
+        delta = e.angleDelta().y() or e.angleDelta().x()
+        if delta:
+            self.view.set_zoom(self.view.zoom_level * 1.2 ** (delta / 120.0))
+        e.accept()
+
+
 class PlayerView(QGraphicsView):
     """Видео лежит на графической сцене, поверх него — маски, субтитры и водяной знак."""
 
@@ -139,6 +212,9 @@ class PlayerView(QGraphicsView):
         # перед каждой перерисовкой — на большом мониторе это экономит миллионы точек на кадр.
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self.minimap = MiniMap(self)             # карта кадра в углу: видна, пока картинка приближена
+        self.horizontalScrollBar().valueChanged.connect(lambda _v: self.minimap.update())
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self.minimap.update())
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -159,11 +235,32 @@ class PlayerView(QGraphicsView):
         self.scene().setSceneRect(rect)
         self.zoom_level = 1.0
         self._fit()
+        self.minimap.place()
+        self.zoomChanged.emit(1.0)
 
     def reset_zoom(self) -> None:
         """Весь кадр в окне, без приближения (открыли другой проект)."""
-        self.zoom_level = 1.0
+        self.set_zoom(1.0)
+
+    ZOOM_MAX = 12.0
+
+    def set_zoom(self, level: float, at=None) -> None:
+        """Приближение картинки (1 — весь кадр). at — точка окна, которая остаётся на месте; без неё — середина."""
+        level = max(1.0, min(self.ZOOM_MAX, float(level)))
+        if level < 1.05:
+            level = 1.0
+        if level == self.zoom_level:
+            return
+        pos = at if at is not None else self.viewport().rect().center()
+        anchor = self.mapToScene(pos)
+        self.zoom_level = level
         self._fit()
+        shift = self.mapFromScene(anchor) - pos               # точка под мышью (или середина) остаётся на месте
+        bars = self.horizontalScrollBar(), self.verticalScrollBar()
+        bars[0].setValue(bars[0].value() + shift.x())
+        bars[1].setValue(bars[1].value() + shift.y())
+        self.minimap.place()
+        self.zoomChanged.emit(level)
 
     hint_badge = False                   # подсказка поверх видео — на тёмной плашке, иначе её не разглядеть
 
@@ -185,18 +282,7 @@ class PlayerView(QGraphicsView):
             return
         bars = self.horizontalScrollBar(), self.verticalScrollBar()
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            level = max(1.0, min(12.0, self.zoom_level * 1.2 ** (delta / 120.0)))
-            if level < 1.05:
-                level = 1.0
-            if level != self.zoom_level:
-                pos = e.position().toPoint()
-                anchor = self.mapToScene(pos)
-                self.zoom_level = level
-                self._fit()
-                shift = self.mapFromScene(anchor) - pos           # точка под мышью остаётся под мышью
-                bars[0].setValue(bars[0].value() + shift.x())
-                bars[1].setValue(bars[1].value() + shift.y())
-                self.zoomChanged.emit(level)
+            self.set_zoom(self.zoom_level * 1.2 ** (delta / 120.0), e.position().toPoint())
         elif self.zoom_level > 1.0:
             bar = bars[0] if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else bars[1]
             bar.setValue(bar.value() - int(delta / 120.0 * 80))
@@ -214,6 +300,7 @@ class PlayerView(QGraphicsView):
         self._fit()
         if centre is not None:
             self.centerOn(centre)
+        self.minimap.place()
 
     # ---------- рисунок от руки ----------
     def _pen_point(self, view_pos: QPointF, pressure: float) -> None:

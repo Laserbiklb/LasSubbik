@@ -36,6 +36,7 @@ QToolButton:checked, QPushButton:checked { background: #3d62a8; border-color: #3
 QToolButton:disabled, QPushButton:disabled { color: #5a5a64; background: #202026; border-color: #2a2a31; }
 QPushButton::menu-indicator { image: none; width: 0; }
 #seg { background: #101013; border-radius: 7px; }
+#zoomBox { background: #1f1f25; border: 1px solid #34343d; border-radius: 10px; }
 #animTile { background: #1d1d23; border: 1px solid #2c2c36; border-radius: 6px; padding: 6px 2px; color: #b9bcc8; }
 #animTile:hover { background: #26262e; color: #ffffff; border-color: #44485a; }
 #animTile:checked { background: #26324c; border: 1px solid #5b8be0; color: #ffffff; font-weight: 600; }

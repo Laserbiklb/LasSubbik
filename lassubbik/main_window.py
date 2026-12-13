@@ -683,6 +683,19 @@ class MainWindow(QMainWindow):
         right.addWidget(self.volume)
         right.addSpacing(4)
         right.addWidget(separator())
+        # приближение картинки: кнопка-лупа открывает ползунок; пока приближено, в углу видео — карта кадра
+        self.zoom_btn = QPushButton()
+        self.zoom_btn.setObjectName("barIcon")
+        self.zoom_btn.setCheckable(True)
+        self.zoom_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.zoom_btn.setIcon(icon("zoom", "#b9b9c4", "#ffffff"))
+        self.zoom_btn.setIconSize(QSize(15, 15))
+        self.zoom_btn.setFixedSize(26, 26)
+        self._tip(self.zoom_btn, "Приблизить картинку. Ещё: Ctrl + колёсико над видео; двигать — колёсиком, средней кнопкой "
+                                 "мыши или по карте в углу.")
+        self.zoom_btn.clicked.connect(self._zoom_popup)
+        self.view.zoomChanged.connect(self._zoom_synced)
+        right.addWidget(self.zoom_btn)
         full_btn = icon_button(self.act_full, "full", self._act_tips[self.act_full])
         right.addWidget(full_btn)
         row.addLayout(left, 1)                  # края одинаковой ширины — кнопки стоят ровно под серединой
@@ -705,7 +718,7 @@ class MainWindow(QMainWindow):
         def pen_bar(on: bool) -> None:
             """Карандаш включён: в полосе остаются время, инструменты и «Пуск», остальное уступает место настройкам пера."""
             self._pen_bar_on = on
-            for widget in (record, key_btn, snap, marker_btn, prev_btn, next_btn, full_btn):
+            for widget in (record, key_btn, snap, marker_btn, prev_btn, next_btn, full_btn, self.zoom_btn):
                 widget.setVisible(not on)
             self.draw_panel.setVisible(on)
             if self.isVisible():                 # одно гаснет, другое проявляется: видно, что полоса сменила содержимое
@@ -841,6 +854,63 @@ class MainWindow(QMainWindow):
                 self.statusBar().addPermanentWidget(label)
         self.statusBar().messageChanged.connect(lambda text: self.mode_hint.setVisible(not text))
         self._update_status()
+
+    # ---------- приближение картинки ----------
+    def _zoom_popup(self) -> None:
+        """Ползунок приближения над кнопкой-лупой: минус, ползунок (100–1200 %), плюс."""
+        box = getattr(self, "_zoom_box", None)
+        if box is None:
+            box = self._zoom_box = QFrame(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+            box.setObjectName("zoomBox")
+            box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            row = QHBoxLayout(box)
+            row.setContentsMargins(10, 8, 10, 8)
+            row.setSpacing(8)
+
+            def small(name: str, tip: str, step: float) -> QPushButton:
+                btn = QPushButton()
+                btn.setObjectName("barIcon")
+                btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                btn.setIcon(icon(name, "#d6d6de", "#ffffff"))
+                btn.setIconSize(QSize(16, 16))
+                btn.setFixedSize(26, 26)
+                btn.setToolTip(tip)
+                btn.clicked.connect(lambda: self.view.set_zoom(self.view.zoom_level * step))
+                return btn
+            self._zoom_bar = JumpSlider(Qt.Orientation.Horizontal)
+            self._zoom_bar.setRange(100, int(self.view.ZOOM_MAX * 100))
+            self._zoom_bar.setFixedWidth(130)
+            self._zoom_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._zoom_bar.valueChanged.connect(lambda v: self.view.set_zoom(v / 100.0))
+            self._zoom_label = QLabel()
+            self._zoom_label.setObjectName("progressDetail")
+            self._zoom_label.setFixedWidth(46)
+            self._zoom_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            reset = QPushButton("100 %")
+            reset.setObjectName("ghost")
+            reset.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            reset.setToolTip("Показать кадр целиком")
+            reset.clicked.connect(lambda: self.view.set_zoom(1.0))
+            row.addWidget(small("zoom_out", "Отдалить", 1 / 1.25))
+            row.addWidget(self._zoom_bar)
+            row.addWidget(small("zoom_in", "Приблизить", 1.25))
+            row.addWidget(self._zoom_label)
+            row.addWidget(reset)
+        self._zoom_synced(self.view.zoom_level)
+        box.adjustSize()
+        corner = self.zoom_btn.mapToGlobal(QPoint(self.zoom_btn.width(), 0))
+        box.move(corner.x() - box.width(), corner.y() - box.height() - 6)
+        box.show()
+
+    def _zoom_synced(self, level: float) -> None:
+        """Приближение поменялось (ползунком, колёсиком, сбросом) — кнопка и ползунок показывают его."""
+        self.zoom_btn.setChecked(level > 1.0)
+        bar = getattr(self, "_zoom_bar", None)
+        if bar is not None:
+            bar.blockSignals(True)
+            bar.setValue(int(round(level * 100)))
+            bar.blockSignals(False)
+            self._zoom_label.setText(f"{round(level * 100)} %")
 
     def _volume_changed(self, value: int) -> None:
         self.settings.volume = value

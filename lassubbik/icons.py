@@ -126,6 +126,22 @@ def _full(p: QPainter, c: QColor) -> None:           # четыре уголка
         p.drawPolyline(QPolygonF([QPointF(36 + 24 * sx, 36 + 9 * sy), QPointF(36 + 24 * sx, 36 + 24 * sy), QPointF(36 + 9 * sx, 36 + 24 * sy)]))
 
 
+def _zoom(p: QPainter, c: QColor) -> None:           # лупа — приближение картинки
+    p.drawEllipse(QPointF(31, 31), 17, 17)
+    p.drawLine(QPointF(44, 44), QPointF(59, 59))
+
+
+def _zoom_in(p: QPainter, c: QColor) -> None:
+    _zoom(p, c)
+    p.drawLine(QPointF(23, 31), QPointF(39, 31))
+    p.drawLine(QPointF(31, 23), QPointF(31, 39))
+
+
+def _zoom_out(p: QPainter, c: QColor) -> None:
+    _zoom(p, c)
+    p.drawLine(QPointF(23, 31), QPointF(39, 31))
+
+
 def _undo(p: QPainter, c: QColor) -> None:
     p.drawPolyline(QPolygonF([QPointF(25, 13), QPointF(11, 27), QPointF(25, 41)]))
     path = QPainterPath()
@@ -204,7 +220,7 @@ def _trash(p: QPainter, c: QColor) -> None:          # корзина
     p.drawLine(QPointF(42, 31), QPointF(41, 50))
 
 
-_SHAPES = {"trash": _trash, "free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
+_SHAPES = {"trash": _trash, "free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "zoom": _zoom, "zoom_in": _zoom_in, "zoom_out": _zoom_out, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
            "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark, "poly": _poly, "object": _object}
 
 
