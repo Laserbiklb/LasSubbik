@@ -515,7 +515,8 @@ def subtitle_states(project: Project, duration: int, subs: bool = True, color_ma
     kinds = [t.kind for t in project.tracks]
     lowest = max((i for i, k in enumerate(kinds) if k in ("subs", "images", "draw", "masks")), default=-1)
     over = [m for i, t in enumerate(project.tracks) if t.kind == "masks" and not t.hidden
-            and any(k in ("subs", "images", "draw") for k in kinds[i + 1:]) for m in t.clips if m.fill == "tracker"]
+            and any(k in ("subs", "images", "draw") for k in kinds[i + 1:]) for m in t.clips
+            if m.fill == "tracker" or (m.fill in ("blur", "smart") and not m.off)]
     if over:
         points |= _mask_points(over, fps or project.fps, duration, project)
     for i, t in enumerate(project.tracks):

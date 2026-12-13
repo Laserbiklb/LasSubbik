@@ -1025,7 +1025,8 @@ class Project:
     # Дорожки лежат друг на друге так же, как стоят в списке: верхняя дорожка — верхний слой. Субтитры, картинки,
     # рисунки и маски с заливкой цветом рисуются по этому порядку. Видео закрывает всё, что стоит под ним.
     # Трекер, поднятый над надписями, прячет их в своей области — надпись «уходит за предмет», за которым он следит.
-    # Размытие и умная заливка действуют на само видео и от порядка дорожек не зависят.
+    # Размытие и умная заливка действуют на само видео; поднятые над надписями, они тоже прячут их в своей
+    # области (по контуру, без мягкого края) — видно размытое или зачищенное видео без следов надписи.
 
     def top_video_index(self, t: int) -> int | None:
         """Номер самой верхней видеодорожки, на которой в момент t есть клип (её кадр и виден)."""
@@ -1056,7 +1057,9 @@ class Project:
                 if not (clip.start <= t < clip.end):
                     continue
                 if track.kind == "masks":
-                    if clip.fill == "tracker":
+                    if clip.fill == "tracker" or (clip.fill in ("blur", "smart") and not clip.off):
+                        # трекер, размытие и умная заливка над надписями прячут их в своей области: там видно
+                        # видео (размытое или зачищенное), как будто надписи не было
                         out.append(("cut", clip, ti))
                     elif clip.fill == "color" and not clip.off:
                         out.append(("mask", clip, ti))
@@ -1070,9 +1073,11 @@ class Project:
         return out
 
     def cutters_over(self, ti: int, t: int) -> list["Mask"]:
-        """Трекеры, которые в момент t стоят выше дорожки ti: в их области объекты этой дорожки не видны."""
+        """Трекеры, размытия и умные заливки, которые в момент t стоят выше дорожки ti: в их области объекты
+        этой дорожки не видны."""
         return [m for i, track in enumerate(self.tracks[:ti]) if track.kind == "masks" and not track.hidden
-                for m in track.clips if m.fill == "tracker" and m.start <= t < m.end]
+                for m in track.clips if m.start <= t < m.end
+                and (m.fill == "tracker" or (m.fill in ("blur", "smart") and not m.off))]
 
     def masks_over(self, t: int) -> set:
         """id масок с заливкой цветом, под которыми в момент t лежит надпись, картинка или рисунок: такие маски
