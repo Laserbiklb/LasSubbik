@@ -166,7 +166,7 @@ class MaskLayer(QGraphicsItem):
             if mask.id == self.selected and mask.id == self.mesh_edit:     # открыта сетка: тянут её точки
                 for n, pin in enumerate(self._mesh_pins(mask, box)):
                     if abs(pos.x() - pin.x()) <= g and abs(pos.y() - pin.y()) <= g:
-                        return mask, box, f"m{n}"
+                        return mask, box, f"g{n}"      # g — точка сетки (не путать с "move")
                 continue
             if mask.id == self.selected:
                 if warp_of(box):                        # у маски с перспективой ручки — сами углы, их тянут по одному
@@ -287,7 +287,7 @@ class MaskLayer(QGraphicsItem):
                    "c2": Qt.CursorShape.CrossCursor, "c3": Qt.CursorShape.CrossCursor,
                    "tl": Qt.CursorShape.SizeFDiagCursor, "br": Qt.CursorShape.SizeFDiagCursor,
                    "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
-        if hit and hit[2].startswith("m"):
+        if hit and hit[2].startswith("g"):
             cursors[hit[2]] = Qt.CursorShape.CrossCursor
         self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
 
@@ -321,7 +321,7 @@ class MaskLayer(QGraphicsItem):
             d["moved"] = True
             if self.on_press:
                 self.on_press()
-        if d["mode"].startswith("m"):                       # точка сетки деформации: куда её поставить в долях рамки
+        if d["mode"].startswith("g"):                       # точка сетки деформации: куда её поставить в долях рамки
             mask = next((m for m, _b in self.active if m.id == d["id"]), None)
             inverse, ok = self._warp_transform(d["box"]).inverted()
             if mask is None or not ok or not self.on_mesh:
