@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygon
 from PySide6.QtWidgets import QGraphicsItem
 
 from .masks import limit_mesh, mesh_grid, poly_of, shape_path, warp_of
-from .project import Mask, Project, box_from_corners, corners_of
+from .project import Mask, Project, corners_of, move_outline
 
 MIN_SIZE = 0.01     # наименьшая сторона маски в долях кадра
 
@@ -169,7 +169,9 @@ class MaskLayer(QGraphicsItem):
                         return mask, box, f"g{n}"      # g — точка сетки (не путать с "move")
                 continue
             if mask.id == self.selected:
-                if warp_of(box):                        # у маски с перспективой ручки — сами углы, их тянут по одному
+                if len(box) >= 12:                      # у маски с перспективой ручки — сами углы, их тянут по одному
+                    # (по длине рамки, а не по искажению: сразу после «Углы по отдельности» углы ещё стоят ровно,
+                    # и раньше вместо угла хватался обычный размер — двигались все углы сразу)
                     corners = {f"c{i}": p for i, p in enumerate(self._corners(box))}
                 else:
                     corners = {"tl": rect.topLeft(), "tr": rect.topRight(), "bl": rect.bottomLeft(), "br": rect.bottomRight()}
@@ -240,7 +242,7 @@ class MaskLayer(QGraphicsItem):
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
                 size = 7 * unit
-                if warp:                                # перспектива: четырёхугольник и круглые ручки на углах
+                if len(box) >= 12:                      # перспектива: четырёхугольник и круглые ручки на углах
                     quad = self._corners(box)
                     if mask.shape != "rect":
                         painter.drawPolygon(quad)
@@ -341,7 +343,7 @@ class MaskLayer(QGraphicsItem):
             corners = corners_of(d["box"])
             n = int(d["mode"][1])
             corners[n] = (corners[n][0] + dx, corners[n][1] + dy)
-            box = box_from_corners(corners)
+            box = move_outline(d["box"], corners)           # контур от нейросети (если есть) наклоняется вместе с углами
             if box[2] < MIN_SIZE or box[3] < MIN_SIZE:
                 return
         else:                                               # тянем угол: противоположный остаётся на месте
