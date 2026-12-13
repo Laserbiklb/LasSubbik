@@ -1024,6 +1024,9 @@ class MainWindow(QMainWindow):
         focus = QApplication.focusWidget()
         in_spin = isinstance(focus, QAbstractSpinBox) or isinstance(focus.parent() if focus else None, QAbstractSpinBox)
         typing = isinstance(focus, (QPlainTextEdit, QTextEdit)) or (isinstance(focus, QLineEdit) and not in_spin)
+        if not typing and not in_spin and event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                and not self.view.draw_tool and self._leave_shape_modes():
+            return True                          # Enter или Esc закрывают сетку деформации и ручки перспективы
         name = hotkeys.event_name(event)
         if name is None:
             return False
@@ -2520,6 +2523,21 @@ class MainWindow(QMainWindow):
         if isinstance(obj, QLabel) and obj.textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByMouse:
             return
         self._deselect()
+
+    def _leave_shape_modes(self) -> bool:
+        """Выйти из деформации (сетка) и перспективы (ручки на углах). Сделанное остаётся; True — что-то было открыто."""
+        left = False
+        for item in self.sub_items + [self.wm_item]:
+            if item.mesh_edit:
+                item._toggle_mesh(False)
+                left = True
+            if item.persp_edit:
+                item._toggle_persp(False)
+                left = True
+        if getattr(self.ass_layer, "persp_id", None):
+            self.ass_layer.set_persp(None)
+            left = True
+        return left
 
     def _deselect(self) -> None:
         """Щелчок по пустому месту кадра: снимаем выделение и убираем курсор ввода из полей."""
