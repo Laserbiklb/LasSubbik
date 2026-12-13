@@ -138,12 +138,26 @@ def _key(window: dict, settings, files: dict) -> str:
             light = {k: v for k, v in clip.items() if k != "id"}
             if light.get("path"):
                 light["path"] = _file_stamp(light["path"], files)
+            keys = light.get("keys")
+            if isinstance(keys, list) and len(keys) > 40:
+                # ключи трекера (после слежения — на каждом кадре) входят в каждый кусок целиком: их текст считается
+                # один раз на всё планирование, а в отпечаток куска вставляется готовым. Отпечаток тот же самый
+                memo = files.setdefault("\0keys", {})
+                found = memo.get(id(keys))
+                if found is None or found[0] is not keys:
+                    found = (keys, f"\0K{len(memo)}\0", json.dumps(keys, ensure_ascii=False, sort_keys=True))
+                    memo[id(keys)] = found
+                light["keys"] = found[1]
             clips.append(light)
         tracks.append({**track, "clips": clips})
     stamp["tracks"] = tracks
     render = [ENGINE, settings.height, round(float(settings.fps), 4), settings.codec, settings.crf,
               bool(settings.use_gpu), bool(getattr(settings, "quick", False))]
     text = json.dumps([render, stamp], ensure_ascii=False, sort_keys=True)
+    for _keys, mark, dumped in (files.get("\0keys") or {}).values():
+        quoted = json.dumps(mark, ensure_ascii=False)
+        if quoted in text:
+            text = text.replace(quoted, dumped)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:24]
 
 

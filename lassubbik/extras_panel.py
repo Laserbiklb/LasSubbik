@@ -316,12 +316,21 @@ class ExtrasPanel(QWidget):
         cover = self.project.cover
         self.cover_on.setChecked(cover["on"])
         self.cover_box.setVisible(cover["on"])
-        pixmap = QPixmap(cover["path"]) if cover["path"] and os.path.exists(cover["path"]) else QPixmap()
-        if pixmap.isNull():
-            self.thumb.setPixmap(QPixmap())
-            self.thumb.setText("Картинка не выбрана" if not cover["path"] else "Файл картинки не найден")
-        else:
-            self.thumb.setText("")
-            self.thumb.setPixmap(pixmap.scaled(320, 108, Qt.AspectRatioMode.KeepAspectRatio,
-                                               Qt.TransformationMode.SmoothTransformation))
+        # картинка обложки (часто кадр 4K) — с диска и уменьшается только когда она другая: панель обновляется после
+        # каждой правки, и раньше обложка каждый раз заново читалась и сжималась (100–200 мс на любое движение)
+        path = cover["path"]
+        try:
+            stamp = (path, os.path.getmtime(path), os.path.getsize(path)) if path else (path,)
+        except OSError:
+            stamp = (path, None)
+        if stamp != getattr(self, "_thumb_for", None):
+            self._thumb_for = stamp
+            pixmap = QPixmap(path) if path and stamp[1] is not None else QPixmap()
+            if pixmap.isNull():
+                self.thumb.setPixmap(QPixmap())
+                self.thumb.setText("Картинка не выбрана" if not path else "Файл картинки не найден")
+            else:
+                self.thumb.setText("")
+                self.thumb.setPixmap(pixmap.scaled(320, 108, Qt.AspectRatioMode.KeepAspectRatio,
+                                                   Qt.TransformationMode.SmoothTransformation))
         self._loading = False
