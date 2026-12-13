@@ -833,7 +833,33 @@ class Timeline(QWidget):
             return best, best
         # Курсор на паузе стоит только на кадрах. Если край клипа не на границе кадра, раньше курсор оказывался на
         # кадре ДО края — «недомагничивался». Берём кадр, на котором край уже виден.
-        return grid.snap(best), best
+        landed = grid.snap(best)
+        # При сильном приближении кадр — это сотни точек экрана. Если край стоит не на границе кадра, курсор
+        # улетал от мыши и от самого края далеко в сторону — магнит выглядел сломанным. Притягиваем, только
+        # когда курсор действительно встанет на край (на глаз), иначе оставляем его под мышью.
+        if abs(landed - best) / 1000.0 * self.pps > SNAP_PX:
+            return t, None
+        return landed, best
+
+    def _cut_at(self, x: float) -> int:
+        """Где пройдёт разрез ножницами, если щёлкнуть в точке x.
+
+        С магнитом разрез цепляется за курсор времени, края других клипов, маркеры и ключи. Во всех остальных
+        случаях встаёт на границу кадра: край клипа посреди кадра ни на что не влияет в готовом видео, зато
+        потом за него ничем нельзя ровно зацепиться."""
+        from .project import FrameGrid
+        grid = FrameGrid(self.project.fps)
+        t = self.t_of(x)
+        if self.snap_on:
+            points = [self.playhead, *self.project.markers]
+            for track in self.project.tracks:
+                for c in track.clips:
+                    points += (c.start, c.end)
+                    points += [self.key_ms(c, key, grid) for key in getattr(c, "keys", None) or ()]
+            best = min(points, key=lambda p: abs(p - t))
+            if abs(best - t) / 1000.0 * self.pps <= SNAP_PX:
+                return best
+        return grid.nearest(t)
 
     def _snap_seek(self, t: int) -> int:
         t, self._snap_line = self._seek_snap(t)
@@ -928,8 +954,7 @@ class Timeline(QWidget):
         hit = self.clip_at(x, y)
         if self.tool == "razor":
             if hit:
-                near_playhead = abs(self.x_of(self.playhead) - x) <= SNAP_PX
-                self._split(hit[1], self.playhead if near_playhead else self.t_of(x))
+                self._split(hit[1], self._cut_at(x))
             return
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if not hit:                             # пустое место: щелчок ставит курсор, протяжка рисует рамку выделения
@@ -1270,7 +1295,7 @@ class Timeline(QWidget):
             self.setToolTip("")
         hit = self.clip_at(x, y)
         if self.tool == "razor":
-            self._hover_x = int(x) if hit else None
+            self._hover_x = int(round(self.x_of(self._cut_at(x)))) if hit else None    # линия — там, где пройдёт разрез
             self.update()
             return
         cursor = Qt.CursorShape.ArrowCursor
