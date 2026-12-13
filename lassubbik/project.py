@@ -695,6 +695,7 @@ class Mask:
     num: int | None = None                                # номер к одинаковым именам: «Трекер», «Трекер (1)»…
     num_base: str = ""
     off: bool = False                                     # маска скрыта галочкой: её нет ни в окне, ни в готовом видео
+    tracker: bool = False                                 # галочка «Трекер»: маска и закрывает, и за ней ездят другие объекты
 
     @property
     def end(self) -> int:
@@ -705,8 +706,14 @@ class Mask:
         return {"blur": "Размытие", "color": "Цвет", "smart": "Умная заливка", "tracker": "⌖ Трекер"}.get(self.fill, self.fill)
 
     @property
+    def is_tracker(self) -> bool:
+        """За маской могут ездить другие объекты: это трекер или маска с галочкой «Трекер»."""
+        return self.fill == "tracker" or self.tracker
+
+    @property
     def name(self) -> str:
-        return self.base_name + _num_suffix(self) + (" ◆" if self.keys else "")
+        mark = "⌖ " if self.tracker and self.fill != "tracker" else ""
+        return mark + self.base_name + _num_suffix(self) + (" ◆" if self.keys else "")
 
     @property
     def warped(self) -> bool:
@@ -1189,13 +1196,26 @@ class Project:
     # ---------- трекеры: объекты едут, крутятся и растут вместе с отслеженным предметом ----------
     @property
     def trackers(self) -> list["Mask"]:
-        return [m for t in self.tracks if t.kind == "masks" for m in t.clips if m.fill == "tracker"]
+        return [m for t in self.tracks if t.kind == "masks" for m in t.clips if m.is_tracker]
+
+    def has_riders(self, mask_id: str) -> bool:
+        """Прицеплено ли что-нибудь к этой маске (текст, маска, рисунок, картинка, водяной знак)."""
+        if (self.watermark.get("attach") or {}).get("to") == mask_id:
+            return True
+        return any((getattr(c, "attach", None) or {}).get("to") == mask_id for t in self.tracks for c in t.clips)
+
+    def set_fill(self, mask: "Mask", fill: str) -> None:
+        """Сменить заливку маски. Был трекер, за которым что-то ездит, — галочка «Трекер» включается сама:
+        прицепленное не теряет своего трекера, а маска при этом начинает закрывать."""
+        if mask.fill == "tracker" and fill != "tracker" and self.has_riders(mask.id):
+            mask.tracker = True
+        mask.fill = fill
 
     def tracker_quad(self, tracker_id: str, t: int) -> list[tuple[float, float]] | None:
         """Четыре угла трекера в момент t (пиксели кадра): левый верхний, правый верхний, правый нижний, левый нижний."""
         found = self.find(tracker_id)
         m = found[1] if found else None
-        if not isinstance(m, Mask) or m.fill != "tracker":
+        if not isinstance(m, Mask) or not m.is_tracker:
             return None
         t = max(m.start, min(m.end - 1, int(t)))         # вне клипа трекера — как на его краю
         return [(x * self.width, y * self.height) for x, y in corners_of(m.box_at(t))]

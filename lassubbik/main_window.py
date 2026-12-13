@@ -1656,7 +1656,7 @@ class MainWindow(QMainWindow):
         if mask.fill == fill:
             return
         self._push_undo()
-        mask.fill = fill
+        self.project.set_fill(mask, fill)
         self._project_changed()
         self.masks_panel.reload()
         self._check_smart_model()

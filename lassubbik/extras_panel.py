@@ -307,7 +307,7 @@ class ExtrasPanel(QWidget):
         self.wm_tracker.clear()
         self.wm_tracker.addItem("Не прицеплен", None)
         for tr in self.project.trackers:
-            self.wm_tracker.addItem(f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}", tr.id)
+            self.wm_tracker.addItem(f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}" + (f" · {tr.base_name}" if tr.fill != "tracker" else ""), tr.id)
         self.wm_tracker.setCurrentIndex(max(0, self.wm_tracker.findData((wm.get("attach") or {}).get("to"))))
         self.wm_tracker.setEnabled(not wm["corners"])
         self.wm_hint.setText("Положение выбирается само, оформление берётся из настроек выше." if wm["corners"] else

@@ -159,7 +159,7 @@ class MaskLayer(QGraphicsItem):
         for mask, box in self.active:
             rect = self._rect(box)
             chosen = mask.id == self.selected
-            if mask.fill == "tracker":                  # трекер виден всегда: перекрестие в центре (в рендер не попадает)
+            if mask.is_tracker:                         # трекер виден всегда: перекрестие в центре (в рендер не попадает)
                 self._paint_cross(painter, box, chosen or mask.id == self._hover_id, unit)
             if not chosen and mask.id != self._hover_id:      # рамка видна только у выбранной маски и под мышью
                 continue

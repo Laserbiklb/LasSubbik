@@ -102,7 +102,7 @@ def window_dict(data: dict, start: int, end: int, burn_subs: bool) -> dict:
             continue
         clips = []
         for clip in track["clips"]:
-            tracker = kind == "masks" and clip.get("fill") == "tracker"
+            tracker = kind == "masks" and (clip.get("fill") == "tracker" or bool(clip.get("tracker")))
             # трекеры нужны куску целиком (даже со скрытой дорожки): за ними ездят прицепленные объекты
             if tracker or (not hidden and clip["start"] < end and clip["start"] + clip["duration"] > start):
                 moved = dict(clip)

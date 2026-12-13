@@ -647,13 +647,13 @@ class Timeline(QWidget):
         items = [c for c in items if isinstance(c, (Sub, Mask, Drawing)) and not (isinstance(c, Mask) and c.fill == "tracker")]
         if not items:
             return
-        trackers = self.project.trackers
+        trackers = [tr for tr in self.project.trackers if tr.id not in ids]     # к самой себе маску не прицепить
         sub_menu = menu.addMenu("Прицепить к трекеру")
         if not trackers:
-            act = sub_menu.addAction("Трекеров нет — создайте маску и выберите «Трекер»")
+            act = sub_menu.addAction("Трекеров нет — создайте маску и выберите «Трекер» (или поставьте галочку «Трекер»)")
             act.setEnabled(False)
         for tr in trackers:
-            name = f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}"
+            name = f"⌖ {fmt_time(tr.start)} – {fmt_time(tr.end)}" + (f" · {tr.base_name}" if tr.fill != "tracker" else "")
             act = sub_menu.addAction(name, lambda tid=tr.id: self._attach(items, tid))
             act.setCheckable(True)
             act.setChecked(all((c.attach or {}).get("to") == tr.id for c in items))

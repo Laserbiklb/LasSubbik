@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider, QSpinBox,
+    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
@@ -245,7 +245,7 @@ class MasksPanel(QWidget):
             dot = self.fill._group.button(self.fill.count() - 1)
             dot.setIcon(fill_icon(key))
             dot.setIconSize(QSize(10, 10))
-        self.fill.activated.connect(lambda _i: self._set("fill", self.fill.currentData()))
+        self.fill.activated.connect(lambda _i: self._set_fill(self.fill.currentData()))
         self.strength, self.strength_bar = self._slider(1, 400, (1, 120), "strength")
         self.feather, self.feather_bar = self._slider(0, 200, (0, 60), "feather")
         self.color = ColorButton("Цвет заливки", settings)
@@ -300,6 +300,11 @@ class MasksPanel(QWidget):
         grid.addWidget(self.feather_label, 3, 0)
         grid.addWidget(self.feather_bar, 3, 1)
         grid.addWidget(self.feather, 3, 2)
+        self.tracker_box = QCheckBox("Трекер — за маской могут ездить другие")
+        self.tracker_box.setToolTip("Маска закрывает как обычно, а ещё к ней можно прицепить текст, маску, рисунок или знак:\n"
+                                    "правый щелчок по ним → «Прицепить к трекеру». Они повторят её движение, поворот и размер.")
+        self.tracker_box.toggled.connect(lambda on: self._set("tracker", bool(on)))
+        grid.addWidget(self.tracker_box, 4, 0, 1, 3)
         grid.setColumnStretch(1, 1)
 
         grid = grids["keys"]
@@ -530,6 +535,16 @@ class MasksPanel(QWidget):
         found = self.project.find(self.selected)
         return found[1] if found and isinstance(found[1], Mask) else None
 
+    def _set_fill(self, fill: str) -> None:
+        mask = self.current()
+        if self._loading or mask is None or mask.fill == fill:
+            return
+        self.aboutToChange.emit()
+        self._merge = None
+        self.project.set_fill(mask, fill)       # был трекер, за которым что-то ездит, — останется трекером
+        self.changed.emit()
+        self.reload()
+
     def _set(self, key: str, value, merge: bool = False) -> None:
         mask = self.current()
         if self._loading or mask is None or getattr(mask, key) == value:
@@ -651,7 +666,7 @@ class MasksPanel(QWidget):
         if self.selected and not self.current():
             self.selected = None
         riders: dict = {}
-        if any(m.fill == "tracker" for m in masks):
+        if any(m.is_tracker for m in masks):
             for t in self.project.tracks:
                 for c in t.clips:
                     to = (getattr(c, "attach", None) or {}).get("to")
@@ -659,10 +674,9 @@ class MasksPanel(QWidget):
                         riders[to] = riders.get(to, 0) + 1
         rows = []
         for mask in masks:
-            if mask.fill == "tracker":
-                tail = f"   · прицеплено: {riders[mask.id]}" if riders.get(mask.id) else ""
-            else:
-                tail = "   · за трекером" if getattr(mask, "attach", None) else ""
+            tail = "   · за трекером" if getattr(mask, "attach", None) else ""
+            if mask.is_tracker and riders.get(mask.id):
+                tail += f"   · прицеплено: {riders[mask.id]}"
             length = f"{(mask.end - mask.start) / 1000:.1f}".replace(".", ",")
             rows.append((mask.id, mask.fill, f"{fmt_time(mask.start, millis=True)}    {mask.name}    {length} с{tail}", mask.shape,
                          mask.off))
@@ -699,6 +713,8 @@ class MasksPanel(QWidget):
             blur = mask.fill == "blur"
             self.smart_area.setVisible(mask.fill == "smart")
             self.tracker_hint.setVisible(mask.fill == "tracker")
+            self.tracker_box.setVisible(mask.fill != "tracker")
+            self.tracker_box.setChecked(bool(mask.tracker))
             for widget in (self.feather, self.feather_bar, self.feather_label):
                 widget.setVisible(mask.fill != "tracker")
             self.gpu_box.setVisible(mask.fill == "smart" and self.gpu_offer())
