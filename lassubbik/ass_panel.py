@@ -360,6 +360,8 @@ class AssPanel(QWidget):
         self.changed.emit()
 
     def _delete_style(self) -> None:
+        if not self.project.ass:
+            return
         styles = self.project.ass["styles"]
         st = self.current_style()
         if len(styles) <= 1:

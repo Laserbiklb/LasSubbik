@@ -124,7 +124,12 @@ class SettingsDialog(QDialog):
 
         self._group("Программа · для всех проектов")
         self._add("general", "Общее", self._page_general())
-        self._add("keys", "Горячие клавиши", self._page_keys())
+        # таблица клавиш — сотни кнопок; строится, когда раздел впервые открывают, а не при открытии настроек
+        self.keys_editor = None
+        self._keys_holder = QWidget()
+        hold = QVBoxLayout(self._keys_holder)
+        hold.setContentsMargins(0, 0, 0, 0)
+        self._add("keys", "Горячие клавиши", self._keys_holder)
         self._add("spell", "Словарь проверки", self._page_spell())
         self._add("disk", "Место на диске", self._page_disk())
         self._add("translate", "Перевод и автосубтитры", self._page_translate())
@@ -188,6 +193,8 @@ class SettingsDialog(QDialog):
             nudge_in(self.pages.currentWidget())    # раздел встаёт на место коротким движением
         self.settings.sections["settings_page"] = key
         if key == "keys":
+            if self.keys_editor is None:
+                self._keys_holder.layout().addWidget(self._page_keys())
             self.keys_editor.reload()
         if key == "project":
             self._sync_project()
