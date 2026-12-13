@@ -1441,12 +1441,12 @@ class Project:
             self.add_clip(ti, right)
             return right
         if isinstance(clip, Sub):
-            from .richtext import join_words, words as rich_words
-            words = rich_words(clip.text)              # слова вместе с их курсивом, цветом и т. п.
-            k = max(1, min(len(words) - 1, round(len(words) * left_len / clip.duration))) if len(words) > 1 else len(words)
-            right = Sub(t, clip.duration - left_len, join_words(words[k:]) or clip.text, "", style=dict(clip.style) if clip.style else None,
-                        keys=[{**key, "t": key["t"] - left_len} for key in clip.keys])
-            clip.text = join_words(words[:k]) or clip.text
+            # текст при разрезе не делится: обе половины — та же реплика целиком (со своим оформлением, оригиналом
+            # и ключами). Раньше слова раскладывались по половинам, и от реплики оставались обрывки
+            right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len,
+                            style=dict(clip.style) if clip.style else None,
+                            keys=[{**key, "t": key["t"] - left_len} for key in clip.keys],
+                            ass=copy.deepcopy(clip.ass), attach=copy.deepcopy(clip.attach))
             clip.duration = left_len
             self.add_clip(ti, right)
             return right
