@@ -360,14 +360,16 @@ ANIMATIONS = {"none": "Нет", "fade": "Плавное появление", "po
 # Ввод: как надпись появляется. Вывод — те же движения задом наперёд, поэтому подписи у него свои.
 ANIM_IN = {"none": "Нет", "fade": "Появление", "zoom_in": "Увеличение", "zoom_out": "Уменьшение", "spring": "Пружинка",
            "slide_up": "Снизу", "slide_down": "Сверху", "slide_left": "Слева", "slide_right": "Справа",
-           "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам"}
+           "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам",
+           "cursor": "Набор с курсором", "drop": "Падение букв", "scatter": "Разброс", "neon": "Неон", "wipe": "Шторка"}
 ANIM_OUT = {"none": "Нет", "fade": "Исчезание", "zoom_in": "Уменьшение", "zoom_out": "Увеличение", "spring": "Пружинка",
             "slide_up": "Вниз", "slide_down": "Вверх", "slide_left": "Влево", "slide_right": "Вправо",
-            "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам"}
+            "spin": "Поворот", "blur": "Размытие", "type": "Машинка", "letters": "По буквам", "words": "По словам",
+            "cursor": "Стирание с курсором", "fall": "Падение букв", "scatter": "Разлёт", "neon": "Неон", "wipe": "Шторка"}
 ANIM_LOOP = {"none": "Нет", "pulse": "Пульс", "shake": "Тряска", "swing": "Покачивание", "bounce": "Прыжки",
              "spin": "Вращение", "float": "Парение", "wave": "Волна", "jitter": "Дрожь букв", "blink": "Мигание",
              "glow": "Мерцание", "rainbow": "Радуга"}
-ANIM_TEXT_ONLY = frozenset(("type", "letters", "words", "wave", "jitter", "glow", "rainbow"))    # у картинки букв нет
+ANIM_TEXT_ONLY = frozenset(("type", "letters", "words", "cursor", "drop", "fall", "scatter", "wave", "jitter", "glow", "rainbow"))    # у картинки букв нет
 _LEGACY_ANIM = {"fade": "fade", "pop": "zoom_in", "slide": "slide_up"}
 
 
@@ -439,8 +441,19 @@ def _enter(fx: dict, kind: str, k: float) -> None:
     elif kind == "blur":
         fx["blur"] = max(fx["blur"], (1 - k) * 14)
         fx["alpha"] *= min(k * 1.3, 1.0)
-    elif kind in ("type", "letters", "words"):
-        fx["letters"] = ({"type": "type", "letters": "rise", "words": "words"}[kind], round(k, 3))
+    elif kind == "neon":                            # загорается, как неоновая вывеска: пара вспышек — и горит
+        fx["alpha"] *= _NEON[min(len(_NEON) - 1, int(k * len(_NEON)))]
+    elif kind == "wipe":                            # шторка: надпись открывается слева направо (вывод — закрывается)
+        fx["wipe"] = min(fx.get("wipe", 1.0), k * k * (3 - 2 * k))     # ровно, с мягким началом и концом
+    elif kind == "scatter":                         # буквы слетаются из разных мест (вывод — разлетаются)
+        fx["letters"] = ("scatter", round(k, 3))
+        fx["alpha"] *= min(k * 2.5, 1.0)
+    elif kind in ("type", "letters", "words", "cursor", "drop", "fall"):
+        fx["letters"] = ({"type": "type", "letters": "rise"}.get(kind, kind), round(k, 3))
+
+
+# «Неон»: яркость надписи по ходу включения — короткие вспышки и провалы, потом горит ровно
+_NEON = (0.0, 0.0, 1.0, 0.1, 0.1, 1.0, 1.0, 0.25, 1.0, 1.0, 0.55, 1.0, 1.0, 1.0, 1.0, 1.0)
 
 
 def _loop(fx: dict, out: dict, style: dict, kind: str, phase: float) -> None:
@@ -509,6 +522,8 @@ def animate(style: dict, rel: int, duration: int) -> dict:
         out["_blur"] = round(fx["blur"], 2)
     if fx["letters"] is not None:
         out["_letters"] = fx["letters"]
+    if fx.get("wipe", 1.0) < 1:
+        out["_wipe"] = round(max(0.0, fx["wipe"]), 4)
     if fx["alpha"] < 1:
         out["opacity"] = int(round(style.get("opacity", 100) * max(0.0, fx["alpha"])))
     out["_anim"] = True                 # кадр анимации: окно просмотра двигает готовую картинку, а не рисует буквы заново

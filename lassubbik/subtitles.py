@@ -972,7 +972,12 @@ def ink_rect(text: str, style: dict, width: float, height: float) -> QRectF | No
     box_pad = style.get("box_pad", 20) * scale if style.get("box") else 0
     rect = bounds.adjusted(-pad - box_pad, -pad - box_pad, pad + box_pad, pad + box_pad)
     if style.get("_letters"):                   # буквы анимации выпрыгивают из строки
-        jump = float(style.get("size", 56)) * scale * 0.7
+        kind, value = style["_letters"][0], style["_letters"][1]
+        reach = {"drop": 1.5, "fall": 2.4}.get(str(kind), 0.7)
+        if kind == "scatter":                   # разлёт: чем ближе буквы к местам, тем меньше нужно места вокруг
+            k = max(0.0, min(1.0, (float(value) - 0.3) / 0.7))
+            reach = max(0.7, 2.5 * (1 - k) ** 3 + 0.3)
+        jump = float(style.get("size", 56)) * scale * reach
         rect = rect.adjusted(-jump, -jump, jump, jump)
     if style.get("_blur"):
         soft = float(style["_blur"]) * scale * 3
@@ -1015,6 +1020,12 @@ def _place(p: QPainter, style: dict, bounds: QRectF, scale: float) -> None:
     warp = warp_transform(bounds, style.get("warp"), scale)
     if warp is not None:                        # перспектива: углы текста растянуты мышью
         p.setTransform(warp, True)
+    wipe = style.get("_wipe")
+    if wipe is not None and wipe < 1:           # анимация «Шторка»: видна только левая часть надписи
+        pad = max(bounds.height(), float(style.get("size", 56)) * scale) * 1.5
+        reach = bounds.width() + 2 * pad
+        p.setClipRect(QRectF(bounds.left() - pad, bounds.top() - 4 * pad - bounds.height(), reach * float(wipe),
+                             bounds.height() + 8 * pad + bounds.height()), Qt.ClipOperation.IntersectClip)
 
 
 class PaintCache:
@@ -1032,7 +1043,8 @@ class PaintCache:
         self.items: dict = {}
 
     # что не входит в «ровную» картинку надписи с перспективой: это накладывается потом, при выводе
-    LATER = ("warp", "mesh", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim")
+    LATER = ("warp", "mesh", "_post", "rotation", "_rot", "scale_x", "scale_y", "_scale", "_dx", "_dy", "opacity", "blend", "_anim",
+             "_wipe")
 
     def _draw_warped(self, painter: QPainter, text: str, style: dict, width: float, height: float, zoom: float) -> QRectF:
         """Надпись с перспективой (своей или от трекера). Раньше она при каждой перерисовке окна рисовалась заново,
@@ -1283,6 +1295,20 @@ def _fill_together(p: QPainter, paths: list, colour) -> None:
     p.restore()
 
 
+def _bounce(t: float) -> float:
+    """Падение с отскоком: 0 — наверху, 1 — стоит на месте, по дороге дважды подпрыгивает."""
+    if t < 1 / 2.75:
+        return 7.5625 * t * t
+    if t < 2 / 2.75:
+        t -= 1.5 / 2.75
+        return 7.5625 * t * t + 0.75
+    if t < 2.5 / 2.75:
+        t -= 2.25 / 2.75
+        return 7.5625 * t * t + 0.9375
+    t -= 2.625 / 2.75
+    return 7.5625 * t * t + 0.984375
+
+
 class _Letters:
     """Анимация по буквам: для каждой буквы — её контур со сдвигом, размером и поворотом (или None — буквы ещё нет)."""
 
@@ -1310,9 +1336,30 @@ class _Letters:
         kind, v, unit = self.kind, self.value, self.unit
         dx = dy = rot = 0.0
         size, tint = 1.0, None
-        if kind == "type":
-            if i >= math.ceil(v * self.total - 1e-6):
+        cursor = False
+        if kind in ("type", "cursor"):
+            shown = math.ceil(v * self.total - 1e-6)
+            if i >= shown:
                 return None
+            cursor = kind == "cursor" and i == shown - 1     # курсор стоит сразу за последней напечатанной буквой
+        elif kind in ("drop", "fall"):
+            # «Падение»: буквы по очереди падают сверху и подпрыгивают на месте; на выводе — падают вниз, первая первой
+            j = i if kind == "drop" else self.total - 1 - i
+            k = max(0.0, min(1.0, (v * (self.total + 4) - j) / 4))
+            if k <= 0:
+                return None
+            if kind == "drop":
+                dy = -(1 - _bounce(k)) * unit * 1.2
+            else:
+                from .project import _noise
+                dy, rot = (1 - k) ** 2 * unit * 2.2, _noise(i * 4.3) * 40 * (1 - k)
+        elif kind == "scatter":
+            # «Разброс»: каждая буква летит из своей точки (одной и той же у этой буквы), чуть вразнобой
+            from .project import _noise
+            k = max(0.0, min(1.0, (v - 0.3 * (_noise(i * 9.7) + 0.5)) / 0.7))
+            ease = 1 - (1 - k) ** 3
+            dx, dy = (1 - ease) * _noise(i * 3.1) * unit * 4.4, (1 - ease) * _noise(i * 7.7) * unit * 2.8
+            rot, size = (1 - ease) * _noise(i * 2.3) * 220, 0.6 + 0.4 * ease
         elif kind in ("rise", "words"):
             k = (v * (self.total + 3) - i) / 3 if kind == "rise" else v * (self.words + 0.5) - self.word
             k = max(0.0, min(1.0, k))
@@ -1331,6 +1378,10 @@ class _Letters:
         shape = QPainterPath()
         shape.setFillRule(Qt.FillRule.WindingFill)
         shape.addText(pos, font, ch)
+        if cursor:
+            # тонкая палочка той же высоты, что заглавные буквы, с той же обводкой и тенью, что у текста
+            shape.addRect(QRectF(pos.x() + metrics.horizontalAdvance(ch) + unit * 0.06, pos.y() - metrics.ascent() * 0.82,
+                                 max(1.0, unit * 0.07), metrics.ascent() * 0.82 + metrics.descent() * 0.35))
         if dx or dy or rot or size != 1:
             c = QPointF(pos.x() + metrics.horizontalAdvance(ch) / 2, pos.y() - metrics.ascent() * 0.35)
             turn = QTransform().translate(c.x() + dx, c.y() + dy).rotate(rot).scale(size, size).translate(-c.x(), -c.y())
