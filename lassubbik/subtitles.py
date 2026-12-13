@@ -730,34 +730,53 @@ def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, poin
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     left, top = target.left(), target.top()
     right, bottom = target.right(), target.bottom()
+    # Куда ложится каждая клетка, считаем сразу для всех — массивом: наклон клетки средний по двум противоположным
+    # сторонам, середина клетки — в середину её места (так расхождение делится поровну на все четыре угла).
+    # Раньше это считалось в цикле по одной клетке, и на сотнях клеток сам счёт стоил заметную долю отрисовки.
+    xa, ya = np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
+    d0, d1, d3, d2 = grid[:-1, :-1], grid[:-1, 1:], grid[1:, :-1], grid[1:, 1:]
+    w_ = np.maximum(2 * (xa[1:] - xa[:-1]), 1e-12)[None, :]
+    h_ = np.maximum(2 * (ya[1:] - ya[:-1]), 1e-12)[:, None]
+    ux, uy = (d1[..., 0] - d0[..., 0] + d2[..., 0] - d3[..., 0]) / w_, (d1[..., 1] - d0[..., 1] + d2[..., 1] - d3[..., 1]) / w_
+    vx, vy = (d3[..., 0] - d0[..., 0] + d2[..., 0] - d1[..., 0]) / h_, (d3[..., 1] - d0[..., 1] + d2[..., 1] - d1[..., 1]) / h_
+    mx, my = ((xa[1:] + xa[:-1]) / 2)[None, :], ((ya[1:] + ya[:-1]) / 2)[:, None]
+    tx = (d0[..., 0] + d1[..., 0] + d2[..., 0] + d3[..., 0]) / 4 - ux * mx - vx * my
+    ty = (d0[..., 1] + d1[..., 1] + d2[..., 1] + d3[..., 1]) / 4 - uy * mx - vy * my
+    plain = base.isAffine()
+    if plain:                                    # художник стоит без перспективы — его место сразу входит в счёт
+        A, B, C, D, E, F = base.m11(), base.m12(), base.m21(), base.m22(), base.dx(), base.dy()
+        ux, uy, vx, vy, tx, ty = (A * ux + C * uy, B * ux + D * uy, A * vx + C * vy, B * vx + D * vy,
+                                  A * tx + C * ty + E, B * tx + D * ty + F)
+    place = np.stack([ux, uy, vx, vy, tx, ty], axis=-1).tolist()
+    easy = (skew <= TOLERANCE).tolist()
+    wxs = [(max(left, x0 - lap), min(right, x1 + lap)) for x0, x1 in zip(xs, xs[1:])]
     for b in range(len(ys) - 1):
         y0, y1 = ys[b], ys[b + 1]
         if y1 - y0 < 1e-6:
             continue
-        row0, row1, bent = grid[b], grid[b + 1], skew[b]
+        row0, row1 = grid[b], grid[b + 1]
         wy0, wy1 = max(top, y0 - lap), min(bottom, y1 + lap)
+        row_place, row_easy = place[b], easy[b]
+        sy, sh, wh = (wy0 - top) * ky, (wy1 - wy0) * ky, wy1 - wy0
         for a in range(len(xs) - 1):
             x0, x1 = xs[a], xs[a + 1]
             if x1 - x0 < 1e-6:
                 continue
-            d0, d1, d3, d2 = row0[a], row0[a + 1], row1[a], row1[a + 1]
-            wx0, wx1 = max(left, x0 - lap), min(right, x1 + lap)
-            wide = QRectF(wx0, wy0, wx1 - wx0, wy1 - wy0)
-            src = QRectF((wx0 - left) * kx, (wy0 - top) * ky, (wx1 - wx0) * kx, (wy1 - wy0) * ky)
-            if bent[a] <= TOLERANCE:             # клетка почти параллелограмм — одним куском
-                # наклон — средний по двум противоположным сторонам, середина клетки — в середину её места:
-                # так расхождение делится поровну на все четыре угла
-                w_, h_ = 2 * (x1 - x0), 2 * (y1 - y0)
-                ux, uy = (d1[0] - d0[0] + d2[0] - d3[0]) / w_, (d1[1] - d0[1] + d2[1] - d3[1]) / w_
-                vx, vy = (d3[0] - d0[0] + d2[0] - d1[0]) / h_, (d3[1] - d0[1] + d2[1] - d1[1]) / h_
-                mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-                cx, cy = (d0[0] + d1[0] + d2[0] + d3[0]) / 4, (d0[1] + d1[1] + d2[1] + d3[1]) / 4
-                p.setTransform(QTransform(ux, uy, vx, vy, cx - ux * mx - vx * my, cy - uy * mx - vy * my) * base)
+            wx0, wx1 = wxs[a]
+            wide = QRectF(wx0, wy0, wx1 - wx0, wh)
+            src = QRectF((wx0 - left) * kx, sy, (wx1 - wx0) * kx, sh)
+            if row_easy[a]:                      # клетка почти параллелограмм — одним куском
+                m = row_place[a]
+                if plain:
+                    p.setTransform(QTransform(m[0], m[1], m[2], m[3], m[4], m[5]))
+                else:
+                    p.setTransform(QTransform(m[0], m[1], m[2], m[3], m[4], m[5]) * base)
                 p.drawImage(wide, image, src)
                 continue
+            d0_, d1_, d3_, d2_ = row0[a], row0[a + 1], row1[a], row1[a + 1]
             # лист в клетке всё ещё гнётся (сетка уже самая мелкая): кладём двумя треугольниками
             corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
-            dst = (d0, d1, d2, d3)
+            dst = (d0_, d1_, d2_, d3_)
             for i0, i1, i2 in ((0, 1, 2), (0, 2, 3)):
                 (sx0, sy0), (sx1, sy1), (sx2, sy2) = corners[i0], corners[i1], corners[i2]
                 e0, e1, e2 = dst[i0], dst[i1], dst[i2]
@@ -832,6 +851,26 @@ def _draw_mesh_subtitle(p: QPainter, text: str, style: dict, width: float, heigh
 
 
 _MESH_FLAT: dict = {}            # ровные картинки деформированных надписей (последние несколько), см. _draw_mesh_subtitle
+
+
+def filled_box(pixels: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Прямоугольник (x0, y0, x1, y1), в котором на картинке что-то нарисовано, — или None, если она пустая.
+    pixels — точки картинки (высота, ширина, 4), последний байт — непрозрачность.
+
+    Раньше занятые строки и столбцы искали по всему кадру через каждый четвёртый байт — на 4K это 17 мс на кадр
+    рендера. Теперь пустые строки отсеиваются по целым точкам (это в разы быстрее), а точно проверяется уже
+    только полоса, где надпись есть. Ответ тот же."""
+    if not pixels.flags.c_contiguous:
+        pixels = np.ascontiguousarray(pixels)
+    rows = np.flatnonzero(pixels.view(np.uint32)[..., 0].any(axis=1))
+    if not len(rows):
+        return None
+    top = int(rows[0])
+    alpha = pixels[top:int(rows[-1]) + 1, :, 3]
+    rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
+    if not len(rows):
+        return None
+    return int(cols[0]), top + int(rows[0]), int(cols[-1]) + 1, top + int(rows[-1]) + 1
 
 
 COMPOSITION = {"multiply": QPainter.CompositionMode.CompositionMode_Multiply,

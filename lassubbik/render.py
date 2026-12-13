@@ -22,7 +22,7 @@ from .inpaint import Inpainter, apply_smart_yuv
 from .masks import apply_yuv, blur_groups
 from .models import LAMA
 from .project import blend_used, FrameGrid, Project
-from .subtitles import draw_subtitle
+from .subtitles import draw_subtitle, filled_box
 from .tasks import Cancelled
 
 HEIGHTS = {"Как в проекте": 0, "720p": 720, "1080p": 1080, "1440p (2K)": 1440, "2160p (4K)": 2160}
@@ -227,14 +227,13 @@ class _BlendPart:
         self.mode, self.hd = mode, hd
         pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
         pixels = pixels[:, : width * 4].reshape(height, width, 4)
-        alpha = pixels[..., 3]
-        rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
-        self.empty = len(rows) == 0
+        box = filled_box(pixels)
+        self.empty = box is None
         if self.empty:
             return
-        self.y0, self.x0 = int(rows[0]) & ~1, int(cols[0]) & ~1
-        self.y1 = min(height - height % 2, (int(rows[-1]) + 2) & ~1)
-        self.x1 = min(width - width % 2, (int(cols[-1]) + 2) & ~1)
+        self.y0, self.x0 = box[1] & ~1, box[0] & ~1
+        self.y1 = min(height - height % 2, (box[3] + 1) & ~1)
+        self.x1 = min(width - width % 2, (box[2] + 1) & ~1)
         crop = pixels[self.y0:self.y1, self.x0:self.x1].astype(np.float32) / 255.0
         self.alpha = crop[..., 3:4]
         self.color = np.where(self.alpha > 0, crop[..., 2::-1] / np.maximum(self.alpha, 1e-6), 0.0).clip(0, 1)
@@ -300,14 +299,13 @@ class _YuvPart:
     def __init__(self, image: QImage, width: int, height: int, hd: bool) -> None:
         pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
         pixels = pixels[:, : width * 4].reshape(height, width, 4)       # порядок B, G, R, A; цвета уже умножены на A
-        alpha = pixels[..., 3]
-        rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
-        self.empty = len(rows) == 0
+        box = filled_box(pixels)
+        self.empty = box is None
         if self.empty:
             return
-        self.y0, self.x0 = int(rows[0]) & ~1, int(cols[0]) & ~1                      # границы чётные: цвет хранится
-        self.y1 = min(height - height % 2, (int(rows[-1]) + 2) & ~1)                 # в видео с шагом в 2 пикселя
-        self.x1 = min(width - width % 2, (int(cols[-1]) + 2) & ~1)
+        self.y0, self.x0 = box[1] & ~1, box[0] & ~1                                  # границы чётные: цвет хранится
+        self.y1 = min(height - height % 2, (box[3] + 1) & ~1)                        # в видео с шагом в 2 пикселя
+        self.x1 = min(width - width % 2, (box[2] + 1) & ~1)
         crop = pixels[self.y0:self.y1, self.x0:self.x1].astype(np.float32)
         b, g, r, a = crop[..., 0], crop[..., 1], crop[..., 2], crop[..., 3] / 255.0
         if hd:      # стандарт цвета BT.709 для HD, BT.601 для маленьких кадров
@@ -320,7 +318,9 @@ class _YuvPart:
             v = 128 * a + 0.43922 * r - 0.36779 * g - 0.07143 * b
 
         def half(m: np.ndarray) -> np.ndarray:
-            return m.reshape(m.shape[0] // 2, 2, m.shape[1] // 2, 2).mean(axis=(1, 3))
+            # среднее по квадратам 2×2. Складываем в том же порядке, что и прежний reshape(...).mean(...), —
+            # числа выходят те же до бита, а считается в несколько раз быстрее
+            return ((m[0::2, 0::2] + m[0::2, 1::2]) + (m[1::2, 0::2] + m[1::2, 1::2])) * np.float32(0.25)
 
         def fixed(m: np.ndarray) -> np.ndarray:
             return np.clip(np.round(m * 256.0), 0, 65535).astype(np.uint16)

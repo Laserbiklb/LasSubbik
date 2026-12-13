@@ -28,7 +28,7 @@ from .audio import RATE, AudioCache, mix, ms_to_samples
 from .models import _fetch
 from .paths import APP_DIR, TOOLS_DIR
 from .project import FrameGrid, Project
-from .subtitles import draw_subtitle
+from .subtitles import draw_subtitle, filled_box
 
 FFMPEG_URLS = ["https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"]
 FFMPEG_SIZE = 206 * 2**20
@@ -592,9 +592,8 @@ def _draw_overlays(report, states: list, grid, width: int, height: int, folder: 
                     pass
             if key not in bboxes:
                 image = draw(key, items)
-                alpha = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())[:, 3:width * 4:4]
-                rows, cols = np.flatnonzero(alpha.any(axis=1)), np.flatnonzero(alpha.any(axis=0))
-                bboxes[key] = (int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1) if len(rows) else None
+                pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())
+                bboxes[key] = filled_box(pixels[:, :width * 4].reshape(height, width, 4))
                 keep(key, image)
                 if cache:
                     with open(known + ".tmp", "w", encoding="utf-8") as f:
