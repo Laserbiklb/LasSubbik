@@ -433,7 +433,8 @@ class MainWindow(QMainWindow):
                                 "ключевой кадр на этом кадре — у текста, маски, трекера.\n"
                                 "Выключена — новые ключи не появляются: на кадре с ключом правится он, "
                                 "на любом другом сдвигается всё движение целиком.",
-               self.act_snap: "Магнит ({snap}): курсор времени и края клипов цепляются за соседние клипы и маркеры",
+               self.act_snap: "Магнит ({snap}): курсор времени и края клипов цепляются за соседние клипы и маркеры, "
+                              "текст и маски на видео — за середину кадра. Ctrl во время переноса по видео — на время без магнита",
                self.act_play: "Воспроизведение ({play})",
                self.act_key: "Ключ на этом кадре: запомнить, где сейчас стоит выбранный текст, картинка или маска ({key})\nЗапись ключей для этого включать не нужно."}
         self._act_tips = {act: own.get(act, act.text() + " ({%s})" % cid) for cid, act in self._cmd_actions.items()}
@@ -3170,7 +3171,7 @@ class MainWindow(QMainWindow):
             mask, t = found[1], self.transport.shown_t
             old = self.project.mask_box(mask, t)
             guides = []
-            if self.timeline.snap_on and abs(box[2] - old[2]) < 1e-6 and abs(box[3] - old[3]) < 1e-6:    # перенос, а не размер
+            if self._view_snap() and abs(box[2] - old[2]) < 1e-6 and abs(box[3] - old[3]) < 1e-6:    # перенос, а не размер
                 if abs(box[0] - 0.5) < 0.012:
                     box = [0.5] + list(box[1:])
                     guides.append(("v", self.project.width / 2))
@@ -3706,12 +3707,18 @@ class MainWindow(QMainWindow):
         self.toast("Тексты стояли друг на друге. Этому включён «Свой стиль» — теперь он двигается отдельно.")
         return chosen
 
+    def _view_snap(self) -> bool:
+        """Прилипать ли к середине кадра, пока текст, картинку или маску тянут по видео. Как в Photoshop: зажатый
+        во время переноса Ctrl на это время выключает магнит, а если магнит выключен кнопкой — включает."""
+        held = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
+        return self.timeline.snap_on != held
+
     def _snap_text(self, item: SubtitleItem, values: dict) -> dict:
         """Текст тянут мышью: рядом с серединой кадра он встаёт ровно по центру, и там появляется линия."""
         p = self.project
         unit = p.height / 1080.0
         guides = []
-        catch = 14 if self.timeline.snap_on else 0           # выключенный магнит отключает и это прилипание
+        catch = 14 if self._view_snap() else 0               # выключенный магнит отключает и это прилипание
         if abs(values["offset_x"]) <= catch:
             values["offset_x"] = 0
             guides.append(("v", p.width / 2))
