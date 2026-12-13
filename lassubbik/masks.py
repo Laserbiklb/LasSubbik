@@ -74,7 +74,11 @@ def quick_blur(a: np.ndarray, radius: int) -> np.ndarray:
     if k < 4 or h < k * 4 or w < k * 4:
         return blur(a, radius)
     hh, ww = h // k, w // k
-    small = a[:hh * k, :ww * k].reshape(hh, k, ww, k, 3).mean(axis=(1, 3), dtype=np.float32)      # усреднение блоками
+    try:                                 # усреднение блоками средствами OpenCV — то же, но в разы быстрее
+        import cv2
+        small = cv2.resize(np.ascontiguousarray(a[:hh * k, :ww * k], dtype=np.float32), (ww, hh), interpolation=cv2.INTER_AREA)
+    except Exception:
+        small = a[:hh * k, :ww * k].reshape(hh, k, ww, k, 3).mean(axis=(1, 3), dtype=np.float32)
     small = np.ascontiguousarray(np.clip(np.round(blur(small, max(1, round(radius / k)))), 0, 255).astype(np.uint8))
     image = QImage(small.data, ww, hh, ww * 3, QImage.Format.Format_RGB888)
     image = image.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
@@ -199,6 +203,24 @@ def apply_yuv(planes: list[np.ndarray], masks: list[tuple[Mask, list]], width: i
                 part[:] = np.clip(np.round(part * (1 - a) + soft * a), 0, 255).astype(np.uint8)
 
 
+_FRAME_BLURS: list = []                  # [(кадр, сила, размытый кадр)] — последние размытые кадры окна просмотра
+
+
+def _frame_blur(frame: np.ndarray, radius: int) -> np.ndarray:
+    """Весь кадр окна просмотра, размытый с этой силой. Пока кадр тот же (маску тянут мышью, меняют форму или
+    края), размытие не считается заново: каждая маска берёт из готового кадра свой кусок. Раньше на каждое
+    движение мыши размытие считалось отдельно для каждой маски — при десятке масок это сотни миллисекунд."""
+    for i, (was, r, done) in enumerate(_FRAME_BLURS):
+        if was is frame and r == radius:
+            if i:
+                _FRAME_BLURS.insert(0, _FRAME_BLURS.pop(i))
+            return done
+    done = quick_blur(frame, radius)
+    _FRAME_BLURS.insert(0, (frame, radius, done))
+    del _FRAME_BLURS[4:]                     # кадр один, сил размытия у масок обычно одна-две
+    return done
+
+
 def preview_patches(frame: np.ndarray | None, masks: list[tuple[Mask, list]]) -> list[tuple[QImage, list]]:
     """Окно просмотра: картинки-заплатки для каждой маски. frame — текущий кадр (высота, ширина, 3) в RGB или None.
 
@@ -227,9 +249,7 @@ def preview_patches(frame: np.ndarray | None, masks: list[tuple[Mask, list]]) ->
         alpha = shape_alpha(mask, bw, bh, int(round(mask.feather * scale)), geometry(box))[y0 - top:y1 - top, x0 - left:x1 - left]
         # умная заливка, пока не посчитана, показывается сильным размытием
         radius = max(1, int(round((45 if mask.fill == "smart" else mask.strength) * scale)))
-        pad = radius * 2
-        ya, yb, xa, xb = max(0, y0 - pad), min(height, y1 + pad), max(0, x0 - pad), min(width, x1 + pad)
-        soft = quick_blur(frame[ya:yb, xa:xb], radius)[y0 - ya:y1 - ya, x0 - xa:x1 - xa]
+        soft = _frame_blur(frame, radius)[y0:y1, x0:x1]
         rgba = np.empty((y1 - y0, x1 - x0, 4), dtype=np.uint8)
         rgba[..., :3] = np.clip(np.round(soft), 0, 255)
         rgba[..., 3] = np.round(alpha * 255)

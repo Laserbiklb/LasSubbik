@@ -35,7 +35,17 @@ class ModelSpec:
 
     @property
     def ready(self) -> bool:
-        return not self.missing()
+        # скачанная модель никуда не девается: найдя её файлы один раз, диск больше не спрашиваем — эту проверку
+        # зовут на каждое движение маски, а на медленном диске (или под антивирусом) она занимала сотни миллисекунд
+        if self.folder in _READY:
+            return True
+        if self.missing():
+            return False
+        _READY.add(self.folder)
+        return True
+
+
+_READY: set[str] = set()                 # модели, все файлы которых уже нашлись на диске
 
 
 ASR = ModelSpec(

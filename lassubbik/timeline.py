@@ -6,6 +6,7 @@ V — курсор (выделение, перенос, подрезка кра�
 from __future__ import annotations
 
 import copy
+import math
 import time
 from operator import itemgetter
 
@@ -1552,12 +1553,28 @@ class Timeline(QWidget):
             values = np.maximum.reduceat(peaks[starts[0]: idx[-1] + 1], starts - starts[0])
         else:
             values = peaks[starts]
-        mid, half = rect.center().y(), rect.height() / 2 - 3
-        heights = np.maximum(0.6, (values.astype(np.float32) / 255.0) ** 0.6 * half)   # тихие места тоже видны
-        p.setPen(QPen(C_WAVE, 1))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        p.drawLines([QLineF(float(x), mid - float(hh), float(x), mid + float(hh)) for x, hh in zip(xs[:-1], heights)])
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # волна — готовой картинкой: после любой правки таймлайн перерисовывается целиком, а волна та же, пока
+        # не сдвинули клип, масштаб или прокрутку. Раньше она рисовалась заново столбик за столбиком (до 250 мс)
+        ratio = p.device().devicePixelRatioF() if p.device() is not None else 1.0
+        top, height = int(rect.top()), int(math.ceil(rect.height())) + 1
+        key = (clip.path, clip.src_in, x0, x1, round(rect.left(), 3), round(rect.height(), 3), top, self.pps, len(peaks), ratio)
+        cache = self.__dict__.setdefault("_waves", {})
+        image = cache.pop(key, None)
+        if image is None:
+            from PySide6.QtGui import QPixmap
+            image = QPixmap(max(1, int((x1 - x0 + 1) * ratio)), max(1, int(height * ratio)))
+            image.setDevicePixelRatio(ratio)
+            image.fill(Qt.GlobalColor.transparent)
+            q = QPainter(image)
+            mid, half = rect.center().y() - top, rect.height() / 2 - 3
+            heights = np.maximum(0.6, (values.astype(np.float32) / 255.0) ** 0.6 * half)   # тихие места тоже видны
+            q.setPen(QPen(C_WAVE, 1))
+            q.drawLines([QLineF(float(x - x0), mid - float(hh), float(x - x0), mid + float(hh)) for x, hh in zip(xs[:-1], heights)])
+            q.end()
+        cache[key] = image
+        while len(cache) > 12:                   # помним волны последних клипов и масштабов
+            cache.pop(next(iter(cache)))
+        p.drawPixmap(QPointF(x0, top), image)
 
     def _static_key(self, w: int, h: int, ratio: float) -> tuple:
         """Всё, от чего зависит неподвижная часть таймлайна: клипы, дорожки, масштаб, прокрутка, выделение, кадры и волны."""

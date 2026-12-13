@@ -53,7 +53,8 @@ def is_big(path: str) -> bool:
 
 
 def missing(paths: list[str]) -> list[str]:
-    return [p for p in dict.fromkeys(paths) if os.path.exists(p) and is_big(p) and not os.path.exists(proxy_path(p))]
+    # сначала — есть ли уже копия (это быстро); открывать видео, чтобы узнать его размер, нужно только без неё
+    return [p for p in dict.fromkeys(paths) if os.path.exists(p) and not os.path.exists(proxy_path(p)) and is_big(p)]
 
 
 def _duration_ms(path: str) -> int:

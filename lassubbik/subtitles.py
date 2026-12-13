@@ -1951,6 +1951,18 @@ class SubtitleItem(QGraphicsItem):
 
     def shape(self) -> QPainterPath:
         """Мышь «видит» только текст с рамкой и ручками, остальной кадр прозрачен для щелчков."""
+        # форму спрашивают на каждое движение мыши над окном просмотра; пока надпись та же — отдаём готовую
+        r = self.text_rect
+        key = (r.left(), r.top(), r.width(), r.height(), repr(self._style()), self.mesh_edit, self.persp_edit,
+               self.project.width, self.project.height)
+        memo = getattr(self, "_shape_memo", None)
+        if memo is not None and memo[0] == key:
+            return QPainterPath(memo[1])
+        path = self._shape_now()
+        self._shape_memo = (key, QPainterPath(path))
+        return path
+
+    def _shape_now(self) -> QPainterPath:
         path = QPainterPath()
         if not self.text_rect.isEmpty():
             grab = 16 * self._unit()

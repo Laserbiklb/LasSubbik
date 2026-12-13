@@ -30,44 +30,79 @@ KEEP = 4000                # столько последних задержек 
 PACKAGE = os.path.dirname(os.path.abspath(__file__))
 
 
-_FRAME = re.compile(r'^\s+File "(.*)", line \d+ in (.+?)\s*$')
+_FRAME = re.compile(r'^\s+File "(.*)", line (\d+) in (.+?)\s*$')
 _THREAD = re.compile(r"^(?:Current thread|Thread) 0x([0-9a-fA-F]+)")
 
 
-def _stack_of(text: str, ident: int) -> list[tuple[str, str]]:
-    """Из распечатки faulthandler — стек нужного потока: [(файл, функция), …] от внешней функции к внутренней."""
-    out, mine = [], False
+def _stacks(text: str) -> dict[int, list[tuple[str, int, str]]]:
+    """Из распечатки faulthandler — стеки всех потоков: {поток: [(файл, строка, функция), …]} от внешней к внутренней."""
+    out: dict[int, list] = {}
+    current = None
     for line in text.splitlines():
         head = _THREAD.match(line)
         if head:
-            if mine:
-                break
-            mine = int(head.group(1), 16) == ident
+            current = out.setdefault(int(head.group(1), 16), [])
             continue
-        if mine:
-            found = _FRAME.match(line)
-            if found:
-                out.append((found.group(1), found.group(2)))
-    out.reverse()                                # faulthandler пишет от внутренней функции к внешней
+        found = _FRAME.match(line) if current is not None else None
+        if found:
+            current.append((found.group(1), int(found.group(2)), found.group(3)))
+    for stack in out.values():
+        stack.reverse()                          # faulthandler пишет от внутренней функции к внешней
     return out
 
 
-def _where(stack: list[tuple[str, str]]) -> tuple[str, list[str]]:
-    """Место, где стоит программа: самая глубокая функция из её собственного кода и путь к ней (до шести шагов)."""
+def _stack_of(text: str, ident: int) -> list[tuple[str, int, str]]:
+    return _stacks(text).get(ident, [])
+
+
+def _own(path: str) -> bool:
+    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(PACKAGE))
+
+
+QT_IDLE = "Qt: перерисовка окна или обработка событий"
+
+
+def _where(stack: list[tuple[str, int, str]]) -> tuple[str, list[str]]:
+    """Место, где стоит программа: самая глубокая функция из её собственного кода (со строкой) и путь к ней."""
     if not stack:
-        return "Qt: перерисовка окна или обработка событий", []
-    own = lambda path: os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(PACKAGE))  # noqa: E731
+        return QT_IDLE, []
     # запуск программы (__main__) есть в любом стеке и ничего не говорит о том, где стоим
-    steps = [f"{os.path.basename(path)[:-3]}.{name}" for path, name in stack
-             if own(path) and os.path.basename(path) != "__main__.py"]
-    inner = steps[-1] if steps else ""
-    last_path, last_name = stack[-1]
-    if not own(last_path):                       # стоим внутри Qt или библиотеки — назовём и её
+    mine = [(path, line, name) for path, line, name in stack if _own(path) and os.path.basename(path) != "__main__.py"]
+    steps = [f"{os.path.basename(path)[:-3]}.{name}" for path, _line, name in mine]
+    inner = ""
+    if mine:
+        path, line, name = mine[-1]
+        inner = f"{os.path.basename(path)[:-3]}.{name}:{line}"      # строка — чтобы было видно, что именно в функции
+    last_path, last_line, last_name = stack[-1]
+    if not _own(last_path):                      # стоим внутри Qt или библиотеки — назовём и её
         outside = f"{os.path.basename(last_path)}:{last_name}"
         if not inner:                            # своего кода в стеке нет вовсе: окно занято внутри Qt
-            return f"Qt: перерисовка окна или обработка событий ({outside})", []
+            return f"{QT_IDLE} ({outside})", []
         inner = f"{inner} → {outside}"
-    return inner or "Qt: перерисовка окна или обработка событий", steps[-6:]
+    return inner or QT_IDLE, steps[-6:]
+
+
+# чем заняты потоки, когда они просто ждут: такие в журнал не пишем
+_IDLE_FUNCS = {"wait", "sleep", "_wait_for_tstate_lock", "select", "_poll", "accept", "readinto", "recv", "recv_into",
+               "get", "_worker", "run", "join", "acquire", "poll", "read", "readline", "communicate", "_communicate",
+               "_readerthread", "_wait", "wait_for", "_recv_bytes", "_loop"}
+
+
+def _busy(stacks: dict, main: int, names: dict) -> str:
+    """Другие потоки программы, которые в этот момент что-то считают (а не ждут): кто из них мог отнять время у окна."""
+    out = []
+    for ident, stack in stacks.items():
+        if ident == main or not stack:
+            continue
+        path, line, name = stack[-1]
+        if name in _IDLE_FUNCS or os.path.basename(path) in ("threading.py", "selectors.py", "queue.py", "lagwatch.py"):
+            continue
+        mine = [(p, ln, n) for p, ln, n in stack if _own(p)]
+        where = f"{os.path.basename(mine[-1][0])[:-3]}.{mine[-1][2]}:{mine[-1][1]}" if mine else f"{os.path.basename(path)}:{name}"
+        if mine and not _own(path):
+            where += f" → {os.path.basename(path)}:{name}"
+        out.append(f"{names.get(ident, 'поток')} ({where})")
+    return "; ".join(sorted(out)[:4])
 
 
 class LagWatch:
@@ -126,7 +161,10 @@ class LagWatch:
         self.play_end()
         self.save(force=True)
 
-    def _main_stack(self) -> list[tuple[str, str]]:
+    def _main_stack(self) -> list[tuple[str, int, str]]:
+        return self._all_stacks().get(self._main, [])
+
+    def _all_stacks(self) -> dict:
         """Где сейчас стоит поток окна.
 
         Раньше это место читалось через sys._current_frames(): оно создаёт объекты кадров чужого, работающего
@@ -138,7 +176,7 @@ class LagWatch:
         self._dump.truncate()
         faulthandler.dump_traceback(self._dump, all_threads=True)
         self._dump.seek(0)
-        return _stack_of(self._dump.read().decode("utf-8", "replace"), self._main)
+        return _stacks(self._dump.read().decode("utf-8", "replace"))
 
     # ---------- пульс окна ----------
     def _tick(self) -> None:
@@ -155,11 +193,17 @@ class LagWatch:
             began = self._beat
             seen: collections.Counter = collections.Counter()
             paths: dict[str, list[str]] = {}
+            others: collections.Counter = collections.Counter()
             while not self._stop.is_set():
                 try:
-                    inner, steps = _where(self._main_stack())
+                    stacks = self._all_stacks()
+                    inner, steps = _where(stacks.get(self._main, []))
                     seen[inner] += 1
                     paths.setdefault(inner, steps)
+                    names = {t.ident: t.name for t in threading.enumerate()}
+                    busy = _busy(stacks, self._main, names)
+                    if busy:
+                        others[busy] += 1
                 except Exception:                # не получилось посмотреть — задержку всё равно посчитаем
                     seen.setdefault("не удалось определить место", 1)
                 if self._beat != began:          # окно снова отвечает
@@ -168,8 +212,9 @@ class LagWatch:
             ms = (time.perf_counter() - began) * 1000.0
             if seen:
                 where = seen.most_common(1)[0][0]
+                busy = others.most_common(1)[0][0] if others else ""
                 with self._lock:
-                    self.events.append((time.time(), ms, where, paths.get(where, [])))
+                    self.events.append((time.time(), ms, where, paths.get(where, []), busy))
                     self._dirty = True
 
     # ---------- плавность проигрывания ----------
@@ -233,17 +278,21 @@ class LagWatch:
             longest = max(e[1] for e in events)
             out.append(f"Всего окно простояло {total / 1000:.1f} с, самая долгая задержка {longest:.0f} мс")
             groups: dict[str, list] = {}
-            for _at, ms, where, steps in events:
-                groups.setdefault(where, [0, 0.0, 0.0, steps])
+            for _at, ms, where, steps, *rest in events:
+                groups.setdefault(where, [0, 0.0, 0.0, steps, collections.Counter()])
                 g = groups[where]
                 g[0] += 1
                 g[1] += ms
                 g[2] = max(g[2], ms)
+                if rest and rest[0]:
+                    g[4][rest[0]] += 1
             out += ["", "ГДЕ ТОРМОЗИТ — по сумме времени (раз · всего · в среднем · худший):"]
-            for where, (count, sum_ms, worst, steps) in sorted(groups.items(), key=lambda kv: -kv[1][1])[:25]:
+            for where, (count, sum_ms, worst, steps, busy) in sorted(groups.items(), key=lambda kv: -kv[1][1])[:25]:
                 out.append(f"  {count:5d} раз · {sum_ms / 1000:6.1f} с · {sum_ms / count:5.0f} мс · {worst:5.0f} мс   {where}")
                 if steps:
                     out.append("            путь: " + " > ".join(steps))
+                for text, times in busy.most_common(2):     # кто ещё в программе в это время работал
+                    out.append(f"            в это время работали ({times} из {count}): {text}")
         out += ["", "ПРОИГРЫВАНИЕ (нужно кадров/с · показано · опоздавших кадров · самая долгая пауза между кадрами):"]
         if plays:
             for p in plays[-40:]:
@@ -253,8 +302,9 @@ class LagWatch:
         else:
             out.append("  пока не проигрывали")
         out += ["", "ВСЕ ЗАДЕРЖКИ ПО ПОРЯДКУ (последние):"]
-        for at, ms, where, _steps in events[-600:]:
-            out.append(f"  {time.strftime('%H:%M:%S', time.localtime(at))}  {ms:6.0f} мс   {where}")
+        for at, ms, where, _steps, *rest in events[-600:]:
+            busy = f"   [работали: {rest[0]}]" if rest and rest[0] else ""
+            out.append(f"  {time.strftime('%H:%M:%S', time.localtime(at))}  {ms:6.0f} мс   {where}{busy}")
         return "\n".join(out) + "\n"
 
     def save(self, force: bool = False) -> None:

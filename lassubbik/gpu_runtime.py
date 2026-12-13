@@ -43,15 +43,29 @@ def supported() -> bool:
 
 def ready() -> bool:
     """Есть хоть какое-то дополнение для видеокарты."""
-    return os.path.exists(MARK) or cuda_ready()
+    return dml_ready() or cuda_ready()
+
+
+_FOUND: set[str] = set()         # отметки об установке, которые уже нашлись: диск больше не спрашиваем
+
+
+def _marked(path: str) -> bool:
+    """Есть ли отметка об установленном дополнении. Её спрашивают при каждом обновлении окна и запуске фонового
+    рендера, а установленное никуда не девается (кроме remove_cuda — там отметка забывается)."""
+    if path in _FOUND:
+        return True
+    if os.path.exists(path):
+        _FOUND.add(path)
+        return True
+    return False
 
 
 def dml_ready() -> bool:
-    return os.path.exists(MARK)
+    return _marked(MARK)
 
 
 def cuda_ready() -> bool:
-    return os.path.exists(CUDA_MARK)
+    return _marked(CUDA_MARK)
 
 
 def cuda_possible(wait: bool = False) -> bool:
@@ -93,6 +107,7 @@ def install(report) -> bool:
 
     _fetch_single([wheel["url"]], archive, progress, report.check)
     report(96, "Распаковка…")
+    _FOUND.discard(MARK)
     shutil.rmtree(DML_DIR, ignore_errors=True)
     with zipfile.ZipFile(archive) as z:
         z.extractall(DML_DIR)
@@ -188,6 +203,7 @@ def remove_cuda(reason: str) -> None:
     """CUDA не завелась: убираем 1,3 ГБ с диска, чтобы не лежали зря, и больше не предлагаем в этом сеансе."""
     global _cuda_failed
     _cuda_failed = True
+    _FOUND.discard(CUDA_MARK)
     shutil.rmtree(CUDA_DIR, ignore_errors=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
