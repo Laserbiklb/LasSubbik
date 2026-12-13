@@ -1168,6 +1168,21 @@ class Timeline(QWidget):
         if d["mode"] in ("move", "move_group"):
             # клип утащили выше всех дорожек — отпустишь, и под него появится новая дорожка (синяя линия-вставка)
             new_track = y < RULER_H
+            slot = None
+            if d["mode"] == "move":
+                # Один клип тянут вверх или вниз на дорожку другого вида (или выше всех): отпустишь — и для него
+                # появится своя дорожка ровно в этом месте. Так маску поднимают над текстом, не трогая остальные.
+                new_track = False
+                found = self.project.find(d["id"])
+                over = self.track_at(y)
+                if y < RULER_H:
+                    slot = 0
+                elif found and over is not None and self.project.tracks[over].kind != self.project.tracks[found[0]].kind:
+                    edges = self._track_edges()
+                    slot = over if y < (edges[over] + edges[over + 1]) / 2 else over + 1
+            if slot != d.get("slot"):
+                d["slot"] = slot
+                self.update()
             if new_track != d.get("new_track", False):
                 d["new_track"] = new_track
                 self.update()
@@ -1330,6 +1345,9 @@ class Timeline(QWidget):
             return
         if d and d.get("dirty") and d.get("new_track") and d["mode"] in ("move", "move_group"):
             self._to_new_tracks(list(d["starts"]) if d["mode"] == "move_group" else [d["id"]])
+        elif d and d.get("dirty") and d["mode"] == "move" and d.get("slot") is not None:
+            self._to_track_at(d["id"], d["slot"])
+            self._drop_emptied(d.get("had_clips", []))
         elif d and d.get("dirty") and d["mode"] == "move":
             self._drop_emptied(d.get("had_clips", []))
         if d and d.get("dirty"):
@@ -1337,6 +1355,26 @@ class Timeline(QWidget):
         self.update()
 
     BASE_TRACKS = ("Видео 1", "Аудио 1", "Субтитры", "Маски")     # основные дорожки не удаляются, даже пустые
+
+    def _to_track_at(self, clip_id: str, slot: int) -> None:
+        """Клип брошен между дорожками (или на дорожку другого вида): для него появляется своя дорожка на этом
+        месте — на этой высоте он и лежит как слой. Старая дорожка, если опустела, убирается (кроме основных)."""
+        found = self.project.find(clip_id)
+        if not found:
+            return
+        ti, clip = found
+        source = self.project.tracks[ti]
+        if len(source.clips) == 1 and slot in (ti, ti + 1):
+            return                               # дорожка из одного этого клипа уже стоит на этом месте
+        before = self.project.tracks[slot] if slot < len(self.project.tracks) else None
+        new = self.project.add_track(source.kind)        # имя и вид — как у обычной новой дорожки
+        self.project.tracks.remove(new)
+        at = self.project.tracks.index(before) if before is not None else len(self.project.tracks)
+        self.project.tracks.insert(at, new)
+        source.clips.remove(clip)
+        new.clips.append(clip)
+        self._drop_emptied([source])
+        self.message.emit(f"«{clip.name}» — на своей дорожке «{new.name}». Что выше, то и закрывает то, что ниже.")
 
     def _to_new_tracks(self, ids: list[str]) -> None:
         """Клипы брошены выше всех дорожек: каждый вид — на свою новую дорожку (вверху своей группы).
@@ -1738,6 +1776,12 @@ class Timeline(QWidget):
 
     def _paint_overlay(self, p: QPainter, w: int, h: int) -> None:
         """То, что меняется постоянно: курсор времени, линии под мышью, рамка выделения."""
+        if self._drag and self._drag.get("mode") == "move" and self._drag.get("slot") is not None and self._drag.get("dirty"):
+            edges = self._track_edges()                   # клип тянут на дорожку другого вида: тут встанет его дорожка
+            ly = max(RULER_H, edges[min(self._drag["slot"], len(edges) - 1)])
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#4a8cff"))
+            p.drawRoundedRect(QRectF(HEADER_W, ly - 2, w - HEADER_W, 4), 2, 2)
         if self._drag and self._drag.get("new_track"):     # синяя линия там, где появится новая дорожка
             ids = list(self._drag["starts"]) if self._drag["mode"] == "move_group" else [self._drag["id"]]
             kinds = set()
