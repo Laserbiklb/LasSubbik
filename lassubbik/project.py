@@ -1682,33 +1682,6 @@ class Project:
         self.tracks.insert(dst, self.tracks.pop(src))
         return True
 
-    def duplicate_track(self, src: int, slot: int) -> int | None:
-        """Копия дорожки src со всеми клипами на тех же местах во времени; встаёт на место slot (номер в списке).
-        У копий новые id. Что прицеплено к трекеру с этой же дорожки, в копии едет за копией трекера; что прицеплено
-        к трекеру с другой дорожки — за тем же трекером. Копия видео — без сцепки со звуком (звук не копируется,
-        а сцепка двух видео с одним звуком двигала бы их вместе). Возвращает номер копии."""
-        if not (0 <= src < len(self.tracks)):
-            return None
-        old = self.tracks[src]
-        track = copy.deepcopy(old)
-        ids = {}
-        for clip in track.clips:
-            ids[clip.id] = clip.id = _new_id()
-            if getattr(clip, "link", ""):
-                clip.link = ""
-        for clip in track.clips:
-            attach = getattr(clip, "attach", None)
-            if attach and attach.get("to") in ids:
-                attach["to"] = ids[attach["to"]]
-        taken = {t.name for t in self.tracks}
-        name, n = f"{old.name} (копия)", 2
-        while name in taken:
-            name, n = f"{old.name} (копия {n})", n + 1
-        track.name = name
-        slot = max(0, min(len(self.tracks), slot))
-        self.tracks.insert(slot, track)
-        return slot
-
     def can_remove_track(self, ti: int) -> bool:
         """Последнюю видеодорожку удалить нельзя."""
         if not (0 <= ti < len(self.tracks)):

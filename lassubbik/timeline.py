@@ -1057,19 +1057,30 @@ class Timeline(QWidget):
             self.update()
             return
         ti, clip = hit
-        if ctrl:                                # Ctrl+щелчок добавляет клип к выделению или убирает из него
-            current = set(self.multi) | ({self.selected} if self.selected else set())
-            current ^= {clip.id}
-            self.multi = current
-            self.select(clip.id if clip.id in current else next(iter(current), None), keep_multi=True)
-            self.update()
+        if ctrl:
+            # Ctrl: щелчок на месте — клип добавляется к выделению или убирается из него; если же потянуть —
+            # тащится копия (оригинал остаётся на месте). Что из двух, станет ясно, когда мышь сдвинется
+            self._drag = {"mode": "ctrl_pick", "id": clip.id, "ti": ti, "x": x, "y": y}
             return
+        self._start_clip_drag(ti, clip, x, y)
+
+    def _ctrl_toggle(self, clip_id: str) -> None:
+        """Ctrl+щелчок: клип добавляется к выделению или убирается из него."""
+        current = set(self.multi) | ({self.selected} if self.selected else set())
+        current ^= {clip_id}
+        self.multi = current
+        self.select(clip_id if clip_id in current else next(iter(current), None), keep_multi=True)
+        self.update()
+
+    def _start_clip_drag(self, ti: int, clip, x: float, y: float, copy: bool = False) -> None:
+        """Начало переноса клипа (или края клипа). copy — Ctrl + перетаскивание: в конце на новом месте окажется
+        копия, а оригинал вернётся туда, где был."""
         group = self.group()
         in_group = clip.id in group and len(group) > 1 and len(self.multi) > 1
         self.select(clip.id, keep_multi=in_group)
         rect = self.clip_rect(ti, clip)
         mode = "move"
-        if rect.width() > EDGE_PX * 3:
+        if not copy and rect.width() > EDGE_PX * 3:
             if x - rect.left() <= EDGE_PX:
                 mode = "trim_l"
             elif rect.right() - x <= EDGE_PX:
@@ -1077,6 +1088,8 @@ class Timeline(QWidget):
         if in_group and mode == "move":         # несколько выделенных клипов двигаются вместе
             self._drag = {"mode": "move_group", "id": clip.id, "x": x, "y": y, "dirty": False, "start": clip.start,
                           "starts": {cid: c.start for cid, (_ti, c) in group.items()}}
+            if copy:
+                self._mark_copy(self._drag, list(group))
             self.update()
             return
         self._drag = {
@@ -1094,7 +1107,64 @@ class Timeline(QWidget):
                 "clip": oclip, "start": oclip.start, "src_in": oclip.src_in, "duration": oclip.duration,
                 "offset": oclip.start - clip.start, "bounds": self.project.neighbours(oti, oclip),
             }
+        if copy:
+            self._mark_copy(self._drag, [clip.id])
         self.update()
+
+    def _mark_copy(self, d: dict, ids: list[str]) -> None:
+        """Перенос становится копированием: запоминаем, где стояли клипы (и их сцепленный звук или видео)."""
+        origin = {}
+        for cid in ids:
+            found = self.project.find(cid)
+            if not found:
+                continue
+            ti, clip = found
+            origin[cid] = (self.project.tracks[ti], clip.start)
+            other = self.project.partner(clip)
+            if other:
+                origin[other[1].id] = (self.project.tracks[other[0]], other[1].start)
+        d["copy"], d["origin"] = True, origin
+        self.setCursor(Qt.CursorShape.DragCopyCursor)
+
+    def _make_copies(self, d: dict) -> dict[str, str]:
+        """Конец Ctrl + перетаскивания: на новом месте остаются копии, оригиналы возвращаются туда, где были.
+        Копия, которая легла поверх своего же оригинала на той же дорожке, уходит на свободную дорожку.
+        Возвращает {id оригинала: id копии}."""
+        import copy as _copy
+        import uuid
+        from .project import _new_id
+        mapping, links = {}, {}
+        for cid, (track0, start0) in d.get("origin", {}).items():
+            found = self.project.find(cid)
+            if not found or track0 not in self.project.tracks:
+                continue
+            ti, clip = found
+            here = self.project.tracks[ti]
+            twin = _copy.deepcopy(clip)
+            twin.id = _new_id()
+            if hasattr(twin, "num"):
+                twin.num = None                  # у копии — свой номер к имени
+            if getattr(clip, "link", ""):         # копия видео и копия его звука сцеплены между собой
+                twin.link = links.setdefault(clip.link, uuid.uuid4().hex[:8])
+            here.clips.remove(clip)
+            here.clips.append(twin)
+            clip.start = start0
+            track0.clips.append(clip)
+            here.sort()
+            track0.sort()
+            mapping[cid] = twin.id
+        for twin_id in mapping.values():
+            found = self.project.find(twin_id)
+            if not found:
+                continue
+            ti, twin = found
+            track = self.project.tracks[ti]
+            if any(c is not twin and c.start < twin.end and twin.start < c.end for c in track.clips):
+                track.clips.remove(twin)
+                other = self.project.track_for(track.kind, twin.start, twin.duration)
+                self.project.tracks[other].clips.append(twin)
+                self.project.tracks[other].sort()
+        return mapping
 
     def event(self, e) -> bool:
         if e.type() == QEvent.Type.ToolTip:      # подсказка с названием клипа (на низкой дорожке подписи не видно)
@@ -1126,6 +1196,16 @@ class Timeline(QWidget):
         if d is None:
             self._hover(x, y)
             return
+        if d["mode"] == "ctrl_pick":             # Ctrl + клип: мышь сдвинулась — значит, тащим копию
+            if abs(x - d["x"]) + abs(y - d["y"]) < 5:
+                return
+            found = self.project.find(d["id"])
+            if not found:
+                self._drag = None
+                return
+            self._start_clip_drag(found[0], found[1], d["x"], d["y"], copy=True)
+            self._mouse_move(e)
+            return
         if d["mode"] == "track":
             if not d["dirty"] and abs(y - d["y"]) < 6:
                 return
@@ -1134,10 +1214,6 @@ class Timeline(QWidget):
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
             edges = self._track_edges()
             d["slot"] = min(range(len(edges)), key=lambda k: abs(edges[k] - y))
-            copying = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)        # с Ctrl дорожка не переезжает, а копируется
-            if copying != d.get("copy", False):
-                d["copy"] = copying
-                self.setCursor(Qt.CursorShape.DragCopyCursor if copying else Qt.CursorShape.ClosedHandCursor)
             self.update()
             return
         if d["mode"] == "height":
@@ -1327,16 +1403,10 @@ class Timeline(QWidget):
         d, self._drag = self._drag, None
         self._edge_timer.stop()
         self._snap_line = None
+        if d and d["mode"] == "ctrl_pick":       # Ctrl+щелчок без перетаскивания — выделение
+            self._ctrl_toggle(d["id"])
+            return
         if d and d["mode"] == "track":
-            if d["dirty"] and e.modifiers() & Qt.KeyboardModifier.ControlModifier and 0 <= d["ti"] < len(self.project.tracks):
-                self.setCursor(Qt.CursorShape.ArrowCursor)
-                self.aboutToChange.emit()
-                at = self.project.duplicate_track(d["ti"], d["slot"])
-                self.changed.emit()
-                if at is not None:
-                    self.message.emit(f"Дорожка скопирована: «{self.project.tracks[at].name}».")
-                self.update()
-                return
             if d["dirty"]:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
                 src, slot = d["ti"], d["slot"]
@@ -1361,6 +1431,19 @@ class Timeline(QWidget):
                 self._snap_line = None
             self.update()
             return
+        if d and d.get("copy"):
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            if d.get("dirty"):
+                mapping = self._make_copies(d)
+                d["id"] = mapping.get(d["id"], d["id"])
+                if "starts" in d:
+                    d["starts"] = {mapping.get(k, k): v for k, v in d["starts"].items()}
+                copies = list(d["starts"]) if "starts" in d else [d["id"]]
+                self.multi = set(copies) if len(copies) > 1 else set()
+                self.select(d["id"], keep_multi=len(copies) > 1)
+                d["had_clips"] = []                 # оригиналы на месте — их дорожки не пустеют
+                n = len(mapping)
+                self.message.emit("Копия клипа создана." if n == 1 else f"Скопировано клипов: {n}.")
         if d and d.get("dirty") and d.get("new_track") and d["mode"] in ("move", "move_group"):
             self._to_new_tracks(list(d["starts"]) if d["mode"] == "move_group" else [d["id"]])
         elif d and d.get("dirty") and d["mode"] == "move" and d.get("slot") is not None:
@@ -1839,6 +1922,21 @@ class Timeline(QWidget):
 
     def _paint_overlay(self, p: QPainter, w: int, h: int) -> None:
         """То, что меняется постоянно: курсор времени, линии под мышью, рамка выделения."""
+        if self._drag and self._drag.get("copy") and self._drag.get("dirty"):
+            # Ctrl + перетаскивание: на прежнем месте пунктиром — там останется оригинал
+            p.save()
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1.2, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(255, 255, 255, 25))
+            for cid, (track0, start0) in self._drag.get("origin", {}).items():
+                found = self.project.find(cid)
+                if not found or track0 not in self.project.tracks:
+                    continue
+                ti0 = self.project.tracks.index(track0)
+                th = self.track_h(ti0)
+                pad = 5 if th >= 40 else max(2, th // 8)
+                x0 = self.x_of(start0)
+                p.drawRoundedRect(QRectF(x0, self._ty(ti0) + pad, max(2.0, found[1].duration / 1000.0 * self.pps), th - pad * 2), 5, 5)
+            p.restore()
         if self._drag and self._drag.get("mode") == "move" and self._drag.get("slot") is not None and self._drag.get("dirty"):
             edges = self._track_edges()                   # клип тянут на дорожку другого вида: тут встанет его дорожка
             ly = max(RULER_H, edges[min(self._drag["slot"], len(edges) - 1)])
@@ -1878,13 +1976,8 @@ class Timeline(QWidget):
             p.setBrush(QColor(91, 139, 224, 60))
             src = self._drag["ti"]
             p.drawRect(QRectF(0, max(RULER_H, edges[src]), w, edges[src + 1] - max(RULER_H, edges[src])))
-            copying = self._drag.get("copy", False)
-            p.setBrush(QColor("#4fc38a" if copying else "#5b8be0"))   # зелёная линия — сюда встанет копия
+            p.setBrush(QColor("#5b8be0"))
             p.drawRoundedRect(QRectF(0, ly - 2, w, 4), 2, 2)
-            if copying:
-                p.setPen(QColor("#4fc38a"))
-                p.drawText(QRectF(8, ly - 20, HEADER_W - 12, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                           "+ копия")
 
         # рамка выделения
         if self._band is not None:

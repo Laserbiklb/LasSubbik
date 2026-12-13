@@ -1,6 +1,7 @@
 """Маски в окне просмотра: показ заплаток, рамка с ручками для правки и рисование новых масок."""
 from __future__ import annotations
 
+import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
@@ -151,6 +152,18 @@ class MaskLayer(QGraphicsItem):
         scale = abs(views[0].transform().m11()) if views else 0.0
         return 1.0 / scale if scale > 1e-6 else self.project.height / 1080.0 / 0.55
 
+    def _knob(self, box: list) -> tuple[QPointF, QPointF]:
+        """Кружок поворота маски: (сам кружок, середина верхнего края) — над верхним краем, как у текста."""
+        quad = self._corners(box)
+        cx, cy = sum(p.x() for p in quad) / 4, sum(p.y() for p in quad) / 4
+        top = QPointF((quad[0].x() + quad[1].x()) / 2, (quad[0].y() + quad[1].y()) / 2)
+        dx, dy = top.x() - cx, top.y() - cy
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            dx, dy, length = 0.0, -1.0, 1.0
+        far = 26 * self._px()
+        return QPointF(top.x() + dx / length * far, top.y() + dy / length * far), top
+
     def _grab(self) -> float:
         return 10 * self._px()                              # ручку хватают в 10 точках экрана от неё
 
@@ -167,6 +180,9 @@ class MaskLayer(QGraphicsItem):
             if mask.id == self.mesh_edit:
                 for pin in self._mesh_pins(mask, box):
                     path.addRect(QRectF(pin.x() - g, pin.y() - g, 2 * g, 2 * g))
+            elif mask.id == self.selected:
+                knob = self._knob(box)[0]
+                path.addRect(QRectF(knob.x() - g, knob.y() - g, 2 * g, 2 * g))
         return path
 
     def set_state(self, active: list[tuple[Mask, list]], patches: list[tuple[QImage, list]], selected: str | None) -> None:
@@ -214,6 +230,9 @@ class MaskLayer(QGraphicsItem):
                         return mask, box, f"g{n}"      # g — точка сетки (не путать с "move")
                 continue
             if mask.id == self.selected:
+                knob = self._knob(box)[0]
+                if abs(pos.x() - knob.x()) <= g and abs(pos.y() - knob.y()) <= g:
+                    return mask, box, "rot"             # кружок над маской — поворот
                 # маленькая маска: середина — всегда перенос, а ручки углов ловятся только у самых углов —
                 # иначе ручки перекрывали всю маску и схватить её за середину было нельзя
                 side = min(rect.width(), rect.height())
@@ -299,6 +318,13 @@ class MaskLayer(QGraphicsItem):
                     else:
                         painter.drawEllipse(pin, 5 * unit, 5 * unit)
                 continue
+            if chosen:                                  # кружок поворота над верхним краем
+                knob, top = self._knob(box)
+                painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawLine(top, knob)
+                painter.setBrush(QColor("#ffffff"))
+                painter.drawEllipse(knob, 6.5 * unit, 6.5 * unit)
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
                 size = min(7 * unit, max(2 * unit, min(rect.width(), rect.height()) * 0.18))   # маленькой маске — ручки поменьше
@@ -363,6 +389,7 @@ class MaskLayer(QGraphicsItem):
                    "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
         if hit and hit[2].startswith("g"):
             cursors[hit[2]] = Qt.CursorShape.CrossCursor
+        cursors["rot"] = Qt.CursorShape.PointingHandCursor
         self.setCursor(cursors.get(hit[2], Qt.CursorShape.SizeAllCursor) if hit else Qt.CursorShape.ArrowCursor)
 
     def mousePressEvent(self, e) -> None:
@@ -403,6 +430,21 @@ class MaskLayer(QGraphicsItem):
             d["moved"] = True
             if self.on_press:
                 self.on_press()
+        if d["mode"] == "rot":                              # поворот вокруг середины маски
+            quad = [QPointF(x * w, y * h) for x, y in corners_of(d["box"])]
+            cx, cy = sum(p.x() for p in quad) / 4, sum(p.y() for p in quad) / 4
+            a0 = math.atan2(d["pos"].y() - cy, d["pos"].x() - cx)
+            a1 = math.atan2(e.scenePos().y() - cy, e.scenePos().x() - cx)
+            turn = a1 - a0
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:   # Shift — шагами по 15°: верхний край ровно по шагу
+                base = math.atan2(quad[1].y() - quad[0].y(), quad[1].x() - quad[0].x())
+                step = math.radians(15)
+                turn = round((base + turn) / step) * step - base
+            c, sn = math.cos(turn), math.sin(turn)
+            corners = [((cx + (p.x() - cx) * c - (p.y() - cy) * sn) / w, (cy + (p.x() - cx) * sn + (p.y() - cy) * c) / h)
+                       for p in quad]
+            self.on_edit(d["id"], move_outline(d["box"], corners))   # контур от нейросети и сетка поворачиваются вместе
+            return
         if d["mode"].startswith("g"):                       # точка сетки деформации: куда её поставить в долях рамки
             mask = next((m for m, _b in self.active if m.id == d["id"]), None)
             inverse, ok = self._warp_transform(d["box"]).inverted()
