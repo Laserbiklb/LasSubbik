@@ -3019,7 +3019,7 @@ class MainWindow(QMainWindow):
         if t_to - t_from < 40:
             return
         to_src = clip.src_in - clip.start
-        box = mask.box_at(t)
+        box = self.project.mask_box(mask, t)        # где маска на экране: у прикреплённой к трекеру — вместе с ним
         mode = self.settings.track_mode
         job = {"mask": mask.id, "from": t_from, "to": t_to, "offset": to_src, "box": box, "backward": backward}
         if mode == "shape":                     # SAM 2 в режиме видео: помнит объект и узнаёт его, даже если он мнётся
@@ -3119,7 +3119,10 @@ class MainWindow(QMainWindow):
                 mask.keys.append({"t": 0, "box": still})
         mask.keys = [k for k in mask.keys if not (first - 20 <= k["t"] <= last + 20)]
         for ms, box in points:
-            mask.keys.append({"t": int(ms - job["offset"] - mask.start), "box": [round(float(v), 5) for v in box]})
+            t_key = int(ms - job["offset"] - mask.start)
+            if mask.attach:                     # маска едет за трекером: в ключ идёт место относительно него
+                box = self.project.mask_box(mask, mask.start + t_key, inverse=True, box=box)
+            mask.keys.append({"t": t_key, "box": [round(float(v), 5) for v in box]})
         mask.keys.sort(key=lambda k: k["t"])
         self._project_changed()
         self.timeline.select(mask.id, notify=False)

@@ -193,13 +193,151 @@ def _features(gray: np.ndarray, quad: np.ndarray, want: int = 160) -> np.ndarray
     return np.empty((0, 2), np.float32) if found is None else found.reshape(-1, 2).astype(np.float32)
 
 
+def _agree(first: np.ndarray, ref_xy: np.ndarray, gray: np.ndarray, cur_xy: np.ndarray, r: int = 6) -> np.ndarray:
+    """Для каждой новой точки: похоже ли место вокруг неё на то же место объекта на первом кадре. Точки, что
+    легли на то, что заслонило объект (столб, рука), на объект не похожи — без этой проверки маска «прилипала»
+    к заслонившему и отставала от объекта."""
+    out = np.zeros(len(cur_xy), dtype=bool)
+    h0, w0 = first.shape
+    h1, w1 = gray.shape
+    for n, ((ax, ay), (bx, by)) in enumerate(zip(ref_xy, cur_xy)):
+        ax, ay, bx, by = int(round(ax)), int(round(ay)), int(round(bx)), int(round(by))
+        if not (r <= ax < w0 - r and r <= ay < h0 - r and r <= bx < w1 - r and r <= by < h1 - r):
+            continue
+        a = first[ay - r:ay + r + 1, ax - r:ax + r + 1].astype(np.float32)
+        b = gray[by - r:by + r + 1, bx - r:bx + r + 1].astype(np.float32)
+        a, b = a - a.mean(), b - b.mean()
+        den = math.sqrt(float((a * a).sum()) * float((b * b).sum()))
+        out[n] = den > 0 and float((a * b).sum()) / den > 0.6
+    return out
+
+
+def _middle(gray: np.ndarray, quad: np.ndarray):
+    """Середина объекта (половина рамки по ширине и высоте) — образец, с которым сверяется место от нейросети.
+    Середина, а не вся рамка: по краям рамки обычно фон, а он у движущегося объекта меняется."""
+    c = quad.mean(axis=0)
+    w = max(4, int((quad[:, 0].max() - quad[:, 0].min()) * 0.25))
+    h = max(4, int((quad[:, 1].max() - quad[:, 1].min()) * 0.25))
+    x, y = int(round(c[0])), int(round(c[1]))
+    if x - w < 0 or y - h < 0 or x + w >= gray.shape[1] or y + h >= gray.shape[0]:
+        return None
+    return gray[y - h:y + h, x - w:x + w].astype(np.float32)
+
+
+def _same_middle(ref, gray: np.ndarray, centre) -> bool:
+    """Похожа ли середина рамки на этом кадре на образец. Гладкий объект (без узоров) так не проверить — тогда да."""
+    if ref is None or float(ref.std()) < 10:
+        return True
+    h, w = ref.shape[0] // 2, ref.shape[1] // 2
+    x, y = int(round(centre[0])), int(round(centre[1]))
+    if x - w < 0 or y - h < 0 or x + w > gray.shape[1] or y + h > gray.shape[0]:
+        return True                                    # у края кадра сравнить не с чем
+    a = ref - ref.mean()
+    b = gray[y - h:y - h + ref.shape[0], x - w:x - w + ref.shape[1]].astype(np.float32)
+    b = b - b.mean()
+    den = math.sqrt(float((a * a).sum()) * float((b * b).sum()))
+    return den > 0 and float((a * b).sum()) / den > 0.3
+
+
+def _sane(quad: np.ndarray, last: np.ndarray, loose: bool = False) -> bool:
+    """Похоже ли найденное место на правду: четырёхугольник не вывернут, размер не скакнул, углы не улетели.
+    Без этой проверки маска, у которой часть точек «прилипла» к тому, что заслонило объект, выворачивалась
+    и разлеталась на полкадра. loose — после потери объекта: размер мог измениться сильнее, место — любое."""
+    import cv2
+    q = np.asarray(quad, dtype=np.float32).reshape(-1, 1, 2)
+    if not np.isfinite(q).all() or not cv2.isContourConvex(q):
+        return False
+    area, was = abs(cv2.contourArea(q)), abs(cv2.contourArea(np.asarray(last, dtype=np.float32).reshape(-1, 1, 2)))
+    if area < 16 or was <= 0:
+        return False
+    lo, hi = (0.4, 2.5) if loose else (0.75, 1.33)
+    if not lo <= area / was <= hi:
+        return False
+    if not loose:
+        jump = float(np.max(np.linalg.norm(q.reshape(-1, 2) - np.asarray(last, dtype=np.float32).reshape(-1, 2), axis=1)))
+        if jump > max(40.0, 0.6 * math.sqrt(was)):
+            return False
+    return True
+
+
+class _Finder:
+    """Узнаёт объект заново, когда точки слежения потерялись (заслонили, ушёл из кадра и вернулся): описания
+    заметных точек объекта с первого кадра сравниваются с точками всего нового кадра."""
+
+    def __init__(self, gray8: np.ndarray, quad0: np.ndarray, mode: str) -> None:
+        import cv2
+        self.mode, self.quad0 = mode, quad0
+        orb = cv2.ORB_create(nfeatures=600, fastThreshold=12)
+        kp, des = orb.detectAndCompute(gray8, _region(gray8.shape, quad0, 0.02))
+        self.ok = des is not None and len(kp) >= 12
+        if self.ok:
+            self.pts = np.float32([k.pt for k in kp])
+            self.des = des
+            # образец — сам объект на первом кадре: найденное место сверяется с ним целиком, а не только по точкам
+            x0, y0 = np.floor(quad0.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(quad0.max(axis=0)).astype(int)
+            x0, y0 = max(0, x0), max(0, y0)
+            x1, y1 = min(gray8.shape[1], x1), min(gray8.shape[0], y1)
+            self.box = (x0, y0, x1, y1)
+            self.patch = gray8[y0:y1, x0:x1].astype(np.float32)
+            self.inside = _region(gray8.shape, quad0, 0.06)[y0:y1, x0:x1] > 0
+            self.orb = cv2.ORB_create(nfeatures=3000, fastThreshold=12)
+            self.match = cv2.BFMatcher(cv2.NORM_HAMMING)
+
+    def find(self, gray8: np.ndarray, last_quad: np.ndarray):
+        """Матрица «первый кадр → этот кадр» или None, если объекта не видно."""
+        import cv2
+        if not self.ok:
+            return None
+        kp, des = self.orb.detectAndCompute(gray8, None)
+        if des is None or len(kp) < 10:
+            return None
+        pairs = self.match.knnMatch(self.des, des, k=2)
+        good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
+        if len(good) < 10:
+            return None
+        src = self.pts[[m.queryIdx for m in good]]
+        dst = np.float32([kp[m.trainIdx].pt for m in good])
+        if self.mode == "plane":
+            model, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0)
+        else:
+            m, inl = cv2.estimateAffinePartial2D(src, dst, method=cv2.RANSAC, ransacReprojThreshold=4.0)
+            model = None if m is None else np.vstack([m, [0, 0, 1]])
+        if model is None or inl is None or int(inl.sum()) < max(12, int(len(self.pts) * 0.15)):
+            return None
+        quad = cv2.perspectiveTransform(self.quad0.reshape(-1, 1, 2), model).reshape(-1, 2)
+        if not _sane(quad, last_quad, loose=True):
+            return None
+        return model if self.looks_like(gray8, model) else None
+
+    def looks_like(self, gray8: np.ndarray, model: np.ndarray) -> bool:
+        """Тот ли это объект: кадр «разворачивается» обратно на первый кадр и сравнивается с образцом."""
+        import cv2
+        x0, y0, x1, y1 = self.box
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return False
+        shift = np.array([[1, 0, x0], [0, 1, y0], [0, 0, 1]], dtype=np.float64)
+        back = cv2.warpPerspective(gray8, model @ shift, (x1 - x0, y1 - y0),
+                                   flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP).astype(np.float32)
+        a, b = self.patch[self.inside], back[self.inside]
+        if a.size < 64:
+            return False
+        a, b = a - a.mean(), b - b.mean()
+        den = math.sqrt(float((a * a).sum()) * float((b * b).sum()))
+        return den > 0 and float((a * b).sum()) / den > 0.5
+
+
 def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, backward: bool = False,
           mode: str = "object") -> dict:
     """Ведёт маску (рамка box в долях кадра, с углами перспективы или без) по кадрам исходника.
 
     mode: "object" — сдвиг, масштаб, поворот; "plane" — перспектива по четырём углам.
     Возвращает {"points": [(мс исходника, рамка)], "lost": мс | None, "method": как следили}.
-    backward=True — от src_to назад к src_from (рамка задана для кадра src_to)."""
+    backward=True — от src_to назад к src_from (рамка задана для кадра src_to).
+
+    Объект потерялся (заслонили, ушёл из кадра) — слежение не останавливается: «объект» ведёт нейросеть, а оба
+    способа на каждом кадре ищут объект заново по его заметным точкам и, найдя, продолжают от него. На кадрах,
+    где объекта не видно, ключей нет — маска проходит между соседними ключами плавно."""
     try:
         import cv2
     except ImportError:                                # библиотека ещё не поставилась — работаем по-старому
@@ -207,53 +345,97 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
     report(0, "Чтение кадров…")
     span = max(1, src_to - src_from)
     source = _source(path, src_from, src_to, backward, report, FEATURE_WIDTH, "rgb24")
-    vit = None                                         # нейросеть подхватывает объект, когда точки потерялись
-    good_rgb = None                                    # последний кадр, где объект точно был, — с него она начинает
-    good_quad = None
-    gaps = 0                                           # кадров, где объект не нашёлся вовсе
     lk = dict(winSize=(21, 21), maxLevel=4, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
     plain = len(box) < 12                              # у маски не было своих углов
-    points, lost, misses = [], None, 0
-    prev = ref_pts = cur_pts = quad0 = None
+    points: list = []
+    lost, misses, gaps, found_again = None, 0, 0, 0
+    prev = ref_pts = cur_pts = quad0 = first_gray = None
     first_count = 0
     model = np.eye(3)
-    angles = []
+    angles: list = []
     fw = fh = 1
+    vit = vit_ref = None                               # нейросеть ведёт объект, пока точки потеряны («объект»)
+    used_vit = False
+    searching = False                                  # точки потеряны: на каждом кадре ищем объект заново
+    finder = None
+    good_rgb = good_quad = None                        # последний кадр, где объект точно был, и его место
+
+    def progress(ms: int, text: str) -> None:
+        done = (src_to - ms) if backward else (ms - src_from)
+        report((40 if backward else 0) + done * (60 if backward else 100) // span, text)
+
+    def emit(ms: int, quad: np.ndarray) -> None:
+        corners = [(float(np.clip(x, -fw, 2 * fw)) / fw, float(np.clip(y, -fh, 2 * fh)) / fh) for x, y in quad]
+        points.append((ms, box_from_corners(corners)))
+
     for ms, rgb in source:
         g8 = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-        if vit is not None:
-            centre = _vit_step(vit, rgb)
-            if centre is None:
-                gaps += 1
-                continue
-            quad = good_quad + (np.array(centre, dtype=np.float32) - good_quad.mean(axis=0))
-            corners = [(float(np.clip(x, -fw, 2 * fw)) / fw, float(np.clip(y, -fh, 2 * fh)) / fh) for x, y in quad]
-            points.append((ms, box_from_corners(corners)))
-            done = (src_to - ms) if backward else (ms - src_from)
-            report((40 if backward else 0) + done * (60 if backward else 100) // span, "Слежение за объектом… (нейросеть)")
-            continue
-        if prev is None:
+        if quad0 is None:                              # первый кадр: здесь маска стоит там, где её поставили
             fh, fw = g8.shape
             quad0 = np.array([(x * fw, y * fh) for x, y in corners_of(box)], dtype=np.float32)
+            finder = _Finder(g8, quad0, mode)
+            first_gray = g8
+            vit_ref = _middle(g8, quad0)               # середина объекта, как он выглядит на первом кадре
             ref_pts = _features(g8, quad0)
-            if len(ref_pts) < MIN_POINTS:              # не за что зацепиться: ведёт нейросеть, а без неё — поиск по сходству
-                vit = _vit_start(rgb, quad0) if mode != "plane" else None
-                if vit is None:
-                    return track_ncc(report, path, src_from, src_to, box, backward)
-                good_quad = quad0.copy()
-                points.append((ms, list(box)))
-                continue
-            cur_pts, first_count, prev = ref_pts.copy(), len(ref_pts), g8
             good_rgb, good_quad = rgb, quad0.copy()
             points.append((ms, list(box)))
+            if len(ref_pts) < MIN_POINTS:              # не за что зацепиться: ведёт нейросеть, а без неё — поиск по сходству
+                vit = _vit_start(rgb, quad0) if mode != "plane" else None
+                used_vit = vit is not None
+                if vit is None:
+                    return track_ncc(report, path, src_from, src_to, box, backward)
+                continue
+            cur_pts, first_count, prev = ref_pts.copy(), len(ref_pts), g8
             continue
-        nxt, st, _err = cv2.calcOpticalFlowPyrLK(prev, g8, cur_pts.reshape(-1, 1, 2), None, **lk)
-        back, st2, _err2 = cv2.calcOpticalFlowPyrLK(g8, prev, nxt, None, **lk)
-        fb = np.linalg.norm(back.reshape(-1, 2) - cur_pts, axis=1)
-        good = (st.ravel() == 1) & (st2.ravel() == 1) & (fb < 1.0)
-        prev = g8
-        ref_ok, cur_ok = ref_pts[good], nxt.reshape(-1, 2)[good]
+        if searching or vit is not None:
+            again = finder.find(g8, good_quad) if finder is not None else None
+            if again is not None:                      # объект снова виден — дальше снова по точкам
+                model = again
+                quad = cv2.perspectiveTransform(quad0.reshape(-1, 1, 2), model).reshape(-1, 2)
+                emit(ms, quad)
+                good_rgb, good_quad = rgb, quad.astype(np.float32)
+                cur_pts = _features(g8, good_quad)
+                ref_pts = cv2.perspectiveTransform(cur_pts.reshape(-1, 1, 2), np.linalg.inv(model)).reshape(-1, 2) \
+                    if len(cur_pts) else cur_pts
+                if len(cur_pts):
+                    like = _agree(first_gray, ref_pts, g8, cur_pts)
+                    cur_pts, ref_pts = cur_pts[like], ref_pts[like].astype(np.float32)
+                prev, misses, vit, searching = g8, 0, None, False
+                found_again += 1
+                if mode != "plane":
+                    angles.append(math.degrees(math.atan2(model[1, 0], model[0, 0])))
+                progress(ms, "Слежение за объектом… нашёлся снова")
+                continue
+            if vit is not None:
+                centre = _vit_step(vit, rgb)
+                if centre is None:
+                    gaps += 1
+                    continue
+                shift = np.array(centre, dtype=np.float32) - good_quad.mean(axis=0)
+                quad = good_quad + shift
+                if not _same_middle(vit_ref, g8, quad.mean(axis=0)):
+                    # нейросеть легко «перепрыгивает» на то, что заслонило объект, и едет с ним. Место, где середина
+                    # рамки не похожа на объект, ключом не становится — там маска пройдёт плавно до места, где он
+                    # снова виден
+                    gaps += 1
+                    progress(ms, "Объект не виден — ищу дальше…")
+                    continue
+                emit(ms, quad)
+                progress(ms, "Слежение за объектом… (нейросеть)")
+                continue
+            gaps += 1                                  # объекта не видно: ключа нет, ищем дальше
+            progress(ms, "Объект не виден — ищу дальше…")
+            continue
         found = None
+        if len(cur_pts) >= 4:
+            nxt, st, _err = cv2.calcOpticalFlowPyrLK(prev, g8, cur_pts.reshape(-1, 1, 2), None, **lk)
+            back, st2, _err2 = cv2.calcOpticalFlowPyrLK(g8, prev, nxt, None, **lk)
+            fb = np.linalg.norm(back.reshape(-1, 2) - cur_pts, axis=1)
+            good = (st.ravel() == 1) & (st2.ravel() == 1) & (fb < 1.0)
+            ref_ok, cur_ok = ref_pts[good], nxt.reshape(-1, 2)[good]
+        else:
+            ref_ok, cur_ok = ref_pts, cur_pts
+        prev = g8
         if len(cur_ok) >= MIN_POINTS:
             if mode == "plane":
                 h, inl = cv2.findHomography(ref_ok, cur_ok, cv2.RANSAC, 2.5)
@@ -264,52 +446,57 @@ def track(report: Reporter, path: str, src_from: int, src_to: int, box: list, ba
                 if m is not None:
                     found = (np.vstack([m, [0, 0, 1]]), inl)
         inliers = int(found[1].sum()) if found is not None else 0
-        if found is None or inliers < max(MIN_POINTS - 2, first_count * 0.12):
+        quad = None
+        if found is not None and inliers >= max(MIN_POINTS - 2, first_count * 0.12):
+            quad = cv2.perspectiveTransform(quad0.reshape(-1, 1, 2), found[0]).reshape(-1, 2)
+            if not _sane(quad, good_quad):             # маска вывернулась или скакнула — этому кадру не верим
+                quad = None
+            elif mode == "plane":
+                # плоскость по точкам, сбившимся в один угол (остальное заслонили или оно ушло за край), считается
+                # неверно: дальние углы маски улетают. Такому кадру не верим — маска пройдёт его плавно
+                hull = cv2.convexHull(cur_ok[found[1].ravel().astype(bool)].reshape(-1, 1, 2).astype(np.float32))
+                if abs(cv2.contourArea(hull)) < 0.2 * abs(cv2.contourArea(quad.astype(np.float32))):
+                    quad = None
+        if quad is None:
             misses += 1
             cur_pts, ref_pts = cur_ok, ref_ok
             if misses >= LOST_FRAMES or len(cur_pts) < 4:
                 vit = _vit_start(good_rgb, good_quad) if mode != "plane" else None
-                if vit is None:
-                    lost = points[-1][0]
+                used_vit = used_vit or vit is not None
+                searching = vit is None
+                if searching and (finder is None or not finder.ok):
+                    lost = points[-1][0]               # узнавать заново не по чему — останавливаемся, как раньше
                     break
-                centre = _vit_step(vit, rgb)               # этот кадр — уже нейросетью
-                if centre is None:
-                    gaps += 1
-                else:
-                    quad = good_quad + (np.array(centre, dtype=np.float32) - good_quad.mean(axis=0))
-                    points.append((ms, box_from_corners([(float(x) / fw, float(y) / fh) for x, y in quad])))
             continue                                    # кадр пропускаем: между соседними ключами маска пройдёт плавно
         misses = 0
         model, mask_in = found[0], found[1].ravel().astype(bool)
         ref_pts, cur_pts = ref_ok[mask_in], cur_ok[mask_in]
-        quad = cv2.perspectiveTransform(quad0.reshape(-1, 1, 2), model).reshape(-1, 2)
         if mode != "plane":
             angles.append(math.degrees(math.atan2(model[1, 0], model[0, 0])))
-        corners = [(float(np.clip(x, -fw, 2 * fw)) / fw, float(np.clip(y, -fh, 2 * fh)) / fh) for x, y in quad]
-        points.append((ms, box_from_corners(corners)))
+        emit(ms, quad)
         good_rgb, good_quad = rgb, quad.astype(np.float32)
         if len(cur_pts) < first_count * 0.5:           # точек осталось мало — добавляем новые внутри маски
             fresh = _features(g8, quad.astype(np.float32), want=max(20, first_count - len(cur_pts)))
-            if len(fresh):
-                far = np.min(np.linalg.norm(fresh[:, None] - cur_pts[None], axis=2), axis=1) > 4 if len(cur_pts) else np.ones(len(fresh), bool)
-                fresh = fresh[far]
+            if len(fresh) and len(cur_pts):
+                fresh = fresh[np.min(np.linalg.norm(fresh[:, None] - cur_pts[None], axis=2), axis=1) > 4]
+            if len(fresh):                             # все новые точки совпали со старыми — добавлять нечего
                 back_ref = cv2.perspectiveTransform(fresh.reshape(-1, 1, 2), np.linalg.inv(model)).reshape(-1, 2)
-                ref_pts = np.vstack([ref_pts, back_ref.astype(np.float32)])
-                cur_pts = np.vstack([cur_pts, fresh])
-        done = (src_to - ms) if backward else (ms - src_from)
-        report((40 if backward else 0) + done * (60 if backward else 100) // span,
-               f"Слежение за объектом… точек: {len(cur_pts)}")
+                like = _agree(first_gray, back_ref, g8, fresh)      # только те, что и правда лежат на объекте
+                if like.any():
+                    ref_pts = np.vstack([ref_pts, back_ref[like].astype(np.float32)])
+                    cur_pts = np.vstack([cur_pts, fresh[like]])
+        progress(ms, f"Слежение за объектом… точек: {len(cur_pts)}")
     # маска без своих углов и объект не поворачивался — оставляем обычную рамку (меньше данных, проще править)
     if plain and mode != "plane" and (not angles or max(abs(a) for a in angles) < 0.6):
-        points = [(ms, b[:4]) if len(b) >= 12 else (ms, b) for ms, b in points]
         points = [(ms, _plain(b)) for ms, b in points]
-    if vit is not None and points and gaps and lost is None:
-        tail = points[-1][0]                           # в конце нейросеть так и не нашла объект — там и остановились
+    if lost is None and points and (searching or vit is not None):
+        tail = points[-1][0]                           # до конца отрезка объект так и не нашёлся — там и остановились
         if (src_to - tail if not backward else tail - src_from) > 300:
             lost = tail
     report(100, "Готово")
-    return {"points": sorted(points, key=lambda p: p[0]), "lost": lost, "gaps": gaps,
-            "method": ("плоскость" if mode == "plane" else "объект + нейросеть" if vit is not None else "объект")}
+    method = "плоскость" if mode == "plane" else "объект + нейросеть" if used_vit else "объект"
+    return {"points": sorted(points, key=lambda p: p[0]), "lost": lost, "gaps": gaps, "found_again": found_again,
+            "method": method}
 
 
 def _vit_start(rgb, quad):
