@@ -627,7 +627,9 @@ def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
 
 # ---------- деформация сеткой (как «Деформация» в Photoshop) ----------
 # Надпись или картинка лежит на «резиновом листе». Лист задают 16 точек — сетка 4×4: углы, по две точки на каждой
-# стороне и четыре внутри. В стиле хранятся сдвиги этих точек от ровного положения (32 числа, в единицах кадра 1080).
+# стороне и четыре внутри. В стиле хранятся сдвиги этих точек от ровного положения — 32 числа в долях ширины и
+# высоты самой надписи. Поэтому форма принадлежит надписи: меняют размер или текст — изгиб растёт и тянется вместе
+# с ней, а не остаётся прежнего размера на новом тексте.
 
 def has_mesh(style: dict) -> bool:
     mesh = style.get("mesh")
@@ -636,10 +638,19 @@ def has_mesh(style: dict) -> bool:
 
 def mesh_points(rect: QRectF, mesh, scale: float) -> list[QPointF]:
     """16 точек сетки (по строкам, слева направо, сверху вниз) в координатах кадра."""
-    m = list(mesh or []) + [0.0] * 32
-    return [QPointF(rect.left() + rect.width() * j / 3 + m[2 * (4 * i + j)] * scale,
-                    rect.top() + rect.height() * i / 3 + m[2 * (4 * i + j) + 1] * scale)
+    m = mesh_shares(mesh, rect, scale)
+    return [QPointF(rect.left() + rect.width() * (j / 3 + m[2 * (4 * i + j)]),
+                    rect.top() + rect.height() * (i / 3 + m[2 * (4 * i + j) + 1]))
             for i in range(4) for j in range(4)]
+
+
+def mesh_shares(mesh, rect: QRectF, scale: float) -> list[float]:
+    """Сдвиги точек сетки в долях ширины и высоты надписи. Первые сборки хранили их в единицах кадра — такие
+    значения (они заметно больше единицы) переводятся в доли на лету."""
+    m = [float(v) for v in (list(mesh or []) + [0.0] * 32)[:32]]
+    if any(abs(v) > 8 for v in m) and rect.width() > 0 and rect.height() > 0:
+        m = [v * scale / (rect.width() if n % 2 == 0 else rect.height()) for n, v in enumerate(m)]
+    return m
 
 
 def _bern(t: float) -> tuple[float, float, float, float]:
@@ -1856,7 +1867,7 @@ class SubtitleItem(QGraphicsItem):
         self._orig = {"offset_x": style.get("offset_x", 0), "margin": style["margin"], "size": style["size"],
                       "rotation": style.get("rotation", 0), "center": self.text_rect.center(),
                       "warp": list(style.get("warp") or [0.0] * 8),
-                      "mesh": (list(style.get("mesh") or []) + [0.0] * 32)[:32],
+                      "mesh": mesh_shares(style.get("mesh"), self.text_rect, self._unit()),
                       "scale_x": float(style.get("scale_x", 100) or 100), "scale_y": float(style.get("scale_y", 100) or 100),
                       "anchor": QPointF(self.text_rect.center().x(), self.text_rect.bottom()),
                       "height": self.text_rect.height()}
@@ -1896,13 +1907,14 @@ class SubtitleItem(QGraphicsItem):
             start, u, v = self._mesh_grab
             inverse, ok = self._warp().inverted()
             spot = inverse.map(self._local(e.scenePos())) if ok else self._local(e.scenePos())
-            dx, dy = (spot.x() - start.x()) / unit, (spot.y() - start.y()) / unit
+            dx = (spot.x() - start.x()) / max(1.0, self.text_rect.width())
+            dy = (spot.y() - start.y()) / max(1.0, self.text_rect.height())
             bu, bv = _bern(u), _bern(v)
             weights = [bv[i] * bu[j] for i in range(4) for j in range(4)]
             total = sum(k * k for k in weights) or 1.0
             mesh = list(o["mesh"])
             for n, k in enumerate(weights):
-                mesh[2 * n], mesh[2 * n + 1] = round(mesh[2 * n] + dx * k / total, 2), round(mesh[2 * n + 1] + dy * k / total, 2)
+                mesh[2 * n], mesh[2 * n + 1] = round(mesh[2 * n] + dx * k / total, 4), round(mesh[2 * n + 1] + dy * k / total, 4)
             self.on_edit({"mesh": mesh})
         elif self._mode.startswith("g"):        # точка сетки деформации идёт за мышью
             i = int(self._mode[1:])
@@ -1912,14 +1924,14 @@ class SubtitleItem(QGraphicsItem):
             rect, row, col = self.text_rect, i // 4, i % 4
             base = QPointF(rect.left() + rect.width() * col / 3, rect.top() + rect.height() * row / 3)
             mesh = list(o["mesh"])
-            dx = round((spot.x() - base.x()) / unit, 2) - mesh[2 * i]
-            dy = round((spot.y() - base.y()) / unit, 2) - mesh[2 * i + 1]
+            dx = (spot.x() - base.x()) / max(1.0, rect.width()) - mesh[2 * i]
+            dy = (spot.y() - base.y()) / max(1.0, rect.height()) - mesh[2 * i + 1]
             moved = [i]
             if row in (0, 3) and col in (0, 3):     # угол тянет за собой свои усики и ближнюю внутреннюю точку, как в Photoshop
                 r2, c2 = (1 if row == 0 else 2), (1 if col == 0 else 2)
                 moved += [4 * row + c2, 4 * r2 + col, 4 * r2 + c2]
             for j in moved:
-                mesh[2 * j], mesh[2 * j + 1] = round(mesh[2 * j] + dx, 2), round(mesh[2 * j + 1] + dy, 2)
+                mesh[2 * j], mesh[2 * j + 1] = round(mesh[2 * j] + dx, 4), round(mesh[2 * j + 1] + dy, 4)
             self.on_edit({"mesh": mesh})
         elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
             self._stretch_drag(int(self._mode[1]), e.scenePos())

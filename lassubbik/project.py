@@ -148,7 +148,7 @@ class Sub:
                 out[name] = _between(a.get(name, b.get(name)), b.get(name, a.get(name)), k)
         for name in LIST_PROPS:                         # перспектива и деформация тоже плавно переходят между ключами
             if name in a and name in b:
-                out[name] = [round(x + (y - x) * k, 2) for x, y in zip(a[name], b[name])]
+                out[name] = [round(x + (y - x) * k, 4) for x, y in zip(a[name], b[name])]
         return out
 
     def key_near(self, t: int, tolerance: float | None = None) -> dict | None:
@@ -186,7 +186,7 @@ class Sub:
                 was = now.get(name) or start
                 delta = [float(v) - float(w) for v, w in zip(values[name], was)]
                 for key in self.keys:
-                    key[name] = [round(float(v) + d, 2) for v, d in zip(key[name], delta)]
+                    key[name] = [round(float(v) + d, 4) for v, d in zip(key[name], delta)]
 
     def set_key(self, t: int, base: dict, values: dict | None = None) -> dict:
         """Ставит (или правит) ключ в момент t. base — стиль субтитра, из него берётся то, чего в ключах ещё нет.
@@ -213,7 +213,7 @@ class Sub:
                     if any(name not in k for k in self.keys):   # раньше не анимировалось: у всех ключей — как было
                         for k in self.keys:
                             k.setdefault(name, list(base.get(name) or [0.0] * size))
-                    key[name] = [round(float(v), 2) for v in values[name]]
+                    key[name] = [round(float(v), 4) for v in values[name]]
         return key
 
     def base_part(self, t: int, values: dict) -> dict:
