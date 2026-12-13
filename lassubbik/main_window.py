@@ -38,7 +38,8 @@ from .proxy import build_proxies, missing as missing_proxies
 from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, corners_of, fmt_time, is_image
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
-from .fonts_catalog import FontCatalogDialog, FONTS_DIR, download as download_fonts, files_for, load_installed
+from .fonts_catalog import FONTS_DIR, download as download_fonts, files_for, load_installed
+from .fonts_menu import FontLibrary, FontsDialog
 from . import gpu_runtime
 from .icons import icon
 from .inpaint import SmartPreview, preview_key
@@ -95,6 +96,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         load_installed()                         # шрифты из папки fonts рядом с программой
+        self.fonts = FontLibrary(self)           # следит за новыми шрифтами: они появляются без перезапуска
         self._ctrl_keys: dict[tuple[bool, int], QAction] = {}    # (Shift, код клавиши) → действие
         self.settings = Settings()
         self.project = Project()
@@ -311,8 +313,9 @@ class MainWindow(QMainWindow):
         self.subs_panel.perspClearRequested.connect(self._persp_clear_selected)
         self.subs_panel.exportSrtRequested.connect(self.export_srt)
         self.subs_panel.exportAssRequested.connect(self.export_ass)
-        self.subs_panel.catalogRequested.connect(lambda: self.font_catalog())
-        self.extras.catalogRequested.connect(lambda: self.font_catalog(self.extras.apply_font))
+        self.subs_panel.fontMenuRequested.connect(lambda: self.font_menu("subs"))
+        self.extras.fontMenuRequested.connect(lambda: self.font_menu("watermark"))
+        self.subs_panel.ass_panel.fontMenuRequested.connect(lambda: self.font_menu("ass"))
         self.subs_panel.animPreview.connect(self.preview_animation)
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
@@ -3939,30 +3942,40 @@ class MainWindow(QMainWindow):
             self._anim_timer.stop()
             self._anim_show = None
 
-    # ---------- каталог шрифтов ----------
-    def font_catalog(self, apply=None) -> None:
-        """apply — куда поставить выбранный шрифт; по умолчанию в оформление субтитров."""
-        apply = apply or self.subs_panel.apply_font
+    # ---------- меню шрифтов ----------
+    def font_menu(self, where: str = "subs") -> None:
+        """Окно со всеми шрифтами. where — чей шрифт выбирают: subs (оформление субтитров), watermark или ass."""
+        if getattr(self, "_font_menu_open", False):
+            return
         self.transport.pause()
-        dialog = FontCatalogDialog(self)
-        if not dialog.exec() or not dialog.action:
-            return
-        kind, what = dialog.action
-        if kind == "file":                       # свой шрифт из файла — уже подключён, просто применяем
-            apply(what)
-            self.statusBar().showMessage(f"Шрифт «{what}» подключён и применён.", 5000)
-            return
-        fonts = [what] if kind == "apply" else what
+        if where == "watermark":
+            current = self.extras.wm_font.currentFont().family()
+            sample, on_try, apply = str(self.project.watermark.get("text", "")), None, self.extras.apply_font
+        elif where == "ass":
+            current = self.subs_panel.ass_panel.font.currentFont().family()
+            sample, on_try = "", None
 
-        def done(count: int) -> None:
-            load_installed()
-            if kind == "apply":
-                apply(what["family"])
-                self.statusBar().showMessage(f"Шрифт «{what['family']}» применён.", 5000)
-            else:
-                self.statusBar().showMessage(f"Скачано шрифтов: {count}. Они появились в списке шрифтов.", 6000)
+            def apply(family: str) -> None:
+                self.subs_panel.ass_panel.font.setCurrentFont(QFont(family))
+        else:
+            from .richtext import plain
+            current = self.subs_panel.font.currentFont().family()
+            sub = self.subs_panel.current_sub()
+            sample = plain(sub.text) if sub is not None and getattr(sub, "text", "") else ""
+            on_try, apply = self.subs_panel.font_try, self.subs_panel.apply_font
 
-        self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
+        def download(fonts: list, done) -> None:
+            self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
+
+        dialog = FontsDialog(self, self.settings, self.fonts, current, sample, on_try, download)
+        self._font_menu_open = True
+        try:
+            chosen = dialog.exec() and dialog.family
+        finally:
+            self._font_menu_open = False
+        if chosen:
+            apply(dialog.family)
+            self.statusBar().showMessage(f"Шрифт «{dialog.family}» применён.", 4000)
 
     # ---------- рендер ----------
     def render_dialog(self) -> None:

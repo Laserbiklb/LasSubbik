@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import widgets as _widgets
+from .fonts_menu import FontField
 from .widgets import SlideGroup, FitScroll, JumpSlider, Section, nudge_in, panel_header, plural, seg_box, smooth_scroll, tween_height, Segmented
 from .color_picker import ColorButton
 from .project import ANIM_IN, ANIM_LOOP, ANIM_OUT, ANIM_TEXT_ONLY, BLENDS, DEFAULT_STYLE, EASINGS, EXTRA_PROPS, KEY_PROPS, Picture, Project, Sub, fmt_time, segment_key
@@ -85,16 +86,6 @@ class Grip(QWidget):
         self._last = None
         self.released.emit()
         self.update()
-
-
-class FontBox(QFontComboBox):
-    """Список шрифтов, который сообщает, когда его закрыли."""
-
-    popupClosed = Signal()
-
-    def hidePopup(self) -> None:
-        super().hidePopup()
-        self.popupClosed.emit()
 
 
 MARKUP = Qt.ItemDataRole.UserRole + 1
@@ -336,7 +327,7 @@ class SubsPanel(QWidget):
     exportSrtRequested = Signal()
     exportAssRequested = Signal()
     importSubsRequested = Signal()
-    catalogRequested = Signal()
+    fontMenuRequested = Signal()             # щёлкнули по полю шрифта — открыть меню шрифтов
     perspClearRequested = Signal()       # убрать перспективу у выбранного текста
     perspRequested = Signal()            # включить ручки перспективы у выбранного текста на видео
     animPreview = Signal(object, int)    # показать анимацию на видео: чем заменить стиль на время показа и сколько мс показывать
@@ -557,12 +548,11 @@ class SubsPanel(QWidget):
         for name, section in self.sections.items():
             section.toggled.connect(lambda on, n=name: self._section_toggled(n, on))
         grid = self.sections["font"].grid
-        self.font = FontBox()                # показывает все шрифты, установленные в системе
+        self.font = FontField()              # щелчок открывает меню шрифтов; колесо и стрелки листают прямо в поле
         self.font.setEditable(False)
-        self._font_before: str | None = None  # шрифт до открытия списка, пока идёт примерка
+        self._font_before: str | None = None  # шрифт до открытия меню, пока идёт примерка
         self.font.currentFontChanged.connect(self._font_chosen)
-        self.font.highlighted.connect(self._font_hovered)
-        self.font.popupClosed.connect(lambda: QTimer.singleShot(0, self._font_popup_closed))
+        self.font.menuRequested.connect(lambda: self.fontMenuRequested.emit())
         # у каждого числа — ползунок и поле. Ползунок ходит в обычных пределах,
         # а в поле можно вписать значение больше руками
         self.size = self._spin(8, 2000, "size", slider=(8, 500))
@@ -681,14 +671,9 @@ class SubsPanel(QWidget):
         grid.addWidget(QLabel("Шрифт"), 0, 0)
         font_row = QHBoxLayout()
         font_row.setSpacing(6)
-        self.catalog = QPushButton("Каталог…")
-        self.catalog.setToolTip("Шрифты с русскими буквами: для роликов, комиксовые, мультяшные — посмотреть и скачать")
-        self.catalog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.catalog.clicked.connect(lambda: self.catalogRequested.emit())
         self.font.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.font.setMinimumContentsLength(8)      # иначе список шрифтов требует ширину по самому длинному названию
         font_row.addWidget(self.font, 1)
-        font_row.addWidget(self.catalog)
         grid.addLayout(font_row, 0, 1, 1, 3)
         grid.addWidget(QLabel("Начертание"), 1, 0)
         grid.addWidget(seg_box(self.bold, self.italic, self.vertical), 1, 1, 1, 3)
@@ -947,27 +932,25 @@ class SubsPanel(QWidget):
                 for label in self._child_labels:
                     label.setStyleSheet(f"padding-left: {left}px;")
 
-    # ---------- шрифт: примерка прямо на видео, пока листаешь список ----------
-    def _font_hovered(self, index: int) -> None:
+    # ---------- шрифт: примерка прямо на видео, пока шрифт выбирают в меню шрифтов ----------
+    def font_try(self, family: str | None) -> None:
+        """Меню шрифтов показывает шрифт на видео, ничего не записывая; None — вернуть как было."""
         if self._loading:
             return
         style = self.target_style()
+        if family is None:
+            if self._font_before is not None:
+                style["font"], self._font_before = self._font_before, None
+                self.preview.emit()
+            return
         if self._font_before is None:
             self._font_before = style["font"]
-        style["font"] = self.font.itemText(index)
+        style["font"] = family
         self.preview.emit()
 
     def _font_chosen(self, font: QFont) -> None:
-        if self._font_before is None:           # выбор без открытого списка (клавишами)
+        if self._font_before is None:           # выбор прямо в поле (колесом, клавишами)
             self._set("font", font.family())
-
-    def _font_popup_closed(self) -> None:
-        if self._font_before is None:
-            return
-        before, self._font_before = self._font_before, None
-        self.target_style()["font"] = before    # возвращаем как было…
-        self.preview.emit()
-        self._set("font", self.font.currentFont().family())   # …и применяем выбранный шрифт одним шагом отмены
 
     # какие настройки принадлежат какой галочке: пока она выключена, они серые и не меняются
     EFFECTS = {
@@ -1145,7 +1128,8 @@ class SubsPanel(QWidget):
         self.changed.emit()
 
     def apply_font(self, family: str) -> None:
-        """Шрифт из каталога: применяем так же, как выбранный в списке."""
+        """Шрифт из меню шрифтов: примерку снимаем и применяем его одним шагом отмены."""
+        self.font_try(None)
         self._set("font", family)
         self.reload()
 

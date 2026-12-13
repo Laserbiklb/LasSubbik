@@ -12,6 +12,7 @@ from PySide6.QtGui import QFont
 from . import ass_mode
 from .ass_mode import PROP_NAMES, PROPS, ass_to_hex, hex_to_ass
 from .color_picker import ColorButton
+from .fonts_menu import FontField
 from .project import EASINGS
 from .widgets import JumpSlider, Section, Segmented
 
@@ -33,6 +34,7 @@ def _ours_to_ass(value: str) -> str:
 
 
 class AssPanel(QWidget):
+    fontMenuRequested = Signal()
     aboutToChange = Signal()
     changed = Signal()
 
@@ -69,7 +71,8 @@ class AssPanel(QWidget):
         self.sections = {"style": Section("Стиль", True), "line": Section("Эта строка", False),
                          "props": Section("Свойства и ключи", True)}
         g = self.sections["style"].grid
-        self.font = QFontComboBox()
+        self.font = FontField()
+        self.font.menuRequested.connect(lambda: self.fontMenuRequested.emit())
         self.font.currentFontChanged.connect(lambda f: self._style_set("fontname", f.family()))
         self.size = self._dspin(1, 500, lambda v: self._style_set("fontsize", _n(v)))
         g.addWidget(QLabel("Шрифт"), 0, 0)

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .widgets import JumpSlider, panel_header
 from .color_picker import ColorButton
+from .fonts_menu import FontField
 from .project import Project, fmt_time
 from .settings import Settings
 
@@ -21,7 +22,7 @@ class ExtrasPanel(QWidget):
     aboutToChange = Signal()
     changed = Signal()
     captureFrameRequested = Signal()
-    catalogRequested = Signal()
+    fontMenuRequested = Signal()
 
     # галочка эффекта → поля, которые без неё серые
     EFFECTS = {"outline_on": ("outline", "outline_color"), "shadow": ("shadow_offset", "shadow_color"),
@@ -62,18 +63,15 @@ class ExtrasPanel(QWidget):
         grid.addWidget(QLabel("Текст"), 0, 0)
         grid.addWidget(self.wm_text, 0, 1, 1, 3)
         # шрифт и то же оформление, что у субтитров
-        self.wm_font = QFontComboBox()
+        self.wm_font = FontField()
+        self.wm_font.menuRequested.connect(lambda: self.fontMenuRequested.emit())
         self.wm_font.setEditable(False)
         self.wm_font.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.wm_font.setMinimumContentsLength(8)
         # только выбор самим пользователем: список может сам сменить строку, когда в программу добавляются шрифты
         self.wm_font.activated.connect(lambda _i: self._wm_set("font", self.wm_font.currentFont().family(), merge=False))
-        catalog = QPushButton("Каталог…")
-        catalog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        catalog.clicked.connect(lambda: self.catalogRequested.emit())
         font_row = QHBoxLayout()
         font_row.addWidget(self.wm_font, 1)
-        font_row.addWidget(catalog)
         grid.addWidget(QLabel("Шрифт"), 1, 0)
         grid.addLayout(font_row, 1, 1, 1, 3)
         self.checks: dict[str, QCheckBox] = {}
@@ -255,7 +253,7 @@ class ExtrasPanel(QWidget):
         self.changed.emit()
 
     def apply_font(self, family: str) -> None:
-        """Шрифт из каталога."""
+        """Шрифт из меню шрифтов."""
         self._wm_set("font", family, merge=False)
         self.reload()
 
