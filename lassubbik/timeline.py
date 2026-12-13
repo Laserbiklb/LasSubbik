@@ -605,7 +605,7 @@ class Timeline(QWidget):
             self.select(hit[1].id)
             menu.addAction("Копировать", self.copy_selected)
             menu.addAction("Вырезать", self.cut_selected)
-            menu.addAction("Разрезать здесь", lambda: self._split(hit[1], t))
+            menu.addAction("Разрезать здесь", lambda: self._split(hit[1], t) and self.seekExact.emit(t))
             if self.project.partner(hit[1]):
                 menu.addAction("Отцепить звук от видео", self.unlink_selected)
             self._attach_menu(menu, hit[1])
@@ -717,13 +717,14 @@ class Timeline(QWidget):
         if clip and clip.start < self.playhead < clip.end:
             self._split(clip, self.playhead)
 
-    def _split(self, clip, t: int) -> None:
+    def _split(self, clip, t: int) -> bool:
         if t - clip.start < MIN_CLIP_MS or clip.end - t < MIN_CLIP_MS:
-            return
+            return False
         self.aboutToChange.emit()
         self.project.split_group(clip.id, t)
         self.changed.emit()
         self.update()
+        return True
 
     # ---------- колёсико ----------
     def wheelEvent(self, e) -> None:
@@ -951,7 +952,9 @@ class Timeline(QWidget):
         hit = self.clip_at(x, y)
         if self.tool == "razor":
             if hit:
-                self._split(hit[1], self._cut_at(x))
+                at = self._cut_at(x)
+                if self._split(hit[1], at):
+                    self.seekExact.emit(at)     # курсор времени перебегает на место разреза
             return
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if not hit:                             # пустое место: щелчок ставит курсор, протяжка рисует рамку выделения
