@@ -3103,7 +3103,14 @@ class MainWindow(QMainWindow):
     def _tracked(self, job: dict, result: dict) -> None:
         found = self.project.find(job["mask"])
         shaped = result.get("method") == "форма"
-        points = result["points"] if shaped else simplify(result["points"])      # форма меняется на каждом кадре
+        start_box = job["box"]
+        outlined = not shaped and len(start_box) > 12
+        if outlined:
+            # маска-контур от нейросети, а следили «Объектом» или «Плоскостью»: контур едет вместе с рамкой.
+            # Ключ — на каждом кадре: между ключами с контуром маска не плавно едет, а берёт ближайший
+            points = [(ms, project_mod.move_outline(start_box, corners_of(box))) for ms, box in result["points"]]
+        else:
+            points = result["points"] if shaped else simplify(result["points"])  # форма меняется на каждом кадре
         if not found or len(result["points"]) < 2:
             self.toast("Нейросеть не нашла объект в рамке. Обведите его рамкой поплотнее." if shaped else
                        "Не получилось зацепиться за объект: под маской слишком однородная "

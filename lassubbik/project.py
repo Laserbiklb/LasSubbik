@@ -607,6 +607,36 @@ def box_from_corners(corners: list) -> list:
     return [x0 + w / 2, y0 + h / 2, w, h] + warp
 
 
+def outline_points(box: list) -> list[tuple[float, float]]:
+    """Точки контура маски от нейросети в долях кадра (пусто, если контура нет)."""
+    if len(box) <= 12:
+        return []
+    cx, cy, w, h = box[:4]
+    x0, y0 = cx - w / 2, cy - h / 2
+    rest = box[12:]
+    return [(x0 + rest[i] * w, y0 + rest[i + 1] * h) for i in range(0, len(rest) - 1, 2)]
+
+
+def box_with_outline(corners: list, outline: list) -> list:
+    """Рамка по четырём углам и контур (точки в долях кадра), записанный в долях этой рамки."""
+    box = box_from_corners(corners)
+    if not outline:
+        return box
+    cx, cy, w, h = box[:4]
+    x0, y0 = cx - w / 2, cy - h / 2
+    return box + [v for x, y in outline for v in ((x - x0) / w, (y - y0) / h)]
+
+
+def move_outline(start: list, corners: list) -> list:
+    """Рамка с контуром start, перенесённая на новые углы corners: контур едет, крутится, растёт и наклоняется
+    в перспективе вместе с углами (сама форма не меняется)."""
+    outline = outline_points(start)
+    if not outline:
+        return box_from_corners(corners)
+    h = homography(corners_of(start), corners)
+    return box_with_outline(corners, [apply_h(h, x, y) for x, y in outline])
+
+
 def quad_state(quad: list) -> tuple[float, float, float, float]:
     """Центр четырёхугольника, угол его верхней стороны (°, по часовой) и её длина."""
     cx = sum(p[0] for p in quad) / 4
@@ -1310,11 +1340,11 @@ class Project:
         delta = self.parent_delta(mask.attach, t)
         if delta is None:
             return box
-        corners = []
-        for x, y in corners_of(box):
+        def move(x: float, y: float) -> tuple[float, float]:
             px, py = self._move_point(x * self.width, y * self.height, delta, inverse)
-            corners.append((px / self.width, py / self.height))
-        return box_from_corners(corners)
+            return px / self.width, py / self.height
+        # контур от нейросети едет вместе с углами — иначе прицепленная маска-контур становилась четырёхугольником
+        return box_with_outline([move(x, y) for x, y in corners_of(box)], [move(x, y) for x, y in outline_points(box)])
 
     def drawing_strokes(self, drawing: "Drawing", t: int, inverse: bool = False, strokes: list | None = None) -> list:
         """Штрихи рисунка в момент t с учётом трекера; толщина растёт вместе с ним."""
