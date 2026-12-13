@@ -40,6 +40,8 @@ def font_families(data: dict) -> set[str]:
                 out.add(str(clip["style"].get("font", "")))
             for name in re.findall(r"\\fn([^\\}]+)", str(clip.get("text", ""))):     # тег шрифта внутри строки ASS
                 out.add(name.strip())
+            for name in re.findall(r'face\s*=\s*"([^"]+)"', str(clip.get("text", ""))):    # свой шрифт выделенных слов
+                out.add(name.strip())
     for line in (data.get("ass") or {}).get("styles", []):                          # «Style: Имя,Шрифт,…»
         parts = str(line).split(":", 1)[-1].split(",")
         if len(parts) > 1:

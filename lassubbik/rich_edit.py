@@ -1,8 +1,8 @@
 """Поле правки текста реплики с оформлением части строки: выделили слово — Ctrl+I, Ctrl+B, Ctrl+U или кнопки над полем."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QTextEdit, QWidget
 
 from . import live_spell as _live_spell
@@ -11,6 +11,8 @@ from . import richtext
 
 SPELL_IGNORE: set[str] = set()          # слова «не ошибка» из настроек (обновляет главное окно)
 ON_IGNORE = None                        # «Это не ошибка — запомнить слово»: функция главного окна (слово)
+FONT_PICKER = None                      # «Все шрифты…» для выделенных слов: функция главного окна (окно) → шрифт или None
+FONT_RECENT = None                      # недавние и избранные шрифты: функция главного окна () → список названий
 SPELLING, OTHER = QColor("#ff5b5b"), QColor("#ffb347")    # орфография — красным, грамматика и запятые — оранжевым
 
 
@@ -107,8 +109,15 @@ class RichEdit(QTextEdit):
 
     # ---------- текст с разметкой ----------
     def set_markup(self, text: str) -> None:
-        self.setHtml(richtext.to_html(text))
-        cursor = self.textCursor()
+        # кусками, а не через html: так у каждого куска остаются все его свойства (шрифт, размер, маркер)
+        self.clear()
+        self.setCurrentCharFormat(QTextCharFormat())
+        base_pt = self.document().defaultFont().pointSizeF()
+        if base_pt <= 0:
+            base_pt = 10.0
+        cursor = QTextCursor(self.document())
+        for chunk, fmt in richtext.runs(text):
+            cursor.insertText(chunk, richtext.char_format(fmt, base_pt))
         cursor.movePosition(cursor.MoveOperation.End)
         self.setTextCursor(cursor)
 
@@ -152,6 +161,72 @@ class RichEdit(QTextEdit):
                 f.clearForeground()
                 c.setCharFormat(f)
         self.formatChanged.emit()
+
+    def _clear(self, *props) -> None:
+        """Снять у выделенных букв свои свойства — они станут как у всей строки."""
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            cursor.select(cursor.SelectionType.WordUnderCursor)
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        for pos in range(start, end):
+            c = self.textCursor()
+            c.setPosition(pos)
+            c.setPosition(pos + 1, c.MoveMode.KeepAnchor)
+            f = c.charFormat()
+            for prop in props:
+                f.clearProperty(prop)
+            c.setCharFormat(f)
+        current = self.currentCharFormat()
+        for prop in props:
+            current.clearProperty(prop)
+        self.setCurrentCharFormat(current)
+        self.formatChanged.emit()
+
+    def set_face(self, family: str | None) -> None:
+        """Свой шрифт выделенных слов; None — как у всей строки."""
+        if family:
+            fmt = QTextCharFormat()
+            fmt.setFontFamilies([family])
+            self._apply(fmt)
+        else:
+            self._clear(QTextFormat.Property.FontFamilies, QTextFormat.Property.FontFamily)
+
+    def set_size(self, percent: int | None) -> None:
+        """Размер выделенных слов в процентах от размера строки; None или 100 — как у всей строки."""
+        if percent and percent != 100:
+            base_pt = self.document().defaultFont().pointSizeF()
+            fmt = QTextCharFormat()
+            fmt.setProperty(richtext.SIZE_PROP, int(percent))
+            fmt.setFontPointSize(max(4.0, (base_pt if base_pt > 0 else 10.0) * percent / 100.0))
+            self._apply(fmt)
+        else:
+            self._clear(richtext.SIZE_PROP, QTextFormat.Property.FontPointSize)
+
+    def set_marker(self, color: str | None) -> None:
+        """Маркер за выделенными словами; None — убрать."""
+        if color:
+            fmt = QTextCharFormat()
+            fmt.setBackground(QColor(color[:7]))
+            self._apply(fmt)
+        else:
+            self._clear(QTextFormat.Property.BackgroundBrush)
+
+    def face(self) -> str | None:
+        f = self.currentCharFormat()
+        families = f.fontFamilies() if f.hasProperty(QTextFormat.Property.FontFamilies) else None
+        if families and str(families[0]).casefold() != self.document().defaultFont().family().casefold():
+            return str(families[0])
+        return None
+
+    def size_percent(self) -> int:
+        value = self.currentCharFormat().property(richtext.SIZE_PROP)
+        return int(value) if value else 100
+
+    def marker(self) -> str | None:
+        f = self.currentCharFormat()
+        if f.hasProperty(QTextFormat.Property.BackgroundBrush) and f.background().style() != Qt.BrushStyle.NoBrush:
+            return f.background().color().name()
+        return None
 
     def clear_format(self) -> None:
         cursor = self.textCursor()
@@ -208,13 +283,33 @@ class RichEdit(QTextEdit):
         self.setTextCursor(cursor)
 
 
+MARKERS = (("#ffe14d", "Жёлтый"), ("#7dff8a", "Зелёный"), ("#ff8fd1", "Розовый"), ("#7fc8ff", "Голубой"),
+           ("#ffb347", "Оранжевый"), ("#ffffff", "Белый"), ("#000000", "Чёрный"))
+SIZES = (50, 75, 100, 125, 150, 200, 250)
+
+
+def _swatch(color: str, size: int = 14):
+    from PySide6.QtGui import QIcon, QPainter, QPixmap
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QColor(255, 255, 255, 90))
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(1, 1, size - 2, size - 2, 3, 3)
+    p.end()
+    return QIcon(pix)
+
+
 class FormatBar(QWidget):
-    """Кнопки над полем правки: Ж, К, Ч, З и цвет выделенных слов. Фокус не забирают — выделение в поле остаётся."""
+    """Кнопки над полем правки: Ж, К, Ч, З, цвет, шрифт, размер и маркер выделенных слов.
+    Фокус не забирают — выделение в поле остаётся."""
 
     def __init__(self, edit: RichEdit, settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         from .color_picker import ColorButton
         self.edit = edit
+        self.settings = settings
         self.setObjectName("formatBar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         row = QHBoxLayout(self)
@@ -241,9 +336,21 @@ class FormatBar(QWidget):
         self.color = ColorButton("Цвет выделенных слов", settings)
         self.color.setFixedSize(28, 22)
         self.color.set_color("#ffffff")
+        self.color.setToolTip("Цвет выделенных слов")
         self.color.editStarted.connect(self._color_open)
         self.color.colorChanged.connect(lambda c: edit.set_color(c))
         row.addWidget(self.color)
+        self.face_btn = self.size_btn = self.mark_btn = None
+        if isinstance(edit, RichEdit):          # в режиме ASS у строки свои теги — там только Ж К Ч З и цвет
+            self.face_btn = self._menu_button("Аа", "Шрифт выделенных слов", self._face_menu, 0)
+            self.face_btn.setMinimumWidth(40)          # узкое поле в списке: название шрифта сокращается
+            self.face_btn.setMaximumWidth(130)
+            row.addWidget(self.face_btn)
+            self.size_btn = self._menu_button("100%", "Размер выделенных слов — от размера всей строки", self._size_menu, 46)
+            row.addWidget(self.size_btn)
+            self.mark_btn = self._menu_button("", "Маркер: цветная плашка за выделенными словами", self._marker_menu, 28)
+            self.mark_btn.setIcon(_marker_icon(None))
+            row.addWidget(self.mark_btn)
         plain = QPushButton("✕")
         plain.setObjectName("formatButton")
         plain.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -253,6 +360,103 @@ class FormatBar(QWidget):
         row.addWidget(plain)
         edit.formatChanged.connect(self.refresh)
         self.refresh()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.refresh()                           # название шрифта сокращается по новой ширине кнопки
+
+    def _menu_button(self, text: str, tip: str, build, width: int) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setObjectName("formatButton")
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setToolTip(tip)
+        btn.setFixedHeight(26)
+        if width:
+            btn.setFixedWidth(width)
+        btn.clicked.connect(lambda: self._popup(btn, build))
+        return btn
+
+    def _popup(self, btn: QPushButton, build) -> None:
+        """Меню под кнопкой. Пока оно открыто, поле правки не закрывается и выделение остаётся."""
+        menu = QMenu(self)
+        build(menu)
+        self.edit.busy = True
+        try:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        finally:
+            self.edit.busy = False
+            try:
+                self.edit.setFocus()
+            except RuntimeError:
+                pass
+
+    def _face_menu(self, menu: QMenu) -> None:
+        current = self.edit.face()
+        same = menu.addAction("Как у всей строки")
+        same.setCheckable(True)
+        same.setChecked(current is None)
+        same.triggered.connect(lambda: self.edit.set_face(None))
+        names = list(FONT_RECENT() if FONT_RECENT is not None else [])
+        if names:
+            menu.addSeparator()
+        for family in names[:10]:
+            act = menu.addAction(family)
+            font = QFont(family)
+            font.setPixelSize(16)
+            act.setFont(font)
+            act.setCheckable(True)
+            act.setChecked(current is not None and family.casefold() == current.casefold())
+            act.triggered.connect(lambda _=False, fam=family: self.edit.set_face(fam))
+        if FONT_PICKER is not None:
+            menu.addSeparator()
+            # окно шрифтов — уже после того, как меню закроется
+            menu.addAction("Все шрифты…").triggered.connect(lambda: QTimer.singleShot(0, self._all_fonts))
+
+    def _all_fonts(self) -> None:
+        self.edit.busy = True
+        try:
+            family = FONT_PICKER(self.window())
+        finally:
+            self.edit.busy = False
+        try:
+            self.edit.setFocus()
+            if family:
+                self.edit.set_face(family)
+        except RuntimeError:
+            pass
+
+    def _size_menu(self, menu: QMenu) -> None:
+        current = self.edit.size_percent()
+        for pct in SIZES:
+            act = menu.addAction(f"{pct}%" + ("  — как у всей строки" if pct == 100 else ""))
+            act.setCheckable(True)
+            act.setChecked(pct == current)
+            act.triggered.connect(lambda _=False, v=pct: self.edit.set_size(v))
+
+    def _marker_menu(self, menu: QMenu) -> None:
+        current = (self.edit.marker() or "").lower()
+        for color, name in MARKERS:
+            act = menu.addAction(_swatch(color), name)
+            act.setCheckable(True)
+            act.setChecked(current == color)
+            act.triggered.connect(lambda _=False, c=color: self.edit.set_marker(c))
+        menu.addAction("Свой цвет…").triggered.connect(self._marker_custom)
+        menu.addSeparator()
+        menu.addAction("Убрать маркер").triggered.connect(lambda: self.edit.set_marker(None))
+
+    def _marker_custom(self) -> None:
+        from PySide6.QtWidgets import QColorDialog
+        self.edit.busy = True
+        try:
+            color = QColorDialog.getColor(QColor(self.edit.marker() or "#ffe14d"), self.window(), "Цвет маркера")
+        finally:
+            self.edit.busy = False
+        try:
+            self.edit.setFocus()
+            if color.isValid():
+                self.edit.set_marker(color.name())
+        except RuntimeError:
+            pass
 
     def _color_open(self) -> None:
         self.edit.busy = True                 # окошко цвета — всплывающее; правку текста это не завершает
@@ -272,12 +476,44 @@ class FormatBar(QWidget):
             btn.setChecked(self.edit.state(key))
         brush = self.edit.currentCharFormat().foreground()
         self.color.set_color(brush.color().name() if brush.style() != Qt.BrushStyle.NoBrush else "#ffffff")
+        if self.face_btn is not None:
+            face = self.edit.face()
+            # своего шрифта нет — значок «Аа»; есть — его название (если не влезает, с многоточием)
+            room = max(20, min(116, self.face_btn.width() - 14)) if self.face_btn.width() >= 40 else 116
+            self.face_btn.setText(self.face_btn.fontMetrics().elidedText(face, Qt.TextElideMode.ElideRight, room) if face else "Аа")
+            self.face_btn.setToolTip(f"Шрифт выделенных слов: {face}" if face else "Шрифт выделенных слов")
+            self.size_btn.setText(f"{self.edit.size_percent()}%")
+            self.mark_btn.setIcon(_marker_icon(self.edit.marker()))
+
+
+def _marker_icon(color: str | None):
+    """Значок маркера: буква на цветной плашке (без маркера — плашка пустая, пунктиром)."""
+    from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+    pix = QPixmap(18, 18)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if color:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+    else:
+        p.setPen(QPen(QColor(200, 200, 210), 1, Qt.PenStyle.DashLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(1, 3, 16, 12, 2, 2)
+    font = QFont()
+    font.setPixelSize(11)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QColor("#111111") if color and QColor(color).lightness() > 128 else QColor("#ffffff"))
+    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "А")
+    p.end()
+    return QIcon(pix)
 
 
 # ---------- режим ASS: текст строки с тегами ----------
 import re as _re
 
-from PySide6.QtGui import QSyntaxHighlighter, QTextCursor
+from PySide6.QtGui import QSyntaxHighlighter  # noqa: F811
 from PySide6.QtWidgets import QCheckBox, QPlainTextEdit
 
 _BLOCK = _re.compile(r"\{[^}]*\}")

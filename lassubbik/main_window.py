@@ -308,6 +308,8 @@ class MainWindow(QMainWindow):
         self.live_spell.ignore = {w.lower() for w in self.settings.spell_ignore}
         self.live_spell.updated.connect(self._spell_updated)
         rich_edit.ON_IGNORE = self._spell_ignore_word
+        rich_edit.FONT_PICKER = self._pick_word_font        # «Все шрифты…» для выделенных слов
+        rich_edit.FONT_RECENT = self._word_fonts
         self.subs_panel.readTextRequested.connect(self.read_text_pick)
         self.subs_panel.perspRequested.connect(self._persp_selected)
         self.subs_panel.perspClearRequested.connect(self._persp_clear_selected)
@@ -3967,6 +3969,28 @@ class MainWindow(QMainWindow):
         self.transport.pause()
         field, current, _sample, on_try, apply = self._font_target(where)
         quick_menu(field, self.settings, current, apply, on_try, lambda: self.font_menu(where))
+
+    def _word_fonts(self) -> list[str]:
+        """Для кнопки «Шрифт» выделенных слов: недавние, потом избранные — только те, что есть на компьютере."""
+        from PySide6.QtGui import QFontDatabase
+        have = {f.casefold() for f in QFontDatabase.families()}
+        names = [f for f in self.settings.font_recent + self.settings.font_favorites if f.casefold() in have]
+        return list(dict.fromkeys(names))
+
+    def _pick_word_font(self, parent=None) -> str | None:
+        """Меню шрифтов для выделенных слов: возвращает выбранный шрифт (или None)."""
+        if getattr(self, "_font_menu_open", False):
+            return None
+
+        def download(fonts: list, done) -> None:
+            self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
+
+        dialog = FontsDialog(parent or self, self.settings, self.fonts, "", "", None, download)
+        self._font_menu_open = True
+        try:
+            return dialog.family if dialog.exec() else None
+        finally:
+            self._font_menu_open = False
 
     def font_menu(self, where: str = "subs") -> None:
         """Окно со всеми шрифтами. where — чей шрифт выбирают: subs (оформление субтитров), watermark или ass."""

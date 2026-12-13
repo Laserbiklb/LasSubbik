@@ -90,15 +90,56 @@ def wrap_text(text: str, fm: QFontMetricsF, max_width: float) -> list[str]:
 
 
 def _fmt_font(font: QFont, fmt: dict) -> QFont:
-    """Шрифт куска строки: курсив и жирный поверх шрифта стиля."""
-    if not (fmt.get("i") or fmt.get("b")):
+    """Шрифт куска строки: курсив, жирный, свой шрифт и размер слов поверх шрифта стиля."""
+    if not (fmt.get("i") or fmt.get("b") or fmt.get("face") or fmt.get("size")):
         return font
     f = QFont(font)
+    if fmt.get("face"):
+        f.setFamilies([str(fmt["face"])])
+    if fmt.get("size"):
+        k = max(0.3, min(3.0, int(fmt["size"]) / 100.0))
+        if font.pixelSize() > 0:
+            f.setPixelSize(max(2, int(round(font.pixelSize() * k))))
+        else:
+            f.setPointSizeF(max(1.0, font.pointSizeF() * k))
+        spacing = font.letterSpacing()
+        if spacing:
+            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing * k)
     if fmt.get("b"):
         f.setBold(True)
     if fmt.get("i"):
         f.setItalic(True)
     return f
+
+
+def _fmt_key(fmt: dict) -> tuple:
+    return (bool(fmt.get("b")), bool(fmt.get("i")), fmt.get("face") or "", int(fmt.get("size") or 0))
+
+
+def _line_extras(lines: list, font: QFont, fm: QFontMetricsF) -> list[tuple[float, float]]:
+    """Сколько строке нужно места сверх обычного (над и под строкой): слова, увеличенные «Размером слов», выше
+    обычной строки. У строк без увеличенных слов — ноль, и всё стоит ровно там же, где раньше."""
+    out = []
+    for line in lines:
+        above = below = 0.0
+        if not isinstance(line, str):
+            for _chunk, fmt in line:
+                if fmt.get("size") and int(fmt["size"]) > 100:
+                    m = QFontMetricsF(_fmt_font(font, fmt))
+                    above = max(above, m.ascent() - fm.ascent())
+                    below = max(below, m.descent() - fm.descent())
+        out.append((above, below))
+    return out
+
+
+def baselines(lines: list, font: QFont, fm: QFontMetricsF, line_h: float, top: float) -> list[float]:
+    """Где у каждой строки проходит линия, на которой стоят буквы."""
+    out, extra = [], 0.0
+    for i, (above, below) in enumerate(_line_extras(lines, font, fm)):
+        extra += above
+        out.append(top + i * line_h + fm.ascent() + extra)
+        extra += below
+    return out
 
 
 def wrap_rich(text: str, font: QFont, max_width: float) -> list[list[tuple[str, dict]]]:
@@ -107,7 +148,7 @@ def wrap_rich(text: str, font: QFont, max_width: float) -> list[list[tuple[str, 
     metrics: dict = {}
 
     def advance(chunk: str, fmt: dict) -> float:
-        key = (bool(fmt.get("b")), bool(fmt.get("i")))
+        key = _fmt_key(fmt)
         if key not in metrics:
             metrics[key] = QFontMetricsF(_fmt_font(font, fmt))
         return metrics[key].horizontalAdvance(chunk)
@@ -158,6 +199,12 @@ def wrap_rich(text: str, font: QFont, max_width: float) -> list[list[tuple[str, 
         rows = _wrap_rows(words, width_of, max_width, lambda w: w[-1][0][-1])
         lines += [line_of(r) for r in rows]
     return lines
+
+
+def _marker_rect(x: float, base: float, advance: float, m: QFontMetricsF) -> QRectF:
+    """Плашка маркера за куском строки: от верха заглавных букв до низа хвостов, чуть шире самих слов."""
+    pad = m.height() * 0.08
+    return QRectF(x - pad, base - m.ascent() * 0.92, advance + 2 * pad, m.ascent() * 0.92 + m.descent() * 1.1)
 
 
 def line_width(line, font: QFont, fm: QFontMetricsF) -> float:
@@ -582,7 +629,7 @@ def _layout(text: str, style: dict, width: float, height: float):
     if not lines:
         return None
     line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
-    block_h = line_h * (len(lines) - 1) + fm.lineSpacing()
+    block_h = line_h * (len(lines) - 1) + fm.lineSpacing() + sum(a + b for a, b in _line_extras(lines, font, fm))
     top = height - style["margin"] * scale - block_h
     widths = [line_width(line, font, fm) for line in lines]
     shift = style.get("offset_x", 0) * scale
@@ -1536,16 +1583,20 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
     emojis: list[tuple[float, float, str, QFont]] = []
     rich = any(not isinstance(line, str) for line in lines)
     letters = _Letters(style["_letters"], lines, float(style.get("size", 56)) * scale) if style.get("_letters") else None
+    bases = baselines(lines, font, fm, line_h, top)
+    markers: list[tuple[str, QRectF]] = []   # маркер за выделенными словами: (цвет, место)
     if rich or letters:
         path.setFillRule(Qt.FillRule.WindingFill)        # подчёркивание поверх букв не должно вырезать в них дырки
         plain_part.setFillRule(Qt.FillRule.WindingFill)
     if letters:                              # анимация по буквам: каждая буква — отдельным контуром со своим сдвигом
         rich = True
         for i, line in enumerate(lines):
-            x, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
+            x, base = (width - widths[i]) / 2 + shift, bases[i]
             for chunk, fmt in ([(line, {})] if isinstance(line, str) else line):
                 f = _fmt_font(font, fmt) if fmt else font
                 m = QFontMetricsF(f)
+                if fmt.get("bg"):
+                    markers.append((fmt["bg"], _marker_rect(x, base, m.horizontalAdvance(chunk), m)))
                 marks = {em.start(): em for em in EMOJI.finditer(chunk)}
                 j = 0
                 while j < len(chunk):
@@ -1579,12 +1630,14 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
                 x += advance
             letters.line_end()
     for i, line in enumerate([] if letters else lines):
-        x0, base = (width - widths[i]) / 2 + shift, top + i * line_h + fm.ascent()
+        x0, base = (width - widths[i]) / 2 + shift, bases[i]
         if not isinstance(line, str):
             x = x0
             for chunk, fmt in line:
                 f = _fmt_font(font, fmt)
                 m = QFontMetricsF(f)
+                if fmt.get("bg"):
+                    markers.append((fmt["bg"], _marker_rect(x, base, m.horizontalAdvance(chunk), m)))
                 piece = QPainterPath()
                 piece.setFillRule(Qt.FillRule.WindingFill)
                 last = 0
@@ -1619,6 +1672,10 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
                 path.addText(QPointF(x0 + fm.horizontalAdvance(line[:last]), base), font, line[last:end])
             last = m.end() if m else last
 
+    for colour, rect in markers:                 # маркер — под буквами, обводкой, тенью и сиянием
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(colour))
+        p.drawRoundedRect(rect, rect.height() * 0.12, rect.height() * 0.12)
     outline = style["outline"] * scale if style.get("outline_on", True) else 0.0
     if style.get("glow") and style.get("glow_strength", 0) > 0 and style.get("glow_size", 0) > 0:
         glow_image, glow_rect = _glow(path, style["glow_size"] * scale, outline,
@@ -1707,7 +1764,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             x = (width - widths[i]) / 2 + shift + fm.horizontalAdvance(line[:m.start()])
             p.setFont(font)
             p.setPen(fill)
-            p.drawText(QPointF(x, top + i * line_h + fm.ascent()), m.group())
+            p.drawText(QPointF(x, bases[i]), m.group())
     p.restore()
     return bounds
 

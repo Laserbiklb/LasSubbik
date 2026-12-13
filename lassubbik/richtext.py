@@ -1,7 +1,8 @@
-"""Оформление части строки: курсив, жирный, подчёркнутый, зачёркнутый и цвет отдельных слов.
+"""Оформление части строки: курсив, жирный, подчёркнутый, зачёркнутый, цвет, шрифт, размер и маркер отдельных слов.
 
 Текст реплики хранится с простой разметкой, как в .srt:
-<i>…</i>, <b>…</b>, <u>…</u>, <s>…</s>, <font color="#rrggbb">…</font>.
+<i>…</i>, <b>…</b>, <u>…</u>, <s>…</s>, <font color="#rrggbb" face="Шрифт" size="150%" bg="#ffff00">…</font>.
+face — свой шрифт слов, size — их размер в процентах от размера строки, bg — цвет маркера за словами.
 Строка без разметки — обычный текст, и всё работает как раньше. Остальные «<» в тексте — просто буквы.
 """
 from __future__ import annotations
@@ -13,7 +14,49 @@ from PySide6.QtGui import QColor
 
 FLAGS = ("b", "i", "u", "s")          # порядок тегов при записи
 _TAG = re.compile(r"<(/?)(i|b|u|s|font)((?:\s+[a-z-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+))*)\s*/?>", re.IGNORECASE)
-_COLOR_ATTR = re.compile(r"color\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.IGNORECASE)
+_ATTR = re.compile(r"([a-z-]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.IGNORECASE)
+SIZE_MIN, SIZE_MAX = 30, 300                 # размер слов — в процентах от размера строки
+
+
+def font_attrs(raw: str) -> dict:
+    """Что задаёт тег <font …>: color, face, size (проценты), bg (маркер)."""
+    out: dict = {}
+    for m in _ATTR.finditer(raw or ""):
+        name, value = m.group(1).lower(), next((g for g in m.groups()[1:] if g is not None), "").strip()
+        if name in ("color", "bg"):
+            c = color_hex(value)
+            if c:
+                out[name] = c
+        elif name == "face" and value:
+            out["face"] = value
+        elif name == "size":
+            try:
+                pct = int(round(float(value.rstrip("%").strip())))
+            except ValueError:
+                continue
+            if value.endswith("%") and pct != 100:          # размер html 1–7 из чужих .srt не берём: смысл другой
+                out["size"] = max(SIZE_MIN, min(SIZE_MAX, pct))
+    return out
+
+
+def _font_tag(fmt: dict) -> str:
+    attrs = []
+    if fmt.get("color"):
+        attrs.append(f'color="{fmt["color"]}"')
+    if fmt.get("face"):
+        attrs.append('face="' + str(fmt["face"]).replace('"', "") + '"')
+    if fmt.get("size"):
+        attrs.append(f'size="{int(fmt["size"])}%"')
+    if fmt.get("bg"):
+        attrs.append(f'bg="{fmt["bg"]}"')
+    return f"<font {' '.join(attrs)}>" if attrs else ""
+
+
+def _wrap(chunk: str, fmt: dict) -> str:
+    font = _font_tag(fmt)
+    open_tags = ([font] if font else []) + [f"<{k}>" for k in FLAGS if fmt.get(k)]
+    close_tags = [f"</{k}>" for k in reversed(FLAGS) if fmt.get(k)] + (["</font>"] if font else [])
+    return "".join(open_tags) + chunk + "".join(close_tags)
 
 
 def color_hex(value: str) -> str | None:
@@ -30,15 +73,14 @@ def color_hex(value: str) -> str | None:
 def runs(text: str) -> list[tuple[str, dict]]:
     """Текст кусками одинакового оформления: [(текст, {"i": True, "color": "#ff0000", …})]."""
     out: list[tuple[str, dict]] = []
-    stack: list[tuple[str, str | None]] = []
+    stack: list[tuple[str, dict | None]] = []
     pos = 0
 
     def current() -> dict:
         fmt: dict = {}
         for name, value in stack:
             if name == "font":
-                if value:
-                    fmt["color"] = value
+                fmt.update(value or {})
             else:
                 fmt[name] = True
         return fmt
@@ -62,10 +104,7 @@ def runs(text: str) -> list[tuple[str, dict]]:
                     del stack[k]
                     break
         else:
-            value = None
-            if name == "font":
-                cm = _COLOR_ATTR.search(m.group(3) or "")
-                value = color_hex(next((g for g in cm.groups() if g), "")) if cm else None
+            value = font_attrs(m.group(3) or "") if name == "font" else None
             stack.append((name, value))
     push_text(text[pos:])
     return out
@@ -94,12 +133,7 @@ def build(parts: list[tuple[str, dict]]) -> str:
             merged[-1][0] += chunk
         else:
             merged.append([chunk, fmt])
-    out = []
-    for chunk, fmt in merged:
-        open_tags = ([f'<font color="{fmt["color"]}">'] if fmt.get("color") else []) + [f"<{k}>" for k in FLAGS if fmt.get(k)]
-        close_tags = [f"</{k}>" for k in reversed(FLAGS) if fmt.get(k)] + (["</font>"] if fmt.get("color") else [])
-        out.append("".join(open_tags) + chunk + "".join(close_tags))
-    return "".join(out)
+    return "".join(_wrap(chunk, fmt) for chunk, fmt in merged)
 
 
 def normalize(text: str) -> str:
@@ -144,6 +178,34 @@ def join_words(items: list[str]) -> str:
 
 
 # ---------- для редактора с оформлением (QTextEdit) ----------
+SIZE_PROP = 0x100000 + 41                    # QTextFormat.UserProperty + 41: размер слов в процентах
+
+
+def char_format(fmt: dict, base_pt: float):
+    """Оформление куска для редактора: так он и выглядит в поле правки."""
+    from PySide6.QtGui import QColor, QFont, QTextCharFormat
+    cf = QTextCharFormat()
+    if fmt.get("b"):
+        cf.setFontWeight(QFont.Weight.Bold)
+    if fmt.get("i"):
+        cf.setFontItalic(True)
+    if fmt.get("u"):
+        cf.setFontUnderline(True)
+    if fmt.get("s"):
+        cf.setFontStrikeOut(True)
+    if fmt.get("color"):
+        cf.setForeground(QColor(fmt["color"][:7]))
+    if fmt.get("face"):
+        cf.setFontFamilies([fmt["face"]])
+    if fmt.get("size"):
+        cf.setProperty(SIZE_PROP, int(fmt["size"]))
+        cf.setFontPointSize(max(4.0, base_pt * int(fmt["size"]) / 100.0))
+    if fmt.get("bg"):
+        cf.setBackground(QColor(fmt["bg"][:7]))
+    return cf
+
+
+
 def to_html(text: str) -> str:
     out = []
     for chunk, fmt in runs(text):
@@ -151,15 +213,24 @@ def to_html(text: str) -> str:
         for k in reversed(FLAGS):
             if fmt.get(k):
                 piece = f"<{k}>{piece}</{k}>"
+        css = []
         if fmt.get("color"):
-            piece = f'<span style="color:{fmt["color"][:7]}">{piece}</span>'
+            css.append(f"color:{fmt['color'][:7]}")
+        if fmt.get("face"):
+            css.append("font-family:'" + html.escape(str(fmt["face"]).replace("'", ""), quote=True) + "'")
+        if fmt.get("bg"):
+            css.append(f"background-color:{fmt['bg'][:7]}")
+        if css:
+            piece = f'<span style="{";".join(css)}">{piece}</span>'
         out.append(piece)
     return "".join(out)
 
 
 def from_document(doc, base_color: str | None = None) -> str:
-    """Разметка из документа редактора: курсив, жирный, подчёркнутый, зачёркнутый и цвет каждого кусочка."""
+    """Разметка из документа редактора: курсив, жирный, подчёркнутый, зачёркнутый, цвет, шрифт, размер и маркер
+    каждого кусочка."""
     from PySide6.QtGui import QFont, QTextFormat
+    base_family = doc.defaultFont().family().casefold()
 
     parts: list[tuple[str, dict]] = []
     block = doc.begin()
@@ -179,6 +250,16 @@ def from_document(doc, base_color: str | None = None) -> str:
                     name = cf.foreground().color().name().lower()
                     if name != (base_color or "").lower()[:7]:
                         fmt["color"] = name
+                families = cf.fontFamilies() if cf.hasProperty(QTextFormat.Property.FontFamilies) else None
+                if families:
+                    face = str(families[0])
+                    if face.casefold() != base_family:
+                        fmt["face"] = face
+                size = cf.property(SIZE_PROP)
+                if size:
+                    fmt["size"] = int(size)
+                if cf.hasProperty(QTextFormat.Property.BackgroundBrush) and cf.background().style() != 0:
+                    fmt["bg"] = cf.background().color().name().lower()
                 parts.append((frag.text().replace(" ", "\n"), fmt))
             it += 1
         block = block.next()
@@ -262,32 +343,40 @@ def from_srt(line: str) -> str:
         _lead, _rest, parts = ass_parts(line)
         pieces = []
         for chunk, ov in parts:
-            fmt = {k: v for k, v in ov.items() if v}
-            open_tags = ([f'<font color="{fmt["color"]}">'] if fmt.get("color") else []) + [f"<{k}>" for k in FLAGS if fmt.get(k)]
-            close_tags = [f"</{k}>" for k in reversed(FLAGS) if fmt.get(k)] + (["</font>"] if fmt.get("color") else [])
-            pieces.append("".join(open_tags) + chunk + "".join(close_tags))
+            pieces.append(_wrap(chunk, {k: v for k, v in ov.items() if v}))
         line = "".join(pieces)
     line = re.sub(r"<[^<>]*>", lambda m: m.group(0) if _TAG.fullmatch(m.group(0)) else "", line)
     return normalize(line)
 
 
 def for_srt(text: str) -> str:
-    """Разметка для .srt: цвет без прозрачности (#rrggbb), как понимают плееры."""
+    """Разметка для .srt: цвет без прозрачности (#rrggbb), как понимают плееры. Размер слов и маркер — только наши,
+    плееры их не знают: в .srt они не попадают (шрифт слов — попадает, его тег понимают многие плееры)."""
     if not is_rich(text):
         return plain(text)
-    return build([(t, {**f, "color": f["color"][:7]} if f.get("color") else f) for t, f in runs(text)])
+    out = []
+    for t, f in runs(text):
+        f = {k: v for k, v in f.items() if k not in ("size", "bg")}
+        if f.get("color"):
+            f["color"] = f["color"][:7]
+        out.append((t, f))
+    return build(out)
 
 
 def to_ass(text: str, style: dict) -> str:
     """Разметка → текст реплики ASS с тегами {\\i1}…{\\i0}. Возврат к стилю — значением стиля, а не \\r."""
     base = {"i": bool(style.get("italic")), "b": bool(style.get("bold")), "u": False, "s": False}
     base_color = str(style.get("color", "#ffffff"))[:7].lower()
+    base_face = str(style.get("font", "") or "")
     out = []
-    now = dict(base, color=base_color)
+    now = dict(base, color=base_color, face=base_face)
     for chunk, fmt in runs(text):
         want = {k: bool(fmt.get(k)) or base[k] for k in base}
         want["color"] = (fmt.get("color") or base_color)[:7].lower()
+        want["face"] = fmt.get("face") or base_face
         tags = ""
+        if want["face"] != now["face"] and want["face"]:
+            tags += "\\fn" + want["face"]
         for k in ("i", "b", "u", "s"):
             if want[k] != now[k]:
                 tags += f"\\{k}{1 if want[k] else 0}"

@@ -267,15 +267,31 @@ class RichDelegate(QStyledItemDelegate):
         return QSize(size)
 
     def createEditor(self, parent, option, index):
-        from .rich_edit import AssEdit, RichEdit
+        from .rich_edit import AssEdit, FormatBar, RichEdit
         editor = AssEdit(parent, self.settings.show_ass_tags) if self.ass_mode else RichEdit(parent)
         editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        editor.bar = None
+        if not self.ass_mode:
+            # кнопки оформления выделенных слов (Ж К Ч З, цвет, шрифт, размер, маркер) — внутри поля, над текстом:
+            # так щелчок по ним не уводит фокус из поля и правка не закрывается
+            bar = FormatBar(editor, self.settings, editor)
+            bar.adjustSize()
+            editor.setViewportMargins(0, bar.height(), 0, 0)
+            bar.move(0, 0)
+            bar.show()
+            editor.bar = bar
         editor.installEventFilter(self)
         row = index.row()
         editor.textChanged.connect(lambda: self.on_live and self.on_live(row, editor.markup().strip()))
         return editor
 
     def setEditorData(self, editor, index) -> None:
+        # Только когда поле открылось. Потом Qt зовёт это снова при любой перемене строки списка (например, проверка
+        # орфографии дописала подсказку) — и поле сбрасывалось к старому тексту посреди правки: пропадало
+        # напечатанное и оформление слов.
+        if getattr(editor, "_filled", False):
+            return
+        editor._filled = True
         editor.set_markup(index.data(MARKUP) or index.data(Qt.ItemDataRole.DisplayRole) or "")
         editor.selectAll()
 
@@ -290,7 +306,11 @@ class RichDelegate(QStyledItemDelegate):
             model.setData(index, text, MARKUP)
 
     def updateEditorGeometry(self, editor, option, index) -> None:
-        rect = option.rect
+        bar = getattr(editor, "bar", None)
+        rect = option.rect.adjusted(0, 0, 0, bar.height() if bar is not None else 0)
+        if bar is not None:
+            bar.setFixedWidth(max(bar.minimumSizeHint().width(), rect.width()))
+            bar.refresh()
         source = (index.data(SOURCE) or "").strip() if getattr(self.settings, "show_source", True) else ""
         if not source:
             editor.setGeometry(rect.adjusted(0, 0, 0, max(0, 56 - rect.height())))
@@ -305,6 +325,8 @@ class RichDelegate(QStyledItemDelegate):
         hint.raise_()
 
     def eventFilter(self, editor, event) -> bool:
+        if event.type() == QEvent.Type.FocusOut and getattr(editor, "busy", False):
+            return True                          # открыто меню или окно оформления слов — правка продолжается
         # Enter — готово, Shift+Enter — новая строка, Esc — отмена
         if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
                 and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
