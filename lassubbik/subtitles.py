@@ -670,75 +670,114 @@ def mesh_at(points: list[QPointF], u: float, v: float) -> QPointF:
     return QPointF(x, y)
 
 
+def _mesh_grid(points: list[QPointF], bounds: QRectF, xs, ys):
+    """Куда лист переносит узлы сетки клеток (xs × ys) — сразу все, массивом (высота, ширина, 2)."""
+    import numpy as np
+    ctrl = np.array([[q.x(), q.y()] for q in points], dtype=np.float64).reshape(4, 4, 2)
+    u = (np.asarray(xs) - bounds.left()) / bounds.width()
+    v = (np.asarray(ys) - bounds.top()) / bounds.height()
+    uc, vc = np.clip(u, 0.0, 1.0), np.clip(v, 0.0, 1.0)
+
+    def bern(t):
+        s_ = 1 - t
+        return np.stack([s_ ** 3, 3 * s_ * s_ * t, 3 * s_ * t * t, t ** 3], axis=1)
+    out = np.einsum("yi,xj,ijk->yxk", bern(vc), bern(uc), ctrl)
+    # поля картинки (обводка, тень) выходят за рамку сетки: там лист не гнём дальше, а продолжаем ровно от края —
+    # иначе кубическая поверхность за своими пределами «улетает», и поля растягивает на полкадра
+    out[..., 0] += ((u - uc) * bounds.width())[None, :]
+    out[..., 1] += ((v - vc) * bounds.height())[:, None]
+    return out
+
+
+MESH_TOLERANCE = 3.0             # насколько клетка может быть не параллелограммом, в точках экрана
+
+
 def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, points: list[QPointF]) -> None:
     """Выводит картинку (она занимает target) через деформацию. bounds — прямоугольник, по углам которого стоит
-    ровная сетка. Картинка режется на мелкие клетки, каждая кладётся в свой четырёхугольник."""
-    if bounds.width() < 1 or bounds.height() < 1 or image.isNull():
+    ровная сетка. Картинка режется на клетки, каждая кладётся на своё место простым сдвигом и наклоном — без
+    перспективы (у перекошенной клетки перспектива «улетает за горизонт» и заливает кадр).
+
+    Клетки берутся настолько крупными, насколько позволяет изгиб: сначала около 40 точек экрана, и мельче только
+    если лист в клетке заметно гнётся. Раньше клетки были всегда мелкие, а их места считались по одной точке —
+    на 4K один шаг мыши стоил около 50 мс."""
+    import numpy as np
+    TOLERANCE = MESH_TOLERANCE
+    if bounds.width() < 1 or bounds.height() < 1 or image.isNull() or target.width() <= 0 or target.height() <= 0:
         return
-    nx = max(4, min(48, int(math.ceil(target.width() / 28))))
-    ny = max(4, min(32, int(math.ceil(target.height() / 28))))
+    t = p.deviceTransform()
+    device = p.device()
+    dev = max(0.02, math.hypot(t.m11(), t.m12()) * (device.devicePixelRatioF() if device is not None else 1.0))
     kx, ky = image.width() / target.width(), image.height() / target.height()
-    xs = [target.left() + target.width() * a / nx for a in range(nx + 1)]
-    ys = [target.top() + target.height() * b / ny for b in range(ny + 1)]
-    def spot(x: float, y: float) -> QPointF:
-        # поля картинки (обводка, тень) выходят за рамку сетки: там лист не гнём дальше, а продолжаем ровно от края —
-        # иначе кубическая поверхность за своими пределами «улетает», и поля растягивает на полкадра
-        u, v = (x - bounds.left()) / bounds.width(), (y - bounds.top()) / bounds.height()
-        uc, vc = max(0.0, min(1.0, u)), max(0.0, min(1.0, v))
-        at = mesh_at(points, uc, vc)
-        return QPointF(at.x() + (u - uc) * bounds.width(), at.y() + (v - vc) * bounds.height())
-    # границы клеток проходят и по краям рамки, чтобы поля и сама надпись не попадали в одну клетку
-    xs = sorted(set(xs) | {max(target.left(), min(target.right(), bounds.left())), max(target.left(), min(target.right(), bounds.right()))})
-    ys = sorted(set(ys) | {max(target.top(), min(target.bottom(), bounds.top())), max(target.top(), min(target.bottom(), bounds.bottom()))})
-    nx, ny = len(xs) - 1, len(ys) - 1
-    grid = [[spot(x, y) for x in xs] for y in ys]
+    lap = 0.6 / max(1e-6, min(kx, ky))           # клетки чуть внахлёст — иначе между ними видны волосяные щели
+    nx = max(2, min(24, int(math.ceil(target.width() * dev / 40))))
+    ny = max(2, min(16, int(math.ceil(target.height() * dev / 40))))
+    for _try in range(4):
+        # границы клеток проходят и по краям рамки, чтобы поля и сама надпись не попадали в одну клетку
+        xs = sorted({target.left() + target.width() * a / nx for a in range(nx + 1)}
+                    | {max(target.left(), min(target.right(), bounds.left())), max(target.left(), min(target.right(), bounds.right()))})
+        ys = sorted({target.top() + target.height() * b / ny for b in range(ny + 1)}
+                    | {max(target.top(), min(target.bottom(), bounds.top())), max(target.top(), min(target.bottom(), bounds.bottom()))})
+        grid = _mesh_grid(points, bounds, xs, ys)
+        # насколько клетка не параллелограмм (в точках экрана): столько ошибки даёт укладка без перспективы
+        skew = np.hypot(*np.moveaxis(grid[:-1, :-1] + grid[1:, 1:] - grid[:-1, 1:] - grid[1:, :-1], -1, 0)) * dev
+        # Клетка кладётся так, чтобы ошибка делилась поровну на четыре угла (см. ниже) — в углу она вчетверо меньше
+        # «непараллелограммности». Порог 3 точки экрана — это до ¾ точки ошибки в углу клетки: глазом не видно.
+        if skew.max() <= TOLERANCE or nx >= 96 or _try == 3:
+            break
+        nx, ny = min(96, nx * 2), min(48, ny * 2)
+    base = p.transform()
     p.save()
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    lap = 0.6 / max(1e-6, min(kx, ky))           # клетки чуть внахлёст — иначе между ними видны волосяные щели
-    for b in range(ny):
-        for a in range(nx):
-            cell = QRectF(xs[a], ys[b], xs[a + 1] - xs[a], ys[b + 1] - ys[b])
-            if cell.width() < 1e-6 or cell.height() < 1e-6:
+    left, top = target.left(), target.top()
+    right, bottom = target.right(), target.bottom()
+    for b in range(len(ys) - 1):
+        y0, y1 = ys[b], ys[b + 1]
+        if y1 - y0 < 1e-6:
+            continue
+        row0, row1, bent = grid[b], grid[b + 1], skew[b]
+        wy0, wy1 = max(top, y0 - lap), min(bottom, y1 + lap)
+        for a in range(len(xs) - 1):
+            x0, x1 = xs[a], xs[a + 1]
+            if x1 - x0 < 1e-6:
                 continue
-            dst = [grid[b][a], grid[b][a + 1], grid[b + 1][a + 1], grid[b + 1][a]]
-            wide = cell.adjusted(-lap, -lap, lap, lap).intersected(target)
-            src = QRectF((wide.left() - target.left()) * kx, (wide.top() - target.top()) * ky, wide.width() * kx, wide.height() * ky)
-            # Клетка, близкая к параллелограмму (а на плавном изгибе таких почти все), кладётся одним куском —
-            # простым сдвигом и наклоном, без перспективы. Перспектива здесь опасна: у перекошенной или почти
-            # схлопнувшейся клетки она «улетает за горизонт», и надпись заливает полкадра или даёт полосу.
-            skew = math.hypot(dst[0].x() + dst[2].x() - dst[1].x() - dst[3].x(), dst[0].y() + dst[2].y() - dst[1].y() - dst[3].y())
-            if skew <= 0.75:                     # до ¾ точки расхождения в дальнем углу — глазом не видно
-                ux, uy = (dst[1].x() - dst[0].x()) / cell.width(), (dst[1].y() - dst[0].y()) / cell.width()
-                vx, vy = (dst[3].x() - dst[0].x()) / cell.height(), (dst[3].y() - dst[0].y()) / cell.height()
-                flat = QTransform(ux, uy, vx, vy, dst[0].x() - ux * cell.left() - vx * cell.top(),
-                                  dst[0].y() - uy * cell.left() - vy * cell.top())
-                p.save()
-                p.setTransform(flat, True)
+            d0, d1, d3, d2 = row0[a], row0[a + 1], row1[a], row1[a + 1]
+            wx0, wx1 = max(left, x0 - lap), min(right, x1 + lap)
+            wide = QRectF(wx0, wy0, wx1 - wx0, wy1 - wy0)
+            src = QRectF((wx0 - left) * kx, (wy0 - top) * ky, (wx1 - wx0) * kx, (wy1 - wy0) * ky)
+            if bent[a] <= TOLERANCE:             # клетка почти параллелограмм — одним куском
+                # наклон — средний по двум противоположным сторонам, середина клетки — в середину её места:
+                # так расхождение делится поровну на все четыре угла
+                w_, h_ = 2 * (x1 - x0), 2 * (y1 - y0)
+                ux, uy = (d1[0] - d0[0] + d2[0] - d3[0]) / w_, (d1[1] - d0[1] + d2[1] - d3[1]) / w_
+                vx, vy = (d3[0] - d0[0] + d2[0] - d1[0]) / h_, (d3[1] - d0[1] + d2[1] - d1[1]) / h_
+                mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+                cx, cy = (d0[0] + d1[0] + d2[0] + d3[0]) / 4, (d0[1] + d1[1] + d2[1] + d3[1]) / 4
+                p.setTransform(QTransform(ux, uy, vx, vy, cx - ux * mx - vx * my, cy - uy * mx - vy * my) * base)
                 p.drawImage(wide, image, src)
-                p.restore()
                 continue
-            # остальные клетки — двумя треугольниками, каждый тоже простым сдвигом и наклоном
-            corners = [cell.topLeft(), cell.topRight(), cell.bottomRight(), cell.bottomLeft()]
+            # лист в клетке всё ещё гнётся (сетка уже самая мелкая): кладём двумя треугольниками
+            corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+            dst = (d0, d1, d2, d3)
             for i0, i1, i2 in ((0, 1, 2), (0, 2, 3)):
-                s0, s1, s2, d0, d1, d2 = corners[i0], corners[i1], corners[i2], dst[i0], dst[i1], dst[i2]
-                ax, ay, bx, by = s1.x() - s0.x(), s1.y() - s0.y(), s2.x() - s0.x(), s2.y() - s0.y()
+                (sx0, sy0), (sx1, sy1), (sx2, sy2) = corners[i0], corners[i1], corners[i2]
+                e0, e1, e2 = dst[i0], dst[i1], dst[i2]
+                ax, ay, bx, by = sx1 - sx0, sy1 - sy0, sx2 - sx0, sy2 - sy0
                 det = ax * by - ay * bx
                 if abs(det) < 1e-9:
                     continue
-                ux, uy, vx, vy = d1.x() - d0.x(), d1.y() - d0.y(), d2.x() - d0.x(), d2.y() - d0.y()
+                ux, uy, vx, vy = e1[0] - e0[0], e1[1] - e0[1], e2[0] - e0[0], e2[1] - e0[1]
                 m11, m21 = (ux * by - vx * ay) / det, (vx * ax - ux * bx) / det
                 m12, m22 = (uy * by - vy * ay) / det, (vy * ax - uy * bx) / det
-                tri = QTransform(m11, m12, m21, m22, d0.x() - m11 * s0.x() - m21 * s0.y(), d0.y() - m12 * s0.x() - m22 * s0.y())
                 # треугольник чуть шире себя — чтобы между соседями не оставалось волосяных щелей
-                cx, cy = (s0.x() + s1.x() + s2.x()) / 3, (s0.y() + s1.y() + s2.y()) / 3
+                cx, cy = (sx0 + sx1 + sx2) / 3, (sy0 + sy1 + sy2) / 3
                 grown = []
-                for q in (s0, s1, s2):
-                    away = math.hypot(q.x() - cx, q.y() - cy) or 1.0
-                    grown.append(QPointF(q.x() + (q.x() - cx) / away * lap * 2, q.y() + (q.y() - cy) / away * lap * 2))
+                for qx, qy in ((sx0, sy0), (sx1, sy1), (sx2, sy2)):
+                    away = math.hypot(qx - cx, qy - cy) or 1.0
+                    grown.append(QPointF(qx + (qx - cx) / away * lap * 2, qy + (qy - cy) / away * lap * 2))
                 clip = QPainterPath()
                 clip.addPolygon(QPolygonF(grown + grown[:1]))
-                p.save()
-                p.setTransform(tri, True)
+                p.save()                         # обрезка треугольником — только на этот кусок, внешняя остаётся
+                p.setTransform(QTransform(m11, m12, m21, m22, e0[0] - m11 * sx0 - m21 * sy0, e0[1] - m12 * sx0 - m22 * sy0) * base)
                 p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
                 p.drawImage(wide, image, src)
                 p.restore()
@@ -749,33 +788,50 @@ def _draw_mesh_subtitle(p: QPainter, text: str, style: dict, width: float, heigh
     """Надпись или картинка с деформацией: рисуется ровной в картинку, картинка выводится через сетку, а поверх —
     всё остальное, что двигает надпись (перспектива, растяжение, поворот, анимация)."""
     flat = {k: v for k, v in style.items() if k not in PaintCache.LATER}
-    placed = _layout(text, flat, width, height)
-    ink = ink_rect(text, flat, width, height)
-    if placed is None or ink is None:
-        return QRectF()
-    bounds, scale = placed[-1], height / REF_HEIGHT
+    scale = height / REF_HEIGHT
     device = p.device()
     zoom = abs(p.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
-    sharp = max(0.1, min(2.0, zoom * 1.3))
-    iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
-    if iw * ih > 36_000_000:
-        sharp = sharp * math.sqrt(36_000_000 / (iw * ih))
+    sharp = round(max(0.1, min(2.0, zoom * 1.3)), 3)
+    # Ровная картинка надписи запоминается: когда деформация идёт по ключам, от кадра к кадру меняется только
+    # сетка, а буквы с обводкой и тенью те же — рисовать их заново на каждом кадре рендера незачем.
+    key = (text, repr(sorted((k, repr(v)) for k, v in flat.items() if k not in PaintCache.PLACE)), width, height, sharp)
+    known = _MESH_FLAT.pop(key, None)
+    placed = _layout(text, flat, width, height)
+    if placed is None:
+        return QRectF()
+    bounds = placed[-1]
+    if known is None:
+        ink = ink_rect(text, flat, width, height)
+        if ink is None:
+            return QRectF()
         iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
-    image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(Qt.GlobalColor.transparent)
-    q = QPainter(image)
-    q.scale(sharp, sharp)
-    q.translate(-ink.left(), -ink.top())
-    draw_subtitle(q, text, {**flat, "opacity": 100, "blend": "normal"}, width, height)
-    q.end()
+        if iw * ih > 36_000_000:
+            sharp = sharp * math.sqrt(36_000_000 / (iw * ih))
+            iw, ih = int(math.ceil(ink.width() * sharp)) + 2, int(math.ceil(ink.height() * sharp)) + 2
+        image = QImage(iw, ih, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        q = QPainter(image)
+        q.scale(sharp, sharp)
+        q.translate(-ink.left(), -ink.top())
+        draw_subtitle(q, text, {**flat, "opacity": 100, "blend": "normal"}, width, height)
+        q.end()
+        # место картинки храним относительно угла надписи: саму надпись могут двигать, картинка от этого та же
+        known = (image, QRectF(ink.left() - bounds.left(), ink.top() - bounds.top(), iw / sharp, ih / sharp))
+    _MESH_FLAT[key] = known
+    while len(_MESH_FLAT) > 6:
+        _MESH_FLAT.pop(next(iter(_MESH_FLAT)))
+    image, rel = known
     p.save()
     _place(p, style, bounds, scale)
     if blend_of(style) != "normal":
         p.setCompositionMode(COMPOSITION[blend_of(style)])
     p.setOpacity(p.opacity() * max(0, min(100, style.get("opacity", 100))) / 100.0)
-    draw_meshed(p, image, QRectF(ink.left(), ink.top(), iw / sharp, ih / sharp), bounds, mesh_points(bounds, style["mesh"], scale))
+    draw_meshed(p, image, rel.translated(bounds.topLeft()), bounds, mesh_points(bounds, style["mesh"], scale))
     p.restore()
     return bounds
+
+
+_MESH_FLAT: dict = {}            # ровные картинки деформированных надписей (последние несколько), см. _draw_mesh_subtitle
 
 
 COMPOSITION = {"multiply": QPainter.CompositionMode.CompositionMode_Multiply,
@@ -1035,8 +1091,11 @@ class PaintCache:
         # перспектива, а ещё любой кадр анимации или движения по ключам: надпись двигается, вертится, растёт и
         # гаснет каждый кадр — рисовать её заново незачем, достаточно по-новому положить готовую картинку
         if not fixed and (style.get("_post") or style.get("_anim") or any(style.get("warp") or ()) or has_mesh(style)):
-            if style.get("image") or float(style.get("wear", 0) or 0) > 0 or not text.strip():
-                return draw_subtitle(painter, text, style, width, height)     # картинка и потёртость — по-старому
+            worn = float(style.get("wear", 0) or 0) > 0
+            # картинка и потёртость — по-старому. Исключение — картинка с деформацией: её тоже держим готовой
+            # и гнём готовую, иначе большая картинка перерисовывалась бы с диска на каждый шаг мыши
+            if worn or (style.get("image") and not has_mesh(style)) or (not text.strip() and not style.get("image")):
+                return draw_subtitle(painter, text, style, width, height)
             return self._draw_warped(painter, text, style, width, height, zoom)
         if fixed:
             key, bounds = (extra, width, height, zoom), QRectF()
@@ -1555,6 +1614,14 @@ class SubtitleItem(QGraphicsItem):
 
     def _mesh_edge(self) -> QPolygonF:
         """Край изогнутого листа (в координатах надписи до поворота)."""
+        style, rect = self._style(), self.text_rect
+        key = (tuple(style.get("mesh") or ()), tuple(style.get("warp") or ()), rect.left(), rect.top(), rect.width(), rect.height())
+        if getattr(self, "_edge_memo", (None,))[0] == key:      # рамку спрашивают по нескольку раз за одну перерисовку
+            return self._edge_memo[1]
+        self._edge_memo = (key, self._mesh_edge_now())
+        return self._edge_memo[1]
+
+    def _mesh_edge_now(self) -> QPolygonF:
         warp = self._warp()
         pts = mesh_points(self.text_rect, self._style().get("mesh"), self._unit())
         n = 16
@@ -1751,12 +1818,16 @@ class SubtitleItem(QGraphicsItem):
             pts = mesh_points(self.text_rect, self._style().get("mesh"), unit)
             warp = self._warp()
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            for k in range(4):
-                for along in (True, False):
-                    line = QPolygonF([warp.map(mesh_at(pts, n / 24, k / 3) if along else mesh_at(pts, k / 3, n / 24)) for n in range(25)])
-                    painter.setPen(QPen(QColor(0, 0, 0, 140), 3 * unit))
-                    painter.drawPolyline(line)
-                    painter.setPen(QPen(QColor("#6fe3e1"), 1.4 * unit))
+            rect = self.text_rect
+            fine = [rect.left() + rect.width() * n / 24 for n in range(25)], [rect.top() + rect.height() * n / 24 for n in range(25)]
+            rough = [rect.left() + rect.width() * k / 3 for k in range(4)], [rect.top() + rect.height() * k / 3 for k in range(4)]
+            rows = _mesh_grid(pts, rect, fine[0], rough[1])         # четыре линии вдоль
+            cols = _mesh_grid(pts, rect, rough[0], fine[1])         # четыре поперёк
+            lines = [QPolygonF([warp.map(QPointF(x, y)) for x, y in rows[k]]) for k in range(4)] \
+                + [QPolygonF([warp.map(QPointF(x, y)) for x, y in cols[:, k]]) for k in range(4)]
+            for pen in (QPen(QColor(0, 0, 0, 140), 3 * unit), QPen(QColor("#6fe3e1"), 1.4 * unit)):
+                painter.setPen(pen)
+                for line in lines:
                     painter.drawPolyline(line)
             painter.setPen(QPen(QColor("#1b1b20"), 1.5 * unit))
             painter.setBrush(QColor("#6fe3e1"))
