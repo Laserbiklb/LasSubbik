@@ -22,6 +22,7 @@ class OverPatch(QGraphicsItem):
         self.project = project
         self.image: QImage | None = None
         self.box: list | None = None
+        self.cut = None                                     # область, где заплатку закрывают маски и трекеры выше неё
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
 
     def set_patch(self, image, box) -> None:
@@ -39,6 +40,11 @@ class OverPatch(QGraphicsItem):
         w, h = float(self.project.width), float(self.project.height)
         box = self.box
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self.cut is not None:                            # выше стоит маска или трекер: там заплатки не видно
+            from PySide6.QtGui import QPainterPath
+            seen = QPainterPath()
+            seen.addRect(QRectF(-w, -h, w * 3, h * 3))
+            painter.setClipPath(seen.subtracted(self.cut))
         painter.drawImage(QRectF((box[0] - box[2] / 2) * w, (box[1] - box[3] / 2) * h, box[2] * w, box[3] * h), self.image)
 
 

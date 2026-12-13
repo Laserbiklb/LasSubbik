@@ -72,6 +72,7 @@ class DrawLayer(QGraphicsItem):
         self.project = project
         self.active: list[Drawing] = []
         self.selected: str | None = None
+        self.cuts: dict = {}                     # id рисунка → область, где его закрывают маски и трекеры выше
         self.on_select = self.on_press = self.on_edit = self.on_release = None
         self._drag: dict | None = None
         self.setAcceptHoverEvents(True)
@@ -128,7 +129,15 @@ class DrawLayer(QGraphicsItem):
             mark = tuple((s.get("color"), s.get("size"), len(s["points"]), tuple(s["points"][0]), tuple(s["points"][-1]))
                          for s in drawing.strokes if s.get("points"))
             cache = caches.setdefault(drawing.id, PaintCache())
+            cut = self.cuts.get(drawing.id)
+            if cut is not None:                  # над рисунком стоит маска или трекер: в её области его не видно
+                painter.save()
+                seen = QPainterPath()
+                seen.addRect(QRectF(-w, -h, w * 3, h * 3))
+                painter.setClipPath(seen.subtracted(cut))
             cache.draw(painter, "", {"strokes": drawing.strokes}, w, h, extra=mark)
+            if cut is not None:
+                painter.restore()
             if drawing.id == self.selected and drawing.strokes:
                 rect = stroke_bounds(drawing.strokes, w, h)
                 painter.setBrush(Qt.BrushStyle.NoBrush)

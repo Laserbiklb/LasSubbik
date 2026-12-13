@@ -523,9 +523,10 @@ def render(report, project_data: dict, settings: RenderSettings) -> dict:
                 clip = project.top_clip_at(t)
                 # субтитры, картинки, рисунки и водяной знак: (текст, стиль) — по порядку дорожек; маска с заливкой
                 # цветом, поднятая над надписью, рисуется вместе с ними, остальные закрашиваются прямо в кадре
-                subs = project.draw_items(t, settings.burn_subs, "over")
-                lifted = project.masks_over(t)
-                frame_masks = [(m, project.mask_box(m, t)) for m in project.masks_at(t) if m.id not in lifted]
+                # маски с заливкой цветом — всегда вместе с надписями, по порядку дорожек (как в быстром рендере):
+                # маска, размытие или трекер выше по дорожкам закрывают их так же, как надписи
+                subs = project.draw_items(t, settings.burn_subs, True)
+                frame_masks = [(m, project.mask_box(m, t)) for m in project.masks_at(t) if m.fill != "color"]
                 source = None
                 if clip is not None:
                     reader = readers.get(clip.path)

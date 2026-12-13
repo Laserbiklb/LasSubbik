@@ -3271,6 +3271,8 @@ class MainWindow(QMainWindow):
                     pool.append(item)
                 found = self.project.find(mask.id)
                 pool[used].setZValue(self._layer_z(found[0]) if found else 50)
+                # маска, трекер, размытие выше по дорожкам закрывают эту заливку так же, как закрывают надписи
+                pool[used].cut = self._cut_path(found[0], self._mask_time()) if found else None
                 pool[used].set_patch(*patch)
                 pool[used].setVisible(True)
                 used += 1
@@ -3308,6 +3310,17 @@ class MainWindow(QMainWindow):
             if cut is None or old is None or cut != old:
                 item.cut = cut
                 item.update()
+        # рисунки: у каждого — свои закрывающие маски (по его дорожке)
+        cuts = {}
+        for drawing in self.draw_layer.active:
+            found = self.project.find(drawing.id)
+            cut = self._cut_path(found[0], t) if found else None
+            if cut is not None:
+                cuts[drawing.id] = cut
+        if cuts or self.draw_layer.cuts:
+            if set(cuts) != set(self.draw_layer.cuts) or any(cuts[k] != self.draw_layer.cuts.get(k) for k in cuts):
+                self.draw_layer.cuts = cuts
+                self.draw_layer.update()
 
     def _update_masks(self) -> None:
         t = self._mask_time()
