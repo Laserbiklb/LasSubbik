@@ -669,6 +669,25 @@ class MainWindow(QMainWindow):
         middle.addWidget(prev_btn)
         middle.addWidget(self.play_btn)
         middle.addWidget(next_btn)
+        # скорость просмотра: только для просмотра в программе, звук без изменения тона, на готовое видео не влияет
+        self.speed_btn = QPushButton("1×")
+        self.speed_btn.setObjectName("barIcon")
+        self.speed_btn.setFixedHeight(24)
+        self.speed_btn.setMinimumWidth(38)
+        self.speed_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.speed_btn.setToolTip("Скорость просмотра. Тон звука не меняется. На готовое видео не влияет.")
+        speed_menu = QMenu(self.speed_btn)
+        self._speed_actions = {}
+        for rate in self.SPEEDS:
+            act = speed_menu.addAction(self._speed_text(rate))
+            act.setCheckable(True)
+            act.setChecked(rate == 1.0)
+            act.triggered.connect(lambda _c=False, r=rate: self._set_speed(r))
+            self._speed_actions[rate] = act
+        self.speed_btn.setMenu(speed_menu)
+        self.speed_btn.setStyleSheet("QPushButton::menu-indicator { width: 0; image: none; }"
+                                     " QPushButton { color: #b9b9c4; padding: 0 6px; }")
+        middle.addWidget(self.speed_btn)
         # справа — второстепенное: номер кадра, громкость, полный экран
         self.frame_info = QLabel()
         self.frame_info.setObjectName("barInfo")
@@ -923,6 +942,23 @@ class MainWindow(QMainWindow):
             bar.setValue(int(round(level * 100)))
             bar.blockSignals(False)
             self._zoom_label.setText(f"{round(level * 100)} %")
+
+    SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+
+    @staticmethod
+    def _speed_text(rate: float) -> str:
+        return f"{rate:g}×".replace(".", ",")
+
+    def _set_speed(self, rate: float) -> None:
+        """Скорость просмотра в программе (звук без изменения тона). На рендер не влияет."""
+        self.transport.set_rate(rate)
+        self.speed_btn.setText(self._speed_text(rate))
+        for r, act in self._speed_actions.items():
+            act.setChecked(r == rate)
+        # не 1× — подсвечиваем, чтобы не забыть, что смотришь не на обычной скорости
+        color = "#b9b9c4" if rate == 1.0 else "#ffb454"
+        self.speed_btn.setStyleSheet("QPushButton::menu-indicator { width: 0; image: none; }"
+                                     f" QPushButton {{ color: {color}; padding: 0 6px; }}")
 
     def _volume_changed(self, value: int) -> None:
         self.settings.volume = value

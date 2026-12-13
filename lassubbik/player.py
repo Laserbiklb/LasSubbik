@@ -736,6 +736,7 @@ class Transport(QObject):
         # Теперь картинка подстраивается под время, а звук просто идёт вместе с часами.
         self._clock = QElapsedTimer()
         self._clock_base = 0
+        self.rate = 1.0                     # скорость предпросмотра (0,25…2); на готовое видео не влияет
         self._starting = False              # нажали «Пуск», ждём, пока видео реально тронется
         self._start_wait = QElapsedTimer()
         self._fix_clock = QElapsedTimer()   # когда последний раз подтягивали картинку к времени
@@ -786,12 +787,30 @@ class Transport(QObject):
         self._fix_clock.restart()
         self.engine.start(self.t)
 
+    def _now(self) -> int:
+        """Время по часам воспроизведения — с учётом скорости предпросмотра."""
+        return int(self._clock_base + self._clock.elapsed() * self.rate)
+
+    def set_rate(self, rate: float) -> None:
+        """Скорость предпросмотра. Звук идёт с той же скоростью, но его тон не меняется."""
+        rate = max(0.1, min(4.0, float(rate)))
+        if self.playing and not self._starting:
+            self.t = min(self._now(), self.project.duration)
+            self._clock_base = self.t
+            self._clock.restart()
+        self.rate = rate
+        try:
+            self.player.setPlaybackRate(rate)
+        except Exception:  # noqa: BLE001
+            pass
+        self.engine.set_rate(rate)
+
     START_WAIT_MS = 400         # дольше видео не ждём — идём без него, оно догонит
     VIDEO_DRIFT_MS = 220        # картинка отстала или убежала больше — перематываем её к нужному месту
 
     def pause(self) -> None:
         if self.playing and not self._starting:
-            self.t = min(self._clock_base + self._clock.elapsed(), self.project.duration)
+            self.t = min(self._now(), self.project.duration)
         self._starting = False
         self._set_playing(False)
         self._play_timer.stop()
@@ -929,7 +948,7 @@ class Transport(QObject):
         video_t = clip.start + (pos - clip.src_in)
         if abs(video_t - self.t) > self.VIDEO_DRIFT_MS and self._fix_clock.elapsed() > 1500:
             self._fix_clock.restart()                      # не чаще раза в полторы секунды — слабому ноутбуку не дёргаться
-            lead = 80                                       # перемотка сама занимает время — целимся чуть вперёд
+            lead = int(80 * self.rate)                      # перемотка сама занимает время — целимся чуть вперёд
             target = min(clip.end, self.t + lead)
             self.player.setPosition(clip.src_in + (target - clip.start))
 
@@ -940,7 +959,7 @@ class Transport(QObject):
             if self._start_wait.elapsed() < self.START_WAIT_MS:
                 return
             self._begin()
-        t = self._clock_base + self._clock.elapsed()
+        t = self._now()
         if t >= self.project.duration:
             self.t = self.project.duration
             self.pause()

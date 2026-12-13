@@ -181,6 +181,9 @@ class AudioEngine(QObject):
         self.sink: QAudioSink | None = None
         self.io = None
         self.volume = 1.0
+        self.rate = 1.0              # скорость предпросмотра; звук на другой скорости — без изменения тона
+        from .timestretch import Stretcher
+        self.stretch = Stretcher(lambda pos, count: mix(self.project, self.cache, pos, count))
         self.device_id = b""
         self._open_device()
         # Наушники вставили или вынули — Windows переключает звук на другое устройство. Идём за ним:
@@ -245,8 +248,14 @@ class AudioEngine(QObject):
         if self.sink:
             self.sink.setVolume(self.volume)
 
+    def set_rate(self, rate: float) -> None:
+        self.rate = float(rate)
+        if self.playing:
+            self._restart(self.get_time())
+
     def _restart(self, t_ms: int) -> None:
         self.pos = ms_to_samples(t_ms)
+        self.stretch.reset(self.pos)
         self._drift_ticks = 0
         self._started.restart()
         if self.sink and (self.io is None or self._buffered() > 0):   # устройство уже ждёт пустым — не трогаем
@@ -276,20 +285,28 @@ class AudioEngine(QObject):
             return
         # Звук никогда не отматывается назад — именно это давало повтор начала после «Пуска».
         # Если он отстал от часов (звуковое устройство задумалось), пропускаем кусок вперёд.
+        stretched = abs(self.rate - 1.0) > 1e-3
+        if stretched:                    # на другой скорости: где в звуке таймлайна сейчас то, что слышно
+            self.pos = int(self.stretch.pos - (self.stretch.queued() + self._buffered()) * self.rate)
         if self._started.elapsed() > self.GRACE_MS:
-            heard = self.pos - self._buffered()
+            heard = self.pos - (0 if stretched else self._buffered())
             behind_ms = (ms_to_samples(self.get_time()) - heard) * 1000.0 / RATE
             if behind_ms > self.DRIFT_MS:
                 self._drift_ticks += 1
                 if self._drift_ticks >= 3:
                     self.pos += ms_to_samples(behind_ms)
+                    if stretched:
+                        self.stretch.reset(self.pos)
                     self._drift_ticks = 0
             else:
                 self._drift_ticks = 0
         count = min(self.sink.bytesFree() // FRAME_BYTES, RATE // 10)
         if count > 0:
-            self.io.write(mix(self.project, self.cache, self.pos, count).tobytes())
-            self.pos += count
+            if stretched:
+                self.io.write(self.stretch.read(count, self.rate).tobytes())
+            else:
+                self.io.write(mix(self.project, self.cache, self.pos, count).tobytes())
+                self.pos += count
 
     def scrub(self, t_ms: int) -> None:
         """Короткий отрывок звука в месте, куда перемотали (как в Premiere)."""
