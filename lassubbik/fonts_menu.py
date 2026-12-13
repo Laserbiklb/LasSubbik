@@ -31,9 +31,9 @@ from .widgets import plural
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SAMPLE = "Съешь ещё этих мягких булок 123"
 MIME = "application/x-lassubbik-fonts"
-ROW = 38                         # высота строки шрифта
-STAR_W = 30
-NAME_X, NAME_W = 32, 132
+ROW = 46                         # высота строки шрифта
+STAR_W = 34
+NAME_X, NAME_W = 38, 152
 RECENT_MAX = 30
 ACCENT = "#3d62a8"
 MUTED = "#9a9aa8"
@@ -290,8 +290,8 @@ def link_text(entry: dict, busy: bool) -> str:
 
 def link_rect(row: QRect, text: str, base: QFont) -> QRect:
     """Где в строке нескачанного шрифта стоит ссылка «скачать»: ширина — по надписи, чтобы та влезала целиком."""
-    width = QFontMetrics(_ui_font(base, 11.5, 500)).horizontalAdvance(text) + 12 + 5 + 14
-    return QRect(row.right() - 6 - width, row.center().y() - 12, width, 24)
+    width = QFontMetrics(_ui_font(base, 12.5, 500)).horizontalAdvance(text) + 13 + 6 + 16
+    return QRect(row.right() - 8 - width, row.center().y() - 13, width, 26)
 
 
 class _Toggle(QAbstractButton):
@@ -306,10 +306,10 @@ class _Toggle(QAbstractButton):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
     def _font(self) -> QFont:
-        return _ui_font(self.font(), 12)
+        return _ui_font(self.font(), 13)
 
     def sizeHint(self) -> QSize:
-        return QSize(26 + 7 + QFontMetrics(self._font()).horizontalAdvance(self.text()) + 4, 22)
+        return QSize(30 + 8 + QFontMetrics(self._font()).horizontalAdvance(self.text()) + 4, 24)
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -318,15 +318,15 @@ class _Toggle(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         on = self.isChecked()
-        r = QRectF(0, (self.height() - 15) / 2, 26, 15)
+        r = QRectF(0, (self.height() - 18) / 2, 30, 18)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(ACCENT if on else "#3a3a44"))
-        p.drawRoundedRect(r, 7.5, 7.5)
+        p.drawRoundedRect(r, 9, 9)
         p.setBrush(QColor("#ffffff" if on else "#b9b9c4"))
-        p.drawEllipse(QRectF(r.left() + (13 if on else 2), r.top() + 2, 11, 11))
+        p.drawEllipse(QRectF(r.left() + (14 if on else 2), r.top() + 2, 14, 14))
         p.setFont(self._font())
         p.setPen(QColor("#d3d3dc"))
-        p.drawText(QRect(33, 0, self.width() - 33, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        p.drawText(QRect(38, 0, self.width() - 38, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
         p.end()
 
 
@@ -393,7 +393,7 @@ class _Row(QStyledItemDelegate):
         self.samples: dict = {}
 
     def sizeHint(self, _option, index) -> QSize:
-        return QSize(200, 26 if index.data(Qt.ItemDataRole.UserRole) is None else ROW)
+        return QSize(200, 30 if index.data(Qt.ItemDataRole.UserRole) is None else ROW)
 
     def _sample(self, family: str, text: str, width: int, height: int, dpr: float) -> QPixmap:
         key = (family, text, width, height, dpr)
@@ -405,7 +405,7 @@ class _Row(QStyledItemDelegate):
             pix.setDevicePixelRatio(dpr)
             pix.fill(Qt.GlobalColor.transparent)
             font = QFont(family)
-            font.setPixelSize(19)
+            font.setPixelSize(22)
             font.setStyleStrategy(QFont.StyleStrategy.NoFontMerging)    # нет буквы в шрифте — видно, что её нет
             p = QPainter(pix)
             p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
@@ -426,8 +426,8 @@ class _Row(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if entry is None:                        # подзаголовок группы
             painter.setPen(QColor(MUTED))
-            painter.setFont(_ui_font(option.font, 10, 600, 0.9))
-            painter.drawText(r.adjusted(8, 6, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, index.data())
+            painter.setFont(_ui_font(option.font, 10.5, 600, 0.9))
+            painter.drawText(r.adjusted(10, 7, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, index.data())
             painter.restore()
             return
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
@@ -436,20 +436,20 @@ class _Row(QStyledItemDelegate):
         if selected:
             painter.setPen(QPen(QColor(ACCENT), 1))
             painter.setBrush(QColor("#1d2740"))
-            painter.drawRoundedRect(card, 7, 7)
+            painter.drawRoundedRect(card, 8, 8)
         elif hover:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#1b1b22"))
-            painter.drawRoundedRect(card, 7, 7)
+            painter.drawRoundedRect(card, 8, 8)
         family = entry["family"]
         ready = entry["installed"]
         fav = family in self.dialog.settings.font_favorites
-        spot = QRectF(r.left() + 9, r.center().y() - 6.5, 14, 14)
+        spot = QRectF(r.left() + 11, r.center().y() - 7.5, 16, 16)
         if fav:
             draw_icon(painter, "star", spot, "#ffcf4a", True)
         elif hover or selected:
             draw_icon(painter, "star", spot, "#6c6c7a")
-        painter.setFont(_ui_font(option.font, 12.5, 500))
+        painter.setFont(_ui_font(option.font, 13, 500))
         painter.setPen(QColor("#f4f4f7") if ready else QColor("#c9c9d4"))
         painter.drawText(QRect(r.left() + NAME_X, r.top(), NAME_W, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                          QFontMetrics(painter.font()).elidedText(family, Qt.TextElideMode.ElideRight, NAME_W - 6))
@@ -468,19 +468,19 @@ class _Row(QStyledItemDelegate):
             painter.setClipRect(box)
             painter.setOpacity(0.7)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            k = 0.78                             # картинка каталога нарисована крупнее строки — уменьшаем под неё
+            k = 0.9                              # картинка каталога нарисована крупнее строки — уменьшаем под неё
             painter.drawPixmap(QRectF(box.left(), box.center().y() - ROW_H * k / 2 + 1, ROW_W * k, ROW_H * k), self.sheet,
                                QRectF(0, entry["row"] * ROW_H, ROW_W, ROW_H))
             painter.setOpacity(1.0)
             painter.setClipping(False)
         if link is not None:
             busy = family in self.dialog.loading
-            painter.setFont(_ui_font(option.font, 11.5, 500))
+            painter.setFont(_ui_font(option.font, 12.5, 500))
             painter.setPen(QColor("#a9c4ff"))
-            x = link.left() + 7
+            x = link.left() + 8
             if not busy:
-                draw_icon(painter, "down", QRectF(x, link.center().y() - 5.5, 12, 12), "#a9c4ff")
-            painter.drawText(QRect(x + 17, link.top(), link.width() - 24, link.height()),
+                draw_icon(painter, "down", QRectF(x, link.center().y() - 6, 13, 13), "#a9c4ff")
+            painter.drawText(QRect(x + 19, link.top(), link.width() - 27, link.height()),
                              Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
         painter.restore()
 
@@ -560,7 +560,7 @@ class _SectionRow(QStyledItemDelegate):
     """Раздел слева: значок или цветная точка, название, справа — сколько в нём шрифтов."""
 
     def sizeHint(self, _option, index) -> QSize:
-        return QSize(100, 34 if index.data(KEY) is None else 28)
+        return QSize(100, 38 if index.data(KEY) is None else 32)
 
     def paint(self, painter: QPainter, option, index) -> None:
         r = option.rect
@@ -569,10 +569,10 @@ class _SectionRow(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if key is None:                          # заголовок группы; у «Моих категорий» справа «+»
             painter.setPen(QColor(MUTED))
-            painter.setFont(_ui_font(option.font, 10, 600, 0.9))
-            painter.drawText(r.adjusted(8, 10, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, index.data())
+            painter.setFont(_ui_font(option.font, 10.5, 600, 0.9))
+            painter.drawText(r.adjusted(9, 12, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, index.data())
             if index.data(ICON) == "plus":
-                draw_icon(painter, "plus", QRectF(r.right() - 19, r.top() + 15, 13, 13), "#b4b4c0")
+                draw_icon(painter, "plus", QRectF(r.right() - 21, r.top() + 17, 14, 14), "#b4b4c0")
             painter.restore()
             return
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
@@ -581,22 +581,22 @@ class _SectionRow(QStyledItemDelegate):
         if selected or hover:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#24324f" if selected else "#1b1b22"))
-            painter.drawRoundedRect(card, 6, 6)
+            painter.drawRoundedRect(card, 7, 7)
         text = QColor("#ffffff" if selected else "#d3d3dc")
         icon = index.data(ICON) or ""
-        spot = QRectF(r.left() + 8, r.center().y() - 7, 15, 15)
+        spot = QRectF(r.left() + 9, r.center().y() - 8, 16, 16)
         if icon.startswith("#"):
             draw_icon(painter, "dot", spot, icon)
         elif icon:
             draw_icon(painter, icon, spot, text)
         count = str(index.data(COUNT))
-        painter.setFont(_ui_font(option.font, 11.5))
+        painter.setFont(_ui_font(option.font, 12))
         painter.setPen(QColor("#c5d6ff" if selected else MUTED))
         painter.drawText(r.adjusted(0, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, count)
-        painter.setFont(_ui_font(option.font, 12.5, 600 if selected else 400))
+        painter.setFont(_ui_font(option.font, 13, 600 if selected else 400))
         painter.setPen(text)
-        room = r.width() - 31 - 14 - QFontMetrics(_ui_font(option.font, 11.5)).horizontalAdvance(count)
-        painter.drawText(QRect(r.left() + 31, r.top(), max(10, room), r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+        room = r.width() - 34 - 14 - QFontMetrics(_ui_font(option.font, 12)).horizontalAdvance(count)
+        painter.drawText(QRect(r.left() + 34, r.top(), max(10, room), r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                          QFontMetrics(painter.font()).elidedText(index.data(), Qt.TextElideMode.ElideRight, max(10, room)))
         painter.restore()
 
@@ -652,7 +652,7 @@ class _Preview(QWidget):
 
     def __init__(self, sheet: QPixmap) -> None:
         super().__init__()
-        self.setFixedHeight(124)
+        self.setFixedHeight(158)
         self.sheet = sheet
         self.entry: dict | None = None
         self.text = DEFAULT_SAMPLE
@@ -669,7 +669,7 @@ class _Preview(QWidget):
         p.setPen(QPen(QColor("#24242c"), 1))
         p.setBrush(QColor("#0c0c0f"))
         p.drawRoundedRect(r, 8, 8)
-        inner = self.rect().adjusted(12, 10, -12, -10)
+        inner = self.rect().adjusted(14, 12, -14, -12)
         entry = self.entry
         if entry is None:
             p.setPen(QColor(MUTED))
@@ -677,13 +677,13 @@ class _Preview(QWidget):
         elif entry["installed"]:
             font = QFont(entry["family"])
             font.setStyleStrategy(QFont.StyleStrategy.NoFontMerging)
-            font.setPixelSize(21)
+            font.setPixelSize(25)
             p.setFont(font)
             p.setPen(QColor("#ffffff"))
-            p.setClipRect(inner.adjusted(0, 0, 0, -20))
-            p.drawText(inner.adjusted(0, 0, 0, -20), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, self.text)
+            p.setClipRect(inner.adjusted(0, 0, 0, -22))
+            p.drawText(inner.adjusted(0, 0, 0, -22), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, self.text)
             p.setClipRect(inner)
-            font.setPixelSize(12)
+            font.setPixelSize(13)
             p.setFont(font)
             p.setPen(QColor(MUTED))
             p.drawText(inner, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextSingleLine, "АаБбВв AaBb 0123456789")
@@ -692,7 +692,7 @@ class _Preview(QWidget):
                 p.setClipRect(inner)                 # образец из заранее нарисованной картинки каталога, в полный размер
                 p.drawPixmap(inner.left(), inner.top() + 2, self.sheet, 0, entry["row"] * ROW_H, ROW_W, ROW_H)
             p.setClipRect(self.rect())
-            p.setFont(_ui_font(self.font(), 11.5))
+            p.setFont(_ui_font(self.font(), 12))
             p.setPen(QColor(MUTED))
             p.drawText(inner, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
                        "Шрифт из каталога, ещё не скачан")
@@ -707,44 +707,44 @@ QDialog#fontsDialog { background: #15151a; }
 #fmAside QWidget#fmFlow, #fmBar QWidget#fmFlow { background: transparent; }
 #fmBar { border-bottom: 1px solid #24242c; }
 #fmFoot { border-top: 1px solid #24242c; }
-#fmField { background: #1b1b21; border: 1px solid #2e2e38; border-radius: 7px; }
-#fmField QLineEdit { background: transparent; border: none; padding: 0; color: #f4f4f7; font-size: 12.5px; }
-#fmField QLabel { color: #9a9aa8; font-size: 11.5px; }
+#fmField { background: #1b1b21; border: 1px solid #2e2e38; border-radius: 8px; }
+#fmField QLineEdit { background: transparent; border: none; padding: 0; color: #f4f4f7; font-size: 13px; }
+#fmField QLabel { color: #9a9aa8; font-size: 12px; }
 QListWidget#fmList { background: transparent; border: none; outline: none; }
 QListWidget#fmList::item { padding: 0; border: none; background: transparent; }
 QListWidget#fmList::item:selected { background: transparent; }
-QPushButton#fmChip { min-height: 22px; max-height: 22px; padding: 0 9px; border-radius: 12px; border: 1px solid #2e2e38;
-    background: transparent; color: #d3d3dc; font-size: 11.5px; font-weight: 400; }
+QPushButton#fmChip { min-height: 25px; max-height: 25px; padding: 0 11px; border-radius: 13px; border: 1px solid #2e2e38;
+    background: transparent; color: #d3d3dc; font-size: 12px; font-weight: 400; }
 QPushButton#fmChip:hover { border-color: #4a4a57; }
 QPushButton#fmChip:checked { background: #3d62a8; border-color: #3d62a8; color: #ffffff; font-weight: 600; }
-QPushButton#fmText { min-height: 24px; max-height: 24px; padding: 0 6px; border: none; border-radius: 6px; background: transparent;
-    color: #a9c4ff; font-size: 12px; font-weight: 400; text-align: left; }
+QPushButton#fmText { min-height: 26px; max-height: 26px; padding: 0 7px; border: none; border-radius: 6px; background: transparent;
+    color: #a9c4ff; font-size: 12.5px; font-weight: 400; text-align: left; }
 QPushButton#fmText:hover { background: #1b1b22; color: #c5d6ff; }
 QPushButton#fmText:disabled { color: #6c6c7a; }
-QPushButton#fmTag { min-height: 22px; max-height: 22px; padding: 0 7px; border-radius: 11px; border: none; background: #1f1f27; color: #f4f4f7; font-size: 11.5px; font-weight: 400; }
+QPushButton#fmTag { min-height: 24px; max-height: 24px; padding: 0 8px; border-radius: 12px; border: none; background: #1f1f27; color: #f4f4f7; font-size: 12px; font-weight: 400; }
 QPushButton#fmTag:hover { background: #3a2226; color: #ffb0b0; }
-QPushButton#fmStar { min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; padding: 0; border-radius: 6px; border: none; background: transparent; }
+QPushButton#fmStar { min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; border-radius: 6px; border: none; background: transparent; }
 QPushButton#fmStar:hover { background: #1f1f27; }
-QPushButton#fmBtn, QPushButton#primaryButton[fm="true"] { min-height: 26px; max-height: 26px; border-radius: 7px; font-size: 12.5px; padding: 0 12px; }
+QPushButton#fmBtn, QPushButton#primaryButton[fm="true"] { min-height: 30px; max-height: 30px; border-radius: 8px; font-size: 13px; padding: 0 14px; }
 QPushButton#fmBtn { border: 1px solid #2e2e38; background: transparent; color: #d3d3dc; font-weight: 400; }
 QPushButton#fmBtn:hover { border-color: #4a4a57; color: #ffffff; }
-#fmName { color: #ffffff; font-size: 14.5px; font-weight: 600; }
-#fmMeta { color: #9a9aa8; font-size: 11.5px; }
-#fmGood { background: #16281f; color: #8fe0ac; border-radius: 10px; padding: 3px 7px; font-size: 11px; font-weight: 500; }
-#fmBad { background: #2a1d1f; color: #ffb0b0; border-radius: 10px; padding: 3px 7px; font-size: 11px; font-weight: 500; }
-#fmPlain { background: #1f1f27; color: #d3d3dc; border-radius: 10px; padding: 3px 7px; font-size: 11px; }
-#fmEmpty { color: #9a9aa8; font-size: 12.5px; }
+#fmName { color: #ffffff; font-size: 16px; font-weight: 600; }
+#fmMeta { color: #9a9aa8; font-size: 12px; }
+#fmGood { background: #16281f; color: #8fe0ac; border-radius: 11px; padding: 4px 8px; font-size: 11.5px; font-weight: 500; }
+#fmBad { background: #2a1d1f; color: #ffb0b0; border-radius: 11px; padding: 4px 8px; font-size: 11.5px; font-weight: 500; }
+#fmPlain { background: #1f1f27; color: #d3d3dc; border-radius: 11px; padding: 4px 8px; font-size: 11.5px; }
+#fmEmpty { color: #9a9aa8; font-size: 13px; }
 """
 
 
 def fit_size(widget) -> QSize:
-    """Размер окна под экран: около половины его ширины и шести десятых высоты, в разумных пределах."""
+    """Размер окна под экран: около 0,58 его ширины и 0,7 высоты, в разумных пределах."""
     screen = (widget.screen() if widget is not None else None) or QGuiApplication.primaryScreen()
     if screen is None:
-        return QSize(900, 580)
+        return QSize(1060, 680)
     area = screen.availableGeometry()
-    width = max(820, min(1500, int(area.width() * 0.5)))
-    height = max(500, min(1000, int(area.height() * 0.62)))
+    width = max(940, min(1700, int(area.width() * 0.58)))
+    height = max(580, min(1150, int(area.height() * 0.7)))
     return QSize(min(width, area.width() - 60), min(height, area.height() - 80))
 
 
@@ -760,7 +760,7 @@ class FontsDialog(QDialog):
         self.setObjectName("fontsDialog")
         self.setWindowTitle("Шрифты")
         self.resize(fit_size(parent))            # под экран: на большом мониторе окно крупнее, на маленьком — меньше
-        self.setMinimumSize(760, 440)
+        self.setMinimumSize(860, 500)
         self.setStyleSheet(STYLE)
         self.settings, self.library = settings, library
         self.on_try, self.download = on_try, download
@@ -782,17 +782,17 @@ class FontsDialog(QDialog):
         head = QWidget()
         head.setObjectName("fmHead")
         head.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        head.setFixedHeight(44)
+        head.setFixedHeight(52)
         top = QHBoxLayout(head)
-        top.setContentsMargins(10, 0, 12, 0)
-        top.setSpacing(8)
+        top.setContentsMargins(12, 0, 14, 0)
+        top.setSpacing(10)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск по названию")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._fill())
         self.search.installEventFilter(self)
         glass = QLabel()
-        glass.setPixmap(icon_pixmap("search", MUTED, 14))
+        glass.setPixmap(icon_pixmap("search", MUTED, 15))
         self.search.setToolTip("Поиск по названию шрифта (Ctrl+F)")
         top.addWidget(self._field(glass, self.search), 1)
         self.sample = QLineEdit(sample.strip().splitlines()[0][:80] if sample.strip() else "")
@@ -801,8 +801,8 @@ class FontsDialog(QDialog):
         self.sample.setToolTip("Текст образца: каждая строка списка показывает его своим шрифтом")
         self.sample.textChanged.connect(self._sample_changed)
         box = self._field(QLabel("Образец"), self.sample)
-        box.setMinimumWidth(200)
-        box.setMaximumWidth(320)
+        box.setMinimumWidth(220)
+        box.setMaximumWidth(360)
         top.addWidget(box, 1)
         self.cyr = _Toggle("Русские буквы", bool(settings.font_cyr))
         self.cyr.setToolTip("Показывать только шрифты, в которых есть русские буквы")
@@ -821,9 +821,9 @@ class FontsDialog(QDialog):
         nav = QWidget()
         nav.setObjectName("fmNav")
         nav.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        nav.setFixedWidth(184)
+        nav.setFixedWidth(206)
         col = QVBoxLayout(nav)
-        col.setContentsMargins(6, 8, 6, 8)
+        col.setContentsMargins(8, 10, 8, 10)
         col.setSpacing(4)
         self.sections = _Sections()
         self.sections.currentItemChanged.connect(self._section_changed)
@@ -850,10 +850,10 @@ class FontsDialog(QDialog):
         bar.setObjectName("fmBar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         holder = QVBoxLayout(bar)
-        holder.setContentsMargins(10, 7, 10, 7)
+        holder.setContentsMargins(12, 9, 12, 9)
         strip = QWidget()                        # чипы переносятся на вторую строку, если окно узкое, — не обрезаются
         strip.setObjectName("fmFlow")
-        chips = _Flow(5)
+        chips = _Flow(6)
         strip.setLayout(chips)
         policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         policy.setHeightForWidth(True)
@@ -892,13 +892,13 @@ class FontsDialog(QDialog):
         self.empty.setObjectName("fmEmpty")
         self.empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         wrap = QVBoxLayout()
-        wrap.setContentsMargins(6, 2, 2, 2)
+        wrap.setContentsMargins(8, 4, 3, 4)
         wrap.addWidget(self.list)
         mid.addLayout(wrap, 1)
         self.foot = QWidget()                    # раздел каталога: скачать всё, чего ещё нет
         self.foot.setObjectName("fmFoot")
         self.foot.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.foot.setFixedHeight(34)
+        self.foot.setFixedHeight(40)
         foot = QHBoxLayout(self.foot)
         foot.setContentsMargins(12, 0, 8, 0)
         self.foot_note = QLabel()
@@ -917,10 +917,10 @@ class FontsDialog(QDialog):
         aside = QWidget()
         aside.setObjectName("fmAside")
         aside.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        aside.setFixedWidth(230)
+        aside.setFixedWidth(264)
         side = QVBoxLayout(aside)
-        side.setContentsMargins(10, 10, 10, 10)
-        side.setSpacing(8)
+        side.setContentsMargins(13, 13, 13, 13)
+        side.setSpacing(10)
         self.preview = _Preview(self.list.itemDelegate().sheet)
         side.addWidget(self.preview)
         title = QHBoxLayout()
@@ -994,9 +994,9 @@ class FontsDialog(QDialog):
     def _field(*widgets) -> QFrame:
         box = QFrame()
         box.setObjectName("fmField")
-        box.setFixedHeight(28)
+        box.setFixedHeight(32)
         row = QHBoxLayout(box)
-        row.setContentsMargins(9, 0, 5, 0)
+        row.setContentsMargins(10, 0, 6, 0)
         row.setSpacing(7)
         for w in widgets:
             row.addWidget(w, 1 if isinstance(w, QLineEdit) else 0)
@@ -1357,7 +1357,7 @@ class FontsDialog(QDialog):
             self.meta_label.setText("")
             return
         family = entry["family"]
-        self.name.setText(QFontMetrics(_ui_font(self.name.font(), 14.5, 600)).elidedText(family, Qt.TextElideMode.ElideRight, 172))
+        self.name.setText(QFontMetrics(_ui_font(self.name.font(), 16, 600)).elidedText(family, Qt.TextElideMode.ElideRight, 196))
         self.name.setToolTip(family)
         kind = fonts_info.KINDS.get(self.kind_of(entry), "Прочие")
         parts = [kind]
@@ -1367,7 +1367,7 @@ class FontsDialog(QDialog):
             parts.append(f"выбрано: {len(names)}")
         self.meta_label.setText(" · ".join(parts))
         fav = family in self.settings.font_favorites
-        self.star.setIcon(QIcon(icon_pixmap("star", "#ffcf4a" if fav else "#d3d3dc", 16, fav)))
+        self.star.setIcon(QIcon(icon_pixmap("star", "#ffcf4a" if fav else "#d3d3dc", 17, fav)))
         self.star.setToolTip("Убрать из избранного" if fav else "В избранное")
 
         def badge(text: str, style: str) -> None:
@@ -1385,7 +1385,7 @@ class FontsDialog(QDialog):
             badge("Новый", "fmPlain")
         for category, have in self.settings.font_categories.items():
             if family in have:
-                tag = QPushButton(" " + QFontMetrics(_ui_font(self.font(), 11.5)).elidedText(category, Qt.TextElideMode.ElideRight, 130) + "  ✕")
+                tag = QPushButton(" " + QFontMetrics(_ui_font(self.font(), 12)).elidedText(category, Qt.TextElideMode.ElideRight, 150) + "  ✕")
                 tag.setObjectName("fmTag")
                 tag.setIcon(QIcon(icon_pixmap("dot", self._color(category), 12)))
                 tag.setCursor(Qt.CursorShape.PointingHandCursor)
