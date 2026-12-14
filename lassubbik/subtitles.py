@@ -78,11 +78,28 @@ def _wrap_rows(words: list, width_of, max_width: float, last_char) -> list[list]
     return rows
 
 
+def _break_word(units: list, width_of, max_width: float) -> list[list]:
+    """Слово шире строки (длинное слово без пробелов) делится по буквам на куски, каждый — не шире строки.
+    units — буквы слова (как удобно вызывающему), width_of(буквы) — ширина куска."""
+    pieces: list[list] = [[]]
+    for unit in units:
+        if pieces[-1] and width_of(pieces[-1] + [unit]) > max_width:
+            pieces.append([])
+        pieces[-1].append(unit)
+    return [p for p in pieces if p]
+
+
 def wrap_text(text: str, fm: QFontMetricsF, max_width: float) -> list[str]:
-    """Перенос обычного текста по словам (см. _wrap_rows)."""
+    """Перенос обычного текста по словам (см. _wrap_rows). Слово шире строки переносится по буквам."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
-        words = paragraph.split()
+        words = []
+        for word in paragraph.split():
+            if len(word) > 1 and fm.horizontalAdvance(word) > max_width > 0:
+                words += ["".join(p) for p in _break_word(list(word), lambda cs: fm.horizontalAdvance("".join(cs)),
+                                                           max_width)]
+            else:
+                words.append(word)
         if not words:
             continue
         rows = _wrap_rows(words, lambda ws: fm.horizontalAdvance(" ".join(ws)), max_width, lambda w: w[-1])
@@ -197,6 +214,21 @@ def wrap_rich(text: str, font: QFont, max_width: float) -> list[list[tuple[str, 
             words.append(current)
         if not words:
             continue
+        split: list[list[tuple[str, dict]]] = []
+        for word in words:                       # слово шире строки — по буквам, каждая со своим оформлением
+            if max_width > 0 and sum(len(c) for c, _f in word) > 1 and width_of([word]) > max_width:
+                letters = [(ch, f) for c, f in word for ch in c]
+                for piece in _break_word(letters, lambda ls: width_of([ls]), max_width):
+                    merged: list[list] = []
+                    for ch, f in piece:
+                        if merged and merged[-1][1] == f:
+                            merged[-1][0] += ch
+                        else:
+                            merged.append([ch, f])
+                    split.append([(c, f) for c, f in merged])
+            else:
+                split.append(word)
+        words = split
         rows = _wrap_rows(words, width_of, max_width, lambda w: w[-1][0][-1])
         lines += [line_of(r) for r in rows]
     return lines
