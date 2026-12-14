@@ -305,8 +305,8 @@ class Timeline(QWidget):
 
     def _update_line(self, x: float | None) -> None:
         """Перерисовать только полоску вокруг вертикальной линии (курсор времени, линия под мышью), а не весь таймлайн."""
-        if x is not None:
-            self.update(int(x) - 9, 0, 18, self.height())
+        if x is not None:                       # с запасом: при дробном масштабе экрана края полоски округляются
+            self.update(int(math.floor(x)) - 11, 0, 23, self.height())
 
     def set_playhead(self, t: int, follow: bool = False) -> None:
         was, scroll = self.x_of(self.playhead), self.scroll
@@ -1858,7 +1858,9 @@ class Timeline(QWidget):
         fresh = key != getattr(self, "_base_for", None) or getattr(self, "_base", None) is None
         if fresh:
             self._notice_clips()
-            pixmap = QPixmap(max(1, int(w * ratio)), max(1, int(h * ratio)))
+            # размер — с округлением вверх: при масштабе Windows 125 % или 150 % int() отрезал последнюю строку
+            # и столбец точек, картинка не накрывала край таймлайна, и там оставались следы линии курсора
+            pixmap = QPixmap(max(1, math.ceil(w * ratio)), max(1, math.ceil(h * ratio)))
             pixmap.setDevicePixelRatio(ratio)
             painter = QPainter(pixmap)
             painter.setFont(self.font())
@@ -1884,6 +1886,7 @@ class Timeline(QWidget):
         if fresh and event is not None and event.rect() != self.rect():
             self.update()                        # картинка обновилась, а просили перерисовать полоску — покажем всю
         p = QPainter(self)
+        p.fillRect(event.rect() if event is not None else self.rect(), C_BG)     # под картинкой — фон: ничего старого не остаётся
         p.drawPixmap(0, 0, self._static)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setClipRect(HEADER_W, 0, w - HEADER_W, h)
