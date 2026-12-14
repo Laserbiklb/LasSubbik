@@ -696,6 +696,41 @@ def has_mesh(style: dict) -> bool:
     return meshwarp.bent(style.get("mesh"))
 
 
+SHARP_MAX = 6.0          # во сколько раз крупнее экрана можно готовить картинку надписи (дальше — предел по точкам)
+
+
+def magnification(style: dict, bounds: QRectF, scale: float) -> float:
+    """Во сколько раз деформация, перспектива и растяжение букв увеличивают надпись в самом растянутом месте.
+    Надпись рисуется ровной в картинку и потом тянется — картинку нужно готовить во столько же раз крупнее,
+    иначе буквы мылятся. Раньше учитывались только стороны рамки и не больше чем вдвое: при «Высоте букв» 300 %
+    или сильно вытянутой сетке картинка растягивалась втрое и больше — особенно заметно на пиксельных шрифтах."""
+    if bounds.width() < 1 or bounds.height() < 1:
+        return 1.0
+    n = 9
+    xs = [bounds.left() + bounds.width() * i / (n - 1) for i in range(n)]
+    ys = [bounds.top() + bounds.height() * j / (n - 1) for j in range(n)]
+    if has_mesh(style):
+        grid = _mesh_grid(mesh_geom(bounds, style["mesh"], scale), bounds, xs, ys)     # (n, n, 2)
+    else:
+        grid = np.array([[[x, y] for x in xs] for y in ys], dtype=np.float64)
+    sx, sy = _stretch(style)
+    k = float(style.get("_scale", 1) or 1)
+    chain = QTransform().scale(sx * k, sy * k)
+    warp = warp_transform(bounds, style.get("warp"), scale)
+    if warp is not None:
+        chain = warp * chain
+    m = np.array([[chain.m11(), chain.m12(), chain.m13()], [chain.m21(), chain.m22(), chain.m23()],
+                  [chain.m31(), chain.m32(), chain.m33()]])
+    flat = np.concatenate([grid.reshape(-1, 2), np.ones((n * n, 1))], axis=1) @ m
+    w = np.where(np.abs(flat[:, 2:3]) < 1e-9, 1e-9, flat[:, 2:3])
+    pts = (flat[:, :2] / w).reshape(n, n, 2)
+    dx, dy = bounds.width() / (n - 1), bounds.height() / (n - 1)
+    along_x = np.hypot(*np.moveaxis(pts[:, 1:] - pts[:, :-1], -1, 0)).max() / dx
+    along_y = np.hypot(*np.moveaxis(pts[1:, :] - pts[:-1, :], -1, 0)).max() / dy
+    grown = float(max(along_x, along_y, 1.0))
+    return grown if math.isfinite(grown) else 1.0
+
+
 class MeshGeom:
     """Сетка деформации на месте: границы кусков (us, vs) и места всех точек сетки в координатах кадра."""
     __slots__ = ("us", "vs", "points", "rect")
@@ -880,7 +915,9 @@ def _draw_mesh_subtitle(p: QPainter, text: str, style: dict, width: float, heigh
     scale = height / REF_HEIGHT
     device = p.device()
     zoom = abs(p.deviceTransform().m11()) * (device.devicePixelRatioF() if device is not None else 1.0)
-    sharp = round(max(0.1, min(2.0, zoom * 1.3)), 3)
+    placed0 = _layout(text, flat, width, height)
+    grown = magnification(style, placed0[-1], scale) if placed0 is not None else 1.0
+    sharp = round(max(0.1, min(SHARP_MAX, zoom * 1.3 * grown)), 3)
     # Ровная картинка надписи запоминается: когда деформация идёт по ключам, от кадра к кадру меняется только
     # сетка, а буквы с обводкой и тенью те же — рисовать их заново на каждом кадре рендера незачем.
     key = (text, repr(sorted((k, repr(v)) for k, v in flat.items() if k not in PaintCache.PLACE)), width, height, sharp)
@@ -1150,13 +1187,16 @@ class PaintCache:
         post = post_transform(style)
         chain = (warp or QTransform()) * turn * (post or QTransform())
         corners = [bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()]
-        grown = 1.0
-        for a, b in zip(corners, corners[1:] + corners[:1]):
-            was = math.hypot(b.x() - a.x(), b.y() - a.y())
-            ma, mb = chain.map(a), chain.map(b)
-            if was > 1:
-                grown = max(grown, math.hypot(mb.x() - ma.x(), mb.y() - ma.y()) / was)
-        need = max(0.05, min(2.0, zoom * min(grown, 2.0)))       # крупнее вдвое не готовим: это предпросмотр, а картинка была бы огромной
+        grown = magnification(style, bounds, scale)
+        if post is not None:                     # перспектива трекера — по сторонам рамки
+            for a, b in zip(corners, corners[1:] + corners[:1]):
+                was = math.hypot(b.x() - a.x(), b.y() - a.y())
+                ma, mb = chain.map(a), chain.map(b)
+                if was > 1:
+                    grown = max(grown, math.hypot(mb.x() - ma.x(), mb.y() - ma.y()) / was)
+        # картинка — во столько раз крупнее экрана, во сколько надпись растянута (не больше SHARP_MAX и предела
+        # по точкам ниже): раньше не больше чем вдвое, и при сильном растяжении буквы мылились
+        need = max(0.05, min(SHARP_MAX, zoom * grown))
         look = repr(sorted((k, v) for k, v in flat.items() if k not in self.PLACE))
         key = ("warped", text, look, width, height)
         entry = self.items.pop(key, None)
@@ -1171,7 +1211,7 @@ class PaintCache:
         if entry is not None and (entry[2] != zoom if level else not (need * 0.78 <= entry[2] <= need * 2.2)):
             entry = None
         if entry is None:
-            sharp = zoom if level else round(min(2.0, need * 1.15), 3)   # с запасом — чтобы не перерисовывать сразу же
+            sharp = zoom if level else round(min(SHARP_MAX, need * 1.15), 3)   # с запасом — чтобы не перерисовывать сразу же
             ink = ink_rect(text, flat, width, height)
             if ink is None:
                 return QRectF()
