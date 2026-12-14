@@ -814,6 +814,141 @@ def _mesh_grid(geom: MeshGeom, bounds: QRectF, xs, ys):
 MESH_TOLERANCE = 3.0             # насколько клетка может быть не параллелограммом, в точках экрана
 
 
+_EXACT_MAPS: dict = {}
+
+
+def _mesh_forward(geom: MeshGeom, bounds: QRectF, t: QTransform, sx: np.ndarray, sy: np.ndarray):
+    """Куда в точках устройства попадают места картинки (sx, sy) — через сетку и всё, что стоит после неё."""
+    bw, bh = bounds.width(), bounds.height()
+    u = (sx - bounds.left()) / bw
+    v = (sy - bounds.top()) / bh
+    uc, vc = np.clip(u, 0.0, 1.0), np.clip(v, 0.0, 1.0)
+    out = np.empty((len(sx), 2))
+    step = 65536                                 # кусками: иначе промежуточные массивы занимают сотни мегабайт
+    for a in range(0, len(sx), step):
+        out[a:a + step] = meshwarp.evaluate(geom.points, geom.us, geom.vs, uc[a:a + step], vc[a:a + step])
+    x = out[:, 0] + (u - uc) * bw
+    y = out[:, 1] + (v - vc) * bh
+    w = t.m13() * x + t.m23() * y + t.m33()
+    w = np.where(np.abs(w) < 1e-9, 1e-9, w)
+    return (t.m11() * x + t.m21() * y + t.dx()) / w, (t.m12() * x + t.m22() * y + t.dy()) / w
+
+
+def draw_meshed_exact(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, geom: MeshGeom) -> bool:
+    """Деформация без швов — для готового видео и для готовой согнутой картинки в окне. Для каждой точки результата
+    находится, откуда в ровной картинке она берётся (обратная задача решается методом Ньютона на редкой сетке,
+    между узлами — плавно), и картинка переносится одним разом (cv2.remap). Раньше она клалась кусками-клетками,
+    и на сильно растянутой надписи были видны ступеньки на краях и тонкая сетка швов по обводке.
+    False — не получилось (тогда выводим по-старому)."""
+    try:
+        import cv2
+    except ImportError:
+        return False
+    device = p.device()
+    if device is None or image.isNull():
+        return False
+    t = p.deviceTransform()
+    dw, dh = device.width(), device.height()
+    key = (image.cacheKey(), image.width(), image.height(), target.getRect(), bounds.getRect(),
+           geom.points.tobytes(), geom.us.tobytes(), geom.vs.tobytes(),
+           tuple(round(v, 6) for v in (t.m11(), t.m12(), t.m13(), t.m21(), t.m22(), t.m23(), t.dx(), t.dy(), t.m33())),
+           dw, dh)
+    ready = _EXACT_MAPS.pop(key, None)
+    if ready is None:
+        # редкая сетка: где лежат места картинки — для первого приближения и границ результата
+        nx, ny = 48, 24
+        gx = np.linspace(target.left(), target.right(), nx + 1)
+        gy = np.linspace(target.top(), target.bottom(), ny + 1)
+        X, Y = np.meshgrid(gx, gy)
+        DX, DY = _mesh_forward(geom, bounds, t, X.ravel(), Y.ravel())
+        DX, DY = DX.reshape(X.shape), DY.reshape(X.shape)
+        if not (np.isfinite(DX).all() and np.isfinite(DY).all()):
+            return False
+        x0, y0 = int(math.floor(max(0.0, DX.min() - 2))), int(math.floor(max(0.0, DY.min() - 2)))
+        x1, y1 = int(math.ceil(min(float(dw), DX.max() + 2))), int(math.ceil(min(float(dh), DY.max() + 2)))
+        ow, oh = x1 - x0, y1 - y0
+        if ow < 1 or oh < 1 or ow * oh > 40_000_000:
+            return False
+        step = 4                                 # обратное отображение — в каждой 4-й точке, между ними плавно
+        lw, lh = ow // step + 2, oh // step + 2
+        # в какую клетку попадает каждая точка редкой сетки результата
+        cell = np.full((lh, lw), -1, dtype=np.int32)
+        sub = 4                                  # дробные координаты для cv2.fillConvexPoly (shift)
+        for j in range(ny):
+            for i in range(nx):
+                quad = np.array([[DX[j, i], DY[j, i]], [DX[j, i + 1], DY[j, i + 1]],
+                                 [DX[j + 1, i + 1], DY[j + 1, i + 1]], [DX[j + 1, i], DY[j + 1, i]]])
+                pts = np.round(((quad - (x0, y0)) / step) * (1 << sub)).astype(np.int32)
+                cv2.fillConvexPoly(cell, pts, int(j * nx + i), lineType=cv2.LINE_8, shift=sub)
+        for _ in range(2):                       # края: точке у самой границы достаётся соседняя клетка
+            grown = cv2.dilate(cell.astype(np.float32), np.ones((3, 3), np.uint8))
+            cell = np.where(cell < 0, grown.astype(np.int32), cell)
+        jj, ii = np.nonzero(cell >= 0)
+        if len(jj) == 0:
+            return False
+        k = cell[jj, ii]
+        cj, ci = k // nx, k % nx
+        px, py = x0 + ii * step, y0 + jj * step
+        # первое приближение: клетка как параллелограмм по трём углам
+        ax, ay = DX[cj, ci + 1] - DX[cj, ci], DY[cj, ci + 1] - DY[cj, ci]
+        bx, by = DX[cj + 1, ci] - DX[cj, ci], DY[cj + 1, ci] - DY[cj, ci]
+        det = ax * by - ay * bx
+        det = np.where(np.abs(det) < 1e-12, 1e-12, det)
+        rx, ry = px - DX[cj, ci], py - DY[cj, ci]
+        fu, fv = (rx * by - ry * bx) / det, (ax * ry - ay * rx) / det
+        cw, ch = (target.right() - target.left()) / nx, (target.bottom() - target.top()) / ny
+        sx, sy = gx[ci] + fu * cw, gy[cj] + fv * ch
+        h = max(1e-3, min(cw, ch) * 0.05)
+        for _ in range(3):                       # метод Ньютона: точнее долей точки
+            fx, fy = _mesh_forward(geom, bounds, t, sx, sy)
+            ex, ey = fx - px, fy - py
+            fxu, fyu = _mesh_forward(geom, bounds, t, sx + h, sy)
+            fxv, fyv = _mesh_forward(geom, bounds, t, sx, sy + h)
+            j11, j21, j12, j22 = (fxu - fx) / h, (fyu - fy) / h, (fxv - fx) / h, (fyv - fy) / h
+            dj = j11 * j22 - j12 * j21
+            dj = np.where(np.abs(dj) < 1e-12, 1e-12, dj)
+            sx = sx - (j22 * ex - j12 * ey) / dj
+            sy = sy - (-j21 * ex + j11 * ey) / dj
+        fx, fy = _mesh_forward(geom, bounds, t, sx, sy)
+        # не сошлось (там, где лист сложился или за краем картинки) — эта точка пустая, а не случайный кусок букв
+        good = np.hypot(fx - px, fy - py) < 0.75
+        kx, ky = image.width() / target.width(), image.height() / target.height()
+        low_x = np.full((lh, lw), -10.0, dtype=np.float32)
+        low_y = np.full((lh, lw), -10.0, dtype=np.float32)
+        low_x[jj[good], ii[good]] = ((sx[good] - target.left()) * kx - 0.5).astype(np.float32)   # центр точки картинки
+        low_y[jj[good], ii[good]] = ((sy[good] - target.top()) * ky - 0.5).astype(np.float32)
+        # все точки результата: координаты в редкой сетке (центры точек экрана)
+        fx_ = ((np.arange(ow, dtype=np.float32) + 0.5) / step)[None, :].repeat(oh, 0)
+        fy_ = ((np.arange(oh, dtype=np.float32) + 0.5) / step)[:, None].repeat(ow, 1)
+        map_x = cv2.remap(low_x, fx_, fy_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        map_y = cv2.remap(low_y, fx_, fy_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        # между найденной и пустой точкой плавный переход дал бы случайное место картинки — там пусто
+        valid = np.zeros((lh, lw), dtype=np.float32)
+        valid[jj[good], ii[good]] = 1.0
+        full = cv2.remap(valid, fx_, fy_, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        map_x[full < 0.999] = -10.0
+        map_y[full < 0.999] = -10.0
+        ready = (x0, y0, map_x, map_y)
+    _EXACT_MAPS[key] = ready
+    while len(_EXACT_MAPS) > 4:
+        _EXACT_MAPS.pop(next(iter(_EXACT_MAPS)))
+    x0, y0, map_x, map_y = ready
+    src = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    arr = np.frombuffer(src.constBits(), np.uint8).reshape(src.height(), src.bytesPerLine())[:, :src.width() * 4]
+    arr = arr.reshape(src.height(), src.width(), 4)
+    out = cv2.remap(arr, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+    out = np.ascontiguousarray(out)
+    result = QImage(out.data, out.shape[1], out.shape[0], out.shape[1] * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
+    p.save()
+    p.setWorldMatrixEnabled(True)
+    p.resetTransform()
+    ratio = device.devicePixelRatioF() if hasattr(device, "devicePixelRatioF") else 1.0
+    p.scale(1.0 / ratio, 1.0 / ratio)            # картинка — в точках устройства
+    p.drawImage(QPointF(x0, y0), result)
+    p.restore()
+    return True
+
+
 def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, points: MeshGeom) -> None:
     """Выводит картинку (она занимает target) через деформацию. bounds — прямоугольник, по углам которого стоит
     ровная сетка. Картинка режется на клетки, каждая кладётся на своё место простым сдвигом и наклоном — без
@@ -825,6 +960,10 @@ def draw_meshed(p: QPainter, image: QImage, target: QRectF, bounds: QRectF, poin
     import numpy as np
     TOLERANCE = MESH_TOLERANCE
     if bounds.width() < 1 or bounds.height() < 1 or image.isNull() or target.width() <= 0 or target.height() <= 0:
+        return
+    # в картинку (готовое видео, согнутая надпись, которая замерла в окне) — без швов и ступенек; прямо на экран,
+    # пока сетку тянут мышью, — быстрыми клетками
+    if isinstance(p.device(), QImage) and draw_meshed_exact(p, image, target, bounds, points):
         return
     t = p.deviceTransform()
     device = p.device()
