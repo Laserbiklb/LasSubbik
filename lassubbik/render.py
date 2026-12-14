@@ -46,6 +46,7 @@ class RenderSettings:
     allow_fast: bool = True    # False — не использовать FFmpeg (нужно для проверок запасного рендера)
     chunked: bool = True       # рендер кусками с запоминанием: готовые куски берутся из кэша, ролик склеивается
     ass_exact: bool = False    # режим ASS: True — вшивать той же libass, что и в окне просмотра (точно, но медленнее)
+    span: tuple | None = None  # рендер только отрезка (начало, конец) в мс — клавиши I и O на таймлайне
 
 
 def saved_settings(saved: dict, path: str = "") -> RenderSettings:
@@ -378,9 +379,45 @@ def _open_video_stream(container, settings: RenderSettings, width: int, height: 
     return stream, name, gpu_note
 
 
+def span_dict(data: dict, start: int, end: int) -> dict:
+    """Снимок проекта, где остался только отрезок [start, end), сдвинутый к нулю, — для рендера отрезка.
+
+    Видео и звук обрезаются по краям отрезка (сдвигается место в исходнике). Субтитры, маски, рисунки и картинки
+    только сдвигаются и могут начинаться раньше нуля — так их анимации и ключи считаются от настоящего начала;
+    лишнее отрежет длина ролика. Время всего ролика (знак по углам) помнит _shift, как у рендера кусками."""
+    import copy
+    out = copy.deepcopy(data)
+    for track in out["tracks"]:
+        kind = track.get("kind", "video")
+        clips = []
+        for clip in track["clips"]:
+            c0, c1 = clip["start"], clip["start"] + clip["duration"]
+            tracker = kind == "masks" and (clip.get("fill") == "tracker" or bool(clip.get("tracker")))
+            if (c1 <= start or c0 >= end) and not tracker:
+                continue
+            if kind in ("video", "audio"):
+                cut = max(0, start - c0)
+                clip["src_in"] = clip["src_in"] + cut
+                clip["start"] = max(c0, start) - start
+                clip["duration"] = min(c1, end) - max(c0, start)
+            else:
+                clip["start"] = c0 - start
+            clips.append(clip)
+        track["clips"] = clips
+    out["markers"] = [m - start for m in data.get("markers", []) if start <= m < end]
+    out["cover"] = {"on": False, "path": ""}         # обложка — первый кадр всего ролика, не отрезка
+    out["_shift"], out["_duration"] = start, end - start
+    out.pop("range", None)
+    return out
+
+
 def render(report, project_data: dict, settings: RenderSettings) -> dict:
     """Фоновая задача. project_data — снимок проекта (Project.to_dict), чтобы правки в окне не мешали рендеру."""
     import av
+
+    if settings.span:                     # только отрезок: дальше рендер такой же, как у целого ролика
+        project_data = span_dict(project_data, int(settings.span[0]), int(settings.span[1]))
+        settings = replace(settings, span=None, chunked=False)
 
     project = Project()
     project.load_dict(project_data)

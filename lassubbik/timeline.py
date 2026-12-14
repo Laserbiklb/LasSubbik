@@ -57,6 +57,7 @@ C_SUB = QColor("#6a4c93")
 C_SUB_SEL = QColor("#9b6fd6")
 C_PLAYHEAD = QColor("#ff4d5e")
 C_MARKER = QColor("#ffd166")
+C_RANGE = QColor("#6ea8fe")      # отрезок для рендера (I и O)
 MARKER_PX = 7
 
 
@@ -502,6 +503,36 @@ class Timeline(QWidget):
             self.changed.emit()
             self.update()
 
+    # ---------- отрезок для рендера (I и O) ----------
+    def set_range_in(self, t: int | None = None) -> None:
+        """Начало отрезка — на месте курсора. Если конец оказался раньше начала, он снимается."""
+        t = self.playhead if t is None else t
+        rng = self.project.range
+        self.aboutToChange.emit()
+        rng["in"] = int(t)
+        if rng.get("out") is not None and rng["out"] <= t:
+            rng["out"] = None
+        self.changed.emit()
+        self.update()
+
+    def set_range_out(self, t: int | None = None) -> None:
+        t = self.playhead if t is None else t
+        rng = self.project.range
+        self.aboutToChange.emit()
+        rng["out"] = int(t)
+        if rng.get("in") is not None and rng["in"] >= t:
+            rng["in"] = None
+        self.changed.emit()
+        self.update()
+
+    def clear_range(self) -> None:
+        if self.project.range.get("in") is None and self.project.range.get("out") is None:
+            return
+        self.aboutToChange.emit()
+        self.project.range = {"in": None, "out": None}
+        self.changed.emit()
+        self.update()
+
     def delete_marker(self, t: int) -> None:
         if t in self.project.markers:
             self.aboutToChange.emit()
@@ -692,6 +723,8 @@ class Timeline(QWidget):
             act = menu.addAction("Вставить", lambda: self.paste(t))
             act.setEnabled(self.clipboard is not None)
             menu.addAction("Поставить маркер здесь", lambda: self.add_marker(t))
+        if self.project.range.get("in") is not None or self.project.range.get("out") is not None:
+            menu.addAction("Убрать отрезок для рендера", self.clear_range)
         if not menu.isEmpty():
             menu.exec(e.globalPos())
 
@@ -1826,7 +1859,8 @@ class Timeline(QWidget):
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
         # выделение сюда не входит: выбранные клипы дорисовываются поверх готовой картинки (см. _paint)
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, self.selected_marker,
-                tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks))
+                tuple(self.project.markers), self._corner, tuple(self.cache_ranges), tuple(tracks),
+                self.project.range.get("in"), self.project.range.get("out"))
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -2046,6 +2080,30 @@ class Timeline(QWidget):
             k += 1
         p.setPen(C_LINE)
         p.drawLine(HEADER_W, RULER_H, w, RULER_H)
+
+        # отрезок для рендера (I и O): светлая полоса на линейке и лёгкая подсветка дорожек, скобки по краям
+        rng = self.project.range
+        if rng.get("in") is not None or rng.get("out") is not None:
+            a = rng["in"] if rng.get("in") is not None else 0
+            b = rng["out"] if rng.get("out") is not None else max(self.project.duration, a)
+            xa, xb = self.x_of(a), self.x_of(b)
+            if xb > HEADER_W and xa < w:
+                band = QColor(C_RANGE)
+                band.setAlpha(60)
+                p.fillRect(QRectF(xa, 0, xb - xa, RULER_H), band)
+                band.setAlpha(14)
+                p.fillRect(QRectF(xa, RULER_H, xb - xa, h - RULER_H), band)
+                p.setPen(QPen(C_RANGE, 2))
+                for x, sgn, given in ((xa, 1, rng.get("in") is not None), (xb, -1, rng.get("out") is not None)):
+                    if given:
+                        p.drawLine(QPointF(x, 2), QPointF(x, RULER_H))
+                        p.drawLine(QPointF(x, 2), QPointF(x + 5 * sgn, 2))
+                        p.drawLine(QPointF(x, RULER_H), QPointF(x + 5 * sgn, RULER_H))
+                        line = QColor(C_RANGE)
+                        line.setAlpha(90)
+                        p.setPen(QPen(line, 1))
+                        p.drawLine(QPointF(x, RULER_H), QPointF(x, h))
+                        p.setPen(QPen(C_RANGE, 2))
 
         # маркеры
         for m in self.project.markers:

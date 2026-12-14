@@ -998,6 +998,7 @@ class Project:
                                     Track("Аудио 1", "audio"), Track("Аудио 2", "audio")]
         self.style: dict = dict(DEFAULT_STYLE)
         self.markers: list[int] = []          # метки на таймлайне, мс
+        self.range: dict = {"in": None, "out": None}   # отрезок для рендера (клавиши I и O), мс; None — край ролика
         self.watermark: dict = {"on": False, "text": "", "style": dict(WATERMARK_STYLE),
                                 "corners": False, "every": 10}    # corners — переходить из угла в угол раз в every секунд
         self.cover: dict = {"on": False, "path": ""}     # картинка-обложка: первый кадр готового ролика
@@ -1016,6 +1017,7 @@ class Project:
             "fps": self.fps,
             "style": self.style,
             "markers": self.markers,
+            "range": self.range,
             "watermark": self.watermark,
             "cover": self.cover,
             "subs_mode": self.subs_mode,
@@ -1045,6 +1047,8 @@ class Project:
         self.fps = float(d.get("fps", 30.0))
         self.style = {**DEFAULT_STYLE, **d.get("style", {})}
         self.markers = sorted({int(m) for m in d.get("markers", [])})
+        rng = d.get("range") if isinstance(d.get("range"), dict) else {}
+        self.range = {k: (int(rng[k]) if isinstance(rng.get(k), (int, float)) else None) for k in ("in", "out")}
         wm = d.get("watermark", {})
         self.watermark = {"on": bool(wm.get("on", False)), "text": str(wm.get("text", "")),
                           "style": {**WATERMARK_STYLE, **wm.get("style", {})},
@@ -1145,6 +1149,15 @@ class Project:
     @property
     def duration(self) -> int:
         return self.fixed_duration or max((t.end for t in self.tracks), default=0)
+
+    def render_range(self) -> tuple[int, int] | None:
+        """Отрезок для рендера (начало, конец) в мс, если его задали клавишами I и O; иначе None."""
+        a, b = self.range.get("in"), self.range.get("out")
+        if a is None and b is None:
+            return None
+        a = max(0, a or 0)
+        b = min(self.duration, b if b is not None else self.duration)
+        return (a, b) if b - a >= 100 else None
 
     @property
     def is_empty(self) -> bool:

@@ -393,6 +393,9 @@ class MainWindow(QMainWindow):
         self.act_paste = a("Вставить", lambda: self.timeline.paste(), "Ctrl+V", "Ctrl+М")
         self.act_select_all = a("Выделить всё", lambda: self.timeline.select_all(), "Ctrl+A", "Ctrl+Ф")
         self.act_marker = a("Маркер", lambda: self.timeline.add_marker())
+        self.act_range_in = a("Начало отрезка для рендера", lambda: self._range_mark("in"))
+        self.act_range_out = a("Конец отрезка для рендера", lambda: self._range_mark("out"))
+        self.act_range_clear = a("Убрать отрезок для рендера", lambda: self._range_mark(None))
         self.act_full = a("На весь экран", lambda: self.toggle_fullscreen(), "F11")
         self.act_report = a("Собрать отчёт о неполадке…", self.make_report)
         self.act_hardware = a("Что программа знает о компьютере…", self.show_hardware)
@@ -423,7 +426,8 @@ class MainWindow(QMainWindow):
         self._cmd_actions = {
             "play": self.act_play, "home": self.act_home, "end": self.act_end, "full": self.act_full,
             "select": self.act_select, "razor": self.act_razor, "pen": self.act_pen, "split": self.act_split, "delete": self.act_delete,
-            "marker": self.act_marker, "snap": self.act_snap, "record": self.act_record, "key": self.act_key,
+            "marker": self.act_marker, "range_in": self.act_range_in, "range_out": self.act_range_out,
+            "range_clear": self.act_range_clear, "snap": self.act_snap, "record": self.act_record, "key": self.act_key,
             "fit": self.act_fit, "copy": self.act_copy, "cut": self.act_cut, "paste": self.act_paste,
             "select_all": self.act_select_all, "undo": self.act_undo, "redo": self.act_redo, "import": self.act_import,
             "open": self.act_open, "save": self.act_save, "save_as": self.act_save_as, "render": self.act_render,
@@ -4535,7 +4539,7 @@ class MainWindow(QMainWindow):
             self.toast("Сначала добавьте видео.")
             return
         self.transport.pause()
-        ready, total = self.bg.progress() if self.bg.enabled else (0, 0)
+        ready, total = self.bg.progress() if self.bg.enabled and not self.project.render_range() else (0, 0)
         dialog = RenderDialog(self, self.project, self.settings, ready / total if total else 0.0)
         if dialog.exec() and dialog.result_settings:
             settings = dialog.result_settings
@@ -4560,6 +4564,22 @@ class MainWindow(QMainWindow):
                 self.downloads.run("FFmpeg", download_ffmpeg, then=("Начать рендер", start))
             else:
                 start()
+
+    def _range_mark(self, side: str | None) -> None:
+        """I, O и Ctrl+Shift+X: отрезок для рендера — кусок ролика, который можно отрендерить отдельно."""
+        if side == "in":
+            self.timeline.set_range_in()
+        elif side == "out":
+            self.timeline.set_range_out()
+        else:
+            self.timeline.clear_range()
+            self.statusBar().showMessage("Отрезок для рендера убран", 3000)
+            return
+        span = self.project.render_range()
+        if span:
+            self.statusBar().showMessage(
+                f"Отрезок для рендера: {fmt_time(span[0], tenths=False)} – {fmt_time(span[1], tenths=False)}. "
+                "В окне «Рендер» — галочка «Только отрезок». Убрать — Ctrl+Shift+X", 6000)
 
     def _rendered(self, info: dict) -> None:
         guess = float(self.settings.render.get("size_guess", 0) or 0)

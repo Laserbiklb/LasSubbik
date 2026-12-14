@@ -13,12 +13,13 @@ from .render import CODECS, FORMATS, FPS_CHOICES, HEIGHTS, QUALITY, RenderSettin
 from .settings import Settings
 
 
-def estimate_bytes(project: Project, height: int, fps: float, codec: str, crf: int, quick: bool, k: float = 1.0) -> int:
+def estimate_bytes(project: Project, height: int, fps: float, codec: str, crf: int, quick: bool, k: float = 1.0,
+                   length: int | None = None) -> int:
     """Примерный размер готового файла. Точно заранее не узнать — зависит от картинки; поправка k
     берётся из прошлых рендеров на этом компьютере (насколько настоящий размер отличался от прикидки)."""
     w, h = output_size(project, height)
     fps = fps or project.fps or 30.0
-    seconds = project.duration / 1000.0
+    seconds = (project.duration if length is None else length) / 1000.0
     bpp = 0.085 * 2 ** ((23 - crf) / 6.0)            # бит на пиксель кадра: каждые 6 единиц качества — вдвое
     if "265" in codec:
         bpp *= 0.6
@@ -39,15 +40,15 @@ def speed_key(gpu: bool, codec: str, quick: bool, smart: bool) -> str:
         ("-smart" if smart else "")
 
 
-def work_units(project: Project, height: int, fps: float) -> float:
-    """Объём работы: кадры × мегапиксели кадра."""
+def work_units(project: Project, height: int, fps: float, length: int | None = None) -> float:
+    """Объём работы: кадры × мегапиксели кадра. length — длина отрезка, если рендерится не весь ролик."""
     w, h = output_size(project, height)
     fps = fps or project.fps or 30.0
-    return project.duration / 1000.0 * fps * w * h / 1e6
+    return (project.duration if length is None else length) / 1000.0 * fps * w * h / 1e6
 
 
 def estimate_seconds(project: Project, height: int, fps: float, codec: str, quick: bool, gpu: bool,
-                     speeds: dict, ready: float = 0.0) -> tuple[float, bool]:
+                     speeds: dict, ready: float = 0.0, length: int | None = None) -> tuple[float, bool]:
     """Примерное время рендера и знает ли программа скорость этого компьютера (или это первая прикидка).
     ready — какая доля ролика уже готова фоновым рендером: её останется только склеить."""
     smart = any(m.fill == "smart" for m in project.masks)
@@ -62,7 +63,7 @@ def estimate_seconds(project: Project, height: int, fps: float, codec: str, quic
             rate *= 0.75
         if smart:
             rate *= 4
-    seconds = work_units(project, height, fps) * rate
+    seconds = work_units(project, height, fps, length) * rate
     return 3 + seconds * (1 - 0.85 * max(0.0, min(1.0, ready))), known
 
 
@@ -147,6 +148,15 @@ class RenderDialog(QDialog):
         self.quick_box.setToolTip("Кодировщик работает в более быстром режиме: рендер быстрее, но сжимает он хуже, "
                                   "поэтому файл выходит больше (процессором — примерно на треть).")
         root.addWidget(self.quick_box)
+        self.span = project.render_range()       # отрезок, заданный клавишами I и O
+        span_text = (f"{fmt_time(self.span[0], tenths=False)} – {fmt_time(self.span[1], tenths=False)}"
+                     if self.span else "")
+        self.span_box = QCheckBox(f"Только отрезок {span_text}")
+        self.span_box.setToolTip("Отрезок задаётся на таймлайне: I — начало, O — конец (на месте курсора), "
+                                 "Ctrl+Shift+X — убрать.\nУдобно быстро проверить кусок, не дожидаясь всего ролика.")
+        self.span_box.setVisible(self.span is not None)
+        self.span_box.setChecked(self.span is not None)
+        root.addWidget(self.span_box)
 
         root.addSpacing(4)
         root.addWidget(section("Куда сохранить"))
@@ -190,6 +200,8 @@ class RenderDialog(QDialog):
             box.currentTextChanged.connect(self._update_info)
         self.quick_box.toggled.connect(self._update_info)
         self.gpu_box.toggled.connect(self._update_info)
+        self.span_box.toggled.connect(self._span_name)
+        self._span_name(self.span_box.isChecked())
         self._update_info()
         self.name.setFocus()
         self.name.selectAll()
@@ -242,7 +254,25 @@ class RenderDialog(QDialog):
                              "и следующая прикидка точнее.")
         self.info.setText(f"Файл: {file_name} · <span style='color:#ececf1'>примерно {size_text(size)}</span><br>"
                           f"Рендер займёт <span style='color:#ececf1'>{took}</span><br>"
-                          f"{w}×{h}, {fps:g} кадр/с, длина {fmt_time(self.project.duration, tenths=False)}")
+                          f"{w}×{h}, {fps:g} кадр/с, длина {fmt_time(self._length(), tenths=False)}"
+                          + (" (отрезок)" if self._use_span() else ""))
+
+    SPAN_TAIL = "_отрезок"
+
+    def _span_name(self, on: bool) -> None:
+        """У отрезка своё имя файла, чтобы он не заменил готовый ролик."""
+        name = self.name.text()
+        if on and not name.endswith(self.SPAN_TAIL):
+            self.name.setText(name + self.SPAN_TAIL)
+        elif not on and name.endswith(self.SPAN_TAIL):
+            self.name.setText(name[: -len(self.SPAN_TAIL)])
+        self._update_info()
+
+    def _use_span(self) -> bool:
+        return self.span is not None and self.span_box.isChecked()
+
+    def _length(self) -> int:
+        return self.span[1] - self.span[0] if self._use_span() else self.project.duration
 
     def _use_gpu(self) -> bool:
         return not self.gpu_box.isHidden() and self.gpu_box.isChecked()   # isHidden — верно и до показа окна
@@ -251,12 +281,14 @@ class RenderDialog(QDialog):
         return estimate_seconds(self.project, HEIGHTS[self.height_box.currentText()],
                                 FPS_CHOICES[self.fps_box.currentText()], self.codec_box.currentText(),
                                 self.quick_box.isChecked(), self._use_gpu(),
-                                self.settings.render.get("speeds") or {}, self.ready)
+                                self.settings.render.get("speeds") or {}, 0.0 if self._use_span() else self.ready,
+                                self._length())
 
     def _estimate(self) -> int:
         return estimate_bytes(self.project, HEIGHTS[self.height_box.currentText()], FPS_CHOICES[self.fps_box.currentText()],
                               self.codec_box.currentText(), QUALITY[self.quality_box.currentText()],
-                              self.quick_box.isChecked(), float(self.settings.render.get("size_k", 1.0) or 1.0))
+                              self.quick_box.isChecked(), float(self.settings.render.get("size_k", 1.0) or 1.0),
+                              self._length())
 
     def _start(self) -> None:
         if not self._clean_name():
@@ -279,8 +311,8 @@ class RenderDialog(QDialog):
             "speed_job": {"key": speed_key(self._use_gpu(), self.codec_box.currentText(), self.quick_box.isChecked(),
                                            any(m.fill == "smart" for m in self.project.masks)),
                           "units": work_units(self.project, HEIGHTS[self.height_box.currentText()],
-                                              FPS_CHOICES[self.fps_box.currentText()]),
-                          "ready": self.ready},
+                                              FPS_CHOICES[self.fps_box.currentText()], self._length()),
+                          "ready": 0.0 if self._use_span() else self.ready},
         }
         self.settings.save()
         self.result_settings = RenderSettings(
@@ -288,5 +320,6 @@ class RenderDialog(QDialog):
             codec=self.codec_box.currentText(), crf=QUALITY[self.quality_box.currentText()],
             burn_subs=self.subs_box.isChecked(), use_gpu=self.gpu_box.isVisible() and self.gpu_box.isChecked(),
             quick=self.quick_box.isChecked(), ass_exact=self.ass_exact.isChecked(),
+            span=self.span if self._use_span() else None,
         )
         self.accept()
