@@ -692,6 +692,23 @@ def warp_transform(rect: QRectF, warp, scale: float) -> QTransform | None:
 # высоты самой надписи. Поэтому форма принадлежит надписи: меняют размер или текст — изгиб растёт и тянется вместе
 # с ней, а не остаётся прежнего размера на новом тексте.
 
+def _grow_quad(pts: list, pad: float) -> list[QPointF]:
+    """Четырёхугольник, раздвинутый на pad наружу: каждый угол отходит вдоль своих двух сторон. Угол зависит
+    только от себя и соседей, поэтому сдвиг одного угла почти не трогает остальные."""
+    out = []
+    n = len(pts)
+    for i in range(n):
+        c, prev, nxt = pts[i], pts[i - 1], pts[(i + 1) % n]
+        shift = QPointF()
+        for other in (prev, nxt):
+            dx, dy = c.x() - other.x(), c.y() - other.y()
+            length = math.hypot(dx, dy)
+            if length > 1e-6:
+                shift += QPointF(dx / length, dy / length) * pad
+        out.append(c + shift)
+    return out
+
+
 def has_mesh(style: dict) -> bool:
     return meshwarp.bent(style.get("mesh"))
 
@@ -1925,6 +1942,16 @@ class SubtitleItem(QGraphicsItem):
         всей её изогнутой формы: за его углы удобно менять размер, а кривая рамка по краю листа только мешала."""
         frame, warp = self._frame(), self._warp()
         if not has_mesh(self._style()):
+            if not warp.isIdentity():
+                # Перспектива: рамка — сами углы текста, раздвинутые на поле наружу. Раньше поле считалось до
+                # перспективы и проходило через неё: стоило сдвинуть один угол, как перспектива менялась целиком
+                # и остальные ручки рамки тоже уезжали — казалось, что углы двигаются вместе
+                pins = self._pins()
+                pad = max(0.0, frame.left() - self.text_rect.left())
+                quad = QPolygonF(_grow_quad(pins, pad))
+                corners = list(quad)[:4]
+                top = QPointF((corners[0].x() + corners[1].x()) / 2, (corners[0].y() + corners[1].y()) / 2)
+                return quad, corners, top
             quad = warp.map(QPolygonF(frame))
             return quad, list(quad)[:4], warp.map(QPointF(frame.center().x(), frame.top()))
         pad = frame.left() - self.text_rect.left()
