@@ -133,6 +133,7 @@ class SettingsDialog(QDialog):
         self._add("spell", "Словарь проверки", self._page_spell())
         self._add("disk", "Место на диске", self._page_disk())
         self._add("translate", "Перевод и автосубтитры", self._page_translate())
+        self._add("prompts", "Промты для ChatGPT", self._page_prompts())
         self._add("models", "Модели и ускорение", self._page_models())
         self._add("help", "Помощь", self._page_help())
         self._group("Открытый проект")
@@ -424,6 +425,54 @@ class SettingsDialog(QDialog):
                           "Щёлкните по клавише и нажмите новую. ✕ — убрать клавишу: без клавиш команда отключена. "
                           "↺ — вернуть как было. Русская и английская раскладка — одно и то же.",
                           self.keys_editor, scroll=False)
+
+    def _page_prompts(self) -> QWidget:
+        """Тексты, которые программа отдаёт в ChatGPT: перевод субтитров и обложка. Пустое поле — обычный текст."""
+        from PySide6.QtWidgets import QPlainTextEdit
+        from .cover_gpt import DEFAULT_COVER_PROMPT
+        from .translate import DEFAULT_RULES
+
+        def block(title: str, note: str, field: str, default: str) -> QWidget:
+            box = QWidget()
+            col = QVBoxLayout(box)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(6)
+            head = QLabel(title)
+            head.setObjectName("sectionTitle")
+            col.addWidget(head)
+            hint = QLabel(note)
+            hint.setObjectName("progressDetail")
+            hint.setWordWrap(True)
+            col.addWidget(hint)
+            edit = QPlainTextEdit(getattr(self.settings, field) or default)
+            edit.setMinimumHeight(150)
+
+            def save() -> None:
+                text = edit.toPlainText().strip()
+                self._set(field, "" if not text or text == default.strip() else text)
+
+            edit.textChanged.connect(save)
+            col.addWidget(edit)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            reset = QPushButton("Вернуть как было")
+            reset.setAutoDefault(False)
+            reset.clicked.connect(lambda: edit.setPlainText(default))
+            row.addWidget(reset)
+            col.addLayout(row)
+            return box
+
+        return self._page(
+            "Промты для ChatGPT",
+            "Эти тексты программа копирует для ChatGPT. Меняйте как удобно — сохраняется сразу.",
+            block("Перевод субтитров",
+                  "Как переводить. Правила про номера реплик и формат ответа программа добавляет сама — "
+                  "без них она не разберёт ответ, поэтому их здесь нет.",
+                  "prompt_translate", DEFAULT_RULES),
+            block("Обложка («Нарисовать в ChatGPT» в разделе «Обложка»)",
+                  "Что рисовать по кадру. Соотношение сторон видео программа добавляет сама.",
+                  "prompt_cover", DEFAULT_COVER_PROMPT),
+        )
 
     def _page_translate(self) -> QWidget:
         from . import asr_assembly, asr_online, offline_mt

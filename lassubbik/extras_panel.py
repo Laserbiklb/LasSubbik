@@ -22,6 +22,7 @@ class ExtrasPanel(QWidget):
     aboutToChange = Signal()
     changed = Signal()
     captureFrameRequested = Signal()
+    coverGptRequested = Signal()             # «Нарисовать в ChatGPT» — по кадру под курсором
     fontMenuRequested = Signal()
 
     # галочка эффекта → поля, которые без неё серые
@@ -174,6 +175,13 @@ class ExtrasPanel(QWidget):
         from_file.clicked.connect(self._pick_image)
         from_frame.clicked.connect(self.captureFrameRequested.emit)
         col.addLayout(row)
+        gpt = QPushButton("Нарисовать в ChatGPT…")
+        gpt.setToolTip("Кадр под курсором времени (без субтитров) и готовый промт уходят в буфер обмена, открывается "
+                       "ChatGPT. Нарисованную картинку можно сразу вставить обложкой.\nПромт меняется в настройках: "
+                       "«Промты для ChatGPT».")
+        gpt.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        gpt.clicked.connect(self.coverGptRequested.emit)
+        col.addWidget(gpt)
         self.thumb = QLabel()
         self.thumb.setFixedHeight(112)
         self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)

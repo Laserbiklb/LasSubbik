@@ -214,6 +214,7 @@ class MainWindow(QMainWindow):
         self.extras.aboutToChange.connect(self._push_undo)
         self.extras.changed.connect(self._project_changed)
         self.extras.captureFrameRequested.connect(self.capture_cover)
+        self.extras.coverGptRequested.connect(self.cover_gpt)
         # водяной знак — такой же слой, как субтитр: его можно тащить, растягивать и вращать на видео
         self.wm_item = SubtitleItem(self.project)
         self.wm_item.setZValue(500)
@@ -3825,9 +3826,40 @@ class MainWindow(QMainWindow):
 
         self._render_still(t, path, "Обложка из кадра", done)
 
-    def _render_still(self, t: int, path: str, title: str, on_done) -> None:
-        """Один кадр в PNG — так, как он будет в готовом видео (нужен FFmpeg; умной заливке — нейросеть)."""
+    def cover_gpt(self) -> None:
+        """Обложка через ChatGPT: чистый кадр (без субтитров и водяного знака) и промт — в буфер, дальше окно-подсказка."""
+        t = self.transport.shown_t
+        if self.project.top_clip_at(t) is None:
+            self.toast("В этом месте таймлайна нет видео. Поставьте курсор на нужный кадр.")
+            return
+        if self.tasks.busy:
+            self.toast(f"Идёт «{self.tasks.title}». Кадр можно взять, когда она закончится.")
+            return
+        self.transport.pause()
+        from .cover_gpt import CoverGptDialog, cover_prompt
+        folder = os.path.join(APP_DIR, "cache", "covers")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "gpt_frame.png")
         data = self.project.to_dict()
+        for track in data["tracks"]:
+            if track["kind"] == "subs":
+                track["clips"] = []              # субтитры ChatGPT не нужны — он рисует картинку
+        data["watermark"] = dict(data["watermark"], on=False)
+        data["cover"] = {"on": False, "path": ""}
+        w, h = output_size(self.project, 0)
+
+        def done(out: str) -> None:
+            dialog = CoverGptDialog(self, out, cover_prompt(self.settings.prompt_cover, w, h), folder,
+                                    self.extras.set_cover)
+            if dialog.exec():
+                self.statusBar().showMessage("Картинка из ChatGPT поставлена обложкой", 4000)
+
+        self._render_still(t, path, "Кадр для ChatGPT", done, data)
+
+    def _render_still(self, t: int, path: str, title: str, on_done, data: dict | None = None) -> None:
+        """Один кадр в PNG — так, как он будет в готовом видео (нужен FFmpeg; умной заливке — нейросеть).
+        data — свой вариант проекта (например, без субтитров); по умолчанию — проект как есть."""
+        data = data if data is not None else self.project.to_dict()
         fps = self.project.fps or 30.0
         width, height = output_size(self.project, 0)
 
@@ -4324,7 +4356,7 @@ class MainWindow(QMainWindow):
         ids = [s.id for s in subs]
         texts = [s.source or s.text for s in subs]     # повторный перевод всегда идёт с оригинала
         if chooser.choice == "chatgpt":
-            dialog = TranslateDialog(self, texts)
+            dialog = TranslateDialog(self, texts, self.settings.prompt_translate)
             dialog.translated.connect(lambda found: self._translated({ids[i]: text for i, text in found.items()}))
             dialog.exec()
             return

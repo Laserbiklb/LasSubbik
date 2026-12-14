@@ -13,9 +13,10 @@ CHATGPT_URL = "https://chatgpt.com/"
 class TranslateDialog(QDialog):
     translated = Signal(object)   # {номер реплики с нуля: перевод}
 
-    def __init__(self, parent, texts: list[str]) -> None:
+    def __init__(self, parent, texts: list[str], rules: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle("Перевод через ChatGPT")
+        self.rules = rules                       # свой промт «как переводить» из настроек
         self.resize(640, 560)
         self.texts = texts
         self.parts = make_parts(texts)
@@ -98,7 +99,7 @@ class TranslateDialog(QDialog):
         self._show_part()
 
     def copy_prompt(self) -> None:
-        QGuiApplication.clipboard().setText(build_prompt(self.texts, self.part, self.index + 1, len(self.parts)))
+        QGuiApplication.clipboard().setText(build_prompt(self.texts, self.part, self.index + 1, len(self.parts), self.rules))
         self.btn_copy.setText("Скопировано ✓ — вставьте в ChatGPT")
 
     def paste(self) -> None:
