@@ -564,6 +564,7 @@ class Timeline(QWidget):
         tracks = self.project.tracks
         self.aboutToChange.emit()
         links: dict[str, str] = {}              # сцепленные пары остаются сцепленными, но уже между собой
+        groups: dict[str, str] = {}
         new_ids = []
         for kind, data, origin in items:
             start = max(0, at + (data.start - base))
@@ -575,6 +576,8 @@ class Timeline(QWidget):
                 clip.num = None                 # вставленная копия получит свой номер к имени
             if getattr(clip, "link", ""):
                 clip.link = links.setdefault(clip.link, _new_id())
+            if getattr(clip, "group", ""):      # соединённые копии соединены между собой, а не с оригиналами
+                clip.group = groups.setdefault(clip.group, _new_id())
             self.project.add_clip(ti, clip)
             new_ids.append(clip.id)
         for link in links.values():             # если пара скопирована наполовину, сцепка не нужна
@@ -582,10 +585,54 @@ class Timeline(QWidget):
             if len(members) < 2:
                 for c in members:
                     c.link = ""
+        for tag in groups.values():
+            members = [c for tr in tracks for c in tr.clips if getattr(c, "group", "") == tag]
+            if len(members) < 2:
+                for c in members:
+                    c.group = ""
         self.multi = set(new_ids)
         self.select(new_ids[0], keep_multi=True)
         self.sync_height()
         self.changed.emit()
+
+    def join_selected(self) -> None:
+        """«Соединить»: выделенные клипы (любые — видео, звук, субтитры, маски, рисунки, картинки) становятся одним
+        целым: щелчок по одному выделяет все, и они двигаются, подрезаются и копируются вместе."""
+        ids = set(self.multi) | ({self.selected} if self.selected else set())
+        clips = [found[1] for found in (self.project.find(cid) for cid in ids) if found]
+        if len(clips) < 2:
+            return
+        self.aboutToChange.emit()
+        tag = _new_id()
+        old = {getattr(c, "group", "") for c in clips} - {""}
+        for track in self.project.tracks:       # уже соединённые с выделенными тоже входят в новую группу
+            for c in track.clips:
+                if c in clips or (old and getattr(c, "group", "") in old):
+                    c.group = tag
+        self.multi = {c.id for t in self.project.tracks for c in t.clips if getattr(c, "group", "") == tag}
+        self.changed.emit()
+        self.update()
+        self.message.emit(f"Соединено клипов: {len(self.multi)} — теперь двигаются вместе. Разъединить — правой кнопкой.")
+
+    def split_link_selected(self) -> None:
+        """«Разъединить»: выделенные клипы больше не соединены — ни между собой, ни видео со своим звуком."""
+        ids = set(self.multi) | ({self.selected} if self.selected else set())
+        clips = [found[1] for found in (self.project.find(cid) for cid in ids) if found]
+        if not clips:
+            return
+        self.aboutToChange.emit()
+        for c in clips:
+            if getattr(c, "group", ""):
+                tag = c.group
+                rest = [o for t in self.project.tracks for o in t.clips if getattr(o, "group", "") == tag and o not in clips]
+                c.group = ""
+                if len(rest) == 1:              # в группе остался один клип — ему метка не нужна
+                    rest[0].group = ""
+            if self.project.partner(c):
+                self.project.unlink(c.id)
+        self.select(self.selected, keep_multi=True)
+        self.changed.emit()
+        self.update()
 
     def unlink_selected(self) -> None:
         found = self.project.find(self.selected)
@@ -633,8 +680,12 @@ class Timeline(QWidget):
             menu.addAction("Копировать", self.copy_selected)
             menu.addAction("Вырезать", self.cut_selected)
             menu.addAction("Разрезать здесь", lambda: self._split(hit[1], t) and self.seekExact.emit(t))
-            if self.project.partner(hit[1]):
-                menu.addAction("Отцепить звук от видео", self.unlink_selected)
+            chosen = set(self.multi) | {hit[1].id}
+            if len(chosen) > 1:
+                menu.addAction("Соединить", self.join_selected)
+            if any(getattr(c, "group", "") or self.project.partner(c)
+                   for c in (self.project.find(cid)[1] for cid in chosen if self.project.find(cid))):
+                menu.addAction("Разъединить", self.split_link_selected)
             self._attach_menu(menu, hit[1])
             menu.addAction("Удалить", self.delete_selected)
         elif ti is not None:
@@ -1070,6 +1121,8 @@ class Timeline(QWidget):
     def _start_clip_drag(self, ti: int, clip, x: float, y: float, copy: bool = False) -> None:
         """Начало переноса клипа (или края клипа). copy — Ctrl + перетаскивание: в конце на новом месте окажется
         копия, а оригинал вернётся туда, где был."""
+        if getattr(clip, "group", "") and clip.id not in self.multi:
+            self.select(clip.id)                # соединённый клип: берём всю его группу
         group = self.group()
         in_group = clip.id in group and len(group) > 1 and len(self.multi) > 1
         self.select(clip.id, keep_multi=in_group)
@@ -1207,6 +1260,8 @@ class Timeline(QWidget):
                 twin.num = None                  # у копии — свой номер к имени
             if getattr(clip, "link", ""):         # копия видео и копия его звука сцеплены между собой
                 twin.link = links.setdefault(clip.link, uuid.uuid4().hex[:8])
+            if getattr(clip, "group", ""):        # копии соединённых — соединены между собой, не с оригиналами
+                twin.group = links.setdefault("g" + clip.group, uuid.uuid4().hex[:8])
             here.clips.remove(clip)
             here.clips.append(twin)
             clip.start = start0
@@ -1420,6 +1475,11 @@ class Timeline(QWidget):
             self.selected_key = None
         if not keep_multi:
             self.multi = {clip_id} if clip_id else set()
+            found = self.project.find(clip_id) if clip_id else None
+            if found and getattr(found[1], "group", ""):     # соединённые клипы выделяются все вместе
+                self.multi = set(self.project.group_members(found[1]))
+                if notify and clip_id == self.selected:
+                    self.selectionChanged.emit(clip_id)
         if clip_id is not None:
             self.selected_marker = None
         if clip_id != self.selected:
@@ -1762,7 +1822,7 @@ class Timeline(QWidget):
                     extra = (c.src_in, 0 if peaks is None else len(peaks))
                 elif track.kind in ("masks", "subs", "images"):
                     extra = tuple(map(_KEY_T, c.keys)) if c.keys else None    # без Python-цикла: ключей бывают тысячи
-                clips.append((c.id, c.start, c.duration, c.name, extra, getattr(c, "off", False)))
+                clips.append((c.id, c.start, c.duration, c.name, extra, getattr(c, "off", False), getattr(c, "group", "")))
             tracks.append((track.name, track.kind, track.hidden, track.locked, track.height, tuple(clips)))
         # выделение сюда не входит: выбранные клипы дорисовываются поверх готовой картинки (см. _paint)
         return (w, h, ratio, self.pps, self.scroll, self.vscroll, self.selected_marker,
@@ -1851,6 +1911,16 @@ class Timeline(QWidget):
         p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
         p.setBrush(bright if selected else normal)
         p.drawRoundedRect(rect, 5, 5)
+        if getattr(clip, "group", "") and rect.width() > 22:   # соединённые клипы — значок цепочки в углу
+            cx, cy = max(rect.left(), float(HEADER_W)) + 9, rect.top() + 7
+            p.save()
+            p.setPen(QPen(QColor(255, 255, 255, 220), 1.3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(cx - 5, cy - 2.5, 6, 5), 2.5, 2.5)
+            p.drawRoundedRect(QRectF(cx - 1, cy - 2.5, 6, 5), 2.5, 2.5)
+            p.restore()
+            p.setPen(sel_pen if selected else Qt.PenStyle.NoPen)
+            p.setBrush(bright if selected else normal)
         if track.kind == "masks" and rect.width() > 14:
             # все маски одного цвета (как их дорожка); чем закрывает — цветная полоска слева, как точка в списке масок
             p.setPen(Qt.PenStyle.NoPen)

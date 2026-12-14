@@ -84,6 +84,7 @@ class Clip:
     link: str = ""       # одинаковая метка у видеоклипа и его звука: они двигаются и режутся вместе
     num: int | None = None   # номер к одинаковым именам: «a.mp4», «a.mp4 (1)», «a.mp4 (2)» (даётся при создании)
     num_base: str = ""       # к какому имени относится номер
+    group: str = ""      # одинаковая метка у соединённых клипов («Соединить» на таймлайне): выделяются и двигаются вместе
 
     @property
     def end(self) -> int:
@@ -115,6 +116,7 @@ class Sub:
     # режим ASS: стиль по имени, слой, имя, поля, эффект; over — значения с панели; anim/anim_ms — пресет появления
     ass: dict | None = None
     attach: dict | None = None             # прицеплен к трекеру: {"to": id трекера, "ref": [x, y, угол, размер] при прицеплении}
+    group: str = ""      # одинаковая метка у соединённых клипов («Соединить» на таймлайне): выделяются и двигаются вместе
 
     @property
     def end(self) -> int:
@@ -795,6 +797,7 @@ class Mask:
     # карандаш и ластик: штрихи {"op": "add" — добавить место / "cut" — стереть, "rx", "ry" — радиус кисти,
     # "pts": [[u, v], …]} в долях рамки маски, по порядку. Едут, тянутся и крутятся вместе с рамкой. None — штрихов нет
     paint: list | None = None
+    group: str = ""      # одинаковая метка у соединённых клипов («Соединить» на таймлайне): выделяются и двигаются вместе
 
     @property
     def end(self) -> int:
@@ -917,6 +920,7 @@ class Drawing:
     attach: dict | None = None             # прицеплен к трекеру (см. Sub.attach)
     num: int | None = None                 # номер к одинаковым именам: «Рисунок», «Рисунок (1)»…
     num_base: str = ""
+    group: str = ""      # одинаковая метка у соединённых клипов («Соединить» на таймлайне): выделяются и двигаются вместе
 
     @property
     def end(self) -> int:
@@ -1466,6 +1470,13 @@ class Project:
                 if c.id != clip.id and getattr(c, "link", "") == link:
                     return ti, c
         return None
+
+    def group_members(self, clip) -> list[str]:
+        """Клипы, соединённые с этим («Соединить»), вместе с ним самим."""
+        tag = getattr(clip, "group", "")
+        if not tag:
+            return [clip.id]
+        return [c.id for t in self.tracks for c in t.clips if getattr(c, "group", "") == tag]
 
     def unlink(self, clip_id: str) -> None:
         found = self.find(clip_id)
