@@ -1879,8 +1879,19 @@ class SubtitleItem(QGraphicsItem):
     def _unit(self) -> float:
         return self.project.height / REF_HEIGHT
 
+    def _ui(self) -> float:
+        """Одна точка экрана в координатах надписи. Рамка, ручки и кружок поворота — постоянного размера на экране,
+        тонкие и небольшие: раньше они росли вместе с кадром и при приближении становились огромными."""
+        scene = self.scene()
+        views = scene.views() if scene is not None else []
+        zoom = abs(views[0].transform().m11()) if views else 0.0
+        px = 1.0 / zoom if zoom > 1e-6 else self.project.height / 1080.0 / 0.55
+        v = self._rotation()
+        k = math.sqrt(abs(v.m11() * v.m22() - v.m12() * v.m21())) or 1.0    # растяжение букв: в точки надписи
+        return px / k
+
     def _frame(self) -> QRectF:
-        pad = 10 * self._unit()
+        pad = 5 * self._ui()
         return self.text_rect.adjusted(-pad, -pad, pad, pad)
 
     def _rotation(self) -> QTransform:
@@ -1987,7 +1998,7 @@ class SubtitleItem(QGraphicsItem):
         """Номер точки сетки под мышью (pos — в координатах сцены), если сетка открыта."""
         if not self.mesh_edit or self.text_rect.isEmpty():
             return None
-        local, grab = self._local(pos), 16 * self._unit()
+        local, grab = self._local(pos), 9 * self._ui()
         for i, pin in enumerate(self._mesh_pins()):
             if abs(local.x() - pin.x()) <= grab and abs(local.y() - pin.y()) <= grab:
                 return i
@@ -2014,7 +2025,7 @@ class SubtitleItem(QGraphicsItem):
         if self.text_rect.isEmpty():
             return None
         local = self._local(pos)
-        frame, grab = self._frame(), 16 * self._unit()
+        frame, grab = self._frame(), 9 * self._ui()
         if self.mesh_edit:
             pins = self._mesh_pins()
             near = min(range(len(pins)), key=lambda i: abs(local.x() - pins[i].x()) + abs(local.y() - pins[i].y()))
@@ -2040,7 +2051,7 @@ class SubtitleItem(QGraphicsItem):
 
     def _corner_at(self, pos: QPointF) -> int | None:
         """Какой угол рамки под мышью: 0 — левый верхний, дальше по часовой."""
-        local, grab = self._local(pos), 16 * self._unit()
+        local, grab = self._local(pos), 9 * self._ui()
         for i, corner in enumerate(self._outline()[1]):
             if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
                 return i
@@ -2049,7 +2060,7 @@ class SubtitleItem(QGraphicsItem):
     def _knob(self) -> QPointF:
         frame = self._frame()
         top = self._outline()[2]
-        return QPointF(top.x(), top.y() - 42 * self._unit())
+        return QPointF(top.x(), top.y() - 22 * self._ui())
 
     def boundingRect(self) -> QRectF:
         # с запасом за кадром: рамка и ручки текста или картинки, вытащенных за край, не оставляют следов
@@ -2062,7 +2073,7 @@ class SubtitleItem(QGraphicsItem):
         r = self.text_rect
         area = self.yield_area
         key = (r.left(), r.top(), r.width(), r.height(), repr(self._style()), self.mesh_edit, self.persp_edit,
-               self.project.width, self.project.height, self.quiet,
+               self.project.width, self.project.height, self.quiet, round(self._ui(), 4),
                None if area is None else (area.boundingRect().getRect(), area.elementCount()))
         memo = getattr(self, "_shape_memo", None)
         if memo is not None and memo[0] == key:
@@ -2074,7 +2085,7 @@ class SubtitleItem(QGraphicsItem):
     def _shape_now(self) -> QPainterPath:
         path = QPainterPath()
         if not self.text_rect.isEmpty():
-            grab = 16 * self._unit()
+            grab = 9 * self._ui()
             frame, knob = self._frame(), self._knob()
             quad, corners, _top = self._outline()
             path.addPolygon(quad)
@@ -2157,13 +2168,13 @@ class SubtitleItem(QGraphicsItem):
             self.text_rect = rect
         if rect.isEmpty() or not ((self._hover and not self.quiet) or self._mode or self.persp_edit or self.mesh_edit):
             return
-        unit = self._unit()
+        unit = self._ui() * 0.75                  # толщины и ручки — в точках экрана (см. _ui)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setTransform(self._view(), True)
         frame, knob = self._frame(), self._knob()
         quad, corners, top = self._outline()
-        size = 7 * unit
+        size = 4 * unit
         if self.mesh_edit:                      # деформация: сетка 3×3 клетки и её точки — углы квадратами, остальные кружками
             mesh = self._style().get("mesh")
             pts = mesh_geom(self.text_rect, mesh, unit)
@@ -2203,13 +2214,13 @@ class SubtitleItem(QGraphicsItem):
             painter.restore()
             return
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor("#5b8be0"), 2 * unit))
+        painter.setPen(QPen(QColor("#5b8be0"), 1.5 * unit))
         painter.drawPolygon(quad)
         painter.drawLine(top, knob)
         painter.setBrush(QColor("#ffffff"))
         for corner in corners:
             painter.drawRect(QRectF(corner.x() - size, corner.y() - size, size * 2, size * 2))
-        painter.drawEllipse(knob, size * 1.2, size * 1.2)
+        painter.drawEllipse(knob, size * 1.1, size * 1.1)
         painter.restore()
 
     # ---------- мышь ----------
