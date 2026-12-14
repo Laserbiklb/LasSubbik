@@ -954,6 +954,19 @@ class SubsPanel(QWidget):
                 for label in self._child_labels:
                     label.setStyleSheet(f"padding-left: {left}px;")
 
+    _warned_fixed: set = set()
+
+    def _warn_fixed(self, family: str) -> None:
+        """Выбрали точечный шрифт (вроде Fixedsys из Windows) — сразу объясняем, почему текст не будет расти."""
+        from .fonts_menu import fixed_size, fixed_size_advice
+        if not fixed_size(family) or family in self._warned_fixed:
+            return
+        self._warned_fixed.add(family)              # один раз за запуск, чтобы не надоедать
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QMessageBox
+        QTimer.singleShot(0, lambda: QMessageBox.information(self.window(), "Шрифт не увеличивается",
+                                                             fixed_size_advice(family)))
+
     # ---------- шрифт: примерка прямо на видео, пока шрифт выбирают в меню шрифтов ----------
     def font_try(self, family: str | None) -> None:
         """Меню шрифтов показывает шрифт на видео, ничего не записывая; None — вернуть как было."""
@@ -1348,6 +1361,8 @@ class SubsPanel(QWidget):
     def _set(self, key: str, value, merge: bool = False) -> None:
         if key.startswith("anim_") and not self._loading:
             self._anim_own()
+        if key == "font" and not self._loading:
+            self._warn_fixed(value)
         if key == "pic_size":                   # размер картинки — это её "size", просто с другим пределом
             if self.picture is None:
                 return

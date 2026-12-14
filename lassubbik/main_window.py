@@ -4271,6 +4271,8 @@ class MainWindow(QMainWindow):
             self._font_menu_open = False
         if chosen:
             apply(dialog.family)
+            if where != "subs":                  # у текста предупреждает сама панель — здесь водяной знак и ASS
+                self.subs_panel._warn_fixed(dialog.family)
             self.statusBar().showMessage(f"Шрифт «{dialog.family}» применён.", 4000)
 
     # ---------- рендер ----------

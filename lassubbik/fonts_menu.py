@@ -59,6 +59,34 @@ class FontField(QFontComboBox):
 QUICK_COUNT = 5                  # сколько недавних шрифтов показывает поле шрифта
 
 
+_FIXED: dict[str, bool] = {}
+
+
+def fixed_size(family: str) -> bool:
+    """Точечный (растровый) шрифт, например Fixedsys из Windows (файл .fon): буквы нарисованы точками в нескольких
+    готовых размерах, и плавно увеличивать их Windows не умеет — текст таким шрифтом всегда одного размера."""
+    if not family:
+        return False
+    if family not in _FIXED:
+        try:
+            known = family in QFontDatabase.families()
+            _FIXED[family] = known and not QFontDatabase.isSmoothlyScalable(family)
+        except Exception:  # noqa: BLE001
+            _FIXED[family] = False
+    return _FIXED[family]
+
+
+def fixed_size_advice(family: str) -> str:
+    """Что сказать человеку, выбравшему точечный шрифт."""
+    tip = ("Поставьте масштабируемую версию — бесплатный шрифт «Fixedsys Excelsior» (файл .ttf)."
+           if "fixedsys" in family.casefold() else
+           f"Поищите масштабируемую версию этого шрифта — файл .ttf или .otf (например, «{family} TTF»).")
+    return (f"«{family}» — точечный шрифт: его буквы нарисованы точками в нескольких готовых размерах, и Windows "
+            "не умеет их увеличивать. Поэтому текст этим шрифтом не будет меняться в размере, сколько ни ставь "
+            "в поле «Размер».\n\n" + tip + " Установите его (двойной щелчок по файлу → «Установить») или "
+            "добавьте в программу кнопкой «Добавить шрифт…» в окне шрифтов, затем выберите его вместо этого.")
+
+
 def remember_recent(settings, family: str) -> None:
     """Шрифт применили — он первый в недавних."""
     settings.font_recent = ([family] + [f for f in settings.font_recent if f != family])[:RECENT_MAX]
@@ -519,6 +547,17 @@ class _Row(QStyledItemDelegate):
                          QFontMetrics(painter.font()).elidedText(family, Qt.TextElideMode.ElideRight, NAME_W - 6))
         left = r.left() + NAME_X + NAME_W + 8
         link = None
+        if ready and fixed_size(family):           # точечный шрифт: предупреждаем прямо в списке
+            painter.setFont(_ui_font(option.font, 11, 600))
+            tag = "не увеличивается"
+            tw = QFontMetrics(painter.font()).horizontalAdvance(tag) + 14
+            spot = QRectF(r.right() - 8 - tw, r.center().y() - 10, tw, 20)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#4a3412"))
+            painter.drawRoundedRect(spot, 6, 6)
+            painter.setPen(QColor("#ffb454"))
+            painter.drawText(spot, Qt.AlignmentFlag.AlignCenter, tag)
+            r = QRect(r.left(), r.top(), r.width() - int(tw) - 10, r.height())   # образец — левее пометки
         if not ready:
             text = link_text(entry, family in self.dialog.loading)
             link = link_rect(r, text, option.font)
@@ -1427,6 +1466,8 @@ class FontsDialog(QDialog):
         parts = [kind]
         if entry["installed"]:
             parts.append(plural(self._style_count(family), "начертание", "начертания", "начертаний"))
+            if fixed_size(family):
+                parts.append("точечный — не увеличивается")
         if len(names) > 1:
             parts.append(f"выбрано: {len(names)}")
         self.meta_label.setText(" · ".join(parts))
