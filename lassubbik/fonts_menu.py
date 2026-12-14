@@ -593,6 +593,7 @@ class _FontList(QListWidget):
 
     starClicked = Signal(str)
     pillClicked = Signal(str)
+    hovered = Signal(object)                     # шрифт под мышью (семейство) или None — мышь ушла со списка
 
     def __init__(self) -> None:
         super().__init__()
@@ -643,7 +644,15 @@ class _FontList(QListWidget):
             return
         zone = self._zone(e.position().toPoint()) if not e.buttons() else None
         self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if zone else Qt.CursorShape.ArrowCursor)
+        if not e.buttons():
+            item = self.itemAt(e.position().toPoint())
+            entry = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+            self.hovered.emit(entry["family"] if entry and entry["installed"] else None)
         super().mouseMoveEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hovered.emit(None)
+        super().leaveEvent(e)
 
     def startDrag(self, _actions) -> None:
         names = self.families()
@@ -913,6 +922,13 @@ class FontsDialog(QDialog):
         self.cyr.toggled.connect(self._cyr_toggled)
         top.addSpacing(4)
         top.addWidget(self.cyr)
+        # примерка на видео: шрифт под мышью и выбранный в списке сразу видны на видео
+        self.on_video = _Toggle("Показывать на видео", bool(getattr(settings, "font_on_video", True)))
+        self.on_video.setToolTip("Шрифт под мышью и выбранный в списке сразу виден на видео. «Закрыть» вернёт прежний")
+        self.on_video.toggled.connect(self._on_video_toggled)
+        self.on_video.setVisible(on_try is not None)
+        top.addSpacing(4)
+        top.addWidget(self.on_video)
         root.addWidget(head)
         QShortcut(QKeySequence(QKeySequence.StandardKey.Find), self, activated=lambda: (self.search.setFocus(), self.search.selectAll()))
 
@@ -986,6 +1002,12 @@ class FontsDialog(QDialog):
         self.list.setItemDelegate(_Row(self))
         self.list.starClicked.connect(self._toggle_fav)
         self.list.pillClicked.connect(lambda family: self._download([self.entries[family]["font"]]))
+        self._hover_family = None
+        self._hover_timer = QTimer(self)        # примерка под мышью — когда мышь задержалась, а не на каждой строке
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(140)
+        self._hover_timer.timeout.connect(self._hover_show)
+        self.list.hovered.connect(self._hovered)
         self.list.itemDoubleClicked.connect(lambda _i: self._apply())
         self.list.itemSelectionChanged.connect(self._selection)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1428,10 +1450,51 @@ class FontsDialog(QDialog):
             return
         entry = self._entry()
         self._show_entry()
-        if preview and entry is not None and entry["installed"] and self.on_try is not None \
+        if preview and entry is not None and entry["installed"] and self._try_on() \
                 and entry["family"] != (self._tried or self.current):
             self._tried = entry["family"]        # примерка: выбранный в списке шрифт сразу виден на видео
             self.on_try(entry["family"])
+
+    def _try_on(self) -> bool:
+        return self.on_try is not None and self.on_video.isChecked()
+
+    def _on_video_toggled(self, on: bool) -> None:
+        self.settings.font_on_video = bool(on)
+        self.settings.save()
+        if not self._try_on():                   # выключили — на видео снова прежний шрифт
+            if self._tried is not None and self.on_try is not None:
+                self.on_try(None)
+            self._tried = None
+            self._shown_hover = None
+        else:
+            entry = self._entry()
+            if entry is not None and entry["installed"]:
+                self._tried = entry["family"]
+                self.on_try(entry["family"])
+
+    def _hovered(self, family) -> None:
+        """Мышь над шрифтом — он на видео; ушла со списка — на видео выбранный в списке (или прежний)."""
+        if not self._try_on():
+            return
+        self._hover_family = family
+        self._hover_timer.start()
+
+    def _hover_show(self) -> None:
+        if not self._try_on():
+            return
+        family = self._hover_family
+        if family is None:
+            entry = self._entry()
+            family = entry["family"] if entry is not None and entry["installed"] else None
+        if family == getattr(self, "_shown_hover", self._tried):
+            return
+        self._shown_hover = family
+        if family is None or family == self.current:
+            self.on_try(None)
+            self._tried = None
+        else:
+            self._tried = family
+            self.on_try(family)
 
     # ---------- карточка выбранного шрифта ----------
     @staticmethod
