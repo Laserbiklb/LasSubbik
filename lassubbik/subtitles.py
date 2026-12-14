@@ -384,7 +384,7 @@ def corner_position(text: str, style: dict, width: float, height: float, corner:
     if style.get("vertical"):
         from .richtext import vertical
         text = vertical(text)
-    lines = wrap_text(text, fm, width / height * REF_HEIGHT * MAX_WIDTH) or [text]
+    lines = wrap_text(text, fm, wrap_width(style, width, height) * REF_HEIGHT / height) or [text]
     text_w = max(fm.horizontalAdvance(line) for line in lines)
     text_h = fm.lineSpacing() * len(lines)
     half = width / height * REF_HEIGHT / 2 - CORNER_INSET - text_w / 2
@@ -615,6 +615,15 @@ def _image_bounds(style: dict, width: float, height: float) -> QRectF | None:
     return QRectF((width - w) / 2 + style.get("offset_x", 0) * scale, height - style.get("margin", 0) * scale - h, w, h)
 
 
+def wrap_width(style: dict, width: float, height: float) -> float:
+    """Ширина поля текста в точках кадра: по ней переносятся длинные строки. box_w — своя ширина поля
+    (в единицах кадра 1080), её задают, растягивая боковую сторону рамки; нет — 86 % ширины кадра."""
+    own = style.get("box_w")
+    if own:
+        return max(8.0, float(own) * height / REF_HEIGHT)
+    return width * MAX_WIDTH
+
+
 def _layout(text: str, style: dict, width: float, height: float):
     """Раскладка текста по строкам: шрифт, строки, их ширины и место на кадре. None, если рисовать нечего."""
     if style.get("image"):                     # картинка: вместо строк — один прямоугольник
@@ -626,7 +635,8 @@ def _layout(text: str, style: dict, width: float, height: float):
     from .richtext import is_rich, vertical
     if style.get("vertical"):                  # вертикальный текст: буквы стоят прямо, столбиком
         text = vertical(text)
-    lines = wrap_rich(text, font, width * MAX_WIDTH) if is_rich(text) else wrap_text(text, fm, width * MAX_WIDTH)
+    limit = wrap_width(style, width, height)
+    lines = wrap_rich(text, font, limit) if is_rich(text) else wrap_text(text, fm, limit)
     if not lines:
         return None
     line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
@@ -2244,6 +2254,12 @@ class SubtitleItem(QGraphicsItem):
             frame, knob = self._frame(), self._knob()
             quad, corners, _top = self._outline()
             path.addPolygon(quad)
+            if not self.quiet:                   # полоса вдоль сторон рамки — за них тянут (см. _hit)
+                edge = QPainterPath()
+                edge.addPolygon(QPolygonF(list(quad)[:4] + [quad[0]]))
+                stroker = QPainterPathStroker()
+                stroker.setWidth(grab * 1.2)
+                path.addPath(stroker.createStroke(edge))
             for corner in corners + self._pins() + (self._mesh_pins() if self.mesh_edit else []):
                 path.addRect(QRectF(corner.x() - grab, corner.y() - grab, grab * 2, grab * 2))
             if self.mesh_edit:
@@ -2388,6 +2404,16 @@ class SubtitleItem(QGraphicsItem):
 
     def mouseDoubleClickEvent(self, e) -> None:
         self._mode = None
+        hit = self._hit(e.pos())
+        if hit in ("b1", "b3") and self._style().get("box_w") and self.on_edit:
+            # двойной щелчок по боковой стороне — ширина поля текста снова обычная (по ширине кадра)
+            if self.on_press:
+                self.on_press()
+            self.on_edit({"box_w": None})
+            if self.on_release:
+                self.on_release()
+            e.accept()
+            return
         if self.on_double:
             self.on_double()
         e.accept()
@@ -2408,6 +2434,9 @@ class SubtitleItem(QGraphicsItem):
         if hit and hit.startswith("b"):         # сторона рамки: стрелка поперёк неё, с поворотом надписи
             corners = self._outline()[1]
             side = int(hit[1])
+            if side in (0, 2) and not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.setCursor(Qt.CursorShape.SizeAllCursor)        # верх и низ без Shift — просто перенос
+                return
             view = self._view()
             a, b = view.map(corners[side]), view.map(corners[(side + 1) % 4])
             angle = (math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())) + 90) % 180
@@ -2460,6 +2489,11 @@ class SubtitleItem(QGraphicsItem):
             corner = self._corner_at(e.pos())           # Shift и угол — ширина и высота отдельно, без пропорций
             if corner is not None:
                 self._mode = f"w{corner}"
+        if self._mode.startswith("b"):                  # сторона рамки
+            side = int(self._mode[1])
+            if not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                # без Shift: бок — ширина поля текста (строки переносятся по ней), верх и низ — просто перенос
+                self._mode = f"r{side}" if side in (1, 3) else "move"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
         if self.mesh_edit and e.modifiers() & Qt.KeyboardModifier.AltModifier and self._mode.startswith("g") \
@@ -2554,8 +2588,10 @@ class SubtitleItem(QGraphicsItem):
             self.on_edit({"mesh": meshwarp.dump(us, vs, off)})
         elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
             self._stretch_drag(int(self._mode[1]), e.scenePos())
-        elif self._mode.startswith("b"):        # сторона рамки: растяжение букв по одной оси
+        elif self._mode.startswith("b"):        # сторона рамки с Shift: растяжение букв по одной оси
             self._side_drag(int(self._mode[1]), e.scenePos())
+        elif self._mode.startswith("r"):        # боковая сторона без Shift: ширина поля текста
+            self._wrap_drag(int(self._mode[1]), e.scenePos())
         elif self._mode == "move":
             delta = pos - press
             dx, dy = delta.x(), delta.y()
@@ -2610,6 +2646,25 @@ class SubtitleItem(QGraphicsItem):
             elif abs(value) < 3:                # рядом с нулём прилипает к ровному положению
                 value = 0
             self.on_edit({"rotation": int(round(value))})
+
+    def _wrap_drag(self, side: int, scene_pos: QPointF) -> None:
+        """Тянут боковую сторону рамки без Shift: меняется ширина поля текста — длинная строка переносится по ней,
+        буквы не тянутся. Противоположная сторона стоит, пока строки не перенеслись по-новому."""
+        o, unit = self._orig, self._unit()
+        c = o["center"]
+        rot = QTransform().rotate(o["rotation"])
+        turn = QTransform().translate(c.x(), c.y()).rotate(o["rotation"]).translate(-c.x(), -c.y()) * self._post()
+        inverse, ok = turn.inverted()
+        if not ok:
+            return
+        pos, press = inverse.map(scene_pos), inverse.map(self._press)
+        sgn = 1 if side == 1 else -1
+        k = max(0.05, o["scale_x"] / 100.0)
+        wide = max(1.0, o["width"] * k)               # ширина надписи на экране в момент нажатия
+        new = max(30 * unit * k, wide + sgn * (pos.x() - press.x()))
+        shift = rot.map(QPointF(sgn * (new - wide) / 2, 0))
+        self.on_edit({"box_w": int(round(new / k / unit)), "offset_x": int(round(o["offset_x"] + shift.x() / unit)),
+                      "margin": int(round(o["margin"] - shift.y() / unit))})
 
     def _side_drag(self, side: int, scene_pos: QPointF) -> None:
         """Тянут сторону рамки (0 — верх, 1 — право, 2 — низ, 3 — лево): буквы растягиваются по этой оси, как в
