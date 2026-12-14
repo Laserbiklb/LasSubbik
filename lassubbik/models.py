@@ -141,18 +141,19 @@ def _probe(urls: list[str], check=None) -> tuple[list[str], int]:
     return [u for _t, u in sorted(timed)], size
 
 
-def _fetch_single(urls: list[str], dest: str, on_bytes, check) -> None:
-    """Одно соединение с докачкой — для маленьких файлов и серверов без поддержки кусков."""
+def _fetch_single(urls: list[str], dest: str, on_bytes, check, timeout: float = 40, per_host: int = 2) -> None:
+    """Одно соединение с докачкой — для маленьких файлов и серверов без поддержки кусков.
+    per_host — сколько попыток подряд на один адрес, прежде чем перейти к запасному."""
     part = dest + ".part"
     last_error: Exception | None = None
     have = os.path.getsize(part) if os.path.exists(part) else 0
     on_bytes(have, resumed=True)
     for attempt in range(10):
         check()
-        url = urls[(attempt // 2) % len(urls)]
+        url = urls[(attempt // per_host) % len(urls)]
         have = os.path.getsize(part) if os.path.exists(part) else 0
         try:
-            with _open(url, have if have else None) as resp:
+            with _open(url, have if have else None, timeout=timeout) as resp:
                 resumed = have and resp.status == 206
                 if have and not resumed:
                     on_bytes(-have)

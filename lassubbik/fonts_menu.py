@@ -870,6 +870,7 @@ class FontsDialog(QDialog):
         self.family: str | None = None
         self.current = current
         self.loading: set[str] = set()
+        self.late_apply = None                   # чем применить шрифт, если окно закрыли, пока он качался
         self._apply_after: str | None = None
         self._tried: str | None = None
         self._filling = False
@@ -1623,19 +1624,41 @@ class FontsDialog(QDialog):
         self._show_entry()
 
         def done(*_a) -> None:
+            load_installed()
+            after = None
             try:
+                after = self._apply_after if self._apply_after in names else None
                 self.loading.difference_update(names)
-                load_installed()
                 for name in names:
                     self.library.note_new(name)
-                self._rebuild()
-                after, self._apply_after = self._apply_after, None
-                if after in names and after in self.entries and self.entries[after]["installed"] and self.isVisible():
-                    self._accept(after)
-            except RuntimeError:                 # окно уже закрыли — шрифты всё равно скачались и подключились
-                load_installed()
+                if after:
+                    self._apply_after = None
+                if self.isVisible():
+                    self._rebuild()
+                    if after and after in self.entries and self.entries[after]["installed"]:
+                        self._accept(after)
+                        return
+                # окно закрыли, пока шрифт качался, — нажатый «Применить» всё равно выполняем
+                if after and self.late_apply is not None:
+                    remember_recent(self.settings, after)
+                    self.late_apply(after)
+            except RuntimeError:                 # окно уже удалено — шрифты всё равно скачались и подключились
+                pass
 
-        self.download(fonts, done)
+        def fail(*_a) -> None:                   # не скачалось — шрифт снова можно скачать, а не «Качается…» навсегда
+            try:
+                self.loading.difference_update(names)
+                if self._apply_after in names:
+                    self._apply_after = None
+                self.list.viewport().update()
+                self._show_entry()
+            except RuntimeError:
+                pass
+
+        try:
+            self.download(fonts, done, fail)
+        except TypeError:                        # скачивание без сообщения о неудаче
+            self.download(fonts, done)
 
     def _download_all(self) -> None:
         self._download([self.entries[f]["font"] for f in self._members(self.section) if not self.entries[f]["installed"]])

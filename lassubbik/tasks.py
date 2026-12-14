@@ -334,6 +334,7 @@ class Downloads(QObject):
         self.percent = 0
         self.detail = ""
         self.cancelling = False
+        self.side: list = []                  # маленькие загрузки мимо очереди (см. run_now)
 
     @property
     def busy(self) -> bool:
@@ -348,6 +349,33 @@ class Downloads(QObject):
             self._next()
         else:
             self.changed.emit()
+
+    def run_now(self, title: str, fn: Callable, *args, on_done: Callable | None = None,
+                on_fail: Callable | None = None) -> None:
+        """Маленькая загрузка (шрифт) — сразу, в своём потоке, не дожидаясь очереди: раньше шрифт ждал, пока
+        докачается, например, нейросеть на сотни мегабайт, и казалось, что он не применяется."""
+        th = _TaskThread(fn, args)
+        self.side.append(th)
+
+        def ok(result) -> None:
+            self.done.emit(title)
+            if on_done:
+                on_done(result)
+
+        def failed(msg: str) -> None:
+            if on_fail:
+                on_fail(msg)
+            self.on_error(title, msg)
+
+        def finished() -> None:
+            if th in self.side:
+                self.side.remove(th)
+            th.deleteLater()
+
+        th.result.connect(ok)
+        th.error.connect(failed)
+        th.finished.connect(finished)
+        th.start()
 
     def cancel(self) -> None:
         self.queue.clear()

@@ -79,6 +79,8 @@ def download(report, fonts: list[dict]) -> int:
             report(min(99, done * 100 // total), f"{font['family']} · {n + 1} из {len(todo)}")
         for path in font["files"]:
             if not os.path.exists(_local(path)):
-                _fetch_single([host + urllib.parse.quote(path) for host in HOSTS], _local(path), progress, report.check)
+                # шрифт маленький: не отвечает один адрес за 12 с — сразу пробуем запасной, а не ждём по 40 с дважды
+                _fetch_single([host + urllib.parse.quote(path) for host in HOSTS], _local(path), progress, report.check,
+                              timeout=12, per_host=1)
     report(100, "Готово")
     return len(todo)

@@ -4312,8 +4312,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_font_menu_open", False):
             return None
 
-        def download(fonts: list, done) -> None:
-            self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
+        def download(fonts: list, done, fail=None) -> None:
+            self.downloads.run_now("Шрифты", download_fonts, fonts, on_done=done, on_fail=fail)
 
         dialog = FontsDialog(parent or self, self.settings, self.fonts, "", "", None, download)
         self._font_menu_open = True
@@ -4329,10 +4329,11 @@ class MainWindow(QMainWindow):
         self.transport.pause()
         _field, current, sample, on_try, apply = self._font_target(where)
 
-        def download(fonts: list, done) -> None:
-            self.downloads.run("Шрифты", download_fonts, fonts, on_done=done)
+        def download(fonts: list, done, fail=None) -> None:
+            self.downloads.run_now("Шрифты", download_fonts, fonts, on_done=done, on_fail=fail)
 
         dialog = FontsDialog(self, self.settings, self.fonts, current, sample, on_try, download)
+        dialog.late_apply = apply                # окно закрыли, пока шрифт качался, — применим, когда скачается
         self._font_menu_open = True
         try:
             chosen = dialog.exec() and dialog.family
