@@ -955,6 +955,7 @@ class SubsPanel(QWidget):
                     label.setStyleSheet(f"padding-left: {left}px;")
 
     _warned_fixed: set = set()
+    group_subs: list = []                       # все тексты, выделенные на таймлайне (если их несколько)
 
     def _warn_fixed(self, family: str) -> None:
         """Выбрали точечный шрифт (вроде Fixedsys из Windows) — сразу объясняем, почему текст не будет расти."""
@@ -1382,19 +1383,29 @@ class SubsPanel(QWidget):
                 self._update_enabled()
             self.changed.emit()
             return
-        if self._loading or self.target_style().get(key) == value:
+        mates = [m for m in self.group_subs if m is not self.current_sub()] if self.current_sub() is not None else []
+        if self._loading or (self.target_style().get(key) == value
+                             and all(self.project.style_for(m).get(key) == value for m in mates)):
             return
         if not (merge and self._merge_key == key):
             self.aboutToChange.emit()
         self._merge_key = key if merge else None
-        style = self.target_style()
-        old = style.get(key)
-        style[key] = value
-        if key == "size":                       # перспектива растёт и уменьшается вместе с текстом, иначе он перекашивается
-            from .subtitles import scale_warp
-            scaled = scale_warp(style.get("warp"), old, value)
-            if scaled is not None:
-                style["warp"] = scaled
+        from .subtitles import scale_warp
+        styles = [self.target_style()]
+        for mate in mates:                      # выделено несколько текстов на таймлайне — меняются все
+            if mate.style is None:
+                if self.target_style() is self.project.style:
+                    continue                    # у него общий стиль — уже поменялся вместе с этим
+                mate.style = dict(self.project.style)
+            if all(st is not mate.style for st in styles):
+                styles.append(mate.style)
+        for style in styles:
+            old = style.get(key)
+            style[key] = value
+            if key == "size":                   # перспектива растёт и уменьшается вместе с текстом, иначе он перекашивается
+                scaled = scale_warp(style.get("warp"), old, value)
+                if scaled is not None:
+                    style["warp"] = scaled
         if key in self.EFFECTS:
             self._update_enabled()
         self._sync_preset_combo()

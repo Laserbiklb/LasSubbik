@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import math
 import os
 import threading
 import time
@@ -1389,27 +1390,46 @@ class MainWindow(QMainWindow):
         self._update_masks()
         self._quiet_others()
 
+    def _selected_objects(self) -> list:
+        """Всё, что выделено на таймлайне (одно или несколько), — сами клипы, без сцепленных пар."""
+        ids = set(self.timeline.multi) | ({self.timeline.selected} if self.timeline.selected else set())
+        out = []
+        for cid in ids:
+            found = self.project.find(cid)
+            if found:
+                out.append(found[1])
+        return out
+
     def _quiet_others(self) -> None:
         """Выделен объект на видео (маска, текст, картинка, рисунок) — у остальных при наведении нет рамок и ручек,
-        а там, где лежит выделенный объект с его ручками, мышь достаётся ему, даже если сверху другой текст."""
-        sel = self.timeline.selected
-        found = self.project.find(sel) if sel else None
-        obj = found[1] if found else None
-        on_video = isinstance(obj, (Mask, Sub, Drawing))
-        area = None
-        if isinstance(obj, Mask):
-            area = self.mask_layer.selected_area()
-        elif isinstance(obj, Sub):
-            owner = next((it for it in self.sub_items if it.sub is obj and it.text), None)
-            if owner is not None:
-                area = owner.mapToScene(owner.shape())
+        а там, где лежат выделенные объекты с их ручками, мышь достаётся им, даже если сверху другой текст.
+        Выделено несколько — рамки видны у всех выделенных."""
+        chosen = [o for o in self._selected_objects() if isinstance(o, (Mask, Sub, Drawing))]
+        self.masks_panel.group = [o for o in chosen if isinstance(o, Mask)]       # настройки — всем выделенным
+        self.subs_panel.group_subs = [o for o in chosen if isinstance(o, Sub)]
+        on_video = bool(chosen)
+        many = len(chosen) > 1
+        group = {o.id for o in chosen if isinstance(o, Mask)}
+        if self.mask_layer.group != group:
+            self.mask_layer.group = group
+            self.mask_layer.update()
+        area = self.mask_layer.selected_area() if group else None
+        subs = {id(o) for o in chosen if isinstance(o, Sub)}
+        for owner in self.sub_items:
+            if owner.sub is not None and id(owner.sub) in subs and owner.text:
+                shape = owner.mapToScene(owner.shape())
+                if area is None:
+                    area = shape
+                else:
+                    area = area.united(shape)
         for item in self.sub_items:
-            mine = item.sub is not None and item.sub is obj
+            mine = item.sub is not None and id(item.sub) in subs
             quiet = on_video and not mine
             give = area if quiet and area is not None and not area.isEmpty() else None
-            if item.quiet != quiet or (item.yield_area is None) != (give is None) or \
+            picked = mine and many
+            if item.quiet != quiet or item.picked != picked or (item.yield_area is None) != (give is None) or \
                     (give is not None and item.yield_area != give):
-                item.quiet, item.yield_area = quiet, give
+                item.quiet, item.yield_area, item.picked = quiet, give, picked
                 item.update()
         if self.mask_layer.quiet != on_video:
             self.mask_layer.quiet = on_video
@@ -1418,7 +1438,8 @@ class MainWindow(QMainWindow):
     def _mask_picked(self, mask_id: str) -> None:
         found = self.project.find(mask_id)
         if found:
-            self.timeline.select(mask_id, notify=False)
+            keep = mask_id in self.timeline.multi and len(self.timeline.multi) > 1   # из выделенных — выделение не сбрасываем
+            self.timeline.select(mask_id, notify=False, keep_multi=keep)
             if not (found[1].start <= self.transport.t < found[1].end) and not self.transport.playing:
                 self.transport.seek(found[1].start, sound=False)
             self._update_masks()
@@ -3339,6 +3360,8 @@ class MainWindow(QMainWindow):
         if found:
             mask, t = found[1], self.transport.shown_t
             old = self.project.mask_box(mask, t)
+            if getattr(self, "_grp", None) is None or self._grp["primary"] is not mask:
+                self._grp_begin(mask, list(old))
             guides = []
             if self._view_snap() and abs(box[2] - old[2]) < 1e-6 and abs(box[3] - old[3]) < 1e-6:    # перенос, а не размер
                 if abs(box[0] - 0.5) < 0.012:
@@ -3353,7 +3376,26 @@ class MainWindow(QMainWindow):
             if self._recording and not mask.keys:   # запись ключей: первая правка превращает положение в ключ
                 mask.add_key(t)
             mask.set_box(t, box)
+            self._grp_follow_mask(self.project.mask_box(mask, t))
             self._update_masks()
+
+    def _grp_follow_mask(self, now: list) -> None:
+        """Выделено несколько: то, что сделали с этой маской на видео, — и с остальными выделенными."""
+        grp = getattr(self, "_grp", None)
+        drag = self.mask_layer._drag
+        if not grp or not grp["others"] or not drag:
+            return
+        start, mode = grp["start"], drag.get("mode", "move")
+        W, H = self.project.width, self.project.height
+        if mode == "move":
+            self._grp_apply(("move", (now[0] - start[0]) * W, (now[1] - start[1]) * H))
+        elif mode in ("tl", "tr", "bl", "br"):
+            self._grp_apply(("scale", now[2] / max(1e-6, start[2]), now[3] / max(1e-6, start[3])))
+        elif mode == "rot":
+            a, b = [(x * W, y * H) for x, y in corners_of(start)][:2]
+            c, d = [(x * W, y * H) for x, y in corners_of(now)][:2]
+            turn = math.degrees(math.atan2(d[1] - c[1], d[0] - c[0]) - math.atan2(b[1] - a[1], b[0] - a[0]))
+            self._grp_apply(("rot", (turn + 180) % 360 - 180))
 
     def _mesh_struct(self, target, fn) -> bool:
         """Поменять устройство сетки деформации (новые линии или удаление линии) — у текста, картинки, водяного
@@ -3813,12 +3855,34 @@ class MainWindow(QMainWindow):
         self.bg.stop()                           # пока тянут мышью — фоновый рендер не отнимает процессор
         self._push_undo()
         if item.sub:
-            self.timeline.select(item.sub.id)
+            keep = item.sub.id in self.timeline.multi and len(self.timeline.multi) > 1
+            self.timeline.select(item.sub.id, keep_multi=keep)
 
     def _sub_drag(self, item: SubtitleItem, values: dict) -> None:
         sub = item.sub
         if "offset_x" in values and "margin" in values:          # перенос: показываем центр кадра и цепляемся за него
             values = self._snap_text(item, dict(values))
+        grp = getattr(self, "_grp", None)
+        if sub is not None and (grp is None or grp["primary"] is not sub):
+            st = self.project.style_at(sub, self.transport.shown_t)
+            self._grp_begin(sub, {"offset_x": float(st.get("offset_x", 0)), "margin": float(st.get("margin", 0)),
+                                  "size": float(st.get("size", 56)), "rotation": float(st.get("rotation", 0))})
+        self._sub_set(item, values)
+        grp = getattr(self, "_grp", None)
+        if grp and grp["others"]:                # выделено несколько: остальным — то же самое
+            start, unit = grp["start"], self.project.height / 1080.0
+            if "offset_x" in values and "margin" in values:
+                self._grp_apply(("move", (values["offset_x"] - start["offset_x"]) * unit,
+                                 -(values["margin"] - start["margin"]) * unit))
+            elif "size" in values and start["size"]:
+                k = float(values["size"]) / start["size"]
+                self._grp_apply(("scale", k, k))
+            elif "rotation" in values:
+                self._grp_apply(("rot", float(values["rotation"]) - start["rotation"]))
+
+    def _sub_set(self, item: SubtitleItem, values: dict) -> None:
+        """Записать правку текста или картинки, сделанную мышью на видео (с ключами, если они есть)."""
+        sub = item.sub
         t = self.transport.shown_t
         if sub is not None and (sub.keys or self._recording):   # ключевые кадры (или запись): ставим ключ на этом кадре
             rest = sub.base_part(t, values)             # оформление без записи и не на ключе — всей надписи, не в ключи
@@ -3899,7 +3963,72 @@ class MainWindow(QMainWindow):
         self.view.set_guides(guides)
         return values
 
+    # ---------- несколько выделенных объектов на видео ----------
+    def _grp_begin(self, primary, start) -> None:
+        """Начало правки на видео, когда выделено несколько объектов: запоминаем, где стоят остальные."""
+        t = self.transport.shown_t
+        others = []
+        for obj in self._selected_objects():
+            if obj is primary or not (obj.start <= t < obj.end) or self.project.is_locked(obj.id):
+                continue
+            if isinstance(obj, Mask):
+                others.append(("mask", obj, list(self.project.mask_box(obj, t))))
+            elif isinstance(obj, Sub):
+                item = next((it for it in self.sub_items if it.sub is obj and it.text), None)
+                if item is not None:
+                    st = self.project.style_at(obj, t)
+                    others.append(("sub", obj, {"item": item, "offset_x": float(st.get("offset_x", 0)),
+                                                "margin": float(st.get("margin", 0)), "size": float(st.get("size", 56)),
+                                                "rotation": float(st.get("rotation", 0))}))
+        self._grp = {"primary": primary, "start": start, "others": others}
+
+    def _grp_apply(self, op: tuple) -> None:
+        """Сделать с остальными выделенными то же, что с тем, который тянут: ("move", dx, dy) — сдвиг в точках
+        кадра; ("scale", kx, ky) — размер, каждый от своей середины; ("rot", градусы) — поворот вокруг своей середины."""
+        grp = getattr(self, "_grp", None)
+        if not grp or not grp["others"]:
+            return
+        W, H = self.project.width, self.project.height
+        unit = H / 1080.0
+        for kind, obj, start in grp["others"]:
+            if kind == "mask":
+                box = list(start)
+                if op[0] == "move":
+                    box[0], box[1] = start[0] + op[1] / W, start[1] + op[2] / H
+                elif op[0] == "scale":
+                    box[2], box[3] = max(1e-3, start[2] * op[1]), max(1e-3, start[3] * op[2])
+                elif op[0] == "rot":
+                    pts = [(x * W, y * H) for x, y in corners_of(start)]
+                    cx, cy = sum(p[0] for p in pts) / 4, sum(p[1] for p in pts) / 4
+                    a = math.radians(op[1])
+                    ca, sa = math.cos(a), math.sin(a)
+                    turned = [((cx + (x - cx) * ca - (y - cy) * sa) / W, (cy + (x - cx) * sa + (y - cy) * ca) / H)
+                              for x, y in pts]
+                    box = project_mod.move_outline(start, turned) if len(start) > 12 else project_mod.box_from_corners(turned)
+                self._put_mask_box(obj, box)
+            else:
+                values = {}
+                if op[0] == "move":
+                    values = {"offset_x": int(round(start["offset_x"] + op[1] / unit)),
+                              "margin": int(round(start["margin"] - op[2] / unit))}
+                elif op[0] == "scale":
+                    values = {"size": int(max(4, round(start["size"] * math.sqrt(op[1] * op[2]))))}
+                elif op[0] == "rot":
+                    values = {"rotation": round(start["rotation"] + op[1], 1)}
+                if values:
+                    self._sub_set(start["item"], values)
+        self._update_masks()
+
+    def _put_mask_box(self, mask: Mask, box: list) -> None:
+        t = self.transport.shown_t
+        if mask.attach:                         # маска едет за трекером: рамка — в её собственных координатах
+            box = self.project.mask_box(mask, t, inverse=True, box=box)
+        if self._recording and not mask.keys:
+            mask.add_key(t)
+        mask.set_box(t, box)
+
     def _sub_drag_end(self) -> None:
+        self._grp = None
         self.view.set_guides([])
         self.dirty = True
         self._refresh_ui()

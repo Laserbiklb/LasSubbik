@@ -166,22 +166,27 @@ class MaskLayer(QGraphicsItem):
 
     quiet = False           # выделен какой-то объект на видео: у невыделенных масок при наведении нет рамки
 
+    group: set = set()          # все выделенные маски (несколько выделено на таймлайне): рамки и ручки у всех
+
+    def _chosen(self, mask: Mask) -> bool:
+        return mask.id == self.selected or mask.id in self.group
+
     def selected_area(self) -> QPainterPath | None:
         """Место выделенной маски вместе с её ручками и кружком поворота (в координатах кадра) — или None."""
         g = self._grab()
+        path, found = QPainterPath(), False
+        path.setFillRule(Qt.FillRule.WindingFill)
         for mask, box in self.active:
-            if mask.id != self.selected:
+            if not self._chosen(mask):
                 continue
-            path = QPainterPath()
+            found = True
             if mask.id == self.mesh_edit:
                 for pin in self._mesh_pins(mask, box):
                     path.addRect(QRectF(pin.x() - g, pin.y() - g, 2 * g, 2 * g))
             path.addRect(self._rect(box).adjusted(-g, -g, g, g))
             knob = self._knob(box)[0]
             path.addRect(QRectF(knob.x() - g, knob.y() - g, 2 * g, 2 * g))
-            path.setFillRule(Qt.FillRule.WindingFill)
-            return path.simplified()
-        return None
+        return path.simplified() if found else None
 
     def _grab(self) -> float:
         return 10 * self._px()                              # ручку хватают в 10 точках экрана от неё
@@ -199,7 +204,7 @@ class MaskLayer(QGraphicsItem):
             if mask.id == self.mesh_edit:
                 for pin in self._mesh_pins(mask, box):
                     path.addRect(QRectF(pin.x() - g, pin.y() - g, 2 * g, 2 * g))
-            elif mask.id == self.selected:
+            elif self._chosen(mask):
                 knob = self._knob(box)[0]
                 path.addRect(QRectF(knob.x() - g, knob.y() - g, 2 * g, 2 * g))
         return path
@@ -217,7 +222,7 @@ class MaskLayer(QGraphicsItem):
         self._run_timer()
 
     def _run_timer(self) -> None:
-        shown = any(m.id == self.selected for m, _b in self.active)
+        shown = any(self._chosen(m) for m, _b in self.active)
         if shown or self._reveal:
             if not self._timer.isActive():
                 self._timer.start()
@@ -231,14 +236,14 @@ class MaskLayer(QGraphicsItem):
             self._timer.setInterval(60)
         self._run_timer()
         for mask, box in self.active:                       # перерисовываем только место выбранной маски
-            if mask.id == self.selected or (self._reveal and mask.id == self._reveal[0]):
+            if self._chosen(mask) or (self._reveal and mask.id == self._reveal[0]):
                 g = self._grab() * 2
                 self.update(self._rect(box).adjusted(-g, -g, g, g))
 
     def _hit(self, pos: QPointF):
         """Маска под мышью и что именно схвачено: 'move' или угол 'tl' / 'tr' / 'bl' / 'br'."""
         g = self._grab()
-        order = sorted(self.active, key=lambda mb: mb[0].id != self.selected)      # выделенная проверяется первой
+        order = sorted(self.active, key=lambda mb: not self._chosen(mb[0]))       # выделенные проверяются первыми
         for mask, box in order:
             if self.project.is_locked(mask.id):        # маску на заблокированной дорожке мышь не трогает
                 continue
@@ -248,7 +253,7 @@ class MaskLayer(QGraphicsItem):
                     if abs(pos.x() - pin.x()) <= g and abs(pos.y() - pin.y()) <= g:
                         return mask, box, f"g{n}"      # g — точка сетки (не путать с "move")
                 continue
-            if mask.id == self.selected:
+            if self._chosen(mask):
                 knob = self._knob(box)[0]
                 if abs(pos.x() - knob.x()) <= g and abs(pos.y() - knob.y()) <= g:
                     return mask, box, "rot"             # кружок над маской — поворот
@@ -290,7 +295,7 @@ class MaskLayer(QGraphicsItem):
         unit = 0.6 * self._px()                             # толщины и размеры — в точках экрана (см. _px)
         for mask, box in self.active:
             rect = self._rect(box)
-            chosen = mask.id == self.selected
+            chosen = self._chosen(mask)
             hovered = mask.id == self._hover_id and not self.quiet   # выделен другой объект — у остальных рамок нет
             if mask.is_tracker and (chosen or hovered or (self._drag and self._drag["id"] == mask.id)):
                 # перекрестие трекера (в рендер не попадает) — только у выбранного и под мышью, с его именем

@@ -1107,9 +1107,75 @@ class Timeline(QWidget):
                 "clip": oclip, "start": oclip.start, "src_in": oclip.src_in, "duration": oclip.duration,
                 "offset": oclip.start - clip.start, "bounds": self.project.neighbours(oti, oclip),
             }
+        if in_group and mode in ("trim_l", "trim_r"):
+            # несколько выделенных клипов: край тянется у всех сразу, на столько же, насколько у этого
+            skip = {clip.id} | ({other[1].id} if other else set())
+            others = []
+            for cid, (oti, oc) in group.items():
+                if cid in skip:
+                    continue
+                mate = self.project.partner(oc)
+                if mate:
+                    skip.add(mate[1].id)
+                skip.add(cid)
+                others.append(self._trim_info(oti, oc))
+            self._drag["others"] = others
         if copy:
             self._mark_copy(self._drag, [clip.id])
         self.update()
+
+    def _trim_info(self, ti: int, clip) -> dict:
+        """Где был клип и его сцепленная пара до подрезки — чтобы подрезать его вместе с тем, за который тянут."""
+        info = {"clip": clip, "start": clip.start, "src_in": getattr(clip, "src_in", None), "duration": clip.duration,
+                "bounds": self.project.neighbours(ti, clip), "keys": [dict(k) for k in getattr(clip, "keys", [])],
+                "partner": None}
+        other = self.project.partner(clip)
+        if other:
+            oti, oclip = other
+            info["partner"] = {"clip": oclip, "start": oclip.start, "src_in": oclip.src_in, "duration": oclip.duration,
+                               "bounds": self.project.neighbours(oti, oclip)}
+        return info
+
+    @staticmethod
+    def _trim_by(info: dict, mode: str, delta: int) -> None:
+        """Подрезать клип (и его пару) на delta мс тем же краем; не дальше соседей, начала и конца исходника."""
+        clip, start, dur, src_in = info["clip"], info["start"], info["duration"], info["src_in"]
+        pr = info["partner"]
+        end = start + dur
+        if mode == "trim_l":
+            lo = info["bounds"][0]
+            if src_in is not None:
+                lo = max(lo, start - src_in)
+            if pr:
+                lo = max(lo, pr["bounds"][0] + (start - pr["start"]), start - pr["src_in"])
+            new = max(lo, min(start + delta, end - min(MIN_CLIP_MS, dur)))
+            shift = new - start
+            if src_in is not None:
+                clip.src_in = src_in + shift
+            clip.start, clip.duration = new, end - new
+            if info["keys"]:                    # ключи маски остаются на своих местах таймлайна
+                for key, orig in zip(clip.keys, info["keys"]):
+                    key["t"] = orig["t"] - shift
+            if pr:
+                pr["clip"].start = pr["start"] + shift
+                pr["clip"].src_in = pr["src_in"] + shift
+                pr["clip"].duration = pr["duration"] - shift
+        else:
+            hi = None if src_in is None else start + (clip.src_duration - src_in)
+            if info["bounds"][1] is not None:
+                hi = info["bounds"][1] if hi is None else min(hi, info["bounds"][1])
+            if pr:
+                room = pr["clip"].src_duration - pr["src_in"] - pr["duration"]
+                hi = end + room if hi is None else min(hi, end + room)
+                if pr["bounds"][1] is not None:
+                    hi = min(hi, end + pr["bounds"][1] - (pr["start"] + pr["duration"]))
+            new_end = end + delta
+            if hi is not None:
+                new_end = min(new_end, hi)
+            new_end = max(start + min(MIN_CLIP_MS, dur), new_end)
+            clip.duration = new_end - start
+            if pr:
+                pr["clip"].duration = pr["duration"] + (new_end - end)
 
     def _mark_copy(self, d: dict, ids: list[str]) -> None:
         """Перенос становится копированием: запоминаем, где стояли клипы (и их сцепленный звук или видео)."""
@@ -1348,6 +1414,10 @@ class Timeline(QWidget):
             clip.duration = end - d["start"]
             if pr:
                 pr["clip"].duration = pr["duration"] + (end - d["start"] - d["duration"])
+        if d["mode"] in ("trim_l", "trim_r") and d.get("others"):     # остальные выделенные — на столько же
+            moved = clip.start - d["start"] if d["mode"] == "trim_l" else clip.end - (d["start"] + d["duration"])
+            for info in d["others"]:
+                self._trim_by(info, d["mode"], moved)
         self.update()
 
     def select(self, clip_id: str | None, notify: bool = True, keep_multi: bool = False) -> None:
@@ -1361,6 +1431,9 @@ class Timeline(QWidget):
             self.selected = clip_id
             if notify:
                 self.selectionChanged.emit(clip_id)
+            self.update()
+        elif keep_multi and notify:              # главный тот же, а набор выделенных поменялся (Ctrl+щелчок, рамка)
+            self.selectionChanged.emit(clip_id)
             self.update()
 
     def mouseDoubleClickEvent(self, e) -> None:
@@ -1429,6 +1502,8 @@ class Timeline(QWidget):
             if not d["dirty"]:                  # это был простой щелчок по пустому месту
                 self._snap_seek(self.t_of(d["x"]))
                 self._snap_line = None
+            else:                               # рамкой выделили несколько — окно и панели узнают весь набор
+                self.selectionChanged.emit(self.selected)
             self.update()
             return
         if d and d.get("copy"):

@@ -1927,6 +1927,7 @@ class SubtitleItem(QGraphicsItem):
     # Выделен другой объект на видео (маска, другой текст, картинка): у этого при наведении нет рамки и ручек,
     # его можно только взять целиком — щелчок выделяет. Иначе текст над выделенной маской мешал тянуть её углы.
     quiet = False
+    picked = False                      # выделено несколько объектов, и этот среди них — рамка видна всегда
     yield_area = None                   # место выделенного объекта (с его ручками): там мышь достаётся ему, а не этому
     mesh_edit = False                   # режим деформации: сетка 4×4 точек, как «Деформация» в Photoshop
     on_mesh_struct = None               # главное окно: поменять устройство сетки (разрез, удаление линии) во всех ключах
@@ -2166,7 +2167,8 @@ class SubtitleItem(QGraphicsItem):
         if rect != self.text_rect:
             self.prepareGeometryChange()
             self.text_rect = rect
-        if rect.isEmpty() or not ((self._hover and not self.quiet) or self._mode or self.persp_edit or self.mesh_edit):
+        if rect.isEmpty() or not ((self._hover and not self.quiet) or self.picked or self._mode or self.persp_edit
+                                  or self.mesh_edit):
             return
         unit = self._ui() * 0.75                  # толщины и ручки — в точках экрана (см. _ui)
         painter.save()

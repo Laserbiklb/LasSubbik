@@ -619,24 +619,36 @@ class MasksPanel(QWidget):
         found = self.project.find(self.selected)
         return found[1] if found and isinstance(found[1], Mask) else None
 
-    def _set_fill(self, fill: str) -> None:
+    group: list = []                            # все маски, выделенные на таймлайне (если их несколько)
+
+    def _targets(self) -> list[Mask]:
+        """Выбранная маска и остальные выделенные на таймлайне — настройки меняются у всех сразу."""
         mask = self.current()
-        if self._loading or mask is None or mask.fill == fill:
+        if mask is None:
+            return []
+        return [mask] + [m for m in self.group if m is not mask]
+
+    def _set_fill(self, fill: str) -> None:
+        masks = self._targets()
+        if self._loading or not masks or all(m.fill == fill for m in masks):
             return
         self.aboutToChange.emit()
         self._merge = None
-        self.project.set_fill(mask, fill)       # был трекер, за которым что-то ездит, — останется трекером
+        for mask in masks:
+            if mask.fill != fill:
+                self.project.set_fill(mask, fill)       # был трекер, за которым что-то ездит, — останется трекером
         self.changed.emit()
         self.reload()
 
     def _set(self, key: str, value, merge: bool = False) -> None:
-        mask = self.current()
-        if self._loading or mask is None or getattr(mask, key) == value:
+        masks = self._targets()
+        if self._loading or not masks or all(getattr(m, key) == value for m in masks):
             return
         if not (merge and self._merge == key):
             self.aboutToChange.emit()
         self._merge = key if merge else None
-        setattr(mask, key, value)
+        for mask in masks:
+            setattr(mask, key, value)
         self.changed.emit()
 
     def _track_mode_changed(self, _index: int = 0) -> None:
