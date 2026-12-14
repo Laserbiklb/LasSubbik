@@ -162,6 +162,25 @@ def source_hint(editor, source: str):
     return hint
 
 
+def parse_time(text: str) -> int | None:
+    """«01:05.700», «1:05,7», «65.7», «1:01:05.700» — в миллисекунды. None — не время."""
+    text = text.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        parts = text.split(":")
+        if len(parts) > 3:
+            return None
+        seconds = float(parts[-1])
+        minutes = int(parts[-2]) if len(parts) >= 2 else 0
+        hours = int(parts[-3]) if len(parts) == 3 else 0
+    except ValueError:
+        return None
+    if seconds < 0 or minutes < 0 or hours < 0:
+        return None
+    return int(round(((hours * 60 + minutes) * 60 + seconds) * 1000))
+
+
 class RichDelegate(QStyledItemDelegate):
     """Текст реплики в списке — с курсивом, жирным и цветом слов; правка — тем же полем, что и на видео."""
 
@@ -465,6 +484,16 @@ class SubsPanel(QWidget):
         self._live_orig: dict[str, str] = {}   # id реплики → текст до начала правки (пока правка в списке открыта)
         self._row_glow = RowGlow(self.table)
         self.table.itemChanged.connect(self._item_changed)
+        self.table.cellPressed.connect(self._time_pressed)
+        self.table.cellDoubleClicked.connect(lambda r, c: c == 0 and self.edit_times(r))
+        # ширина колонки текста поменялась (панель шире или уже) — высоты строк пересчитываются: раньше они
+        # оставались прежними, и длинная реплика вылезала на соседние строки
+        self._reflow = QTimer(self)
+        self._reflow.setSingleShot(True)
+        self._reflow.setInterval(120)
+        self._reflow.timeout.connect(self.table.resizeRowsToContents)
+        self.table.horizontalHeader().sectionResized.connect(
+            lambda i, old, new: i == 1 and abs(old - new) > 0 and self._reflow.start())
         self.table.itemSelectionChanged.connect(self._row_selected)
         root.addWidget(self.table)
         self.grip = Grip()
@@ -478,6 +507,9 @@ class SubsPanel(QWidget):
         self.current_label.setObjectName("sectionTitle")
         self.current_time = QLabel()
         self.current_time.setObjectName("panelCount")
+        self.current_time.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.current_time.setToolTip("Щёлкните, чтобы поправить начало и конец реплики")
+        self.current_time.mousePressEvent = lambda _e: self.edit_times()
         add_btn = self._button("+ Субтитр", self.add_sub, "linkButton")
         add_btn.setToolTip("Новый субтитр на месте курсора времени")
         row.addWidget(self.current_label)
@@ -1743,6 +1775,79 @@ class SubsPanel(QWidget):
             found[1].text = text
             self.preview.emit()
 
+    def _time_pressed(self, row: int, col: int) -> None:
+        """Щелчок по времени уже выбранной реплики — правка её начала и конца."""
+        if col == 0 and row == getattr(self, "_time_row", -1):
+            QTimer.singleShot(0, lambda: self.edit_times(row))
+        self._time_row = row
+
+    def edit_times(self, row: int | None = None) -> None:
+        """Окошко: начало и конец реплики числами. Enter — записать, Esc — закрыть."""
+        if row is not None:
+            cell = self.table.item(row, 0)
+            found = self.project.find(cell.data(Qt.ItemDataRole.UserRole)) if cell else None
+            sub = found[1] if found else None
+            where = self.table.viewport().mapToGlobal(self.table.visualItemRect(cell).bottomLeft()) if cell else None
+        else:
+            sub = self.current_sub()
+            where = self.current_time.mapToGlobal(self.current_time.rect().bottomLeft())
+        if sub is None or self.project.is_locked(sub.id):
+            return
+        from PySide6.QtWidgets import QGridLayout, QLineEdit
+        pop = QFrame(self, Qt.WindowType.Popup)
+        pop.setObjectName("card")
+        pop.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        grid = QGridLayout(pop)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(8)
+        fields = []
+        for r, (label, ms) in enumerate((("Начало", sub.start), ("Конец", sub.end))):
+            grid.addWidget(QLabel(label), r, 0)
+            edit = QLineEdit(fmt_time(ms, millis=True))
+            edit.setFixedWidth(110)
+            edit.setToolTip("Минуты:секунды.миллисекунды, например 01:05.700")
+            grid.addWidget(edit, r, 1)
+            fields.append(edit)
+        note = QLabel("Enter — записать, Esc — закрыть")
+        note.setObjectName("progressDetail")
+        grid.addWidget(note, 2, 0, 1, 2)
+
+        def apply() -> None:
+            start, end = parse_time(fields[0].text()), parse_time(fields[1].text())
+            if start is None or end is None:
+                note.setText("Не понял время — пример: 01:05.700")
+                return
+            found = self.project.find(sub.id)
+            if not found:
+                pop.close()
+                return
+            ti = found[0]
+            lo, hi = self.project.neighbours(ti, sub)
+            start = max(start, lo or 0)
+            if hi is not None:
+                end = min(end, hi)
+            if end - start < 50:
+                note.setText("Конец должен быть позже начала")
+                return
+            if (start, end) != (sub.start, sub.end):
+                self.aboutToChange.emit()
+                shift = start - sub.start
+                for key in getattr(sub, "keys", []) or []:   # ключи остаются на своих местах таймлайна
+                    key["t"] = key["t"] - shift
+                sub.start, sub.duration = start, end - start
+                self.changed.emit()
+                self.reload()
+            pop.close()
+
+        for edit in fields:
+            edit.returnPressed.connect(apply)
+        pop.adjustSize()
+        if where is not None:
+            pop.move(where)
+        pop.show()
+        fields[0].setFocus()
+        fields[0].selectAll()
+
     def _live_end(self) -> None:
         """Правку закрыли без сохранения (Esc) — на видео возвращается прежний текст."""
         orig, self._live_orig = self._live_orig, {}
@@ -1755,7 +1860,8 @@ class SubsPanel(QWidget):
     def _item_changed(self, item: QTableWidgetItem) -> None:
         if self._loading or item.column() != 1:
             return
-        found = self.project.find(self.table.item(item.row(), 0).data(Qt.ItemDataRole.UserRole))
+        row = item.row()                        # после правки список перестраивается — строку запоминаем заранее
+        found = self.project.find(self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         text = (item.data(MARKUP) or item.text()).strip()
         if found:
             before = self._live_orig.pop(found[1].id, found[1].text)
@@ -1764,6 +1870,8 @@ class SubsPanel(QWidget):
                 self.aboutToChange.emit()
                 found[1].text = text
                 self.changed.emit()
+        # строка стала длиннее или короче — её высота тоже
+        QTimer.singleShot(0, lambda r=row: r < self.table.rowCount() and self.table.resizeRowToContents(r))
 
     def _table_menu(self, pos) -> None:
         """Правая кнопка по строке списка: изменить текст или удалить субтитр."""
