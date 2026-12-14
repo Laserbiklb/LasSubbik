@@ -4503,7 +4503,8 @@ class MainWindow(QMainWindow):
             self.toast("Сначала добавьте видео.")
             return
         self.transport.pause()
-        dialog = RenderDialog(self, self.project, self.settings)
+        ready, total = self.bg.progress() if self.bg.enabled else (0, 0)
+        dialog = RenderDialog(self, self.project, self.settings, ready / total if total else 0.0)
         if dialog.exec() and dialog.result_settings:
             settings = dialog.result_settings
             if os.path.exists(settings.path) and not self._ask(
@@ -4534,6 +4535,19 @@ class MainWindow(QMainWindow):
             old = float(self.settings.render.get("size_k", 1.0) or 1.0)
             fresh = max(0.1, min(10.0, info["size"] / guess))
             self.settings.render["size_k"] = round(old * 0.4 + fresh * 0.6, 3) if "size_k" in self.settings.render else round(fresh, 3)
+            self.settings.save()
+        job = self.settings.render.get("speed_job") or {}
+        took = float(info.get("seconds", 0) or 0)
+        if (job.get("units", 0) > 0.5 and job.get("ready", 1) < 0.05 and took > 3
+                and info["encoder"] != "исходное видео"):   # учимся скорости: только когда фон ничего не подготовил
+            key = job["key"]
+            from . import hardware
+            if info["encoder"] and not info["encoder"].endswith(hardware.HW_SUFFIXES) and key.startswith("gpu"):
+                key = "cpu" + key[3:]                         # видеокарта не завелась — это была скорость процессора
+            speeds = dict(self.settings.render.get("speeds") or {})
+            fresh = (took - 3) / job["units"]
+            speeds[key] = round(speeds[key] * 0.4 + fresh * 0.6 if key in speeds else fresh, 5)
+            self.settings.render["speeds"] = speeds
             self.settings.save()
         size = info["size"] / 2**20
         how = "видеокартой" if info["encoder"].endswith("_nvenc") else "процессором"
