@@ -656,27 +656,70 @@ def wrap_width(style: dict, width: float, height: float) -> float:
     return width * MAX_WIDTH
 
 
+_FIT: dict = {}          # подобранный размер шрифта для рамки фиксированной высоты: (текст, стиль, кадр) → размер
+
+
+def _lines_for(text: str, style: dict, scale: float, limit: float, size: float):
+    """Шрифт, строки и высота блока при данном размере шрифта (в единицах кадра 1080)."""
+    font = make_font({**style, "size": size}, scale)
+    fm = QFontMetricsF(font)
+    from .richtext import is_rich
+    lines = wrap_rich(text, font, limit) if is_rich(text) else wrap_text(text, fm, limit)
+    if not lines:
+        return font, fm, lines, 0.0, 0.0
+    line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
+    block_h = line_h * (len(lines) - 1) + fm.lineSpacing() + sum(a + b for a, b in _line_extras(lines, font, fm))
+    return font, fm, lines, line_h, block_h
+
+
 def _layout(text: str, style: dict, width: float, height: float):
-    """Раскладка текста по строкам: шрифт, строки, их ширины и место на кадре. None, если рисовать нечего."""
+    """Раскладка текста по строкам: шрифт, строки, их ширины и место на кадре. None, если рисовать нечего.
+
+    Рамка текста (box_w, box_h — растянуты сторонами рамки, в единицах кадра 1080) не зависит от длины текста:
+    короткий текст стоит посередине большой рамки, длинный переносится по её ширине, а если не влезает по высоте —
+    шрифт уменьшается, пока не влезет."""
     if style.get("image"):                     # картинка: вместо строк — один прямоугольник
         bounds = _image_bounds(style, width, height)
         return None if bounds is None else (None, None, [], [], 0.0, bounds.top(), 0.0, bounds)
     scale = height / REF_HEIGHT
-    font = make_font(style, scale)
-    fm = QFontMetricsF(font)
-    from .richtext import is_rich, vertical
+    from .richtext import vertical
     if style.get("vertical"):                  # вертикальный текст: буквы стоят прямо, столбиком
         text = vertical(text)
     limit = wrap_width(style, width, height)
-    lines = wrap_rich(text, font, limit) if is_rich(text) else wrap_text(text, fm, limit)
+    size = float(style["size"])
+    box_h = float(style.get("box_h") or 0) * scale
+    font, fm, lines, line_h, block_h = _lines_for(text, style, scale, limit, size)
     if not lines:
         return None
-    line_h = fm.lineSpacing() * max(10, style.get("line_spacing", 100)) / 100.0
-    block_h = line_h * (len(lines) - 1) + fm.lineSpacing() + sum(a + b for a, b in _line_extras(lines, font, fm))
-    top = height - style["margin"] * scale - block_h
+    if box_h > 0 and block_h > box_h:          # не влезает по высоте рамки — подбираем шрифт меньше
+        key = (text, size, style.get("font"), style.get("bold"), style.get("italic"), style.get("letter_spacing"),
+               style.get("line_spacing"), style.get("box_w"), style.get("box_h"), style.get("vertical"), width, height)
+        fit = _FIT.get(key)
+        if fit is None:
+            lo, hi = 2.0, size
+            for _ in range(12):
+                mid = (lo + hi) / 2
+                if _lines_for(text, style, scale, limit, mid)[4] <= box_h:
+                    lo = mid
+                else:
+                    hi = mid
+            fit = lo
+            _FIT[key] = fit
+            while len(_FIT) > 400:
+                _FIT.pop(next(iter(_FIT)))
+        font, fm, lines, line_h, block_h = _lines_for(text, style, scale, limit, fit)
+        if not lines:
+            return None
     widths = [line_width(line, font, fm) for line in lines]
     shift = style.get("offset_x", 0) * scale
-    bounds = QRectF((width - max(widths)) / 2 + shift, top, max(widths), block_h)
+    box_w = limit if style.get("box_w") else max(widths)
+    bottom = height - style["margin"] * scale
+    if box_h > 0:                              # рамка своей высоты: текст посередине неё
+        top = bottom - box_h + (box_h - block_h) / 2
+        bounds = QRectF((width - box_w) / 2 + shift, bottom - box_h, box_w, box_h)
+    else:
+        top = bottom - block_h
+        bounds = QRectF((width - box_w) / 2 + shift, top, box_w, block_h)
     return font, fm, lines, widths, line_h, top, shift, bounds
 
 
@@ -2437,11 +2480,12 @@ class SubtitleItem(QGraphicsItem):
     def mouseDoubleClickEvent(self, e) -> None:
         self._mode = None
         hit = self._hit(e.pos())
-        if hit in ("b1", "b3") and self._style().get("box_w") and self.on_edit:
-            # двойной щелчок по боковой стороне — ширина поля текста снова обычная (по ширине кадра)
+        field = {"b1": "box_w", "b3": "box_w", "b0": "box_h", "b2": "box_h"}.get(hit or "")
+        if field and self._style().get(field) and self.on_edit:
+            # двойной щелчок по стороне рамки — её ширина (бок) или высота (верх, низ) снова по тексту
             if self.on_press:
                 self.on_press()
-            self.on_edit({"box_w": None})
+            self.on_edit({field: None})
             if self.on_release:
                 self.on_release()
             e.accept()
@@ -2466,9 +2510,6 @@ class SubtitleItem(QGraphicsItem):
         if hit and hit.startswith("b"):         # сторона рамки: стрелка поперёк неё, с поворотом надписи
             corners = self._outline()[1]
             side = int(hit[1])
-            if side in (0, 2) and not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                self.setCursor(Qt.CursorShape.SizeAllCursor)        # верх и низ без Shift — просто перенос
-                return
             view = self._view()
             a, b = view.map(corners[side]), view.map(corners[(side + 1) % 4])
             angle = (math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())) + 90) % 180
@@ -2524,8 +2565,9 @@ class SubtitleItem(QGraphicsItem):
         if self._mode.startswith("b"):                  # сторона рамки
             side = int(self._mode[1])
             if not e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                # без Shift: бок — ширина поля текста (строки переносятся по ней), верх и низ — просто перенос
-                self._mode = f"r{side}" if side in (1, 3) else "move"
+                # без Shift: сторона — размер рамки текста (бок — ширина, по ней переносятся строки; верх и низ —
+                # высота, не влезает — шрифт меньше). С Shift — растяжение самих букв
+                self._mode = f"r{side}"
         if self._mode.startswith("c"):                  # угол не прыгает под мышь: держим его за то место, где взяли
             self._grab = self._pins()[int(self._mode[1])] - self._local(e.pos())
         if self.mesh_edit and e.modifiers() & Qt.KeyboardModifier.AltModifier and self._mode.startswith("g") \
@@ -2622,8 +2664,12 @@ class SubtitleItem(QGraphicsItem):
             self._stretch_drag(int(self._mode[1]), e.scenePos())
         elif self._mode.startswith("b"):        # сторона рамки с Shift: растяжение букв по одной оси
             self._side_drag(int(self._mode[1]), e.scenePos())
-        elif self._mode.startswith("r"):        # боковая сторона без Shift: ширина поля текста
-            self._wrap_drag(int(self._mode[1]), e.scenePos())
+        elif self._mode.startswith("r"):        # сторона без Shift: размер рамки текста
+            side = int(self._mode[1])
+            if side in (1, 3):
+                self._wrap_drag(side, e.scenePos())
+            else:
+                self._height_drag(side, e.scenePos())
         elif self._mode == "move":
             delta = pos - press
             dx, dy = delta.x(), delta.y()
@@ -2697,6 +2743,36 @@ class SubtitleItem(QGraphicsItem):
         shift = rot.map(QPointF(sgn * (new - wide) / 2, 0))
         self.on_edit({"box_w": int(round(new / k / unit)), "offset_x": int(round(o["offset_x"] + shift.x() / unit)),
                       "margin": int(round(o["margin"] - shift.y() / unit))})
+
+    def _height_drag(self, side: int, scene_pos: QPointF) -> None:
+        """Тянут верх или низ рамки без Shift: высота рамки текста (box_h). Противоположная сторона стоит на месте;
+        текст стоит посередине рамки, а если не влезает — шрифт уменьшается."""
+        o, unit = self._orig, self._unit()
+        c = o["center"]
+        rot = QTransform().rotate(o["rotation"])
+        turn = QTransform().translate(c.x(), c.y()).rotate(o["rotation"]).translate(-c.x(), -c.y()) * self._post()
+        inverse, ok = turn.inverted()
+        if not ok:
+            return
+        pos, press = inverse.map(scene_pos), inverse.map(self._press)
+        ky = max(0.05, o["scale_y"] / 100.0)
+        old_h = max(1.0, o["height"])
+        sgn = 1 if side == 2 else -1
+        new_tall = max(20 * unit * ky, old_h * ky + sgn * (pos.y() - press.y()))
+        new_h = new_tall / ky
+        bottom = c.y() + old_h / 2
+        # точка, которая стоит на месте: середина противоположной стороны (буквы тянутся от низа, поворот — вокруг
+        # середины рамки), — считаем, где она в кадре, и ставим новую рамку так, чтобы она там и осталась
+        if side == 2:
+            fixed, offset = QPointF(c.x(), bottom - old_h * ky), QPointF(0, new_h / 2 - new_h * ky)
+        else:
+            fixed, offset = QPointF(c.x(), bottom), QPointF(0, new_h / 2)
+        spot = c + rot.map(fixed - c)
+        center = spot - rot.map(offset)
+        new_bottom = center.y() + new_h / 2
+        self.on_edit({"box_h": max(1, int(round(new_h / unit))),
+                      "offset_x": int(round(o["offset_x"] + (center.x() - c.x()) / unit)),
+                      "margin": int(round(o["margin"] - (new_bottom - bottom) / unit))})
 
     def _side_drag(self, side: int, scene_pos: QPointF) -> None:
         """Тянут сторону рамки (0 — верх, 1 — право, 2 — низ, 3 — лево): буквы растягиваются по этой оси, как в
