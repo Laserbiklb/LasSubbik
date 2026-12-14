@@ -998,12 +998,7 @@ class Timeline(QWidget):
             if hit:                             # глаз/динамик и замок в названии дорожки
                 track = self.project.tracks[hit[0]]
                 self.aboutToChange.emit()
-                setattr(track, hit[1], not getattr(track, hit[1]))
-                if hit[1] == "hidden":          # видео и его звук сцеплены — выключаются и включаются вместе
-                    for clip in track.clips:
-                        other = self.project.partner(clip)
-                        if other:
-                            self.project.tracks[other[0]].hidden = track.hidden
+                setattr(track, hit[1], not getattr(track, hit[1]))   # только эта дорожка: звук выключается без видео
                 if track.locked and self.selected in {c.id for c in track.clips}:
                     self.select(None)
                 self.changed.emit()
