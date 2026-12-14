@@ -105,6 +105,8 @@ class MasksPanel(QWidget):
     aboutToChange = Signal()
     changed = Signal()
     drawRequested = Signal(str)
+    brushRequested = Signal(str)         # карандаш ("mbrush") или ластик ("merase") для выбранной маски
+    brushSized = Signal(float)           # радиус кисти маски в единицах кадра 1080
     maskSelected = Signal(str)
     trackRequested = Signal(bool)        # True — следить назад, к началу маски
     pointsToggled = Signal(bool)         # «Точки»: щелчками по видео подсказать «Форме», что обвести
@@ -145,6 +147,37 @@ class MasksPanel(QWidget):
         shapes = seg_box(*self.draw_buttons.values())
         SlideGroup(shapes, self.draw_buttons.values())            # выбранная форма — плашка переезжает
         root.addWidget(shapes)
+        # карандаш и ластик — поправить форму выбранной маски
+        self.brush_buttons: dict[str, QPushButton] = {}
+        brush_row = QHBoxLayout()
+        brush_row.setSpacing(6)
+        for tool, text, pic, tip in (
+                ("mbrush", "Карандаш", "draw", "Дорисовать место к выбранной маске. Правая кнопка мыши — стирать. "
+                                               "Shift+щелчок — ровная линия от конца прошлого штриха"),
+                ("merase", "Ластик", "clean", "Стереть лишнее у выбранной маски. Shift+щелчок — ровная линия")):
+            btn = QPushButton(text)
+            btn.setIcon(icon(pic))
+            btn.setIconSize(QSize(16, 16))
+            btn.setCheckable(True)
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _=False, t=tool: self.brushRequested.emit(t))
+            self.brush_buttons[tool] = btn
+        brushes = seg_box(*self.brush_buttons.values())
+        brush_row.addWidget(brushes, 1)
+        self.brush_size_label = QLabel("Кисть")
+        self.brush_size_label.setObjectName("progressDetail")
+        brush_row.addWidget(self.brush_size_label)
+        self.brush_size = JumpSlider(Qt.Orientation.Horizontal)
+        self.brush_size.setRange(2, 200)
+        self.brush_size.setValue(int(getattr(settings, "mask_brush", 20)))
+        self.brush_size.setFixedWidth(110)
+        self.brush_size.setToolTip("Размер кисти")
+        self.brush_size_value = QLabel(str(self.brush_size.value()))
+        self.brush_size_value.setFixedWidth(28)
+        self.brush_size.valueChanged.connect(self._brush_size_changed)
+        brush_row.addWidget(self.brush_size)
+        brush_row.addWidget(self.brush_size_value)
+        root.addLayout(brush_row)
         self.draw_hint = QLabel()
         self.draw_hint.setObjectName("progressDetail")
         self.draw_hint.setWordWrap(True)
@@ -560,11 +593,21 @@ class MasksPanel(QWidget):
         return spin, bar
 
     # ---------- рисование ----------
+    def _brush_size_changed(self, value: int) -> None:
+        self.brush_size_value.setText(str(value))
+        self.settings.mask_brush = value
+        self.brushSized.emit(float(value))
+
     def set_drawing(self, tool: str | None) -> None:
         for shape, btn in self.draw_buttons.items():
             btn.setChecked(shape == tool)
+        for name, btn in self.brush_buttons.items():
+            btn.setChecked(name == tool)
         self.draw_hint.setVisible(tool is not None)       # подсказка нужна, только пока рисуешь
         self.draw_hint.setText({
+            "mbrush": "Закрашивайте место, которое маска должна закрыть. Правая кнопка мыши — стереть, "
+                      "Shift+щелчок — ровная линия. Esc — выключить карандаш.",
+            "merase": "Стирайте лишнее у маски. Shift+щелчок — ровная линия. Esc — выключить ластик.",
             None: "Выберите форму и обведите место на видео — оно закроется размытием.",
             "rect": "Зажмите мышь на видео и растяните прямоугольник. Esc — отмена.",
             "ellipse": "Зажмите мышь на видео и растяните овал. Esc — отмена.",

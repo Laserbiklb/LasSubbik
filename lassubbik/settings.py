@@ -51,6 +51,7 @@ class Settings:
         self.frame_dir = ""                    # куда в прошлый раз сохраняли кадр и собранный проект
         self.bundle_dir = ""
         self.animations = True                 # анимация интерфейса (переезды плашек, раскрытие блоков)
+        self.mask_brush = 20                   # радиус карандаша и ластика масок (единицы кадра 1080)
         self.always_save = False               # при закрытии и открытии другого проекта сохранять без вопроса
         self.bg_render = True                  # фоновый рендер кусков, пока идёт работа над проектом
         self.track_mode = "object"            # как следить за объектом: object, plane или shape
@@ -111,6 +112,7 @@ class Settings:
             self.asr_where = data.get("asr_where", "local") if data.get("asr_where") in ("local", "groq", "assembly") else "local"
             self.bg_render = bool(data.get("bg_render", True))
             self.always_save = bool(data.get("always_save", False))
+            self.mask_brush = int(data.get("mask_brush", 20)) if isinstance(data.get("mask_brush", 20), (int, float)) else 20
             self.animations = bool(data.get("animations", True))
             self.lag_log = bool(data.get("lag_log", False))
             self.frame_dir = str(data.get("frame_dir", ""))
@@ -141,7 +143,7 @@ class Settings:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"presets": self.presets, "default_preset": self.default_preset, "volume": self.volume,
                        "colors": self.colors, "render": self.render,
-                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "assembly_key": self.assembly_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "font_categories": self.font_categories, "font_recent": self.font_recent, "font_cyr": self.font_cyr, "font_category_colors": self.font_category_colors, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "animations": self.animations, "lag_log": self.lag_log, "frame_dir": self.frame_dir, "views": self.views, "bundle_dir": self.bundle_dir, "touchpad": self.touchpad, "ripple_gap": self.ripple_gap, "ripple_start": self.ripple_start, "hotkeys": self.hotkeys, "show_source": self.show_source, "notify_on": self.notify_on, "auto_update": self.auto_update, "autosave_min": self.autosave_min, "cache_gb": self.cache_gb, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
+                       "list_height": self.list_height, "snap": self.snap, "sections": self.sections, "window": self.window, "hard_fill": self.hard_fill, "hard_strength": self.hard_strength, "hard_color": self.hard_color, "asr_speed": self.asr_speed, "asr_cuda_asked": self.asr_cuda_asked, "shape_cuda_asked": self.shape_cuda_asked, "pen_color": self.pen_color, "pen_size": self.pen_size, "pen_shape": self.pen_shape, "pen_fill": self.pen_fill, "show_ass_tags": self.show_ass_tags, "spell_ignore": self.spell_ignore, "translate_with": self.translate_with, "translate_offline": self.translate_offline, "deepl_key": self.deepl_key, "groq_key": self.groq_key, "assembly_key": self.assembly_key, "task_history": self.task_history, "font_favorites": self.font_favorites, "font_categories": self.font_categories, "font_recent": self.font_recent, "font_cyr": self.font_cyr, "font_category_colors": self.font_category_colors, "asr_where": self.asr_where, "recent": self.recent, "bg_render": self.bg_render, "always_save": self.always_save, "mask_brush": self.mask_brush, "animations": self.animations, "lag_log": self.lag_log, "frame_dir": self.frame_dir, "views": self.views, "bundle_dir": self.bundle_dir, "touchpad": self.touchpad, "ripple_gap": self.ripple_gap, "ripple_start": self.ripple_start, "hotkeys": self.hotkeys, "show_source": self.show_source, "notify_on": self.notify_on, "auto_update": self.auto_update, "autosave_min": self.autosave_min, "cache_gb": self.cache_gb, "toast_pos": self.toast_pos, "track_mode": self.track_mode, "update_checked": self.update_checked, "update_skip": self.update_skip}, f, ensure_ascii=False, indent=1)
         for attempt in range(6):
             try:
                 os.replace(tmp, self.path)

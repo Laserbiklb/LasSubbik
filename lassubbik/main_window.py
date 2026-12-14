@@ -126,6 +126,7 @@ class MainWindow(QMainWindow):
         self.masks_panel.aboutToChange.connect(self._push_undo)
         self.masks_panel.changed.connect(self._project_changed)
         self.masks_panel.drawRequested.connect(self.start_mask)
+        self.masks_panel.brushRequested.connect(self._mask_brush)
         self.masks_panel.maskSelected.connect(self._mask_picked)
         self.masks_panel.trackRequested.connect(self.track_mask)
         self.masks_panel.pointsToggled.connect(self._sam_points_mode)
@@ -188,6 +189,9 @@ class MainWindow(QMainWindow):
         self.mask_layer.on_mesh_struct = lambda mask, fn: self._mesh_struct(mask, fn)
         self.view.scene().addItem(self.mask_layer)
         self.view.maskDrawn.connect(self._mask_drawn)
+        self.view.maskPainted.connect(self._mask_painted)
+        self.view.mask_brush = float(self.settings.mask_brush)
+        self.masks_panel.brushSized.connect(lambda v: (setattr(self.view, "mask_brush", v), self.view.viewport().update()))
         self.view.samPoint.connect(self._sam_point)
         self.view.drawCancelled.connect(lambda: (self.masks_panel.set_drawing(None), self.masks_panel.show_points(False), setattr(self, "_region_pick", False), setattr(self, "_read_pick", False), setattr(self, "_object_pick", False),
                                                  self.draw_panel.set_pen(False), self.draw_panel.set_eraser(False)))
@@ -2438,6 +2442,9 @@ class MainWindow(QMainWindow):
         if index != 1 and self.view.draw_tool == "sampoints":     # точки ставятся только в «Чистке кадра»
             self.view.start_drawing(None)
             self.masks_panel.show_points(False)
+        if index != 1 and self.view.draw_tool in ("mbrush", "merase"):   # карандаш и ластик масок — тоже
+            self.view.start_drawing(None)
+            self.masks_panel.set_drawing(None)
         if hasattr(self, "masks_panel"):
             self._show_sam_prompt()
         self._shown_mode = index                # панель меняется сразу: смену режима показывает плашка наверху
@@ -2823,6 +2830,68 @@ class MainWindow(QMainWindow):
         self._object_pick = tool == "object"                     # «По объекту»: рамкой, форму найдёт нейросеть
         self.view.start_drawing("rect" if tool == "object" else tool)
         self.masks_panel.set_drawing(tool)
+
+    def _mask_brush(self, tool: str) -> None:
+        """Карандаш или ластик для выбранной маски (повторное нажатие — выключить)."""
+        if self.view.draw_tool == tool:
+            self.view.start_drawing(None)
+            self.masks_panel.set_drawing(None)
+            return
+        if self.masks_panel.current() is None:
+            self.toast("Сначала выберите маску — карандаш и ластик правят её форму.")
+            if self.view.draw_tool in ("mbrush", "merase"):
+                self.view.start_drawing(None)
+            self.masks_panel.set_drawing(None)
+            return
+        self.transport.pause()
+        self.draw_panel.set_pen(False)
+        self.draw_panel.set_eraser(False)
+        self._object_pick = False
+        self.view.mask_brush = float(self.settings.mask_brush)
+        self.view.start_drawing(tool)
+        self.masks_panel.set_drawing(tool)
+
+    def _mask_painted(self, op: str, pts: list, radius: float) -> None:
+        """Штрих карандаша или ластика: переводим в доли рамки маски, а если карандаш вышел за рамку — рамка растёт."""
+        import math
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPolygonF, QTransform
+        from . import meshwarp
+        mask = self.masks_panel.current()
+        if mask is None:
+            self.toast("Сначала выберите маску — карандаш и ластик правят её форму.")
+            return
+        t = self._mask_time()
+        if not (mask.start <= t < mask.end):
+            self.toast("Маски нет на этом кадре — перейдите туда, где она есть.")
+            return
+        W, H = self.project.width, self.project.height
+        quad = [QPointF(x * W, y * H) for x, y in corners_of(self.project.mask_box(mask, t))]
+        to_unit = QTransform()
+        square = QPolygonF([QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1)])
+        if not QTransform.quadToQuad(QPolygonF(quad), square, to_unit):
+            return
+
+        def length(a, b) -> float:
+            return max(1e-3, math.hypot(a.x() - b.x(), a.y() - b.y()))
+        width = (length(quad[0], quad[1]) + length(quad[3], quad[2])) / 2
+        height = (length(quad[0], quad[3]) + length(quad[1], quad[2])) / 2
+        rpx = radius * H
+        stroke = {"op": op, "rx": round(rpx / width, 5), "ry": round(rpx / height, 5),
+                  "pts": [[round(p.x(), 5), round(p.y(), 5)] for p in (to_unit.map(QPointF(x * W, y * H)) for x, y in pts)]}
+        us = [u for u, _v in stroke["pts"]]
+        vs = [v for _u, v in stroke["pts"]]
+        self._push_undo()
+        mask.paint = list(mask.paint or []) + [stroke]
+        u0, v0 = min(0.0, min(us) - stroke["rx"]), min(0.0, min(vs) - stroke["ry"])
+        u1, v1 = max(1.0, max(us) + stroke["rx"]), max(1.0, max(vs) + stroke["ry"])
+        if op == "add" and (u0 < 0 or v0 < 0 or u1 > 1 or v1 > 1):
+            if meshwarp.bent(mask.mesh) or mask.is_tracker:
+                self.toast("За рамку этой маски карандаш не выходит: у неё деформация или за ней ездят другие объекты.")
+            else:
+                project_mod.grow_mask(mask, u0, v0, u1, v1)
+        self._project_changed()
+        self._update_masks()
 
     def find_hardsubs(self, where: str, region: list | None = None) -> None:
         """Вшитые субтитры: найти, закрыть умной заливкой и создать субтитры с их текстом."""
@@ -3558,7 +3627,7 @@ class MainWindow(QMainWindow):
         # размытие заново не считаем — иначе ползунки заметно отстают от мыши.
         state = (getattr(self, "_frame_serial", 0), on_video, selected, self.mask_layer.active, self.transport.playing,
                  tuple(sorted(self.project.masks_over(t))),            # какие маски подняты над надписями
-                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points), str(m.mesh), m.hides,
+                 tuple((m.id, tuple(box), m.fill, m.strength, m.feather, m.color, m.shape, str(m.points), str(m.mesh), str(m.paint), m.hides,
                         self._smart_done.get(m.id, (None,))[0] if m.fill == "smart" else None) for m, box in active))
         if state == getattr(self, "_masks_state", None):
             return

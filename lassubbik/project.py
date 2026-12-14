@@ -631,6 +631,63 @@ def box_with_outline(corners: list, outline: list) -> list:
     return box + [v for x, y in outline for v in ((x - x0) / w, (y - y0) / h)]
 
 
+def _unit_map(corners: list):
+    """Перевод точки (u, v) в долях рамки маски в доли кадра — с учётом перспективы углов."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPolygonF, QTransform
+    square = QPolygonF([QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1)])
+    quad = QPolygonF([QPointF(x, y) for x, y in corners])
+    tf = QTransform()
+    if not QTransform.quadToQuad(square, quad, tf):
+        return None
+    return lambda u, v: (lambda p: (p.x(), p.y()))(tf.map(QPointF(u, v)))
+
+
+def grow_mask(mask, u0: float, v0: float, u1: float, v1: float) -> bool:
+    """Карандаш вышел за рамку маски: рамка растёт до [u0…u1]×[v0…v1] (доли старой рамки, включает 0…1), а всё,
+    что в долях рамки (контур, контур нейросети, штрихи), пересчитывается — на кадре маска не сдвигается.
+    Прямоугольник и овал становятся контуром той же формы (иначе бы выросли вместе с рамкой). False — не вышло."""
+    du, dv = u1 - u0, v1 - v0
+    if du <= 1e-6 or dv <= 1e-6:
+        return False
+
+    def re(u: float, v: float) -> list:
+        return [round((u - u0) / du, 5), round((v - v0) / dv, 5)]
+
+    boxes = [mask.box] + [key["box"] for key in mask.keys]
+    grown = []
+    for box in boxes:
+        to = _unit_map(corners_of(box))
+        if to is None:
+            return False
+        corners = [to(u0, v0), to(u1, v0), to(u1, v1), to(u0, v1)]
+        new = box_from_corners(corners)
+        if len(box) < 12 and all(abs(a - b) < 1e-4 for a, b in zip(new[4:12], NO_WARP)):
+            new = new[:4]                         # перспективы не было — и не появляется
+        rest = box[12:]
+        if rest:
+            if len(new) < 12:
+                new = new + list(NO_WARP)
+            new += [v for i in range(0, len(rest) - 1, 2) for v in re(rest[i], rest[i + 1])]
+        grown.append(new)
+    if mask.shape in ("rect", "ellipse") or (mask.shape == "poly" and len(mask.points) < 3):
+        if mask.shape == "ellipse":
+            import math
+            pts = [(0.5 + 0.5 * math.cos(2 * math.pi * k / 72), 0.5 + 0.5 * math.sin(2 * math.pi * k / 72)) for k in range(72)]
+        else:
+            pts = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        mask.shape, mask.points = "poly", [re(u, v) for u, v in pts]
+    else:
+        mask.points = [re(u, v) for u, v in mask.points]
+    mask.box = grown[0]
+    for key, box in zip(mask.keys, grown[1:]):
+        key["box"] = box
+    for stroke in mask.paint or []:
+        stroke["pts"] = [re(u, v) for u, v in stroke["pts"]]
+        stroke["rx"], stroke["ry"] = stroke["rx"] / du, stroke["ry"] / dv
+    return True
+
+
 def move_outline(start: list, corners: list) -> list:
     """Рамка с контуром start, перенесённая на новые углы corners: контур едет, крутится, растёт и наклоняется
     в перспективе вместе с углами (сама форма не меняется)."""
@@ -735,6 +792,9 @@ class Mask:
     # и не заходят за соседние — лист не выворачивается. None — маска ровная
     mesh: list | None = None
     hides: bool = True                                    # трекер прячет то, что на дорожках под ним (текст, маски, рисунки)
+    # карандаш и ластик: штрихи {"op": "add" — добавить место / "cut" — стереть, "rx", "ry" — радиус кисти,
+    # "pts": [[u, v], …]} в долях рамки маски, по порядку. Едут, тянутся и крутятся вместе с рамкой. None — штрихов нет
+    paint: list | None = None
 
     @property
     def end(self) -> int:
@@ -1645,6 +1705,7 @@ class Project:
         if isinstance(clip, Mask):
             right = replace(clip, id=_new_id(), start=t, duration=clip.duration - left_len, points=[list(p) for p in clip.points],
                             mesh=list(clip.mesh) if clip.mesh else None,
+                            paint=copy.deepcopy(clip.paint) if clip.paint else None,
                             box=clip.box_at(t), keys=[{**k, "t": k["t"] - left_len, "box": list(k["box"])} for k in clip.keys])
             clip.duration = left_len
             self.add_clip(ti, right)

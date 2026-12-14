@@ -347,6 +347,9 @@ class MaskLayer(QGraphicsItem):
                 painter.drawEllipse(knob, 6.5 * unit, 6.5 * unit)
             if chosen:
                 painter.setPen(QPen(QColor("#ffb347"), 1.5 * unit))
+                # без заливки: после белого кружка поворота кисть оставалась белой, и рамка овала, контура или маски
+                # в перспективе заливалась белым — маска на экране выглядела белым прямоугольником
+                painter.setBrush(Qt.BrushStyle.NoBrush)
                 size = min(7 * unit, max(2 * unit, min(rect.width(), rect.height()) * 0.18))   # маленькой маске — ручки поменьше
                 if len(box) >= 12:                      # перспектива: четырёхугольник и круглые ручки на углах
                     quad = self._corners(box)

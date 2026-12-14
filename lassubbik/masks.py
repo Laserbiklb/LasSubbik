@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPainterPathStroker, QPolygonF, QTransform
 
 from . import meshwarp
 from .colors import alpha as color_alpha, qcolor
@@ -90,9 +90,55 @@ def quick_blur(a: np.ndarray, radius: int) -> np.ndarray:
     return data[:, :w * 3].reshape(h, w, 3).astype(np.float32)
 
 
-def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple | None = None) -> QPainterPath:
+def _warp_transform(rect: QRectF, warp: tuple | None) -> QTransform | None:
+    if not warp:
+        return None
+    square = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
+    quad = QPolygonF([QPointF(rect.left() + warp[2 * i] * rect.width(), rect.top() + warp[2 * i + 1] * rect.height())
+                      for i in range(4)])
+    transform = QTransform()
+    return transform if QTransform.quadToQuad(square, quad, transform) else None
+
+
+def stroke_path(stroke: dict, rect: QRectF) -> QPainterPath:
+    """Штрих карандаша или ластика маски внутри рамки rect: круглая кисть, вытянутая вместе с рамкой."""
+    rx, ry = max(1e-5, float(stroke["rx"])), max(1e-5, float(stroke["ry"]))
+    pts = [QPointF(u / rx, v / ry) for u, v in stroke["pts"]]         # здесь кисть — круг радиуса 1
+    path = QPainterPath()
+    if not pts:
+        return path
+    if len(pts) == 1:
+        path.addEllipse(pts[0], 1.0, 1.0)
+    else:
+        line = QPainterPath(pts[0])
+        for p in pts[1:]:
+            line.lineTo(p)
+        stroker = QPainterPathStroker()
+        stroker.setWidth(2.0)
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        path = stroker.createStroke(line)
+    tf = QTransform(rx * rect.width(), 0, 0, ry * rect.height(), rect.left(), rect.top())
+    return tf.map(path).simplified()
+
+
+def _stroke_parts(mask: Mask, rect: QRectF) -> list[tuple[str, QPainterPath]]:
+    """Штрихи маски по порядку (как есть, без перспективы): ("add" или "cut", место)."""
+    parts = []
+    mesh = getattr(mask, "mesh", None)
+    for stroke in getattr(mask, "paint", None) or []:
+        path = stroke_path(stroke, rect)
+        if meshwarp.bent(mesh):
+            path = mesh_path(path, rect, mesh)
+        parts.append((stroke.get("op", "add"), path))
+    return parts
+
+
+def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple | None = None,
+               strokes: bool = True) -> QPainterPath:
     """Контур маски внутри прямоугольника rect; warp — углы перспективы в долях rect, poly — свой контур кадра.
-    Деформация сеткой (mask.mesh) гнёт контур внутри рамки, перспектива накладывается после неё."""
+    Деформация сеткой (mask.mesh) гнёт контур внутри рамки, перспектива накладывается после неё.
+    Штрихи карандаша и ластика (mask.paint) добавляют и стирают место по порядку (strokes=False — без них)."""
     if poly:
         path = QPainterPath()
         path.addPolygon(QPolygonF([QPointF(rect.left() + u * rect.width(), rect.top() + v * rect.height()) for u, v in poly]))
@@ -102,13 +148,12 @@ def shape_path(mask: Mask, rect: QRectF, warp: tuple | None = None, poly: tuple 
     mesh = getattr(mask, "mesh", None)
     if meshwarp.bent(mesh):
         path = mesh_path(path, rect, mesh)
-    if warp:
-        square = QPolygonF([rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()])
-        quad = QPolygonF([QPointF(rect.left() + warp[2 * i] * rect.width(), rect.top() + warp[2 * i + 1] * rect.height())
-                          for i in range(4)])
-        transform = QTransform()
-        if QTransform.quadToQuad(square, quad, transform):
-            path = transform.map(path)
+    if strokes:
+        for op, part in _stroke_parts(mask, rect):
+            path = path.subtracted(part) if op == "cut" else path.united(part)
+    transform = _warp_transform(rect, warp)
+    if transform is not None:
+        path = transform.map(path)
     return path
 
 
@@ -212,8 +257,10 @@ def shape_alpha(mask: Mask, w: int, h: int, feather: int, geo: tuple | None = No
 
     geo — своя форма маски на этом кадре (из рамки маски, см. geometry)."""
     mesh = getattr(mask, "mesh", None)
+    paint = getattr(mask, "paint", None)
     key = (mask.shape, tuple(round(v, 4) for p in mask.points for v in p), w, h, feather, geo,
-           tuple(round(float(v), 5) for v in mesh) if meshwarp.bent(mesh) else None)
+           tuple(round(float(v), 5) for v in mesh) if meshwarp.bent(mesh) else None,
+           repr(paint) if paint else None)
     warp, poly = geo if geo else (None, None)
     cached = _alpha_cache.get(key)
     if cached is not None:
@@ -223,7 +270,16 @@ def shape_alpha(mask: Mask, w: int, h: int, feather: int, geo: tuple | None = No
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     inset = min(feather, max(0, min(w, h) // 2 - 1))        # мягкий край уходит внутрь, наружу маска не расползается
-    painter.fillPath(shape_path(mask, QRectF(inset, inset, max(1, w - 2 * inset), max(1, h - 2 * inset)), warp, poly), QColor("#ffffff"))
+    rect = QRectF(inset, inset, max(1, w - 2 * inset), max(1, h - 2 * inset))
+    painter.fillPath(shape_path(mask, rect, warp, poly, strokes=False), QColor("#ffffff"))
+    parts = _stroke_parts(mask, rect)
+    if parts:                                   # карандаш и ластик — по порядку, прямо по картинке: быстрее, чем
+        transform = _warp_transform(rect, warp)  # складывать и вычитать контуры
+        for op, part in parts:
+            if transform is not None:
+                part = transform.map(part)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            painter.fillPath(part, QColor("#000000") if op == "cut" else QColor("#ffffff"))
     painter.end()
     alpha = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(h, image.bytesPerLine())[:, :w].astype(np.float32) / 255.0
     if feather > 0:

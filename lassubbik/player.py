@@ -229,6 +229,9 @@ class PlayerView(QGraphicsView):
     zoomChanged = Signal(float)             # приближение картинки (1 — весь кадр)
     emptyClicked = Signal()                 # щелчок по пустому месту кадра: не по субтитру, маске или рисунку
     samPoint = Signal(float, float, bool)   # draw_tool == "sampoints": точка-подсказка (доли кадра, True — «это он»)
+    # карандаш и ластик маски (draw_tool "mbrush" / "merase"): "add" или "cut", точки [x, y] в долях кадра,
+    # радиус кисти в долях высоты кадра
+    maskPainted = Signal(str, list, float)
 
     def __init__(self) -> None:
         super().__init__()
@@ -253,6 +256,10 @@ class PlayerView(QGraphicsView):
         self.guides: list[tuple[str, float]] = []     # линии-подсказки при перетаскивании: ("v", x) или ("h", y) в пикселях кадра
         self._pan: QPointF | None = None
         self.eraser_size = 20.0              # радиус ластика в единицах кадра 1080
+        self.mask_brush = 20.0               # радиус карандаша и ластика маски в единицах кадра 1080
+        self._mstroke: list[QPointF] = []    # штрих маски, пока его рисуют
+        self._mop = "add"
+        self._mlast: QPointF | None = None   # где кончился прошлый штрих — для Shift+щелчка (ровная линия)
         self._erasing = False
         self._hover: QPointF | None = None
         self.setMouseTracking(True)
@@ -397,6 +404,12 @@ class PlayerView(QGraphicsView):
         if not self.draw_tool:
             self.contextRequested.emit(e.globalPos(), self.mapToScene(e.pos()))
 
+    def leaveEvent(self, e) -> None:
+        if self.draw_tool in ("mbrush", "merase") and self._hover is not None:
+            self._hover = None                  # мышь ушла с видео — кружок кисти не висит
+            self.viewport().update()
+        super().leaveEvent(e)
+
     def drawForeground(self, painter: QPainter, rect) -> None:
         if self.guides:                          # объект встал по центру кадра — показываем линию
             scene = self.scene().sceneRect()
@@ -406,6 +419,34 @@ class PlayerView(QGraphicsView):
                     painter.drawLine(QPointF(value, scene.top()), QPointF(value, scene.bottom()))
                 else:
                     painter.drawLine(QPointF(scene.left(), value), QPointF(scene.right(), value))
+        if self.draw_tool in ("mbrush", "merase"):                     # кисть маски: кружок и штрих, пока рисуют
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            radius = self.mask_brush * self.scene().sceneRect().height() / 1080.0
+            px = 1.0 / max(1e-6, self.transform().m11())
+            if len(self._mstroke) >= 1:
+                cut = self._mop == "cut"
+                tint = QColor(229, 72, 77, 110) if cut else QColor(47, 191, 113, 110)
+                pen = QPen(tint, radius * 2)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                if len(self._mstroke) == 1:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(tint)
+                    painter.drawEllipse(self._mstroke[0], radius, radius)
+                else:
+                    painter.drawPolyline(QPolygonF(self._mstroke))
+            if self._hover is not None:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(0, 0, 0, 200), 2.2 * px))
+                painter.drawEllipse(self._hover, radius, radius)
+                painter.setPen(QPen(QColor(255, 255, 255, 230), 1.1 * px))
+                painter.drawEllipse(self._hover, radius, radius)
+                if self.draw_tool == "merase":         # у ластика — минус в кружке
+                    painter.drawLine(QPointF(self._hover.x() - radius * 0.4, self._hover.y()),
+                                     QPointF(self._hover.x() + radius * 0.4, self._hover.y()))
+            painter.restore()
         if self.draw_tool == "eraser" and self._hover is not None:      # кружок показывает, что сотрёт ластик
             radius = self.eraser_size * self.scene().sceneRect().height() / 1080.0
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -539,7 +580,11 @@ class PlayerView(QGraphicsView):
         self._draw_from = self._draw_to = None
         self._shape_a = self._shape_b = None
         self._poly = []
-        self.viewport().setCursor(Qt.CursorShape.CrossCursor if tool else Qt.CursorShape.ArrowCursor)
+        self._mstroke = []
+        if tool not in ("mbrush", "merase"):
+            self._mlast = None
+        self.viewport().setCursor(Qt.CursorShape.BlankCursor if tool in ("mbrush", "merase")
+                                  else Qt.CursorShape.CrossCursor if tool else Qt.CursorShape.ArrowCursor)
         if tool:
             self.setFocus()
         self.viewport().update()
@@ -568,6 +613,15 @@ class PlayerView(QGraphicsView):
                 and not self.scene().sceneRect().contains(self.mapToScene(e.position().toPoint())):
             self.start_drawing(None)                # щелчок мимо кадра — рисование выключается
             self.drawCancelled.emit()
+            return
+        if self.draw_tool in ("mbrush", "merase") and e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            pos = self.mapToScene(e.position().toPoint())
+            right = e.button() == Qt.MouseButton.RightButton
+            self._mop = "cut" if right or self.draw_tool == "merase" else "add"
+            shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._mstroke = [self._mlast, pos] if shift and self._mlast is not None else [pos]
+            self._hover = pos
+            self.viewport().update()
             return
         if self.draw_tool == "sampoints" and e.button() == Qt.MouseButton.LeftButton:
             pos = self.mapToScene(e.position().toPoint())
@@ -620,6 +674,15 @@ class PlayerView(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(move.x()))
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(move.y()))
             return
+        if self.draw_tool in ("mbrush", "merase"):
+            pos = self.mapToScene(e.position().toPoint())
+            self._hover = pos
+            if self._mstroke:
+                step = self.mask_brush * self.scene().sceneRect().height() / 1080.0 * 0.2
+                if (pos - self._mstroke[-1]).manhattanLength() >= max(0.5, step):
+                    self._mstroke.append(pos)
+            self.viewport().update()
+            return
         if self.draw_tool == "eraser":
             self._hover = self.mapToScene(e.position().toPoint())
             if self._erasing:
@@ -645,6 +708,14 @@ class PlayerView(QGraphicsView):
         if self._pan is not None and e.button() == Qt.MouseButton.MiddleButton:
             self._pan = None
             self.viewport().setCursor(Qt.CursorShape.CrossCursor if self.draw_tool else Qt.CursorShape.ArrowCursor)
+            return
+        if self.draw_tool in ("mbrush", "merase"):
+            if self._mstroke and e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+                pts = [list(self._norm(p)) for p in self._mstroke]
+                self._mlast = self._mstroke[-1]
+                self._mstroke = []
+                self.viewport().update()
+                self.maskPainted.emit(self._mop, pts, self.mask_brush / 1080.0)
             return
         if self.draw_tool == "eraser":
             if self._erasing and e.button() == Qt.MouseButton.LeftButton:
