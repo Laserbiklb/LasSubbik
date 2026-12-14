@@ -121,6 +121,14 @@ def _volume(p: QPainter, c: QColor) -> None:
     p.drawArc(QRectF(36, 22, 20, 28), -60 * 16, 120 * 16)
 
 
+def _mute(p: QPainter, c: QColor) -> None:           # динамик с крестиком — звук выключен
+    p.setBrush(c)
+    p.drawPolygon(QPolygonF([QPointF(10, 27), QPointF(22, 27), QPointF(38, 13), QPointF(38, 59), QPointF(22, 45), QPointF(10, 45)]))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(45, 28), QPointF(61, 44))
+    p.drawLine(QPointF(61, 28), QPointF(45, 44))
+
+
 def _full(p: QPainter, c: QColor) -> None:           # четыре уголка — на весь экран
     for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
         p.drawPolyline(QPolygonF([QPointF(36 + 24 * sx, 36 + 9 * sy), QPointF(36 + 24 * sx, 36 + 24 * sy), QPointF(36 + 9 * sx, 36 + 24 * sy)]))
@@ -220,7 +228,7 @@ def _trash(p: QPainter, c: QColor) -> None:          # корзина
     p.drawLine(QPointF(42, 31), QPointF(41, 50))
 
 
-_SHAPES = {"trash": _trash, "free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "full": _full, "zoom": _zoom, "zoom_in": _zoom_in, "zoom_out": _zoom_out, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
+_SHAPES = {"trash": _trash, "free": _free, "rect": _rect, "ellipse": _ellipse, "line": _line, "arrow": _arrow, "undo": _undo, "redo": _redo, "play": _play, "pause": _pause, "prev": _prev, "next": _next, "volume": _volume, "mute": _mute, "full": _full, "zoom": _zoom, "zoom_in": _zoom_in, "zoom_out": _zoom_out, "cursor": _cursor, "razor": _razor, "marker": _marker, "magnet": _magnet, "key": _key, "record": _record, "tracker": _tracker, "montage": _montage,
            "subs": _subs, "clean": _clean, "draw": _draw, "mark": _mark, "poly": _poly, "object": _object}
 
 

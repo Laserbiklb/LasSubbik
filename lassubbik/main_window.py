@@ -19,7 +19,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QPoint, QRe
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QAbstractScrollArea, QAbstractSpinBox, QCheckBox, QDialog, QFontComboBox, QFrame, QApplication, QComboBox, QFileDialog, QLineEdit, QMenu, QPlainTextEdit, QTableWidget, QTextEdit, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-    QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import humane
@@ -697,9 +697,18 @@ class MainWindow(QMainWindow):
         # справа — второстепенное: номер кадра, громкость, полный экран
         self.frame_info = QLabel()
         self.frame_info.setObjectName("barInfo")
-        volume_icon = QLabel()
-        volume_icon.setPixmap(icon("volume", "#b9b9c4").pixmap(15, 15))
-        volume_icon.setToolTip("Громкость в программе. На готовое видео не влияет.")
+        volume_icon = QToolButton()                   # щелчок по динамику — звук выключить и включить
+        volume_icon.setAutoRaise(True)
+        volume_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        volume_icon.setCursor(Qt.CursorShape.PointingHandCursor)
+        volume_icon.setIconSize(QSize(15, 15))
+        volume_icon.setFixedSize(24, 24)
+        volume_icon.setStyleSheet("QToolButton { border: none; background: transparent; padding: 0; }"
+                                  " QToolButton:hover { background: rgba(255,255,255,0.08); border-radius: 5px; }")
+        volume_icon.clicked.connect(self._toggle_mute)
+        self.volume_icon = volume_icon
+        self.muted = False
+        self._show_mute()
         self.volume = JumpSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(80)
@@ -968,7 +977,21 @@ class MainWindow(QMainWindow):
 
     def _volume_changed(self, value: int) -> None:
         self.settings.volume = value
+        if self.muted:                           # тронули ползунок — звук включается, как в плеерах
+            self.muted = False
+            self._show_mute()
         self.transport.set_volume(value)
+
+    def _toggle_mute(self) -> None:
+        """Щелчок по динамику: звук в программе выключить полностью или вернуть прежнюю громкость."""
+        self.muted = not self.muted
+        self.transport.set_volume(0 if self.muted else self.volume.value())
+        self._show_mute()
+
+    def _show_mute(self) -> None:
+        self.volume_icon.setIcon(icon("mute" if self.muted else "volume", "#ff8a80" if self.muted else "#b9b9c4"))
+        self.volume_icon.setToolTip("Звук выключен — щёлкните, чтобы включить" if self.muted
+                                    else "Громкость в программе (на готовое видео не влияет). Щёлкните — выключить звук")
 
     def _frame_button(self, direction: int) -> None:
         """Кнопки «на кадр назад / вперёд» под видео."""
