@@ -52,6 +52,13 @@ class OverPatch(QGraphicsItem):
         painter.drawImage(QRectF((box[0] - box[2] / 2) * w, (box[1] - box[3] / 2) * h, box[2] * w, box[3] * h), self.image)
 
 
+def _dist_to_segment(p: QPointF, a: QPointF, b: QPointF) -> float:
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    length = dx * dx + dy * dy
+    k = 0.0 if length <= 1e-12 else max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / length))
+    return math.hypot(p.x() - (a.x() + k * dx), p.y() - (a.y() + k * dy))
+
+
 class MaskLayer(QGraphicsItem):
     """Рисует заплатки всех активных масок и даёт двигать их мышью: за середину — перенос, за углы — размер."""
 
@@ -274,6 +281,13 @@ class MaskLayer(QGraphicsItem):
                 for name, corner in corners.items():
                     if abs(pos.x() - corner.x()) <= g_corner and abs(pos.y() - corner.y()) <= g_corner:
                         return mask, box, name
+                # стороны рамки: верх, право, низ, лево — тянут одну сторону, противоположная стоит
+                quad = self._corners(box) if len(box) >= 12 else \
+                    [rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()]
+                near = max(3 * self._px(), g_corner * 0.6)
+                for side in range(4):
+                    if _dist_to_segment(pos, quad[side], quad[(side + 1) % 4]) <= near:
+                        return mask, box, f"e{side}"
         under = self._under(pos)
         for mask, box in under:                         # выделенная под мышью остаётся в руке, даже если на ней лежит другая
             if mask.id == self.selected:
@@ -417,6 +431,16 @@ class MaskLayer(QGraphicsItem):
                    "tr": Qt.CursorShape.SizeBDiagCursor, "bl": Qt.CursorShape.SizeBDiagCursor}
         if hit and hit[2].startswith("g"):
             cursors[hit[2]] = Qt.CursorShape.CrossCursor
+        if hit and hit[2].startswith("e"):                   # сторона: стрелка поперёк неё
+            q = self._corners(hit[1]) if len(hit[1]) >= 12 else None
+            side = int(hit[2][1])
+            if q is not None:
+                a, b = q[side], q[(side + 1) % 4]
+                angle = (math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())) + 90) % 180
+                cursors[hit[2]] = (Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeFDiagCursor,
+                                   Qt.CursorShape.SizeVerCursor, Qt.CursorShape.SizeBDiagCursor)[int((angle + 22.5) // 45) % 4]
+            else:
+                cursors[hit[2]] = Qt.CursorShape.SizeVerCursor if side in (0, 2) else Qt.CursorShape.SizeHorCursor
         cursors["rot"] = Qt.CursorShape.PointingHandCursor
         if hit and hit[2] in ("tl", "tr", "br", "bl") and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             cursors[hit[2]] = Qt.CursorShape.CrossCursor          # с Ctrl угол тянет перспективу
@@ -510,6 +534,26 @@ class MaskLayer(QGraphicsItem):
             box = move_outline(d["box"], corners)           # контур от нейросети (если есть) наклоняется вместе с углами
             if box[2] < MIN_SIZE or box[3] < MIN_SIZE:
                 return
+        elif d["mode"].startswith("e"):                     # тянем сторону: противоположная остаётся на месте
+            side = int(d["mode"][1])
+            if len(d["box"]) >= 12:                         # углы по отдельности: оба угла этой стороны едут за мышью
+                corners = corners_of(d["box"])
+                for n in (side, (side + 1) % 4):
+                    corners[n] = (corners[n][0] + dx, corners[n][1] + dy)
+                box = move_outline(d["box"], corners)
+                if box[2] < MIN_SIZE or box[3] < MIN_SIZE:
+                    return
+            else:
+                left, right, top, bottom = cx - bw / 2, cx + bw / 2, cy - bh / 2, cy + bh / 2
+                if side == 0:
+                    top = min(top + dy, bottom - MIN_SIZE)
+                elif side == 1:
+                    right = max(right + dx, left + MIN_SIZE)
+                elif side == 2:
+                    bottom = max(bottom + dy, top + MIN_SIZE)
+                else:
+                    left = min(left + dx, right - MIN_SIZE)
+                box = [(left + right) / 2, (top + bottom) / 2, right - left, bottom - top] + rest
         else:                                               # тянем угол: противоположный остаётся на месте
             left, right, top, bottom = cx - bw / 2, cx + bw / 2, cy - bh / 2, cy + bh / 2
             if "l" in d["mode"]:

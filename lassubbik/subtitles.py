@@ -2030,8 +2030,14 @@ class SubtitleItem(QGraphicsItem):
         return px / k
 
     def _frame(self) -> QRectF:
-        pad = 5 * self._ui()
-        return self.text_rect.adjusted(-pad, -pad, pad, pad)
+        # поле вокруг текста — 5 точек экрана по каждой оси, даже если буквы сильно растянуты в одну сторону
+        scene = self.scene()
+        views = scene.views() if scene is not None else []
+        zoom = abs(views[0].transform().m11()) if views else 0.0
+        px = 1.0 / zoom if zoom > 1e-6 else self.project.height / 1080.0 / 0.55
+        sx, sy = _stretch(self._style())
+        px_x, px_y = 5 * px / sx, 5 * px / sy
+        return self.text_rect.adjusted(-px_x, -px_y, px_x, px_y)
 
     def _rotation(self) -> QTransform:
         """Растяжение букв, затем поворот — так же, как надпись нарисована."""
@@ -2187,6 +2193,15 @@ class SubtitleItem(QGraphicsItem):
         for corner in corners:
             if abs(local.x() - corner.x()) <= grab and abs(local.y() - corner.y()) <= grab:
                 return "scale"
+        # стороны рамки: верх и низ тянут высоту букв, лево и право — ширину (противоположная сторона стоит)
+        near = grab * 0.6
+        for side in range(4):
+            a, b = corners[side], corners[(side + 1) % 4]
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            length = dx * dx + dy * dy
+            k = 0.0 if length <= 1e-12 else max(0.0, min(1.0, ((local.x() - a.x()) * dx + (local.y() - a.y()) * dy) / length))
+            if math.hypot(local.x() - (a.x() + k * dx), local.y() - (a.y() + k * dy)) <= near:
+                return f"b{side}"
         return "move" if outline.containsPoint(local, Qt.FillRule.WindingFill) else None
 
     def _corner_at(self, pos: QPointF) -> int | None:
@@ -2390,6 +2405,15 @@ class SubtitleItem(QGraphicsItem):
             from .icons import rotate_cursor
             self.setCursor(rotate_cursor())
             return
+        if hit and hit.startswith("b"):         # сторона рамки: стрелка поперёк неё, с поворотом надписи
+            corners = self._outline()[1]
+            side = int(hit[1])
+            view = self._view()
+            a, b = view.map(corners[side]), view.map(corners[(side + 1) % 4])
+            angle = (math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())) + 90) % 180
+            self.setCursor((Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeFDiagCursor, Qt.CursorShape.SizeVerCursor,
+                            Qt.CursorShape.SizeBDiagCursor)[int((angle + 22.5) // 45) % 4])
+            return
         self.setCursor(Qt.CursorShape.SizeAllCursor)
 
     def _scale_cursor(self, pos: QPointF) -> Qt.CursorShape:
@@ -2463,7 +2487,7 @@ class SubtitleItem(QGraphicsItem):
                       "anchor": QPointF(self.text_rect.center().x(), self.text_rect.bottom()),
                       # у деформированной надписи размер меняется от середины её рамки (прямоугольника вокруг формы)
                       "box_center": self._view().map(self._outline()[0].boundingRect().center()) if has_mesh(style) else None,
-                      "height": self.text_rect.height()}
+                      "height": self.text_rect.height(), "width": self.text_rect.width()}
         if self.on_press:
             self.on_press()
         e.accept()
@@ -2530,6 +2554,8 @@ class SubtitleItem(QGraphicsItem):
             self.on_edit({"mesh": meshwarp.dump(us, vs, off)})
         elif self._mode.startswith("w"):        # растяжение без пропорций: угол идёт за мышью по ширине и по высоте
             self._stretch_drag(int(self._mode[1]), e.scenePos())
+        elif self._mode.startswith("b"):        # сторона рамки: растяжение букв по одной оси
+            self._side_drag(int(self._mode[1]), e.scenePos())
         elif self._mode == "move":
             delta = pos - press
             dx, dy = delta.x(), delta.y()
@@ -2584,6 +2610,39 @@ class SubtitleItem(QGraphicsItem):
             elif abs(value) < 3:                # рядом с нулём прилипает к ровному положению
                 value = 0
             self.on_edit({"rotation": int(round(value))})
+
+    def _side_drag(self, side: int, scene_pos: QPointF) -> None:
+        """Тянут сторону рамки (0 — верх, 1 — право, 2 — низ, 3 — лево): буквы растягиваются по этой оси, как в
+        Photoshop, а противоположная сторона остаётся на месте (надпись заодно сдвигается на половину прироста)."""
+        o, unit = self._orig, self._unit()
+        c = o["center"]
+        rot = QTransform().rotate(o["rotation"])
+        turn = QTransform().translate(c.x(), c.y()).rotate(o["rotation"]).translate(-c.x(), -c.y()) * self._post()
+        inverse, ok = turn.inverted()                   # считаем там, где надпись стоит ровно
+        if not ok:
+            return
+        pos, press = inverse.map(scene_pos), inverse.map(self._press)
+        edit = {}
+        if side in (1, 3):
+            sgn = 1 if side == 1 else -1
+            wide = max(1.0, o["width"] * o["scale_x"] / 100.0)
+            new = max(1.0, wide + sgn * (pos.x() - press.x()))
+            value = max(5, min(1000, round(o["scale_x"] * new / wide)))
+            grown = wide * (value / o["scale_x"] - 1)
+            shift = rot.map(QPointF(sgn * grown / 2, 0))          # середина уходит на половину прироста
+            edit = {"scale_x": int(value), "offset_x": int(round(o["offset_x"] + shift.x() / unit)),
+                    "margin": int(round(o["margin"] - shift.y() / unit))}
+        else:
+            tall = max(1.0, o["height"] * o["scale_y"] / 100.0)
+            new = max(1.0, tall + ((press.y() - pos.y()) if side == 0 else (pos.y() - press.y())))
+            value = max(5, min(1000, round(o["scale_y"] * new / tall)))
+            edit = {"scale_y": int(value)}
+            if side == 2:                               # низ идёт за мышью, верх стоит: надпись опускается
+                grown = tall * (value / o["scale_y"] - 1)
+                shift = rot.map(QPointF(0, grown))
+                edit.update({"offset_x": int(round(o["offset_x"] + shift.x() / unit)),
+                             "margin": int(round(o["margin"] - shift.y() / unit))})
+        self.on_edit(edit)
 
     def _stretch_drag(self, corner: int, scene_pos: QPointF) -> None:
         """Тянут угол с Shift. Буквы растягиваются от нижней середины надписи, поэтому ширина растёт в обе стороны,

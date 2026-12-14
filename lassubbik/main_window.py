@@ -3389,7 +3389,7 @@ class MainWindow(QMainWindow):
         W, H = self.project.width, self.project.height
         if mode == "move":
             self._grp_apply(("move", (now[0] - start[0]) * W, (now[1] - start[1]) * H))
-        elif mode in ("tl", "tr", "bl", "br"):
+        elif mode in ("tl", "tr", "bl", "br", "e0", "e1", "e2", "e3"):
             self._grp_apply(("scale", now[2] / max(1e-6, start[2]), now[3] / max(1e-6, start[3])))
         elif mode == "rot":
             a, b = [(x * W, y * H) for x, y in corners_of(start)][:2]
