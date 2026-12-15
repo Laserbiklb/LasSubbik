@@ -237,6 +237,10 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #sectionHeader { background: transparent; border: none; border-top: 1px solid #2c2c33; border-radius: 0; text-align: left; padding: 0; }
 #sectionHeader:hover { background: #222228; }
 #sectionCaption { font-weight: 600; color: #e8e8ee; }
+#sectionHeader[stacked="next"] { border-top: 1px solid #45455a; }
+#sectionHeader[stacked="first"] { border-top: none; }
+#sectionCaption[stacked="true"] { color: #8fb0ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+#tabRow #tabButton[stacked="true"] { color: #e8e8ee; border-bottom-color: #34466b; }
 #sectionSummary { color: #8a8a97; }
 #toast { background: #2b3550; color: #ffffff; border: 1px solid #4f7fd9; border-radius: 9px; padding: 11px 14px; }
 #textEditor { background: #101013; color: #ffffff; border: 2px solid #5b8be0; border-radius: 8px; padding: 6px; font-size: 13pt; }

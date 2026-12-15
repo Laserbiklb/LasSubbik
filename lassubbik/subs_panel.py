@@ -958,6 +958,15 @@ class SubsPanel(QWidget):
                 room -= need
         return stack
 
+    def _mark_stacked(self, stack: list[str]) -> None:
+        """Вкладки разделов, которые сейчас видны ниже выбранного, тоже подсвечены (бледнее выбранной)."""
+        for name, btn in self.tab_buttons.items():
+            on = name in stack and name != self.tab
+            if btn.property("stacked") != on:
+                btn.setProperty("stacked", on)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+
     def _fit_sections(self) -> None:
         """Высота панели или её содержимого изменилась — пересчитать, сколько разделов открыто."""
         if not hasattr(self, "more_btn") or not getattr(self, "full", True) or self._ass_view():
@@ -965,8 +974,10 @@ class SubsPanel(QWidget):
         stack = self._stack(self.tab)
         now = [name for name, sec in self.sections.items() if not sec.isHidden()]
         if sorted(stack) != sorted(now) or any(self.sections[n].header.isHidden() == (len(stack) > 1) for n in stack):
+            top = next((n for n in self.sections if n in stack), None)
             for name, section in self.sections.items():
-                section.as_tab(name in stack, titled=len(stack) > 1)
+                section.as_tab(name in stack, titled=len(stack) > 1, first=name == top)
+            self._mark_stacked(stack if len(stack) > 1 else [])
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -1278,9 +1289,11 @@ class SubsPanel(QWidget):
         first = "place" if pic else "font"          # что видно в коротком виде
         shown_tab = self.tab if full else first
         stack = self._stack(shown_tab)
+        top = next((n for n in self.sections if n in stack), None)
         for name, section in self.sections.items():
-            section.as_tab(name in stack and not ass, titled=len(stack) > 1)
+            section.as_tab(name in stack and not ass, titled=len(stack) > 1, first=name == top)
             self.tab_buttons[name].setChecked(name == self.tab)
+        self._mark_stacked(stack if len(stack) > 1 and full and not ass else [])
         if not hasattr(self, "more_btn"):
             return
         self.tab_row.setVisible(full and not ass)

@@ -554,17 +554,25 @@ class Section(QWidget):
         self.header.setChecked(opened)
         self._apply(opened)
 
-    TITLE = 26               # высота подписи раздела, когда на панели открыто несколько разделов сразу
+    TITLE = 44               # высота подписи раздела, когда на панели открыто несколько разделов сразу
 
-    def as_tab(self, shown: bool, titled: bool = False) -> None:
+    def as_tab(self, shown: bool, titled: bool = False, first: bool = False) -> None:
         """Раздел как вкладка: виден целиком или не виден вовсе. titled — с подписью сверху: так он выглядит,
-        когда на высокой панели открыто несколько разделов друг под другом."""
+        когда на высокой панели открыто несколько разделов друг под другом. Каждый раздел ниже первого отделён
+        линией и отступом — чтобы «Обводка и тень» не казалась частью «Шрифта»."""
         self.tabbed = True
         self.header.setVisible(titled)
         if titled:
             self.header.setFixedHeight(self.TITLE)
             self.header.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            self.caption.setText(self.title)
+            self.header.layout().setContentsMargins(2, 14, 4, 2)
+            self.header.setProperty("stacked", "first" if first else "next")
+            self.header.style().unpolish(self.header)
+            self.header.style().polish(self.header)
+            self.caption.setText(self.title.upper())
+            self.caption.setProperty("stacked", True)
+            self.caption.style().unpolish(self.caption)
+            self.caption.style().polish(self.caption)
             self.summary.hide()
         self._slide.stop()
         self.body.setMaximumHeight(BIG)
