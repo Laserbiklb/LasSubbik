@@ -368,7 +368,7 @@ def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
     q.fillPath(path, QColor("#ffffff"))
     q.end()
     cover = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, :w]
-    far = cv2.distanceTransform((cover < 128).astype(np.uint8), cv2.DIST_L2, 5)     # расстояние до ближайшей буквы
+    far = cv2.distanceTransform((cover < 128).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)  # точное расстояние до буквы
     cover = cover.astype(np.float32) / 255.0
     edge = np.maximum(np.clip(r + 1.0 - far, 0.0, 1.0), cover)
     return rect, edge, cover
