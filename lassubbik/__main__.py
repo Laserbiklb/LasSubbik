@@ -79,7 +79,34 @@ def main() -> int:
     else:
         from PySide6.QtCore import QTimer
         QTimer.singleShot(400, window.offer_recovery)     # не закрылась ли программа в прошлый раз аварийно
-    return app.exec()
+    code = app.exec()
+    return _finish(window, code)
+
+
+def _finish(window, code: int) -> int:
+    """Окно закрыто, проект и настройки уже записаны. Процесс завершается сразу и целиком.
+
+    Раньше после закрытия окна Python ещё ждал фоновые потоки (догружающийся файл, кусок фонового рендера,
+    нейросеть) — программа могла висеть в диспетчере задач без окна, а при уходе сквозь них даже падать.
+    Помощники-нейросети (умная заливка, контуры) сами завершаются, как только программа закрылась."""
+    try:
+        window.saver.flush(30)                   # на всякий случай: всё, что ещё пишется на диск, дописываем
+    except Exception:  # noqa: BLE001
+        pass
+    crash = getattr(main, "_crash_log", None)
+    try:
+        import faulthandler
+        faulthandler.disable()
+        if crash is not None:
+            crash.close()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        sys.stdout and sys.stdout.flush()
+        sys.stderr and sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    os._exit(code)
 
 
 if __name__ == "__main__":

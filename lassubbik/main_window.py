@@ -5397,6 +5397,7 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.bg.set_enabled(False)
+            self.bg.wait_idle(5)                 # фоновый кусок останавливается и отпускает FFmpeg и файлы
             self.transport.pause()
             self._finish_text_edit(save=False)
             self._drop_autosave()                # закрылись по-хорошему — восстанавливать нечего
