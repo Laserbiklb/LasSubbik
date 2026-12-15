@@ -268,6 +268,19 @@ def _box_blur(a: np.ndarray, radius: int, axis: int) -> np.ndarray:
     return (c[:, window:window + n] - c[:, :n]) / window
 
 
+def _grow(alpha: np.ndarray, r: float) -> np.ndarray:
+    """Силуэт, расширенный на r точек во все стороны (круглые углы) — как обводка толщиной r.
+    Считается по картинке за миллисекунды; «честная» линия Qt толщиной в сотни точек рисуется секундами."""
+    if r <= 0:
+        return alpha
+    try:
+        import cv2
+    except Exception:
+        return alpha
+    far = cv2.distanceTransform((alpha < 0.5).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    return np.maximum(np.clip(r + 1.0 - far, 0.0, 1.0), alpha).astype(np.float32)
+
+
 def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, strength: float) -> tuple[QImage, QRectF]:
     """Сияние: силуэт букв рисуется в уменьшенном виде, размывается и растягивается обратно.
 
@@ -275,7 +288,7 @@ def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, stren
     """
     margin = reach * 2.2 + outline + 2
     rect = path.boundingRect().adjusted(-margin, -margin, margin, margin)
-    k = max(1.0, reach / 5.0)                       # во сколько раз уменьшаем
+    k = max(1.0, reach / 5.0, outline / 30.0)       # во сколько раз уменьшаем (толстой обводке — сильнее)
     w, h = max(4, math.ceil(rect.width() / k)), max(4, math.ceil(rect.height() / k))
     mask = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     mask.fill(0)
@@ -283,12 +296,10 @@ def _glow(path: QPainterPath, reach: float, outline: float, color: QColor, stren
     mp.setRenderHint(QPainter.RenderHint.Antialiasing)
     mp.scale(w / rect.width(), h / rect.height())
     mp.translate(-rect.topLeft())
-    white = QColor("#ffffff")
-    mp.fillPath(path, white)
-    if outline > 0:
-        mp.strokePath(path, QPen(white, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    mp.fillPath(path, QColor("#ffffff"))
     mp.end()
     alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
+    alpha = _grow(alpha, outline / k)               # обводка — тем же расширением силуэта, что и у самой обводки
     radius = max(1, int(round(reach / k * 0.55)))
     for _ in range(3):                              # три прохода простого размытия дают мягкое пятно
         alpha = _blur_once(alpha, radius)
@@ -306,7 +317,7 @@ def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor)
     """Размытая тень: силуэт букв (с обводкой) в уменьшенном виде, размытый и растянутый обратно — как сияние."""
     margin = blur * 2.5 + outline + 2
     rect = path.boundingRect().adjusted(-margin, -margin, margin, margin)
-    k = max(1.0, blur / 4.0)
+    k = max(1.0, blur / 4.0, outline / 30.0)
     w, h = max(4, math.ceil(rect.width() / k)), max(4, math.ceil(rect.height() / k))
     mask = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     mask.fill(0)
@@ -314,12 +325,10 @@ def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor)
     mp.setRenderHint(QPainter.RenderHint.Antialiasing)
     mp.scale(w / rect.width(), h / rect.height())
     mp.translate(-rect.topLeft())
-    white = QColor("#ffffff")
-    mp.fillPath(path, white)
-    if outline > 0:
-        mp.strokePath(path, QPen(white, outline * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    mp.fillPath(path, QColor("#ffffff"))
     mp.end()
     alpha = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, 3:w * 4:4].astype(np.float32) / 255.0
+    alpha = _grow(alpha, outline / k)               # обводка — тем же расширением силуэта, что и у самой обводки
     radius = max(1, int(round(blur / k * 0.5)))
     for _ in range(3):
         alpha = _blur_once(alpha, radius)
@@ -340,14 +349,14 @@ def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
     не дальше её толщины от буквы (расстояние считает OpenCV). Форма та же — круглые углы, — а выходит в разы быстрее.
     None — считать так нельзя (перспектива, растянутые буквы, экран с масштабом): тогда рисуем по-старому."""
     device = p.device()
-    if device is None or device.devicePixelRatioF() != 1.0:
+    if device is None:
         return None
-    t = p.combinedTransform()
+    t = _device_transform(p)                 # экран с масштабом (125 %, 150 %): считаем в настоящих точках экрана
     if not t.isAffine() or abs(t.m11() - t.m22()) > 1e-6 or abs(t.m12() + t.m21()) > 1e-6:
         return None                             # обводка должна тянуться вместе с буквами — это умеет только линия
     k = math.hypot(t.m11(), t.m12())
     r = outline * k
-    if r < 0.75 or r > 160:
+    if r < 0.75 or r > 2000:
         return None
     try:
         import cv2
@@ -355,7 +364,8 @@ def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
         return None
     pad = int(math.ceil(r)) + 3
     rect = t.mapRect(path.boundingRect()).toAlignedRect().adjusted(-pad, -pad, pad, pad)
-    rect = rect.intersected(QRectF(0, 0, device.width(), device.height()).toAlignedRect().adjusted(-pad, -pad, pad, pad))
+    dev_w, dev_h = _device_size(p)
+    rect = rect.intersected(QRectF(0, 0, dev_w, dev_h).toAlignedRect().adjusted(-pad, -pad, pad, pad))
     w, h = rect.width(), rect.height()
     if w < 2 or h < 2 or w * h > 40_000_000:
         return None
@@ -397,11 +407,30 @@ def _tinted(alpha: np.ndarray, color: QColor, brush: QBrush | None = None, rect=
     return QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
 
 
+def _device_transform(p: QPainter) -> QTransform:
+    """Преобразование художника в настоящие точки экрана — с учётом масштаба Windows (125 %, 150 %)."""
+    return p.deviceTransform()
+
+
+def _device_size(p: QPainter) -> tuple[int, int]:
+    """Размер холста в настоящих точках: у картинки он уже в точках, у окна — в «логических», умножаем на масштаб."""
+    device = p.device()
+    if isinstance(device, QImage):
+        return device.width(), device.height()
+    dpr = device.devicePixelRatioF() or 1.0
+    return int(device.width() * dpr), int(device.height() * dpr)
+
+
 def _stamp(p: QPainter, image: QImage, x: float, y: float) -> None:
-    """Кладёт картинку, посчитанную в точках экрана, как есть — мимо поворота и масштаба художника."""
+    """Кладёт картинку, посчитанную в настоящих точках экрана, как есть — мимо поворота и масштаба художника."""
     p.save()
     p.resetTransform()
-    p.drawImage(QPointF(x, y), image)
+    k = p.deviceTransform().m11()            # масштаб экрана, который остаётся и без преобразований художника
+    if abs(k - 1.0) > 1e-6 and k > 0:
+        image.setDevicePixelRatio(k)
+        p.drawImage(QPointF(x / k, y / k), image)
+    else:
+        p.drawImage(QPointF(x, y), image)
     p.restore()
 
 
@@ -2005,7 +2034,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(shadow_rect, shadow_image)
         elif edge is not None:                       # чёткая тень — тот же силуэт, сдвинутый и закрашенный
-            t = p.combinedTransform()
+            t = _device_transform(p)
             _stamp(p, _tinted(edge[1], shadow), edge[0].left() + (t.m11() + t.m21()) * offset,
                    edge[0].top() + (t.m12() + t.m22()) * offset)       # сдвиг тени — в точках экрана
         else:
@@ -2032,7 +2061,7 @@ def draw_subtitle(p: QPainter, text: str, style: dict, width: float, height: flo
         # буквы полупрозрачные — обводка только снаружи, иначе её внутренняя половина просвечивала бы сквозь буквы
         coat = around * (1.0 - cover) if fill.alpha() < 255 else around
         if style.get("outline_grad_on"):
-            image = _tinted(coat, QColor(), pen.brush(), rect, p.combinedTransform(),
+            image = _tinted(coat, QColor(), pen.brush(), rect, _device_transform(p),
                             path.boundingRect().adjusted(-outline * 2, -outline * 2, outline * 2, outline * 2))
         else:
             image = _tinted(coat, qcolor(style["outline_color"]))
