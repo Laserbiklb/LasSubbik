@@ -969,7 +969,10 @@ class Timeline(QWidget):
             partner = self.project.partner(found[1]) if found else None
             if partner:
                 skip.add(partner[1].id)
-        points = [0, self.playhead, *self.project.markers]
+        d = self._drag
+        # при подрезке курсор едет за краем — цепляемся за то место, где он стоял до подрезки, а не за самого себя
+        playhead = d["playhead0"] if d and "playhead0" in d else self.playhead
+        points = [0, playhead, *self.project.markers]
         for track in self.project.tracks:
             for c in track.clips:
                 if c.id not in skip:
@@ -1210,6 +1213,8 @@ class Timeline(QWidget):
             "keys": [dict(k) for k in getattr(clip, "keys", [])],
             "partner": None,
         }
+        if mode in ("trim_l", "trim_r"):
+            self._drag["playhead0"] = self.playhead
         other = self.project.partner(clip)
         if other:
             oti, oclip = other
@@ -1541,7 +1546,22 @@ class Timeline(QWidget):
             moved = clip.start - d["start"] if d["mode"] == "trim_l" else clip.end - (d["start"] + d["duration"])
             for info in d["others"]:
                 self._trim_by(info, d["mode"], moved)
+        if d["mode"] in ("trim_l", "trim_r"):
+            self._trim_seek(clip, d)
         self.update()
+
+    def _trim_seek(self, clip, d: dict) -> None:
+        """Курсор времени едет за подрезаемым краем, видео показывает кадр на месте разреза: у левого края —
+        первый кадр клипа, у правого — последний, который ещё в клипе (на самом конце клип уже не виден)."""
+        if d["mode"] == "trim_l":
+            t = clip.start
+        else:
+            from .project import FrameGrid
+            grid = FrameGrid(self.project.fps)
+            t = max(clip.start, grid.time(grid.frame(clip.end) - 1))
+        if d.get("seek_at") != t:
+            d["seek_at"] = t
+            self.seekExact.emit(t)
 
     def select(self, clip_id: str | None, notify: bool = True, keep_multi: bool = False) -> None:
         if self.selected_key and self.selected_key[0] != clip_id:
