@@ -341,6 +341,70 @@ def _soft_shadow(path: QPainterPath, blur: float, outline: float, color: QColor)
     return QImage(out.data, w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy(), rect
 
 
+def _outline_cover(cover: np.ndarray, r: float, steps: tuple = (4, 2, 1)) -> np.ndarray:
+    """Покрытие «буква + обводка толщиной r» с точностью до доли точки — без лесенки на изгибах.
+
+    Буква нарисована со сглаживанием: по закраске точки края видно, где внутри неё на самом деле проходит граница
+    (способ Gustavson, anti-aliased EDT). Раньше расстояние мерилось до целых точек буквы, и внешний край обводки
+    повторял их ступеньки. Точный расчёт идёт только в узком кольце у края обводки — глубже она закрашена целиком."""
+    import cv2
+    c = cover.astype(np.float32) / 255.0
+    h, w = c.shape
+    seed = (cover > 0) & (cv2.dilate((cover < 255).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+    if not seed.any():
+        return c
+    outside = (~seed).astype(np.uint8)
+    far, lab = cv2.distanceTransformWithLabels(outside, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    if r > 40:      # быстрое расстояние врёт на 1–2 %: на толстой обводке это больше запаса кольца — нужно точное
+        far = cv2.distanceTransform(outside, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    ids = np.flatnonzero(seed.ravel())
+    sy, sx = np.divmod(ids, w)
+    pad = np.pad(c, 1)                               # перепад закраски (Собель) — только в точках края
+    g = lambda dy, dx: pad[sy + 1 + dy, sx + 1 + dx]
+    gx = (g(-1, 1) + 2 * g(0, 1) + g(1, 1)) - (g(-1, -1) + 2 * g(0, -1) + g(1, -1))
+    gy = (g(1, -1) + 2 * g(1, 0) + g(1, 1)) - (g(-1, -1) + 2 * g(-1, 0) + g(-1, 1))
+    n = np.hypot(gx, gy)
+    has = n > 1e-6
+    nx = np.where(has, -gx / np.maximum(n, 1e-12), 0.0)          # наружу из буквы
+    ny = np.where(has, -gy / np.maximum(n, 1e-12), 0.0)
+    a = c.ravel()[ids]
+    g1, g2 = np.maximum(np.abs(nx), np.abs(ny)), np.minimum(np.abs(nx), np.abs(ny))
+    a1 = np.where(g1 > 0, 0.5 * g2 / np.maximum(g1, 1e-12), 0.0)
+    # насколько граница отстоит от середины точки — по её закраске и наклону края
+    df = np.where(a < a1, 0.5 * (g1 + g2) - np.sqrt(np.maximum(0.0, 2 * g1 * g2 * a)),
+                  np.where(a < 1 - a1, (0.5 - a) * g1, -0.5 * (g1 + g2) + np.sqrt(np.maximum(0.0, 2 * g1 * g2 * (1 - a)))))
+    bx = sx - nx * df
+    by = sy - ny * df
+    off = np.where(has, 0.0, 0.5)                    # точка без наклона (ровный угол) — граница на её краю
+    ring = cv2.inRange(far, max(0.0, r - 2.0), r + 2.0)
+    ring[cover == 255] = 0                           # внутри буквы и так закрашено целиком
+    ys, xs = np.nonzero(ring)
+    near = lab[ys, xs] - 1
+
+    def dist(k):
+        return np.hypot(xs - bx[k], ys - by[k]) - off[k]
+    d = dist(near)
+    m = max(steps)
+    labels = np.full((h + 2 * m, w + 2 * m), -1, np.int32)
+    labels[m:-m, m:-m] = lab - 1
+    # Быстрый поиск даёт точку буквы «почти» ближайшую. Каждая точка кольца смотрит, что нашли соседи через
+    # 4, 2 и 1 точку, и берёт ближайшую границу (так уточняет jump flooding).
+    for step in steps:
+        for dy in (-step, 0, step):
+            for dx in (-step, 0, step):
+                if dx or dy:
+                    cand = labels[ys + m + dy, xs + m + dx]
+                    ok = cand >= 0
+                    cd = np.where(ok, dist(np.where(ok, cand, 0)), np.inf)
+                    better = cd < d
+                    d = np.where(better, cd, d)
+                    near = np.where(better, cand, near)
+        labels[ys + m, xs + m] = near
+    edge = (far < r - 2.0).astype(np.float32)
+    edge[ys, xs] = np.clip(r + 0.5 - d, 0.0, 1.0)
+    return np.maximum(edge, c)
+
+
 def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
     """Силуэт букв вместе с обводкой — картинкой в точках экрана: (место, покрытие с обводкой, покрытие самих букв).
 
@@ -378,10 +442,8 @@ def _edge_mask(p: QPainter, path: QPainterPath, outline: float):
     q.fillPath(path, QColor("#ffffff"))
     q.end()
     cover = np.frombuffer(mask.constBits(), dtype=np.uint8).reshape(h, mask.bytesPerLine())[:, :w]
-    far = cv2.distanceTransform((cover < 128).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)  # точное расстояние до буквы
-    cover = cover.astype(np.float32) / 255.0
-    edge = np.maximum(np.clip(r + 1.0 - far, 0.0, 1.0), cover)
-    return rect, edge, cover
+    edge = _outline_cover(cover, r)
+    return rect, edge, cover.astype(np.float32) / 255.0
 
 
 def _tinted(alpha: np.ndarray, color: QColor, brush: QBrush | None = None, rect=None, t=None, area: QRectF | None = None) -> QImage:
