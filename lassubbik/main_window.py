@@ -340,6 +340,7 @@ class MainWindow(QMainWindow):
         self.transport.frameTimeChanged.connect(lambda _t: self._show_sam_prompt())
         self.timeline.hoverTime.connect(self.transport.preview)
         self.transport.playingChanged.connect(lambda on: self.play_btn.setIcon(self._play_icons[1 if on else 0]))
+        self.transport.anchorChanged.connect(self.timeline.set_anchor)
         self.transport.error.connect(lambda text: self.statusBar().showMessage(
             "Видео не проигрывается: " + humane.plain(text, "плеер не смог прочитать этот файл."), 8000))
 
@@ -419,13 +420,14 @@ class MainWindow(QMainWindow):
         self.act_split = a("Разрезать по курсору", lambda: self.timeline.split_at_playhead(), "Ctrl+B", "Ctrl+И")
         self.act_delete = a("Удалить клип", lambda: self.timeline.delete_selected())
         self.act_play = a("Воспроизведение", lambda: self.transport.toggle())
+        self.act_play_here = a("Пауза на месте", lambda: self.transport.toggle_here())
         self.act_home = a("В начало", lambda: self.transport.seek(0, sound=False))
         self.act_end = a("В конец", lambda: self.transport.seek(self.project.duration))
         self.act_fit = a("Показать весь таймлайн", lambda: self.timeline.zoom_to_fit(), "Shift+Z", "Shift+Я")
         self.act_track = a("+ Дорожка", self.add_track_menu)
         self.act_hotkeys = a("Горячие клавиши…", self.edit_hotkeys)
         self._cmd_actions = {
-            "play": self.act_play, "home": self.act_home, "end": self.act_end, "full": self.act_full,
+            "play": self.act_play, "play_here": self.act_play_here, "home": self.act_home, "end": self.act_end, "full": self.act_full,
             "select": self.act_select, "razor": self.act_razor, "pen": self.act_pen, "split": self.act_split, "delete": self.act_delete,
             "marker": self.act_marker, "range_in": self.act_range_in, "range_out": self.act_range_out,
             "range_clear": self.act_range_clear, "snap": self.act_snap, "record": self.act_record, "key": self.act_key,
@@ -448,7 +450,7 @@ class MainWindow(QMainWindow):
                                 "на любом другом сдвигается всё движение целиком.",
                self.act_snap: "Магнит ({snap}): курсор времени и края клипов цепляются за соседние клипы и маркеры, "
                               "текст и маски на видео — за середину кадра. Ctrl во время переноса по видео — на время без магнита",
-               self.act_play: "Воспроизведение ({play})",
+               self.act_play: "Воспроизведение; стоп — обратно к красному курсору ({play}). Пауза на месте — {play_here}",
                self.act_key: "Ключ на этом кадре: запомнить, где сейчас стоит выбранный текст, картинка или маска ({key})\nЗапись ключей для этого включать не нужно."}
         self._act_tips = {act: own.get(act, act.text() + " ({%s})" % cid) for cid, act in self._cmd_actions.items()}
         for act, template in self._act_tips.items():
@@ -1134,6 +1136,8 @@ class MainWindow(QMainWindow):
                 return False
         if isinstance(focus, QComboBox) and not held and key in ("Left", "Right", "Up", "Down", "Home", "End", "Del"):
             return False
+        if not held and key in ("Return", "Enter") and self.view.draw_tool:
+            return False                       # рисуется маска-многоугольник: Enter замыкает контур
         if isinstance(focus, QTableWidget) and not held and key in ("Home", "End", "Up", "Down"):
             return False                       # в списке Home и End листают строки
         if cid in ("step_back", "step_fwd"):

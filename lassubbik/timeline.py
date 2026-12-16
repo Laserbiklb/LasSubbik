@@ -310,6 +310,13 @@ class Timeline(QWidget):
         if x is not None:                       # с запасом: при дробном масштабе экрана края полоски округляются
             self.update(int(math.floor(x)) - 11, 0, 23, self.height())
 
+    anchor: int | None = None       # красный курсор во время просмотра; сам просмотр идёт светлой линией
+
+    def set_anchor(self, t: int | None) -> None:
+        if t != self.anchor:
+            self.anchor = t
+            self.update()
+
     def set_playhead(self, t: int, follow: bool = False) -> None:
         was, scroll = self.x_of(self.playhead), self.scroll
         self.playhead = t
@@ -2255,8 +2262,13 @@ class Timeline(QWidget):
             sx = self.x_of(self._snap_line)
             p.setPen(QPen(QColor("#ffd84d"), 1.5))
             p.drawLine(QPointF(sx, RULER_H), QPointF(sx, h))
-        # курсор воспроизведения
-        px = self.x_of(self.playhead)
+        # курсор воспроизведения; во время просмотра красный стоит, откуда начали, а бежит светлая линия
+        if self.anchor is not None:
+            lx = self.x_of(self.playhead)
+            if lx >= HEADER_W - 1:
+                p.setPen(QPen(QColor(255, 255, 255, 220), 1.5))
+                p.drawLine(QPointF(lx, 0), QPointF(lx, h))
+        px = self.x_of(self.playhead if self.anchor is None else self.anchor)
         if px >= HEADER_W - 1:
             p.setPen(QPen(C_PLAYHEAD, 1.5))
             p.drawLine(QPointF(px, 0), QPointF(px, h))

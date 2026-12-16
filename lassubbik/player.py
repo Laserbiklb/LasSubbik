@@ -773,6 +773,7 @@ class Transport(QObject):
     timeChanged = Signal(int)
     frameTimeChanged = Signal(int)      # какое время сейчас показано в окне просмотра (с учётом просмотра под мышью)
     playingChanged = Signal(bool)
+    anchorChanged = Signal(object)      # красный курсор, от которого идёт просмотр (None — просмотра нет)
     error = Signal(str)
 
     def __init__(self, project: Project, view: PlayerView, cache: AudioCache) -> None:
@@ -816,8 +817,26 @@ class Transport(QObject):
         self._play_timer.timeout.connect(self._play_tick)
 
     # ---------- управление ----------
+    anchor: int | None = None       # откуда запущен просмотр: красный курсор стоит здесь, пока бежит линия просмотра
+
     def toggle(self) -> None:
+        """Пробел и кнопка ▶, как в Sony Vegas: запуск от красного курсора, остановка — обратно к нему."""
+        self.stop_back() if self.playing else self.play()
+
+    def toggle_here(self) -> None:
+        """Enter, как в Sony Vegas: пауза там, где идёт видео, — красный курсор переезжает туда."""
         self.pause() if self.playing else self.play()
+
+    def stop_back(self) -> None:
+        back = self.anchor
+        self.pause()
+        if back is not None:                # ровно туда, где стоит красный курсор, даже если он посреди кадра
+            self.seek(back, sound=False, exact=True)
+
+    def _set_anchor(self, t: int | None) -> None:
+        if t != self.anchor:
+            self.anchor = t
+            self.anchorChanged.emit(t)
 
     @property
     def shown_t(self) -> int:
@@ -841,6 +860,7 @@ class Transport(QObject):
         self.hover_t = None
         if self.t >= self.project.duration:
             self.t = 0
+        self._set_anchor(self.t)
         self._set_playing(True)
         self._sync()
         if self._clip is not None:          # звук и часы стартуют, когда видео покажет первый кадр
@@ -882,11 +902,13 @@ class Transport(QObject):
     def pause(self) -> None:
         if self.playing and not self._starting:
             self.t = min(self._now(), self.project.duration)
+            self.timeChanged.emit(self.t)       # курсор встаёт точно туда, где остановилось видео
         self._starting = False
         self._set_playing(False)
         self._play_timer.stop()
         self.player.pause()
         self.engine.stop()
+        self._set_anchor(None)
 
     def frame_time(self, index: int) -> int:
         """Время кадра с номером index в мс — так, чтобы оно гарантированно попадало внутрь этого кадра."""
@@ -907,7 +929,8 @@ class Transport(QObject):
             self._exact_t = None
         self.t = t
         self.hover_t = None
-        if self.playing:
+        if self.playing:                    # щелчок по таймлайну во время просмотра: красный курсор переезжает туда
+            self._set_anchor(t)
             self._sync()
             self._begin()
         else:
@@ -1031,10 +1054,10 @@ class Transport(QObject):
                 return
             self._begin()
         t = self._now()
-        if t >= self.project.duration:
+        if t >= self.project.duration:          # видео кончилось — как в Vegas, обратно к красному курсору
             self.t = self.project.duration
-            self.pause()
             self.timeChanged.emit(self.t)
+            self.stop_back()
             return
         self.t = t
         top = self.project.top_clip_at(t)
