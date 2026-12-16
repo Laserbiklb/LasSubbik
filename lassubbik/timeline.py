@@ -979,6 +979,16 @@ class Timeline(QWidget):
         self._snap_line = best if caught else None      # жёлтая линия показывает, к чему край прицепился
         return best if caught else t
 
+    def _on_frame(self, t: int) -> int:
+        """Край клипа, который не зацепился магнитом, встаёт на границу кадра: клипы режутся и двигаются
+        покадрово, как в Premiere. При сильном приближении кадр занимает сотни точек — там край идёт ровно за
+        мышью, иначе внутри кадра его нельзя было бы поставить (так же устроен разрез ножницами)."""
+        from .project import FrameGrid
+        grid = FrameGrid(self.project.fps)
+        if grid.step / 1000.0 * self.pps > SNAP_PX:
+            return t
+        return max(0, grid.nearest(t))
+
     def _seek_snap(self, t: int) -> tuple[int, int | None]:
         """Куда притянется курсор времени из точки t: (время, точка притяжения или None).
         Цепляется за края клипов, маркеры и ключи анимации (за себя самого — нет)."""
@@ -1450,6 +1460,10 @@ class Timeline(QWidget):
             lowest = min(d["starts"].values())
             wanted = max(-lowest, dt)
             snapped = self._snap_group(group, d["starts"], wanted)
+            if self._snap_line is None:         # ни один край не зацепился — клип, за который тянут, встаёт на кадр
+                own = d["starts"].get(d["id"], lowest)
+                snapped = max(-lowest, self._on_frame(own + wanted) - own)
+                wanted = snapped
             for delta in (max(-lowest, snapped), wanted):
                 starts = {cid: d["starts"][cid] + delta for cid in group if cid in d["starts"]}
                 if len(starts) == len(group) and self._group_fits(group, starts):
@@ -1473,9 +1487,10 @@ class Timeline(QWidget):
         if d["mode"] == "move":
             start = max(0, d["start"] + dt)
             snapped = self._snap(start, clip.id)
-            if snapped == start:  # левый край не притянулся — пробуем правый
+            if self._snap_line is None:  # левый край не притянулся — пробуем правый
                 end = self._snap(start + clip.duration, clip.id)
-                snapped = max(0, end - clip.duration)
+                snapped = max(0, end - clip.duration) if self._snap_line is not None else self._on_frame(start)
+            start = self._on_frame(start)
             target = self.track_at(y)
             if target is None or self.project.tracks[target].kind != self.project.tracks[ti].kind:
                 target = ti
@@ -1488,7 +1503,10 @@ class Timeline(QWidget):
             pr = d["partner"]
             if pr:                              # сцепленный клип подрезается так же и ограничивает подрезку
                 lo = max(lo, pr["bounds"][0] - pr["offset"], d["start"] - pr["src_in"])
-            start = max(lo, min(self._snap(d["start"] + dt, clip.id), end - min(MIN_CLIP_MS, d["duration"])))
+            got = self._snap(d["start"] + dt, clip.id)
+            if self._snap_line is None:
+                got = self._on_frame(got)
+            start = max(lo, min(got, end - min(MIN_CLIP_MS, d["duration"])))
             if d["src_in"] is not None:
                 clip.src_in = d["src_in"] + (start - d["start"])
             clip.start = start
@@ -1512,7 +1530,10 @@ class Timeline(QWidget):
                 hi = min(hi, d["start"] + d["duration"] + (pr["clip"].src_duration - pr["src_in"] - pr["duration"]))
                 if pr["bounds"][1] is not None:
                     hi = min(hi, pr["bounds"][1] - pr["offset"] + (d["duration"] - pr["duration"]))
-            end = max(d["start"] + min(MIN_CLIP_MS, d["duration"]), min(self._snap(d["start"] + d["duration"] + dt, clip.id), hi))
+            got = self._snap(d["start"] + d["duration"] + dt, clip.id)
+            if self._snap_line is None:
+                got = self._on_frame(got)
+            end = max(d["start"] + min(MIN_CLIP_MS, d["duration"]), min(got, hi))
             clip.duration = end - d["start"]
             if pr:
                 pr["clip"].duration = pr["duration"] + (end - d["start"] - d["duration"])
