@@ -87,6 +87,7 @@ class Timeline(QWidget):
     message = Signal(str)               # короткая подсказка в строку состояния
     addTrackRequested = Signal()        # «+ Дорожка» в углу над названиями дорожек
     hoverTime = Signal(object)          # время под мышью (или None) — для просмотра без сдвига курсора
+    removeVoiceRequested = Signal(str)  # «Убрать голос» по звуковому клипу (id звукового клипа)
 
     def __init__(self, project: Project, cache: AudioCache | None = None) -> None:
         super().__init__()
@@ -718,6 +719,11 @@ class Timeline(QWidget):
                    for c in (self.project.find(cid)[1] for cid in chosen if self.project.find(cid))):
                 menu.addAction("Разъединить", self.split_link_selected)
             self._attach_menu(menu, hit[1])
+            if self._voice_clip(hit[1]) is not None:
+                menu.addSeparator()
+                menu.addAction("Убрать голос (оставить музыку и звуки)",
+                               lambda c=hit[1]: self.removeVoiceRequested.emit(self._voice_clip(c).id))
+                menu.addSeparator()
             menu.addAction("Удалить", self.delete_selected)
         elif ti is not None:
             act = menu.addAction("Вставить", lambda: self.paste(t))
@@ -727,6 +733,19 @@ class Timeline(QWidget):
             menu.addAction("Убрать отрезок для рендера", self.clear_range)
         if not menu.isEmpty():
             menu.exec(e.globalPos())
+
+    def _voice_clip(self, clip):
+        """Звуковой клип, из которого можно убрать голос: сам звук или звук этого видео."""
+        from .project import Clip
+        if not isinstance(clip, Clip):
+            return None
+        found = self.project.find(clip.id)
+        if found and self.project.tracks[found[0]].kind == "audio":
+            return clip
+        pair = self.project.partner(clip)
+        if pair and self.project.tracks[pair[0]].kind == "audio":
+            return pair[1]
+        return None
 
     def _attach_menu(self, menu: QMenu, clip) -> None:
         """Текст, маску или рисунок можно прицепить к трекеру — тогда они повторяют его движение."""

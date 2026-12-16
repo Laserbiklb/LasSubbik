@@ -22,6 +22,7 @@ class ModelSpec:
     folder: str
     repo: str
     files: tuple[tuple[str, int], ...]   # (имя файла, размер в байтах)
+    urls: tuple[str, ...] = ()           # свои адреса папки с файлами (если модель лежит не на Hugging Face)
 
     @property
     def dir(self) -> str:
@@ -82,6 +83,11 @@ SAM2V = ModelSpec(
     "Слежение по форме объекта — SAM 2 (видео)", "sam2-video", "facebook/sam2.1-hiera-tiny",
     (("config.json", 5_695), ("preprocessor_config.json", 683), ("processor_config.json", 95),
      ("video_preprocessor_config.json", 705), ("model.safetensors", 155_908_064)),
+)
+VOICE = ModelSpec(
+    "Отделение голоса от музыки и звуков — BandIt v2 (CC BY-SA 4.0)", "bandit-v2-speech", "",
+    (("voice_sep.onnx", 79_630_596),),
+    ("https://raw.githubusercontent.com/Laserbiklb/LasSubbik/models/bandit-v2-speech",),
 )
 VIT = ModelSpec(
     "Слежение за быстрым объектом — VitTrack", "vittrack", "opencv/object_tracking_vittrack",
@@ -320,6 +326,8 @@ def prepare(report, specs: list[ModelSpec]) -> bool:
 
     for spec, name, size in todo:
         label = spec.title
-        _fetch([f"{host}/{spec.repo}/resolve/main/{name}" for host in HF_HOSTS], spec.path(name), progress, report.check)
+        urls = [f"{base}/{name}" for base in spec.urls] or \
+            [f"{host}/{spec.repo}/resolve/main/{name}" for host in HF_HOSTS]
+        _fetch(urls, spec.path(name), progress, report.check)
     report(100, "Готово")
     return True

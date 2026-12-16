@@ -37,7 +37,8 @@ from .media import VIDEO_EXT, is_video, probe_files
 from .models import ALIGN, ASR, LAMA, OCR, OLD_ASR_DIR, SAM2, SAM2V, VAD, VIT, fmt_size, missing_size, prepare
 from .player import PlayerView, Transport, frame_image
 from .proxy import build_proxies, missing as missing_proxies
-from .project import IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, corners_of, fmt_time, is_image
+from .project import (IMAGE_EXT, PICTURE_MS, PICTURE_STYLE, Clip, Drawing, Mask, Picture, Project, Sub, Track,
+                      corners_of, fmt_time, is_image)
 from .draw_panel import DrawLayer, DrawPanel, erase
 from .extras_panel import ExtrasPanel
 from .fonts_catalog import FONTS_DIR, download as download_fonts, files_for, load_installed
@@ -453,6 +454,7 @@ class MainWindow(QMainWindow):
         for act, template in self._act_tips.items():
             self._tip(act, template)
         self.timeline.addTrackRequested.connect(self.add_track_menu)
+        self.timeline.removeVoiceRequested.connect(self.remove_voice)
         self.act_select.setChecked(True)
 
     def _build_layout(self) -> None:
@@ -4171,6 +4173,82 @@ class MainWindow(QMainWindow):
                      yes="Скачать"):
             self.downloads.run("Модели", prepare, list(specs), on_done=lambda _ok: self.models_box.refresh(),
                                then=(label, then))
+
+    def remove_voice(self, clip_id: str) -> None:
+        """«Убрать голос»: звук клипа делится на голос и фон (музыка и звуки) — чтобы поставить свою озвучку.
+
+        Фон встаёт на место исходного звука, голос — на новую выключенную дорожку «Голос (оригинал)» под ним:
+        включите её, если нужно свериться с оригиналом. Голос и фон вместе дают исходный звук точь-в-точь."""
+        from .audio import cache_paths, ms_to_samples
+        from .models import VOICE
+        from .voice_sep import output_paths, separate
+        found = self.project.find(clip_id)
+        if not found:
+            return
+        _ti, clip = found
+        if not os.path.exists(clip.path):
+            self.toast("Файл этого звука не найден на диске.")
+            return
+        if not is_cached(clip.path):
+            self.toast("Звук этого клипа ещё готовится — попробуйте через несколько секунд.")
+            self._prepare_audio()
+            return
+        self.transport.pause()
+
+        def start() -> None:
+            current = self.project.find(clip_id)
+            if not current:
+                return
+            c = current[1]
+            try:
+                voice_out, bg_out = output_paths(c.path, c.src_in, c.duration, c.src_duration)
+            except RuntimeError as exc:
+                self.toast(str(exc))
+                return
+            job = {"model": VOICE.path(), "pcm": cache_paths(c.path)[0], "start": ms_to_samples(c.src_in),
+                   "count": ms_to_samples(c.duration), "voice_out": voice_out, "bg_out": bg_out,
+                   "clip": c.id, "clip_start": c.start, "clip_src_in": c.src_in, "clip_duration": c.duration}
+            self.tasks.run("Убираю голос", separate, job, on_done=self._voice_removed, background=True)
+
+        self._with_models([VOICE], start)
+
+    def _voice_removed(self, result: dict) -> None:
+        """Голос и фон готовы: фон — на место исходного звука, голос — на выключенную дорожку под ним."""
+        if not result:
+            return
+        found = self.project.find(result["clip"])
+        same = found and (found[1].start, found[1].src_in, found[1].duration) == (
+            result["clip_start"], result["clip_src_in"], result["clip_duration"])
+        if not same:
+            # пока считалось, клип удалили, сдвинули или подрезали — файлы сохранены, ставить их не угадываем
+            QMessageBox.information(self, APP_NAME,
+                                    "Пока шло разделение, клип изменили, поэтому на таймлайн ничего не поставлено.\n\n"
+                                    f"Голос и фон сохранены:\n{result['voice_out']}\n{result['bg_out']}\n\n"
+                                    "Их можно добавить как обычный звук.")
+            return
+        self._push_undo()
+        ti, old = found
+        p = self.project
+        group = old.group or Clip(old.path, 0, 0, 1, 1).id
+        bg = Clip(result["bg_out"], old.start, 0, old.duration, old.duration, link=old.link, group=group)
+        voice = Clip(result["voice_out"], old.start, 0, old.duration, old.duration, group=group)
+        track = p.tracks[ti]
+        track.clips[track.clips.index(old)] = bg          # фон — на место исходного звука, сцепка с видео та же
+        pair = p.partner(bg)
+        if pair:
+            pair[1].group = group                          # видео, фон и голос двигаются вместе
+        voice_track = Track("Голос (оригинал)", "audio", hidden=True)
+        p.tracks.insert(ti + 1, voice_track)
+        voice_track.clips.append(voice)
+        self.cache.forget()
+        self._project_changed()
+        self._prepare_audio()                              # волна и звук новых файлов
+        where = {"CUDAExecutionProvider": "видеокартой", "DmlExecutionProvider": "видеокартой"}.get(
+            result.get("provider", ""), "процессором")
+        took = result.get("seconds", 0)
+        self.statusBar().showMessage(
+            f"Голос убран ({where}, {int(took // 60)} мин {int(took % 60)} с). Фон стоит на месте звука, "
+            "голос — на выключенной дорожке «Голос (оригинал)»: включите её глазом, чтобы сверяться.", 12000)
 
     def auto_subs(self) -> None:
         # распознаём то, что слышно: звуковые клипы из видеофайлов (музыку и озвучку пропускаем)

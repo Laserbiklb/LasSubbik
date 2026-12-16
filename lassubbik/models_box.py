@@ -12,13 +12,14 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import gpu_runtime, torch_cuda
-from .models import ALIGN, ASR, LAMA, OCR, SAM2, SAM2V, VAD, VIT, fmt_size
+from .models import ALIGN, ASR, LAMA, OCR, SAM2, SAM2V, VAD, VIT, VOICE, fmt_size
 from .offline_mt import GEMMA, HY_BIG, HY_SMALL
 
 # (название, модели, ключ совета)
 # (название, техническое имя — серым рядом, модели, ключ для совета, раздел)
 GROUPS = (("Автосубтитры", "Qwen3-ASR", (ASR, ALIGN, VAD), "asr", "Субтитры"),
           ("Чтение текста с кадра", "PP-OCR", (OCR,), "ocr", "Субтитры"),
+          ("Убрать голос", "BandIt v2", (VOICE,), "voice", "Субтитры"),
           ("Умная заливка", "LaMa", (LAMA,), "lama", "Чистка кадра"),
           ("Маска по объекту", "SAM 2", (SAM2,), "sam", "Чистка кадра"),
           ("Слежение по форме", "SAM 2 видео", (SAM2V,), "samv", "Чистка кадра"),
@@ -57,6 +58,8 @@ def advice(key: str) -> tuple[str, str]:
             (SLOW, "без видеокарты на длинных масках долго")
     if key in ("sam", "vit", "ocr"):
         return GOOD, ""
+    if key == "voice":                                    # процессором — примерно минута на минуту звука
+        return (GOOD, "") if any_card else (GOOD, "без видеокарты — около минуты на минуту звука")
     if key == "hy-small":
         return (GOOD, "") if best == "hy-small" else \
             ("", "быстрее, но переводит проще, чем 7B")
