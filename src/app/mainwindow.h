@@ -68,6 +68,7 @@ public:
     void dock(Panel p);
     void setPanelVisible(Panel p, bool on);
     void resetPanels();
+    int panelTopAt(const QPoint &global) const;  // у чьего верхнего края эта точка; −1 — ни у чьего
     QRect home(Panel p) const;  // где панель стоит, когда она в главном окне
 
     void setPreviewFull(bool on);

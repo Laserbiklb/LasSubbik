@@ -541,6 +541,18 @@ void MainWindow::refreshPanels() { arrange(); update(); }
 
 // ---------------------------------------------------------------- полоска отрыва
 
+int MainWindow::panelTopAt(const QPoint &g) const {
+    const QWidget *under = QApplication::widgetAt(g);
+    if (!under || (under->window() != this && under != m_grip)) return -1;
+    for (int i = 0; i < kPanels; ++i) {
+        const Slot &s = m_panel[i];
+        if (s.floating || s.hidden) continue;
+        const QPoint l = s.widget->mapFromGlobal(g);
+        if (l.x() >= 0 && l.x() < s.widget->width() && l.y() >= 0 && l.y() < 6) return i;
+    }
+    return -1;
+}
+
 void MainWindow::watchGrip() {
     if (m_pressed || m_dragging) return;
     // Не появляется, пока что-то тянут, в полном экране, при открытом меню и окне с вопросом
@@ -549,15 +561,7 @@ void MainWindow::watchGrip() {
         return hideGrip();
     const QPoint g = QCursor::pos();
     if (m_grip->isVisible() && QRect(m_grip->pos(), m_grip->size()).adjusted(-2, -2, 2, 2).contains(g)) return;
-    int over = -1;
-    const QWidget *under = QApplication::widgetAt(g);
-    if (under && (under->window() == this || under == m_grip))
-        for (int i = 0; i < kPanels; ++i) {
-            const Slot &s = m_panel[i];
-            if (s.floating || s.hidden) continue;
-            const QPoint l = s.widget->mapFromGlobal(g);
-            if (l.x() >= 0 && l.x() < s.widget->width() && l.y() >= 0 && l.y() < 6) over = i;
-        }
+    const int over = panelTopAt(g);
     if (over < 0) return hideGrip();
     if (over != m_candidate) { hideGrip(); m_candidate = over; m_still.start(); return; }
     if (m_grip->isVisible() || m_still.elapsed() < 300) return;
@@ -685,7 +689,8 @@ void MainWindow::setPreviewFull(bool on) {
         // «Esc или F — выйти, пробел — пуск» сверху по центру на 2,5 с, с нынешними клавишами
         delete m_fullHint;
         m_fullHint = new FullHint(m_fullWindow, tx("full.hint").arg(m_commands.key("full"), m_commands.key("play").toLower()));
-        const QRect r(m_fullWindow->mapToGlobal(QPoint()), m_fullWindow->size());
+        // Qt узнаёт новый размер окна чуть позже, поэтому считаем от экрана
+        const QRect r = m_fullWindow->screen()->geometry();
         m_fullHint->move(r.center().x() - m_fullHint->width() / 2, r.y() + 34);
         m_fullHint->show();
         QTimer::singleShot(2500, m_fullHint, [this] { m_fullHint->hide(); });

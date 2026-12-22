@@ -23,6 +23,7 @@ protected:
     bool down() const { return m_look == Look::Down || (m_look == Look::Auto && isEnabled() && isDown()); }
     bool ring() const { return m_look == Look::Focus || (m_look == Look::Auto && m_keyFocus && hasFocus()); }
     bool dim() const { return m_look == Look::Disabled || (m_look == Look::Auto && !isEnabled()); }
+    void checkHover() { m_hover = rect().contains(mapFromGlobal(QCursor::pos())); update(); }
     bool event(QEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
@@ -49,7 +50,8 @@ public:
     void setPadding(int left, int right) { m_padL = left; m_padR = right; updateGeometry(); }
     void setFontSize(qreal px, int weight) { m_px = px; m_weight = weight; updateGeometry(); }
     void setGap(int g) { m_gap = g; }
-    void setOpen(bool on) { m_open = on; update(); }  // открыто меню этой кнопки
+    // Меню забирает мышь себе, и кнопка не узнаёт, что мышь ушла, — проверяем сами
+    void setOpen(bool on) { m_open = on; checkHover(); }  // открыто меню этой кнопки
     void setNativeState(bool hover, bool press);      // кнопки окна: мышь ведёт Windows
 
 protected:

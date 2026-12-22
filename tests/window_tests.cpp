@@ -213,6 +213,8 @@ static void panels(MainWindow &w) {
         const Panel p = Panel(i);
         const QRect before = inWindow(w, w.panel(p));
         CHECK(w.home(p) == before);
+        CHECK(w.panelTopAt(w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 2))) == i);
+        CHECK(w.panelTopAt(w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 60))) == -1);
         w.detach(p);
         QTest::qWait(60);
         CHECK(w.floating(p) && w.panelWindow(p) && w.panelWindow(p)->isVisible());
@@ -262,6 +264,8 @@ static void fullScreen(MainWindow &w) {
             GetWindowRect(HWND(w.preview()->winId()), &v);
             CHECK(EqualRect(&v, &mi.rcMonitor));
             CHECK(!w.hintBar()->isVisible());
+            for (const QWidget *t : QApplication::topLevelWidgets())  // подсказка — посередине экрана
+                if (t->isVisible() && t->height() == 38) CHECK(qAbs(t->geometry().center().x() - w.screen()->geometry().center().x()) <= 1);
             key(w.hwnd(), i ? 'F' : VK_ESCAPE);
             GetWindowRect(w.hwnd(), &b);
             CHECK(!w.previewFull() && EqualRect(&a, &b) && w.isMaximizedNow() == max);
@@ -350,6 +354,7 @@ static void withMouse(MainWindow &w) {
     size(w, 1366, 768);
     SetWindowPos(w.hwnd(), HWND_TOPMOST, 60, 20, 0, 0, SWP_NOSIZE);
     QTest::qWait(400);
+    if (GetForegroundWindow() != w.hwnd()) throw ForeignWindow();  // впереди игра или другая программа
     screenShot(w, "main");
     // Меню: щелчок, переход наведением, закрытие
     glide(pixels(*w.menuButton(0), {15, 14}));
@@ -359,7 +364,7 @@ static void withMouse(MainWindow &w) {
     screenShot(w, "menu");
     glide(pixels(*w.menuButton(2), {15, 14}));
     QTest::qWait(60);
-    CHECK(w.openedMenu() && w.openedMenu()->items().size() == 7);
+    CHECK(w.openedMenu() && w.openedMenu()->items().size() == 8);
     screenShot(w, "menu_view");
     if (w.openedMenu()) w.openedMenu()->close();
     // Вкладка щелчком
@@ -385,6 +390,7 @@ static void withMouse(MainWindow &w) {
         QWidget &c = *w.panel(p);
         glide(pixels(c, {c.width() / 2, 60}));
         glide(pixels(c, {c.width() / 2, 2}));
+        if (QGuiApplication::applicationState() != Qt::ApplicationActive) throw ForeignWindow();
         CHECK(!w.grip()->isVisible());  // не раньше 0,3 с
         QTest::qWait(500);
         CHECK(w.grip()->isVisible());
@@ -419,10 +425,19 @@ static void withMouse(MainWindow &w) {
         screenShot(w, qPrintable(QString("float%1").arg(i)));
         // Окно за заголовок — над прежнее место: синяя рамка, отпустили — вернулось
         glide(pixels(*w.panelWindow(p), {60, 15}));
-        mouse(MOUSEEVENTF_LEFTDOWN);
         const QPoint back = pixels(w, home.center());
         // Windows сама ведёт окно и держит наш поток, поэтому мышь двигает другой поток
+        POINT at;
+        GetCursorPos(&at);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(WindowFromPoint(at), &pid);
+        if (pid != GetCurrentProcessId()) throw ForeignWindow();
         std::thread mover([back] {
+            INPUT press{};
+            press.type = INPUT_MOUSE;
+            press.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            SendInput(1, &press, sizeof press);
+            Sleep(50);
             POINT a;
             GetCursorPos(&a);
             for (int k = 1; k <= 30; ++k) { SetCursorPos(a.x + (back.x() - a.x) * k / 30, a.y + (back.y() - a.y) * k / 30); Sleep(15); }
