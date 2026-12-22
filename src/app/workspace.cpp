@@ -134,6 +134,7 @@ void Workspace::write(const QString &path, std::function<void()> then) {
             m_settings.set(QStringLiteral("projectFolder"), QFileInfo(now).path());
             addRecent(now);
             remember();
+            if (m_restored) m_messages.close(std::exchange(m_restored, 0));  // «Сохраните его» — уже сохранён
             emit changed();
             if (!path.isEmpty()) cloudWarning();
             if (then) then();
@@ -159,6 +160,7 @@ void Workspace::leave(std::function<void()> then) {
         remember();
         m_session->close();
         if (m_trouble) m_messages.close(std::exchange(m_trouble, 0));
+        if (m_restored) m_messages.close(std::exchange(m_restored, 0));
         emit changed();
         then();
     };
@@ -275,7 +277,7 @@ void Workspace::openNow(std::shared_ptr<Opening> o) {
                                : m_session->open(o->file, std::move(o->loaded), o->force, owner);
     if (e != Error::None) { refreshStart(); return openFailed(o->path, e); }
     opened();
-    if (o->useWork) m_messages.show(core::MessageKind::Done, tx("restored.title"), tx("restored.text"));
+    if (o->useWork) m_restored = m_messages.show(core::MessageKind::Done, tx("restored.title"), tx("restored.text"));
     if (m_session->readOnly()) m_messages.show(core::MessageKind::Info, tx("readonly.title"), tx("readonly.text"));
 }
 
@@ -318,7 +320,7 @@ void Workspace::restore(int i) {
         const Error e = r->error != Error::None ? r->error : m_session->openRecovered(p, std::move(*r), owner);
         if (e != Error::None) return openFailed(p.name.empty() ? tx("project.new") : qs(p.name), e);
         opened();
-        m_messages.show(core::MessageKind::Done, tx("restored.title"), tx("restored.text"));
+        m_restored = m_messages.show(core::MessageKind::Done, tx("restored.title"), tx("restored.text"));
     });
 }
 

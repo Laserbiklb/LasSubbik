@@ -106,7 +106,6 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
         h += m.line ? kLineRow : kRow;
         const qreal right = m.sub ? 12 : m.right.isEmpty() ? 0 : textWidth(m.right, inter(12));
         w = qMax(w, 24 + 2 * kPad + textWidth(m.text, inter()) + 10 + right + (m_checks ? 20 : 0));
-        if (m.checked && !m_checks) w = qMax(w, 24 + 2 * kPad + textWidth(m.text, inter()) + 30);
     }
     setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
     QPoint at = pos;
@@ -133,7 +132,7 @@ void Menu::paintEvent(QPaintEvent *e) {
         QRectF t = r.adjusted(12, 0, -12, 0);
         const QColor fg = on ? QColor(kWhite) : m.enabled ? QColor(kText) : QColor(0x75, 0x75, 0x75);
         const QColor gray = on ? QColor(0xdb, 0xe6, 0xff) : m.enabled ? QColor(kGray) : QColor(0x68, 0x68, 0x68);
-        // У списка галочка справа, у меню — слева, где для неё оставлено место
+        // Галочка слева, где для неё оставлено место
         auto check = [&](qreal x) {
             p.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
@@ -143,8 +142,7 @@ void Menu::paintEvent(QPaintEvent *e) {
         if (m_checks) {
             if (m.checked) check(t.x() - 2);
             t.adjust(20, 0, 0, 0);
-        } else if (m.checked)
-            check(t.right() - 9);
+        }
         theme::text(p, t, Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg);
         if (m.sub) {
             const QPointF c(t.right() - 3, r.center().y());

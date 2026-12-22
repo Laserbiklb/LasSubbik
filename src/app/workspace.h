@@ -82,7 +82,7 @@ private:
     std::vector<std::function<void()>> m_idle;
     std::list<std::thread> m_threads;
     bool m_busy = false;
-    int m_trouble = 0;
+    int m_trouble = 0, m_restored = 0;
 };
 
 QString reasonText(core::Error e, const QString &path);  // «На диске D: кончилось место.»

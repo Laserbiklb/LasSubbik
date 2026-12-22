@@ -1,4 +1,5 @@
 #include "startscreen.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QHelpEvent>
 #include <QLocale>
@@ -33,6 +34,7 @@ QString workTime(const QDateTime &t, const QDateTime &now) {
 ProjectCard::ProjectCard(const RecentProject &p, QWidget *parent) : Control(parent), m_project(p) {
     setFixedSize(kCardW, kCardH);
     setAccessibleName(p.name());
+    setToolTip(QDir::toNativeSeparators(p.path));
     setCursor(Qt::PointingHandCursor);
     m_remove = new Button(Button::Tool, {}, QStringLiteral("x"), this);
     m_remove->setIconSize(14);
@@ -48,7 +50,6 @@ ProjectCard::ProjectCard(const RecentProject &p, QWidget *parent) : Control(pare
 bool ProjectCard::event(QEvent *e) {
     if (e->type() == QEvent::Enter) m_remove->show();
     else if (e->type() == QEvent::Leave) m_remove->hide();
-    else if (e->type() == QEvent::ToolTip) setToolTip(QFileInfo(m_project.path).absoluteFilePath());
     return Control::event(e);
 }
 

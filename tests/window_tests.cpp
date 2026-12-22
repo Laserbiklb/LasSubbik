@@ -629,6 +629,10 @@ static void projects() {
         CHECK(!sw->widthField()->isVisible() && wide(w) == 1080 && w.workspace().project().settings()->height == 1920);
         sw->sizeBox()->setCurrent(0);
         save(*sw, "settings");
+        QTest::keyClick(sw->sizeBox(), Qt::Key_Space);
+        QTest::qWait(40);
+        if (auto *list = sw->sizeBox()->findChild<Menu *>()) { save(*list, "settings_list"); list->close(); QTest::qWait(40); }
+        else CHECK(!"список размеров не открылся");
         QTest::keyClick(sw, Qt::Key_Escape);
         QTest::qWait(30);
         CHECK(!w.settingsWindow());
@@ -701,6 +705,8 @@ static void projects() {
         QTest::qWait(50);
         if ((q = w.workspace().question())) { q->check()->click(); QTest::keyClick(q, Qt::Key_Return); }  // «Всегда» и Enter — сохранить
         CHECK(until([&] { return !w.editing(); }));
+        QTest::qWait(60);
+        for (auto *b : w.startScreen()->findChildren<QAbstractButton *>()) CHECK(w.focusWidget() != b);  // без лишней обводки
         w.commands().trigger("open");
         CHECK(until([&] { return w.editing(); }) && wide(w) == 642);
         put(w, 644);
@@ -792,6 +798,7 @@ static void projects() {
         CHECK(!w.editing() && QFile::exists(one + "-recovery"));
         // Пропавший файл и карточка, убранная из списка
         const auto n = w.startScreen()->cards().size();
+        CHECK(w.startScreen()->cards()[0]->toolTip() == QDir::toNativeSeparators(one));
         CHECK(n == 6 && w.startScreen()->cards()[n - 1]->project().missing);
         click(w.startScreen()->cards()[n - 1]);
         CHECK(!w.editing() && !w.messages().toastWindows().isEmpty());
@@ -804,6 +811,10 @@ static void projects() {
         click(w.startScreen()->restoreButtons().value(0));
         CHECK(until([&] { return w.editing(); }) && wide(w) == 800 && w.unsavedDot() && w.projectText() == "интервью");
         save(w, "restored");
+        const auto reminds = [&] { for (const auto &t : w.messages().center().visible()) if (t.m.title == U"Проект восстановлен") return true; return false; };
+        CHECK(reminds());
+        w.commands().trigger("save");
+        CHECK(until([&] { return !w.unsavedDot(); }) && !reminds());   // сохранён — напоминать не о чем
         put(w, 802);
         CHECK(w.workspace().session().drain(3000));
         w.commands().trigger("quit");                                 // «Выход» — сразу из программы, но с вопросом

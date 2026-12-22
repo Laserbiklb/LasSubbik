@@ -865,6 +865,7 @@ void MainWindow::setEditing(bool on) {
         hideGrip();
         savePlaces();
     }
+    setFocus();  // иначе Qt сам перейдёт к соседней кнопке, как по Tab, и обведёт её
     m_editing = on;
     for (Slot &s : m_panel) {
         if (!s.floating || s.hidden || !s.window) continue;

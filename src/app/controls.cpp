@@ -270,6 +270,7 @@ void ComboBox::open() {
     auto *m = new ::Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, true, i == m_current, [this, i] { setCurrent(i); }});
+    m->setChecks(true);
     m->setMinWidth(width());
     connect(m, &::Menu::closed, this, [this] { setDown(false); });
     m->popupAt(mapToGlobal(QPoint(0, height() + 4)), mapToGlobal(QPoint(0, -4)).y());
