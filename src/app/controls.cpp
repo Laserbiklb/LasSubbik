@@ -164,7 +164,7 @@ void Button::paintEvent(QPaintEvent *) {
         else {
             p.save();
             p.setClipRect(r);
-            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), 5, bg);  // у половинок кнопки скруглена одна сторона
+            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), m_radius, bg);  // у половинок кнопки скруглена одна сторона
             p.restore();
         }
     }
@@ -185,7 +185,7 @@ void Button::paintEvent(QPaintEvent *) {
             p.drawLine(QPointF(x, y), QPointF(x + tw, y));
         }
     }
-    ringLater(this, ring(), rect(), m_kind == Link ? 4 : m_kind == Play ? 16 : 5);
+    ringLater(this, ring(), rect(), m_kind == Link ? 4 : m_kind == Play ? 16 : m_radius);
 }
 
 // ---------------------------------------------------------------- Switch, CheckBox, ColorButton
@@ -290,7 +290,7 @@ void ComboBox::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (dim()) p.setOpacity(kDisabled);
-    round(p, rect(), 5, down() ? kButtonDown : hot() ? kButtonHover : kButton);
+    round(p, rect(), 5, down() ? QColor(kButtonDown) : m_fill.isValid() ? (hot() ? brighter(m_fill, 1.15) : m_fill) : QColor(hot() ? kButtonHover : kButton));
     theme::text(p, QRectF(10, 0, width() - 10 - 6 - 14, height()), Qt::AlignLeft | Qt::AlignVCenter, currentText(), inter(), QColor(kText), true);
     drawIcon(p, QStringLiteral("dn"), {width() - 20., (height() - 14) / 2., 14, 14}, QColor(kGray));
     ringLater(this, ring(), rect(), 5);
@@ -591,16 +591,16 @@ qreal Label::layoutText(QTextLayout &l, int width) const {
     o.setWrapMode(QTextOption::WordWrap);
     l.setTextOption(o);
     const QFontMetricsF m(m_font);
-    const qreal line = m_px * m_wrap;
+    const qreal k = fontScale(m_font), line = m_px * m_wrap / k;
     qreal y = 0;
     l.beginLayout();
     for (QTextLine t = l.createLine(); t.isValid(); t = l.createLine()) {
-        t.setLineWidth(width);
+        t.setLineWidth(width / k);
         t.setPosition({0, y + (line - m.ascent() - m.descent()) / 2});
         y += line;
     }
     l.endLayout();
-    return y;
+    return y * k;
 }
 
 int Label::heightForWidth(int w) const {
@@ -621,7 +621,8 @@ void Label::paintEvent(QPaintEvent *) {
     layoutText(l, width());
     p.setOpacity(p.opacity() * kGrayText);
     p.setPen(QColor(m_color));
-    const qreal dpr = devicePixelRatioF();
+    const qreal k = fontScale(m_font), dpr = devicePixelRatioF() * k;
+    p.scale(k, k);
     for (int i = 0; i < l.lineCount(); ++i) {
         QTextLine t = l.lineAt(i);
         const qreal base = t.y() + t.ascent();

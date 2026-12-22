@@ -2,11 +2,15 @@
 #include "commands.h"
 #include "engineview.h"
 #include "frame.h"
+#include "historywindow.h"
 #include "layout.h"
 #include "settings.h"
+#include "settingswindow.h"
+#include "startscreen.h"
 #include "tabs.h"
 #include "timeline.h"
 #include "toasts.h"
+#include "workspace.h"
 #include <QElapsedTimer>
 #include <array>
 
@@ -41,7 +45,7 @@ private:
 class MainWindow : public FrameWindow {
     Q_OBJECT
 public:
-    MainWindow(engine::Engine &engine, Settings &settings);
+    MainWindow(engine::Engine &engine, Settings &settings, const QString &data);
     ~MainWindow() override;
     void open();  // показать в прошлом месте
 
@@ -49,6 +53,18 @@ public:
     KeyFilter &keys() { return m_keys; }
     Messages &messages() { return *m_messages; }
     HintBar *hintBar() const { return m_hint; }
+    Workspace &workspace() { return *m_workspace; }
+    StartScreen *startScreen() const { return m_start; }
+    bool editing() const { return m_editing; }  // открыт проект; иначе — стартовый экран
+    HistoryWindow *history() const { return m_history; }
+    SettingsWindow *settingsWindow() const { return m_settingsWindow; }
+    void toggleHistory();
+    void openSettings();
+    Button *undoButton() const { return m_undo; }
+    Button *redoButton() const { return m_redo; }
+    QString projectText() const { return m_project->text(); }
+    QWidget *dot() const { return m_dot; }
+    bool unsavedDot() const { return m_dot->isVisible(); }
     Tab tab() const { return m_tab; }
     void setTab(Tab t);
     Button *tabButton(int i) const { return m_tabs[i]; }
@@ -83,6 +99,9 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
     void paintEvent(QPaintEvent *) override;
     void closeEvent(QCloseEvent *e) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dragLeaveEvent(QDragLeaveEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
     bool event(QEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
     QSize minimumPoints() const override { return {core::kMinWidth, core::kMinHeight}; }
@@ -96,6 +115,12 @@ private:
     };
     void makeCommands();
     void makeTop();
+    void makeWorkspace(const QString &data);
+    void projectChanged();
+    void setEditing(bool on);
+    void showStart();
+    QList<MenuItem> recentMenu();
+    void quit();
     void arrange();
     core::LayoutIn layoutIn() const;
     QString panelTitle(Panel p) const;
@@ -120,6 +145,7 @@ private:
     std::array<Button *, kTabs> m_tabs{};
     QWidget *m_top;
     Label *m_project;
+    QWidget *m_dot;
     Button *m_undo, *m_redo, *m_render;
     QPointer<Menu> m_menu;
     int m_menuIndex = -1;
@@ -139,6 +165,12 @@ private:
     bool m_pressed = false, m_dragging = false;
     QPoint m_pressAt;
     int m_target = -1;  // панель, которую вернёт отпущенная мышь
+
+    Workspace *m_workspace = nullptr;
+    StartScreen *m_start = nullptr;
+    QPointer<HistoryWindow> m_history;
+    QPointer<SettingsWindow> m_settingsWindow;
+    bool m_editing = true, m_quit = false;
 
     FrameWindow *m_fullWindow = nullptr;
     QPointer<QWidget> m_fullHint;

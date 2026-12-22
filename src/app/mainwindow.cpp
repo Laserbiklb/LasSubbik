@@ -1,6 +1,10 @@
 #include "mainwindow.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDragEnterEvent>
+#include <QFileInfo>
+#include <QMimeData>
+#include <QSessionManager>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMouseEvent>
@@ -43,6 +47,27 @@ class Splitter : public QWidget {
 public:
     explicit Splitter(QWidget *p) : QWidget(p) { setCursor(Qt::SizeVerCursor); }
 };
+
+// Жёлтая точка перед именем проекта: есть несохранённые правки
+class Dot : public QWidget {
+public:
+    explicit Dot(QWidget *p) : QWidget(p) { setAttribute(Qt::WA_TransparentForMouseEvents); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0xf0, 0xb4, 0x29));
+        p.drawEllipse(QRectF(0, (height() - 10) / 2., 10, 10));
+    }
+};
+
+// Проект среди брошенных файлов; остальное появится вместе с импортом
+QString droppedProject(const QMimeData *m) {
+    for (const QUrl &u : m->urls()) if (u.toLocalFile().endsWith(QStringLiteral(".lsub"), Qt::CaseInsensitive)) return u.toLocalFile();
+    return {};
+}
 
 // Полоска 48×6 у верхнего края панели. Отдельное окошко: просмотр рисует движок, поверх него
 // обычный виджет не виден.
@@ -161,7 +186,7 @@ void PanelWindow::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QC
 
 // ---------------------------------------------------------------- MainWindow: устройство
 
-MainWindow::MainWindow(engine::Engine &engine, Settings &settings) : FrameWindow(nullptr, core::kTop), m_engine(engine), m_settings(settings) {
+MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString &folder) : FrameWindow(nullptr, core::kTop), m_engine(engine), m_settings(settings) {
     setWindowTitle(tx("app.name"));
     m_messages = new Messages(this);
     makeCommands();
@@ -195,7 +220,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings) : FrameWindow
     m_keys.ours = [this](quintptr h) {
         if (h == quintptr(hwnd())) return true;
         for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return true;
-        return false;
+        return m_history && h == quintptr(m_history->internalWinId());
     };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
@@ -205,6 +230,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings) : FrameWindow
     };
     qApp->installNativeEventFilter(&m_keys);
     loadPlaces();
+    makeWorkspace(folder);
 }
 
 MainWindow::~MainWindow() {
@@ -215,22 +241,30 @@ MainWindow::~MainWindow() {
 void MainWindow::makeCommands() {
     Commands &c = m_commands;
     // Без действия — функция ещё не готова: пункт серый
-    c.add("new", tx("menu.new"));
-    c.add("open", tx("menu.open"), {"Ctrl+O"});
-    c.add("recent", tx("menu.recent"));
+    const auto editing = [this] { return m_editing; };
+    c.add("new", tx("menu.new"), {}, [this] { m_workspace->leave([this] { showStart(); }); }).enabled = editing;
+    c.add("open", tx("menu.open"), {"Ctrl+O"}, [this] { m_workspace->open(); });
+    Command &recent = c.add("recent", tx("menu.recent"));
+    recent.sub = [this] { return recentMenu(); };
+    recent.enabled = [this] { return !m_workspace->recent().isEmpty(); };
+    recent.subWidth = 260;
     c.add("import", tx("menu.import"), {"Ctrl+I"});
     c.add("subs.load", tx("menu.subs.load"));
-    c.add("save", tx("menu.save"), {"Ctrl+S"});
-    c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"});
+    c.add("save", tx("menu.save"), {"Ctrl+S"}, [this] { m_workspace->save(); }).enabled = editing;
+    c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
     c.add("collect", tx("menu.collect"));
     c.add("render", tx("menu.render"), {"Ctrl+M"});
     c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
-    c.add("project.settings", tx("menu.project.settings"));
+    c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(); });
     c.add("settings", tx("menu.settings"));
-    c.add("quit", tx("menu.quit"), {}, [this] { close(); });
-    c.add("undo", tx("menu.undo"), {"Ctrl+Z"});
-    c.add("redo", tx("menu.redo"), {"Ctrl+Shift+Z", "Ctrl+Y"});
-    c.add("history", tx("menu.history"));
+    c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
+    Command &undo = c.add("undo", tx("menu.undo"), {"Ctrl+Z"}, [this] { m_workspace->undo(); });
+    undo.enabled = [this] { return m_workspace->session().doc.canUndo(); };
+    undo.repeat = true;
+    Command &redo = c.add("redo", tx("menu.redo"), {"Ctrl+Shift+Z", "Ctrl+Y"}, [this] { m_workspace->redo(); });
+    redo.enabled = [this] { return m_workspace->session().doc.canRedo(); };
+    redo.repeat = true;
+    c.add("history", tx("menu.history"), {}, [this] { toggleHistory(); }).enabled = editing;
     c.add("cut", tx("menu.cut"), {"Ctrl+X"});
     c.add("copy", tx("menu.copy"), {"Ctrl+C"});
     c.add("paste", tx("menu.paste"), {"Ctrl+V"});
@@ -240,21 +274,26 @@ void MainWindow::makeCommands() {
     c.add("split", tx("menu.split"), {"Ctrl+B"});
     c.add("compound", tx("menu.compound"), {"Alt+G"});
     c.add("unpack", tx("menu.unpack"));
-    c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); });
+    c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); }).enabled = editing;
     c.add("second.screen", tx("view.second"));
     c.add("panels", tx("view.panels")).sub = [this] { return m_commands.menu("panel.left panel.right panel.timeline panel.preview panel.history"); };
     c.get("panels")->subWidth = 200;
-    c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); });
+    c.get("panels")->enabled = editing;
+    c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); }).enabled = editing;
     c.add("timeline.fit", tx("timeline.fit"), {"Shift+Z"});
     c.add("magnet", tx("tool.magnet"), {"S"});
     auto panel = [&](const char *id, const QString &text, Panel p) {
-        c.add(QString::fromLatin1(id), text, {}, [this, p] { setPanelVisible(p, m_panel[int(p)].hidden); }).checked = [this, p] { return !m_panel[int(p)].hidden; };
+        Command &a = c.add(QString::fromLatin1(id), text, {}, [this, p] { setPanelVisible(p, m_panel[int(p)].hidden); });
+        a.checked = [this, p] { return !m_panel[int(p)].hidden; };
+        a.enabled = [this] { return m_editing; };
     };
     panel("panel.left", tx("panel.left"), Panel::Left);
     panel("panel.right", tx("panel.right"), Panel::Right);
     panel("panel.timeline", tx("panel.timeline"), Panel::Timeline);
     panel("panel.preview", tx("panel.preview"), Panel::Preview);
-    c.add("panel.history", tx("menu.history"));
+    Command &steps = c.add("panel.history", tx("menu.history"), {}, [this] { toggleHistory(); });
+    steps.checked = [this] { return !m_history.isNull(); };
+    steps.enabled = editing;
     c.add("guide", tx("help.guide"));
     c.add("keys", tx("help.keys"), {"F1"});
     c.add("news", tx("help.news"));
@@ -299,13 +338,16 @@ void MainWindow::makeTop() {
     m_project->setElide(true);
     auto tool = [&](const char *icon, const QString &name) {
         auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icon), m_top);
-        b->setNotReady();
         b->setAccessibleName(name);
-        b->setToolTip(tx("not.ready.named").arg(name));
+        b->setToolTip(name);
+        const QString id = QString::fromLatin1(icon);
+        Tooltips::setKey(b, m_commands.key(id));
+        connect(b, &QAbstractButton::clicked, this, [this, id] { m_commands.trigger(id); });
         return b;
     };
     m_undo = tool("undo", tx("menu.undo"));
     m_redo = tool("redo", tx("menu.redo"));
+    m_dot = new Dot(m_top);
     m_render = new Button(Button::Primary, tx("top.render"), {}, m_top);
     m_render->setNotReady();
     m_top->lower();
@@ -316,7 +358,7 @@ void MainWindow::open() {
     m_loading = false;
     refreshPanels();
     for (int i = 0; i < kPanels; ++i)
-        if (m_panel[i].floating && !m_panel[i].hidden) m_panel[i].window->showPlaced(false);
+        if (m_editing && m_panel[i].floating && !m_panel[i].hidden) m_panel[i].window->showPlaced(false);
     if (QGuiApplication::applicationState() == Qt::ApplicationActive) m_watch.start();
 }
 
@@ -328,6 +370,18 @@ core::LayoutIn MainWindow::layoutIn() const {
 void MainWindow::arrange() {
     if (m_fullWindow == this) {
         m_preview->setGeometry(rect());
+        return;
+    }
+    if (m_start) m_start->setVisible(!m_editing);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3], m_tabs[4]}) w->setVisible(m_editing);
+    if (!m_editing) {
+        for (const Slot &s : m_panel) if (!s.floating) s.widget->hide();
+        for (QWidget *w : {m_empty, static_cast<QWidget *>(m_hint), m_splitter, m_dot}) w->hide();
+        m_start->setGeometry(0, core::kTop, width(), height() - core::kTop);
+        m_top->setGeometry(0, 0, width() - 132, core::kTop);
+        m_top->show();
+        int x = 6;
+        for (Button *b : m_menuButtons) { b->setGeometry(x, 6, b->sizeHint().width(), 28); x += b->width(); }
         return;
     }
     const core::LayoutOut o = core::layout(layoutIn());
@@ -361,11 +415,17 @@ void MainWindow::arrange() {
     int tabs = 0;
     for (Button *b : m_tabs) tabs += b->sizeHint().width();
     int t = (width() - tabs) / 2;
-    const int room = x - 10 - (t + tabs);  // место для имени проекта
-    t = qMax(menuEnd + 8, qMin(t, x - tabs - 10));
-    for (Button *b : m_tabs) { b->setGeometry(t, 0, b->sizeHint().width(), core::kTop); t += b->width(); }
+    // Имени проекта может не хватить места, а точке «не сохранено» — всегда: вкладки чуть сжимаются
+    const int tight = qMax(0, (menuEnd + 8 + tabs + 10 + 14 - x + kTabs - 1) / kTabs);
+    tabs -= tight * kTabs;
+    t = qMax(menuEnd + 8, qMin(t, x - 14 - tabs - 10));
+    const int room = x - 14 - 10 - (t + tabs);
+    for (Button *b : m_tabs) { b->setGeometry(t, 0, b->sizeHint().width() - tight, core::kTop); t += b->width(); }
+    const bool dirty = m_workspace && m_workspace->session().dirty();
     const int name = qMin(m_project->sizeHint().width(), qMax(0, room));
     m_project->setGeometry(x - name, 6, name, 28);
+    m_dot->setGeometry(x - name - 14, 6, 10, 28);
+    m_dot->setVisible(dirty);
 }
 
 void MainWindow::resizeEvent(QResizeEvent *e) {
@@ -554,6 +614,7 @@ int MainWindow::panelTopAt(const QPoint &g) const {
 }
 
 void MainWindow::watchGrip() {
+    if (!m_editing) return hideGrip();
     if (m_pressed || m_dragging) return;
     // Не появляется, пока что-то тянут, в полном экране, при открытом меню и окне с вопросом
     if (previewFull() || QApplication::mouseButtons() != Qt::NoButton || QApplication::activePopupWidget() ||
@@ -722,7 +783,7 @@ FrameWindow::Place fromJson(const QJsonObject &o) {
 }  // namespace
 
 void MainWindow::savePlaces() {
-    if (m_loading || previewFull() || !isVisible()) return;
+    if (m_loading || previewFull() || !isVisible() || m_quit) return;
     m_settings.set("window", toJson(place()));
     m_settings.set("timelineHeight", m_timelineHeight);
     QJsonObject all;
@@ -754,9 +815,143 @@ void MainWindow::loadPlaces() {
     setTab(Tab(qBound(0, m_settings.value("tab").toInt(), kTabs - 1)));
 }
 
-void MainWindow::closeEvent(QCloseEvent *e) {
+// ---------------------------------------------------------------- проект
+
+void MainWindow::makeWorkspace(const QString &folder) {
+    m_workspace = new Workspace(this, m_settings, *m_messages, folder);
+    m_workspace->placeNow = [this] { return QJsonObject{{"tab", int(m_tab)}}; };
+    m_workspace->placeBack = [this](const QJsonObject &o) { setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1))); };
+    m_start = new StartScreen(this);
+    m_start->onOpen = [this] { m_workspace->open(); };
+    m_start->onRecent = [this](int i) {
+        const RecentProject r = m_workspace->recent().value(i);
+        if (QFileInfo::exists(r.path)) return m_workspace->open(r.path);
+        m_messages->show(core::MessageKind::Error, tx("recent.gone").arg(r.name()), tx("recent.gone.text"));
+        m_workspace->refreshStart();
+    };
+    m_start->onRemove = [this](int i) { m_workspace->removeRecent(i); };
+    m_start->onRestore = [this](int i) { m_workspace->restore(i); };
+    m_start->onDiscard = [this](int i) { m_workspace->discard(i); };
+    connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
+    connect(m_workspace, &Workspace::startChanged, this, [this] {
+        if (m_workspace->hasProject()) return;
+        setEditing(false);
+        m_start->show(m_workspace->recent(), m_workspace->work(), m_workspace->firstTime());
+    });
+    // Windows выключают: не спрашиваем, работа остаётся в файле восстановления
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
+        m_workspace->session().drain(1500);
+        savePlaces();
+        m_settings.save();
+        m_quit = true;
+        QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
+    }, Qt::DirectConnection);
+    setAcceptDrops(true);
+    showStart();
+    projectChanged();
+}
+
+void MainWindow::showStart() {
+    setEditing(false);
+    m_start->show(m_workspace->recent(), m_workspace->work(), m_workspace->firstTime());
+    m_workspace->refreshStart();
+}
+
+void MainWindow::setEditing(bool on) {
+    if (on == m_editing) return;
+    if (!on) {
+        if (previewFull()) setPreviewFull(false);
+        if (m_history) m_history->close();
+        hideGrip();
+        savePlaces();
+    }
+    m_editing = on;
+    for (Slot &s : m_panel) {
+        if (!s.floating || s.hidden || !s.window) continue;
+        if (!on) s.window->hide();
+        else if (isVisible()) s.window->showPlaced(false);
+    }
+    if (on) m_start->hide();
+    arrange();
+    if (on) refreshPanels();
+}
+
+void MainWindow::projectChanged() {
+    Workspace &w = *m_workspace;
+    if (w.hasProject()) setEditing(true);
+    m_project->setText(w.name());
+    setWindowTitle(w.hasProject() ? w.name() + QStringLiteral(" — ") + tx("app.name") : tx("app.name"));
+    m_undo->setEnabled(w.session().doc.canUndo());
+    m_redo->setEnabled(w.session().doc.canRedo());
+    const auto s = w.project().settings();
+    if (const auto *now = std::get_if<engine::PreviewScene>(&m_preview->scene()); !now || now->frameW != s->width || now->frameH != s->height) {
+        engine::PreviewScene scene = now ? *now : engine::PreviewScene{};
+        scene.frameW = s->width;
+        scene.frameH = s->height;
+        m_preview->setScene(scene);
+    }
+    if (m_history) m_history->refresh(w.session().doc.state());
+    if (m_editing) arrange();
+}
+
+QList<MenuItem> MainWindow::recentMenu() {
+    QList<MenuItem> r;
+    const auto &all = m_workspace->recent();
+    for (const RecentProject &p : all) {
+        MenuItem m;
+        m.text = p.name();
+        m.right = p.missing ? tx("start.missing") : cardTime(p.time, QDateTime::currentDateTime());
+        m.enabled = !p.missing;
+        m.run = [this, path = p.path] { m_workspace->open(path); };
+        r << m;
+    }
+    return r;
+}
+
+void MainWindow::toggleHistory() {
+    if (m_history) { m_history->close(); return; }
     if (previewFull()) setPreviewFull(false);
+    m_history = new HistoryWindow(this);
+    m_history->onGo = [this](int n) { m_workspace->goTo(n); };
+    m_history->refresh(m_workspace->session().doc.state());
+    m_history->openAt({qMax(8, width() - 632), 48}, false, false);
+}
+
+void MainWindow::openSettings() {
+    if (m_settingsWindow) return;
+    m_settingsWindow = new SettingsWindow(this, *m_workspace);
+    const QSize b = m_settingsWindow->body().size();
+    m_settingsWindow->openAt({(width() - b.width()) / 2, qMax(0, (height() - b.height()) / 2)}, false, true);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
+    if (droppedProject(e->mimeData()).isEmpty() || m_workspace->question() || m_settingsWindow) return;
+    e->acceptProposedAction();
+    if (!m_editing) m_start->setDropHot(true);
+}
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); }
+void MainWindow::dropEvent(QDropEvent *e) {
+    m_start->setDropHot(false);
+    const QString p = droppedProject(e->mimeData());
+    if (p.isEmpty()) return;
+    e->acceptProposedAction();
+    // Проводник ждёт, пока мы не ответим, — открываем после
+    QTimer::singleShot(0, this, [this, p] { m_workspace->open(p); });
+}
+
+void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }); }
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    if (!m_quit && m_editing) {
+        // Первый крестик ведёт к списку проектов, второй закрывает программу
+        e->ignore();
+        m_workspace->leave([this] { showStart(); });
+        return;
+    }
+    if (previewFull()) setPreviewFull(false);
+    m_quit = false;
     savePlaces();
+    m_quit = true;
     m_settings.save();
     m_loading = true;  // дальше окна закрываются, их места уже записаны
     for (Slot &s : m_panel) if (s.window) s.window->hide();

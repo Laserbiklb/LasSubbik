@@ -6,6 +6,9 @@
 #include <QWidget>
 #include <functional>
 
+// Картинка тени во всё окошко: поле margin вокруг, сдвиг вниз down
+QPixmap softShadow(const QSize &size, qreal dpr, qreal radius, int margin, int down, int alpha, qreal soft);
+
 class Popup : public QWidget {
     Q_OBJECT
 public:

@@ -10,9 +10,8 @@
 
 using namespace theme;
 
-namespace {
 // Мягкая тень: три прохода усреднения дают почти то же, что размытие в браузере
-QPixmap shadow(const QSize &size, qreal dpr, qreal radius, int margin) {
+QPixmap softShadow(const QSize &size, qreal dpr, qreal radius, int margin, int down, int alpha, qreal soft) {
     const QSize px = size * dpr;
     QImage img(px, QImage::Format_Alpha8);
     img.fill(0);
@@ -21,9 +20,9 @@ QPixmap shadow(const QSize &size, qreal dpr, qreal radius, int margin) {
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(dpr, dpr);
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        round(p, QRectF(QPointF(), size).adjusted(margin, margin + 6, -margin, -margin + 6), radius, QColor(0, 0, 0, 140));
+        round(p, QRectF(QPointF(), size).adjusted(margin, margin + down, -margin, -margin + down), radius, QColor(0, 0, 0, alpha));
     }
-    const int r = int(margin * dpr / 4);
+    const int r = int(soft * dpr);
     std::vector<uchar> line(size_t(qMax(px.width(), px.height())));
     auto blur = [&](uchar *d, int step, int n) {
         for (int pass = 0; pass < 3; ++pass) {
@@ -49,6 +48,7 @@ QPixmap shadow(const QSize &size, qreal dpr, qreal radius, int margin) {
     return pm;
 }
 
+namespace {
 QRect workArea(const QPoint &at) {
     const QScreen *s = QGuiApplication::screenAt(at);
     return (s ? s : QGuiApplication::primaryScreen())->availableGeometry();
@@ -65,7 +65,7 @@ Popup::Popup(QWidget *parent, Qt::WindowFlags type)
 void Popup::paintEvent(QPaintEvent *) {
     const qreal dpr = devicePixelRatioF();
     if (m_shadow.deviceIndependentSize().toSize() != size() || m_shadow.devicePixelRatio() != dpr)
-        m_shadow = shadow(size(), dpr, m_radius, kShadow);
+        m_shadow = softShadow(size(), dpr, m_radius, kShadow, 6, 140, kShadow / 4.);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.drawPixmap(0, 0, m_shadow);

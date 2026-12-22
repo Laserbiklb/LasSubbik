@@ -57,4 +57,6 @@ namespace theme {
 inline constexpr qreal kGrayText = .999;
 void text(QPainter &p, const QRectF &r, Qt::Alignment align, const QString &s, const QFont &f, const QColor &c, bool elide = false);
 qreal textWidth(const QString &s, const QFont &f);
+// Qt рисует только целые размеры: 12,5 — это 13, уменьшенное во столько раз
+qreal fontScale(const QFont &f);
 }  // namespace theme

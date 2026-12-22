@@ -180,23 +180,37 @@ void apply() {
 
 namespace theme {
 
-qreal textWidth(const QString &s, const QFont &f) { return QFontMetricsF(f).horizontalAdvance(s); }
+qreal fontScale(const QFont &f) {
+    const qreal px = f.pointSizeF() * 96 / 72;
+    return px / qMax(1, qRound(px));
+}
+
+qreal textWidth(const QString &s, const QFont &f) { return QFontMetricsF(f).horizontalAdvance(s) * fontScale(f); }
 
 void text(QPainter &p, const QRectF &r, Qt::Alignment align, const QString &str, const QFont &f, const QColor &c, bool elide) {
     const QFontMetricsF m(f);
-    const QString s = elide ? m.elidedText(str, Qt::ElideRight, r.width() + .5) : str;
-    const qreal w = m.horizontalAdvance(s), dpr = p.device()->devicePixelRatioF();
+    const qreal k = fontScale(f);
+    const QString s = elide ? m.elidedText(str, Qt::ElideRight, (r.width() + .5) / k) : str;
+    const qreal w = m.horizontalAdvance(s) * k, dpr = p.device()->devicePixelRatioF();
     qreal x = r.x();
     if (align & Qt::AlignRight) x = r.right() - w;
     if (align & Qt::AlignHCenter) x = r.x() + (r.width() - w) / 2;
-    const qreal a = m.ascent(), h = m.ascent() + m.descent();
+    const qreal a = m.ascent() * k, h = a + m.descent() * k;
     qreal y = r.y() + (r.height() - h) / 2 + a;
     if (align & Qt::AlignTop) y = r.y() + a;
     p.setFont(f);
     p.setPen(c);
     const qreal o = p.opacity();
     p.setOpacity(o * kGrayText);
-    p.drawText(QPointF(x, std::round(y * dpr) / dpr), s);
+    const QPointF at(x, std::round(y * dpr) / dpr);
+    if (k == 1) p.drawText(at, s);
+    else {
+        const QTransform was = p.transform();
+        p.translate(at);
+        p.scale(k, k);
+        p.drawText(QPointF(), s);
+        p.setTransform(was);
+    }
     p.setOpacity(o);
 }
 

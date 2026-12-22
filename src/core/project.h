@@ -158,6 +158,8 @@ private:
 struct Change { Kind kind; ObjectPtr before, after; };
 std::vector<Change> diff(const Project &from, const Project &to);
 void apply(Project &p, const std::vector<Change> &c, bool back);
+// Другая частота кадров: клипы, реплики, маски и маркеры встают на ближайший кадр новой сетки
+Project withFps(Project p, std::int64_t num, std::int64_t den);
 bool same(const Project &a, const Project &b);  // по содержанию
 
 }  // namespace core

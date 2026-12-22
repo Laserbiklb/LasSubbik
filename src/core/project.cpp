@@ -1,6 +1,7 @@
 #include "project.h"
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <random>
 
 namespace core {
@@ -171,6 +172,34 @@ void apply(Project &p, const std::vector<Change> &c, bool back) {
         if (to) p.putObject(to);
         else p.eraseObject(x.kind, (back ? x.after : x.before)->id);
     }
+}
+
+Project withFps(Project p, std::int64_t num, std::int64_t den) {
+    ProjectSettings s = *p.settings();
+    s.fpsNum = num;
+    s.fpsDen = den;
+    p.put(s);
+    // Номер ближайшего кадра и его точное время: ошибка не накапливается
+    auto snap = [&](std::int64_t t) {
+        const double frame = std::round(double(t) * double(num) / (double(kFlicks) * double(den)));
+        return std::int64_t(std::llround(frame * double(den) * double(kFlicks) / double(num)));
+    };
+    const std::int64_t one = snap(kFlicks * den / num);
+    auto span = [&](std::int64_t &from, std::int64_t &to) { from = snap(from); to = std::max(snap(to), from + one); };
+    const Project was = p;
+    was.each<Clip>([&](const Clip &c) {
+        const auto m = was.get<Media>(c.media);
+        if (m && m->type == 1 && !c.link) return;  // одиночный звук остаётся на своём отсчёте
+        Clip n = c;
+        std::int64_t end = c.start + c.length;
+        span(n.start, end);
+        n.length = end - n.start;
+        p.put(n);
+    });
+    was.each<Cue>([&](const Cue &c) { Cue n = c; span(n.start, n.end); p.put(n); });
+    was.each<Mask>([&](const Mask &c) { Mask n = c; span(n.start, n.end); p.put(n); });
+    was.each<Marker>([&](const Marker &c) { Marker n = c; n.time = snap(c.time); p.put(n); });
+    return p;
 }
 
 bool same(const Project &a, const Project &b) { return diff(a, b).empty(); }

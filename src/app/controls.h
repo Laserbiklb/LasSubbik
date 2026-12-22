@@ -50,6 +50,7 @@ public:
     void setPadding(int left, int right) { m_padL = left; m_padR = right; updateGeometry(); }
     void setFontSize(qreal px, int weight) { m_px = px; m_weight = weight; updateGeometry(); }
     void setGap(int g) { m_gap = g; }
+    void setRadius(int r) { m_radius = r; }
     // Меню забирает мышь себе, и кнопка не узнаёт, что мышь ушла, — проверяем сами
     void setOpen(bool on) { m_open = on; checkHover(); }  // открыто меню этой кнопки
     void setNativeState(bool hover, bool press);      // кнопки окна: мышь ведёт Windows
@@ -61,7 +62,7 @@ private:
     Kind m_kind;
     QString m_icon;
     qreal m_iconSize = 16, m_px = 13;
-    int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6;
+    int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_fill;
     bool m_left = true, m_right = true, m_open = false, m_nHover = false, m_nDown = false;
 };
@@ -105,6 +106,8 @@ public:
     int current() const { return m_current; }
     QString currentText() const { return m_items.value(m_current); }
     void setCurrent(int i);
+    void setCurrentQuiet(int i) { m_current = i; update(); }  // показать значение, onChange не зовётся
+    void setFill(const QColor &c) { m_fill = c; }
     std::function<void(int)> onChange;
 
 protected:
@@ -116,6 +119,7 @@ private:
     void open();
     QStringList m_items;
     int m_current;
+    QColor m_fill;
 };
 
 // Переключатель из нескольких слов: «Верх», «Центр», «Низ»

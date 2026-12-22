@@ -1,0 +1,88 @@
+#pragma once
+// Открытый проект и всё вокруг него: открыть, сохранить, спросить, закрыть, восстановить, последние проекты.
+// Файлы читаются и пишутся в фоне, окно не ждёт.
+#include "dialog.h"
+#include "session.h"
+#include "settings.h"
+#include "startscreen.h"
+#include "toasts.h"
+#include <list>
+
+class Workspace : public QObject {
+    Q_OBJECT
+public:
+    static constexpr int kRecent = 8, kPlaces = 40;
+    Workspace(QWidget *window, Settings &settings, Messages &messages, const QString &data);
+    ~Workspace() override;
+    static QString defaultData();             // «AppData\Local\LasSubbik 2 Data»
+
+    core::Session &session() { return *m_session; }
+    const core::Project &project() const { return m_session->doc.project(); }
+    bool hasProject() const { return !m_session->empty(); }
+    QString name() const;                     // «интервью» или «Новый проект»
+    bool busy() const { return m_busy; }      // проект читается
+
+    bool edit(core::Project p, const QString &title, const QString &mergeKey = {});
+    void undo();
+    void redo();
+    void goTo(int step);
+
+    void open(const QString &path = {});      // пусто — спросить файл
+    void save(std::function<void()> then = {});
+    void saveAs(std::function<void()> then = {});
+    void leave(std::function<void()> then);   // вопрос «Сохранить?», проект закрыт — then
+    void restore(int i);
+    void discard(int i);
+    void removeRecent(int i);
+    void refreshStart();                      // перечитать, что восстановить и какие файлы пропали
+
+    const QList<RecentProject> &recent() const { return m_recent; }
+    QList<PendingWork> work() const;
+    bool firstTime() const;                   // проектов ещё не было
+    Question *question() const { return m_question; }
+
+    // Окна Windows «Открыть» и «Сохранить как»; автотест подставляет свои
+    std::function<QString()> pickOpen;
+    std::function<QString(const QString &suggested)> pickSave;
+    std::function<QJsonObject()> placeNow;    // где остановились
+    std::function<void(const QJsonObject &)> placeBack;
+
+signals:
+    void changed();                           // проект, его имя или «сохранено»
+    void startChanged();
+
+private:
+    struct Opening;
+    void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {});
+    void background(std::function<void()> work, std::function<void()> done);
+    void whenIdle(std::function<void()> f);
+    void write(const QString &path, std::function<void()> then);
+    void openRead(std::shared_ptr<Opening> o);
+    void openCopy(std::shared_ptr<Opening> o);
+    void openWork(std::shared_ptr<Opening> o);
+    void openLock(std::shared_ptr<Opening> o);
+    void openNow(std::shared_ptr<Opening> o);
+    void opened();
+    void openFailed(const QString &path, core::Error e);
+    void takeWork(const core::Pending &p);
+    void addRecent(const QString &path);
+    void storeRecent();
+    void remember();
+    void trouble(core::Error e);
+    void cloudWarning();
+
+    QWidget *m_window;
+    Settings &m_settings;
+    Messages &m_messages;
+    const core::fs::path m_data;
+    std::unique_ptr<core::Session> m_session;
+    QPointer<Question> m_question;
+    QList<RecentProject> m_recent;
+    std::vector<core::Pending> m_pending;
+    std::vector<std::function<void()>> m_idle;
+    std::list<std::thread> m_threads;
+    bool m_busy = false;
+    int m_trouble = 0;
+};
+
+QString reasonText(core::Error e, const QString &path);  // «На диске D: кончилось место.»

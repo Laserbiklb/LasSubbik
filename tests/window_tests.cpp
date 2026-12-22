@@ -5,9 +5,12 @@
 #include "app.h"
 #include "mainwindow.h"
 #include <QDir>
+#include <QDragEnterEvent>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QMimeData>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cstdio>
@@ -30,6 +33,28 @@ static void key(HWND h, int vk) {
     PostMessageW(h, WM_KEYDOWN, WPARAM(vk), 1);
     PostMessageW(h, WM_KEYUP, WPARAM(vk), 0xC0000001);
     QTest::qWait(30);
+}
+
+// Открыть рабочее окно: первая правка нового проекта
+static void begin(MainWindow &w, int fps = 25) {
+    w.workspace().edit(core::withFps(w.workspace().project(), fps, 1), "Проверка");
+    QTest::qWait(50);
+    CHECK(w.editing());
+}
+static void answer(MainWindow &w, int button) {
+    Question *q = w.workspace().question();
+    CHECK(q && q->isVisible() && button < q->buttons().size());
+    if (q && button < q->buttons().size()) q->buttons()[button]->click();
+    QTest::qWait(60);
+}
+// Первый крестик — к списку проектов, второй закрывает
+static void finish(MainWindow &w) {
+    w.close();
+    QTest::qWait(50);
+    if (w.workspace().question()) answer(w, 0);
+    CHECK(w.isVisible() && !w.editing());
+    w.close();
+    CHECK(!w.isVisible());
 }
 
 static LRESULT hit(FrameWindow &w, int x, int y) {
@@ -76,6 +101,7 @@ static void tidy(MainWindow &w) {
     for (int i = 0; i < 4; ++i) top << inWindow(w, w.menuButton(i));
     for (int i = 0; i < kTabs; ++i) top << inWindow(w, w.tabButton(i));
     for (Button *b : {w.minButton(), w.maxButton(), w.closeButton()}) top << b->geometry();
+    if (w.unsavedDot()) CHECK(inWindow(w, w.dot()).left() > top[3 + kTabs].right() && inWindow(w, w.dot()).right() < inWindow(w, w.undoButton()).left());
     for (int i = 1; i < top.size(); ++i) CHECK(top[i].left() > top[i - 1].right() && top[i].right() < w.width());
     for (const Panel p : {Panel::Left, Panel::Right})
         for (QWidget *c : w.panel(p)->findChildren<QWidget *>())
@@ -187,12 +213,12 @@ static void menus(MainWindow &w) {
     int ready = 0;
     for (const Command &c : w.commands().all()) {
         const MenuItem m = w.commands().item(c.id);
-        CHECK(!m.text.isEmpty() && m.enabled == (c.run || c.sub));
+        CHECK(!m.text.isEmpty() && (!m.enabled || c.run || c.sub));
         ready += m.enabled;
         for (const Command &d : w.commands().all())
             for (const core::Key &k : d.keys) CHECK(&d == &c || !c.keys.contains(k));  // одна клавиша — одно действие
     }
-    CHECK(ready == 8);
+    CHECK(ready == 16);
     key(w.hwnd(), VK_F10);
     CHECK(w.openedMenu() && w.openedMenu()->isVisible());
     if (w.openedMenu()) {
@@ -492,15 +518,16 @@ static int onScreen(int argc, char **argv) {
     engine.setFont(std::move(bytes));
     QTemporaryDir dir;
     Settings s(dir.path());
-    MainWindow w(engine, s);
+    MainWindow w(engine, s, s.path() + "-data");
     w.open();
     QTest::qWait(500);
+    begin(w);
     POINT was;
     GetCursorPos(&was);
     try { withMouse(w); }
     catch (ForeignWindow) { mouse(MOUSEEVENTF_LEFTUP); CHECK(!"поверх оказалось чужое окно, проверка остановлена"); }
     SetCursorPos(was.x, was.y);
-    w.close();
+    finish(w);
     std::printf("На экране: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }
@@ -555,6 +582,276 @@ static void program(const QString &folder) {
     if (WaitForSingleObject(a.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(a.hProcess, 1);
 }
 
+// ---------------------------------------------------------------- проекты
+
+static bool until(const std::function<bool()> &f, int ms = 5000) { return QTest::qWaitFor(f, ms); }
+static void click(QWidget *w) { CHECK(w && w->isVisible()); if (w) QTest::mouseClick(w, Qt::LeftButton); QTest::qWait(40); }
+
+static void projects() {
+    QTemporaryDir dir;
+    const QString set = dir.path() + "/settings", data = dir.path() + "/data", files = dir.path() + "/Проекты";
+    QDir().mkpath(files);
+    const QString one = files + "/интервью.lsub";
+    engine::Engine engine;
+    const auto put = [&](MainWindow &w, int side) { core::Project p = w.workspace().project(); auto s = *p.settings(); s.width = side; p.put(s); w.workspace().edit(p, "Размер кадра проекта"); };
+    const auto wide = [](MainWindow &w) { return w.workspace().project().settings()->width; };
+    const auto place = [&](MainWindow &w) {
+        w.workspace().pickSave = [one](const QString &) { return one; };
+        w.workspace().pickOpen = [one] { return one; };
+        w.open();
+        QTest::qWait(200);
+        size(w, usual(w).width(), usual(w).height());
+    };
+    {
+        Settings s(set);
+        MainWindow w(engine, s, data);
+        place(w);
+        CHECK(!w.editing() && w.startScreen()->isVisible() && !w.tabButton(0)->isVisible() && !w.preview()->isVisible() && !w.hintBar()->isVisible());
+        CHECK(w.startScreen()->cards().isEmpty() && w.workspace().firstTime());
+        CHECK(hit(w, w.width() / 2, 20) == HTCAPTION);                // вкладок нет — окно за это место тянется
+        for (const char *id : {"save", "undo", "redo", "new", "history", "full", "recent", "panels"}) CHECK(!w.commands().item(id).enabled);
+        save(w, "start_first");
+
+        // Первая правка — из настроек проекта
+        w.commands().trigger("project.settings");
+        QTest::qWait(60);
+        SettingsWindow *sw = w.settingsWindow();
+        CHECK(sw && sw->isVisible() && sw->sizeBox()->current() == 0 && sw->fpsBox()->currentText() == "30");
+        if (!sw) return;
+        sw->fpsBox()->setCurrent(4);
+        CHECK(w.editing() && w.workspace().project().settings()->fpsNum == 30000 && w.workspace().project().settings()->fpsDen == 1001);
+        sw->sizeBox()->setCurrent(5);                                  // «Свой…»
+        CHECK(sw->widthField()->isVisible() && w.workspace().session().doc.state().steps.size() == 1);
+        sw->widthField()->setValue(1001);
+        CHECK(wide(w) == 1000 && sw->widthField()->value() == 1000 && SettingsWindow::evenSide(3) == 16 && SettingsWindow::evenSide(99999) == 8192);
+        save(*sw, "settings_own");
+        sw->sizeBox()->setCurrent(2);
+        CHECK(!sw->widthField()->isVisible() && wide(w) == 1080 && w.workspace().project().settings()->height == 1920);
+        sw->sizeBox()->setCurrent(0);
+        save(*sw, "settings");
+        QTest::keyClick(sw, Qt::Key_Escape);
+        QTest::qWait(30);
+        CHECK(!w.settingsWindow());
+        const auto *scene = std::get_if<engine::PreviewScene>(&w.preview()->scene());
+        CHECK(scene && scene->frameW == 1920);
+        CHECK(w.projectText() == "Новый проект" && w.unsavedDot() && w.undoButton()->isEnabled() && !w.redoButton()->isEnabled());
+
+        // Отмена клавишей и «История»
+        const int steps = int(w.workspace().session().doc.state().steps.size());
+        CHECK(steps == 4);
+        key(w.hwnd(), 'Z');
+        CHECK(w.workspace().session().doc.state().pos == 4);          // без Ctrl не отменяет
+        w.commands().trigger("undo");
+        CHECK(wide(w) == 1080 && w.redoButton()->isEnabled());
+        w.commands().trigger("history");
+        QTest::qWait(60);
+        HistoryWindow *h = w.history();
+        CHECK(h && h->isVisible() && h->rows() == 5);
+        if (h) {
+            save(*h, "history");
+            QTest::mouseClick(h, Qt::LeftButton, {}, h->rowRect(1).center());
+            CHECK(w.workspace().session().doc.state().pos == 1 && wide(w) == 1920);
+            QTest::mouseClick(h, Qt::LeftButton, {}, h->rowRect(4).center());
+            CHECK(!w.workspace().session().doc.canRedo());
+            QTest::keyClick(h, Qt::Key_Up);
+            CHECK(w.workspace().session().doc.state().pos == 3);
+            w.commands().trigger("redo");
+            for (int i = 0; i < 30; ++i) put(w, 2000 + i * 2);        // длинный список прокручен к нынешнему шагу
+            CHECK(h->rowAt(h->rowRect(34).center()) == 34 && h->rowAt(h->rowRect(1).center()) == -1);
+            save(*h, "history_long");
+        }
+        w.commands().trigger("panel.history");
+        QTest::qWait(30);
+        CHECK(!w.history());
+
+        // Первое сохранение
+        w.commands().trigger("save");
+        CHECK(until([&] { return !w.unsavedDot(); }) && w.projectText() == "интервью" && QFile::exists(one) && w.windowTitle().startsWith("интервью"));
+        save(w, "saved");
+        w.close();
+        QTest::qWait(50);
+        CHECK(w.isVisible() && !w.editing() && !w.workspace().question() && w.startScreen()->cards().size() == 1 && !w.workspace().firstTime());
+        CHECK(!QFile::exists(one + "-lock") && !QFile::exists(one + "-recovery"));
+        // Щелчок по карточке: всё вернулось вместе с историей
+        w.setTab(Tab::Pro);
+        click(w.startScreen()->cards()[0]);
+        CHECK(until([&] { return w.editing(); }) && wide(w) == 2058 && w.workspace().session().doc.state().steps.size() == 34 && !w.unsavedDot());
+        CHECK(w.tab() == Tab::Subs);                                   // где остановились
+        w.commands().trigger("undo");
+        CHECK(w.unsavedDot() && wide(w) == 2056);
+        w.commands().trigger("redo");
+        CHECK(!w.unsavedDot());                                       // вернулись к сохранённому
+
+        // Вопрос при закрытии
+        put(w, 640);
+        w.close();
+        QTest::qWait(50);
+        Question *q = w.workspace().question();
+        CHECK(q && q->isVisible() && !IsWindowEnabled(w.hwnd()));
+        if (q) { save(*q, "ask_save"); QTest::keyClick(q, Qt::Key_Escape); QTest::qWait(40); }
+        CHECK(w.editing() && wide(w) == 640 && IsWindowEnabled(w.hwnd()));
+        w.commands().trigger("new");
+        QTest::qWait(40);
+        answer(w, 0);                                                 // «Не сохранять»
+        CHECK(!w.editing());
+        w.commands().trigger("open");
+        CHECK(until([&] { return w.editing(); }) && wide(w) == 2058);
+        put(w, 642);
+        w.close();
+        QTest::qWait(50);
+        if ((q = w.workspace().question())) { q->check()->click(); QTest::keyClick(q, Qt::Key_Return); }  // «Всегда» и Enter — сохранить
+        CHECK(until([&] { return !w.editing(); }));
+        w.commands().trigger("open");
+        CHECK(until([&] { return w.editing(); }) && wide(w) == 642);
+        put(w, 644);
+        w.close();                                                    // теперь без вопроса
+        CHECK(!w.workspace().question() && until([&] { return !w.editing(); }));
+        s.set("saveSilently", false);
+
+        // Открыть нельзя: текущий проект остаётся
+        w.workspace().open(one);
+        CHECK(until([&] { return w.editing(); }) && wide(w) == 644);
+        QFile f(files + "/чужой.lsub");
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("не проект") > 0);
+        f.close();
+        for (const QString &bad : {f.fileName(), files + "/нет.lsub"}) {
+            w.workspace().open(bad);
+            CHECK(until([&] { return w.workspace().question() != nullptr; }));
+            save(*w.workspace().question(), "open_failed");
+            answer(w, 0);
+            CHECK(w.editing() && wide(w) == 644);
+        }
+        {   // Занят другой программой: только для чтения
+            const QString two = files + "/второй.lsub";
+            CHECK(QFile::copy(one, two));
+            core::LockFile l;
+            std::string who;
+            CHECK(l.acquire(core::fs::path((two + "-lock").toStdWString()), who) == core::Error::None);
+            w.workspace().open(two);
+            CHECK(until([&] { return w.workspace().question() != nullptr; }));
+            CHECK(w.workspace().question() && w.workspace().question()->title().startsWith("Это копия"));
+            if (w.workspace().question()) save(*w.workspace().question(), "ask_copy");
+            answer(w, 1);
+            CHECK(until([&] { return w.workspace().question() != nullptr; }) && w.workspace().question()->title() == "Проект уже открыт");
+            if (w.workspace().question()) save(*w.workspace().question(), "ask_lock");
+            answer(w, 0);
+            CHECK(until([&] { return w.workspace().session().readOnly(); }) && w.projectText() == "второй");
+            CHECK(core::loadProject(two.toStdWString()).meta.project != core::loadProject(one.toStdWString()).meta.project);
+            put(w, 700);
+            w.workspace().pickSave = [&](const QString &) { return files + "/третий"; };
+            w.commands().trigger("save");                             // спросит другое место, расширение допишет
+            CHECK(until([&] { return w.projectText() == "третий"; }) && !w.workspace().session().readOnly() && QFile::exists(files + "/третий.lsub"));
+        }
+        // Запись не вышла: проект не сохранён, окно говорит почему и не закрывается
+        put(w, 702);
+        w.workspace().pickSave = [&](const QString &) { return files + "/нет папки/х.lsub"; };
+        w.commands().trigger("save.as");
+        CHECK(until([&] { return w.workspace().question() != nullptr; }) && w.unsavedDot());
+        if (w.workspace().question()) save(*w.workspace().question(), "save_failed");
+        answer(w, 0);
+        CHECK(w.editing() && w.unsavedDot() && w.projectText() == "третий");
+        // Перетащили проект в окно
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(files + "/видео.mp4")});
+        QDragEnterEvent no(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        no.ignore();
+        QApplication::sendEvent(&w, &no);
+        CHECK(!no.isAccepted());
+        mime.setUrls({QUrl::fromLocalFile(one)});
+        QDragEnterEvent in(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        in.ignore();
+        QApplication::sendEvent(&w, &in);
+        CHECK(in.isAccepted());
+        QDropEvent drop(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
+        QApplication::sendEvent(&w, &drop);
+        CHECK(until([&] { return w.workspace().question() != nullptr; }));
+        answer(w, 2);                                                 // «Сохранить» прежний
+        CHECK(until([&] { return w.projectText() == "интервью"; }) && core::loadProject((files + "/третий.lsub").toStdWString()).state.project.settings()->width == 702);
+
+        put(w, 800);
+        CHECK(w.workspace().session().drain(3000));
+        // Окно исчезает без закрытия проекта — как при падении программы
+    }
+    {
+        Settings s(set);
+        QJsonArray more = s.value("recent").toArray();
+        const QDateTime now = QDateTime::currentDateTime();
+        const auto add = [&](const char *n, int days) { more << QJsonObject{{"path", files + "/" + n + ".lsub"}, {"time", double(now.addDays(-days).toMSecsSinceEpoch())}}; };
+        add("обзор микрофона", 1);
+        add("урок по монтажу", 5);
+        add("старое интервью", 400);
+        s.set("recent", more);
+        MainWindow w(engine, s, data);
+        place(w);
+        CHECK(until([&] { return !w.workspace().work().isEmpty(); }) && w.workspace().work().size() == 1 && w.workspace().work()[0].name == "интервью");
+        save(w, "start_restore");
+        // Открыли сам файл — тот же вопрос; Esc ничего не меняет
+        w.workspace().open(one);
+        CHECK(until([&] { return w.workspace().question() != nullptr; }));
+        if (Question *q = w.workspace().question()) { save(*q, "ask_restore"); QTest::keyClick(q, Qt::Key_Escape); QTest::qWait(40); }
+        CHECK(!w.editing() && QFile::exists(one + "-recovery"));
+        // Пропавший файл и карточка, убранная из списка
+        const auto n = w.startScreen()->cards().size();
+        CHECK(n == 6 && w.startScreen()->cards()[n - 1]->project().missing);
+        click(w.startScreen()->cards()[n - 1]);
+        CHECK(!w.editing() && !w.messages().toastWindows().isEmpty());
+        w.startScreen()->cards()[0]->removeButton()->click();
+        QTest::qWait(40);
+        CHECK(w.startScreen()->cards().size() == n - 1 && QFile::exists(one));
+        const auto &shown = w.messages().center().visible();
+        CHECK(!shown.empty() && !shown.back().m.actions.empty());
+        CHECK(w.startScreen()->restoreButtons().size() == 1);
+        click(w.startScreen()->restoreButtons().value(0));
+        CHECK(until([&] { return w.editing(); }) && wide(w) == 800 && w.unsavedDot() && w.projectText() == "интервью");
+        save(w, "restored");
+        put(w, 802);
+        CHECK(w.workspace().session().drain(3000));
+        w.commands().trigger("quit");                                 // «Выход» — сразу из программы, но с вопросом
+        QTest::qWait(50);
+        answer(w, 2);
+        CHECK(until([&] { return !w.isVisible(); }) && core::loadProject(one.toStdWString()).state.project.settings()->width == 802);
+        CHECK(!QFile::exists(one + "-recovery") && core::findPending(data.toStdWString()).empty());
+    }
+    {   // Проект, который не сохраняли: «Не нужно» убирает его совсем
+        Settings s(set);
+        { MainWindow w(engine, s, data); place(w); begin(w); CHECK(w.workspace().session().drain(3000)); }
+        MainWindow w(engine, s, data);
+        place(w);
+        CHECK(until([&] { return w.workspace().work().size() == 1; }) && w.workspace().work().value(0).name == "Новый проект");
+        click(w.startScreen()->discardButtons().value(0));
+        CHECK(w.workspace().work().isEmpty() && core::findPending(data.toStdWString()).empty());
+
+        // Большой проект: окно не ждёт ни чтения, ни записи
+        core::Project p;
+        for (int i = 0; i < 30000; ++i) { core::Cue c; c.id = core::Id::make(); c.text = "Обычная длинная реплика из ролика " + std::to_string(i); c.start = i * core::kFlicks; p.put(c); }
+        w.workspace().edit(p, "Импорт");
+        const QString big = files + "/большой.lsub";
+        w.workspace().pickSave = [&](const QString &) { return big; };
+        QElapsedTimer beat;
+        qint64 worst = 0;
+        QTimer tick;
+        tick.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&tick, &QTimer::timeout, [&] { worst = qMax(worst, beat.restart()); });
+        beat.start();
+        tick.start(1);
+        w.commands().trigger("save");
+        CHECK(until([&] { return !w.unsavedDot(); }, 20000));
+        const qint64 atSave = std::exchange(worst, 0);
+        w.close();
+        CHECK(until([&] { return !w.editing(); }));
+        worst = 0;
+        QElapsedTimer t;
+        t.start();
+        w.workspace().open(big);
+        CHECK(until([&] { return w.editing(); }, 20000));
+        const qint64 opened = t.elapsed();
+        QTest::qWait(50);
+        std::printf("30 000 реплик: открытие %lld мс; окно замирало не дольше чем на %lld мс при сохранении и %lld мс при открытии\n", opened, atSave, worst);
+        CHECK(opened < 2000 && atSave < 100 && worst < 100);
+        finish(w);
+    }
+}
+
 static int inside(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { std::printf("Qt: %s\n", qPrintable(m)); });
@@ -584,6 +881,11 @@ static int inside(int argc, char **argv) {
     QTranslator tr;
     CHECK(prepareApp(app, tr));
     app.setQuitOnLastWindowClosed(false);
+    if (!std::strcmp(argv[1], "--projects")) {
+        projects();
+        std::printf("Проекты в окне: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
     QTemporaryDir dir, dir2;
     engine::Engine engine;
     const QByteArray font = theme::fontFile();
@@ -594,10 +896,11 @@ static int inside(int argc, char **argv) {
     QSize lastSize;
     {
         Settings s(dir.path());
-        MainWindow w(engine, s);
+        MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(300);
-        CHECK(w.isVisible());
+        CHECK(w.isVisible() && !w.editing());
+        begin(w);
         frame(w);
         layoutAndTabs(w);
         sizes(w);
@@ -614,27 +917,30 @@ static int inside(int argc, char **argv) {
         QTest::qWait(700);
         floated = w.panelWindow(Panel::Timeline)->geometry();
         CHECK(QFile::exists(s.path()));  // записалось само, без закрытия
-        w.close();
+        finish(w);
     }
     {
         Settings s(dir.path());
-        MainWindow w(engine, s);
+        MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(200);
+        CHECK(!w.panelWindow(Panel::Timeline) || !w.panelWindow(Panel::Timeline)->isVisible());  // на стартовом экране панелей нет
+        begin(w);
+        QTest::qWait(100);
         CHECK(!w.isMaximizedNow() && w.size() == QSize(qMin(lastSize.width(), w.screen()->geometry().width()), lastSize.height()));
         CHECK(w.tab() == Tab::Sound && w.hiddenPanel(Panel::Left) && w.floating(Panel::Timeline));
         if (w.panelWindow(Panel::Timeline)) CHECK(w.panelWindow(Panel::Timeline)->isVisible() && w.panelWindow(Panel::Timeline)->geometry() == floated);
         w.commands().trigger("panels.back");
         QTest::qWait(50);
         CHECK(!w.hiddenPanel(Panel::Left) && !w.floating(Panel::Timeline));
-        w.close();
+        finish(w);
     }
     {
         // Окно на отключённом мониторе и испорченный файл
         Settings s(dir2.path());
         s.set("window", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 1500}, {"h", 900}, {"max", false}});
         s.set("panels", QJsonObject{{"left", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 400}, {"h", 500}, {"floating", true}}}});
-        MainWindow w(engine, s);
+        MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(100);
         CHECK(MonitorFromWindow(w.hwnd(), MONITOR_DEFAULTTONULL) && !w.floating(Panel::Left));
@@ -652,31 +958,44 @@ static int inside(int argc, char **argv) {
     return failed ? 1 : 0;
 }
 
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
-    if (argc > 1 && !std::strcmp(argv[1], "--inside")) return inside(argc, argv);
-    // Свой рабочий стол: окна настоящие, но на экране их не видно
-    wchar_t name[64];
-    swprintf_s(name, L"LasSubbik2Test%lu", GetCurrentProcessId());
-    const HDESK desk = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    if (!desk) { std::printf("[НЕТ] рабочий стол для проверки: %lu\n", GetLastError()); return 1; }
+    if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
+    // Свой рабочий стол: окна настоящие, но на экране их не видно. Две части идут одновременно, каждая на своём.
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(self) + L"\" --inside";
-    if (argc > 1) cmd += L" \"" + QString::fromLocal8Bit(argv[1]).toStdWString() + L"\"";
-    STARTUPINFOW si{sizeof si};
-    si.lpDesktop = name;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    for (HANDLE h : {si.hStdOutput, si.hStdError}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 1;
-    DWORD code = 1;
-    if (WaitForSingleObject(pi.hProcess, 90000) != WAIT_OBJECT_0) { std::printf("[НЕТ] проверка зависла\n"); TerminateProcess(pi.hProcess, 1); }
-    else GetExitCodeProcess(pi.hProcess, &code);
-    CloseDesktop(desk);
-    return int(code);
+    const char *const parts[] = {"--inside", "--projects"};
+    HANDLE run[2]{};
+    HDESK desks[2]{};
+    for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    for (int i = 0; i < 2; ++i) {
+        wchar_t name[64];
+        swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);
+        desks[i] = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+        if (!desks[i]) { std::printf("[НЕТ] рабочий стол для проверки: %lu\n", GetLastError()); return 1; }
+        std::wstring cmd = L"\"" + std::wstring(self) + L"\" " + QString::fromLatin1(parts[i]).toStdWString();
+        if (argc > 1) cmd += L" \"" + QString::fromLocal8Bit(argv[1]).toStdWString() + L"\"";
+        STARTUPINFOW si{sizeof si};
+        si.lpDesktop = name;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 1;
+        CloseHandle(pi.hThread);
+        run[i] = pi.hProcess;
+    }
+    int bad = 0;
+    WaitForMultipleObjects(2, run, TRUE, 90000);
+    for (int i = 0; i < 2; ++i) {
+        DWORD code = 1;
+        if (WaitForSingleObject(run[i], 0) != WAIT_OBJECT_0) { std::printf("[НЕТ] проверка зависла: %s\n", parts[i]); TerminateProcess(run[i], 1); }
+        else GetExitCodeProcess(run[i], &code);
+        bad |= code != 0;
+        CloseDesktop(desks[i]);
+    }
+    return bad;
 }

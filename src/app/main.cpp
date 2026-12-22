@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     std::vector<std::byte> bytes(size_t(font.size()));
     std::memcpy(bytes.data(), font.constData(), bytes.size());
     engine.setFont(std::move(bytes));
-    MainWindow w(engine, settings);
+    MainWindow w(engine, settings, i > 0 ? folder + QStringLiteral("/Data") : Workspace::defaultData());
     one.onCall = [&] { w.raiseFromOther(); };
     w.open();
     one.listen(w.hwnd());

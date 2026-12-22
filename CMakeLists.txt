@@ -67,12 +67,18 @@ qt_add_library(las_app STATIC
     src/app/toasts.cpp src/app/toasts.h
     src/app/tabs.cpp src/app/tabs.h
     src/app/timeline.cpp src/app/timeline.h
+    src/app/dialog.cpp src/app/dialog.h
+    src/app/startscreen.cpp src/app/startscreen.h
+    src/app/historywindow.cpp src/app/historywindow.h
+    src/app/settingswindow.cpp src/app/settingswindow.h
+    src/app/workspace.cpp src/app/workspace.h
     src/app/mainwindow.cpp src/app/mainwindow.h
     src/app/single.cpp src/app/single.h
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app)
 target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32)
+target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
 
 # Надписи: res/i18n/*.ts, по имени надписи
