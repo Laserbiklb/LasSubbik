@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Поля и рамка: состояния</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#a9c1f0}a:hover{color:#fff}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;cursor:default}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.r{display:flex;align-items:center}
+.c{position:absolute;top:2px;bottom:2px;border-radius:4px;overflow:hidden;box-sizing:border-box;padding:0 7px;display:flex;align-items:center;font-size:11.5px;color:#fff;white-space:nowrap}
+.k{position:absolute;bottom:3px;width:7px;height:7px;background:#fff;transform:rotate(45deg)}
+</style>
+</helmet>
+<div style="width: 1020px; height: 430px; box-sizing: border-box; background: #1b1b1b; color: #ececec; font-family: Inter, 'Segoe UI', sans-serif; font-size: 13px; line-height: 1.3; display: flex; flex-direction: column; overflow: hidden; position: relative; font-feature-settings: 'tnum'">
+<svg width="0" height="0" style="position: absolute" aria-hidden="true"><defs>
+<symbol id="eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.7 8 3.7 14.500 8 14.500 8 12 12.300 8 12.300 1.500 8 1.500 8z"></path><circle cx="8" cy="8" r="2"></circle></symbol>
+<symbol id="lock" viewBox="0 0 16 16"><rect x="3.500" y="7" width="9" height="6.500" rx="1.500"></rect><path d="M5.500 7V5a2.500 2.500 0 0 1 5 0"></path></symbol>
+<symbol id="spk" viewBox="0 0 16 16"><path d="M2.500 6v4h2.300L8 12.800V3.200L4.800 6z"></path><path d="M10.500 5.800a3 3 0 0 1 0 4.400M12.300 4a5.600 5.600 0 0 1 0 8"></path></symbol>
+<symbol id="cur" viewBox="0 0 16 16"><path d="M4 2.500l8.500 5-3.800 1L7 12.500z"></path></symbol>
+<symbol id="cut" viewBox="0 0 16 16"><circle cx="4.500" cy="12" r="1.800"></circle><circle cx="11.500" cy="12" r="1.800"></circle><path d="M5.500 10.500L11 2.500M10.500 10.500L5 2.500"></path></symbol>
+<symbol id="pen" viewBox="0 0 16 16"><path d="M3 13l.7-3L11 2.700l2.300 2.300L6 12.300z"></path></symbol>
+<symbol id="mag" viewBox="0 0 16 16"><path d="M3.500 2.500v6a4.500 4.500 0 0 0 9 0v-6h-3v6a1.500 1.500 0 0 1-3 0v-6zM3.500 5.500h3M9.500 5.500h3"></path></symbol>
+<symbol id="mrk" viewBox="0 0 16 16"><path d="M4.500 2.500h7v8L8 13.500l-3.500-3z"></path></symbol>
+<symbol id="mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.500" rx="2"></rect><path d="M3.500 7.500a4.500 4.500 0 0 0 9 0M8 12v2"></path></symbol>
+<symbol id="full" viewBox="0 0 16 16"><path d="M2.500 6V2.500H6M10 2.500h3.500V6M13.500 10v3.500H10M6 13.500H2.500V10"></path></symbol>
+<symbol id="zoom" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.200"></circle><path d="M10.200 10.200L13.500 13.500"></path></symbol>
+<symbol id="undo" viewBox="0 0 16 16"><path d="M5.500 3L2.500 6l3 3M2.500 6H10a3.500 3.500 0 0 1 0 7H7"></path></symbol>
+<symbol id="redo" viewBox="0 0 16 16"><path d="M10.500 3l3 3-3 3M13.500 6H6a3.500 3.500 0 0 0 0 7h3"></path></symbol>
+<symbol id="sub" viewBox="0 0 16 16"><rect x="1.800" y="3" width="12.400" height="10" rx="2"></rect><path d="M4.500 9.800h4M10.500 9.800h1M4.500 7.200h1M7.500 7.200h4"></path></symbol>
+<symbol id="ers" viewBox="0 0 16 16"><path d="M6 13L2.500 9.500l6.800-6.800 4 4L7 13zM5.800 6.200l4 4M6 13h7.500"></path></symbol>
+<symbol id="frm" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.500"></rect><path d="M2 10.500l3.500-3 2.500 2 2.500-2.500 3.500 3"></path></symbol>
+<symbol id="dn" viewBox="0 0 16 16"><path d="M4.500 6.500L8 10l3.500-3.500"></path></symbol>
+<symbol id="prev" viewBox="0 0 16 16"><path d="M4 3.500v9M12 3.500L6.500 8l5.500 4.500z"></path></symbol>
+<symbol id="next" viewBox="0 0 16 16"><path d="M12 3.500v9M4 3.500L9.500 8 4 12.500z"></path></symbol>
+<symbol id="fit" viewBox="0 0 16 16"><path d="M2 3v10M14 3v10M4.500 8h7M6.300 6L4.300 8l2 2M9.700 6l2 2-2 2"></path></symbol>
+<symbol id="play" viewBox="0 0 16 16"><path d="M5 3v10l8-5z" fill="currentColor"></path></symbol>
+<symbol id="ppl" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5"></circle><path d="M1.5 13c.3-2.700 2-4 4.500-4s4.200 1.300 4.500 4M10.500 3.300a2.500 2.500 0 0 1 0 4.400M12 9.400c1.500.5 2.300 1.700 2.500 3.600"></path></symbol>
+<symbol id="aa" viewBox="0 0 16 16"><path d="M1.500 12.500L5 3.500l3.500 9M2.700 9.500h4.600"></path><circle cx="11.800" cy="10.300" r="2.200"></circle><path d="M14 8v4.500"></path></symbol>
+<symbol id="lay" viewBox="0 0 16 16"><path d="M8 2L14 5.500 8 9 2 5.500zM2.500 8.300L8 11.500l5.500-3.200M2.500 11L8 14.200 13.500 11"></path></symbol>
+<symbol id="hist" viewBox="0 0 16 16"><path d="M2.500 8a5.500 5.500 0 1 0 1.800-4.100M2.500 2.500v3h3M8 5v3.300l2.300 1.400"></path></symbol>
+<symbol id="book" viewBox="0 0 16 16"><path d="M8 4C6.500 2.900 4.500 2.700 2 3v9.500c2.500-.3 4.500 0 6 1 1.500-1 3.500-1.300 6-1V3c-2.500-.3-4.500-.1-6 1zM8 4v9.500"></path></symbol>
+<symbol id="fx" viewBox="0 0 16 16"><path d="M2.500 4.500h5M10.500 4.500h3M2.500 11.500h3M8.500 11.500h5"></path><circle cx="9" cy="4.500" r="1.500"></circle><circle cx="7" cy="11.500" r="1.500"></circle></symbol>
+<symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"></path></symbol>
+<symbol id="glb" viewBox="0 0 16 16"><path d="M2 3.500h7M5.500 2v1.500M7.500 3.500C7 6.500 5 8.500 2.500 9.500M3.800 5.500c.8 1.800 2.200 3.200 4 4M7.500 14l3.300-8 3.200 8M8.700 11.300h4.200"></path></symbol>
+<symbol id="mask" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.500"></rect><circle cx="8" cy="8" r="2.700"></circle></symbol>
+<symbol id="more" viewBox="0 0 16 16"><path d="M3.500 8h.01M8 8h.01M12.500 8h.01" stroke-width="2.200"></path></symbol>
+<symbol id="key" viewBox="0 0 16 16"><path d="M8 3l5 5-5 5-5-5z" fill="currentColor"></path></symbol>
+<symbol id="rec" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500"></circle><circle cx="8" cy="8" r="2.400" fill="#f2555a" stroke="none"></circle></symbol>
+<symbol id="x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"></path></symbol>
+<symbol id="note" viewBox="0 0 16 16"><path d="M6 12V3.500l7-1.300v8.500"></path><circle cx="4.300" cy="12" r="1.800"></circle><circle cx="11.300" cy="10.700" r="1.800"></circle></symbol><symbol id="min" viewBox="0 0 16 16"><path d="M4 8h8"></path></symbol><symbol id="max" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8"></rect></symbol><symbol id="keyo" viewBox="0 0 16 16"><path d="M8 3l5 5-5 5-5-5z" stroke-width="1.8"></path></symbol><symbol id="krec" viewBox="0 0 16 16"><path d="M7 3.500l5 5-5 5-5-5z"></path><circle cx="12.500" cy="3.500" r="2.500" fill="#f2555a" stroke="none"></circle></symbol><symbol id="film" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M5 3v10M11 3v10M2 6.300h3M2 9.700h3M11 6.300h3M11 9.700h3"></path></symbol></defs></svg><div style="flex: 1; background: #151515; padding: 30px 36px; box-sizing: border-box"><div style="font-size: 21px; font-weight: 600; color: #fff">Поля, переключатели и рамка: состояния</div><div style="color: #a6a6a6; margin: 5px 0 22px">Дополняет лист с кнопками.</div><div style="display: flex; gap: 24px; align-items: flex-start"><div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">Текстовое поле</div><div style="width: 210px; min-height: 28px; box-sizing: border-box; padding: 5px 10px; border-radius: 5px; background: #151515; color: #8e8e8e; line-height: 18px; ">Например, ник</div><span style="width: 14px"></span><div style="width: 210px; min-height: 28px; box-sizing: border-box; padding: 5px 10px; border-radius: 5px; background: #151515; color: #ececec; line-height: 18px; box-shadow: inset 0 0 0 1.5px #4d94ff">интервью_ru|</div><span style="width: 14px"></span><div style="width: 210px; min-height: 28px; box-sizing: border-box; padding: 5px 10px; border-radius: 5px; background: #151515; color: #ececec; line-height: 18px; box-shadow: inset 0 0 0 1.5px #f2555a">a?b</div></div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">В несколько строк, ключ</div><div style="width: 210px; min-height: 28px; box-sizing: border-box; padding: 5px 10px; border-radius: 5px; background: #151515; color: #ececec; line-height: 18px; box-shadow: inset 0 0 0 1.5px #4d94ff">Микрофон стоял<br>слишком далеко|</div><span style="width: 14px"></span><div style="width: 210px; min-height: 28px; box-sizing: border-box; padding: 5px 10px; border-radius: 5px; background: #151515; color: #ececec; line-height: 18px; ">••••••••••••4f2a</div></div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">Переключатель</div><div style="width: 250px"><div class="r" style="flex: 1; height: 28px; box-sizing: border-box; background: #1b1b1b; border-radius: 6px; padding: 2px"><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; background: #434343; color: #fff">Все</button><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; color: #a6a6a6">Персонаж</button><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; color: #a6a6a6">Реплика</button></div></div><span style="width: 14px"></span><div style="width: 250px"><div class="r" style="flex: 1; height: 28px; box-sizing: border-box; background: #1b1b1b; border-radius: 6px; padding: 2px"><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; color: #a6a6a6">Все</button><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; color: #a6a6a6"><span style="opacity: .4">Персонаж</span></button><button style="flex: 1 1 auto; height: 24px; padding: 0 6px; border-radius: 4px; background: #434343; color: #fff">Выбранные, 3</button></div></div></div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">Кнопка цвета</div><button aria-label="Цвет" style="width: 28px; height: 28px; flex: none; border-radius: 5px; background: #ffd54a; box-shadow: inset 0 0 0 1px #5e5e5e"></button><span style="width: 12px"></span><button aria-label="Цвет" style="width: 28px; height: 28px; flex: none; border-radius: 5px; background: #ffd54a; box-shadow: 0 0 0 1.5px #151515, 0 0 0 3px #4d94ff"></button><span style="width: 14px"></span><span style="color: #a6a6a6">обычно и с открытым окошком</span></div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">Вкладка</div><span style="color: #a6a6a6">Звук</span><span style="width: 24px"></span><span style="color: #ececec">Звук</span><span style="width: 24px"></span><span style="color: #fff; font-weight: 600; box-shadow: 0 8px 0 -6px #4d94ff; padding-bottom: 6px">Звук</span><span style="width: 24px"></span><span style="color: #a6a6a6; font-size: 12.5px">обычно, под мышью, выбрана</span></div><div class="r" style="gap: 18px; min-height: 46px"><div style="width: 190px; flex: none; color: #a6a6a6">Рамка на видео</div><div style="position: relative; width: 150px; height: 40px; border: 1.5px solid #4d94ff; margin: 26px 0 8px 6px"><div style="position: absolute; left: -5px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: #fff"></div><div style="position: absolute; left: -5px; bottom: -5px; width: 8px; height: 8px; border-radius: 50%; background: #fff"></div><div style="position: absolute; right: -5px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: #fff"></div><div style="position: absolute; right: -5px; bottom: -5px; width: 8px; height: 8px; border-radius: 50%; background: #fff"></div><div style="position: absolute; left: 50%; top: -24px; width: 9px; height: 9px; margin-left: -5px; border-radius: 50%; background: #fff"></div></div><span style="color: #a6a6a6; margin-left: 18px; font-size: 12.5px">углы меняют размер, кружок сверху поворачивает</span></div></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1020,"height":430}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

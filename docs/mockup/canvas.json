@@ -1,0 +1,1185 @@
+{
+ "v": 3,
+ "attachments": {},
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T12:00:00Z"
+ },
+ "title": "LasSubbik 2 — концепции главного окна",
+ "launch": {
+  "view": "canvas",
+  "page": "tabs"
+ },
+ "pages": [
+  {
+   "id": "tabs",
+   "name": "Главный экран"
+  },
+  {
+   "id": "windows",
+   "name": "Остальные окна"
+  },
+  {
+   "id": "states",
+   "name": "Все настройки и состояния"
+  }
+ ],
+ "boards": {
+  "TabSubs.dc.html": {
+   "page": "tabs",
+   "x": 0,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Вкладка 1. Субтитры"
+  },
+  "TabClean.dc.html": {
+   "page": "tabs",
+   "x": 1446,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Вкладка 2. Чистка кадра"
+  },
+  "TabDecor.dc.html": {
+   "page": "tabs",
+   "x": 2892,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Вкладка 3. Оформление"
+  },
+  "TabSound.dc.html": {
+   "page": "tabs",
+   "x": 0,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Вкладка 4. Звук: выбрана дорожка"
+  },
+  "TabPro.dc.html": {
+   "page": "tabs",
+   "x": 1446,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Вкладка 5. Профи: выбрана реплика"
+  },
+  "TabSubsBig.dc.html": {
+   "page": "tabs",
+   "x": 0,
+   "y": 1776,
+   "w": 1920,
+   "h": 1080,
+   "title": "Субтитры на большом экране, 1920×1080"
+  },
+  "TabCleanTrack.dc.html": {
+   "page": "tabs",
+   "x": 2892,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Чистка кадра: маска следит за предметом"
+  },
+  "TabProPic.dc.html": {
+   "page": "tabs",
+   "x": 2000,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Профи: выбрана картинка"
+  },
+  "TabSubsMenu.dc.html": {
+   "page": "tabs",
+   "x": 3446,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Субтитры: открыто меню «Автосубтитры»"
+  },
+  "TabSubsEdit.dc.html": {
+   "page": "tabs",
+   "x": 0,
+   "y": 2976,
+   "w": 1366,
+   "h": 768,
+   "title": "Субтитры: правка реплики"
+  },
+  "TabSubsEmpty.dc.html": {
+   "page": "tabs",
+   "x": 1446,
+   "y": 2976,
+   "w": 1366,
+   "h": 768,
+   "title": "Субтитры: начало работы"
+  },
+  "TabDecorMark.dc.html": {
+   "page": "tabs",
+   "x": 0,
+   "y": 3864,
+   "w": 1366,
+   "h": 768,
+   "title": "Оформление: водяной знак"
+  },
+  "TabDecorCover.dc.html": {
+   "page": "tabs",
+   "x": 1446,
+   "y": 3864,
+   "w": 1366,
+   "h": 768,
+   "title": "Оформление: обложка"
+  },
+  "TabDecorDraw.dc.html": {
+   "page": "tabs",
+   "x": 2892,
+   "y": 3864,
+   "w": 1366,
+   "h": 768,
+   "title": "Оформление: рисование"
+  },
+  "TabDecorEmpty.dc.html": {
+   "page": "tabs",
+   "x": 4338,
+   "y": 3864,
+   "w": 1366,
+   "h": 768,
+   "title": "Оформление: начало работы"
+  },
+  "WinStart.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Стартовый экран"
+  },
+  "WinStartFirst.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Стартовый экран: первый запуск"
+  },
+  "WinTranslate.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Перевод: выбор способа"
+  },
+  "WinTranslateGPT.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Перевод через ChatGPT"
+  },
+  "WinRender.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер"
+  },
+  "WinRenderMore.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер: открыто «Ещё»"
+  },
+  "WinRenderGo.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер идёт"
+  },
+  "WinRenderDone.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер готов"
+  },
+  "WinStartRestore.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "Стартовый экран: есть что восстановить"
+  },
+  "WinFonts.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 2664,
+   "w": 1366,
+   "h": 768,
+   "title": "Шрифты"
+  },
+  "WinFontsGet.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 2664,
+   "w": 1366,
+   "h": 768,
+   "title": "Шрифты: скачать бесплатный"
+  },
+  "WinSet.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: общее"
+  },
+  "WinSetEnd.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: общее, ниже"
+  },
+  "WinSetProject.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: размер и частота кадров"
+  },
+  "WinSetSound.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: звук"
+  },
+  "WinSetKeys.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: горячие клавиши"
+  },
+  "WinSetTranslate.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: перевод и автосубтитры"
+  },
+  "WinSetPrompts.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: промты"
+  },
+  "WinSetWords.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: словарь"
+  },
+  "WinSetModels.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 5328,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: модели"
+  },
+  "WinSetDisk.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 5328,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: место на диске"
+  },
+  "WinSetHelp.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 5328,
+   "w": 1366,
+   "h": 768,
+   "title": "Настройки: помощь"
+  },
+  "WinChars.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 6216,
+   "w": 1366,
+   "h": 768,
+   "title": "Персонажи"
+  },
+  "WinCharsMenu.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 6216,
+   "w": 1366,
+   "h": 768,
+   "title": "Персонажи: назначить реплике"
+  },
+  "WinBurn.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 6216,
+   "w": 1366,
+   "h": 768,
+   "title": "Вшитые субтитры: реплик ещё нет"
+  },
+  "WinBurnArea.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 6216,
+   "w": 1366,
+   "h": 768,
+   "title": "Вшитые субтитры: обвести место, размытие"
+  },
+  "WinSpell.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 7104,
+   "w": 1366,
+   "h": 768,
+   "title": "Проверка текста"
+  },
+  "WinSpellDone.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 7104,
+   "w": 1366,
+   "h": 768,
+   "title": "Проверка текста: ошибок нет"
+  },
+  "WinGuide.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 7104,
+   "w": 1366,
+   "h": 768,
+   "title": "Гайд"
+  },
+  "WinGuideTry.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 7104,
+   "w": 1366,
+   "h": 768,
+   "title": "Гайд: «Попробовать»"
+  },
+  "WinFxAdd.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 7992,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: добавить эффект"
+  },
+  "WinFxEq.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 7992,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: эквалайзер"
+  },
+  "WinFxComp.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 7992,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: компрессор"
+  },
+  "WinFxNoise.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 7992,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: шумодав"
+  },
+  "WinFxSmall.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 8880,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: простые эффекты"
+  },
+  "WinFxVst.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 8880,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: сторонний плагин"
+  },
+  "WinColor.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 9768,
+   "w": 1366,
+   "h": 768,
+   "title": "Выбор цвета"
+  },
+  "WinColorPick.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 9768,
+   "w": 1366,
+   "h": 768,
+   "title": "Выбор цвета: пипетка"
+  },
+  "WinGrad.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 9768,
+   "w": 1366,
+   "h": 768,
+   "title": "Градиент"
+  },
+  "WinAnim.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 10656,
+   "w": 1366,
+   "h": 768,
+   "title": "Анимации: появление"
+  },
+  "WinAnimLoop.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 10656,
+   "w": 1366,
+   "h": 768,
+   "title": "Анимации: всё время"
+  },
+  "WinKeyMenu.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 10656,
+   "w": 1366,
+   "h": 768,
+   "title": "Ключи: меню"
+  },
+  "WinKeyCurve.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 10656,
+   "w": 1366,
+   "h": 768,
+   "title": "Ключи: своя кривая"
+  },
+  "WinHistory.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 11544,
+   "w": 1366,
+   "h": 768,
+   "title": "История действий"
+  },
+  "WinMissing.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 11544,
+   "w": 1366,
+   "h": 768,
+   "title": "Пропавшие файлы"
+  },
+  "WinAskSave.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 11544,
+   "w": 1366,
+   "h": 768,
+   "title": "Вопрос: сохранить?"
+  },
+  "WinAskBusy.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 11544,
+   "w": 1366,
+   "h": 768,
+   "title": "Вопрос: идёт задача"
+  },
+  "WinError.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 12432,
+   "w": 1366,
+   "h": 768,
+   "title": "Ошибка"
+  },
+  "WinDownload.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 12432,
+   "w": 1366,
+   "h": 768,
+   "title": "Вопрос: скачать модели"
+  },
+  "WinReport.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 12432,
+   "w": 1366,
+   "h": 768,
+   "title": "Отчёт о неполадке"
+  },
+  "WinToasts.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 13320,
+   "w": 1366,
+   "h": 768,
+   "title": "Сообщения на экране"
+  },
+  "WinBell.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 13320,
+   "w": 1366,
+   "h": 768,
+   "title": "Прошлые сообщения"
+  },
+  "WinTasks.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 13320,
+   "w": 1366,
+   "h": 768,
+   "title": "Что сейчас делается"
+  },
+  "WinTaskAsr.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 14208,
+   "w": 1366,
+   "h": 768,
+   "title": "Идёт распознавание"
+  },
+  "WinTaskMin.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 14208,
+   "w": 1366,
+   "h": 768,
+   "title": "Окно свёрнуто вниз"
+  },
+  "WinTaskDl.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 14208,
+   "w": 1366,
+   "h": 768,
+   "title": "Идёт скачивание"
+  },
+  "WinTaskStop.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 14208,
+   "w": 1366,
+   "h": 768,
+   "title": "Вопрос: остановить?"
+  },
+  "WinMenuFile.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 15096,
+   "w": 1366,
+   "h": 768,
+   "title": "Меню «Файл»"
+  },
+  "WinMenuEdit.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 15096,
+   "w": 1366,
+   "h": 768,
+   "title": "Меню «Правка»"
+  },
+  "WinMenuView.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 15096,
+   "w": 1366,
+   "h": 768,
+   "title": "Меню «Вид»"
+  },
+  "WinMenuHelp.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 15096,
+   "w": 1366,
+   "h": 768,
+   "title": "Меню «Справка»"
+  },
+  "WinCtxVideo.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 15984,
+   "w": 1366,
+   "h": 768,
+   "title": "Правая кнопка: видео"
+  },
+  "WinCtxSound.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 15984,
+   "w": 1366,
+   "h": 768,
+   "title": "Правая кнопка: звук"
+  },
+  "WinCtxText.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 15984,
+   "w": 1366,
+   "h": 768,
+   "title": "Правая кнопка: надпись"
+  },
+  "WinCtxMask.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 15984,
+   "w": 1366,
+   "h": 768,
+   "title": "Правая кнопка: маска"
+  },
+  "WinCtxTrans.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 16872,
+   "w": 1366,
+   "h": 768,
+   "title": "Переход между клипами"
+  },
+  "WinCtxTrack.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 16872,
+   "w": 1366,
+   "h": 768,
+   "title": "Правая кнопка: дорожка"
+  },
+  "WinDrop.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 16872,
+   "w": 1366,
+   "h": 768,
+   "title": "Перетаскивание файлов"
+  },
+  "WinSubsIn.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 16872,
+   "w": 1366,
+   "h": 768,
+   "title": "Импорт: субтитры внутри видео"
+  },
+  "WinCollect.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 17760,
+   "w": 1366,
+   "h": 768,
+   "title": "Собрать проект"
+  },
+  "WinRec.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 17760,
+   "w": 1366,
+   "h": 768,
+   "title": "Запись озвучки"
+  },
+  "WinRecMic.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 17760,
+   "w": 1366,
+   "h": 768,
+   "title": "Запись: нет доступа к микрофону"
+  },
+  "WinOne.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 18648,
+   "w": 1366,
+   "h": 768,
+   "title": "Разовый эффект: усилить"
+  },
+  "WinOneAll.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 18648,
+   "w": 1366,
+   "h": 768,
+   "title": "Разовые эффекты: остальные"
+  },
+  "WinComp.dc.html": {
+   "page": "windows",
+   "x": 2892,
+   "y": 18648,
+   "w": 1366,
+   "h": 768,
+   "title": "Составной клип"
+  },
+  "WinCompOpen.dc.html": {
+   "page": "windows",
+   "x": 4338,
+   "y": 18648,
+   "w": 1366,
+   "h": 768,
+   "title": "Составной клип открыт"
+  },
+  "WinNews.dc.html": {
+   "page": "windows",
+   "x": 0,
+   "y": 19536,
+   "w": 1366,
+   "h": 768,
+   "title": "Что нового"
+  },
+  "WinAbout.dc.html": {
+   "page": "windows",
+   "x": 1446,
+   "y": 19536,
+   "w": 1366,
+   "h": 768,
+   "title": "О программе"
+  },
+  "TabProVid.dc.html": {
+   "page": "tabs",
+   "x": 2892,
+   "y": 2976,
+   "w": 1366,
+   "h": 768,
+   "title": "Профи: выбрано видео"
+  },
+  "TabProVidFx.dc.html": {
+   "page": "tabs",
+   "x": 4338,
+   "y": 2976,
+   "w": 1366,
+   "h": 768,
+   "title": "Профи: эффекты видео"
+  },
+  "TabProSpeed.dc.html": {
+   "page": "tabs",
+   "x": 5784,
+   "y": 2976,
+   "w": 1366,
+   "h": 768,
+   "title": "Профи: скорость видео"
+  },
+  "AllText.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 0,
+   "w": 2000,
+   "h": 790,
+   "title": "Все настройки реплики"
+  },
+  "AllPic.dc.html": {
+   "page": "states",
+   "x": 2080,
+   "y": 0,
+   "w": 2324,
+   "h": 790,
+   "title": "Все настройки картинки, рисунка и знака"
+  },
+  "AllMask.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 910,
+   "w": 2000,
+   "h": 950,
+   "title": "Все настройки маски"
+  },
+  "AllSound.dc.html": {
+   "page": "states",
+   "x": 2080,
+   "y": 910,
+   "w": 2000,
+   "h": 770,
+   "title": "Все настройки звука"
+  },
+  "AllVideo.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 1980,
+   "w": 2000,
+   "h": 640,
+   "title": "Все настройки видео"
+  },
+  "StSmall.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 2990,
+   "w": 1280,
+   "h": 672,
+   "title": "Самое маленькое окно на ноутбуке, 1280×672"
+  },
+  "StFull.dc.html": {
+   "page": "states",
+   "x": 1360,
+   "y": 2990,
+   "w": 1366,
+   "h": 768,
+   "title": "Полный экран"
+  },
+  "StMulti.dc.html": {
+   "page": "states",
+   "x": 4252,
+   "y": 2990,
+   "w": 1366,
+   "h": 768,
+   "title": "Выбрано несколько реплик"
+  },
+  "StCorners.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 3878,
+   "w": 1366,
+   "h": 768,
+   "title": "Тянуть углы"
+  },
+  "StGrid.dc.html": {
+   "page": "states",
+   "x": 1446,
+   "y": 3878,
+   "w": 1366,
+   "h": 768,
+   "title": "Тянуть сетку"
+  },
+  "StCleanEmpty.dc.html": {
+   "page": "states",
+   "x": 2892,
+   "y": 3878,
+   "w": 1366,
+   "h": 768,
+   "title": "Чистка кадра: начало работы"
+  },
+  "StCleanDraw.dc.html": {
+   "page": "states",
+   "x": 4338,
+   "y": 3878,
+   "w": 1366,
+   "h": 768,
+   "title": "Рисую маску по точкам"
+  },
+  "StTrackGo.dc.html": {
+   "page": "states",
+   "x": 5784,
+   "y": 3878,
+   "w": 1366,
+   "h": 768,
+   "title": "Слежение идёт"
+  },
+  "StSoundEmpty.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 4766,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: начало работы"
+  },
+  "StProEmpty.dc.html": {
+   "page": "states",
+   "x": 1446,
+   "y": 4766,
+   "w": 1366,
+   "h": 768,
+   "title": "Профи: ничего не выбрано"
+  },
+  "StAhead.dc.html": {
+   "page": "states",
+   "x": 2892,
+   "y": 4766,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер заранее: полоска на таймлайне"
+  },
+  "WinSetRender.dc.html": {
+   "page": "states",
+   "x": 4338,
+   "y": 4766,
+   "w": 1366,
+   "h": 768,
+   "title": "Рендер заранее: настройка"
+  },
+  "WinCoverGPT.dc.html": {
+   "page": "states",
+   "x": 5784,
+   "y": 4766,
+   "w": 1366,
+   "h": 768,
+   "title": "Обложка через ChatGPT"
+  },
+  "WinSmall.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 6542,
+   "w": 1904,
+   "h": 860,
+   "title": "Маленькие окна и вопросы"
+  },
+  "WinKit.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 7522,
+   "w": 1640,
+   "h": 690,
+   "title": "Кнопки и поля: все состояния"
+  },
+  "TabSoundClip.dc.html": {
+   "page": "tabs",
+   "x": 4338,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Звук: выбран кусок"
+  },
+  "StClips.dc.html": {
+   "page": "states",
+   "x": 2080,
+   "y": 1980,
+   "w": 1520,
+   "h": 890,
+   "title": "Таймлайн: как выглядят куски"
+  },
+  "StVertical.dc.html": {
+   "page": "states",
+   "x": 2806,
+   "y": 2990,
+   "w": 1366,
+   "h": 768,
+   "title": "Вертикальный ролик, 1080×1920"
+  },
+  "WinBefore.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 5654,
+   "w": 1366,
+   "h": 768,
+   "title": "Перед рендером"
+  },
+  "WinKeyGroq.dc.html": {
+   "page": "states",
+   "x": 1446,
+   "y": 5654,
+   "w": 1366,
+   "h": 768,
+   "title": "Ключ для онлайн-распознавания"
+  },
+  "WinPort.dc.html": {
+   "page": "states",
+   "x": 2892,
+   "y": 5654,
+   "w": 1366,
+   "h": 768,
+   "title": "Перенос из старого LasSubbik"
+  },
+  "StLists.dc.html": {
+   "page": "states",
+   "x": 1984,
+   "y": 6542,
+   "w": 1330,
+   "h": 770,
+   "title": "Открытые списки и меню"
+  },
+  "WinKit2.dc.html": {
+   "page": "states",
+   "x": 1720,
+   "y": 7522,
+   "w": 1020,
+   "h": 430,
+   "title": "Поля и рамка: состояния"
+  },
+  "StGrip.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 8332,
+   "w": 1366,
+   "h": 768,
+   "title": "Вынести панель: полоска у верхнего края"
+  },
+  "StDrag.dc.html": {
+   "page": "states",
+   "x": 1446,
+   "y": 8332,
+   "w": 1366,
+   "h": 768,
+   "title": "Вынести панель: тянем"
+  },
+  "StPanel.dc.html": {
+   "page": "states",
+   "x": 2892,
+   "y": 8332,
+   "w": 2872,
+   "h": 930,
+   "title": "Таймлайн на втором мониторе"
+  },
+  "WinBurnMask.dc.html": {
+   "page": "states",
+   "x": 0,
+   "y": 9382,
+   "w": 1366,
+   "h": 768,
+   "title": "Вшитые субтитры: реплики уже есть"
+  }
+ },
+ "order": [
+  "TabSubs.dc.html",
+  "TabSubsEdit.dc.html",
+  "TabSubsEmpty.dc.html",
+  "TabSubsMenu.dc.html",
+  "TabClean.dc.html",
+  "TabDecorMark.dc.html",
+  "TabDecorCover.dc.html",
+  "TabDecorDraw.dc.html",
+  "TabDecorEmpty.dc.html",
+  "TabDecor.dc.html",
+  "TabSound.dc.html",
+  "TabPro.dc.html",
+  "TabProPic.dc.html",
+  "TabProVid.dc.html",
+  "TabProVidFx.dc.html",
+  "TabCleanTrack.dc.html",
+  "TabSubsBig.dc.html",
+  "WinStart.dc.html",
+  "WinStartFirst.dc.html",
+  "WinTranslate.dc.html",
+  "WinTranslateGPT.dc.html",
+  "WinRender.dc.html",
+  "WinRenderMore.dc.html",
+  "WinRenderGo.dc.html",
+  "WinRenderDone.dc.html",
+  "WinStartRestore.dc.html",
+  "WinFonts.dc.html",
+  "WinFontsGet.dc.html",
+  "WinSet.dc.html",
+  "WinSetEnd.dc.html",
+  "WinSetProject.dc.html",
+  "WinSetSound.dc.html",
+  "WinSetKeys.dc.html",
+  "WinSetTranslate.dc.html",
+  "WinSetPrompts.dc.html",
+  "WinSetWords.dc.html",
+  "WinSetModels.dc.html",
+  "WinSetDisk.dc.html",
+  "WinSetHelp.dc.html",
+  "WinChars.dc.html",
+  "WinCharsMenu.dc.html",
+  "WinBurn.dc.html",
+  "WinBurnArea.dc.html",
+  "WinSpell.dc.html",
+  "WinSpellDone.dc.html",
+  "WinGuide.dc.html",
+  "WinGuideTry.dc.html",
+  "WinFxAdd.dc.html",
+  "WinFxEq.dc.html",
+  "WinFxComp.dc.html",
+  "WinFxNoise.dc.html",
+  "WinFxSmall.dc.html",
+  "WinFxVst.dc.html",
+  "WinColor.dc.html",
+  "WinColorPick.dc.html",
+  "WinGrad.dc.html",
+  "WinAnim.dc.html",
+  "WinAnimLoop.dc.html",
+  "WinKeyMenu.dc.html",
+  "WinKeyCurve.dc.html",
+  "WinHistory.dc.html",
+  "WinMissing.dc.html",
+  "WinAskSave.dc.html",
+  "WinAskBusy.dc.html",
+  "WinError.dc.html",
+  "WinDownload.dc.html",
+  "WinReport.dc.html",
+  "WinToasts.dc.html",
+  "WinBell.dc.html",
+  "WinTasks.dc.html",
+  "WinTaskAsr.dc.html",
+  "WinTaskMin.dc.html",
+  "WinTaskDl.dc.html",
+  "WinTaskStop.dc.html",
+  "WinMenuFile.dc.html",
+  "WinMenuEdit.dc.html",
+  "WinMenuView.dc.html",
+  "WinMenuHelp.dc.html",
+  "WinCtxVideo.dc.html",
+  "WinCtxSound.dc.html",
+  "WinCtxText.dc.html",
+  "WinCtxMask.dc.html",
+  "WinCtxTrans.dc.html",
+  "WinCtxTrack.dc.html",
+  "WinDrop.dc.html",
+  "WinSubsIn.dc.html",
+  "WinCollect.dc.html",
+  "WinRec.dc.html",
+  "WinRecMic.dc.html",
+  "WinOne.dc.html",
+  "WinOneAll.dc.html",
+  "WinComp.dc.html",
+  "WinCompOpen.dc.html",
+  "WinNews.dc.html",
+  "WinAbout.dc.html",
+  "TabProSpeed.dc.html",
+  "AllText.dc.html",
+  "AllPic.dc.html",
+  "AllMask.dc.html",
+  "AllSound.dc.html",
+  "AllVideo.dc.html",
+  "StSmall.dc.html",
+  "StFull.dc.html",
+  "StMulti.dc.html",
+  "StCorners.dc.html",
+  "StGrid.dc.html",
+  "StCleanEmpty.dc.html",
+  "StCleanDraw.dc.html",
+  "StTrackGo.dc.html",
+  "StSoundEmpty.dc.html",
+  "StProEmpty.dc.html",
+  "StAhead.dc.html",
+  "WinSetRender.dc.html",
+  "WinCoverGPT.dc.html",
+  "WinSmall.dc.html",
+  "WinKit.dc.html",
+  "StClips.dc.html",
+  "StVertical.dc.html",
+  "WinBefore.dc.html",
+  "WinKeyGroq.dc.html",
+  "WinPort.dc.html",
+  "StLists.dc.html",
+  "WinKit2.dc.html",
+  "TabSoundClip.dc.html",
+  "StGrip.dc.html",
+  "StDrag.dc.html",
+  "StPanel.dc.html",
+  "WinBurnMask.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}
