@@ -156,6 +156,33 @@ static void history() {
     }
 }
 
+static void rate() {
+    Rng r(21);
+    Project p;
+    Media sound;
+    sound.id = randomId(r); sound.type = 1; p.put(sound);
+    Clip lone;
+    lone.id = randomId(r); lone.media = sound.id; lone.start = 12345; lone.length = 777; p.put(lone);
+    for (int i = 0; i < 300; ++i) {
+        Clip c; c.id = randomId(r); c.start = std::int64_t(r() % (kFlicks * 7200)); c.length = std::int64_t(r() % kFlicks); p.put(c);
+        Cue q; q.id = randomId(r); q.start = c.start; q.end = c.start + 5; p.put(q);
+        Marker m; m.id = randomId(r); m.time = c.start; p.put(m);
+    }
+    const std::int64_t rates[][2] = {{15, 1}, {24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {48, 1}, {50, 1}, {60000, 1001}, {60, 1}, {100, 1}, {120, 1}};
+    for (const auto &f : rates) {
+        const Project n = withFps(p, f[0], f[1]);
+        const std::int64_t frame = kFlicks * f[1] / f[0];
+        CHECK(kFlicks * f[1] % f[0] == 0 && n.settings()->fpsNum == f[0] && n.settings()->fpsDen == f[1]);
+        n.each<Clip>([&](const Clip &c) {
+            if (c.id == lone.id) { CHECK(c.start == 12345 && c.length == 777); return; }  // одиночный звук не двигается
+            CHECK(c.start % frame == 0 && c.length % frame == 0 && c.length >= frame && std::abs(c.start - p.get<Clip>(c.id)->start) <= frame / 2 + 1);
+        });
+        n.each<Cue>([&](const Cue &c) { CHECK(c.start % frame == 0 && c.end - c.start == frame); });
+        n.each<Marker>([&](const Marker &m) { CHECK(m.time % frame == 0); });
+        CHECK(same(withFps(n, f[0], f[1]), n));                       // второй раз ничего не меняется
+    }
+}
+
 static void file() {
     const fs::path dir = folder("файл проекта"), f = dir / fromUtf8("интервью 🙂.lsub");
     Rng r(7);
@@ -310,6 +337,10 @@ static void session() {
         CHECK(findPending(data).size() <= 1);
         CloseHandle(h);
         CHECK(findPendingFor(data, f, p) && sameState(recover(p, 1000).state, s.doc.state()));
+        // Файл только для чтения
+        SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_READONLY);
+        CHECK(save(l, s) == Error::ReadOnly && s.dirty());
+        SetFileAttributesW(f.c_str(), FILE_ATTRIBUTE_NORMAL);
         CHECK(save(l, s) == Error::None && !s.dirty());
         s.close();
     }
@@ -516,7 +547,7 @@ int main(int argc, char **argv) {
     if (!only) {
         std::vector<std::thread> t;
         std::atomic<unsigned> seed = 1;
-        for (void (*f)() : {json, history, file, session, torn}) t.emplace_back(f);
+        for (void (*f)() : {json, history, rate, file, session, torn}) t.emplace_back(f);
         for (int i = 0; i < 4; ++i) t.emplace_back([&] { for (unsigned s; (s = seed++) <= 60;) killOne(self, s); });
         for (auto &x : t) x.join();
     }
