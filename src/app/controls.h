@@ -1,0 +1,260 @@
+#pragma once
+// Кнопки и поля по листам WinKit и WinKit2. Из них собираются все окна программы.
+#include "theme.h"
+#include <QAbstractButton>
+#include <QLineEdit>
+#include <QSlider>
+#include <QWheelEvent>
+#include <functional>
+
+// Состояние, нарисованное без мыши и клавиатуры, — для сверки с листом макета
+enum class Look { Auto, Normal, Hover, Down, Focus, Disabled };
+
+// Общее для всех: выбор с клавиатуры виден обводкой, мышь его не вызывает
+class Control : public QAbstractButton {
+public:
+    explicit Control(QWidget *parent = nullptr);
+    void setLook(Look l) { m_look = l; update(); }
+    // Функции ещё нет: серая, с подсказкой «Ещё не готово»
+    void setNotReady();
+
+protected:
+    bool hot() const { return m_look == Look::Hover || (m_look == Look::Auto && isEnabled() && m_hover && !isDown()); }
+    bool down() const { return m_look == Look::Down || (m_look == Look::Auto && isEnabled() && isDown()); }
+    bool ring() const { return m_look == Look::Focus || (m_look == Look::Auto && m_keyFocus && hasFocus()); }
+    bool dim() const { return m_look == Look::Disabled || (m_look == Look::Auto && !isEnabled()); }
+    bool event(QEvent *e) override;
+    void focusInEvent(QFocusEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+
+private:
+    Look m_look = Look::Auto;
+    bool m_hover = false, m_keyFocus = false;
+};
+
+// Обводка выходит за край кнопки, поэтому её рисует родитель поверх своих детей
+class RingOverlay;
+
+class Button : public Control {
+public:
+    enum Kind { Primary, Normal, Tool, Link, Menu, Tab, Window, Close, Play };
+    Button(Kind kind, const QString &text, const QString &icon = {}, QWidget *parent = nullptr);
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
+    void setIconSize(qreal s) { m_iconSize = s; }
+    void setIconName(const QString &n) { m_icon = n; update(); }
+    void setColor(const QColor &c) { m_color = c; update(); }  // свой цвет значка или текста
+    void setFill(const QColor &c) { m_fill = c; }              // свой фон вместо обычного
+    void setCorners(bool left, bool right) { m_left = left; m_right = right; }
+    void setPadding(int left, int right) { m_padL = left; m_padR = right; updateGeometry(); }
+    void setFontSize(qreal px, int weight) { m_px = px; m_weight = weight; updateGeometry(); }
+    void setGap(int g) { m_gap = g; }
+    void setOpen(bool on) { m_open = on; update(); }  // открыто меню этой кнопки
+    void setNativeState(bool hover, bool press);      // кнопки окна: мышь ведёт Windows
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    Kind m_kind;
+    QString m_icon;
+    qreal m_iconSize = 16, m_px = 13;
+    int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6;
+    QColor m_color, m_fill;
+    bool m_left = true, m_right = true, m_open = false, m_nHover = false, m_nDown = false;
+};
+
+class Switch : public Control {
+public:
+    explicit Switch(const QString &name, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {26, 16}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+};
+
+class CheckBox : public Control {
+public:
+    explicit CheckBox(const QString &text, QWidget *parent = nullptr);
+    QSize sizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+};
+
+class ColorButton : public Control {
+public:
+    ColorButton(const QString &name, const QColor &c, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {28, 28}; }
+    void setColor(const QColor &c) { m_color = c; update(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    QColor m_color;
+};
+
+// Список: показывает выбранное, по щелчку открывает меню
+class ComboBox : public Control {
+public:
+    ComboBox(const QString &name, const QStringList &items, int current = 0, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {60, 28}; }
+    int current() const { return m_current; }
+    QString currentText() const { return m_items.value(m_current); }
+    void setCurrent(int i);
+    std::function<void(int)> onChange;
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
+
+private:
+    void open();
+    QStringList m_items;
+    int m_current;
+};
+
+// Переключатель из нескольких слов: «Верх», «Центр», «Низ»
+class Segmented : public Control {
+public:
+    Segmented(const QString &name, const QStringList &items, int current = 0, QWidget *parent = nullptr);
+    QSize sizeHint() const override;
+    int current() const { return m_current; }
+    void setCurrent(int i);
+    void setItemEnabled(int i, bool on) { m_enabled[i] = on; update(); }
+    std::function<void(int)> onChange;
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+
+private:
+    QList<QRectF> cells() const;
+    int at(const QPointF &p) const;
+    QStringList m_items;
+    QList<bool> m_enabled;
+    int m_current, m_hot = -1;
+};
+
+class Slider : public QSlider {
+public:
+    explicit Slider(const QString &name, int value = 0, int max = 100, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {72, 28}; }
+    QSize minimumSizeHint() const override { return {24, 16}; }
+    void setLook(Look l) { m_look = l; update(); }
+    void setGray(bool on) { m_gray = on; }  // громкость дорожек: серая дорожка
+    void setNotReady();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    bool event(QEvent *e) override;
+    void focusInEvent(QFocusEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
+
+private:
+    int valueAt(qreal x) const;
+    Look m_look = Look::Auto;
+    bool m_hover = false, m_keyFocus = false, m_gray = false;
+};
+
+// Поле с текстом; NumberField — то же по центру и на сером
+class TextField : public QLineEdit {
+public:
+    explicit TextField(const QString &name, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {120, 28}; }
+    void setLook(Look l) { m_look = l; update(); }
+    void setError(const QString &why);  // красная обводка, причина — в подсказке
+    bool hasError() const { return m_error; }
+    void setNotReady();
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    bool event(QEvent *e) override;
+    bool m_number = false;
+
+private:
+    Look m_look = Look::Auto;
+    bool m_hover = false, m_error = false;
+};
+
+class NumberField : public TextField {
+public:
+    NumberField(const QString &name, double value, double min, double max, int decimals = 0, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {46, 28}; }
+    double value() const { return m_value; }
+    void setValue(double v);  // вне пределов берётся ближайшее допустимое
+    void setMixed();          // у выбранных разные значения: «—»
+    std::function<void(double)> onChange;
+
+protected:
+    void keyPressEvent(QKeyEvent *e) override;
+    void focusInEvent(QFocusEvent *e) override;
+    void focusOutEvent(QFocusEvent *e) override;
+
+private:
+    void commit();
+    void show();
+    double m_value, m_min, m_max;
+    int m_decimals;
+    bool m_mixed = false;
+};
+
+class ListRow : public Control {
+public:
+    explicit ListRow(const QString &text, QWidget *parent = nullptr);
+    QSize sizeHint() const override { return {124, 28}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+};
+
+// Ход задачи: доля от 0 до 1; меньше нуля — срок неизвестен
+class ProgressBar : public QWidget {
+public:
+    explicit ProgressBar(double value, QWidget *parent = nullptr);
+    void setValue(double v);
+    QSize sizeHint() const override { return {180, 4}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void timerEvent(QTimerEvent *) override;
+
+private:
+    double m_value, m_phase = .5;
+    int m_timer = 0;
+};
+
+// Текст с точным размером и цветом; elide — обрезать многоточием
+class Label : public QWidget {
+public:
+    Label(const QString &text, qreal px = 13, int weight = 400, QRgb color = theme::kText, QWidget *parent = nullptr);
+    void setText(const QString &t);
+    QString text() const { return m_text; }
+    void setAlignment(Qt::Alignment a) { m_align = a; update(); }
+    void setWrap(qreal lineHeight);  // перенос по словам, высота строки в долях размера
+    void setElide(bool on) { m_elide = on; }
+    void setColor(QRgb c) { m_color = c; update(); }
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return m_wrap > 0 ? QSize(0, 0) : m_elide ? QSize(0, sizeHint().height()) : sizeHint(); }
+    bool hasHeightForWidth() const override { return m_wrap > 0; }
+    int heightForWidth(int w) const override;
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    qreal layoutText(class QTextLayout &l, int width) const;
+    QString m_text;
+    QFont m_font;
+    qreal m_px, m_wrap = 0;
+    QRgb m_color;
+    Qt::Alignment m_align = Qt::AlignLeft | Qt::AlignVCenter;
+    bool m_elide = false;
+};

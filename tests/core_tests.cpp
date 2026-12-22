@@ -1,0 +1,135 @@
+// Проверка общей части: без окна, Qt и Windows. Собирается и в облаке.
+#include "keys.h"
+#include "layout.h"
+#include "messages.h"
+#include "timecode.h"
+#include <cstdio>
+
+static int failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+using namespace core;
+
+static void time() {
+    CHECK(formatTime(32.48) == "00:32.480");
+    CHECK(formatTime(0) == "00:00.000");
+    CHECK(formatTime(59.9996) == "01:00.000");
+    CHECK(formatTime(3723.5) == "1:02:03.500");
+    CHECK(formatTime(-2.5) == "-00:02.500");
+    CHECK(formatMark(12, 6) == "00:12");
+    CHECK(formatMark(12.5, .5) == "00:12.500");
+    // Масштаб макета: 6 секунд — 123,7 точки
+    const double k = 123.7 / 6;
+    CHECK(markStep(k, 90) == 6);
+    const auto m = marks(9, k, 1154);
+    CHECK(m.size() == 10 && m[0].seconds == 6 && m[1].seconds == 12 && m[1].x > 61 && m[1].x < 62.5);
+    CHECK(marks(0, k, 0).empty() && marks(0, 0, 100).empty());
+    for (double z = .001; z < 50000; z *= 1.7) {  // подписи не слипаются и их не бывает слишком много
+        const auto v = marks(5, z, 1900);
+        CHECK(v.size() <= 24);
+        for (size_t i = 1; i < v.size(); ++i) CHECK(v[i].x - v[i - 1].x >= 89.9);
+    }
+}
+
+static void window() {
+    // Главный лист макета 1366×768
+    LayoutOut o = layout({1366, 768});
+    CHECK((o.left == Rect{0, 40, 300, 431}));
+    CHECK((o.preview == Rect{300, 40, 766, 431}));
+    CHECK((o.right == Rect{1066, 40, 300, 431}));
+    CHECK((o.timeline == Rect{0, 471, 1366, 275}));
+    CHECK((o.hint == Rect{0, 746, 1366, 22}));
+    // Самое маленькое окно 1280×672
+    o = layout({1280, 672});
+    CHECK(o.preview.h >= 382 && o.preview.h <= 383 && o.preview.w == 680);
+    CHECK(layout({1920, 1080}).left.w == 360);
+    CHECK(sideWidth(1500) == 300 && sideWidth(1501) == 360 && sideWidth(1200) == 300 && sideWidth(1199) == 240);
+    // Во всех размерах ряды заполняют окно без дыр, таймлайн не меньше 160 под полосой инструментов
+    for (int w = 800; w < 4000; w += 97)
+        for (int h = 560; h < 2300; h += 61)
+            for (int t : {0, 50, 300, 5000}) {
+                LayoutIn in{w, h};
+                in.timelineHeight = t;
+                o = layout(in);
+                CHECK(o.left.w + o.preview.w + o.right.w == w);
+                CHECK(o.preview.h + o.timeline.h == h - 62 && o.timeline.h >= kTimelineMin && o.preview.h >= kPreviewMin);
+            }
+    // Место оторванной панели занимают соседи
+    LayoutIn in{1366, 768};
+    in.timeline = false;
+    CHECK((layout(in).preview == Rect{300, 40, 766, 706}) && layout(in).left.h == 706);
+    in.preview = false;
+    CHECK((layout(in).empty == Rect{300, 40, 766, 706}));
+    in.timeline = true;
+    CHECK((layout(in).timeline == Rect{300, 40, 766, 706}));
+    in.preview = true, in.left = false;
+    CHECK(layout(in).preview.x == 0 && layout(in).preview.w == 1066);
+    CHECK((fitFrame(766, 431, 1920, 1080) == Rect{0, 0, 766, 431}));
+    CHECK((fitFrame(766, 431, 1080, 1920) == Rect{262, 0, 242, 431}));
+    CHECK((fitFrame(0, 431, 1080, 1920) == Rect{}));
+}
+
+static Message msg(const char32_t *t, bool sticky = false) { Message m; m.title = t; m.sticky = sticky; return m; }
+
+static void messages() {
+    Message m = msg(U"Готово");
+    CHECK(toastDurationMs(m) == 4000);
+    m.title.assign(75, U'а');
+    CHECK(toastDurationMs(m) == 8000);
+    m.title.assign(500, U'а');
+    CHECK(toastDurationMs(m) == 10000);
+    m.title = U"Да";
+    m.actions = {1};
+    CHECK(toastDurationMs(m) == 8000);
+
+    MessageCenter c;
+    CHECK(c.nextEvent() == -1);
+    const int a = c.add(msg(U"а"), 0);
+    CHECK(c.add(msg(U"а"), 1000) == a && c.visible().size() == 1 && c.visible()[0].m.count == 2);
+    CHECK(c.nextEvent() == 5000 && !c.tick(4999) && c.tick(5000) && c.visible().empty());
+    CHECK(c.add(msg(U"а"), 6000) != a);  // первая уже исчезла — это новая плашка
+    c.add(msg(U"б"), 6100), c.add(msg(U"в"), 6200), c.add(msg(U"г"), 6300);
+    CHECK(c.visible().size() == 3 && c.visible()[0].m.title == U"б");
+    // Мышь на плашке останавливает время
+    const int b = c.visible()[0].m.id;
+    c.hover(b, true, 7000);
+    c.tick(60000);
+    CHECK(c.visible().size() == 1);
+    c.hover(b, false, 60000);
+    CHECK(c.nextEvent() == 60000 + 4000 - 900);
+    // «Пока не закроют» не вытесняются, новая ждёт
+    MessageCenter s;
+    const int first = s.add(msg(U"1", true), 0);
+    s.add(msg(U"2", true), 0), s.add(msg(U"3", true), 0), s.add(msg(U"4"), 0);
+    CHECK(s.visible().size() == 3 && s.visible()[2].m.title == U"3" && !s.tick(999999));
+    s.close(first);
+    CHECK(s.nextEvent() == 0 && s.tick(1000000) && s.visible().size() == 3 && s.visible()[2].m.title == U"4");
+    // Колокольчик: последние 100, точка только при непрочитанной ошибке
+    CHECK(!s.unreadErrors());
+    for (int i = 0; i < 150; ++i) { Message e; e.title = std::u32string(size_t(i + 1), U'е'); e.kind = MessageKind::Error; s.add(e, 0); }
+    CHECK(s.history().size() == 100 && s.history().front().title.size() == 150 && s.unreadErrors());
+    s.markRead();
+    CHECK(!s.unreadErrors());
+}
+
+static void keys() {
+    for (const char *t : {"Ctrl+Z", "Ctrl+Shift+Z", "F", "F11", "Space", "Alt+G", "Delete", "←", "Shift+Z", "Ctrl+Shift+E", "7", "F1"})
+        CHECK(keyText(parseKey(t)) == t);
+    CHECK(parseKey("Ctrl+").vk == 0 && parseKey("Ы").vk == 0 && parseKey("F25").vk == 0 && parseKey("").vk == 0);
+    CHECK(parseKey("V").vk == 'V');
+    auto field = [](const char *t, Focus f) { return keyBelongsToField(parseKey(t), f); };
+    for (const char *t : {"V", "Space", "Ctrl+Z", "F1"}) CHECK(!field(t, Focus::None));
+    for (const char *t : {"V", "Space", "Delete", "←", "Shift+Z", "Ctrl+Z", "Ctrl+Shift+X", "Ctrl+B", "Ctrl+Shift+←", "Alt+↑"}) CHECK(field(t, Focus::Text));
+    for (const char *t : {"F1", "F11", "Ctrl+S", "Ctrl+M", "Alt+G", "Ctrl+Shift+S"}) CHECK(!field(t, Focus::Text));
+    for (const char *t : {"Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z", "Ctrl+B"}) CHECK(!field(t, Focus::Number));
+    for (const char *t : {"5", "Ctrl+A", "↑", "Enter", "Home"}) CHECK(field(t, Focus::Number));
+    CHECK(field("Space", Focus::Control) && field("Enter", Focus::Control) && !field("V", Focus::Control) && !field("Ctrl+Z", Focus::Control));
+}
+
+int main() {
+    time();
+    window();
+    messages();
+    keys();
+    std::printf("Общая часть: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

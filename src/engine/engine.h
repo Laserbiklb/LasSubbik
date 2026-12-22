@@ -1,0 +1,123 @@
+#pragma once
+// Движок: одно устройство Direct3D 11 и один поток, который отдаёт команды видеокарте.
+// Окно только ставит задания и никогда не ждёт. Кадр рисуется, когда он изменился.
+#include <windows.h>
+#include <d2d1_1.h>
+#include <d3d11_4.h>
+#include <dwrite_3.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#include <atomic>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+namespace engine {
+
+enum class Adapter { Auto, Nvidia, Intel, Warp };
+
+// Просмотр: кадр проекта, вписанный в окно
+struct PreviewScene {
+    int frameW = 1920, frameH = 1080;
+    UINT back = 0x151515;
+};
+
+// Таймлайн: линейка и место под дорожки. Размеры в точках, scale — точек экрана в точке.
+struct TimelineScene {
+    double scale = 1;
+    double start = 0;              // какая секунда у левого края
+    double pxPerSecond = 123.7 / 6;
+    double cursor = 0;             // красный курсор, секунды
+    double ruler = 24;             // высота линейки
+};
+
+using Scene = std::variant<PreviewScene, TimelineScene>;
+
+struct FrameInfo {
+    double time = 0;       // когда кадр отдан на экран, мс
+    double presentMs = 0;  // сколько длился вызов Present
+};
+
+double nowMs();
+
+class Engine {
+public:
+    explicit Engine(Adapter adapter = Adapter::Auto);
+    ~Engine();
+    Engine(const Engine &) = delete;
+
+    // Шрифт надписей таймлайна: содержимое файла .ttf
+    void setFont(std::vector<std::byte> ttf);
+
+    // Эти вызовы не ждут: задание уходит в поток видеокарты.
+    void attach(HWND hwnd, UINT w, UINT h);
+    void setScene(HWND hwnd, Scene scene);
+    void resize(HWND hwnd, UINT w, UINT h);
+    void detach(HWND hwnd);
+    // Ждёт, пока поток отпустит окно. Нужен только при закрытии.
+    void detachAndWait(HWND hwnd);
+    // Рисовать без остановки — для воспроизведения и замеров
+    void setRunning(HWND hwnd, bool on);
+
+    std::vector<FrameInfo> frames(HWND hwnd, double from, double to) const;
+    SIZE bufferSize(HWND hwnd) const;
+    std::wstring adapterName() const;
+    std::string error() const;  // пусто — всё работает
+    int restarts() const { return m_restarts; }
+    void loseDeviceForTest();   // ведёт себя так, будто видеокарта сбросилась
+
+private:
+    template <class T> using Com = Microsoft::WRL::ComPtr<T>;
+    struct View {
+        Scene scene;
+        Com<IDXGISwapChain2> chain;
+        Com<ID3D11RenderTargetView> target;
+        Com<ID2D1Bitmap1> bitmap;
+        HANDLE ready = nullptr;
+        UINT w = 0, h = 0, wantW = 0, wantH = 0;
+        bool dirty = true, running = false;
+    };
+    void post(std::function<void()> job);
+    void run();
+    void createDevice();
+    void dropDevice();
+    void createFont();
+    void applySize(HWND hwnd, View &v);
+    void draw(View &v, const PreviewScene &s);
+    void draw(View &v, const TimelineScene &s);
+    void renderView(HWND hwnd, View &v);
+    void closeView(View &v);
+    void release(HWND hwnd);
+
+    const Adapter m_adapter;
+    Com<IDXGIFactory6> m_factory;
+    Com<ID3D11Device> m_device;
+    Com<ID3D11DeviceContext1> m_context;
+    Com<ID2D1Factory1> m_d2dFactory;
+    Com<ID2D1Device> m_d2dDevice;
+    Com<ID2D1DeviceContext> m_d2d;
+    Com<ID2D1SolidColorBrush> m_brush;
+    Com<IDWriteFactory5> m_write;
+    Com<IDWriteInMemoryFontFileLoader> m_fontLoader;
+    Com<IDWriteFontCollection1> m_fonts;
+    std::map<int, Com<IDWriteTextFormat>> m_formats;  // по размеру в десятых точки
+    std::vector<std::byte> m_ttf;
+    std::map<HWND, View> m_views;  // только для потока видеокарты
+
+    mutable std::mutex m_lock;  // очередь, замеры, имя и ошибка
+    std::vector<std::function<void()>> m_jobs;
+    std::map<HWND, std::vector<FrameInfo>> m_log;
+    std::map<HWND, SIZE> m_sizes;
+    std::wstring m_name;
+    std::string m_error;
+    HANDLE m_wake = nullptr;
+    std::atomic<bool> m_stop{false}, m_lose{false};
+    std::atomic<int> m_restarts{0};
+    std::thread m_thread;
+};
+
+}  // namespace engine

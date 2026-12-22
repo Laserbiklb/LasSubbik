@@ -1,0 +1,57 @@
+#pragma once
+// Цвета, шрифт и значки. Числа — с листов макета WinKit, WinKit2 и TabSubsEmpty.
+#include <QColor>
+#include <QFont>
+#include <QPainter>
+#include <QPixmap>
+#include <QProxyStyle>
+#include <QString>
+
+// Надпись по имени из файла перевода res/i18n/lassubbik_ru.ts
+inline QString tx(const char *id) { return qtTrId(id); }
+
+namespace theme {
+
+inline constexpr QRgb kWindow = 0xff1b1b1b, kTop = 0xff151515, kPanel = 0xff232323, kLine = 0xff343434;
+inline constexpr QRgb kText = 0xffececec, kGray = 0xffa6a6a6, kMenuText = 0xffc9c9c9, kWhite = 0xffffffff;
+inline constexpr QRgb kButton = 0xff2d2d2d, kButtonHover = 0xff383838, kButtonDown = 0xff242424, kToolOn = 0xff3d3d3d;
+inline constexpr QRgb kBlue = 0xff2b6fe8, kBlueHover = 0xff3d7ef0, kBlueDown = 0xff235bc2, kAccent = 0xff4d94ff;
+inline constexpr QRgb kLink = 0xffa9c8ff, kLinkHover = 0xffcfe0ff, kLinkDown = 0xff86aef0;
+inline constexpr QRgb kTrack = 0xff484848, kTrackGray = 0xff8f8f8f, kKnob = 0xfff2f2f2, kOff = 0xff555555;
+inline constexpr QRgb kError = 0xfff2555a, kSegment = 0xff434343, kPopupLine = 0xff474747, kPopupEdge = 0xff4a4a4a;
+inline constexpr qreal kDisabled = .4;
+
+void loadFonts();
+QByteArray fontFile();  // Inter Regular для надписей движка
+QFont inter(qreal px = 13, int weight = 400);
+
+// Значок рисуется контуром цвета color; готовая картинка запоминается
+void drawIcon(QPainter &p, const QString &name, const QRectF &where, const QColor &color);
+void iconCentered(QPainter &p, const QString &name, const QRectF &box, qreal size, const QColor &color);
+
+// Синяя обводка через промежуток: выбрано с клавиатуры
+void focusRing(QPainter &p, const QRectF &r, qreal radius);
+void round(QPainter &p, const QRectF &r, qreal radius, const QColor &fill);
+// Линия внутри края, как inset box-shadow в макете
+void innerLine(QPainter &p, const QRectF &r, qreal radius, qreal width, const QColor &c);
+QColor brighter(const QColor &c, qreal k);  // filter: brightness(k)
+
+// Общий вид Qt: полосы прокрутки, поля, задержка подсказки 0,5 с
+class Style : public QProxyStyle {
+public:
+    Style();
+    int styleHint(StyleHint h, const QStyleOption *o, const QWidget *w, QStyleHintReturn *r) const override;
+    int pixelMetric(PixelMetric m, const QStyleOption *o, const QWidget *w) const override;
+    void drawPrimitive(PrimitiveElement e, const QStyleOption *o, QPainter *p, const QWidget *w) const override;
+    void drawComplexControl(ComplexControl c, const QStyleOptionComplex *o, QPainter *p, const QWidget *w) const override;
+    QRect subControlRect(ComplexControl c, const QStyleOptionComplex *o, SubControl s, const QWidget *w) const override;
+};
+void apply();  // стиль, палитра и шрифт всей программы
+
+}  // namespace theme
+
+namespace theme {
+// Строка в прямоугольнике: базовая линия на целом пикселе, как в браузере
+void text(QPainter &p, const QRectF &r, Qt::Alignment align, const QString &s, const QFont &f, const QColor &c, bool elide = false);
+qreal textWidth(const QString &s, const QFont &f);
+}  // namespace theme

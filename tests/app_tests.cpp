@@ -1,0 +1,156 @@
+// Проверка кнопок, полей и окон без показа на экране.
+//   app_tests [папка] — ещё и сохранить снимки листов
+#include "controls.h"
+#include "popup.h"
+#include "sheets.h"
+#include <QApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QRegularExpression>
+#include <QTest>
+#include <QTranslator>
+#include <QXmlStreamReader>
+#include <cstdio>
+#include <windows.h>
+
+static int failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+// Каждая надпись из кода есть в файле перевода, лишних и пустых нет
+static void strings() {
+    QSet<QString> used, known;
+    QDirIterator it(QStringLiteral(LAS_SOURCE "/src/app"), {"*.cpp", "*.h"}, QDir::Files, QDirIterator::Subdirectories);
+    static const QRegularExpression id(QStringLiteral("(?:tx\\(|T\\()\"([a-z0-9.]+)\"")), cyr(QStringLiteral("\"[^\"]*[А-Яа-яЁё][^\"]*\""));
+    while (it.hasNext()) {
+        QFile f(it.next());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QString s = QString::fromUtf8(f.readAll());
+        for (const auto &m : id.globalMatch(s)) used << m.captured(1);
+        if (f.fileName().contains("sheets")) continue;
+        // Русских надписей прямо в коде быть не должно, кроме строк журнала
+        for (QString line : s.split('\n')) {
+            line.remove(QRegularExpression(QStringLiteral("//.*$")));
+            if (cyr.match(line).hasMatch() && !line.contains("qWarning")) { ++failed; std::printf("[НЕТ] надпись в коде: %s: %s\n", qPrintable(f.fileName()), qPrintable(line.trimmed())); }
+        }
+    }
+    QFile ts(QStringLiteral(LAS_SOURCE "/res/i18n/lassubbik_ru.ts"));
+    CHECK(ts.open(QIODevice::ReadOnly));
+    QXmlStreamReader x(&ts);
+    QString cur;
+    while (!x.atEnd()) {
+        x.readNext();
+        if (!x.isStartElement()) continue;
+        if (x.name() == u"message") { cur = x.attributes().value("id").toString(); CHECK(!known.contains(cur)); known << cur; }
+        if (x.name() == u"translation") CHECK(!x.readElementText().isEmpty());
+    }
+    CHECK(!x.hasError());
+    for (const QString &s : used - known) { ++failed; std::printf("[НЕТ] нет в переводе: %s\n", qPrintable(s)); }
+    for (const QString &s : known - used) { ++failed; std::printf("[НЕТ] лишняя надпись: %s\n", qPrintable(s)); }
+    ++total;
+    for (const QString &s : known) CHECK(qtTrId(s.toLatin1()) != s);
+}
+
+static void controls() {
+    // Кнопка: щелчок, клавиатура, серая не нажимается
+    Button b(Button::Normal, "Кнопка");
+    b.resize(b.sizeHint());
+    int n = 0;
+    QObject::connect(&b, &Button::clicked, [&] { ++n; });
+    QTest::mouseClick(&b, Qt::LeftButton);
+    QTest::keyClick(&b, Qt::Key_Return);
+    QTest::keyClick(&b, Qt::Key_Space);
+    CHECK(n == 3);
+    b.setNotReady();
+    QTest::mouseClick(&b, Qt::LeftButton);
+    CHECK(n == 3 && b.toolTip() == "Ещё не готово");
+    CHECK(b.sizeHint().height() == 28);
+
+    Switch s("Фон");
+    s.resize(s.sizeHint());
+    QTest::mouseClick(&s, Qt::LeftButton);
+    CHECK(s.isChecked());
+
+    // Ползунок: щелчок по дорожке ставит сразу туда
+    Slider sl("Размер", 0, 100);
+    sl.resize(100, 28);
+    QTest::mousePress(&sl, Qt::LeftButton, {}, {30, 14});
+    QTest::mouseMove(&sl, {70, 14});
+    QTest::mouseRelease(&sl, Qt::LeftButton, {}, {70, 14});
+    CHECK(sl.value() == 70);
+    QTest::mouseClick(&sl, Qt::LeftButton, {}, {0, 14});
+    CHECK(sl.value() == 0);
+    QTest::keyClick(&sl, Qt::Key_Right);
+    CHECK(sl.value() == 1);
+
+    // Поле с числом
+    NumberField f("Размер", 56, 1, 200, 1);
+    double got = -1;
+    f.onChange = [&](double v) { got = v; };
+    auto type = [&](const QString &t) { f.setText(t); QTest::keyClick(&f, Qt::Key_Return); };
+    type("60,5");
+    CHECK(got == 60.5 && f.text() == "60,5");
+    type("60.24");
+    CHECK(got == 60.2 && f.text() == "60,2");
+    type("999");
+    CHECK(got == 200 && f.text() == "200");
+    type("абв");
+    CHECK(got == 200 && f.text() == "200");
+    f.setText("5");
+    QTest::keyClick(&f, Qt::Key_Escape);
+    CHECK(f.text() == "200" && f.value() == 200);
+    QTest::keyClick(&f, Qt::Key_Down, Qt::ShiftModifier);
+    CHECK(got == 190);
+    f.setMixed();
+    CHECK(f.text() == "—");
+    type("190");
+    CHECK(f.text() == "190");
+
+    Segmented g("Место", {"Верх", "Центр", "Низ"}, 2);
+    g.resize(188, 28);
+    g.setItemEnabled(1, false);
+    QTest::mouseClick(&g, Qt::LeftButton, {}, {20, 14});
+    CHECK(g.current() == 0);
+    QTest::mouseClick(&g, Qt::LeftButton, {}, {94, 14});
+    CHECK(g.current() == 0);
+    QTest::keyClick(&g, Qt::Key_Right);
+    CHECK(g.current() == 2);
+
+    ComboBox c("Шрифт", {"а", "б", "в"});
+    QTest::keyClick(&c, Qt::Key_Down);
+    QTest::keyClick(&c, Qt::Key_End);
+    QTest::keyClick(&c, Qt::Key_Down);
+    CHECK(c.current() == 2 && c.currentText() == "в");
+
+    // Перенос строк занимает ровно столько, сколько в макете
+    Label l("Нажмите «Автосубтитры»: программа распознает речь и расставит текст по времени.", 13, 400, theme::kGray);
+    l.setWrap(1.45);
+    CHECK(l.heightForWidth(248) == 57);
+}
+
+int main(int argc, char **argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    QApplication app(argc, argv);
+    QTranslator tr;
+    CHECK(tr.load(":/i18n/lassubbik_ru.qm"));
+    app.installTranslator(&tr);
+    theme::apply();
+    CHECK(QFontInfo(theme::inter(13, 600)).family() == "Inter");
+    strings();
+    controls();
+    if (argc > 1) {
+        const QDir d(QString::fromLocal8Bit(argv[1]));
+        d.mkpath(".");
+        for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {
+            w->ensurePolished();
+            QCoreApplication::processEvents();
+            w->grab();  // первый раз появляются обводки, второй — снимок
+            QCoreApplication::processEvents();
+            const QImage img = w->grab().toImage();
+            CHECK(img.save(d.filePath(QString(name) + ".png")));
+            delete w;
+        }
+    }
+    std::printf("Окна: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

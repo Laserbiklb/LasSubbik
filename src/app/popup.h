@@ -1,0 +1,96 @@
+#pragma once
+// Всплывающие окошки: меню, подсказка, список. Тень и скругление рисуем сами,
+// поэтому на Windows 10 и 11 они одинаковы.
+#include "theme.h"
+#include <QPointer>
+#include <QWidget>
+#include <functional>
+
+class Popup : public QWidget {
+    Q_OBJECT
+public:
+    // Скругление, поля под тень, цвет
+    explicit Popup(QWidget *parent, Qt::WindowFlags type = Qt::Popup);
+    static constexpr int kShadow = 24;  // поле вокруг под тень
+    QRect body() const { return rect().adjusted(kShadow, kShadow, -kShadow, -kShadow); }
+    void placeBody(const QPoint &topLeft) { move(topLeft - QPoint(kShadow, kShadow)); }
+    void setBodySize(const QSize &s) { resize(s + QSize(2 * kShadow, 2 * kShadow)); }
+
+signals:
+    void closed();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
+    qreal m_radius = 8;
+    QColor m_back{0x2d, 0x2d, 0x2d}, m_edge{theme::kPopupEdge};
+
+private:
+    QPixmap m_shadow;
+};
+
+struct MenuItem {
+    QString text, right;  // справа — клавиша или пояснение
+    bool enabled = true, checked = false;
+    std::function<void()> run;
+    std::function<QList<MenuItem>()> sub;  // подменю
+    QString hint;                          // почему пункт серый
+    bool line = false;                     // разделитель
+    static MenuItem separator() { MenuItem m; m.line = true; return m; }
+};
+
+class Menu : public Popup {
+    Q_OBJECT
+public:
+    explicit Menu(QWidget *parent = nullptr);
+    void add(const MenuItem &m) { m_items << m; }
+    void set(const QList<MenuItem> &m) { m_items = m; }
+    void setMinWidth(int w) { m_minWidth = w; }
+    void setChecks(bool on) { m_checks = on; }  // оставить место под галочки у всех пунктов
+    // Не помещается вниз — открывается вверх от otherY
+    void popupAt(const QPoint &pos, int otherY = -1);
+    // Мышь вне меню при открытом меню: строка меню переключается наведением
+    std::function<void(const QPoint &)> onOutsideMove;
+    std::function<void(int)> onSideKey;  // стрелки влево и вправо в строке меню
+
+    const QList<MenuItem> &items() const { return m_items; }
+    Menu *subMenu() const { return m_sub; }
+    QRect itemRect(int i) const;
+    int current() const { return m_current; }
+    void setCurrent(int i, bool openSub = false);
+    void trigger(int i);
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
+    void timerEvent(QTimerEvent *e) override;
+
+private:
+    int at(const QPoint &p) const;
+    void step(int d);
+    void openSub(int i, bool selectFirst);
+    void closeSub();
+    void closeAll();
+    QList<MenuItem> m_items;
+    QPointer<Menu> m_sub, m_parentMenu;
+    int m_current = -1, m_subOf = -1, m_minWidth = 0, m_timer = 0;
+    bool m_checks = false;
+};
+
+// Подсказка под мышью: слова и серым нынешняя клавиша. Клавиша берётся из свойства «key».
+class Tooltips : public QObject {
+public:
+    explicit Tooltips(QObject *parent);
+    static void setKey(QWidget *w, const QString &key) { w->setProperty("key", key); }
+    static void hideNow();
+    static QWidget *shown();
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+};

@@ -1,0 +1,376 @@
+#include "engine.h"
+#include "layout.h"
+#include "timecode.h"
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+namespace engine {
+namespace {
+constexpr UINT kChainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+struct Failure : std::runtime_error {
+    HRESULT hr;
+    Failure(const std::string &text, HRESULT h) : std::runtime_error(text), hr(h) {}
+    bool lost() const {
+        return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
+               hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR || hr == D2DERR_RECREATE_TARGET;
+    }
+};
+
+void check(const char *what, HRESULT hr) {
+    if (SUCCEEDED(hr)) return;
+    char s[160];
+    std::snprintf(s, sizeof s, "%s: 0x%08lX", what, static_cast<unsigned long>(hr));
+    throw Failure(s, hr);
+}
+
+D2D1_COLOR_F color(UINT rgb, float a = 1) { return D2D1::ColorF(rgb, a); }
+}  // namespace
+
+double nowMs() {
+    static const double freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return double(f.QuadPart); }();
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart * 1000.0 / freq;
+}
+
+Engine::Engine(Adapter adapter) : m_adapter(adapter) {
+    m_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // Устройство создаётся в своём потоке: окно появляется, не дожидаясь видеокарты
+    m_thread = std::thread([this] { run(); });
+}
+
+Engine::~Engine() {
+    m_stop = true;
+    SetEvent(m_wake);
+    m_thread.join();
+    CloseHandle(m_wake);
+}
+
+void Engine::createDevice() {
+    check("CreateDXGIFactory2", CreateDXGIFactory2(0, IID_PPV_ARGS(m_factory.ReleaseAndGetAddressOf())));
+    Com<IDXGIAdapter1> pick;
+    if (m_adapter != Adapter::Warp) {
+        const UINT vendor = m_adapter == Adapter::Nvidia ? 0x10DE : m_adapter == Adapter::Intel ? 0x8086 : 0;
+        Com<IDXGIAdapter1> a;
+        for (UINT i = 0; m_factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                               IID_PPV_ARGS(a.ReleaseAndGetAddressOf())) == S_OK; ++i) {
+            DXGI_ADAPTER_DESC1 d{};
+            a->GetDesc1(&d);
+            if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (!vendor || d.VendorId == vendor)) { pick = a; break; }
+        }
+        if (!pick && m_adapter != Adapter::Auto) throw Failure("Нужной видеокарты нет", E_FAIL);
+    }
+    // Видеокарты нет совсем — программная видеокарта Windows, как в плане.
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    Com<ID3D11DeviceContext> context;
+    check("D3D11CreateDevice",
+          D3D11CreateDevice(pick.Get(), pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP, nullptr,
+                            D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1, D3D11_SDK_VERSION, &m_device, nullptr, &context));
+    check("ID3D11DeviceContext1", context.As(&m_context));
+    // Замок устройства: позже из своих потоков придут декодер и кодировщик.
+    Com<ID3D11Multithread> mt;
+    check("ID3D11Multithread", m_context.As(&mt));
+    mt->SetMultithreadProtected(TRUE);
+    // Устройство должно брать фабрику той видеокарты, на которой создано.
+    Com<IDXGIDevice> dxgi;
+    Com<IDXGIAdapter> used;
+    check("IDXGIDevice", m_device.As(&dxgi));
+    check("GetAdapter", dxgi->GetAdapter(&used));
+    check("GetParent", used->GetParent(IID_PPV_ARGS(m_factory.ReleaseAndGetAddressOf())));
+    DXGI_ADAPTER_DESC d{};
+    used->GetDesc(&d);
+    // Direct2D на том же устройстве: надписи и фигуры таймлайна
+    if (!m_d2dFactory)
+        check("D2D1CreateFactory", D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, IID_PPV_ARGS(&m_d2dFactory)));
+    check("ID2D1Device", m_d2dFactory->CreateDevice(dxgi.Get(), &m_d2dDevice));
+    check("ID2D1DeviceContext", m_d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &m_d2d));
+    m_d2d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    check("CreateSolidColorBrush", m_d2d->CreateSolidColorBrush(color(0xffffff), &m_brush));
+    std::lock_guard g(m_lock);
+    m_name = d.Description;
+    m_error.clear();
+}
+
+void Engine::closeView(View &v) {
+    v.bitmap.Reset();
+    v.target.Reset();
+    v.chain.Reset();
+    if (v.ready) CloseHandle(v.ready);
+    v.ready = nullptr;
+    v.w = v.h = 0;
+    v.dirty = true;
+}
+
+void Engine::dropDevice() {
+    if (m_d2d) m_d2d->SetTarget(nullptr);
+    for (auto &[hwnd, v] : m_views) closeView(v);
+    m_brush.Reset();
+    m_d2d.Reset();
+    m_d2dDevice.Reset();
+    if (m_context) {
+        m_context->ClearState();
+        m_context->Flush();
+    }
+    m_context.Reset();
+    m_device.Reset();
+}
+
+void Engine::createFont() {
+    if (!m_write)
+        check("DWriteCreateFactory", DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), &m_write));
+    m_formats.clear();
+    if (m_fontLoader) m_write->UnregisterFontFileLoader(m_fontLoader.Get());
+    m_fontLoader.Reset();
+    check("CreateInMemoryFontFileLoader", m_write->CreateInMemoryFontFileLoader(&m_fontLoader));
+    check("RegisterFontFileLoader", m_write->RegisterFontFileLoader(m_fontLoader.Get()));
+    Com<IDWriteFontFile> file;
+    check("CreateInMemoryFontFileReference",
+          m_fontLoader->CreateInMemoryFontFileReference(m_write.Get(), m_ttf.data(), UINT32(m_ttf.size()), nullptr, &file));
+    Com<IDWriteFontSetBuilder1> builder;
+    check("CreateFontSetBuilder", m_write->CreateFontSetBuilder(&builder));
+    check("AddFontFile", builder->AddFontFile(file.Get()));
+    Com<IDWriteFontSet> set;
+    check("CreateFontSet", builder->CreateFontSet(&set));
+    check("CreateFontCollection", m_write->CreateFontCollectionFromFontSet(set.Get(), &m_fonts));
+}
+
+void Engine::post(std::function<void()> job) {
+    { std::lock_guard g(m_lock); m_jobs.push_back(std::move(job)); }
+    SetEvent(m_wake);
+}
+
+void Engine::setFont(std::vector<std::byte> ttf) {
+    post([this, data = std::move(ttf)]() mutable {
+        m_ttf = std::move(data);
+        createFont();
+        for (auto &[hwnd, v] : m_views) v.dirty = true;
+    });
+}
+
+void Engine::attach(HWND hwnd, UINT w, UINT h) {
+    post([=, this] { View &v = m_views[hwnd]; v.wantW = w; v.wantH = h; v.dirty = true; });
+}
+
+void Engine::setScene(HWND hwnd, Scene scene) {
+    post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.scene = scene; it->second.dirty = true; } });
+}
+
+void Engine::resize(HWND hwnd, UINT w, UINT h) {
+    post([=, this] {
+        if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.wantW = w; it->second.wantH = h; it->second.dirty = true; }
+    });
+}
+
+void Engine::setRunning(HWND hwnd, bool on) {
+    post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.running = on; it->second.dirty = true; } });
+}
+
+void Engine::detach(HWND hwnd) { post([=, this] { release(hwnd); }); }
+
+void Engine::detachAndWait(HWND hwnd) {
+    const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    post([=, this] { release(hwnd); SetEvent(done); });
+    // DXGI может прислать окну сообщение из потока видеокарты, поэтому во время ожидания их пропускаем.
+    while (MsgWaitForMultipleObjects(1, &done, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) {
+        MSG m;
+        PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    CloseHandle(done);
+}
+
+void Engine::release(HWND hwnd) {
+    auto it = m_views.find(hwnd);
+    if (it != m_views.end()) {
+        if (m_d2d) m_d2d->SetTarget(nullptr);
+        closeView(it->second);
+        m_views.erase(it);
+        if (m_context) {
+            m_context->ClearState();
+            m_context->Flush();  // без этого Direct3D 11 держит цепочку кадров и дальше
+        }
+    }
+    std::lock_guard g(m_lock);  // Windows может отдать тот же номер новому окну
+    m_log.erase(hwnd);
+    m_sizes.erase(hwnd);
+}
+
+void Engine::applySize(HWND hwnd, View &v) {
+    if (v.chain && v.w == v.wantW && v.h == v.wantH) return;
+    if (!v.chain) {
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = v.wantW;
+        d.Height = v.wantH;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        d.BufferCount = 3;
+        d.Scaling = DXGI_SCALING_NONE;  // при смене размера кадр не растягивается
+        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        d.Flags = kChainFlags;
+        Com<IDXGISwapChain1> c;
+        check("CreateSwapChainForHwnd", m_factory->CreateSwapChainForHwnd(m_device.Get(), hwnd, &d, nullptr, nullptr, &c));
+        check("IDXGISwapChain2", c.As(&v.chain));
+        const float back = v.scene.index() == 0 ? 0x15 / 255.f : 0x1b / 255.f;
+        const DXGI_RGBA rgba{back, back, back, 1};
+        v.chain->SetBackgroundColor(&rgba);
+        v.chain->SetMaximumFrameLatency(1);
+        v.ready = v.chain->GetFrameLatencyWaitableObject();
+        m_factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+    } else {
+        m_d2d->SetTarget(nullptr);
+        v.bitmap.Reset();
+        v.target.Reset();
+        m_context->ClearState();
+        check("ResizeBuffers", v.chain->ResizeBuffers(0, v.wantW, v.wantH, DXGI_FORMAT_UNKNOWN, kChainFlags));
+    }
+    v.w = v.wantW;
+    v.h = v.wantH;
+    Com<ID3D11Texture2D> tex;
+    check("GetBuffer", v.chain->GetBuffer(0, IID_PPV_ARGS(&tex)));
+    check("CreateRenderTargetView", m_device->CreateRenderTargetView(tex.Get(), nullptr, &v.target));
+    Com<IDXGISurface> surface;
+    check("IDXGISurface", tex.As(&surface));
+    const auto bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+    check("CreateBitmapFromDxgiSurface", m_d2d->CreateBitmapFromDxgiSurface(surface.Get(), &bp, &v.bitmap));
+    std::lock_guard g(m_lock);
+    m_sizes[hwnd] = {LONG(v.w), LONG(v.h)};
+}
+
+void Engine::draw(View &v, const PreviewScene &s) {
+    const float back[4] = {(s.back >> 16 & 255) / 255.f, (s.back >> 8 & 255) / 255.f, (s.back & 255) / 255.f, 1};
+    const float black[4] = {0, 0, 0, 1};
+    m_context->ClearRenderTargetView(v.target.Get(), back);
+    const core::Rect f = core::fitFrame(int(v.w), int(v.h), s.frameW, s.frameH);
+    const D3D11_RECT r{f.x, f.y, f.x + f.w, f.y + f.h};
+    m_context->ClearView(v.target.Get(), black, &r, 1);
+}
+
+void Engine::draw(View &v, const TimelineScene &s) {
+    const float k = float(s.scale), w = float(v.w), h = float(v.h), ruler = std::round(float(s.ruler) * k);
+    m_d2d->SetTarget(v.bitmap.Get());
+    m_d2d->BeginDraw();
+    m_d2d->Clear(color(0x1b1b1b));
+    auto fill = [&](float x, float y, float fw, float fh, UINT rgb) {
+        m_brush->SetColor(color(rgb));
+        m_d2d->FillRectangle(D2D1::RectF(x, y, x + fw, y + fh), m_brush.Get());
+    };
+    fill(0, 0, w, ruler, 0x232323);
+    // Деления: чёрточка 1×12, подпись правее на 5 точек
+    const int size = int(std::lround(11 * k * 10));
+    if (m_fonts && !m_formats.count(size)) {
+        Com<IDWriteTextFormat> f;
+        check("CreateTextFormat", m_write->CreateTextFormat(L"Inter", m_fonts.Get(), DWRITE_FONT_WEIGHT_NORMAL,
+                                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                            size / 10.f, L"ru", &f));
+        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        m_formats[size] = f;
+    }
+    const double step = core::markStep(s.pxPerSecond, 90);
+    for (const core::Mark &m : core::marks(s.start, s.pxPerSecond, w / s.scale)) {
+        const float x = std::round(float(m.x) * k);
+        fill(x, std::round(6 * k), std::max(1.f, std::round(k)), std::round(12 * k), 0x4a4a4a);
+        const std::string t = core::formatMark(m.seconds, step);
+        const std::wstring text(t.begin(), t.end());
+        if (!m_formats.count(size)) continue;
+        Com<IDWriteTextLayout> l;
+        check("CreateTextLayout", m_write->CreateTextLayout(text.c_str(), UINT32(text.size()), m_formats[size].Get(), 1000, 100, &l));
+        Com<IDWriteTypography> tnum;  // цифры одной ширины, как во всём окне
+        check("CreateTypography", m_write->CreateTypography(&tnum));
+        tnum->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
+        l->SetTypography(tnum.Get(), {0, UINT32(text.size())});
+        m_brush->SetColor(color(0xa6a6a6));
+        m_d2d->DrawTextLayout(D2D1::Point2F(x + std::round(5 * k), std::round(5 * k)), l.Get(), m_brush.Get());
+    }
+    const float x = std::round(float((s.cursor - s.start) * s.pxPerSecond) * k);
+    if (x > -2 && x < w) fill(x, ruler, std::max(1.f, std::round(1.5f * k)), h - ruler, 0xff5a5a);
+    check("EndDraw", m_d2d->EndDraw());
+    m_d2d->SetTarget(nullptr);
+}
+
+void Engine::renderView(HWND hwnd, View &v) {
+    v.dirty = v.running;
+    std::visit([&](const auto &s) { draw(v, s); }, v.scene);
+    const double t0 = nowMs();
+    const HRESULT hr = v.chain->Present(1, 0);
+    const double t1 = nowMs();
+    check("Present", hr);
+    std::lock_guard g(m_lock);
+    auto &log = m_log[hwnd];
+    if (log.size() >= 4000) log.erase(log.begin(), log.begin() + 2000);
+    log.push_back({t1, t1 - t0});
+}
+
+void Engine::run() {
+    auto takeJobs = [this] {
+        std::vector<std::function<void()>> jobs;
+        { std::lock_guard g(m_lock); jobs.swap(m_jobs); }
+        return jobs;
+    };
+    double failedAt = -1e9;
+    int row = 0;  // неудач подряд
+    while (!m_stop) {
+        try {
+            if (!m_device) createDevice();
+            for (auto &j : takeJobs()) j();
+            if (m_lose.exchange(false)) throw Failure("Видеокарта сброшена для проверки", DXGI_ERROR_DEVICE_REMOVED);
+
+            std::vector<HANDLE> wait{m_wake};
+            std::vector<HWND> who{nullptr};
+            for (auto &[hwnd, v] : m_views) {
+                if (!v.dirty || !v.wantW || !v.wantH) continue;
+                applySize(hwnd, v);
+                wait.push_back(v.ready);
+                who.push_back(hwnd);
+            }
+            // Рисовать нечего — спим до следующего задания
+            const DWORD r = WaitForMultipleObjects(DWORD(wait.size()), wait.data(), FALSE, wait.size() > 1 ? 1000 : INFINITE);
+            if (r == WAIT_FAILED) check("WaitForMultipleObjects", HRESULT_FROM_WIN32(GetLastError()));
+            if (r == WAIT_TIMEOUT || r == WAIT_OBJECT_0) continue;
+            // Готовым может быть не одно окно: рисуем все, чтобы ни одно не ждало очереди.
+            const size_t first = r - WAIT_OBJECT_0;
+            for (size_t i = first; i < wait.size(); ++i)
+                if (i == first || WaitForSingleObject(wait[i], 0) == WAIT_OBJECT_0)
+                    renderView(who[i], m_views[who[i]]);
+        } catch (const Failure &e) {
+            // Видеокарта сбросилась или обновился драйвер — создаём всё заново и рисуем дальше.
+            const double now = nowMs();
+            row = now - failedAt < 5000 ? row + 1 : 1;
+            failedAt = now;
+            dropDevice();
+            if (e.lost()) ++m_restarts;
+            if (row >= 3 || !e.lost()) { std::lock_guard g(m_lock); m_error = e.what(); }
+            // Не получилось — пробуем реже, но задания (в том числе закрытие окон) выполняем всегда
+            if (row > 1 || !e.lost()) {
+                WaitForSingleObject(m_wake, row > 5 ? 2000 : 200);
+                for (auto &j : takeJobs()) try { j(); } catch (const Failure &) {}
+            }
+        }
+    }
+    for (auto &j : takeJobs()) try { j(); } catch (const Failure &) {}
+    dropDevice();
+}
+
+std::vector<FrameInfo> Engine::frames(HWND hwnd, double from, double to) const {
+    std::lock_guard g(m_lock);
+    std::vector<FrameInfo> r;
+    if (auto it = m_log.find(hwnd); it != m_log.end())
+        for (const auto &f : it->second) if (f.time >= from && f.time <= to) r.push_back(f);
+    return r;
+}
+
+SIZE Engine::bufferSize(HWND hwnd) const {
+    std::lock_guard g(m_lock);
+    const auto it = m_sizes.find(hwnd);
+    return it == m_sizes.end() ? SIZE{} : it->second;
+}
+
+std::wstring Engine::adapterName() const { std::lock_guard g(m_lock); return m_name; }
+std::string Engine::error() const { std::lock_guard g(m_lock); return m_error; }
+
+void Engine::loseDeviceForTest() { m_lose = true; SetEvent(m_wake); }
+
+}  // namespace engine

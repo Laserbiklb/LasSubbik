@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.25)
+project(LasSubbik2 VERSION 2.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+enable_testing()
+
+function(las_options target)
+    if(MSVC)
+        target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_compile_options(${target} PRIVATE /W4 /WX /utf-8 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
+# Общая часть: без окна, Qt и Windows. Собирается и в облаке.
+add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp)
+target_include_directories(las_core PUBLIC src/core)
+las_options(las_core)
+add_executable(core_tests tests/core_tests.cpp)
+target_link_libraries(core_tests PRIVATE las_core)
+las_options(core_tests)
+add_test(NAME core COMMAND core_tests)
+
+if(NOT WIN32)
+    return()
+endif()
+
+# Движок на Direct3D 11: без Qt.
+add_library(las_engine STATIC src/engine/engine.cpp)
+target_include_directories(las_engine PUBLIC src/engine)
+target_link_libraries(las_engine PUBLIC las_core d3d11 d2d1 dwrite dxgi dxguid user32)
+las_options(las_engine)
+add_executable(engine_tests tests/engine_tests.cpp)
+target_link_libraries(engine_tests PRIVATE las_engine)
+target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
+las_options(engine_tests)
+add_test(NAME engine COMMAND engine_tests)
+
+# Окно на Qt. Версия закреплена: 6.12 — последняя, что работает на Windows 10.
+find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)
+qt_standard_project_setup()
+qt_add_library(las_app STATIC
+    src/app/theme.cpp src/app/theme.h
+    src/app/controls.cpp src/app/controls.h
+    src/app/popup.cpp src/app/popup.h
+    src/app/engineview.cpp src/app/engineview.h
+    src/app/sheets.cpp src/app/sheets.h)
+target_include_directories(las_app PUBLIC src/app)
+target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi)
+las_options(las_app)
+
+# Надписи: res/i18n/*.ts, по имени надписи
+set(LAS_QM "${CMAKE_BINARY_DIR}/i18n/lassubbik_ru.qm")
+add_custom_command(OUTPUT "${LAS_QM}"
+    COMMAND Qt6::lrelease -silent "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" -qm "${LAS_QM}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" VERBATIM)
+qt_add_resources(las_app las_i18n PREFIX /i18n BASE "${CMAKE_BINARY_DIR}/i18n" FILES "${LAS_QM}")
+file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/*)
+qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES})
+
+# Проверка кнопок и окон. Снимки листов — без показа на экране.
+add_executable(app_tests tests/app_tests.cpp)
+target_link_libraries(app_tests PRIVATE las_app Qt6::Test)
+target_compile_definitions(app_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}")
+las_options(app_tests)
+add_test(NAME app COMMAND app_tests)
+set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
