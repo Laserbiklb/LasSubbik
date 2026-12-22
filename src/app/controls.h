@@ -177,6 +177,7 @@ public:
     void setNotReady();
 
 protected:
+    void initPainter(QPainter *p) const override { QLineEdit::initPainter(p); p->setOpacity(theme::kGrayText); }
     void paintEvent(QPaintEvent *e) override;
     bool event(QEvent *e) override;
     bool m_number = false;

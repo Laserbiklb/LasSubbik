@@ -619,6 +619,7 @@ void Label::paintEvent(QPaintEvent *) {
     if (m_wrap <= 0) return theme::text(p, rect(), m_align, m_text, m_font, QColor(m_color), m_elide);
     QTextLayout l;
     layoutText(l, width());
+    p.setOpacity(p.opacity() * kGrayText);
     p.setPen(QColor(m_color));
     const qreal dpr = devicePixelRatioF();
     for (int i = 0; i < l.lineCount(); ++i) {

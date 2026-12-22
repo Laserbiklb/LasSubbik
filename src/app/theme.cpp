@@ -194,7 +194,10 @@ void text(QPainter &p, const QRectF &r, Qt::Alignment align, const QString &str,
     if (align & Qt::AlignTop) y = r.y() + a;
     p.setFont(f);
     p.setPen(c);
+    const qreal o = p.opacity();
+    p.setOpacity(o * kGrayText);
     p.drawText(QPointF(x, std::round(y * dpr) / dpr), s);
+    p.setOpacity(o);
 }
 
 }  // namespace theme

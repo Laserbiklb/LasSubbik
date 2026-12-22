@@ -51,6 +51,27 @@ static void strings() {
     for (const QString &s : known) CHECK(qtTrId(s.toLatin1()) != s);
 }
 
+// У серых букв нет цветной каймы
+static void grayText() {
+    Label one("Чистка кадра"), many("Нажмите «Автосубтитры»: программа распознает речь", 13, 400);
+    many.setWrap(1.45);
+    TextField field("Поле");
+    field.setText("Поле ввода");
+    for (QWidget *w : {static_cast<QWidget *>(&one), static_cast<QWidget *>(&many), static_cast<QWidget *>(&field)}) {
+        w->resize(180, 60);
+        const QImage i = w->grab().toImage();
+        int colored = 0, bright = 0;
+        for (int y = 0; y < i.height(); ++y)
+            for (int x = 0; x < i.width(); ++x) {
+                const QRgb c = i.pixel(x, y);
+                const auto [lo, hi] = std::minmax({qRed(c), qGreen(c), qBlue(c)});
+                colored += hi - lo > 25;
+                bright += lo > 150;
+            }
+        CHECK(colored == 0 && bright > 30);
+    }
+}
+
 static void controls() {
     // Кнопка: щелчок, клавиатура, серая не нажимается
     Button b(Button::Normal, "Кнопка");
@@ -138,6 +159,7 @@ int main(int argc, char **argv) {
     CHECK(QFontInfo(theme::inter(13, 600)).family() == "Inter");
     strings();
     controls();
+    grayText();
     if (argc > 1) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");

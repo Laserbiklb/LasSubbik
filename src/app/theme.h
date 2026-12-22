@@ -52,6 +52,9 @@ void apply();  // стиль, палитра и шрифт всей програ
 
 namespace theme {
 // Строка в прямоугольнике: базовая линия на целом пикселе, как в браузере
+// Почти полная непрозрачность: Qt на Windows не слушается NoSubpixelAntialias и рисует буквы
+// с цветной каймой, а при непрозрачности чуть меньше 1 — сглаживает серым, как на макете.
+inline constexpr qreal kGrayText = .999;
 void text(QPainter &p, const QRectF &r, Qt::Alignment align, const QString &s, const QFont &f, const QColor &c, bool elide = false);
 qreal textWidth(const QString &s, const QFont &f);
 }  // namespace theme
