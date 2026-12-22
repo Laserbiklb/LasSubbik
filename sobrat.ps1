@@ -17,7 +17,7 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
 $build = "$PSScriptRoot\build"
 if (-not (Test-Path "$build\build.ninja")) {
     & "$cm\CMake\bin\cmake.exe" -S $PSScriptRoot -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$cm\Ninja\ninja.exe" `
-        -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$qt"
+        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$qt"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 & "$cm\CMake\bin\cmake.exe" --build $build

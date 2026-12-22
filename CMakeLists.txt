@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LasSubbik2 VERSION 2.0.0 LANGUAGES CXX)
+project(LasSubbik2 VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,13 +16,27 @@ function(las_options target)
 endfunction()
 
 # Общая часть: без окна, Qt и Windows. Собирается и в облаке.
-add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp)
+# SQLite 3.55.0 с sqlite.org, без правок: на нём держится файл проекта
+add_library(las_sqlite STATIC third_party/sqlite/sqlite3.c)
+target_include_directories(las_sqlite PUBLIC third_party/sqlite)
+target_compile_definitions(las_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+find_package(Threads REQUIRED)
+
+add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp
+    src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
+    src/core/recovery.cpp src/core/session.cpp)
 target_include_directories(las_core PUBLIC src/core)
+target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 las_options(las_core)
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE las_core)
 las_options(core_tests)
 add_test(NAME core COMMAND core_tests)
+# Файл проекта, отмена и восстановление, в том числе с обрывом программы посередине
+add_executable(project_tests tests/project_tests.cpp)
+target_link_libraries(project_tests PRIVATE las_core)
+las_options(project_tests)
+add_test(NAME project COMMAND project_tests)
 
 if(NOT WIN32)
     return()

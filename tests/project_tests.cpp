@@ -1,0 +1,528 @@
+// Файл проекта, отмена и восстановление: случайные правки, обрыв программы, испорченные файлы, скорость.
+#include "session.h"
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <random>
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+using namespace core;
+static std::atomic<int> failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static fs::path root;
+static fs::path folder(const char *name) { const fs::path p = root / fromUtf8(name); fs::remove_all(p); fs::create_directories(p); return p; }
+static double since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
+static auto tick() { return std::chrono::steady_clock::now(); }
+
+// Очередь потока окна
+struct Loop {
+    std::mutex m;
+    std::deque<std::function<void()>> q;
+    Session::Post post() { return [this](std::function<void()> f) { std::lock_guard l(m); q.push_back(std::move(f)); }; }
+    void run() {
+        for (;;) {
+            std::function<void()> f;
+            { std::lock_guard l(m); if (q.empty()) return; f = std::move(q.front()); q.pop_front(); }
+            f();
+        }
+    }
+    template <class F> bool until(F f, int ms = 20000) {
+        for (const auto t = tick(); since(t) < ms; std::this_thread::sleep_for(std::chrono::milliseconds(1))) { run(); if (f()) return true; }
+        return false;
+    }
+};
+static Error save(Loop &l, Session &s, const fs::path &p = {}) {
+    Error e = Error::Io;
+    bool done = false;
+    s.save(p, [&](Error x) { e = x; done = true; });
+    CHECK(l.until([&] { return done; }));
+    return e;
+}
+
+// ---------------------------------------------------------------- случайные правки
+using Rng = std::mt19937_64;
+static Id randomId(Rng &r) { return {r(), r() | 1}; }
+static std::string word(Rng &r) {
+    static const char *w[] = {"привет", "мир", "кавычки \" и \\", "строка\nдва", "эмодзи 🙂", "", "tab\t", "длинная реплика про монтаж"};
+    return w[r() % 8];
+}
+template <class T> static std::shared_ptr<const T> pick(const Project &p, Rng &r) {
+    std::vector<Id> ids;
+    p.each<T>([&](const T &o) { ids.push_back(o.id); });
+    return ids.empty() ? nullptr : p.get<T>(ids[r() % ids.size()]);
+}
+static Project edit(Project p, Rng &r) {
+    for (int n = 1 + int(r() % 4); n--;) {
+        switch (r() % 12) {
+        case 0: { Track t; t.id = randomId(r); t.name = word(r); t.order = double(r() % 1000) / 7; p.put(t); break; }
+        case 1: { Media m; m.id = randomId(r); m.path = "D:/видео/" + word(r); m.size = std::int64_t(r() >> 2); p.put(m); break; }
+        case 2: { Clip c; c.id = randomId(r); c.track = randomId(r); c.start = std::int64_t(r() >> 8); c.speedDen = 1001; c.volume = .1 + .2; p.put(c); break; }
+        case 3: case 4: case 5: { Cue c; c.id = randomId(r); c.text = word(r); c.start = std::int64_t(r() >> 9); c.style.set("размер", double(r() % 100) / 3); p.put(c); break; }
+        case 6: { Mask m; m.id = randomId(r); m.shape = Json(Json::Array{1, .5, "x", nullptr, true}); p.put(m); break; }
+        case 7: { Marker m; m.id = randomId(r); m.name = word(r); p.put(m); break; }
+        case 8: if (auto c = pick<Cue>(p, r)) { Cue x = *c; x.text += word(r) + "!"; p.put(x); } break;
+        case 9: if (auto c = pick<Cue>(p, r)) p.erase<Cue>(c->id); break;
+        case 10: if (auto c = pick<Clip>(p, r)) { Clip x = *c; x.start += kFlicks; p.put(x); } break;
+        default: { ProjectSettings s = *p.settings(); s.width = 640 + int(r() % 2000) * 2; p.put(s); }
+        }
+    }
+    return p;
+}
+// Одно действие пользователя: правка, отмена, повтор, прыжок по истории, правка с дополнением
+static void action(Document &d, Rng &r) {
+    const auto k = r() % 20;
+    if (k < 4) d.undo();
+    else if (k < 6) d.redo();
+    else if (k == 6) d.goTo(std::size_t(r() % (d.state().steps.size() + 1)));
+    else if (k == 7) d.commit(edit(d.project(), r), "Громкость", 5, "volume");
+    else d.commit(edit(d.project(), r), "Правка " + std::to_string(r() % 100), std::int64_t(r() % 100000));
+}
+static bool sameState(const State &a, const State &b) {
+    if (a.pos != b.pos || a.steps.size() != b.steps.size() || a.base != b.base || a.id() != b.id() || !same(a.project, b.project)) return false;
+    for (std::size_t i = 0; i < a.steps.size(); ++i)
+        if (a.steps[i]->serial != b.steps[i]->serial || a.steps[i]->title != b.steps[i]->title || a.steps[i]->time != b.steps[i]->time || a.steps[i]->raw() != b.steps[i]->raw()) return false;
+    return true;
+}
+
+static void json() {
+    Json j;
+    for (const char *s : {"", "{", "[1,", "{\"a\"}", "tru", "\"\\u12\"", "\"\\ud800\"", "1 2", "[1]]", "-", "{\"a\":1,}"}) CHECK(!Json::parse(s, j));
+    CHECK(Json::parse(" { \"a\" : [ 1 , -2.5e3 , \"\\ud83d\\ude42\\n\" , null , true ] } ", j));
+    CHECK(j["a"].array().size() == 5 && j["a"].array()[1].toDouble() == -2500 && j["a"].array()[2].toString() == "🙂\n");
+    CHECK(Json::parse(std::string(100000, '['), j) == false);
+    CHECK(Json(INT64_MAX).dump() == "9223372036854775807" && Json(2.0).dump() == "2.0" && Json(.1).dump() == "0.1");
+    Rng r(1);
+    for (int i = 0; i < 2000; ++i) {
+        const double d = std::bit_cast<double>(r());
+        if (!std::isfinite(d)) continue;
+        CHECK(Json::parse(Json(d).dump(), j) && j.toDouble() == d);
+    }
+    CHECK(Id::parse(Id{1, 2}.text()) == (Id{1, 2}) && !Id::parse("zz") && Id::make() != Id::make());
+}
+
+static void history() {
+    Document d(1000);
+    Project p = d.project();
+    CHECK(!d.commit(p, "Ничего", 1) && !d.canUndo());                 // пустых шагов нет
+    ProjectSettings s = *p.settings();
+    p.put(s);
+    CHECK(!d.commit(p, "То же самое", 1) && !d.canUndo());
+    for (int w = 100; w < 110; ++w) { s.width = w; Project q = d.project(); q.put(s); d.preview(q); CHECK(d.project().settings()->width == w && d.state().steps.empty()); }
+    CHECK(d.commit(d.project(), "Ширина", 2) && d.state().steps.size() == 1);  // жест — один шаг
+    CHECK(d.undo() && d.project().settings()->width == 1920 && d.state().id() == 0 && d.redo() && d.project().settings()->width == 109);
+    d.preview(Project());
+    d.cancelPreview();
+    CHECK(d.project().settings()->width == 109);
+    // Подряд с одним ключом — один шаг; после отмены или другого шага — новый
+    for (int w = 1; w < 5; ++w) { s.width = w; Project q = d.project(); q.put(s); CHECK(d.commit(q, "Колёсико", w, "k")); }
+    CHECK(d.state().steps.size() == 2 && d.undo() && d.project().settings()->width == 109);
+    s.width = 7; p = d.project(); p.put(s); d.commit(p, "Новый", 9, "k");
+    CHECK(d.state().steps.size() == 2 && !d.canRedo());               // новое действие стёрло отменённое
+
+    for (const int limit : {1000, 20}) for (unsigned seed = 1; seed <= 6; ++seed) {
+        Document x(limit);
+        Rng r(seed);
+        std::vector<Project> at{x.project()};
+        std::size_t pos = 0;
+        for (int i = 0; i < 400; ++i) {
+            const auto k = r() % 10;
+            if (k < 3) { if (x.undo()) --pos; }
+            else if (k < 4) { if (x.redo()) ++pos; }
+            else if (x.commit(edit(x.project(), r), "x", i)) {
+                at.resize(++pos);
+                at.push_back(x.project());
+            }
+            CHECK(same(x.project(), at[pos]));
+        }
+        CHECK(x.state().steps.size() <= std::size_t(limit));
+        // До самого начала и обратно — ровно те же проекты
+        const std::size_t shift = pos - x.state().pos;
+        while (x.undo()) CHECK(same(x.project(), at[--pos]));
+        CHECK(pos == shift);
+        while (x.redo()) CHECK(same(x.project(), at[++pos]));
+        CHECK(x.goTo(0) && same(x.project(), at[shift]));
+    }
+}
+
+static void file() {
+    const fs::path dir = folder("файл проекта"), f = dir / fromUtf8("интервью 🙂.lsub");
+    Rng r(7);
+    Document d;
+    Meta m;
+    m.project = Id::make(); m.mark = Id::make(); m.path = toUtf8(f); m.app = "2.0.0";
+    CHECK(writeProject(f, d.state(), m) == Error::None);
+    State saved = d.state();
+    for (int i = 0; i < 40; ++i) {
+        for (int k = 0; k < 15; ++k) action(d, r);
+        Meta n = m;
+        n.mark = Id::make();
+        CHECK(updateProject(f, saved, m.mark, d.state(), n) == Error::None);
+        saved = d.state();
+        m = n;
+        Loaded l = loadProject(f);
+        CHECK(l.error == Error::None && sameState(l.state, d.state()) && l.meta.mark == m.mark && l.meta.project == m.project && l.meta.path == toUtf8(f));
+        Document e;                                                   // история из файла отменяется целиком
+        e.reset(l.state);
+        while (e.undo()) {}
+        while (e.redo()) {}
+        Document g;
+        g.reset(d.state());
+        while (g.redo()) {}
+        CHECK(same(e.project(), g.project()));
+    }
+    for (const auto &x : fs::directory_iterator(dir)) CHECK(x.path() == f);  // лишних файлов рядом нет
+    // Чужая метка — в файл пишется всё
+    Meta n = m;
+    n.mark = Id::make();
+    CHECK(updateProject(f, State(), Id::make(), d.state(), n) == Error::None && sameState(loadProject(f).state, d.state()));
+    m = n;
+
+    // Кончилось место: прошлая версия цела
+    Document big;
+    big.reset(d.state());
+    {
+        Project p = big.project();
+        for (int i = 0; i < 2000; ++i) { Cue c; c.id = randomId(r); c.text = std::string(900, 'a'); p.put(c); }
+        big.commit(p, "Много", 1);
+    }
+    n.mark = Id::make();
+    test::maxPages = 1;
+    CHECK(updateProject(f, d.state(), m.mark, big.state(), n) == Error::NoSpace);
+    CHECK(writeProject(f, big.state(), n) == Error::NoSpace);
+    test::maxPages = 0;
+    CHECK(sameState(loadProject(f).state, d.state()));
+    for (const auto &x : fs::directory_iterator(dir)) CHECK(x.path() == f);
+    CHECK(writeProject(dir / "нет такой" / "a.lsub", d.state(), m) == Error::NotFound);
+
+    // Испорченные и чужие файлы
+    std::string bytes;
+    CHECK(readFile(f, bytes) == Error::None && bytes.size() > 8192);
+    const fs::path bad = dir / "bad.lsub";
+    CHECK(loadProject(bad).error == Error::NotFound);
+    auto put = [&](const std::string &s) { fs::remove(bad); writeFile(bad, s); };
+    put(""); CHECK(loadProject(bad).error == Error::NotProject);
+    put("просто текст"); CHECK(loadProject(bad).error == Error::NotProject);
+    put(std::string(100000, 'x')); CHECK(loadProject(bad).error == Error::NotProject);
+    std::string v = bytes;
+    v[63] = char(kFormat + 1);                                        // user_version в заголовке SQLite
+    put(v); CHECK(loadProject(bad).error == Error::Newer);
+    int caught = 0;
+    for (int i = 0; i < 60; ++i) {                                    // порча в любом месте не роняет программу
+        std::string x = bytes;
+        if (i % 2) x.resize(std::size_t(r() % x.size()));
+        else for (int k = 0; k < 200; ++k) x[100 + std::size_t(r() % (x.size() - 100))] = char(r());
+        put(x);
+        Loaded l = loadProject(bad);
+        if (l.error != Error::None) ++caught;
+        else { Document e; e.reset(l.state); while (e.undo()) {} }
+    }
+    CHECK(caught > 45);
+    fs::remove(bad);
+
+    CHECK(findDataFolder(f, m.project).empty());
+    CHECK(markDataFolder(dir / fromUtf8("другое имя"), m.project) == Error::None && findDataFolder(f, m.project) == dir / fromUtf8("другое имя"));
+    CHECK(findDataFolder(f, Id::make()).empty());
+    const Id fresh = Id::make();
+    CHECK(renumberProject(f, fresh) == Error::None);
+    Meta seen;
+    CHECK(readMeta(f, seen) == Error::None && seen.project == fresh);
+    CHECK(isCloudOrNetwork("C:/Users/x/OneDrive/a.lsub") == isCloudOrNetwork("C:/Users/x/Dropbox/a.lsub") && !isCloudOrNetwork(f));
+}
+
+static void session() {
+    const fs::path dir = folder("сеанс"), data = dir / "data", f = dir / fromUtf8("проект.lsub");
+    Loop l;
+    std::string who;
+    Rng r(3);
+    {
+        Session s(data, "2.0.0", 1000, l.post());
+        CHECK(s.empty() && !s.dirty() && findPending(data).empty());
+        const Id id = s.id();
+        for (int i = 0; i < 30; ++i) action(s.doc, r);
+        CHECK(s.drain(5000) && s.dirty() && findPending(data).size() == 1);  // первое же действие на диске
+        fs::create_directories(s.dataFolder() / "voice");
+        writeFile(s.dataFolder() / "voice" / "a.wav", "звук");
+        CHECK(save(l, s, f) == Error::None && !s.dirty() && s.id() == id && s.name() == "проект");
+        CHECK(fs::exists(dataFolderFor(f) / "voice" / "a.wav") && !fs::exists(data / id.text() / "voice"));
+        CHECK(s.drain(5000) && findPending(data).empty() && !fs::exists(Journal::nearPath(f)));
+        // Отмена к сохранённому — снова «сохранено»
+        const auto pos = s.doc.state().pos;
+        ProjectSettings ps = *s.doc.project().settings();
+        ps.height = 333;
+        Project p = s.doc.project();
+        p.put(ps);
+        s.doc.commit(p, "Размер", 1);
+        CHECK(s.dirty() && s.doc.undo() && !s.dirty() && s.doc.state().pos == pos && s.doc.redo() && s.dirty());
+        CHECK(s.drain(5000) && fs::exists(Journal::nearPath(f)));
+        // Второй раз тот же проект не открыть
+        Session other(dir / "data2", "2.0.0", 1000, l.post());
+        CHECK(other.open(f, loadProject(f), false, who) == Error::Busy);
+#ifdef _WIN32
+        CHECK(who.find(", ") != who.npos);
+#endif
+        CHECK(other.open(f, loadProject(f), true, who) == Error::None && other.readOnly());
+        CHECK(save(l, other) == Error::Busy);                         // только для чтения: чужое не перезаписать
+        // «Сохранить как»: новый номер, прежний файл цел
+        const State was = loadProject(f).state;
+        CHECK(save(l, s, dir / "copy.lsub") == Error::None && s.id() != id && !s.dirty() && s.drain(5000) && !fs::exists(Journal::nearPath(f)));
+        CHECK(sameState(loadProject(f).state, was) && fs::exists(dir / fromUtf8("copy — данные") / "voice" / "a.wav") && fs::exists(dataFolderFor(f) / "voice" / "a.wav"));
+        CHECK(sameState(loadProject(dir / "copy.lsub").state, s.doc.state()));
+        // Правки во время записи: сохранилось то, что было при нажатии, остальное — несохранённое
+        for (int i = 0; i < 20; ++i) {
+            int done = 0;
+            for (int k = 0; k < 5; ++k) action(s.doc, r);
+            const State at = s.doc.state();
+            s.save({}, [&](Error e) { CHECK(e == Error::None); if (++done == 1) CHECK(sameState(loadProject(dir / "copy.lsub").state, at)); });
+            for (int k = 0; k < 5; ++k) action(s.doc, r);
+            if (i % 3 == 0) s.save({}, [&](Error e) { CHECK(e == Error::None); ++done; }); else ++done;
+            for (int k = 0; k < 3; ++k) action(s.doc, r);
+            CHECK(l.until([&] { return done == 2 && !s.saving(); }) && s.drain(5000));
+            Pending p2;
+            const bool have = findPendingFor(data, dir / "copy.lsub", p2);
+            if (have) CHECK(sameState(recover(p2, 1000).state, s.doc.state()));
+            else CHECK(!s.dirty());
+        }
+        s.close();
+        CHECK(s.empty() && findPending(data).empty() && !fs::exists(Journal::nearPath(dir / "copy.lsub")) && !fs::exists(dir / "copy.lsub-lock"));
+    }
+#ifdef _WIN32
+    {   // Файл занят другой программой
+        Session s(data, "2.0.0", 1000, l.post());
+        CHECK(s.open(f, loadProject(f), false, who) == Error::None);
+        while (!s.dirty()) action(s.doc, r);
+        const HANDLE h = CreateFileW(f.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        const Error e = save(l, s);
+        CHECK(e == Error::Busy || e == Error::ReadOnly);
+        CHECK(s.dirty() && s.drain(3000));
+        Pending p;
+        CHECK(findPending(data).size() <= 1);
+        CloseHandle(h);
+        CHECK(findPendingFor(data, f, p) && sameState(recover(p, 1000).state, s.doc.state()));
+        CHECK(save(l, s) == Error::None && !s.dirty());
+        s.close();
+    }
+    {   // Рядом с проектом писать нельзя: журнал уходит в папку данных полной копией
+        Session s(data, "2.0.0", 1000, l.post());
+        CHECK(s.open(f, loadProject(f), false, who) == Error::None);
+        fs::create_directories(Journal::nearPath(f) / "x");           // папка на месте журнала
+        action(s.doc, r); while (!s.dirty()) action(s.doc, r);
+        CHECK(s.drain(3000));
+        Pending p;
+        CHECK(findPendingFor(data, f, p) && p.journal == Journal::dataPath(data, s.id()) && sameState(recover(p, 1000).state, s.doc.state()));
+        fs::remove_all(Journal::nearPath(f));
+        s.close();
+        CHECK(findPending(data).empty());
+    }
+#endif
+    {   // И в папку данных нельзя: сообщение, потом «снова пишется»
+        const fs::path no = dir / "нельзя";
+        writeFile(no, "файл вместо папки");
+        Session s(no, "2.0.0", 1000, l.post());
+        std::vector<Error> got;
+        s.onTrouble = [&](Error e) { got.push_back(e); };
+        while (!s.dirty()) action(s.doc, r);
+        CHECK(l.until([&] { return got.size() == 1; }) && got[0] != Error::None);
+        fs::remove(no);
+        CHECK(l.until([&] { return got.size() == 2; }, 13000) && got.back() == Error::None && findPending(no).size() == 1);
+        s.close();
+    }
+}
+
+// Журнал оборван в любом месте (отключили свет): возвращается одно из прошлых состояний, а не мусор
+static void torn() {
+    const fs::path dir = folder("обрыв");
+    Loop l;
+    Rng r(11);
+    std::vector<State> at;
+    Id id;
+    {
+        Session s(dir / "data", "2.0.0", 1000, l.post());
+        at.push_back(s.doc.state());
+        for (int i = 0; i < 80; ++i) { action(s.doc, r); at.push_back(s.doc.state()); }
+        CHECK(s.drain(5000));
+        id = s.id();
+    }                                                                 // программы не стало, журнал остался
+    {
+        const auto list = findPending(dir / "data");
+        CHECK(list.size() == 1 && list[0].project.empty() && !list[0].otherVersion);
+        Pending p = list.at(0);
+        std::string text;
+        readFile(p.journal, text);
+        p.journal = dir / "cut";
+        std::size_t last = 0;
+        for (int i = 0; i <= 60; ++i) {
+            const std::size_t n = text.size() * std::size_t(i) / 60;
+            std::string t = text.substr(0, n);
+            if (i % 3 == 1 && n > 400) t[n - 100] = char(t[n - 100] ^ 1);
+            writeFile(p.journal, t);
+            const Recovered x = recover(p, 1000);
+            if (n < 300) continue;
+            std::size_t k = 0;
+            while (k < at.size() && !sameState(at[k], x.state)) ++k;
+            CHECK(k < at.size());
+            if (i % 3 != 1) { CHECK(k + 1 >= last); last = k; }
+        }
+        CHECK(sameState(recover(list[0], 1000).state, at.back()));
+        // Восстановили — работа продолжается и снова под защитой
+        Session b(dir / "data", "2.0.0", 1000, l.post());
+        std::string who;
+        CHECK(b.openRecovered(list[0], recover(list[0], 1000), who) == Error::None && b.dirty() && b.id() == id && sameState(b.doc.state(), at.back()));
+        for (int i = 0; i < 20; ++i) action(b.doc, r);
+        CHECK(b.drain(5000));
+        const auto again = findPending(dir / "data");
+        CHECK(again.size() == 1 && sameState(recover(again.at(0), 1000).state, b.doc.state()));
+        discard(dir / "data", again.at(0));
+    }
+    CHECK(findPending(dir / "data").empty());
+}
+
+// ---------------------------------------------------------------- программу убивают
+constexpr int kActions = 100000;
+static int child(const fs::path &dir, unsigned seed) {
+    Loop l;
+    Session s(dir / "data", "2.0.0", 1000, l.post());
+    AppendFile log;
+    if (log.create(dir / "log") != Error::None) return 2;
+    Rng r(seed), t(seed + 99);
+    const fs::path f = dir / "p.lsub";
+    for (int i = 1; i < kActions; ++i) {
+        action(s.doc, r);
+        if (t() % 8 == 0) s.save(s.file().empty() ? f : fs::path(), nullptr);
+        if (t() % 4 == 0) { s.drain(10000); const std::int32_t n = i; log.append({reinterpret_cast<const char *>(&n), 4}); }
+        l.run();
+    }
+    return 0;
+}
+
+static void killOne(const fs::path &self, unsigned seed) {
+    const fs::path dir = folder(("сбой " + std::to_string(seed)).c_str());
+    std::mt19937 rnd(seed);
+    const int ms = 60 + int(rnd() % 500);
+#ifdef _WIN32
+    std::wstring cmd = L"\"" + self.wstring() + L"\" --child \"" + dir.wstring() + L"\" " + std::to_wstring(seed);
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) { CHECK(!"запуск"); return; }
+    Sleep(DWORD(ms));
+    TerminateProcess(pi.hProcess, 9);
+    WaitForSingleObject(pi.hProcess, 10000);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+#else
+    (void)self;
+    const pid_t pid = fork();
+    if (!pid) _exit(child(dir, seed));
+    usleep(useconds_t(ms) * 1000);
+    kill(pid, SIGKILL);
+    waitpid(pid, nullptr, 0);
+#endif
+    std::string log;
+    readFile(dir / "log", log);
+    std::int32_t confirmed = 0;
+    for (std::size_t i = 0; i + 4 <= log.size(); i += 4) std::memcpy(&confirmed, log.data() + i, 4);
+
+    // Что вернётся: журнал, а если его нет — сам файл
+    const auto list = findPending(dir / "data");
+    State got;
+    const fs::path f = dir / "p.lsub";
+    if (!list.empty()) {
+        const Recovered x = recover(list[0], 1000);
+        CHECK(x.error == Error::None);
+        got = x.state;
+    } else if (fs::exists(f)) {
+        const Loaded x = loadProject(f);
+        CHECK(x.error == Error::None);
+        got = x.state;
+    }
+    // То же самое без сбоя: совпасть должно с состоянием не раньше последнего подтверждённого действия
+    Document d;
+    Rng r(seed);
+    bool found = confirmed == 0 && sameState(d.state(), got);
+    int i = 1;
+    for (; i <= confirmed + 400 && !found; ++i) { action(d, r); if (i >= confirmed && d.state().id() == got.id() && sameState(d.state(), got)) found = true; }
+    if (!found) std::printf("  сбой %u: подтверждено %d, журналов %zu, файл %d\n", seed, confirmed, list.size(), int(fs::exists(f)));
+    CHECK(found);
+}
+
+static void speed() {
+    const fs::path dir = folder("скорость"), f = dir / "big.lsub";
+    Rng r(5);
+    Project p;
+    for (int i = 0; i < 10000; ++i) { Clip c; c.id = randomId(r); c.track = {0, 7}; c.start = i * kFlicks; c.length = kFlicks; p.put(c); }
+    for (int i = 0; i < 20000; ++i) { Cue c; c.id = randomId(r); c.track = {0, 8}; c.text = "Реплика номер " + std::to_string(i) + ": обычная длинная фраза из ролика"; c.style.set("size", 48); p.put(c); }
+    Loop l;
+    Session s(dir / "data", "2.0.0", 1000, l.post());
+    s.doc.commit(p, "Импорт", 1);
+    for (int i = 0; i < 1000; ++i) { Cue c = *pick<Cue>(i % 100 ? s.doc.project() : p, r); c.text += "."; Project q = s.doc.project(); q.put(c); s.doc.commit(q, "Текст", i); }
+    CHECK(s.doc.state().steps.size() == 1000);
+    const Id id = pick<Cue>(p, r)->id;
+    auto t = tick();
+    for (int i = 0; i < 100; ++i) { Project q = s.doc.project(); Cue c = *q.get<Cue>(id); c.text += "!"; q.put(c); s.doc.commit(q, "Текст", i); }
+    const double edit = since(t) / 100;
+    t = tick();
+    for (int i = 0; i < 100; ++i) s.doc.undo();
+    const double undo = since(t) / 100;
+    for (int i = 0; i < 100; ++i) s.doc.redo();
+    CHECK(save(l, s, f) == Error::None);
+    { Cue c = *s.doc.project().get<Cue>(id); c.text = "новое"; Project q = s.doc.project(); q.put(c); s.doc.commit(q, "Текст", 1); }
+    bool done = false;
+    t = tick();
+    s.save({}, [&](Error) { done = true; });
+    const double press = since(t);
+    l.until([&] { return done; });
+    const double write = since(t);
+    t = tick();
+    const Loaded x = loadProject(f);
+    const double open = since(t);
+    CHECK(sameState(x.state, s.doc.state()));
+    std::printf("Большой проект (10 000 клипов, 20 000 реплик, 1000 шагов, %.1f МБ):\n  правка %.2f мс, отмена %.2f мс, Ctrl+S держит окно %.2f мс, запись в фоне %.0f мс, чтение %.0f мс\n",
+                double(fs::file_size(f)) / 1e6, edit, undo, press, write, open);
+#ifdef NDEBUG
+    CHECK(edit < 4 && undo < 2 && press < 8 && open < 1500);
+#endif
+    s.close();
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    int n = 0;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (n == 4 && std::wstring(w[1]) == L"--child") return child(w[2], unsigned(std::wcstoul(w[3], nullptr, 10)));
+    const fs::path self = w[0];
+    const auto pid = GetCurrentProcessId();
+
+
+#else
+    const fs::path self = argv[0];
+    const auto pid = getpid();
+
+#endif
+    root = fs::temp_directory_path() / ("lassubbik-test-" + std::to_string(pid));
+    fs::create_directories(root);
+    // Замеры — отдельно, остальное одновременно
+    const bool only = argc == 2 && !std::strcmp(argv[1], "--speed");
+    if (!only) {
+        std::vector<std::thread> t;
+        std::atomic<unsigned> seed = 1;
+        for (void (*f)() : {json, history, file, session, torn}) t.emplace_back(f);
+        for (int i = 0; i < 4; ++i) t.emplace_back([&] { for (unsigned s; (s = seed++) <= 60;) killOne(self, s); });
+        for (auto &x : t) x.join();
+    }
+    speed();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    std::printf("Проект: проверок %d, не прошло %d\n", int(total), int(failed));
+    return failed ? 1 : 0;
+}

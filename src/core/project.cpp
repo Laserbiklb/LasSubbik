@@ -1,0 +1,178 @@
+#include "project.h"
+#include <algorithm>
+#include <charconv>
+#include <random>
+
+namespace core {
+
+std::string Id::text() const {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string s(32, '0');
+    for (int i = 0; i < 16; ++i) { s[std::size_t(15 - i)] = hex[a >> (i * 4) & 15]; s[std::size_t(31 - i)] = hex[b >> (i * 4) & 15]; }
+    return s;
+}
+
+Id Id::parse(std::string_view s) {
+    Id r;
+    if (s.size() != 32) return {};
+    const char *p = s.data();
+    if (std::from_chars(p, p + 16, r.a, 16).ptr != p + 16 || std::from_chars(p + 16, p + 32, r.b, 16).ptr != p + 32) return {};
+    return r;
+}
+
+Id Id::make() {
+    thread_local std::mt19937_64 g = [] {
+        std::random_device d;
+        std::seed_seq s{d(), d(), d(), d(), d(), d(), d(), d()};
+        return std::mt19937_64(s);
+    }();
+    // Вид UUID версии 4
+    return {(g() & ~0xF000ull) | 0x4000ull, (g() & ~(3ull << 62)) | (2ull << 62)};
+}
+
+void Fields::operator()(const char *n, std::string &v) { if (m_out) m_out->set(n, v); else if (const Json &j = (*m_in)[n]; j.isString()) v = j.toString(); }
+void Fields::operator()(const char *n, std::int64_t &v) { if (m_out) m_out->set(n, v); else v = (*m_in)[n].toInt(v); }
+void Fields::operator()(const char *n, int &v) { if (m_out) m_out->set(n, v); else v = int(std::clamp<std::int64_t>((*m_in)[n].toInt(v), INT32_MIN, INT32_MAX)); }
+void Fields::operator()(const char *n, double &v) { if (m_out) m_out->set(n, v); else v = (*m_in)[n].toDouble(v); }
+void Fields::operator()(const char *n, bool &v) { if (m_out) m_out->set(n, v); else v = (*m_in)[n].toBool(v); }
+void Fields::operator()(const char *n, Id &v) { if (m_out) { if (v) m_out->set(n, v.text()); } else v = Id::parse((*m_in)[n].toString()); }
+void Fields::operator()(const char *n, Json &v) { if (m_out) { if (!v.isNull()) m_out->set(n, v); } else v = (*m_in)[n]; }
+
+namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
+const char *kindName(Kind k) { return kNames[int(k)]; }
+bool kindFromName(std::string_view s, Kind &k) {
+    for (int i = 0; i < kKinds; ++i) if (s == kNames[i]) { k = Kind(i); return true; }
+    return false;
+}
+
+Json Object::json() const {
+    Json j{Json::Object()};
+    Fields f(j);
+    f("id", const_cast<Id &>(id));
+    const_cast<Object *>(this)->fields(f);  // при записи поля только читаются
+    return j;
+}
+
+ObjectPtr readObject(Kind k, const Json &j) {
+    std::shared_ptr<Object> o;
+    switch (k) {
+    case Kind::Settings: o = std::make_shared<ProjectSettings>(); break;
+    case Kind::Media: o = std::make_shared<Media>(); break;
+    case Kind::Track: o = std::make_shared<Track>(); break;
+    case Kind::Clip: o = std::make_shared<Clip>(); break;
+    case Kind::Cue: o = std::make_shared<Cue>(); break;
+    case Kind::Mask: o = std::make_shared<Mask>(); break;
+    case Kind::Marker: o = std::make_shared<Marker>(); break;
+    }
+    Fields f(j);
+    f("id", o->id);
+    if (!o->id) return nullptr;
+    o->fields(f);
+    return o;
+}
+
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); }
+void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
+void Track::fields(Fields &f) {
+    f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
+    f("visible", visible); f("locked", locked); f("muted", muted);
+}
+void Clip::fields(Fields &f) {
+    f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
+    f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume);
+}
+void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); }
+void Mask::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("shape", shape); f("fill", fill); }
+void Marker::fields(Fields &f) { f("time", time); f("name", name); f("color", color); }
+
+// ---------------------------------------------------------------- Table
+
+namespace {
+std::size_t bucketOf(const Id &id) { return std::size_t(id.a >> 56); }
+template <class B> auto lower(B &b, const Id &id) { return std::lower_bound(b.begin(), b.end(), id, [](const ObjectPtr &o, const Id &i) { return o->id < i; }); }
+}  // namespace
+
+ObjectPtr Table::find(const Id &id) const {
+    if (!m_root) return nullptr;
+    const auto &b = (*m_root)[bucketOf(id)];
+    if (!b) return nullptr;
+    const auto it = lower(*b, id);
+    return it != b->end() && (*it)->id == id ? *it : nullptr;
+}
+
+void Table::put(ObjectPtr o) {
+    auto root = m_root ? std::make_shared<Root>(*m_root) : std::make_shared<Root>();
+    auto &slot = (*root)[bucketOf(o->id)];
+    auto b = slot ? std::make_shared<Bucket>(*slot) : std::make_shared<Bucket>();
+    const auto it = lower(*b, o->id);
+    if (it != b->end() && (*it)->id == o->id) *it = std::move(o);
+    else { b->insert(it, std::move(o)); ++m_size; }
+    slot = std::move(b);
+    m_root = std::move(root);
+}
+
+bool Table::erase(const Id &id) {
+    if (!find(id)) return false;
+    auto root = std::make_shared<Root>(*m_root);
+    auto &slot = (*root)[bucketOf(id)];
+    auto b = std::make_shared<Bucket>(*slot);
+    b->erase(lower(*b, id));
+    if (b->empty()) slot = nullptr;
+    else slot = std::move(b);
+    m_root = std::move(root);
+    --m_size;
+    return true;
+}
+
+void Table::each(const std::function<void(const ObjectPtr &)> &f) const {
+    if (!m_root) return;
+    for (const auto &b : *m_root) if (b) for (const ObjectPtr &o : *b) f(o);
+}
+
+void Table::diff(const Table &from, const Table &to, const std::function<void(const ObjectPtr &, const ObjectPtr &)> &f) {
+    if (from.m_root == to.m_root) return;
+    static const Bucket none;
+    for (std::size_t i = 0; i < 256; ++i) {
+        const Bucket *a = from.m_root && (*from.m_root)[i] ? (*from.m_root)[i].get() : &none;
+        const Bucket *b = to.m_root && (*to.m_root)[i] ? (*to.m_root)[i].get() : &none;
+        if (a == b) continue;
+        auto x = a->begin(), y = b->begin();
+        while (x != a->end() || y != b->end()) {
+            if (y == b->end() || (x != a->end() && (*x)->id < (*y)->id)) f(*x++, nullptr);
+            else if (x == a->end() || (*y)->id < (*x)->id) f(nullptr, *y++);
+            else { if (*x != *y) f(*x, *y); ++x; ++y; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Project
+
+Project::Project() { put(ProjectSettings()); }
+
+bool Project::hasContent() const {
+    for (int i = 0; i < kKinds; ++i) if (Kind(i) != Kind::Settings && m_tables[std::size_t(i)].size()) return true;
+    return false;
+}
+
+std::vector<Change> diff(const Project &from, const Project &to) {
+    std::vector<Change> r;
+    for (int i = 0; i < kKinds; ++i)
+        Table::diff(from.table(Kind(i)), to.table(Kind(i)), [&](const ObjectPtr &a, const ObjectPtr &b) {
+            // Записали то же самое — это не правка
+            if (a && b && a->json().dump() == b->json().dump()) return;
+            r.push_back({Kind(i), a, b});
+        });
+    return r;
+}
+
+void apply(Project &p, const std::vector<Change> &c, bool back) {
+    for (const Change &x : c) {
+        const ObjectPtr &to = back ? x.before : x.after;
+        if (to) p.putObject(to);
+        else p.eraseObject(x.kind, (back ? x.after : x.before)->id);
+    }
+}
+
+bool same(const Project &a, const Project &b) { return diff(a, b).empty(); }
+
+}  // namespace core

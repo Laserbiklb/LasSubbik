@@ -1,0 +1,163 @@
+#pragma once
+// Данные проекта. Проект — неизменяемая версия: копия стоит как копия нескольких указателей,
+// поэтому просмотр, рендер и сохранение берут себе версию и читают её без замков.
+#include "json.h"
+#include <array>
+#include <compare>
+#include <functional>
+#include <memory>
+
+namespace core {
+
+// Время — целое число «фликов»
+inline constexpr std::int64_t kFlicks = 705'600'000;
+
+struct Id {
+    std::uint64_t a = 0, b = 0;
+    auto operator<=>(const Id &) const = default;
+    explicit operator bool() const { return a || b; }
+    std::string text() const;                 // 32 знака
+    static Id parse(std::string_view s);      // не разобрано — пустой
+    static Id make();                         // новый постоянный номер
+};
+
+// Поля объекта: одно описание и для записи, и для чтения. Нет поля в файле — остаётся обычное значение,
+// поэтому новые поля добавляются без переделки старых проектов.
+class Fields {
+public:
+    explicit Fields(Json &out) : m_out(&out) {}
+    explicit Fields(const Json &in) : m_in(&in) {}
+    void operator()(const char *name, std::string &v);
+    void operator()(const char *name, std::int64_t &v);
+    void operator()(const char *name, int &v);
+    void operator()(const char *name, double &v);
+    void operator()(const char *name, bool &v);
+    void operator()(const char *name, Id &v);
+    void operator()(const char *name, Json &v);
+
+private:
+    Json *m_out = nullptr;
+    const Json *m_in = nullptr;
+};
+
+enum class Kind { Settings, Media, Track, Clip, Cue, Mask, Marker };
+inline constexpr int kKinds = 7;
+const char *kindName(Kind k);                 // имя таблицы в файле
+bool kindFromName(std::string_view s, Kind &k);
+
+struct Object {
+    Id id;
+    virtual ~Object() = default;
+    virtual Kind kind() const = 0;
+    virtual void fields(Fields &f) = 0;
+    Json json() const;
+};
+using ObjectPtr = std::shared_ptr<const Object>;
+ObjectPtr readObject(Kind k, const Json &j);  // пусто — запись испорчена
+
+// Настройки проекта: один объект с постоянным номером
+struct ProjectSettings : Object {
+    static constexpr Kind kKind = Kind::Settings;
+    static constexpr Id kId{0, 1};
+    int width = 1920, height = 1080;
+    std::int64_t fpsNum = 30, fpsDen = 1;
+    ProjectSettings() { id = kId; }
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Media : Object {  // файл: видео, звук, картинка
+    static constexpr Kind kKind = Kind::Media;
+    int type = 0;                             // 0 видео, 1 звук, 2 картинка, 3 .cube
+    std::string path, relative, print;        // print — короткий отпечаток
+    std::int64_t size = 0, duration = 0;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Track : Object {
+    static constexpr Kind kKind = Kind::Track;
+    int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски
+    std::string name;
+    double order = 0, volume = 1;
+    int height = 0;                           // 0 — обычная
+    bool visible = true, locked = false, muted = false;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Clip : Object {
+    static constexpr Kind kKind = Kind::Clip;
+    Id track, media, link;                    // link — общий номер сцепленных клипов
+    std::int64_t start = 0, length = 0, in = 0;
+    std::int64_t speedNum = 1, speedDen = 1;
+    bool reversed = false;
+    double volume = 1;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Cue : Object {  // реплика
+    static constexpr Kind kKind = Kind::Cue;
+    Id track;
+    std::int64_t start = 0, end = 0;
+    std::string text, original, speaker;
+    Json style;                               // только своё, остальное — от общего вида
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Mask : Object {
+    static constexpr Kind kKind = Kind::Mask;
+    Id track;
+    std::int64_t start = 0, end = 0;
+    Json shape, fill;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Marker : Object {
+    static constexpr Kind kKind = Kind::Marker;
+    std::int64_t time = 0;
+    std::string name;
+    int color = 0;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+
+// Объекты одного вида. Правка копирует только одну корзинку из 256.
+class Table {
+public:
+    ObjectPtr find(const Id &id) const;
+    void put(ObjectPtr o);
+    bool erase(const Id &id);
+    std::size_t size() const { return m_size; }
+    void each(const std::function<void(const ObjectPtr &)> &f) const;
+    // Чем вторая версия отличается от первой; одинаковые корзинки пропускаются сразу
+    static void diff(const Table &from, const Table &to, const std::function<void(const ObjectPtr &, const ObjectPtr &)> &f);
+
+private:
+    using Bucket = std::vector<ObjectPtr>;    // по порядку номеров
+    using Root = std::array<std::shared_ptr<const Bucket>, 256>;
+    std::shared_ptr<const Root> m_root;
+    std::size_t m_size = 0;
+};
+
+class Project {
+public:
+    Project();                                // пустой, с обычными настройками
+    const Table &table(Kind k) const { return m_tables[int(k)]; }
+    template <class T> std::shared_ptr<const T> get(const Id &id) const { return std::static_pointer_cast<const T>(table(T::kKind).find(id)); }
+    template <class T, class F> void each(F f) const { table(T::kKind).each([&](const ObjectPtr &o) { f(static_cast<const T &>(*o)); }); }
+    std::shared_ptr<const ProjectSettings> settings() const { return get<ProjectSettings>(ProjectSettings::kId); }
+
+    template <class T> void put(T v) { putObject(std::make_shared<const T>(std::move(v))); }
+    template <class T> void erase(const Id &id) { m_tables[int(T::kKind)].erase(id); }
+    void putObject(ObjectPtr o) { const int k = int(o->kind()); m_tables[k].put(std::move(o)); }
+    void eraseObject(Kind k, const Id &id) { m_tables[int(k)].erase(id); }
+    bool hasContent() const;                  // есть что-нибудь, кроме настроек
+
+private:
+    std::array<Table, kKinds> m_tables;
+};
+
+struct Change { Kind kind; ObjectPtr before, after; };
+std::vector<Change> diff(const Project &from, const Project &to);
+void apply(Project &p, const std::vector<Change> &c, bool back);
+bool same(const Project &a, const Project &b);  // по содержанию
+
+}  // namespace core
