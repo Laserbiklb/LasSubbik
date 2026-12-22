@@ -1,6 +1,8 @@
 #include "mainwindow.h"
+#include "app.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QFileInfo>
 #include <QMimeData>
@@ -12,6 +14,7 @@
 #include <QWindow>
 #include <cmath>
 #include <dwmapi.h>
+#include <shellapi.h>
 
 using namespace theme;
 
@@ -186,7 +189,7 @@ void PanelWindow::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QC
 
 // ---------------------------------------------------------------- MainWindow: устройство
 
-MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString &folder) : FrameWindow(nullptr, core::kTop), m_engine(engine), m_settings(settings) {
+MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString &folder) : FrameWindow(nullptr, core::kTop), m_engine(engine), m_settings(settings), m_reports(folder), m_data(folder) {
     setWindowTitle(tx("app.name"));
     m_messages = new Messages(this);
     makeCommands();
@@ -256,7 +259,8 @@ void MainWindow::makeCommands() {
     c.add("render", tx("menu.render"), {"Ctrl+M"});
     c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
     c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(); });
-    c.add("settings", tx("menu.settings"));
+    // Пока из разделов программы готова только «Помощь» — она и открывается
+    c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); m_settingsWindow->showHelp(true); });
     c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
     Command &undo = c.add("undo", tx("menu.undo"), {"Ctrl+Z"}, [this] { m_workspace->undo(); });
     undo.enabled = [this] { return m_workspace->session().doc.canUndo(); };
@@ -299,8 +303,8 @@ void MainWindow::makeCommands() {
     c.add("news", tx("help.news"));
     c.add("update", tx("help.update"));
     c.add("gpu.check", tx("help.gpu"));
-    c.add("computer", tx("help.computer"));
-    c.add("report", tx("help.report"));
+    c.add("computer", tx("help.computer"), {}, [this] { openComputer(); });
+    c.add("report", tx("help.report"), {}, [this] { openReport(); });
     c.add("about", tx("help.about"));
     // Без пунктов в меню
     c.add("play", tx("play.play"), {"Space"});
@@ -844,8 +848,18 @@ void MainWindow::makeWorkspace(const QString &folder) {
         savePlaces();
         m_settings.save();
         m_quit = true;
+        if (auto *a = dynamic_cast<App *>(qApp)) a->windowsEnds();
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
+    m_workspace->onReport = [this](Dialog *) { openReport(); };
+    showFolder = [](const QString &f) { QDir().mkpath(f); ShellExecuteW(nullptr, L"open", QDir::toNativeSeparators(f).toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+    // Отчёты, которые ждут интернета
+    m_resend.setInterval(60000);
+    const auto resend = [this] { m_reports.flush([this](int sent) { if (sent) m_messages->show(core::MessageKind::Done, tx("report.sent")); }); };
+    connect(&m_resend, &QTimer::timeout, this, resend);
+    m_resend.start();
+    QTimer::singleShot(3000, this, resend);
+    report::background(this, [data = m_data] { report::sweep(data); }, [] {});
     setAcceptDrops(true);
     showStart();
     projectChanged();
@@ -879,6 +893,10 @@ void MainWindow::setEditing(bool on) {
 
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
+    if (GuardBlock *b = guardBlock()) {
+        putText(b->project, w.session().file().wstring());
+        putText(b->id, w.hasProject() ? w.session().id().text() : std::string());
+    }
     if (w.hasProject()) setEditing(true);
     m_project->setText(w.name());
     setWindowTitle(w.hasProject() ? w.name() + QStringLiteral(" — ") + tx("app.name") : tx("app.name"));
@@ -921,8 +939,50 @@ void MainWindow::toggleHistory() {
 void MainWindow::openSettings() {
     if (m_settingsWindow) return;
     m_settingsWindow = new SettingsWindow(this, *m_workspace);
+    m_settingsWindow->help()->onReport = [this] { openReport(); };
+    m_settingsWindow->help()->onComputer = [this] { openComputer(); };
+    m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
     const QSize b = m_settingsWindow->body().size();
     m_settingsWindow->openAt({(width() - b.width()) / 2, qMax(0, (height() - b.height()) / 2)}, false, true);
+}
+
+void MainWindow::openComputer() {
+    if (m_computerWindow) return;
+    m_computerWindow = new ComputerWindow(this, QString::fromStdWString(m_engine.adapterName()), m_data);
+    m_computerWindow->open();
+}
+
+void MainWindow::openReport() {
+    if (m_reportWindow) return;
+    core::CrashWhere w;
+    w.kind = "help";
+    w.app = LAS_VERSION;
+    w.action = currentAction();
+    w.display = QString::fromStdWString(m_engine.adapterName()).toStdString();
+    w.time = core::nowMs();
+    w.data = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString());
+    w.settings = core::fs::path(QDir::toNativeSeparators(m_settings.path()).toStdWString());
+    m_settings.save();
+    // Проект — как на экране, вместе с несохранённым; снимок данных бесплатный, пишется в фоне
+    std::function<void(const core::fs::path &)> project;
+    if (m_workspace->hasProject()) {
+        core::Meta m;
+        m.project = m_workspace->session().id();
+        m.mark = core::Id::make();
+        m.app = LAS_VERSION;
+        project = [m, state = m_workspace->session().doc.state(), name = m_workspace->name()](const core::fs::path &dir) {
+            core::writeProject(dir / (name + QStringLiteral(".lsub")).toStdWString(), state, m);
+        };
+    }
+    const QString folder = QDir::fromNativeSeparators(QString::fromStdWString(core::reportsFolder(w.data).wstring())) + QStringLiteral("/manual-%1").arg(w.time);
+    m_reportWindow = new ReportWindow(this, ReportWindow::Help, folder, m_reports, [w, folder, project] {
+        if (core::Log *l = core::theLog()) l->drain(1000);
+        report::makeCase(w, folder, project);
+    });
+    m_reportWindow->onResult = [this](ReportSender::Result r, const QString &, std::function<void()>) {
+        m_messages->show(r == ReportSender::Sent ? core::MessageKind::Done : core::MessageKind::Info, r == ReportSender::Sent ? tx("report.sent") : tx("report.later"));
+    };
+    m_reportWindow->open();
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e) {

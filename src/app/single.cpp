@@ -1,6 +1,8 @@
 #include "single.h"
 #include <QCoreApplication>
 
+QString instanceName(const QString &folder) { return QStringLiteral("LasSubbik2.") + QString::number(qHash(folder.toLower(), 0), 16); }
+
 SingleInstance::SingleInstance(const QString &name) : m_name(name.toStdWString()) {
     m_mutex = CreateMutexW(nullptr, FALSE, (L"Local\\" + m_name).c_str());
     // Мьютекс занят копией с другими правами — тоже «уже запущена»

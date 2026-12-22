@@ -1,5 +1,6 @@
 #include "files.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #ifdef _WIN32
@@ -13,6 +14,10 @@
 
 namespace core {
 
+static std::atomic<std::uint32_t> g_last{0};
+std::uint32_t lastSystemError() { return g_last; }
+void clearSystemError() { g_last = 0; }
+
 std::string toUtf8(const fs::path &p) { const auto s = p.u8string(); return {reinterpret_cast<const char *>(s.data()), s.size()}; }
 fs::path fromUtf8(std::string_view s) { return fs::path(std::u8string_view(reinterpret_cast<const char8_t *>(s.data()), s.size())); }
 std::int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
@@ -21,7 +26,9 @@ std::int64_t nowMs() { return std::chrono::duration_cast<std::chrono::millisecon
 namespace {
 HANDLE handle(std::intptr_t h) { return reinterpret_cast<HANDLE>(h); }
 Error last() {
-    switch (GetLastError()) {
+    const DWORD code = GetLastError();
+    if (code) g_last = code;
+    switch (code) {
     case ERROR_SUCCESS: return Error::None;
     case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: case ERROR_NOT_READY: return Error::NotFound;
     case ERROR_SHARING_VIOLATION: case ERROR_LOCK_VIOLATION: return Error::Busy;
@@ -36,6 +43,13 @@ std::string narrow(const wchar_t *w) { return toUtf8(fs::path(w)); }
 Error AppendFile::create(const fs::path &p) {
     close();
     const HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return last();
+    m_h = reinterpret_cast<std::intptr_t>(h);
+    return Error::None;
+}
+Error AppendFile::openEnd(const fs::path &p) {
+    close();
+    const HANDLE h = CreateFileW(p.c_str(), FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return last();
     m_h = reinterpret_cast<std::intptr_t>(h);
     return Error::None;
@@ -110,6 +124,7 @@ Error last() {
 }
 }  // namespace
 Error AppendFile::create(const fs::path &p) { close(); m_h = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644); return m_h < 0 ? last() : Error::None; }
+Error AppendFile::openEnd(const fs::path &p) { close(); m_h = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644); return m_h < 0 ? last() : Error::None; }
 Error AppendFile::append(std::string_view d) {
     while (!d.empty()) { const auto n = ::write(int(m_h), d.data(), d.size()); if (n < 0) return last(); d.remove_prefix(std::size_t(n)); }
     return Error::None;

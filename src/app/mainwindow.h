@@ -4,6 +4,7 @@
 #include "frame.h"
 #include "historywindow.h"
 #include "layout.h"
+#include "reportwindow.h"
 #include "settings.h"
 #include "settingswindow.h"
 #include "startscreen.h"
@@ -60,6 +61,12 @@ public:
     SettingsWindow *settingsWindow() const { return m_settingsWindow; }
     void toggleHistory();
     void openSettings();
+    void openReport();                        // «Отчёт о неполадке»
+    void openComputer();
+    ReportWindow *reportWindow() const { return m_reportWindow; }
+    ComputerWindow *computerWindow() const { return m_computerWindow; }
+    ReportSender &reports() { return m_reports; }
+    std::function<void(const QString &)> showFolder;  // папка журнала в проводнике
     Button *undoButton() const { return m_undo; }
     Button *redoButton() const { return m_redo; }
     QString projectText() const { return m_project->text(); }
@@ -139,6 +146,11 @@ private:
     Settings &m_settings;
     Commands m_commands;
     KeyFilter m_keys{m_commands};
+    ReportSender m_reports;
+    const QString m_data;
+    QTimer m_resend;
+    QPointer<ReportWindow> m_reportWindow;
+    QPointer<ComputerWindow> m_computerWindow;
     Messages *m_messages;
     HintBar *m_hint;
     std::array<Button *, 4> m_menuButtons{};

@@ -48,12 +48,12 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w) : Dialog(owner, tx(
         l->setGeometry(o.x() + 12 + 10, o.y() + y + top, kNav - 22, 16);
         y += top + 16 + 5 + 2;
     };
-    auto row = [&](const char *icon, const QString &t, bool ready = false) {
+    auto row = [&](const char *icon, const QString &t, bool ready = false) -> Control * {
         auto *r = new NavRow(QString::fromLatin1(icon), t, this);
         r->setGeometry(o.x() + 12, o.y() + y, kNav - 12, 32);
-        if (ready) r->setChecked(true);
-        else r->setNotReady();
+        if (!ready) r->setNotReady();
         y += 34;
+        return r;
     };
     group(tx("settings.program"), 2);
     row("sliders", tx("settings.general"));
@@ -67,9 +67,14 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w) : Dialog(owner, tx(
     row("chip", tx("settings.models"));
     row("disk", tx("settings.disk"));
     group(tx("settings.project"), 16);
-    row("frame", tx("settings.frame"), true);
+    m_frameRow = row("frame", tx("settings.frame"), true);
+    m_frameRow->setChecked(true);
     y = kH - 14 - 32;
-    row("help", tx("settings.help"));
+    m_helpRow = row("help", tx("settings.help"), true);
+    m_help = new HelpPage(this);
+    m_help->setGeometry(o.x() + kLeft, o.y() + kHeader, kW - kLeft - kRight, kH - kHeader);
+    m_help->hide();
+    connect(m_helpRow, &QAbstractButton::toggled, this, [this](bool on) { m_help->setVisible(on); arrange(); });
 
     m_file = new Label({}, 12.5, 400, kGray, this);
     m_file->setElide(true);
@@ -118,6 +123,8 @@ void SettingsWindow::refresh() {
     arrange();
 }
 
+void SettingsWindow::showHelp(bool on) { (on ? m_helpRow : m_frameRow)->setChecked(true); }
+
 void SettingsWindow::arrange() {
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);
     const int w = kW - kLeft - kRight, own = m_custom ? 36 : 0;
@@ -125,8 +132,10 @@ void SettingsWindow::arrange() {
     m_size->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 8, 170, 28);
     m_w->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 44, 75, 28);
     m_h->setGeometry(o.x() + w - 14 - 75, o.y() + 30 + 44, 75, 28);
-    m_w->setVisible(m_custom);
-    m_h->setVisible(m_custom);
+    const bool frame = !m_helpRow->isChecked();
+    for (QWidget *x : std::initializer_list<QWidget *>{m_file, m_size, m_fps, m_note}) x->setVisible(frame);
+    m_w->setVisible(frame && m_custom);
+    m_h->setVisible(frame && m_custom);
     m_fps->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 45 + own + 8, 170, 28);
     m_note->setGeometry(o.x(), o.y() + 30 + 89 + own + 16, w, 18);
     update();
@@ -134,6 +143,7 @@ void SettingsWindow::arrange() {
 
 void SettingsWindow::paintEvent(QPaintEvent *e) {
     Dialog::paintEvent(e);
+    if (m_helpRow->isChecked()) return;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);

@@ -50,6 +50,7 @@ public:
     void setPadding(int left, int right) { m_padL = left; m_padR = right; updateGeometry(); }
     void setFontSize(qreal px, int weight) { m_px = px; m_weight = weight; updateGeometry(); }
     void setGap(int g) { m_gap = g; }
+    void setIconRight() { m_iconRight = true; }       // значок после текста
     void setRadius(int r) { m_radius = r; }
     // Меню забирает мышь себе, и кнопка не узнаёт, что мышь ушла, — проверяем сами
     void setOpen(bool on) { m_open = on; checkHover(); }  // открыто меню этой кнопки
@@ -64,7 +65,7 @@ private:
     qreal m_iconSize = 16, m_px = 13;
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_fill;
-    bool m_left = true, m_right = true, m_open = false, m_nHover = false, m_nDown = false;
+    bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_nHover = false, m_nDown = false;
 };
 
 class Switch : public Control {

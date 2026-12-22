@@ -5,6 +5,8 @@
 #include <functional>
 #include <windows.h>
 
+QString instanceName(const QString &folder);
+
 class SingleInstance : public QAbstractNativeEventFilter {
 public:
     explicit SingleInstance(const QString &name);

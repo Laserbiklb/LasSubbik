@@ -176,8 +176,8 @@ void Button::paintEvent(QPaintEvent *) {
         // Содержимое по центру, а у ссылки — слева
         const qreal iw = m_icon.isEmpty() ? 0 : m_iconSize + m_gap;
         qreal x = m_kind == Link ? m_padL : m_padL + (width() - m_padL - m_padR - tw - iw) / 2;
-        if (iw > 0) drawIcon(p, m_icon, {x, (height() - m_iconSize) / 2, m_iconSize, m_iconSize}, fg);
-        x += iw;
+        if (iw > 0) drawIcon(p, m_icon, {m_iconRight ? x + tw + m_gap : x, (height() - m_iconSize) / 2, m_iconSize, m_iconSize}, fg);
+        if (!m_iconRight) x += iw;
         theme::text(p, {x, 0, tw + 1, qreal(height())}, Qt::AlignLeft | Qt::AlignVCenter, text(), f, fg);
         if (m_kind == Link && h) {
             const qreal y = std::round(height() / 2. + m_px * .5) - .5;
@@ -586,7 +586,8 @@ void Label::setWrap(qreal lineHeight) {
 }
 
 qreal Label::layoutText(QTextLayout &l, int width) const {
-    l.setText(m_text);
+    // Новая строка в QTextLayout — свой знак
+    l.setText(QString(m_text).replace(u'\n', QChar::LineSeparator));
     l.setFont(m_font);
     QTextOption o(m_align & Qt::AlignHCenter ? Qt::AlignHCenter : Qt::AlignLeft);
     o.setWrapMode(QTextOption::WordWrap);

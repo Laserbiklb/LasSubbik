@@ -1,4 +1,5 @@
 #include "commands.h"
+#include "app.h"
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QTextEdit>
@@ -37,6 +38,7 @@ bool Commands::trigger(const QString &id) {
     const Command *c = get(id);
     if (!c || !c->run || !enabled(*c)) return false;
     const auto run = c->run;
+    noteAction(id);
     run();
     return true;
 }

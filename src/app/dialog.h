@@ -12,6 +12,7 @@ public:
     static constexpr int kHeader = 46;
     Dialog(QWidget *owner, const QString &title, int width);
     QRect body() const { return rect().adjusted(kMargin, kMargin, -kMargin, -kMargin); }
+    void setBodyWidth(int w);
     void setBodyHeight(int h) { resize(width(), h + 2 * kMargin); }
     // Место левого верхнего угла внутри окна программы
     void openAt(const QPoint &inOwner, bool dark, bool modal);
@@ -42,21 +43,30 @@ private:
 class Question : public Dialog {
 public:
     struct Answer { QString text; std::function<void(bool checked)> run; };  // без run — «Отмена»
-    Question(QWidget *owner, const QString &title, const QString &text, const QList<Answer> &answers, const QString &check = {});
+    // Ошибка (лист WinError): «Подробнее» с исходным текстом и кнопка слева; от неё окошко не закрывается
+    struct Extra { QString details; Answer left; };
+    Question(QWidget *owner, const QString &title, const QString &text, const QList<Answer> &answers, const QString &check = {}, const Extra &extra = {});
     void ask();                               // показать посередине окна программы, остальное затемнить
     bool checked() const { return m_check && m_check->isChecked(); }
     QList<Button *> buttons() const { return m_buttons; }
+    Button *leftButton() const { return m_leftButton; }
+    Button *moreButton() const { return m_more; }
+    Button *copyButton() const { return m_copy; }
     CheckBox *check() const { return m_check; }
     QString text() const { return m_text->text(); }
     std::function<void()> onCancel;
 
 protected:
     void keyPressEvent(QKeyEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
 
 private:
     void answer(int i);
+    void arrange();
     Label *m_text;
     CheckBox *m_check = nullptr;
+    Button *m_more = nullptr, *m_copy = nullptr, *m_leftButton = nullptr;
+    Label *m_details = nullptr;
     QList<Button *> m_buttons;
     QList<Answer> m_answers;
 };

@@ -218,7 +218,7 @@ static void menus(MainWindow &w) {
         for (const Command &d : w.commands().all())
             for (const core::Key &k : d.keys) CHECK(&d == &c || !c.keys.contains(k));  // одна клавиша — одно действие
     }
-    CHECK(ready == 16);
+    CHECK(ready == 19);
     key(w.hwnd(), VK_F10);
     CHECK(w.openedMenu() && w.openedMenu()->isVisible());
     if (w.openedMenu()) {
@@ -863,9 +863,7 @@ static void projects() {
     }
 }
 
-static int inside(int argc, char **argv) {
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
-    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { std::printf("Qt: %s\n", qPrintable(m)); });
+void showCrashes() {
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS *e) -> LONG {
         const HANDLE me = GetCurrentProcess();
         SymInitialize(me, nullptr, TRUE);
@@ -886,6 +884,12 @@ static int inside(int argc, char **argv) {
         }
         return EXCEPTION_EXECUTE_HANDLER;
     });
+}
+
+static int inside(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { std::printf("Qt: %s\n", qPrintable(m)); });
+    showCrashes();
     QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
     QApplication app(argc, argv);
     if (argc > 2) { shots = QString::fromLocal8Bit(argv[2]); QDir().mkpath(shots); }
@@ -970,18 +974,21 @@ static int inside(int argc, char **argv) {
 }
 
 
+int reportsPart(int argc, char **argv);       // report_window_tests.cpp
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
     if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
-    // Свой рабочий стол: окна настоящие, но на экране их не видно. Две части идут одновременно, каждая на своём.
+    // Свой рабочий стол: окна настоящие, но на экране их не видно. Три части идут одновременно, каждая на своём.
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects"};
-    HANDLE run[2]{};
-    HDESK desks[2]{};
+    const char *const parts[] = {"--inside", "--projects", "--reports"};
+    HANDLE run[3]{};
+    HDESK desks[3]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);
         desks[i] = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -1000,8 +1007,8 @@ int main(int argc, char **argv) {
         run[i] = pi.hProcess;
     }
     int bad = 0;
-    WaitForMultipleObjects(2, run, TRUE, 90000);
-    for (int i = 0; i < 2; ++i) {
+    WaitForMultipleObjects(3, run, TRUE, 90000);
+    for (int i = 0; i < 3; ++i) {
         DWORD code = 1;
         if (WaitForSingleObject(run[i], 0) != WAIT_OBJECT_0) { std::printf("[НЕТ] проверка зависла: %s\n", parts[i]); TerminateProcess(run[i], 1); }
         else GetExitCodeProcess(run[i], &code);

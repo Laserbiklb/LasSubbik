@@ -1,0 +1,35 @@
+// node tools/posrednik/test.mjs — посредник без Cloudflare и Telegram
+import worker from './worker.js';
+let bad = 0, n = 0;
+const check = (x, what) => { ++n; if (!x) { ++bad; console.log('[НЕТ]', what); } };
+const env = { BOT_KEY: '1:TEST', CHAT_ID: '-5' };
+let asked = [], answer = () => new Response('{"ok":true,"chat":-5}');
+globalThis.fetch = async (url, o) => { asked.push({ url, o, body: new Uint8Array(await new Response(o.body).arrayBuffer()) }); return answer(); };
+const type = 'multipart/form-data; boundary=LasSubbik2-abc';
+const ask = (h = {}, o = {}) => worker.fetch(new Request(o.url || 'https://x.dev/report', { method: o.method || 'POST', headers: { 'content-type': type, 'x-lassubbik-report': '1', 'content-length': '5', 'cf-connecting-ip': o.ip || String(Math.random()), ...h }, body: o.method === 'GET' ? undefined : (o.body || 'hello') }), env);
+
+let r = await ask();
+check(r.status === 200 && (await r.text()) === 'ok', 'принят, ответ Telegram не виден');
+check(asked[0].url === 'https://api.telegram.org/bot1:TEST/sendDocument?chat_id=-5' && asked[0].o.headers['content-type'] === type, 'адрес и заголовок');
+check(new TextDecoder().decode(asked[0].body) === 'hello', 'тело без изменений');
+asked = [];
+check((await ask({}, { method: 'GET' })).status === 404 && (await ask({}, { url: 'https://x.dev/' })).status === 404, 'чужой адрес');
+check((await ask({ 'x-lassubbik-report': '2' })).status === 400 && (await ask({ 'content-type': 'text/plain' })).status === 400, 'чужой формат');
+check((await ask({ 'content-length': String(60 << 20) })).status === 413, 'слишком большой');
+check((await ask({}, { url: 'https://x.dev/report?chat_id=999' })).status === 200 && !asked[0].url.includes('999'), 'чужой чат не подставить');
+asked = [];
+const codes = [];
+for (let i = 0; i < 7; ++i) codes.push((await ask({}, { ip: '1.2.3.4' })).status);
+check(codes.join() === '200,200,200,200,200,429,429' && asked.length === 5, 'не больше 5 в минуту: ' + codes);
+answer = () => new Response('secret bot name', { status: 403 });
+r = await ask();
+check(r.status === 502 && !(await r.text()).includes('secret'), 'отказ Telegram');
+answer = () => { throw new Error('bot1:TEST'); };
+r = await ask();
+check(r.status === 502 && !(await r.text()).includes('TEST'), 'ключ не виден в ошибке');
+answer = () => new Response('ok');
+const big = new Uint8Array(48 << 20);
+r = await ask({ 'content-length': String(big.length) }, { body: big });
+check(r.status === 200 && asked.at(-1).body.length === big.length, '48 МБ');
+console.log(`Посредник: проверок ${n}, не прошло ${bad}`);
+process.exit(bad ? 1 : 0);

@@ -1,4 +1,6 @@
 #include "workspace.h"
+#include "log.h"
+#include <QElapsedTimer>
 #include <QApplication>
 #include <QDir>
 #include <QFileDialog>
@@ -71,9 +73,9 @@ void Workspace::background(std::function<void()> work, std::function<void()> don
     });
 }
 
-void Workspace::ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check, std::function<void()> cancel) {
+void Workspace::ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check, std::function<void()> cancel, const Question::Extra &extra) {
     if (m_question) m_question->close();
-    m_question = new Question(m_window, title, text, a, check);
+    m_question = new Question(m_window, title, text, a, check, extra);
     // Окошко удаляется чуть позже, чем закрылось, а ответ может сразу задать следующий вопрос
     connect(m_question, &Dialog::closed, this, [this, q = m_question.data()] { if (m_question == q) m_question = nullptr; });
     m_question->onCancel = std::move(cancel);
@@ -124,7 +126,11 @@ void Workspace::saveAs(std::function<void()> then) {
 
 void Workspace::write(const QString &path, std::function<void()> then) {
     remember();
-    m_session->save(path.isEmpty() ? core::fs::path() : fp(path), [this, path, then = std::move(then)](Error e) {
+    core::clearSystemError();
+    QElapsedTimer t;
+    t.start();
+    m_session->save(path.isEmpty() ? core::fs::path() : fp(path), [this, path, t, then = std::move(then)](Error e) {
+        if (e == Error::None) core::note("project.save", {{"ms", t.elapsed()}});
         QTimer::singleShot(0, this, [this] {
             if (m_session->saving()) return;
             for (auto &f : std::exchange(m_idle, {})) f();
@@ -143,8 +149,17 @@ void Workspace::write(const QString &path, std::function<void()> then) {
         emit changed();
         const QString where = path.isEmpty() ? qs(m_session->file()) : path;
         ask(tx("save.failed"), reasonText(e, where) + QStringLiteral(" ") + tx("save.failed.text"),
-            {{tx("window.close"), {}}, {tx("menu.save.as"), [this, then](bool) { saveAs(then); }}, {tx("retry"), [this, path, then](bool) { write(path, then); }}});
+            {{tx("window.close"), {}}, {tx("menu.save.as"), [this, then](bool) { saveAs(then); }}, {tx("retry"), [this, path, then](bool) { write(path, then); }}}, {}, {}, failure(e));
     });
+}
+
+Question::Extra Workspace::failure(Error e) {
+    static const char *const names[] = {"None", "NotFound", "Busy", "NoSpace", "ReadOnly", "Broken", "Newer", "NotProject", "Io"};
+    const quint32 code = core::lastSystemError();
+    core::fail("project.save", {{"error", core::Word::known(names[int(e)])}, {"code", code}});
+    QString s = tx("error.kind").arg(QLatin1String(names[int(e)]));
+    if (code) s += QStringLiteral(", ") + tx("error.code").arg(code) + QStringLiteral("\n") + qt_error_string(int(code)).trimmed();
+    return {s, {tx("report.offer"), [this](bool) { if (onReport) onReport(m_question); }}};
 }
 
 void Workspace::cloudWarning() {
@@ -183,7 +198,7 @@ struct Workspace::Opening {
     core::Loaded loaded;
     core::Pending pending;
     core::Recovered recovered;
-    bool hasWork = false, useWork = false, dropWork = false, copy = false, force = false;
+    bool resume = false, hasWork = false, useWork = false, dropWork = false, copy = false, force = false;
 };
 
 void Workspace::open(const QString &asked) {
@@ -201,6 +216,8 @@ void Workspace::open(const QString &asked) {
 void Workspace::openRead(std::shared_ptr<Opening> o) {
     // Другой проект сначала читается, и только потом закрывается текущий
     m_busy = true;
+    QElapsedTimer t;
+    t.start();
     background([o, data = m_data] {
         o->loaded = core::loadProject(o->file);
         if (o->loaded.error != Error::None) return;
@@ -209,8 +226,10 @@ void Workspace::openRead(std::shared_ptr<Opening> o) {
         core::Meta m;
         o->copy = !before.empty() && !core::fs::equivalent(before, o->file, ec) && core::readMeta(before, m) == Error::None && m.project == o->loaded.meta.project;
         o->hasWork = core::findPendingFor(data, o->file, o->pending);
-    }, [this, o] {
+    }, [this, o, t] {
         m_busy = false;
+        if (o->loaded.error == Error::None) core::note("project.open", {{"ms", t.elapsed()}});
+        else core::warn("project.open", {{"error", int(o->loaded.error)}});
         if (o->loaded.error != Error::None) return openFailed(o->path, o->loaded.error);
         openCopy(o);
     });
@@ -225,7 +244,7 @@ void Workspace::openFailed(const QString &path, Error e) {
 }
 
 void Workspace::openCopy(std::shared_ptr<Opening> o) {
-    if (!o->copy) return openWork(o);
+    if (!o->copy || o->resume) return openWork(o);
     ask(tx("copy.ask"), tx("copy.text").arg(QFileInfo(qs(core::fromUtf8(o->loaded.meta.path))).dir().dirName()),
         {{tx("cancel"), {}}, {tx("copy.yes"), [this, o](bool) {
             // У копии свой номер и своя папка данных: две копии никогда не делят одно
@@ -242,20 +261,39 @@ void Workspace::openCopy(std::shared_ptr<Opening> o) {
 
 void Workspace::openWork(std::shared_ptr<Opening> o) {
     if (!o->hasWork) return openLock(o);
+    if (o->resume && !o->pending.otherVersion) return openRestored(o);
     if (o->pending.otherVersion)
         return ask(tx("work.other"), tx("start.work.version").arg(qs(o->pending.app)),
                    {{tx("start.discard"), [this, o](bool) { o->dropWork = true; openLock(o); }}, {tx("cancel"), {}}});
     ask(tx("work.ask").arg(timeText(o->pending.time)), tx("work.text").arg(QFileInfo(o->path).completeBaseName()),
         {{tx("cancel"), {}}, {tx("start.discard"), [this, o](bool) { o->dropWork = true; openLock(o); }},
-         {tx("start.restore"), [this, o](bool) {
-             m_busy = true;
-             o->useWork = true;
-             background([o, limit = m_session->doc.limit()] { o->recovered = core::recover(o->pending, limit); }, [this, o] {
-                 m_busy = false;
-                 if (o->recovered.error != Error::None) return openFailed(o->path, o->recovered.error);
-                 openLock(o);
-             });
-         }}});
+         {tx("start.restore"), [this, o](bool) { openRestored(o); }}});
+}
+
+void Workspace::openRestored(std::shared_ptr<Opening> o) {
+    m_busy = true;
+    o->useWork = true;
+    background([o, limit = m_session->doc.limit()] { o->recovered = core::recover(o->pending, limit); }, [this, o] {
+        m_busy = false;
+        if (o->recovered.error != Error::None) return openFailed(o->path, o->recovered.error);
+        openLock(o);
+    });
+}
+
+void Workspace::resume(const QString &id, const QString &path) {
+    if (!path.isEmpty()) {
+        auto o = std::make_shared<Opening>();
+        o->path = QDir::fromNativeSeparators(path);
+        o->file = fp(path);
+        o->resume = true;
+        return openRead(o);
+    }
+    // Проект ещё не сохраняли: он только в файле восстановления. Правок не было — остаётся стартовый экран
+    auto work = std::make_shared<std::vector<core::Pending>>();
+    background([work, data = m_data] { *work = core::findPending(data); }, [this, work, id] {
+        if (hasProject() || m_busy) return;
+        for (std::size_t i = 0; i < work->size(); ++i) if ((*work)[i].id.text() == id.toStdString()) { m_pending = std::move(*work); return restore(int(i)); }
+    });
 }
 
 void Workspace::openLock(std::shared_ptr<Opening> o) {

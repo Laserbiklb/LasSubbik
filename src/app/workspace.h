@@ -32,6 +32,8 @@ public:
     void saveAs(std::function<void()> then = {});
     void leave(std::function<void()> then);   // вопрос «Сохранить?», проект закрыт — then
     void restore(int i);
+    void resume(const QString &id, const QString &path);  // после падения: этот проект сразу, без вопроса
+    std::function<void(Dialog *over)> onReport;            // «Отправить отчёт» в окне ошибки
     void discard(int i);
     void removeRecent(int i);
     void refreshStart();                      // перечитать, что восстановить и какие файлы пропали
@@ -53,13 +55,15 @@ signals:
 
 private:
     struct Opening;
-    void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {});
+    void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});
     void background(std::function<void()> work, std::function<void()> done);
     void whenIdle(std::function<void()> f);
     void write(const QString &path, std::function<void()> then);
     void openRead(std::shared_ptr<Opening> o);
     void openCopy(std::shared_ptr<Opening> o);
     void openWork(std::shared_ptr<Opening> o);
+    void openRestored(std::shared_ptr<Opening> o);
+    Question::Extra failure(core::Error e);
     void openLock(std::shared_ptr<Opening> o);
     void openNow(std::shared_ptr<Opening> o);
     void opened();

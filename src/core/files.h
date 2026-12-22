@@ -15,6 +15,9 @@ std::int64_t nowMs();
 
 enum class Error { None, NotFound, Busy, NoSpace, ReadOnly, Broken, Newer, NotProject, Io };
 
+std::uint32_t lastSystemError();               // код системы у последней неудачи, для «Подробнее»
+void clearSystemError();                         // перед новым действием, чтобы не показать старую причину
+
 // Файл, который только дописывается. После append данные держит система: падение программы их не теряет.
 class AppendFile {
 public:
@@ -23,6 +26,7 @@ public:
     AppendFile(const AppendFile &) = delete;
     AppendFile &operator=(const AppendFile &) = delete;
     Error create(const fs::path &p);          // новый, прежний стирается
+    Error openEnd(const fs::path &p);         // дописывать к тому, что есть; могут писать двое сразу
     Error append(std::string_view data);
     Error flush();                            // на диск — от отключения света
     void close();

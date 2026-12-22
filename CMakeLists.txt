@@ -24,7 +24,7 @@ find_package(Threads REQUIRED)
 
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp
     src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
-    src/core/recovery.cpp src/core/session.cpp)
+    src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 las_options(las_core)
@@ -37,6 +37,12 @@ add_executable(project_tests tests/project_tests.cpp)
 target_link_libraries(project_tests PRIVATE las_core)
 las_options(project_tests)
 add_test(NAME project COMMAND project_tests)
+
+# Журнал и отчёты
+add_executable(report_tests tests/report_tests.cpp)
+target_link_libraries(report_tests PRIVATE las_core)
+las_options(report_tests)
+add_test(NAME report COMMAND report_tests)
 
 if(NOT WIN32)
     return()
@@ -52,6 +58,24 @@ target_link_libraries(engine_tests PRIVATE las_engine)
 target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
 las_options(engine_tests)
 add_test(NAME engine COMMAND engine_tests)
+
+# Сторож: снимает дамп при падении (Crashpad), замечает зависание
+set(CRASHPAD_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(CRASHPAD_ENABLE_INSTALL_DEV OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/crashpad EXCLUDE_FROM_ALL SYSTEM)
+add_library(las_guard STATIC src/guard/guard.cpp)
+target_include_directories(las_guard PUBLIC src/guard)
+target_link_libraries(las_guard PUBLIC las_core PRIVATE crashpad_client wer)
+add_executable(LasSubbik2Guard WIN32 src/guard/main.cpp src/app/app.rc src/app/app.manifest)
+target_link_libraries(LasSubbik2Guard PRIVATE las_core crashpad_handler_lib crashpad_client crashpad_tools)
+target_link_options(LasSubbik2Guard PRIVATE /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+foreach(t las_guard LasSubbik2Guard)
+    las_options(${t})
+    target_include_directories(${t} SYSTEM PRIVATE third_party/crashpad third_party/crashpad/third_party/mini_chromium/mini_chromium)
+endforeach()
+add_custom_command(TARGET LasSubbik2Guard POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:crashpad_wer> $<TARGET_FILE_DIR:LasSubbik2Guard>)
+add_dependencies(LasSubbik2Guard crashpad_wer)
 
 # Окно на Qt. Версия закреплена: 6.12 — последняя, что работает на Windows 10.
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)
@@ -74,10 +98,14 @@ qt_add_library(las_app STATIC
     src/app/workspace.cpp src/app/workspace.h
     src/app/mainwindow.cpp src/app/mainwindow.h
     src/app/single.cpp src/app/single.h
+    src/app/helppage.cpp src/app/helppage.h
+    src/app/report.cpp src/app/report.h
+    src/app/reportwindow.cpp src/app/reportwindow.h
+    src/app/computer.cpp src/app/computer.h
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
-target_include_directories(las_app PUBLIC src/app)
-target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32)
+target_include_directories(las_app PUBLIC src/app src/guard)
+target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
 
@@ -91,7 +119,9 @@ file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/*)
 qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES})
 
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
-target_link_libraries(LasSubbik2 PRIVATE las_app)
+target_link_libraries(LasSubbik2 PRIVATE las_app las_guard)
+target_compile_definitions(LasSubbik2 PRIVATE LAS_VERSION="${PROJECT_VERSION}")
+add_dependencies(LasSubbik2 LasSubbik2Guard)
 las_options(LasSubbik2)
 
 # Проверка кнопок и окон. Снимки листов — без показа на экране.
@@ -103,8 +133,15 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp src/app/app.manifest)
-target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp src/app/app.manifest)
+target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32)
 las_options(window_tests)
 add_dependencies(window_tests LasSubbik2)
 add_test(NAME window COMMAND window_tests)
+
+# Сторож: программа падает и зависает по-настоящему, окон на экране нет
+add_executable(guard_tests tests/guard_tests.cpp src/app/app.manifest)
+target_link_libraries(guard_tests PRIVATE las_guard)
+las_options(guard_tests)
+add_dependencies(guard_tests LasSubbik2Guard)
+add_test(NAME guard COMMAND guard_tests)
