@@ -171,6 +171,7 @@ void Menu::openSub(int i, bool selectFirst) {
     m_subOf = i;
     m_sub->set(m_items[i].sub());
     m_sub->m_checks = m_checks;
+    m_sub->setMinWidth(m_items[i].subWidth);
     const QRect r(mapToGlobal(itemRect(i).topLeft()), itemRect(i).size());
     m_sub->popupAt({mapToGlobal(body().topRight()).x() + 3, r.y() - kPad});
     // Справа не поместилось — слева от меню

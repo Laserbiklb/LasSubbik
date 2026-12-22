@@ -1,0 +1,61 @@
+#pragma once
+// Плашки, колокольчик и сообщения в строке подсказок. Правила — в core/messages.
+#include "controls.h"
+#include "messages.h"
+#include "popup.h"
+#include <QHash>
+#include <QTimer>
+
+struct MessageAction { QString text; std::function<void()> run; std::function<bool()> valid; };
+
+class Messages : public QObject {
+    Q_OBJECT
+public:
+    explicit Messages(QWidget *window);
+    ~Messages() override;
+    int show(core::MessageKind kind, const QString &title, const QString &text = {}, const QList<MessageAction> &actions = {}, bool sticky = false);
+    void close(int id);
+    const core::MessageCenter &center() const { return m_center; }
+    QList<QWidget *> toastWindows() const;
+    void openBell(QWidget *button);
+    QWidget *bellWindow() const { return m_bell; }
+    void place();
+
+signals:
+    void changed();
+
+private:
+    friend class Toast;
+    friend class BellList;
+    void sync();
+    void run(int action);
+    QWidget *m_window;
+    core::MessageCenter m_center;
+    QHash<int, MessageAction> m_actions;
+    int m_nextAction = 1;
+    QList<class Toast *> m_toasts;
+    QPointer<Popup> m_bell;
+    QTimer m_timer;
+};
+
+// Строка внизу окна: слева подсказка вкладки, справа колокольчик
+class HintBar : public QWidget {
+    Q_OBJECT
+public:
+    HintBar(Messages &messages, QWidget *parent);
+    void setHint(const QString &s);                   // постоянная подсказка вкладки
+    void flash(const QString &s, int ms = 4000);      // «Скопировано клипов: 3»
+    QString shown() const { return m_label->text(); }
+    QWidget *bell() const { return m_bell; }
+
+protected:
+    void resizeEvent(QResizeEvent *) override;
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    Messages &m_messages;
+    Label *m_label;
+    QAbstractButton *m_bell;
+    QString m_hint;
+    QTimer m_timer;
+};

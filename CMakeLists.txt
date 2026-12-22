@@ -47,9 +47,18 @@ qt_add_library(las_app STATIC
     src/app/controls.cpp src/app/controls.h
     src/app/popup.cpp src/app/popup.h
     src/app/engineview.cpp src/app/engineview.h
+    src/app/frame.cpp src/app/frame.h
+    src/app/commands.cpp src/app/commands.h
+    src/app/settings.cpp src/app/settings.h
+    src/app/toasts.cpp src/app/toasts.h
+    src/app/tabs.cpp src/app/tabs.h
+    src/app/timeline.cpp src/app/timeline.h
+    src/app/mainwindow.cpp src/app/mainwindow.h
+    src/app/single.cpp src/app/single.h
+    src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app)
-target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi)
+target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32)
 las_options(las_app)
 
 # Надписи: res/i18n/*.ts, по имени надписи
@@ -61,6 +70,10 @@ qt_add_resources(las_app las_i18n PREFIX /i18n BASE "${CMAKE_BINARY_DIR}/i18n" F
 file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/*)
 qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES})
 
+qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
+target_link_libraries(LasSubbik2 PRIVATE las_app)
+las_options(LasSubbik2)
+
 # Проверка кнопок и окон. Снимки листов — без показа на экране.
 add_executable(app_tests tests/app_tests.cpp)
 target_link_libraries(app_tests PRIVATE las_app Qt6::Test)
@@ -68,3 +81,10 @@ target_compile_definitions(app_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}")
 las_options(app_tests)
 add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
+qt_add_executable(window_tests tests/window_tests.cpp src/app/app.manifest)
+target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp)
+las_options(window_tests)
+add_dependencies(window_tests LasSubbik2)
+add_test(NAME window COMMAND window_tests)

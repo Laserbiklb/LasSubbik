@@ -579,7 +579,7 @@ void Label::setText(const QString &t) {
 
 void Label::setWrap(qreal lineHeight) {
     m_wrap = lineHeight;
-    QSizePolicy s(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    QSizePolicy s(QSizePolicy::Preferred, QSizePolicy::Preferred);
     s.setHeightForWidth(true);
     setSizePolicy(s);
 }

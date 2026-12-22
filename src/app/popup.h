@@ -35,6 +35,7 @@ struct MenuItem {
     bool enabled = true, checked = false;
     std::function<void()> run;
     std::function<QList<MenuItem>()> sub;  // подменю
+    int subWidth = 0;                      // его наименьшая ширина
     QString hint;                          // почему пункт серый
     bool line = false;                     // разделитель
     static MenuItem separator() { MenuItem m; m.line = true; return m; }

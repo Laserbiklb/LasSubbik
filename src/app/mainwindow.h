@@ -1,0 +1,145 @@
+#pragma once
+#include "commands.h"
+#include "engineview.h"
+#include "frame.h"
+#include "layout.h"
+#include "settings.h"
+#include "tabs.h"
+#include "timeline.h"
+#include "toasts.h"
+#include <QElapsedTimer>
+#include <array>
+
+enum class Panel { Left, Right, Preview, Timeline };
+inline constexpr int kPanels = 4;
+
+// Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
+class PanelWindow : public FrameWindow {
+    Q_OBJECT
+public:
+    PanelWindow(QWidget *owner, QSize minimum);
+    void setContent(QWidget *w);
+    void takeContent();
+    void setTitle(const QString &t);
+    static constexpr int kCaption = 34;
+
+signals:
+    void backRequested();
+
+protected:
+    void closeEvent(QCloseEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
+    void paintEvent(QPaintEvent *) override;
+    QSize minimumPoints() const override { return m_minimum; }
+
+private:
+    QWidget *m_content = nullptr;
+    Label *m_title;
+    QSize m_minimum;
+};
+
+class MainWindow : public FrameWindow {
+    Q_OBJECT
+public:
+    MainWindow(engine::Engine &engine, Settings &settings);
+    ~MainWindow() override;
+    void open();  // показать в прошлом месте
+
+    Commands &commands() { return m_commands; }
+    KeyFilter &keys() { return m_keys; }
+    Messages &messages() { return *m_messages; }
+    HintBar *hintBar() const { return m_hint; }
+    Tab tab() const { return m_tab; }
+    void setTab(Tab t);
+    Button *tabButton(int i) const { return m_tabs[i]; }
+    Button *menuButton(int i) const { return m_menuButtons[i]; }
+    Menu *openedMenu() const { return m_menu; }
+    Menu *buildMenu(int i);  // 0 — «Файл» … 3 — «Справка»
+    void openMenu(int i, bool select = false);
+    void toggleMenu();  // F10
+
+    QWidget *panel(Panel p) const { return m_panel[int(p)].widget; }
+    PanelWindow *panelWindow(Panel p) const { return m_panel[int(p)].window; }
+    EngineView *preview() const { return m_preview; }
+    TimelinePanel *timeline() const { return m_timeline; }
+    bool floating(Panel p) const { return m_panel[int(p)].floating; }
+    bool hiddenPanel(Panel p) const { return m_panel[int(p)].hidden; }
+    void detach(Panel p, const QRect &where = {});  // where — место содержимого на экране, точки
+    void dock(Panel p);
+    void setPanelVisible(Panel p, bool on);
+    void resetPanels();
+    QRect home(Panel p) const;  // где панель стоит, когда она в главном окне
+
+    void setPreviewFull(bool on);
+    bool previewFull() const { return m_fullWindow != nullptr; }
+    void raiseFromOther();  // вторая копия программы попросила показать окно
+
+    // Полоска отрыва и рамка под мышью — для автотеста
+    QWidget *grip() const { return m_grip; }
+    QWidget *ghost() const { return m_ghost; }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+    void paintEvent(QPaintEvent *) override;
+    void closeEvent(QCloseEvent *e) override;
+    bool event(QEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
+    QSize minimumPoints() const override { return {core::kMinWidth, core::kMinHeight}; }
+
+private:
+    struct Slot {
+        QWidget *widget = nullptr;
+        PanelWindow *window = nullptr;
+        bool floating = false, hidden = false;
+        FrameWindow::Place place;
+    };
+    void makeCommands();
+    void makeTop();
+    void arrange();
+    core::LayoutIn layoutIn() const;
+    QString panelTitle(Panel p) const;
+    void watchGrip();
+    void hideGrip();
+    void dragPanel(const QPoint &global);
+    void endDrag(bool cancel);
+    void windowMoving(Panel p);
+    void windowDropped(Panel p);
+    void showGhost(const QRect &global, const QString &title, bool target);
+    void savePlaces();
+    void loadPlaces();
+    void refreshPanels();
+
+    engine::Engine &m_engine;
+    Settings &m_settings;
+    Commands m_commands;
+    KeyFilter m_keys{m_commands};
+    Messages *m_messages;
+    HintBar *m_hint;
+    std::array<Button *, 4> m_menuButtons{};
+    std::array<Button *, kTabs> m_tabs{};
+    QWidget *m_top;
+    Label *m_project;
+    Button *m_undo, *m_redo, *m_render;
+    QPointer<Menu> m_menu;
+    int m_menuIndex = -1;
+    Tab m_tab = Tab::Subs;
+
+    std::array<Slot, kPanels> m_panel;
+    SidePanel *m_left, *m_right;
+    EngineView *m_preview;
+    TimelinePanel *m_timeline;
+    QWidget *m_empty, *m_splitter;
+    int m_timelineHeight = 0;
+
+    QWidget *m_grip = nullptr, *m_ghost = nullptr, *m_shade = nullptr;
+    QTimer m_watch;
+    QElapsedTimer m_still;
+    int m_gripPanel = -1, m_candidate = -1;
+    bool m_pressed = false, m_dragging = false;
+    QPoint m_pressAt;
+    int m_target = -1;  // панель, которую вернёт отпущенная мышь
+
+    FrameWindow *m_fullWindow = nullptr;
+    QPointer<QWidget> m_fullHint;
+    bool m_fullTemp = false, m_loading = true;
+};

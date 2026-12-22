@@ -1,0 +1,773 @@
+#include "mainwindow.h"
+#include <QApplication>
+#include <QCloseEvent>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMouseEvent>
+#include <QScreen>
+#include <QWindow>
+#include <cmath>
+#include <dwmapi.h>
+
+using namespace theme;
+
+namespace {
+QRect q(const core::Rect &r) { return {r.x, r.y, r.w, r.h}; }
+const char *const kPanelKeys[] = {"left", "right", "preview", "timeline"};
+
+// Место между панелями, когда и просмотр, и таймлайн в отдельных окнах
+class EmptyPlace : public QWidget {
+public:
+    EmptyPlace(QWidget *parent, std::function<void()> back) : QWidget(parent) {
+        m_text = new Label(tx("panels.away"), 13, 400, kGray, this);
+        m_text->setAlignment(Qt::AlignCenter);
+        m_button = new Button(Button::Normal, tx("view.panels.back"), {}, this);
+        connect(m_button, &QAbstractButton::clicked, this, back);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *) override {
+        const int y = height() / 2 - 28;
+        m_text->setGeometry(0, y, width(), 20);
+        const QSize s = m_button->sizeHint();
+        m_button->setGeometry((width() - s.width()) / 2, y + 30, s.width(), 28);
+    }
+    void paintEvent(QPaintEvent *) override { QPainter(this).fillRect(rect(), QColor(theme::kTop)); }
+
+private:
+    Label *m_text;
+    Button *m_button;
+};
+
+class Splitter : public QWidget {
+public:
+    explicit Splitter(QWidget *p) : QWidget(p) { setCursor(Qt::SizeVerCursor); }
+};
+
+// Полоска 48×6 у верхнего края панели. Отдельное окошко: просмотр рисует движок, поверх него
+// обычный виджет не виден.
+class Grip : public QWidget {
+public:
+    explicit Grip(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::OpenHandCursor);
+        setFixedSize(48, 6);
+        setAccessibleName(tx("grip.hint"));
+        setToolTip(tx("grip.hint"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), QColor(0, 0, 0, 1));  // прозрачные углы тоже ловят мышь
+        round(p, QRectF(0, -4, 48, 10), 4, QColor(0x6b, 0x6b, 0x6b));
+    }
+};
+
+// Полупрозрачная рамка: едет за мышью или показывает, куда вернётся панель
+class Ghost : public QWidget {
+public:
+    explicit Ghost(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::WindowTransparentForInput) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void setTitle(const QString &t) { m_title = t; update(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        round(p, rect(), 6, QColor(43, 111, 232, 41));
+        innerLine(p, rect(), 6, 2, QColor(kAccent));
+        theme::text(p, QRectF(16, 11, width() - 32, 17), Qt::AlignLeft | Qt::AlignVCenter, m_title, inter(13, 600), QColor(kText), true);
+    }
+
+private:
+    QString m_title;
+};
+
+// Затемнение прежнего места панели
+class Shade : public QWidget {
+public:
+    explicit Shade(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::WindowTransparentForInput) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override { QPainter(this).fillRect(rect(), QColor(0, 0, 0, 115)); }
+};
+
+class FullHint : public QWidget {
+public:
+    FullHint(QWidget *owner, const QString &text)
+        : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::WindowTransparentForInput), m_text(text) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        resize(int(std::ceil(textWidth(text, inter(14)))) + 36, 38);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        round(p, rect(), 8, QColor(27, 27, 27, 235));
+        theme::text(p, rect(), Qt::AlignCenter, m_text, inter(14), QColor(kText));
+    }
+
+private:
+    QString m_text;
+};
+
+QSize panelMinimum(Panel p) {
+    switch (p) {
+    case Panel::Left: case Panel::Right: return {240, 200};
+    case Panel::Preview: return {320, core::kPreviewMin + PanelWindow::kCaption};
+    default: return {600, core::kTimelineMin + PanelWindow::kCaption};
+    }
+}
+}  // namespace
+
+// ---------------------------------------------------------------- PanelWindow
+
+PanelWindow::PanelWindow(QWidget *owner, QSize minimum) : FrameWindow(owner, kCaption), m_minimum(minimum) {
+    m_title = new Label({}, 12.5, 400, kText, this);
+    m_title->setElide(true);
+}
+
+void PanelWindow::setTitle(const QString &t) { setWindowTitle(t); m_title->setText(t); }
+
+void PanelWindow::setContent(QWidget *w) {
+    m_content = w;
+    w->setParent(this);
+    w->setGeometry(0, captionHeight(), width(), height() - captionHeight());
+    w->show();
+}
+
+void PanelWindow::takeContent() { m_content = nullptr; }
+void PanelWindow::closeEvent(QCloseEvent *e) { e->ignore(); emit backRequested(); }
+
+void PanelWindow::resizeEvent(QResizeEvent *e) {
+    FrameWindow::resizeEvent(e);
+    m_title->setGeometry(12, 0, qMax(0, width() - 12 - 132 - 8), captionHeight());
+    if (m_content) m_content->setGeometry(0, captionHeight(), width(), height() - captionHeight());
+}
+
+void PanelWindow::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QColor(theme::kTop)); }
+
+// ---------------------------------------------------------------- MainWindow: устройство
+
+MainWindow::MainWindow(engine::Engine &engine, Settings &settings) : FrameWindow(nullptr, core::kTop), m_engine(engine), m_settings(settings) {
+    setWindowTitle(tx("app.name"));
+    m_messages = new Messages(this);
+    makeCommands();
+    makeTop();
+    m_left = new SidePanel(true, this);
+    m_right = new SidePanel(false, this);
+    m_preview = new EngineView(engine, engine::PreviewScene{}, this);
+    m_timeline = new TimelinePanel(engine, m_commands, this);
+    m_panel[0].widget = m_left;
+    m_panel[1].widget = m_right;
+    m_panel[2].widget = m_preview;
+    m_panel[3].widget = m_timeline;
+    m_empty = new EmptyPlace(this, [this] { resetPanels(); });
+    m_hint = new HintBar(*m_messages, this);
+    m_splitter = new Splitter(this);
+    m_splitter->installEventFilter(this);
+    m_grip = new Grip(this);
+    m_grip->installEventFilter(this);
+    m_ghost = new Ghost(this);
+    m_shade = new Shade(this);
+    m_hint->setHint(tabHint(m_tab));
+
+    m_watch.setInterval(50);
+    connect(&m_watch, &QTimer::timeout, this, [this] { watchGrip(); });
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
+        if (s == Qt::ApplicationActive) m_watch.start();
+        else { m_watch.stop(); if (!m_dragging) hideGrip(); }
+    });
+    connect(this, &FrameWindow::placeChanged, this, [this] { m_messages->place(); hideGrip(); savePlaces(); });
+
+    m_keys.ours = [this](quintptr h) {
+        if (h == quintptr(hwnd())) return true;
+        for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return true;
+        return false;
+    };
+    m_keys.onMenuKey = [this] { toggleMenu(); };
+    m_keys.onEscape = [this] {
+        if (m_dragging || m_pressed) { endDrag(true); return true; }
+        if (previewFull()) { setPreviewFull(false); return true; }
+        return false;
+    };
+    qApp->installNativeEventFilter(&m_keys);
+    loadPlaces();
+}
+
+MainWindow::~MainWindow() {
+    qApp->removeNativeEventFilter(&m_keys);
+    m_loading = true;
+}
+
+void MainWindow::makeCommands() {
+    Commands &c = m_commands;
+    // Без действия — функция ещё не готова: пункт серый
+    c.add("new", tx("menu.new"));
+    c.add("open", tx("menu.open"), {"Ctrl+O"});
+    c.add("recent", tx("menu.recent"));
+    c.add("import", tx("menu.import"), {"Ctrl+I"});
+    c.add("subs.load", tx("menu.subs.load"));
+    c.add("save", tx("menu.save"), {"Ctrl+S"});
+    c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"});
+    c.add("collect", tx("menu.collect"));
+    c.add("render", tx("menu.render"), {"Ctrl+M"});
+    c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
+    c.add("project.settings", tx("menu.project.settings"));
+    c.add("settings", tx("menu.settings"));
+    c.add("quit", tx("menu.quit"), {}, [this] { close(); });
+    c.add("undo", tx("menu.undo"), {"Ctrl+Z"});
+    c.add("redo", tx("menu.redo"), {"Ctrl+Shift+Z", "Ctrl+Y"});
+    c.add("history", tx("menu.history"));
+    c.add("cut", tx("menu.cut"), {"Ctrl+X"});
+    c.add("copy", tx("menu.copy"), {"Ctrl+C"});
+    c.add("paste", tx("menu.paste"), {"Ctrl+V"});
+    c.add("duplicate", tx("menu.duplicate"));
+    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"});
+    c.add("select.all", tx("menu.select.all"), {"Ctrl+A"});
+    c.add("split", tx("menu.split"), {"Ctrl+B"});
+    c.add("compound", tx("menu.compound"), {"Alt+G"});
+    c.add("unpack", tx("menu.unpack"));
+    c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); });
+    c.add("second.screen", tx("view.second"));
+    c.add("panels", tx("view.panels")).sub = [this] { return m_commands.menu("panel.left panel.right panel.timeline panel.preview panel.history"); };
+    c.get("panels")->subWidth = 200;
+    c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); });
+    c.add("timeline.fit", tx("timeline.fit"), {"Shift+Z"});
+    c.add("magnet", tx("tool.magnet"), {"S"});
+    auto panel = [&](const char *id, const QString &text, Panel p) {
+        c.add(QString::fromLatin1(id), text, {}, [this, p] { setPanelVisible(p, m_panel[int(p)].hidden); }).checked = [this, p] { return !m_panel[int(p)].hidden; };
+    };
+    panel("panel.left", tx("panel.left"), Panel::Left);
+    panel("panel.right", tx("panel.right"), Panel::Right);
+    panel("panel.timeline", tx("panel.timeline"), Panel::Timeline);
+    panel("panel.preview", tx("panel.preview"), Panel::Preview);
+    c.add("panel.history", tx("menu.history"));
+    c.add("guide", tx("help.guide"));
+    c.add("keys", tx("help.keys"), {"F1"});
+    c.add("news", tx("help.news"));
+    c.add("update", tx("help.update"));
+    c.add("gpu.check", tx("help.gpu"));
+    c.add("computer", tx("help.computer"));
+    c.add("report", tx("help.report"));
+    c.add("about", tx("help.about"));
+    // Без пунктов в меню
+    c.add("play", tx("play.play"), {"Space"});
+    c.add("play.here", tx("play.here"), {"Enter"});
+    c.add("frame.prev", tx("play.prev"), {"←"}).repeat = true;
+    c.add("frame.next", tx("play.next"), {"→"}).repeat = true;
+    c.add("go.start", tx("play.start"), {"Home"});
+    c.add("go.end", tx("play.end"), {"End"});
+    c.add("record", tx("sound.record"), {"Ctrl+R"});
+    c.add("cursor", tx("tool.cursor"), {"V"});
+    c.add("cut.tool", tx("tool.cut"), {"C"});
+    c.add("pencil", tx("tool.pen"), {"P"});
+    c.add("marker", tx("tool.marker"), {"M"});
+    c.add("range.in", tx("range.in"), {"I"});
+    c.add("range.out", tx("range.out"), {"O"});
+    c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"});
+    c.add("autokey", tx("tool.autokey"), {"R"});
+}
+
+void MainWindow::makeTop() {
+    m_top = new QWidget(this);
+    const QString names[] = {tx("menu.file"), tx("menu.edit"), tx("menu.view"), tx("menu.help")};
+    for (int i = 0; i < 4; ++i) {
+        m_menuButtons[i] = new Button(Button::Menu, names[i], {}, m_top);
+        connect(m_menuButtons[i], &QAbstractButton::pressed, this, [this, i] { m_menuButtons[i]->setDown(false); openMenu(i); });
+    }
+    for (int i = 0; i < kTabs; ++i) {
+        m_tabs[i] = new Button(Button::Tab, tabName(Tab(i)), {}, m_top);
+        m_tabs[i]->setChecked(i == 0);
+        // Вкладка переключается на нажатии, а не на отпускании: так быстрее
+        connect(m_tabs[i], &QAbstractButton::pressed, this, [this, i] { setTab(Tab(i)); });
+        connect(m_tabs[i], &QAbstractButton::clicked, this, [this, i] { setTab(Tab(i)); });
+    }
+    m_project = new Label(tx("project.new"), 12.5, 400, kGray, m_top);
+    m_project->setElide(true);
+    auto tool = [&](const char *icon, const QString &name) {
+        auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icon), m_top);
+        b->setNotReady();
+        b->setAccessibleName(name);
+        b->setToolTip(tx("not.ready.named").arg(name));
+        return b;
+    };
+    m_undo = tool("undo", tx("menu.undo"));
+    m_redo = tool("redo", tx("menu.redo"));
+    m_render = new Button(Button::Primary, tx("top.render"), {}, m_top);
+    m_render->setNotReady();
+    m_top->lower();
+}
+
+void MainWindow::open() {
+    showPlaced();
+    m_loading = false;
+    refreshPanels();
+    for (int i = 0; i < kPanels; ++i)
+        if (m_panel[i].floating && !m_panel[i].hidden) m_panel[i].window->showPlaced(false);
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive) m_watch.start();
+}
+
+core::LayoutIn MainWindow::layoutIn() const {
+    auto here = [&](int i) { return !m_panel[i].floating && !m_panel[i].hidden; };
+    return {width(), height(), here(0), here(1), here(2), here(3), m_timelineHeight};
+}
+
+void MainWindow::arrange() {
+    if (m_fullWindow == this) {
+        m_preview->setGeometry(rect());
+        return;
+    }
+    const core::LayoutOut o = core::layout(layoutIn());
+    const core::Rect r[] = {o.left, o.right, o.preview, o.timeline};
+    for (int i = 0; i < kPanels; ++i) {
+        if (m_panel[i].floating) continue;
+        const bool on = !m_panel[i].hidden;
+        if (on) m_panel[i].widget->setGeometry(q(r[i]));
+        m_panel[i].widget->setVisible(on);
+    }
+    const bool empty = !layoutIn().preview && !layoutIn().timeline;
+    m_empty->setGeometry(q(o.empty));
+    m_empty->setVisible(empty);
+    m_hint->setGeometry(q(o.hint));
+    m_hint->show();
+    // Границу держим на стороне таймлайна: там её не закроет окно просмотра
+    m_splitter->setGeometry(o.splitter.x, o.timeline.y, o.splitter.w, 4);
+    m_splitter->setVisible(layoutIn().preview && layoutIn().timeline);
+    m_splitter->raise();
+
+    m_top->setGeometry(0, 0, width() - 132, core::kTop);
+    m_top->show();
+    int x = 6;
+    for (Button *b : m_menuButtons) { b->setGeometry(x, 6, b->sizeHint().width(), 28); x += b->width(); }
+    const int menuEnd = x;
+    x = m_top->width() - 6;
+    auto left = [&](QWidget *w, int size, int gap) { x -= size; w->setGeometry(x, 6, size, 28); x -= gap; };
+    left(m_render, m_render->sizeHint().width(), 8);
+    left(m_redo, 28, 0);
+    left(m_undo, 28, 8);
+    int tabs = 0;
+    for (Button *b : m_tabs) tabs += b->sizeHint().width();
+    int t = (width() - tabs) / 2;
+    const int room = x - 10 - (t + tabs);  // место для имени проекта
+    t = qMax(menuEnd + 8, qMin(t, x - tabs - 10));
+    for (Button *b : m_tabs) { b->setGeometry(t, 0, b->sizeHint().width(), core::kTop); t += b->width(); }
+    const int name = qMin(m_project->sizeHint().width(), qMax(0, room));
+    m_project->setGeometry(x - name, 6, name, 28);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *e) {
+    FrameWindow::resizeEvent(e);
+    arrange();
+}
+
+void MainWindow::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.fillRect(rect(), QColor(theme::kTop));
+}
+
+void MainWindow::setTab(Tab t) {
+    for (int i = 0; i < kTabs; ++i) m_tabs[i]->setChecked(i == int(t));
+    if (t == m_tab) return;
+    m_tab = t;
+    m_left->setTab(t);
+    m_right->setTab(t);
+    m_timeline->strip()->setTab(t);
+    m_hint->setHint(tabHint(t));
+    for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
+    arrange();
+    if (!m_loading) m_settings.set("tab", int(t));
+}
+
+// ---------------------------------------------------------------- меню
+
+Menu *MainWindow::buildMenu(int i) {
+    static const char *const lists[] = {
+        "new open recent | import subs.load | save save.as collect | render save.frame | project.settings settings | quit",
+        "undo redo history | cut copy paste duplicate delete select.all | split compound unpack",
+        "full second.screen | panels panels.back | timeline.fit magnet",
+        "guide keys | news update | gpu.check computer report | about"};
+    static constexpr int widths[] = {270, 300, 290, 250};
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->set(m_commands.menu(lists[i]));
+    m->setMinWidth(widths[i]);
+    m->setChecks(i == 2);
+    return m;
+}
+
+void MainWindow::openMenu(int i, bool select) {
+    if (m_menu) {
+        const bool same = m_menuIndex == i;
+        m_menu->close();
+        if (same) return;
+    }
+    Menu *m = buildMenu(i);
+    m_menu = m;
+    m_menuIndex = i;
+    m_menuButtons[i]->setOpen(true);
+    connect(m, &Menu::closed, this, [this, i, m] { m_menuButtons[i]->setOpen(false); if (m_menu == m) m_menu = nullptr; });
+    m->onOutsideMove = [this](const QPoint &g) {
+        for (int k = 0; k < 4; ++k)
+            if (k != m_menuIndex && m_menuButtons[k]->rect().contains(m_menuButtons[k]->mapFromGlobal(g))) { openMenu(k); return; }
+    };
+    m->onSideKey = [this](int d) { openMenu((m_menuIndex + d + 4) % 4, true); };
+    // Левый край меню — на 1 точку правее кнопки, как на листе; сверху 38
+    m->popupAt(m_top->mapToGlobal(QPoint(m_menuButtons[i]->x() + (i ? 1 : 2), 38)));
+    if (select) QApplication::sendEvent(m, std::make_unique<QKeyEvent>(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier).get());
+}
+
+void MainWindow::toggleMenu() {
+    if (previewFull()) return;  // в полном экране строки меню нет
+    if (m_menu) { m_menu->close(); return; }
+    openMenu(0, true);
+}
+
+// ---------------------------------------------------------------- панели
+
+QString MainWindow::panelTitle(Panel p) const {
+    switch (p) {
+    case Panel::Left: return tx("panel.title.left").arg(tabName(m_tab));
+    case Panel::Right: return tx("panel.title.right").arg(tabName(m_tab));
+    case Panel::Preview: return tx("panel.preview");
+    default: return tx("panel.timeline");
+    }
+}
+
+QRect MainWindow::home(Panel p) const {
+    core::LayoutIn in = layoutIn();
+    (p == Panel::Left ? in.left : p == Panel::Right ? in.right : p == Panel::Preview ? in.preview : in.timeline) = true;
+    const core::LayoutOut o = core::layout(in);
+    return q(p == Panel::Left ? o.left : p == Panel::Right ? o.right : p == Panel::Preview ? o.preview : o.timeline);
+}
+
+void MainWindow::detach(Panel p, const QRect &where) {
+    Slot &s = m_panel[int(p)];
+    if (s.floating) return;
+    if (previewFull()) setPreviewFull(false);
+    const QRect now(s.widget->mapToGlobal(QPoint()), s.widget->size());
+    if (!s.window) {
+        s.window = new PanelWindow(this, panelMinimum(p));
+        connect(s.window, &PanelWindow::backRequested, this, [this, p] { QTimer::singleShot(0, this, [this, p] { dock(p); }); });
+        connect(s.window, &FrameWindow::placeChanged, this, [this] { savePlaces(); });
+        connect(s.window, &FrameWindow::moving, this, [this, p] { windowMoving(p); });
+        connect(s.window, &FrameWindow::moveFinished, this, [this, p] { windowDropped(p); });
+    }
+    s.window->setTitle(panelTitle(p));
+    s.floating = true;
+    s.hidden = false;
+    if (!m_loading) {
+        // Точки → пиксели того экрана, где появится окно
+        const QRect at = where.isValid() ? where : now;
+        const QScreen *scr = QGuiApplication::screenAt(at.center());
+        if (!scr) scr = screen();
+        const double k = devicePixelRatioF();
+        const QPoint o = scr->geometry().topLeft();
+        MONITORINFO mi{sizeof mi};
+        const HMONITOR mon = MonitorFromPoint({o.x() + 10, o.y() + 10}, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(mon, &mi);
+        const double kk = scr == screen() ? k : scr->devicePixelRatio();
+        RECT r{LONG(mi.rcMonitor.left + (at.x() - o.x()) * kk), LONG(mi.rcMonitor.top + (at.y() - o.y() - PanelWindow::kCaption) * kk), 0, 0};
+        r.right = r.left + LONG(at.width() * kk);
+        r.bottom = r.top + LONG((at.height() + PanelWindow::kCaption) * kk);
+        // Рамка Windows невидима, но входит в размер окна
+        s.window->winId();
+        const UINT dpi = GetDpiForWindow(reinterpret_cast<HWND>(s.window->winId()));
+        const int f = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        r.left -= f;
+        r.right += f;
+        r.bottom += f;
+        r.top = std::max(r.top, mi.rcWork.top);
+        s.place = {r, false, true};
+    }
+    s.window->setPlace(s.place);
+    if (!m_loading) {
+        s.window->setContent(s.widget);
+        s.window->showPlaced();
+        refreshPanels();
+        savePlaces();
+    } else
+        s.window->setContent(s.widget);
+}
+
+void MainWindow::dock(Panel p) {
+    Slot &s = m_panel[int(p)];
+    if (!s.floating) return;
+    if (previewFull()) setPreviewFull(false);
+    s.place = s.window->place();
+    s.floating = false;
+    s.window->takeContent();
+    s.widget->setParent(this);
+    refreshPanels();
+    s.window->hide();
+    s.window->deleteLater();
+    s.window = nullptr;
+    savePlaces();
+}
+
+void MainWindow::setPanelVisible(Panel p, bool on) {
+    Slot &s = m_panel[int(p)];
+    if (s.hidden != on) return;
+    if (previewFull()) setPreviewFull(false);
+    s.hidden = !on;
+    if (s.floating) {
+        if (on) { s.window->setPlace(s.place); s.window->showPlaced(); }
+        else { s.place = s.window->place(); s.window->hide(); }
+    }
+    refreshPanels();
+    savePlaces();
+}
+
+void MainWindow::resetPanels() {
+    m_timelineHeight = 0;
+    for (int i = 0; i < kPanels; ++i) { m_panel[i].hidden = false; dock(Panel(i)); }
+    refreshPanels();
+    savePlaces();
+}
+
+void MainWindow::refreshPanels() { arrange(); update(); }
+
+// ---------------------------------------------------------------- полоска отрыва
+
+void MainWindow::watchGrip() {
+    if (m_pressed || m_dragging) return;
+    // Не появляется, пока что-то тянут, в полном экране, при открытом меню и окне с вопросом
+    if (previewFull() || QApplication::mouseButtons() != Qt::NoButton || QApplication::activePopupWidget() ||
+        QApplication::activeModalWidget() || isMinimized())
+        return hideGrip();
+    const QPoint g = QCursor::pos();
+    if (m_grip->isVisible() && QRect(m_grip->pos(), m_grip->size()).adjusted(-2, -2, 2, 2).contains(g)) return;
+    int over = -1;
+    const QWidget *under = QApplication::widgetAt(g);
+    if (under && (under->window() == this || under == m_grip))
+        for (int i = 0; i < kPanels; ++i) {
+            const Slot &s = m_panel[i];
+            if (s.floating || s.hidden) continue;
+            const QPoint l = s.widget->mapFromGlobal(g);
+            if (l.x() >= 0 && l.x() < s.widget->width() && l.y() >= 0 && l.y() < 6) over = i;
+        }
+    if (over < 0) return hideGrip();
+    if (over != m_candidate) { hideGrip(); m_candidate = over; m_still.start(); return; }
+    if (m_grip->isVisible() || m_still.elapsed() < 300) return;
+    QWidget *w = m_panel[over].widget;
+    const QPoint at = over == int(Panel::Timeline) ? m_timeline->strip()->gripPlace().topLeft() : QPoint((w->width() - 48) / 2, 0);
+    m_gripPanel = over;
+    m_grip->move(w->mapToGlobal(at));
+    m_grip->show();
+}
+
+void MainWindow::hideGrip() {
+    m_candidate = -1;
+    if (m_grip && m_grip->isVisible()) { m_grip->hide(); Tooltips::hideNow(); }
+}
+
+void MainWindow::showGhost(const QRect &global, const QString &title, bool target) {
+    static_cast<Ghost *>(m_ghost)->setTitle(title);
+    m_ghost->setGeometry(global);
+    if (!m_ghost->isVisible()) m_ghost->show();
+    if (target) return;
+    const QRect h = home(Panel(m_gripPanel));
+    m_shade->setGeometry(QRect(mapToGlobal(h.topLeft()), h.size()));
+    if (!m_shade->isVisible()) { m_shade->show(); m_ghost->raise(); }
+}
+
+void MainWindow::dragPanel(const QPoint &g) {
+    if (!m_dragging) {
+        if ((g - m_pressAt).manhattanLength() < 8) return;
+        m_dragging = true;
+        m_grip->setCursor(Qt::ClosedHandCursor);
+        Tooltips::hideNow();
+    }
+    // Рамка держится за мышь тем же местом, за которое взяли панель
+    const QRect h = home(Panel(m_gripPanel));
+    showGhost(QRect(mapToGlobal(h.topLeft()) + g - m_pressAt, h.size()), panelTitle(Panel(m_gripPanel)), false);
+}
+
+void MainWindow::endDrag(bool cancel) {
+    const bool was = m_dragging;
+    m_dragging = m_pressed = false;
+    m_grip->releaseMouse();
+    m_grip->setCursor(Qt::OpenHandCursor);
+    const QRect at(m_ghost->pos(), m_ghost->size());
+    m_ghost->hide();
+    m_shade->hide();
+    hideGrip();
+    if (!was || cancel) return;
+    const Panel p = Panel(m_gripPanel);
+    const QRect h = home(p);
+    if (QRect(mapToGlobal(h.topLeft()), h.size()).contains(QCursor::pos())) return;  // отпустили над прежним местом
+    detach(p, at);
+}
+
+void MainWindow::windowMoving(Panel p) {
+    // Окно панели ведут за заголовок: над прежним местом оно подсвечивается синим
+    const QRect h = home(p), global(mapToGlobal(h.topLeft()), h.size());
+    const bool over = !isMinimized() && global.contains(QCursor::pos());
+    if (over == (m_target == int(p))) return;
+    m_target = over ? int(p) : -1;
+    if (over) showGhost(global, panelTitle(p), true);
+    else m_ghost->hide();
+}
+
+void MainWindow::windowDropped(Panel p) {
+    if (m_target != int(p)) return;
+    m_target = -1;
+    m_ghost->hide();
+    QTimer::singleShot(0, this, [this, p] { dock(p); });
+}
+
+bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if (o == m_grip) {
+        auto *m = static_cast<QMouseEvent *>(e);
+        switch (e->type()) {
+        case QEvent::MouseButtonPress:
+            if (m->button() != Qt::LeftButton) break;
+            m_pressed = true;
+            m_pressAt = m->globalPosition().toPoint();
+            m_grip->grabMouse();
+            return true;
+        case QEvent::MouseMove: if (m_pressed) dragPanel(m->globalPosition().toPoint()); return true;
+        case QEvent::MouseButtonRelease: if (m_pressed) endDrag(false); return true;
+        case QEvent::MouseButtonDblClick: {
+            const Panel p = Panel(m_gripPanel);
+            endDrag(true);
+            // На второй монитор, если он есть, иначе рядом с мышью
+            const QSize s = home(p).size();
+            QPoint at = QCursor::pos() + QPoint(-24, 24);
+            for (const QScreen *scr : QGuiApplication::screens())
+                if (scr != screen()) { const QRect a = scr->availableGeometry(); at = a.center() - QPoint(s.width() / 2, s.height() / 2); break; }
+            detach(p, QRect(at, s));
+            return true;
+        }
+        default: break;
+        }
+    }
+    if (o == m_splitter && (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonDblClick)) {
+        auto *m = static_cast<QMouseEvent *>(e);
+        // Двойной щелчок возвращает обычную высоту
+        m_timelineHeight = e->type() == QEvent::MouseButtonDblClick ? 0 : height() - core::kHint - mapFromGlobal(m->globalPosition().toPoint()).y();
+        if (m_timelineHeight) m_timelineHeight = qBound(core::kTimelineMin, m_timelineHeight, height());
+        arrange();
+        savePlaces();
+        return true;
+    }
+    return FrameWindow::eventFilter(o, e);
+}
+
+// ---------------------------------------------------------------- полный экран
+
+void MainWindow::setPreviewFull(bool on) {
+    if (on == previewFull()) return;
+    Slot &s = m_panel[int(Panel::Preview)];
+    if (on) {
+        if (s.hidden) { m_fullTemp = true; s.hidden = false; if (s.floating) s.window->showPlaced(); }
+        hideGrip();
+        m_fullWindow = s.floating ? static_cast<FrameWindow *>(s.window) : this;
+        if (m_fullWindow == this) {
+            for (QWidget *w : {static_cast<QWidget *>(m_left), static_cast<QWidget *>(m_right), static_cast<QWidget *>(m_timeline), m_empty, m_splitter, static_cast<QWidget *>(m_hint), m_top})
+                if (w->parentWidget() == this) w->hide();
+            m_preview->show();
+            m_preview->raise();
+        }
+        m_fullWindow->setFullScreen(true);
+        // «Esc или F — выйти, пробел — пуск» сверху по центру на 2,5 с, с нынешними клавишами
+        delete m_fullHint;
+        m_fullHint = new FullHint(m_fullWindow, tx("full.hint").arg(m_commands.key("full"), m_commands.key("play").toLower()));
+        const QRect r(m_fullWindow->mapToGlobal(QPoint()), m_fullWindow->size());
+        m_fullHint->move(r.center().x() - m_fullHint->width() / 2, r.y() + 34);
+        m_fullHint->show();
+        QTimer::singleShot(2500, m_fullHint, [this] { m_fullHint->hide(); });
+        return;
+    }
+    delete m_fullHint;
+    FrameWindow *w = m_fullWindow;
+    m_fullWindow = nullptr;
+    w->setFullScreen(false);
+    if (m_fullTemp) { m_fullTemp = false; s.hidden = true; if (s.floating) s.window->hide(); }
+    arrange();
+}
+
+// ---------------------------------------------------------------- память и закрытие
+
+namespace {
+QJsonObject toJson(const FrameWindow::Place &p) {
+    return {{"x", int(p.normal.left)}, {"y", int(p.normal.top)}, {"w", int(p.normal.right - p.normal.left)}, {"h", int(p.normal.bottom - p.normal.top)}, {"max", p.maximized}};
+}
+FrameWindow::Place fromJson(const QJsonObject &o) {
+    FrameWindow::Place p;
+    const int w = o["w"].toInt(), h = o["h"].toInt();
+    if (w < 50 || h < 50) return p;
+    p.normal = {o["x"].toInt(), o["y"].toInt(), o["x"].toInt() + w, o["y"].toInt() + h};
+    p.maximized = o["max"].toBool();
+    p.valid = true;
+    return p;
+}
+}  // namespace
+
+void MainWindow::savePlaces() {
+    if (m_loading || previewFull() || !isVisible()) return;
+    m_settings.set("window", toJson(place()));
+    m_settings.set("timelineHeight", m_timelineHeight);
+    QJsonObject all;
+    for (int i = 0; i < kPanels; ++i) {
+        Slot &s = m_panel[i];
+        if (s.floating && !s.hidden && s.window) s.place = s.window->place();
+        QJsonObject o = s.place.valid ? toJson(s.place) : QJsonObject();
+        o["floating"] = s.floating;
+        o["hidden"] = s.hidden;
+        all[QLatin1String(kPanelKeys[i])] = o;
+    }
+    m_settings.set("panels", all);
+}
+
+void MainWindow::loadPlaces() {
+    Place p = fromJson(m_settings.value("window").toObject());
+    if (!p.valid) p.maximized = true;  // в первый раз — на весь экран
+    setPlace(p);
+    m_timelineHeight = m_settings.value("timelineHeight").toInt();
+    const QJsonObject all = m_settings.value("panels").toObject();
+    for (int i = 0; i < kPanels; ++i) {
+        const QJsonObject o = all[QLatin1String(kPanelKeys[i])].toObject();
+        Slot &s = m_panel[i];
+        s.place = fromJson(o);
+        // Монитора, где стояла панель, нет — она в главном окне
+        if (o["floating"].toBool() && s.place.valid && MonitorFromRect(&s.place.normal, MONITOR_DEFAULTTONULL)) detach(Panel(i));
+        s.hidden = o["hidden"].toBool();
+    }
+    setTab(Tab(qBound(0, m_settings.value("tab").toInt(), kTabs - 1)));
+}
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    if (previewFull()) setPreviewFull(false);
+    savePlaces();
+    m_settings.save();
+    m_loading = true;  // дальше окна закрываются, их места уже записаны
+    for (Slot &s : m_panel) if (s.window) s.window->hide();
+    e->accept();
+    qApp->quit();
+}
+
+bool MainWindow::event(QEvent *e) {
+    const bool r = FrameWindow::event(e);
+    if (e->type() == QEvent::MouseButtonPress && QApplication::focusWidget()) QApplication::focusWidget()->clearFocus();
+    return r;
+}
+
+void MainWindow::raiseFromOther() {
+    const HWND h = hwnd();
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+    activateWindow();
+}
