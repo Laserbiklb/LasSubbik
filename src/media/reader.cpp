@@ -17,7 +17,11 @@ namespace media {
 namespace {
 using Microsoft::WRL::ComPtr;
 
-int videoStream(const AVFormatContext *f) {
+int videoStream(const AVFormatContext *f, int which) {
+    if (which >= 0) {
+        for (unsigned i = 0; i < f->nb_streams; ++i) if (f->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !which--) return int(i);
+        return -1;
+    }
     const int i = av_find_best_stream(const_cast<AVFormatContext *>(f), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     // Обложка песни — не видео
     return i >= 0 && f->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC ? -1 : i;
@@ -121,10 +125,39 @@ Frame Frame::own(const std::shared_ptr<Spare> &spare) const {
     r.index = index;
     r.damaged = damaged;
     r.mine = true;
+    if (mask) if (const Frame m = mask->own(spare)) r.mask = std::make_shared<const Frame>(m); else return {};
     return r;
 }
 
+// Обычное чтение не даёт стереть файл, пока он открыт; лёгкие копии держать нельзя: это кэш
+struct Loose {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    AVIOContext *io = nullptr;
+    ~Loose() { if (io) { av_freep(&io->buffer); avio_context_free(&io); } if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
+    bool open(const std::filesystem::path &p) {
+        file = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        auto *buffer = static_cast<unsigned char *>(av_malloc(1 << 16));
+        io = buffer ? avio_alloc_context(buffer, 1 << 16, 0, this, read, nullptr, seek) : nullptr;
+        if (!io) av_free(buffer);
+        return io;
+    }
+    static int read(void *p, std::uint8_t *to, int n) {
+        DWORD got = 0;
+        if (!ReadFile(static_cast<Loose *>(p)->file, to, DWORD(n), &got, nullptr)) return AVERROR(EIO);
+        return got ? int(got) : AVERROR_EOF;
+    }
+    static std::int64_t seek(void *p, std::int64_t to, int how) {
+        LARGE_INTEGER a, r;
+        if (how & AVSEEK_SIZE) return GetFileSizeEx(static_cast<Loose *>(p)->file, &r) ? r.QuadPart : AVERROR(EIO);
+        a.QuadPart = to;
+        how &= ~AVSEEK_FORCE;
+        return SetFilePointerEx(static_cast<Loose *>(p)->file, a, &r, how == SEEK_CUR ? FILE_CURRENT : how == SEEK_END ? FILE_END : FILE_BEGIN) ? r.QuadPart : AVERROR(EIO);
+    }
+};
+
 struct Reader::Impl {
+    Loose own;                         // раньше format: закрывается после него
     std::filesystem::path file;
     ComPtr<ID3D11Device> device;
     FormatPtr format;
@@ -189,6 +222,7 @@ void Reader::Impl::describe() {
     info = {};
     info.container = format->iformat->name;
     info.still = isStill(format.get());
+    info.comment = tag(format->metadata, "comment");
     if (format->duration != AV_NOPTS_VALUE) info.duration = flicks(format->duration, {1, AV_TIME_BASE});
     const std::int64_t zero = format->start_time == AV_NOPTS_VALUE ? 0 : format->start_time;
     for (unsigned i = 0; i < format->nb_streams; ++i) {
@@ -423,12 +457,13 @@ std::string Reader::detail() const { return d->said; }
 int Reader::surfaces() const { return d->gpu ? d->surfaces : 0; }
 int Reader::decoded() const { return d->count; }
 
-Fail Reader::open(const std::filesystem::path &file, ID3D11Device *device) {
+Fail Reader::open(const std::filesystem::path &file, ID3D11Device *device, int video, bool loose) {
     d = std::make_unique<Impl>();
     d->file = file;
     d->device = device;
-    if (const int e = openFile(file, d->format, nullptr); e < 0) { d->said = errorText(e); return failOf(e); }
-    d->stream = videoStream(d->format.get());
+    if (loose && !d->own.open(file)) return Fail::NotFound;
+    if (const int e = openFile(file, d->format, nullptr, d->own.io); e < 0) { d->said = errorText(e); return failOf(e); }
+    d->stream = videoStream(d->format.get(), video);
     d->describe();
     if (d->stream < 0) return d->info.audio.empty() ? Fail::NotMedia : Fail::NoVideo;
     for (unsigned i = 0; i < d->format->nb_streams; ++i) d->format->streams[i]->discard = int(i) == d->stream ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
@@ -564,7 +599,7 @@ bool openTable(const std::filesystem::path &file, Skipper &s, FormatPtr &out) {
 }
 }  // namespace
 
-Fail indexFile(const std::filesystem::path &file, core::FrameIndex &out, std::stop_token stop, const std::function<void(double)> &progress, bool table) {
+Fail indexFile(const std::filesystem::path &file, core::FrameIndex &out, std::stop_token stop, const std::function<void(double)> &progress, bool table, int video) {
     av_log_set_level(AV_LOG_QUIET);
     Skipper skipper;                               // живёт дольше файла
     FormatPtr f;
@@ -572,7 +607,7 @@ Fail indexFile(const std::filesystem::path &file, core::FrameIndex &out, std::st
         f.reset();
         if (const int e = openFile(file, f, &stop); e < 0) return failOf(e);
     }
-    const int v = videoStream(f.get());
+    const int v = videoStream(f.get(), video);
     if (v < 0) return Fail::NoVideo;
     for (unsigned i = 0; i < f->nb_streams; ++i) f->streams[i]->discard = int(i) == v ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
     const AVStream *s = f->streams[v];

@@ -33,12 +33,15 @@ private:
 class Feed {
 public:
     // ready зовётся из потока чтения: пришёл новый кадр
-    Feed(std::filesystem::path file, Indexes &indexes, ID3D11Device *device, std::function<void()> ready);
+    // light — лёгкая копия: читается вместо файла, если подходит
+    Feed(std::filesystem::path file, Indexes &indexes, ID3D11Device *device, std::function<void()> ready, std::filesystem::path light = {});
     ~Feed();
 
     enum class State { Opening, Works, Bad };
     State state() const;
     media::Info info() const;
+    bool light() const { return m_isLight; }   // читается копия
+    bool heavy() const { return m_heavy; }     // лёгкая копия ускорила бы
     // Где стоит клип и какой кадр проекта на экране. Читается этот кадр и те, что понадобятся следом, с учётом скорости.
     // На паузе держатся и кадры перед курсором: шаг назад мгновенный.
     // Назад — группами вперёд, показываются из памяти: room — сколько её можно занять
@@ -61,8 +64,11 @@ private:
     void follow();                             // что нужно этому месту клипа
     std::vector<int> wanted() const;           // что держать, по важности
     bool have(int i) const;                    // есть или прочитать нельзя
+    void trim(std::vector<media::Frame> &old); // отдать всё, что не нужно, и запас
     int next();                                // что читать; −1 — пока ничего
-    const std::filesystem::path m_file;
+    const std::filesystem::path m_file, m_light;
+    std::atomic<bool> m_isLight{false}, m_heavy{false};
+    std::shared_ptr<const core::FrameIndex> m_read;   // указатель того файла, который читается; номера кадров те же
     Indexes &m_indexes;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     std::function<void()> m_ready;

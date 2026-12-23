@@ -22,6 +22,7 @@ private:
         std::array<std::array<int, 3>, 4> shape{};  // ширина, высота, формат
     };
     bool planes(const Frame &f, engine::Source &s);
+    bool picture(const Frame &f, engine::Source &s);
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
     std::vector<std::shared_ptr<Set>> m_sets;

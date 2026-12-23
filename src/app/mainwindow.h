@@ -7,6 +7,7 @@
 #include "layout.h"
 #include "fileimport.h"
 #include "library.h"
+#include "lightcopies.h"
 #include "notify.h"
 #include "player.h"
 #include "reportwindow.h"
@@ -77,6 +78,7 @@ public:
     std::function<void(const QString &)> openUrl;
     Tasks &tasks() { return *m_tasks; }
     Library &library() { return *m_library; }
+    LightCopies &lights() { return *m_lights; }
     TaskStrip *strip() const { return m_strip; }
     Notifier &notifier() { return *m_notifier; }
     // Итог задачи: плашка, а если окно не на виду — ещё и уведомление Windows
@@ -205,6 +207,7 @@ private:
     Tasks *m_tasks;
     TaskStrip *m_strip;
     Library *m_library = nullptr;
+    LightCopies *m_lights = nullptr;
     Updates *m_updates = nullptr;
     int m_updateToast = 0;
     bool m_updateWaits = false;               // плашка «готова» ждёт конца задач

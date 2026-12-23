@@ -5,6 +5,7 @@
 #include "feed.h"
 #include "picturecode.h"
 #include <atomic>
+#include <optional>
 #include <set>
 
 namespace player {
@@ -14,6 +15,9 @@ class Stage;
 // Полоска на линейке таймлайна: участок ждёт счёта или готов. Время — флики
 struct Span { std::int64_t from = 0, to = 0; bool ready = false; bool operator==(const Span &) const = default; };
 
+// Своё устройство на той же видеокарте с самой низкой очередью: работа в стороне не мешает просмотру
+bool quietDevice(const LUID &card, Microsoft::WRL::ComPtr<ID3D11Device> &device, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &context);
+
 class Baker {
 public:
     // came — прочитан кадр, который ждали; changed — поменялись полоски. Зовутся из чужих потоков
@@ -22,6 +26,7 @@ public:
     core::Bank &bank() { return m_bank; }
 
     void setProject(const core::Project &p);
+    std::optional<LUID> card() const { std::lock_guard g(m_lock); return m_known ? std::optional(m_card) : std::nullopt; }
     void setCard(ID3D11Device *shown);                     // считать на той же видеокарте, что рисует просмотр
     // В программе что-то делают: счёт прерывается и начнётся снова через kCalm
     void touch(std::int64_t cursor, bool playing);
@@ -30,6 +35,7 @@ public:
     // Коды кадров начиная с этого; пустой — кадр в кэш не попадает. Не позже чем через миг после правки
     std::vector<std::string> codes(std::int64_t frame, int count) const;
     std::vector<Span> spans() const { std::lock_guard g(m_lock); return m_spans; }
+    void setTight(bool on) { m_tight = on; }               // видеопамяти мало: не считать и свою отдать
     bool busy() const { return m_busy; }                   // считает кадры
 
     static constexpr double kCalm = 2000;                  // мс
@@ -77,7 +83,7 @@ private:
     std::map<std::string, std::string> m_stamps;
     std::int64_t m_limit = 0;                              // сколько кадров влезает
     double m_rest = 0;                                     // некуда писать: до этого времени не пробуем
-    std::atomic<bool> m_busy{false}, m_ready{false};
+    std::atomic<bool> m_busy{false}, m_ready{false}, m_tight{false};
     std::jthread m_thread;
 };
 

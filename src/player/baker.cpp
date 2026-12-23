@@ -73,7 +73,7 @@ std::string Baker::stamp(const std::string &path) {
     return i->second;
 }
 
-bool Baker::quiet() const { std::lock_guard g(m_lock); return !m_playing && engine::nowMs() - m_touched >= kCalm && m_version == m_planned && !m_newSlow; }
+bool Baker::quiet() const { std::lock_guard g(m_lock); return !m_tight && !m_playing && engine::nowMs() - m_touched >= kCalm && m_version == m_planned && !m_newSlow; }
 
 void Baker::plan() {
     core::Project p;
@@ -154,6 +154,21 @@ void Baker::paintSpans() {
     if (m_changed) m_changed();
 }
 
+bool quietDevice(const LUID &card, Microsoft::WRL::ComPtr<ID3D11Device> &device, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &context) {
+    Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) return false;
+    if (FAILED(factory->EnumAdapterByLuid(card, IID_PPV_ARGS(&adapter)))) return false;
+    for (const UINT video : {UINT(D3D11_CREATE_DEVICE_VIDEO_SUPPORT), 0u})
+        if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | video, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context))) break;
+    if (!device) return false;
+    Microsoft::WRL::ComPtr<ID3D11Multithread> many;
+    if (SUCCEEDED(context.As(&many))) many->SetMultithreadProtected(TRUE);
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    if (SUCCEEDED(device.As(&dxgi))) dxgi->SetGPUThreadPriority(-7);
+    return true;
+}
+
 bool Baker::makeDevice() {
     LUID want;
     { std::lock_guard g(m_lock); if (!m_known) return false; want = m_card; }
@@ -162,17 +177,7 @@ bool Baker::makeDevice() {
     m_target.Reset();
     m_context.Reset();
     m_device.Reset();
-    Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) return false;
-    if (FAILED(factory->EnumAdapterByLuid(want, IID_PPV_ARGS(&adapter)))) return false;
-    for (const UINT video : {UINT(D3D11_CREATE_DEVICE_VIDEO_SUPPORT), 0u})
-        if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | video, nullptr, 0, D3D11_SDK_VERSION, &m_device, nullptr, &m_context))) break;
-    if (!m_device) return false;
-    Microsoft::WRL::ComPtr<ID3D11Multithread> many;
-    if (SUCCEEDED(m_context.As(&many))) many->SetMultithreadProtected(TRUE);
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-    if (SUCCEEDED(m_device.As(&dxgi))) dxgi->SetGPUThreadPriority(-7);
+    if (!quietDevice(want, m_device, m_context)) return false;
     const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_B8G8R8A8_UNORM, 16, 16, 1, 1, D3D11_BIND_RENDER_TARGET);
     Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
     if (FAILED(m_device->CreateTexture2D(&d, nullptr, &t)) || FAILED(m_device->CreateRenderTargetView(t.Get(), nullptr, &m_target))) { m_device.Reset(); return false; }
@@ -227,6 +232,7 @@ void Baker::run(std::stop_token stop) {
         if (stop.stop_requested()) break;
         if (m_bank.loading()) continue;
         if (replan) { plan(); paintSpans(); full = false; continue; }
+        if (m_tight) m_stage.reset();
         if (!quiet()) { full = false; paintSpans(); continue; }
         const std::vector<Task> list = engine::nowMs() < m_rest ? std::vector<Task>() : todo();
         full = list.empty();

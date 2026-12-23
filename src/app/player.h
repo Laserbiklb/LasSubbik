@@ -57,6 +57,9 @@ signals:
     void speedChanged();
     void storedChanged();                              // готовы кадры кэша: полоски на линейке
     void badFile(const QString &path, bool missing);
+    void memoryTight();                                // видеопамяти мало: кадров наготове меньше
+    void memoryHeavy(const core::Id &media);           // и этого мало: помогла бы лёгкая копия
+    void heavyFile(const core::Id &media);             // не успевает читаться, помогла бы лёгкая копия
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;

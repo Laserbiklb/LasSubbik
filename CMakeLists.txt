@@ -110,7 +110,7 @@ las_options(LasSubbik2Sign)
 # Шейдеры собираются вместе с программой: на компьютере человека компилятор не нужен
 find_program(LAS_FXC fxc REQUIRED)
 set(shaders)
-foreach(s full:vs convert:ps drafted:ps weave:ps resize:ps copied:ps turned:ps)
+foreach(s full:vs convert:ps drafted:ps weave:ps resize:ps copied:ps turned:ps luma:ps paired:ps veil:ps)
     string(REPLACE ":" ";" s ${s})
     list(GET s 0 name)
     list(GET s 1 kind)
@@ -148,7 +148,7 @@ file(TO_CMAKE_PATH "${LAS_FFMPEG}" LAS_FFMPEG)
 if(NOT EXISTS "${LAS_FFMPEG}/include/libavformat/avformat.h")
     message(FATAL_ERROR "Нет FFmpeg в ${LAS_FFMPEG}: укажите папку в переменной LASSUBBIK_FFMPEG")
 endif()
-add_library(las_media STATIC src/media/reader.cpp src/media/picture.cpp src/media/sound.cpp)
+add_library(las_media STATIC src/media/reader.cpp src/media/picture.cpp src/media/sound.cpp src/media/lightcopy.cpp)
 target_include_directories(las_media PUBLIC src/media)
 target_include_directories(las_media SYSTEM PRIVATE ${LAS_FFMPEG}/include)
 target_link_libraries(las_media PUBLIC las_core las_engine ${LAS_FFMPEG}/lib/avformat.lib ${LAS_FFMPEG}/lib/avcodec.lib ${LAS_FFMPEG}/lib/avutil.lib ${LAS_FFMPEG}/lib/swresample.lib d3d11 dxguid)
@@ -182,6 +182,11 @@ add_executable(transport_tests tests/transport_tests.cpp)
 target_link_libraries(transport_tests PRIVATE las_sound)
 las_options(transport_tests)
 add_test(NAME transport COMMAND transport_tests)
+add_executable(light_tests tests/light_tests.cpp)
+target_link_libraries(light_tests PRIVATE las_media)
+target_compile_definitions(light_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
+las_options(light_tests)
+add_test(NAME light COMMAND light_tests)
 add_executable(sound_tests tests/sound_tests.cpp)
 target_link_libraries(sound_tests PRIVATE las_media)
 target_compile_definitions(sound_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
@@ -246,6 +251,7 @@ qt_add_library(las_app STATIC
     src/app/unzip.cpp src/app/unzip.h
     src/app/notify.cpp src/app/notify.h
     src/app/library.cpp src/app/library.h
+    src/app/lightcopies.cpp src/app/lightcopies.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h
     src/app/options.cpp src/app/options.h

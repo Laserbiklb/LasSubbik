@@ -226,6 +226,24 @@ float4 copied(float4 pos : SV_Position) : SV_Target {
     float2 cover = saturate(min(p + 1, box.zw) - max(p, box.xy));
     return finish(Image.Load(int3(clamp(p - int2(round(origin)), keepBox.xy, keepBox.zw), 0)), cover.x * cover.y, p);
 }
+// ---------- Для кодировщика: BT.709, 16–235; цвет вдвое мельче, его точка — над левой из пары
+float3 seen(int2 p) {
+    uint w, h;
+    Image.GetDimensions(w, h);
+    return Image.Load(int3(clamp(p, 0, int2(w, h) - 1), 0)).rgb;   // чуть ярче белого и темнее чёрного в видео бывает: не обрезаем
+}
+static const float3 kLuma = float3(.2126, .7152, .0722);
+float luma(float4 pos : SV_Position) : SV_Target { return (16 + 219 * dot(seen(int2(pos.xy)), kLuma)) / 255; }
+float2 paired(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy) * 2;
+    float3 c = 0;
+    [unroll] for (int y = 0; y < 2; ++y) c += seen(p + int2(-1, y)) + 2 * seen(p + int2(0, y)) + seen(p + int2(1, y));
+    c /= 8;
+    float l = dot(c, kLuma);
+    return (128 + 224 * float2((c.b - l) / 1.8556, (c.r - l) / 1.5748)) / 255;
+}
+float veil(float4 pos : SV_Position) : SV_Target { return saturate(Image.Load(int3(int2(pos.xy), 0)).a); }
+
 float4 turned(float4 pos : SV_Position) : SV_Target {
     float2 q = pos.xy, at = float2(dot(invX.xy, q) + invX.z, dot(invY.xy, q) + invY.z);
     // box здесь — в точках картинки, scale — точек холста в точке картинки

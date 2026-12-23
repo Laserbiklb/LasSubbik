@@ -10,6 +10,9 @@
 #include "compose_turned.h"
 #include "compose_copied.h"
 #include "compose_drafted.h"
+#include "compose_luma.h"
+#include "compose_paired.h"
+#include "compose_veil.h"
 
 namespace engine {
 namespace {
@@ -56,6 +59,9 @@ Composer::Composer(ID3D11Device *device, ID3D11DeviceContext *context) : m_devic
     ok(device->CreatePixelShader(g_resize, sizeof g_resize, nullptr, &m_resize));
     ok(device->CreatePixelShader(g_copied, sizeof g_copied, nullptr, &m_copied));
     ok(device->CreatePixelShader(g_turned, sizeof g_turned, nullptr, &m_turned));
+    ok(device->CreatePixelShader(g_luma, sizeof g_luma, nullptr, &m_luma));
+    ok(device->CreatePixelShader(g_paired, sizeof g_paired, nullptr, &m_paired));
+    ok(device->CreatePixelShader(g_veil, sizeof g_veil, nullptr, &m_veil));
     const D3D11_BUFFER_DESC b{kArgs, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE};
     ok(device->CreateBuffer(&b, nullptr, &m_args));
     D3D11_BLEND_DESC d{};
@@ -350,6 +356,41 @@ Composer::Image Composer::load(const void *data, std::size_t pitch, int w, int h
     if (!ok(m_device->CreateShaderResourceView(i.texture.Get(), &v, i.view.ReleaseAndGetAddressOf()))) return {};
     m_context->UpdateSubresource(i.texture.Get(), 0, nullptr, data, UINT(pitch), 0);
     return i;
+}
+
+bool Composer::pack(const Image &c, bool alpha, Packed &to) {
+    if (!c || c.width % 2 || c.height % 2) return false;
+    const float none[4]{};
+    for (int i = 0; i < (alpha ? 3 : 2); ++i) {
+        const int w = i == 1 ? c.width / 2 : c.width, h = i == 1 ? c.height / 2 : c.height;
+        const DXGI_FORMAT format = i == 1 ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
+        const Image flat = make(w, h, format);
+        if (!flat) return false;
+        const D3D11_RECT all{0, 0, w, h};
+        pass(i == 0 ? m_luma.Get() : i == 1 ? m_paired.Get() : m_veil.Get(), flat.target.Get(), all, all, none, sizeof none, c.view.GetAddressOf(), 1, false);
+        Texture &t = to.plane[std::size_t(i)];
+        if (to.width != c.width || to.height != c.height || !t) {
+            const CD3D11_TEXTURE2D_DESC d(format, UINT(w), UINT(h), 1, 1, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+            if (!ok(m_device->CreateTexture2D(&d, nullptr, t.ReleaseAndGetAddressOf()))) return false;
+        }
+        m_context->CopyResource(t.Get(), flat.texture.Get());
+    }
+    if (!alpha) to.plane[2].Reset();
+    to.width = c.width;
+    to.height = c.height;
+    m_context->Flush();
+    return true;
+}
+
+bool Composer::unpack(const Packed &p, const std::function<void(const std::uint8_t *, std::size_t, const std::uint8_t *, std::size_t, const std::uint8_t *, std::size_t)> &to) {
+    std::array<D3D11_MAPPED_SUBRESOURCE, 3> m{};
+    int open = 0;
+    bool good = true;
+    for (; open < 3 && p.plane[std::size_t(open)]; ++open) if (!ok(m_context->Map(p.plane[std::size_t(open)].Get(), 0, D3D11_MAP_READ, 0, &m[std::size_t(open)]))) { good = false; break; }
+    const auto data = [&](std::size_t i) { return static_cast<const std::uint8_t *>(m[i].pData); };
+    if (good && open >= 2) to(data(0), m[0].RowPitch, data(1), m[1].RowPitch, data(2), m[2].RowPitch);
+    while (open-- > 0) m_context->Unmap(p.plane[std::size_t(open)].Get(), 0);
+    return good;
 }
 
 std::vector<float> Composer::read(const Image &image) {

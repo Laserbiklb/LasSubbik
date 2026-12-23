@@ -30,8 +30,8 @@ void Stage::clean(std::stop_token stop) {
 }
 
 void Stage::close(Open &o) {
-    if (!o.feed) return;
-    { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.feed)); }
+    if (!o.feed && !o.full) return;
+    { std::lock_guard g(m_trashLock); for (auto *f : {&o.feed, &o.full}) if (*f) m_trash.push_back(std::move(*f)); }
     m_trashWake.notify_all();
 }
 
@@ -78,11 +78,14 @@ void Stage::reset() {
 
 Stage::Open &Stage::open(const core::Layer &l) {
     Open &o = m_open[l.clip->id];
-    if (!o.feed || o.path != l.media->path) {
+    std::filesystem::path light;
+    if (m_use) if (const auto i = m_use->find(l.media->path); i != m_use->end()) light = i->second;
+    if (!o.feed || o.path != l.media->path || (!m_running && o.light != light)) {
         close(o);
         o = {};
         o.path = l.media->path;
-        o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); });
+        o.light = light;
+        o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); }, light);
     }
     o.used = engine::nowMs();
     return o;
@@ -111,6 +114,75 @@ bool Stage::effects(Open &o, const core::Project &p, std::vector<core::EffectNow
     o.effects = std::move(list);
     o.whole = whole;
     return whole;
+}
+
+Stage::Memory Stage::ask() {
+    if (memory) return memory();
+    DXGI_QUERY_VIDEO_MEMORY_INFO i{};
+    if (!m_adapter || FAILED(m_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &i))) return {};
+    return {i.Budget, i.CurrentUsage};
+}
+
+void Stage::squeeze() {
+    const double now = engine::nowMs();
+    m_short = m_composer->shortage() || m_short;
+    if (m_plain || (now - m_asked < 500 && !m_short)) return;
+    m_asked = now;
+    const Memory m = ask();
+    const bool tight = m_short || (m.budget && m.used + std::min<std::uint64_t>(m.budget / 10, std::uint64_t(256) << 20) > m.budget);
+    if (m_baker) m_baker->setTight(tight);
+    if (!tight) {
+        // Освободилось надолго — запас возвращается
+        if (!m.budget || m.used > m.budget / 10 * 7) m_easy = 0;
+        else if (!m_easy) m_easy = now;
+        else if (m_room < m_most && now - m_easy > 20000) { m_room = std::min(m_most, m_room * 2); m_easy = now; }
+        return;
+    }
+    m_easy = 0;
+    if (m_squeezed && now - m_squeezed < 1500) return;     // отданное возвращается не сразу
+    m_squeezed = now;
+    m_short = false;
+    const auto say = [&](Tight what, const core::Id &media) { std::lock_guard g(m_readyLock); if (m_onTight) m_onTight(what, media); };
+    m_composer->trim();
+    // Файлы, которых сейчас нет на экране, закрываются
+    std::erase_if(m_open, [&](auto &x) {
+        if (now - x.second.used < 500) return false;
+        close(x.second);
+        return true;
+    });
+    if (m_running) for (auto &x : m_open) if (x.second.full) { { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(x.second.full)); } m_trashWake.notify_all(); }
+    if (m_room > kLeast) {
+        m_room = std::max(kLeast, m_room / 4);
+        if (!std::exchange(m_saidLess, true)) say(Tight::Less, {});
+        return;
+    }
+    // Нейросеть, которая не считает, выгружается здесь, когда они появятся. Дальше — копия для самого тяжёлого
+    const Open *big = nullptr;
+    core::Id media;
+    const auto points = [](const Open &o) { const media::Info i = o.feed->info(); return std::int64_t(i.width) * i.height * (i.bits > 8 ? 2 : 1); };
+    for (const core::Layer &l : m_layers)
+        if (const auto i = m_open.find(l.clip->id); i != m_open.end() && i->second.feed && i->second.feed->heavy() && std::find(m_told.begin(), m_told.end(), l.media->id) == m_told.end())
+            if (!big || points(i->second) > points(*big)) { big = &i->second; media = l.media->id; }
+    if (!big) return;
+    m_told.push_back(media);
+    say(Tight::Copy, media);
+}
+
+// Две порции по две секунды подряд, где не успел каждый четвёртый кадр, — файл тяжёлый
+void Stage::judge(Open &o, const core::Id &media, bool late, int less) {
+    const double now = engine::nowMs();
+    if (o.ran != m_ran || o.at != less) { o.ran = m_ran; o.at = less; o.since = 0; o.bad = 0; }
+    if (now - m_ran < 500) return;
+    if (!o.since) { o.since = now; o.seen = o.missed = 0; }
+    ++o.seen;
+    o.missed += late;
+    if (now - o.since < 2000) return;
+    o.bad = o.seen >= 10 && o.missed * 4 >= o.seen ? o.bad + 1 : 0;
+    o.since = 0;
+    if (o.bad < 2 || !o.feed->heavy() || std::find(m_told.begin(), m_told.end(), media) != m_told.end()) return;
+    m_told.push_back(media);
+    std::lock_guard g(m_readyLock);
+    if (m_onHeavy) m_onHeavy(media);
 }
 
 int Stage::level(Quality q, bool running, double budget) {
@@ -169,7 +241,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
         m_layersAt = frame;
-        for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) o.feed->idle();
+        for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
         if (running && frame % 8 == 0)
             for (const core::Layer &l : core::layersAt(p, grid.time(frame) + kFlicks * 2))
@@ -181,7 +253,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
                 }
     }
     std::vector<Drawn> now;
-    bool all = true;
+    bool all = true, fine = true;                          // fine — на паузе все кадры из самих файлов
+    m_light = 0;
     std::vector<Open *> ready;
     const auto back = std::count_if(m_layers.begin(), m_layers.end(), [](const core::Layer &l) { return l.clip->reversed; });
     for (const core::Layer &l : m_layers) {
@@ -203,11 +276,31 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         // Мельче в столько раз, чтобы картинке не пришлось увеличиваться на черновом холсте
         const std::int64_t time = o.feed->live(*l.clip, grid.time(frame));
         const core::Placement at = core::placementAt(*l.clip, time);
-        int want = 1;
-        if (const media::Info x = o.feed->info(); less > 1 && x.showWidth > 0 && x.showHeight > 0) {
-            const double scale = std::min(double(s->width) / x.showWidth, double(s->height) / x.showHeight) * at.size / less;
-            want = scale <= .25 * 1.001 ? 4 : scale <= .5 * 1.001 ? 2 : 1;
+        const auto coarse = [&](const Feed &f) {
+            const media::Info x = f.info();
+            if (less <= 1 || x.showWidth <= 0 || x.showHeight <= 0) return 1;
+            double scale = std::min(double(s->width) / x.showWidth, double(s->height) / x.showHeight) * at.size / less;
+            if (f.light()) scale *= double(x.showWidth) / std::max(1, x.width);   // копия уже мельче
+            return scale <= .25 * 1.001 ? 4 : scale <= .5 * 1.001 ? 2 : 1;
+        };
+        // Пауза: копия видна сразу, а следом — кадр самого файла
+        Feed::Set best;
+        // На ходу файл остаётся открытым: закрытие 4K задерживало рисование на Intel, а следующей паузе он снова нужен
+        if (o.feed->light() && !running && !moving) {
+            if (!o.full) o.full = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { this->ready(); });
+            const int k = o.full->show({l.clip, grid, frame, false, 0, l.from, l.to});
+            if (k == i && o.full->state() == Feed::State::Works) best = o.full->take(i, Feed::Exact);
+            if (!best && !(o.index == i && !o.rough) && o.full->state() != Feed::State::Bad) fine = false;
         }
+        const int want = coarse(best ? *o.full : *o.feed);
+        if (best && (o.index != i || !o.image || o.rough || o.less != want))
+            if (auto image = m_composer->convert(m_pictures->make(best.frame, o.full->info(), best.before, best.after), want)) {
+                o.image = std::move(image);
+                o.index = i;
+                o.less = want;
+                o.rough = false;
+                o.ready = {};
+            }
         if (o.index != i || !o.image || o.less > want || (o.less < want && moving)) {
             const Feed::Set f = o.feed->take(i, running ? Feed::Late : moving ? Feed::Near : Feed::Exact);
             if (f && (f.frame.index != o.index || !o.image || o.less != want)) {
@@ -215,23 +308,28 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
                     o.image = std::move(image);
                     o.index = f.frame.index;
                     o.less = want;
+                    o.rough = o.feed->light();
                     o.ready = {};
                 }
             }
             if (o.index != i || (!running && o.less > want)) all = false;
         }
+        if (running && m_frame != frame) judge(o, l.media->id, o.index != i, less);
         if (!o.image) continue;
+        m_light += o.rough;
         const bool whole = effects(o, p, core::effectsAt(*l.clip, time, grid));
         all = all && whole;
-        now.push_back({l.clip->id, o.index, o.less, at, o.effects, whole, l.join, l.part});
+        now.push_back({l.clip->id, o.index, o.less, o.rough, at, o.effects, whole, l.join, l.part});
         ready.push_back(&o);
     }
-    m_exact = all;
+    m_exact = all && fine;
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
     if (m_canvas && now == m_drawn && m_canvas.width == w && m_canvas.height == h) return;
-    m_canvas = m_composer->canvas(w, h);
+    auto canvas = m_composer->canvas(w, h);
+    if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
+    m_canvas = std::move(canvas);
     for (std::size_t k = 0; k < ready.size(); ++k) {
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
@@ -258,10 +356,13 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
         DXGI_ADAPTER_DESC d{};
+        m_adapter.Reset();
         if (m_plain) m_room = 0;
-        else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) && d.DedicatedVideoMemory >> 30)
+        else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) && (adapter.As(&m_adapter), true) && d.DedicatedVideoMemory >> 30)
             m_room = std::clamp<std::size_t>(d.DedicatedVideoMemory / 4, std::size_t(256) << 20, std::size_t(1) << 30);
+        m_most = m_room;
     }
+    squeeze();
     core::Project p;
     std::function<std::int64_t()> now;
     std::int64_t time;
@@ -269,8 +370,9 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     bool moving;
     double rate;
     Quality quality;
-    { std::lock_guard g(m_lock); quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
+    { std::lock_guard g(m_lock); m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
     const bool running = bool(now);
+    m_running = running;
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
     const bool edited = version != m_seen;
     if (edited) {
@@ -319,6 +421,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_stats.frame = frame;
         m_stats.exact = m_exact;
         m_stats.less = less;
+        m_stats.light = stored ? 0 : m_light;
         m_stats.spent = m_composer->spent();
     }
     m_frame = frame;

@@ -9,6 +9,7 @@
 #include "picture.h"
 #include "sequence.h"
 #include <atomic>
+#include <dxgi1_4.h>
 #include <optional>
 
 namespace player {
@@ -38,12 +39,27 @@ public:
     using Bad = std::function<void(const core::Id &media, bool missing)>;
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
+    // Лёгкие копии: путь файла → путь копии. Работают и на ходу, и на паузе, но на паузе следом встаёт кадр оригинала.
+    // Новые берутся, когда просмотр стоит
+    using Lights = std::map<std::string, std::filesystem::path>;
+    void setLights(Lights l) { { std::lock_guard g(m_lock); m_lights = std::make_shared<const Lights>(std::move(l)); } ready(); }
+    // Файл стабильно не успевает читаться, и копия помогла бы. По разу на файл; зовётся из потока видеокарты
+    void setHeavy(std::function<void(const core::Id &media)> f) { std::lock_guard g(m_readyLock); m_onHeavy = std::move(f); }
+
+    // Видеопамять: сколько Windows отдаёт программе и сколько занято. Мало — по порядку: меньше кадров у курсора,
+    // потом лёгкая копия для самого тяжёлого файла. О каждом шаге — один раз на проект; зовётся из потока видеокарты
+    struct Memory { std::uint64_t budget = 0, used = 0; };
+    std::function<Memory()> memory;                        // автотест подставляет своё до первого кадра
+    enum class Tight { Less, Copy };
+    void setTight(std::function<void(Tight, const core::Id &media)> f) { std::lock_guard g(m_readyLock); m_onTight = std::move(f); }
+    std::size_t room() const { return m_room; }
+
     // Черновое качество — только на ходу и при быстром проходе; остановились — кадр полный
     enum class Quality { Auto, Full, Half, Quarter };
     void setQuality(Quality q) { std::lock_guard g(m_lock); m_quality = q; }
 
     // less — во сколько раз мельче последний кадр; spent — сколько его собирала видеокарта, мс
-    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; int baked = 0; };   // baked — показано из кэша
+    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; int baked = 0, light = 0; };   // baked — показано из кэша, light — клипов на этом кадре из копии
    
     Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
     void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
@@ -59,7 +75,12 @@ private:
     void clean(std::stop_token stop);
     struct Open {                                          // открытый клип
         std::unique_ptr<Feed> feed;
+        std::unique_ptr<Feed> full;                        // пауза, а клип идёт из копии: сам файл
         std::string path;
+        std::filesystem::path light;
+        bool rough = false;                                // image — из копии
+        double ran = 0, since = 0;                         // успевает ли читаться: по две секунды
+        int at = 1, seen = 0, missed = 0, bad = 0;
         engine::Composer::Image image;                     // показанный кадр в рабочем цвете
         int index = -1, less = 1;
         engine::Composer::Image ready;                     // он же с эффектами
@@ -74,13 +95,18 @@ private:
     std::mutex m_readyLock;
     std::function<void()> m_ready;
     Bad m_onBad;
+    std::function<void(const core::Id &)> m_onHeavy;
+    std::function<void(Tight, const core::Id &)> m_onTight;
     Open &open(const core::Layer &l);
+    Memory ask();
+    void squeeze();                                        // следит за видеопамятью, раз в полсекунды
+    void judge(Open &o, const core::Id &media, bool late, int less);
     Luts::State lut(const core::Project &p, const core::Effect &e, std::shared_ptr<const engine::Lut> &out);
     bool effects(Open &o, const core::Project &p, std::vector<core::EffectNow> list);   // ложь — таблица цвета ещё читается
     void close(Open &o);
     void reset();                                          // под m_painting
     void closeAll();                                       // под m_painting
-    void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); m_auto = 1; } }
+    void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); m_told.clear(); m_saidLess = false; m_auto = 1; } }
 
     Indexes m_own;
     Indexes &m_indexes;
@@ -94,6 +120,7 @@ private:
     double m_rate = 1;                                     // скорость просмотра
     Stats m_stats;
     Quality m_quality = Quality::Auto;
+    std::shared_ptr<const Lights> m_lights = std::make_shared<const Lights>();
 
     std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт
     std::atomic<bool> m_forget{false};
@@ -105,10 +132,18 @@ private:
     std::unique_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
-    struct Drawn { core::Id clip; int index = -1, less = 1; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
+    struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
-    std::size_t m_room = 0;                                // память под кадры клипов, идущих назад
+    std::size_t m_room = 0, m_most = 0;                    // память под кадры у курсора и клипов, идущих назад: сейчас и в обычное время
+    static constexpr std::size_t kLeast = std::size_t(64) << 20;
+    double m_asked = 0, m_squeezed = 0, m_easy = 0;        // когда спрашивали о памяти, сжимались, стало свободно
+    bool m_saidLess = false, m_short = false;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> m_adapter;
     std::int64_t m_frame = -1;
+    std::shared_ptr<const Lights> m_use;                   // копии и ход на этот кадр
+    bool m_running = false;
+    int m_light = 0;
+    std::vector<core::Id> m_told;                          // о ком уже сказали, что тяжёлый
     // «Авто»: помнит, какое качество тянет этот проект, и между пусками
     int m_auto = 1;
     std::vector<double> m_lates;                           // когда опаздывали кадры, мс

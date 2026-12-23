@@ -83,6 +83,10 @@ public:
     // Готовый кадр для кэша: 10 бит на цвет, 32 бита на точку. Ждёт видеокарту — звать не из потока просмотра
     bool save(const Image &canvas, const std::function<bool(const void *data, std::size_t pitch)> &to);
     Image load(const void *data, std::size_t pitch, int w, int h);           // и обратно
+    // Для кодировщика: яркость, цвет парами и прозрачность, по 8 бит. pack не ждёт, unpack ждёт этот кадр
+    struct Packed { std::array<Texture, 3> plane; int width = 0, height = 0; };
+    bool pack(const Image &canvas, bool alpha, Packed &to);
+    bool unpack(const Packed &p, const std::function<void(const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch, const std::uint8_t *a, std::size_t aPitch)> &to);
     // Только для проверок: ждёт видеокарту. Четыре числа на точку
     std::vector<float> read(const Image &image);
     // Сколько работает видеокарта между begin и end, мс. Ответ приходит позже и никого не держит; −1 — ещё не знаем
@@ -91,6 +95,8 @@ public:
     double spent();
     void finish();                         // дождаться видеокарты — для замеров
     HRESULT error() const { return m_error; }
+    bool shortage() { const bool r = m_error == E_OUTOFMEMORY; if (r) m_error = S_OK; return r; }   // не хватило видеопамяти с прошлого раза
+    void trim() { std::erase_if(m_free, [](auto &e) { e.second->AddRef(); return e.second->Release() == 1; }); }   // свободные холсты — отдать
 
 private:
     template <class T> using Com = Microsoft::WRL::ComPtr<T>;
@@ -107,7 +113,7 @@ private:
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext> m_context;
     Com<ID3D11VertexShader> m_full;
-    Com<ID3D11PixelShader> m_convert, m_drafted, m_weave, m_resize, m_copied, m_turned, m_effects, m_joined;
+    Com<ID3D11PixelShader> m_convert, m_drafted, m_weave, m_resize, m_copied, m_turned, m_luma, m_paired, m_veil, m_effects, m_joined;
     Com<ID3D11ComputeShader> m_blur;
     Com<ID3D11Buffer> m_args;
     Texture m_out;                         // для save

@@ -11,6 +11,18 @@ namespace media {
 using Microsoft::WRL::ComPtr;
 
 bool Pictures::planes(const Frame &frame, engine::Source &s) {
+    if (!picture(frame, s)) return false;
+    if (!frame.mask) return true;
+    engine::Source m;                          // цвет в копии уже умножен на прозрачность
+    if (!picture(*frame.mask, m)) return false;
+    s.plane[3] = m.plane[0];
+    s.alpha = s.premultiplied = true;
+    s.alphaUnit = 1;
+    s.hold = std::make_shared<std::pair<std::shared_ptr<const void>, std::shared_ptr<const void>>>(s.hold, m.hold);
+    return true;
+}
+
+bool Pictures::picture(const Frame &frame, engine::Source &s) {
     const AVFrame *f = frame.av();
     s.width = f->width;
     s.height = f->height;

@@ -1,5 +1,6 @@
 #include "feed.h"
 #include "files.h"
+#include "lightcopy.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -33,8 +34,8 @@ std::shared_ptr<const core::FrameIndex> Indexes::get(const fs::path &file, std::
     return x;
 }
 
-Feed::Feed(fs::path file, Indexes &indexes, ID3D11Device *device, std::function<void()> ready)
-    : m_file(std::move(file)), m_indexes(indexes), m_device(device), m_ready(std::move(ready)), m_thread([this](std::stop_token s) { run(s); }) {}
+Feed::Feed(fs::path file, Indexes &indexes, ID3D11Device *device, std::function<void()> ready, fs::path light)
+    : m_file(std::move(file)), m_light(std::move(light)), m_indexes(indexes), m_device(device), m_ready(std::move(ready)), m_thread([this](std::stop_token s) { run(s); }) {}
 
 Feed::~Feed() {
     m_thread.request_stop();
@@ -86,10 +87,15 @@ void Feed::idle() {
     m_view.room = 0;
     m_view.running = false;
     follow();
+    trim(old);
+}
+
+void Feed::trim(std::vector<media::Frame> &old) {
     m_part.clear();
+    const auto hold = wanted();
     for (auto it = m_have.begin(); it != m_have.end();)
-        if (std::find(m_list.begin(), m_list.end(), it->index) == m_list.end()) { old.push_back(std::move(*it)); it = m_have.erase(it); } else ++it;
-    old.clear();
+        if (std::find(hold.begin(), hold.end(), it->index) == hold.end() && it->index != m_fresh) { old.push_back(std::move(*it)); it = m_have.erase(it); } else ++it;
+    std::erase_if(old, [](const media::Frame &f) { return f.mine; });   // свои — сразу, пока запас их не подобрал
     m_spare->clear();
 }
 
@@ -124,12 +130,12 @@ int Feed::next() {
     // Назад и запас перед курсором: начатый кусок дочитывается, даже когда показ уже идёт по нему
     std::erase_if(m_part, [&](int k) { return std::find(miss.begin(), miss.end(), k) == miss.end(); });
     if (m_part.empty() && !miss.empty()) {
-        const int key = m_index->keyOf(miss[0]);
-        for (const int k : miss) if (m_index->keyOf(k) == key) m_part.push_back(k);
+        const int key = m_read->keyOf(miss[0]);
+        for (const int k : miss) if (m_read->keyOf(k) == key) m_part.push_back(k);
         std::sort(m_part.begin(), m_part.end());
         // Каждый кусок читается от опорного кадра: по одному кадру вышло бы в сотни раз дольше. Ждём, пока наберётся
         const auto at = std::find(need.begin(), need.end(), miss[0]) - need.begin();
-        const bool whole = m_index->keyOf(need.back()) != key || !m_more;
+        const bool whole = m_read->keyOf(need.back()) != key || !m_more;
         if (at > 3 && !whole && m_part.size() < need.size() / 2) m_part.clear();
     }
     return m_part.empty() ? -1 : m_part[0];
@@ -137,15 +143,17 @@ int Feed::next() {
 
 int Feed::show(const View &v) {
     int i;
+    std::vector<media::Frame> old;             // освобождаются без замка
     {
         std::lock_guard g(m_lock);
         if (v.clip == m_view.clip && v.frame == m_view.frame && v.running == m_view.running && v.room == m_view.room && v.from == m_view.from && v.to == m_view.to) return m_index ? m_list[0] : -1;
-        const bool turned = m_view.clip && m_view.clip->reversed != v.clip->reversed;
+        const bool turned = m_view.clip && m_view.clip->reversed != v.clip->reversed, less = v.room < m_view.room / 2;
         m_view = v;
         if (!m_index) return -1;               // указатель ещё строится: кадр найдётся потом
         if (turned) { m_have.clear(); m_part.clear(); }     // там кадры из запаса декодера, а он мал
         follow();
         i = m_list[0];
+        if (less) trim(old);                   // места стало меньше: отдаём сразу, а не при следующем чтении
         // Читается далёкое ненужное — бросаем. Близкое дочитать быстрее, и при быстром проходе его видно
         if (m_reading >= 0 && std::abs(m_reading - i) > 30 && std::find(m_list.begin(), m_list.end(), m_reading) == m_list.end()) m_cancel.request_stop();
     }
@@ -177,14 +185,38 @@ Feed::Set Feed::take(int i, Pick pick) const {
 void Feed::run(std::stop_token stop) {
     media::Reader reader;
     const auto index = m_indexes.get(m_file, stop);
-    media::Fail f = index ? reader.open(m_file, m_device.Get()) : media::Fail::Broken;
+    media::Fail f = media::Fail::Broken;
+    auto read = index;
+    // Лёгкая копия: кадры под теми же номерами. Не подошла — читаем сам файл
+    std::unique_ptr<media::Reader> mask;
+    media::LightTag tag;
+    if (index && !m_light.empty()) {
+        const auto open = [&](media::Reader &r, int video, std::shared_ptr<const core::FrameIndex> &out) {
+            auto x = std::make_shared<core::FrameIndex>();
+            if (media::indexFile(m_light, *x, stop, {}, true, video) != media::Fail::None || x->size() != index->size() || r.open(m_light, m_device.Get(), video, true) != media::Fail::None) return false;
+            r.setIndex(x);
+            out = x;
+            return true;
+        };
+        bool good = open(reader, 0, read) && media::lightTag(reader.info(), tag);
+        if (good && tag.alpha) { mask = std::make_unique<media::Reader>(); std::shared_ptr<const core::FrameIndex> other; good = open(*mask, 1, other); }
+        if (good) { m_isLight = true; f = media::Fail::None; } else { mask.reset(); read = index; }
+    }
+    if (index && !m_isLight) { f = reader.open(m_file, m_device.Get()); if (f == media::Fail::None) reader.setIndex(index); }
     if (stop.stop_requested()) return;
-    if (f == media::Fail::None) reader.setIndex(index);
+    // Размер — как у оригинала: на кадре проекта копия встаёт на то же место
+    const auto about = [&] {
+        media::Info i = reader.info();
+        if (m_isLight) { i.showWidth = tag.showWidth; i.showHeight = tag.showHeight; i.alpha = tag.alpha; }
+        return i;
+    };
     {
         std::lock_guard g(m_lock);
         m_state = f == media::Fail::None ? State::Works : State::Bad;
         m_index = index;
-        m_info = reader.info();
+        m_read = read;
+        m_info = about();
+        m_heavy = index && f == media::Fail::None && !m_isLight && media::lightHelps(m_info, *index, reader.onGpu());
         m_detail = reader.detail();
         if (index && m_view.clip) follow();
     }
@@ -229,6 +261,7 @@ void Feed::run(std::stop_token stop) {
         }
         copy.clear();
         media::Frame r = reader.read(i, cancel);
+        if (r && mask) { const media::Frame a = mask->read(i, cancel); if (a) r.mask = std::make_shared<const media::Frame>(a); else r = {}; }
         if (stop.stop_requested()) return;
         m_decoded = reader.decoded();
         bool full = false;
@@ -243,7 +276,7 @@ void Feed::run(std::stop_token stop) {
                 m_failed.push_back(i);         // испорчено: покажется соседний
                 if (m_failed.size() > 64) m_failed.erase(m_failed.begin());
             }
-            m_info = reader.info();
+            m_info = about();
         }
         m_ready();
         if (calm) Sleep(kRest);

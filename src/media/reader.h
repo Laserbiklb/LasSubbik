@@ -53,6 +53,7 @@ struct Info {
     std::int64_t duration = 0;         // флики, примерно: точное — у указателя
     Color color;
     std::vector<AudioTrack> audio;
+    std::string comment;               // примечание в файле: по нему узнаются свои лёгкие копии
 };
 
 // Память ушедших кадров: новая заводится, только когда свободной нет. Из любого потока
@@ -83,6 +84,7 @@ public:
     int index = -1;                    // номер кадра в указателе
     bool mine = false;                 // своя память, а не из запаса декодера
     bool damaged = false;              // кадр испорчен или вместо него отдан соседний
+    std::shared_ptr<const Frame> mask; // лёгкая копия: прозрачность отдельным серым кадром
 
 private:
     std::shared_ptr<AVFrame> m_f;
@@ -96,7 +98,7 @@ public:
     Reader &operator=(const Reader &) = delete;
 
     // device — устройство движка, пусто — читать процессором
-    Fail open(const std::filesystem::path &file, ID3D11Device *device = nullptr);
+    Fail open(const std::filesystem::path &file, ID3D11Device *device = nullptr, int video = -1, bool loose = false);   // loose — открытый файл можно стереть; video — которая видеодорожка по счёту, −1 — главная
     const Info &info() const;
     bool onGpu() const;                // читает видеокарта
     std::string decoder() const;       // чем читается, для журнала
@@ -118,6 +120,6 @@ private:
 // Указатель кадров, без раскодирования. MP4 и MOV — только таблица из файла, остальные читаются целиком.
 // progress — от 0 до 1.
 Fail indexFile(const std::filesystem::path &file, core::FrameIndex &out, std::stop_token stop = {},
-               const std::function<void(double)> &progress = {}, bool table = true);  // table = false — читать целиком, для проверок
+               const std::function<void(double)> &progress = {}, bool table = true, int video = -1);  // table = false — читать целиком, для проверок
 
 }  // namespace media

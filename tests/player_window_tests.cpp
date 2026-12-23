@@ -417,6 +417,57 @@ static void storing(MainWindow &w, const QString &dir) {
     CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == 25; }));
 }
 
+// Лёгкая копия: предложение один раз, задача в полоске, просмотр с копии, «Очистить» убирает и её
+static void light(MainWindow &w) {
+    Player &p = w.player();
+    core::Id media;
+    std::string path;
+    w.workspace().project().each<core::Media>([&](const core::Media &m) { if (m.type == 0) { media = m.id; path = m.path; } });
+    const auto offers = [&] { return toasts(w).count("«видео.mp4» не успевает в просмотре"); };
+    const auto folder = [&] { return QString::fromStdWString((w.library().serviceFolder() / w.workspace().session().id().text()).wstring()); };
+    const auto copies = [&] { return QDir(folder()).entryList({"*.light.mp4"}).size(); };
+    emit p.heavyFile(media);
+    CHECK(until([&] { return offers() == 1; }) && w.lights().ready() == 0);
+    QTest::qWait(300);
+    CHECK(!w.messages().toastWindows().isEmpty());
+    if (const auto t = w.messages().toastWindows(); !t.isEmpty()) save(*t.last(), "light-offer");
+    emit p.heavyFile(media);
+    QTest::qWait(200);
+    CHECK(offers() == 1 && QDir(folder()).entryList({"*.asked"}).size() == 1);
+    // Видеопамять: меньше кадров — просто плашка, без кнопок
+    emit p.memoryTight();
+    CHECK(until([&] { return toasts(w).contains("Не хватает видеопамяти"); }));
+    QTest::qWait(300);
+    CHECK(!w.messages().toastWindows().isEmpty());
+    if (const auto t = w.messages().toastWindows(); !t.isEmpty()) save(*t.last(), "memory-less");
+    // Нет места — говорим, сколько нужно
+    const auto space = w.lights().freeSpace;
+    w.lights().freeSpace = [](const auto &) { return std::uint64_t(1000000000); };
+    w.lights().start(path);
+    CHECK(w.lights().task(path) && until([&] { return !w.lights().task(path); }) && toasts(w).filter("не хватает места").size() == 1 && copies() == 0);
+    w.lights().freeSpace = space;
+    // Пока идёт воспроизведение, копия ждёт
+    p.go(0, false);
+    p.toggle(false);
+    w.lights().start(path);
+    QTest::qWait(1200);
+    CHECK(p.playing() && w.lights().task(path) && w.tasks().name(w.lights().task(path)) == "Лёгкая копия: видео.mp4");
+    save(w, "light-task");
+    p.stop();
+    CHECK(until([&] { return w.lights().ready() == 1; }, 60000) && copies() == 1 && toasts(w).contains("Лёгкая копия готова"));
+    CHECK(QDir(folder()).entryList({"*.part", "*.asked"}).isEmpty());
+    p.go(core::kFlicks, false);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == 25; }) && p.stage().stats().light == 0);
+    p.stage().show(core::kFlicks * 2, true);
+    w.timeline()->view()->refresh();
+    CHECK(until([&] { p.stage().show(core::kFlicks * 2, true); w.preview()->refresh(); return p.stage().stats().light == 1; }));
+    // Копия открыта, а стереть её можно
+    w.library().clearProject(w.workspace().session().id().text());
+    CHECK(until([&] { return !QDir(folder()).exists() || copies() == 0; }) && until([&] { return w.lights().ready() == 0; }));
+    p.go(core::kFlicks * 3, false);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == 75; }) && p.stage().stats().light == 0);
+}
+
 static void missing(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set2";
     const QString file = dir + "/проект.lsub";
@@ -479,6 +530,7 @@ int playerPart(int argc, char **argv) {
         zoom(w, s);
         places(w);
         storing(w, dir);
+        light(w);
         w.hide();
     }
     missing(engine, dir);

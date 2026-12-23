@@ -4,6 +4,7 @@
 #include "awake.h"
 #include "engine.h"
 #include "files.h"
+#include "lightcopy.h"
 #include "speed.h"
 #include "transport.h"
 #include <algorithm>
@@ -627,6 +628,197 @@ static void rescued(Card &c) {
     CHECK(after.baked >= 65 && after.late <= 3 && after.less == 1);
 }
 
+// Лёгкая копия: на ходу и при быстром проходе — она, под теми же номерами и на том же месте; на паузе следом встаёт сам файл
+static void lighter(Card &c) {
+    const std::string draw = "-vf \"geq=lum='if(mod(floor(N/pow(2,floor(X*16/W))),2),225,20)':cb=128:cr=128,scale=3840:2160:flags=neighbor\" ";
+    CHECK(ffmpeg("-f lavfi -i color=s=320x180:r=30 " + draw + "-frames:v 150 -c:v libopenh264 -g 250 -b:v 20M wide.mp4"));
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / "wide.mp4");
+    p.put(m);
+    const core::Grid g(p);
+    core::Clip k;
+    k.id = {3, 9};
+    k.track = {1, 1};
+    k.media = m.id;
+    k.length = g.time(150);
+    p.put(k);
+    auto index = std::make_shared<core::FrameIndex>();
+    CHECK(media::indexFile(dir / "wide.mp4", *index) == media::Fail::None && index->size() == 150);
+    media::LightJob j;
+    j.from = dir / "wide.mp4";
+    j.to = dir / ("light" + std::to_string(c.hard) + c.name.substr(0, 1) + ".mp4");
+    j.index = index;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    {
+        player::Stage s(dir / "cache");
+        s.keepFrames({});
+        s.setProject(p);
+        s.show(0);
+        CHECK(until([&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); return s.stats().exact; }));
+        CHECK(s.baker()->card() && player::quietDevice(*s.baker()->card(), device, context));
+    }
+    j.device = device.Get();
+    j.context = context.Get();
+    const double t = nowMs();
+    const auto r = media::makeLight(j);
+    CHECK(r.fail == media::Fail::None && r.w == 1920 && r.h == 1080);
+    std::printf("  %s: копия 150 кадров 4K — %.1f с, %s, %.1f МБ вместо %.1f\n", c.name.c_str(), (nowMs() - t) / 1000, r.encoder.c_str(), double(fs::file_size(j.to)) / 1e6, double(fs::file_size(j.from)) / 1e6);
+    for (const bool back : {false, true}) {
+        core::Clip x = k;
+        x.reversed = back;
+        p.put(x);
+        player::Stage s(dir / "cache");
+        s.setProject(p);
+        const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+        const auto real = [&](std::int64_t n) { return back ? 149 - int(n) : int(n); };
+        s.show(g.time(40));
+        CHECK(until([&] { paint(); return s.stats().exact; }) && s.stats().light == 0 && number(s) == real(40));
+        const auto was = s.composer()->read(s.last());
+        s.setLights({{core::toUtf8(j.from), j.to}});
+        // Сначала копия, потом сам файл; номер всё время тот же
+        bool copy = false;
+        CHECK(until([&] { paint(); copy = copy || s.stats().light == 1; return copy && s.stats().exact; }) && s.stats().light == 0 && number(s) == real(40));
+        const auto now = s.composer()->read(s.last());
+        CHECK(was == now);                                 // точка в точку, как без копии
+        // Быстрый проход — по копии
+        int wrong = 0, seen = 0;
+        for (int n = 50; n < 90; n += 4) {
+            s.show(g.time(n), true);
+            CHECK(until([&] { paint(); return s.stats().exact && s.stats().frame == n; }));
+            ++seen;
+            wrong += s.stats().light != 1 || number(s) != real(n);
+        }
+        CHECK(seen == 10 && wrong == 0);
+        s.show(g.time(10));
+        CHECK(until([&] { paint(); return s.stats().exact; }));
+        Sleep(c.hard ? 700 : 1500);
+        paint();
+        s.clearStats();
+        const double from = nowMs();
+        s.run([&, from] { return g.time(10) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+        int lights = 0, all = 0, last = -1, lately = 0;
+        wrong = 0;
+        while (nowMs() - from < 4000) {
+            const double t0 = nowMs();
+            paint();
+            const auto st = s.stats();
+            if (st.late != lately) { std::printf("      на %.0f мс, кадр %d: опоздало %d, рисование %.1f мс\n", t0 - from, int(st.frame), st.late - lately, nowMs() - t0); lately = st.late; }
+            if (st.exact && int(st.frame) != last && c.hard && st.frame % 9 == 0) { last = int(st.frame); wrong += number(s) != real(st.frame); }
+            ++all;
+            lights += st.light == 1;
+            Sleep(4);
+        }
+        const auto st = s.stats();
+        std::printf("  %s, из копии%s: опоздало %d\n", c.name.c_str(), back ? " назад" : "", st.late);
+        CHECK(wrong == 0 && lights > all * 8 / 10);
+        if (c.hard) CHECK(st.late <= 3);
+        s.show(g.time(100));
+        CHECK(until([&] { paint(); return s.stats().exact; }) && s.stats().light == 0 && number(s) == real(100));
+        // Копию стёрли — снова сам файл; чужой файл вместо копии не берётся
+        s.setLights({{core::toUtf8(j.from), dir / "a.mp4"}});
+        s.show(g.time(60));
+        CHECK(until([&] { paint(); return s.stats().exact && s.stats().frame == 60; }) && s.stats().light == 0 && number(s) == real(60));
+    }
+}
+
+// Файл стабильно не успевает читаться — об этом говорится один раз; успевает — ни разу
+static void struggles(Card &c) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=3840x2160:r=120 -frames:v 30 -c:v ffv1 -g 1 -pix_fmt yuv422p10le wide1.mkv") && ffmpeg("-stream_loop 27 -i wide1.mkv -c copy wide2.mkv"));
+    for (const bool quick : {false, true}) {
+        core::Project p = project();
+        for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+        core::Media m = *p.get<core::Media>({2, 1});
+        m.path = core::toUtf8(dir / (quick ? "wide2.mkv" : "a.mp4"));
+        p.put(m);
+        if (quick) { core::ProjectSettings z = *p.settings(); z.fpsNum = 120; z.fpsDen = 1; p.put(z); }   // 120 к/с в 4K процессор не прочитает
+        const core::Grid g(p);
+        core::Clip k;
+        k.id = {3, 9};
+        k.track = {1, 1};
+        k.media = m.id;
+        k.length = quick ? g.time(830) : g.time(100);
+        p.put(k);
+        std::atomic<int> told = 0;
+        player::Stage s(dir / "cache");
+        s.setHeavy([&](const core::Id &id) { if (id == m.id) ++told; });
+        s.setProject(p);
+        const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+        for (int round = 0; round < 2; ++round) {
+            s.show(0);
+            CHECK(until([&] { paint(); return s.stats().exact; }));
+            s.clearStats();
+            const double from = nowMs();
+            s.run([&, from] { return std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+            while (nowMs() - from < (quick ? 6500 : 3000)) { paint(); Sleep(5); }
+            std::printf("  %s, %s: опоздало %d, сказано раз %d\n", c.name.c_str(), quick ? "4K FFV1" : "обычный", s.stats().late, int(told));
+        }
+        if (!quick) CHECK(told == 0);
+        else CHECK(told == 1);
+    }
+}
+
+// Видеопамяти мало: сначала меньше кадров у курсора, потом копия для тяжёлого; освободилась — запас вернулся
+static void tight(Card &c) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=3840x2160:r=30 -frames:v 90 -c:v libopenh264 -g 30 -b:v 20M big3.mp4"));
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / "big3.mp4");
+    p.put(m);
+    const core::Grid g(p);
+    core::Clip k;
+    k.id = {3, 9};
+    k.track = {1, 1};
+    k.media = m.id;
+    k.length = g.time(90);
+    p.put(k);
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter3> real;
+    CHECK(SUCCEEDED(c.device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&real)));
+    const auto used = [&] { c.context->Flush(); DXGI_QUERY_VIDEO_MEMORY_INFO i{}; real->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &i); return i.CurrentUsage; };
+    player::Stage s(dir / "cache");
+    std::uint64_t budget = 0, taken = 0;
+    std::vector<int> said;
+    s.memory = [&] { return player::Stage::Memory{budget, taken}; };
+    s.setTight([&](player::Stage::Tight t, const core::Id &id) { said.push_back(int(t)); if (t == player::Stage::Tight::Copy) CHECK(id == m.id); });
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    s.show(g.time(60));
+    CHECK(until([&] { paint(); return s.stats().exact; }));
+    const std::size_t was = s.room();
+    Sleep(2500);
+    const auto before = used();
+    CHECK(was > 200u << 20 && said.empty());
+    budget = 1000u << 20;
+    taken = 990u << 20;
+    CHECK(until([&] { paint(); return s.room() < was; }, 2000) && said == std::vector<int>{0});
+    CHECK(until([&] { paint(); return said.size() == 2; }, 8000) && said == std::vector<int>({0, 1}) && s.room() == 64u << 20);
+    Sleep(500);
+    paint();
+    const auto after = used();
+    std::printf("  %s: видеопамять %.0f → %.0f МБ\n", c.name.c_str(), double(before) / 1e6, double(after) / 1e6);
+    CHECK(after + (100u << 20) < before);
+    // Просмотр при этом живой: и шаг, и ход
+    for (const int n : {61, 60, 59, 30}) { s.show(g.time(n)); CHECK(until([&] { paint(); return s.stats().exact && s.stats().frame == n; })); }
+    s.clearStats();
+    const double from = nowMs();
+    s.run([&, from] { return g.time(30) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+    while (nowMs() - from < 1500) { paint(); Sleep(5); }
+    CHECK(s.stats().shown > 30 && said.size() == 2);       // второй раз не говорим
+    s.show(g.time(60));
+    taken = 300u << 20;
+    const std::size_t low = s.room();
+    for (const double t = nowMs(); nowMs() - t < 2000;) { paint(); Sleep(20); }
+    CHECK(s.room() == low);                                // не сразу: вдруг ненадолго
+    CHECK(until([&] { paint(); return s.room() > low; }, 21000));
+}
+
 // Пауза: шаг назад такой же мгновенный, как вперёд, хотя опорный кадр далеко
 static void steps(Card &c, const char *file, int from, bool numbers) {
     core::Project p = project();
@@ -848,6 +1040,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 12) backwards(list[std::size_t(i)]);
     for (int i = 0; i < int(list.size()); ++i) if (part < 0 || part == std::min(i, 2) + 14) stored(list[std::size_t(i)]);
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 17) rescued(list[std::size_t(i)]);
+    for (int i = 0; i < int(list.size()); ++i) if (part < 0 || part == std::min(i, 2) + 19) { lighter(list[std::size_t(i)]); struggles(list[std::size_t(i)]); }
+    for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 22) tight(list[std::size_t(i)]);
     if (part < 0 || part == 3) { bad(); whole(); }
     std::error_code ec;
     if (!keep) fs::remove_all(dir, ec);

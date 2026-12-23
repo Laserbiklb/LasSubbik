@@ -281,6 +281,10 @@ void MainWindow::makePlayer() {
         core::warn("media.bad", {{"missing", int(missing)}});
         m_messages->show(core::MessageKind::Error, tx(missing ? "recent.gone" : "media.bad").arg(name), tx("media.bad.text"));
     });
+    connect(m_player, &Player::memoryTight, this, [this] {
+        core::warn("memory.less");
+        m_messages->show(core::MessageKind::Info, tx("memory.less"), tx("memory.less.text"));
+    });
     m_drop = new DropCover(this);
     pickFiles = [this] {
         // Первый раз — «Видео», дальше — папка, откуда брали в прошлый раз
@@ -957,7 +961,14 @@ void MainWindow::makeWorkspace(const QString &folder) {
                 && !m_tasks->list().any(core::TaskGroup::Hand) && !m_tasks->list().any(core::TaskGroup::Render);
         };
     };
-    connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); });
+    m_lights = new LightCopies(this, *m_tasks, m_player->stage());
+    m_lights->tell = [this](core::MessageKind k, const QString &t, const QString &x, const QList<MessageAction> &a, bool sticky, qint64 ms) { tell(k, t, x, a, sticky, false, ms); };
+    m_lights->playing = [this] { return m_player->playing(); };
+    m_lights->limit = [this] { return storeLimit(); };
+    connect(m_player, &Player::heavyFile, m_lights, [this](const core::Id &m) { m_lights->offer(m); });
+    connect(m_player, &Player::memoryHeavy, m_lights, [this](const core::Id &m) { core::warn("memory.copy"); m_lights->offer(m, true); });
+    // Папку сменили или кэш очистили
+    connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); else m_lights->look(); });
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
@@ -1027,6 +1038,7 @@ void MainWindow::placeStore() {
     const auto make = [cache = core::Cache(service), id, name] { cache.project(id, name, core::nowMs()); };
     m_player->stage().indexes().setCache(mine, make);
     m_player->setStore(mine, make, storeLimit());
+    m_lights->setPlace(mine, make);
 }
 
 void MainWindow::projectChanged() {
@@ -1048,6 +1060,7 @@ void MainWindow::projectChanged() {
     // Папку кэша ещё не выбирали, а класть в неё уже есть что
     if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
     m_player->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});
+    if (m_lights) m_lights->setProject(w.hasProject() ? w.project() : core::Project());
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();

@@ -17,6 +17,10 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
     isDown = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
     m_stage->keepFrames([this] { QMetaObject::invokeMethod(this, [this] { emit storedChanged(); }, Qt::QueuedConnection); });
     m_stage->setHooks([view] { view->refresh(); }, [this](const core::Id &m, bool missing) { QMetaObject::invokeMethod(this, [this, m, missing] { bad(m, missing); }, Qt::QueuedConnection); });
+    m_stage->setHeavy([this](const core::Id &m) { QMetaObject::invokeMethod(this, [this, m] { emit heavyFile(m); }, Qt::QueuedConnection); });
+    m_stage->setTight([this](player::Stage::Tight t, const core::Id &m) {
+        QMetaObject::invokeMethod(this, [this, t, m] { if (t == player::Stage::Tight::Less) emit memoryTight(); else emit memoryHeavy(m); }, Qt::QueuedConnection);
+    });
     m_transport->mixer().onBad = [this](const core::Id &m) { QMetaObject::invokeMethod(this, [this, m] {
         const auto x = m_project.get<core::Media>(m);
         std::error_code ec;
@@ -41,6 +45,8 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
 Player::~Player() {
     m_stage->dropFrames();
     m_stage->setHooks({}, {});
+    m_stage->setHeavy({});
+    m_stage->setTight({});
     m_view->setRunning(false);
     m_view->removeEventFilter(this);
     m_stage->show(0);                                  // часы больше не нужны

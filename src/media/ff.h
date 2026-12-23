@@ -35,11 +35,12 @@ inline Fail failOf(int e) {
 }
 inline int interrupted(void *p) { return static_cast<const std::stop_token *>(p)->stop_requested(); }
 
-inline int openFile(const std::filesystem::path &file, FormatPtr &out, const std::stop_token *stop) {
+inline int openFile(const std::filesystem::path &file, FormatPtr &out, const std::stop_token *stop, AVIOContext *own = nullptr) {
     // Только этот файл: плейлисты и «подключи соседний адрес» внутри чужого файла не выполняются
     AVFormatContext *f = avformat_alloc_context();
     if (!f) return AVERROR(ENOMEM);
     if (stop) f->interrupt_callback = {interrupted, const_cast<std::stop_token *>(stop)};
+    if (own) { f->pb = own; f->flags |= AVFMT_FLAG_CUSTOM_IO; }
     f->flags |= AVFMT_FLAG_GENPTS;                // в .mpg и .vob время записано не у каждого кадра: остальное считает FFmpeg
     AVDictionary *o = nullptr;
     av_dict_set(&o, "protocol_whitelist", "file", 0);
