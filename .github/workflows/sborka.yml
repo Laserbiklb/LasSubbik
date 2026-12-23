@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 env:
   LASSUBBIK_QT: ${{ github.workspace }}\oblako\6.12.1\msvc2022_64
+  LASSUBBIK_FFMPEG: ${{ github.workspace }}/oblako/ffmpeg
 
 jobs:
   windows:
@@ -25,7 +26,7 @@ jobs:
         with:
           path: oblako
           key: qt-${{ hashFiles('tools/oblako/vzyat.ps1') }}
-      - name: Qt
+      - name: Qt и FFmpeg
         shell: powershell
         run: .\tools\oblako\vzyat.ps1 -To oblako
       - name: Сборка
@@ -53,7 +54,7 @@ jobs:
         with:
           path: oblako
           key: qt-vpk-${{ hashFiles('tools/oblako/vzyat.ps1') }}
-      - name: Qt и Velopack
+      - name: Qt, FFmpeg и Velopack
         shell: powershell
         run: .\tools\oblako\vzyat.ps1 -To oblako -Vpk
       - name: Сборка и упаковка

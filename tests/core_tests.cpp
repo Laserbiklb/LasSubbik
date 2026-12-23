@@ -1,10 +1,14 @@
 // Проверка общей части: без окна, Qt и Windows. Собирается и в облаке.
+#include "frameindex.h"
 #include "hotkeys.h"
 #include "secret.h"
 #include "layout.h"
 #include "messages.h"
 #include "timecode.h"
 #include <cstdio>
+#include <algorithm>
+#include <limits>
+#include <random>
 
 static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -186,7 +190,68 @@ static void secrets() {
 #endif
 }
 
+static void frames() {
+    // Умножение с делением сверяется с точным целым: a·b/c = q и остаток
+    CHECK(scaled(1, kFlicks, 24) == kFlicks / 24 && scaled(-3, 10, 4) == -8 && scaled(5, 1, 2) == 3 && scaled(0, 5, 7) == 0);
+    CHECK(scaled(1'000'000'007'000'000'003, 1001 * kFlicks, 1001 * kFlicks) == 1'000'000'007'000'000'003);
+    CHECK(scaled(90'000ll * 3600 * 100, kFlicks, 90'000) == kFlicks * 360'000);
+    CHECK(scaled(999'999'999'999, 1001 * kFlicks, 1'000'000'000'000) == 1001 * kFlicks - 1);  // без 0,7063 — вверх до целого
+    // Порядок в файле I P B B, показ I B B P; второй кусок — открытый: два кадра показаны до своего опорного
+    //                  показ:  0 3 1 2 | 6 4 5 7
+    std::vector<Packet> p;
+    const int order[] = {0, 3, 1, 2, 6, 4, 5, 7};
+    for (int i = 0; i < 8; ++i) p.push_back({order[i] * 512 + 1024, i * 512, 512, i == 0 || i == 4});
+    FrameIndex x = FrameIndex::build(p, 1, 15360, 1024);
+    CHECK(x.size() == 8 && x.keys() == 2 && x.time(0) == 0 && x.time(3) == kFlicks / 10 && x.duration() == kFlicks * 8 / 30 && !x.variable());
+    const int need[] = {0, 0, 0, 0, 0, 0, 1, 1};
+    for (int i = 0; i < 8; ++i) CHECK(x.keyOf(i) == need[i] && x.find(x.pts(i)) == i);
+    CHECK(x.find(1) == -1);
+    const std::int64_t f = kFlicks / 30;
+    CHECK(x.at(-5) == 0 && x.at(0) == 0 && x.at(f - 40000) == 0 && x.at(f) == 1 && x.at(f * 3 + f / 2) == 3 && x.at(f * 100) == 7);
+    CHECK(x.before(f) == 0 && x.before(f + f / 2) == 1 && x.before(f * 8) == 7 && x.before(0) == 0);
+    // Файл начинается с середины: до первого опорного кадра показывать нечего; скрытый кадр читается, но не показывается
+    std::vector<Packet> cut{{0, 0, 1, false}, {1, 1, 1, false}, {2, 2, 1, true, true}, {3, 3, 1, false}, {4, 4, 1, false}, {4, 5, 1, false}};
+    x = FrameIndex::build(cut, 1, 25, 0);
+    CHECK(x.size() == 2 && x.pts(0) == 3 && x.keyOf(1) == 0);
+    x = FrameIndex::build({}, 1, 25, 0);
+    CHECK(x.empty() && x.at(0) == -1 && x.duration() == 0);
+    // MKV хранит время до 1 мс: в проекте той же частоты кадры не повторяются и не теряются, вперёд и назад
+    for (const auto &[n, d] : {std::pair<std::int64_t, std::int64_t>{24000, 1001}, {30000, 1001}, {60000, 1001}, {30, 1}, {60, 1}, {120, 1}, {25, 1}}) {
+        std::vector<Packet> m;
+        for (int i = 0; i < 20000; ++i) m.push_back({scaled(i, d * 1000, n), scaled(i, d * 1000, n), 1000 * d / n, i % 250 == 0});
+        x = FrameIndex::build(m, 1, 1000, 0);
+        bool good = !x.variable();
+        for (int i = 0; i < 20000; ++i) {
+            const std::int64_t t = scaled(i, d * kFlicks, n);
+            good = good && x.at(t) == i && (!i || x.before(t) == i - 1);
+        }
+        CHECK(good);
+    }
+    // Крупная единица (AVI): кадр не показывается на полкадра раньше
+    for (Packet &q : p) { q.pts = (q.pts - 1024) / 512; q.dts /= 512; q.duration = 1; }
+    x = FrameIndex::build(p, 1, 30, 0);
+    CHECK(x.at(f / 2) == 0 && x.at(f) == 1 && x.at(f + f / 2) == 1);
+    // Телефон: кадры неровно. Сохранение и чтение, обрыв и порча в любом месте
+    std::mt19937 rnd(7);
+    std::vector<Packet> v;
+    std::int64_t t = -3000;
+    for (int i = 0; i < 5000; ++i) { v.push_back({t, i % 7 ? t - 100 : std::numeric_limits<std::int64_t>::min(), 0, i % 40 == 0}); t += 2000 + rnd() % 3000; }
+    x = FrameIndex::build(v, 1, 90000, -3000);
+    CHECK(x.variable() && x.size() == 5000);
+    const std::string s = x.save();
+    FrameIndex y;
+    CHECK(FrameIndex::load(s, y) && y == x && s.size() < 25000);
+    bool safe = true;
+    for (std::size_t i = 0; i < s.size(); i += 13) {
+        std::string bad = s;
+        bad[i] = char(bad[i] ^ 0x41);
+        safe = safe && !FrameIndex::load(bad, y) && !FrameIndex::load(std::string_view(s).substr(0, i), y);
+    }
+    CHECK(safe && y == x);
+}
+
 int main() {
+    frames();
     hotkeys();
     secrets();
     time();

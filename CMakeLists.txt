@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp)
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
@@ -101,6 +101,30 @@ target_link_libraries(engine_tests PRIVATE las_engine d3dcompiler)
 target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
 las_options(engine_tests)
 add_test(NAME engine COMMAND engine_tests)
+
+# Чтение видео: FFmpeg 9.1 (LGPL, отдельные библиотеки рядом с программой). Без Qt.
+set(LAS_FFMPEG "$ENV{LASSUBBIK_FFMPEG}" CACHE PATH "Папка FFmpeg: bin, include, lib")
+if(NOT LAS_FFMPEG)
+    set(LAS_FFMPEG "D:/ByLaserbik/LasSubbik2-tools/ffmpeg" CACHE PATH "" FORCE)
+endif()
+file(TO_CMAKE_PATH "${LAS_FFMPEG}" LAS_FFMPEG)
+if(NOT EXISTS "${LAS_FFMPEG}/include/libavformat/avformat.h")
+    message(FATAL_ERROR "Нет FFmpeg в ${LAS_FFMPEG}: укажите папку в переменной LASSUBBIK_FFMPEG")
+endif()
+add_library(las_media STATIC src/media/reader.cpp)
+target_include_directories(las_media PUBLIC src/media)
+target_include_directories(las_media SYSTEM PRIVATE ${LAS_FFMPEG}/include)
+target_link_libraries(las_media PUBLIC las_core ${LAS_FFMPEG}/lib/avformat.lib ${LAS_FFMPEG}/lib/avcodec.lib ${LAS_FFMPEG}/lib/avutil.lib d3d11 dxguid)
+las_options(las_media)
+foreach(n avformat-63 avcodec-63 avutil-61 swresample-7)
+    configure_file(${LAS_FFMPEG}/bin/${n}.dll ${CMAKE_BINARY_DIR}/${n}.dll COPYONLY)
+endforeach()
+add_executable(media_tests tests/media_tests.cpp)
+target_include_directories(media_tests SYSTEM PRIVATE ${LAS_FFMPEG}/include)
+target_link_libraries(media_tests PRIVATE las_media las_engine)
+target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
+las_options(media_tests)
+add_test(NAME media COMMAND media_tests)
 
 # Сторож: снимает дамп при падении (Crashpad), замечает зависание
 set(CRASHPAD_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)

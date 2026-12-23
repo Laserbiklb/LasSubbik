@@ -1,4 +1,5 @@
 Qt 6.12.1 | LGPL 3 | qt.io | Qt-LGPL-3.0.txt
+FFmpeg 9.1 | LGPL 3 | ffmpeg.org | FFmpeg.txt
 SQLite 3.55.0 | общественное достояние | sqlite.org | SQLite.txt
 Crashpad | Apache 2.0 | crashpad.chromium.org | Crashpad.txt
 mini_chromium | BSD | chromium.googlesource.com | mini_chromium.txt

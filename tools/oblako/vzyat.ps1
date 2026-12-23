@@ -1,4 +1,4 @@
-﻿# Берёт для сборки в облаке Qt и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
+﻿# Берёт для сборки в облаке Qt, FFmpeg и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
 #   vzyat.ps1 -To папка [-Vpk]
 param([Parameter(Mandatory)][string]$To, [switch]$Vpk)
 $ErrorActionPreference = 'Stop'
@@ -28,6 +28,16 @@ if (-not (Test-Path "$To\6.12.1\msvc2022_64\bin\Qt6Core.dll")) {
         Remove-Item "$To\$n.7z"
     }
     if (-not (Test-Path "$To\6.12.1\msvc2022_64\bin\Qt6Core.dll")) { Get-ChildItem $To -Depth 2 | Select-Object -Expand FullName; throw 'Qt распаковался не туда' }
+}
+if (-not (Test-Path "$To\ffmpeg\bin\avcodec-63.dll")) {
+    # Сборка LGPL. Берём ежемесячную: такие хранят два года, ежедневные — две недели
+    $name = 'ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1'
+    Get-Checked "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$name.zip" "$To\ffmpeg.zip" '6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7'
+    & 7z x -y "-o$To" "$To\ffmpeg.zip" | Out-Null
+    if ($LASTEXITCODE) { throw 'Не распаковался FFmpeg' }
+    Remove-Item "$To\ffmpeg.zip"
+    if (Test-Path "$To\ffmpeg") { Remove-Item -Recurse -Force "$To\ffmpeg" }
+    Rename-Item "$To\$name" ffmpeg
 }
 if ($Vpk -and -not (Test-Path "$To\vpk\vpk.nuspec")) {
     Get-Checked 'https://github.com/velopack/velopack/releases/download/1.2.161/vpk.1.2.161.nupkg' "$To\vpk.zip" '2b56ce117f803fc70c103cb423bd040e395e40370f6ff6e10818e9ff9c26a323'
