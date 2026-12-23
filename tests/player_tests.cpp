@@ -124,7 +124,7 @@ static void one(Card &c, bool strict) {
     s.setProject(project());
     const core::Grid g(project());
     const D3D11_RECT all{0, 0, 640, 360};
-    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), all, nowMs()); };
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), all, nowMs()); c.context->Flush(); };
     const auto exact = [&] { return until([&] { paint(); return s.stats().exact; }); };
     // Пауза: любой кадр точный, прежний стоит, пока новый не готов
     std::mt19937 r(5);
@@ -333,6 +333,34 @@ static void mixes(Card &c) {
         }
         if (c.hard) CHECK(st.late <= 2);
     }
+    // Черновое качество: на ходу холст мельче, кадр тот же, что нужен; встали — полный
+    using Q = player::Stage::Quality;
+    s.setProject(project());
+    for (const auto &[q, less] : {std::pair{Q::Full, 1}, {Q::Half, 2}, {Q::Quarter, 4}}) {
+        s.setQuality(q);
+        s.show(g.time(10));
+        CHECK(exact() && s.stats().less == 1);
+        const int full = s.last().width;
+        const double from = nowMs();
+        s.run([&] { return g.time(10) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+        int checks = 0, wrong = 0;
+        std::int64_t was = -1;
+        while (nowMs() - from < (c.hard ? 1500 : 4000) || !checks) {
+            paint();
+            if (const auto now = s.stats(); now.exact && now.frame != was && now.frame > 12) { was = now.frame; ++checks; wrong += number(s) != expected(now.frame) || s.last().width != full / less || now.less != less; }
+            if (nowMs() - from > 7000) break;
+            Sleep(3);
+        }
+        CHECK(checks > 0 && wrong == 0);
+        s.show(g.time(60));
+        CHECK(exact() && s.last().width == full && number(s) == 60);
+        // Быстрый проход — тоже черновой
+        s.show(g.time(64), true);
+        CHECK(exact() && s.last().width == full / less && number(s) == 64);
+        s.show(g.time(64));
+        CHECK(exact() && s.last().width == full && number(s) == 64);
+    }
+    s.setQuality(Q::Auto);
     // Эффекты с ключами: светлее от 0 до 100, потом отразить; таблица цвета, которая всё переворачивает
     CHECK(core::writeFile(dir / "neg.cube", "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n") == core::Error::None);
     core::Project p = project();
@@ -400,6 +428,163 @@ static void speeds(Card &c) {
     }
 }
 
+// Тяжёлый ролик: 4K с пятью эффектами. «Авто» снижает качество само, и опоздания прекращаются
+static void steps(Card &c, const char *file, int from, bool numbers);
+static void heavy(Card &c) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=3840x2160:r=30 -frames:v 240 -c:v libopenh264 -g 30 -b:v 20M big.mp4"));
+    core::Project p;
+    core::ProjectSettings size = *p.settings();
+    size.width = 3840;
+    size.height = 2160;
+    p.put(size);
+    core::Track t;
+    t.id = {1, 1};
+    p.put(t);
+    core::Media m;
+    m.id = {2, 1};
+    m.path = core::toUtf8(dir / "big.mp4");
+    p.put(m);
+    core::Clip k;
+    k.id = {3, 1};
+    k.track = t.id;
+    k.media = m.id;
+    const core::Grid g(p);
+    k.length = g.time(240);
+    for (const auto e : {core::EffectType::Color, core::EffectType::Sharpen, core::EffectType::Blur, core::EffectType::Grain, core::EffectType::Edges}) core::addEffect(k, e);
+    core::effectOf(k, 1)->v[0] = 10;
+    for (const bool effects : {false, true}) {
+        core::Clip x = k;
+        if (!effects) x.effects.clear();
+        p.put(x);
+        for (const auto q : {player::Stage::Quality::Full, player::Stage::Quality::Auto}) {
+            player::Stage s(dir / "cache");
+            s.setQuality(q);
+            s.setProject(p);
+            const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+            s.show(0);
+            CHECK(until([&] { paint(); return s.stats().exact; }));
+            s.clearStats();
+            const double from = nowMs();
+            s.run([&] { return std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+            int early = 0;
+            double longest = 0;
+            while (nowMs() - from < 7500) {
+                const double t0 = nowMs();
+                paint();
+                longest = std::max(longest, nowMs() - t0);
+                if (nowMs() - from < 3500) early = s.stats().late;
+                Sleep(DWORD(std::clamp(7 - (nowMs() - t0), 1., 7.)));
+            }
+            const auto st = s.stats();
+            std::printf("  %s, 4K %s, %s: опоздало за 3,5 с — %d, потом — %d, мельче в %d, видеокарта %.1f мс, рисование до %.0f мс\n", c.name.c_str(), effects ? "и пять эффектов" : "без эффектов", q == player::Stage::Quality::Full ? "полное" : "авто", early, st.late - early, st.less, st.spent, longest);
+            if (q == player::Stage::Quality::Auto) CHECK(st.late - early <= 3);
+            s.show(g.time(100));
+            CHECK(until([&] { paint(); return s.stats().exact; }) && s.last().width == 3840);
+        }
+    }
+}
+
+// Пауза: шаг назад такой же мгновенный, как вперёд, хотя опорный кадр далеко
+static void steps(Card &c, const char *file, int from, bool numbers) {
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / file);
+    p.put(m);
+    core::Clip k;
+    k.id = {3, 9};
+    k.track = {1, 1};
+    k.media = m.id;
+    const core::Grid g(p);
+    k.length = g.time(from + 10);
+    p.put(k);
+    player::Stage s(dir / "cache");
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    const auto exact = [&] { return until([&] { paint(); return s.stats().exact; }); };
+    const double t = nowMs();
+    s.show(g.time(from));
+    CHECK(exact());
+    const double jump = nowMs() - t;
+    Sleep(c.hard ? 2000 : 4000);
+    int now = from, waited = 0, wrong = 0;
+    double worst = 0;
+    const auto to = [&](int n) {
+        now = n;
+        s.show(g.time(n));
+        const double t0 = nowMs();
+        paint();
+        if (!s.stats().exact) { ++waited; std::printf("      %s: ждали кадр %d\n", c.name.c_str(), n); }
+        CHECK(exact());
+        worst = std::max(worst, nowMs() - t0);
+        if (numbers) wrong += number(s) != n;
+        Sleep(20);
+    };
+    for (int i = 0; i < 60; ++i) to(now - 1);
+    for (int i = 0; i < 5; ++i) to(now + 1);
+    for (int i = 0; i < 20; ++i) to(now - 1);
+    CHECK(wrong == 0);
+    if (c.hard) CHECK(waited <= 1);
+    // Держат стрелку назад: 4 кадра 30 раз в секунду
+    int seen = 0, all = 0;
+    for (int n = now - 4; n > 0 && all < 40; n -= 4, ++all) {
+        s.show(g.time(n), true);
+        const double t0 = nowMs();
+        bool good = false;
+        while (nowMs() - t0 < 33) { paint(); good = good || s.stats().exact; Sleep(2); }
+        seen += good;
+    }
+    std::printf("  %s, %s: прыжок %.0f мс, шаг назад до %.1f мс, ждали %d из 85; быстрый проход назад: точных %d из %d\n", c.name.c_str(), file, jump, worst, waited, seen, all);
+    // Пуск после паузы: память освобождается, ход ровный
+    s.show(g.time(from - 60));
+    CHECK(exact());
+    s.clearStats();
+    const double start = nowMs();
+    s.run([&] { return g.time(from - 60) + std::int64_t((nowMs() - start) / 1000 * double(kFlicks)); });
+    while (nowMs() - start < 1500) { paint(); Sleep(5); }
+    if (c.hard) CHECK(s.stats().late <= 2);
+}
+
+// Ход назад в 1080p, опорный кадр раз в 250
+static void backwards(Card &c) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=1920x1080:r=30 -frames:v 500 -c:v libopenh264 -g 250 -b:v 8M wide.mp4"));
+    steps(c, "wide.mp4", 240, false);
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / "wide.mp4");
+    p.put(m);
+    core::Clip k;
+    k.id = {3, 9};
+    k.track = {1, 1};
+    k.media = m.id;
+    k.reversed = true;
+    const core::Grid g(p);
+    k.length = g.time(500);
+    p.put(k);
+    player::Stage s(dir / "cache");
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    s.show(0);
+    CHECK(until([&] { paint(); return s.stats().exact; }));
+    s.clearStats();
+    const double from = nowMs();
+    s.run([&] { return std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+    double longest = 0;
+    while (nowMs() - from < 16000) {
+        const double t0 = nowMs();
+        const int was = s.stats().late;
+        paint();
+        longest = std::max(longest, nowMs() - t0);
+        if (s.stats().late != was) std::printf("      %s: на кадре %d опоздало %d, рисование %.0f мс, мельче в %d, видеокарта %.1f мс\n", c.name.c_str(), int(s.stats().frame), s.stats().late - was, nowMs() - t0, s.stats().less, s.stats().spent);
+        Sleep(DWORD(std::clamp(7 - (nowMs() - t0), 1., 7.)));
+    }
+    CHECK(s.stats().late <= 5);
+    std::printf("  %s, назад в 1080p: опоздало %d из %d, рисование до %.0f мс, мельче в %d\n", c.name.c_str(), s.stats().late, s.stats().shown, longest, s.stats().less);
+}
+
 static void bad() {
     auto list = cards();
     Card &c = list.back();
@@ -417,7 +602,7 @@ static void bad() {
     p.put(m);
     int lost = 0;
     s.setHooks({}, [&](const core::Id &, bool missing) { lost += missing; });
-    const auto draw = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); };
+    const auto draw = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
     s.setProject(p);
     s.forget();
     CHECK(until([&] { draw(); return s.stats().exact; }));
@@ -515,8 +700,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < int(list.size()); ++i) {
         if (part < 0 || part == std::min(i, 2)) one(list[std::size_t(i)], list[std::size_t(i)].hard);
         if (part < 0 || part == std::min(i, 2) + 4) speeds(list[std::size_t(i)]);
-        if (part < 0 || part == std::min(i, 2) + 7) mixes(list[std::size_t(i)]);        // переходы и эффекты
+        if (part < 0 || part == std::min(i, 2) + 7) { mixes(list[std::size_t(i)]); steps(list[std::size_t(i)], "d.mp4", 240, true); steps(list[std::size_t(i)], "e.mpg", 88, false); }        // переходы и эффекты
     }
+    for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 10) heavy(list[std::size_t(i)]);
+    for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 12) backwards(list[std::size_t(i)]);
     if (part < 0 || part == 3) { bad(); whole(); }
     std::error_code ec;
     if (!keep) fs::remove_all(dir, ec);

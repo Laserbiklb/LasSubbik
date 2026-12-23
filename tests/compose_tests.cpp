@@ -699,6 +699,98 @@ static void joins(Card &card) {
     CHECK(SUCCEEDED(c.error()));
 }
 
+// Черновое качество: половина и четверть — среднее по точкам, на холсте картинка на том же месте
+// Первый показ нового вида файла: драйвер готовит программу видеокарты, это не должно быть заметно
+static void fresh(Card &card) {
+    double worst = 0;
+    for (const bool deep : {false, true}) {
+        Composer c(card.device.Get(), card.context.Get());
+        std::array<ComPtr<ID3D11Texture2D>, 3> t;
+        Source s;
+        s.width = 64;
+        s.height = 64;
+        s.subX = s.subY = 2;
+        for (int i = 0; i < 3; ++i) {
+            const DXGI_FORMAT f = deep ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
+            const CD3D11_TEXTURE2D_DESC d(f, i ? 32 : 64, i ? 32 : 64, 1, 1, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
+            const CD3D11_SHADER_RESOURCE_VIEW_DESC v(D3D11_SRV_DIMENSION_TEXTURE2DARRAY, f, 0, 1, 0, 1);
+            CHECK(SUCCEEDED(card.device->CreateTexture2D(&d, nullptr, &t[size_t(i)])) && SUCCEEDED(card.device->CreateShaderResourceView(t[size_t(i)].Get(), &v, &s.plane[size_t(i)])));
+        }
+        for (const bool weave : {false, true}) for (const int less : {1, 2}) {
+            s.interlaced = weave;
+            const double t0 = nowMs();
+            c.convert(s, less);
+            c.finish();
+            worst = std::max(worst, nowMs() - t0);
+            std::printf("    первый показ, %d бит%s, мельче в %d: %.0f мс\n", deep ? 16 : 8, weave ? ", чересстрочный" : "", less, nowMs() - t0);
+        }
+    }
+    CHECKF(worst < (card.hard ? 700 : 5000), card.name + ", первый показ");
+}
+
+static void drafts(Card &card) {
+    Composer c(card.device.Get(), card.context.Get());
+    Maker make{card, {}};
+    const int w = 192, h = 108;
+    const auto dot = [&](int x, int y) { return std::array<double, 4>{.5 + .45 * std::sin(x * .11 + y * .05), .5 + .45 * std::cos(y * .13), double(x) / w, x < 40 ? .5 : 1.}; };
+    const Source source = make.source(w, h, dot);
+    for (const int turn : {0, 90, 180, 270}) for (const bool mirror : {false, true}) for (const int less : {2, 4}) {
+        Source s = source;
+        s.turn = turn;
+        s.mirror = mirror;
+        const Pic whole = grab(c, c.convert(s)), tiny = grab(c, c.convert(s, less));
+        CHECK(tiny.w == whole.w / less && tiny.h == whole.h / less);
+        double worst = 0;
+        for (int y = 0; y < tiny.h; ++y) for (int x = 0; x < tiny.w; ++x) for (int k = 0; k < 4; ++k) {
+            double e = 0;
+            for (int j = 0; j < less * less; ++j) e += whole.at(x * less + j % less, y * less + j / less)[k];
+            // На стыке прозрачного цвет и прозрачность усредняются порознь
+            if (const float a = whole.at(x * less, y * less)[3]; a == whole.at(x * less + less - 1, y * less + less - 1)[3]) worst = std::max(worst, std::abs(e / (less * less) - tiny.at(x, y)[k]) * 255);
+        }
+        CHECKF(worst < .3, card.name + ", черновое " + std::to_string(less) + ", поворот " + std::to_string(turn));
+    }
+    // Холст вдвое и вчетверо мельче — та же картинка на том же месте, с поворотом, сдвигом и эффектами
+    const auto smooth = make.source(960, 540, [](int x, int y) { return std::array<double, 4>{.5 + .4 * std::sin(x / 60.), .5 + .4 * std::cos(y / 45.), x / 960., 1}; });
+    Effect e;
+    e.kind = Effect::Edges;
+    e.v = {70, 40, 30};
+    const std::vector<Effect> l{e};
+    for (const Place &p : {Place{}, Place{.7, 0, 100, -60}, Place{.8, 25, -80, 40, .7, .1, .2}}) {
+        const auto one = c.canvas(960, 540);
+        c.add(one, c.effects(c.convert(smooth), l), p);
+        const Pic big = grab(c, one);
+        for (const int less : {2, 4}) {
+            const auto tiny = c.canvas(960 / less, 540 / less);
+            c.add(tiny, c.effects(c.convert(smooth, less), l), p);
+            const Pic q = grab(c, tiny);
+            double sum = 0;
+            for (int y = 0; y < q.h; ++y) for (int x = 0; x < q.w; ++x) for (int k = 0; k < 3; ++k) {
+                double m = 0;
+                for (int j = 0; j < less * less; ++j) m += big.at(x * less + j % less, y * less + j / less)[k];
+                sum += std::abs(m / (less * less) - q.at(x, y)[k]) * 255;
+            }
+            CHECKF(sum / (q.w * q.h * 3) < .6, card.name + ", черновой холст " + std::to_string(less));
+            if (sum / (q.w * q.h * 3) >= .6) std::printf("      в среднем %.2f из 255\n", sum / (q.w * q.h * 3));
+        }
+    }
+    // Размер прежний, место целое — точка в точку, и рядом с почти целым местом скачка нет
+    {
+        const auto pic = c.convert(source);
+        const auto a = c.canvas(w, h), b = c.canvas(w, h);
+        c.add(a, pic, {1, 0, 0, 0, .8, .1, .05, .13, .2});
+        c.add(b, pic, {1.0000001, 0, 0, 0, .8, .1, .05, .13, .2});
+        const Pic x = grab(c, a), y = grab(c, b);
+        double worst = 0;
+        for (size_t i = 0; i < x.v.size(); ++i) worst = std::max(worst, std::abs(double(x.v[i]) - y.v[i]) * 255);
+        CHECKF(worst < .3, card.name + ", прямая копия");
+        if (worst >= .3) std::printf("      отличие %.2f из 255\n", worst);
+    }
+    // Часы видеокарты
+    for (int i = 0; i < 10; ++i) { c.begin(); c.canvas(w, h); c.end(); c.finish(); }
+    CHECK(c.spent() >= 0 && c.spent() < 1000);
+    CHECK(SUCCEEDED(c.error()));
+}
+
 static void speed(Card &card) {
     Composer c(card.device.Get(), card.context.Get());
     Maker make{card, {}};
@@ -723,6 +815,8 @@ static void speed(Card &card) {
         const auto pic = c.convert(s);
         const auto on = [&](const Place &p) { return time([&] { c.add(c.canvas(1920, 1080), pic, p); }); };
         std::printf("  %s %d×%d: цвет %.2f мс; в 1080p %.2f, с поворотом %.2f, увеличено втрое %.2f мс\n", hdr ? "HLG" : "SDR", w, h, time([&] { c.convert(s); }), on({}), on({1, 20}), on({3}));
+        std::printf("    половина: цвет %.2f, в кадре %.2f мс; четверть: цвет %.2f, в кадре %.2f мс\n", time([&] { c.convert(s, 2); }), time([&] { c.add(c.canvas(960, 540), c.convert(s, w / 960)); }),
+                    time([&] { c.convert(s, 4); }), time([&] { c.add(c.canvas(480, 270), c.convert(s, 4)); }));
         if (hdr) continue;
         const auto fx = [&](std::vector<Effect> l) { return time([&] { c.effects(pic, l); }); };
         const auto e = [](Effect::Kind k, std::array<double, 6> v) { Effect r; r.kind = k; r.v = v; r.color = {35, 177, 77}; return r; };
@@ -795,6 +889,7 @@ int main(int argc, char **argv) {
         if (argc > 3 && !std::strcmp(argv[3], "--look")) { look(c); break; }
         if (argc > 3 && !std::strcmp(argv[3], "--sample")) { sample(c); break; }
         const double t = nowMs();
+        fresh(c);
         colors(c);
         files(c, first);
         places(c);
@@ -802,6 +897,7 @@ int main(int argc, char **argv) {
         special(c, first);
         effects(c);
         joins(c);
+        drafts(c);
         first = false;
         std::printf("%s: %.0f мс\n", c.name.c_str(), nowMs() - t);
     }

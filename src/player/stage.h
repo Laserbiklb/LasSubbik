@@ -31,7 +31,12 @@ public:
     using Bad = std::function<void(const core::Id &media, bool missing)>;
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
-    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; };
+    // Черновое качество — только на ходу и при быстром проходе; остановились — кадр полный
+    enum class Quality { Auto, Full, Half, Quarter };
+    void setQuality(Quality q) { std::lock_guard g(m_lock); m_quality = q; }
+
+    // less — во сколько раз мельче последний кадр; spent — сколько его собирала видеокарта, мс
+    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; };
     Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
     void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
 
@@ -48,13 +53,14 @@ private:
         std::unique_ptr<Feed> feed;
         std::string path;
         engine::Composer::Image image;                     // показанный кадр в рабочем цвете
-        int index = -1;
+        int index = -1, less = 1;
         engine::Composer::Image ready;                     // он же с эффектами
         std::vector<core::EffectNow> effects;
         bool whole = false;                                // все таблицы цвета были на месте
         double used = 0;
     };
-    void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving);
+    void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less);
+    int level(Quality q, bool running, double budget);     // во сколько раз мельче собирать
     void ready() { std::lock_guard g(m_readyLock); if (m_ready) m_ready(); }
     std::mutex m_readyLock;
     std::function<void()> m_ready;
@@ -65,7 +71,7 @@ private:
     void close(Open &o);
     void reset();                                          // под m_painting
     void closeAll();                                       // под m_painting
-    void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); } }
+    void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); m_auto = 1; } }
 
     Indexes m_indexes;
     mutable std::mutex m_lock;                             // задания окна
@@ -76,6 +82,7 @@ private:
     std::function<std::int64_t()> m_now;
     double m_rate = 1;                                     // скорость просмотра
     Stats m_stats;
+    Quality m_quality = Quality::Auto;
 
     std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт
     std::atomic<bool> m_forget{false};
@@ -87,10 +94,15 @@ private:
     std::unique_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
-    struct Drawn { core::Id clip; int index = -1; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
+    struct Drawn { core::Id clip; int index = -1, less = 1; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     std::size_t m_room = 0;                                // память под кадры клипов, идущих назад
     std::int64_t m_frame = -1;
+    // «Авто»: помнит, какое качество тянет этот проект, и между пусками
+    int m_auto = 1;
+    std::vector<double> m_lates;                           // когда опаздывали кадры, мс
+    bool m_raised = false;                                 // последним было повышение
+    double m_since = 0, m_calm = 0, m_wait = 3000;         // качество сменилось; последнее опоздание; сколько ждать, прежде чем поднимать
     std::uint64_t m_seen = 0;
     std::vector<core::Layer> m_layers;
     std::int64_t m_layersAt = -1;

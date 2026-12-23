@@ -56,7 +56,7 @@ if what == 'всё':
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
     for part in range(3):
         done.append(show(run(f'transport {part}', exe('transport') + ['--part', str(part)])))
-    for part in range(10):
+    for part in range(14):
         done.append(show(run(f'player {part}', exe('player') + ['--part', str(part)])))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])

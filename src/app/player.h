@@ -35,6 +35,7 @@ public:
     bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
     void setVolume(int percent);
     void setSpeed(double rate);                // скорость просмотра; на готовое видео не влияет
+    void setQuality(const QString &q);         // auto, full, half, quarter: только на ходу, на паузе кадр полный
     double speed() const { return m_transport->rate(); }
 
     const core::Zoom &zoom() const { return m_zoom; }

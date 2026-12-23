@@ -6,12 +6,15 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <stop_token>
 #include <string>
 #include <vector>
 
 struct AVFrame;
 struct ID3D11Device;
+struct ID3D11Texture2D;
+struct D3D11_TEXTURE2D_DESC;
 
 namespace media {
 
@@ -52,6 +55,17 @@ struct Info {
     std::vector<AudioTrack> audio;
 };
 
+// Память ушедших кадров: новая заводится, только когда свободной нет. Из любого потока
+struct Spare {
+    ~Spare();
+    ID3D11Texture2D *take(const D3D11_TEXTURE2D_DESC &d);  // пусто — свободной нет
+    void give(ID3D11Texture2D *t);
+    void clear();
+    static constexpr std::size_t kMost = 24;
+    std::mutex lock;
+    std::vector<ID3D11Texture2D *> list;
+};
+
 // Кадр. Держит свою память, пока жив; копия — та же память.
 class Frame {
 public:
@@ -64,9 +78,10 @@ public:
     bool onGpu() const;                // data[0] — ID3D11Texture2D, data[1] — номер слоя
     Frame toCpu() const;               // копия в обычной памяти; только для проверок и процессорных кодировщиков
     // Своя копия вне запаса декодера: таких можно держать сколько угодно. Кадр процессора и так свой
-    Frame own() const;
+    Frame own(const std::shared_ptr<Spare> &spare = {}) const;
     std::size_t bytes() const;         // сколько памяти занимает
     int index = -1;                    // номер кадра в указателе
+    bool mine = false;                 // своя память, а не из запаса декодера
     bool damaged = false;              // кадр испорчен или вместо него отдан соседний
 
 private:

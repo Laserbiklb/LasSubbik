@@ -40,11 +40,13 @@ public:
     State state() const;
     media::Info info() const;
     // Где стоит клип и какой кадр проекта на экране. Читается этот кадр и те, что понадобятся следом, с учётом скорости.
+    // На паузе держатся и кадры перед курсором: шаг назад мгновенный.
     // Назад — группами вперёд, показываются из памяти: room — сколько её можно занять
     struct View { std::shared_ptr<const core::Clip> clip; core::Grid grid{30, 1}; std::int64_t frame = 0; bool running = false; std::size_t room = 0;
                   std::int64_t from = 0, to = 0; };         // когда клип виден: в переходе — дольше самого клипа
     // Номер нужного кадра файла; −1 — указателя ещё нет
     int show(const View &v);
+    void idle();                               // клипа на экране нет: память отдать, файл оставить открытым
     struct Set { media::Frame frame, before, after; explicit operator bool() const { return bool(frame); } };
     std::int64_t live(const core::Clip &c, std::int64_t time) const { std::lock_guard g(m_lock); return m_index ? core::liveTime(c, *m_index, time) : time; }
     // Exact — только этот кадр; Late — если не успел, последний из показанных раньше; Near — ближайший с любой стороны
@@ -74,10 +76,14 @@ private:
     std::vector<int> m_failed;                 // не прочитались совсем
     View m_view;
     std::vector<int> m_list{0};                // нужный кадр и следующие за ним, в порядке показа
+    static constexpr std::size_t kAhead = 3, kStart = 16;
+    static constexpr unsigned long kRest = 4;  // мс
+    std::size_t m_ahead = 1;                   // из них — этот кадр и следующие; дальше — те, что перед курсором
     bool m_more = false;                       // дальше в клипе ещё есть кадры
     std::vector<int> m_part;                   // ход назад: кусок, который сейчас читается, вперёд по файлу
-    std::size_t m_most = 120;                  // ход назад: кадров в памяти, не больше
+    std::size_t m_most = 360;                  // кадров в памяти, не больше
     std::atomic<int> m_decoded{0};
+    std::shared_ptr<media::Spare> m_spare = std::make_shared<media::Spare>();
     int m_reading = -1, m_fresh = -1;          // читается; прочитан последним
     std::stop_source m_cancel;                 // то, что читается, больше не нужно
     std::jthread m_thread;

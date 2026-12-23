@@ -51,21 +51,6 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
     m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("0,25×"), QStringLiteral("0,5×"), QStringLiteral("0,75×"), QStringLiteral("1×"), QStringLiteral("1,25×"), QStringLiteral("1,5×"), QStringLiteral("2×")}, 3, this);
     m_volume = new Slider(tx("volume.name"), 62, 100, this);
-    m_zoom->more = [] {
-        QList<MenuItem> l{MenuItem::separator()};
-        MenuItem head;
-        head.text = tx("quality.name");
-        head.enabled = false;
-        l << head;
-        for (const char *id : {"quality.auto", "quality.full", "quality.half", "quality.quarter"}) {
-            MenuItem m;
-            m.text = tx(id);
-            m.enabled = false;
-            m.hint = tx("not.ready");
-            l << m;
-        }
-        return l;
-    };
 }
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
@@ -109,6 +94,24 @@ void ToolStrip::setPlayer(Player &p, Settings &s) {
     m_volume->setValue(option(s, "volume").toInt());
     p.setVolume(m_volume->value());
     connect(m_volume, &QSlider::valueChanged, this, [&p, &s](int v) { p.setVolume(v); s.set(QStringLiteral("volume"), v); });
+    p.setQuality(option(s, "quality").toString());
+    m_zoom->more = [&p, &s] {
+        QList<MenuItem> l{MenuItem::separator()};
+        MenuItem head;
+        head.text = tx("quality.name");
+        head.enabled = false;
+        l << head;
+        const QString now = option(s, "quality").toString();
+        for (const char *name : {"quality.auto", "quality.full", "quality.half", "quality.quarter"}) {
+            const char *id = name + 8;
+            MenuItem m;
+            m.text = tx(name);
+            m.checked = now == QLatin1String(id);
+            m.run = [&p, &s, id] { s.set(QStringLiteral("quality"), QString::fromLatin1(id)); p.setQuality(QString::fromLatin1(id)); };
+            l << m;
+        }
+        return l;
+    };
     refreshTime();
 }
 

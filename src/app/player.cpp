@@ -95,6 +95,11 @@ void Player::setSpeed(double rate) {
     emit speedChanged();
 }
 
+void Player::setQuality(const QString &q) {
+    using Q = player::Stage::Quality;
+    m_stage->setQuality(q == QLatin1String("full") ? Q::Full : q == QLatin1String("half") ? Q::Half : q == QLatin1String("quarter") ? Q::Quarter : Q::Auto);
+}
+
 void Player::start(std::int64_t from) {
     m_transport->play(from);
     runStage();

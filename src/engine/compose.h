@@ -67,7 +67,8 @@ public:
         explicit operator bool() const { return bool(texture); }
     };
     // Перевод цвета, поворот по метке, чересстрочное — в обычное
-    Image convert(const Source &s);
+    // less — черновое качество: картинка мельче в 1, 2 или 4 раза; на холст ложится того же размера
+    Image convert(const Source &s, int less = 1);
     Image canvas(int w, int h, bool transparent = false);
     void add(const Image &canvas, const Image &picture, const Place &place = {});
     // Эффекты сверху вниз; картинка остаётся своего размера. Без эффектов — она же
@@ -80,6 +81,10 @@ public:
     void show(const Image &canvas, ID3D11RenderTargetView *target, const D3D11_RECT &r);
     // Только для проверок: ждёт видеокарту. Четыре числа на точку
     std::vector<float> read(const Image &image);
+    // Сколько работает видеокарта между begin и end, мс. Ответ приходит позже и никого не держит; −1 — ещё не знаем
+    void begin();
+    void end();
+    double spent();
     void finish();                         // дождаться видеокарты — для замеров
     HRESULT error() const { return m_error; }
 
@@ -98,12 +103,17 @@ private:
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext> m_context;
     Com<ID3D11VertexShader> m_full;
-    Com<ID3D11PixelShader> m_convert, m_weave, m_resize, m_turned, m_effects, m_joined;
+    Com<ID3D11PixelShader> m_convert, m_drafted, m_weave, m_resize, m_copied, m_turned, m_effects, m_joined;
     Com<ID3D11ComputeShader> m_blur;
     Com<ID3D11Buffer> m_args;
     Com<ID3D11BlendState> m_over;
     Com<ID3D11RasterizerState> m_raster;
     std::multimap<std::array<int, 4>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит
+    struct Clock { Com<ID3D11Query> whole, from, to; bool busy = false; };
+    std::array<Clock, 6> m_clocks;
+    int m_clock = -1;                      // какие часы идут
+    std::size_t m_nextClock = 0, m_oldClock = 0;
+    double m_spent = -1;
     HRESULT m_error = S_OK;
 };
 

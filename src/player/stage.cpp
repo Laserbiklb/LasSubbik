@@ -63,6 +63,8 @@ void Stage::reset() {
     m_device = nullptr;
     m_drawn.clear();
     m_frame = -1;
+    m_auto = 1;
+    m_since = 0;
 }
 
 Stage::Open &Stage::open(const core::Layer &l) {
@@ -102,16 +104,41 @@ bool Stage::effects(Open &o, const core::Project &p, std::vector<core::EffectNow
     return whole;
 }
 
-void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving) {
+int Stage::level(Quality q, bool running, double budget) {
+    if (q != Quality::Auto) { m_auto = 1; m_lates.clear(); m_since = 0; return q == Quality::Half ? 2 : q == Quality::Quarter ? 4 : 1; }
+    const double now = engine::nowMs(), spent = m_composer->spent();
+    if (!running) { m_lates.clear(); m_since = 0; return m_auto; }
+    if (!m_since) { m_since = m_calm = now; m_lates.clear(); }
+    std::erase_if(m_lates, [&](double t) { return now - t > 1000 || t < m_since + 300; });   // пуск и смена качества — не в счёт
+    if (!m_lates.empty()) m_calm = m_lates.back();
+    // Опаздывает, а сборка кадра почти ничего не стоит, — дело в чтении файла, черновое качество не поможет
+    if (m_auto < 4 && m_lates.size() >= 3 && spent > budget * .12) {
+        if (m_raised && now - m_since < 10000) m_wait *= 2;   // подняли зря: в другой раз ждём дольше
+        // Сразу на ту ступень, которая должна успевать
+        do m_auto *= 2; while (m_auto < 4 && spent / 4 > budget * .7);
+        m_raised = false;
+        m_since = m_calm = now;
+        m_lates.clear();
+    } else if (m_auto > 1 && spent >= 0 && now - m_calm > (spent * 4.5 < budget * .6 ? m_wait : spent < budget * .45 ? m_wait * 20 : 1e12)) {
+        m_auto /= 2;                                       // вчетверо больше точек, похоже, тоже поместится; не наверняка — пробуем редко
+        m_raised = true;
+        m_since = m_calm = now;
+    }
+    return m_auto;
+}
+
+void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
+    const auto s = p.settings();
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
         m_layersAt = frame;
+        for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) o.feed->idle();
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
         if (running && frame % 8 == 0)
             for (const core::Layer &l : core::layersAt(p, grid.time(frame) + kFlicks * 2))
                 // Клип мог быть открыт раньше и стоять на другом месте
                 if (std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == l.clip->id; })) {
-                    open(l).feed->show({l.clip, grid, grid.nearest(l.from), false, m_room / 4, l.from, l.to});
+                    open(l).feed->show({l.clip, grid, grid.nearest(l.from), false, 0, l.from, l.to});
                     std::shared_ptr<const engine::Lut> early;
                     for (const core::Effect &e : l.clip->effects) if (e.on && e.type == core::EffectType::Cube) lut(p, e, early);
                 }
@@ -133,33 +160,41 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             }
             continue;
         }
-        const int i = o.feed->show({l.clip, grid, frame, running, m_room / std::size_t(std::max<std::ptrdiff_t>(1, back)), l.from, l.to});
+        const int i = o.feed->show({l.clip, grid, frame, running, m_room / (running ? std::size_t(std::max<std::ptrdiff_t>(1, back)) : std::max<std::size_t>(1, m_layers.size())), l.from, l.to});
         if (state != Feed::State::Works || i < 0) { all = false; continue; }
-        if (o.index != i || !o.image) {
-            const Feed::Set s = o.feed->take(i, running ? Feed::Late : moving ? Feed::Near : Feed::Exact);
-            if (s && (s.frame.index != o.index || !o.image)) {
-                if (auto image = m_composer->convert(m_pictures->make(s.frame, o.feed->info(), s.before, s.after))) {
+        // В переходе файл мог кончиться: стоит крайний кадр, а с ним и ключи.
+        // Мельче в столько раз, чтобы картинке не пришлось увеличиваться на черновом холсте
+        const std::int64_t time = o.feed->live(*l.clip, grid.time(frame));
+        const core::Placement at = core::placementAt(*l.clip, time);
+        int want = 1;
+        if (const media::Info x = o.feed->info(); less > 1 && x.showWidth > 0 && x.showHeight > 0) {
+            const double scale = std::min(double(s->width) / x.showWidth, double(s->height) / x.showHeight) * at.size / less;
+            want = scale <= .25 * 1.001 ? 4 : scale <= .5 * 1.001 ? 2 : 1;
+        }
+        if (o.index != i || !o.image || o.less > want || (o.less < want && moving)) {
+            const Feed::Set f = o.feed->take(i, running ? Feed::Late : moving ? Feed::Near : Feed::Exact);
+            if (f && (f.frame.index != o.index || !o.image || o.less != want)) {
+                if (auto image = m_composer->convert(m_pictures->make(f.frame, o.feed->info(), f.before, f.after), want)) {
                     o.image = std::move(image);
-                    o.index = s.frame.index;
+                    o.index = f.frame.index;
+                    o.less = want;
                     o.ready = {};
                 }
             }
-            if (o.index != i) all = false;
+            if (o.index != i || (!running && o.less > want)) all = false;
         }
         if (!o.image) continue;
-        // В переходе файл мог кончиться: стоит крайний кадр, а с ним и ключи
-        const std::int64_t time = o.feed->live(*l.clip, grid.time(frame));
         const bool whole = effects(o, p, core::effectsAt(*l.clip, time, grid));
         all = all && whole;
-        now.push_back({l.clip->id, o.index, core::placementAt(*l.clip, time), o.effects, whole, l.join, l.part});
+        now.push_back({l.clip->id, o.index, o.less, at, o.effects, whole, l.join, l.part});
         ready.push_back(&o);
     }
     m_exact = all;
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
-    const auto s = p.settings();
-    if (m_canvas && now == m_drawn && m_canvas.width == s->width && m_canvas.height == s->height) return;
-    m_canvas = m_composer->canvas(s->width, s->height);
+    const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
+    if (m_canvas && now == m_drawn && m_canvas.width == w && m_canvas.height == h) return;
+    m_canvas = m_composer->canvas(w, h);
     for (std::size_t k = 0; k < ready.size(); ++k) {
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
@@ -194,7 +229,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     std::uint64_t version;
     bool moving;
     double rate;
-    { std::lock_guard g(m_lock); p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
+    Quality quality;
+    { std::lock_guard g(m_lock); quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
     const bool running = bool(now);
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
     const bool edited = version != m_seen;
@@ -210,8 +246,15 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     // В самом конце виден последний кадр, а не пустота
     std::int64_t frame = std::max<std::int64_t>(0, grid.frame(time));
     if (m_end > 0) frame = std::min(frame, std::max<std::int64_t>(0, grid.frame(m_end - 1)));
-    compose(p, frame, grid, running, moving);
+    const double budget = double(grid.time(frame + 1) - grid.time(frame)) / double(kFlicks) * 1000 / rate;
+    const int wanted = level(quality, running, budget), less = running || moving ? wanted : 1;
+    const bool count = running && m_frame != frame;
+    if (count) m_composer->begin();
+    compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
+    if (count) m_composer->end();
+    if (running && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
+        m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());
     {
         std::lock_guard g(m_lock);
         if (m_frame != frame || m_stats.frame < 0) ++m_stats.shown;
@@ -219,6 +262,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         if (running && !m_exact && m_frame != frame) ++m_stats.late;
         m_stats.frame = frame;
         m_stats.exact = m_exact;
+        m_stats.less = less;
+        m_stats.spent = m_composer->spent();
     }
     m_frame = frame;
     // Закрываем давно не нужное

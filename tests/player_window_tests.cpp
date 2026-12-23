@@ -285,6 +285,15 @@ static void zoom(MainWindow &w, Settings &s) {
     CHECK(p.zoom().k == 4 && std::abs(p.zoom().x - .5) < 1e-9);
     w.resize(w.width() + 60, w.height() + 40);
     // Список
+    // Качество просмотра: выбор помнится
+    CHECK(option(s, "quality").toString() == "auto");
+    {
+        const auto l = strip->zoomBox()->more();
+        CHECK(l.size() == 6 && l[0].line && !l[1].enabled && l[2].checked && l[2].enabled && !l[4].checked);
+        l[4].run();
+        CHECK(s.value("quality").toString() == "half" && strip->zoomBox()->more()[4].checked && !strip->zoomBox()->more()[2].checked);
+        l[2].run();
+    }
     strip->zoomBox()->setCurrent(1);
     CHECK(p.zoom().k == 2 && strip->zoomBox()->shown() == "200 %");
     QTest::keyClick(strip->zoomBox(), Qt::Key_Space);

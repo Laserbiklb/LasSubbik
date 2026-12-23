@@ -17,7 +17,7 @@ cbuffer Convert : register(b0) {
     int turn, mirror;
     int semi, hasAlpha, curve, wide;
     float peak;                // самое яркое место ролика, в шкале PQ
-    int premultiplied, pad0, pad1;
+    int premultiplied, less, pad1;   // less — во сколько раз мельче картинка: 1, 2, 4
 };
 
 float4 cubic(float t) {        // Катмулл — Ром
@@ -76,13 +76,36 @@ float3 fitColors(float3 c) {   // цвета, которых нет в BT.709: �
 }
 static const float3x3 k2020to709 = { 1.660491, -.587641, -.072850, -.124550, 1.132900, -.008349, -.018151, -.100579, 1.118730 };
 
-float4 convert(float4 pos : SV_Position) : SV_Target {
+// Черновое качество: среднее по квадрату less × less
+float3 averaged(int2 s, out float a) {
+    float3 sum = 0;
+    a = 0;
+    [loop] for (int y = 0; y < less; ++y) [loop] for (int x = 0; x < less; ++x) {
+        int2 p = min(s * less + int2(x, y), size - 1);
+        sum.x += P0.Load(int4(p, 0, 0)).r;
+        [branch] if (sub.x == 1 && sub.y == 1) sum.yz += chromaAt(p);
+        [branch] if (hasAlpha) a += P3.Load(int4(p, 0, 0)).r;
+    }
+    a /= less * less;
+    sum /= less * less;
+    [branch] if (sub.x != 1 || sub.y != 1) {
+        float2 at = (s * less + (less - 1) * .5 - site) / sub, base = floor(at), f = at - base;
+        int2 c = int2(base);
+        sum.yz = lerp(lerp(chromaAt(c), chromaAt(c + int2(1, 0)), f.x), lerp(chromaAt(c + int2(0, 1)), chromaAt(c + 1), f.x), f.y);
+    }
+    return sum;
+}
+
+int2 place(float2 pos, int2 cells) {
     int2 o = int2(pos.xy), s = o;
-    if (turn == 90) s = int2(o.y, size.y - 1 - o.x);
-    else if (turn == 180) s = size - 1 - o;
-    else if (turn == 270) s = int2(size.x - 1 - o.y, o.x);
-    if (mirror) s.x = size.x - 1 - s.x;
-    float4 code = float4(P0.Load(int4(s, 0, 0)).r * unit, chromaFor(s) * unit, 1);
+    if (turn == 90) s = int2(o.y, cells.y - 1 - o.x);
+    else if (turn == 180) s = cells - 1 - o;
+    else if (turn == 270) s = int2(cells.x - 1 - o.y, o.x);
+    if (mirror) s.x = cells.x - 1 - s.x;
+    return s;
+}
+float4 finished(float3 yuv, float alpha) {
+    float4 code = float4(yuv * unit, 1);
     float3 c = float3(dot(rowR, code), dot(rowG, code), dot(rowB, code));
     if (curve == 0 && wide) {
         c = fitColors(mul(k2020to709, pow(saturate(c), 2.4)));
@@ -93,48 +116,61 @@ float4 convert(float4 pos : SV_Position) : SV_Target {
         l *= y > 1e-9 ? squeeze(y) / y : 0;
         c = pow(saturate(fitColors(mul(k2020to709, l) / kWhite)), 1 / 2.2);
     }
-    float a = hasAlpha ? saturate(P3.Load(int4(s, 0, 0)).r * alphaMul) : 1;
+    float a = hasAlpha ? saturate(alpha * alphaMul) : 1;
     return float4(premultiplied ? c : c * a, a);
+}
+// Две программы, а не одна с ветками: драйвер готовит их заново под каждый вид файла, и большая готовилась бы секундами
+float4 convert(float4 pos : SV_Position) : SV_Target {
+    int2 s = place(pos.xy, size);
+    return finished(float3(P0.Load(int4(s, 0, 0)).r, chromaFor(s)), hasAlpha ? P3.Load(int4(s, 0, 0)).r : 1);
+}
+float4 drafted(float4 pos : SV_Position) : SV_Target {
+    float a;
+    float3 yuv = averaged(place(pos.xy, int2(uint2(size + less - 1) / uint(less))), a);
+    return finished(yuv, a);
 }
 
 // ---------- Чересстрочное → обычное: строки второго поля достраиваются (способ yadif)
 Texture2DArray<float4> Before : register(t1);
 Texture2DArray<float4> After : register(t2);
 cbuffer Weave : register(b0) { int2 lines; int keep, unused; };   // keep — чётность строк первого поля
-float4 px(Texture2DArray<float4> t, int x, int y) {
+float2 px(Texture2DArray<float4> t, int x, int y) {   // в плоскости не больше двух чисел
     // Выход за край — строка того же поля
     if (y < 0) y += 2;
     if (y >= lines.y) y -= 2;
-    return t.Load(int4(clamp(x, 0, lines.x - 1), clamp(y, 0, lines.y - 1), 0, 0));
+    return t.Load(int4(clamp(x, 0, lines.x - 1), clamp(y, 0, lines.y - 1), 0, 0)).rg;
 }
 float4 weave(float4 pos : SV_Position) : SV_Target {
     int x = int(pos.x), y = int(pos.y);
-    if ((y & 1) == keep) return px(P0, x, y);
+    if ((y & 1) == keep) return px(P0, x, y).xyxy;
+    // Строки сверху и снизу читаются один раз: иначе драйвер готовит эту программу секундами
+    float2 up[7], dn[7];
+    [unroll] for (int n = 0; n < 7; ++n) { up[n] = px(P0, x + n - 3, y - 1); dn[n] = px(P0, x + n - 3, y + 1); }
     // Первое поле кадра стоит между вторыми полями прошлого и этого кадра
-    float4 c = px(P0, x, y - 1), e = px(P0, x, y + 1);
-    float4 was = px(Before, x, y), now = px(P0, x, y), d = (was + now) / 2;
-    float4 t0 = abs(was - now) / 2;
-    float4 t1 = (abs(px(Before, x, y - 1) - c) + abs(px(Before, x, y + 1) - e)) / 2;
-    float4 t2 = (abs(px(After, x, y - 1) - c) + abs(px(After, x, y + 1) - e)) / 2;
-    float4 diff = max(t0, max(t1, t2));
+    float2 c = up[3], e = dn[3];
+    float2 was = px(Before, x, y), now = px(P0, x, y), d = (was + now) / 2;
+    float2 t0 = abs(was - now) / 2;
+    float2 t1 = (abs(px(Before, x, y - 1) - c) + abs(px(Before, x, y + 1) - e)) / 2;
+    float2 t2 = (abs(px(After, x, y - 1) - c) + abs(px(After, x, y + 1) - e)) / 2;
+    float2 diff = max(t0, max(t1, t2));
     // Вдоль какого наклона строки похожи больше
-    float4 guess = (c + e) / 2, best = 0;
-    [unroll] for (int k = -1; k <= 1; ++k) best += abs(px(P0, x + k, y - 1) - px(P0, x + k, y + 1));
+    float2 guess = (c + e) / 2, best = 0;
+    [unroll] for (int k = 2; k <= 4; ++k) best += abs(up[k] - dn[k]);
     best -= 1 / 255.;
     [unroll] for (int side = -1; side <= 1; side += 2) {
-        float4 going = 1;
+        float2 going = 1;
         [unroll] for (int j = 1; j <= 2; ++j) {
-            float4 score = 0;
-            [unroll] for (int k = -1; k <= 1; ++k) score += abs(px(P0, x + k + j * side, y - 1) - px(P0, x + k - j * side, y + 1));
+            float2 score = 0;
+            [unroll] for (int k = 2; k <= 4; ++k) score += abs(up[k + j * side] - dn[k - j * side]);
             going *= score < best;
-            guess = lerp(guess, (px(P0, x + j * side, y - 1) + px(P0, x - j * side, y + 1)) / 2, going);
+            guess = lerp(guess, (up[3 + j * side] + dn[3 - j * side]) / 2, going);
             best = lerp(best, score, going);
         }
     }
-    float4 b = (px(Before, x, y - 2) + px(P0, x, y - 2)) / 2, f = (px(Before, x, y + 2) + px(P0, x, y + 2)) / 2;
-    float4 most = max(d - e, max(d - c, min(b - c, f - e))), least = min(d - e, min(d - c, max(b - c, f - e)));
+    float2 b = (px(Before, x, y - 2) + px(P0, x, y - 2)) / 2, f = (px(Before, x, y + 2) + px(P0, x, y + 2)) / 2;
+    float2 most = max(d - e, max(d - c, min(b - c, f - e))), least = min(d - e, min(d - c, max(b - c, f - e)));
     diff = max(diff, max(least, -most));
-    return clamp(guess, d - diff, d + diff);
+    return clamp(guess, d - diff, d + diff).xyxy;
 }
 
 // ---------- Размер и место: фильтр Ланцоша по всем исходным точкам
@@ -183,6 +219,12 @@ float4 resize(float4 pos : SV_Position) : SV_Target {
     if (!last) return c;
     float2 cover = saturate(min(p + 1, box.zw) - max(p, box.xy));
     return finish(c, cover.x * cover.y, p);
+}
+// Размер прежний и точки на своих местах: Ланцош дал бы ровно то же самое
+float4 copied(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy);
+    float2 cover = saturate(min(p + 1, box.zw) - max(p, box.xy));
+    return finish(Image.Load(int3(clamp(p - int2(round(origin)), keepBox.xy, keepBox.zw), 0)), cover.x * cover.y, p);
 }
 float4 turned(float4 pos : SV_Position) : SV_Target {
     float2 q = pos.xy, at = float2(dot(invX.xy, q) + invX.z, dot(invY.xy, q) + invY.z);

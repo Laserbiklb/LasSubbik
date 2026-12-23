@@ -61,8 +61,32 @@ std::size_t Frame::bytes() const {
     reinterpret_cast<ID3D11Texture2D *>(m_f->data[0])->GetDesc(&d);
     return std::size_t(d.Width) * d.Height * 3 / 2 * (d.Format == DXGI_FORMAT_NV12 ? 1 : 2);
 }
-Frame Frame::own() const {
-    if (!onGpu()) return *this;
+Spare::~Spare() { clear(); }
+void Spare::clear() {
+    std::vector<ID3D11Texture2D *> old;
+    { std::lock_guard g(lock); old.swap(list); }
+    for (auto *t : old) t->Release();
+}
+ID3D11Texture2D *Spare::take(const D3D11_TEXTURE2D_DESC &d) {
+    std::lock_guard g(lock);
+    for (auto i = list.begin(); i != list.end(); ++i) {
+        D3D11_TEXTURE2D_DESC x;
+        (*i)->GetDesc(&x);
+        if (x.Width != d.Width || x.Height != d.Height || x.Format != d.Format) continue;
+        auto *t = *i;
+        list.erase(i);
+        return t;
+    }
+    return nullptr;
+}
+void Spare::give(ID3D11Texture2D *t) {
+    { std::lock_guard g(lock); if (list.size() < kMost) { list.push_back(t); return; } }
+    t->Release();
+}
+
+Frame Frame::own(const std::shared_ptr<Spare> &spare) const {
+    if (mine) return *this;
+    if (!onGpu()) { Frame r = *this; r.mine = true; return r; }
     auto *from = reinterpret_cast<ID3D11Texture2D *>(m_f->data[0]);
     D3D11_TEXTURE2D_DESC d;
     from->GetDesc(&d);
@@ -75,19 +99,28 @@ Frame Frame::own() const {
     ComPtr<ID3D11Texture2D> to;
     from->GetDevice(&device);
     device->GetImmediateContext(&context);     // защищён от одновременных вызовов: см. Reader::open
-    if (FAILED(device->CreateTexture2D(&d, nullptr, &to))) return {};
+    if (spare) to.Attach(spare->take(d));
+    if (!to && FAILED(device->CreateTexture2D(&d, nullptr, &to))) return {};
     context->CopySubresourceRegion(to.Get(), 0, 0, 0, 0, from, UINT(reinterpret_cast<std::intptr_t>(m_f->data[1])), nullptr);
+    context->Flush();                          // иначе декодер ждёт этот кадр: на паузе экран очередь не подтолкнёт
     FramePtr f(av_frame_alloc());
     if (!f || av_frame_copy_props(f.get(), m_f.get()) < 0) return {};
     f->format = AV_PIX_FMT_D3D11;
     f->width = m_f->width;
     f->height = m_f->height;
-    f->buf[0] = av_buffer_create(reinterpret_cast<std::uint8_t *>(to.Get()), 1, [](void *, std::uint8_t *p) { reinterpret_cast<ID3D11Texture2D *>(p)->Release(); }, nullptr, 0);
+    auto keep = std::make_unique<std::shared_ptr<Spare>>(spare);
+    f->buf[0] = av_buffer_create(reinterpret_cast<std::uint8_t *>(to.Get()), 1, [](void *o, std::uint8_t *p) {
+        const std::unique_ptr<std::shared_ptr<Spare>> s(static_cast<std::shared_ptr<Spare> *>(o));
+        auto *t = reinterpret_cast<ID3D11Texture2D *>(p);
+        if (*s) (*s)->give(t); else t->Release();
+    }, keep.get(), 0);
     if (!f->buf[0]) return {};
+    keep.release();
     f->data[0] = reinterpret_cast<std::uint8_t *>(to.Detach());
     Frame r(f.release());
     r.index = index;
     r.damaged = damaged;
+    r.mine = true;
     return r;
 }
 

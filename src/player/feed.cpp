@@ -49,11 +49,12 @@ std::string Feed::detail() const { std::lock_guard g(m_lock); return m_detail; }
 void Feed::follow() {
     const core::Clip &c = *m_view.clip;
     const int last = m_index->size() - 1;
-    std::size_t count = m_view.running ? 3 : 2;            // на паузе — следующий, чтобы шаг вперёд был мгновенным
-    if (c.reversed) {
-        const std::size_t one = std::max<std::size_t>(1, std::size_t(m_info.width) * std::size_t(m_info.height) * 3 / 2 * (m_info.bits > 8 ? 2 : 1));
-        count = std::clamp<std::size_t>(m_view.room / one, 8, m_most);   // и на паузе: пуск не ждёт чтения с опорного кадра
-    }
+    const std::size_t one = std::max<std::size_t>(1, std::size_t(m_info.width) * std::size_t(m_info.height) * 3 / 2 * (m_info.bits > 8 ? 2 : 1));
+    // Назад — не больше 120: длинные куски занимают видеокарту надолго, и рисование опаздывает
+    const std::size_t room = std::clamp<std::size_t>(m_view.room / one, 8, c.reversed ? std::min<std::size_t>(m_most, 120) : m_most);
+    // На паузе вперёд — чтобы шаг был мгновенным; назад и на паузе весь запас: пуск не ждёт чтения с опорного кадра
+    std::size_t count = !c.reversed ? m_view.running || !m_view.room ? kAhead : std::min(kStart, room / 2) : m_view.running ? room : room * 3 / 4;
+    const auto mine = [&](int i) { return std::any_of(m_have.begin(), m_have.end(), [&](const auto &x) { return x.index == i && x.mine; }); };
     m_list.clear();
     m_more = false;
     for (int k = 0; k < 600; ++k) {                        // при 0,1× один кадр файла — десятки кадров проекта
@@ -63,7 +64,33 @@ void Feed::follow() {
         if (!m_list.empty() && m_list.back() == i) continue;
         if (m_list.size() == count) { m_more = true; break; }
         m_list.push_back(i);
+        // Пуск после паузы: запас доигрывается, пока чтение догоняет
+        if (m_view.running && !c.reversed && m_list.size() == count - kAhead + 1 && mine(i)) ++count;
     }
+    m_ahead = m_list.size();
+    if (m_view.running || !m_view.room) return;
+    for (int k = 1; k < 600 && m_view.frame - k >= 0; ++k) {   // то, что перед курсором, пока есть место
+        const std::int64_t t = m_view.grid.time(m_view.frame - k);
+        if (t < m_view.from) break;
+        const int i = std::clamp(core::shownFrame(c, *m_index, t), 0, last);
+        if (std::find(m_list.begin(), m_list.end(), i) != m_list.end()) continue;
+        if (m_list.size() >= room) { m_more = true; break; }
+        m_list.push_back(i);
+    }
+}
+
+void Feed::idle() {
+    std::vector<media::Frame> old;                         // освобождаются без замка
+    std::lock_guard g(m_lock);
+    if (!m_index || !m_view.clip || !m_view.room) return;
+    m_view.room = 0;
+    m_view.running = false;
+    follow();
+    m_part.clear();
+    for (auto it = m_have.begin(); it != m_have.end();)
+        if (std::find(m_list.begin(), m_list.end(), it->index) == m_list.end()) { old.push_back(std::move(*it)); it = m_have.erase(it); } else ++it;
+    old.clear();
+    m_spare->clear();
 }
 
 std::vector<int> Feed::wanted() const {
@@ -74,7 +101,7 @@ std::vector<int> Feed::wanted() const {
     if (!m_info.interlaced) return m_list;
     add(m_list[0]);                            // чересстрочному нужны соседи
     for (const int i : m_list)
-        for (const int k : {i - 1, i, i + 1}) if (back || r.size() < (m_view.running ? 4u : 3u)) add(k);
+        for (const int k : {i - 1, i, i + 1}) if (back || !m_view.running || r.size() < 4u) add(k);
     return r;
 }
 
@@ -86,13 +113,15 @@ int Feed::next() {
     const std::vector<int> need = wanted();
     std::vector<int> miss;
     for (const int k : need) if (!have(k)) miss.push_back(k);
-    if (!m_view.clip || !m_view.clip->reversed) {
-        if (miss.empty()) return -1;
+    if (miss.empty()) { m_part.clear(); return -1; }
+    // Нужное сейчас — раньше запаса
+    const bool soon = std::find(m_list.begin(), m_list.begin() + std::ptrdiff_t(m_ahead), miss[0]) != m_list.begin() + std::ptrdiff_t(m_ahead) || std::abs(miss[0] - m_list[0]) <= 1;
+    if (!m_view.clip || (!m_view.clip->reversed && (m_view.running || soon))) {
         // Соседи чересстрочного кадра — по порядку файла, иначе лишний переход
         if (m_info.interlaced) for (std::size_t i = 1; i < 3 && i < need.size(); ++i) if (!have(need[i]) && need[i] < miss[0] && miss[0] == need[0]) return need[i];
         return miss[0];
     }
-    // Назад: начатый кусок дочитывается, даже когда показ уже идёт по нему
+    // Назад и запас перед курсором: начатый кусок дочитывается, даже когда показ уже идёт по нему
     std::erase_if(m_part, [&](int k) { return std::find(miss.begin(), miss.end(), k) == miss.end(); });
     if (m_part.empty() && !miss.empty()) {
         const int key = m_index->keyOf(miss[0]);
@@ -163,7 +192,8 @@ void Feed::run(std::stop_token stop) {
     if (f != media::Fail::None) return;
     for (;;) {
         int i = -1;
-        bool back = false;
+        bool back = false, keep = false, calm = false;
+        std::vector<media::Frame> copy;
         std::stop_token cancel;
         std::vector<media::Frame> old;         // освобождаются без замка
         {
@@ -171,7 +201,7 @@ void Feed::run(std::stop_token stop) {
             m_reading = -1;
             if (!m_wake.wait(g, stop, [&] { return (i = next()) >= 0; })) return;
             // Лишнее отдаём: запас декодера мал. Последний показанный кадр остаётся на случай опоздания
-            const auto keep = wanted();
+            const auto hold = wanted();
             const int now = m_list[0];
             back = m_view.clip && m_view.clip->reversed;
             int recent = -1;
@@ -179,18 +209,30 @@ void Feed::run(std::stop_token stop) {
             if (!m_view.running && m_fresh >= 0) recent = m_fresh;
             const bool spare = std::none_of(m_have.begin(), m_have.end(), [&](const auto &x) { return x.index == now; });
             for (auto it = m_have.begin(); it != m_have.end();)
-                if (std::find(keep.begin(), keep.end(), it->index) == keep.end() && !(spare && it->index == recent && (back || int(m_have.size()) < media::Reader::kHold))) { old.push_back(std::move(*it)); it = m_have.erase(it); }
+                if (std::find(hold.begin(), hold.end(), it->index) == hold.end() && !(spare && it->index == recent && (back || int(m_have.size()) < media::Reader::kHold))) { old.push_back(std::move(*it)); it = m_have.erase(it); }
                 else ++it;
+            // Назад на ходу, а показывать ещё есть что: читаем не во всю силу, чтобы видеокарта успевала рисовать
+            int stock = 0;
+            for (const int k : m_list) { if (!have(k)) break; ++stock; }
+            calm = back && m_view.running && stock > 20;
+            keep = back || (!m_view.running && m_view.room);                // держать надо больше, чем запас декодера
+            if (keep) for (const auto &x : m_have) if (!x.mine) copy.push_back(x);
             m_reading = i;
             m_cancel = std::stop_source();
             cancel = m_cancel.get_token();
         }
         old.clear();
+        if (!copy.empty()) {                               // встали на паузу: кадры декодера переезжают в свою память
+            for (auto &x : copy) x = x.own(m_spare);
+            std::lock_guard g(m_lock);
+            for (auto &x : copy) for (auto &h : m_have) if (x && h.index == x.index) std::swap(h, x);
+        }
+        copy.clear();
         media::Frame r = reader.read(i, cancel);
         if (stop.stop_requested()) return;
         m_decoded = reader.decoded();
         bool full = false;
-        if (back && r) { r = r.own(); full = !r; }         // запас декодера мал, а держать надо десятки кадров
+        if (keep && r) { r = r.own(m_spare); full = !r; }         // запас декодера мал, а держать надо десятки кадров
         {
             std::lock_guard g(m_lock);
             if (full && m_have.size() > 8) { m_most = std::max<std::size_t>(8, m_have.size() / 2); follow(); }   // память кончилась: держим меньше
@@ -204,6 +246,7 @@ void Feed::run(std::stop_token stop) {
             m_info = reader.info();
         }
         m_ready();
+        if (calm) Sleep(kRest);
     }
 }
 

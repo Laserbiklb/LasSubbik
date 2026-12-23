@@ -8,6 +8,8 @@
 #include "compose_weave.h"
 #include "compose_resize.h"
 #include "compose_turned.h"
+#include "compose_copied.h"
+#include "compose_drafted.h"
 
 namespace engine {
 namespace {
@@ -19,7 +21,7 @@ struct ConvertArgs {
     int turn, mirror;
     int semi, alpha, light, wide;
     float peak;
-    int premultiplied, pad[2];
+    int premultiplied, less, pad;
 };
 struct WeaveArgs { int lines[2], keep, pad; };
 struct ResizeArgs {
@@ -49,8 +51,10 @@ double fillSize(int w, int h, int frameW, int frameH) {
 Composer::Composer(ID3D11Device *device, ID3D11DeviceContext *context) : m_device(device), m_context(context) {
     ok(device->CreateVertexShader(g_full, sizeof g_full, nullptr, &m_full));
     ok(device->CreatePixelShader(g_convert, sizeof g_convert, nullptr, &m_convert));
+    ok(device->CreatePixelShader(g_drafted, sizeof g_drafted, nullptr, &m_drafted));
     ok(device->CreatePixelShader(g_weave, sizeof g_weave, nullptr, &m_weave));
     ok(device->CreatePixelShader(g_resize, sizeof g_resize, nullptr, &m_resize));
+    ok(device->CreatePixelShader(g_copied, sizeof g_copied, nullptr, &m_copied));
     ok(device->CreatePixelShader(g_turned, sizeof g_turned, nullptr, &m_turned));
     const D3D11_BUFFER_DESC b{kArgs, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE};
     ok(device->CreateBuffer(&b, nullptr, &m_args));
@@ -123,7 +127,8 @@ void Composer::pass(ID3D11PixelShader *ps, ID3D11RenderTargetView *target, const
     m_context->OMSetRenderTargets(1, &off, nullptr);
 }
 
-Composer::Image Composer::convert(const Source &s) {
+Composer::Image Composer::convert(const Source &s, int less) {
+    less = std::clamp(less, 1, std::max(1, std::min({4, s.width, s.height})));
     const int cw = (s.width + s.subX - 1) / s.subX, ch = (s.height + s.subY - 1) / s.subY;
     std::array<ID3D11ShaderResourceView *, 4> in{s.plane[0].Get(), s.plane[1].Get(), s.plane[2].Get(), s.plane[3].Get()};
     std::array<Image, 3> woven;
@@ -181,12 +186,14 @@ Composer::Image Composer::convert(const Source &s) {
     a.peak = float(pq(s.light == Light::Hlg ? 1000 : std::clamp(s.nits, 203., 10000.)));
     a.premultiplied = s.premultiplied;
     const bool side = s.turn % 180 != 0;
-    Image r = make(side ? s.height : s.width, side ? s.width : s.height);
+    a.less = less;
+    const int w = (s.width + less - 1) / less, h = (s.height + less - 1) / less;
+    Image r = make(side ? h : w, side ? w : h);
     if (!r) return {};
-    r.showWidth = s.showWidth ? s.showWidth : r.width;
-    r.showHeight = s.showHeight ? s.showHeight : r.height;
+    r.showWidth = s.showWidth ? s.showWidth : side ? s.height : s.width;
+    r.showHeight = s.showHeight ? s.showHeight : side ? s.width : s.height;
     const D3D11_RECT all{0, 0, r.width, r.height};
-    pass(m_convert.Get(), r.target.Get(), all, all, &a, sizeof a, in.data(), 4, false);
+    pass(less > 1 ? m_drafted.Get() : m_convert.Get(), r.target.Get(), all, all, &a, sizeof a, in.data(), 4, false);
     return r;
 }
 
@@ -216,6 +223,13 @@ void Composer::straight(ID3D11RenderTargetView *target, const D3D11_RECT &clip, 
     for (int i = 0; i < 2; ++i) {
         a.keep[i] = std::clamp(int(std::floor(crop[i] + 1e-6)), 0, (i ? p.height : p.width) - 1);
         a.keep[i + 2] = std::clamp(int(std::ceil(crop[i + 2] - 1e-6)) - 1, a.keep[i], (i ? p.height : p.width) - 1);
+    }
+    if (sx == 1 && sy == 1 && std::abs(x0 - std::round(x0)) < 1e-6 && std::abs(y0 - std::round(y0)) < 1e-6) {
+        a.origin[0] = float(std::round(x0));
+        a.origin[1] = float(std::round(y0));
+        a.opacity = float(opacity);
+        a.dither = dither;
+        return pass(m_copied.Get(), target, r, r, &a, sizeof a, p.view.GetAddressOf(), 1, blend);
     }
     a.opacity = 1;
     // Нужны только строки, из которых соберётся видимая часть
@@ -330,6 +344,42 @@ std::vector<float> Composer::read(const Image &image) {
             reinterpret_cast<const DirectX::PackedVector::HALF *>(static_cast<const std::uint8_t *>(m.pData) + size_t(y) * m.RowPitch), 2, size_t(d.Width) * 4);
     m_context->Unmap(t.Get(), 0);
     return out;
+}
+
+void Composer::begin() {
+    Clock &c = m_clocks[m_nextClock];
+    if (m_clock >= 0 || c.busy) { spent(); if (m_clock >= 0 || c.busy) return; }   // все часы ждут ответа
+    if (!c.whole) {
+        const D3D11_QUERY_DESC w{D3D11_QUERY_TIMESTAMP_DISJOINT}, t{D3D11_QUERY_TIMESTAMP};
+        if (FAILED(m_device->CreateQuery(&t, &c.from)) || FAILED(m_device->CreateQuery(&t, &c.to)) || FAILED(m_device->CreateQuery(&w, &c.whole))) { c.whole.Reset(); return; }
+    }
+    m_context->Begin(c.whole.Get());
+    m_context->End(c.from.Get());
+    m_clock = int(m_nextClock);
+}
+
+void Composer::end() {
+    if (m_clock < 0) return;
+    Clock &c = m_clocks[std::size_t(m_clock)];
+    m_context->End(c.to.Get());
+    m_context->End(c.whole.Get());
+    c.busy = true;
+    m_nextClock = (m_nextClock + 1) % m_clocks.size();
+    m_clock = -1;
+}
+
+double Composer::spent() {
+    while (m_clocks[m_oldClock].busy) {
+        Clock &c = m_clocks[m_oldClock];
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT w{};
+        UINT64 from = 0, to = 0;
+        const auto got = [&](ID3D11Query *q, void *p, UINT n) { return m_context->GetData(q, p, n, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK; };
+        if (!got(c.whole.Get(), &w, sizeof w) || !got(c.from.Get(), &from, sizeof from) || !got(c.to.Get(), &to, sizeof to)) break;
+        if (!w.Disjoint && w.Frequency && to >= from) m_spent = double(to - from) / double(w.Frequency) * 1000;
+        c.busy = false;
+        m_oldClock = (m_oldClock + 1) % m_clocks.size();
+    }
+    return m_spent;
 }
 
 void Composer::finish() {

@@ -105,7 +105,7 @@ las_options(LasSubbik2Sign)
 # Шейдеры собираются вместе с программой: на компьютере человека компилятор не нужен
 find_program(LAS_FXC fxc REQUIRED)
 set(shaders)
-foreach(s full:vs convert:ps weave:ps resize:ps turned:ps)
+foreach(s full:vs convert:ps drafted:ps weave:ps resize:ps copied:ps turned:ps)
     string(REPLACE ":" ";" s ${s})
     list(GET s 0 name)
     list(GET s 1 kind)
