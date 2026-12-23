@@ -48,6 +48,23 @@ static void words() {
     CHECK(!fileimport::filter().contains("srt") && fileimport::filter().startsWith("Видео, звук и картинки (*.mp4 "));
 }
 
+// Проект только что открыт, каждая вкладка открывается впервые — это самый долгий случай
+static void tabs(MainWindow &w) {
+    qint64 worst = 0;
+    for (int i = kTabs - 1; i >= 0; --i) {
+        QElapsedTimer t;
+        t.start();
+        QTest::mousePress(w.tabButton(i), Qt::LeftButton);
+        w.repaint();
+        QCoreApplication::processEvents();
+        worst = qMax(worst, t.elapsed());
+        QTest::mouseRelease(w.tabButton(i), Qt::LeftButton);
+        CHECK(w.tab() == Tab(i) && w.tabButton(i)->isVisible());
+    }
+    std::printf("Вкладка переключается за %lld мс (худшее)\n", worst);
+    CHECK(worst < 60);
+}
+
 static void adding(MainWindow &w, const QString &dir) {
     Player &p = w.player();
     CHECK(!w.editing() && p.empty() && !w.commands().item("play").enabled && w.commands().item("import").enabled);
@@ -401,6 +418,7 @@ int playerPart(int argc, char **argv) {
         w.resize(1366, 768);
         QTest::qWait(150);
         adding(w, dir);
+        tabs(w);
         playing(w, s);
         time(w, s);
         zoom(w, s);

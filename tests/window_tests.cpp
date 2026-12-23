@@ -170,6 +170,15 @@ static void frame(MainWindow &w) {
     size(w, u.width(), u.height());
 }
 
+// Клавиша идёт через очередь Windows: в тесноте — дольше обычной паузы
+template <class F> static bool came(F f) {
+    QElapsedTimer t;
+    t.start();
+    while (!f()) { if (t.elapsed() > 3000) return false; QTest::qWait(5); }
+    QTest::qWait(20);
+    return true;
+}
+
 static void layoutAndTabs(MainWindow &w) {
     if (w.size() == QSize(1366, 768)) {
         CHECK(inWindow(w, w.panel(Panel::Preview)) == QRect(300, 40, 766, 431));
@@ -177,20 +186,14 @@ static void layoutAndTabs(MainWindow &w) {
         CHECK(w.hintBar()->geometry() == QRect(0, 746, 1366, 22));
     }
     const char *names[] = {"subs", "clean", "decor", "sound", "pro"};
-    qint64 worst = 0;
-    for (int i = kTabs - 1; i >= 0; --i) {
-        QElapsedTimer t;
-        t.start();
+    for (int i = kTabs - 1; i >= 0; --i) {              // скорость меряет часть --player: она идёт одна
         QTest::mousePress(w.tabButton(i), Qt::LeftButton);
         w.repaint();
         QCoreApplication::processEvents();
-        worst = qMax(worst, t.elapsed());
         QTest::mouseRelease(w.tabButton(i), Qt::LeftButton);
         CHECK(w.tab() == Tab(i) && w.hintBar()->shown() == tabHint(Tab(i)));
         save(w, names[i]);
     }
-    std::printf("Вкладка переключается за %lld мс (худшее)\n", worst);
-    CHECK(worst < 60);
 }
 
 static void menus(MainWindow &w) {
@@ -272,10 +275,11 @@ static void panels(MainWindow &w) {
     save(w, "both_away");
     // Клавиши работают и в окне панели: F — полный экран просмотра в его окне
     key(w.panelWindow(Panel::Preview)->hwnd(), 'F');
+    came([&] { return w.previewFull(); });
     CHECK(w.previewFull() && w.panelWindow(Panel::Preview)->isFullScreenNow() && !w.isFullScreenNow());
     CHECK(w.preview()->size() == w.panelWindow(Panel::Preview)->size());
     key(w.panelWindow(Panel::Preview)->hwnd(), VK_ESCAPE);
-    CHECK(!w.previewFull());
+    CHECK(came([&] { return !w.previewFull(); }));
     w.commands().trigger("panels.back");
     QTest::qWait(60);
     CHECK(!w.floating(Panel::Preview) && !w.floating(Panel::Timeline));
@@ -289,6 +293,7 @@ static void fullScreen(MainWindow &w) {
         GetWindowRect(w.hwnd(), &a);
         for (int i = 0; i < 3; ++i) {
             key(w.hwnd(), i == 1 ? VK_F11 : 'F');
+            came([&] { return w.previewFull(); });
             MONITORINFO mi{sizeof mi};
             GetMonitorInfoW(MonitorFromWindow(w.hwnd(), MONITOR_DEFAULTTONEAREST), &mi);
             GetWindowRect(w.hwnd(), &s);
@@ -300,6 +305,7 @@ static void fullScreen(MainWindow &w) {
             for (const QWidget *t : QApplication::topLevelWidgets())  // подсказка — посередине экрана
                 if (t->isVisible() && t->height() == 38) CHECK(qAbs(t->geometry().center().x() - w.screen()->geometry().center().x()) <= 1);
             key(w.hwnd(), i ? 'F' : VK_ESCAPE);
+            came([&] { return !w.previewFull(); });
             GetWindowRect(w.hwnd(), &b);
             CHECK(!w.previewFull() && EqualRect(&a, &b) && w.isMaximizedNow() == max);
             CHECK(w.hintBar()->isVisible() && w.panel(Panel::Left)->isVisible());
