@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -20,10 +21,20 @@ namespace engine {
 
 enum class Adapter { Auto, Nvidia, Intel, Warp };
 
+// Кто рисует кадр проекта. Всё зовётся из потока видеокарты.
+struct Painter {
+    virtual ~Painter() = default;
+    // frame — место всего кадра проекта в окне; при приближении выходит за края. at — когда рисунок появится на экране, мс (nowMs)
+    virtual void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) = 0;
+    virtual void lost() = 0;       // видеокарта сбросилась: отпустить всё, что на ней
+};
+
 // Просмотр: кадр проекта, вписанный в окно
 struct PreviewScene {
     int frameW = 1920, frameH = 1080;
     UINT back = 0x151515;
+    std::shared_ptr<Painter> painter;
+    double zoom = 1, x = .5, y = .5;   // приближение и какая точка кадра посередине окна
 };
 
 // Таймлайн: линейка и место под дорожки. Размеры в точках, scale — точек экрана в точке.
@@ -64,6 +75,7 @@ public:
     void detachAndWait(HWND hwnd);
     // Рисовать без остановки — для воспроизведения и замеров
     void setRunning(HWND hwnd, bool on);
+    void refresh(HWND hwnd);        // нарисовать ещё раз ту же сцену
     // Сколько кадров держать готовыми, пока идёт воспроизведение. Видеокарту может занять другая программа,
     // и наш кадр ждёт, пока она досчитает свой. Действует на окна, подключённые после вызова.
     void setAhead(int frames);
@@ -87,6 +99,7 @@ private:
         int ahead = 1;             // кадров в очереди к экрану, не больше
         int held = 0;              // мест в очереди взято и придержано: на паузе очередь — один кадр
         bool dirty = true, running = false;
+        double at = 0;             // когда рисуемый кадр появится на экране, мс
     };
     void post(std::function<void()> job);
     void run();
@@ -98,6 +111,7 @@ private:
     void draw(View &v, const TimelineScene &s);
     void renderView(HWND hwnd, View &v);
     void closeView(View &v);
+    double showTime(View &v);
     void release(HWND hwnd);
 
     const Adapter m_adapter;

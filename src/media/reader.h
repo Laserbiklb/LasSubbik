@@ -86,7 +86,7 @@ public:
 
     void setIndex(std::shared_ptr<const core::FrameIndex> index);
     // Кадры видеокарты берутся из запаса декодера: снаружи можно держать не больше kHold, иначе вернётся пусто.
-    static constexpr int kHold = 3;
+    static constexpr int kHold = 4;
     // Точный кадр по номеру. Испорчен — ближайший прошлый с пометкой; пусто — прочитать нельзя совсем.
     Frame read(int i, std::stop_token stop = {});
     int surfaces() const;              // кадров в запасе декодера видеокарты

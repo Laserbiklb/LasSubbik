@@ -1,0 +1,77 @@
+#pragma once
+// Просмотр: кадр проекта на этот миг. Рисует поток видеокарты, время даёт звук.
+#include "engine.h"
+#include "compose.h"
+#include "feed.h"
+#include "picture.h"
+#include "sequence.h"
+#include <optional>
+
+namespace player {
+
+class Stage : public engine::Painter {
+public:
+    explicit Stage(std::filesystem::path cache = {}) : m_indexes(std::move(cache)) {}
+    Stage(const Stage &) = delete;
+    ~Stage() override;
+    Indexes &indexes() { return m_indexes; }
+
+    // Из окна
+    void setProject(core::Project p);
+    void show(std::int64_t time);                          // на паузе — этот кадр
+    void run(std::function<std::int64_t()> now);           // идёт воспроизведение: место на таймлайне в этот миг
+    std::function<void()> onReady;                         // пришёл кадр, который ждали: перерисовать. Из чужого потока
+
+    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; };
+    Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
+    void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
+
+    void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
+    void lost() override;
+    // Для проверок: собранный кадр, 8 бит, как на экране
+    engine::Composer::Image last() const { return m_canvas; }
+    engine::Composer *composer() { return m_composer ? &*m_composer : nullptr; }
+
+private:
+    void clean(std::stop_token stop);
+    struct Open {                                          // открытый клип
+        std::unique_ptr<Feed> feed;
+        std::string path;
+        engine::Composer::Image image;                     // показанный кадр в рабочем цвете
+        int index = -1;
+        double used = 0;
+    };
+    void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running);
+    Open &open(const core::Layer &l);
+    void close(Open &o);
+
+    Indexes m_indexes;
+    mutable std::mutex m_lock;                             // задания окна
+    core::Project m_project;
+    std::uint64_t m_version = 1;
+    std::int64_t m_time = 0;
+    std::function<std::int64_t()> m_now;
+    Stats m_stats;
+
+    // Только для потока видеокарты
+    ID3D11Device *m_device = nullptr;
+    std::optional<engine::Composer> m_composer;
+    std::optional<media::Pictures> m_pictures;
+    std::map<core::Id, Open> m_open;
+    engine::Composer::Image m_canvas;
+    std::vector<std::pair<core::Id, int>> m_drawn;         // из каких кадров собран холст
+    std::int64_t m_frame = -1;
+    std::uint64_t m_seen = 0;
+    std::vector<core::Layer> m_layers;
+    std::int64_t m_layersAt = -1;
+    std::int64_t m_end = 0;
+    bool m_exact = false;
+
+    // Закрытие файла ждёт его поток чтения, поэтому идёт в стороне
+    std::mutex m_trashLock;
+    std::condition_variable_any m_trashWake;
+    std::vector<std::unique_ptr<Feed>> m_trash;
+    std::jthread m_cleaner{[this](std::stop_token s) { clean(s); }};
+};
+
+}  // namespace player

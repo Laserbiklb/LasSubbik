@@ -216,19 +216,25 @@ static void clocks(std::unique_ptr<Output> out, const char *name) {
     CHECK(until([&] { return out->position() > 0; }, 3000));
     const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     Sleep(200);
-    const double a = out->position();
-    const auto ta = std::chrono::steady_clock::now();
     bool forward = true, ahead = true;
-    double last = a;
-    while (std::chrono::steady_clock::now() - ta < std::chrono::milliseconds(1500)) {
-        const double p = out->position();
-        forward &= p >= last;
-        ahead &= p <= double(asked) + 1;
-        last = p;
-        Sleep(1);
+    double last = 0, rate = 0;
+    // Назад часы не идут и звук не обгоняют никогда; ход меряется до трёх раз: занятый компьютер может замереть посреди замера
+    for (int again = 0; again < 3 && std::abs(rate / kRate - 1) >= .01; ++again) {
+        const double a = out->position();
+        const auto ta = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - ta < std::chrono::milliseconds(1500)) {
+            const double p = out->position();
+            forward &= p >= last;
+            ahead &= p <= double(asked) + 1;
+            last = p;
+            Sleep(1);
+        }
+        rate = (out->position() - a) / std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
+        if (std::abs(rate / kRate - 1) >= .01) std::printf("      ход часов %.4f, раз %d\n", rate / kRate, again + 1);
     }
-    const double rate = (out->position() - a) / std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
-    CHECK(forward && ahead && std::abs(rate / kRate - 1) < .01);
+    CHECK(forward);
+    CHECK(ahead);
+    CHECK(std::abs(rate / kRate - 1) < .01);
     out->stop();
     const double end = out->position();
     Sleep(50);

@@ -2,6 +2,7 @@
 #include "layout.h"
 #include "timecode.h"
 #include <algorithm>
+#include <dwmapi.h>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -107,7 +108,10 @@ void Engine::closeView(View &v) {
 
 void Engine::dropDevice() {
     if (m_d2d) m_d2d->SetTarget(nullptr);
-    for (auto &[hwnd, v] : m_views) closeView(v);
+    for (auto &[hwnd, v] : m_views) {
+        if (const auto *s = std::get_if<PreviewScene>(&v.scene); s && s->painter) s->painter->lost();
+        closeView(v);
+    }
     m_brush.Reset();
     m_d2d.Reset();
     m_d2dDevice.Reset();
@@ -168,6 +172,8 @@ void Engine::resize(HWND hwnd, UINT w, UINT h) {
 void Engine::setRunning(HWND hwnd, bool on) {
     post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.running = on; it->second.dirty = true; } });
 }
+
+void Engine::refresh(HWND hwnd) { post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) it->second.dirty = true; }); }
 
 void Engine::setAhead(int frames) { post([=, this] { m_ahead = std::clamp(frames, 1, 8); }); }
 
@@ -251,8 +257,20 @@ void Engine::draw(View &v, const PreviewScene &s) {
     const float black[4] = {0, 0, 0, 1};
     m_context->ClearRenderTargetView(v.target.Get(), back);
     const core::Rect f = core::fitFrame(int(v.w), int(v.h), s.frameW, s.frameH);
-    const D3D11_RECT r{f.x, f.y, f.x + f.w, f.y + f.h};
-    m_context->ClearView(v.target.Get(), black, &r, 1);
+    D3D11_RECT r{f.x, f.y, f.x + f.w, f.y + f.h};
+    if (s.zoom > 1) {   // точка (x, y) кадра — посередине окна
+        const double w = f.w * s.zoom, h = f.h * s.zoom;
+        r.left = LONG(std::lround(v.w / 2. - s.x * w));
+        r.top = LONG(std::lround(v.h / 2. - s.y * h));
+        r.right = r.left + LONG(std::lround(w));
+        r.bottom = r.top + LONG(std::lround(h));
+    }
+    const D3D11_RECT seen{std::max(r.left, 0L), std::max(r.top, 0L), std::min(r.right, LONG(v.w)), std::min(r.bottom, LONG(v.h))};
+    if (seen.left < seen.right && seen.top < seen.bottom) m_context->ClearView(v.target.Get(), black, &seen, 1);
+    if (s.painter) {
+        s.painter->paint(m_device.Get(), m_context.Get(), v.target.Get(), r, v.at);
+        m_context->ClearState();
+    }
 }
 
 void Engine::draw(View &v, const TimelineScene &s) {
@@ -297,8 +315,24 @@ void Engine::draw(View &v, const TimelineScene &s) {
     m_d2d->SetTarget(nullptr);
 }
 
+// Кадр встанет в очередь за уже отданными: Windows говорит, какой из них и когда был показан последним
+double Engine::showTime(View &v) {
+    static const double tick = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1000. / double(f.QuadPart); }();
+    const double now = nowMs();
+    DXGI_FRAME_STATISTICS st{};
+    UINT last = 0;
+    DWM_TIMING_INFO t{sizeof t};
+    if (!v.running || FAILED(v.chain->GetFrameStatistics(&st)) || !st.SyncQPCTime.QuadPart || FAILED(v.chain->GetLastPresentCount(&last)) ||
+        FAILED(DwmGetCompositionTimingInfo(nullptr, &t)) || !t.qpcRefreshPeriod) return now;
+    const double period = double(t.qpcRefreshPeriod) * tick, shown = double(st.SyncQPCTime.QuadPart) * tick;
+    double at = shown + double(int(last + 1 - st.PresentCount)) * period;
+    while (at < now) at += period;             // очередь опустела: ближайшее обновление экрана
+    return at > now + 200 ? now : at;
+}
+
 void Engine::renderView(HWND hwnd, View &v) {
     v.dirty = v.running;
+    v.at = showTime(v);
     std::visit([&](const auto &s) { draw(v, s); }, v.scene);
     const double t0 = nowMs();
     const HRESULT hr = v.chain->Present(1, 0);

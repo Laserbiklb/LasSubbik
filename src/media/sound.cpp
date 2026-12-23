@@ -232,7 +232,7 @@ struct Sound::Impl {
     std::int64_t outAtFirst() const { return have.empty() ? outAt : at; }
 };
 
-Sound::Sound() : d(std::make_unique<Impl>()) {}
+Sound::Sound() : d(std::make_unique<Impl>()) { av_log_set_level(AV_LOG_QUIET); }
 Sound::~Sound() = default;
 std::string Sound::detail() const { return d->detail; }
 int Sound::seeks() const { return d->seeks; }
