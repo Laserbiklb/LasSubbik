@@ -1,5 +1,6 @@
 #include "sequence.h"
 #include "frameindex.h"
+#include "join.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -49,18 +50,134 @@ const Setting kSettings[] = {
 const Setting *setting(const std::string &name) { for (const Setting &s : kSettings) if (name == s.name) return &s; return nullptr; }
 }  // namespace
 
+namespace {
+// Настройка эффекта: номер в стопке и место числа; −1 — цвет
+bool effectSetting(const Clip &c, const std::string &name, std::size_t &at, int &n) {
+    int id;
+    std::string set;
+    if (!splitRow(name, id, set)) return false;
+    for (at = 0; at < c.effects.size() && c.effects[at].id != id; ++at) {}
+    if (at == c.effects.size()) return false;
+    const auto &all = effectKind(c.effects[at].type).settings;
+    n = -1;
+    if (set == "color") return c.effects[at].type == EffectType::Key;
+    for (n = 0; n < int(all.size()); ++n) if (set == all[std::size_t(n)].name) return true;
+    return false;
+}
+void setEffect(Effect &e, int n, const Value &v) {
+    if (n >= 0) { if (v.n.size() == 1) e.v[std::size_t(n)] = v.n[0]; }
+    else if (v.n.size() >= 3) for (std::size_t i = 0; i < 3; ++i) e.color[i] = v.n[i];
+}
+}  // namespace
+
 Value clipValue(const Clip &c, const std::string &name) {
+    if (std::size_t at; true) if (int n; effectSetting(c, name, at, n)) {
+        const Effect &e = c.effects[at];
+        return n < 0 ? Value{{e.color[0], e.color[1], e.color[2]}, {}} : Value{{e.v[std::size_t(n)]}, {}};
+    }
     const Setting *s = setting(name);
     if (!s) return {};
     return s->b ? Value{{c.*s->a, c.*s->b}, {}} : Value{{c.*s->a}, {}};
 }
 void setClipValue(Clip &c, const std::string &name, const Value &v) {
+    if (std::size_t at; true) if (int n; effectSetting(c, name, at, n)) return setEffect(c.effects[at], n, v);
     const Setting *s = setting(name);
     if (!s || v.n.size() != (s->b ? 2u : 1u)) return;
     c.*s->a = v.n[0];
     if (s->b) c.*s->b = v.n[1];
 }
 Limits clipLimits(const std::string &name) { const Setting *s = setting(name); return s ? s->limits : Limits{}; }
+Limits clipLimits(const Clip &c, const std::string &name) {
+    std::size_t at;
+    int n;
+    if (!effectSetting(c, name, at, n)) return clipLimits(name);
+    if (n < 0) return {0, 255};
+    const EffectSetting &s = effectKind(c.effects[at].type).settings[std::size_t(n)];
+    return {s.min, s.max};
+}
+
+Effect *effectOf(Clip &c, int id) { for (Effect &e : c.effects) if (e.id == id) return &e; return nullptr; }
+namespace {
+int freshId(const Clip &c) { int id = 0; for (const Effect &e : c.effects) id = std::max(id, e.id); return id + 1; }
+void dropKeys(Clip &c, int id) {
+    int x;
+    std::string set;
+    for (const std::string &n : c.keys.names()) if (splitRow(n, x, set) && x == id) c.keys.set(n, {});
+}
+}  // namespace
+int addEffect(Clip &c, EffectType type, const Id &file) {
+    if (c.effects.size() >= std::size_t(kMostEffects)) return 0;
+    Effect e = usualEffect(type);
+    e.id = freshId(c);
+    if (type == EffectType::Grain) e.seed = std::uint32_t(Id::make().a >> 16) | 1;
+    if (file) e.file = file.text();
+    c.effects.push_back(std::move(e));
+    return c.effects.back().id;
+}
+void dropEffect(Clip &c, int id) { std::erase_if(c.effects, [&](const Effect &e) { return e.id == id; }); dropKeys(c, id); }
+void resetEffect(Clip &c, int id) {
+    Effect *e = effectOf(c, id);
+    if (!e) return;
+    const Effect usual = usualEffect(e->type);
+    e->v = usual.v;
+    e->color = usual.color;
+    dropKeys(c, id);
+}
+bool moveEffect(Clip &c, int id, int to) {
+    const auto i = std::find_if(c.effects.begin(), c.effects.end(), [&](const Effect &e) { return e.id == id; });
+    if (i == c.effects.end()) return false;
+    const auto k = c.effects.begin() + std::clamp(to, 0, int(c.effects.size()) - 1);
+    if (i == k) return false;
+    if (i < k) std::rotate(i, i + 1, k + 1); else std::rotate(k, i, i + 1);
+    return true;
+}
+EffectCopy copyEffect(const Clip &c, int id) {
+    EffectCopy r;
+    int x;
+    std::string set;
+    for (const Effect &e : c.effects) if (e.id == id) r.effect = e;
+    for (const std::string &n : c.keys.names()) if (splitRow(n, x, set) && x == id) r.keys.set(n, *c.keys.find(n));
+    return r;
+}
+int pasteEffect(Clip &c, const EffectCopy &from) {
+    if (!from.effect.id || c.effects.size() >= std::size_t(kMostEffects)) return 0;
+    Effect e = from.effect;
+    e.id = freshId(c);
+    int x;
+    std::string set;
+    for (const std::string &n : from.keys.names()) if (splitRow(n, x, set)) c.keys.set(effectRow(e.id, set.c_str()), *from.keys.find(n));
+    c.effects.push_back(e);
+    return e.id;
+}
+
+std::vector<EffectNow> effectsAt(const Clip &c, std::int64_t time, const Grid &g) {
+    std::vector<EffectNow> r;
+    for (const Effect &from : c.effects) {
+        if (!from.on) continue;
+        EffectNow x{from, 0};
+        Effect &e = x.effect;
+        const EffectKind &k = effectKind(e.type);
+        if (k.animated && !c.keys.empty()) {
+            for (std::size_t i = 0; i < k.settings.size(); ++i)
+                if (const Row *row = c.keys.find(effectRow(e.id, k.settings[i].name)))
+                    if (const Value v = valueAt(*row, time - c.start); v.n.size() == 1) e.v[i] = std::clamp(v.n[0], k.settings[i].min, k.settings[i].max);   // своя кривая перелетает за ключ
+            if (e.type == EffectType::Key) if (const Row *row = c.keys.find(effectRow(e.id, "color"))) {
+                setEffect(e, -1, valueAt(*row, time - c.start));
+                for (double &v : e.color) v = std::clamp(v, 0., 255.);
+            }
+        }
+        bool idle = false;
+        switch (e.type) {
+        case EffectType::Color: idle = std::all_of(e.v.begin(), e.v.end(), [](double v) { return v == 0; }); break;
+        case EffectType::Cube: idle = e.v[0] == 0 || e.file.empty(); break;
+        case EffectType::Sharpen: case EffectType::Blur: case EffectType::Edges: idle = e.v[0] == 0; break;
+        case EffectType::Grain: idle = e.v[0] == 0; x.frame = g.frame(time) - g.nearest(c.start); break;
+        case EffectType::Key: case EffectType::Mirror: break;
+        }
+        if (!idle) r.push_back(std::move(x));
+    }
+    return r;
+}
 
 Placement placementAt(const Clip &c, std::int64_t time) {
     Placement r{c.size, c.turn, c.x, c.y, c.opacity, c.left, c.right, c.top, c.bottom};
@@ -93,7 +210,7 @@ std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to,
         if (!t || audioTrack(*t) != audio || (audio ? t->muted : !t->visible)) return;
         auto m = p.get<Media>(c.media);
         if (!m) return;
-        rows.push_back({t->order, {p.get<Clip>(c.id), std::move(m), insideFile(c, std::max(from, c.start))}});
+        rows.push_back({t->order, {p.get<Clip>(c.id), std::move(m), insideFile(c, std::max(from, c.start)), c.start, c.start + c.length}});
     });
     // Меньше order — выше на таймлайне, рисуется последним
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.order != b.order ? a.order > b.order : a.layer.clip->id < b.layer.clip->id; });
@@ -103,7 +220,36 @@ std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to,
 }
 }  // namespace
 
-std::vector<Layer> layersAt(const Project &p, std::int64_t time) { return collect(p, time, time + 1, false); }
+std::vector<Layer> layersAt(const Project &p, std::int64_t time) {
+    std::vector<Layer> r = collect(p, time, time + 1, false);
+    const Grid g(p);
+    const std::int64_t frame = g.frame(time);
+    // Переходы: левый клип идёт дальше своего конца, правый начинается раньше
+    p.each<Clip>([&](const Clip &c) {
+        if (!c.joinTo) return;
+        const JoinSpan s = joinSpan(p, c);
+        if (!s) return;
+        const std::int64_t from = g.time(s.from), to = g.time(s.from + s.count);
+        for (Layer &l : r) {                               // виден ли дольше сам клип, даже когда переход не сейчас
+            if (l.clip->id == c.id) l.to = std::max(l.to, to);
+            if (l.clip->id == s.right->id) l.from = std::min(l.from, from);
+        }
+        if (frame < s.from || frame >= s.from + s.count) return;
+        const auto has = [&](const Id &id) { return std::find_if(r.begin(), r.end(), [&](const Layer &l) { return l.clip->id == id; }); };
+        const bool before = has(c.id) != r.end();
+        auto i = before ? has(c.id) : has(s.right->id);
+        if (i == r.end()) return;                          // дорожка скрыта
+        const Clip &other = before ? *s.right : c;
+        auto m = p.get<Media>(other.media);
+        if (!m) return;
+        const Layer add{p.get<Clip>(other.id), std::move(m), insideFile(other, time), before ? from : other.start, before ? other.start + other.length : to};
+        i = r.insert(before ? i + 1 : i, add);
+        if (before) --i;
+        i->join = c.joinType;
+        i->part = (double(frame - s.from) + .5) / double(s.count);
+    });
+    return r;
+}
 std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to) { return collect(p, from, to, true); }
 
 namespace {

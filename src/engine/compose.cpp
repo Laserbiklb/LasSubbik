@@ -32,8 +32,7 @@ struct ResizeArgs {
     int first[2];                          // первая строка, которая есть в промежуточной картинке
     float invX[4], invY[4];
 };
-static_assert(sizeof(ConvertArgs) == 128 && sizeof(ResizeArgs) == 112 && sizeof(WeaveArgs) == 16);
-constexpr UINT kArgs = 128;
+static_assert(sizeof(ConvertArgs) == 128 && sizeof(ResizeArgs) == 112 && sizeof(WeaveArgs) == 16 && sizeof(ConvertArgs) <= Composer::kArgs);
 constexpr double kPi = 3.14159265358979323846;
 
 double pq(double nits) {
@@ -63,13 +62,14 @@ Composer::Composer(ID3D11Device *device, ID3D11DeviceContext *context) : m_devic
     r.ScissorEnable = TRUE;
     r.DepthClipEnable = TRUE;
     ok(device->CreateRasterizerState(&r, &m_raster));
+    prepareEffects();
 }
 
-Composer::Image Composer::make(int w, int h, DXGI_FORMAT format) {
+Composer::Image Composer::make(int w, int h, DXGI_FORMAT format, bool write) {
     Image i;
     i.width = i.showWidth = w;
     i.height = i.showHeight = h;
-    const std::array<int, 3> key{w, h, int(format)};
+    const std::array<int, 4> key{w, h, int(format), write};
     const auto [a, z] = m_free.equal_range(key);
     for (auto it = a; it != z; ++it) {
         it->second->AddRef();
@@ -79,7 +79,7 @@ Composer::Image Composer::make(int w, int h, DXGI_FORMAT format) {
         // Запас не растёт без конца: свободное другого размера уходит
         if (m_free.size() > 12)
             std::erase_if(m_free, [](auto &e) { e.second->AddRef(); return e.second->Release() == 1; });
-        const D3D11_TEXTURE2D_DESC d{UINT(w), UINT(h), 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE};
+        const D3D11_TEXTURE2D_DESC d{UINT(w), UINT(h), 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, UINT(D3D11_BIND_SHADER_RESOURCE | (write ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET))};
         if (!ok(m_device->CreateTexture2D(&d, nullptr, &i.texture))) return {};
         m_free.emplace(key, i.texture);
     }
@@ -87,16 +87,22 @@ Composer::Image Composer::make(int w, int h, DXGI_FORMAT format) {
     const bool plane = format != DXGI_FORMAT_R16G16B16A16_FLOAT;
     const CD3D11_SHADER_RESOURCE_VIEW_DESC sd(plane ? D3D11_SRV_DIMENSION_TEXTURE2DARRAY : D3D11_SRV_DIMENSION_TEXTURE2D, format, 0, 1, 0, 1);
     ok(m_device->CreateShaderResourceView(i.texture.Get(), &sd, &i.view));
-    ok(m_device->CreateRenderTargetView(i.texture.Get(), nullptr, &i.target));
+    if (write) ok(m_device->CreateUnorderedAccessView(i.texture.Get(), nullptr, &i.write));
+    else ok(m_device->CreateRenderTargetView(i.texture.Get(), nullptr, &i.target));
     return i;
+}
+
+bool Composer::put(const void *args, UINT size) {
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!ok(m_context->Map(m_args.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+    std::memcpy(m.pData, args, size);
+    m_context->Unmap(m_args.Get(), 0);
+    return true;
 }
 
 void Composer::pass(ID3D11PixelShader *ps, ID3D11RenderTargetView *target, const D3D11_RECT &view, const D3D11_RECT &clip,
                     const void *args, UINT size, ID3D11ShaderResourceView *const *in, UINT count, bool blend) {
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (!ok(m_context->Map(m_args.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    std::memcpy(m.pData, args, size);
-    m_context->Unmap(m_args.Get(), 0);
+    if (!put(args, size)) return;
     ID3D11ShaderResourceView *none[4]{};
     m_context->PSSetShaderResources(0, 4, none);
     m_context->OMSetRenderTargets(1, &target, nullptr);

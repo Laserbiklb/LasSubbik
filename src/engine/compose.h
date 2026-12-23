@@ -1,6 +1,7 @@
 #pragma once
 // Сборка кадра на видеокарте: кадр файла → рабочий цвет → размер, поворот и место в кадре проекта.
 // Холст — 16-битные числа с плавающей запятой, цвет умножен на прозрачность.
+#include "effects.h"
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <array>
@@ -52,6 +53,7 @@ double fillSize(int showW, int showH, int frameW, int frameH);
 class Composer {
 public:
     using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
+    static constexpr UINT kArgs = 1152;
     // Все вызовы — из потока, который владеет контекстом
     Composer(ID3D11Device *device, ID3D11DeviceContext *context);
 
@@ -59,6 +61,7 @@ public:
         Texture texture;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> write;   // только у холстов для размытия
         int width = 0, height = 0;
         int showWidth = 0, showHeight = 0;
         explicit operator bool() const { return bool(texture); }
@@ -67,6 +70,12 @@ public:
     Image convert(const Source &s);
     Image canvas(int w, int h, bool transparent = false);
     void add(const Image &canvas, const Image &picture, const Place &place = {});
+    // Эффекты сверху вниз; картинка остаётся своего размера. Без эффектов — она же
+    Image effects(const Image &picture, std::span<const Effect> list);
+    // Почти гауссово; радиус — в единицах, где меньшая сторона картинки 1080
+    Image blur(const Image &picture, double radius);
+    // Переход: оба клипа ставятся на свои места, part — доля от 0 до 1
+    void join(const Image &canvas, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part);
     // Холст на экран или в 8 бит: вписан в прямоугольник
     void show(const Image &canvas, ID3D11RenderTargetView *target, const D3D11_RECT &r);
     // Только для проверок: ждёт видеокарту. Четыре числа на точку
@@ -76,7 +85,9 @@ public:
 
 private:
     template <class T> using Com = Microsoft::WRL::ComPtr<T>;
-    Image make(int w, int h, DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT);
+    Image make(int w, int h, DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT, bool write = false);
+    void prepareEffects();
+    bool put(const void *args, UINT size);
     void pass(ID3D11PixelShader *ps, ID3D11RenderTargetView *target, const D3D11_RECT &view, const D3D11_RECT &clip,
               const void *args, UINT size, ID3D11ShaderResourceView *const *in, UINT count, bool blend);
     Image shrink(const Image &p, const double crop[4], double sx, double sy);
@@ -87,11 +98,12 @@ private:
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext> m_context;
     Com<ID3D11VertexShader> m_full;
-    Com<ID3D11PixelShader> m_convert, m_weave, m_resize, m_turned;
+    Com<ID3D11PixelShader> m_convert, m_weave, m_resize, m_turned, m_effects, m_joined;
+    Com<ID3D11ComputeShader> m_blur;
     Com<ID3D11Buffer> m_args;
     Com<ID3D11BlendState> m_over;
     Com<ID3D11RasterizerState> m_raster;
-    std::multimap<std::array<int, 3>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит
+    std::multimap<std::array<int, 4>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит
     HRESULT m_error = S_OK;
 };
 

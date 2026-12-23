@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
 extern "C" {
 #include <libavutil/frame.h>
@@ -448,6 +449,256 @@ static void sample(Card &card) {
     CHECK(core::writeFile(dir / "sample.raw", raw) == core::Error::None && ffmpeg("-f rawvideo -pix_fmt rgb24 -s 1920x1080 -i sample.raw -frames:v 1 -update 1 sample.png"));
 }
 
+// ---------- Эффекты: тот же расчёт, но на процессоре и в double, по таблице плана
+using Dots = std::vector<std::array<double, 4>>;           // цвет умножен на прозрачность
+static double luma(const double *c) { return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; }
+static double ramp(double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0., 1.); return t * t * (3 - 2 * t); }
+static Dots boxed(Dots p, int w, int h, double r) {
+    const int n = int(std::floor(r));
+    for (const bool down : {false, true}) for (int pass = 0; pass < 3; ++pass) {
+        Dots q(p.size());
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (size_t c = 0; c < 4; ++c) {
+            double s = 0;
+            for (int k = -n - 1; k <= n + 1; ++k) {
+                const int X = down ? x : std::clamp(x + k, 0, w - 1), Y = down ? std::clamp(y + k, 0, h - 1) : y;
+                s += p[size_t(Y) * w + X][c] * (std::abs(k) > n ? r - n : 1);
+            }
+            q[size_t(y) * w + x][c] = s / (2 * r + 1);
+        }
+        p = std::move(q);
+    }
+    return p;
+}
+static std::uint32_t scramble(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    x = x * 1664525u + 1013904223u; y = y * 1664525u + 1013904223u; z = z * 1664525u + 1013904223u;
+    x += y * z; y += z * x; z += x * y;
+    x ^= x >> 16; y ^= y >> 16; z ^= z >> 16;
+    x += y * z;
+    return x;
+}
+struct Table { int line = 0, side = 0; std::vector<std::array<float, 4>> p; };
+static Dots worked(Dots d, int w, int h, const std::vector<Effect> &list, const Table &table) {
+    const double k = std::min(w, h) / 1080.;
+    for (const Effect &e : list) {
+        const auto &v = e.v;
+        if (e.kind == Effect::Blur) { d = boxed(d, w, h, v[0] * k); continue; }
+        Dots soft;
+        if (e.kind == Effect::Sharpen) soft = boxed(d, w, h, 1.5 * k);
+        const Dots was = d;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            const size_t at = size_t(y) * w + x;
+            auto o = was[e.kind == Effect::Mirror ? (v[0] > 0 ? size_t(h - 1 - y) * w + x : size_t(y) * w + w - 1 - x) : at];
+            double c[3]{}, a = o[3];
+            for (int i = 0; i < 3; ++i) c[i] = a > 0 ? o[size_t(i)] / a : 0;
+            if (e.kind == Effect::Color) {
+                const double y0 = luma(c);
+                c[0] *= 1 + .2 * v[3] / 100;
+                c[2] *= 1 - .2 * v[3] / 100;
+                const double y1 = luma(c), con = v[1] >= 0 ? 1 + v[1] / 100 : 1 + .8 * v[1] / 100;
+                for (double &z : c) z = ((y1 > 1e-5 && y0 > 0 ? z * y0 / y1 : z) * std::pow(2, v[0] / 100) - .5) * con + .5;
+                const double t = std::clamp(luma(c), 0., 1.), add = .25 * (v[4] / 100 * std::pow(1 - t, 3) + v[5] / 100 * std::pow(t, 3));
+                for (double &z : c) z += add;
+                const double m = luma(c);
+                for (double &z : c) z = m + (z - m) * (1 + v[2] / 100);
+            } else if (e.kind == Effect::Cube) {
+                double q[3];
+                for (int i = 0; i < 3; ++i) q[i] = std::clamp(c[i], 0., 1.);
+                if (table.line) for (int i = 0; i < 3; ++i) {
+                    const double z = q[i] * (table.line - 1);
+                    const int n = std::min(int(z), table.line - 2);
+                    q[i] = table.p[size_t(n)][size_t(i)] * (1 - (z - n)) + table.p[size_t(n) + 1][size_t(i)] * (z - n);
+                }
+                if (table.side) {                          // от угла к углу по осям, начиная с большей доли
+                    int n[3];
+                    std::array<std::pair<double, int>, 3> f;
+                    for (int i = 0; i < 3; ++i) { const double z = std::clamp(q[i], 0., 1.) * (table.side - 1); n[i] = std::min(int(z), table.side - 2); f[size_t(i)] = {z - n[i], i}; }
+                    std::sort(f.rbegin(), f.rend());
+                    const auto point = [&](int i) { return table.p[size_t(table.line + n[0] + table.side * (n[1] + table.side * n[2]))][size_t(i)]; };
+                    double r[3];
+                    for (int i = 0; i < 3; ++i) r[i] = point(i) * (1 - f[0].first);
+                    for (size_t s = 0; s < 3; ++s) { ++n[f[s].second]; const double weight = f[s].first - (s < 2 ? f[s + 1].first : 0); for (int i = 0; i < 3; ++i) r[i] += point(i) * weight; }
+                    for (int i = 0; i < 3; ++i) q[i] = r[i];
+                }
+                for (int i = 0; i < 3; ++i) c[i] += (q[i] - c[i]) * v[0] / 100;
+            } else if (e.kind == Effect::Sharpen) {
+                double b[3];
+                for (int i = 0; i < 3; ++i) b[i] = soft[at][3] > 0 ? soft[at][size_t(i)] / soft[at][3] : c[i];
+                const double add = v[0] / 100 * (luma(c) - luma(b));
+                for (double &z : c) z += add;
+            } else if (e.kind == Effect::Grain) {
+                const double X = x / k / v[1], Y = y / k / v[1];
+                const int gx = int(std::floor(X)), gy = int(std::floor(Y));
+                const auto dot = [&](int i, int j) { return (scramble(std::uint32_t(gx + i) ^ e.seed, std::uint32_t(gy + j) ^ e.seed, std::uint32_t(e.frame) + e.seed * 7919u) >> 8) / 8388607.5 - 1; };
+                const double u = ramp(0, 1, X - gx), t = ramp(0, 1, Y - gy);
+                const double n = (dot(0, 0) * (1 - u) + dot(1, 0) * u) * (1 - t) + (dot(0, 1) * (1 - u) + dot(1, 1) * u) * t;
+                const double add = .15 * v[0] / 100 * n * (1 - .5 * std::abs(2 * std::clamp(luma(c), 0., 1.) - 1));
+                for (double &z : c) z += add;
+            } else if (e.kind == Effect::Edges) {
+                const double r = .2 + 1.2 * v[1] / 100, m = 1 - v[0] / 100 * ramp(r, r + .02 + v[2] / 100, std::hypot((x + .5) / w * 2 - 1, (y + .5) / h * 2 - 1));
+                for (double &z : c) z *= m;
+            } else if (e.kind == Effect::Key) {
+                const double b[3]{e.color[0] / 255, e.color[1] / 255, e.color[2] / 255}, by = luma(b), m = luma(c);
+                const double bu = (b[2] - by) / 1.8556, bv = (b[0] - by) / 1.5748, size = std::hypot(bu, bv);
+                double cu = (c[2] - m) / 1.8556, cv = (c[0] - m) / 1.5748;
+                const double far_ = std::hypot(cu - bu, cv - bv), from = v[0] / 200, to = from + std::max(.001, v[1] / 200);
+                a *= ramp(from, to, far_);
+                const double less = std::max(0., (cu * bu + cv * bv) / size) * v[2] / 100 * (1 - ramp(to, to + .2, far_));
+                cu -= bu / size * less;
+                cv -= bv / size * less;
+                c[0] = m + 1.5748 * cv;
+                c[2] = m + 1.8556 * cu;
+                c[1] = (m - .2126 * c[0] - .0722 * c[2]) / .7152;
+            }
+            d[at] = {c[0] * a, c[1] * a, c[2] * a, a};
+        }
+    }
+    for (auto &o : d) for (size_t i = 0; i < 3; ++i) o[i] = std::clamp(o[i], 0., o[3]);
+    return d;
+}
+
+static void effects(Card &card) {
+    Composer c(card.device.Get(), card.context.Get());
+    Maker make{card, {}};
+    const int w = 192, h = 108;
+    // Разноцветное поле: плавные места, резкие края, прозрачный угол
+    const auto dot = [&](int x, int y) {
+        const double a = x + y < 60 ? (x + y) / 60. : 1, u = double(x) / w, v = double(y) / h;
+        std::array<double, 4> p{.5 + .5 * std::sin(u * 9 + v * 3), .5 + .5 * std::sin(v * 11 + 1), .5 + .5 * std::cos(u * 5 - v * 7), a};
+        if (x / 16 % 4 == 1) p = {.137, .694, .302, a};    // зелёный экран
+        if (x / 16 % 4 == 3 && y / 9 % 2) p = {y % 2 ? 1. : 0., 1, 0, a};
+        for (double &z : p) z = std::lround(z * 65535) / 65535.;
+        return p;
+    };
+    const auto picture = c.convert(make.source(w, h, dot));
+    Dots start;                                            // от того, что уже лежит в 16 битах: проверяем сами эффекты
+    { const Pic p = grab(c, picture); for (size_t i = 0; i < p.v.size(); i += 4) start.push_back({p.v[i], p.v[i + 1], p.v[i + 2], p.v[i + 3]}); }
+    const auto fx = [](Effect::Kind k, std::array<double, 6> v) { Effect e; e.kind = k; e.v = v; e.color = {35, 177, 77}; e.seed = 123456789; e.frame = 41; return e; };
+    Table three, line, both;
+    three.side = 5; line.line = 7; both.line = 4; both.side = 3;
+    for (Table *t : {&three, &line, &both}) {
+        for (int i = 0; i < t->line; ++i) { const float z = float(i) / float(t->line - 1); t->p.push_back({z * z, std::sqrt(z), 1 - z, 0}); }
+        for (int b = 0; b < t->side; ++b) for (int g = 0; g < t->side; ++g) for (int r = 0; r < t->side; ++r) {
+            const float n = float(t->side - 1), R = float(r) / n, G = float(g) / n, B = float(b) / n;
+            t->p.push_back({G * G, .2f + .6f * R * B, std::sqrt(B) * (1 - .3f * R), 0});
+        }
+    }
+    const Table none;
+    struct { const char *name; std::vector<Effect> list; const Table *table; double worst; } const all[] = {
+        {"Цвет обычный", {fx(Effect::Color, {})}, &none, .1},
+        {"Цвет: яркость", {fx(Effect::Color, {35})}, &none, .3}, {"Цвет: контраст", {fx(Effect::Color, {0, -60})}, &none, .3},
+        {"Цвет: сочность", {fx(Effect::Color, {0, 0, -100})}, &none, .3}, {"Цвет: теплота", {fx(Effect::Color, {0, 0, 0, 80})}, &none, .3},
+        {"Цвет: всё сразу", {fx(Effect::Color, {-30, 45, 60, -70, 80, -90})}, &none, .4},
+        {"Готовый цвет 3D", {fx(Effect::Cube, {100})}, &three, .3}, {"Готовый цвет 1D", {fx(Effect::Cube, {100})}, &line, .3},
+        {"Готовый цвет 1D и 3D, 40 %", {fx(Effect::Cube, {40})}, &both, .3},
+        {"Резкость", {fx(Effect::Sharpen, {200})}, &none, 1}, {"Размытие 12", {fx(Effect::Blur, {12})}, &none, .5}, {"Размытие 47,3", {fx(Effect::Blur, {47.3})}, &none, .3},
+        {"Размытие 300", {fx(Effect::Blur, {300})}, &none, .3}, {"Шум", {fx(Effect::Grain, {100, 10})}, &none, .4}, {"Шум 25", {fx(Effect::Grain, {100, 25})}, &none, .4},
+        {"Тёмные края", {fx(Effect::Edges, {70, 40, 30})}, &none, .3}, {"Тёмные края, резкие", {fx(Effect::Edges, {100, 60, 0})}, &none, .4},
+        {"Убрать цвет фона", {fx(Effect::Key, {40, 10, 50})}, &none, .4}, {"Убрать цвет фона, всё", {fx(Effect::Key, {70, 60, 100})}, &none, .4},
+        {"Отразить вбок", {fx(Effect::Mirror, {0})}, &none, .1}, {"Отразить вверх дном", {fx(Effect::Mirror, {1})}, &none, .1},
+        {"Отразить дважды", {fx(Effect::Mirror, {0}), fx(Effect::Mirror, {0})}, &none, .1},
+        {"Светлее и обратно", {fx(Effect::Color, {100}), fx(Effect::Blur, {20}), fx(Effect::Color, {-100})}, &none, .4},
+        {"Светлее и размыть", {fx(Effect::Color, {100}), fx(Effect::Blur, {20})}, &none, .4},
+        {"Стопка", {fx(Effect::Key, {30, 20, 80}), fx(Effect::Color, {10, 20, 30}), fx(Effect::Mirror, {0}), fx(Effect::Edges, {40, 60, 50}), fx(Effect::Cube, {60}), fx(Effect::Sharpen, {30}), fx(Effect::Grain, {25, 12}),
+                    fx(Effect::Blur, {15}), fx(Effect::Mirror, {1}), fx(Effect::Color, {0, 10})}, &three, .8}};
+    for (const auto &t : all) {
+        auto list = t.list;
+        for (Effect &e : list) if (e.kind == Effect::Cube) { e.lut = makeLut(card.device.Get(), t.table->p, t.table->line, t.table->side, {0, 0, 0}, {1, 1, 1}); CHECK(e.lut); }
+        const auto out = c.effects(picture, list);
+        const Pic r = grab(c, out);
+        CHECK(r.w == w && r.h == h && out.showWidth == w);
+        if (r.v.empty()) continue;
+        const Dots e = worked(start, w, h, list, *t.table);
+        double worst = 0, changed = 0;
+        size_t where = 0;
+        for (size_t i = 0; i < e.size(); ++i) for (size_t k = 0; k < 4; ++k) { if (const double d = std::abs(e[i][k] - r.v[i * 4 + k]) * 255; d > worst) { worst = d; where = i; } changed = std::max(changed, std::abs(e[i][k] - start[i][k]) * 255); }
+        CHECKF(worst < t.worst, card.name + ", " + t.name);
+        if (worst >= t.worst) std::printf("      отличие %.2f из 255 в точке %zu, %zu: ждали %.4f %.4f %.4f %.4f, вышло %.4f %.4f %.4f %.4f\n", worst, where % w, where / w, e[where][0], e[where][1], e[where][2], e[where][3],
+                                          r.v[where * 4], r.v[where * 4 + 1], r.v[where * 4 + 2], r.v[where * 4 + 3]);
+        CHECKF(t.worst < .2 || changed > 5, t.name);
+    }
+    // Ничего не делают: пусто, сила 0, файл цвета пропал — картинка та же самая
+    CHECK(c.effects(picture, {}).texture == picture.texture);
+    { const std::vector<Effect> l{fx(Effect::Cube, {100})}; CHECK(c.effects(picture, l).texture == picture.texture); }
+    { const std::vector<Effect> l{fx(Effect::Blur, {0})}; CHECK(c.effects(picture, l).texture == picture.texture); }
+    // Размытие без ступенек и без сдвига яркости; размер картинки на вид не влияет
+    {
+        double before = -1;
+        bool grows = true;
+        for (double r = 0; r <= 40; r += .5) {
+            const Pic p = grab(c, c.blur(c.convert(make.source(w, h, [&](int x, int) { return std::array<double, 4>{x < w / 2 ? 0. : 1., .5, .25, 1}; })), r));
+            const double now = p.at(w / 2 - 1, h / 2)[0];
+            grows = grows && now >= before - 1e-3 && (before < 0 || now - before < .12);
+            before = now;
+            if (std::abs(p.at(3, 3)[1] - .5) > 2e-3 || std::abs(p.at(w - 1, h - 1)[2] - .25) > 1e-3) grows = false;
+        }
+        CHECKF(grows, card.name + ", размытие растёт плавно");
+        const auto smooth = [](double u, double v) { return std::array<double, 4>{.5 + .4 * std::sin(u * 20), .5 + .4 * std::cos(v * 15), u, 1}; };
+        const std::vector<Effect> l{fx(Effect::Blur, {60}), fx(Effect::Edges, {70, 40, 30}), fx(Effect::Color, {10, 20})};
+        const Pic a = grab(c, c.effects(c.convert(make.source(320, 180, [&](int x, int y) { return smooth((x + .5) / 320, (y + .5) / 180); })), l));
+        const Pic b = grab(c, c.effects(c.convert(make.source(960, 540, [&](int x, int y) { return smooth((x + .5) / 960, (y + .5) / 540); })), l));
+        double worst = 0;
+        for (int y = 0; y < 180; ++y) for (int x = 0; x < 320; ++x) for (int k = 0; k < 3; ++k) worst = std::max(worst, std::abs(double(a.at(x, y)[k]) - b.at(x * 3 + 1, y * 3 + 1)[k]) * 255);
+        CHECKF(worst < 3, card.name + ", 180 и 540 строк выглядят одинаково");
+        if (worst >= 3) std::printf("      отличие %.2f из 255\n", worst);
+    }
+    // Шум: каждый кадр свой, среднее не сдвигает, тот же кадр — тот же шум
+    {
+        const auto grey = c.convert(make.source(w, h, [](int, int) { return std::array<double, 4>{.5, .5, .5, 1}; }));
+        Effect e = fx(Effect::Grain, {100, 10});
+        const auto one = [&] { const std::vector<Effect> l{e}; return grab(c, c.effects(grey, l)); };
+        const Pic a = one(), again = one();
+        ++e.frame;
+        const Pic b = one();
+        double mean = 0, most = 0, same = 0;
+        for (size_t i = 0; i < a.v.size(); i += 4) { mean += a.v[i] - .5; most = std::max(most, std::abs(a.v[i] - .5)); same += std::abs(a.v[i] - b.v[i]) < 1e-4; }
+        CHECK(a.v == again.v && same < a.v.size() / 4 * .02 && std::abs(mean / double(a.v.size() / 4)) < .003 && most > .12 && most <= .1505);
+    }
+    CHECK(SUCCEEDED(c.error()));
+}
+
+// ---------- Переходы: сверка с тем, что вышло бы из двух готовых кадров
+static void joins(Card &card) {
+    Composer c(card.device.Get(), card.context.Get());
+    Maker make{card, {}};
+    const int w = 192, h = 108;
+    const auto one = c.convert(make.source(w, h, [&](int x, int y) { return std::array<double, 4>{double(x) / w, .2, double(y) / h, 1}; }));
+    const auto two = c.convert(make.source(w, h, [&](int x, int y) { return std::array<double, 4>{.9, double(y) / h, 1 - double(x) / w, .5}; }));
+    const Place a{.8, 10, 50, -30, .9}, b{1, 0, 0, 0, 1, .1};
+    const auto back = [&] { const auto i = c.canvas(w, h); c.add(i, c.convert(make.source(w, h, [](int, int) { return std::array<double, 4>{.1, .3, .6, 1}; }))); return i; };
+    const auto over = [&](const Composer::Image &p, const Place &at) { const auto i = back(); c.add(i, p, at); return grab(c, i); };
+    const auto alone = [&](const Composer::Image &p, const Place &at) { const auto i = c.canvas(w, h, true); c.add(i, p, at); return grab(c, i); };
+    const Pic under = grab(c, back()), A = over(one, a), B = over(two, b), pa = alone(one, a), pb = alone(two, b);
+    const auto smooth = [](double k) { return k * k * (3 - 2 * k); };
+    for (const Join kind : {Join::Dissolve, Join::Black, Join::Slide, Join::Wipe}) for (const double k : {0., .05, .3, .5, .77, 1.}) {
+        const auto i = back();
+        c.join(i, one, a, two, b, kind, k);
+        const Pic r = grab(c, i);
+        double worst = 0;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (int n = 0; n < 4; ++n) {
+            double e = 0;
+            if (kind == Join::Dissolve) e = A.at(x, y)[n] * (1 - k) + B.at(x, y)[n] * k;
+            else {
+                const auto mixed = [&](double p, double alpha) { return p + under.at(x, y)[n] * (1 - alpha); };
+                if (kind == Join::Black) { const Pic &p = k < .5 ? pa : pb; e = mixed(p.at(x, y)[n] * (n < 3 ? std::abs(1 - 2 * k) : 1), p.at(x, y)[3]); }
+                if (kind == Join::Slide) {
+                    const double at = x - smooth(k) * w;
+                    const int z = int(std::floor(at));
+                    const auto take = [&](int q, int m) { return q < 0 ? pb.at(q + w, y)[m] : pa.at(std::min(q, w - 1), y)[m]; };
+                    e = mixed(take(z, n) * (1 - (at - z)) + take(z + 1, n) * (at - z), take(z, 3) * (1 - (at - z)) + take(z + 1, 3) * (at - z));
+                }
+                if (kind == Join::Wipe) {
+                    const double lean = 8 / 18. * h, m = std::clamp(smooth(k) * (w + lean) - lean * (y + .5) / h - x, 0., 1.);
+                    e = A.at(x, y)[n] * (1 - m) + B.at(x, y)[n] * m;
+                }
+            }
+            worst = std::max(worst, std::abs(e - r.at(x, y)[n]) * 255);
+        }
+        CHECKF(worst < .4, card.name + ", переход " + std::to_string(int(kind)) + ", доля " + std::to_string(k));
+        if (worst >= .4) std::printf("      отличие %.2f из 255\n", worst);
+    }
+    CHECK(SUCCEEDED(c.error()));
+}
+
 static void speed(Card &card) {
     Composer c(card.device.Get(), card.context.Get());
     Maker make{card, {}};
@@ -472,7 +723,48 @@ static void speed(Card &card) {
         const auto pic = c.convert(s);
         const auto on = [&](const Place &p) { return time([&] { c.add(c.canvas(1920, 1080), pic, p); }); };
         std::printf("  %s %d×%d: цвет %.2f мс; в 1080p %.2f, с поворотом %.2f, увеличено втрое %.2f мс\n", hdr ? "HLG" : "SDR", w, h, time([&] { c.convert(s); }), on({}), on({1, 20}), on({3}));
+        if (hdr) continue;
+        const auto fx = [&](std::vector<Effect> l) { return time([&] { c.effects(pic, l); }); };
+        const auto e = [](Effect::Kind k, std::array<double, 6> v) { Effect r; r.kind = k; r.v = v; r.color = {35, 177, 77}; return r; };
+        const Effect color = e(Effect::Color, {10, 10}), sharp = e(Effect::Sharpen, {30}), noise = e(Effect::Grain, {25, 1.5}), edges = e(Effect::Edges, {40, 60, 50}), key = e(Effect::Key, {40, 10, 50});
+        std::printf("    эффекты: цвет %.2f, резкость %.2f, размытие 12 — %.2f, 300 — %.2f, шум %.2f, фон %.2f, пять сразу %.2f мс; растворение %.2f мс\n", fx({color}), fx({sharp}), fx({e(Effect::Blur, {12})}), fx({e(Effect::Blur, {300})}),
+                    fx({noise}), fx({key}), fx({key, color, sharp, noise, edges}), time([&] { c.join(c.canvas(1920, 1080), pic, {}, pic, {}, Join::Dissolve, .5); }));
     }
+}
+
+// Лист со всеми эффектами и переходами — посмотреть глазами: compose_tests --keep папка --look → look.ppm
+static void look(Card &card) {
+    Composer c(card.device.Get(), card.context.Get());
+    Maker make{card, {}};
+    const int w = 480, h = 270, across = 4;
+    const auto scene = [&](bool green) { return c.convert(make.source(w, h, [=](int x, int y) {
+        const double u = double(x) / w, v = double(y) / h, sun = std::hypot(x - 350., y - 70.), ball = std::hypot(x - 170., y - 150.);
+        std::array<double, 4> p{.25 + .5 * v, .45 + .35 * v, .85, 1};
+        if (sun < 30) p = {1, .93, .6, 1};
+        if (v > .62 + .08 * std::sin(u * 9)) p = {.18 + .1 * std::sin(x * .9) * std::sin(y * .7), .42, .16, 1};
+        if (green) p = {35 / 255., 177 / 255., 77 / 255., 1};
+        if (ball < 62) { const double l = 1 - ball / 90; p = {.35 + .6 * l, .2 + .45 * l, .12 + .35 * l, 1}; if (y > 140 && y < 160 && x / 6 % 2) p = {.95, .95, .95, 1}; }
+        return p;
+    })); };
+    const auto day = scene(false), screen = scene(true), night = c.convert(make.source(w, h, [=](int x, int y) { return std::array<double, 4>{.5 + .4 * ((x / 40 + y / 40) % 2), .15, .35, 1}; }));
+    const auto fx = [](Effect::Kind k, std::array<double, 6> v) { Effect e; e.kind = k; e.v = v; e.color = {35, 177, 77}; e.seed = 5; return e; };
+    std::vector<std::array<float, 4>> t;
+    for (int b = 0; b < 2; ++b) for (int g = 0; g < 2; ++g) for (int r = 0; r < 2; ++r) { const float y = .3f * r + .6f * g + .1f * b; t.push_back({std::min(1.f, y * 1.05f), y * .9f, y * .7f, 0}); }
+    Effect sepia = fx(Effect::Cube, {100});
+    sepia.lut = makeLut(card.device.Get(), t, 0, 2, {0, 0, 0}, {1, 1, 1});
+    std::vector<Pic> all;
+    const auto put = [&](const Composer::Image &p, std::vector<Effect> l, bool under = false) { const auto i = c.canvas(w, h); if (under) c.add(i, night, {}); c.add(i, c.effects(p, l), {}); all.push_back(grab(c, i)); };
+    put(day, {}); put(day, {fx(Effect::Color, {20, 30, 40, 50, 0, 0})}); put(day, {sepia}); put(day, {fx(Effect::Sharpen, {150})});
+    put(day, {fx(Effect::Blur, {30})}); put(day, {fx(Effect::Grain, {100, 4})}); put(day, {fx(Effect::Edges, {90, 50, 50})}); put(day, {fx(Effect::Mirror, {0})});
+    put(screen, {}); put(screen, {fx(Effect::Key, {40, 10, 50})}, true); put(day, {fx(Effect::Mirror, {1})}); put(day, {fx(Effect::Color, {0, 0, -100})});
+    for (const Join j : {Join::Dissolve, Join::Black, Join::Slide, Join::Wipe}) for (const double k : {.2, .4, .6, .8}) { const auto i = c.canvas(w, h); c.join(i, day, {}, night, {}, j, k); all.push_back(grab(c, i)); }
+    const int down = int(all.size() + across - 1) / across;
+    std::string out = "P6\n" + std::to_string(w * across) + " " + std::to_string(h * down) + "\n255\n";
+    const size_t start = out.size();
+    out.resize(start + size_t(w) * across * h * down * 3);
+    for (size_t n = 0; n < all.size(); ++n) for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (size_t k = 0; k < 3; ++k)
+        out[start + ((n / across * h + y) * w * across + n % across * w + x) * 3 + k] = char(std::lround(std::clamp(all[n].at(x, y)[k], 0.f, 1.f) * 255));
+    std::ofstream(dir / "look.ppm", std::ios::binary).write(out.data(), std::streamsize(out.size()));
 }
 
 int main(int argc, char **argv) {
@@ -500,6 +792,7 @@ int main(int argc, char **argv) {
     bool first = true;
     for (Card &c : cards) {
         if (fast) { speed(c); continue; }
+        if (argc > 3 && !std::strcmp(argv[3], "--look")) { look(c); break; }
         if (argc > 3 && !std::strcmp(argv[3], "--sample")) { sample(c); break; }
         const double t = nowMs();
         colors(c);
@@ -507,6 +800,8 @@ int main(int argc, char **argv) {
         places(c);
         lines(c);
         special(c, first);
+        effects(c);
+        joins(c);
         first = false;
         std::printf("%s: %.0f мс\n", c.name.c_str(), nowMs() - t);
     }

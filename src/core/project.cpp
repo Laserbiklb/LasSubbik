@@ -40,6 +40,7 @@ void Fields::operator()(const char *n, bool &v) { if (m_out) m_out->set(n, v); e
 void Fields::operator()(const char *n, Id &v) { if (m_out) { if (v) m_out->set(n, v.text()); } else v = Id::parse((*m_in)[n].toString()); }
 void Fields::operator()(const char *n, Json &v) { if (m_out) { if (!v.isNull()) m_out->set(n, v); } else v = (*m_in)[n]; }
 void Fields::operator()(const char *n, Keys &v) { if (m_out) { if (!v.empty()) m_out->set(n, v.json()); } else v = Keys::parse((*m_in)[n]); }
+void Fields::operator()(const char *n, std::vector<Effect> &v) { if (m_out) { if (!v.empty()) m_out->set(n, effectsJson(v)); } else v = parseEffects((*m_in)[n]); }
 
 namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
@@ -85,6 +86,8 @@ void Clip::fields(Fields &f) {
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
+    f("effects", effects); f("joinTo", joinTo);
+    if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
 void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }

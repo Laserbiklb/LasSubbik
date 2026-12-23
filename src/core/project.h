@@ -2,6 +2,7 @@
 // Данные проекта. Проект — неизменяемая версия: копия стоит как копия нескольких указателей,
 // поэтому просмотр, рендер и сохранение берут себе версию и читают её без замков.
 #include "anim.h"
+#include "effect.h"
 #include "json.h"
 #include <array>
 #include <compare>
@@ -36,6 +37,7 @@ public:
     void operator()(const char *name, Id &v);
     void operator()(const char *name, Json &v);
     void operator()(const char *name, Keys &v);
+    void operator()(const char *name, std::vector<Effect> &v);
 
 private:
     Json *m_out = nullptr;
@@ -100,6 +102,10 @@ struct Clip : Object {
     double size = 1;                          // 1 — «Целиком»
     double turn = 0, x = 0, y = 0, opacity = 1;
     double left = 0, right = 0, top = 0, bottom = 0;   // обрезка, доли сторон
+    std::vector<Effect> effects;              // сверху вниз
+    Id joinTo;                                // переход к клипу справа, см. join.h
+    int joinType = 0;
+    std::int64_t joinLength = 0;
     Keys keys;
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;

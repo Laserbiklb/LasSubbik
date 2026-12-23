@@ -3,6 +3,8 @@
 #include "engine.h"
 #include "compose.h"
 #include "feed.h"
+#include "join.h"
+#include "luts.h"
 #include "picture.h"
 #include "sequence.h"
 #include <atomic>
@@ -47,6 +49,9 @@ private:
         std::string path;
         engine::Composer::Image image;                     // показанный кадр в рабочем цвете
         int index = -1;
+        engine::Composer::Image ready;                     // он же с эффектами
+        std::vector<core::EffectNow> effects;
+        bool whole = false;                                // все таблицы цвета были на месте
         double used = 0;
     };
     void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving);
@@ -55,10 +60,12 @@ private:
     std::function<void()> m_ready;
     Bad m_onBad;
     Open &open(const core::Layer &l);
+    Luts::State lut(const core::Project &p, const core::Effect &e, std::shared_ptr<const engine::Lut> &out);
+    bool effects(Open &o, const core::Project &p, std::vector<core::EffectNow> list);   // ложь — таблица цвета ещё читается
     void close(Open &o);
     void reset();                                          // под m_painting
     void closeAll();                                       // под m_painting
-    void drop() { if (m_forget.exchange(false)) { closeAll(); m_bad.clear(); } }
+    void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); } }
 
     Indexes m_indexes;
     mutable std::mutex m_lock;                             // задания окна
@@ -77,9 +84,10 @@ private:
     ID3D11Device *m_device = nullptr;
     std::optional<engine::Composer> m_composer;
     std::optional<media::Pictures> m_pictures;
+    std::unique_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
-    struct Drawn { core::Id clip; int index = -1; core::Placement place; bool operator==(const Drawn &) const = default; };
+    struct Drawn { core::Id clip; int index = -1; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     std::size_t m_room = 0;                                // память под кадры клипов, идущих назад
     std::int64_t m_frame = -1;

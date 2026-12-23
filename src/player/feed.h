@@ -41,10 +41,12 @@ public:
     media::Info info() const;
     // Где стоит клип и какой кадр проекта на экране. Читается этот кадр и те, что понадобятся следом, с учётом скорости.
     // Назад — группами вперёд, показываются из памяти: room — сколько её можно занять
-    struct View { std::shared_ptr<const core::Clip> clip; core::Grid grid{30, 1}; std::int64_t frame = 0; bool running = false; std::size_t room = 0; };
+    struct View { std::shared_ptr<const core::Clip> clip; core::Grid grid{30, 1}; std::int64_t frame = 0; bool running = false; std::size_t room = 0;
+                  std::int64_t from = 0, to = 0; };         // когда клип виден: в переходе — дольше самого клипа
     // Номер нужного кадра файла; −1 — указателя ещё нет
     int show(const View &v);
     struct Set { media::Frame frame, before, after; explicit operator bool() const { return bool(frame); } };
+    std::int64_t live(const core::Clip &c, std::int64_t time) const { std::lock_guard g(m_lock); return m_index ? core::liveTime(c, *m_index, time) : time; }
     // Exact — только этот кадр; Late — если не успел, последний из показанных раньше; Near — ближайший с любой стороны
     enum Pick { Exact, Late, Near };
     int decoded() const { return m_decoded; }  // сколько кадров раскодировано: видна лишняя работа

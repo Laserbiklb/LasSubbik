@@ -1,0 +1,21 @@
+#pragma once
+// Переход между двумя видео встык. Записан у левого клипа, стоит посередине стыка; длина ролика от него не меняется.
+#include "sequence.h"
+
+namespace core {
+
+enum class JoinType { Dissolve, Black, Slide, Wipe };     // Растворение, Через чёрный, Сдвиг, Шторка
+
+std::shared_ptr<const Clip> nextTo(const Project &p, const Clip &c);   // видео встык справа на той же дорожке
+std::int64_t joinLimit(const Project &p, const Clip &left, const Clip &right);   // самый длинный; 0 — не помещается
+// Кадры проекта, которые занимает переход; пусто — его нет или он больше не годится
+struct JoinSpan { std::int64_t from = 0, count = 0; std::shared_ptr<const Clip> right; explicit operator bool() const { return count > 0; } };
+JoinSpan joinSpan(const Project &p, const Clip &left);
+
+// Поставить или поменять; длина подгоняется под пределы. Ложь — нельзя: нет соседа, заперта дорожка, клип короток
+bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length = kFlicks / 2);
+void dropJoin(Project &p, const Id &left);
+// После правки таймлайна: соседа больше нет или появилась дырка — перехода нет, клип стал короче — укорачивается
+void settleJoins(Project &p);
+
+}  // namespace core

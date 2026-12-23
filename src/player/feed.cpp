@@ -56,11 +56,10 @@ void Feed::follow() {
     }
     m_list.clear();
     m_more = false;
-    const std::int64_t end = c.start + c.length;
     for (int k = 0; k < 600; ++k) {                        // при 0,1× один кадр файла — десятки кадров проекта
         const std::int64_t t = m_view.grid.time(m_view.frame + k);
-        if (k && t >= end) break;
-        const int i = std::clamp(core::shownFrame(c, *m_index, std::max(t, c.start)), 0, last);
+        if (k && t >= m_view.to) break;
+        const int i = std::clamp(core::shownFrame(c, *m_index, std::max(t, m_view.from)), 0, last);
         if (!m_list.empty() && m_list.back() == i) continue;
         if (m_list.size() == count) { m_more = true; break; }
         m_list.push_back(i);
@@ -111,7 +110,7 @@ int Feed::show(const View &v) {
     int i;
     {
         std::lock_guard g(m_lock);
-        if (v.clip == m_view.clip && v.frame == m_view.frame && v.running == m_view.running && v.room == m_view.room) return m_index ? m_list[0] : -1;
+        if (v.clip == m_view.clip && v.frame == m_view.frame && v.running == m_view.running && v.room == m_view.room && v.from == m_view.from && v.to == m_view.to) return m_index ? m_list[0] : -1;
         const bool turned = m_view.clip && m_view.clip->reversed != v.clip->reversed;
         m_view = v;
         if (!m_index) return -1;               // указатель ещё строится: кадр найдётся потом

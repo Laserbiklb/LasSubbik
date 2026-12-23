@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp)
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
@@ -57,6 +57,11 @@ add_executable(speed_tests tests/speed_tests.cpp)
 target_link_libraries(speed_tests PRIVATE las_core)
 las_options(speed_tests)
 add_test(NAME speed COMMAND speed_tests)
+# Эффекты видео и переходы
+add_executable(effect_tests tests/effect_tests.cpp)
+target_link_libraries(effect_tests PRIVATE las_core)
+las_options(effect_tests)
+add_test(NAME effect COMMAND effect_tests)
 
 # Журнал и отчёты
 add_executable(report_tests tests/report_tests.cpp)
@@ -83,7 +88,7 @@ endif()
 # Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
 add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
     src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+    src/core/anim.cpp src/core/effect.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -109,7 +114,16 @@ foreach(s full:vs convert:ps weave:ps resize:ps turned:ps)
         DEPENDS src/engine/compose.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/compose_${name}.h)
 endforeach()
-add_library(las_engine STATIC src/engine/engine.cpp src/engine/compose.cpp ${shaders})
+foreach(s blur:cs effects:ps joined:ps)
+    string(REPLACE ":" ";" s ${s})
+    list(GET s 0 name)
+    list(GET s 1 kind)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/effects_${name}.h
+        COMMAND ${LAS_FXC} /nologo /O3 /WX /T ${kind}_5_0 /E ${name} /Vn g_${name} /Fh ${CMAKE_BINARY_DIR}/gen/effects_${name}.h ${CMAKE_SOURCE_DIR}/src/engine/effects.hlsl
+        DEPENDS src/engine/effects.hlsl VERBATIM)
+    list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/effects_${name}.h)
+endforeach()
+add_library(las_engine STATIC src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp ${shaders})
 target_include_directories(las_engine PRIVATE ${CMAKE_BINARY_DIR}/gen)
 target_include_directories(las_engine PUBLIC src/engine)
 target_link_libraries(las_engine PUBLIC las_core d3d11 d2d1 dwrite dxgi dxguid user32 dwmapi)
@@ -150,7 +164,7 @@ target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
 las_options(las_sound)
 # Просмотр: кадры проекта по часам звука
-add_library(las_player STATIC src/player/feed.cpp src/player/stage.cpp)
+add_library(las_player STATIC src/player/feed.cpp src/player/stage.cpp src/player/luts.cpp)
 target_include_directories(las_player PUBLIC src/player)
 target_link_libraries(las_player PUBLIC las_core las_media las_sound las_engine)
 las_options(las_player)

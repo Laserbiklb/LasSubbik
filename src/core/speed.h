@@ -32,6 +32,8 @@ Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const Pace
 
 // Кадр файла, который виден у клипа в этот миг
 int shownFrame(const Clip &c, const FrameIndex &x, std::int64_t time);
+// В переходе файл мог кончиться раньше клипа: виден крайний кадр, и всё остальное у клипа стоит на том же миге
+std::int64_t liveTime(const Clip &c, const FrameIndex &x, std::int64_t time);
 // Замедленное видео повторяет кадры: когда этот кадр показан впервые. По этому времени берутся ключи масок
 std::int64_t firstShown(const Clip &c, const FrameIndex &x, const Grid &g, std::int64_t time);
 

@@ -280,6 +280,98 @@ static void paced(Card &c, const char *file, int all, std::vector<std::pair<core
         std::puts("");
     }
 }
+// Переходы и эффекты на настоящих файлах. Столбцы номера кадра: белые .954, чёрные .018
+static void mixes(Card &c) {
+    const core::Grid g(project());
+    const auto bits = [](int n) { std::array<double, 16> r; for (int i = 0; i < 16; ++i) r[std::size_t(i)] = n < 0 ? 0 : n >> i & 1 ? 209 / 219. : 4 / 219.; return r; };
+    player::Stage s(dir / "cache");
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    const auto exact = [&] { return until([&] { paint(); return s.stats().exact; }); };
+    const auto seen = [&] { const auto image = s.last(); const auto v = s.composer()->read(image); const std::size_t w = std::size_t(image.width); std::array<double, 16> r; for (std::size_t i = 0; i < 16; ++i) r[i] = v[(std::size_t(image.height / 2 + 1) * w + i * w / 16 + w / 32) * 4]; return r; };
+    const auto far_ = [](const std::array<double, 16> &a, const std::array<double, 16> &b) { double w = 0; for (std::size_t i = 0; i < 16; ++i) w = std::max(w, std::abs(a[i] - b[i])); return w; };
+    // Стык на кадре 100. Слева файл кончился ровно на стыке — стоит кадр 99; справа запас есть
+    for (const core::JoinType type : {core::JoinType::Dissolve, core::JoinType::Black}) {
+        core::Project p = project();
+        CHECK(core::setJoin(p, {3, 1}, type, g.time(20)));
+        s.setProject(p);
+        const auto want = [&](int n) {
+            if (n < 90 || n >= 110) return bits(expected(n));
+            const double k = (n - 90 + .5) / 20;
+            const auto a = bits(std::min(n, 99)), b = bits(int(std::floor((2 + double(n - 100) / 30) * 25 + 1e-6)));
+            std::array<double, 16> r;
+            for (std::size_t i = 0; i < 16; ++i) r[i] = type == core::JoinType::Dissolve ? a[i] * (1 - k) + b[i] * k : (k < .5 ? a[i] : b[i]) * std::abs(1 - 2 * k);
+            return r;
+        };
+        for (const int n : {89, 90, 95, 99, 100, 101, 104, 109, 110}) {
+            s.show(g.time(n));
+            CHECK(exact());
+            const double w = far_(seen(), want(n));
+            CHECK(w < .03);
+            if (w >= .03) { std::printf("      %s, переход %d, кадр %d: отличие %.3f; вышло и ждали:", c.name.c_str(), int(type), n, w); const auto a = seen(), b = want(n); for (std::size_t i = 0; i < 8; ++i) std::printf(" %.3f/%.3f", a[i], b[i]); std::puts(""); }
+        }
+        // На ходу: второй клип открыт заранее, опозданий нет, картинка верная. Сначала ход, потом сверка
+        player::Stage::Stats st;
+        for (const bool look : {false, true}) {
+            if (!look && !c.hard) continue;
+            s.show(g.time(20));
+            CHECK(exact());
+            s.clearStats();
+            const double from = nowMs();
+            s.run([&] { return g.time(20) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+            std::int64_t was = -1;
+            int checks = 0, wrong = 0;
+            while (nowMs() - from < 3500) {
+                const double t0 = nowMs();
+                paint();
+                const auto now = s.stats();
+                if (look && now.exact && now.frame != was && now.frame >= 88) { ++checks; wrong += far_(seen(), want(int(now.frame))) >= .03; }
+                was = now.frame;
+                Sleep(DWORD(std::clamp(7 - (nowMs() - t0), 1., 7.)));
+            }
+            if (!look) st = s.stats();
+            else { CHECK(wrong == 0 && (!c.hard || checks > 6)); std::printf("  %s, переход: сверено на ходу %d, неверных %d", c.name.c_str(), checks, wrong); if (c.hard) std::printf(", опоздало %d", st.late); std::puts(""); }
+        }
+        if (c.hard) CHECK(st.late <= 2);
+    }
+    // Эффекты с ключами: светлее от 0 до 100, потом отразить; таблица цвета, которая всё переворачивает
+    CHECK(core::writeFile(dir / "neg.cube", "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n") == core::Error::None);
+    core::Project p = project();
+    core::Media m; m.id = {2, 9}; m.type = int(core::MediaType::Cube); m.path = core::toUtf8(dir / "neg.cube"); p.put(m);
+    core::Clip k = *p.get<core::Clip>({3, 1});
+    const int light = core::addEffect(k, core::EffectType::Color), flip = core::addEffect(k, core::EffectType::Mirror), cube = core::addEffect(k, core::EffectType::Cube, m.id);
+    k.keys.set(core::effectRow(light, "brightness"), {core::Blend::Number, {{0, {{-100}, {}}, core::Ease::Linear, {}}, {g.time(50), {{0}, {}}, core::Ease::Linear, {}}}});
+    p.put(k);
+    s.setProject(p);
+    for (const int n : {0, 25, 50, 77}) {
+        s.show(g.time(n));
+        CHECK(exact());
+        const auto b = bits(n);
+        std::array<double, 16> e;
+        for (std::size_t i = 0; i < 16; ++i) e[i] = 1 - b[15 - i] * std::exp2(std::min(n, 50) / 50. - 1);
+        CHECK(far_(seen(), e) < .03);
+    }
+    // Файл сменился на диске: после forget читается заново
+    CHECK(core::writeFile(dir / "neg.cube", "LUT_1D_SIZE 2\n.5 .5 .5\n.5 .5 .5\n") == core::Error::None);
+    s.forget();
+    CHECK(until([&] { paint(); if (!s.stats().exact) return false; const auto x = seen(); return std::abs(x[0] - .5) < .01 && std::abs(x[7] - .5) < .01; }, 5000));
+    // Файла цвета нет — эффект ничего не меняет, выключенный — тоже; кадр при этом готов
+    m.path = core::toUtf8(dir / "нет.cube"); p.put(m);
+    core::effectOf(k, light)->on = false; core::effectOf(k, flip)->on = false; k.keys = {};
+    p.put(k);
+    s.setProject(p);
+    s.show(g.time(33));
+    CHECK(exact() && number(s) == 33);
+    core::dropEffect(k, cube);
+    // Шум на паузе стоит, на другом кадре — другой
+    const int noise = core::addEffect(k, core::EffectType::Grain);
+    core::effectOf(k, noise)->v = {100, 3};
+    p.put(k);
+    s.setProject(p);
+    const auto shot = [&](int n) { s.show(g.time(n)); CHECK(exact()); return s.composer()->read(s.last()); };
+    const auto a = shot(10), b = shot(11), again = shot(10);
+    CHECK(a == again && a != b);
+}
+
 static void speeds(Card &c) {
     const auto x = [](std::int64_t a, std::int64_t b, bool back) { core::Pace r; r.speed = {a, b}; r.reversed = back; return r; };
     paced(c, "d.mp4", 300, {{x(1, 10, false), 60}, {x(3, 2, false), 150}, {x(10, 1, false), 300}, {x(1, 10, true), 60}, {x(1, 2, true), 60}, {x(1, 1, true), 280}, {x(3, 2, true), 280}, {x(10, 1, true), 300}});
@@ -423,6 +515,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < int(list.size()); ++i) {
         if (part < 0 || part == std::min(i, 2)) one(list[std::size_t(i)], list[std::size_t(i)].hard);
         if (part < 0 || part == std::min(i, 2) + 4) speeds(list[std::size_t(i)]);
+        if (part < 0 || part == std::min(i, 2) + 7) mixes(list[std::size_t(i)]);        // переходы и эффекты
     }
     if (part < 0 || part == 3) { bad(); whole(); }
     std::error_code ec;

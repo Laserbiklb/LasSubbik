@@ -1,4 +1,5 @@
 #include "speed.h"
+#include "join.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -293,11 +294,22 @@ Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const Pace
         Settler{p, names, {}}.run(mine, moved);
         r.steps.push_back([f, g](std::int64_t t) { return std::max<std::int64_t>(0, g.snap(f.at(t))); });
     }
+    settleJoins(p);
     r.project = std::move(p);
     return r;
 }
 
 int shownFrame(const Clip &c, const FrameIndex &x, std::int64_t time) { const std::int64_t t = insideFile(c, time); return c.reversed ? x.before(t) : x.at(t); }
+
+std::int64_t liveTime(const Clip &c, const FrameIndex &x, std::int64_t time) {
+    const std::int64_t end = c.start + c.length;
+    if (time >= c.start && time < end) return time;
+    if (x.size() < 2) return std::clamp(time, c.start, end - 1);   // картинка
+    // Миг таймлайна, на который приходится это место файла
+    const auto when = [&](std::int64_t t) { return c.start + scaled(c.reversed ? pieceEnd(c) - t : t - c.in, c.speedDen, c.speedNum); };
+    const std::int64_t a = when(x.time(0)), b = when(x.duration());
+    return time < c.start ? std::max(time, std::min(std::min(a, b), c.start)) : std::min(time, std::max(std::max(a, b), end) - 1);
+}
 
 std::int64_t firstShown(const Clip &c, const FrameIndex &x, const Grid &g, std::int64_t time) {
     if (c.speedNum >= c.speedDen) return time;

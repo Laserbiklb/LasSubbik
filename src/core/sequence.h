@@ -30,6 +30,9 @@ struct Layer {
     std::shared_ptr<const Clip> clip;
     std::shared_ptr<const Media> media;
     std::int64_t at = 0;                           // время внутри файла
+    std::int64_t from = 0, to = 0;                 // когда клип виден: с переходами — дольше самого клипа
+    int join = -1;                                 // идёт переход JoinType: этот клип и следующий в списке. У правого — −1
+    double part = 0;                               // доля перехода
 };
 // Время внутри файла для этого мига таймлайна. У идущего назад виден последний кадр, чьё время строго раньше
 std::int64_t insideFile(const Clip &c, std::int64_t time);
@@ -45,6 +48,20 @@ Placement placementAt(const Clip &c, std::int64_t time);
 Value clipValue(const Clip &c, const std::string &name);        // без ключей
 void setClipValue(Clip &c, const std::string &name, const Value &v);
 Limits clipLimits(const std::string &name);
+Limits clipLimits(const Clip &c, const std::string &name);      // и у настроек эффектов: «fx3.contrast», цвет — «fx3.color»
+
+// Эффекты клипа. Правка места и настроек — теми же clipValue, setClipValue и ключами
+Effect *effectOf(Clip &c, int id);
+int addEffect(Clip &c, EffectType type, const Id &file = {});   // вниз стопки; номер или 0 — их уже 16
+void dropEffect(Clip &c, int id);                                // вместе с ключами
+void resetEffect(Clip &c, int id);                               // «Вернуть как было»: числа обычные, ключей нет
+bool moveEffect(Clip &c, int id, int to);                        // на какое место, с нуля
+struct EffectCopy { Effect effect; Keys keys; };                 // для буфера обмена
+EffectCopy copyEffect(const Clip &c, int id);
+int pasteEffect(Clip &c, const EffectCopy &from);
+// Что считать в этот миг, с ключами. Выключенных и ничего не меняющих нет. frame — номер кадра от начала клипа, для шума
+struct EffectNow { Effect effect; std::int64_t frame = 0; bool operator==(const EffectNow &) const = default; };
+std::vector<EffectNow> effectsAt(const Clip &c, std::int64_t time, const Grid &g);
 std::vector<Layer> layersAt(const Project &p, std::int64_t time);  // видео и картинки, снизу вверх
 std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to);  // звучащие клипы отрезка
 
