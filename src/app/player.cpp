@@ -15,6 +15,7 @@ constexpr int kHoldAfter = 350, kHoldEvery = 33, kHoldFrames = 4;
 Player::Player(EngineView *view, Settings &settings, QObject *parent)
     : QObject(parent), m_view(view), m_settings(settings), m_stage(std::make_shared<player::Stage>()), m_transport(std::make_shared<sound::Transport>(makeOutput())) {
     isDown = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    m_stage->keepFrames([this] { QMetaObject::invokeMethod(this, [this] { emit storedChanged(); }, Qt::QueuedConnection); });
     m_stage->setHooks([view] { view->refresh(); }, [this](const core::Id &m, bool missing) { QMetaObject::invokeMethod(this, [this, m, missing] { bad(m, missing); }, Qt::QueuedConnection); });
     m_transport->mixer().onBad = [this](const core::Id &m) { QMetaObject::invokeMethod(this, [this, m] {
         const auto x = m_project.get<core::Media>(m);
@@ -38,6 +39,7 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
 }
 
 Player::~Player() {
+    m_stage->dropFrames();
     m_stage->setHooks({}, {});
     m_view->setRunning(false);
     m_view->removeEventFilter(this);

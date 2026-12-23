@@ -373,11 +373,56 @@ static void places(MainWindow &w) {
     p.stop();
 }
 
+// Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
+static void storing(MainWindow &w, const QString &dir) {
+    using Stripe = engine::TimelineScene::Stripe;
+    Player &p = w.player();
+    core::Bank &bank = p.stage().baker()->bank();
+    const auto stripes = [&] { return std::get<engine::TimelineScene>(w.timeline()->view()->scene()).stripes; };
+    bank.reserve = 1 << 20;                                // в облаке свободного места мало
+    CHECK(bank.limit() == 25'000'000'000 && w.library().limitGb() == 50);   // половина предела служебных файлов
+    core::Id video;
+    w.workspace().project().each<core::Clip>([&](const core::Clip &c) { if (const auto m = w.workspace().project().get<core::Media>(c.media); m && m->type == 0) if (const auto t = w.workspace().project().get<core::Track>(c.track); t && t->type == 0) video = c.id; });
+    p.stage().baker()->slow({video});                      // «не успевал играть»
+    CHECK(until([&] { return stripes() == std::vector<Stripe>{{0, 4, false}}; }));
+    CHECK(until([&] { return stripes() == std::vector<Stripe>{{0, 4, true}}; }, 90000) && bank.count() == 100);
+    CHECK(QDir(dir + "/кэш/" + QString::fromStdString(w.workspace().session().id().text())).entryList({"*.kadr"}).size() == 1);
+    // Правка клипа: полоска сразу серая, после отмены снова голубая
+    core::Project other = w.workspace().project();
+    core::Clip c = *other.get<core::Clip>(video);
+    c.size = .5;
+    other.put(c);
+    w.workspace().edit(other, "Размер");
+    CHECK(until([&] { return stripes() == std::vector<Stripe>{{0, 4, false}}; }, 1500));
+    w.commands().trigger("undo");
+    CHECK(until([&] { return stripes() == std::vector<Stripe>{{0, 4, true}}; }, 1500));
+    p.stage().clearStats();
+    p.go(0, false);
+    p.toggle(false);
+    CHECK(until([&] { return p.stage().stats().baked > 20; }));
+    p.stop();
+    // Папку кэша сменили при открытом проекте: кадры готовятся в новой
+    const QString place = dir + "/место";
+    QDir().mkpath(place);
+    w.library().pickFolder = [place] { return place; };
+    w.library().choose(Library::Service);
+    CHECK(until([&] { return bank.count() == 0; }) && until([&] { return !QDir(dir + "/кэш").exists(); }));
+    CHECK(until([&] { return bank.count() == 100 && stripes() == std::vector<Stripe>{{0, 4, true}}; }, 90000));
+    const QString there = QString::fromStdWString(w.library().serviceFolder().wstring());
+    CHECK(there.startsWith(QDir::toNativeSeparators(place)) && QDir(there).entryList({"*"}, QDir::Dirs | QDir::NoDotAndDotDot).size() == 1);
+    // «Очистить» в «Месте на диске» работает и при открытом проекте
+    w.library().clearProject(w.workspace().session().id().text());
+    CHECK(until([&] { return QDir(there).entryList({"*"}, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(); }));
+    p.go(core::kFlicks, false);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == 25; }));
+}
+
 static void missing(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set2";
     const QString file = dir + "/проект.lsub";
     QFile::copy(dir + "/видео.mp4", dir + "/пропажа.mp4");
     Settings s(set);
+    s.set("serviceFolder", dir + "/кэш3");
     {
         MainWindow w(engine, s, set + "-data");
         w.workspace().pickSave = [file](const QString &) { return file; };
@@ -422,6 +467,7 @@ int playerPart(int argc, char **argv) {
     engine::Engine engine;
     {
         Settings s(dir + "/set");
+        s.set("serviceFolder", dir + "/кэш");
         MainWindow w(engine, s, dir + "/set-data");
         w.open();
         w.resize(1366, 768);
@@ -432,6 +478,7 @@ int playerPart(int argc, char **argv) {
         time(w, s);
         zoom(w, s);
         places(w);
+        storing(w, dir);
         w.hide();
     }
     missing(engine, dir);

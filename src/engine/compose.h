@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -79,6 +80,9 @@ public:
     void join(const Image &canvas, const Image &from, const Place &a, const Image &to, const Place &b, Join kind, double part);
     // Холст на экран или в 8 бит: вписан в прямоугольник
     void show(const Image &canvas, ID3D11RenderTargetView *target, const D3D11_RECT &r);
+    // Готовый кадр для кэша: 10 бит на цвет, 32 бита на точку. Ждёт видеокарту — звать не из потока просмотра
+    bool save(const Image &canvas, const std::function<bool(const void *data, std::size_t pitch)> &to);
+    Image load(const void *data, std::size_t pitch, int w, int h);           // и обратно
     // Только для проверок: ждёт видеокарту. Четыре числа на точку
     std::vector<float> read(const Image &image);
     // Сколько работает видеокарта между begin и end, мс. Ответ приходит позже и никого не держит; −1 — ещё не знаем
@@ -106,6 +110,7 @@ private:
     Com<ID3D11PixelShader> m_convert, m_drafted, m_weave, m_resize, m_copied, m_turned, m_effects, m_joined;
     Com<ID3D11ComputeShader> m_blur;
     Com<ID3D11Buffer> m_args;
+    Texture m_out;                         // для save
     Com<ID3D11BlendState> m_over;
     Com<ID3D11RasterizerState> m_raster;
     std::multimap<std::array<int, 4>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит

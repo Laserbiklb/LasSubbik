@@ -9,6 +9,7 @@ using core::kFlicks;
 namespace { constexpr std::size_t kOpen = 6; }             // открытых файлов, не больше
 
 Stage::~Stage() {
+    m_baker.reset();
     m_cleaner.request_stop();
     m_trashWake.notify_all();
     m_cleaner.join();
@@ -47,8 +48,16 @@ void Stage::forget() {
     m_trashWake.notify_all();
 }
 
-void Stage::setProject(core::Project p) { std::lock_guard g(m_lock); m_project = std::move(p); ++m_version; }
-void Stage::show(std::int64_t t, bool moving) { std::lock_guard g(m_lock); m_time = t; m_moving = moving; m_now = {}; }
+void Stage::setProject(core::Project p) {
+    if (m_baker) m_baker->setProject(p);
+    std::lock_guard g(m_lock); m_project = std::move(p);
+    ++m_version;
+}
+void Stage::show(std::int64_t t, bool moving) {
+    if (m_baker) m_baker->touch(t, false);
+    std::lock_guard g(m_lock); m_time = t; m_moving = moving;
+    m_now = {};
+}
 void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
 void Stage::run(std::function<std::int64_t()> now, double rate) { std::lock_guard g(m_lock); m_now = std::move(now); m_rate = rate; }
 
@@ -125,6 +134,34 @@ int Stage::level(Quality q, bool running, double budget) {
         m_since = m_calm = now;
     }
     return m_auto;
+}
+
+// Кадр из кэша. Он весь просчитан: сборки нет, клипы не читаются
+bool Stage::baked(std::int64_t frame, bool running, const core::Project &p, const core::Grid &grid) {
+    core::Bank &bank = m_baker->bank();
+    if (!bank.count()) return false;
+    const auto size = p.settings();
+    const std::size_t one = std::size_t(size->width) * std::size_t(size->height) * 4;
+    const int ahead = int(std::clamp<std::size_t>((std::size_t(160) << 20) / one, 4, 12));
+    const int look = std::max(ahead, 45);
+    std::vector<std::string> codes = m_baker->codes(frame, look);
+    const std::vector<char> has = bank.which(codes);
+    bank.want({codes.begin(), codes.begin() + ahead});     // и на паузе: пуск не ждёт
+    if (!running || !has[0]) return false;
+    if (const auto f = bank.take(codes[0]); f && f->w == size->width && f->h == size->height) {
+        if (!(m_stored && m_frame == frame))
+            if (auto image = m_composer->load(f->data.data(), std::size_t(f->w) * 4, f->w, f->h)) m_canvas = std::move(image);
+        m_exact = m_stored = true;
+        m_layersAt = -1;
+        m_drawn.assign(1, {});                             // клипы на холст не ложились
+    } else if (!m_stored) return false;                    // ещё читается: пока — как обычно
+    else m_exact = false;                                  // не успел: стоит прошлый кадр
+    // Готовое скоро кончится — клипы открываются и встают на место заранее
+    if (const auto end = std::find(has.begin(), has.end(), 0); end != has.end()) {
+        const std::int64_t next = frame + (end - has.begin());
+        for (const core::Layer &l : core::layersAt(p, grid.time(next))) open(l).feed->show({l.clip, grid, next, false, 0, l.from, l.to});
+    }
+    return true;
 }
 
 void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
@@ -215,12 +252,14 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_device = device;
         m_composer.emplace(device, context);
         m_pictures.emplace(device, context);
+        if (m_baker) m_baker->setCard(device);
         // Под ход назад — четверть памяти видеокарты; у встроенной память общая с компьютером
         m_room = std::size_t(512) << 20;
         Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
         DXGI_ADAPTER_DESC d{};
-        if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) && d.DedicatedVideoMemory >> 30)
+        if (m_plain) m_room = 0;
+        else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) && d.DedicatedVideoMemory >> 30)
             m_room = std::clamp<std::size_t>(d.DedicatedVideoMemory / 4, std::size_t(256) << 20, std::size_t(1) << 30);
     }
     core::Project p;
@@ -247,16 +286,33 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     std::int64_t frame = std::max<std::int64_t>(0, grid.frame(time));
     if (m_end > 0) frame = std::min(frame, std::max<std::int64_t>(0, grid.frame(m_end - 1)));
     const double budget = double(grid.time(frame + 1) - grid.time(frame)) / double(kFlicks) * 1000 / rate;
-    const int wanted = level(quality, running, budget), less = running || moving ? wanted : 1;
-    const bool count = running && m_frame != frame;
+    if (m_baker && running) m_baker->touch(time, true);
+    if (!running) { m_ran = 0; m_slow.clear(); } else if (!m_ran) m_ran = engine::nowMs();
+    const bool stored = m_baker && baked(frame, running, p, grid);
+    if (!stored) m_stored = false;
+    const int wanted = stored ? m_auto : level(quality, running, budget), less = !stored && (running || moving) ? wanted : 1;
+    const bool count = running && !stored && m_frame != frame;
     if (count) m_composer->begin();
-    compose(p, frame, grid, running, moving, less);
+    if (!stored) compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
     if (count) m_composer->end();
-    if (running && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
+    if (running && !stored && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
         m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());
+    // Этот участок не тянет: на досуге его кадры соберутся на диск
+    if (m_baker && running && !stored) {
+        const double t = engine::nowMs();
+        if (m_frame >= 0 && m_frame != frame && t - m_ran > 500 && (frame > m_frame + 1 || !m_exact)) m_slow.push_back(t);
+        std::erase_if(m_slow, [&](double x) { return t - x > 1000; });
+        if ((quality == Quality::Auto && less > 1) || m_slow.size() >= 3) {
+            std::vector<core::Id> clips;
+            for (const core::Layer &l : m_layers) clips.push_back(l.clip->id);
+            m_baker->slow(std::move(clips));
+            m_slow.clear();
+        }
+    }
     {
         std::lock_guard g(m_lock);
+        m_stats.baked += stored && m_exact && m_frame != frame;
         if (m_frame != frame || m_stats.frame < 0) ++m_stats.shown;
         if (running && m_frame >= 0 && frame > m_frame + 1) m_stats.late += int(frame - m_frame - 1);   // проскочили
         if (running && !m_exact && m_frame != frame) ++m_stats.late;

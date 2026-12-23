@@ -883,7 +883,8 @@ static void large() {
     const qint64 opened = t.elapsed();
     QTest::qWait(50);
     std::printf("30 000 реплик: открытие %lld мс; окно замирало не дольше чем на %lld мс при сохранении и %lld мс при открытии\n", opened, atSave, worst);
-    CHECK(opened < 2000 && atSave < 100 && worst < 100);
+    const int most = qEnvironmentVariableIsSet("GITHUB_ACTIONS") ? 250 : 100;   // машина облака втрое медленнее, скорость проверяется на ПК
+    CHECK(opened < 2000 && atSave < most && worst < most);
     finish(w);
 }
 

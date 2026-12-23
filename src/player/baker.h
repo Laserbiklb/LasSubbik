@@ -1,0 +1,84 @@
+#pragma once
+// Готовит кадры для кэша: пока в программе тихо, собирает участки, которые не успевали играть, и кладёт на диск.
+// Собирает тот же просмотр, что и на экране, но на своём устройстве, с самой низкой очередью к видеокарте.
+#include "bank.h"
+#include "feed.h"
+#include "picturecode.h"
+#include <atomic>
+#include <set>
+
+namespace player {
+
+class Stage;
+
+// Полоска на линейке таймлайна: участок ждёт счёта или готов. Время — флики
+struct Span { std::int64_t from = 0, to = 0; bool ready = false; bool operator==(const Span &) const = default; };
+
+class Baker {
+public:
+    // came — прочитан кадр, который ждали; changed — поменялись полоски. Зовутся из чужих потоков
+    Baker(Indexes &indexes, std::function<void()> came, std::function<void()> changed);
+    ~Baker();
+    core::Bank &bank() { return m_bank; }
+
+    void setProject(const core::Project &p);
+    void setCard(ID3D11Device *shown);                     // считать на той же видеокарте, что рисует просмотр
+    // В программе что-то делают: счёт прерывается и начнётся снова через kCalm
+    void touch(std::int64_t cursor, bool playing);
+    // Эти клипы вместе не успевают играть
+    void slow(std::vector<core::Id> clips);
+    // Коды кадров начиная с этого; пустой — кадр в кэш не попадает. Не позже чем через миг после правки
+    std::vector<std::string> codes(std::int64_t frame, int count) const;
+    std::vector<Span> spans() const { std::lock_guard g(m_lock); return m_spans; }
+    bool busy() const { return m_busy; }                   // считает кадры
+
+    static constexpr double kCalm = 2000;                  // мс
+    static constexpr int kAhead = 120;                     // секунд вперёд от курсора готовится, не больше
+
+private:
+    struct Part { std::int64_t from = 0; std::vector<std::string> codes; };   // участок, для которого кэш нужен
+    struct Task { std::int64_t frame = -1; std::string code; };
+    void run(std::stop_token stop);
+    void plan();                                           // какие участки нужны и коды их кадров
+    std::vector<Task> todo();                              // чего не хватает, начиная от курсора
+    void paintSpans();
+    bool bake(const Task &t, std::stop_token stop);
+    bool makeDevice();
+    bool quiet() const;
+    std::string stamp(const std::string &path);
+
+    std::function<void()> m_changed;
+    Indexes &m_indexes;
+
+    mutable std::mutex m_lock;
+    std::condition_variable_any m_wake;
+    core::Bank m_bank;                                     // после m_wake: его потоки будят наш
+    core::Project m_project;
+    int m_version = 0, m_planned = -1;
+    int m_age = -1;                                        // состав склада, по которому сделан план
+    std::set<std::vector<core::Id>> m_slow;
+    bool m_newSlow = false;
+    std::vector<Part> m_parts;                             // по порядку
+    std::vector<Span> m_spans;
+    std::int64_t m_cursor = 0;
+    bool m_playing = false;
+    double m_touched = 0;
+    LUID m_card{};
+    bool m_known = false;
+
+    // Только для своего потока
+    Microsoft::WRL::ComPtr<ID3D11Device> m_device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_target;
+    LUID m_made{};
+    std::unique_ptr<Stage> m_stage;
+    int m_shown = -1;                                      // какой проект у m_stage
+    std::set<std::string> m_failed;
+    std::map<std::string, std::string> m_stamps;
+    std::int64_t m_limit = 0;                              // сколько кадров влезает
+    double m_rest = 0;                                     // некуда писать: до этого времени не пробуем
+    std::atomic<bool> m_busy{false}, m_ready{false};
+    std::jthread m_thread;
+};
+
+}  // namespace player

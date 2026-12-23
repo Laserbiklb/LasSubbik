@@ -282,4 +282,11 @@ void TimelinePanel::setCursor(double seconds) {
     m_view->setScene(s);
 }
 
+void TimelinePanel::setStripes(std::vector<engine::TimelineScene::Stripe> stripes) {
+    auto s = std::get<engine::TimelineScene>(m_view->scene());
+    if (s.stripes == stripes) return;
+    s.stripes = std::move(stripes);
+    m_view->setScene(s);
+}
+
 void TimelinePanel::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QColor(kPanel)); }

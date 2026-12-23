@@ -57,6 +57,7 @@ public:
     ToolStrip *strip() const { return m_strip; }
     EngineView *view() const { return m_view; }
     void setCursor(double seconds);           // красный курсор
+    void setStripes(std::vector<engine::TimelineScene::Stripe> s);   // кэш собранных кадров на линейке
 
 protected:
     void resizeEvent(QResizeEvent *) override;

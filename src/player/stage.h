@@ -1,5 +1,6 @@
 #pragma once
 // Просмотр: кадр проекта на этот миг. Рисует поток видеокарты, время даёт звук.
+#include "baker.h"
 #include "engine.h"
 #include "compose.h"
 #include "feed.h"
@@ -14,10 +15,16 @@ namespace player {
 
 class Stage : public engine::Painter {
 public:
-    explicit Stage(std::filesystem::path cache = {}) : m_indexes(std::move(cache)) {}
+    explicit Stage(std::filesystem::path cache = {}) : m_own(std::move(cache)), m_indexes(m_own) {}
+    explicit Stage(Indexes &shared) : m_indexes(shared), m_plain(true) {}   // собирает кадры в стороне: без запаса кадров у курсора
     Stage(const Stage &) = delete;
     ~Stage() override;
     Indexes &indexes() { return m_indexes; }
+
+    // Кэш собранных кадров на диске; changed — поменялись полоски на линейке. Один раз, до первого проекта
+    void keepFrames(std::function<void()> changed) { m_baker = std::make_unique<Baker>(m_indexes, [this] { ready(); }, std::move(changed)); }
+    void dropFrames() { std::lock_guard g(m_painting); m_baker.reset(); }   // из потока окна
+    Baker *baker() { return m_baker.get(); }
 
     // Из окна
     void setProject(core::Project p);
@@ -36,7 +43,8 @@ public:
     void setQuality(Quality q) { std::lock_guard g(m_lock); m_quality = q; }
 
     // less — во сколько раз мельче последний кадр; spent — сколько его собирала видеокарта, мс
-    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; };
+    struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; int baked = 0; };   // baked — показано из кэша
+   
     Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
     void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
 
@@ -59,6 +67,7 @@ private:
         bool whole = false;                                // все таблицы цвета были на месте
         double used = 0;
     };
+    bool baked(std::int64_t frame, bool running, const core::Project &p, const core::Grid &grid);   // показан кадр из кэша
     void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less);
     int level(Quality q, bool running, double budget);     // во сколько раз мельче собирать
     void ready() { std::lock_guard g(m_readyLock); if (m_ready) m_ready(); }
@@ -73,7 +82,9 @@ private:
     void closeAll();                                       // под m_painting
     void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); m_auto = 1; } }
 
-    Indexes m_indexes;
+    Indexes m_own;
+    Indexes &m_indexes;
+    const bool m_plain = false;
     mutable std::mutex m_lock;                             // задания окна
     core::Project m_project;
     std::uint64_t m_version = 1;
@@ -108,6 +119,9 @@ private:
     std::int64_t m_layersAt = -1;
     std::int64_t m_end = 0;
     bool m_exact = false;
+    bool m_stored = false;                                 // на холсте кадр из кэша
+    double m_ran = 0;                                      // когда пошло
+    std::vector<double> m_slow;                            // опоздания за последнюю секунду
     std::vector<core::Id> m_bad;                           // о ком уже сказали
 
     // Закрытие файла ждёт его поток чтения, поэтому идёт в стороне
@@ -115,6 +129,7 @@ private:
     std::condition_variable_any m_trashWake;
     std::vector<std::unique_ptr<Feed>> m_trash;
     std::jthread m_cleaner{[this](std::stop_token s) { clean(s); }};
+    std::unique_ptr<Baker> m_baker;                        // последним: он пользуется остальным
 };
 
 }  // namespace player

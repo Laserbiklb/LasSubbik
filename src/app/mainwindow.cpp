@@ -271,6 +271,11 @@ void MainWindow::makePlayer() {
     strip->setPlayer(*m_player, m_settings);
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
     connect(m_player, &Player::moved, this, [this] { m_timeline->setCursor(double(m_player->cursor()) / double(core::kFlicks)); });
+    connect(m_player, &Player::storedChanged, this, [this] {
+        std::vector<engine::TimelineScene::Stripe> s;
+        for (const player::Span &x : m_player->stored()) s.push_back({double(x.from) / double(core::kFlicks), double(x.to) / double(core::kFlicks), x.ready});
+        m_timeline->setStripes(std::move(s));
+    });
     connect(m_player, &Player::badFile, this, [this](const QString &path, bool missing) {
         const QString name = QFileInfo(path).fileName();
         core::warn("media.bad", {{"missing", int(missing)}});
@@ -891,7 +896,7 @@ void MainWindow::settingChanged(const QString &key) {
     }
     if (key.isEmpty() || key == u"audioOut") m_player->transport().setDevice(m_settings.value("audioOut").toObject()["id"].toString().toStdWString());
     if (key == u"undoSteps") m_workspace->undoLimitChanged();
-    if (key == u"serviceLimit") m_library->refresh();
+    if (key == u"serviceLimit") { m_library->refresh(); m_player->setStoreLimit(storeLimit()); }
     if (key.isEmpty() || key == u"updateAuto") {
         const bool on = optionOn(m_settings, "updateAuto");
         if (!key.isEmpty()) m_updates->setAutomatic(on);
@@ -952,6 +957,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
                 && !m_tasks->list().any(core::TaskGroup::Hand) && !m_tasks->list().any(core::TaskGroup::Render);
         };
     };
+    connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); });
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
@@ -1008,15 +1014,27 @@ void MainWindow::tell(core::MessageKind kind, const QString &title, const QStrin
     if (m_settings.value(QStringLiteral("windowsNotify")).toBool(true) && Notifier::worth(seen, error, download, ms)) m_notifier->show(title, text, error);
 }
 
+// Кадрам открытого проекта — половина предела: остальное нужно миниатюрам, волнам звука и другим проектам
+std::uint64_t MainWindow::storeLimit() const { return std::uint64_t(m_library->limitGb()) * 500000000; }
+
+// Папка кэша бывает неизвестна при первом запуске и меняется в настройках: тогда — ещё раз
+void MainWindow::placeStore() {
+    Workspace &w = *m_workspace;
+    const core::fs::path service = m_library->serviceFolder();
+    const std::string id = m_shownProject, name = w.session().name();
+    const core::fs::path mine = id.empty() || service.empty() ? core::fs::path() : service / id;
+    m_storeAt = service;
+    const auto make = [cache = core::Cache(service), id, name] { cache.project(id, name, core::nowMs()); };
+    m_player->stage().indexes().setCache(mine, make);
+    m_player->setStore(mine, make, storeLimit());
+}
+
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;
         m_library->projectOpened(id, w.session().file().empty() ? std::string() : w.session().name());
-        const core::fs::path service = m_library->serviceFolder();
-        const core::Cache cache(service);
-        const std::string name = w.session().name();
-        m_player->stage().indexes().setCache(id.empty() || service.empty() ? core::fs::path() : service / id, [cache, id, name] { cache.project(id, name, core::nowMs()); });
+        placeStore();
     }
     if (GuardBlock *b = guardBlock()) {
         putText(b->project, w.session().file().wstring());
@@ -1027,6 +1045,8 @@ void MainWindow::projectChanged() {
     setWindowTitle(w.hasProject() ? w.name() + QStringLiteral(" — ") + tx("app.name") : tx("app.name"));
     m_undo->setEnabled(w.session().doc.canUndo());
     m_redo->setEnabled(w.session().doc.canRedo());
+    // Папку кэша ещё не выбирали, а класть в неё уже есть что
+    if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
     m_player->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());

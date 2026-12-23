@@ -47,6 +47,8 @@ struct TimelineScene {
     double pxPerSecond = 123.7 / 6;
     double cursor = 0;             // красный курсор, секунды
     double ruler = 24;             // высота линейки
+    struct Stripe { double from = 0, to = 0; bool ready = false; bool operator==(const Stripe &) const = default; };
+    std::vector<Stripe> stripes;   // кэш собранных кадров: серая полоска — ждёт счёта, голубая — готово; секунды
 };
 
 using Scene = std::variant<PreviewScene, TimelineScene>;

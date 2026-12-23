@@ -160,6 +160,9 @@ private:
     void makeTop();
     void makeWorkspace(const QString &data);
     void projectChanged();
+    std::uint64_t storeLimit() const;
+    void placeStore();
+    std::filesystem::path m_storeAt;              // где сейчас кэш просмотра
     void setEditing(bool on);
     void showStart();
     QList<MenuItem> recentMenu();

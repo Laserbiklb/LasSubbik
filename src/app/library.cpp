@@ -228,6 +228,7 @@ void Library::choose(Place p) {
             // Служебные файлы не переносятся: на новом месте создаются заново, прежние стираются
             setFolder(p, own);
             m_settings.saveSoon();
+            emit changed();                   // просмотр сразу пишет в новую
             after([now] { if (!now.empty()) core::Cache(now).clearAll(); }, [this] { refresh(); });
             return;
         }

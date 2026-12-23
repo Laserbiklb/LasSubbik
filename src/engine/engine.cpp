@@ -328,6 +328,11 @@ void Engine::draw(View &v, const TimelineScene &s) {
         m_brush->SetColor(color(0xa6a6a6));
         m_d2d->DrawTextLayout(D2D1::Point2F(x + std::round(5 * k), std::round(5 * k)), l.Get(), m_brush.Get());
     }
+    for (const TimelineScene::Stripe &z : s.stripes) {
+        const float a = std::max(0.f, std::round(float((z.from - s.start) * s.pxPerSecond) * k)), b = std::min(w, std::round(float((z.to - s.start) * s.pxPerSecond) * k));
+        const float thick = std::max(1.f, std::round(2 * k));
+        if (b > a) fill(a, ruler - thick, b - a, thick, z.ready ? 0x4d94ff : 0x5e5e5e);
+    }
     const float x = std::round(float((s.cursor - s.start) * s.pxPerSecond) * k);
     if (x > -2 && x < w) fill(x, ruler, std::max(1.f, std::round(1.5f * k)), h - ruler, 0xff5a5a);
     check("EndDraw", m_d2d->EndDraw());

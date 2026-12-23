@@ -485,6 +485,148 @@ static void heavy(Card &c) {
     }
 }
 
+// Кэш собранных кадров: участок готовится в тишине, играет с диска теми же кадрами, правка сбрасывает только своё
+static void stored(Card &c) {
+    const fs::path where = dir / ("bank" + c.name.substr(0, 2));
+    core::Project p = project();
+    { core::Clip k = *p.get<core::Clip>({3, 1}); core::addEffect(k, core::EffectType::Blur); core::effectOf(k, 1)->v[0] = 2; p.put(k); }
+    const core::Grid g(p);
+    std::atomic<int> changed = 0;
+    const auto make = [&] {
+        auto s = std::make_unique<player::Stage>(dir / "cache");
+        s->keepFrames([&] { ++changed; });
+        s->baker()->bank().reserve = 1 << 20;
+        s->baker()->bank().setFolder(where, {}, 1ull << 30);
+        s->setProject(p);
+        return s;
+    };
+    auto s = make();
+    const auto paint = [&] { s->paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    const auto still = [&](std::int64_t n) { s->show(g.time(n)); return until([&] { paint(); return s->stats().exact; }); };
+    const auto ready = [&](std::size_t n, int ms) { return until([&] { return s->baker()->bank().count() >= n && !s->baker()->busy(); }, ms); };
+    CHECK(still(0));
+    Sleep(2600);
+    CHECK(s->baker()->bank().count() == 0 && s->baker()->spans().empty() && !fs::exists(where));   // всё успевает — ничего и не готовится
+    // Пока двигают курсор, счёт стоит
+    s->baker()->slow({{3, 1}});
+    for (int i = 0; i < 30; ++i) { s->show(g.time(i % 5)); paint(); Sleep(100); }
+    CHECK(s->baker()->bank().count() == 0);
+    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), false}}; }));
+    CHECK(still(0));
+    const double t0 = nowMs();
+    CHECK(ready(100, 60000));
+    const double took = nowMs() - t0 - player::Baker::kCalm;
+    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
+    CHECK(changed >= 2);
+    // Те же кадры, что считает сам просмотр
+    double most = 0;
+    for (const int n : {0, 37, 99}) {
+        CHECK(still(n));
+        const auto a = s->composer()->read(s->last());
+        core::Bank &b = s->baker()->bank();
+        const auto code = s->baker()->codes(n, 1)[0];
+        CHECK(!code.empty() && until([&] { paint(); return bool(b.take(code)); }));
+        const auto f = b.take(code);
+        if (!f || a.size() != f->data.size() * 4) { CHECK(!"размер"); continue; }
+        for (std::size_t i = 0; i < f->data.size(); ++i) for (int k = 0; k < 3; ++k) most = std::max(most, std::abs(std::clamp(double(a[i * 4 + std::size_t(k)]), 0., 1.) - double(f->data[i] >> k * 10 & 1023) / 1023));
+    }
+    CHECK(most * 1023 < 1.6);
+    // Играет с диска, дальше без рывка переходит на обычный клип
+    const auto play = [&](std::int64_t from, int frames, int &wrong) {
+        CHECK(still(from));
+        Sleep(300);
+        paint();
+        s->clearStats();
+        wrong = 0;
+        int lately = 0;
+        std::int64_t checked = from - 9;
+        const double start = nowMs();
+        s->run([&, from] { return g.time(from) + std::int64_t((nowMs() - start) / 1000 * double(kFlicks)); });
+        while (nowMs() - start < frames * 1000. / 30) {
+            const double t = nowMs();
+            paint();
+            const auto st = s->stats();
+            if (st.late != lately) { std::printf("      %s: кэш, на кадре %d опоздало %d, из кэша %d, рисование %.1f мс\n", c.name.c_str(), int(st.frame), st.late - lately, st.baked, nowMs() - t); lately = st.late; }
+            if (st.exact && c.hard && st.frame >= checked + 9) if (checked = st.frame; true) if (const int n = number(*s); n != expected(st.frame)) ++wrong;
+            Sleep(4);
+        }
+        return s->stats();
+    };
+    int wrong = 0;
+    const auto a = play(0, 130, wrong);
+    CHECK(a.baked >= (c.hard ? 90 : 40) && wrong == 0);
+    if (c.hard) CHECK(a.late <= 2);
+    // Правка другого клипа этот участок не трогает, своя — сбрасывает
+    { core::Clip k = *p.get<core::Clip>({3, 2}); k.size = .5; p.put(k); }
+    s->setProject(p);
+    CHECK(until([&] { return s->baker()->codes(50, 1)[0].size() == 32; }) && s->baker()->bank().has(s->baker()->codes(50, 1)[0]));
+    const core::Project was = p;
+    { core::Clip k = *p.get<core::Clip>({3, 1}); core::effectOf(k, 1)->v[0] = 4; p.put(k); }
+    s->setProject(p);
+    CHECK(until([&] { return s->baker()->codes(50, 1)[0].size() == 32; }) && !s->baker()->bank().has(s->baker()->codes(50, 1)[0]));
+    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), false}}; }));
+    const auto b = play(20, 20, wrong);
+    CHECK(b.baked == 0 && wrong == 0);
+    p = was;                                               // отменили — готовое снова годится
+    s->setProject(p);
+    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
+    // Открыли проект в другой раз: готовое находится само
+    s.reset();
+    s = make();
+    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
+    const auto d = play(0, 60, wrong);
+    CHECK(d.baked >= (c.hard ? 50 : 20) && wrong == 0);
+    std::printf("  %s, кэш кадров: 100 кадров за %.0f мс, отличие до %.2f из 1023, с диска %d, опоздало %d\n", c.name.c_str(), took, most * 1023, a.baked, a.late);
+}
+
+// То, ради чего кэш: 4K с пятью эффектами сначала не успевает, а после паузы играет в полном качестве
+static void rescued(Card &c) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=3840x2160:r=30 -frames:v 75 -c:v libopenh264 -g 30 -b:v 20M big.mp4"));
+    core::Project p;
+    { core::ProjectSettings z = *p.settings(); z.width = 3840; z.height = 2160; p.put(z); }
+    { core::Track t; t.id = {1, 1}; p.put(t); }
+    { core::Media m; m.id = {2, 1}; m.path = core::toUtf8(dir / "big.mp4"); p.put(m); }
+    const core::Grid g(p);
+    core::Clip k;
+    k.id = {3, 1};
+    k.track = {1, 1};
+    k.media = {2, 1};
+    k.length = g.time(75);
+    for (const auto e : {core::EffectType::Color, core::EffectType::Sharpen, core::EffectType::Blur, core::EffectType::Grain, core::EffectType::Edges}) core::addEffect(k, e);
+    core::effectOf(k, 1)->v[0] = 10;
+    p.put(k);
+    player::Stage s(dir / "cache");
+    s.keepFrames({});
+    s.baker()->bank().reserve = 1 << 20;
+    s.baker()->bank().setFolder(dir / "bank4", {}, 4ull << 30);
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    const auto play = [&] {
+        s.show(0);
+        CHECK(until([&] { paint(); return s.stats().exact; }));
+        Sleep(400);
+        paint();
+        s.clearStats();
+        const double from = nowMs();
+        double longest = 0;
+        s.run([&, from] { return std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+        while (nowMs() - from < 2400) { const double t = nowMs(); paint(); longest = std::max(longest, nowMs() - t); Sleep(5); }
+        const auto st = s.stats();
+        std::printf("  %s, 4K и пять эффектов: опоздало %d, мельче в %d, из кэша %d, рисование до %.0f мс\n", c.name.c_str(), st.late, st.less, st.baked, longest);
+        s.show(0);
+        paint();
+        return st;
+    };
+    const auto before = play();
+    if (before.late < 3) s.baker()->slow({{3, 1}});        // эта видеокарта успевает и так: проверяем сам показ
+    const double t = nowMs();
+    CHECK(until([&] { return s.baker()->bank().count() == 75; }, 90000));
+    std::printf("  %s, 4K: 75 кадров за %.1f с, %.1f МБ на кадр\n", c.name.c_str(), (nowMs() - t - 2000) / 1000, double(s.baker()->bank().size()) / 75e6);
+    const auto after = play();
+    CHECK(after.baked >= 65 && after.late <= 3 && after.less == 1);
+}
+
 // Пауза: шаг назад такой же мгновенный, как вперёд, хотя опорный кадр далеко
 static void steps(Card &c, const char *file, int from, bool numbers) {
     core::Project p = project();
@@ -704,6 +846,8 @@ int main(int argc, char **argv) {
     }
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 10) heavy(list[std::size_t(i)]);
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 12) backwards(list[std::size_t(i)]);
+    for (int i = 0; i < int(list.size()); ++i) if (part < 0 || part == std::min(i, 2) + 14) stored(list[std::size_t(i)]);
+    for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 17) rescued(list[std::size_t(i)]);
     if (part < 0 || part == 3) { bad(); whole(); }
     std::error_code ec;
     if (!keep) fs::remove_all(dir, ec);

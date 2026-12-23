@@ -325,6 +325,33 @@ void Composer::show(const Image &c, ID3D11RenderTargetView *target, const D3D11_
     straight(target, r, c, crop, r.left, r.top, double(r.right - r.left) / c.width, double(r.bottom - r.top) / c.height, 1, false, true);
 }
 
+bool Composer::save(const Image &c, const std::function<bool(const void *, std::size_t)> &to) {
+    if (!c) return false;
+    const Image flat = make(c.width, c.height, DXGI_FORMAT_R10G10B10A2_UNORM);
+    if (!flat) return false;
+    const double crop[4]{0, 0, double(c.width), double(c.height)};
+    straight(flat.target.Get(), {0, 0, c.width, c.height}, c, crop, 0, 0, 1, 1, 1, false, false);
+    const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_R10G10B10A2_UNORM, UINT(c.width), UINT(c.height), 1, 1, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+    D3D11_TEXTURE2D_DESC now{};
+    if (m_out) m_out->GetDesc(&now);
+    if ((now.Width != d.Width || now.Height != d.Height) && !ok(m_device->CreateTexture2D(&d, nullptr, m_out.ReleaseAndGetAddressOf()))) return false;
+    m_context->CopyResource(m_out.Get(), flat.texture.Get());
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!ok(m_context->Map(m_out.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    const bool r = to(m.pData, m.RowPitch);
+    m_context->Unmap(m_out.Get(), 0);
+    return r;
+}
+
+Composer::Image Composer::load(const void *data, std::size_t pitch, int w, int h) {
+    Image i = make(w, h, DXGI_FORMAT_R10G10B10A2_UNORM);
+    if (!i) return i;
+    const CD3D11_SHADER_RESOURCE_VIEW_DESC v(D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R10G10B10A2_UNORM);
+    if (!ok(m_device->CreateShaderResourceView(i.texture.Get(), &v, i.view.ReleaseAndGetAddressOf()))) return {};
+    m_context->UpdateSubresource(i.texture.Get(), 0, nullptr, data, UINT(pitch), 0);
+    return i;
+}
+
 std::vector<float> Composer::read(const Image &image) {
     std::vector<float> out;
     if (!image) return out;
@@ -339,7 +366,16 @@ std::vector<float> Composer::read(const Image &image) {
     m_context->CopyResource(t.Get(), image.texture.Get());
     if (!ok(m_context->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) return out;
     out.resize(size_t(d.Width) * d.Height * 4);
-    for (UINT y = 0; y < d.Height; ++y)
+    if (d.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        for (UINT y = 0; y < d.Height; ++y) {
+            const auto *in = reinterpret_cast<const std::uint32_t *>(static_cast<const std::uint8_t *>(m.pData) + size_t(y) * m.RowPitch);
+            for (UINT x = 0; x < d.Width; ++x) {
+                float *o = &out[(size_t(y) * d.Width + x) * 4];
+                for (int c = 0; c < 3; ++c) o[c] = float(in[x] >> c * 10 & 1023) / 1023;
+                o[3] = 1;
+            }
+        }
+    } else for (UINT y = 0; y < d.Height; ++y)
         DirectX::PackedVector::XMConvertHalfToFloatStream(&out[size_t(y) * d.Width * 4], 4,
             reinterpret_cast<const DirectX::PackedVector::HALF *>(static_cast<const std::uint8_t *>(m.pData) + size_t(y) * m.RowPitch), 2, size_t(d.Width) * 4);
     m_context->Unmap(t.Get(), 0);

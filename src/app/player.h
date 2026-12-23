@@ -43,6 +43,10 @@ public:
     void setZoom(const core::Zoom &z);
 
     player::Stage &stage() { return *m_stage; }
+    std::vector<player::Span> stored() const { return m_stage->baker()->spans(); }
+    // Где лежат собранные кадры; make создаёт папку проекта
+    void setStore(const std::filesystem::path &folder, std::function<void()> make, std::uint64_t limit) { m_stage->baker()->bank().setFolder(folder, std::move(make), limit); }
+    void setStoreLimit(std::uint64_t limit) { m_stage->baker()->bank().setLimit(limit); }
     sound::Transport &transport() { return *m_transport; }
     std::function<bool(int vk)> isDown;                // держат ли клавишу; автотест подменяет
 
@@ -51,6 +55,7 @@ signals:
     void stateChanged();                               // пошло или встало
     void zoomChanged();
     void speedChanged();
+    void storedChanged();                              // готовы кадры кэша: полоски на линейке
     void badFile(const QString &path, bool missing);
 
 protected:
