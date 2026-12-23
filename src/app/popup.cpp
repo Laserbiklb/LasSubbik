@@ -7,23 +7,26 @@
 #include <QTimer>
 #include <QTimerEvent>
 #include <cmath>
+#include <cstring>
 
 using namespace theme;
 
-// Мягкая тень: три прохода усреднения дают почти то же, что размытие в браузере
+// Мягкая тень: три прохода усреднения дают почти то же, что размытие в браузере.
+// Середина у тени ровная, поэтому считаются только углы и края, а середина растягивается: большое окно появляется без заминки
 QPixmap softShadow(const QSize &size, qreal dpr, qreal radius, int margin, int down, int alpha, qreal soft) {
     const QSize px = size * dpr;
-    QImage img(px, QImage::Format_Alpha8);
+    const int r = int(soft * dpr), edge = int(std::ceil((margin + qAbs(down) + radius) * dpr)) + 3 * r + 3;
+    const int w = qMin(px.width(), 2 * edge + 1), h = qMin(px.height(), 2 * edge + 1), moreX = px.width() - w, moreY = px.height() - h;
+    QImage img(w, h, QImage::Format_Alpha8);
     img.fill(0);
     {
         QPainter p(&img);
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(dpr, dpr);
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        round(p, QRectF(QPointF(), size).adjusted(margin, margin + down, -margin, -margin + down), radius, QColor(0, 0, 0, alpha));
+        round(p, QRectF(QPointF(), size).adjusted(margin, margin + down, -margin - moreX / dpr, -margin + down - moreY / dpr), radius, QColor(0, 0, 0, alpha));
     }
-    const int r = int(soft * dpr);
-    std::vector<uchar> line(size_t(qMax(px.width(), px.height())));
+    std::vector<uchar> line(size_t(qMax(w, h)));
     auto blur = [&](uchar *d, int step, int n) {
         for (int pass = 0; pass < 3; ++pass) {
             int sum = 0;
@@ -35,15 +38,19 @@ QPixmap softShadow(const QSize &size, qreal dpr, qreal radius, int margin, int d
             }
         }
     };
-    for (int y = 0; y < px.height(); ++y) blur(img.scanLine(y), 1, px.width());
-    for (int x = 0; x < px.width(); ++x) blur(img.bits() + x, int(img.bytesPerLine()), px.height());
+    for (int y = 0; y < h; ++y) blur(img.scanLine(y), 1, w);
+    for (int x = 0; x < w; ++x) blur(img.bits() + x, int(img.bytesPerLine()), h);
     QImage out(px, QImage::Format_ARGB32_Premultiplied);
+    const int cutX = moreX ? edge : w, cutY = moreY ? edge : h;
     for (int y = 0; y < px.height(); ++y) {
-        const uchar *a = img.constScanLine(y);
         auto *o = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < px.width(); ++x) o[x] = qRgba(0, 0, 0, a[x]);
+        if (y > cutY && y <= cutY + moreY) { std::memcpy(o, out.constScanLine(cutY), size_t(px.width()) * sizeof *o); continue; }
+        const uchar *a = img.constScanLine(y <= cutY ? y : y - moreY);
+        for (int x = 0; x < cutX; ++x) o[x] = qRgba(0, 0, 0, a[x]);
+        if (moreX) std::fill_n(o + cutX, moreX, qRgba(0, 0, 0, a[cutX]));
+        for (int x = cutX; x < w; ++x) o[x + moreX] = qRgba(0, 0, 0, a[x]);
     }
-    QPixmap pm = QPixmap::fromImage(out);
+    QPixmap pm = QPixmap::fromImage(std::move(out));
     pm.setDevicePixelRatio(dpr);
     return pm;
 }

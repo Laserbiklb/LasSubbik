@@ -2,6 +2,7 @@
 //   app_tests [папка] — ещё и сохранить снимки листов
 #include "controls.h"
 #include "popup.h"
+#include <QElapsedTimer>
 #include "sheets.h"
 #include <QApplication>
 #include <QDir>
@@ -62,6 +63,67 @@ static void strings() {
 }
 
 // У серых букв нет цветной каймы
+// Тень целиком, без растягивания середины: с ней сверяется быстрая
+static QImage fullShadow(const QSize &size, qreal dpr, qreal radius, int margin, int down, int alpha, qreal soft) {
+    const QSize px = size * dpr;
+    QImage img(px, QImage::Format_Alpha8);
+    img.fill(0);
+    {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(dpr, dpr);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        theme::round(p, QRectF(QPointF(), size).adjusted(margin, margin + down, -margin, -margin + down), radius, QColor(0, 0, 0, alpha));
+    }
+    const int r = int(soft * dpr);
+    std::vector<uchar> line(size_t(qMax(px.width(), px.height())));
+    auto blur = [&](uchar *d, int step, int n) {
+        for (int pass = 0; pass < 3; ++pass) {
+            int sum = 0;
+            for (int i = 0; i < n; ++i) line[size_t(i)] = d[i * step];
+            for (int i = -r; i < n; ++i) {
+                if (i + r < n) sum += line[size_t(i + r)];
+                if (i - r - 1 >= 0) sum -= line[size_t(i - r - 1)];
+                if (i >= 0) d[i * step] = uchar(sum / (2 * r + 1));
+            }
+        }
+    };
+    for (int y = 0; y < px.height(); ++y) blur(img.scanLine(y), 1, px.width());
+    for (int x = 0; x < px.width(); ++x) blur(img.bits() + x, int(img.bytesPerLine()), px.height());
+    QImage out(px, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < px.height(); ++y) {
+        const uchar *a = img.constScanLine(y);
+        auto *o = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < px.width(); ++x) o[x] = qRgba(0, 0, 0, a[x]);
+    }
+    return out;
+}
+
+static void shadows() {
+    double slow = 0, fast = 0;
+    int worst = 0;
+    for (const qreal dpr : {1., 1.25, 1.5, 1.75, 2.})
+        for (const QSize s : {QSize(1101, 803), QSize(620, 157), QSize(243, 901), QSize(196, 210)})
+            for (const bool dialog : {true, false}) {
+                const int margin = dialog ? 80 : 24, down = dialog ? 24 : 6, alpha = dialog ? 166 : 140;
+                const qreal soft = dialog ? 24 : 6;
+                QElapsedTimer t;
+                t.start();
+                const QImage a = fullShadow(s, dpr, 10, margin, down, alpha, soft);
+                slow += t.nsecsElapsed() / 1e6;
+                t.start();
+                const QPixmap pm = softShadow(s, dpr, 10, margin, down, alpha, soft);
+                fast += t.nsecsElapsed() / 1e6;
+                const QImage b = pm.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                CHECK(b.size() == a.size());
+                for (int y = 0; y < qMin(a.height(), b.height()); ++y)
+                    for (int x = 0; x < a.width(); ++x) worst = qMax(worst, qAbs(qAlpha(a.pixel(x, y)) - qAlpha(b.pixel(x, y))));
+            }
+    std::printf("Тень: было %.0f мс, стало %.0f мс, отличие не больше %d из 255\n", slow, fast, worst);
+    CHECK(worst <= 1);
+    CHECK(fast < slow);
+}
+
 static void grayText() {
     Label one("Чистка кадра"), many("Нажмите «Автосубтитры»: программа распознает речь", 13, 400);
     many.setWrap(1.45);
@@ -168,6 +230,7 @@ int main(int argc, char **argv) {
     theme::apply();
     CHECK(QFontInfo(theme::inter(13, 600)).family() == "Inter");
     strings();
+    shadows();
     controls();
     grayText();
     if (argc > 1) {

@@ -53,8 +53,5 @@ if what == 'всё':
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))
-if 'guard' in bad:
-    look = "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting','HKCU:\\Software\\Microsoft\\Windows\\Windows Error Reporting' | Out-String; Get-Service WerSvc | Out-String; Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 6 | Select -Expand Message"
-    note('warning', '\n'.join(x for r in raw if r[0] == 'guard' for x in r[2].splitlines() if 'fastfail' in x) + '\n' + run('', ['powershell', '-NoProfile', '-Command', look])[2][:3000])
 note('notice', '\n'.join(done))
 sys.exit(1 if bad else 0)

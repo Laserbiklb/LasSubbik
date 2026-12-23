@@ -5,6 +5,7 @@
 #include "guard.h"
 #include "json.h"
 #include "session.h"
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -47,8 +48,7 @@ static void die(const std::string &how) {
 #pragma warning(pop)
 
 static int child(const std::string &how, const fs::path &f) {
-    // fastfail доходит до нас только через отчёты Windows, остальным они не нужны
-    if (how != "fastfail") SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
+    SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);   // запрет от того, кто запустил; сторож обязан его снять
     const fs::path data = f / "Data";
     fs::create_directories(data / "log");
     writeFile(f / "settings.json", "{\"language\":\"ru\",\"groqKey\":\"gsk_secret_in_settings\",\"serviceKeys\":{\"deepl\":\"" + sealSecret("sealed_key_4815") + "\"}}");
@@ -67,6 +67,8 @@ static int child(const std::string &how, const fs::path &f) {
     writeFile(f / "start.txt", std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()));
     GuardBlock *b = g->block();
     if (!b) return 5;
+    // fastfail доходит до нас только через отчёты Windows, остальным они не нужны
+    if (how != "fastfail") SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
     if (how == "early") die(how);
     Log log(data / "log");
     log.setTail(&b->tail);
@@ -120,6 +122,22 @@ static int child(const std::string &how, const fs::path &f) {
     beat.join();
     s.close();
     return r;
+}
+
+// У каждого потока в снимке целые регистры: cs = 0x33 (ss Crashpad не пишет)
+static bool threadsReadable(const std::string &d) {
+    const auto at = [&]<class T>(std::size_t i, T v) { if (i + sizeof v <= d.size()) std::memcpy(&v, d.data() + i, sizeof v); return v; };
+    const auto streams = at(8, std::uint32_t(0)), dir = at(12, std::uint32_t(0));
+    for (std::uint32_t s = 0; s < streams; ++s) {
+        if (at(dir + s * 12, std::uint32_t(0)) != 3) continue;   // ThreadListStream
+        const auto list = at(dir + s * 12 + 8, std::uint32_t(0)), n = at(list, std::uint32_t(0));
+        for (std::uint32_t t = 0; t < n; ++t) {
+            const auto c = at(list + 4 + t * 48 + 44, std::uint32_t(0));
+            if (at(c + 0x38, std::uint16_t(0)) != 0x33) return false;
+        }
+        return n > 0;
+    }
+    return false;
 }
 
 static HANDLE run(const std::wstring &args) {
@@ -184,12 +202,21 @@ int wmain(int argc, wchar_t **argv) {
         CHECK(readCase(cases[0], w) && w.app == "2.0.0-test");
         const std::string dump = text(cases[0] / "files/crash.dmp");
         CHECK(dump.starts_with("MDMP") == all[i].dump);
+        // Снимок после чистки читается: регистры и имена библиотек на месте
+        CHECK(!all[i].dump || threadsReadable(dump));
+        CHECK(!all[i].dump || dump.find(std::string("n\0t\0d\0l\0l\0.\0d\0l\0l\0", 18)) != std::string::npos);
         for (const char *bad : {"gsk_planted", "ivan", "env_secret_987654", "sealed_key_4815", "wedding", "Привет"}) {
             std::string wide;
             for (const char16_t c : fromUtf8(bad).u16string()) { wide += char(c & 255); wide += char(c >> 8); }
             const bool planted = std::string(bad) == "gsk_planted";  // чужая строка в стеке, о которой никто не знает
             if (!planted) CHECK(dump.find(bad) == std::string::npos);
-            CHECK(dump.find(wide) == std::string::npos);
+            const auto at = dump.find(wide);
+            CHECK(at == std::string::npos);
+            if (at != std::string::npos) {                   // что осталось и что вокруг: слова подставные, показать можно
+                std::printf("      осталось «%s»:", bad);
+                for (std::size_t k = at < 24 ? 0 : at - 24; k < std::min(dump.size(), at + wide.size() + 16); ++k) std::printf(" %02x", static_cast<unsigned char>(dump[k]));
+                std::printf("\n");
+            }
         }
         CHECK(text(cases[0] / "files/settings.json").find("gsk_") == std::string::npos);
         std::string journal;

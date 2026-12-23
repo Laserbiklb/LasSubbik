@@ -104,6 +104,21 @@ void scrubDump(std::string &b, const std::vector<std::string> &secrets) {
         for (std::size_t i = 0; (i = b.find(wide, i)) != std::string::npos; i += wide.size())
             for (std::size_t k = 0; k < wide.size(); k += 2) { b[i + k] = '*'; b[i + k + 1] = 0; }
     }
+    // Обрывок имени, у которого начало пути уже затёрто другими данными: «wedding.». По виду его не отличить
+    // от любого другого слова, поэтому в UTF-16 из слов от четырёх букв остаются только имена библиотек
+    for (std::size_t i = 0; i + 8 <= n; ++i) {
+        const auto letter = [&](std::size_t k) { return k + 2 <= n && !u(k + 1) && u(k) < 0x80 && (pathByte(u(k)) || u(k) == '*'); };
+        if (!letter(i)) continue;
+        std::size_t e = i;
+        std::string word;
+        for (; letter(e); e += 2) word += char(u(e));
+        // Меньше трёх букв — не имя: регистры процессора в снимке выглядят как «3++S++», без них его не прочитать
+        const auto letters = std::count_if(word.begin(), word.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); });
+        if (word.size() < 4 || letters < 3) { i = e - 1; continue; }
+        if (const auto slash = word.find_last_of("\\/"); !keepName(slash == std::string::npos ? word : word.substr(slash + 1)))
+            for (std::size_t k = i; k < e; k += 2) if (b[k] != '\\' && b[k] != '/' && b[k] != ':') b[k] = '*';
+        i = e - 1;
+    }
     // Русский текст: от трёх букв подряд, в обычных байтах — от четырёх
     for (std::size_t i = 0; i + 8 <= n;) {
         std::size_t e = i;
@@ -158,7 +173,16 @@ Error collectCase(const fs::path &folder, const CrashWhere &w, const fs::path &d
     const auto put = [&](const fs::path &p, std::string_view s) { if (const Error e = writeFile(p, s); e != Error::None && first == Error::None) first = e; };
     std::string s;
     for (const fs::path &p : Log::files(w.data / "log")) if (readFile(p, s) == Error::None) put(files / p.filename(), s);
-    if (!dump.empty() && readFile(dump, s) == Error::None) { scrubDump(s, secrets); put(files / "crash.dmp", s); }
+    if (!dump.empty() && readFile(dump, s) == Error::None) {
+        // Имя проекта и его папки сторож знает: в обычных байтах их обрывок тоже не остаётся
+        std::vector<std::string> hide = secrets;
+        for (const fs::path &p : w.project.parent_path().relative_path())
+            if (const std::string name = toUtf8(p); !name.starts_with("LasSubbik")) hide.push_back(name);   // иначе сотрётся имя самой программы
+        hide.push_back(toUtf8(w.project.stem()));
+        std::sort(hide.begin(), hide.end(), [](const auto &a, const auto &b) { return a.size() > b.size(); });
+        scrubDump(s, hide);
+        put(files / "crash.dmp", s);
+    }
     if (readFile(w.settings, s) == Error::None) if (const std::string t = settingsForReport(s); !t.empty()) put(files / "settings.json", t);
     // Проект лежит здесь, на этом компьютере; уйдёт, только если его приложат
     const auto copy = [&](const fs::path &from, const fs::path &name) { if (!from.empty() && fs::exists(from, ec)) fs::copy_file(from, files / "project" / name, fs::copy_options::overwrite_existing, ec); };

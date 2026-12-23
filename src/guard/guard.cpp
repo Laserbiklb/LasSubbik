@@ -52,6 +52,9 @@ Guard::Guard(const Options &o) {
     if (!client.StartHandler(base::FilePath(o.exe), db, {}, {}, {}, {}, {"--no-rate-limit", "--no-periodic-tasks", "--no-upload-gzip", "--las-block=" + utf8}, false, true)) return;
     const std::wstring dll = o.exe.substr(0, o.exe.find_last_of(L"\\/") + 1) + L"crashpad_wer.dll";
     if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) { allowWer(dll); client.RegisterWerModule(dll); }
+    // Запустившая нас программа могла запретить Windows сообщать о падениях, и запрет достался нам:
+    // тогда сбой, который ловит только Windows, остался бы без снимка памяти
+    SetErrorMode(GetErrorMode() & ~UINT(SEM_NOGPFAULTERRORBOX));
     g_next = SetUnhandledExceptionFilter(onCrash);
 }
 

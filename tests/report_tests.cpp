@@ -149,6 +149,11 @@ static void scrub() {
     both("gsk_1234567890abcdef");
     both("Привет, это реплика");
     both("GROQ=zzztop77");
+    // Начало пути затёрто другими данными
+    d += std::string("\x13\0\0\0\0\0\0\0", 8) + wide("wedding.") + std::string("\x01\0s\0\0\0", 6);
+    d += wide("ntdll.dll") + zero;
+    const std::string regs("\x33\0\x2b\0\x2b\0\x53\0\x2b\0\x2b\0", 12);  // регистры cs, ds, es, fs, gs, ss
+    d += regs + zero;
     d += std::string("\x01\x02\x03\xFF", 4) + "MDMP plain words stay";
     const std::size_t n = d.size();
     std::string raw = d;
@@ -156,6 +161,7 @@ static void scrub() {
     CHECK(d.size() == n);
     for (const char *w : {"vasya", "wedding", "Videos", "Мои", "Свадьба", "private", "share", "gsk_", "Привет", "реплика", "zzztop77"}) { CHECK(has(raw, w) && has(raw, wide(w))); CHECK(!has(d, w) && !has(d, wide(w))); if (has(d, w) || has(d, wide(w))) std::printf("    осталось: %s\n", w); }
     CHECK(has(d, "\\Qt6Core.dll") && has(d, wide("\\Qt6Core.dll")) && has(d, "MDMP plain words stay"));
+    CHECK(has(d, wide("ntdll.dll")) && has(d, regs));
     // Скорость и любой мусор
     std::mt19937_64 r(7);
     std::string big(32u << 20, 0);
