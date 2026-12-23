@@ -1,5 +1,6 @@
 // Воспроизведение без звука в колонках: вывод подменён, каждый отданный отсчёт сверяется с тем, что стоит на таймлайне.
 // Настоящее устройство проверяется тишиной: только ход часов.
+#include "frameindex.h"
 #include "transport.h"
 #include "files.h"
 #include <windows.h>
@@ -256,15 +257,16 @@ static void clocks(std::unique_ptr<Output> out, const char *name) {
 }
 
 // Скорость просмотра. Файл — короткие гудки 1000 Гц, середина каждого — в 0,25 с, 0,75 с, 1,25 с…
-static core::Project beeps() {
-    const std::uint32_t n = 20 * kRate, bytes = n * 8;
+// Период в отсчётах; гудок — 0,4 периода
+static core::Project beeps(int period = 24000, int seconds = 20) {
+    const std::uint32_t n = std::uint32_t(seconds * kRate), bytes = n * 8;
     std::string s;
     const auto put = [&](auto v) { s.append(reinterpret_cast<const char *>(&v), sizeof v); };
     s += "RIFF"; put(std::uint32_t(36 + bytes)); s += "WAVEfmt ";
     put(std::uint32_t(16)); put(std::uint16_t(3)); put(std::uint16_t(2)); put(std::uint32_t(kRate)); put(std::uint32_t(kRate * 8)); put(std::uint16_t(8)); put(std::uint16_t(32));
     s += "data"; put(bytes);
     for (std::uint32_t i = 0; i < n; ++i) {
-        const double x = (double(i % 24000) - 12000) / 4800;       // гудок 200 мс
+        const double x = (double(int(i) % period) - period / 2) / (period / 5);
         const float v = std::abs(x) < 1 ? float(.4 * std::pow(std::cos(x * 1.570796), 2) * std::sin(6.283185307 * 1000 * i / kRate)) : 0;
         put(v); put(v);
     }
@@ -272,20 +274,21 @@ static core::Project beeps() {
     core::Project p;
     core::Track t; t.id = {1, 1}; t.type = 1; p.put(t);
     core::Media m; m.id = {2, 1}; m.type = 1; m.path = core::toUtf8(dir / "beeps.wav"); p.put(m);
-    core::Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = 20 * kFlicks; p.put(c);
+    core::Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = seconds * kFlicks; p.put(c);
     return p;
 }
 
 struct Beep { double at, hz; };                        // середина (по силе) и высота
-static std::vector<Beep> heardBeeps(const Hand &h) {
+static std::vector<Beep> heardBeeps(const std::vector<float> &all) {
+    struct { const std::vector<float> &all; float left(std::int64_t i) const { return all[std::size_t(i) * 2]; } } h{all};
     std::vector<Beep> r;
-    const std::int64_t n = std::int64_t(h.all.size() / 2);
+    const std::int64_t n = std::int64_t(all.size() / 2);
     for (std::int64_t i = 0; i < n;) {
         if (std::abs(h.left(i)) < .08f) { ++i; continue; }
         double sum = 0, where = 0, first = -1, last = 0;
         int waves = 0;
-        std::int64_t j = i, quiet = 0;
-        for (; j < n && quiet < 2400; ++j) {
+        std::int64_t j = i, quiet = 0;             // 100 мс тишины — гудок кончился: на медленном затихании громкость качается
+        for (; j < n && quiet < 4800; ++j) {
             const double v = h.left(j);
             quiet = std::abs(v) < .08 ? quiet + 1 : 0;
             sum += v * v; where += v * v * double(j);
@@ -318,7 +321,7 @@ static void speeds() {
         const int seconds = rate < 1 ? 10 : 6;
         for (int n = 0; n < seconds * kRate; n += 480) { h.pull(480); Sleep(1); }
         CHECK(t.gaps() == 0);
-        const auto all = heardBeeps(h);
+        const auto all = heardBeeps(h.all);
         double off = 0, hz = 0, clock = 0;
         CHECK(int(all.size()) >= int(seconds * rate * 2) - 1);
         for (std::size_t i = 0; i < all.size(); ++i) {
@@ -397,16 +400,141 @@ static void speeds() {
     CHECK(std::abs(h.left(1500) - expect(kRate + 1500)) < 1e-5);
 }
 
-int main() {
+// Скорость клипа: место каждого гудка и высота; сведение считается подряд кусками, как при воспроизведении
+static std::vector<float> mixed(const core::Project &p, double seconds, int block = kBlock, double *ms = nullptr, double *most = nullptr) {
+    Mixer m;
+    m.setProject(p);
+    const int n = int(seconds * kRate) / block * block;
+    std::vector<float> all(std::size_t(n) * 2);
+    m.mix(0, all.data(), 1);                               // файл открыт
+    const auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const double t0 = now();
+    for (int i = 0; i < n; i += block) { const double t = now(); m.mix(i, all.data() + i * 2, block); if (most) *most = std::max(*most, now() - t); }
+    if (ms) *ms = now() - t0;
+    return all;
+}
+
+static void clips() {
+    for (const auto &[num, den] : {std::pair<int, int>{1, 10}, {1, 2}, {1, 1}, {3, 2}, {10, 1}})
+        for (const bool back : {false, true})
+            for (const bool keep : {true, false}) {
+                const double rate = double(num) / den;
+                if (rate == 1 && !back) continue;          // это обычный путь: проверен отсчёт в отсчёт
+                const int period = int(24000 * std::max(1., rate)), seconds = int(std::ceil((rate < .2 ? 6 : rate < 1 ? 3 : 12) * std::max(1., rate))) + 2;
+                core::Project p = beeps(period, seconds);
+                core::Clip c = *p.get<core::Clip>({3, 1});
+                c.start = kFlicks / 4;
+                c.in = kFlicks;
+                c.out = (seconds - 1) * kFlicks;
+                c.speedNum = num; c.speedDen = den;
+                c.reversed = back; c.keepPitch = keep;
+                c.length = core::scaled(c.out - c.in, den, num);
+                p.put(c);
+                double ms = 0, most = 0;
+                const double length = double(c.length) / double(kFlicks);
+                const auto sound = mixed(p, length + .5, kBlock, &ms, &most);
+                const auto all = heardBeeps(sound);
+                double off = 0, hz = 0;
+                std::size_t whole = 0;
+                for (const Beep &b : all) {
+                    const double t = b.at / kRate - .25, file = back ? seconds - 1 - t * rate : 1 + t * rate;    // место в файле
+                    const double k = std::floor(file * kRate / period), mid = (k + .5) * period / kRate;
+                    if (mid - .2 * period / kRate < 1.01 || mid + .2 * period / kRate > seconds - 1.01) continue;    // гудок обрезан краем
+                    ++whole;
+                    off = std::max(off, std::abs(file - mid) / rate * 1000);
+                    hz = std::max(hz, std::abs(b.hz / (keep ? 1000 : 1000 * rate) - 1) * 100);
+                }
+                // Растянутый в 10 раз гудок дрожит по силе и распадается на части: меряем середину силы вокруг каждого ожидаемого места
+                if (rate < .2 && keep) {
+                    whole = 0;
+                    off = 0;
+                    double sum = 0, wide = 0;
+                    for (int k = 2; (k + 1.) * period / kRate < seconds - 1; ++k) {
+                        const double mid = (k + .5) * period / kRate, out = ((back ? seconds - 1 - mid : mid - 1) / rate + .25) * kRate, half = period / 2 / rate;
+                        double e = 0, w = 0;
+                        for (std::int64_t i = std::max<std::int64_t>(0, std::int64_t(out - half)); i < std::int64_t(out + half) && i < std::int64_t(sound.size() / 2); ++i) { const double v = sound[std::size_t(i) * 2]; e += v * v; w += v * v * (double(i) - out); }
+                        sum += w / e / 48;
+                        wide = std::max(wide, std::abs(w / e / 48));
+                        ++whole;
+                    }
+                    off = std::abs(sum / double(whole));
+                    std::printf("      гудков %zu: в среднем %.1f мс, отдельные до %.1f мс при длине гудка 2000 мс\n", whole, sum / double(whole), wide);
+                }
+                std::printf("  клип %.1fx%s, %s: гудков %zu, место до %.1f мс, высота до %.1f %%, 1 с звука — %.1f мс, кусок до %.1f мс\n",
+                            rate, back ? " назад" : "", keep ? "голос прежний" : "как плёнка", whole, off, hz, ms / (length + .5), most);
+                CHECK(whole >= (rate < 1 ? 4u : 20u) && off < 20 && hz < 2 && ms / (length + .5) < 200);
+                if (!keep || rate == 1) CHECK(off < (rate < .2 ? 3 : 1) && hz < .5);
+                // До начала и после конца клипа — тишина
+                double quiet = 0;
+                for (std::size_t i = 0; i < 11990; ++i) quiet = std::max(quiet, double(std::abs(sound[i * 2])));
+                for (std::size_t i = std::size_t((length + .25) * kRate) + 2; i < sound.size() / 2; ++i) quiet = std::max(quiet, double(std::abs(sound[i * 2])));
+                CHECK(quiet == 0);
+            }
+    // Назад без смены скорости — отсчёт в отсчёт; кусок любого размера
+    core::Project p = timeline();
+    p.erase<core::Clip>({3, 1});
+    core::Clip c = *p.get<core::Clip>({3, 0});
+    c.in = 2 * kFlicks;
+    c.length = 8 * kFlicks;
+    c.reversed = true;
+    p.put(c);
+    const auto back = mixed(p, 8, 333);
+    double worst = 0;
+    for (std::size_t i = 0; i < back.size() / 2; ++i) worst = std::max(worst, std::abs(back[i * 2] - signal(0, 10 * kRate - 1 - std::int64_t(i))));
+    CHECK(worst < 1e-5);
+    // Плёнка: точное значение между отсчётами; при ускорении то, что выше слышимого, срезано, а не свистит
+    c.reversed = false;
+    c.speedNum = 2; c.speedDen = 3;
+    c.keepPitch = false;
+    p.put(c);
+    const auto tape = mixed(p, 6, 479);
+    worst = 0;
+    for (std::size_t i = 100; i < tape.size() / 2; ++i) { const double t = 2 + double(i) * 2 / 3 / kRate; worst = std::max(worst, std::abs(tape[i * 2] - .3 * std::sin(t * 500 + 40 * t * t))); }
+    CHECK(worst < 1e-3);
+    // Разрез: левая и правая половины звучат как целый клип — вперёд, назад и плёнкой; куски разного размера
+    for (const bool reversed : {false, true})
+        for (const bool keep : {true, false})
+            for (const int block : {480, 333}) {
+                c.speedNum = 3; c.speedDen = 2;
+                c.reversed = reversed;
+                c.keepPitch = keep;
+                c.in = 2 * kFlicks;
+                c.out = 11 * kFlicks;
+                c.length = 6 * kFlicks;
+                core::Project one = p, two = p;
+                one.put(c);
+                core::Clip l = c, r = c;
+                r.id = {3, 7};
+                l.length = 100 * kFlicks / 30;
+                r.start = l.length;
+                r.length = c.length - l.length;
+                const std::int64_t cut = core::insideFile(c, r.start);
+                (reversed ? l.in : l.out) = cut;
+                (reversed ? r.out : r.in) = cut;
+                two.put(l);
+                two.put(r);
+                const auto a = mixed(one, 6, block), b = mixed(two, 6, block);
+                double differ = 0;
+                for (std::size_t i = 0; i < a.size(); ++i) differ = std::max(differ, double(std::abs(a[i] - b[i])));
+                CHECK(differ < 1e-4);
+                if (differ >= 1e-4) std::printf("      разрез: %s, %s, кусок %d — отличие %.5f\n", reversed ? "назад" : "вперёд", keep ? "голос" : "плёнка", block, differ);
+            }
+}
+
+int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    const int part = argc > 2 ? std::atoi(argv[2]) : -1;       // --part 0 — часы и ход, 1 — скорость просмотра, 2 — скорость клипа
     dir = fs::temp_directory_path() / ("lassubbik-transport-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
-    std::thread a([] { clocks(silentOutput(), "без звука"); });
-    a.join();
-    clocks(deviceOutput(), "устройство");
-    exact();
-    bad();
-    speeds();
+    if (part <= 0) {
+        std::thread a([] { clocks(silentOutput(), "без звука"); });
+        a.join();
+        clocks(deviceOutput(), "устройство");
+        exact();
+        bad();
+    }
+    if (part < 0 || part == 1) speeds();
+    if (part < 0 || part == 2) clips();
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Воспроизведение: проверок %d, не прошло %d\n", total, failed);

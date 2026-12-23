@@ -54,6 +54,43 @@ Frame Frame::toCpu() const {
     return r;
 }
 
+std::size_t Frame::bytes() const {
+    if (!m_f) return 0;
+    if (!onGpu()) { std::size_t n = 0; for (const AVBufferRef *b : m_f->buf) if (b) n += b->size; return n; }
+    D3D11_TEXTURE2D_DESC d;
+    reinterpret_cast<ID3D11Texture2D *>(m_f->data[0])->GetDesc(&d);
+    return std::size_t(d.Width) * d.Height * 3 / 2 * (d.Format == DXGI_FORMAT_NV12 ? 1 : 2);
+}
+Frame Frame::own() const {
+    if (!onGpu()) return *this;
+    auto *from = reinterpret_cast<ID3D11Texture2D *>(m_f->data[0]);
+    D3D11_TEXTURE2D_DESC d;
+    from->GetDesc(&d);
+    d.ArraySize = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.CPUAccessFlags = d.MiscFlags = 0;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D> to;
+    from->GetDevice(&device);
+    device->GetImmediateContext(&context);     // защищён от одновременных вызовов: см. Reader::open
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &to))) return {};
+    context->CopySubresourceRegion(to.Get(), 0, 0, 0, 0, from, UINT(reinterpret_cast<std::intptr_t>(m_f->data[1])), nullptr);
+    FramePtr f(av_frame_alloc());
+    if (!f || av_frame_copy_props(f.get(), m_f.get()) < 0) return {};
+    f->format = AV_PIX_FMT_D3D11;
+    f->width = m_f->width;
+    f->height = m_f->height;
+    f->buf[0] = av_buffer_create(reinterpret_cast<std::uint8_t *>(to.Get()), 1, [](void *, std::uint8_t *p) { reinterpret_cast<ID3D11Texture2D *>(p)->Release(); }, nullptr, 0);
+    if (!f->buf[0]) return {};
+    f->data[0] = reinterpret_cast<std::uint8_t *>(to.Detach());
+    Frame r(f.release());
+    r.index = index;
+    r.damaged = damaged;
+    return r;
+}
+
 struct Reader::Impl {
     std::filesystem::path file;
     ComPtr<ID3D11Device> device;
@@ -76,6 +113,7 @@ struct Reader::Impl {
     std::int64_t sent = INT64_MIN;     // dts последнего отданного декодеру пакета
     bool drained = false, atEnd = false;
     Frame last, ahead;                 // последний отданный и прочитанный лишним
+
 
     AVStream *av() const { return format->streams[stream]; }
     void describe();

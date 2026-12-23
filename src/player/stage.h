@@ -79,7 +79,9 @@ private:
     std::optional<media::Pictures> m_pictures;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
-    std::vector<std::pair<core::Id, int>> m_drawn;         // из каких кадров собран холст
+    struct Drawn { core::Id clip; int index = -1; core::Placement place; bool operator==(const Drawn &) const = default; };
+    std::vector<Drawn> m_drawn;                            // из чего собран холст
+    std::size_t m_room = 0;                                // память под кадры клипов, идущих назад
     std::int64_t m_frame = -1;
     std::uint64_t m_seen = 0;
     std::vector<core::Layer> m_layers;

@@ -33,10 +33,10 @@ target_compile_definitions(las_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_
 find_package(Threads REQUIRED)
 
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp src/core/hotkeys.cpp src/core/secret.cpp
-    src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
+    src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp)
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
@@ -52,6 +52,11 @@ add_executable(project_tests tests/project_tests.cpp)
 target_link_libraries(project_tests PRIVATE las_core)
 las_options(project_tests)
 add_test(NAME project COMMAND project_tests)
+# Ключи, скорость клипа и пересчёт таймлайна
+add_executable(speed_tests tests/speed_tests.cpp)
+target_link_libraries(speed_tests PRIVATE las_core)
+las_options(speed_tests)
+add_test(NAME speed COMMAND speed_tests)
 
 # Журнал и отчёты
 add_executable(report_tests tests/report_tests.cpp)
@@ -78,7 +83,7 @@ endif()
 # Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
 add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
     src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+    src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -139,7 +144,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/stretch.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)

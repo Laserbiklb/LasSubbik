@@ -31,8 +31,20 @@ struct Layer {
     std::shared_ptr<const Media> media;
     std::int64_t at = 0;                           // время внутри файла
 };
-// Время внутри файла для этого мига таймлайна
+// Время внутри файла для этого мига таймлайна. У идущего назад виден последний кадр, чьё время строго раньше
 std::int64_t insideFile(const Clip &c, std::int64_t time);
+std::int64_t pieceEnd(const Clip &c);              // конец куска в файле
+
+// Место клипа в кадре на этот миг, с ключами
+struct Placement {
+    double size = 1, turn = 0, x = 0, y = 0, opacity = 1, left = 0, right = 0, top = 0, bottom = 0;
+    bool operator==(const Placement &) const = default;
+};
+Placement placementAt(const Clip &c, std::int64_t time);
+// Настройки места: size, turn, place (вбок и вниз вместе), opacity, left, right, top, bottom
+Value clipValue(const Clip &c, const std::string &name);        // без ключей
+void setClipValue(Clip &c, const std::string &name, const Value &v);
+Limits clipLimits(const std::string &name);
 std::vector<Layer> layersAt(const Project &p, std::int64_t time);  // видео и картинки, снизу вверх
 std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to);  // звучащие клипы отрезка
 
@@ -43,7 +55,9 @@ struct NewFile {
     int width = 0, height = 0;                     // как видно
     bool sound = false;                            // у видео есть звук
 };
-struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки"; };
+struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски"; const std::string &of(TrackType t) const; };
+// Новая дорожка: наверх своей группы, звуковая — вниз
+Id addTrack(Project &p, TrackType type, const std::string &name, bool main = false);
 struct Added {
     Project project;
     std::vector<Id> clips;                         // новые клипы, без сцеплённого звука

@@ -3,6 +3,7 @@
 // Вызовы из окна не ждут диска: файлы открывает и читает свой поток.
 #include "output.h"
 #include "sequence.h"
+#include "clipsound.h"
 #include "stretch.h"
 #include <atomic>
 #include <condition_variable>
@@ -18,7 +19,7 @@ namespace sound {
 inline constexpr int kRate = 48000, kBlock = 480;                      // кусок — 10 мс
 inline constexpr std::int64_t kSample = core::kFlicks / kRate;
 
-// Сведение: клип × дорожка, сумма. Один поток. Файлы открывает заранее другой поток
+// Сведение: скорость и направление клипа, клип × дорожка, сумма. Один поток. Файлы открывает заранее другой поток
 class Mixer {
 public:
     Mixer();

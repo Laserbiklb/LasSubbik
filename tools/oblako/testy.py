@@ -43,7 +43,7 @@ def show(r):
 if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
-names = ['core', 'project', 'report', 'storage', 'update'] + (['media', 'sound', 'compose', 'app', 'guard'] if what == 'всё' else [])
+names = ['core', 'project', 'speed', 'report', 'storage', 'update'] + (['media', 'sound', 'compose', 'app', 'guard'] if what == 'всё' else [])
 jobs = [(n, exe(n)) for n in names]
 if what == 'всё':
     jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
@@ -53,8 +53,11 @@ with ThreadPoolExecutor(4) as pool:
 if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
     done.append(show(run('engine', exe('engine'))))
-    done.append(show(run('transport', exe('transport'))))
-    done.append(show(run('player', exe('player'))))
+    # Воспроизведение и просмотр — по частям: у каждой свой предел времени
+    for part in range(3):
+        done.append(show(run(f'transport {part}', exe('transport') + ['--part', str(part)])))
+    for part in range(7):
+        done.append(show(run(f'player {part}', exe('player') + ['--part', str(part)])))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))

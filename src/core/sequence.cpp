@@ -34,8 +34,51 @@ std::int64_t projectEnd(const Project &p) {
 }
 
 std::int64_t insideFile(const Clip &c, std::int64_t time) {
-    const std::int64_t passed = c.reversed ? c.length - (time - c.start) : time - c.start;
-    return c.in + (c.speedNum == c.speedDen ? passed : scaled(passed, c.speedNum, c.speedDen));
+    const std::int64_t passed = c.speedNum == c.speedDen ? time - c.start : scaled(time - c.start, c.speedNum, c.speedDen);
+    return c.reversed ? pieceEnd(c) - passed : c.in + passed;
+}
+std::int64_t pieceEnd(const Clip &c) { return c.out > c.in ? c.out : c.in + (c.speedNum == c.speedDen ? c.length : scaled(c.length, c.speedNum, c.speedDen)); }
+
+namespace {
+using Member = double Clip::*;
+struct Setting { const char *name; Member a, b; Limits limits; };
+const Setting kSettings[] = {
+    {"size", &Clip::size, nullptr, {.01, 10}}, {"turn", &Clip::turn, nullptr, {-180, 180}}, {"place", &Clip::x, &Clip::y, {-6000, 6000}},
+    {"opacity", &Clip::opacity, nullptr, {0, 1}}, {"left", &Clip::left, nullptr, {0, .99}}, {"right", &Clip::right, nullptr, {0, .99}},
+    {"top", &Clip::top, nullptr, {0, .99}}, {"bottom", &Clip::bottom, nullptr, {0, .99}}};
+const Setting *setting(const std::string &name) { for (const Setting &s : kSettings) if (name == s.name) return &s; return nullptr; }
+}  // namespace
+
+Value clipValue(const Clip &c, const std::string &name) {
+    const Setting *s = setting(name);
+    if (!s) return {};
+    return s->b ? Value{{c.*s->a, c.*s->b}, {}} : Value{{c.*s->a}, {}};
+}
+void setClipValue(Clip &c, const std::string &name, const Value &v) {
+    const Setting *s = setting(name);
+    if (!s || v.n.size() != (s->b ? 2u : 1u)) return;
+    c.*s->a = v.n[0];
+    if (s->b) c.*s->b = v.n[1];
+}
+Limits clipLimits(const std::string &name) { const Setting *s = setting(name); return s ? s->limits : Limits{}; }
+
+Placement placementAt(const Clip &c, std::int64_t time) {
+    Placement r{c.size, c.turn, c.x, c.y, c.opacity, c.left, c.right, c.top, c.bottom};
+    if (!c.keys.empty()) {
+        Clip n;                                    // только место, без остального клипа
+        n.size = c.size; n.turn = c.turn; n.x = c.x; n.y = c.y; n.opacity = c.opacity;
+        n.left = c.left; n.right = c.right; n.top = c.top; n.bottom = c.bottom;
+        for (const Setting &s : kSettings) if (const Row *k = c.keys.find(s.name)) setClipValue(n, s.name, valueAt(*k, time - c.start));
+        r = {n.size, n.turn, n.x, n.y, n.opacity, n.left, n.right, n.top, n.bottom};
+    }
+    // Своя кривая перелетает за ключ, а обрезки идут порознь: лишнее не выворачивает картинку
+    r.size = std::max(r.size, 0.);
+    r.opacity = std::clamp(r.opacity, 0., 1.);
+    for (const auto x : {std::pair(&r.left, &r.right), std::pair(&r.top, &r.bottom)}) {
+        *x.first = std::clamp(*x.first, 0., .99);
+        *x.second = std::clamp(*x.second, 0., .99 - *x.first);
+    }
+    return r;
 }
 
 namespace {
@@ -73,8 +116,12 @@ std::vector<TrackPtr> tracks(const Project &p, TrackType type) {  // сверх�
     return r;
 }
 
-// Новая дорожка: наверх своей группы, звуковая — вниз. Группы сверху вниз: субтитры, картинки, маски, видео, звук
-Id addTrack(Project &p, TrackType type, const std::string &name, bool main = false) {
+}  // namespace
+
+const std::string &Names::of(TrackType t) const { return t == TrackType::Video ? video : t == TrackType::Audio ? audio : t == TrackType::Subs ? subs : t == TrackType::Image ? image : masks; }
+
+// Группы сверху вниз: субтитры, картинки, маски, видео, звук
+Id addTrack(Project &p, TrackType type, const std::string &name, bool main) {
     static constexpr int rank[] = {3, 4, 0, 1, 2};
     double above = -1e6, below = 1e6;              // между чем встать
     int number = 1;
@@ -94,6 +141,7 @@ Id addTrack(Project &p, TrackType type, const std::string &name, bool main = fal
     return t.id;
 }
 
+namespace {
 bool freeAt(const Project &p, const Id &track, std::int64_t from, std::int64_t to) {
     bool r = true;
     p.each<Clip>([&](const Clip &c) { if (c.track == track && c.start < to && c.start + c.length > from) r = false; });

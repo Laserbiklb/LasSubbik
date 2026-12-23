@@ -63,6 +63,9 @@ public:
     bool alone() const { return m_f.use_count() == 1; }
     bool onGpu() const;                // data[0] — ID3D11Texture2D, data[1] — номер слоя
     Frame toCpu() const;               // копия в обычной памяти; только для проверок и процессорных кодировщиков
+    // Своя копия вне запаса декодера: таких можно держать сколько угодно. Кадр процессора и так свой
+    Frame own() const;
+    std::size_t bytes() const;         // сколько памяти занимает
     int index = -1;                    // номер кадра в указателе
     bool damaged = false;              // кадр испорчен или вместо него отдан соседний
 

@@ -1,9 +1,10 @@
 // Просмотр: на каждый миг — тот самый кадр. Номер кадра закодирован столбцами прямо в ролике.
-//   player_tests [--keep папка]
+//   player_tests [--keep папка] [--part 0…6]   — части независимы: 0–2 видеокарта по счёту, 3 — остальное, 4–6 — скорость клипа на них же
 #include "stage.h"
 #include "awake.h"
 #include "engine.h"
 #include "files.h"
+#include "speed.h"
 #include "transport.h"
 #include <algorithm>
 #include <cmath>
@@ -68,13 +69,14 @@ static std::vector<Card> cards() {
     return r;
 }
 
-static int number(player::Stage &s) {                      // какой кадр сейчас на холсте; −1 — пусто или смазано
+// Какой кадр сейчас на холсте; −1 — пусто или смазано. У чересстрочного чётные строки дорисованы по соседним кадрам
+static int number(player::Stage &s) {
     const auto image = s.last();
     if (!image) return -2;
     const auto v = s.composer()->read(image);
     int n = 0;
     for (int i = 0; i < 16; ++i) {
-        const float x = v[(std::size_t(image.height / 2) * std::size_t(image.width) + std::size_t(i * image.width / 16 + image.width / 32)) * 4];
+        const float x = v[(std::size_t(image.height / 2 + 1) * std::size_t(image.width) + std::size_t(i * image.width / 16 + image.width / 32)) * 4];
         if (x > .4f && x < .6f) return -1;
         if (x >= .6f) n |= 1 << i;
     }
@@ -212,6 +214,100 @@ static void one(Card &c, bool strict) {
     std::printf("  %s: переход до %.0f мс, шаг вперёд до %.1f мс, опоздало кадров %d из %d, рисование до %.1f мс\n", c.name.c_str(), worst, step, stats.late, stats.shown, longest);
 }
 
+// Скорость клипа и ход назад: номер каждого кадра точный — на паузе и на ходу
+static void paced(Card &c, const char *file, int all, std::vector<std::pair<core::Pace, int>> list) {
+    for (const auto &[pace, frames] : list) {
+        core::Project p = project();
+        for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+        core::Media m = *p.get<core::Media>({2, 1});
+        m.path = core::toUtf8(dir / file);
+        p.put(m);
+        core::Clip k;
+        k.id = {3, 9};
+        k.track = {1, 1};
+        k.media = m.id;
+        const core::Grid g(p);
+        k.start = g.time(5);
+        k.length = g.time(frames);
+        k.in = g.time((all - frames) / 2);
+        p.put(k);
+        const std::vector<core::Id> ids{k.id};
+        p = core::setPace(p, ids, pace).project;
+        k = *p.get<core::Clip>(k.id);
+        const int first = (all - frames) / 2, n = int(g.nearest(k.length));
+        const auto want = [&](std::int64_t i) { return int(k.reversed ? first + frames - i * k.speedNum / k.speedDen - 1 : first + i * k.speedNum / k.speedDen); };
+        player::Stage s(dir / "cache");
+        s.setProject(p);
+        const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };   // команды отдаются, как при показе на экран
+        const auto exact = [&] { return until([&] { paint(); return s.stats().exact; }); };
+        std::mt19937 r(7);
+        for (int i = 0; i < 10; ++i) {
+            const int at = i == 0 ? 0 : i == 1 ? n - 1 : int(r() % unsigned(n));
+            s.show(g.time(5 + at));
+            CHECK(exact());
+            const int x = number(s);
+            CHECK(x == want(at));
+            if (x != want(at)) std::printf("      %s, %s: место %d, виден %d вместо %d\n", c.name.c_str(), file, at, x, want(at));
+        }
+        if (double(n) / 30 > 11) continue;                 // слишком долго ждать: хватит паузы
+        // Первый проход — только ход: чтение картинки обратно само задерживает. Второй — что на картинке
+        player::Stage::Stats st;
+        int wrong = 0, checks = 0;
+        double longest = 0;
+        for (const bool look : {false, true}) {
+        if (!look && !c.hard) continue;                    // без видеокарты вовремя не успеть: проверяем только, те ли кадры
+        s.show(g.time(5));
+        CHECK(exact());
+        s.clearStats();
+        const double from = nowMs();
+        s.run([&] { return g.time(5) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+        std::int64_t seen = -1;
+        while (nowMs() - from < n / 30. * 1000 - 40) {
+            const double t0 = nowMs();
+            paint();
+            if (!look) longest = std::max(longest, nowMs() - t0);
+            const auto now = s.stats();
+            if (look && now.frame != seen && now.exact) { ++checks; wrong += number(s) != want(now.frame - 5); }
+            seen = now.frame;
+            Sleep(DWORD(std::clamp(7 - (nowMs() - t0), 1., 7.)));      // не чаще, чем обновляется экран
+        }
+        if (!look) st = s.stats();
+        }
+        CHECK(wrong == 0);
+        if (c.hard) { CHECK(longest < 60); CHECK(checks > n / 5); CHECK(st.late <= 2 + n / 50); }
+        std::printf("  %s, %s, %.2fx%s: сверено на ходу %d из %d", c.name.c_str(), file, k.speedNum / double(k.speedDen), k.reversed ? " назад" : "", checks, n);
+        if (c.hard) std::printf(", опоздало %d, рисование до %.1f мс", st.late, longest);
+        std::puts("");
+    }
+}
+static void speeds(Card &c) {
+    const auto x = [](std::int64_t a, std::int64_t b, bool back) { core::Pace r; r.speed = {a, b}; r.reversed = back; return r; };
+    paced(c, "d.mp4", 300, {{x(1, 10, false), 60}, {x(3, 2, false), 150}, {x(10, 1, false), 300}, {x(1, 10, true), 60}, {x(1, 2, true), 60}, {x(1, 1, true), 280}, {x(3, 2, true), 280}, {x(10, 1, true), 300}});
+    paced(c, "e.mpg", 100, {{x(2, 1, false), 100}, {x(1, 1, true), 100}, {x(3, 1, true), 100}});    // чересстрочный
+    // Движение по ключам: холст меняется, даже когда кадр файла тот же; развернули клип на ходу — кадры верные
+    core::Project p = project();
+    core::Clip k = *p.get<core::Clip>({3, 1});
+    k.speedDen = 10;
+    k.keys.set("opacity", {core::Blend::Number, {{0, {{0}, {}}, core::Ease::Linear, {}}, {kFlicks, {{1}, {}}, core::Ease::Linear, {}}}});
+    p.put(k);
+    player::Stage s(dir / "cache");
+    s.setProject(p);
+    const core::Grid g(p);
+    const auto exact = [&] { return until([&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); return s.stats().exact; }); };
+    const auto light = [&](int n) { s.show(g.time(n)); CHECK(exact()); const auto v = s.composer()->read(s.last()); return v[(std::size_t(180) * 640 + 20) * 4]; };
+    CHECK(light(0) < .01f);
+    const float a = light(11), b = light(19);              // оба — второй кадр файла: первый столбец белый
+    CHECK(a > .25f && a < .5f && b > a + .2f && light(29) < .1f && light(39) > .85f);
+    k.keys = {};
+    k.speedDen = 1;
+    for (const bool back : {true, false, true}) {
+        k.reversed = back;
+        p.put(k);
+        s.setProject(p);
+        for (const int n : {40, 41, 39}) { s.show(g.time(n)); CHECK(exact() && number(s) == (back ? 99 - n : n)); }
+    }
+}
+
 static void bad() {
     auto list = cards();
     Card &c = list.back();
@@ -312,16 +408,23 @@ static void whole() {
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     const bool keep = argc > 2 && !std::strcmp(argv[1], "--keep");
+    int part = -1;
+    for (int i = 1; i + 1 < argc; ++i) if (!std::strcmp(argv[i], "--part")) part = std::atoi(argv[i + 1]);
     dir = keep ? fs::path(argv[2]) : fs::temp_directory_path() / ("lassubbik-player-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     const std::string draw = "-vf \"geq=lum='if(mod(floor(N/pow(2,floor(X*16/W))),2),225,20)':cb=128:cr=128\" ";
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M a.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=25 " + draw + "-frames:v 150 -c:v libopenh264 -g 50 -b:v 2M b.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M c.mkv"));
+    CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 300 -c:v libopenh264 -g 250 -b:v 2M d.mp4"));
+    CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v mpeg2video -g 12 -q:v 2 -flags +ildct+ilme -field_order tt e.mpg"));
     const Awake awake;
-    for (Card &c : cards()) one(c, c.hard);
-    bad();
-    whole();
+    auto list = cards();
+    for (int i = 0; i < int(list.size()); ++i) {
+        if (part < 0 || part == std::min(i, 2)) one(list[std::size_t(i)], list[std::size_t(i)].hard);
+        if (part < 0 || part == std::min(i, 2) + 4) speeds(list[std::size_t(i)]);
+    }
+    if (part < 0 || part == 3) { bad(); whole(); }
     std::error_code ec;
     if (!keep) fs::remove_all(dir, ec);
     std::printf("Просмотр: проверок %d, не прошло %d\n", total, failed);

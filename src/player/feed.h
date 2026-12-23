@@ -1,6 +1,7 @@
 #pragma once
 // Кадры одного клипа для просмотра: свой поток читает файл вперёд, окно и видеокарта не ждут.
 #include "reader.h"
+#include "speed.h"
 #include <d3d11.h>
 #include <condition_variable>
 #include <deque>
@@ -38,20 +39,25 @@ public:
     enum class State { Opening, Works, Bad };
     State state() const;
     media::Info info() const;
-    // Какой кадр виден в этот миг файла; −1 — указателя ещё нет
-    int at(std::int64_t time) const;
-    // Нужен этот кадр; ahead — и следующие за ним
-    void want(int i, bool ahead);
-    void wantTime(std::int64_t time, bool ahead);
+    // Где стоит клип и какой кадр проекта на экране. Читается этот кадр и те, что понадобятся следом, с учётом скорости.
+    // Назад — группами вперёд, показываются из памяти: room — сколько её можно занять
+    struct View { std::shared_ptr<const core::Clip> clip; core::Grid grid{30, 1}; std::int64_t frame = 0; bool running = false; std::size_t room = 0; };
+    // Номер нужного кадра файла; −1 — указателя ещё нет
+    int show(const View &v);
     struct Set { media::Frame frame, before, after; explicit operator bool() const { return bool(frame); } };
-    // Exact — только этот кадр; Late — если не успел, самый свежий из прошлых; Near — ближайший с любой стороны
+    // Exact — только этот кадр; Late — если не успел, последний из показанных раньше; Near — ближайший с любой стороны
     enum Pick { Exact, Late, Near };
+    int decoded() const { return m_decoded; }  // сколько кадров раскодировано: видна лишняя работа
     Set take(int i, Pick pick) const;
     std::string detail() const;
 
 private:
     void run(std::stop_token stop);
-    std::vector<int> wanted() const;           // под замком: что держать, по важности
+    // Под замком
+    void follow();                             // что нужно этому месту клипа
+    std::vector<int> wanted() const;           // что держать, по важности
+    bool have(int i) const;                    // есть или прочитать нельзя
+    int next();                                // что читать; −1 — пока ничего
     const std::filesystem::path m_file;
     Indexes &m_indexes;
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
@@ -64,9 +70,12 @@ private:
     std::string m_detail;
     std::vector<media::Frame> m_have;
     std::vector<int> m_failed;                 // не прочитались совсем
-    int m_want = 0;
-    std::int64_t m_time = 0;                   // просили до того, как готов указатель
-    bool m_ahead = false;
+    View m_view;
+    std::vector<int> m_list{0};                // нужный кадр и следующие за ним, в порядке показа
+    bool m_more = false;                       // дальше в клипе ещё есть кадры
+    std::vector<int> m_part;                   // ход назад: кусок, который сейчас читается, вперёд по файлу
+    std::size_t m_most = 120;                  // ход назад: кадров в памяти, не больше
+    std::atomic<int> m_decoded{0};
     int m_reading = -1, m_fresh = -1;          // читается; прочитан последним
     std::stop_source m_cancel;                 // то, что читается, больше не нужно
     std::jthread m_thread;

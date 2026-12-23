@@ -1,5 +1,6 @@
 #include "project.h"
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <random>
@@ -38,6 +39,7 @@ void Fields::operator()(const char *n, double &v) { if (m_out) m_out->set(n, v);
 void Fields::operator()(const char *n, bool &v) { if (m_out) m_out->set(n, v); else v = (*m_in)[n].toBool(v); }
 void Fields::operator()(const char *n, Id &v) { if (m_out) { if (v) m_out->set(n, v.text()); } else v = Id::parse((*m_in)[n].toString()); }
 void Fields::operator()(const char *n, Json &v) { if (m_out) { if (!v.isNull()) m_out->set(n, v); } else v = (*m_in)[n]; }
+void Fields::operator()(const char *n, Keys &v) { if (m_out) { if (!v.empty()) m_out->set(n, v.json()); } else v = Keys::parse((*m_in)[n]); }
 
 namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
@@ -81,9 +83,12 @@ void Track::fields(Fields &f) {
 void Clip::fields(Fields &f) {
     f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
+    f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
+    f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
+    if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); }
-void Mask::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("shape", shape); f("fill", fill); }
+void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
+void Mask::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
 void Marker::fields(Fields &f) { f("time", time); f("name", name); f("color", color); }
 
 // ---------------------------------------------------------------- Table
@@ -92,6 +97,14 @@ namespace {
 std::size_t bucketOf(const Id &id) { return std::size_t(id.a >> 56); }
 template <class B> auto lower(B &b, const Id &id) { return std::lower_bound(b.begin(), b.end(), id, [](const ObjectPtr &o, const Id &i) { return o->id < i; }); }
 }  // namespace
+
+// Копия нужна, только если таблицу держит ещё кто-то. Своё правим на месте: пересчёт тысяч объектов — миллисекунды
+template <class T> std::shared_ptr<T> Table::own(std::shared_ptr<const T> &p) {
+    if (!p) return std::make_shared<T>();
+    if (p.use_count() != 1) return std::make_shared<T>(*p);
+    std::atomic_thread_fence(std::memory_order_acquire);   // прежний держатель мог только что дочитать
+    return std::const_pointer_cast<T>(std::exchange(p, nullptr));
+}
 
 ObjectPtr Table::find(const Id &id) const {
     if (!m_root) return nullptr;
@@ -102,9 +115,9 @@ ObjectPtr Table::find(const Id &id) const {
 }
 
 void Table::put(ObjectPtr o) {
-    auto root = m_root ? std::make_shared<Root>(*m_root) : std::make_shared<Root>();
+    auto root = own(m_root);
     auto &slot = (*root)[bucketOf(o->id)];
-    auto b = slot ? std::make_shared<Bucket>(*slot) : std::make_shared<Bucket>();
+    auto b = own(slot);
     const auto it = lower(*b, o->id);
     if (it != b->end() && (*it)->id == o->id) *it = std::move(o);
     else { b->insert(it, std::move(o)); ++m_size; }
@@ -114,9 +127,9 @@ void Table::put(ObjectPtr o) {
 
 bool Table::erase(const Id &id) {
     if (!find(id)) return false;
-    auto root = std::make_shared<Root>(*m_root);
+    auto root = own(m_root);
     auto &slot = (*root)[bucketOf(id)];
-    auto b = std::make_shared<Bucket>(*slot);
+    auto b = own(slot);
     b->erase(lower(*b, id));
     if (b->empty()) slot = nullptr;
     else slot = std::move(b);
@@ -186,6 +199,17 @@ Project withFps(Project p, std::int64_t num, std::int64_t den) {
     };
     const std::int64_t one = snap(kFlicks * den / num);
     auto span = [&](std::int64_t &from, std::int64_t &to) { from = snap(from); to = std::max(snap(to), from + one); };
+    // Два ключа попали на один кадр — второй уходит на следующий свободный
+    auto keys = [&](Keys &k, std::int64_t was, std::int64_t now) {
+        k.each([&](Row &r) {
+            std::int64_t last = INT64_MIN;
+            for (AnimKey &x : r.keys) {
+                const std::int64_t t = std::max(snap(was + x.at), last == INT64_MIN ? last : snap(last + one));
+                x.at = t - now;
+                last = t;
+            }
+        });
+    };
     const Project was = p;
     was.each<Clip>([&](const Clip &c) {
         const auto m = was.get<Media>(c.media);
@@ -194,10 +218,11 @@ Project withFps(Project p, std::int64_t num, std::int64_t den) {
         std::int64_t end = c.start + c.length;
         span(n.start, end);
         n.length = end - n.start;
+        keys(n.keys, c.start, n.start);
         p.put(n);
     });
-    was.each<Cue>([&](const Cue &c) { Cue n = c; span(n.start, n.end); p.put(n); });
-    was.each<Mask>([&](const Mask &c) { Mask n = c; span(n.start, n.end); p.put(n); });
+    was.each<Cue>([&](const Cue &c) { Cue n = c; span(n.start, n.end); keys(n.keys, c.start, n.start); p.put(n); });
+    was.each<Mask>([&](const Mask &c) { Mask n = c; span(n.start, n.end); keys(n.keys, c.start, n.start); p.put(n); });
     was.each<Marker>([&](const Marker &c) { Marker n = c; n.time = snap(c.time); p.put(n); });
     return p;
 }

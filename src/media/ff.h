@@ -40,6 +40,7 @@ inline int openFile(const std::filesystem::path &file, FormatPtr &out, const std
     AVFormatContext *f = avformat_alloc_context();
     if (!f) return AVERROR(ENOMEM);
     if (stop) f->interrupt_callback = {interrupted, const_cast<std::stop_token *>(stop)};
+    f->flags |= AVFMT_FLAG_GENPTS;                // в .mpg и .vob время записано не у каждого кадра: остальное считает FFmpeg
     AVDictionary *o = nullptr;
     av_dict_set(&o, "protocol_whitelist", "file", 0);
     av_dict_set(&o, "pattern_type", "none", 0);   // «кадр%d.png» — имя одной картинки, а не шаблон

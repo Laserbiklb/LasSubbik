@@ -16,6 +16,8 @@ struct Mixer::Source {
     std::mutex lock;                           // открывает один поток, читает другой
     media::Sound file;
     bool tried = false, good = false;
+    ClipSound sound;                           // только для потока сведения
+    std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 };
 
 Mixer::Mixer() : m_opener([this](std::stop_token s) { opener(s); }) {}
@@ -38,7 +40,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
     if (!s) {
         s = std::make_shared<Source>();
         s->media = l.media;
-        s->first = l.at / kSample;
+        s->first = l.at / kSample - (l.clip->reversed ? kRate : 0);
         m_count = int(m_open.size());
     }
     s->clip = l.clip;
@@ -86,7 +88,10 @@ void Mixer::prepare(std::int64_t from, std::int64_t to) {
 void Mixer::mix(std::int64_t from, float *out, int count) {
     std::fill_n(out, count * 2, 0.f);
     m_part.resize(std::size_t(count) * 2);
-    for (const core::Layer &l : core::soundsIn(m_project, from * kSample, (from + count) * kSample)) {
+    auto layers = core::soundsIn(m_project, from * kSample, (from + count) * kSample);
+    // По времени: правая половина разреза продолжает левую
+    std::stable_sort(layers.begin(), layers.end(), [](const core::Layer &a, const core::Layer &b) { return a.clip->start < b.clip->start; });
+    for (const core::Layer &l : layers) {
         const core::Clip &c = *l.clip;
         const auto track = m_project.get<core::Track>(c.track);
         const auto s = source(l);
@@ -100,8 +105,11 @@ void Mixer::mix(std::int64_t from, float *out, int count) {
         // Края клипа — с точностью до отсчёта
         const std::int64_t begin = std::max(from, core::scaled(c.start, 1, kSample)), end = std::min(from + count, core::scaled(c.start + c.length, 1, kSample));
         if (begin >= end) continue;
-        const std::int64_t inside = core::scaled(c.in, 1, kSample) + begin - core::scaled(c.start, 1, kSample);
-        s->file.read(inside, m_part.data(), int(end - begin));
+        const std::int64_t start = core::scaled(c.start, 1, kSample);
+        if (begin == start && s->done != begin)
+            for (auto &x : m_open) if (x.second != s && x.second->done == begin && x.second->media->path == s->media->path && s->sound.follow(x.second->sound, c)) break;
+        s->sound.play([&](std::int64_t at, float *o, int n) { s->file.read(at, o, n); }, c, begin - start, m_part.data(), int(end - begin));
+        s->done = end;
         const float v = float(c.volume * (track ? track->volume : 1));
         float *to = out + (begin - from) * 2;
         for (std::int64_t i = 0; i < (end - begin) * 2; ++i) to[i] += m_part[std::size_t(i)] * v;

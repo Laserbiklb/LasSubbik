@@ -4,9 +4,16 @@
 namespace sound {
 
 namespace {
-template <class T> struct Pairs {                          // отсчёты через один — так, как их ждёт библиотека
-    T *p;
-    struct Channel { T *p; T &operator[](int i) const { return p[i * 2]; } };
+struct Out {                                               // отсчёты через один — так, как их ждёт библиотека
+    float *p;
+    struct Channel { float *p; float &operator[](int i) const { return p[i * 2]; } };
+    Channel operator[](int c) const { return {p + c}; }
+};
+// Полную тишину библиотека отсчитывает по входу и при большой скорости обрывает ещё не доигранный хвост, а потом
+// вставляет его перед следующим звуком. Поэтому тишина у неё не полная: −140 дБ
+struct In {
+    const float *p;
+    struct Channel { const float *p; float operator[](int i) const { return p[i * 2] + 1e-7f; } };
     Channel operator[](int c) const { return {p + c}; }
 };
 }  // namespace
@@ -16,7 +23,7 @@ struct Stretch::Impl { signalsmith::stretch::SignalsmithStretch<float> s{1}; }; 
 Stretch::Stretch() : d(std::make_unique<Impl>()) { d->s.presetDefault(2, 48000); }
 Stretch::~Stretch() = default;
 int Stretch::seekLength(double rate) const { return d->s.outputSeekLength(float(rate)); }
-void Stretch::seek(const float *in, int count) { Pairs<const float> i{in}; d->s.outputSeek(i, count); }
-void Stretch::process(const float *in, int count, float *out, int made) { Pairs<const float> i{in}; Pairs<float> o{out}; d->s.process(i, count, o, made); }
+void Stretch::seek(const float *in, int count) { In i{in}; d->s.outputSeek(i, count); }
+void Stretch::process(const float *in, int count, float *out, int made) { In i{in}; Out o{out}; d->s.process(i, count, o, made); }
 
 }  // namespace sound

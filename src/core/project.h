@@ -1,6 +1,7 @@
 #pragma once
 // Данные проекта. Проект — неизменяемая версия: копия стоит как копия нескольких указателей,
 // поэтому просмотр, рендер и сохранение берут себе версию и читают её без замков.
+#include "anim.h"
 #include "json.h"
 #include <array>
 #include <compare>
@@ -34,6 +35,7 @@ public:
     void operator()(const char *name, bool &v);
     void operator()(const char *name, Id &v);
     void operator()(const char *name, Json &v);
+    void operator()(const char *name, Keys &v);
 
 private:
     Json *m_out = nullptr;
@@ -87,11 +89,18 @@ struct Track : Object {
 struct Clip : Object {
     static constexpr Kind kKind = Kind::Clip;
     Id track, media, link;                    // link — общий номер сцепленных клипов
-    std::int64_t start = 0, length = 0, in = 0;
-    std::int64_t speedNum = 1, speedDen = 1;
-    bool reversed = false;
+    std::int64_t start = 0, length = 0;
+    // Кусок файла: от in до out. out = 0 — скорость не меняли, конец считается по длине. Подрезка меняет и in, и out:
+    // у идущего назад левый край — это out
+    std::int64_t in = 0, out = 0;
+    std::int64_t speedNum = 1, speedDen = 1;  // точная скорость дробью
+    bool reversed = false, keepPitch = true;  // keepPitch — «Не менять высоту голоса»
     double volume = 1;
-    double size = 1;                          // размер в кадре, 1 — «Целиком»
+    // Место в кадре. У каждой настройки могут быть ключи, см. placementAt
+    double size = 1;                          // 1 — «Целиком»
+    double turn = 0, x = 0, y = 0, opacity = 1;
+    double left = 0, right = 0, top = 0, bottom = 0;   // обрезка, доли сторон
+    Keys keys;
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
@@ -101,6 +110,7 @@ struct Cue : Object {  // реплика
     std::int64_t start = 0, end = 0;
     std::string text, original, speaker;
     Json style;                               // только своё, остальное — от общего вида
+    Keys keys;
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
@@ -109,6 +119,7 @@ struct Mask : Object {
     Id track;
     std::int64_t start = 0, end = 0;
     Json shape, fill;
+    Keys keys;
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
@@ -135,6 +146,7 @@ public:
 private:
     using Bucket = std::vector<ObjectPtr>;    // по порядку номеров
     using Root = std::array<std::shared_ptr<const Bucket>, 256>;
+    template <class T> static std::shared_ptr<T> own(std::shared_ptr<const T> &p);
     std::shared_ptr<const Root> m_root;
     std::size_t m_size = 0;
 };
@@ -160,7 +172,7 @@ private:
 struct Change { Kind kind; ObjectPtr before, after; };
 std::vector<Change> diff(const Project &from, const Project &to);
 void apply(Project &p, const std::vector<Change> &c, bool back);
-// Другая частота кадров: клипы, реплики, маски и маркеры встают на ближайший кадр новой сетки
+// Другая частота кадров: клипы, реплики, маски, их ключи и маркеры встают на ближайший кадр новой сетки
 Project withFps(Project p, std::int64_t num, std::int64_t den);
 bool same(const Project &a, const Project &b);  // по содержанию
 
