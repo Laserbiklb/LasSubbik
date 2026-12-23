@@ -73,7 +73,7 @@ private:
         std::size_t from = 0, to = f->second.size();
         const auto r = h.find("Range: bytes=");
         const bool part = ranges && r != std::string::npos;
-        if (part) { from = std::strtoull(h.c_str() + r + 13, nullptr, 10); to = std::strtoull(h.c_str() + h.find('-', r + 13) + 1, nullptr, 10) + 1; }
+        if (part) { from = std::strtoull(h.c_str() + r + 13, nullptr, 10); to = std::strtoull(h.c_str() + h.find('-', r + 13) + 1, nullptr, 10) + 1; to = std::min(to, f->second.size()); }
         if (!reply("HTTP/1.1 " + std::string(part ? "206 P" : "200 OK") + "\r\nContent-Length: " + std::to_string(to - from) + (part ? "\r\nContent-Range: bytes " + std::to_string(from) + "-" + std::to_string(to - 1) + "/" + std::to_string(f->second.size()) : "") + "\r\n\r\n")) return false;
         const bool cut = cuts > 0 && cuts-- > 0;
         const std::size_t end = cut ? from + (to - from) / 2 : to;
@@ -486,6 +486,21 @@ static void words() {
 
 void showCrashes();                           // window_tests.cpp
 
+// Просим больше, чем есть: файл пришёл целиком — это не обрыв
+static void shortFile() {
+    FileServer f;
+    f.files["a.json"] = "коротко";
+    WinHttp h;
+    for (const bool ranges : {true, false}) {
+        f.ranges = ranges;
+        std::string got;
+        const auto r = h.get(f.url("a.json"), 0, 4 << 20, [](const core::Http::Reply &) { return true; }, [&](const char *d, std::size_t n) { got.append(d, n); return true; }, {});
+        CHECK(r.code == (ranges ? 206 : 200) && !r.cut && got == f.files["a.json"]);
+    }
+    f.cuts = 1;
+    CHECK(h.get(f.url("a.json"), 0, 4 << 20, [](const core::Http::Reply &) { return true; }, [](const char *, std::size_t) { return true; }, {}).cut);
+}
+
 int tasksPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -512,6 +527,7 @@ int tasksPart(int argc, char **argv) {
     CHECK(net.files["ffmpeg.zip"].size() > 600000);
     words();
     network(net, root);
+    shortFile();
     engine::Engine engine;
     {
         Settings settings(root + "/set");

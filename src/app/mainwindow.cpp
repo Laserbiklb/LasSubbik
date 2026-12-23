@@ -312,12 +312,12 @@ void MainWindow::makeCommands() {
     steps.enabled = editing;
     c.add("guide", tx("help.guide"));
     c.add("keys", tx("help.keys"), {"F1"}, [this] { openSettings(SettingsWindow::Keys); });
-    c.add("news", tx("help.news"));
-    c.add("update", tx("help.update"));
+    c.add("news", tx("help.news"), {}, [this] { openNews(); });
+    c.add("update", tx("help.update"), {}, [this] { m_updates->check(true); }).enabled = [this] { return m_updates->state() != Updates::State::Checking; };
     c.add("gpu.check", tx("help.gpu"));
     c.add("computer", tx("help.computer"), {}, [this] { openComputer(); });
     c.add("report", tx("help.report"), {}, [this] { openReport(); });
-    c.add("about", tx("help.about"));
+    c.add("about", tx("help.about"), {}, [this] { openAbout(); });
     // Без пунктов в меню
     c.add("play", tx("play.play"), {"Space"});
     c.add("play.here", tx("play.here"), {"Enter"});
@@ -856,6 +856,11 @@ void MainWindow::settingChanged(const QString &key) {
     }
     if (key == u"undoSteps") m_workspace->undoLimitChanged();
     if (key == u"serviceLimit") m_library->refresh();
+    if (key.isEmpty() || key == u"updateAuto") {
+        const bool on = optionOn(m_settings, "updateAuto");
+        if (!key.isEmpty()) m_updates->setAutomatic(on);
+        if (m_settingsWindow) m_settingsWindow->help()->setAuto(on);
+    }
 }
 
 // ---------------------------------------------------------------- проект
@@ -906,6 +911,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         };
     };
     m_library->begin();
+    makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
     showFolder = [](const QString &f) { QDir().mkpath(f); ShellExecuteW(nullptr, L"open", QDir::toNativeSeparators(f).toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
     // Отчёты, которые ждут интернета
@@ -1026,6 +1032,12 @@ void MainWindow::openSettings(int section) {
     m_settingsWindow->help()->onReport = [this] { openReport(); };
     m_settingsWindow->help()->onComputer = [this] { openComputer(); };
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
+    HelpPage *help = m_settingsWindow->help();
+    help->onNews = [this] { openNews(); };
+    help->onCheck = [this] { m_updates->check(true); };
+    help->onAuto = [this](bool on) { m_settings.set("updateAuto", on); };
+    help->setAuto(optionOn(m_settings, "updateAuto"));
+    help->setChecking(m_updates->state() == Updates::State::Checking);
     m_settingsWindow->onGeneral = [this](GeneralPage *g) {
         g->onSave = [this] { saveSettingsFile(); };
         g->onLoad = [this] { loadSettingsFile(); };
@@ -1102,6 +1114,114 @@ void MainWindow::loadSettingsFile() {
         if (t.full) m_messages->show(core::MessageKind::Info, tx("set.dict.full"), tx("set.dict.full.text").arg(WordsPage::kMax));
     });
     m_transfer->ask();
+}
+
+// ---------------------------------------------------------------- обновления
+
+void MainWindow::makeUpdates() {
+    using core::MessageKind;
+    m_updates = new Updates(m_data, this);
+    m_updates->mayLoad = [this] { return !m_tasks->list().any(core::TaskGroup::Download); };
+    const auto news = [this] { return MessageAction{tx("help.news"), [this] { openNews(); }, {}}; };
+    const auto version = [this] { return QString::fromStdString(m_updates->found().text()); };
+    connect(m_updates, &Updates::latest, this, [this] { m_messages->show(MessageKind::Done, tx("update.latest").arg(QStringLiteral(LAS_VERSION))); });
+    connect(m_updates, &Updates::failed, this, [this](Updates::Bad b, int code) { m_messages->show(MessageKind::Error, tx("update.bad").arg(Updates::why(b, code))); });
+    connect(m_updates, &Updates::arrived, this, [this, news, version](bool, bool asks) {
+        if (asks) m_messages->show(MessageKind::Info, tx("update.arrived.size").arg(version(), sizeText(m_updates->size(), 2)), {}, {news(), {tx("update.load"), [this] { m_updates->download(); }, [this] { return m_updates->state() == Updates::State::Asking; }}}, true);
+        else m_messages->show(MessageKind::Info, tx(m_updates->canInstall() ? "update.arrived" : "update.arrived.only").arg(version()), {}, {news()});
+    });
+    connect(m_updates, &Updates::ready, this, [this] { updateReady(); });
+    connect(m_updates, &Updates::updated, this, [this, news] { m_messages->show(MessageKind::Done, tx("update.done").arg(QStringLiteral(LAS_VERSION)), {}, {news()}); });
+    connect(m_updates, &Updates::notInstalled, this, [this](const QString &why) { m_messages->show(MessageKind::Error, tx("update.notset").arg(why), tx("update.notset.text"), {}, true); });
+    connect(m_updates, &Updates::changed, this, [this] { if (m_settingsWindow) m_settingsWindow->help()->setChecking(m_updates->state() == Updates::State::Checking); });
+    connect(m_tasks, &Tasks::changed, this, [this] { if (m_updateWaits) updateReady(); });
+}
+
+void MainWindow::updateReady() {
+    // Во время рендера и задач, запущенных рукой, не отвлекаем
+    m_updateWaits = m_tasks->list().any(core::TaskGroup::Render) || m_tasks->list().any(core::TaskGroup::Hand);
+    if (m_updateWaits) return;
+    if (m_updateToast) m_messages->close(m_updateToast);
+    m_updateToast = m_messages->show(core::MessageKind::Info, tx("update.ready").arg(QString::fromStdString(m_updates->found().text())), {},
+                                     {{tx("help.news"), [this] { openNews(); }, {}}, {tx("restart"), [this] { restartToUpdate(); }, [this] { return m_updates->state() == Updates::State::Ready; }}}, true);
+}
+
+void MainWindow::restartToUpdate() {
+    if (m_pendingWindow || m_workspace->question()) return;
+    auto work = std::make_shared<std::vector<core::Pending>>();
+    const core::Id own = m_workspace->session().id();
+    const bool open = m_workspace->hasProject();
+    report::background(this, [work, own, open, data = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString())] {
+        *work = core::findPending(data);
+        // Открытый проект спросит о себе сам; работу другой версии восстановит только она
+        std::erase_if(*work, [&](const core::Pending &p) { return p.otherVersion || (open && p.id == own); });
+    }, [this, work] {
+        if (m_pendingWindow || m_workspace->question()) return;
+        if (work->empty()) return restartNow();
+        m_beforeUpdate = std::move(*work);
+        const auto list = [this] {
+            QList<PendingWork> l;
+            for (const core::Pending &p : m_beforeUpdate) l << PendingWork{p.name.empty() ? tx("project.new") : QString::fromStdString(p.name), QDateTime::fromMSecsSinceEpoch(p.time), {}};
+            return l;
+        };
+        m_pendingWindow = new PendingWindow(this, list());
+        // Кнопка, которую нажали, исчезает вместе со строкой, — поэтому не сразу
+        m_pendingWindow->onDiscard = [this, list](int i) {
+            QTimer::singleShot(0, this, [this, list, i] {
+                if (!m_pendingWindow || i >= int(m_beforeUpdate.size())) return;
+                core::discard(core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()), m_beforeUpdate[std::size_t(i)]);
+                m_beforeUpdate.erase(m_beforeUpdate.begin() + i);
+                if (!m_editing) m_workspace->refreshStart();
+                if (!m_beforeUpdate.empty()) return m_pendingWindow->setWork(list());
+                m_pendingWindow->close();
+                restartNow();
+            });
+        };
+        m_pendingWindow->onRestore = [this](int i) {
+            const core::Pending p = m_beforeUpdate[std::size_t(i)];
+            m_pendingWindow->close();
+            QTimer::singleShot(0, this, [this, p] { m_workspace->restore(p); });
+        };
+        m_pendingWindow->open();
+    });
+}
+
+void MainWindow::restartNow() {
+    const bool open = m_editing && m_workspace->hasProject();
+    m_workspace->leave([this, open] {
+        QStringList args;
+        if (const QString own = QFileInfo(m_settings.path()).path(); QDir(own) != QDir(Settings::defaultFolder())) args << QStringLiteral("--data") << own;
+        if (open && !m_workspace->lastFile().empty()) args << QString::fromStdWString(m_workspace->lastFile().wstring());
+        if (!m_updates->restart(args)) { m_messages->show(core::MessageKind::Error, tx("update.norestart")); return showStart(); }
+        m_quit = true;
+        close();
+    }, Leaving::Quit);
+}
+
+void MainWindow::openNews() {
+    if (m_news) return m_news->raise();
+    m_news = new NewsWindow(this, m_updates->notes(), m_updates->now, m_updates->previous());
+    m_news->open(92, false, false);
+}
+
+void MainWindow::openAbout() {
+    if (m_about) return;
+    m_about = new AboutWindow(this, QStringLiteral(LAS_VERSION));
+    m_about->onNews = [this] { m_about->close(); openNews(); };
+    m_about->onLicenses = [this] {
+        m_about->close();
+        m_licenses = new LicensesWindow(this);
+        m_licenses->onTexts = [this] { if (showFolder) showFolder(QApplication::applicationDirPath() + QStringLiteral("/licenses")); };
+        m_licenses->open(92, true, true);
+    };
+    m_about->onTelegram = [this] { if (openUrl) openUrl(QStringLiteral("https://t.me/laserbik")); };
+    m_about->open();
+}
+
+void MainWindow::openFromOther(const QString &file) {
+    if (file.isEmpty()) return;
+    if (QApplication::activeModalWidget() || m_workspace->question() || m_workspace->busy()) return QTimer::singleShot(300, this, [this, file] { openFromOther(file); });
+    m_workspace->open(file);
 }
 
 void MainWindow::openComputer() {

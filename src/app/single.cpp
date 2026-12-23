@@ -1,13 +1,16 @@
 #include "single.h"
 #include <QCoreApplication>
+#include <QTimer>
 
-QString instanceName(const QString &folder) { return QStringLiteral("LasSubbik2.") + QString::number(qHash(folder.toLower(), 0), 16); }
+QString instanceName(const QString &folder) { return QString::fromStdWString(handoff::instanceName(folder.toStdWString())); }
 
-SingleInstance::SingleInstance(const QString &name) : m_name(name.toStdWString()) {
+SingleInstance::SingleInstance(const QString &name) : m_name(name.toStdWString()) { take(); }
+
+void SingleInstance::take() {
     m_mutex = CreateMutexW(nullptr, FALSE, (L"Local\\" + m_name).c_str());
     // Мьютекс занят копией с другими правами — тоже «уже запущена»
     m_first = m_mutex ? GetLastError() != ERROR_ALREADY_EXISTS : GetLastError() != ERROR_ACCESS_DENIED;
-    m_message = RegisterWindowMessageW((m_name + L".show").c_str());
+    if (!m_first && m_mutex) CloseHandle(std::exchange(m_mutex, nullptr));  // иначе имя осталось бы занятым и после первой копии
 }
 
 SingleInstance::~SingleInstance() {
@@ -18,30 +21,26 @@ SingleInstance::~SingleInstance() {
 void SingleInstance::listen(HWND w) {
     m_window = w;
     SetPropW(w, m_name.c_str(), HANDLE(1));
-    ChangeWindowMessageFilterEx(w, m_message, MSGFLT_ALLOW, nullptr);  // и от копии с меньшими правами
+    ChangeWindowMessageFilterEx(w, WM_COPYDATA, MSGFLT_ALLOW, nullptr);  // и от копии с меньшими правами
     QCoreApplication::instance()->installNativeEventFilter(this);
 }
 
-bool SingleInstance::callFirst() const {
-    struct Find { const wchar_t *name; HWND found; } f{m_name.c_str(), nullptr};
-    // Первая копия может ещё запускаться — подождём её окно
-    for (int i = 0; i < 100 && !f.found; ++i) {
-        EnumWindows([](HWND h, LPARAM p) -> BOOL {
-            auto *d = reinterpret_cast<Find *>(p);
-            if (GetPropW(h, d->name)) d->found = h;
-            return !d->found;
-        }, LPARAM(&f));
-        if (!f.found) Sleep(50);
-    }
-    if (!f.found) return false;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(f.found, &pid);
-    AllowSetForegroundWindow(pid);  // только что запущенной копии Windows разрешает передать право выйти вперёд
-    return PostMessageW(f.found, m_message, 0, 0);
+bool SingleInstance::callFirst(const QString &file) {
+    if (handoff::call(m_name, file.toStdWString()) != handoff::Reply::None) return true;
+    take();
+    return !m_first;
 }
 
-bool SingleInstance::nativeEventFilter(const QByteArray &, void *message, qintptr *) {
-    if (static_cast<MSG *>(message)->message != m_message) return false;
-    if (onCall) onCall();
+bool SingleInstance::nativeEventFilter(const QByteArray &, void *message, qintptr *result) {
+    const MSG *m = static_cast<MSG *>(message);
+    if (m->message != WM_COPYDATA || m->hwnd != m_window) return false;
+    const auto *c = reinterpret_cast<const COPYDATASTRUCT *>(m->lParam);
+    if (!c || c->dwData != handoff::kMagic) return false;
+    if (closing && closing()) { *result = handoff::kClosing; return true; }
+    const qsizetype n = qsizetype(c->cbData / sizeof(wchar_t));
+    const QString file = n > 0 && c->lpData ? QString::fromWCharArray(static_cast<const wchar_t *>(c->lpData), n).section(QChar(0), 0, 0) : QString();
+    // Тот, кто просит, ждёт ответа: отвечаем сразу, дело делаем потом
+    QTimer::singleShot(0, QCoreApplication::instance(), [this, file] { if (onCall) onCall(file); });
+    if (result) *result = handoff::kTaken;
     return true;
 }

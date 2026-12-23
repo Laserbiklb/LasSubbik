@@ -1,10 +1,19 @@
 cmake_minimum_required(VERSION 3.25)
-project(LasSubbik2 VERSION 2.0.0 LANGUAGES C CXX)
-set_source_files_properties(src/app/app.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+set(LAS_VERSION 2.0.0 CACHE STRING "Версия; пробные сборки задают свою")
+project(LasSubbik2 VERSION ${LAS_VERSION} LANGUAGES C CXX)
+set_source_files_properties(src/app/app.rc src/start/start.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# Имя для Windows, папки и адрес обновлений. Пробная копия задаёт свои и настоящую не трогает
+set(LAS_ID "LasSubbik2" CACHE STRING "Имя пакета и папки установки")
+set(LAS_NAME "LasSubbik 2" CACHE STRING "Имя папок настроек и данных")
+set(LAS_UPDATE_BASE "https://github.com/Laserbiklb/LasSubbik/releases/" CACHE STRING "Где лежат выпуски")
+# Открытый ключ подписи обновлений; секретного в репозитории нет
+file(STRINGS res/update-key.txt LAS_UPDATE_KEY LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS res/update-key.txt)
+configure_file(src/start/identity.h.in ${CMAKE_BINARY_DIR}/gen/identity.h @ONLY)
 enable_testing()
 
 function(las_options target)
@@ -26,7 +35,8 @@ find_package(Threads REQUIRED)
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp src/core/hotkeys.cpp src/core/secret.cpp
     src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp)
+    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
+    src/core/sign.cpp src/core/update.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
@@ -55,9 +65,31 @@ target_link_libraries(storage_tests PRIVATE las_core)
 las_options(storage_tests)
 add_test(NAME storage COMMAND storage_tests)
 
+# Обновления: номера, подпись, решение «ставить или нет»
+add_executable(update_tests tests/update_tests.cpp)
+target_link_libraries(update_tests PRIVATE las_core)
+las_options(update_tests)
+add_test(NAME update COMMAND update_tests)
+
 if(NOT WIN32)
     return()
 endif()
+
+# Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
+add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
+    src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
+    src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
+target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+target_compile_options(LasSubbik2Start PRIVATE /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/W4 /WX /permissive->)
+target_link_libraries(LasSubbik2Start PRIVATE bcrypt shell32 advapi32 user32)
+target_link_options(LasSubbik2Start PRIVATE /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+
+# Подпись выпусков; в программу не входит
+add_executable(LasSubbik2Sign tools/vypusk/podpis.cpp)
+target_link_libraries(LasSubbik2Sign PRIVATE las_core)
+las_options(LasSubbik2Sign)
 
 # Движок на Direct3D 11: без Qt.
 add_library(las_engine STATIC src/engine/engine.cpp)
@@ -108,7 +140,9 @@ qt_add_library(las_app STATIC
     src/app/settingswindow.cpp src/app/settingswindow.h
     src/app/workspace.cpp src/app/workspace.h
     src/app/mainwindow.cpp src/app/mainwindow.h
-    src/app/single.cpp src/app/single.h
+    src/app/single.cpp src/app/single.h src/start/handoff.cpp src/start/handoff.h
+    src/app/updates.cpp src/app/updates.h
+    src/app/about.cpp src/app/about.h
     src/app/helppage.cpp src/app/helppage.h
     src/app/report.cpp src/app/report.h
     src/app/reportwindow.cpp src/app/reportwindow.h
@@ -127,7 +161,7 @@ qt_add_library(las_app STATIC
     src/app/settingsfile.cpp src/app/settingsfile.h
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
-target_include_directories(las_app PUBLIC src/app src/guard)
+target_include_directories(las_app PUBLIC src/app src/guard src/start ${CMAKE_BINARY_DIR}/gen)
 target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
 target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
@@ -140,12 +174,12 @@ add_custom_command(OUTPUT "${LAS_QM}"
     DEPENDS "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" VERBATIM)
 qt_add_resources(las_app las_i18n PREFIX /i18n BASE "${CMAKE_BINARY_DIR}/i18n" FILES "${LAS_QM}")
 file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/*)
-qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES})
+qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew.md res/licenses/list.txt)
 
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
 target_link_libraries(LasSubbik2 PRIVATE las_app las_guard)
 target_compile_definitions(LasSubbik2 PRIVATE LAS_VERSION="${PROJECT_VERSION}")
-add_dependencies(LasSubbik2 LasSubbik2Guard)
+add_dependencies(LasSubbik2 LasSubbik2Guard LasSubbik2Start)
 las_options(LasSubbik2)
 
 # Проверка кнопок и окон. Снимки листов — без показа на экране.
@@ -157,10 +191,16 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp src/app/app.manifest)
 target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32)
+target_compile_definitions(window_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}")
 las_options(window_tests)
-add_dependencies(window_tests LasSubbik2)
+# Вместо программы и обновлятора: записывает, с чем позвали
+add_executable(start_probe WIN32 tests/start_probe.cpp)
+set_target_properties(start_probe PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_compile_options(start_probe PRIVATE /utf-8 /W4 /WX)
+target_compile_definitions(start_probe PRIVATE UNICODE _UNICODE)
+add_dependencies(window_tests LasSubbik2 start_probe)
 add_test(NAME window COMMAND window_tests)
 
 # Сторож: программа падает и зависает по-настоящему, окон на экране нет

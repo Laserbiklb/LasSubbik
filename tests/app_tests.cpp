@@ -41,6 +41,9 @@ static void strings() {
             if (cyr.match(line).hasMatch() && !line.contains("qWarning")) { ++failed; std::printf("[НЕТ] надпись в коде: %s: %s\n", qPrintable(f.fileName()), qPrintable(line.trimmed())); }
         }
     }
+    // Причину, почему обновление не встало, называет общая часть
+    if (QFile f(QStringLiteral(LAS_SOURCE "/src/core/update.cpp")); f.open(QIODevice::ReadOnly))
+        for (const auto &m : any.globalMatch(QString::fromUtf8(f.readAll()))) seen << m.captured(1);
     QFile ts(QStringLiteral(LAS_SOURCE "/res/i18n/lassubbik_ru.ts"));
     CHECK(ts.open(QIODevice::ReadOnly));
     QXmlStreamReader x(&ts);

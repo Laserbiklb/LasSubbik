@@ -1,5 +1,6 @@
 #include "http.h"
 #include <QString>
+#include <algorithm>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -41,7 +42,8 @@ core::Http::Reply WinHttp::get(const std::string &address, std::uint64_t from, s
                     if (const wchar_t *s = wcschr(v, L'/')) a.total = _wcstoui64(s + 1, nullptr, 10);
                 } else if (code == 200 && WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, v, &n, nullptr)) a.total = _wcstoui64(v, nullptr, 10);
                 if (head(a)) {
-                    std::uint64_t want = code == 206 ? to - from : a.total, got = 0;
+                    // Файл может быть короче, чем просили: тогда ждём до его конца
+                    std::uint64_t want = code == 206 ? (a.total ? std::min(to, a.total) : to) - from : a.total, got = 0;
                     std::vector<char> buf(1 << 18);
                     for (;;) {
                         DWORD k = 0;

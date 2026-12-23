@@ -38,6 +38,9 @@ public:
     void resume(const QString &id, const QString &path);  // после падения: этот проект сразу, без вопроса
     std::function<void(Dialog *over)> onReport;            // «Отправить отчёт» в окне ошибки
     void discard(int i);
+    void restore(const core::Pending &p);     // текущий проект закрывается как обычно, потом восстанавливается эта работа
+    std::function<void()> onRisk;             // сейчас начнётся восстановление: если программа упадёт, это заметят
+    const core::fs::path &lastFile() const { return m_lastFile; }  // закрытый последним; пусто — его не сохраняли
     void removeRecent(int i);
     void refreshStart();                      // перечитать, что восстановить и какие файлы пропали
 
@@ -92,6 +95,7 @@ private:
     std::list<std::thread> m_threads;
     bool m_busy = false;
     int m_trouble = 0, m_restored = 0;
+    core::fs::path m_lastFile;
 };
 
 QString reasonText(core::Error e, const QString &path);  // «На диске D: кончилось место.»

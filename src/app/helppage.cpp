@@ -16,11 +16,17 @@ HelpPage::HelpPage(QWidget *parent) : QWidget(parent) {
     m_report = button(tx("helppage.send"), &HelpPage::onReport);
     m_computer = button(tx("helppage.show"), &HelpPage::onComputer);
     m_folder = button(tx("menu.open.short"), &HelpPage::onFolder);
+    m_check = button(tx("helppage.check"), &HelpPage::onCheck);
+    m_news = new Button(Button::Link, tx("help.news"), {}, this);
+    m_news->setPadding(0, 0);
+    connect(m_news, &QAbstractButton::clicked, this, [this] { if (onNews) onNews(); });
+    m_auto = new Switch(tx("helppage.auto"), this);
+    connect(m_auto, &QAbstractButton::clicked, this, [this](bool on) { if (onAuto) onAuto(on); });
     m_cards = {
         {tx("helppage.learn"), 0, {{tx("help.guide"), {}, {button(tx("menu.open.short"), nullptr)}},
                                    {tx("helppage.guide.first"), {}, {link(tx("helppage.guide.again")), toggle(tx("helppage.guide.first"))}}}},
-        {tx("helppage.updates"), 0, {{tx("helppage.version").arg(QStringLiteral(LAS_VERSION)), {}, {link(tx("help.news")), button(tx("helppage.check"), nullptr)}},
-                                     {tx("helppage.auto"), {}, {toggle(tx("helppage.auto"))}}}},
+        {tx("helppage.updates"), 0, {{tx("helppage.version").arg(QStringLiteral(LAS_VERSION)), {}, {m_news, m_check}},
+                                     {tx("helppage.auto"), {}, {m_auto}}}},
         {tx("helppage.trouble"), 0, {{tx("report.title"), tx("helppage.report.text"), {m_report}},
                                      {tx("help.gpu"), {}, {button(tx("helppage.check"), nullptr)}},
                                      {tx("help.computer"), {}, {m_computer}},

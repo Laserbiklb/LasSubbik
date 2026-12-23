@@ -1,4 +1,5 @@
 #pragma once
+#include "about.h"
 #include "commands.h"
 #include "engineview.h"
 #include "frame.h"
@@ -14,6 +15,7 @@
 #include "tabs.h"
 #include "timeline.h"
 #include "toasts.h"
+#include "updates.h"
 #include "workspace.h"
 #include <QElapsedTimer>
 #include <array>
@@ -112,6 +114,16 @@ public:
     void setPreviewFull(bool on);
     bool previewFull() const { return m_fullWindow != nullptr; }
     void raiseFromOther();  // вторая копия программы попросила показать окно
+    void openFromOther(const QString &file);  // …и открыть файл: когда закроются вопросы
+    bool closing() const { return m_quit; }
+    Updates &updates() { return *m_updates; }
+    void openNews();
+    void openAbout();
+    void restartToUpdate();  // «Перезапустить» в плашке обновления
+    NewsWindow *newsWindow() const { return m_news; }
+    AboutWindow *aboutWindow() const { return m_about; }
+    LicensesWindow *licensesWindow() const { return m_licenses; }
+    PendingWindow *pendingWindow() const { return m_pendingWindow; }
 
     // Полоска отрыва и рамка под мышью — для автотеста
     QWidget *grip() const { return m_grip; }
@@ -157,6 +169,9 @@ private:
     void loadPlaces();
     void loadPanels(const QJsonObject &all);
     void settingChanged(const QString &key);
+    void makeUpdates();
+    void updateReady();
+    void restartNow();
     void refreshPanels();
 
     engine::Engine &m_engine;
@@ -173,6 +188,14 @@ private:
     Tasks *m_tasks;
     TaskStrip *m_strip;
     Library *m_library = nullptr;
+    Updates *m_updates = nullptr;
+    int m_updateToast = 0;
+    bool m_updateWaits = false;               // плашка «готова» ждёт конца задач
+    QPointer<NewsWindow> m_news;
+    QPointer<AboutWindow> m_about;
+    QPointer<LicensesWindow> m_licenses;
+    QPointer<PendingWindow> m_pendingWindow;
+    std::vector<core::Pending> m_beforeUpdate;
     Notifier *m_notifier;
     std::string m_shownProject;               // чьи служебные файлы сейчас в работе
     std::array<Button *, 4> m_menuButtons{};

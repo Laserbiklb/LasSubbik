@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "identity.h"
 #include "secret.h"
 #include <QDir>
 #include <QFile>
@@ -9,7 +10,7 @@
 
 QString Settings::defaultFolder() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation).isEmpty()
-        ? QDir::homePath() : qEnvironmentVariable("APPDATA") + QStringLiteral("/LasSubbik 2");
+        ? QDir::homePath() : qEnvironmentVariable("APPDATA") + QStringLiteral("/" LAS_NAME);
 }
 
 QString Settings::path() const { return m_folder + QStringLiteral("/settings.json"); }

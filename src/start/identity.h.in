@@ -1,0 +1,12 @@
+#pragma once
+// Кто мы для Windows: имена папок, пакета и адрес обновлений. Пробная копия собирается с другими и свою настоящую не трогает.
+#define LAS_ID "@LAS_ID@"
+#define LAS_NAME "@LAS_NAME@"
+#ifndef LAS_VERSION
+#define LAS_VERSION "@PROJECT_VERSION@"
+#endif
+#define LAS_UPDATE_BASE "@LAS_UPDATE_BASE@"
+#define LAS_UPDATE_KEY "@LAS_UPDATE_KEY@"
+#define LAS_WIDE2(x) L##x
+#define LAS_WIDE(x) LAS_WIDE2(x)
+#define LAS_AUMID L"Laserbik." LAS_WIDE(LAS_ID)

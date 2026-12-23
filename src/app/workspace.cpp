@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "identity.h"
 #include "log.h"
 #include "options.h"
 #include <QElapsedTimer>
@@ -30,7 +31,7 @@ QString reasonText(Error e, const QString &path) {
 }
 
 QString Workspace::defaultData() {
-    return QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")) + QStringLiteral("/LasSubbik 2 Data");
+    return QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")) + QStringLiteral("/" LAS_NAME " Data");
 }
 
 Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, const QString &data)
@@ -178,6 +179,7 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
     if (m_session->saving()) return whenIdle([this, then = std::move(then), how] { leave(then, how); });
     auto go = [this, then = std::move(then)] {
         remember();
+        m_lastFile = m_session->file();
         m_session->close();
         if (m_trouble) m_messages.close(std::exchange(m_trouble, 0));
         if (m_restored) m_messages.close(std::exchange(m_restored, 0));
@@ -291,6 +293,7 @@ void Workspace::resume(const QString &id, const QString &path) {
         o->path = QDir::fromNativeSeparators(path);
         o->file = fp(path);
         o->resume = true;
+        if (onRisk) onRisk();
         return openRead(o);
     }
     // Проект ещё не сохраняли: он только в файле восстановления. Правок не было — остаётся стартовый экран
@@ -352,8 +355,13 @@ void Workspace::refreshStart() {
     });
 }
 
+void Workspace::restore(const core::Pending &p) {
+    leave([this, p] { m_pending = {p}; restore(0); });
+}
+
 void Workspace::restore(int i) {
     if (m_busy || i < 0 || i >= int(m_pending.size())) return;
+    if (onRisk) onRisk();
     m_busy = true;
     auto r = std::make_shared<core::Recovered>();
     const core::Pending p = m_pending[std::size_t(i)];

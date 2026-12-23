@@ -221,7 +221,7 @@ static void menus(MainWindow &w) {
         for (const Command &d : w.commands().all())
             for (const core::Key &k : d.keys) CHECK(&d == &c || !c.keys.contains(k));  // одна клавиша — одно действие
     }
-    CHECK(ready == 20);
+    CHECK(ready == 23);
     key(w.hwnd(), VK_F10);
     CHECK(w.openedMenu() && w.openedMenu()->isVisible());
     if (w.openedMenu()) {
@@ -986,23 +986,26 @@ int reportsPart(int argc, char **argv);       // report_window_tests.cpp
 
 int tasksPart(int argc, char **argv);         // task_window_tests.cpp
 int settingsPart(int argc, char **argv);      // settings_window_tests.cpp
+int updatesPart(int argc, char **argv);       // update_window_tests.cpp
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--tasks")) return tasksPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--settings")) return settingsPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--updates")) return updatesPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
     if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
-    // Свой рабочий стол: окна настоящие, но на экране их не видно. Пять частей идут одновременно, каждая на своём.
+    // Свой рабочий стол: окна настоящие, но на экране их не видно. Шесть частей идут одновременно, каждая на своём.
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--tasks", "--settings"};
-    HANDLE run[5]{};
-    HDESK desks[5]{};
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--tasks", "--settings", "--updates"};
+    constexpr int kParts = 6;
+    HANDLE run[kParts]{};
+    HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     const QByteArray only = qgetenv("LAS_PART");
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < kParts; ++i) {
         if (!only.isEmpty() && only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);
@@ -1023,8 +1026,8 @@ int main(int argc, char **argv) {
     }
     int bad = 0;
     std::fflush(stdout);
-    WaitForMultipleObjects(5, run, TRUE, 90000);
-    for (int i = 0; i < 5; ++i) {
+    WaitForMultipleObjects(kParts, run, TRUE, 90000);
+    for (int i = 0; i < kParts; ++i) {
         DWORD code = 1;
         if (!desks[i]) continue;              // эту часть не просили
         if (WaitForSingleObject(run[i], 0) != WAIT_OBJECT_0) { std::printf("[НЕТ] проверка зависла: %s\n", parts[i]); TerminateProcess(run[i], 1); }

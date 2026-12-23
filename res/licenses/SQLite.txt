@@ -1,0 +1,2 @@
+SQLite отдан в общественное достояние: https://sqlite.org/copyright.html
+SQLite is in the public domain.
