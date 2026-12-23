@@ -316,7 +316,7 @@ static void missing(engine::Engine &engine, const QString &dir) {
         CHECK(until([&] { return saved; }));
         w.close();                                         // к списку проектов
         CHECK(until([&] { return !w.editing(); }) && w.player().empty() && w.timeline()->strip()->timeText() == "00:00.000");
-        QFile::remove(dir + "/пропажа.mp4");
+        CHECK(until([&] { return QFile::remove(dir + "/пропажа.mp4"); }, 3000));   // закрытый проект файлы не держит
         w.workspace().open(file);
         CHECK(until([&] { return w.editing(); }));
         CHECK(w.player().cursor() == core::kFlicks * 2);   // где остановились

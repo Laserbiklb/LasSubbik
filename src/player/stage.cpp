@@ -9,9 +9,10 @@ using core::kFlicks;
 namespace { constexpr std::size_t kOpen = 6; }             // открытых файлов, не больше
 
 Stage::~Stage() {
-    m_open.clear();
     m_cleaner.request_stop();
     m_trashWake.notify_all();
+    m_cleaner.join();
+    m_open.clear();
 }
 
 void Stage::clean(std::stop_token stop) {
@@ -19,9 +20,11 @@ void Stage::clean(std::stop_token stop) {
         std::vector<std::unique_ptr<Feed>> old;
         {
             std::unique_lock g(m_trashLock);
-            if (!m_trashWake.wait(g, stop, [&] { return !m_trash.empty(); })) return;
+            if (!m_trashWake.wait(g, stop, [&] { return !m_trash.empty() || m_forget; })) return;
             old.swap(m_trash);
         }
+        old.clear();
+        if (m_forget) { std::lock_guard g(m_painting); drop(); }   // кто первый: рисование или мы
     }
 }
 
@@ -31,14 +34,28 @@ void Stage::close(Open &o) {
     m_trashWake.notify_all();
 }
 
-void Stage::setProject(core::Project p) { std::lock_guard g(m_lock); m_project = std::move(p); ++m_version; }
-void Stage::show(std::int64_t t, bool moving) { std::lock_guard g(m_lock); m_time = t; m_moving = moving; m_now = {}; }
-void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
-void Stage::run(std::function<std::int64_t()> now) { std::lock_guard g(m_lock); m_now = std::move(now); }
-
-void Stage::lost() {
+void Stage::closeAll() {
     for (auto &x : m_open) close(x.second);
     m_open.clear();
+    m_layersAt = -1;
+    m_drawn.clear();
+    m_drawn.emplace_back();                                // холст устарел
+}
+
+void Stage::forget() {
+    { std::lock_guard g(m_trashLock); m_forget = true; }
+    m_trashWake.notify_all();
+}
+
+void Stage::setProject(core::Project p) { std::lock_guard g(m_lock); m_project = std::move(p); ++m_version; }
+void Stage::show(std::int64_t t, bool moving) { std::lock_guard g(m_lock); m_time = t; m_moving = moving; m_now = {}; }
+void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
+void Stage::run(std::function<std::int64_t()> now) { std::lock_guard g(m_lock); m_now = std::move(now); }
+
+void Stage::lost() { std::lock_guard g(m_painting); reset(); }
+
+void Stage::reset() {
+    closeAll();
     m_canvas = {};
     m_pictures.reset();
     m_composer.reset();
@@ -113,8 +130,10 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
 }
 
 void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
+    std::lock_guard painting(m_painting);
+    drop();
     if (m_device != device) {
-        lost();
+        reset();
         m_device = device;
         m_composer.emplace(device, context);
         m_pictures.emplace(device, context);

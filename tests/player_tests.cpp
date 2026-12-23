@@ -223,6 +223,26 @@ static void bad() {
     s.setProject(p);
     s.show(0);
     CHECK(until([&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); return s.stats().exact; }) && number(s) == 0);
+    // Проект закрыли, а просмотр скрыт и больше не рисуется: файл отпущен. Вернулись к проекту — о пропаже скажут снова
+    fs::copy_file(dir / "c.mkv", dir / "свой.mkv");
+    m.path = core::toUtf8(dir / "свой.mkv");
+    p.put(m);
+    int lost = 0;
+    s.setHooks({}, [&](const core::Id &, bool missing) { lost += missing; });
+    const auto draw = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); };
+    s.setProject(p);
+    s.forget();
+    CHECK(until([&] { draw(); return s.stats().exact; }));
+    std::error_code ec;
+    CHECK(!fs::remove(dir / "свой.mkv", ec));                 // пока открыт — занят
+    for (int i = 1; i <= 2; ++i) {
+        s.setProject({});
+        s.forget();
+        CHECK(until([&] { return fs::remove(dir / "свой.mkv", ec) || !fs::exists(dir / "свой.mkv", ec); }));
+        s.setProject(p);
+        s.forget();
+        CHECK(until([&] { draw(); return lost == i; }));
+    }
     // Указатель хранится в кэше и сбрасывается, когда файл поменялся
     player::Indexes one(dir / "cache2"), two(dir / "cache2");
     const auto a = one.get(dir / "c.mkv");

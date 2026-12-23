@@ -5,6 +5,7 @@
 #include "feed.h"
 #include "picture.h"
 #include "sequence.h"
+#include <atomic>
 #include <optional>
 
 namespace player {
@@ -18,6 +19,8 @@ public:
 
     // Из окна
     void setProject(core::Project p);
+    // Открыт другой проект: прежние файлы отпустить сразу, даже если просмотр скрыт и не рисуется
+    void forget();
     // На паузе — этот кадр. moving — место быстро едет: показываются и кадры рядом, какие успели
     void show(std::int64_t time, bool moving = false);
     void run(std::function<std::int64_t()> now);           // идёт воспроизведение: место на таймлайне в этот миг
@@ -53,6 +56,9 @@ private:
     Bad m_onBad;
     Open &open(const core::Layer &l);
     void close(Open &o);
+    void reset();                                          // под m_painting
+    void closeAll();                                       // под m_painting
+    void drop() { if (m_forget.exchange(false)) { closeAll(); m_bad.clear(); } }
 
     Indexes m_indexes;
     mutable std::mutex m_lock;                             // задания окна
@@ -63,7 +69,10 @@ private:
     std::function<std::int64_t()> m_now;
     Stats m_stats;
 
-    // Только для потока видеокарты
+    std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт
+    std::atomic<bool> m_forget{false};
+
+    // Только для потока видеокарты и того, кто взял m_painting
     ID3D11Device *m_device = nullptr;
     std::optional<engine::Composer> m_composer;
     std::optional<media::Pictures> m_pictures;

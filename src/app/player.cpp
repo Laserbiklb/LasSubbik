@@ -60,6 +60,7 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     const bool resized = now.frameW != size->width || now.frameH != size->height;
     if (resized) m_zoom = {};
     m_stage->setProject(p);
+    if (other) m_stage->forget();                      // после нового проекта: иначе прежний успел бы открыться снова
     m_transport->setProject(p);
     if (m_playing && empty()) stop();
     if (!m_playing) place(m_cursor);
