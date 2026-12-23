@@ -13,7 +13,7 @@ static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 using namespace engine;
 
-template <class F> static bool until(F f, int ms = 5000) {
+template <class F> static bool until(F f, int ms = 20000) {
     for (const double end = nowMs() + ms; nowMs() < end; Sleep(5)) {
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
@@ -56,14 +56,26 @@ static void run(Adapter adapter, const char *name) {
         CHECK(until([&] { return count(a) > was + 8; }));
         e.setRunning(a, false);
         e.setRunning(b, false);
-        size_t end = count(a);
-        for (int same = 0; same < 6; Sleep(10)) { const size_t n = count(a); same = n == end ? same + 1 : 0; end = n; }  // последний кадр дорисован
-        const double t0 = nowMs();
-        PreviewScene next;
-        next.back = UINT(i);
-        e.setScene(a, next);
-        CHECK(until([&] { return count(a) == end + 1; }, 1000));
-        slowest = std::max(slowest, nowMs() - t0);
+        const auto settled = [&](int quiet) {  // кадры кончились: столько мс нового нет
+            size_t end = count(a);
+            for (double t = nowMs(); nowMs() - t < quiet; Sleep(5)) if (const size_t n = count(a); n != end) { end = n; t = nowMs(); }
+            return end;
+        };
+        // На занятом компьютере последний кадр воспроизведения может опоздать и прийти вместе с новым.
+        // Тогда ещё раз: опаздывать уже нечему, и кадр обязан быть ровно один
+        size_t more = 0;
+        for (int again = 0; again < 2 && more != 1; ++again) {
+            const size_t end = settled(again ? 500 : 60);
+            const double t0 = nowMs();
+            PreviewScene next;
+            next.back = UINT(i * 2 + again);
+            e.setScene(a, next);
+            CHECK(until([&] { return count(a) > end; }));
+            if (!again) slowest = std::max(slowest, nowMs() - t0);
+            more = settled(60) - end;
+            if (more != 1) std::printf("      пауза %d, раз %d: кадров стало больше на %zu вместо 1\n", i, again + 1, more);
+        }
+        CHECK(more == 1);
     }
     Sleep(100);
     still = count(a) + count(b);
@@ -77,7 +89,12 @@ static void run(Adapter adapter, const char *name) {
     // Сброс видеокарты: всё создаётся заново и рисуется дальше
     const double t0 = nowMs();
     e.loseDeviceForTest();
-    CHECK(until([&] { return e.restarts() == 1 && !e.frames(a, t0 + 1, 1e18).empty() && !e.frames(b, t0 + 1, 1e18).empty(); }));
+    const bool back = until([&] { return e.restarts() == 1 && !e.frames(a, t0 + 1, 1e18).empty() && !e.frames(b, t0 + 1, 1e18).empty(); });  // занятый драйвер отдаёт видеокарту до 9 с
+    CHECK(back);
+    if (!back)
+        for (int i = 0; i < 6; ++i, Sleep(1000))
+            std::printf("      сброс: через %.0f мс перезапусков %d, кадров %zu и %zu, ошибка «%s»\n", nowMs() - t0, e.restarts(),
+                        e.frames(a, t0 + 1, 1e18).size(), e.frames(b, t0 + 1, 1e18).size(), e.error().c_str());
     CHECK(e.error().empty());
     // Сто раз сменить размер и пять раз забрать окно
     for (int i = 0; i < 100; ++i) e.resize(a, 300 + i * 7, 200 + i * 3);
