@@ -28,6 +28,8 @@ Key parseKey(const std::string &text) {
     else if (s.size() >= 2 && s.size() <= 3 && s[0] == 'F' && std::all_of(s.begin() + 1, s.end(), [](char c) { return c >= '0' && c <= '9'; })) {
         const int n = std::stoi(s.substr(1));
         if (n >= 1 && n <= 24) k.vk = 0x70 + n - 1;
+    } else if (s.size() >= 3 && s.size() <= 5 && s.starts_with("VK") && std::all_of(s.begin() + 2, s.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        if (const int n = std::stoi(s.substr(2)); n > 0 && n < 255) k.vk = n;
     } else
         for (const Name &n : kNames) if (s == n.text) k.vk = n.vk;
     return k.vk ? k : Key{};
@@ -41,7 +43,8 @@ std::string keyText(const Key &k) {
     if ((k.vk >= 'A' && k.vk <= 'Z') || (k.vk >= '0' && k.vk <= '9')) return s + char(k.vk);
     if (k.vk >= 0x70 && k.vk <= 0x87) return s + "F" + std::to_string(k.vk - 0x70 + 1);
     for (const Name &n : kNames) if (k.vk == n.vk) return s + n.text;
-    return {};
+    // Ж, Ö, скобки: буква зависит от раскладки, а код клавиши — нет
+    return k.vk > 0 && k.vk < 255 ? s + "VK" + std::to_string(k.vk) : std::string();
 }
 
 bool keyBelongsToField(const Key &k, Focus f) {

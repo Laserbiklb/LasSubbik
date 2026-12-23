@@ -23,11 +23,6 @@ constexpr int kW = 480, kPad = 20, kInner = kW - 2 * kPad, kRow = 24;
 constexpr QRgb kDialogButton = 0xff3d3d3d, kSoftText = 0xffd2d2d2, kHint = 0xff8e8e8e;
 core::fs::path fp(const QString &s) { return core::fs::path(QDir::toNativeSeparators(s).toStdWString()); }
 
-class GrayViewport : public QWidget {         // буквы без цветной каймы, как везде
-protected:
-    void initPainter(QPainter *p) const override { QWidget::initPainter(p); p->setOpacity(kGrayText); }
-};
-
 class FileRow : public Control {
 public:
     FileRow(const QString &name, const QString &size, QWidget *parent) : Control(parent), m_size(size) { setText(name); setCursor(Qt::PointingHandCursor); }

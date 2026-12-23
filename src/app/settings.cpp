@@ -1,9 +1,11 @@
 #include "settings.h"
+#include "secret.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
 QString Settings::defaultFolder() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation).isEmpty()
@@ -11,43 +13,88 @@ QString Settings::defaultFolder() {
 }
 
 QString Settings::path() const { return m_folder + QStringLiteral("/settings.json"); }
+QString Settings::copyPath() const { return m_folder + QStringLiteral("/settings.copy.json"); }
+
+bool Settings::read(const QString &file, QJsonObject &out, bool &exists) const {
+    QFile f(file);
+    exists = f.exists();
+    if (!exists) return false;
+    // Файл на миг бывает занят антивирусом: сдаться сразу — значит потерять настройки
+    for (int i = 0; i < 10 && !f.open(QIODevice::ReadOnly); ++i) QThread::msleep(30);
+    if (!f.isOpen()) { qWarning("Файл настроек занят: %s", qPrintable(f.errorString())); return false; }
+    QJsonParseError e{};
+    const auto d = QJsonDocument::fromJson(f.readAll(), &e);
+    if (!d.isObject()) { qWarning("Файл настроек испорчен: %s", qPrintable(e.errorString())); return false; }
+    out = d.object();
+    return true;
+}
 
 Settings::Settings(const QString &folder) : m_folder(folder) {
-    QFile f(path());
-    if (f.open(QIODevice::ReadOnly)) {
-        QJsonParseError e{};
-        const auto d = QJsonDocument::fromJson(f.readAll(), &e);
-        f.close();
-        if (d.isObject()) m_data = d.object();
-        else {
-            // Файл испорчен: откладываем его в сторону и начинаем с обычных настроек
-            qWarning("Файл настроек испорчен: %s", qPrintable(e.errorString()));
-            QFile::remove(path() + QStringLiteral(".bad"));
-            QFile::rename(path(), path() + QStringLiteral(".bad"));
-        }
+    bool exists = false, copy = false;
+    if (read(path(), m_data, exists)) m_start = Read;
+    else if (exists) {
+        // Испорченный остаётся рядом для разбора
+        QFile::remove(path() + QStringLiteral(".bad"));
+        QFile::rename(path(), path() + QStringLiteral(".bad"));
+        m_start = read(copyPath(), m_data, copy) ? FromCopy : Broken;
+        m_dirty = m_start == FromCopy;
     }
     m_timer.setSingleShot(true);
     m_timer.setInterval(500);
     connect(&m_timer, &QTimer::timeout, this, [this] { save(); });
+    if (m_dirty) save();
 }
 
 Settings::~Settings() { save(); }
 
-void Settings::set(const QString &key, const QJsonValue &v) {
-    if (m_data.value(key) == v) return;
-    m_data.insert(key, v);
+void Settings::touch(const QString &key) {
     m_dirty = true;
     m_timer.start();
+    emit changed(key);
+}
+
+void Settings::set(const QString &key, const QJsonValue &v) {
+    if (m_data.contains(key) && m_data.value(key) == v) return;
+    m_data.insert(key, v);
+    touch(key);
+}
+
+void Settings::remove(const QString &key) {
+    if (!m_data.contains(key)) return;
+    m_data.remove(key);
+    touch(key);
 }
 
 bool Settings::save() {
     m_timer.stop();
     if (!m_dirty) return true;
     QDir().mkpath(m_folder);
-    QSaveFile f(path());  // сначала рядом, потом замена: сбой не испортит прежний файл
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(QJsonDocument(m_data).toJson());
-    if (!f.commit()) return false;
+    const QByteArray data = QJsonDocument(m_data).toJson();
+    const auto write = [&](const QString &p) {
+        QSaveFile f(p);  // сначала рядом, потом замена: сбой не испортит прежний файл
+        return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit();
+    };
+    if (!write(path())) return false;
     m_dirty = false;
+    write(copyPath());
+    return true;
+}
+
+QString Settings::secret(const QString &service) const {
+    std::string plain;
+    const auto sealed = m_data.value(QLatin1String(core::kSecretsField)).toObject().value(service).toString().toStdString();
+    return core::openSecret(sealed, plain) ? QString::fromStdString(plain) : QString();
+}
+
+bool Settings::setSecret(const QString &service, const QString &key) {
+    if (secret(service) == key) return true;
+    QJsonObject all = m_data.value(QLatin1String(core::kSecretsField)).toObject();
+    if (key.isEmpty()) all.remove(service);
+    else {
+        const std::string sealed = core::sealSecret(key.toStdString());
+        if (sealed.empty()) return false;
+        all.insert(service, QString::fromStdString(sealed));
+    }
+    set(QLatin1String(core::kSecretsField), all);
     return true;
 }

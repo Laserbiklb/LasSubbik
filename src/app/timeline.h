@@ -11,14 +11,21 @@ public:
     void setTab(Tab t);  // «Ставить ключи при каждой правке» — только в «Чистке кадра» и «Профи»
     QRect gripPlace() const;  // где появляется полоска отрыва: между инструментами и временем
     Button *fullButton() const { return m_full; }
+    void setFrames(bool on);                  // время кадрами
+    QString timeText() const { return m_time->text(); }
+    QRect counter() const { return m_time->geometry(); }
+    std::function<void()> onCounter;          // правая кнопка по счётчику
+    void updateKeys(Commands &commands);
 
 protected:
     void resizeEvent(QResizeEvent *) override { arrange(); }
     void paintEvent(QPaintEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     void arrange();
     QList<Button *> m_tools;
+    QList<QPair<Button *, QString>> m_withKey;
     Button *m_keys, *m_prev, *m_play, *m_next, *m_full;
     Label *m_time, *m_length;
     ComboBox *m_zoom, *m_speed;

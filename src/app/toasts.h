@@ -20,6 +20,8 @@ public:
     void openBell(QWidget *button);
     QWidget *bellWindow() const { return m_bell; }
     void place();
+    enum class Spot { BottomRight, BottomLeft, TopRight, TopLeft, Center };
+    void setSpot(Spot s) { m_spot = s; place(); }
 
 signals:
     void changed();
@@ -35,6 +37,7 @@ private:
     int m_nextAction = 1;
     QList<class Toast *> m_toasts;
     QPointer<Popup> m_bell;
+    Spot m_spot = Spot::BottomRight;
     QTimer m_timer;
 };
 

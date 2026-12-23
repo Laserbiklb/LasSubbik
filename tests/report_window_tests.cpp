@@ -199,9 +199,8 @@ static void helpReport(MainWindow &w, Receiver &net, const QString &root) {
     CHECK(w.reports().waiting().size() == 1 && net.got == 1);
     CHECK(until([&] { return w.messages().center().visible().size() > 0; }));
     net.cut = false;
-    int sent = -1;
-    w.reports().flush([&](int n) { sent = n; });
-    CHECK(until([&] { return sent == 1; }) && w.reports().waiting().isEmpty() && net.body.contains("второй"));
+    // Через 3 секунды после запуска программа шлёт и сама: кто бы ни отправил, отчёт уходит один раз
+    CHECK(until([&] { w.reports().flush({}); return w.reports().waiting().isEmpty(); }) && net.got == 2 && net.body.contains("второй"));
 
     // Посредник не принял: причина и «Сохранить в файл…»
     net.code = 429;
@@ -281,10 +280,10 @@ static void slow(App &a) {
 }
 
 static void help(MainWindow &w) {
-    CHECK(w.commands().trigger("settings") && w.settingsWindow()->models() && w.settingsWindow()->models()->isVisible());  // «Файл → Настройки…»
+    CHECK(w.commands().trigger("settings") && w.settingsWindow()->general() && w.settingsWindow()->general()->isVisible());  // «Файл → Настройки…»
     w.settingsWindow()->close();
     QTest::qWait(50);
-    w.openSettings();
+    w.openSettings(SettingsWindow::Frame);
     SettingsWindow *s = w.settingsWindow();
     QTest::mouseClick(s->helpRow(), Qt::LeftButton);
     CHECK(s->help()->isVisible() && !s->sizeBox()->isVisible());

@@ -23,14 +23,14 @@ target_include_directories(las_sqlite PUBLIC third_party/sqlite)
 target_compile_definitions(las_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
 find_package(Threads REQUIRED)
 
-add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp
+add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp src/core/hotkeys.cpp src/core/secret.cpp
     src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
-    target_link_libraries(las_core PRIVATE bcrypt)
+    target_link_libraries(las_core PRIVATE bcrypt crypt32)
 endif()
 las_options(las_core)
 add_executable(core_tests tests/core_tests.cpp)
@@ -120,6 +120,11 @@ qt_add_library(las_app STATIC
     src/app/library.cpp src/app/library.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h
+    src/app/options.cpp src/app/options.h
+    src/app/audiodevices.cpp src/app/audiodevices.h
+    src/app/settingspages.cpp src/app/settingspages.h
+    src/app/keyspage.cpp src/app/keyspage.h
+    src/app/settingsfile.cpp src/app/settingsfile.h
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard)
@@ -152,7 +157,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp src/app/app.manifest)
 target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32)
 las_options(window_tests)
 add_dependencies(window_tests LasSubbik2)

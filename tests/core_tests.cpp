@@ -1,5 +1,6 @@
 // Проверка общей части: без окна, Qt и Windows. Собирается и в облаке.
-#include "keys.h"
+#include "hotkeys.h"
+#include "secret.h"
 #include "layout.h"
 #include "messages.h"
 #include "timecode.h"
@@ -125,7 +126,69 @@ static void keys() {
     CHECK(field("Space", Focus::Control) && field("Enter", Focus::Control) && !field("V", Focus::Control) && !field("Ctrl+Z", Focus::Control));
 }
 
+static void hotkeys() {
+    // Любая клавиша переживает запись: буквы без латинского знака — по коду
+    for (int vk = 1; vk < 255; ++vk) for (int m = 0; m < 8; ++m) { const Key k{vk, (m & 1) != 0, (m & 2) != 0, (m & 4) != 0}; CHECK(parseKey(keyText(k)) == k); }
+    CHECK(plainVk(0x65) == '5' && plainVk(0x6B) == 0xBB && plainVk(0x6D) == 0xBD && plainVk(0x6A) == 0x6A && plainVk('V') == 'V');
+    auto key = [](const char *t) { return parseKey(t); };
+    for (const char *t : {"Esc", "Ctrl+Esc", "Ctrl+Shift+Esc", "Tab", "Shift+Tab", "Alt+Tab", "F2", "F10", "Alt+F4", "Alt+←", "Alt+Shift+↑", "Alt+Space"}) CHECK(!keyAllowed(key(t)));
+    for (int vk : {0x10, 0x11, 0x12, 0x5B, 0x5C, 0x14, 0xA3, 0}) CHECK(!keyAllowed({vk, true}));
+    for (const char *t : {"V", "Ctrl+A", "Ctrl+Z", "Ctrl+Shift+X", "F1", "F11", "Space", "Enter", "Delete", "Ctrl+F2", "Ctrl+←", "Alt+G", "VK186"}) CHECK(keyAllowed(key(t)));
+
+    const auto make = [&] {
+        KeyMap m;
+        m.add("split", {key("Ctrl+B")});
+        m.add("delete", {key("Delete"), key("Backspace")});
+        m.add("cursor", {key("V")});
+        m.add("mute", {});
+        return m;
+    };
+    KeyMap m = make();
+    CHECK(!m.anyChanged() && m.saved().empty() && m.owner(key("Ctrl+B")) == "split" && m.owner(key("Q")).empty());
+    // Занятая клавиша переходит, у прежней команды убирается
+    CHECK(m.assign("mute", 0, key("Ctrl+B")) == "split" && m.keys("split").empty() && m.owner(key("Ctrl+B")) == "mute" && m.changed("split") && m.changed("mute"));
+    CHECK(m.assign("mute", 1, key("F2")).empty() && m.keys("mute").size() == 1);       // запрещённая
+    CHECK(m.assign("mute", 1, key("Ctrl+B")).empty() && m.keys("mute").size() == 1);   // уже есть
+    CHECK(m.assign("cursor", 1, key("Q")).empty() && m.keys("cursor").size() == 2);
+    CHECK(m.assign("cursor", 0, key("Q")).empty() && m.keys("cursor")[0] == key("Q") && m.keys("cursor")[1] == key("V"));
+    const KeyMap::Saved s = m.saved();
+    CHECK(s.size() == 3 && s.at("split").empty() && s.at("mute") == std::vector<std::string>{"Ctrl+B"});
+    KeyMap n = make();
+    n.load(s);
+    for (const char *id : {"split", "delete", "cursor", "mute"}) CHECK(n.keys(id) == m.keys(id));
+    // Вернуть одну: своя клавиша забирается обратно
+    const auto from = n.reset("split");
+    CHECK(from.size() == 1 && from[0].second == "mute" && n.keys("split").size() == 1 && n.keys("mute").empty() && !n.changed("mute"));
+    n.clear("delete", 0);
+    CHECK(n.keys("delete") == std::vector<Key>{key("Backspace")});
+    n.resetAll();
+    CHECK(!n.anyChanged() && n.keys("delete").size() == 2);
+    // Новая версия: у новой команды обычная клавиша занята человеком — остаётся у него
+    KeyMap later = make();
+    later.add("new", {key("Q"), key("F7")});
+    later.load(s);
+    CHECK(later.owner(key("Q")) == "cursor" && later.keys("new") == std::vector<Key>{key("F7")});
+    // Чужой или испорченный файл: незнакомое, запрещённое и повторы пропускаются
+    KeyMap odd = make();
+    odd.load({{"nobody", {"Q"}}, {"split", {"F10", "Ы", "", "W", "W", "E", "R"}}, {"cursor", {"W"}}});
+    CHECK(odd.keys("split") == (std::vector<Key>{key("W"), key("E")}) && odd.keys("cursor").empty() && odd.keys("delete").size() == 2);
+}
+
+static void secrets() {
+    std::string s;
+    CHECK(!openSecret("", s) && !openSecret("не base64", s) && !openSecret("AAAA", s) && sealSecret("").empty());
+#ifdef _WIN32
+    const std::string key = "gsk_Пример-1234567890", a = sealSecret(key);
+    CHECK(a.size() > 100 && a.find("gsk") == std::string::npos && openSecret(a, s) && s == key);
+    std::string bad = a;
+    bad[a.size() / 2] = bad[a.size() / 2] == 'A' ? 'B' : 'A';
+    CHECK(!openSecret(bad, s) && s.empty());
+#endif
+}
+
 int main() {
+    hotkeys();
+    secrets();
     time();
     window();
     messages();

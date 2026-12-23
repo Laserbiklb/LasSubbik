@@ -1,5 +1,6 @@
 #include "timeline.h"
 #include "timecode.h"
+#include <QContextMenuEvent>
 #include <QEvent>
 
 using namespace theme;
@@ -15,6 +16,7 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
         if (c && c->run) {
             b->setToolTip(name);
             Tooltips::setKey(b, commands.key(cmd));
+            m_withKey << qMakePair(b, cmd);
             connect(b, &QAbstractButton::clicked, this, [&commands, cmd] { commands.trigger(cmd); });
         } else {
             b->setNotReady();
@@ -47,6 +49,18 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_zoom->setNotReady();
     m_speed->setNotReady();
     m_volume->setNotReady();
+}
+
+void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
+
+void ToolStrip::setFrames(bool on) {
+    const QString zero = on ? QStringLiteral("0") : QString::fromStdString(core::formatTime(0));
+    m_time->setText(zero);
+    m_length->setText(zero);
+}
+
+void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
+    if (e->reason() == QContextMenuEvent::Mouse && onCounter && (m_time->geometry().contains(e->pos()) || (m_length->isVisible() && m_length->geometry().contains(e->pos())))) onCounter();
 }
 
 void ToolStrip::setTab(Tab t) {

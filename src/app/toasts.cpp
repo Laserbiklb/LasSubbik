@@ -1,4 +1,6 @@
 #include "toasts.h"
+#include "layout.h"
+#include <QApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -179,6 +181,8 @@ Messages::Messages(QWidget *window) : QObject(window), m_window(window) {
     m_timer.setSingleShot(true);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, [this] { m_center.tick(ticks()); sync(); });
+    // Окно «Настройки» встало вперёд — сообщения остаются поверх него; под вопросом они и должны быть
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *w) { if (w && !QGuiApplication::modalWindow()) for (Toast *t : m_toasts) t->raise(); });
 }
 
 Messages::~Messages() { qDeleteAll(m_toasts); }
@@ -227,14 +231,17 @@ void Messages::sync() {
 }
 
 void Messages::place() {
-    // Справа внизу: 16 от края, 36 от низа, новые ниже, между ними 10
-    const QPoint corner = m_window->mapToGlobal(QPoint(m_window->width() - 16, m_window->height() - 36));
-    int y = corner.y();
-    for (int i = int(m_toasts.size()) - 1; i >= 0; --i) {
-        const QSize s = m_toasts[i]->body().size();
-        y -= s.height();
-        m_toasts[i]->placeBody({corner.x() - s.width(), y});
-        y -= 10;
+    // У края: 16 сбоку, 36 от низа, вверху — под строкой меню; новые ниже, между ними 10
+    const QPoint o = m_window->mapToGlobal(QPoint());
+    const int w = m_window->width(), h = m_window->height();
+    int all = -10;
+    for (const Toast *t : m_toasts) all += t->body().height() + 10;
+    const bool top = m_spot == Spot::TopRight || m_spot == Spot::TopLeft, left = m_spot == Spot::BottomLeft || m_spot == Spot::TopLeft;
+    int y = top ? core::kTop + 16 : m_spot == Spot::Center ? qMax(core::kTop + 16, (h - all) / 2) : h - 36 - all;
+    for (Toast *t : m_toasts) {
+        const QSize s = t->body().size();
+        t->placeBody(o + QPoint(m_spot == Spot::Center ? (w - s.width()) / 2 : left ? 16 : w - 16 - s.width(), y));
+        y += s.height() + 10;
     }
 }
 

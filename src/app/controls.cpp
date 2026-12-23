@@ -619,15 +619,22 @@ void Label::paintEvent(QPaintEvent *) {
     QPainter p(this);
     if (!isEnabled()) p.setOpacity(kDisabled);
     if (m_wrap <= 0) return theme::text(p, rect(), m_align, m_text, m_font, QColor(m_color), m_elide);
+    drawWrapped(p, {}, width());
+}
+
+void Label::drawWrapped(QPainter &p, const QPointF &at, int width) const {
     QTextLayout l;
-    layoutText(l, width());
+    layoutText(l, width);
+    p.save();
     p.setOpacity(p.opacity() * kGrayText);
     p.setPen(QColor(m_color));
-    const qreal k = fontScale(m_font), dpr = devicePixelRatioF() * k;
+    const qreal k = fontScale(m_font), dpr = p.device()->devicePixelRatioF() * k;
+    p.translate(at);
     p.scale(k, k);
     for (int i = 0; i < l.lineCount(); ++i) {
         QTextLine t = l.lineAt(i);
         const qreal base = t.y() + t.ascent();
         t.draw(&p, {0, std::round(base * dpr) / dpr - base});
     }
+    p.restore();
 }

@@ -2,6 +2,8 @@
 // сразу складывает копию для отчёта и открывает окно. Окна рисует сама программа в отдельном запуске.
 #include "block.h"
 #include "crash.h"
+#include "json.h"
+#include "secret.h"
 #include "handler/handler_main.h"
 #include "minidump/minidump_file_writer.h"
 #include "snapshot/win/process_snapshot_win.h"
@@ -19,13 +21,19 @@ namespace {
 std::wstring g_block;
 fs::path g_dumps;
 
-std::vector<std::string> secrets() {
+std::vector<std::string> secrets(const fs::path &settings) {
     // Дамп хранит переменные среды программы, а в них бывают чужие ключи. У сторожа они те же
     std::vector<std::string> r;
     wchar_t *all = GetEnvironmentStringsW();
     for (const wchar_t *p = all; p && *p; p += std::wcslen(p) + 1)
         if (const wchar_t *eq = std::wcschr(p + 1, L'='); eq && eq[1]) r.push_back(core::toUtf8(fs::path(eq + 1)));
     FreeEnvironmentStringsW(all);
+    // Ключи сервисов: в памяти программы они бывают открытым текстом
+    std::string text, key;
+    core::Json j;
+    if (core::readFile(settings, text) == core::Error::None && core::Json::parse(text, j) && j[core::kSecretsField].isObject())
+        for (const auto &[name, v] : j[core::kSecretsField].object())
+            if (v.isString() && core::openSecret(v.toString(), key)) r.push_back(key);
     // Длинные вперёд: короткое бывает частью длинного
     std::sort(r.begin(), r.end(), [](const auto &a, const auto &b) { return a.size() > b.size(); });
     return r;
@@ -84,7 +92,7 @@ fs::path collect(const GuardBlock *b, const char *kind, DWORD code, const fs::pa
         l.foreign(core::LogLevel::Error, "guard", s);
     }
     const fs::path folder = core::reportsFolder(w.data) / ("case-" + std::to_string(w.time));
-    core::collectCase(folder, w, dump, secrets());
+    core::collectCase(folder, w, dump, secrets(w.settings));
     return folder;
 }
 

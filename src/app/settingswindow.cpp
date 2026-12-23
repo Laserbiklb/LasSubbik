@@ -40,7 +40,7 @@ private:
 
 int SettingsWindow::evenSide(double v) { const int n = qBound(16, int(v), 8192); return n - n % 2; }
 
-SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
+SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter, const SettingsLinks &links) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
     const QPoint o = body().topLeft();
     int y = kHeader;
     auto group = [&](const QString &t, int top) {
@@ -48,46 +48,56 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
         l->setGeometry(o.x() + 12 + 10, o.y() + y + top, kNav - 22, 16);
         y += top + 16 + 5 + 2;
     };
-    auto row = [&](const char *icon, const QString &t, bool ready = false) -> Control * {
+    auto row = [&](Section s, const char *icon, const QString &t) {
         auto *r = new NavRow(QString::fromLatin1(icon), t, this);
         r->setGeometry(o.x() + 12, o.y() + y, kNav - 12, 32);
-        if (!ready) r->setNotReady();
         y += 34;
-        return r;
+        m_row[s] = r;
     };
     group(tx("settings.program"), 2);
-    row("sliders", tx("settings.general"));
-    row("sound", tx("settings.sound"));
-    row("keyb", tx("settings.keys"));
+    row(General, "sliders", tx("settings.general"));
+    row(Sound, "sound", tx("settings.sound"));
+    row(Keys, "keyb", tx("settings.keys"));
     group(tx("settings.subs"), 16);
-    row("lang", tx("settings.translate"));
-    row("chat", tx("settings.prompts"));
-    row("dict", tx("settings.dictionary"));
+    row(Translate, "lang", tx("settings.translate"));
+    row(Prompts, "chat", tx("settings.prompts"));
+    row(Words, "dict", tx("settings.dictionary"));
     group(tx("settings.computer"), 16);
-    m_modelsRow = row("chip", tx("settings.models"), true);
-    m_diskRow = row("disk", tx("settings.disk"), true);
+    row(Models, "chip", tx("settings.models"));
+    row(Disk, "disk", tx("settings.disk"));
     group(tx("settings.project"), 16);
-    m_frameRow = row("frame", tx("settings.frame"), true);
-    m_frameRow->setChecked(true);
+    row(Frame, "frame", tx("settings.frame"));
+    m_row[Frame]->setChecked(true);
     y = kH - 14 - 32;
-    m_helpRow = row("help", tx("settings.help"), true);
+    row(Help, "help", tx("settings.help"));
     m_help = new HelpPage(this);
-    m_help->setGeometry(o.x() + kLeft, o.y() + kHeader, kW - kLeft - kRight, kH - kHeader);
-    m_help->hide();
-    connect(m_helpRow, &QAbstractButton::toggled, this, [this](bool on) { m_help->setVisible(on); arrange(); });
+    m_page[Help] = m_help;
 
     // Прокрутка идёт до правого и нижнего края окна
-    const QRect page(o.x() + kLeft, o.y() + kHeader, kW - kLeft - 1, kH - kHeader - 1);
-    connect(m_modelsRow, &QAbstractButton::toggled, this, [this, page, &library, &tasks, adapter](bool on) {
-        if (on && !m_models) { m_models = new ModelsPage(library, tasks, adapter, this); m_models->setGeometry(page); }
-        if (m_models) m_models->setVisible(on);
-        arrange();
-    });
-    connect(m_diskRow, &QAbstractButton::toggled, this, [this, page, &library](bool on) {
-        if (on && !m_disk) { m_disk = new DiskPage(library, this); m_disk->setGeometry(page); }
-        if (m_disk) m_disk->setVisible(on);
-        arrange();
-    });
+    const QRect wide(o.x() + kLeft, o.y() + kHeader, kW - kLeft - 1, kH - kHeader - 1), plain(wide.topLeft(), QSize(kW - kLeft - kRight, kH - kHeader));
+    m_help->setGeometry(plain);
+    m_help->hide();
+    const auto make = [this, &library, &tasks, adapter, links](Section s) -> QWidget * {
+        switch (s) {
+        case Models: return new ModelsPage(library, tasks, adapter, this);
+        case Disk: return new DiskPage(library, this);
+        case General: return new GeneralPage(links, this);
+        case Sound: return new SoundPage(links, this);
+        case Keys: return new KeysPage(links, this);
+        case Translate: return new TranslatePage(links, this);
+        case Prompts: return new PromptsPage(links, this);
+        case Words: return new WordsPage(links, this);
+        default: return nullptr;
+        }
+    };
+    for (int i = 0; i < kSections; ++i)
+        connect(m_row[i], &QAbstractButton::toggled, this, [this, make, wide, plain, s = Section(i)](bool on) {
+            if (on) m_section = s;
+            if (on && !m_page[s] && (m_page[s] = make(s))) m_page[s]->setGeometry(s == Prompts || s == Words ? plain : wide);
+            if (on && s == General && onGeneral) onGeneral(general());
+            if (m_page[s]) m_page[s]->setVisible(on);
+            arrange();
+        });
 
     m_file = new Label({}, 12.5, 400, kGray, this);
     m_file->setElide(true);
@@ -136,7 +146,7 @@ void SettingsWindow::refresh() {
     arrange();
 }
 
-void SettingsWindow::show(Section s) { (s == Help ? m_helpRow : s == Models ? m_modelsRow : s == Disk ? m_diskRow : m_frameRow)->setChecked(true); }
+void SettingsWindow::show(Section s) { m_row[s]->setChecked(true); }
 
 void SettingsWindow::arrange() {
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);
@@ -145,7 +155,7 @@ void SettingsWindow::arrange() {
     m_size->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 8, 170, 28);
     m_w->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 44, 75, 28);
     m_h->setGeometry(o.x() + w - 14 - 75, o.y() + 30 + 44, 75, 28);
-    const bool frame = m_frameRow->isChecked();
+    const bool frame = m_row[Frame]->isChecked();
     for (QWidget *x : std::initializer_list<QWidget *>{m_file, m_size, m_fps, m_note}) x->setVisible(frame);
     m_w->setVisible(frame && m_custom);
     m_h->setVisible(frame && m_custom);
@@ -156,7 +166,7 @@ void SettingsWindow::arrange() {
 
 void SettingsWindow::paintEvent(QPaintEvent *e) {
     Dialog::paintEvent(e);
-    if (!m_frameRow->isChecked()) return;
+    if (!m_row[Frame]->isChecked()) return;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);

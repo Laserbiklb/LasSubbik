@@ -1,5 +1,6 @@
 #include "workspace.h"
 #include "log.h"
+#include "options.h"
 #include <QElapsedTimer>
 #include <QApplication>
 #include <QDir>
@@ -35,7 +36,7 @@ QString Workspace::defaultData() {
 Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, const QString &data)
     : QObject(window), m_window(window), m_settings(settings), m_messages(messages), m_data(fp(data)) {
     QObject *here = this;
-    m_session = std::make_unique<core::Session>(m_data, app().toStdString(), qBound(10, m_settings.value(QStringLiteral("undoSteps")).toInt(1000), 100000),
+    m_session = std::make_unique<core::Session>(m_data, app().toStdString(), undoLimit(),
                                                 [here](std::function<void()> f) { QMetaObject::invokeMethod(here, std::move(f), Qt::QueuedConnection); });
     m_session->onTrouble = [this](Error e) { trouble(e); };
     pickOpen = [this] {
@@ -46,6 +47,9 @@ Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, co
         if (m_recent.size() < kRecent && !v[QStringLiteral("path")].toString().isEmpty())
             m_recent << RecentProject{v[QStringLiteral("path")].toString(), QDateTime::fromMSecsSinceEpoch(qint64(v[QStringLiteral("time")].toDouble())), false};
 }
+
+int Workspace::undoLimit() const { return qBound(10, option(m_settings, "undoSteps").toInt(), 100000); }
+void Workspace::undoLimitChanged() { if (undoLimit() > m_session->doc.limit()) m_session->doc.setLimit(undoLimit()); }
 
 Workspace::~Workspace() {
     for (std::thread &t : m_threads) t.join();
@@ -126,6 +130,7 @@ void Workspace::saveAs(std::function<void()> then) {
 
 void Workspace::write(const QString &path, std::function<void()> then) {
     remember();
+    m_session->doc.setLimit(undoLimit());     // стало меньше — лишние шаги уходят сейчас, при сохранении
     core::clearSystemError();
     QElapsedTimer t;
     t.start();

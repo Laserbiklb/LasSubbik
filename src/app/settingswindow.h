@@ -1,14 +1,17 @@
 #pragma once
-// «Настройки»: листы WinSetProject и WinSetHelp. Работают «Модели и ускорение», «Место на диске», «Размер и частота кадров» и «Помощь», остальные разделы серые.
+// «Настройки»: слева разделы, справа карточки. Всё применяется сразу. Раздел строится, когда его открыли впервые.
 #include "dialog.h"
 #include "diskpages.h"
 #include "helppage.h"
+#include "keyspage.h"
+#include "settingspages.h"
 #include "workspace.h"
 
 class SettingsWindow : public Dialog {
 public:
-    enum Section { Frame, Help, Models, Disk };
-    SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter);
+    enum Section { Frame, Help, Models, Disk, General, Sound, Keys, Translate, Prompts, Words };
+    static constexpr int kSections = 10;
+    SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter, const SettingsLinks &links);
     void refresh();
     ComboBox *sizeBox() const { return m_size; }
     ComboBox *fpsBox() const { return m_fps; }
@@ -16,13 +19,23 @@ public:
     NumberField *heightField() const { return m_h; }
     HelpPage *help() const { return m_help; }
     void show(Section s);
+    std::function<void(GeneralPage *)> onGeneral;  // «Общее» построено
     using QWidget::show;
-    ModelsPage *models() const { return m_models; }
-    DiskPage *disk() const { return m_disk; }
-    Control *modelsRow() const { return m_modelsRow; }
-    Control *diskRow() const { return m_diskRow; }
-    Control *helpRow() const { return m_helpRow; }
-    Control *frameRow() const { return m_frameRow; }
+    Section section() const { return m_section; }
+    template <class T> T *page(Section s) const { return static_cast<T *>(m_page[s]); }
+    ModelsPage *models() const { return page<ModelsPage>(Models); }
+    DiskPage *disk() const { return page<DiskPage>(Disk); }
+    GeneralPage *general() const { return page<GeneralPage>(General); }
+    SoundPage *sound() const { return page<SoundPage>(Sound); }
+    KeysPage *keys() const { return page<KeysPage>(Keys); }
+    TranslatePage *translate() const { return page<TranslatePage>(Translate); }
+    PromptsPage *prompts() const { return page<PromptsPage>(Prompts); }
+    WordsPage *words() const { return page<WordsPage>(Words); }
+    Control *row(Section s) const { return m_row[s]; }
+    Control *modelsRow() const { return m_row[Models]; }
+    Control *diskRow() const { return m_row[Disk]; }
+    Control *helpRow() const { return m_row[Help]; }
+    Control *frameRow() const { return m_row[Frame]; }
     static int evenSide(double v);            // 16…8192, нечётное уменьшается на 1
 
 protected:
@@ -36,8 +49,8 @@ private:
     ComboBox *m_size, *m_fps;
     NumberField *m_w, *m_h;
     HelpPage *m_help;
-    ModelsPage *m_models = nullptr;           // создаются при первом открытии раздела
-    DiskPage *m_disk = nullptr;
-    Control *m_helpRow = nullptr, *m_frameRow = nullptr, *m_modelsRow = nullptr, *m_diskRow = nullptr;
+    QWidget *m_page[kSections]{};             // создаются при первом открытии раздела; у «Размера и частоты» своей страницы нет
+    Control *m_row[kSections]{};
+    Section m_section = Frame;
     bool m_custom = false;
 };

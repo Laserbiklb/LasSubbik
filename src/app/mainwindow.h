@@ -8,6 +8,7 @@
 #include "notify.h"
 #include "reportwindow.h"
 #include "settings.h"
+#include "settingsfile.h"
 #include "settingswindow.h"
 #include "startscreen.h"
 #include "tabs.h"
@@ -62,7 +63,13 @@ public:
     HistoryWindow *history() const { return m_history; }
     SettingsWindow *settingsWindow() const { return m_settingsWindow; }
     void toggleHistory();
-    void openSettings();
+    void openSettings(int section = -1);      // −1 — прошлый раздел
+    void saveSettingsFile();
+    void loadSettingsFile();
+    TransferWindow *transferWindow() const { return m_transfer; }
+    std::function<QString(const QString &)> pickSettingsSave;
+    std::function<QString()> pickSettingsLoad;
+    std::function<void(const QString &)> openUrl;
     Tasks &tasks() { return *m_tasks; }
     Library &library() { return *m_library; }
     TaskStrip *strip() const { return m_strip; }
@@ -148,6 +155,8 @@ private:
     void showGhost(const QRect &global, const QString &title, bool target);
     void savePlaces();
     void loadPlaces();
+    void loadPanels(const QJsonObject &all);
+    void settingChanged(const QString &key);
     void refreshPanels();
 
     engine::Engine &m_engine;
@@ -195,6 +204,7 @@ private:
     StartScreen *m_start = nullptr;
     QPointer<HistoryWindow> m_history;
     QPointer<SettingsWindow> m_settingsWindow;
+    QPointer<TransferWindow> m_transfer;
     bool m_editing = true, m_quit = false;
 
     FrameWindow *m_fullWindow = nullptr;

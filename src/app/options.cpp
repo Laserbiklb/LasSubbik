@@ -1,0 +1,18 @@
+#include "options.h"
+
+const std::vector<Option> &options() {
+    static const std::vector<Option> all = {
+        {"saveSilently", false}, {"undoSteps", 1000, false}, {"timeInFrames", false}, {"messageSpot", QStringLiteral("br")},
+        {"windowsNotify", true}, {"serviceLimit", 50, false}};
+    return all;
+}
+
+QJsonValue option(const Settings &s, const char *key) {
+    for (const Option &o : options()) {
+        if (qstrcmp(o.key, key)) continue;
+        const QJsonValue v = s.value(QLatin1String(key));
+        return v.type() == o.usual.type() ? v : o.usual;
+    }
+    Q_ASSERT(false);
+    return {};
+}

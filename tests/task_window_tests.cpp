@@ -258,7 +258,7 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     l.move.reserve = 0;
     const int lama = l.find("lama"), ocr = l.find("pp-ocrv6"), ff = l.find("ffmpeg");
 
-    SettingsWindow v(&w, w.workspace(), l, k, "RTX 4070 Ti");
+    SettingsWindow v(&w, w.workspace(), l, k, "RTX 4070 Ti", {s, w.commands(), w.keys(), {}, {}, {}});
     v.setAttribute(Qt::WA_DeleteOnClose, false);
     v.openAt({100, 60}, false, false);
     v.show(SettingsWindow::Models);

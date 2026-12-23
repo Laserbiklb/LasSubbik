@@ -172,6 +172,9 @@ static void settings() {
     for (const char *w : {"gsk_", "D:/", "a.lsub", "ivan", "Свадьба", "secret", "C:/", "1234"}) CHECK(!has(s, w));
     CHECK(has(s, "\"language\":\"ru\"") && has(s, "1000") && has(s, "\"right\":300") && has(s, "\"fit\""));
     CHECK(settingsForReport("{broken").empty());
+    // Ключи сервисов не уходят даже зашифрованными, свои слова и промты — тоже
+    const std::string k = settingsForReport("{\"serviceKeys\":{\"groq\":\"" + std::string(300, 'A') + "\"},\"dictionary\":[\"свадьба\"],\"prompts\":{\"cover\":\"Мой тайный промт\"},\"audioOut\":{\"id\":\"{0.0.0}.{abc}\",\"name\":\"Наушники Анны\"}}");
+    for (const char *w : {"AAAA", "свадьба", "тайный", "Анны", "{abc}"}) CHECK(!has(k, w));
 }
 
 static void collect() {

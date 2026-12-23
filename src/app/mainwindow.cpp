@@ -1,8 +1,11 @@
 #include "mainwindow.h"
+#include "options.h"
 #include "app.h"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
+#include <QStandardPaths>
+#include <QFileDialog>
 #include <QDragEnterEvent>
 #include <QFileInfo>
 #include <QMimeData>
@@ -229,9 +232,11 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     connect(this, &FrameWindow::placeChanged, this, [this] { m_messages->place(); hideGrip(); savePlaces(); });
 
     m_keys.ours = [this](quintptr h) {
-        if (h == quintptr(hwnd())) return true;
-        for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return true;
-        return m_history && h == quintptr(m_history->internalWinId());
+        using R = KeyFilter::Reach;
+        if (h == quintptr(hwnd())) return R::All;
+        for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return R::All;
+        if (m_history && h == quintptr(m_history->internalWinId())) return R::All;
+        return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
     };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
@@ -266,9 +271,8 @@ void MainWindow::makeCommands() {
     c.add("collect", tx("menu.collect"));
     c.add("render", tx("menu.render"), {"Ctrl+M"});
     c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
-    c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(); });
-    // «Общее» ещё не готово: открывается первый готовый раздел
-    c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); m_settingsWindow->show(SettingsWindow::Models); });
+    c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(SettingsWindow::Frame); });
+    c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); });
     c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
     Command &undo = c.add("undo", tx("menu.undo"), {"Ctrl+Z"}, [this] { m_workspace->undo(); });
     undo.enabled = [this] { return m_workspace->session().doc.canUndo(); };
@@ -307,7 +311,7 @@ void MainWindow::makeCommands() {
     steps.checked = [this] { return !m_history.isNull(); };
     steps.enabled = editing;
     c.add("guide", tx("help.guide"));
-    c.add("keys", tx("help.keys"), {"F1"});
+    c.add("keys", tx("help.keys"), {"F1"}, [this] { openSettings(SettingsWindow::Keys); });
     c.add("news", tx("help.news"));
     c.add("update", tx("help.update"));
     c.add("gpu.check", tx("help.gpu"));
@@ -330,6 +334,19 @@ void MainWindow::makeCommands() {
     c.add("range.out", tx("range.out"), {"O"});
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"});
     c.add("autokey", tx("tool.autokey"), {"R"});
+    c.add("key.add", tx("tool.key"));
+    c.add("clip.mute", tx("clip.mute"));
+    c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
+    c.apply();
+    c.onKeys = [this] {
+        const QJsonObject o = settingsfile::keysTo(m_commands.map());
+        if (o.isEmpty()) m_settings.remove("shortcuts");
+        else m_settings.set("shortcuts", o);
+        Tooltips::setKey(m_undo, m_commands.key("undo"));
+        Tooltips::setKey(m_redo, m_commands.key("redo"));
+        m_timeline->strip()->updateKeys(m_commands);
+        if (m_settingsWindow && m_settingsWindow->keys()) m_settingsWindow->keys()->refresh();
+    };
 }
 
 void MainWindow::makeTop() {
@@ -815,7 +832,11 @@ void MainWindow::loadPlaces() {
     if (!p.valid) p.maximized = true;  // в первый раз — на весь экран
     setPlace(p);
     m_timelineHeight = m_settings.value("timelineHeight").toInt();
-    const QJsonObject all = m_settings.value("panels").toObject();
+    loadPanels(m_settings.value("panels").toObject());
+    setTab(Tab(qBound(0, m_settings.value("tab").toInt(), kTabs - 1)));
+}
+
+void MainWindow::loadPanels(const QJsonObject &all) {
     for (int i = 0; i < kPanels; ++i) {
         const QJsonObject o = all[QLatin1String(kPanelKeys[i])].toObject();
         Slot &s = m_panel[i];
@@ -824,7 +845,17 @@ void MainWindow::loadPlaces() {
         if (o["floating"].toBool() && s.place.valid && MonitorFromRect(&s.place.normal, MONITOR_DEFAULTTONULL)) detach(Panel(i));
         s.hidden = o["hidden"].toBool();
     }
-    setTab(Tab(qBound(0, m_settings.value("tab").toInt(), kTabs - 1)));
+}
+
+// Настройку поменяли в окне или взяли из файла — действует сразу
+void MainWindow::settingChanged(const QString &key) {
+    if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
+    if (key.isEmpty() || key == u"messageSpot") {
+        const QString s = option(m_settings, "messageSpot").toString();
+        for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
+    }
+    if (key == u"undoSteps") m_workspace->undoLimitChanged();
+    if (key == u"serviceLimit") m_library->refresh();
 }
 
 // ---------------------------------------------------------------- проект
@@ -885,6 +916,14 @@ void MainWindow::makeWorkspace(const QString &folder) {
     QTimer::singleShot(3000, this, resend);
     report::background(this, [data = m_data] { report::sweep(data); }, [] {});
     setAcceptDrops(true);
+    connect(&m_settings, &Settings::changed, this, [this](const QString &key) { settingChanged(key); });
+    settingChanged({});
+    m_timeline->strip()->onCounter = [this] { m_settings.set("timeInFrames", !optionOn(m_settings, "timeInFrames")); };
+    pickSettingsSave = [this](const QString &to) { return QFileDialog::getSaveFileName(m_settingsWindow ? static_cast<QWidget *>(m_settingsWindow) : this, tx("port.save.title"), to, tx("port.filter")); };
+    pickSettingsLoad = [this] { return QFileDialog::getOpenFileName(m_settingsWindow ? static_cast<QWidget *>(m_settingsWindow) : this, tx("port.load.title"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation), tx("port.filter")); };
+    openUrl = [](const QString &u) { ShellExecuteW(nullptr, L"open", u.toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+    if (m_settings.start() == Settings::FromCopy) m_messages->show(core::MessageKind::Info, tx("set.damaged"), tx("set.damaged.text"));
+    else if (m_settings.start() == Settings::Broken) m_messages->show(core::MessageKind::Info, tx("set.broken"), tx("set.broken.text"));
     showStart();
     projectChanged();
 }
@@ -970,14 +1009,99 @@ void MainWindow::toggleHistory() {
     m_history->openAt({qMax(8, width() - 632), 48}, false, false);
 }
 
-void MainWindow::openSettings() {
-    if (m_settingsWindow) return;
-    m_settingsWindow = new SettingsWindow(this, *m_workspace, *m_library, *m_tasks, QString::fromStdWString(m_engine.adapterName()));
+void MainWindow::openSettings(int section) {
+    constexpr int kFirst = SettingsWindow::General;
+    if (previewFull()) setPreviewFull(false);
+    if (section < 0 && !m_settingsWindow) section = m_settings.value("settingsSection").toInt(kFirst);
+    const bool known = section >= 0 && section < SettingsWindow::kSections;
+    if (m_settingsWindow) {                   // уже открыто — поднимаем
+        if (known) m_settingsWindow->show(SettingsWindow::Section(section));
+        m_settingsWindow->raise();
+        m_settingsWindow->activateWindow();
+        return;
+    }
+    const SettingsLinks links{m_settings, m_commands, m_keys, [this] { m_notifier->show(tx("set.notify.sample"), tx("set.notify.sample.text"), false); },
+                              [this](core::MessageKind k, const QString &t, const QString &x) { m_messages->show(k, t, x); }, [this](const QString &u) { openUrl(u); }};
+    m_settingsWindow = new SettingsWindow(this, *m_workspace, *m_library, *m_tasks, QString::fromStdWString(m_engine.adapterName()), links);
     m_settingsWindow->help()->onReport = [this] { openReport(); };
     m_settingsWindow->help()->onComputer = [this] { openComputer(); };
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
+    m_settingsWindow->onGeneral = [this](GeneralPage *g) {
+        g->onSave = [this] { saveSettingsFile(); };
+        g->onLoad = [this] { loadSettingsFile(); };
+    };
+    m_settingsWindow->show(SettingsWindow::Section(known ? section : kFirst));
+    // Помнит, куда его отодвинули; за край экрана не прячется
     const QSize b = m_settingsWindow->body().size();
-    m_settingsWindow->openAt({(width() - b.width()) / 2, qMax(0, (height() - b.height()) / 2)}, false, true);
+    const QPoint middle((width() - b.width()) / 2, qMax(0, (height() - b.height()) / 2));
+    const QJsonObject was = m_settings.value("settingsPlace").toObject();
+    QPoint at = was.isEmpty() ? middle : middle + QPoint(was["x"].toInt(), was["y"].toInt());
+    if (const QScreen *scr = QGuiApplication::screenAt(mapToGlobal(at + QPoint(b.width() / 2, 20)))) {
+        const QRect a = scr->availableGeometry();
+        const QPoint g = mapToGlobal(at);
+        at = mapFromGlobal(QPoint(qMax(a.left(), qMin(g.x(), a.right() + 1 - b.width())), qMax(a.top(), qMin(g.y(), a.bottom() + 1 - b.height()))));
+    } else at = middle;
+    connect(m_settingsWindow, &Dialog::closed, this, [this, w = m_settingsWindow.data(), at] {
+        m_settings.set("settingsSection", int(w->section()));
+        const QSize b = w->body().size();
+        const QPoint now = mapFromGlobal(w->mapToGlobal(w->body().topLeft())), d = now - QPoint((width() - b.width()) / 2, qMax(0, (height() - b.height()) / 2));
+        if (now != at && !isMinimized()) m_settings.set("settingsPlace", QJsonObject{{"x", d.x()}, {"y", d.y()}});
+    });
+    m_settingsWindow->openAt(at, false, false);
+}
+
+void MainWindow::saveSettingsFile() {
+    QString to = pickSettingsSave(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QStringLiteral("/") + tx("port.name") + QStringLiteral(".lsubsettings"));
+    if (to.isEmpty()) return;
+    if (!to.endsWith(QStringLiteral(".lsubsettings"), Qt::CaseInsensitive)) to += QStringLiteral(".lsubsettings");
+    if (m_settingsWindow && m_settingsWindow->prompts()) m_settingsWindow->prompts()->commit();
+    savePlaces();
+    const QByteArray bytes = settingsfile::pack(m_settings, m_commands.map());
+    const core::Error e = core::writeFile(core::fs::path(QDir::toNativeSeparators(to).toStdWString()), {bytes.constData(), size_t(bytes.size())});
+    if (e == core::Error::None) m_messages->show(core::MessageKind::Done, tx("port.saved"), QFileInfo(to).fileName());
+    else m_messages->show(core::MessageKind::Error, tx("port.save.failed"), reasonText(e, to));
+}
+
+void MainWindow::loadSettingsFile() {
+    if (m_transfer) return;
+    const QString from = pickSettingsLoad();
+    if (from.isEmpty()) return;
+    std::string text;
+    const core::fs::path file(QDir::toNativeSeparators(from).toStdWString());
+    std::error_code ec;
+    const auto size = core::fs::file_size(file, ec);
+    QJsonObject pack;
+    settingsfile::Read r = settingsfile::Read::Broken;
+    // Настоящий файл настроек — килобайты; чужой огромный не читаем
+    if (!ec && size < 20'000'000 && core::readFile(file, text) == core::Error::None) r = settingsfile::unpack(QByteArray::fromStdString(text), pack);
+    if (r == settingsfile::Read::Newer) return void(m_messages->show(core::MessageKind::Error, tx("port.newer"), tx("port.newer.text")));
+    const auto groups = settingsfile::groups(pack);
+    if (r != settingsfile::Read::Ok || groups.isEmpty()) return void(m_messages->show(core::MessageKind::Error, tx("port.broken"), tx("port.broken.text")));
+    QList<QPair<QString, bool>> items;
+    for (const auto g : groups) items << qMakePair(settingsfile::title(pack, g), g != settingsfile::Panels);
+    QWidget *owner = m_settingsWindow ? static_cast<QWidget *>(m_settingsWindow) : this;
+    m_transfer = new TransferWindow(owner, tx("port.load.title"), tx("port.lead"), items, tx("port.note"), tx("port.yes"), [this, pack, groups](const QList<int> &which) {
+        QList<settingsfile::Group> what;
+        for (const int i : which) what << groups[i];
+        const bool panels = what.contains(settingsfile::Panels);
+        const settingsfile::Took t = settingsfile::apply(pack, what, m_settings, m_commands);
+        if (panels) {
+            const QJsonObject all = m_settings.value("panels").toObject();
+            const int height = m_settings.value("timelineHeight").toInt();
+            resetPanels();
+            loadPanels(all);
+            m_timelineHeight = height;
+            refreshPanels();
+            savePlaces();
+        }
+        m_settings.save();
+        QStringList l;
+        if (what.contains(settingsfile::Words)) l << tx("port.took.words").arg(t.words);
+        if (what.contains(settingsfile::Keys)) l << tx("port.took.keys").arg(t.keys);
+        m_messages->show(core::MessageKind::Done, tx("port.done"), l.isEmpty() ? QString() : l.join(QStringLiteral(", ")) + u'.');
+        if (t.full) m_messages->show(core::MessageKind::Info, tx("set.dict.full"), tx("set.dict.full.text").arg(WordsPage::kMax));
+    });
+    m_transfer->ask();
 }
 
 void MainWindow::openComputer() {

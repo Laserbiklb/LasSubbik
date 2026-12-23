@@ -102,6 +102,7 @@ int Style::styleHint(StyleHint h, const QStyleOption *o, const QWidget *w, QStyl
     case SH_ScrollBar_LeftClickAbsolutePosition: return 0;
     case SH_Slider_AbsoluteSetButtons: return int(Qt::LeftButton);  // щелчок по дорожке ставит ползунок сразу
     case SH_Menu_SubMenuPopupDelay: return 150;
+    case SH_LineEdit_PasswordCharacter: return 0x2022;            // мелкие точки, как на листе
     default: return QProxyStyle::styleHint(h, o, w, r);
     }
 }

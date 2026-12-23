@@ -45,6 +45,8 @@ public:
     QList<PendingWork> work() const;
     bool firstTime() const;                   // проектов ещё не было
     Question *question() const { return m_question; }
+    int undoLimit() const;
+    void undoLimitChanged();                  // больше — сразу, меньше — при сохранении
 
     // Окна Windows «Открыть» и «Сохранить как»; автотест подставляет свои
     std::function<QString()> pickOpen;

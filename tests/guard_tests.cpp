@@ -1,5 +1,6 @@
 // Сторож: программа падает и зависает разными способами, проверяется, что осталось для отчёта.
 // Тот же файл играет все роли: проверка, «программа» (--child) и окно, которое открывает сторож (--crash, --hang).
+#include "secret.h"
 #include "crash.h"
 #include "guard.h"
 #include "json.h"
@@ -50,7 +51,10 @@ static int child(const std::string &how, const fs::path &f) {
     if (how != "fastfail") SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS);
     const fs::path data = f / "Data";
     fs::create_directories(data / "log");
-    writeFile(f / "settings.json", "{\"language\":\"ru\",\"groqKey\":\"gsk_secret_in_settings\"}");
+    writeFile(f / "settings.json", "{\"language\":\"ru\",\"groqKey\":\"gsk_secret_in_settings\",\"serviceKeys\":{\"deepl\":\"" + sealSecret("sealed_key_4815") + "\"}}");
+    static char inMemory[] = "Authorization: sealed_key_4815";  // программа держит ключ открытым текстом
+    volatile char onStack[sizeof inMemory];
+    for (size_t i = 0; i < sizeof inMemory; ++i) onStack[i] = inMemory[i];
     Guard::Options o;
     o.exe = (fs::path(self()).parent_path() / "LasSubbik2Guard.exe").wstring();
     o.program = self();
@@ -171,7 +175,7 @@ int wmain(int argc, wchar_t **argv) {
         CHECK(readCase(cases[0], w) && w.app == "2.0.0-test");
         const std::string dump = text(cases[0] / "files/crash.dmp");
         CHECK(dump.starts_with("MDMP") == all[i].dump);
-        for (const char *bad : {"gsk_planted", "ivan", "env_secret_987654", "wedding", "Привет"}) {
+        for (const char *bad : {"gsk_planted", "ivan", "env_secret_987654", "sealed_key_4815", "wedding", "Привет"}) {
             std::string wide;
             for (const char16_t c : fromUtf8(bad).u16string()) { wide += char(c & 255); wide += char(c >> 8); }
             const bool planted = std::string(bad) == "gsk_planted";  // чужая строка в стеке, о которой никто не знает

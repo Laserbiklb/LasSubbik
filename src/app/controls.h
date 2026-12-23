@@ -108,6 +108,8 @@ public:
     QString currentText() const { return m_items.value(m_current); }
     void setCurrent(int i);
     void setCurrentQuiet(int i) { m_current = i; update(); }  // показать значение, onChange не зовётся
+    void setItems(const QStringList &items, int current) { m_items = items; m_current = current; update(); }  // onChange не зовётся
+    const QStringList &items() const { return m_items; }
     void setFill(const QColor &c) { m_fill = c; }
     std::function<void(int)> onChange;
 
@@ -130,6 +132,7 @@ public:
     QSize sizeHint() const override;
     int current() const { return m_current; }
     void setCurrent(int i);
+    void setCurrentQuiet(int i) { m_current = i; update(); }
     void setItemEnabled(int i, bool on) { m_enabled[i] = on; update(); }
     std::function<void(int)> onChange;
 
@@ -169,6 +172,12 @@ private:
     int valueAt(qreal x) const;
     Look m_look = Look::Auto;
     bool m_hover = false, m_keyFocus = false, m_gray = false;
+};
+
+// Поле на несколько строк рисует на нём: буквы без цветной каймы, как везде
+class GrayViewport : public QWidget {
+protected:
+    void initPainter(QPainter *p) const override { QWidget::initPainter(p); p->setOpacity(theme::kGrayText); }
 };
 
 // Поле с текстом; NumberField — то же по центру и на сером
@@ -253,6 +262,7 @@ public:
     QSize minimumSizeHint() const override { return m_wrap > 0 ? QSize(0, 0) : m_elide ? QSize(0, sizeHint().height()) : sizeHint(); }
     bool hasHeightForWidth() const override { return m_wrap > 0; }
     int heightForWidth(int w) const override;
+    void drawWrapped(QPainter &p, const QPointF &at, int width) const;  // тот же текст прямо на чужой странице
 
 protected:
     void paintEvent(QPaintEvent *) override;
