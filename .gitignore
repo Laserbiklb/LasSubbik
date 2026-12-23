@@ -1,6 +1,9 @@
-build*/
-out/
+/build*/
+/proba/build*/
+/out/
 .vs/
 .vscode/
 *.user
 vcpkg_installed/
+/oblako/
+/snimki/

@@ -87,6 +87,11 @@ static QMap<QString, QByteArray> unzip(const QByteArray &z) {
     QProcess p;
     p.start("C:/Windows/System32/tar.exe", {"-xf", d.filePath("a.zip"), "-C", d.filePath("out")});
     p.waitForFinished();
+    if (p.exitCode()) {   // на нерусской Windows tar не создаёт файлы с русскими именами, а Проводник и .NET — создают
+        QDir(d.filePath("out")).removeRecursively();
+        p.start("powershell.exe", {"-NoProfile", "-Command", QString("Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('%1', '%2')").arg(d.filePath("a.zip"), d.filePath("out"))});
+        p.waitForFinished();
+    }
     CHECK(p.exitCode() == 0);
     QMap<QString, QByteArray> r;
     QDirIterator it(d.filePath("out"), QDir::Files, QDirIterator::Subdirectories);

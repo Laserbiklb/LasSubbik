@@ -47,10 +47,11 @@ public:
     Error acquire(const fs::path &p, std::string &owner);
     void release();
     bool held() const { return m_h != -1; }
-    void swap(LockFile &o) { std::swap(m_h, o.m_h); }
+    void swap(LockFile &o) { std::swap(m_h, o.m_h); m_path.swap(o.m_path); }
 
 private:
     std::intptr_t m_h = -1;
+    fs::path m_path;   // вне Windows файл замка стираем сами
 };
 
 Error readFile(const fs::path &p, std::string &out);

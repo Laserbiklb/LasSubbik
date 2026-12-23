@@ -1,0 +1,87 @@
+# Проверка каждой отправки кода на чистых машинах GitHub. Ничего не публикует: выпуски — только по слову «публикуй».
+name: Сборка и проверка
+on:
+  push:
+    branches: [v2, 'oblako/**']
+    paths-ignore: ['docs/**', 'proba/**', '*.md']
+permissions:
+  contents: read
+concurrency:
+  group: sborka-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  LASSUBBIK_QT: ${{ github.workspace }}\oblako\6.12.1\msvc2022_64
+
+jobs:
+  windows:
+    name: Windows — сборка и тесты
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Qt из запаса
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oblako
+          key: qt-${{ hashFiles('tools/oblako/vzyat.ps1') }}
+      - name: Qt
+        shell: powershell
+        run: .\tools\oblako\vzyat.ps1 -To oblako
+      - name: Сборка
+        shell: powershell
+        run: .\tools\oblako\sborka.ps1
+      - name: Экран 1920×1080 и отчёты Windows
+        shell: powershell
+        run: .\tools\oblako\ekran.ps1
+      - name: Тесты
+        run: python tools/oblako/testy.py build всё snimki
+      - name: Снимки окон
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: snimki, path: snimki, retention-days: 1, if-no-files-found: ignore }
+
+  ustanovshchik:
+    name: Windows — пробный установщик
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Qt и Velopack из запаса
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oblako
+          key: qt-vpk-${{ hashFiles('tools/oblako/vzyat.ps1') }}
+      - name: Qt и Velopack
+        shell: powershell
+        run: .\tools\oblako\vzyat.ps1 -To oblako -Vpk
+      - name: Сборка и упаковка
+        shell: powershell
+        run: .\tools\oblako\vypusk.ps1 -Tools oblako -Out out\proba
+      - name: Экран 1920×1080 и отчёты Windows
+        shell: powershell
+        run: .\tools\oblako\ekran.ps1
+      - name: Поставить, обновить, удалить
+        run: python tools/oblako/ustanovka.py out/proba snimki
+      - name: Снимки
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: ustanovka-snimki, path: snimki, retention-days: 1, if-no-files-found: ignore }
+      - name: Пробный установщик
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: PROBNYY-ustanovshchik, path: out/proba/LasSubbik2Proba-Setup.exe, retention-days: 1 }
+
+  linux:
+    name: Linux — общая часть
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Сборка
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build
+      - name: Тесты
+        run: python3 tools/oblako/testy.py build общие

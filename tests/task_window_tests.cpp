@@ -127,8 +127,8 @@ static void windows(MainWindow &w) {
     TaskWindow *t = nullptr;
     CHECK(until([&] { return (t = k.windowOf(id)) != nullptr; }));
     if (!t) return;
-    until([&] { return !t->leftText().isEmpty(); }, 3000);  // сколько осталось — не раньше чем через 2 с
-    CHECK(t->isVisible() && !w.strip()->isVisible() && t->percentText() == "43 %" && t->leftText().startsWith("осталось около ") && t->doingText() == "Отрывок 12 из 28");
+    // Сколько осталось — не раньше чем через 2 с
+    CHECK(until([&] { return t->percentText() == "43 %" && t->leftText().startsWith("осталось около ") && t->doingText() == "Отрывок 12 из 28"; }, 8000) && t->isVisible() && !w.strip()->isVisible());
     CHECK(!t->isModal() && t->title() == "Автосубтитры");
     save(*t, "task-window");
     // Esc и «Свернуть» — в полоску, щелчок по ней возвращает окно
@@ -274,6 +274,7 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     net.wait = 3;
     click(m->button(lama));
     CHECK(until([&] { return l.taskOf(lama) && k.part(l.taskOf(lama)) > .3; }) && m->button(lama)->text() == "Остановить");
+    net.wait = 300;       // снимок на медленном компьютере долгий: без этого загрузка успевает закончиться
     save(v, "set-models-busy");
     k.stop(l.taskOf(lama));
     CHECK(until([&] { return !l.taskOf(lama) && l.item(lama).state == Library::State::Part; }) && told.empty());

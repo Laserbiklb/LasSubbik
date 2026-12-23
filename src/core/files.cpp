@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -133,13 +134,23 @@ Error AppendFile::flush() { return ::fsync(int(m_h)) ? last() : Error::None; }
 void AppendFile::close() { if (m_h != -1) ::close(int(m_h)); m_h = -1; }
 Error LockFile::acquire(const fs::path &p, std::string &) {
     release();
-    const int h = ::open(p.c_str(), O_WRONLY | O_CREAT, 0644);
-    if (h < 0) return last();
-    if (::flock(h, LOCK_EX | LOCK_NB)) { ::close(h); return Error::Busy; }
-    m_h = h;
-    return Error::None;
+    for (int i = 0; i < 100; ++i) {
+        const int h = ::open(p.c_str(), O_WRONLY | O_CREAT, 0644);
+        if (h < 0) return last();
+        if (::flock(h, LOCK_EX | LOCK_NB)) { ::close(h); return Error::Busy; }
+        // Прежний хозяин мог стереть файл, пока мы его открывали: тогда замок ни от чего не защищает
+        struct stat a{}, b{};
+        if (!::fstat(h, &a) && !::stat(p.c_str(), &b) && a.st_ino == b.st_ino && a.st_dev == b.st_dev) { m_h = h; m_path = p; return Error::None; }
+        ::close(h);
+    }
+    return Error::Busy;
 }
-void LockFile::release() { if (m_h != -1) ::close(int(m_h)); m_h = -1; }
+void LockFile::release() {
+    if (m_h == -1) return;
+    ::unlink(m_path.c_str());
+    ::close(int(m_h));
+    m_h = -1;
+}
 Error replaceFile(const fs::path &from, const fs::path &to) { return ::rename(from.c_str(), to.c_str()) ? last() : Error::None; }
 bool isCloudOrNetwork(const fs::path &) { return false; }
 #endif

@@ -473,7 +473,8 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc == 3 && std::string(argv[1]) == "--fetch") return crashFetch(argv[2]);
     if (argc == 6 && std::string(argv[1]) == "--move") return crashMove(argv[2], argv[3], std::atoi(argv[4]), argv[5][0] == '1');
-    root = fs::temp_directory_path() / ("storage_tests-" + std::to_string(nowMs()));
+    root = fs::canonical(fs::temp_directory_path()) / (  // путь бывает сокращён: RUNNER~1
+        "storage_tests-" + std::to_string(nowMs()));
     fs::create_directories(root);
     for (auto f : {queue, timeLeft, sums, fetching, places, cache, moving}) f();
     fetchCrash(argv[0]);

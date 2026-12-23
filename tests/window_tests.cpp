@@ -79,7 +79,10 @@ static void size(FrameWindow &w, int cx, int cy) {  // размер содерж
     RECT o, c;
     GetWindowRect(w.hwnd(), &o);
     GetClientRect(w.hwnd(), &c);
-    SetWindowPos(w.hwnd(), nullptr, 0, 0, int(cx * k + .5) + (o.right - o.left - c.right), int(cy * k + .5) + (o.bottom - o.top - c.bottom), SWP_NOMOVE | SWP_NOZORDER);
+    // Растёт от угла экрана: иначе на небольшом экране низ окна уходит за край
+    MONITORINFO m{sizeof m};
+    GetMonitorInfoW(MonitorFromWindow(w.hwnd(), MONITOR_DEFAULTTONEAREST), &m);
+    SetWindowPos(w.hwnd(), nullptr, m.rcWork.left, m.rcWork.top, int(cx * k + .5) + (o.right - o.left - c.right), int(cy * k + .5) + (o.bottom - o.top - c.bottom), SWP_NOZORDER);
     QTest::qWait(50);
 }
 

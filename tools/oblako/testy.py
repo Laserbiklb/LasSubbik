@@ -1,0 +1,60 @@
+# Прогоняет тесты в облаке: независимые — одновременно, окна — по одному масштабу.
+# Непройденное видно прямо на странице сборки.
+#   testy.py папка_сборки общие | всё  [папка_снимков]
+import os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+build, what = os.path.abspath(sys.argv[1]), sys.argv[2]
+shots = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
+win = os.name == 'nt'
+sys.stdout.reconfigure(encoding='utf8')
+bad = []
+
+
+def note(kind, text):
+    print(f'::{kind}::' + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'), flush=True)
+
+
+def run(name, line, env=None, limit=300):
+    t = time.time()
+    try:
+        p = subprocess.run(line, env={**os.environ, **(env or {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+        code, out = p.returncode, p.stdout.decode('utf8', 'replace')
+    except subprocess.TimeoutExpired as e:
+        code, out = 'завис', (e.stdout or b'').decode('utf8', 'replace')
+    except OSError as e:
+        code, out = 'не запустился', str(e)
+    return name, code, out, time.time() - t
+
+
+def show(r):
+    name, code, out, sec = r
+    print(f'::group::{name}: код {code}, {sec:.0f} с\n{out}\n::endgroup::', flush=True)
+    lines = [x for x in out.splitlines() if x.strip()]
+    if code != 0:
+        wrong = [x for x in lines if '[НЕТ]' in x] or lines[-15:]
+        note('error', f'{name}: код {code}, {sec:.0f} с\n' + '\n'.join(x[-300:] for x in wrong[:40]))
+        bad.append(name)
+    return f'{name} — {sec:.0f} с: ' + ('; '.join(x for x in lines if 'не прошло' in x)[:300] or f'код {code}')
+
+
+# Библиотеки Qt рядом с тестами не лежат
+if os.environ.get('LASSUBBIK_QT') and win:
+    os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
+exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
+names = ['core', 'project', 'report', 'storage', 'update'] + (['engine', 'app', 'guard'] if what == 'всё' else [])
+jobs = [(n, exe(n)) for n in names]
+if what == 'всё':
+    jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
+with ThreadPoolExecutor(4) as pool:
+    raw = list(pool.map(lambda j: run(*j), jobs))
+    done = [show(r) for r in raw]
+if what == 'всё':
+    for scale in ('1', '1.25', '1.5', '2'):
+        line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
+        done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))
+if 'guard' in bad:
+    look = "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting','HKCU:\\Software\\Microsoft\\Windows\\Windows Error Reporting' | Out-String; Get-Service WerSvc | Out-String; Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 6 | Select -Expand Message"
+    note('warning', '\n'.join(x for r in raw if r[0] == 'guard' for x in r[2].splitlines() if 'fastfail' in x) + '\n' + run('', ['powershell', '-NoProfile', '-Command', look])[2][:3000])
+note('notice', '\n'.join(done))
+sys.exit(1 if bad else 0)

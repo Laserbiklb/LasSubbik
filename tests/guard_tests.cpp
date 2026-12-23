@@ -88,7 +88,12 @@ static int child(const std::string &how, const fs::path &f) {
     // Живое окно
     std::atomic<bool> alive = true, stop = false;
     std::thread beat([&] { while (!stop) { if (alive) ++b->beat; Sleep(10); } });
-    Sleep(how == "saving" ? 0 : 400);
+    // Правка записывается сама, без просьбы; на медленном диске — позже
+    if (how != "saving") {
+        Sleep(400);
+        Pending p;
+        for (int i = 0; i < 1000 && !findPendingFor(data, f / "wedding.lsub", p); ++i) { pump(); Sleep(10); }
+    }
     log.write(LogLevel::Info, "child.last");
     volatile char secret[] = "gsk_planted_on_stack_123";     // лежит в стеке; в дампе быть не должно
     wchar_t path[] = L"C:\\Users\\ivan\\Videos\\wedding.mp4", words[] = L"Привет, это реплика";
@@ -135,7 +140,6 @@ int wmain(int argc, wchar_t **argv) {
         writeFile(fs::path(a.back()) / "window.txt", toUtf8(fs::path(a[1] + L"\n" + a[2] + L"\n")));
         return 0;
     }
-    SetEnvironmentVariableW(L"LASSUBBIK_GUARD_SPEED", L"20");
     SetEnvironmentVariableW(L"SOME_API", L"env_secret_987654");
     const fs::path root = fs::temp_directory_path() / ("guard_tests-" + std::to_string(nowMs()));
     struct Case { std::string how; const char *window; bool dump; };
@@ -146,7 +150,12 @@ int wmain(int argc, wchar_t **argv) {
         {"kill", nullptr, false}, {"clean", nullptr, false}, {"closing", nullptr, false}};
     std::vector<HANDLE> h;
     const std::int64_t begin = nowMs();
-    for (const Case &c : all) { fs::create_directories(root / c.how); h.push_back(run(L"--child " + fs::path(c.how).wstring() + L" \"" + (root / c.how).wstring() + L"\"")); }
+    for (const Case &c : all) {
+        // Часы сторожа спешат только там, где ждём зависания: иначе заминка медленного компьютера сойдёт за него
+        SetEnvironmentVariableW(L"LASSUBBIK_GUARD_SPEED", c.window && !std::strcmp(c.window, "--hang") ? L"20" : nullptr);
+        fs::create_directories(root / c.how);
+        h.push_back(run(L"--child " + fs::path(c.how).wstring() + L" \"" + (root / c.how).wstring() + L"\""));
+    }
     for (const HANDLE p : h) {
         const auto left = std::max<std::int64_t>(0, 30000 - (nowMs() - begin));
         if (WaitForSingleObject(p, DWORD(left)) == WAIT_TIMEOUT) { const std::string how = "застряла"; CHECK(false); TerminateProcess(p, 1); }
