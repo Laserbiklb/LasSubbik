@@ -15,7 +15,7 @@ struct ID3D11Device;
 
 namespace media {
 
-enum class Fail { None, NotFound, Busy, NotMedia, NoVideo, NoDecoder, Broken, Stopped };
+enum class Fail { None, NotFound, Busy, NotMedia, NoVideo, NoSound, NoDecoder, Broken, Stopped };
 
 enum class Matrix { Rgb, Bt601, Bt709, Bt2020 };
 enum class Curve { Sdr, Pq, Hlg };

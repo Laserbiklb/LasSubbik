@@ -1,10 +1,8 @@
 #include "reader.h"
 #include "files.h"
 #include <d3d11_4.h>  // до FFmpeg: он включает его внутри extern "C"
+#include "ff.h"
 extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
-#include <libavutil/avstring.h>
 #include <libavutil/display.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
@@ -19,48 +17,6 @@ namespace media {
 namespace {
 using Microsoft::WRL::ComPtr;
 
-struct FormatDeleter { void operator()(AVFormatContext *f) const { avformat_close_input(&f); } };
-struct CodecDeleter { void operator()(AVCodecContext *c) const { avcodec_free_context(&c); } };
-struct PacketDeleter { void operator()(AVPacket *p) const { av_packet_free(&p); } };
-struct FrameDeleter { void operator()(AVFrame *f) const { av_frame_free(&f); } };
-struct BufferDeleter { void operator()(AVBufferRef *b) const { av_buffer_unref(&b); } };
-using FormatPtr = std::unique_ptr<AVFormatContext, FormatDeleter>;
-using CodecPtr = std::unique_ptr<AVCodecContext, CodecDeleter>;
-using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
-using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
-using BufferPtr = std::unique_ptr<AVBufferRef, BufferDeleter>;
-
-std::string errorText(int e) {
-    char s[AV_ERROR_MAX_STRING_SIZE]{};
-    av_strerror(e, s, sizeof s);
-    return s;
-}
-Fail failOf(int e) {
-    if (e == AVERROR(ENOENT)) return Fail::NotFound;
-    if (e == AVERROR(EACCES) || e == AVERROR(EPERM) || e == AVERROR(EBUSY)) return Fail::Busy;
-    if (e == AVERROR_EXIT) return Fail::Stopped;
-    return Fail::NotMedia;
-}
-int interrupted(void *p) { return static_cast<const std::stop_token *>(p)->stop_requested(); }
-
-int openFile(const std::filesystem::path &file, FormatPtr &out, const std::stop_token *stop) {
-    // Только этот файл: плейлисты и «подключи соседний адрес» внутри чужого файла не выполняются
-    AVFormatContext *f = avformat_alloc_context();
-    if (!f) return AVERROR(ENOMEM);
-    if (stop) f->interrupt_callback = {interrupted, const_cast<std::stop_token *>(stop)};
-    AVDictionary *o = nullptr;
-    av_dict_set(&o, "protocol_whitelist", "file", 0);
-    av_dict_set(&o, "pattern_type", "none", 0);   // «кадр%d.png» — имя одной картинки, а не шаблон
-    const std::string name = "file:" + core::toUtf8(file);
-    int e = avformat_open_input(&f, name.c_str(), nullptr, &o);
-    av_dict_free(&o);
-    if (e < 0) return e;                          // контекст уже освобождён
-    out.reset(f);
-    for (const char *n : {"hls", "dash", "concat", "sdp", "rtsp"})
-        if (av_match_name(n, f->iformat->name)) return AVERROR_INVALIDDATA;
-    e = avformat_find_stream_info(f, nullptr);
-    return e < 0 ? e : 0;
-}
 int videoStream(const AVFormatContext *f) {
     const int i = av_find_best_stream(const_cast<AVFormatContext *>(f), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     // Обложка песни — не видео
@@ -70,7 +26,6 @@ std::int64_t zeroOf(const AVFormatContext *f, const AVStream *s) {
     return f->start_time == AV_NOPTS_VALUE ? (s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time)
                                            : av_rescale_q(f->start_time, AVRational{1, AV_TIME_BASE}, s->time_base);
 }
-std::int64_t flicks(std::int64_t v, AVRational tb) { return core::scaled(v, tb.num * core::kFlicks, tb.den); }
 std::string tag(const AVDictionary *d, const char *k) {
     const AVDictionaryEntry *e = av_dict_get(d, k, nullptr, 0);
     return e ? e->value : "";

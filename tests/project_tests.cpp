@@ -1,5 +1,6 @@
 // Файл проекта, отмена и восстановление: случайные правки, обрыв программы, испорченные файлы, скорость.
 #include "session.h"
+#include "sequence.h"
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -526,6 +527,82 @@ static void speed() {
     s.close();
 }
 
+// Куда встают файлы, сетка кадров, что видно и слышно
+static void sequence() {
+    for (const auto &f : {std::pair<std::int64_t, std::int64_t>{30, 1}, {24000, 1001}, {30000, 1001}, {60000, 1001}, {25, 1}, {120, 1}}) {
+        const Grid g(f.first, f.second);
+        bool ok = true;
+        for (std::int64_t i = 0; i < 500000; i += 1 + i / 50) {  // больше часа
+            const std::int64_t t = g.time(i);
+            ok &= g.frame(t) == i && g.nearest(t) == i && (!i || g.frame(t - 1) == i - 1) && g.frame(t + 1) == i;
+        }
+        CHECK(ok);
+    }
+    const auto pair = [](std::int64_t n, std::int64_t d) { return std::pair(n, d); };
+    const auto fps = [](std::int64_t n, std::int64_t d) { std::int64_t a, b; standardFps(n, d, a, b); return std::pair(a, b); };
+    CHECK(fps(2987, 100) == pair(30000, 1001) && fps(30, 1) == pair(30, 1));
+    CHECK(fps(23976, 1000) == pair(24000, 1001) && fps(165, 1) == pair(120, 1) && fps(0, 0) == pair(30, 1));
+
+    const auto file = [](MediaType t, const char *path, double sec, int w = 0, int h = 0, bool sound = false) {
+        NewFile f;
+        f.media.type = int(t);
+        f.media.path = path;
+        f.media.duration = std::int64_t(sec * double(kFlicks));
+        f.width = w; f.height = h; f.fpsNum = 2987; f.fpsDen = 100; f.sound = sound;
+        return f;
+    };
+    const auto trackOf = [](const Project &p, const Id &clip) { return *p.get<Track>(p.get<Clip>(clip)->track); };
+    // Два видео: подряд, звук сцеплен, первое задаёт кадр и частоту
+    const std::vector<NewFile> two{file(MediaType::Video, "a", 10.01, 1081, 1920, true), file(MediaType::Video, "b", 5, 640, 480)};
+    const Added a = addFiles({}, two, 0);
+    const Project &p = a.project;
+    CHECK(p.settings()->width == 1082 && p.settings()->height == 1920 && p.settings()->fpsNum == 30000);
+    CHECK(p.table(Kind::Track).size() == 4 && p.table(Kind::Clip).size() == 3 && p.table(Kind::Media).size() == 2 && a.clips.size() == 2);
+    const auto c0 = p.get<Clip>(a.clips[0]), c1 = p.get<Clip>(a.clips[1]);
+    const Grid g(p);
+    CHECK(c0->start == 0 && c1->start == c0->length && g.snap(c0->length) == c0->length && g.snap(c1->start + c1->length) == c1->start + c1->length);
+    CHECK(trackOf(p, a.clips[0]).name == "Видео 1" && trackOf(p, a.clips[1]).name == "Видео 1" && trackOf(p, a.clips[0]).main);
+    std::vector<Track> t;
+    p.each<Track>([&](const Track &x) { t.push_back(x); });
+    std::sort(t.begin(), t.end(), [](const Track &x, const Track &y) { return x.order < y.order; });
+    CHECK(t[0].name == "Видео 2" && t[1].name == "Видео 1" && t[2].name == "Аудио 1" && t[3].name == "Аудио 2");
+    const auto s = soundsIn(p, 0, kFlicks);
+    CHECK(s.size() == 1 && s[0].clip->link == c0->link && c0->link && s[0].clip->length == c0->length && !c1->link);
+    CHECK(soundsIn(p, c1->start, c1->start + 1).empty());
+    CHECK(layersAt(p, c1->start - 1).front().clip->id == a.clips[0] && layersAt(p, c1->start).front().clip->id == a.clips[1] && layersAt(p, c1->start).front().at == 0);
+    CHECK(projectEnd(p) == c1->start + c1->length && layersAt(p, projectEnd(p)).empty());
+    // Второе добавление: кадр и частота прежние; звук занял свободную, потом новую дорожку; тот же файл — та же запись
+    const std::vector<NewFile> more{file(MediaType::Audio, "m", 3), file(MediaType::Audio, "n", 2), file(MediaType::Image, "i", 0, 4000, 3000), file(MediaType::Image, "j", 0, 100, 100), file(MediaType::Video, "b", 5, 640, 480)};
+    const Added b = addFiles(p, more, 2 * kFlicks);
+    CHECK(b.project.settings()->width == 1082 && b.project.table(Kind::Media).size() == 6 && b.clips.size() == 5);
+    CHECK(b.project.get<Clip>(b.clips[0])->start == projectEnd(p));
+    CHECK(trackOf(b.project, b.clips[1]).name == "Аудио 2" && b.project.get<Clip>(b.clips[2])->start == b.project.get<Clip>(b.clips[1])->start + 3 * kFlicks);
+    const auto i0 = b.project.get<Clip>(b.clips[3]), i1 = b.project.get<Clip>(b.clips[4]);
+    CHECK(trackOf(b.project, i0->id).type == int(TrackType::Image) && std::abs(double(i0->length) / double(kFlicks) - 5) < .04 && i1->start == i0->start + i0->length);
+    CHECK(i0->size == .5 && std::abs(i1->size - 100 / 1082.) < 1e-9);
+    const auto l = layersAt(b.project, i0->start);
+    CHECK(l.size() == 2 && l[0].media->type == int(MediaType::Video) && l[1].clip->id == i0->id);  // картинка поверх видео
+    // Картинка у конца видео короче, за концом — целых пять секунд
+    const double end = double(projectEnd(p)) / double(kFlicks);
+    const auto only = [&](double at) { const std::vector<NewFile> f{file(MediaType::Image, "i", 0, 10, 10)}; const Added r = addFiles(p, f, std::int64_t(at * double(kFlicks))); return double(r.project.get<Clip>(r.clips[0])->length) / double(kFlicks); };
+    CHECK(std::abs(only(end - 2) - 2) < .05 && std::abs(only(end - .5) - 5) < .05);
+    // Запертые дорожки пропускаются, выключенные не видны и не слышны
+    Project q = p;
+    for (Track x : t) { x.locked = x.name == "Видео 1" || x.name == "Аудио 1"; q.put(x); }
+    const Added d = addFiles(q, two, 0);
+    CHECK(trackOf(d.project, d.clips[0]).name == "Видео 2");
+    for (Track x : t) { x.visible = false; x.muted = true; q.put(x); }
+    CHECK(layersAt(q, 0).empty() && soundsIn(q, 0, kFlicks).empty());
+    // Сдвиг, скорость и ход назад
+    Clip c;
+    c.start = kFlicks; c.length = 2 * kFlicks; c.in = 5 * kFlicks;
+    CHECK(insideFile(c, 2 * kFlicks) == 6 * kFlicks);
+    c.speedNum = 3; c.speedDen = 2;
+    CHECK(insideFile(c, 2 * kFlicks) == 5 * kFlicks + kFlicks * 3 / 2);
+    c.reversed = true;
+    CHECK(insideFile(c, kFlicks) == 8 * kFlicks);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     int n = 0;
@@ -547,7 +624,7 @@ int main(int argc, char **argv) {
     if (!only) {
         std::vector<std::thread> t;
         std::atomic<unsigned> seed = 1;
-        for (void (*f)() : {json, history, rate, file, session, torn}) t.emplace_back(f);
+        for (void (*f)() : {json, history, rate, file, session, torn, sequence}) t.emplace_back(f);
         for (int i = 0; i < 4; ++i) t.emplace_back([&] { for (unsigned s; (s = seed++) <= 60;) killOne(self, s); });
         for (auto &x : t) x.join();
     }

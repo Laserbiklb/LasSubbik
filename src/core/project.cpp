@@ -76,11 +76,11 @@ void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height)
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
-    f("visible", visible); f("locked", locked); f("muted", muted);
+    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main);
 }
 void Clip::fields(Fields &f) {
     f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
-    f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume);
+    f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
 }
 void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); }
 void Mask::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("shape", shape); f("fill", fill); }

@@ -80,6 +80,7 @@ struct Track : Object {
     double order = 0, volume = 1;
     int height = 0;                           // 0 — обычная
     bool visible = true, locked = false, muted = false;
+    bool main = false;                        // основная своего вида: сама не убирается
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
@@ -90,6 +91,7 @@ struct Clip : Object {
     std::int64_t speedNum = 1, speedDen = 1;
     bool reversed = false;
     double volume = 1;
+    double size = 1;                          // размер в кадре, 1 — «Целиком»
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
