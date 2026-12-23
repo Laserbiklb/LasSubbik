@@ -201,6 +201,12 @@ static void time(MainWindow &w, Settings &s) {
     CHECK(!strip->timeField() && p.cursor() == core::kFlicks);
     type("2,5");
     CHECK(!strip->timeField() && p.cursor() == p.grid().snap(core::kFlicks * 5 / 2));
+    // Клавиши остались у просмотра, а не ушли кнопкам и вкладкам
+    const Tab tab = w.tab();
+    CHECK(!qobject_cast<QAbstractButton *>(QApplication::focusWidget()));
+    key(w, VK_RIGHT);
+    CHECK(p.cursor() == p.grid().snap(core::kFlicks * 5 / 2) + p.grid().time(1) && w.tab() == tab);
+    key(w, VK_LEFT);
     type("+0.4");
     CHECK(p.grid().frame(p.cursor()) == p.grid().frame(p.grid().snap(core::kFlicks * 5 / 2)) + 10);
     type("30к");
@@ -281,6 +287,13 @@ static void zoom(MainWindow &w, Settings &s) {
     strip->volume()->setValue(40);
     CHECK(s.value("volume").toInt() == 40);
     strip->volume()->setValue(100);
+    // Спрятался элемент с фокусом — фокус не прыгает к соседу
+    strip->zoomBox()->setFocus(Qt::TabFocusReason);
+    w.commands().trigger("full");
+    QTest::qWait(30);
+    CHECK(!qobject_cast<QAbstractButton *>(QApplication::focusWidget()) && !qobject_cast<QAbstractSlider *>(QApplication::focusWidget()));
+    w.commands().trigger("full");
+    QTest::qWait(30);
 }
 
 // Панель в отдельном окне и во весь экран: просмотр живёт дальше

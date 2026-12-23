@@ -34,6 +34,7 @@ signals:
 protected:
     bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
     bool event(QEvent *e) override;
+    bool focusNextPrevChild(bool next) override;
     void resizeEvent(QResizeEvent *e) override;
     virtual QSize minimumPoints() const = 0;  // наименьший размер в точках
     int captionHeight() const { return m_full ? 0 : m_caption; }

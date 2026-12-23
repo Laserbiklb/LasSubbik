@@ -276,7 +276,14 @@ void MainWindow::makePlayer() {
         m_messages->show(core::MessageKind::Error, tx(missing ? "recent.gone" : "media.bad").arg(name), tx("media.bad.text"));
     });
     m_drop = new DropCover(this);
-    pickFiles = [this] { return QFileDialog::getOpenFileNames(this, tx("import.title"), {}, fileimport::filter()); };
+    pickFiles = [this] {
+        // Первый раз — «Видео», дальше — папка, откуда брали в прошлый раз
+        QString folder = m_settings.value(QStringLiteral("importFolder")).toString();
+        if (folder.isEmpty() || !QFileInfo(folder).isDir()) folder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+        const QStringList r = QFileDialog::getOpenFileNames(this, tx("import.title"), folder, fileimport::filter());
+        if (!r.isEmpty()) m_settings.set(QStringLiteral("importFolder"), QFileInfo(r[0]).path());
+        return r;
+    };
 }
 
 void MainWindow::makeCommands() {

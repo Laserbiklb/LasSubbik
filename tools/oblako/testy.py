@@ -33,6 +33,7 @@ def show(r):
     lines = [x for x in out.splitlines() if x.strip()]
     if code != 0:
         wrong = [x for x in lines if '[НЕТ]' in x] or lines[-15:]
+        wrong = wrong[:30] + [x for x in lines if ' мс' in x and x not in wrong]   # замеры — рядом с ошибкой
         note('error', f'{name}: код {code}, {sec:.0f} с\n' + '\n'.join(x[-300:] for x in wrong[:40]))
         bad.append(name)
     return f'{name} — {sec:.0f} с: ' + ('; '.join(x for x in lines if 'не прошло' in x)[:300] or f'код {code}')

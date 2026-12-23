@@ -46,6 +46,13 @@ void FrameWindow::prepare() {
     SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// Элемент с фокусом спрятали — Qt отдаёт фокус соседу, и клавиши уходят чужой кнопке. Оставляем его окну
+bool FrameWindow::focusNextPrevChild(bool next) {
+    for (QWidget *w = focusWidget(); w && w != this; w = w->parentWidget())
+        if (w->isHidden()) { setFocus(); return true; }
+    return QWidget::focusNextPrevChild(next);
+}
+
 bool FrameWindow::event(QEvent *e) {
     const bool r = QWidget::event(e);
     // Развёрнутое сразу при запуске окно меняет состояние раньше, чем разворачивается

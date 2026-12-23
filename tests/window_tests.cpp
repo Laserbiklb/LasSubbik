@@ -1014,7 +1014,14 @@ int main(int argc, char **argv) {
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     const QByteArray only = qgetenv("LAS_PART");
     std::fflush(stdout);
+    // Сразу — по одной на три ядра: иначе в облаке, где их четыре, замеры меряют тесноту
+    const int limit = qMax(2, int(std::thread::hardware_concurrency()) / 3);
     for (int i = 0; i < kParts; ++i) {
+        for (;;) {
+            std::vector<HANDLE> busy;
+            for (int j = 0; j < i; ++j) if (WaitForSingleObject(run[j], 0) != WAIT_OBJECT_0) busy.push_back(run[j]);
+            if (int(busy.size()) < limit || WaitForMultipleObjects(DWORD(busy.size()), busy.data(), FALSE, 90000) == WAIT_TIMEOUT) break;
+        }
         if (i >= kTogether) WaitForMultipleObjects(DWORD(i), run, TRUE, 90000);
         if (!only.isEmpty() && only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
         wchar_t name[64];
