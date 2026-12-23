@@ -1,0 +1,265 @@
+// Воспроизведение без звука в колонках: вывод подменён, каждый отданный отсчёт сверяется с тем, что стоит на таймлайне.
+// Настоящее устройство проверяется тишиной: только ход часов.
+#include "transport.h"
+#include "files.h"
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+static int failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+namespace fs = std::filesystem;
+using namespace sound;
+using core::kFlicks;
+
+static fs::path dir;
+static double signal(int file, std::int64_t i) {       // у каждого файла и отсчёта — своё значение
+    const double t = double(i) / kRate;
+    return .3 * std::sin(t * (500 + file * 130) + 40 * t * t);
+}
+static std::string wav(int file, int seconds) {
+    const std::uint32_t n = std::uint32_t(seconds * kRate), bytes = n * 8;
+    std::string s;
+    const auto put = [&](auto v) { s.append(reinterpret_cast<const char *>(&v), sizeof v); };
+    s += "RIFF"; put(std::uint32_t(36 + bytes)); s += "WAVEfmt ";
+    put(std::uint32_t(16)); put(std::uint16_t(3)); put(std::uint16_t(2)); put(std::uint32_t(kRate)); put(std::uint32_t(kRate * 8)); put(std::uint16_t(8)); put(std::uint16_t(32));
+    s += "data"; put(bytes);
+    for (std::uint32_t i = 0; i < n; ++i) { put(float(signal(file, i))); put(float(-signal(file, i))); }
+    const fs::path p = dir / ("f" + std::to_string(file) + ".wav");
+    core::writeFile(p, s);
+    return core::toUtf8(p);
+}
+
+// Вывод под рукой теста: сам берёт отсчёты и сам двигает часы
+struct Hand : Output {
+    Fill fill;
+    bool on = false;
+    double heard = 0;
+    std::vector<float> all;
+    int starts = 0;
+    std::mutex m;
+    void start(Fill f) override { std::lock_guard g(m); fill = std::move(f); all.clear(); heard = 0; on = true; ++starts; }
+    void stop() override { std::lock_guard g(m); on = false; }
+    double position() const override { return heard; }
+    std::string text() const override { return "проверка"; }
+    bool pull(int n) {
+        std::lock_guard g(m);
+        if (!on) return false;
+        const std::size_t at = all.size();
+        all.resize(at + std::size_t(n) * 2);
+        fill(all.data() + at, n);
+        return true;
+    }
+    float left(std::int64_t i) const { return all[std::size_t(i) * 2]; }
+};
+
+template <class F> static bool until(F f, int ms = 10000) {
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); std::chrono::steady_clock::now() < end; Sleep(1)) if (f()) return true;
+    return false;
+}
+
+static core::Project timeline() {                      // f0 с 0 до 10 с; f1 с 5,0001 с от своей 2-й секунды, тише вдвое
+    core::Project p;
+    const auto track = [&](int n) { core::Track t; t.id = {1, std::uint64_t(n)}; t.type = 1; t.order = n; p.put(t); };
+    const auto clip = [&](int n, double start, double length, double in, double v) {
+        core::Media m;
+        m.id = {2, std::uint64_t(n)};
+        m.type = 1;
+        m.path = wav(n, 12);
+        p.put(m);
+        core::Clip c;
+        c.id = {3, std::uint64_t(n)};
+        c.track = {1, std::uint64_t(n)};
+        c.media = m.id;
+        c.start = std::int64_t(std::llround(start * kRate)) * kSample;
+        c.length = std::int64_t(std::llround(length * kRate)) * kSample;
+        c.in = std::int64_t(std::llround(in * kRate)) * kSample;
+        c.volume = v;
+        p.put(c);
+    };
+    track(0); track(1);
+    clip(0, 0, 10, 0, 1);
+    clip(1, 5.0001, 3, 2, .5);
+    return p;
+}
+static double expect(std::int64_t i) {
+    double v = i < 10 * kRate && i >= 0 ? signal(0, i) : 0;
+    const std::int64_t at = std::llround(5.0001 * kRate);
+    if (i >= at && i < at + 3 * kRate) v += .5 * signal(1, i - at + 2 * kRate);
+    return v;
+}
+
+static void exact() {
+    auto out = std::make_unique<Hand>();
+    Hand &h = *out;
+    Transport t(std::move(out));
+    t.setProject(timeline());
+    CHECK(!t.playing() && t.now() == 0);
+    const std::int64_t from = 4 * kRate + 123;
+    t.play(from * kSample);
+    CHECK(t.playing() && t.now() == from * kSample);
+    CHECK(until([&] { return h.on; }));
+    // Порции разного размера: каждый отсчёт — тот, что стоит на таймлайне
+    int n = 0;
+    const int sizes[] = {480, 441, 1056, 7, 960, 333};
+    while (n < 7 * kRate) {
+        const int k = sizes[n % 6];
+        Sleep(1);
+        h.pull(k);
+        n += k;
+    }
+    CHECK(t.gaps() == 0);
+    double worst = 0;
+    for (int i = 0; i < n; ++i) worst = std::max(worst, std::abs(h.left(i) - expect(from + i)));
+    CHECK(worst < 1e-5);
+    // Часы: слышно ровно то место, до которого дошла карта
+    bool same = true;
+    for (int back : {100, 5000, 12000}) { h.heard = n - back; same &= std::llabs(t.now() - (from + n - back) * kSample) <= kSample; }
+    CHECK(same);
+    t.stop();
+    CHECK(!t.playing() && std::llabs(t.now() - (from + n - 12000) * kSample) <= kSample);
+    CHECK(until([&] { return !h.on; }));
+
+    // Переход на ходу: через короткий переход играет новое место
+    t.play(0);
+    CHECK(until([&] { return h.on; }));
+    h.pull(1000);
+    h.heard = 900;
+    t.play(6 * kFlicks);
+    CHECK(t.now() == 6 * kFlicks);
+    Sleep(100);
+    const std::size_t was = h.all.size() / 2;
+    h.pull(2000);
+    double jump = 0;
+    for (std::size_t i = 240; i < 2000; ++i) jump = std::max(jump, std::abs(double(h.left(std::int64_t(was + i))) - expect(6 * kRate + std::int64_t(i))));
+    CHECK(jump < 1e-5);
+    h.heard = double(was + 1500);
+    CHECK(std::llabs(t.now() - (6 * kRate + 1500) * kSample) <= kSample);
+    CHECK(h.starts == 2);                              // устройство не перезапускалось
+
+    // Правка на ходу: выключили дорожку — слышно не позже чем через 100 мс, без щелчка
+    core::Project p = timeline();
+    core::Track track = *p.get<core::Track>({1, 0});
+    track.muted = true;
+    p.put(track);
+    Sleep(50);
+    const std::size_t before = h.all.size() / 2;
+    t.setProject(p);
+    Sleep(100);
+    for (int i = 0; i < 40; ++i) { h.pull(480); Sleep(2); }
+    std::size_t changed = 0;
+    double step = 0;
+    for (std::size_t i = before; i < h.all.size() / 2; ++i) {
+        const std::int64_t place = 6 * kRate + std::int64_t(i - was);
+        const double now = h.left(std::int64_t(i));
+        if (!changed && std::abs(now - expect(place)) > 1e-3) changed = i;
+        if (i > before) step = std::max(step, std::abs(now - double(h.left(std::int64_t(i) - 1))));
+        if (i > before + 4800) CHECK(std::abs(now - (expect(place) - signal(0, place))) < 1e-5);
+    }
+    CHECK(changed && changed - before < 4800 && step < .02);
+    // Громкость просмотра меняется плавно
+    t.setVolume(0);
+    h.pull(480);
+    h.pull(480);
+    CHECK(h.left(std::int64_t(h.all.size() / 2 - 1)) == 0);
+    t.setVolume(1);
+    t.stop();
+    CHECK(until([&] { return !h.on; }));
+
+    // Отрывок при перемотке: 70 мс с мягкими краями, время не идёт
+    t.setProject(timeline());
+    t.scrub(kFlicks);
+    CHECK(until([&] { return h.on; }));
+    h.pull(480);
+    h.pull(480 * 9);
+    CHECK(!t.playing() && t.now() == kFlicks);
+    double loud = 0, edge = std::abs(h.left(0)), tail = 0;
+    for (int i = 0; i < 480 * 10; ++i) (i < 3360 ? loud : tail) = std::max(i < 3360 ? loud : tail, double(std::abs(h.left(i))));
+    CHECK(loud > .1 && edge < 1e-3 && tail == 0);
+    CHECK(until([&] { return !h.on; }));
+    // Частые команды: последняя побеждает, ничего не зависает
+    for (int i = 0; i < 200; ++i) { if (i % 3 == 2) t.stop(); else if (i % 3) t.scrub(i * kFlicks / 50); else t.play(i * kFlicks / 50); if (i % 20 == 0) Sleep(3); h.pull(100); }
+    t.play(2 * kFlicks);
+    Sleep(200);
+    const std::size_t last = h.all.size() / 2;
+    const bool pulled = h.pull(960);
+    CHECK(pulled && std::abs(h.left(std::int64_t(last + 700)) - expect(2 * kRate + 700)) < 1e-5);
+}
+
+static void bad() {                                    // файла нет: тишина и одно сообщение, остальное играет
+    auto out = std::make_unique<Hand>();
+    Hand &h = *out;
+    Transport t(std::move(out));
+    std::atomic<int> told = 0;
+    t.mixer().onBad = [&](const core::Id &) { ++told; };
+    core::Project p = timeline();
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / "нет.wav");
+    p.put(m);
+    t.setProject(p);
+    t.play(6 * kFlicks);
+    CHECK(until([&] { return h.on; }));
+    for (int i = 0; i < 100; ++i) { h.pull(480); Sleep(1); }
+    double worst = 0;
+    for (int i = 0; i < 48000; ++i) worst = std::max(worst, std::abs(h.left(i) - signal(0, 6 * kRate + i)));
+    CHECK(worst < 1e-5 && told == 1);
+}
+
+static void clocks(std::unique_ptr<Output> out, const char *name) {
+    std::atomic<std::int64_t> asked = 0;
+    const auto quiet = [&](float *o, int n) { std::fill_n(o, n * 2, 0.f); asked += n; };
+    const auto t0 = std::chrono::steady_clock::now();
+    out->start(quiet);
+    CHECK(until([&] { return out->position() > 0; }, 3000));
+    const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    Sleep(200);
+    const double a = out->position();
+    const auto ta = std::chrono::steady_clock::now();
+    bool forward = true, ahead = true;
+    double last = a;
+    while (std::chrono::steady_clock::now() - ta < std::chrono::milliseconds(1500)) {
+        const double p = out->position();
+        forward &= p >= last;
+        ahead &= p <= double(asked) + 1;
+        last = p;
+        Sleep(1);
+    }
+    const double rate = (out->position() - a) / std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
+    CHECK(forward && ahead && std::abs(rate / kRate - 1) < .01);
+    out->stop();
+    const double end = out->position();
+    Sleep(50);
+    CHECK(out->position() == end);
+    double slow = 0;                                   // пуск после паузы
+    for (int i = 0; i < 5; ++i) {
+        const auto t = std::chrono::steady_clock::now();
+        out->start(quiet);
+        CHECK(out->position() < 4800);                 // снова с нуля
+        CHECK(until([&] { return out->position() > 0; }, 3000));
+        slow = std::max(slow, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        Sleep(60);
+        out->stop();
+        Sleep(60);
+    }
+    out->start(quiet);
+    out->stop();
+    std::printf("  часы, %s (%s): пошли через %.0f мс, после паузы — через %.0f мс, ход %.4f\n", name, out->text().c_str(), first, slow, rate / kRate);
+}
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    dir = fs::temp_directory_path() / ("lassubbik-transport-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir);
+    std::thread a([] { clocks(silentOutput(), "без звука"); });
+    a.join();
+    clocks(deviceOutput(), "устройство");
+    exact();
+    bad();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::printf("Воспроизведение: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}
