@@ -280,7 +280,7 @@ HintBar::HintBar(Messages &messages, QWidget *parent) : QWidget(parent), m_messa
     m_bell = new BellButton(messages, this);
     connect(m_bell, &QAbstractButton::clicked, this, [this] { m_messages.openBell(m_bell); });
     // Колокольчик появляется с первым сообщением
-    auto refresh = [this] { m_bell->setVisible(!m_messages.center().history().empty()); m_bell->update(); };
+    auto refresh = [this] { m_bell->setVisible(!m_messages.center().history().empty()); m_bell->update(); arrange(); };
     connect(&messages, &Messages::changed, this, refresh);
     refresh();
     m_timer.setSingleShot(true);
@@ -289,8 +289,13 @@ HintBar::HintBar(Messages &messages, QWidget *parent) : QWidget(parent), m_messa
 
 void HintBar::setHint(const QString &s) { m_hint = s; if (!m_timer.isActive()) m_label->setText(s); }
 void HintBar::flash(const QString &s, int ms) { m_label->setText(s); m_timer.start(ms); }
-void HintBar::resizeEvent(QResizeEvent *) {
-    m_label->setGeometry(12, 0, width() - 24 - 34, height());
+void HintBar::arrange() {
     m_bell->setGeometry(width() - 12 - 22, 0, 22, height());
+    int right = width() - 12 - (m_bell->isHidden() ? 0 : 22 + 12);
+    if (const int n = m_side ? qMin(m_need(), right - 12) : 0) {
+        m_side->setGeometry(right - n, 0, n, height());
+        right -= n + 12;
+    }
+    m_label->setGeometry(12, 0, qMax(0, right - 12), height());
 }
 void HintBar::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QColor(kTop)); }

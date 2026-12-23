@@ -51,7 +51,7 @@ static void size() {
 }
 
 static void privacy() {
-    Log::hide("notea");
+    Log::hide("vasya");
     struct { const char *in, *no; } bad[] = {
         {"Cannot open C:\\Users\\Иван Петров\\Видео\\моя свадьба.mp4: denied", "свадьба"},
         {"Cannot open C:/Users/ivan/My Videos/wedding.mp4", "wedding"},
@@ -63,7 +63,7 @@ static void privacy() {
         {"token gsk_9sKd83hfKs93hfKs83hfKss8 rejected", "gsk_9"},
         {"text \"Hello my dear friend\" too long", "dear"},
         {"слово «секрет» внутри", "секрет"},
-        {"user NOTEA logged", "NOTEA"},
+        {"user VASYA logged", "VASYA"},
     };
     for (const auto &b : bad) { const std::string s = Log::clean(b.in); CHECK(!has(s, b.no)); if (has(s, b.no)) std::printf("    %s\n", s.c_str()); }
     CHECK(Log::clean("QPainter::begin: Paint device returned engine == 0, type: 1") == "QPainter::begin: Paint device returned engine == 0, type: 1");
@@ -142,8 +142,8 @@ static void scrub() {
     const std::string zero(6, '\0');
     std::string d;
     const auto both = [&](const std::string &s) { d += s + zero; d += wide(s) + zero; if (d.size() % 2) d += '\0'; };
-    both("C:\\Users\\notea\\Videos\\wedding.mp4");
-    both("C:\\Users\\notea\\AppData\\LasSubbik2\\Qt6Core.dll");
+    both("C:\\Users\\vasya\\Videos\\wedding.mp4");
+    both("C:\\Users\\vasya\\AppData\\LasSubbik2\\Qt6Core.dll");
     both("D:\\Мои видео\\Свадьба Анны.lsub");
     both("\\\\server\\share\\private.txt");
     both("gsk_1234567890abcdef");
@@ -154,7 +154,7 @@ static void scrub() {
     std::string raw = d;
     scrubDump(d, {"gsk_1234567890abcdef", "zzztop77"});
     CHECK(d.size() == n);
-    for (const char *w : {"notea", "wedding", "Videos", "Мои", "Свадьба", "private", "share", "gsk_", "Привет", "реплика", "zzztop77"}) { CHECK(has(raw, w) && has(raw, wide(w))); CHECK(!has(d, w) && !has(d, wide(w))); if (has(d, w) || has(d, wide(w))) std::printf("    осталось: %s\n", w); }
+    for (const char *w : {"vasya", "wedding", "Videos", "Мои", "Свадьба", "private", "share", "gsk_", "Привет", "реплика", "zzztop77"}) { CHECK(has(raw, w) && has(raw, wide(w))); CHECK(!has(d, w) && !has(d, wide(w))); if (has(d, w) || has(d, wide(w))) std::printf("    осталось: %s\n", w); }
     CHECK(has(d, "\\Qt6Core.dll") && has(d, wide("\\Qt6Core.dll")) && has(d, "MDMP plain words stay"));
     // Скорость и любой мусор
     std::mt19937_64 r(7);

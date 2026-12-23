@@ -2,6 +2,7 @@
 #include "popup.h"
 #include "theme.h"
 #include <QHash>
+#include <QIcon>
 #include <QTimer>
 #include <chrono>
 
@@ -19,6 +20,11 @@ void onQtMessage(QtMsgType t, const QMessageLogContext &c, const QString &s) {
 bool prepareApp(QApplication &app, QTranslator &tr) {
     const bool ok = tr.load(QStringLiteral(":/i18n/lassubbik_ru.qm"));
     app.installTranslator(&tr);
+    // Значок окон, панели задач и уведомлений лежит в самой программе под номером 1
+    QIcon icon;
+    for (const int px : {16, 20, 24, 32, 40, 48, 64, 256})
+        if (const HICON h = HICON(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, 0))) { icon.addPixmap(QPixmap::fromImage(QImage::fromHICON(h))); DestroyIcon(h); }
+    if (!icon.isNull()) app.setWindowIcon(icon);
     theme::apply();
     new Tooltips(&app);
     return ok;

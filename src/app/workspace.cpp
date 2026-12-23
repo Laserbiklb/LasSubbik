@@ -167,10 +167,10 @@ void Workspace::cloudWarning() {
         m_messages.show(core::MessageKind::Info, tx("cloud.title"), tx("cloud.text"));
 }
 
-void Workspace::leave(std::function<void()> then) {
-    if (m_question) return;
+void Workspace::leave(std::function<void()> then, Leaving how) {
+    if (m_question || (onLeave && onLeave(how, [this, then, how] { leave(then, how); }))) return;
     // Сначала дописывается то, что уже пишется
-    if (m_session->saving()) return whenIdle([this, then = std::move(then)] { leave(then); });
+    if (m_session->saving()) return whenIdle([this, then = std::move(then), how] { leave(then, how); });
     auto go = [this, then = std::move(then)] {
         remember();
         m_session->close();
@@ -303,9 +303,9 @@ void Workspace::openLock(std::shared_ptr<Opening> o) {
     std::string owner;
     const bool taken = probe.acquire(l, owner) == Error::Busy;
     probe.release();
-    if (!taken) return leave([this, o] { openNow(o); });
+    if (!taken) return leave([this, o] { openNow(o); }, Leaving::Other);
     ask(tx("lock.title"), tx("lock.text").arg(owner.empty() ? tx("lock.someone") : qs(owner)),
-        {{tx("lock.force"), [this, o](bool) { o->force = true; o->useWork = o->dropWork = false; leave([this, o] { openNow(o); }); }}, {tx("cancel"), {}}});
+        {{tx("lock.force"), [this, o](bool) { o->force = true; o->useWork = o->dropWork = false; leave([this, o] { openNow(o); }, Leaving::Other); }}, {tx("cancel"), {}}});
 }
 
 void Workspace::openNow(std::shared_ptr<Opening> o) {

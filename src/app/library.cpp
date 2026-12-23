@@ -1,0 +1,569 @@
+#include "library.h"
+#include "json.h"
+#include "log.h"
+#include "sha256.h"
+#include "unzip.h"
+#include "workspace.h"
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QLocale>
+#include <condition_variable>
+
+using namespace theme;
+using core::Error;
+using core::Fetch;
+namespace fs = core::fs;
+
+namespace {
+fs::path fp(const QString &s) { return fs::path(QDir::toNativeSeparators(s).toStdWString()); }
+QString native(const fs::path &p) { return QString::fromStdWString(p.wstring()); }
+QString drive(const fs::path &p) { return native(p).left(2); }
+constexpr const char *kPackage = "package.json";
+
+core::RemoteFile hugging(const char *repo, const char *rev, const char *file, quint64 size, const char *sum) {
+    const std::string tail = std::string("/") + repo + "/resolve/" + rev + "/" + file;
+    return {file, size, sum, {"https://huggingface.co" + tail, "https://hf-mirror.com" + tail}};
+}
+
+bool packageReady(const fs::path &dir, const ModelInfo &m) {
+    std::string s;
+    core::Json j;
+    if (core::readFile(dir / kPackage, s) != Error::None || !core::Json::parse(s, j) || j["version"].toString() != m.version()) return false;
+    std::error_code ec;
+    for (const core::Json &f : j["files"].array())
+        if (fs::file_size(dir / core::fromUtf8(f["name"].toString()), ec) != std::uintmax_t(f["size"].toInt()) || ec) return false;
+    return !j["files"].array().empty();
+}
+// Стирается только папка этой модели; ссылка на чужую папку не раскрывается
+void removeDir(const fs::path &dir) {
+    std::error_code ec;
+    if (!dir.empty() && dir.has_filename()) fs::remove_all(dir, ec);
+}
+}  // namespace
+
+QString sizeText(quint64 n, int digits) {
+    const QLocale ru(QLocale::Russian);
+    const bool gb = n >= 999500000;
+    const double v = double(n) / (gb ? 1e9 : 1e6);
+    if (!gb) return tx("size.mb").arg(n ? qMax(1, qRound(v)) : 0);
+    QString s = ru.toString(v, 'f', qMax(0, digits - (v < 10 ? 1 : v < 100 ? 2 : 3)));
+    while (s.contains(QLatin1Char(',')) && (s.endsWith(QLatin1Char('0')) || s.endsWith(QLatin1Char(',')))) { const bool end = s.endsWith(QLatin1Char(',')); s.chop(1); if (end) break; }
+    return tx("size.gb").arg(s);
+}
+
+std::string ModelInfo::version() const {
+    core::Sha256 h;
+    for (const auto &f : files) { const std::string s = f.name + ":" + f.sha256 + "\n"; h.add(s.data(), s.size()); }
+    return h.hex();
+}
+
+// Размеры и суммы записаны здесь, а не берутся с того же сайта, что и файл. Проверено 23.12.2026.
+std::vector<ModelInfo> modelCatalogue() {
+    std::vector<ModelInfo> m;
+    const auto add = [&](const char *id, const char *section, const char *title, const char *tech, std::vector<core::RemoteFile> files, quint64 shown = 0, const char *warn = nullptr) -> ModelInfo & {
+        ModelInfo i{id, section, title, QString::fromLatin1(tech), std::move(files), shown, warn, {}, false};
+        if (!i.files.empty()) i.shown = i.size();
+        m.push_back(std::move(i));
+        return m.back();
+    };
+    // Без файлов — какая именно сборка пойдёт, решит этап этой нейросети: до него кнопка серая
+    add("qwen3-asr", "models.subs", "model.asr", "Qwen3-ASR", {}, 4000000000);
+    add("aligner-ultra", "models.subs", "model.aligner", "ForcedAligner-Ultra", {}, 1800000000);
+    add("community-1", "models.subs", "model.speakers", "pyannote community-1", {});
+    const auto ocr = [](const char *repo, const char *rev, const char *folder, quint64 a, const char *as) {
+        core::RemoteFile f = hugging(repo, rev, "inference.onnx", a, as);
+        f.name = std::string(folder) + "/inference.onnx";
+        return f;
+    };
+    add("pp-ocrv6", "models.subs", "model.ocr", "PP-OCRv6",
+        {ocr("PaddlePaddle/PP-OCRv6_small_det_onnx", "28fe5895c24fd108c19eb3e8479f4ab385fbfc62", "det", 9880512, "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"),
+         ocr("PaddlePaddle/PP-OCRv6_small_rec_onnx", "b8f84f0b80c529de40b4fbb3544b84fa7233a513", "rec", 21159378, "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")});
+    add("hy-mt3-1.8b", "models.translate", "model.mt.fast", "Hy-MT3 1.8B",
+        {hugging("tencent/Hy-MT3-1.8B-GGUF", "02969629feae5b30a9c084179517a5de188f8862", "Hy-MT3-1.8B-Q4_K_M.gguf", 1348432160, "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942")});
+    add("hy-mt3-7b", "models.translate", "model.mt.good", "Hy-MT3 7B",
+        {hugging("tencent/Hy-MT3-7B-GGUF", "4447cb3fa166b0a9b7219fe942a7fa979ac46423", "Hy-MT3-7B-Q4_K_M.gguf", 5145531232, "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9")});
+    add("hy-mt3-30b", "models.translate", "model.mt.best", "Hy-MT3 30B-A3B",
+        {hugging("tencent/Hy-MT3-30B-A3B-GGUF", "f42e8581c94e4d1b2259d6171fa199a7fae56edd", "Hy-MT3-30B-A3B-Q4_K_M.gguf", 19502694048, "6e301af0e6d374ff16953dd61665c53e2993ef0b439e2d5ee28f1b6f6570bfea")}, 0, "model.need.ram");
+    add("lama", "models.clean", "model.fill.fast", "LaMa",
+        {hugging("Carve/LaMa-ONNX", "c3c0c9e468934d62e79c329e35d82dd09ff8c444", "lama_fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")});
+    add("propainter", "models.clean", "model.fill.good", "ProPainter", {}, 150000000);
+    add("diffueraser", "models.clean", "model.fill.best", "DiffuEraser", {}, 4600000000, "model.need.nvidia");
+    add("sam3", "models.clean", "model.mask", "SAM 3", {}, 3400000000);
+    add("tapnext", "models.clean", "model.track", "TAPNext++", {});
+    add("bandit-v2", "models.sound", "model.voice", "BandIt v2", {}, 80000000);
+    add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
+    ModelInfo &f = add("ffmpeg", "models.addons", "model.ffmpeg", "FFmpeg",
+        {{"ffmpeg-9.1-essentials_build.zip", 119467219, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+          {"https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip", "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"}}});
+    f.addon = true;
+    f.take = {"/bin/ffmpeg.exe", "/LICENSE"};
+    return m;
+}
+
+Library::Library(QWidget *window, Settings &settings, Tasks &tasks, const QString &data, std::vector<ModelInfo> models)
+    : QObject(window), m_window(window), m_settings(settings), m_tasks(tasks), m_data(fp(data)), m_models(std::move(models)), m_items(m_models.size()), m_pool(new QThreadPool(this)) {
+    m_pool->setMaxThreadCount(1);             // дела с диском идут по одному: не обгоняют друг друга
+    pickFolder = [this] { return QFileDialog::getExistingDirectory(QApplication::activeWindow() ? QApplication::activeWindow() : m_window, tx("disk.pick")); };
+    connect(&tasks, &Tasks::changed, this, &Library::changed);
+}
+Library::~Library() {
+    m_stop.request_stop();
+    m_pool->waitForDone();
+}
+
+void Library::after(std::function<void()> work, std::function<void()> done) {
+    m_pool->start([this, work = std::move(work), done = std::move(done)] {
+        work();
+        if (done) QMetaObject::invokeMethod(this, done, Qt::QueuedConnection);
+    });
+}
+
+int Library::find(const std::string &id) const {
+    for (size_t i = 0; i < m_models.size(); ++i) if (m_models[i].id == id) return int(i);
+    return -1;
+}
+
+void Library::ask(const QString &title, const QString &text, const QList<Question::Answer> &a) {
+    if (m_question) m_question->close();
+    m_question = new Question(QApplication::activeModalWidget() ? QApplication::activeModalWidget() : m_window, title, text, a);
+    m_question->ask();
+}
+
+// ---------------------------------------------------------------- папки
+
+QString Library::folder(Place p) const { return m_settings.value(QLatin1String(p == Models ? "modelsFolder" : "serviceFolder")).toString(); }
+void Library::setFolder(Place p, const fs::path &f) { m_settings.set(QLatin1String(p == Models ? "modelsFolder" : "serviceFolder"), native(f)); }
+fs::path Library::modelDir(const std::string &id) const { return fp(folder(Models)) / core::fromUtf8(id); }
+
+void Library::begin() {
+    const QString was = folder(Models);
+    if (was.isEmpty()) return;
+    m_recovering = true;
+    auto gone = std::make_shared<bool>(false);
+    const bool made = m_settings.value(QStringLiteral("modelsMade")).toBool();
+    after([this, was, gone, made] {
+        core::FolderMove::recover(m_data / "move.log", fp(was));
+        std::error_code ec;
+        *gone = made && !fs::is_directory(fp(was), ec);
+    }, [this, was, gone] {
+        m_recovering = false;
+        m_gone = *gone;
+        if (m_gone && tell) tell(core::MessageKind::Error, tx("models.gone").arg(was), {}, {{tx("disk.choose"), [this] { choose(Models); }, [this] { return m_gone; }}}, true, false, 0);
+        emit changed();
+    });
+}
+
+void Library::refresh() {
+    if (m_counting) { m_again = true; return; }  // посчитаем ещё раз, когда закончим
+    m_counting = true;
+    struct All { std::vector<Item> items; quint64 size = 0, free = 0; std::vector<core::CacheItem> projects; QStringList fonts; fs::path service, models; };
+    auto a = std::make_shared<All>();
+    a->service = fp(folder(Service));
+    a->models = fp(folder(Models));
+    after([this, a, stop = m_stop.get_token()] {
+        // Первый раз: постоянный диск с самым большим свободным местом
+        if (a->service.empty() || a->models.empty()) {
+            const fs::path place = core::defaultPlace(m_data);
+            if (a->models.empty()) a->models = (a->service.empty() ? place : a->service.parent_path()) / core::fromUtf8(core::kModelsName);
+            if (a->service.empty()) a->service = place / core::fromUtf8(core::kCacheName);
+        }
+        for (const ModelInfo &m : m_models) {
+            Item i;
+            const fs::path dir = a->models / core::fromUtf8(m.id);
+            i.real = core::folderSize(dir, stop);
+            a->size += i.real;
+            if (!m.files.empty() && packageReady(dir, m)) i.state = State::Ready;
+            else {
+                std::error_code ec;
+                for (const auto &f : m.files) {
+                    const fs::path t = dir / core::fromUtf8(f.name);
+                    i.have += fs::file_size(t, ec) == f.size && !ec ? f.size : core::partSize(t);
+                }
+                i.state = i.have ? State::Part : State::Absent;
+            }
+            a->items.push_back(i);
+        }
+        a->projects = core::Cache(a->service).list(stop);
+        a->free = core::freeSpace(a->service);
+        for (const QFileInfo &f : QDir(native(a->models / "Fonts")).entryInfoList(QDir::Files, QDir::Name)) a->fonts << f.fileName();
+    }, [this, a] {
+        if (folder(Service).isEmpty()) setFolder(Service, a->service);
+        if (folder(Models).isEmpty()) setFolder(Models, a->models);
+        m_items = std::move(a->items);
+        m_modelsSize = a->size;
+        m_free = a->free;
+        m_projects = std::move(a->projects);
+        m_fonts = a->fonts;
+        m_counted = true;
+        m_counting = false;
+        emit changed();
+        if (std::exchange(m_again, false)) refresh();
+    });
+}
+
+void Library::choose(Place p) {
+    if (locked()) return;
+    const QString picked = pickFolder();
+    if (picked.isEmpty()) return;
+    const fs::path chosen = fp(picked), now = fp(folder(p)), own = core::ownFolder(chosen, p == Models ? core::kModelsName : core::kCacheName);
+    auto bad = std::make_shared<core::PlaceBad>();
+    auto empty = std::make_shared<bool>(true);
+    after([=, this, other = fp(folder(p == Models ? Service : Models)), program = fp(QCoreApplication::applicationDirPath())] {
+        *bad = core::checkPlace(chosen, {now, other}, program);
+        std::error_code ec;
+        *empty = !fs::is_directory(now, ec) || fs::is_empty(now, ec);
+    }, [=, this] {
+        using B = core::PlaceBad;
+        m_problem[p] = *bad == B::None ? QString() : tx(*bad == B::Inside ? "place.inside" : *bad == B::Program ? "place.program" : *bad == B::Network ? "place.network" : *bad == B::Removable ? "place.removable" : "place.write");
+        emit changed();
+        std::error_code ec;
+        if (*bad != B::None || locked()) return;
+        const bool same = core::insideOf(own, now) && core::insideOf(now, own);
+        if (same && !m_gone) return;
+        if (p == Service) {
+            // Служебные файлы не переносятся: на новом месте создаются заново, прежние стираются
+            setFolder(p, own);
+            m_settings.save();
+            after([now] { if (!now.empty()) core::Cache(now).clearAll(); }, [this] { refresh(); });
+            return;
+        }
+        if (!m_gone && !*empty) return startMove(own);
+        setFolder(p, own);                    // переносить нечего
+        m_settings.set(QStringLiteral("modelsMade"), false);
+        m_settings.save();
+        m_gone = false;
+        refresh();
+    });
+}
+
+// Новый путь записывает поток окна, перенос ждёт. Программа закрывается — путь остаётся прежним.
+bool Library::commitFolder(const fs::path &to, std::stop_token stop) {
+    struct Wait { std::mutex m; std::condition_variable_any c; int state = 0; };  // 1 — записано, 2 — не вышло, 3 — не ждём
+    auto w = std::make_shared<Wait>();
+    QMetaObject::invokeMethod(this, [this, w, to] {
+        std::lock_guard l(w->m);
+        if (w->state == 3) return;
+        const QString was = folder(Models);
+        setFolder(Models, to);
+        if (m_settings.save()) w->state = 1;
+        else { m_settings.set(QStringLiteral("modelsFolder"), was); w->state = 2; }
+        w->c.notify_all();
+    }, Qt::QueuedConnection);
+    std::unique_lock l(w->m);
+    if (!w->c.wait(l, stop, [&] { return w->state != 0; })) w->state = 3;
+    return w->state == 1;
+}
+
+void Library::startMove(const fs::path &to) {
+    const fs::path from = fp(folder(Models));
+    auto out = std::make_shared<core::FolderMove::Out>();
+    QElapsedTimer t;
+    t.start();
+    TaskSpec s;
+    s.kind = "move";
+    s.project = false;
+    s.text = {tx("move.name"), tx("move.note"), tx("move.stop"), tx("move.stop.text"), tx("move.busy"), tx("move.busy.text")};
+    m_moving = true;
+    s.work = [this, from, to, out, o = move](TaskControl &c) {
+        *out = core::FolderMove::run(from, to, m_data / "move.log", [&] { return commitFolder(to, c.stop()); }, o, c.stop(), [&](std::uint64_t a, std::uint64_t b) {
+            c.part(b ? double(a) / double(b) : 1);
+            c.doing(tx("move.doing").arg(sizeText(a, 2), sizeText(b, 2)));
+        });
+    };
+    s.done = [this, out, t, to](bool) {
+        using R = core::FolderMove::Result;
+        m_moving = false;
+        refresh();
+        if (!tell || out->result == R::Stopped) return;
+        const MessageAction other{tx("disk.other"), [this] { choose(Models); }, [this] { return !locked(); }};
+        if (out->result == R::Done) tell(core::MessageKind::Done, tx("move.done"), native(to), {}, false, false, t.elapsed());
+        else if (out->result == R::NoSpace) tell(core::MessageKind::Error, tx("disk.nospace").arg(drive(to), sizeText(out->need), sizeText(out->free)), {}, {other}, false, false, t.elapsed());
+        else tell(core::MessageKind::Error, tx("move.failed"), reasonText(out->error, native(to)) + QStringLiteral(" ") + tx("move.stays"), {other}, false, false, t.elapsed());
+    };
+    m_tasks.start(std::move(s));
+}
+
+// ---------------------------------------------------------------- скачать
+
+void Library::need(const QString &title, const QString &note, const QList<int> &which, const Wanted &w) {
+    // Что уже есть, видно только после счёта: он идёт в стороне, прежний мог устареть
+    if (!m_counted || m_counting || m_again) {
+        connect(this, &Library::changed, this, [=, this] { need(title, note, which, w); }, Qt::ConnectionType(Qt::SingleShotConnection));
+        if (!m_counting && !m_again) refresh();
+        return;
+    }
+    QList<int> left;
+    QList<QPair<QString, QString>> rows;
+    quint64 total = 0;
+    for (const int i : which) {
+        if (item(i).state == State::Ready) continue;
+        const quint64 rest = m_models[size_t(i)].size() - item(i).have;
+        left << i;
+        if (m_loading.contains(i)) continue;  // уже качается: спрашивать не о чем, действие подождёт
+        rows << qMakePair(name(i), sizeText(rest));
+        total += rest;
+    }
+    if (left.isEmpty()) { if (w.run) w.run(); return; }
+    if (rows.isEmpty()) { download(left, note, w); return; }
+    if (m_ask) m_ask->close();
+    m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { download(left, note, w); });
+    m_ask->ask();
+    auto paid = std::make_shared<bool>(false);
+    after([paid] { *paid = meteredConnection(); }, [this, paid, total, a = m_ask] { if (*paid && a) a->setMetered(tx("download.metered").arg(sizeText(total))); });
+}
+
+int Library::download(const QList<int> &asked, const QString &note, const Wanted &w) {
+    QList<int> which;
+    for (const int i : asked) if (!m_models[size_t(i)].files.empty() && (w.run || !m_loading.contains(i))) which << i;
+    if (which.isEmpty() || m_moving || m_recovering) return 0;
+    if (m_gone) { choose(Models); return 0; }
+    if (folder(Models).isEmpty()) {           // место ещё не выбрано
+        connect(this, &Library::changed, this, [=, this] { download(which, note, w); }, Qt::ConnectionType(Qt::SingleShotConnection));
+        refresh();
+        return 0;
+    }
+    if (!http) http = std::make_shared<WinHttp>();
+    m_settings.set(QStringLiteral("modelsMade"), true);
+    auto out = std::make_shared<Outcome>();
+    QElapsedTimer t;
+    t.start();
+    const auto same = w.run && mayStart ? mayStart() : std::function<bool()>();
+    const bool one = which.size() == 1;
+    TaskSpec s;
+    s.group = core::TaskGroup::Download;
+    s.lane = core::TaskLane::Download;
+    s.kind = "download";
+    s.project = false;
+    s.text.name = one ? tx(m_models[size_t(which[0])].addon ? "download.addon" : "download.one").arg(name(which[0])) : tx("download.many");
+    s.text.note = note.isEmpty() ? tx("download.note") : note + QStringLiteral(" ") + tx("download.note");
+    s.text.stopTitle = tx("download.stop");
+    s.text.stopText = tx("download.stop.text");
+    s.text.busyTitle = tx("download.busy");
+    s.text.busyText = tx("download.busy.text");
+    s.work = [this, which, out, one, net = http, o = fetch, root = fp(folder(Models))](TaskControl &c) {
+        quint64 total = 0, before = 0, rest = 0;
+        std::error_code ec;
+        for (const int i : which) {
+            const ModelInfo &m = m_models[size_t(i)];
+            total += m.size();
+            for (const auto &f : m.files) {
+                const fs::path p = root / core::fromUtf8(m.id) / core::fromUtf8(f.name);
+                const auto have = fs::file_size(p, ec);
+                rest += !ec && have == f.size ? 0 : f.size - std::min<quint64>(f.size, core::partSize(p));
+            }
+            if (!m.take.empty()) rest += m.size() * 2;  // распакованное
+        }
+        // Сначала место под всё сразу, а не под первый файл
+        const quint64 free = o.freeSpace ? o.freeSpace(root) : core::freeSpace(root);
+        out->model = which.first();
+        if (free < rest + o.reserve) { out->r = {Fetch::NoSpace, 0, rest + o.reserve, free}; return; }
+        fs::create_directories(root, ec);
+        std::mutex words;
+        quint64 shown = 0;
+        for (const int i : which) {
+            const ModelInfo &m = m_models[size_t(i)];
+            const fs::path dir = root / core::fromUtf8(m.id);
+            out->model = i;
+            if (packageReady(dir, m)) { before += m.size(); continue; }
+            core::Json::Array list;
+            for (const auto &f : m.files) {
+                const fs::path target = dir / core::fromUtf8(f.name);
+                out->begun = true;
+                std::string sum;
+                // Докачан раньше, а программа закрылась до конца всей модели
+                const bool there = fs::file_size(target, ec) == f.size && !ec && core::sha256File(target, sum, [&](std::uint64_t) { return !c.stopped(); }) == Error::None && sum == f.sha256;
+                if (!there) out->r = core::fetchFile(*net, f, target, o, c.stop(), [&](std::uint64_t have, bool checking) {
+                    const quint64 all = before + (checking ? f.size : have);
+                    c.part(qMin(.9999, double(all) / double(total)));
+                    std::lock_guard l(words);
+                    if (all / 1000000 == shown && !checking) return;  // надпись меняется не чаще раза на мегабайт
+                    shown = all / 1000000;
+                    const QString sizes = tx("download.of").arg(sizeText(all, all < 10000000000 ? 2 : 3), sizeText(total, total < 10000000000 ? 2 : 3));
+                    c.doing(checking ? tx("download.check") : one ? sizes : tx("download.doing").arg(name(i), sizes));
+                });
+                if (c.stopped() || out->r.what != Fetch::Done) return;
+                before += f.size;
+                if (m.take.empty()) list.push_back(core::Json::Object{{"name", f.name}, {"size", std::int64_t(f.size)}});
+            }
+            if (!m.take.empty()) {
+                c.doing(tx("download.unpack"));
+                const fs::path zip = dir / core::fromUtf8(m.files[0].name);
+                std::vector<fs::path> got;
+                out->disk = unzip(zip, [&](const std::string &n) {
+                    for (const std::string &t : m.take) if (n.ends_with(t)) { got.push_back(dir / core::fromUtf8(t.substr(t.rfind('/') + 1))); return got.back(); }
+                    return fs::path();
+                }, c.stop());
+                if (c.stopped()) return;
+                if (out->disk != Error::None) { out->r.what = out->disk == Error::NoSpace ? Fetch::NoSpace : Fetch::Disk; out->r.need = m.size() * 2 + o.reserve; out->r.free = core::freeSpace(dir); return; }
+                for (const fs::path &p : got) list.push_back(core::Json::Object{{"name", core::toUtf8(p.filename())}, {"size", std::int64_t(fs::file_size(p, ec))}});
+                fs::remove(zip, ec);
+            }
+            // Запись «готово» — последней: до неё модель считается недокачанной
+            if (out->disk = core::writeFile(dir / kPackage, core::Json(core::Json::Object{{"version", m.version()}, {"files", std::move(list)}}).dump()); out->disk != Error::None) { out->r.what = Fetch::Disk; return; }
+        }
+        c.part(1);
+    };
+    auto self = std::make_shared<int>(0);
+    s.done = [this, which, out, note, w, same, t, self](bool stopped) {
+        for (const int i : which) m_loading.remove(i, *self);
+        refresh();
+        if (!stopped) downloaded(which, *out, note, w, same, t.elapsed());
+    };
+    const int id = *self = m_tasks.start(std::move(s));
+    for (const int i : which) m_loading.insert(i, id);
+    emit changed();
+    return id;
+}
+
+void Library::downloaded(const QList<int> &which, const Outcome &o, const QString &note, const Wanted &w, const std::function<bool()> &same, qint64 ms) {
+    if (!tell) return;
+    const MessageAction again{tx("download.again"), [=, this] { download(which, note, w); }, [this, i = which.first()] { return item(i).state != State::Ready && !m_loading.contains(i); }};
+    const QString bad = name(o.model);
+    switch (o.r.what) {
+    case Fetch::Done: {
+        QStringList names;
+        for (const int i : which) names << name(i);
+        if (w.run && same && same()) { if (o.begun) tell(core::MessageKind::Done, tx("download.done").arg(names.join(QStringLiteral(", "))), {}, {}, false, true, ms); return w.run(); }
+        QList<MessageAction> a;
+        if (w.run) a << MessageAction{w.button, w.run, {}};
+        tell(core::MessageKind::Done, tx("download.done").arg(names.join(QStringLiteral(", "))), {}, a, false, true, ms);
+        return;
+    }
+    case Fetch::NoSpace: {
+        QList<MessageAction> a{{tx("disk.other"), [this] { choose(Models); }, [this] { return !locked(); }}};
+        if (o.begun) a << again;
+        return tell(core::MessageKind::Error, tx("disk.nospace").arg(drive(fp(folder(Models))), sizeText(o.r.need), sizeText(o.r.free)), {}, a, false, true, ms);
+    }
+    case Fetch::Offline: return tell(core::MessageKind::Error, tx("download.offline").arg(bad), {}, {again}, false, true, ms);
+    case Fetch::Refused: return tell(core::MessageKind::Error, tx("download.refused").arg(bad).arg(o.r.code), {}, {again}, false, true, ms);
+    case Fetch::BadSum: return tell(core::MessageKind::Error, tx("download.badsum").arg(bad), {}, {again}, false, true, ms);
+    case Fetch::Disk: return tell(core::MessageKind::Error, tx("download.disk").arg(bad), reasonText(o.disk == Error::None ? Error::Io : o.disk, folder(Models)), {again}, false, true, ms);
+    case Fetch::Stopped: return;
+    }
+}
+
+void Library::askRemove(int i) {
+    const Item it = item(i);
+    ask(tx("model.remove").arg(name(i), sizeText(it.real)), tx("model.remove.text"), {{tx("cancel"), {}}, {tx("model.delete"), [this, i](bool) {
+        if (m_loading.contains(i) || m_moving) return;
+        after([dir = modelDir(m_models[size_t(i)].id)] { removeDir(dir); }, [this] { refresh(); });
+    }}});
+}
+
+// ---------------------------------------------------------------- место на диске
+
+int Library::limitGb() const { return qMax(kLimitMin, m_settings.value(QStringLiteral("serviceLimit")).toInt(kLimit)); }
+void Library::setLimitGb(int gb) {
+    m_settings.set(QStringLiteral("serviceLimit"), qBound(kLimitMin, gb, 100000));
+    projectOpened(m_open, {});
+    emit changed();
+}
+
+void Library::projectOpened(const std::string &key, const std::string &name) {
+    m_open = key;
+    const fs::path f = fp(folder(Service));
+    if (f.empty()) return;
+    after([f, key, name, limit = quint64(limitGb()) * 1000000000] {
+        const core::Cache c(f);
+        if (!name.empty()) c.opened(key, name, core::nowMs());
+        std::error_code ec;
+        if (const int n = fs::is_directory(f, ec) ? c.trim(limit, key, 10000000000ull) : 0) core::note("service.trim", {{"projects", n}});
+    }, [this] { if (m_counted) refresh(); });
+}
+
+void Library::clearProject(const std::string &key) { after([f = fp(folder(Service)), key] { core::Cache(f).clear(key); }, [this] { refresh(); }); }
+void Library::clearProjects() { after([f = fp(folder(Service))] { core::Cache(f).clearAll(); }, [this] { refresh(); }); }
+
+void Library::askFonts() {
+    QStringList l = m_fonts.mid(0, 12);
+    if (m_fonts.size() > l.size()) l << tx("fonts.more").arg(m_fonts.size() - l.size());
+    ask(tx("fonts.remove"), l.join(QLatin1Char('\n')), {{tx("cancel"), {}}, {tx("model.delete"), [this, all = m_fonts](bool) {
+        after([dir = fp(folder(Models)) / "Fonts", all] {
+            std::error_code ec;
+            for (const QString &f : all) fs::remove(dir / fp(f), ec);
+            fs::remove(dir, ec);
+        }, [this] { refresh(); });
+    }}});
+}
+
+void Library::askEverything() {
+    quint64 n = m_modelsSize;
+    for (const auto &p : m_projects) n += p.size;
+    ask(tx("disk.everything.ask").arg(sizeText(n)), tx("disk.everything.text"), {{tx("cancel"), {}}, {tx("model.delete"), [this](bool) {
+        if (locked()) return;
+        after([this, service = fp(folder(Service)), models = fp(folder(Models))] {
+            core::Cache(service).clearAll();
+            for (const ModelInfo &m : m_models) removeDir(models / core::fromUtf8(m.id));
+        }, [this] { refresh(); });
+    }}});
+}
+
+// ---------------------------------------------------------------- DownloadAsk
+
+DownloadAsk::DownloadAsk(QWidget *owner, const QString &title, const QString &note, const QList<QPair<QString, QString>> &rows, const QString &total, std::function<void()> yes)
+    : Dialog(owner, title, 440), m_run(std::move(yes)) {
+    for (const auto &[n, s] : rows) {
+        m_names << new Label(n, 13, 400, 0xffd2d2d2, this);
+        m_names.last()->setElide(true);
+        m_sizes << new Label(s, 13, 400, kGray, this);
+        m_sizes.last()->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    }
+    m_note = new Label(note, 13, 400, kGray, this);
+    m_note->setWrap(1.5);
+    m_no = new Button(Button::Normal, tx("cancel"), {}, this);
+    m_no->setFill(QColor(0x3d, 0x3d, 0x3d));
+    m_no->setPadding(11, 11);
+    m_yes = new Button(Button::Primary, tx("download.yes").arg(total), {}, this);
+    m_yes->setFontSize(13, 600);
+    connect(m_no, &QAbstractButton::clicked, this, &QWidget::close);
+    connect(m_yes, &QAbstractButton::clicked, this, [this] { const auto run = std::exchange(m_run, {}); close(); if (run) run(); });
+    arrange();
+}
+
+void DownloadAsk::arrange() {
+    const QRect b = body();
+    const int x = b.left() + 20, w = b.width() - 40;
+    int y = b.top() + kHeader + 4 + 4;
+    for (int i = 0; i < m_names.size(); ++i, y += 34) {
+        m_names[i]->setGeometry(x + 14, y, w - 28 - 90, 34);
+        m_sizes[i]->setGeometry(x + w - 14 - 90, y, 90, 34);
+    }
+    y += 4;
+    for (Label *l : {m_note, m_metered}) {
+        if (!l || l->text().isEmpty()) continue;
+        const int h = l->heightForWidth(w);
+        l->setGeometry(x, y + 12, w, h);
+        y += 12 + h;
+    }
+    y += 18;
+    m_yes->setGeometry(x + w - m_yes->sizeHint().width(), y, m_yes->sizeHint().width(), 28);
+    m_no->setGeometry(m_yes->x() - 8 - m_no->sizeHint().width(), y, m_no->sizeHint().width(), 28);
+    setBodyHeight(y + 28 + 18 - b.top());
+}
+
+void DownloadAsk::setMetered(const QString &line) {
+    m_metered = new Label(line, 13, 400, 0xffd9a25c, this);
+    m_metered->setWrap(1.5);
+    m_metered->show();
+    arrange();
+}
+void DownloadAsk::ask() {
+    const QSize o = parentWidget()->size(), b = body().size();
+    openAt({(o.width() - b.width()) / 2, qBound(0, qRound(o.height() * 270 / 768.), qMax(0, o.height() - b.height()))}, true, true);
+}
+void DownloadAsk::paintEvent(QPaintEvent *e) {
+    Dialog::paintEvent(e);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRectF r(body().left() + 20, body().top() + kHeader + 4, body().width() - 40, 8 + 34. * m_names.size());
+    round(p, r, 8, QColor(0x30, 0x30, 0x30));
+    for (int i = 1; i < m_names.size(); ++i) p.fillRect(QRectF(r.left() + 14, r.top() + 4 + 34 * i, r.width() - 28, 1), QColor(0x3f, 0x3f, 0x3f));
+}
+void DownloadAsk::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) (focusWidget() == m_no ? m_no : m_yes)->click();
+    else Dialog::keyPressEvent(e);
+}

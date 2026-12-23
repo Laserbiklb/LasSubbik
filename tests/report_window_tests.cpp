@@ -281,7 +281,7 @@ static void slow(App &a) {
 }
 
 static void help(MainWindow &w) {
-    CHECK(w.commands().trigger("settings") && w.settingsWindow()->help()->isVisible());  // «Файл → Настройки…»
+    CHECK(w.commands().trigger("settings") && w.settingsWindow()->models() && w.settingsWindow()->models()->isVisible());  // «Файл → Настройки…»
     w.settingsWindow()->close();
     QTest::qWait(50);
     w.openSettings();
@@ -524,6 +524,8 @@ int reportsPart(int argc, char **argv) {
         engine::Engine engine;
         Settings settings(root + "/set");
         settings.set("groqKey", "groq-secret-1");
+        settings.set("modelsFolder", root + "/m/LasSubbik 2 Модели");
+        settings.set("serviceFolder", root + "/m/LasSubbik 2 Кэш");
         MainWindow w(engine, settings, root + "/set/Data");
         w.open();
         QTest::qWait(200);

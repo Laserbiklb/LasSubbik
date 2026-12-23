@@ -204,6 +204,14 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_panel[3].widget = m_timeline;
     m_empty = new EmptyPlace(this, [this] { resetPanels(); });
     m_hint = new HintBar(*m_messages, this);
+    m_tasks = new Tasks(this, m_settings);
+    m_strip = new TaskStrip(*m_tasks, m_hint);
+    m_hint->setSide(m_strip, [this] { return m_strip->need(); });
+    const auto strip = [this] { m_strip->refresh(); m_hint->arrange(); };
+    connect(m_tasks, &Tasks::changed, this, strip);
+    connect(m_tasks, &Tasks::ticked, this, strip);
+    m_notifier = new Notifier(this);
+    m_notifier->onClick = [this] { raiseFromOther(); };
     m_splitter = new Splitter(this);
     m_splitter->installEventFilter(this);
     m_grip = new Grip(this);
@@ -259,8 +267,8 @@ void MainWindow::makeCommands() {
     c.add("render", tx("menu.render"), {"Ctrl+M"});
     c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
     c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(); });
-    // Пока из разделов программы готова только «Помощь» — она и открывается
-    c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); m_settingsWindow->showHelp(true); });
+    // «Общее» ещё не готово: открывается первый готовый раздел
+    c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); m_settingsWindow->show(SettingsWindow::Models); });
     c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
     Command &undo = c.add("undo", tx("menu.undo"), {"Ctrl+Z"}, [this] { m_workspace->undo(); });
     undo.enabled = [this] { return m_workspace->session().doc.canUndo(); };
@@ -844,6 +852,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     });
     // Windows выключают: не спрашиваем, работа остаётся в файле восстановления
     connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
+        m_tasks->stopAll();
         m_workspace->session().drain(1500);
         savePlaces();
         m_settings.save();
@@ -851,6 +860,21 @@ void MainWindow::makeWorkspace(const QString &folder) {
         if (auto *a = dynamic_cast<App *>(qApp)) a->windowsEnds();
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
+    m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
+        if (!m_tasks->blocks(how)) return false;
+        m_tasks->askBusy(how, std::move(again));
+        return true;
+    };
+    m_library = new Library(this, m_settings, *m_tasks, folder);
+    m_library->tell = [this](auto &&...a) { tell(a...); };
+    // Само начинается, только если проект тот же и ничего другого не идёт
+    m_library->mayStart = [this] {
+        return [this, id = m_workspace->session().id(), state = m_workspace->session().doc.state().id()] {
+            return m_workspace->session().id() == id && m_workspace->session().doc.state().id() == state && !QApplication::activeModalWidget()
+                && !m_tasks->list().any(core::TaskGroup::Hand) && !m_tasks->list().any(core::TaskGroup::Render);
+        };
+    };
+    m_library->begin();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
     showFolder = [](const QString &f) { QDir().mkpath(f); ShellExecuteW(nullptr, L"open", QDir::toNativeSeparators(f).toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
     // Отчёты, которые ждут интернета
@@ -891,8 +915,18 @@ void MainWindow::setEditing(bool on) {
     if (on) refreshPanels();
 }
 
+void MainWindow::tell(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool download, qint64 ms) {
+    m_messages->show(kind, title, text, actions, sticky);
+    const bool error = kind == core::MessageKind::Error, seen = !isMinimized() && QApplication::activeWindow();
+    if (m_settings.value(QStringLiteral("windowsNotify")).toBool(true) && Notifier::worth(seen, error, download, ms)) m_notifier->show(title, text, error);
+}
+
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
+    if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
+        m_shownProject = id;
+        m_library->projectOpened(id, w.session().file().empty() ? std::string() : w.session().name());
+    }
     if (GuardBlock *b = guardBlock()) {
         putText(b->project, w.session().file().wstring());
         putText(b->id, w.hasProject() ? w.session().id().text() : std::string());
@@ -938,7 +972,7 @@ void MainWindow::toggleHistory() {
 
 void MainWindow::openSettings() {
     if (m_settingsWindow) return;
-    m_settingsWindow = new SettingsWindow(this, *m_workspace);
+    m_settingsWindow = new SettingsWindow(this, *m_workspace, *m_library, *m_tasks, QString::fromStdWString(m_engine.adapterName()));
     m_settingsWindow->help()->onReport = [this] { openReport(); };
     m_settingsWindow->help()->onComputer = [this] { openComputer(); };
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
@@ -1000,7 +1034,7 @@ void MainWindow::dropEvent(QDropEvent *e) {
     QTimer::singleShot(0, this, [this, p] { m_workspace->open(p); });
 }
 
-void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }); }
+void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }, Leaving::Quit); }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
     if (!m_quit && m_editing) {
@@ -1009,6 +1043,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
         m_workspace->leave([this] { showStart(); });
         return;
     }
+    if (!m_quit && m_tasks->blocks(Leaving::Quit)) { e->ignore(); return quit(); }
     if (previewFull()) setPreviewFull(false);
     m_quit = false;
     savePlaces();

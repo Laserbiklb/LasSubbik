@@ -13,6 +13,7 @@ public:
     Dialog(QWidget *owner, const QString &title, int width);
     QRect body() const { return rect().adjusted(kMargin, kMargin, -kMargin, -kMargin); }
     void setBodyWidth(int w);
+    Button *addHeaderButton(const QString &icon, const QString &name);  // левее крестика
     void setBodyHeight(int h) { resize(width(), h + 2 * kMargin); }
     // Место левого верхнего угла внутри окна программы
     void openAt(const QPoint &inOwner, bool dark, bool modal);
@@ -32,7 +33,7 @@ protected:
 
 private:
     Label *m_title;
-    Button *m_close;
+    Button *m_close, *m_extra = nullptr;
     QPixmap m_shadow;
     QPointer<QWidget> m_dark;
     QPoint m_grab;

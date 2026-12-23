@@ -1,4 +1,5 @@
 #include "frame.h"
+#include <QTimer>
 #include <QEvent>
 #include <QWindow>
 #include <algorithm>
@@ -47,12 +48,13 @@ void FrameWindow::prepare() {
 
 bool FrameWindow::event(QEvent *e) {
     const bool r = QWidget::event(e);
-    if (e->type() == QEvent::WindowStateChange) {
+    // Развёрнутое сразу при запуске окно меняет состояние раньше, чем разворачивается
+    if (e->type() == QEvent::WindowStateChange || e->type() == QEvent::Show || e->type() == QEvent::Resize) {
         const bool z = isMaximizedNow();
         m_max->setIconName(z ? QStringLiteral("rest") : QStringLiteral("max"));
         m_max->setAccessibleName(z ? tx("window.restore") : tx("window.max"));
-        emit placeChanged();
     }
+    if (e->type() == QEvent::WindowStateChange) emit placeChanged();
     if (e->type() == QEvent::Move) emit placeChanged();
     return r;
 }
@@ -207,16 +209,24 @@ bool FrameWindow::nativeEvent(const QByteArray &, void *message, qintptr *result
         return true;
     }
     case WM_NCMOUSEMOVE: {
+        if (GetKeyState(VK_LBUTTON) >= 0) m_pressed = 0;  // отпустили где-то в стороне
         buttonState(long(m->wParam), m_pressed == long(m->wParam) && m_pressed);
         TRACKMOUSEEVENT t{sizeof t, TME_LEAVE | TME_NONCLIENT, h, 0};
         TrackMouseEvent(&t);
         return false;
     }
-    case WM_NCMOUSELEAVE: m_pressed = 0; buttonState(0, false); return false;
+    // Нажатие помним: щелчок по кнопке неактивного окна делает его активным, и Windows посередине присылает «мышь ушла»
+    case WM_NCMOUSELEAVE: buttonState(0, false); return false;
     case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
         if (m->wParam != HTMINBUTTON && m->wParam != HTMAXBUTTON && m->wParam != HTCLOSE) return false;
         m_pressed = long(m->wParam);
         buttonState(m_pressed, true);
+        // Мгновенный щелчок по неактивному окну: отпускание Windows теряет, смотрим сами
+        QTimer::singleShot(50, this, [this, hit = m_pressed] {
+            POINT p;
+            if (m_pressed != hit || GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0 || !GetCursorPos(&p)) return;
+            if (SendMessageW(hwnd(), WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y)) == hit) SendMessageW(hwnd(), WM_NCLBUTTONUP, WPARAM(hit), MAKELPARAM(p.x, p.y));
+        });
         *result = 0;
         return true;
     case WM_NCLBUTTONUP: {

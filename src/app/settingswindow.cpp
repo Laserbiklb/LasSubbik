@@ -40,7 +40,7 @@ private:
 
 int SettingsWindow::evenSide(double v) { const int n = qBound(16, int(v), 8192); return n - n % 2; }
 
-SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
+SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
     const QPoint o = body().topLeft();
     int y = kHeader;
     auto group = [&](const QString &t, int top) {
@@ -64,8 +64,8 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w) : Dialog(owner, tx(
     row("chat", tx("settings.prompts"));
     row("dict", tx("settings.dictionary"));
     group(tx("settings.computer"), 16);
-    row("chip", tx("settings.models"));
-    row("disk", tx("settings.disk"));
+    m_modelsRow = row("chip", tx("settings.models"), true);
+    m_diskRow = row("disk", tx("settings.disk"), true);
     group(tx("settings.project"), 16);
     m_frameRow = row("frame", tx("settings.frame"), true);
     m_frameRow->setChecked(true);
@@ -75,6 +75,19 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w) : Dialog(owner, tx(
     m_help->setGeometry(o.x() + kLeft, o.y() + kHeader, kW - kLeft - kRight, kH - kHeader);
     m_help->hide();
     connect(m_helpRow, &QAbstractButton::toggled, this, [this](bool on) { m_help->setVisible(on); arrange(); });
+
+    // Прокрутка идёт до правого и нижнего края окна
+    const QRect page(o.x() + kLeft, o.y() + kHeader, kW - kLeft - 1, kH - kHeader - 1);
+    connect(m_modelsRow, &QAbstractButton::toggled, this, [this, page, &library, &tasks, adapter](bool on) {
+        if (on && !m_models) { m_models = new ModelsPage(library, tasks, adapter, this); m_models->setGeometry(page); }
+        if (m_models) m_models->setVisible(on);
+        arrange();
+    });
+    connect(m_diskRow, &QAbstractButton::toggled, this, [this, page, &library](bool on) {
+        if (on && !m_disk) { m_disk = new DiskPage(library, this); m_disk->setGeometry(page); }
+        if (m_disk) m_disk->setVisible(on);
+        arrange();
+    });
 
     m_file = new Label({}, 12.5, 400, kGray, this);
     m_file->setElide(true);
@@ -123,7 +136,7 @@ void SettingsWindow::refresh() {
     arrange();
 }
 
-void SettingsWindow::showHelp(bool on) { (on ? m_helpRow : m_frameRow)->setChecked(true); }
+void SettingsWindow::show(Section s) { (s == Help ? m_helpRow : s == Models ? m_modelsRow : s == Disk ? m_diskRow : m_frameRow)->setChecked(true); }
 
 void SettingsWindow::arrange() {
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);
@@ -132,7 +145,7 @@ void SettingsWindow::arrange() {
     m_size->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 8, 170, 28);
     m_w->setGeometry(o.x() + w - 14 - 170, o.y() + 30 + 44, 75, 28);
     m_h->setGeometry(o.x() + w - 14 - 75, o.y() + 30 + 44, 75, 28);
-    const bool frame = !m_helpRow->isChecked();
+    const bool frame = m_frameRow->isChecked();
     for (QWidget *x : std::initializer_list<QWidget *>{m_file, m_size, m_fps, m_note}) x->setVisible(frame);
     m_w->setVisible(frame && m_custom);
     m_h->setVisible(frame && m_custom);
@@ -143,7 +156,7 @@ void SettingsWindow::arrange() {
 
 void SettingsWindow::paintEvent(QPaintEvent *e) {
     Dialog::paintEvent(e);
-    if (m_helpRow->isChecked()) return;
+    if (!m_frameRow->isChecked()) return;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QPoint o = body().topLeft() + QPoint(kLeft, kHeader);

@@ -1,5 +1,6 @@
 #include "dialog.h"
 #include "popup.h"
+#include <array>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
@@ -21,11 +22,27 @@ public:
     explicit Dark(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
-        setGeometry(QRect(owner->mapToGlobal(QPoint()), owner->size()));
+        // Вопрос поверх другого окошка затемняет всё окно программы, а не прямоугольник с тенью окошка
+        setObjectName(QStringLiteral("dark"));
+        QWidget *top = owner;
+        while (top->parentWidget()) top = top->parentWidget()->window();
+        const auto place = [](QWidget *w) { return QRect(w->mapToGlobal(QPoint()), w->size()); };
+        QRect all = top->isMinimized() ? QRect() : place(top);
+        const auto *d = dynamic_cast<Dialog *>(owner);
+        const QRect own = d ? d->body().translated(owner->mapToGlobal(QPoint())) : place(owner);
+        if (d && top == owner) all = own;
+        setGeometry(all.united(own));
+        m_parts = {all.translated(-pos()), own.translated(-pos())};  // окошко могли увести за край программы
     }
 
 protected:
-    void paintEvent(QPaintEvent *) override { QPainter(this).fillRect(rect(), QColor(0, 0, 0, 140)); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        for (const QRect &r : QRegion(m_parts[0]) + m_parts[1]) p.fillRect(r, QColor(0, 0, 0, 140));
+    }
+
+private:
+    std::array<QRect, 2> m_parts;
 };
 }  // namespace
 
@@ -48,8 +65,17 @@ Dialog::Dialog(QWidget *owner, const QString &title, int width)
 
 void Dialog::setBodyWidth(int w) {
     resize(w + 2 * kMargin, height());
-    m_title->setGeometry(kMargin + 20, kMargin, w - 20 - 32 - 8 - 8, kHeader);
+    m_title->setGeometry(kMargin + 20, kMargin, w - 20 - 32 - 8 - 8 - (m_extra ? 32 : 0), kHeader);
     m_close->setGeometry(kMargin + w - 8 - 32, kMargin + 9, 32, 28);
+    if (m_extra) m_extra->setGeometry(kMargin + w - 8 - 64, kMargin + 9, 32, 28);
+}
+
+Button *Dialog::addHeaderButton(const QString &icon, const QString &name) {
+    m_extra = new Button(Button::Tool, {}, icon, this);
+    m_extra->setAccessibleName(name);
+    m_extra->setToolTip(name);
+    setBodyWidth(body().width());
+    return m_extra;
 }
 
 void Dialog::openAt(const QPoint &p, bool dark, bool modal) {
@@ -150,6 +176,7 @@ Question::Question(QWidget *owner, const QString &title, const QString &text, co
         m_leftButton = plain(extra.left.text);
         connect(m_leftButton, &QAbstractButton::clicked, this, [this, run = extra.left.run] { if (run) run(checked()); });
     }
+    const int titleNeed = int(textWidth(title, inter(15, 600))) + 20 + 32 + 8 + 8 + 2;  // длинный заголовок виден целиком
     int need = 40 + (m_leftButton ? m_leftButton->sizeHint().width() + 8 : 0);
     for (int i = 0; i < answers.size(); ++i) {
         Button *w;
@@ -159,7 +186,8 @@ Question::Question(QWidget *owner, const QString &title, const QString &text, co
         m_buttons << w;
         need += w->sizeHint().width() + 8;
     }
-    if (need - 8 > body().width()) setBodyWidth(need - 8);
+    need = qMax(need - 8, titleNeed);
+    if (need > body().width()) setBodyWidth(need);
     arrange();
     connect(this, &Dialog::closed, this, [this] { if (onCancel) QTimer::singleShot(0, parentWidget() ? static_cast<QObject *>(parentWidget()) : qApp, std::exchange(onCancel, {})); });
 }

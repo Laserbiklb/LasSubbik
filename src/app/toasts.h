@@ -47,9 +47,12 @@ public:
     void flash(const QString &s, int ms = 4000);      // «Скопировано клипов: 3»
     QString shown() const { return m_label->text(); }
     QWidget *bell() const { return m_bell; }
+    // Полоска задач между подсказкой и колокольчиком; need — её ширина, 0 — задач нет
+    void setSide(QWidget *w, std::function<int()> need) { m_side = w; m_need = std::move(need); arrange(); }
+    void arrange();
 
 protected:
-    void resizeEvent(QResizeEvent *) override;
+    void resizeEvent(QResizeEvent *) override { arrange(); }
     void paintEvent(QPaintEvent *) override;
 
 private:
@@ -58,4 +61,6 @@ private:
     QAbstractButton *m_bell;
     QString m_hint;
     QTimer m_timer;
+    QWidget *m_side = nullptr;
+    std::function<int()> m_need;
 };

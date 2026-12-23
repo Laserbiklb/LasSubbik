@@ -4,6 +4,8 @@
 #include "frame.h"
 #include "historywindow.h"
 #include "layout.h"
+#include "library.h"
+#include "notify.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingswindow.h"
@@ -61,6 +63,12 @@ public:
     SettingsWindow *settingsWindow() const { return m_settingsWindow; }
     void toggleHistory();
     void openSettings();
+    Tasks &tasks() { return *m_tasks; }
+    Library &library() { return *m_library; }
+    TaskStrip *strip() const { return m_strip; }
+    Notifier &notifier() { return *m_notifier; }
+    // Итог задачи: плашка, а если окно не на виду — ещё и уведомление Windows
+    void tell(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool download, qint64 ms);
     void openReport();                        // «Отчёт о неполадке»
     void openComputer();
     ReportWindow *reportWindow() const { return m_reportWindow; }
@@ -153,6 +161,11 @@ private:
     QPointer<ComputerWindow> m_computerWindow;
     Messages *m_messages;
     HintBar *m_hint;
+    Tasks *m_tasks;
+    TaskStrip *m_strip;
+    Library *m_library = nullptr;
+    Notifier *m_notifier;
+    std::string m_shownProject;               // чьи служебные файлы сейчас в работе
     std::array<Button *, 4> m_menuButtons{};
     std::array<Button *, kTabs> m_tabs{};
     QWidget *m_top;

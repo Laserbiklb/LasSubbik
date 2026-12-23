@@ -19,14 +19,21 @@ static int failed = 0, total = 0;
 
 // Каждая надпись из кода есть в файле перевода, лишних и пустых нет
 static void strings() {
-    QSet<QString> used, known;
+    QSet<QString> used, known, seen;          // seen — имена надписей, записанные отдельно от tx: в таблицах и выборе из нескольких
     QDirIterator it(QStringLiteral(LAS_SOURCE "/src/app"), {"*.cpp", "*.h"}, QDir::Files, QDirIterator::Subdirectories);
-    static const QRegularExpression id(QStringLiteral("(?:tx\\(|T\\()\"([a-z0-9.]+)\"")), cyr(QStringLiteral("\"[^\"]*[А-Яа-яЁё][^\"]*\""));
+    static const QRegularExpression id(QStringLiteral("(?:tx\\(|T\\()\"([a-z0-9.]+)\"")), any(QStringLiteral("\"([a-z0-9]+(?:\\.[a-z0-9]+)+)\"")), pick(QStringLiteral("[?:]\\s*\"([a-z0-9.]+)\"")), cyr(QStringLiteral("\"[^\"]*[А-Яа-яЁё][^\"]*\""));
     while (it.hasNext()) {
         QFile f(it.next());
         if (!f.open(QIODevice::ReadOnly)) continue;
         const QString s = QString::fromUtf8(f.readAll());
         for (const auto &m : id.globalMatch(s)) used << m.captured(1);
+        for (const auto &m : any.globalMatch(s)) seen << m.captured(1);
+        // tx(условие ? "одна" : "другая") — все должны быть в переводе
+        for (qsizetype at = 0; (at = s.indexOf("tx(", at)) >= 0;) {
+            qsizetype end = at += 3;
+            for (int deep = 1; end < s.size() && deep; ++end) deep += s[end] == '(' ? 1 : s[end] == ')' ? -1 : 0;
+            for (const auto &m : pick.globalMatch(s.mid(at, end - at))) used << m.captured(1);
+        }
         if (f.fileName().contains("sheets")) continue;
         // Русских надписей прямо в коде быть не должно, кроме строк журнала
         for (QString line : s.split('\n')) {
@@ -46,7 +53,7 @@ static void strings() {
     }
     CHECK(!x.hasError());
     for (const QString &s : used - known) { ++failed; std::printf("[НЕТ] нет в переводе: %s\n", qPrintable(s)); }
-    for (const QString &s : known - used) { ++failed; std::printf("[НЕТ] лишняя надпись: %s\n", qPrintable(s)); }
+    for (const QString &s : known - used - seen) { ++failed; std::printf("[НЕТ] лишняя надпись: %s\n", qPrintable(s)); }
     ++total;
     for (const QString &s : known) CHECK(qtTrId(s.toLatin1()) != s);
 }

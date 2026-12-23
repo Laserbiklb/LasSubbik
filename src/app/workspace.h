@@ -5,6 +5,7 @@
 #include "session.h"
 #include "settings.h"
 #include "startscreen.h"
+#include "tasks.h"
 #include "toasts.h"
 #include <list>
 
@@ -30,7 +31,9 @@ public:
     void open(const QString &path = {});      // пусто — спросить файл
     void save(std::function<void()> then = {});
     void saveAs(std::function<void()> then = {});
-    void leave(std::function<void()> then);   // вопрос «Сохранить?», проект закрыт — then
+    // Идёт задача — вопрос о ней, потом «Сохранить?»; проект закрыт — then
+    void leave(std::function<void()> then, Leaving how = Leaving::Close);
+    std::function<bool(Leaving how, std::function<void()> again)> onLeave;  // true — ещё рано, again — когда можно
     void restore(int i);
     void resume(const QString &id, const QString &path);  // после падения: этот проект сразу, без вопроса
     std::function<void(Dialog *over)> onReport;            // «Отправить отчёт» в окне ошибки

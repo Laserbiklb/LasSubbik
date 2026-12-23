@@ -66,6 +66,7 @@ static LRESULT hit(FrameWindow &w, int x, int y) {
 
 static void ncClick(FrameWindow &w, int code) {
     SendMessageW(w.hwnd(), WM_NCLBUTTONDOWN, WPARAM(code), 0);
+    SendMessageW(w.hwnd(), WM_NCMOUSELEAVE, 0, 0);  // так бывает, когда щелчок делает окно активным
     SendMessageW(w.hwnd(), WM_NCLBUTTONUP, WPARAM(code), 0);
     QTest::qWait(400);
 }
@@ -976,19 +977,21 @@ static int inside(int argc, char **argv) {
 
 int reportsPart(int argc, char **argv);       // report_window_tests.cpp
 
+int tasksPart(int argc, char **argv);         // task_window_tests.cpp
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--tasks")) return tasksPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
     if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
-    // Свой рабочий стол: окна настоящие, но на экране их не видно. Три части идут одновременно, каждая на своём.
+    // Свой рабочий стол: окна настоящие, но на экране их не видно. Четыре части идут одновременно, каждая на своём.
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports"};
-    HANDLE run[3]{};
-    HDESK desks[3]{};
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--tasks"};
+    HANDLE run[4]{};
+    HDESK desks[4]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);
         desks[i] = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -1007,8 +1010,8 @@ int main(int argc, char **argv) {
         run[i] = pi.hProcess;
     }
     int bad = 0;
-    WaitForMultipleObjects(3, run, TRUE, 90000);
-    for (int i = 0; i < 3; ++i) {
+    WaitForMultipleObjects(4, run, TRUE, 90000);
+    for (int i = 0; i < 4; ++i) {
         DWORD code = 1;
         if (WaitForSingleObject(run[i], 0) != WAIT_OBJECT_0) { std::printf("[НЕТ] проверка зависла: %s\n", parts[i]); TerminateProcess(run[i], 1); }
         else GetExitCodeProcess(run[i], &code);

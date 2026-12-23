@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(LasSubbik2 VERSION 2.0.0 LANGUAGES C CXX)
+set_source_files_properties(src/app/app.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,9 +25,13 @@ find_package(Threads REQUIRED)
 
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp
     src/core/json.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
-    src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp)
+    src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
+    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
+if(WIN32)
+    target_link_libraries(las_core PRIVATE bcrypt)
+endif()
 las_options(las_core)
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE las_core)
@@ -43,6 +48,12 @@ add_executable(report_tests tests/report_tests.cpp)
 target_link_libraries(report_tests PRIVATE las_core)
 las_options(report_tests)
 add_test(NAME report COMMAND report_tests)
+
+# Задачи, скачивание, папки: обрывы, подмена, нет места, падение посреди переноса
+add_executable(storage_tests tests/storage_tests.cpp)
+target_link_libraries(storage_tests PRIVATE las_core)
+las_options(storage_tests)
+add_test(NAME storage COMMAND storage_tests)
 
 if(NOT WIN32)
     return()
@@ -102,10 +113,18 @@ qt_add_library(las_app STATIC
     src/app/report.cpp src/app/report.h
     src/app/reportwindow.cpp src/app/reportwindow.h
     src/app/computer.cpp src/app/computer.h
+    src/app/tasks.cpp src/app/tasks.h
+    src/app/http.cpp src/app/http.h
+    src/app/unzip.cpp src/app/unzip.h
+    src/app/notify.cpp src/app/notify.h
+    src/app/library.cpp src/app/library.h
+    src/app/cards.cpp src/app/cards.h
+    src/app/diskpages.cpp src/app/diskpages.h
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard)
-target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp)
+target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
+target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
 
@@ -133,7 +152,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp src/app/app.manifest)
 target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32)
 las_options(window_tests)
 add_dependencies(window_tests LasSubbik2)

@@ -550,15 +550,15 @@ void ProgressBar::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     const QColor back(kPopupLine), on(kAccent);
     if (m_value >= 0) {
-        round(p, rect(), 2, back);
-        if (m_value > 0) round(p, {0, 0, width() * qMin(1., m_value), qreal(height())}, 2, on);
+        round(p, rect(), height() / 2., back);
+        if (m_value > 0) round(p, {0, 0, width() * qMin(1., m_value), qreal(height())}, height() / 2., on);
         return;
     }
     QLinearGradient g(width() * (m_phase - .3), 0, width() * (m_phase + .3), 0);
     g.setStops({{0, back}, {.5, on}, {1, back}});
     p.setPen(Qt::NoPen);
     p.setBrush(g);
-    p.drawRoundedRect(rect(), 2, 2);
+    p.drawRoundedRect(rect(), height() / 2., height() / 2.);
 }
 
 // ---------------------------------------------------------------- Label
