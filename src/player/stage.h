@@ -18,15 +18,20 @@ public:
 
     // Из окна
     void setProject(core::Project p);
-    void show(std::int64_t time);                          // на паузе — этот кадр
+    // На паузе — этот кадр. moving — место быстро едет: показываются и кадры рядом, какие успели
+    void show(std::int64_t time, bool moving = false);
     void run(std::function<std::int64_t()> now);           // идёт воспроизведение: место на таймлайне в этот миг
-    std::function<void()> onReady;                         // пришёл кадр, который ждали: перерисовать. Из чужого потока
+    // Пришёл кадр, который ждали: перерисовать. Зовётся из чужих потоков; после setHooks({}, {}) — больше никогда
+    // bad — файл не читается, по разу на файл
+    using Bad = std::function<void(const core::Id &media, bool missing)>;
+    void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
     struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; };
     Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
     void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
 
     void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
+    void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) override;
     void lost() override;
     // Для проверок: собранный кадр, 8 бит, как на экране
     engine::Composer::Image last() const { return m_canvas; }
@@ -41,7 +46,11 @@ private:
         int index = -1;
         double used = 0;
     };
-    void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running);
+    void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving);
+    void ready() { std::lock_guard g(m_readyLock); if (m_ready) m_ready(); }
+    std::mutex m_readyLock;
+    std::function<void()> m_ready;
+    Bad m_onBad;
     Open &open(const core::Layer &l);
     void close(Open &o);
 
@@ -50,6 +59,7 @@ private:
     core::Project m_project;
     std::uint64_t m_version = 1;
     std::int64_t m_time = 0;
+    bool m_moving = false;
     std::function<std::int64_t()> m_now;
     Stats m_stats;
 
@@ -66,6 +76,7 @@ private:
     std::int64_t m_layersAt = -1;
     std::int64_t m_end = 0;
     bool m_exact = false;
+    std::vector<core::Id> m_bad;                           // о ком уже сказали
 
     // Закрытие файла ждёт его поток чтения, поэтому идёт в стороне
     std::mutex m_trashLock;

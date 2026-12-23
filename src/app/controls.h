@@ -1,5 +1,6 @@
 #pragma once
 // Кнопки и поля по листам WinKit и WinKit2. Из них собираются все окна программы.
+#include "popup.h"
 #include "theme.h"
 #include <QAbstractButton>
 #include <QLineEdit>
@@ -111,6 +112,10 @@ public:
     void setItems(const QStringList &items, int current) { m_items = items; m_current = current; update(); }  // onChange не зовётся
     const QStringList &items() const { return m_items; }
     void setFill(const QColor &c) { m_fill = c; }
+    // Показать не из списка («237 %»); lit — подсветить
+    void setShown(const QString &text, int current, bool lit) { m_shown = text; m_current = current; m_lit = lit; update(); }
+    QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
+    std::function<QList<MenuItem>()> more;     // пункты после списка
     std::function<void(int)> onChange;
 
 protected:
@@ -123,6 +128,8 @@ private:
     QStringList m_items;
     int m_current;
     QColor m_fill;
+    QString m_shown;
+    bool m_lit = false;
 };
 
 // Переключатель из нескольких слов: «Верх», «Центр», «Низ»

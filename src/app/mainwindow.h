@@ -5,8 +5,10 @@
 #include "frame.h"
 #include "historywindow.h"
 #include "layout.h"
+#include "fileimport.h"
 #include "library.h"
 #include "notify.h"
+#include "player.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingsfile.h"
@@ -37,6 +39,7 @@ signals:
     void backRequested();
 
 protected:
+    bool event(QEvent *e) override;           // брошенные файлы — главному окну
     void closeEvent(QCloseEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void paintEvent(QPaintEvent *) override;
@@ -101,6 +104,11 @@ public:
     QWidget *panel(Panel p) const { return m_panel[int(p)].widget; }
     PanelWindow *panelWindow(Panel p) const { return m_panel[int(p)].window; }
     EngineView *preview() const { return m_preview; }
+    Player &player() { return *m_player; }
+    void importFiles(const QStringList &files);  // читает в стороне, потом ставит на таймлайн одним шагом
+    bool importing() const { return m_importing > 0; }
+    std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
+    DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
     bool floating(Panel p) const { return m_panel[int(p)].floating; }
     bool hiddenPanel(Panel p) const { return m_panel[int(p)].hidden; }
@@ -134,6 +142,7 @@ protected:
     void paintEvent(QPaintEvent *) override;
     void closeEvent(QCloseEvent *e) override;
     void dragEnterEvent(QDragEnterEvent *e) override;
+    void dragMoveEvent(QDragMoveEvent *e) override;
     void dragLeaveEvent(QDragLeaveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
     bool event(QEvent *e) override;
@@ -155,6 +164,7 @@ private:
     void showStart();
     QList<MenuItem> recentMenu();
     void quit();
+    void makePlayer();
     void arrange();
     core::LayoutIn layoutIn() const;
     QString panelTitle(Panel p) const;
@@ -176,6 +186,10 @@ private:
 
     engine::Engine &m_engine;
     Settings &m_settings;
+    Player *m_player = nullptr;
+    DropCover *m_drop = nullptr;
+    int m_importing = 0;
+    std::int64_t m_placeBack = -1;            // где остановились в прошлый раз
     Commands m_commands;
     KeyFilter m_keys{m_commands};
     ReportSender m_reports;

@@ -130,7 +130,7 @@ StartScreen::StartScreen(QWidget *parent) : QScrollArea(parent) {
     m_files = new Button(Button::Primary, tx("start.files"), {}, m_page);
     m_files->setFontSize(13.5, 600);
     m_files->setRadius(7);
-    m_files->setNotReady();
+    connect(m_files, &QAbstractButton::clicked, this, [this] { if (onFiles) onFiles(); });
     m_open = new Button(Button::Link, tx("start.open"), {}, m_page);
     connect(m_open, &QAbstractButton::clicked, this, [this] { if (onOpen) onOpen(); });
     m_page->guide = new Button(Button::Link, tx("start.guide"), {}, m_page);

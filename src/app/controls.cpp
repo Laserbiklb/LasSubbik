@@ -270,6 +270,7 @@ void ComboBox::open() {
     auto *m = new ::Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, true, i == m_current, [this, i] { setCurrent(i); }});
+    if (more) for (const MenuItem &x : more()) m->add(x);
     m->setChecks(true);
     m->setMinWidth(width());
     connect(m, &::Menu::closed, this, [this] { setDown(false); });
@@ -292,7 +293,7 @@ void ComboBox::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     if (dim()) p.setOpacity(kDisabled);
     round(p, rect(), 5, down() ? QColor(kButtonDown) : m_fill.isValid() ? (hot() ? brighter(m_fill, 1.15) : m_fill) : QColor(hot() ? kButtonHover : kButton));
-    theme::text(p, QRectF(10, 0, width() - 10 - 6 - 14, height()), Qt::AlignLeft | Qt::AlignVCenter, currentText(), inter(), QColor(kText), true);
+    theme::text(p, QRectF(10, 0, width() - 10 - 6 - 14, height()), Qt::AlignLeft | Qt::AlignVCenter, shown(), inter(), QColor(m_lit ? kAccent : kText), true);
     drawIcon(p, QStringLiteral("dn"), {width() - 20., (height() - 14) / 2., 14, 14}, QColor(kGray));
     ringLater(this, ring(), rect(), 5);
 }

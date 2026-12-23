@@ -3,6 +3,7 @@
 //   window_tests --screen [папка]  — на обычном экране, двигает мышь; около 30 секунд
 // Папка — куда сохранить снимки.
 #include "app.h"
+#include "awake.h"
 #include "mainwindow.h"
 #include <QDir>
 #include <QDragEnterEvent>
@@ -224,7 +225,7 @@ static void menus(MainWindow &w) {
         for (const Command &d : w.commands().all())
             for (const core::Key &k : d.keys) CHECK(&d == &c || !c.keys.contains(k));  // одна клавиша — одно действие
     }
-    CHECK(ready == 23);
+    CHECK(ready == 24);
     key(w.hwnd(), VK_F10);
     CHECK(w.openedMenu() && w.openedMenu()->isVisible());
     if (w.openedMenu()) {
@@ -764,7 +765,7 @@ static void projects() {
         CHECK(w.editing() && w.unsavedDot() && w.projectText() == "третий");
         // Перетащили проект в окно
         QMimeData mime;
-        mime.setUrls({QUrl::fromLocalFile(files + "/видео.mp4")});
+        mime.setUrls({QUrl::fromLocalFile(files)});                    // папку не берём
         QDragEnterEvent no(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
         no.ignore();
         QApplication::sendEvent(&w, &no);
@@ -990,25 +991,31 @@ int reportsPart(int argc, char **argv);       // report_window_tests.cpp
 int tasksPart(int argc, char **argv);         // task_window_tests.cpp
 int settingsPart(int argc, char **argv);      // settings_window_tests.cpp
 int updatesPart(int argc, char **argv);       // update_window_tests.cpp
+int playerPart(int argc, char **argv);        // player_window_tests.cpp
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    Player::makeOutput = [] { return sound::silentOutput(); };   // ни звука из колонок
+    if (argc > 1 && !std::strcmp(argv[1], "--player")) return playerPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--tasks")) return tasksPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--settings")) return settingsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--updates")) return updatesPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
     if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
-    // Свой рабочий стол: окна настоящие, но на экране их не видно. Шесть частей идут одновременно, каждая на своём.
+    // Свой рабочий стол: окна настоящие, но на экране их не видно. Части идут одновременно, каждая на своём.
+    const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--tasks", "--settings", "--updates"};
-    constexpr int kParts = 6;
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player"};
+    constexpr int kParts = 7, kTogether = 5;   // последние две меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     const QByteArray only = qgetenv("LAS_PART");
+    std::fflush(stdout);
     for (int i = 0; i < kParts; ++i) {
+        if (i >= kTogether) WaitForMultipleObjects(DWORD(i), run, TRUE, 90000);
         if (!only.isEmpty() && only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);

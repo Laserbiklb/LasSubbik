@@ -193,4 +193,31 @@ Error copyTree(const fs::path &from, const fs::path &to) {
     return ec ? Error::Io : Error::None;
 }
 
+std::string quickHash(std::string_view s) {
+    std::uint64_t a = 0xcbf29ce484222325, b = 0x84222325cbf29ce4;
+    for (const unsigned char c : s) { a = (a ^ c) * 0x100000001b3; b = (b ^ c) * 0x10000000233; b ^= b >> 29; }
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string r;
+    for (const std::uint64_t v : {a, b}) for (int i = 60; i >= 0; i -= 4) r += hex[v >> i & 15];
+    return r;
+}
+
+std::string quickPrint(const fs::path &p) {
+    std::error_code ec;
+    const auto size = fs::file_size(p, ec);
+    std::ifstream f(p, std::ios::binary);
+    if (ec || !f) return {};
+    constexpr std::uintmax_t kPart = 65536;
+    std::string all = std::to_string(size) + ' ';
+    for (const std::uintmax_t at : {std::uintmax_t(0), size / 2, size > kPart ? size - kPart : 0}) {
+        std::string part(std::size_t(std::min(kPart, size - at)), 0);
+        f.seekg(std::streamoff(at));
+        f.read(part.data(), std::streamsize(part.size()));
+        part.resize(std::size_t(f.gcount()));
+        f.clear();
+        all += part;
+    }
+    return quickHash(all);
+}
+
 }  // namespace core

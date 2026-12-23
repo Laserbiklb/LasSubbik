@@ -1,6 +1,7 @@
 #pragma once
 #include "engine.h"
 #include <QWidget>
+#include <atomic>
 
 // Место, где рисует только движок. Qt здесь ничего не рисует.
 class EngineView : public QWidget {
@@ -8,6 +9,8 @@ public:
     EngineView(engine::Engine &engine, engine::Scene scene, QWidget *parent = nullptr);
     ~EngineView() override;
     HWND hwnd() const { return m_hwnd; }
+    void refresh() { m_engine.refresh(m_hwnd); }      // из любого потока
+    void setRunning(bool on);                         // рисовать без остановки
     int recreated() const { return m_recreated; }
     void setScene(const engine::Scene &scene);
     const engine::Scene &scene() const { return m_scene; }
@@ -23,6 +26,7 @@ private:
     void bind();
     engine::Engine &m_engine;
     engine::Scene m_scene;
-    HWND m_hwnd = nullptr;
+    std::atomic<HWND> m_hwnd = nullptr;
+    bool m_running = false;
     int m_recreated = 0;
 };

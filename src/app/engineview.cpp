@@ -23,6 +23,12 @@ void EngineView::bind() {
     GetClientRect(h, &r);
     m_engine.attach(h, UINT(r.right), UINT(r.bottom));
     m_engine.setScene(h, m_scene);
+    if (m_running) m_engine.setRunning(h, true);
+}
+
+void EngineView::setRunning(bool on) {
+    m_running = on;
+    m_engine.setRunning(m_hwnd, on);
 }
 
 void EngineView::setScene(const engine::Scene &scene) {

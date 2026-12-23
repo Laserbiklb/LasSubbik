@@ -401,7 +401,7 @@ static void texts(MainWindow &w, Settings &s) {
     s.remove("dictionary");
 }
 
-static void sound(MainWindow &w, Settings &s) {
+static void soundPage(MainWindow &w, Settings &s) {
     SettingsWindow *v = w.settingsWindow();
     v->show(SettingsWindow::Sound);
     SoundPage *p = v->sound();
@@ -547,7 +547,7 @@ int settingsPart(int argc, char **argv) {
         window(w, s);
         keys(w, s);
         texts(w, s);
-        sound(w, s);
+        soundPage(w, s);
         transfer(w, s, root);
         w.settingsWindow()->close();
         QTest::qWait(30);

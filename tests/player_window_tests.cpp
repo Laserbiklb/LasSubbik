@@ -1,0 +1,366 @@
+// Просмотр в окне: добавить файлы, пуск, шаг, приближение, «перейти ко времени». Без звука и без экрана.
+#include "app.h"
+#include "mainwindow.h"
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QElapsedTimer>
+#include <QMimeData>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+#include <cstdio>
+
+extern void showCrashes();
+static int failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static QString shots;
+static void save(QWidget &w, const char *name) { if (!shots.isEmpty()) { w.grab(); QCoreApplication::processEvents(); w.grab().save(shots + "/" + name + ".png"); } }
+template <class F> static bool until(F f, int ms = 15000) { QElapsedTimer t; t.start(); while (!f()) { if (t.elapsed() > ms) return false; QTest::qWait(5); } return true; }
+static void key(MainWindow &w, int vk) {
+    PostMessageW(w.hwnd(), WM_KEYDOWN, WPARAM(vk), 1);
+    PostMessageW(w.hwnd(), WM_KEYUP, WPARAM(vk), LPARAM(0xC0000001));
+    QTest::qWait(30);
+}
+static QStringList toasts(MainWindow &w) { QStringList r; for (const auto &m : w.messages().center().history()) r << QString::fromStdU32String(m.title); return r; }
+
+static bool make(const QString &dir, const QString &args) {
+    QProcess p;
+    p.setWorkingDirectory(dir);
+    p.setProgram(QStringLiteral(LAS_FFMPEG_EXE));
+    p.setNativeArguments("-hide_banner -loglevel error -y " + args);
+    p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+    p.start();
+    return p.waitForFinished(60000) && p.exitCode() == 0;
+}
+
+static void words() {
+    using fileimport::dropText;
+    CHECK(dropText({"обзор.mp4", "обзор-2.mp4", "логотип.png"}) == "2 видео встанут в конец, картинка — на линию времени");
+    CHECK(dropText({"a.MOV"}) == "Видео встанет в конец" && dropText({"a.mp3"}) == "Звук встанет на линию времени");
+    CHECK(dropText({"a.png", "b.jpg", "c.wav"}) == "2 картинки и звук встанут на линию времени");
+    CHECK(dropText({"a.png", "b.wav", "c.xyz"}) == "Картинка, звук и файл встанут на линию времени");
+    QStringList many;
+    for (int i = 0; i < 11; ++i) many << "x.png";
+    CHECK(dropText(many) == "11 картинок встанут на линию времени" && dropText({"a.srt"}).isEmpty());
+    CHECK(fileimport::kindOf("С:/папка.mp4/файл") == fileimport::Kind::Other && fileimport::kindOf("x.LSUB") == fileimport::Kind::Project);
+    CHECK(!fileimport::filter().contains("srt") && fileimport::filter().startsWith("Видео, звук и картинки (*.mp4 "));
+}
+
+static void adding(MainWindow &w, const QString &dir) {
+    Player &p = w.player();
+    CHECK(!w.editing() && p.empty() && !w.commands().item("play").enabled && w.commands().item("import").enabled);
+    // Со стартового экрана: кнопка «Выбрать файлы…»
+    w.pickFiles = [dir] { return QStringList{dir + "/видео.mp4"}; };
+    CHECK(w.startScreen()->filesButton()->isEnabled());
+    QElapsedTimer t;
+    t.start();
+    QTest::mouseClick(w.startScreen()->filesButton(), Qt::LeftButton);
+    CHECK(t.elapsed() < 400);                              // окно чтения не ждёт
+    CHECK(until([&] { return w.editing(); }));
+    const auto &project = w.workspace().project();
+    CHECK(project.settings()->fpsNum == 25 && project.settings()->width == 640 && project.settings()->height == 360);
+    CHECK(project.table(core::Kind::Clip).size() == 2 && w.tab() == Tab::Subs && w.workspace().session().doc.state().steps.size() == 1);
+    CHECK(p.end() == 4 * core::kFlicks && w.timeline()->strip()->lengthText() == "00:04.000" && p.cursor() == 0);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == 0; }));
+    CHECK(QString::fromStdString(w.workspace().session().doc.state().steps[0]->title) == "Добавление файлов");
+    // Сразу много: видео в конец, картинка и звук от курсора, битое — в плашку
+    p.go(core::kFlicks, false);
+    w.importFiles({dir + "/видео.mp4", dir + "/картинка.png", dir + "/звук.wav", dir + "/мусор.mp4"});
+    CHECK(until([&] { return !w.importing() && project.table(core::Kind::Clip).size() == 6; }));
+    CHECK(p.end() == 8 * core::kFlicks && project.table(core::Kind::Media).size() == 3 && toasts(w).contains("Не удалось добавить «мусор.mp4»"));
+    CHECK(p.cursor() == core::kFlicks);
+    w.importFiles({dir + "/нет.mp4", dir + "/мусор.mp4"});
+    CHECK(until([&] { return toasts(w).contains("Не удалось добавить файлов: 2"); }) && project.table(core::Kind::Clip).size() == 6);
+    w.importFiles({dir + "/речь.srt"});
+    CHECK(toasts(w).contains("Загрузка субтитров ещё не готова") && !w.importing());
+    w.commands().trigger("undo");
+    CHECK(p.end() == 4 * core::kFlicks);
+    w.commands().trigger("redo");
+    CHECK(p.end() == 8 * core::kFlicks);
+    // Держат над окном
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dir + "/видео.mp4"), QUrl::fromLocalFile(dir + "/видео.mp4"), QUrl::fromLocalFile(dir + "/картинка.png")});
+    QDragEnterEvent in(QPointF(600, 200), Qt::CopyAction, &mime, Qt::LeftButton, {});
+    in.ignore();
+    QApplication::sendEvent(&w, &in);
+    DropCover *d = w.dropCover();
+    CHECK(in.isAccepted() && d->isVisible() && d->names()->isVisible() && d->text() == "2 видео встанут в конец, картинка — на линию времени");
+    CHECK(d->geometry() == QRect(w.preview()->mapToGlobal(QPoint()), w.preview()->size()));
+    save(*d, "drop_cover");
+    save(*d->names(), "drop_names");
+    QDragLeaveEvent out;
+    QApplication::sendEvent(&w, &out);
+    CHECK(!d->isVisible() && !d->names()->isVisible());
+    QApplication::sendEvent(&w, &in);
+    QDropEvent drop(QPointF(600, 200), Qt::CopyAction, &mime, Qt::LeftButton, {});
+    QApplication::sendEvent(&w, &drop);
+    CHECK(!d->isVisible() && until([&] { return project.table(core::Kind::Clip).size() == 11; }));
+    CHECK(p.end() == 16 * core::kFlicks);
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    CHECK(p.end() == 4 * core::kFlicks);
+}
+
+static void playing(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    ToolStrip *strip = w.timeline()->strip();
+    const auto second = [](double x) { return std::int64_t(x * double(core::kFlicks)); };
+    p.isDown = [](int) { return false; };
+    p.go(second(1), false);
+    CHECK(strip->timeText() == "00:01.000");
+    save(w, "player_pause");
+    // С возвратом: красный курсор стоит, линия бежит
+    key(w, VK_SPACE);
+    CHECK(p.playing() && until([&] { return p.place() > second(1.5); }) && p.cursor() == second(1));
+    CHECK(strip->timeText() > "00:01.400" && strip->playButton()->accessibleName() == "Пауза");
+    save(w, "player_play");
+    key(w, VK_SPACE);
+    CHECK(!p.playing() && p.cursor() == second(1) && strip->timeText() == "00:01.000" && strip->playButton()->accessibleName() == "Воспроизвести");
+    // Enter — пауза на месте, на границе кадра
+    key(w, VK_RETURN);
+    CHECK(p.playing() && until([&] { return p.place() > second(1.4); }));
+    key(w, VK_RETURN);
+    CHECK(!p.playing() && p.cursor() > second(1.4) && p.grid().snap(p.cursor()) == p.cursor());
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(p.cursor()); }));
+    // Конец: возврат к курсору; пуск с конца — с начала
+    p.go(second(3.6), false);
+    QTest::mouseClick(strip->playButton(), Qt::LeftButton);
+    CHECK(p.playing() && until([&] { return !p.playing(); }, 3000) && p.cursor() == second(3.6));
+    key(w, VK_END);
+    CHECK(p.cursor() == p.end() && until([&] { return p.stage().stats().frame == 99; }));
+    key(w, VK_SPACE);
+    CHECK(p.playing() && p.place() < second(1));
+    // Во время воспроизведения переход продолжает оттуда
+    key(w, VK_HOME);
+    CHECK(p.playing() && p.cursor() == 0);
+    key(w, VK_SPACE);
+    CHECK(!p.playing() && p.cursor() == 0);
+    // «Обычный»: курсор едет сам и остаётся в конце
+    s.set("playStay", true);
+    key(w, VK_SPACE);
+    CHECK(until([&] { return p.cursor() > second(.3); }));
+    key(w, VK_SPACE);
+    CHECK(!p.playing() && p.cursor() > second(.3));
+    p.go(second(3.7), false);
+    key(w, VK_SPACE);
+    CHECK(until([&] { return !p.playing(); }, 3000) && p.cursor() == p.end());
+    s.remove("playStay");
+    // Шаги
+    p.go(second(2), false);
+    key(w, VK_RIGHT);
+    CHECK(p.cursor() == p.grid().time(51));
+    key(w, VK_LEFT);
+    key(w, VK_LEFT);
+    CHECK(p.cursor() == p.grid().time(49));
+    QTest::mouseClick(strip, Qt::LeftButton, {}, QPoint(strip->width() - 3, 20));   // пустое место полосы просмотр не трогает
+    CHECK(p.cursor() == p.grid().time(49));
+    key(w, VK_HOME);
+    key(w, VK_LEFT);
+    CHECK(p.cursor() == 0);
+    // Держат стрелку: через 0,35 с — быстрый проход по 4 кадра, отпустили — остановка
+    bool down = true;
+    p.isDown = [&](int vk) { return down && vk == VK_RIGHT; };
+    w.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&w));
+    PostMessageW(w.hwnd(), WM_KEYDOWN, VK_RIGHT, 1);
+    QTest::qWait(250);
+    CHECK(p.cursor() == p.grid().time(1));
+    CHECK(until([&] { return p.cursor() >= p.grid().time(41); }, 2000));
+    down = false;
+    QTest::qWait(60);
+    const auto stood = p.cursor();
+    QTest::qWait(100);
+    CHECK(p.cursor() == stood && (p.grid().frame(stood) - 1) % 4 == 0);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(stood); }));
+    // Стрелка во время воспроизведения — сначала пауза
+    p.isDown = [](int) { return false; };
+    p.go(second(1), false);
+    key(w, VK_SPACE);
+    QTest::qWait(200);
+    key(w, VK_RIGHT);
+    CHECK(!p.playing() && p.cursor() > second(1));
+    // Отмена останавливает
+    key(w, VK_SPACE);
+    CHECK(p.playing());
+    w.commands().trigger("redo");
+    CHECK(!p.playing());
+    w.commands().trigger("undo");
+}
+
+static void time(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    ToolStrip *strip = w.timeline()->strip();
+    p.go(core::kFlicks, false);
+    const auto open = [&] { QTest::mouseClick(strip, Qt::LeftButton, {}, QPoint(strip->counter().right() - 20, strip->counter().center().y())); return strip->timeField(); };
+    const auto type = [&](const QString &t) { TextField *f = open(); CHECK(f && f->hasFocus() && f->selectedText() == f->text()); if (f) { f->insert(t); QTest::keyClick(f, Qt::Key_Return); } QTest::qWait(10); };
+    TextField *f = open();
+    CHECK(f && f->text() == "00:01.000");
+    save(w, "player_time");
+    if (f) QTest::keyClick(f, Qt::Key_Escape);
+    CHECK(!strip->timeField() && p.cursor() == core::kFlicks);
+    type("2,5");
+    CHECK(!strip->timeField() && p.cursor() == p.grid().snap(core::kFlicks * 5 / 2));
+    type("+0.4");
+    CHECK(p.grid().frame(p.cursor()) == p.grid().frame(p.grid().snap(core::kFlicks * 5 / 2)) + 10);
+    type("30к");
+    CHECK(p.cursor() == p.grid().time(30));
+    type("1:00");
+    CHECK(p.cursor() == p.end());
+    type("абв");
+    CHECK(strip->timeField() && strip->timeField()->hasError() && toasts(w).contains("Время не разобрано") && p.cursor() == p.end());
+    if (strip->timeField()) { strip->timeField()->setText("1"); QTest::keyClick(strip->timeField(), Qt::Key_Return); }
+    CHECK(!strip->timeField() && p.cursor() == core::kFlicks);
+    open();
+    w.setFocus();                                          // ушли без Enter
+    QTest::qWait(10);
+    CHECK(!strip->timeField() && p.cursor() == core::kFlicks);
+    s.set("timeInFrames", true);
+    CHECK(strip->timeText() == "25" && strip->lengthText() == "100");
+    type("40");
+    CHECK(p.cursor() == p.grid().time(40) && strip->timeText() == "40");
+    s.remove("timeInFrames");
+}
+
+static void zoom(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    ToolStrip *strip = w.timeline()->strip();
+    EngineView *v = w.preview();
+    const auto wheel = [&](QPointF at, int d, Qt::KeyboardModifiers m) { QWheelEvent e(at, v->mapToGlobal(at), {}, {0, d}, Qt::NoButton, m, Qt::NoScrollPhase, false); QApplication::sendEvent(v, &e); };
+    const QPointF spot(v->width() * .3, v->height() * .4);
+    const auto under = [&] {                               // точка кадра под мышью, доли
+        const double k = v->devicePixelRatioF();
+        const auto size = w.workspace().project().settings();
+        const core::Rect r = core::zoomedFrame(qRound(v->width() * k), qRound(v->height() * k), size->width, size->height, p.zoom());
+        return QPointF((spot.x() * k - r.x) / r.w, (spot.y() * k - r.y) / r.h);
+    };
+    const QPointF before = under();
+    wheel(spot, 120, {});
+    CHECK(p.zoom().k == 1 && strip->zoomBox()->shown() == "Весь кадр");
+    for (int i = 0; i < 4; ++i) wheel(spot, 120, Qt::ControlModifier);
+    CHECK(std::abs(p.zoom().k - 2.4414) < .001 && strip->zoomBox()->shown() == "244 %" && QLineF(before, under()).length() < .004);
+    save(w, "player_zoom");
+    const auto y = p.zoom().y, x = p.zoom().x;
+    wheel(spot, -120, {});
+    CHECK(p.zoom().y > y && p.zoom().x == x);
+    wheel(spot, -120, Qt::ShiftModifier);
+    CHECK(p.zoom().x > x);
+    // Карта кадра: щелчок ставит середину вида, колёсико приближает
+    const QPoint corner(v->width() - 14 - 66, v->height() - 14 - 37);
+    QTest::mousePress(v, Qt::LeftButton, {}, corner);
+    QTest::mouseMove(v, corner - QPoint(200, 200));
+    CHECK(p.zoom().x < .3 && p.zoom().y < .3);
+    QTest::mouseRelease(v, Qt::LeftButton, {}, corner);
+    const double k = p.zoom().k;
+    wheel(corner, 120, {});
+    CHECK(std::abs(p.zoom().k - k * 1.25) < 1e-6);
+    // Размер окна меняется — середина остаётся
+    p.setZoom(core::Zoom{4, .5, .5});
+    w.resize(w.width() - 60, w.height() - 40);
+    QTest::qWait(60);
+    CHECK(p.zoom().k == 4 && std::abs(p.zoom().x - .5) < 1e-9);
+    w.resize(w.width() + 60, w.height() + 40);
+    // Список
+    strip->zoomBox()->setCurrent(1);
+    CHECK(p.zoom().k == 2 && strip->zoomBox()->shown() == "200 %");
+    QTest::keyClick(strip->zoomBox(), Qt::Key_Space);
+    QTest::qWait(40);
+    Menu *m = strip->zoomBox()->findChild<Menu *>();
+    CHECK(m && m->items().size() == 11 && m->items()[1].checked && !m->items()[6].enabled && m->items()[7].text == "Авто");
+    if (m) { save(*m, "player_zoom_list"); m->close(); QTest::qWait(30); }
+    // Приближение не мешает воспроизведению
+    p.go(0, false);
+    p.toggle(false);
+    for (int i = 0; i < 40; ++i) { wheel(spot, i % 8 < 4 ? 120 : -120, Qt::ControlModifier); QTest::qWait(15); }
+    CHECK(p.playing() && p.transport().gaps() == 0);
+    p.stop();
+    strip->zoomBox()->setCurrent(0);
+    CHECK(p.zoom() == core::Zoom{});
+    // Громкость помнится
+    CHECK(strip->volume()->isEnabled() && strip->volume()->value() == 100);
+    strip->volume()->setValue(40);
+    CHECK(s.value("volume").toInt() == 40);
+    strip->volume()->setValue(100);
+}
+
+// Панель в отдельном окне и во весь экран: просмотр живёт дальше
+static void places(MainWindow &w) {
+    Player &p = w.player();
+    p.go(0, false);
+    p.toggle(false);
+    w.detach(Panel::Preview);
+    QTest::qWait(300);
+    const auto a = p.stage().stats().frame;
+    CHECK(until([&] { return p.stage().stats().frame > a; }, 2000) && p.playing());
+    w.dock(Panel::Preview);
+    QTest::qWait(100);
+    const auto b = p.stage().stats().frame;
+    CHECK(until([&] { return p.stage().stats().frame > b; }, 2000));
+    p.stop();
+}
+
+static void missing(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set2";
+    const QString file = dir + "/проект.lsub";
+    QFile::copy(dir + "/видео.mp4", dir + "/пропажа.mp4");
+    Settings s(set);
+    {
+        MainWindow w(engine, s, set + "-data");
+        w.workspace().pickSave = [file](const QString &) { return file; };
+        w.open();
+        w.importFiles({dir + "/пропажа.mp4"});
+        CHECK(until([&] { return !w.player().empty(); }) && until([&] { return w.player().stage().stats().exact; }));
+        w.player().go(core::kFlicks * 2, false);
+        bool saved = false;
+        w.workspace().save([&] { saved = true; });
+        CHECK(until([&] { return saved; }));
+        w.close();                                         // к списку проектов
+        CHECK(until([&] { return !w.editing(); }) && w.player().empty() && w.timeline()->strip()->timeText() == "00:00.000");
+        QFile::remove(dir + "/пропажа.mp4");
+        w.workspace().open(file);
+        CHECK(until([&] { return w.editing(); }));
+        CHECK(w.player().cursor() == core::kFlicks * 2);   // где остановились
+        CHECK(until([&] { return toasts(w).contains("«пропажа.mp4»: файл не найден"); }));
+        w.player().toggle(false);
+        QTest::qWait(200);
+        CHECK(w.player().playing());
+        w.player().stop();
+        CHECK(toasts(w).count("«пропажа.mp4»: файл не найден") == 1);
+        w.hide();
+    }
+}
+
+int playerPart(int argc, char **argv) {
+    showCrashes();
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { std::printf("Qt: %s\n", qPrintable(m)); });
+    App app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    if (argc > 2) { shots = QString::fromLocal8Bit(argv[2]); QDir().mkpath(shots); }
+    QTranslator tr;
+    prepareApp(app, tr);
+    QTemporaryDir temp;
+    const QString dir = temp.path();
+    CHECK(make(dir, "-f lavfi -i testsrc2=s=640x360:r=25 -f lavfi -i sine=440:r=48000 -t 4 -c:v libopenh264 -g 25 -b:v 2M -c:a aac видео.mp4"));
+    CHECK(make(dir, "-f lavfi -i sine=600:r=44100 -t 2 звук.wav") && make(dir, "-f lavfi -i testsrc2=s=800x200 -frames:v 1 картинка.png"));
+    for (const char *n : {"мусор.mp4", "речь.srt"}) { QFile f(dir + "/" + QString::fromUtf8(n)); if (f.open(QIODevice::WriteOnly)) f.write("не видео"); }
+    words();
+    engine::Engine engine;
+    {
+        Settings s(dir + "/set");
+        MainWindow w(engine, s, dir + "/set-data");
+        w.open();
+        w.resize(1366, 768);
+        QTest::qWait(150);
+        adding(w, dir);
+        playing(w, s);
+        time(w, s);
+        zoom(w, s);
+        places(w);
+        w.hide();
+    }
+    missing(engine, dir);
+    CHECK(engine.error().empty());
+    std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

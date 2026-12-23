@@ -32,7 +32,8 @@ void Stage::close(Open &o) {
 }
 
 void Stage::setProject(core::Project p) { std::lock_guard g(m_lock); m_project = std::move(p); ++m_version; }
-void Stage::show(std::int64_t t) { std::lock_guard g(m_lock); m_time = t; m_now = {}; }
+void Stage::show(std::int64_t t, bool moving) { std::lock_guard g(m_lock); m_time = t; m_moving = moving; m_now = {}; }
+void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
 void Stage::run(std::function<std::int64_t()> now) { std::lock_guard g(m_lock); m_now = std::move(now); }
 
 void Stage::lost() {
@@ -52,13 +53,13 @@ Stage::Open &Stage::open(const core::Layer &l) {
         close(o);
         o = {};
         o.path = l.media->path;
-        o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { if (onReady) onReady(); });
+        o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); });
     }
     o.used = engine::nowMs();
     return o;
 }
 
-void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running) {
+void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving) {
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
         m_layersAt = frame;
@@ -76,12 +77,21 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     for (const core::Layer &l : m_layers) {
         Open &o = open(l);
         const auto state = o.feed->state();
-        if (state == Feed::State::Bad) continue;
+        if (state == Feed::State::Bad) {
+            if (std::find(m_bad.begin(), m_bad.end(), l.media->id) == m_bad.end()) {
+                m_bad.push_back(l.media->id);
+                std::error_code ec;
+                const bool missing = !std::filesystem::exists(core::fromUtf8(l.media->path), ec);
+                std::lock_guard g(m_readyLock);
+                if (m_onBad) m_onBad(l.media->id, missing);
+            }
+            continue;
+        }
         const int i = state == Feed::State::Works ? o.feed->at(l.at) : -1;
         if (i < 0) { o.feed->wantTime(l.at, running); all = false; continue; }
         o.feed->want(i, running);
         if (o.index != i || !o.image) {
-            const Feed::Set s = o.feed->take(i, running);
+            const Feed::Set s = o.feed->take(i, running ? Feed::Late : moving ? Feed::Near : Feed::Exact);
             if (s && (s.frame.index != o.index || !o.image)) {
                 if (auto image = m_composer->convert(m_pictures->make(s.frame, o.feed->info(), s.before, s.after))) {
                     o.image = std::move(image);
@@ -94,7 +104,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     }
     m_exact = all;
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
-    if (!all && !running && m_canvas) return;
+    if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const auto s = p.settings();
     if (m_canvas && now == m_drawn && m_canvas.width == s->width && m_canvas.height == s->height) return;
     m_canvas = m_composer->canvas(s->width, s->height);
@@ -113,7 +123,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     std::function<std::int64_t()> now;
     std::int64_t time;
     std::uint64_t version;
-    { std::lock_guard g(m_lock); p = m_project; now = m_now; time = m_time; version = m_version; }
+    bool moving;
+    { std::lock_guard g(m_lock); p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; }
     const bool running = bool(now);
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * double(kFlicks));
     const bool edited = version != m_seen;
@@ -129,7 +140,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     // В самом конце виден последний кадр, а не пустота
     std::int64_t frame = std::max<std::int64_t>(0, grid.frame(time));
     if (m_end > 0) frame = std::min(frame, std::max<std::int64_t>(0, grid.frame(m_end - 1)));
-    compose(p, frame, grid, running);
+    compose(p, frame, grid, running, moving);
     m_composer->show(m_canvas, target, rect);
     {
         std::lock_guard g(m_lock);

@@ -36,6 +36,7 @@ public:
     core::KeyMap &map() { return m_map; }
     void apply();
     std::function<void()> onKeys;
+    int pressed = 0;                 // какой клавишей позвали; 0 — кнопкой или из меню
 
 private:
     void sync();

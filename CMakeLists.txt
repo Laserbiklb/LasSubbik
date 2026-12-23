@@ -195,6 +195,8 @@ qt_add_library(las_app STATIC
     src/app/controls.cpp src/app/controls.h
     src/app/popup.cpp src/app/popup.h
     src/app/engineview.cpp src/app/engineview.h
+    src/app/player.cpp src/app/player.h
+    src/app/fileimport.cpp src/app/fileimport.h
     src/app/frame.cpp src/app/frame.h
     src/app/commands.cpp src/app/commands.h
     src/app/settings.cpp src/app/settings.h
@@ -229,7 +231,7 @@ qt_add_library(las_app STATIC
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard src/start ${CMAKE_BINARY_DIR}/gen)
-target_link_libraries(las_app PUBLIC las_core las_engine Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
+target_link_libraries(las_app PUBLIC las_core las_engine las_player las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
 target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
@@ -258,9 +260,9 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp src/app/app.manifest)
-target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32)
-target_compile_definitions(window_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}")
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp src/app/app.manifest)
+target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32 d3d11 dxgi)
+target_compile_definitions(window_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}" LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(window_tests)
 # Вместо программы и обновлятора: записывает, с чем позвали
 add_executable(start_probe WIN32 tests/start_probe.cpp)

@@ -68,6 +68,7 @@ public:
     void askFonts();
     void askEverything();
     void projectOpened(const std::string &key, const std::string &name);
+    core::fs::path serviceFolder() const;     // папка кэша; пусто — нет
 
     std::shared_ptr<core::Http> http;         // автотест подставляет свою сеть
     core::FetchOptions fetch;

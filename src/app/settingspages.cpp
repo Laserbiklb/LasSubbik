@@ -62,14 +62,15 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
         }}});
         m_question->ask();
     });
-    auto *play = sized(new Segmented(tx("set.space"), {tx("set.space.back"), tx("set.space.stay")}, 0, p), 236);
+    m_play = sized(new Segmented(tx("set.space"), {tx("set.space.back"), tx("set.space.stay")}, 0, p), 236);
+    m_play->onChange = [&s](int i) { s.set(QStringLiteral("playStay"), i == 1); };
     m_page->setFooter({m_reset}, {});
     m_page->setFooterHeight(28 + 14);
     m_page->set({{tx("set.work"), {}, {row("set.silent", "set.silent.text", {m_silent}),
                                        row("set.gaps", "set.gaps.text", {later(toggle(tx("set.gaps"), true, p))}),
                                        row("set.start", "set.start.text", {later(toggle(tx("set.start"), true, p))}),
                                        row("set.touchpad", "set.touchpad.text", {later(toggle(tx("set.touchpad"), false, p))}),
-                                       row("set.space", "set.space.text", {later(play)}),
+                                       row("set.space", "set.space.text", {m_play}),
                                        row("set.steps", nullptr, {m_steps})}},
                  {tx("set.look"), {}, {row("set.time", nullptr, {m_time}),
                                        row("set.motion", "set.motion.text", {later(toggle(tx("set.motion"), true, p))}),
@@ -87,6 +88,7 @@ void GeneralPage::refresh() {
     m_notify->setChecked(optionOn(s, "windowsNotify"));
     m_try->setEnabled(m_notify->isChecked());
     m_time->setCurrentQuiet(optionOn(s, "timeInFrames"));
+    m_play->setCurrentQuiet(optionOn(s, "playStay"));
     // Своё число из файла показывается как есть, лишним пунктом
     const int n = option(s, "undoSteps").toInt();
     QStringList l;

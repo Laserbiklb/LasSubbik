@@ -166,6 +166,7 @@ QSize panelMinimum(Panel p) {
 // ---------------------------------------------------------------- PanelWindow
 
 PanelWindow::PanelWindow(QWidget *owner, QSize minimum) : FrameWindow(owner, kCaption), m_minimum(minimum) {
+    setAcceptDrops(true);
     m_title = new Label({}, 12.5, 400, kText, this);
     m_title->setElide(true);
 }
@@ -181,6 +182,13 @@ void PanelWindow::setContent(QWidget *w) {
 
 void PanelWindow::takeContent() { m_content = nullptr; }
 void PanelWindow::closeEvent(QCloseEvent *e) { e->ignore(); emit backRequested(); }
+
+bool PanelWindow::event(QEvent *e) {
+    switch (e->type()) {
+    case QEvent::DragEnter: case QEvent::DragMove: case QEvent::DragLeave: case QEvent::Drop: return QCoreApplication::sendEvent(parentWidget(), e);
+    default: return FrameWindow::event(e);
+    }
+}
 
 void PanelWindow::resizeEvent(QResizeEvent *e) {
     FrameWindow::resizeEvent(e);
@@ -201,6 +209,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_right = new SidePanel(false, this);
     m_preview = new EngineView(engine, engine::PreviewScene{}, this);
     m_timeline = new TimelinePanel(engine, m_commands, this);
+    makePlayer();
     m_panel[0].widget = m_left;
     m_panel[1].widget = m_right;
     m_panel[2].widget = m_preview;
@@ -252,6 +261,22 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
 MainWindow::~MainWindow() {
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
+    delete m_player;                          // раньше просмотра и движка
+}
+
+void MainWindow::makePlayer() {
+    m_player = new Player(m_preview, m_settings, this);
+    ToolStrip *strip = m_timeline->strip();
+    strip->setPlayer(*m_player, m_settings);
+    strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
+    connect(m_player, &Player::moved, this, [this] { m_timeline->setCursor(double(m_player->cursor()) / double(core::kFlicks)); });
+    connect(m_player, &Player::badFile, this, [this](const QString &path, bool missing) {
+        const QString name = QFileInfo(path).fileName();
+        core::warn("media.bad", {{"missing", int(missing)}});
+        m_messages->show(core::MessageKind::Error, tx(missing ? "recent.gone" : "media.bad").arg(name), tx("media.bad.text"));
+    });
+    m_drop = new DropCover(this);
+    pickFiles = [this] { return QFileDialog::getOpenFileNames(this, tx("import.title"), {}, fileimport::filter()); };
 }
 
 void MainWindow::makeCommands() {
@@ -264,7 +289,7 @@ void MainWindow::makeCommands() {
     recent.sub = [this] { return recentMenu(); };
     recent.enabled = [this] { return !m_workspace->recent().isEmpty(); };
     recent.subWidth = 260;
-    c.add("import", tx("menu.import"), {"Ctrl+I"});
+    c.add("import", tx("menu.import"), {"Ctrl+I"}, [this] { importFiles(pickFiles()); });
     c.add("subs.load", tx("menu.subs.load"));
     c.add("save", tx("menu.save"), {"Ctrl+S"}, [this] { m_workspace->save(); }).enabled = editing;
     c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
@@ -319,12 +344,13 @@ void MainWindow::makeCommands() {
     c.add("report", tx("help.report"), {}, [this] { openReport(); });
     c.add("about", tx("help.about"), {}, [this] { openAbout(); });
     // Без пунктов в меню
-    c.add("play", tx("play.play"), {"Space"});
-    c.add("play.here", tx("play.here"), {"Enter"});
-    c.add("frame.prev", tx("play.prev"), {"←"}).repeat = true;
-    c.add("frame.next", tx("play.next"), {"→"}).repeat = true;
-    c.add("go.start", tx("play.start"), {"Home"});
-    c.add("go.end", tx("play.end"), {"End"});
+    const auto watch = [this] { return m_editing && !m_player->empty(); };
+    c.add("play", tx("play.play"), {"Space"}, [this] { m_player->toggle(false); }).enabled = watch;
+    c.add("play.here", tx("play.here"), {"Enter"}, [this] { m_player->toggle(true); }).enabled = watch;
+    c.add("frame.prev", tx("play.prev"), {"←"}, [this] { m_player->step(-1, m_commands.pressed); }).enabled = watch;
+    c.add("frame.next", tx("play.next"), {"→"}, [this] { m_player->step(1, m_commands.pressed); }).enabled = watch;
+    c.add("go.start", tx("play.start"), {"Home"}, [this] { m_player->go(0, false); }).enabled = watch;
+    c.add("go.end", tx("play.end"), {"End"}, [this] { m_player->go(m_player->end(), true); }).enabled = watch;
     c.add("record", tx("sound.record"), {"Ctrl+R"});
     c.add("cursor", tx("tool.cursor"), {"V"});
     c.add("cut.tool", tx("tool.cut"), {"C"});
@@ -778,6 +804,7 @@ void MainWindow::setPreviewFull(bool on) {
         m_fullWindow->setFullScreen(true);
         // «Esc или F — выйти, пробел — пуск» сверху по центру на 2,5 с, с нынешними клавишами
         delete m_fullHint;
+        if (m_player->empty()) return;
         m_fullHint = new FullHint(m_fullWindow, tx("full.hint").arg(m_commands.key("full"), m_commands.key("play").toLower()));
         // Qt узнаёт новый размер окна чуть позже, поэтому считаем от экрана
         const QRect r = m_fullWindow->screen()->geometry();
@@ -854,6 +881,7 @@ void MainWindow::settingChanged(const QString &key) {
         const QString s = option(m_settings, "messageSpot").toString();
         for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
     }
+    if (key.isEmpty() || key == u"audioOut") m_player->transport().setDevice(m_settings.value("audioOut").toObject()["id"].toString().toStdWString());
     if (key == u"undoSteps") m_workspace->undoLimitChanged();
     if (key == u"serviceLimit") m_library->refresh();
     if (key.isEmpty() || key == u"updateAuto") {
@@ -867,10 +895,15 @@ void MainWindow::settingChanged(const QString &key) {
 
 void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace = new Workspace(this, m_settings, *m_messages, folder);
-    m_workspace->placeNow = [this] { return QJsonObject{{"tab", int(m_tab)}}; };
-    m_workspace->placeBack = [this](const QJsonObject &o) { setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1))); };
+    m_workspace->placeNow = [this] { return QJsonObject{{"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}}; };
+    m_workspace->placeBack = [this](const QJsonObject &o) {
+        setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1)));
+        m_placeBack = std::int64_t(qBound(0., o["cursor"].toDouble(), 9e15));
+    };
+    m_workspace->onUndo = [this] { m_player->pause(); };
     m_start = new StartScreen(this);
     m_start->onOpen = [this] { m_workspace->open(); };
+    m_start->onFiles = [this] { importFiles(pickFiles()); };
     m_start->onRecent = [this](int i) {
         const RecentProject r = m_workspace->recent().value(i);
         if (QFileInfo::exists(r.path)) return m_workspace->open(r.path);
@@ -897,6 +930,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
     m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
+        m_player->pause();
         if (!m_tasks->blocks(how)) return false;
         m_tasks->askBusy(how, std::move(again));
         return true;
@@ -971,6 +1005,10 @@ void MainWindow::projectChanged() {
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;
         m_library->projectOpened(id, w.session().file().empty() ? std::string() : w.session().name());
+        const core::fs::path service = m_library->serviceFolder();
+        const core::Cache cache(service);
+        const std::string name = w.session().name();
+        m_player->stage().indexes().setCache(id.empty() || service.empty() ? core::fs::path() : service / id, [cache, id, name] { cache.project(id, name, core::nowMs()); });
     }
     if (GuardBlock *b = guardBlock()) {
         putText(b->project, w.session().file().wstring());
@@ -981,13 +1019,8 @@ void MainWindow::projectChanged() {
     setWindowTitle(w.hasProject() ? w.name() + QStringLiteral(" — ") + tx("app.name") : tx("app.name"));
     m_undo->setEnabled(w.session().doc.canUndo());
     m_redo->setEnabled(w.session().doc.canRedo());
-    const auto s = w.project().settings();
-    if (const auto *now = std::get_if<engine::PreviewScene>(&m_preview->scene()); !now || now->frameW != s->width || now->frameH != s->height) {
-        engine::PreviewScene scene = now ? *now : engine::PreviewScene{};
-        scene.frameW = s->width;
-        scene.frameH = s->height;
-        m_preview->setScene(scene);
-    }
+    m_player->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});
+    if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();
 }
@@ -1263,19 +1296,69 @@ void MainWindow::openReport() {
     m_reportWindow->open();
 }
 
-void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
-    if (droppedProject(e->mimeData()).isEmpty() || m_workspace->question() || m_settingsWindow) return;
-    e->acceptProposedAction();
-    if (!m_editing) m_start->setDropHot(true);
+namespace {
+QStringList droppedFiles(const QMimeData *m) {
+    QStringList r;
+    for (const QUrl &u : m->urls()) if (const QString f = u.toLocalFile(); !f.isEmpty() && !QFileInfo(f).isDir()) r << f;
+    return r;
 }
-void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); }
+}  // namespace
+
+void MainWindow::importFiles(const QStringList &files) {
+    using fileimport::Kind;
+    QStringList list;
+    bool subs = false;
+    for (const QString &f : files) {
+        const Kind k = fileimport::kindOf(f);
+        if (k == Kind::Project) return m_workspace->open(f);     // проект и другие файлы вместе — только проект
+        if (k == Kind::Subs) subs = true; else list << f;
+    }
+    if (subs) m_messages->show(core::MessageKind::Info, tx("import.subs"));
+    if (list.isEmpty()) return;
+    ++m_importing;
+    auto got = std::make_shared<std::vector<fileimport::Probed>>();
+    report::background(this, [got, list] { for (const QString &f : list) got->push_back(fileimport::probe(f)); }, [this, got, id = m_workspace->session().id()] {
+        --m_importing;
+        if (m_workspace->session().id() != id) return;           // пока читали, открыли другой проект
+        std::vector<core::NewFile> good;
+        std::vector<const fileimport::Probed *> bad;
+        for (const auto &p : *got) if (p.fail == media::Fail::None) good.push_back(p.file); else bad.push_back(&p);
+        if (!good.empty()) {
+            const bool first = m_player->empty();
+            m_workspace->edit(core::addFiles(m_workspace->project(), good, m_player->cursor()).project, tx("step.add"));
+            if (first) setTab(Tab::Subs);
+        }
+        if (bad.empty()) return;
+        QStringList names;
+        for (const auto *p : bad) names << QFileInfo(p->path).fileName();
+        if (bad.size() == 1) m_messages->show(core::MessageKind::Error, tx("import.fail").arg(names[0]), fileimport::reason(bad[0]->fail));
+        else m_messages->show(core::MessageKind::Error, tx("import.fail.many").arg(bad.size()), names.mid(0, 5).join(QStringLiteral(", ")) + (names.size() > 5 ? QStringLiteral("…") : QString()));
+    });
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
+    const QStringList files = droppedFiles(e->mimeData());
+    if (files.isEmpty() || m_workspace->question() || m_settingsWindow || QApplication::activeModalWidget()) return;
+    e->acceptProposedAction();
+    if (!m_editing) return m_start->setDropHot(true);
+    if (!droppedProject(e->mimeData()).isEmpty() || fileimport::dropText(files).isEmpty()) return;
+    QWidget *over = m_preview->isVisible() ? static_cast<QWidget *>(m_preview) : m_timeline->isVisible() ? static_cast<QWidget *>(m_timeline) : this;
+    m_drop->showOver({over->mapToGlobal(QPoint()), over->size()}, files);
+    m_drop->moveNames(QCursor::pos());
+}
+void MainWindow::dragMoveEvent(QDragMoveEvent *e) {
+    e->acceptProposedAction();
+    if (m_drop->isVisible()) m_drop->moveNames(QCursor::pos());
+}
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); m_drop->hideAll(); }
 void MainWindow::dropEvent(QDropEvent *e) {
     m_start->setDropHot(false);
-    const QString p = droppedProject(e->mimeData());
-    if (p.isEmpty()) return;
+    m_drop->hideAll();
+    const QStringList files = droppedFiles(e->mimeData());
+    if (files.isEmpty()) return;
     e->acceptProposedAction();
     // Проводник ждёт, пока мы не ответим, — открываем после
-    QTimer::singleShot(0, this, [this, p] { m_workspace->open(p); });
+    QTimer::singleShot(0, this, [this, files] { importFiles(files); });
 }
 
 void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }, Leaving::Quit); }

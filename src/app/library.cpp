@@ -463,6 +463,8 @@ void Library::setLimitGb(int gb) {
     emit changed();
 }
 
+core::fs::path Library::serviceFolder() const { return fp(folder(Service)); }
+
 void Library::projectOpened(const std::string &key, const std::string &name) {
     m_open = key;
     const fs::path f = fp(folder(Service));

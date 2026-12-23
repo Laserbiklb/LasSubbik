@@ -1,0 +1,274 @@
+#include "player.h"
+#include "files.h"
+#include "options.h"
+#include "timecode.h"
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <cmath>
+
+std::function<std::unique_ptr<sound::Output>()> Player::makeOutput = [] { return sound::deviceOutput(); };
+
+namespace {
+constexpr int kHoldAfter = 350, kHoldEvery = 33, kHoldFrames = 4;
+}
+
+Player::Player(EngineView *view, Settings &settings, QObject *parent)
+    : QObject(parent), m_view(view), m_settings(settings), m_stage(std::make_shared<player::Stage>()), m_transport(std::make_shared<sound::Transport>(makeOutput())) {
+    isDown = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    m_stage->setHooks([view] { view->refresh(); }, [this](const core::Id &m, bool missing) { QMetaObject::invokeMethod(this, [this, m, missing] { bad(m, missing); }, Qt::QueuedConnection); });
+    m_transport->mixer().onBad = [this](const core::Id &m) { QMetaObject::invokeMethod(this, [this, m] {
+        const auto x = m_project.get<core::Media>(m);
+        std::error_code ec;
+        if (x) bad(m, !std::filesystem::exists(core::fromUtf8(x->path), ec));
+    }, Qt::QueuedConnection); };
+    auto s = std::get<engine::PreviewScene>(view->scene());
+    s.painter = m_stage;
+    view->setScene(s);
+    view->installEventFilter(this);
+    m_tick.setInterval(15);
+    m_tick.setTimerType(Qt::PreciseTimer);
+    connect(&m_tick, &QTimer::timeout, this, [this] { tick(); });
+    m_hold.setInterval(kHoldEvery);
+    m_hold.setTimerType(Qt::PreciseTimer);
+    connect(&m_hold, &QTimer::timeout, this, [this] {
+        const bool still = isDown(m_holdKey) && m_view->window()->isActiveWindow();
+        if (!still) { m_hold.stop(); return place(m_cursor); }
+        if (m_held.elapsed() >= kHoldAfter) place(m_grid.time(m_grid.frame(m_cursor) + m_holdStep * kHoldFrames), true);
+    });
+}
+
+Player::~Player() {
+    m_stage->setHooks({}, {});
+    m_view->setRunning(false);
+    m_view->removeEventFilter(this);
+    m_stage->show(0);                                  // часы больше не нужны
+    auto s = std::get<engine::PreviewScene>(m_view->scene());
+    s.painter.reset();
+    m_view->setScene(s);
+    m_transport->stop();
+}
+
+void Player::setProject(const core::Project &p, const core::Id &id) {
+    const bool other = id != m_id;
+    if (other) { if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); }
+    m_id = id;
+    m_project = p;
+    m_grid = core::Grid(p);
+    m_end = core::projectEnd(p);
+    const auto size = p.settings();
+    const auto &now = std::get<engine::PreviewScene>(m_view->scene());
+    const bool resized = now.frameW != size->width || now.frameH != size->height;
+    if (resized) m_zoom = {};
+    m_stage->setProject(p);
+    m_transport->setProject(p);
+    if (m_playing && empty()) stop();
+    if (!m_playing) place(m_cursor);
+    if (other || resized) { updateScene(); emit zoomChanged(); }
+    m_view->refresh();
+    emit moved();
+}
+
+void Player::bad(const core::Id &media, bool missing) {
+    const auto m = m_project.get<core::Media>(media);
+    if (!m || m_bad.contains(QString::fromStdString(media.text()))) return;
+    m_bad.insert(QString::fromStdString(media.text()));
+    emit badFile(QString::fromStdString(m->path), missing);
+}
+
+std::int64_t Player::place() const { return m_playing ? std::clamp<std::int64_t>(m_transport->now(), 0, m_end) : m_cursor; }
+
+void Player::place(std::int64_t t, bool moving) {
+    m_cursor = std::clamp<std::int64_t>(m_grid.snap(t), 0, m_end);
+    m_stage->show(m_cursor, moving);
+    m_view->refresh();
+    emit moved();
+}
+
+void Player::start(std::int64_t from) {
+    m_transport->play(from);
+    m_stage->run([t = m_transport] { return t->now(); });
+    m_view->setRunning(true);
+    m_tick.start();
+}
+
+void Player::halt() {
+    m_transport->stop();
+    m_tick.stop();
+    m_playing = false;
+    m_view->setRunning(false);
+}
+
+void Player::toggle(bool here) {
+    if (m_playing) return here || !m_return ? pause() : stop();
+    if (empty()) return;
+    m_hold.stop();
+    m_return = !optionOn(m_settings, "playStay");
+    m_back = m_cursor;
+    m_playing = true;
+    // Стоит в конце — с начала
+    start(m_cursor >= m_end ? 0 : m_cursor);
+    emit stateChanged();
+}
+
+void Player::pause() {
+    if (!m_playing) return;
+    const std::int64_t at = place();
+    halt();
+    place(at);
+    emit stateChanged();
+}
+
+void Player::stop() {
+    if (!m_playing) return;
+    const std::int64_t at = m_return ? m_back : place();
+    halt();
+    place(at);
+    emit stateChanged();
+}
+
+void Player::tick() {
+    if (m_transport->now() >= m_end) {
+        halt();
+        place(m_return ? m_back : m_end);
+        emit stateChanged();
+        return;
+    }
+    if (!m_return) m_cursor = place();                 // красный курсор едет сам
+    emit moved();
+}
+
+void Player::step(int direction, int vk) {
+    if (empty()) return;
+    pause();
+    const std::int64_t f = m_grid.frame(m_cursor);
+    // Курсор бывает и посреди кадра — у края одиночного звука
+    place(m_grid.time(direction > 0 ? f + 1 : m_grid.time(f) < m_cursor ? f : f - 1));
+    m_transport->scrub(m_cursor);
+    m_holdKey = vk;
+    m_holdStep = direction;
+    m_held.start();
+    if (vk) m_hold.start();
+}
+
+void Player::go(std::int64_t to, bool sound) {
+    if (empty()) return;
+    m_hold.stop();
+    if (!m_playing) { place(to); if (sound) m_transport->scrub(m_cursor); return; }
+    m_cursor = m_back = std::clamp<std::int64_t>(m_grid.snap(to), 0, m_end);
+    start(m_cursor);
+    emit moved();
+}
+
+bool Player::goTo(const QString &text) {
+    const auto t = core::parseTime(text.toStdString());
+    if (!t) return false;
+    pause();
+    std::int64_t to = t->frame >= 0 ? m_grid.time(t->frame) : std::int64_t(std::llround(t->seconds * double(core::kFlicks)));
+    if (t->relative && t->frame >= 0) to = m_grid.time(m_grid.frame(m_cursor) + t->relative * t->frame);
+    else if (t->relative) to = m_cursor + t->relative * to;
+    place(to);
+    return true;
+}
+
+// Слух громкость делит не ровно: середина ползунка — вчетверо тише, а не вдвое
+void Player::setVolume(int percent) { const double v = std::clamp(percent, 0, 100) / 100.; m_transport->setVolume(v * v); }
+
+// ---------------------------------------------------------------- приближение
+
+QSize Player::pixels() const { const qreal k = m_view->devicePixelRatioF(); return {qMax(1, qRound(m_view->width() * k)), qMax(1, qRound(m_view->height() * k))}; }
+
+core::Rect Player::map() const {
+    if (m_zoom.k <= 1) return {};
+    const QSize s = pixels();
+    const auto size = m_project.settings();
+    return core::zoomMap(s.width(), s.height(), size->width, size->height, m_view->devicePixelRatioF());
+}
+
+void Player::updateScene() {
+    auto s = std::get<engine::PreviewScene>(m_view->scene());
+    const auto size = m_project.settings();
+    s.frameW = size->width;
+    s.frameH = size->height;
+    s.zoom = m_zoom;
+    s.scale = m_view->devicePixelRatioF();
+    m_view->setScene(s);
+}
+
+void Player::setZoom(double k) {
+    const QSize s = pixels();
+    const auto size = m_project.settings();
+    setZoom(core::zoomAt(s.width(), s.height(), size->width, size->height, m_zoom, k, s.width() / 2., s.height() / 2.));
+}
+
+void Player::setZoom(const core::Zoom &z) {
+    const QSize s = pixels();
+    const auto size = m_project.settings();
+    const core::Zoom next = core::boundZoom(s.width(), s.height(), size->width, size->height, z);
+    if (next == m_zoom) return;
+    m_zoom = next;
+    updateScene();
+    emit zoomChanged();
+}
+
+void Player::mapTo(const QPointF &px) {
+    const core::Rect m = map();
+    setZoom({m_zoom.k, (px.x() - m.x) / m.w, (px.y() - m.y) / m.h});
+}
+
+bool Player::eventFilter(QObject *, QEvent *e) {
+    const qreal ratio = m_view->devicePixelRatioF();
+    const auto onMap = [&](const QPointF &px) { const core::Rect m = map(); return m.w && QRectF(m.x, m.y, m.w, m.h).contains(px); };
+    const auto shift = [&](double dx, double dy) {     // сдвинуть картинку на столько точек экрана
+        const QSize s = pixels();
+        const auto size = m_project.settings();
+        const core::Rect f = core::zoomedFrame(s.width(), s.height(), size->width, size->height, m_zoom);
+        setZoom({m_zoom.k, m_zoom.x - dx / f.w, m_zoom.y - dy / f.h});
+    };
+    switch (e->type()) {
+    case QEvent::Wheel: {
+        auto *w = static_cast<QWheelEvent *>(e);
+        const QPointF px = w->position() * ratio;
+        const QPoint d = w->angleDelta();
+        const double turn = (d.y() ? d.y() : d.x()) / 120.;
+        if (empty() || !turn) return true;
+        const bool map = onMap(px);
+        if (w->modifiers() & Qt::ControlModifier || map) {
+            const double k = m_zoom.k * std::pow(1.25, turn);
+            const QSize s = pixels();
+            const auto size = m_project.settings();
+            if (map) setZoom(k);
+            else setZoom(core::zoomAt(s.width(), s.height(), size->width, size->height, m_zoom, k, px.x(), px.y()));
+        } else if (m_zoom.k > 1) {
+            const double by = turn * 60 * ratio;
+            if (w->modifiers() & Qt::ShiftModifier || !d.y()) shift(by, 0); else shift(0, by);
+        }
+        return true;
+    }
+    case QEvent::MouseButtonPress: case QEvent::MouseButtonDblClick: {
+        auto *m = static_cast<QMouseEvent *>(e);
+        const QPointF px = m->position() * ratio;
+        if (m->button() == Qt::LeftButton && onMap(px)) { m_mapDrag = true; mapTo(px); return true; }
+        if (m->button() == Qt::MiddleButton && m_zoom.k > 1) { m_drag = px; m_view->setCursor(Qt::ClosedHandCursor); return true; }
+        break;
+    }
+    case QEvent::MouseMove: {
+        const QPointF px = static_cast<QMouseEvent *>(e)->position() * ratio;
+        if (m_mapDrag) { mapTo(px); return true; }
+        if (m_drag) { const QPointF d = px - *m_drag; m_drag = px; shift(d.x(), d.y()); return true; }
+        m_view->setCursor(onMap(px) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        auto *m = static_cast<QMouseEvent *>(e);
+        if (m->button() == Qt::LeftButton && m_mapDrag) { m_mapDrag = false; return true; }
+        if (m->button() == Qt::MiddleButton && m_drag) { m_drag.reset(); m_view->unsetCursor(); return true; }
+        break;
+    }
+    case QEvent::Resize: case QEvent::DevicePixelRatioChange:
+        // Середина вида остаётся; край кадра не отрывается от окна
+        QTimer::singleShot(0, this, [this] { setZoom(core::Zoom(m_zoom)); updateScene(); });
+        break;
+    default: break;
+    }
+    return false;
+}

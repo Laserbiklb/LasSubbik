@@ -1,6 +1,7 @@
 #pragma once
 // Движок: одно устройство Direct3D 11 и один поток, который отдаёт команды видеокарте.
 // Окно только ставит задания и никогда не ждёт. Кадр рисуется, когда он изменился.
+#include "layout.h"
 #include <windows.h>
 #include <d2d1_1.h>
 #include <d3d11_4.h>
@@ -26,6 +27,7 @@ struct Painter {
     virtual ~Painter() = default;
     // frame — место всего кадра проекта в окне; при приближении выходит за края. at — когда рисунок появится на экране, мс (nowMs)
     virtual void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) = 0;
+    virtual void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) = 0;   // то же ещё раз, в другом размере: карта кадра
     virtual void lost() = 0;       // видеокарта сбросилась: отпустить всё, что на ней
 };
 
@@ -34,7 +36,8 @@ struct PreviewScene {
     int frameW = 1920, frameH = 1080;
     UINT back = 0x151515;
     std::shared_ptr<Painter> painter;
-    double zoom = 1, x = .5, y = .5;   // приближение и какая точка кадра посередине окна
+    core::Zoom zoom;
+    double scale = 1;              // точек экрана в точке
 };
 
 // Таймлайн: линейка и место под дорожки. Размеры в точках, scale — точек экрана в точке.

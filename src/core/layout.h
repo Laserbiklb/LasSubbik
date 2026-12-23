@@ -30,4 +30,19 @@ LayoutOut layout(const LayoutIn &in);
 // Кадр вписан в место целиком, по центру
 Rect fitFrame(int w, int h, int frameW, int frameH);
 
+// Приближение кадра: во сколько раз и какая точка кадра (доли) посередине окна
+struct Zoom {
+    static constexpr double kMax = 12, kWhole = 1.05;   // меньше 1,05 — весь кадр
+    double k = 1, x = .5, y = .5;
+    bool operator==(const Zoom &) const = default;
+};
+// Где весь кадр при таком приближении: выходит за края окна
+Rect zoomedFrame(int w, int h, int frameW, int frameH, const Zoom &z);
+// Кадр не отрывается от краёв окна
+Zoom boundZoom(int w, int h, int frameW, int frameH, Zoom z);
+// Приблизить так, чтобы точка окна px, py осталась на том же месте кадра
+Zoom zoomAt(int w, int h, int frameW, int frameH, const Zoom &z, double k, double px, double py);
+// Карта кадра в правом нижнем углу; scale — точек экрана в точке
+Rect zoomMap(int w, int h, int frameW, int frameH, double scale);
+
 }  // namespace core

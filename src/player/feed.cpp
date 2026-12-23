@@ -1,21 +1,17 @@
 #include "feed.h"
 #include "files.h"
 #include <algorithm>
+#include <cstdlib>
 
 namespace player {
 namespace fs = std::filesystem;
 
-namespace {
-std::string nameOf(const std::string &s) {     // имя в кэше: путь и отметка файла, 128 бит
-    std::uint64_t a = 0xcbf29ce484222325, b = 0x84222325cbf29ce4;
-    for (const unsigned char c : s) { a = (a ^ c) * 0x100000001b3; b = (b ^ c) * 0x10000000233; }
-    return core::Id{a, b}.text() + ".idx";
-}
-}  // namespace
 
 std::shared_ptr<const core::FrameIndex> Indexes::get(const fs::path &file, std::stop_token stop, const std::function<void(double)> &progress, media::Fail *why) {
     std::shared_ptr<Slot> s;
-    { std::lock_guard g(m_lock); auto &x = m_slots[file]; if (!x) x = std::make_shared<Slot>(); s = x; }
+    fs::path cache;
+    std::function<void()> make;
+    { std::lock_guard g(m_lock); cache = m_cache; make = m_make; auto &x = m_slots[file]; if (!x) x = std::make_shared<Slot>(); s = x; }
     std::lock_guard g(s->lock);
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
@@ -25,12 +21,12 @@ std::shared_ptr<const core::FrameIndex> Indexes::get(const fs::path &file, std::
     const std::string stamp = std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
     if (s->index && s->stamp == stamp) return s->index;
     auto x = std::make_shared<core::FrameIndex>();
-    const fs::path saved = m_cache.empty() ? fs::path() : m_cache / nameOf(core::toUtf8(fs::absolute(file, ec)) + " " + stamp);
+    const fs::path saved = cache.empty() ? fs::path() : cache / (core::quickHash(core::toUtf8(fs::absolute(file, ec)) + " " + stamp) + ".idx");
     std::string data;
     if (saved.empty() || core::readFile(saved, data) != core::Error::None || !core::FrameIndex::load(data, *x)) {
         const media::Fail f = media::indexFile(file, *x, stop, progress);
         if (f != media::Fail::None || x->empty()) { if (why) *why = f == media::Fail::None ? media::Fail::Broken : f; return {}; }
-        if (!saved.empty()) { fs::create_directories(m_cache, ec); core::writeFile(saved, x->save()); }   // не записалось — построим в другой раз
+        if (!saved.empty()) { if (make) make(); else fs::create_directories(cache, ec); core::writeFile(saved, x->save()); }   // не записалось — построим в другой раз
     }
     s->index = x;
     s->stamp = stamp;
@@ -81,18 +77,21 @@ void Feed::want(int i, bool ahead) {
         if (i == m_want && ahead == m_ahead) return;
         m_want = i;
         m_ahead = ahead;
-        // Читается далёкое ненужное — бросаем. Чуть отставшее дочитать быстрее
-        if (m_reading >= 0 && (m_reading > i + 3 || m_reading < i - 30)) m_cancel.request_stop();
+        // Читается далёкое ненужное — бросаем. Близкое дочитать быстрее, и при быстром проходе его видно
+        if (m_reading >= 0 && std::abs(m_reading - i) > 30) m_cancel.request_stop();
     }
     m_wake.notify_all();
 }
 
-Feed::Set Feed::take(int i, bool late) const {
+Feed::Set Feed::take(int i, Pick pick) const {
+    bool late = pick != Exact;
     std::lock_guard g(m_lock);
     const auto find = [&](int k) { for (const auto &f : m_have) if (f.index == k) return f; return media::Frame(); };
     Set s;
     s.frame = find(i);
     if (!s.frame && std::find(m_failed.begin(), m_failed.end(), i) != m_failed.end()) late = true;
+    if (!s.frame && pick == Near)
+        for (const auto &f : m_have) if (!s.frame || std::abs(f.index - i) < std::abs(s.frame.index - i)) s.frame = f;
     if (!s.frame && late)
         for (const auto &f : m_have) if (f.index < i && (!s.frame || f.index > s.frame.index)) s.frame = f;
     if (s.frame && m_info.interlaced) {
@@ -137,6 +136,7 @@ void Feed::run(std::stop_token stop) {
             const auto keep = wanted();
             int recent = -1;
             for (const auto &x : m_have) if (x.index < m_want) recent = std::max(recent, x.index);
+            if (!m_ahead && m_fresh >= 0) recent = m_fresh;
             const bool spare = std::none_of(m_have.begin(), m_have.end(), [&](const auto &x) { return x.index == m_want; });
             for (auto it = m_have.begin(); it != m_have.end();)
                 if (std::find(keep.begin(), keep.end(), it->index) == keep.end() && !(spare && it->index == recent && int(m_have.size()) < media::Reader::kHold)) { old.push_back(std::move(*it)); it = m_have.erase(it); }
@@ -150,7 +150,7 @@ void Feed::run(std::stop_token stop) {
         if (stop.stop_requested()) return;
         {
             std::lock_guard g(m_lock);
-            if (r) { r.index = i; m_have.push_back(std::move(r)); }
+            if (r) { r.index = i; m_fresh = i; m_have.push_back(std::move(r)); }
             else if (!cancel.stop_requested()) {
                 m_detail = reader.detail();
                 m_failed.push_back(i);         // испорчено: покажется соседний

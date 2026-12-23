@@ -54,6 +54,8 @@ private:
     fs::path m_path;   // вне Windows файл замка стираем сами
 };
 
+std::string quickHash(std::string_view s);       // 128 бит, 32 знака; не для защиты
+std::string quickPrint(const fs::path &p);       // короткий отпечаток файла: размер, начало, середина и конец
 Error readFile(const fs::path &p, std::string &out);
 Error replaceFile(const fs::path &from, const fs::path &to);          // переименовать поверх
 Error writeFile(const fs::path &p, std::string_view data);            // через временный файл

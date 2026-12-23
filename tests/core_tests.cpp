@@ -71,6 +71,28 @@ static void window() {
     CHECK((fitFrame(766, 431, 1920, 1080) == Rect{0, 0, 766, 431}));
     CHECK((fitFrame(766, 431, 1080, 1920) == Rect{262, 0, 242, 431}));
     CHECK((fitFrame(0, 431, 1080, 1920) == Rect{}));
+    // Приближение: точка под мышью остаётся на месте, кадр не отрывается от краёв
+    for (const double k : {1.1, 2., 5., 12.})
+        for (const double px : {10., 383., 700.})
+            for (const double py : {5., 215., 430.}) {
+                const Zoom a = zoomAt(766, 431, 1920, 1080, {}, k, px, py);
+                const Rect r = zoomedFrame(766, 431, 1920, 1080, a);
+                CHECK(a.k == k && r.x <= 0 && r.y <= 0 && r.x + r.w >= 766 && r.y + r.h >= 431);
+                CHECK(std::abs((px - r.x) / r.w - px / 766) < .002 && std::abs((py - r.y) / r.h - py / 431) < .004);
+                const Zoom b = zoomAt(766, 431, 1920, 1080, a, 1.02, px, py);
+                CHECK((b == Zoom{}));
+                CHECK(zoomAt(766, 431, 1920, 1080, a, 99, px, py).k == 12);
+            }
+    // Вертикальный кадр в широком окне: пока по ширине помещается, стоит посередине
+    CHECK(boundZoom(766, 431, 1080, 1920, {2, .1, .1}).x == .5 && std::abs(boundZoom(766, 431, 1080, 1920, {2, .1, .1}).y - .25) < 1e-9);
+    CHECK((zoomMap(1000, 600, 1920, 1080, 1) == Rect{854, 512, 132, 74}) && (zoomMap(1000, 600, 1080, 1920, 1) == Rect{902, 436, 84, 150}));
+    CHECK((zoomMap(1000, 600, 1920, 1080, 2) == Rect{708, 423, 264, 149}));
+    // «Перейти ко времени»
+    const auto time = [](const char *s) { const auto t = parseTime(s); return t && t->frame < 0 ? t->seconds * (t->relative ? t->relative : 1) : -999; };
+    CHECK(time("1:23.5") == 83.5 && time("0:01:23") == 83 && time("83") == 83 && time("+5") == 5 && time("−2.5") == -2.5 && time("-2,5") == -2.5 && time("01:05,700") == 65.7);
+    CHECK(time(" 1:01:05.250 ") == 3665.25 && time("90:00") == 5400 && time(".5") == .5 && time("5.") == 5);
+    CHECK(parseTime("120к")->frame == 120 && parseTime("120 К")->frame == 120 && parseTime("7k")->frame == 7 && parseTime("+3к")->relative == 1);
+    for (const char *s : {"", " ", "+", "к", ":", "1:", ":5", "1::2", "1:2:3:4", "1:75", "1.2.3", "1.5к", "1:2к", "абв", "5с", "--5", "1e5", "99999999999999999999999999"}) CHECK(!parseTime(s));
 }
 
 static Message msg(const char32_t *t, bool sticky = false) { Message m; m.title = t; m.sticky = sticky; return m; }

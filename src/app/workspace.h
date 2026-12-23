@@ -27,6 +27,7 @@ public:
     void undo();
     void redo();
     void goTo(int step);
+    std::function<void()> onUndo;             // сейчас будет отмена, повтор или переход по истории
 
     void open(const QString &path = {});      // пусто — спросить файл
     void save(std::function<void()> then = {});

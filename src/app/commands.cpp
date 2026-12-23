@@ -101,7 +101,7 @@ bool KeyFilter::handle(const core::Key &k, bool repeat, Reach reach) {
     if (few && c->id != u"undo" && c->id != u"redo" && c->id != u"save" && c->id != u"keys") return false;
     if (m_commands.enabled(*c) && c->run && (!repeat || c->repeat)) {
         const QString id = c->id;
-        QTimer::singleShot(0, qApp, [this, id] { m_commands.trigger(id); });
+        QTimer::singleShot(0, qApp, [this, id, vk = k.vk] { m_commands.pressed = vk; m_commands.trigger(id); m_commands.pressed = 0; });
     }
     return true;
 }

@@ -33,6 +33,7 @@ public:
     ComboBox *steps() const { return m_steps; }
     ComboBox *spot() const { return m_spot; }
     Segmented *time() const { return m_time; }
+    Segmented *playMode() const { return m_play; }
     Button *saveButton() const { return m_save; }
     Button *loadButton() const { return m_load; }
     Button *resetButton() const { return m_reset; }
@@ -43,7 +44,7 @@ private:
     SettingsLinks m_l;
     Switch *m_silent, *m_notify;
     ComboBox *m_steps, *m_spot;
-    Segmented *m_time;
+    Segmented *m_time, *m_play;
     Button *m_try, *m_save, *m_load, *m_reset;
     QPointer<Question> m_question;
 };

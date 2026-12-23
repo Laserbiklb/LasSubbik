@@ -1,0 +1,82 @@
+#pragma once
+// Просмотр в окне: курсор времени, пуск и стоп, шаг, приближение кадра, громкость.
+// Время ведёт звук, кадры рисует движок; окно здесь никого не ждёт.
+#include "engineview.h"
+#include "settings.h"
+#include "stage.h"
+#include "transport.h"
+#include <QElapsedTimer>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+#include <optional>
+
+class Player : public QObject {
+    Q_OBJECT
+public:
+    Player(EngineView *view, Settings &settings, QObject *parent);
+    ~Player() override;
+    static std::function<std::unique_ptr<sound::Output>()> makeOutput;  // автотест ставит беззвучный
+
+    // Другой проект — курсор в начало, кадр целиком
+    void setProject(const core::Project &p, const core::Id &id);
+    bool empty() const { return m_end <= 0; }
+    bool playing() const { return m_playing; }
+    std::int64_t cursor() const { return m_cursor; }   // красный курсор
+    std::int64_t place() const;                        // что на экране: во время воспроизведения — бегущая линия
+    std::int64_t end() const { return m_end; }
+    core::Grid grid() const { return m_grid; }
+
+    void toggle(bool here);                            // пробел и кнопка; here — Enter: пауза на месте
+    void pause();                                      // остановить на месте
+    void stop();                                       // как второй пробел
+    void step(int direction, int vk = 0);              // vk держат — быстрый проход
+    void go(std::int64_t to, bool sound);              // во время воспроизведения продолжает оттуда
+    bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
+    void setVolume(int percent);
+
+    const core::Zoom &zoom() const { return m_zoom; }
+    void setZoom(double k);                            // вокруг середины
+    void setZoom(const core::Zoom &z);
+
+    player::Stage &stage() { return *m_stage; }
+    sound::Transport &transport() { return *m_transport; }
+    std::function<bool(int vk)> isDown;                // держат ли клавишу; автотест подменяет
+
+signals:
+    void moved();                                      // курсор, бегущая линия, длина
+    void stateChanged();                               // пошло или встало
+    void zoomChanged();
+    void badFile(const QString &path, bool missing);
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
+
+private:
+    void start(std::int64_t from);
+    void halt();
+    void tick();
+    void place(std::int64_t t, bool moving = false);
+    void updateScene();
+    QSize pixels() const;
+    core::Rect map() const;
+    void mapTo(const QPointF &px);
+    void bad(const core::Id &media, bool missing);
+
+    EngineView *m_view;
+    Settings &m_settings;
+    std::shared_ptr<player::Stage> m_stage;
+    std::shared_ptr<sound::Transport> m_transport;
+    core::Project m_project;
+    core::Id m_id;
+    core::Grid m_grid{30, 1};
+    std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
+    bool m_playing = false, m_return = true;
+    QTimer m_tick, m_hold;
+    QElapsedTimer m_held;
+    int m_holdKey = 0, m_holdStep = 0;
+    core::Zoom m_zoom;
+    std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
+    bool m_mapDrag = false;
+    QSet<QString> m_bad;
+};

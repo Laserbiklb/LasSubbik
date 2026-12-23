@@ -256,21 +256,40 @@ void Engine::draw(View &v, const PreviewScene &s) {
     const float back[4] = {(s.back >> 16 & 255) / 255.f, (s.back >> 8 & 255) / 255.f, (s.back & 255) / 255.f, 1};
     const float black[4] = {0, 0, 0, 1};
     m_context->ClearRenderTargetView(v.target.Get(), back);
-    const core::Rect f = core::fitFrame(int(v.w), int(v.h), s.frameW, s.frameH);
-    D3D11_RECT r{f.x, f.y, f.x + f.w, f.y + f.h};
-    if (s.zoom > 1) {   // точка (x, y) кадра — посередине окна
-        const double w = f.w * s.zoom, h = f.h * s.zoom;
-        r.left = LONG(std::lround(v.w / 2. - s.x * w));
-        r.top = LONG(std::lround(v.h / 2. - s.y * h));
-        r.right = r.left + LONG(std::lround(w));
-        r.bottom = r.top + LONG(std::lround(h));
-    }
+    const core::Rect f = core::zoomedFrame(int(v.w), int(v.h), s.frameW, s.frameH, s.zoom);
+    const D3D11_RECT r{f.x, f.y, f.x + f.w, f.y + f.h};
     const D3D11_RECT seen{std::max(r.left, 0L), std::max(r.top, 0L), std::min(r.right, LONG(v.w)), std::min(r.bottom, LONG(v.h))};
     if (seen.left < seen.right && seen.top < seen.bottom) m_context->ClearView(v.target.Get(), black, &seen, 1);
     if (s.painter) {
         s.painter->paint(m_device.Get(), m_context.Get(), v.target.Get(), r, v.at);
         m_context->ClearState();
     }
+    if (s.zoom.k <= 1) return;
+    // Карта кадра: видно, какая часть на экране, остальное притемнено
+    const core::Rect m = core::zoomMap(int(v.w), int(v.h), s.frameW, s.frameH, s.scale);
+    const D3D11_RECT map{m.x, m.y, m.x + m.w, m.y + m.h};
+    m_context->ClearView(v.target.Get(), black, &map, 1);
+    if (s.painter) { s.painter->again(v.target.Get(), map); m_context->ClearState(); }
+    const float k = float(s.scale);
+    const auto at = [](double a, int from, int size) { return float(from + std::clamp(a, 0., 1.) * size); };
+    const D2D1_RECT_F all = D2D1::RectF(float(m.x), float(m.y), float(m.x + m.w), float(m.y + m.h));
+    const D2D1_RECT_F in = D2D1::RectF(at(double(-f.x) / f.w, m.x, m.w), at(double(-f.y) / f.h, m.y, m.h), at(double(int(v.w) - f.x) / f.w, m.x, m.w), at(double(int(v.h) - f.y) / f.h, m.y, m.h));
+    m_d2d->SetTarget(v.bitmap.Get());
+    m_d2d->BeginDraw();
+    m_brush->SetColor(D2D1::ColorF(0, .47f));
+    m_d2d->FillRectangle(D2D1::RectF(all.left, all.top, all.right, in.top), m_brush.Get());
+    m_d2d->FillRectangle(D2D1::RectF(all.left, in.bottom, all.right, all.bottom), m_brush.Get());
+    m_d2d->FillRectangle(D2D1::RectF(all.left, in.top, in.left, in.bottom), m_brush.Get());
+    m_d2d->FillRectangle(D2D1::RectF(in.right, in.top, all.right, in.bottom), m_brush.Get());
+    const auto line = [&](D2D1_RECT_F q, float width, D2D1_COLOR_F c) {
+        q.left += width / 2; q.top += width / 2; q.right -= width / 2; q.bottom -= width / 2;
+        m_brush->SetColor(c);
+        m_d2d->DrawRectangle(q, m_brush.Get(), width);
+    };
+    line(all, k, D2D1::ColorF(0, .55f));
+    line(in, 1.5f * k, color(0x4d94ff));
+    check("EndDraw", m_d2d->EndDraw());
+    m_d2d->SetTarget(nullptr);
 }
 
 void Engine::draw(View &v, const TimelineScene &s) {

@@ -94,9 +94,9 @@ bool Workspace::edit(core::Project p, const QString &title, const QString &key) 
     emit changed();
     return r;
 }
-void Workspace::undo() { if (m_session->doc.undo()) emit changed(); }
-void Workspace::redo() { if (m_session->doc.redo()) emit changed(); }
-void Workspace::goTo(int n) { if (n >= 0 && m_session->doc.goTo(std::size_t(n))) emit changed(); }
+void Workspace::undo() { if (onUndo) onUndo(); if (m_session->doc.undo()) emit changed(); }
+void Workspace::redo() { if (onUndo) onUndo(); if (m_session->doc.redo()) emit changed(); }
+void Workspace::goTo(int n) { if (onUndo) onUndo(); if (n >= 0 && m_session->doc.goTo(std::size_t(n))) emit changed(); }
 
 void Workspace::trouble(Error e) {
     if (m_trouble) m_messages.close(m_trouble);

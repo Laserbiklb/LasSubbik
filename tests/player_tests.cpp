@@ -1,6 +1,7 @@
 // Просмотр: на каждый миг — тот самый кадр. Номер кадра закодирован столбцами прямо в ролике.
 //   player_tests [--keep папка]
 #include "stage.h"
+#include "awake.h"
 #include "engine.h"
 #include "files.h"
 #include "transport.h"
@@ -67,21 +68,6 @@ static std::vector<Card> cards() {
     return r;
 }
 
-// С погашенным экраном видеокарта между кадрами засыпает и просыпается по полсекунды. Замер это испортит — не даём заснуть
-class Awake {
-public:
-    explicit Awake(const std::vector<Card> &list) : m_thread([list](std::stop_token stop) {
-        for (; !stop.stop_requested(); Sleep(8))
-            for (const Card &c : list) {
-                const float black[4]{};
-                c.context->ClearRenderTargetView(c.target.Get(), black);
-                c.context->Flush();
-            }
-    }) {}
-private:
-    std::jthread m_thread;
-};
-
 static int number(player::Stage &s) {                      // какой кадр сейчас на холсте; −1 — пусто или смазано
     const auto image = s.last();
     if (!image) return -2;
@@ -132,7 +118,7 @@ static int expected(std::int64_t n) {
 static void one(Card &c, bool strict) {
     std::atomic<int> ready = 0;
     player::Stage s(dir / "cache");
-    s.onReady = [&] { ++ready; };
+    s.setHooks([&] { ++ready; }, {});
     s.setProject(project());
     const core::Grid g(project());
     const D3D11_RECT all{0, 0, 640, 360};
@@ -162,6 +148,24 @@ static void one(Card &c, bool strict) {
         if (n > 20) step = std::max(step, nowMs() - t0);
         CHECK(number(s) == n);
         Sleep(30);
+    }
+    // Быстрый проход назад: по 4 кадра 30 раз в секунду, на экране всё время что-то новое
+    {
+        s.show(g.time(95));
+        CHECK(exact());
+        int seen = -1, different = 0;
+        for (int n = 95; n > 3; n -= 4) {
+            s.show(g.time(n), true);
+            const double t0 = nowMs();
+            while (nowMs() - t0 < 33) { paint(); Sleep(3); }
+            const int x = number(s);
+            CHECK(x >= 0 && x < 100);
+            different += x != seen;
+            seen = x;
+        }
+        CHECK(different >= (strict ? 12 : 4));
+        s.show(g.time(3));
+        CHECK(exact() && number(s) == 3);
     }
     // За концом — последний кадр
     s.show(g.time(400));
@@ -236,7 +240,7 @@ static void whole() {
     engine::Engine e;
     const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 640, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     auto stage = std::make_shared<player::Stage>();
-    stage->onReady = [&] { e.refresh(w); };
+    stage->setHooks([&] { e.refresh(w); }, {});
     sound::Transport t(sound::silentOutput());
     stage->setProject(project());
     t.setProject(project());
@@ -262,8 +266,7 @@ static void whole() {
     CHECK(until([&] { return stage->stats().exact && stage->stats().frame == core::Grid(30, 1).frame(at); }));
     CHECK(e.error().empty());
     // Приближение не пересобирает кадр и не ломает рисование
-    scene.zoom = 4;
-    scene.x = .2;
+    scene.zoom = {4, .2, .5};
     e.setScene(w, scene);
     Sleep(100);
     e.loseDeviceForTest();
@@ -283,9 +286,7 @@ int main(int argc, char **argv) {
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M a.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=25 " + draw + "-frames:v 150 -c:v libopenh264 -g 50 -b:v 2M b.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M c.mkv"));
-    std::vector<Card> hard = cards();                      // свои устройства: видеокарта одна, а очередь команд другая
-    hard.pop_back();
-    const Awake awake(hard);
+    const Awake awake;
     for (Card &c : cards()) one(c, c.hard);
     bad();
     whole();

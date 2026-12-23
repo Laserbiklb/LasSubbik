@@ -2,6 +2,9 @@
 #include "timecode.h"
 #include <QContextMenuEvent>
 #include <QEvent>
+#include <QMouseEvent>
+#include <QRegularExpression>
+#include "options.h"
 
 using namespace theme;
 
@@ -36,27 +39,117 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_next = tool("next", tx("play.next"), "frame.next");
     m_full = tool("full", tx("view.full"), "full");
     m_play = new Button(Button::Play, {}, QStringLiteral("play"), this);
-    m_play->setNotReady();
     m_play->setAccessibleName(tx("play.play"));
-    m_play->setToolTip(tx("not.ready.named").arg(tx("play.play")));
+    m_play->setToolTip(tx("play.play"));
+    Tooltips::setKey(m_play, commands.key("play"));
+    m_withKey << qMakePair(m_play, QStringLiteral("play"));
+    connect(m_play, &QAbstractButton::clicked, this, [&commands] { commands.trigger("play"); });
     const QString zero = QString::fromStdString(core::formatTime(0));
     m_time = new Label(zero, 13, 600, kText, this);
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_length = new Label(zero, 13, 400, kGray, this);
-    m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit")}, 0, this);
+    m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
     m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("1×")}, 0, this);
     m_volume = new Slider(tx("volume.name"), 62, 100, this);
-    m_zoom->setNotReady();
+    m_zoom->more = [] {
+        QList<MenuItem> l{MenuItem::separator()};
+        MenuItem head;
+        head.text = tx("quality.name");
+        head.enabled = false;
+        l << head;
+        for (const char *id : {"quality.auto", "quality.full", "quality.half", "quality.quarter"}) {
+            MenuItem m;
+            m.text = tx(id);
+            m.enabled = false;
+            m.hint = tx("not.ready");
+            l << m;
+        }
+        return l;
+    };
     m_speed->setNotReady();
-    m_volume->setNotReady();
 }
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
 
-void ToolStrip::setFrames(bool on) {
-    const QString zero = on ? QStringLiteral("0") : QString::fromStdString(core::formatTime(0));
-    m_time->setText(zero);
-    m_length->setText(zero);
+void ToolStrip::setFrames(bool on) { m_frames = on; refreshTime(); }
+
+void ToolStrip::refreshTime() {
+    const auto say = [&](std::int64_t t) {
+        if (m_frames) return QString::number(m_player ? m_player->grid().frame(t) : 0);
+        return QString::fromStdString(core::formatTime(double(t) / double(core::kFlicks)));
+    };
+    m_time->setText(say(m_player ? m_player->place() : 0));
+    m_length->setText(say(m_player ? m_player->end() : 0));
+}
+
+void ToolStrip::setPlayer(Player &p, Settings &s) {
+    m_player = &p;
+    connect(&p, &Player::moved, this, [this] { refreshTime(); });
+    const auto state = [this, &p] {
+        m_play->setIconName(p.playing() ? QStringLiteral("pause") : QStringLiteral("play"));
+        const QString name = tx(p.playing() ? "play.pause" : "play.play");
+        m_play->setAccessibleName(name);
+        m_play->setToolTip(name);
+    };
+    connect(&p, &Player::stateChanged, this, state);
+    static constexpr double steps[] = {1, 2, 4, 8, 12};
+    m_zoom->onChange = [&p](int i) { if (i == 0) p.setZoom(core::Zoom{}); else p.setZoom(steps[i]); };
+    connect(&p, &Player::zoomChanged, this, [this, &p] {
+        const double k = p.zoom().k;
+        int at = -1;
+        for (int i = 0; i < 5; ++i) if (std::abs(steps[i] - k) < .005) at = i;
+        m_zoom->setShown(k <= 1 ? QString() : QString::number(qRound(k * 100)) + QStringLiteral(" %"), at, k > 1);
+    });
+    m_volume->setValue(option(s, "volume").toInt());
+    p.setVolume(m_volume->value());
+    connect(m_volume, &QSlider::valueChanged, this, [&p, &s](int v) { p.setVolume(v); s.set(QStringLiteral("volume"), v); });
+    refreshTime();
+}
+
+void ToolStrip::openTime() {
+    if (m_field || !m_player || m_player->empty()) return;
+    m_player->pause();
+    m_field = new TextField(tx("time.go"), this);
+    m_field->setAlignment(Qt::AlignRight);
+    m_field->setGeometry(m_time->geometry().right() - 99, m_time->geometry().center().y() - 13, 108, 28);
+    m_field->setText(m_time->text());
+    m_field->installEventFilter(this);
+    connect(m_field, &QLineEdit::textEdited, m_field, [this] { if (m_field->hasError()) m_field->setError({}); });
+    connect(m_field, &QLineEdit::returnPressed, this, [this] {
+        // В счётчике кадры — простое число тоже кадр
+        QString t = m_field->text().trimmed();
+        static const QRegularExpression number(QStringLiteral("^[+\\-−]?\\d+$"));
+        if (m_frames && number.match(t).hasMatch()) t += QLatin1Char('k');
+        if (m_player->goTo(t)) return closeTime();
+        m_field->setError(tx("time.bad"));
+        if (onBadTime) onBadTime();
+    });
+    m_field->show();
+    m_field->setFocus();
+    m_field->selectAll();
+}
+
+void ToolStrip::closeTime() {
+    if (!m_field) return;
+    TextField *f = m_field;
+    m_field = nullptr;                        // уход фокуса придёт сюда же
+    f->hide();
+    f->deleteLater();
+}
+
+bool ToolStrip::eventFilter(QObject *o, QEvent *e) {
+    if (o == m_field) {
+        if (e->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(e)->reason() != Qt::PopupFocusReason) closeTime();
+        else if (e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) { closeTime(); return true; }
+    }
+    return QWidget::eventFilter(o, e);
+}
+
+void ToolStrip::mousePressEvent(QMouseEvent *e) {
+    QRect seen = m_time->geometry();           // только сами цифры, а не пустое место слева
+    seen.setLeft(seen.right() - 80);
+    if (e->button() == Qt::LeftButton && (seen.contains(e->pos()) || (m_length->isVisible() && m_length->geometry().contains(e->pos())))) return openTime();
+    QWidget::mousePressEvent(e);
 }
 
 void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
@@ -126,7 +219,6 @@ void ToolStrip::paintEvent(QPaintEvent *) {
     p.fillRect(0, height() - 1, width(), 1, QColor(kTop));
     p.fillRect(m_lineX, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
     if (m_spkX >= 0) {
-        p.setOpacity(kDisabled);
         drawIcon(p, QStringLiteral("spk"), QRectF(m_spkX, height() / 2 - 8, 16, 16), QColor(kGray));
     }
 }
@@ -169,6 +261,13 @@ void TimelinePanel::updateScene() {
     auto s = std::get<engine::TimelineScene>(m_view->scene());
     if (s.scale == devicePixelRatioF()) return;
     s.scale = devicePixelRatioF();
+    m_view->setScene(s);
+}
+
+void TimelinePanel::setCursor(double seconds) {
+    auto s = std::get<engine::TimelineScene>(m_view->scene());
+    if (s.cursor == seconds) return;
+    s.cursor = seconds;
     m_view->setScene(s);
 }
 
