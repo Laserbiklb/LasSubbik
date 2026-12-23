@@ -303,11 +303,12 @@ bool Reader::Impl::seek(int k) {
     std::int64_t step = 0;
     for (int attempt = 0; attempt < 6; ++attempt) {
         const std::int64_t to = attempt == 0 ? std::max(key.pts, want) : attempt == 1 ? want : want - (step += step + av_rescale_q(1, {1, 1}, s->time_base));
-        int e = attempt < 5 ? av_seek_frame(format.get(), stream, to, AVSEEK_FLAG_BACKWARD) : -1;
+        int e = info.still ? -1 : attempt < 5 ? av_seek_frame(format.get(), stream, to, AVSEEK_FLAG_BACKWARD) : -1;
         if (e < 0 && attempt < 5 && k) continue;
-        if (e < 0) e = avformat_seek_file(format.get(), stream, INT64_MIN, s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time, INT64_MAX, AVSEEK_FLAG_BACKWARD);
-        if (e < 0) e = av_seek_frame(format.get(), -1, 0, AVSEEK_FLAG_BYTE);
-        if (e < 0) {                                       // картинка или файл без перехода — открываем заново
+        // Картинку проще открыть заново: перехода у неё нет, а крупный JPG после «перехода в начало» не читался
+        if (e < 0 && !info.still) e = avformat_seek_file(format.get(), stream, INT64_MIN, s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time, INT64_MAX, AVSEEK_FLAG_BACKWARD);
+        if (e < 0 && !info.still) e = av_seek_frame(format.get(), -1, 0, AVSEEK_FLAG_BYTE);
+        if (e < 0) {                                       // файл без перехода
             FormatPtr f;
             if (openFile(file, f, nullptr) < 0) return false;
             format = std::move(f);

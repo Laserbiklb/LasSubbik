@@ -67,6 +67,8 @@ static const Clip clips[] = {
     {"alpha.webm", "-pix_fmt yuva420p -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 40 -b:v 1M -auto-alt-ref 0", 60},
     {"phone.mp4", "-vf %DRAW%,setpts='PTS+0.4/30/TB*mod(N*7\\,3)' -fps_mode passthrough -enc_time_base 1/90000 -video_track_timescale 90000 -c:v libopenh264 -g 25 -b:v 2M"},
     {"one.png", "-frames:v 1 -update 1", 1},
+    {"big.jpg", "-vf %DRAW%,scale=1920:1080:flags=neighbor,noise=alls=20:allf=t -frames:v 1 -update 1 -pix_fmt yuvj420p -q:v 1", 1},
+    {"big.png", "-vf %DRAW%,scale=1920:1080:flags=neighbor,noise=alls=20:allf=t -frames:v 1 -update 1 -pix_fmt rgb24", 1},
     {"one.jpg", "-frames:v 1 -update 1 -pix_fmt yuvj444p", 1},
     {"h264-b.mp4", "-c:v h264_nvenc -bf 3 -b_ref_mode middle -g 60 -b:v 3M", 150, "", "30", true},
     {"h264-b.mkv", "-c:v h264_nvenc -bf 3 -g 60 -b:v 3M", 150, "", "60000/1001", true},

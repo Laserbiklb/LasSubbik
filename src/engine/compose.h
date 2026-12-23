@@ -1,0 +1,98 @@
+#pragma once
+// Сборка кадра на видеокарте: кадр файла → рабочий цвет → размер, поворот и место в кадре проекта.
+// Холст — 16-битные числа с плавающей запятой, цвет умножен на прозрачность.
+#include <d3d11_1.h>
+#include <wrl/client.h>
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <vector>
+
+namespace engine {
+
+enum class YuvMatrix { Rgb, Bt601, Bt709, Bt2020 };
+enum class Light { Sdr, Pq, Hlg };
+
+// Кадр файла в памяти видеокарты, как его отдал декодер
+struct Source {
+    using View = Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>;
+    std::array<View, 4> plane;             // Y, UV либо Y, U, V, прозрачность; у RGB — R, G, B
+    bool semi = false;                     // цвет в одной плоскости парами
+    bool alpha = false, premultiplied = false;
+    int width = 0, height = 0;             // видимых точек
+    int subX = 1, subY = 1;                // во сколько раз цвет мельче
+    double siteX = 0, siteY = .5;          // место первой точки цвета в точках яркости
+    double unit = 1, alphaUnit = 1;        // отсчёт текстуры → доля от наибольшего кода
+    int bits = 8;
+    YuvMatrix matrix = YuvMatrix::Bt709;
+    Light light = Light::Sdr;
+    bool wide = false, full = false;
+    double nits = 1000;                    // самое яркое место HDR-ролика
+    int turn = 0;                          // по часовой: 0, 90, 180, 270
+    bool mirror = false;
+    int showWidth = 0, showHeight = 0;     // как видно, с поворотом и неквадратными точками
+    std::shared_ptr<const void> hold;      // держит память кадра
+    // Чересстрочное: соседние кадры; нет соседа — сам кадр
+    bool interlaced = false, topFirst = true;
+    std::shared_ptr<const Source> before, after;
+};
+
+// Место клипа, вкладка «Профи»
+struct Place {
+    double size = 1;                       // 1 — «Целиком»
+    double turn = 0;                       // градусы, по часовой
+    double x = 0, y = 0;                   // сдвиг от середины, меньшая сторона кадра — 1080
+    double opacity = 1;
+    double left = 0, right = 0, top = 0, bottom = 0;   // обрезка, доли сторон
+};
+// Размер, при котором нет пустых краёв («Заполнить»)
+double fillSize(int showW, int showH, int frameW, int frameH);
+
+class Composer {
+public:
+    using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
+    // Все вызовы — из потока, который владеет контекстом
+    Composer(ID3D11Device *device, ID3D11DeviceContext *context);
+
+    struct Image {                         // картинка в рабочем цвете
+        Texture texture;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+        int width = 0, height = 0;
+        int showWidth = 0, showHeight = 0;
+        explicit operator bool() const { return bool(texture); }
+    };
+    // Перевод цвета, поворот по метке, чересстрочное — в обычное
+    Image convert(const Source &s);
+    Image canvas(int w, int h, bool transparent = false);
+    void add(const Image &canvas, const Image &picture, const Place &place = {});
+    // Холст на экран или в 8 бит: вписан в прямоугольник
+    void show(const Image &canvas, ID3D11RenderTargetView *target, const D3D11_RECT &r);
+    // Только для проверок: ждёт видеокарту. Четыре числа на точку
+    std::vector<float> read(const Image &image);
+    void finish();                         // дождаться видеокарты — для замеров
+    HRESULT error() const { return m_error; }
+
+private:
+    template <class T> using Com = Microsoft::WRL::ComPtr<T>;
+    Image make(int w, int h, DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT);
+    void pass(ID3D11PixelShader *ps, ID3D11RenderTargetView *target, const D3D11_RECT &view, const D3D11_RECT &clip,
+              const void *args, UINT size, ID3D11ShaderResourceView *const *in, UINT count, bool blend);
+    Image shrink(const Image &p, const double crop[4], double sx, double sy);
+    void straight(ID3D11RenderTargetView *target, const D3D11_RECT &clip, const Image &p, const double crop[4],
+                  double x0, double y0, double sx, double sy, double opacity, bool blend, bool dither, bool edge = true);
+    bool ok(HRESULT hr) { if (FAILED(hr) && SUCCEEDED(m_error)) m_error = hr; return SUCCEEDED(hr); }
+
+    Com<ID3D11Device> m_device;
+    Com<ID3D11DeviceContext> m_context;
+    Com<ID3D11VertexShader> m_full;
+    Com<ID3D11PixelShader> m_convert, m_weave, m_resize, m_turned;
+    Com<ID3D11Buffer> m_args;
+    Com<ID3D11BlendState> m_over;
+    Com<ID3D11RasterizerState> m_raster;
+    std::multimap<std::array<int, 3>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит
+    HRESULT m_error = S_OK;
+};
+
+}  // namespace engine
