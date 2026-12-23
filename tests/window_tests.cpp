@@ -844,36 +844,47 @@ static void projects() {
         CHECK(until([&] { return w.workspace().work().size() == 1; }) && w.workspace().work().value(0).name == "Новый проект");
         click(w.startScreen()->discardButtons().value(0));
         CHECK(w.workspace().work().isEmpty() && core::findPending(data.toStdWString()).empty());
-
-        // Большой проект: окно не ждёт ни чтения, ни записи
-        core::Project p;
-        for (int i = 0; i < 30000; ++i) { core::Cue c; c.id = core::Id::make(); c.text = "Обычная длинная реплика из ролика " + std::to_string(i); c.start = i * core::kFlicks; p.put(c); }
-        w.workspace().edit(p, "Импорт");
-        const QString big = files + "/большой.lsub";
-        w.workspace().pickSave = [&](const QString &) { return big; };
-        QElapsedTimer beat;
-        qint64 worst = 0;
-        QTimer tick;
-        tick.setTimerType(Qt::PreciseTimer);
-        QObject::connect(&tick, &QTimer::timeout, [&] { worst = qMax(worst, beat.restart()); });
-        beat.start();
-        tick.start(1);
-        w.commands().trigger("save");
-        CHECK(until([&] { return !w.unsavedDot(); }, 20000));
-        const qint64 atSave = std::exchange(worst, 0);
-        w.close();
-        CHECK(until([&] { return !w.editing(); }));
-        worst = 0;
-        QElapsedTimer t;
-        t.start();
-        w.workspace().open(big);
-        CHECK(until([&] { return w.editing(); }, 20000));
-        const qint64 opened = t.elapsed();
-        QTest::qWait(50);
-        std::printf("30 000 реплик: открытие %lld мс; окно замирало не дольше чем на %lld мс при сохранении и %lld мс при открытии\n", opened, atSave, worst);
-        CHECK(opened < 2000 && atSave < 100 && worst < 100);
-        finish(w);
     }
+}
+
+// Замер времени, поэтому своей частью: она идёт одна
+static void large() {
+    QTemporaryDir dir;
+    const QString files = dir.path() + "/Проекты";
+    QDir().mkpath(files);
+    engine::Engine engine;
+    Settings s(dir.path() + "/settings");
+    MainWindow w(engine, s, dir.path() + "/data");
+    w.open();
+    QTest::qWait(200);
+    // Большой проект: окно не ждёт ни чтения, ни записи
+    core::Project p;
+    for (int i = 0; i < 30000; ++i) { core::Cue c; c.id = core::Id::make(); c.text = "Обычная длинная реплика из ролика " + std::to_string(i); c.start = i * core::kFlicks; p.put(c); }
+    w.workspace().edit(p, "Импорт");
+    const QString big = files + "/большой.lsub";
+    w.workspace().pickSave = [&](const QString &) { return big; };
+    QElapsedTimer beat;
+    qint64 worst = 0;
+    QTimer tick;
+    tick.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&tick, &QTimer::timeout, [&] { worst = qMax(worst, beat.restart()); });
+    beat.start();
+    tick.start(1);
+    w.commands().trigger("save");
+    CHECK(until([&] { return !w.unsavedDot(); }, 20000));
+    const qint64 atSave = std::exchange(worst, 0);
+    w.close();
+    CHECK(until([&] { return !w.editing(); }));
+    worst = 0;
+    QElapsedTimer t;
+    t.start();
+    w.workspace().open(big);
+    CHECK(until([&] { return w.editing(); }, 20000));
+    const qint64 opened = t.elapsed();
+    QTest::qWait(50);
+    std::printf("30 000 реплик: открытие %lld мс; окно замирало не дольше чем на %lld мс при сохранении и %lld мс при открытии\n", opened, atSave, worst);
+    CHECK(opened < 2000 && atSave < 100 && worst < 100);
+    finish(w);
 }
 
 // Отказ внутри Qt или стандартной библиотеки завершает программу мимо ловли исключений: превращаем его в исключение
@@ -917,6 +928,11 @@ static int inside(int argc, char **argv) {
     if (!std::strcmp(argv[1], "--projects")) {
         projects();
         std::printf("Проекты в окне: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
+    if (!std::strcmp(argv[1], "--large")) {
+        large();
+        std::printf("Большой проект: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
     QTemporaryDir dir, dir2;
@@ -1008,13 +1024,13 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--settings")) return settingsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--updates")) return updatesPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
-    if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects"))) return inside(argc, argv);
+    if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects") || !std::strcmp(argv[1], "--large"))) return inside(argc, argv);
     // Свой рабочий стол: окна настоящие, но на экране их не видно. Части идут одновременно, каждая на своём.
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player"};
-    constexpr int kParts = 7, kTogether = 5;   // последние две меряют время: идут после остальных, каждая одна
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player", "--large"};
+    constexpr int kParts = 8, kTogether = 5;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
