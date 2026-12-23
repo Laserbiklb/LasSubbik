@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "layout.h"
 #include "timecode.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -100,6 +101,7 @@ void Engine::closeView(View &v) {
     if (v.ready) CloseHandle(v.ready);
     v.ready = nullptr;
     v.w = v.h = 0;
+    v.held = 0;
     v.dirty = true;
 }
 
@@ -167,6 +169,8 @@ void Engine::setRunning(HWND hwnd, bool on) {
     post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.running = on; it->second.dirty = true; } });
 }
 
+void Engine::setAhead(int frames) { post([=, this] { m_ahead = std::clamp(frames, 1, 8); }); }
+
 void Engine::detach(HWND hwnd) { post([=, this] { release(hwnd); }); }
 
 void Engine::detachAndWait(HWND hwnd) {
@@ -205,7 +209,8 @@ void Engine::applySize(HWND hwnd, View &v) {
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         d.SampleDesc.Count = 1;
         d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = 3;
+        v.ahead = m_ahead;
+        d.BufferCount = UINT(std::max(3, v.ahead + 1));
         d.Scaling = DXGI_SCALING_NONE;  // при смене размера кадр не растягивается
         d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -216,7 +221,8 @@ void Engine::applySize(HWND hwnd, View &v) {
         const float back = v.scene.index() == 0 ? 0x15 / 255.f : 0x1b / 255.f;
         const DXGI_RGBA rgba{back, back, back, 1};
         v.chain->SetBackgroundColor(&rgba);
-        v.chain->SetMaximumFrameLatency(1);
+        // Уменьшить очередь на ходу Windows не даёт, поэтому на паузе лишние места придерживает run()
+        v.chain->SetMaximumFrameLatency(UINT(v.ahead));
         v.ready = v.chain->GetFrameLatencyWaitableObject();
         m_factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
     } else {
@@ -298,10 +304,12 @@ void Engine::renderView(HWND hwnd, View &v) {
     const HRESULT hr = v.chain->Present(1, 0);
     const double t1 = nowMs();
     check("Present", hr);
+    DXGI_FRAME_STATISTICS st{};
+    if (!v.running || FAILED(v.chain->GetFrameStatistics(&st))) st = {};
     std::lock_guard g(m_lock);
     auto &log = m_log[hwnd];
     if (log.size() >= 4000) log.erase(log.begin(), log.begin() + 2000);
-    log.push_back({t1, t1 - t0});
+    log.push_back({t1, t1 - t0, st.PresentCount, st.PresentRefreshCount});
 }
 
 void Engine::run() {
@@ -320,21 +328,32 @@ void Engine::run() {
 
             std::vector<HANDLE> wait{m_wake};
             std::vector<HWND> who{nullptr};
+            bool drawn = false;
             for (auto &[hwnd, v] : m_views) {
                 if (!v.dirty || !v.wantW || !v.wantH) continue;
                 applySize(hwnd, v);
+                while (!v.running && v.held < v.ahead - 1 && WaitForSingleObject(v.ready, 0) == WAIT_OBJECT_0) ++v.held;
+                if (v.running && v.held) {  // придержанное место: экрана ждать не нужно
+                    --v.held;
+                    renderView(hwnd, v);
+                    drawn = true;
+                    continue;
+                }
                 wait.push_back(v.ready);
                 who.push_back(hwnd);
             }
             // Рисовать нечего — спим до следующего задания
-            const DWORD r = WaitForMultipleObjects(DWORD(wait.size()), wait.data(), FALSE, wait.size() > 1 ? 1000 : INFINITE);
+            const DWORD r = WaitForMultipleObjects(DWORD(wait.size()), wait.data(), FALSE, drawn ? 0 : wait.size() > 1 ? 1000 : INFINITE);
             if (r == WAIT_FAILED) check("WaitForMultipleObjects", HRESULT_FROM_WIN32(GetLastError()));
             if (r == WAIT_TIMEOUT || r == WAIT_OBJECT_0) continue;
             // Готовым может быть не одно окно: рисуем все, чтобы ни одно не ждало очереди.
             const size_t first = r - WAIT_OBJECT_0;
             for (size_t i = first; i < wait.size(); ++i)
-                if (i == first || WaitForSingleObject(wait[i], 0) == WAIT_OBJECT_0)
-                    renderView(who[i], m_views[who[i]]);
+                if (i == first || WaitForSingleObject(wait[i], 0) == WAIT_OBJECT_0) {
+                    View &v = m_views[who[i]];
+                    if (!v.running && v.held < v.ahead - 1) ++v.held;  // очередь после воспроизведения ещё не разошлась
+                    else renderView(who[i], v);
+                }
         } catch (const Failure &e) {
             // Видеокарта сбросилась или обновился драйвер — создаём всё заново и рисуем дальше.
             const double now = nowMs();

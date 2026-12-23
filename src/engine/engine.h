@@ -40,6 +40,8 @@ using Scene = std::variant<PreviewScene, TimelineScene>;
 struct FrameInfo {
     double time = 0;       // когда кадр отдан на экран, мс
     double presentMs = 0;  // сколько длился вызов Present
+    // Последний кадр, который уже побывал на экране: его номер и номер обновления экрана. 0 — Windows не сообщает.
+    UINT shown = 0, refresh = 0;
 };
 
 double nowMs();
@@ -62,6 +64,9 @@ public:
     void detachAndWait(HWND hwnd);
     // Рисовать без остановки — для воспроизведения и замеров
     void setRunning(HWND hwnd, bool on);
+    // Сколько кадров держать готовыми, пока идёт воспроизведение. Видеокарту может занять другая программа,
+    // и наш кадр ждёт, пока она досчитает свой. Действует на окна, подключённые после вызова.
+    void setAhead(int frames);
 
     std::vector<FrameInfo> frames(HWND hwnd, double from, double to) const;
     SIZE bufferSize(HWND hwnd) const;
@@ -79,6 +84,8 @@ private:
         Com<ID2D1Bitmap1> bitmap;
         HANDLE ready = nullptr;
         UINT w = 0, h = 0, wantW = 0, wantH = 0;
+        int ahead = 1;             // кадров в очереди к экрану, не больше
+        int held = 0;              // мест в очереди взято и придержано: на паузе очередь — один кадр
         bool dirty = true, running = false;
     };
     void post(std::function<void()> job);
@@ -94,6 +101,7 @@ private:
     void release(HWND hwnd);
 
     const Adapter m_adapter;
+    int m_ahead = 4;               // только для потока видеокарты
     Com<IDXGIFactory6> m_factory;
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext1> m_context;
