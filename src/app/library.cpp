@@ -227,14 +227,14 @@ void Library::choose(Place p) {
         if (p == Service) {
             // Служебные файлы не переносятся: на новом месте создаются заново, прежние стираются
             setFolder(p, own);
-            m_settings.save();
+            m_settings.saveSoon();
             after([now] { if (!now.empty()) core::Cache(now).clearAll(); }, [this] { refresh(); });
             return;
         }
         if (!m_gone && !*empty) return startMove(own);
         setFolder(p, own);                    // переносить нечего
         m_settings.set(QStringLiteral("modelsMade"), false);
-        m_settings.save();
+        m_settings.saveSoon();
         m_gone = false;
         refresh();
     });
@@ -245,13 +245,14 @@ bool Library::commitFolder(const fs::path &to, std::stop_token stop) {
     struct Wait { std::mutex m; std::condition_variable_any c; int state = 0; };  // 1 — записано, 2 — не вышло, 3 — не ждём
     auto w = std::make_shared<Wait>();
     QMetaObject::invokeMethod(this, [this, w, to] {
-        std::lock_guard l(w->m);
-        if (w->state == 3) return;
+        { std::lock_guard l(w->m); if (w->state == 3) return; }
         const QString was = folder(Models);
         setFolder(Models, to);
-        if (m_settings.save()) w->state = 1;
-        else { m_settings.set(QStringLiteral("modelsFolder"), was); w->state = 2; }
-        w->c.notify_all();
+        m_settings.saveSoon([this, w, was](bool ok) {
+            if (!ok) m_settings.set(QStringLiteral("modelsFolder"), was);
+            { std::lock_guard l(w->m); if (w->state == 3) { if (ok) m_settings.set(QStringLiteral("modelsFolder"), was); return; } w->state = ok ? 1 : 2; }
+            w->c.notify_all();
+        });
     }, Qt::QueuedConnection);
     std::unique_lock l(w->m);
     if (!w->c.wait(l, stop, [&] { return w->state != 0; })) w->state = 3;

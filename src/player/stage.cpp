@@ -50,7 +50,7 @@ void Stage::forget() {
 void Stage::setProject(core::Project p) { std::lock_guard g(m_lock); m_project = std::move(p); ++m_version; }
 void Stage::show(std::int64_t t, bool moving) { std::lock_guard g(m_lock); m_time = t; m_moving = moving; m_now = {}; }
 void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
-void Stage::run(std::function<std::int64_t()> now) { std::lock_guard g(m_lock); m_now = std::move(now); }
+void Stage::run(std::function<std::int64_t()> now, double rate) { std::lock_guard g(m_lock); m_now = std::move(now); m_rate = rate; }
 
 void Stage::lost() { std::lock_guard g(m_painting); reset(); }
 
@@ -143,9 +143,10 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     std::int64_t time;
     std::uint64_t version;
     bool moving;
-    { std::lock_guard g(m_lock); p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; }
+    double rate;
+    { std::lock_guard g(m_lock); p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
     const bool running = bool(now);
-    if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * double(kFlicks));
+    if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
     const bool edited = version != m_seen;
     if (edited) {
         m_layersAt = -1;

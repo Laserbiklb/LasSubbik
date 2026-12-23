@@ -143,6 +143,11 @@ void Transport::play(std::int64_t from) {
     m_wake.notify_all();
 }
 
+void Transport::setRate(double r) {
+    { std::lock_guard g(m_lock); if (r == m_rate) return; m_rate = r; m_rated = true; }
+    m_wake.notify_all();
+}
+
 void Transport::stop() {
     const std::int64_t at = now();
     {
@@ -174,7 +179,7 @@ std::int64_t Transport::now() const {
     std::lock_guard g(m_lock);
     if (m_mode != Mode::Play || m_heard.empty() || p < m_heard.front().at) return m_start;
     for (auto i = m_heard.rbegin(); i != m_heard.rend(); ++i)
-        if (p >= i->at) return std::int64_t((double(i->from) + std::min(p - i->at, double(i->count))) * double(kSample));
+        if (p >= i->at) return std::int64_t((i->from + std::min(p - i->at, double(i->count)) * i->rate) * double(kSample));
     return m_start;
 }
 
@@ -187,9 +192,10 @@ void Transport::fill(float *out, int frames) {
         Block &b = *m_queue.front();
         const int n = std::min(frames - done, kBlock - m_used);
         std::memcpy(out + done * 2, b.s + m_used * 2, std::size_t(n) * 8);
-        const std::int64_t at = b.from + m_used;
-        if (!m_heard.empty() && m_heard.back().from + m_heard.back().count == at && m_heard.back().at + m_heard.back().count == m_sent + done) m_heard.back().count += n;
-        else m_heard.push_back({m_sent + done, at, n});
+        const double at = double(b.from) + m_used * b.rate;
+        Part *last = m_heard.empty() ? nullptr : &m_heard.back();
+        if (last && last->rate == b.rate && std::abs(last->from + last->count * b.rate - at) < .01 && last->at + last->count == m_sent + done) last->count += n;
+        else m_heard.push_back({m_sent + done, at, n, b.rate});
         done += n;
         m_used += n;
         if (m_used == kBlock) { m_old.push_back(std::move(m_queue.front())); m_queue.pop_front(); m_used = 0; }
@@ -207,10 +213,29 @@ void Transport::fill(float *out, int frames) {
     m_wake.notify_all();
 }
 
-Transport::BlockPtr Transport::make(std::int64_t from) {
+Transport::BlockPtr Transport::make(std::int64_t from, double rate) {
     auto b = std::make_unique<Block>();
     b->from = from;
-    m_mixer.mix(from, b->s, kBlock);
+    b->rate = rate;
+    if (rate == 1) {
+        m_follow = -1;
+        m_mixer.mix(from, b->s, kBlock);
+        return b;
+    }
+    if (!m_stretch) m_stretch = std::make_unique<Stretch>();
+    const auto read = [&](std::int64_t at, int n) { m_input.resize(std::size_t(n) * 2); m_mixer.mix(at, m_input.data(), n); };
+    if (from != m_follow || rate != m_followRate) {
+        const int n = m_stretch->seekLength(rate);
+        read(from, n);
+        m_stretch->seek(m_input.data(), n);
+        m_fed = from + n;
+        m_followRate = rate;
+    }
+    const int n = int(span(rate));
+    read(m_fed, n);
+    m_stretch->process(m_input.data(), n, b->s, kBlock);
+    m_fed += n;
+    m_follow = from + n;
     return b;
 }
 
@@ -218,24 +243,27 @@ void Transport::run(std::stop_token stop) {
     int seen = 0;
     for (;;) {
         core::Project project;
-        bool edited = false;
+        bool edited = false, changed = false;      // пересчитать звук; правка в проекте
         int turn;
         Mode mode;
         std::int64_t start, next;
+        double rate;
         {
             std::unique_lock g(m_lock);
             m_wake.wait(g, stop, [&] {
-                return m_edited || m_turn != seen || (m_mode == Mode::Play && m_queue.size() < kAhead) || (m_mode == Mode::Scrub && m_queue.empty() && m_running);
+                return m_edited || m_rated || m_turn != seen || (m_mode == Mode::Play && m_queue.size() < kAhead) || (m_mode == Mode::Scrub && m_queue.empty() && m_running);
             });
             if (stop.stop_requested()) return;
             m_old.clear();
-            if (m_edited) { project = m_project; edited = true; m_edited = false; }
+            if (m_edited) { project = m_project; edited = changed = true; m_edited = false; m_follow = -1; }
+            if (m_rated) { edited = true; m_rated = false; }
             turn = m_turn;
             mode = m_mode;
             start = m_start;
             next = m_next;
+            rate = mode == Mode::Scrub ? 1 : m_rate;
         }
-        if (edited) m_mixer.setProject(std::move(project));
+        if (changed) m_mixer.setProject(std::move(project));
         if (turn != seen) {                        // пуск, стоп, переход или отрывок
             seen = turn;
             if (mode == Mode::Idle) {
@@ -250,7 +278,7 @@ void Transport::run(std::stop_token stop) {
             m_mixer.prepare(from, from + kRate * 5);
             std::deque<BlockPtr> fresh;
             const std::size_t count = mode == Mode::Scrub ? kScrub : 6;
-            for (std::size_t i = 0; i < count; ++i) fresh.push_back(make(from + std::int64_t(i) * kBlock));
+            for (std::size_t i = 0; i < count; ++i) fresh.push_back(make(from + std::int64_t(i) * span(rate), rate));
             if (mode == Mode::Scrub) {             // мягкие края
                 for (int i = 0; i < kFade; ++i) {
                     const float v = float(i) / float(kFade);
@@ -274,7 +302,7 @@ void Transport::run(std::stop_token stop) {
                 }
                 m_queue.swap(fresh);
                 m_used = 0;
-                m_next = from + std::int64_t(count) * kBlock;
+                m_next = from + std::int64_t(count) * span(rate);
                 m_heard.clear();
                 run = m_running;
                 m_running = true;
@@ -283,6 +311,7 @@ void Transport::run(std::stop_token stop) {
             if (!run) m_output->start([this](float *o, int n) { fill(o, n); });
             continue;
         }
+        if (mode == Mode::Scrub && edited) continue;   // правка отрывок не обрывает
         if (mode == Mode::Scrub) {                 // отрывок доиграл
             Sleep(60);                             // последнее ещё в устройстве
             std::unique_lock g(m_lock);
@@ -303,7 +332,7 @@ void Transport::run(std::stop_token stop) {
             }
             if (from >= 0) {
                 std::vector<BlockPtr> fresh;
-                for (int i = 0; i < 3; ++i) fresh.push_back(make(from + i * kBlock));
+                for (int i = 0; i < 3; ++i) fresh.push_back(make(from + i * span(rate), rate));
                 std::lock_guard g(m_lock);
                 if (m_turn != turn) continue;
                 std::size_t k = 0;
@@ -317,17 +346,17 @@ void Transport::run(std::stop_token stop) {
                         }
                     while (m_queue.size() > k) { m_old.push_back(std::move(m_queue.back())); m_queue.pop_back(); }
                     for (auto &b : fresh) m_queue.push_back(std::move(b));
-                    m_next = from + 3 * kBlock;
+                    m_next = from + 3 * span(rate);
                 }
             }
             continue;
         }
-        if (next % kRate < kBlock) m_mixer.prepare(next, next + kRate * 5);
-        BlockPtr b = make(next);
+        if (next % kRate < span(rate)) m_mixer.prepare(next, next + kRate * 5);
+        BlockPtr b = make(next, rate);
         std::lock_guard g(m_lock);
         if (m_turn != turn || m_next != next) continue;
         m_queue.push_back(std::move(b));
-        m_next = next + kBlock;
+        m_next = next + span(rate);
     }
 }
 

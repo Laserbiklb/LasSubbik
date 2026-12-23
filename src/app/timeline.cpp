@@ -49,7 +49,7 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_length = new Label(zero, 13, 400, kGray, this);
     m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
-    m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("1×")}, 0, this);
+    m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("0,25×"), QStringLiteral("0,5×"), QStringLiteral("0,75×"), QStringLiteral("1×"), QStringLiteral("1,25×"), QStringLiteral("1,5×"), QStringLiteral("2×")}, 3, this);
     m_volume = new Slider(tx("volume.name"), 62, 100, this);
     m_zoom->more = [] {
         QList<MenuItem> l{MenuItem::separator()};
@@ -66,7 +66,6 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
         }
         return l;
     };
-    m_speed->setNotReady();
 }
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
@@ -99,6 +98,13 @@ void ToolStrip::setPlayer(Player &p, Settings &s) {
         int at = -1;
         for (int i = 0; i < 5; ++i) if (std::abs(steps[i] - k) < .005) at = i;
         m_zoom->setShown(k <= 1 ? QString() : QString::number(qRound(k * 100)) + QStringLiteral(" %"), at, k > 1);
+    });
+    static constexpr double speeds[] = {.25, .5, .75, 1, 1.25, 1.5, 2};
+    m_speed->onChange = [&p](int i) { p.setSpeed(speeds[i]); };
+    connect(&p, &Player::speedChanged, this, [this, &p] {
+        const int at = int(std::find(std::begin(speeds), std::end(speeds), p.speed()) - std::begin(speeds));
+        m_speed->setShown({}, at, p.speed() != 1);
+        arrange();
     });
     m_volume->setValue(option(s, "volume").toInt());
     p.setVolume(m_volume->value());
@@ -191,8 +197,10 @@ void ToolStrip::arrange() {
         m_spkX = x;
         x -= 6 + 6;
     }
-    x -= 6 + 52;
-    put(m_speed, x, 52, 28);
+    // «1×» — 52, как в макете; «0,25×» шире, и сдвигается только масштаб слева
+    const int speed = qMax(52, 10 + int(std::ceil(textWidth(m_speed->shown(), inter()))) + 2 + 20);
+    x -= 6 + speed;
+    put(m_speed, x, speed, 28);
     x -= 6 + 104;
     put(m_zoom, x, 104, 28);
     const int right = x;

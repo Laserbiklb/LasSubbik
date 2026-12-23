@@ -18,6 +18,7 @@
 #include <cmath>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <future>
 
 using namespace theme;
 
@@ -1146,7 +1147,7 @@ void MainWindow::loadSettingsFile() {
             refreshPanels();
             savePlaces();
         }
-        m_settings.save();
+        m_settings.saveSoon();
         QStringList l;
         if (what.contains(settingsfile::Words)) l << tx("port.took.words").arg(t.words);
         if (what.contains(settingsfile::Keys)) l << tx("port.took.keys").arg(t.keys);
@@ -1280,7 +1281,9 @@ void MainWindow::openReport() {
     w.time = core::nowMs();
     w.data = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString());
     w.settings = core::fs::path(QDir::toNativeSeparators(m_settings.path()).toStdWString());
-    m_settings.save();
+    // Отчёт собирается в фоне и сам дождётся записи настроек
+    auto wrote = std::make_shared<std::promise<void>>();
+    m_settings.saveSoon([wrote](bool) { wrote->set_value(); });
     // Проект — как на экране, вместе с несохранённым; снимок данных бесплатный, пишется в фоне
     std::function<void(const core::fs::path &)> project;
     if (m_workspace->hasProject()) {
@@ -1293,7 +1296,8 @@ void MainWindow::openReport() {
         };
     }
     const QString folder = QDir::fromNativeSeparators(QString::fromStdWString(core::reportsFolder(w.data).wstring())) + QStringLiteral("/manual-%1").arg(w.time);
-    m_reportWindow = new ReportWindow(this, ReportWindow::Help, folder, m_reports, [w, folder, project] {
+    m_reportWindow = new ReportWindow(this, ReportWindow::Help, folder, m_reports, [w, folder, project, ready = wrote->get_future().share()] {
+        ready.wait_for(std::chrono::seconds(3));
         if (core::Log *l = core::theLog()) l->drain(1000);
         report::makeCase(w, folder, project);
     });

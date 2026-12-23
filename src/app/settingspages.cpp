@@ -162,7 +162,7 @@ void KeyField::commit() {
     const QString key = text().remove(spaces);
     if (!m_l.settings.setSecret(m_service, key)) { setError(tx("set.key.failed")); return; }
     m_edited = false;
-    m_l.settings.save();
+    m_l.settings.saveSoon();
     refresh();
     setCursorPosition(0);
 }

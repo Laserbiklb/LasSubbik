@@ -85,9 +85,19 @@ void Player::place(std::int64_t t, bool moving) {
     emit moved();
 }
 
+void Player::runStage() { m_stage->run([t = m_transport] { return t->now(); }, m_transport->rate()); }
+
+void Player::setSpeed(double rate) {
+    rate = std::clamp(rate, .25, 2.);
+    if (rate == speed()) return;
+    m_transport->setRate(rate);
+    if (m_playing) runStage();
+    emit speedChanged();
+}
+
 void Player::start(std::int64_t from) {
     m_transport->play(from);
-    m_stage->run([t = m_transport] { return t->now(); });
+    runStage();
     m_view->setRunning(true);
     m_tick.start();
 }

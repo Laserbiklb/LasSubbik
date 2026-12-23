@@ -278,6 +278,17 @@ static void whole() {
     const double took = nowMs() - t0;
     const auto s = stage->stats();
     CHECK(took > 7900 && took < 8600 && std::llabs(s.frame - 240) < 12);
+    // Вдвое быстрее: кадры успевают
+    t.setRate(2);
+    t.play(0);
+    stage->run([&] { return t.now(); }, 2);
+    Sleep(100);
+    stage->clearStats();
+    CHECK(until([&] { return t.now() >= 7 * kFlicks; }));
+    const auto fast = stage->stats();
+    CHECK(std::llabs(fast.frame - 210) < 12 && fast.late < 20);
+    std::printf("  2x: показано %d, опоздало %d\n", fast.shown, fast.late);
+    t.setRate(1);
     e.setRunning(w, false);
     const std::int64_t at = t.now();
     t.stop();

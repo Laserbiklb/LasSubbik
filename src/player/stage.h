@@ -23,7 +23,7 @@ public:
     void forget();
     // На паузе — этот кадр. moving — место быстро едет: показываются и кадры рядом, какие успели
     void show(std::int64_t time, bool moving = false);
-    void run(std::function<std::int64_t()> now);           // идёт воспроизведение: место на таймлайне в этот миг
+    void run(std::function<std::int64_t()> now, double rate = 1);           // идёт воспроизведение: место на таймлайне в этот миг
     // Пришёл кадр, который ждали: перерисовать. Зовётся из чужих потоков; после setHooks({}, {}) — больше никогда
     // bad — файл не читается, по разу на файл
     using Bad = std::function<void(const core::Id &media, bool missing)>;
@@ -67,6 +67,7 @@ private:
     std::int64_t m_time = 0;
     bool m_moving = false;
     std::function<std::int64_t()> m_now;
+    double m_rate = 1;                                     // скорость просмотра
     Stats m_stats;
 
     std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт

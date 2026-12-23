@@ -1,6 +1,7 @@
 // Просмотр в окне: добавить файлы, пуск, шаг, приближение, «перейти ко времени». Без звука и без экрана.
 #include "app.h"
 #include "mainwindow.h"
+#include "theme.h"
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
@@ -282,6 +283,40 @@ static void zoom(MainWindow &w, Settings &s) {
     p.stop();
     strip->zoomBox()->setCurrent(0);
     CHECK(p.zoom() == core::Zoom{});
+    // Скорость просмотра: список, подсветка, на ходу
+    ComboBox *speed = strip->speedBox();
+    CHECK(speed->isEnabled() && speed->shown() == "1×" && p.speed() == 1);
+    speed->setCurrent(6);
+    CHECK(p.speed() == 2 && speed->shown() == "2×");
+    p.go(0, false);
+    p.toggle(false);
+    QElapsedTimer t;
+    CHECK(until([&] { return p.place() > 0; }, 2000));
+    t.start();
+    const auto a = p.place();
+    QTest::qWait(700);
+    const double twice = double(p.place() - a) / double(core::kFlicks) / (double(t.elapsed()) / 1000);
+    CHECK(std::abs(twice - 2) < .15);
+    speed->setCurrent(0);
+    QTest::qWait(150);
+    t.restart();
+    const auto b = p.place();
+    QTest::qWait(700);
+    const double slow = double(p.place() - b) / double(core::kFlicks) / (double(t.elapsed()) / 1000);
+    CHECK(p.playing() && std::abs(slow - .25) < .05 && p.transport().gaps() == 0 && speed->shown() == "0,25×");
+    for (int i = 0; i < 7; ++i) {                      // надпись влезает при любой скорости
+        speed->setCurrent(i);
+        QTest::qWait(1);
+        CHECK(theme::textWidth(speed->shown(), theme::inter()) <= speed->width() - 30);
+    }
+    speed->setCurrent(0);
+    save(w, "player_speed");
+    QTest::keyClick(speed, Qt::Key_Space);
+    QTest::qWait(40);
+    if (Menu *menu = speed->findChild<Menu *>()) { CHECK(menu->items().size() == 7 && menu->items()[0].checked); save(*menu, "player_speed_list"); menu->close(); QTest::qWait(30); } else CHECK(!"списка скорости нет");
+    p.stop();
+    speed->setCurrent(3);
+    CHECK(p.speed() == 1 && speed->width() == 52);
     // Громкость помнится
     CHECK(strip->volume()->isEnabled() && strip->volume()->value() == 100);
     strip->volume()->setValue(40);

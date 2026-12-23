@@ -38,18 +38,19 @@ Settings::Settings(const QString &folder) : m_folder(folder) {
         QFile::remove(path() + QStringLiteral(".bad"));
         QFile::rename(path(), path() + QStringLiteral(".bad"));
         m_start = read(copyPath(), m_data, copy) ? FromCopy : Broken;
-        m_dirty = m_start == FromCopy;
+        m_change = m_start == FromCopy;
     }
     m_timer.setSingleShot(true);
     m_timer.setInterval(500);
-    connect(&m_timer, &QTimer::timeout, this, [this] { save(); });
-    if (m_dirty) save();
+    connect(&m_timer, &QTimer::timeout, this, [this] { saveSoon(); });
+    if (dirty()) save();
+    m_thread = std::jthread([this](std::stop_token s) { run(s); });
 }
 
 Settings::~Settings() { save(); }
 
 void Settings::touch(const QString &key) {
-    m_dirty = true;
+    ++m_change;
     m_timer.start();
     emit changed(key);
 }
@@ -68,15 +69,51 @@ void Settings::remove(const QString &key) {
 
 bool Settings::save() {
     m_timer.stop();
-    if (!m_dirty) return true;
+    return !dirty() || write(m_data, m_change);
+}
+
+void Settings::saveSoon(std::function<void(bool)> done) {
+    m_timer.stop();
+    {
+        std::lock_guard g(m_lock);
+        m_next = m_data;
+        m_nextChange = m_change;
+        m_has = true;
+        if (done) m_done.push_back(std::move(done));
+    }
+    m_wake.notify_one();
+}
+
+void Settings::run(std::stop_token stop) {
+    for (;;) {
+        QJsonObject data;
+        int change;
+        std::vector<std::function<void(bool)>> done;
+        {
+            std::unique_lock g(m_lock);
+            if (!m_wake.wait(g, stop, [&] { return m_has; })) return;
+            data = std::exchange(m_next, {});
+            change = m_nextChange;
+            done.swap(m_done);
+            m_has = false;
+        }
+        const bool ok = write(data, change);
+        if (!done.empty()) QMetaObject::invokeMethod(this, [done = std::move(done), ok] { for (const auto &f : done) f(ok); }, Qt::QueuedConnection);
+    }
+}
+
+bool Settings::write(const QJsonObject &all, int change) {
+    std::lock_guard g(m_disk);
+    if (change <= m_written) return true;  // более новое уже на диске
+    if (onWrite) onWrite();
     QDir().mkpath(m_folder);
-    const QByteArray data = QJsonDocument(m_data).toJson();
+    const QByteArray data = QJsonDocument(all).toJson();
     const auto write = [&](const QString &p) {
         QSaveFile f(p);  // сначала рядом, потом замена: сбой не испортит прежний файл
         return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit();
     };
     if (!write(path())) return false;
-    m_dirty = false;
+    m_written = change;
     write(copyPath());
     return true;
 }

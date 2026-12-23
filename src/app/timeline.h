@@ -18,6 +18,7 @@ public:
     void openTime();
     Button *playButton() const { return m_play; }
     ComboBox *zoomBox() const { return m_zoom; }
+    ComboBox *speedBox() const { return m_speed; }
     Slider *volume() const { return m_volume; }
     QString lengthText() const { return m_length->text(); }
     std::function<void()> onBadTime;          // введённое не разобрано

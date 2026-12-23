@@ -255,6 +255,148 @@ static void clocks(std::unique_ptr<Output> out, const char *name) {
     std::printf("  часы, %s (%s): пошли через %.0f мс, после паузы — через %.0f мс, ход %.4f\n", name, out->text().c_str(), first, slow, rate / kRate);
 }
 
+// Скорость просмотра. Файл — короткие гудки 1000 Гц, середина каждого — в 0,25 с, 0,75 с, 1,25 с…
+static core::Project beeps() {
+    const std::uint32_t n = 20 * kRate, bytes = n * 8;
+    std::string s;
+    const auto put = [&](auto v) { s.append(reinterpret_cast<const char *>(&v), sizeof v); };
+    s += "RIFF"; put(std::uint32_t(36 + bytes)); s += "WAVEfmt ";
+    put(std::uint32_t(16)); put(std::uint16_t(3)); put(std::uint16_t(2)); put(std::uint32_t(kRate)); put(std::uint32_t(kRate * 8)); put(std::uint16_t(8)); put(std::uint16_t(32));
+    s += "data"; put(bytes);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const double x = (double(i % 24000) - 12000) / 4800;       // гудок 200 мс
+        const float v = std::abs(x) < 1 ? float(.4 * std::pow(std::cos(x * 1.570796), 2) * std::sin(6.283185307 * 1000 * i / kRate)) : 0;
+        put(v); put(v);
+    }
+    core::writeFile(dir / "beeps.wav", s);
+    core::Project p;
+    core::Track t; t.id = {1, 1}; t.type = 1; p.put(t);
+    core::Media m; m.id = {2, 1}; m.type = 1; m.path = core::toUtf8(dir / "beeps.wav"); p.put(m);
+    core::Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = 20 * kFlicks; p.put(c);
+    return p;
+}
+
+struct Beep { double at, hz; };                        // середина (по силе) и высота
+static std::vector<Beep> heardBeeps(const Hand &h) {
+    std::vector<Beep> r;
+    const std::int64_t n = std::int64_t(h.all.size() / 2);
+    for (std::int64_t i = 0; i < n;) {
+        if (std::abs(h.left(i)) < .08f) { ++i; continue; }
+        double sum = 0, where = 0, first = -1, last = 0;
+        int waves = 0;
+        std::int64_t j = i, quiet = 0;
+        for (; j < n && quiet < 2400; ++j) {
+            const double v = h.left(j);
+            quiet = std::abs(v) < .08 ? quiet + 1 : 0;
+            sum += v * v; where += v * v * double(j);
+        }
+        // Высота — по 40 мс вокруг середины: на затихании волны теряются
+        const std::int64_t mid = std::llround(where / sum);
+        for (std::int64_t k = std::max<std::int64_t>(1, mid - 960); k < std::min(n, mid + 960); ++k) {
+            const double v = h.left(k), was = h.left(k - 1);
+            if (was < 0 && v >= 0) { last = double(k) - v / (v - was); if (first < 0) first = last; else ++waves; }
+        }
+        if (j < n) r.push_back({where / sum, waves * double(kRate) / (last - first)});
+        i = j;
+    }
+    return r;
+}
+
+static void speeds() {
+    const core::Project p = beeps();
+    for (const double rate : {.25, .5, .75, 1.25, 1.5, 2.}) {
+        auto out = std::make_unique<Hand>();
+        Hand &h = *out;
+        Transport t(std::move(out));
+        t.setProject(p);
+        t.setRate(rate);
+        const auto t0 = std::chrono::steady_clock::now();
+        t.play(2 * kFlicks);
+        CHECK(until([&] { return h.on; }));
+        const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(t.now() == 2 * kFlicks);
+        const int seconds = rate < 1 ? 10 : 6;
+        for (int n = 0; n < seconds * kRate; n += 480) { h.pull(480); Sleep(1); }
+        CHECK(t.gaps() == 0);
+        const auto all = heardBeeps(h);
+        double off = 0, hz = 0, clock = 0;
+        CHECK(int(all.size()) >= int(seconds * rate * 2) - 1);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const double want = (.25 + .5 * double(i)) / rate * kRate;       // с 2-й секунды первая середина — через 0,25 с таймлайна
+            off = std::max(off, std::abs(all[i].at - want) / 48);
+            hz = std::max(hz, std::abs(all[i].hz - 1000));
+        }
+        // Часы: пока гудок звучит, now() стоит на его середине в файле (карта хранит последние места)
+        for (int back : {100, 3000}) {
+            h.heard = double(h.all.size() / 2) - back;
+            clock = std::max(clock, std::abs(double(t.now()) / double(kFlicks) - (2 + h.heard / kRate * rate)));
+        }
+        std::printf("  %.2fx: гудков %zu, место до %.1f мс, высота до %.1f Гц, часы до %.3f мс, пуск %.0f мс\n", rate, all.size(), off, hz, clock * 1000, first);
+        CHECK(off < 15 && hz < 10 && clock < .0001);
+    }
+    // Цена растяжения: 10 с звука, куски по 10 мс, как в воспроизведении
+    {
+        Stretch s;
+        std::vector<float> in(48000, .1f);
+        for (std::size_t i = 0; i < in.size(); ++i) in[i] = float(.3 * std::sin(double(i) * .07) + .2 * std::sin(double(i) * .31));
+        float o[kBlock * 2];
+        const int n = s.seekLength(2);
+        const auto ms = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        const double a = ms();
+        s.seek(in.data(), n);
+        const double b = ms();
+        double most = 0;
+        for (int i = 0; i < 1000; ++i) { const double c = ms(); s.process(in.data(), kBlock * 2, o, kBlock); most = std::max(most, ms() - c); }
+        const double spent = ms() - b;
+        std::printf("  растяжение: встать на место %.1f мс, 10 с звука за %.0f мс, кусок до %.1f мс\n", b - a, spent, most);
+        CHECK(spent < 2000);
+    }
+    // Скорость меняют на ходу: без разрыва, место не прыгает, устройство то же; 1x — снова отсчёт в отсчёт
+    auto out = std::make_unique<Hand>();
+    Hand &h = *out;
+    Transport t(std::move(out));
+    t.setProject(timeline());
+    t.play(0);
+    CHECK(until([&] { return h.on; }));
+    std::int64_t was = 0;
+    double jump = 0;
+    const double order[] = {1, 2, .5, 1.25, .25, 1};
+    for (int i = 0; i < 6 * 60; ++i) {
+        if (i % 60 == 0) t.setRate(order[i / 60]);
+        h.pull(480);
+        h.heard = double(h.all.size() / 2);
+        const std::int64_t now = t.now();
+        const double step = double(now - was) / double(kFlicks) * 1000;       // за 10 мс — от 2,5 до 20 мс таймлайна
+        jump = std::max(jump, std::max(2.4 - step, step - 20.1));
+        was = now;
+        Sleep(2);
+    }
+    CHECK(jump <= 0 && t.gaps() == 0 && h.starts == 1);
+    const std::int64_t place = std::llround(double(t.now()) / double(kSample)), n = std::int64_t(h.all.size() / 2);
+    double exactly = 0;
+    for (int i = 1; i < 9600; ++i) exactly = std::max(exactly, std::abs(double(h.left(n - i)) - expect(place - i)));
+    CHECK(exactly < 1e-5);
+    // Правка при скорости 2x слышна и ничего не рвёт; отрывок при перемотке — в обычной скорости
+    t.setRate(2);
+    for (int i = 0; i < 30; ++i) { h.pull(480); Sleep(2); }
+    t.setProject({});
+    for (int i = 0; i < 60; ++i) { h.pull(480); Sleep(2); }
+    CHECK(t.gaps() == 0 && std::abs(h.left(std::int64_t(h.all.size() / 2 - 1))) < 1e-3);
+    t.setProject(timeline());
+    t.stop();
+    CHECK(until([&] { return !h.on; }));
+    t.scrub(kFlicks);
+    CHECK(until([&] { return h.on; }));
+    h.pull(960);
+    CHECK(std::abs(h.left(700) - expect(kRate + 700)) < 1e-5);
+    t.setProject(timeline());                          // правка посреди отрывка: он доигрывает
+    t.setRate(1.5);
+    Sleep(150);
+    CHECK(h.on);
+    h.pull(960);
+    CHECK(std::abs(h.left(1500) - expect(kRate + 1500)) < 1e-5);
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     dir = fs::temp_directory_path() / ("lassubbik-transport-" + std::to_string(GetCurrentProcessId()));
@@ -264,6 +406,7 @@ int main() {
     clocks(deviceOutput(), "устройство");
     exact();
     bad();
+    speeds();
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Воспроизведение: проверок %d, не прошло %d\n", total, failed);

@@ -3,6 +3,7 @@
 // Вызовы из окна не ждут диска: файлы открывает и читает свой поток.
 #include "output.h"
 #include "sequence.h"
+#include "stretch.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -50,6 +51,8 @@ public:
     ~Transport();
     void setProject(core::Project p);                                  // правка слышна и на ходу
     void setVolume(double v) { m_volume = float(v); }                  // громкость просмотра, 0–1; в ролик не попадает
+    void setRate(double r);                                            // скорость просмотра 0,25–2, высота голоса прежняя; и на ходу
+    double rate() const { std::lock_guard g(m_lock); return m_rate; }
     void setDevice(const std::wstring &id) { m_output->setDevice(id); }
     void play(std::int64_t from);                                      // и переход на ходу
     void stop();
@@ -63,16 +66,23 @@ public:
 private:
     struct Block {
         std::int64_t from = 0;                                         // отсчёт таймлайна
+        double rate = 1;                                               // сколько отсчётов таймлайна в одном отсчёте вывода
         float s[kBlock * 2];
     };
     using BlockPtr = std::unique_ptr<Block>;
-    struct Part { double at; std::int64_t from; int count; };          // с какого отсчёта вывода какое место слышно
+    struct Part { double at, from; int count; double rate; };          // с какого отсчёта вывода какое место слышно
     void run(std::stop_token stop);
     void fill(float *out, int frames);
-    BlockPtr make(std::int64_t from);
+    BlockPtr make(std::int64_t from, double rate);
+    static std::int64_t span(double rate) { return std::int64_t(kBlock * rate + .5); }   // таймлайна в одном куске
 
     std::unique_ptr<Output> m_output;
     Mixer m_mixer;                                                     // только для своего потока, кроме заданий
+    // Растяжение — только для своего потока. Продолжает с m_follow; другое место или скорость — встаёт заново
+    std::unique_ptr<Stretch> m_stretch;
+    std::int64_t m_follow = -1, m_fed = 0;
+    double m_followRate = 0;
+    std::vector<float> m_input;
     std::atomic<float> m_volume{1};
     std::atomic<bool> m_playing{false};
     std::atomic<int> m_gaps{0};
@@ -88,7 +98,8 @@ private:
     std::int64_t m_start = 0, m_next = 0;
     enum class Mode { Idle, Play, Scrub } m_mode = Mode::Idle;
     int m_turn = 0;                                                    // растёт с каждой командой
-    bool m_edited = false, m_running = false;
+    double m_rate = 1;
+    bool m_edited = false, m_rated = false, m_running = false;
     core::Project m_project;
     std::jthread m_thread;
 };

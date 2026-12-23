@@ -34,6 +34,8 @@ public:
     void go(std::int64_t to, bool sound);              // во время воспроизведения продолжает оттуда
     bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
     void setVolume(int percent);
+    void setSpeed(double rate);                // скорость просмотра; на готовое видео не влияет
+    double speed() const { return m_transport->rate(); }
 
     const core::Zoom &zoom() const { return m_zoom; }
     void setZoom(double k);                            // вокруг середины
@@ -47,6 +49,7 @@ signals:
     void moved();                                      // курсор, бегущая линия, длина
     void stateChanged();                               // пошло или встало
     void zoomChanged();
+    void speedChanged();
     void badFile(const QString &path, bool missing);
 
 protected:
@@ -54,6 +57,7 @@ protected:
 
 private:
     void start(std::int64_t from);
+    void runStage();
     void halt();
     void tick();
     void place(std::int64_t t, bool moving = false);

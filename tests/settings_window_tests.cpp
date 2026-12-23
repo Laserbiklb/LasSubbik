@@ -80,6 +80,32 @@ static void file(const QString &root) {
         CHECK(s.save() && bytes(p) != was && bytes(p) == bytes(copy));
         CHECK(QDir(d).entryList(QDir::Files).size() == 3);        // настройки, копия, .bad — обрывков записи нет
     }
+    // Диск занят: окно не ждёт, последняя правка записана, закрытие дожидается записи
+    {
+        Settings s(root + "/slow");
+        std::atomic<int> writes = 0;
+        Settings::onWrite = [&] { ++writes; Sleep(400); };
+        QElapsedTimer all, gap;
+        qint64 worst = 0;
+        int told = 0;
+        all.start();
+        for (int i = 0; all.elapsed() < 2200; ++i) {
+            gap.start();
+            if (i < 40) s.set("n", i);
+            if (i == 20) s.saveSoon([&](bool ok) { told += ok ? 1 : 100; });
+            QCoreApplication::processEvents();
+            worst = qMax(worst, gap.elapsed());
+            Sleep(1);
+        }
+        const auto read = [&] { return QJsonDocument::fromJson(bytes(root + "/slow/settings.json")).object().value("n").toInt(-1); };
+        CHECK(worst < 100 && told == 1 && writes == 2 && read() == 39);
+        s.set("n", 1000);
+        s.saveSoon();
+        CHECK(s.save() && read() == 1000);
+        s.set("n", 1001);
+        Settings::onWrite = {};
+    }
+    CHECK(bytes(root + "/slow/settings.json").contains("1001"));
     // Значение не того вида — обычное
     Settings s(root + "/kinds");
     s.set("undoSteps", "много");
@@ -320,7 +346,7 @@ static void texts(MainWindow &w, Settings &s) {
     CHECK(f->echoMode() == QLineEdit::Normal && s.secret("groq").isEmpty());
     t->field(2)->setFocus();
     CHECK(s.secret("groq") == "gsk_live_31415926" && f->echoMode() == QLineEdit::Password && f->text() == "gsk_live_31415926");
-    CHECK(!bytes(s.path()).contains("31415926") && bytes(s.path()).contains("serviceKeys"));
+    CHECK(until([&] { return bytes(s.path()).contains("serviceKeys"); }) && !bytes(s.path()).contains("31415926"));
     save(*v, "set-translate-key");
     f->setFocus();
     QTest::keyClicks(f, "extra");             // кириллицу keyClicks не печатает
