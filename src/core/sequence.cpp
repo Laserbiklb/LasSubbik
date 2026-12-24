@@ -303,7 +303,7 @@ Id place(Project &p, TrackType type, const std::string &name, std::int64_t from,
 }
 }  // namespace
 
-Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, const Names &names) {
+static Added added(Project p, std::span<const NewFile> files, std::int64_t cursor, const Names &names, const DropAt *drop) {
     Added r;
     if (!p.table(Kind::Track).size()) {
         addTrack(p, TrackType::Video, names.video, true);
@@ -348,6 +348,38 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
         p.put(c);
         return c.id;
     };
+    const auto half = [&](const Id &id, const NewFile &f) {        // картинка — не больше половины кадра и не крупнее, чем есть
+        if (f.width <= 0 || f.height <= 0) return;
+        const auto s = p.settings();
+        const double fit = std::min(double(s->width) / f.width, double(s->height) / f.height);
+        Clip n = *p.get<Clip>(id);
+        n.size = std::min(.5, 1 / fit);
+        p.put(n);
+    };
+    if (drop) {
+        std::int64_t at = std::max<std::int64_t>(0, drop->at);
+        const auto on = [&](TrackType type, std::int64_t from, std::int64_t to) {
+            const auto t = p.get<Track>(drop->track);
+            if (t && t->type == int(type) && !t->locked && freeAt(p, t->id, from, to)) return t->id;
+            return place(p, type, names.of(type), from, to);
+        };
+        for (const NewFile &f : files) {
+            const auto type = MediaType(f.media.type);
+            if (type == MediaType::Cube) continue;
+            if (type != MediaType::Audio) at = grid.snap(at);      // одиночный звук — точно туда, куда бросили
+            const std::int64_t length = type == MediaType::Audio ? std::max<std::int64_t>(f.media.duration, 1) : longEnough(at, type == MediaType::Image ? 5 * kFlicks : f.media.duration);
+            const Id m = media(f), link = type == MediaType::Video && f.sound ? Id::make() : Id{};
+            const TrackType kind = type == MediaType::Video ? TrackType::Video : type == MediaType::Audio ? TrackType::Audio : TrackType::Image;
+            const Id c = put(on(kind, at, at + length), m, at, length, link, type == MediaType::Audio);
+            if (link) put(on(TrackType::Audio, at, at + length), m, at, length, link, true);
+            if (type == MediaType::Image) half(c, f);
+            r.clips.push_back(c);
+            at += length;
+        }
+        if (!r.clips.empty()) r.start = p.get<Clip>(r.clips.front())->start;
+        r.project = std::move(p);
+        return r;
+    }
     // Сначала видео: по его концу встают картинки
     for (const NewFile &f : files) {
         if (f.media.type != int(MediaType::Video)) continue;
@@ -375,13 +407,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
             const std::int64_t left = videoEnd - imageAt, five = 5 * kFlicks;
             const std::int64_t length = longEnough(imageAt, left >= kFlicks ? std::min(left, five) : five);
             const Id c = put(place(p, TrackType::Image, names.image, imageAt, imageAt + length), media(f), imageAt, length);
-            if (f.width > 0 && f.height > 0) {     // не больше половины кадра и не крупнее, чем есть
-                const auto s = p.settings();
-                const double fit = std::min(double(s->width) / f.width, double(s->height) / f.height);
-                Clip n = *p.get<Clip>(c);
-                n.size = std::min(.5, 1 / fit);
-                p.put(n);
-            }
+            half(c, f);
             r.clips.push_back(c);
             imageAt += length;
         }
@@ -390,5 +416,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
     r.project = std::move(p);
     return r;
 }
+Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, const Names &names) { return added(std::move(p), files, cursor, names, nullptr); }
+Added addFilesAt(Project p, std::span<const NewFile> files, const DropAt &where, const Names &names) { return added(std::move(p), files, where.at, names, &where); }
 
 }  // namespace core

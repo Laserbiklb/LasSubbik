@@ -83,5 +83,8 @@ struct Added {
 // Видео — подряд в конец нижней видеодорожки, звук — от курсора на свободную, картинка — от курсора на 5 секунд.
 // Несколько звуков или картинок сразу встают друг за другом
 Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, const Names &names = {});
+// Бросили на таймлайн: подряд от этого места; первая подходящая — дорожка под мышью, занята — другая того же вида
+struct DropAt { std::int64_t at = 0; Id track; };
+Added addFilesAt(Project p, std::span<const NewFile> files, const DropAt &where, const Names &names = {});
 
 }  // namespace core
