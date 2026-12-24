@@ -126,8 +126,14 @@ void LightCopies::start(const std::string &path) {
     s.text.stopText = tx("light.stop.text");
     s.text.busyTitle = tx("light.busy");
     s.text.busyText = tx("light.busy.text");
-    s.work = [out, path, need, folder = m_folder, make = m_make, space = freeSpace, card = m_stage.baker() ? m_stage.baker()->card() : std::nullopt, wait = m_wait](TaskControl &c) {
+    s.work = [out, path, need, held = m_stage.baker() ? m_stage.baker()->held() : nullptr, folder = m_folder, make = m_make, space = freeSpace, card = m_stage.baker() ? m_stage.baker()->card() : std::nullopt, wait = m_wait](TaskControl &c) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        // Кэш собранных кадров на это время уступает: вместе они делались в несколько раз дольше
+        struct Hold {
+            std::shared_ptr<std::atomic<int>> n;
+            explicit Hold(std::shared_ptr<std::atomic<int>> x) : n(std::move(x)) { if (n) ++*n; }
+            ~Hold() { if (n) --*n; }
+        } hold(held);
         const fs::path file = core::fromUtf8(path), name = nameOf(file);
         out->r.fail = media::Fail::NotFound;
         if (name.empty()) return;

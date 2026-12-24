@@ -73,7 +73,7 @@ std::string Baker::stamp(const std::string &path) {
     return i->second;
 }
 
-bool Baker::quiet() const { std::lock_guard g(m_lock); return !m_tight && !m_playing && engine::nowMs() - m_touched >= kCalm && m_version == m_planned && !m_newSlow; }
+bool Baker::quiet() const { std::lock_guard g(m_lock); return !m_tight && *m_held == 0 && !m_playing && engine::nowMs() - m_touched >= kCalm && m_version == m_planned && !m_newSlow; }
 
 void Baker::plan() {
     core::Project p;
@@ -225,14 +225,14 @@ void Baker::run(std::stop_token stop) {
         {
             std::unique_lock g(m_lock);
             const auto news = [&] { return m_version != m_planned || m_newSlow; };
-            const double wait = full ? 500 : std::clamp(m_touched + kCalm - engine::nowMs(), 1., 500.);
+            const double wait = full || m_tight || *m_held > 0 ? 500 : std::clamp(m_touched + kCalm - engine::nowMs(), 1., 500.);
             m_wake.wait_for(g, stop, std::chrono::milliseconds(int(wait)), news);
             replan = news() || (m_age != m_bank.age() && m_parts.empty());   // или склад прочитан после открытия
         }
         if (stop.stop_requested()) break;
         if (m_bank.loading()) continue;
         if (replan) { plan(); paintSpans(); full = false; continue; }
-        if (m_tight) m_stage.reset();
+        if (m_tight || *m_held > 0) m_stage.reset();
         if (!quiet()) { full = false; paintSpans(); continue; }
         const std::vector<Task> list = engine::nowMs() < m_rest ? std::vector<Task>() : todo();
         full = list.empty();

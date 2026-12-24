@@ -513,6 +513,14 @@ static void stored(Card &c) {
     for (int i = 0; i < 30; ++i) { s->show(g.time(i % 5)); paint(); Sleep(100); }
     CHECK(s->baker()->bank().count() == 0);
     CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), false}}; }));
+    // Рядом делается лёгкая копия — счёт ждёт её
+    ++*s->baker()->held();
+    CHECK(still(0));
+    Sleep(2600);
+    CHECK(s->baker()->bank().count() == 0 && !s->baker()->busy());
+    --*s->baker()->held();
+    CHECK(still(0));
+    s->show(g.time(1));
     CHECK(still(0));
     const double t0 = nowMs();
     CHECK(ready(100, 60000));
@@ -626,6 +634,47 @@ static void rescued(Card &c) {
     std::printf("  %s, 4K: 75 кадров за %.1f с, %.1f МБ на кадр\n", c.name.c_str(), (nowMs() - t - 2000) / 1000, double(s.baker()->bank().size()) / 75e6);
     const auto after = play();
     CHECK(after.baked >= 65 && after.late <= 3 && after.less == 1);
+}
+
+// Кадры 4K с диска успевают и при 120 кадрах в секунду: загрузка в видеокарту не задерживает рисование
+static void swift(Card &c, bool first) {
+    if (!c.hard) return;
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=3840x2160:r=120 -frames:v 240 -c:v libopenh264 -g 30 -b:v 20M swift.mp4"));
+    core::Project p;
+    { core::ProjectSettings z = *p.settings(); z.width = 3840; z.height = 2160; z.fpsNum = 120; p.put(z); }
+    { core::Track t; t.id = {1, 1}; p.put(t); }
+    { core::Media m; m.id = {2, 1}; m.path = core::toUtf8(dir / "swift.mp4"); p.put(m); }
+    const core::Grid g(p);
+    core::Clip k;
+    k.id = {3, 1};
+    k.track = {1, 1};
+    k.media = {2, 1};
+    k.length = g.time(240);
+    p.put(k);
+    player::Stage s(dir / "cache");
+    s.keepFrames({});
+    s.baker()->bank().reserve = 1 << 20;
+    s.baker()->bank().setFolder(dir / ("bank120" + c.name.substr(0, 2)), {}, 8ull << 30);
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    s.show(0);
+    CHECK(until([&] { paint(); return s.stats().exact; }));
+    s.baker()->slow({{3, 1}});
+    CHECK(until([&] { return s.baker()->bank().count() == 240; }, 90000));
+    Sleep(500);
+    paint();
+    Sleep(500);
+    s.clearStats();
+    std::vector<double> took;
+    const double from = nowMs();
+    s.run([&, from] { return std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+    while (nowMs() - from < 1900) { const double t = nowMs(); paint(); took.push_back(nowMs() - t); if (took.back() > 25) std::printf("      на %.0f мс, кадр %lld: рисование %.0f мс, из кэша %d\n", t - from, static_cast<long long>(s.stats().frame), took.back(), s.stats().baked); const double next = from + (std::floor((nowMs() - from) / 6.944) + 1) * 6.944; while (nowMs() < next) SwitchToThread(); }   // как экран 144 Гц; Sleep спит по 15 мс
+    const auto st = s.stats();
+    std::sort(took.begin(), took.end());
+    std::printf("  %s, 4K 120 к/с из кэша: показано %d, опоздало %d, из кэша %d, рисование обычно %.1f мс, до %.1f мс\n", c.name.c_str(), st.shown, st.late, st.baked, took[took.size() / 2], took.back());
+    // Встроенной столько не осилить: там важно, что идёт, а не стоит
+    if (first) CHECK(st.late <= 40 && took.back() < 50);
+    else CHECK(st.shown >= 50);
 }
 
 // Лёгкая копия: на ходу и при быстром проходе — она, под теми же номерами и на том же месте; на паузе следом встаёт сам файл
@@ -1040,6 +1089,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 12) backwards(list[std::size_t(i)]);
     for (int i = 0; i < int(list.size()); ++i) if (part < 0 || part == std::min(i, 2) + 14) stored(list[std::size_t(i)]);
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 17) rescued(list[std::size_t(i)]);
+    for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 24) swift(list[std::size_t(i)], !i);
     for (int i = 0; i < int(list.size()); ++i) if (part < 0 || part == std::min(i, 2) + 19) { lighter(list[std::size_t(i)]); struggles(list[std::size_t(i)]); }
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 22) tight(list[std::size_t(i)]);
     if (part < 0 || part == 3) { bad(); whole(); }

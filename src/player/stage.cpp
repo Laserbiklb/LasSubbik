@@ -214,7 +214,8 @@ bool Stage::baked(std::int64_t frame, bool running, const core::Project &p, cons
     if (!bank.count()) return false;
     const auto size = p.settings();
     const std::size_t one = std::size_t(size->width) * std::size_t(size->height) * 4;
-    const int ahead = int(std::clamp<std::size_t>((std::size_t(160) << 20) / one, 4, 12));
+    // Запас — и по памяти, и по времени: при 120 кадрах в секунду четырёх кадров хватает всего на 33 мс
+    const int ahead = std::max(int(std::clamp<std::size_t>((std::size_t(160) << 20) / one, 4, 12)), int(std::min<std::int64_t>(9, grid.frame(kFlicks * 3 / 40))));
     const int look = std::max(ahead, 45);
     std::vector<std::string> codes = m_baker->codes(frame, look);
     const std::vector<char> has = bank.which(codes);

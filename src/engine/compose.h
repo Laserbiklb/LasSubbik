@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace engine {
@@ -96,7 +97,7 @@ public:
     void finish();                         // дождаться видеокарты — для замеров
     HRESULT error() const { return m_error; }
     bool shortage() { const bool r = m_error == E_OUTOFMEMORY; if (r) m_error = S_OK; return r; }   // не хватило видеопамяти с прошлого раза
-    void trim() { std::erase_if(m_free, [](auto &e) { e.second->AddRef(); return e.second->Release() == 1; }); }   // свободные холсты — отдать
+    void trim() { std::erase_if(m_free, [](auto &e) { e.second->AddRef(); return e.second->Release() == 1; }); m_in = {}; }   // свободные холсты — отдать
 
 private:
     template <class T> using Com = Microsoft::WRL::ComPtr<T>;
@@ -117,6 +118,9 @@ private:
     Com<ID3D11ComputeShader> m_blur;
     Com<ID3D11Buffer> m_args;
     Texture m_out;                         // для save
+    std::array<Texture, 4> m_in;                           // через них кадр кэша едет в видеокарту
+    std::size_t m_turn = 0;
+    std::optional<bool> m_shared;                          // у видеокарты общая память с компьютером
     Com<ID3D11BlendState> m_over;
     Com<ID3D11RasterizerState> m_raster;
     std::multimap<std::array<int, 4>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит

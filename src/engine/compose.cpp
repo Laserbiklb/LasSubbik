@@ -354,7 +354,26 @@ Composer::Image Composer::load(const void *data, std::size_t pitch, int w, int h
     if (!i) return i;
     const CD3D11_SHADER_RESOURCE_VIEW_DESC v(D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R10G10B10A2_UNORM);
     if (!ok(m_device->CreateShaderResourceView(i.texture.Get(), &v, i.view.ReleaseAndGetAddressOf()))) return {};
-    m_context->UpdateSubresource(i.texture.Get(), 0, nullptr, data, UINT(pitch), 0);
+    if (!m_shared) {
+        D3D11_FEATURE_DATA_D3D11_OPTIONS2 o{};
+        m_shared = SUCCEEDED(m_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &o, sizeof o)) && o.UnifiedMemoryArchitecture;
+    }
+    // Встроенная видеокарта: память общая, лишнее копирование только мешает
+    if (*m_shared) { m_context->UpdateSubresource(i.texture.Get(), 0, nullptr, data, UINT(pitch), 0); return i; }
+    // Свои буферы по кругу: у драйвера они копятся, и раз в 20 кадров 4K он разбирал их по 60–130 мс
+    Texture &t = m_in[m_turn++ % m_in.size()];
+    D3D11_TEXTURE2D_DESC now{};
+    if (t) t->GetDesc(&now);
+    const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_R10G10B10A2_UNORM, UINT(w), UINT(h), 1, 1, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_WRITE);
+    if ((now.Width != d.Width || now.Height != d.Height) && !ok(m_device->CreateTexture2D(&d, nullptr, t.ReleaseAndGetAddressOf()))) return {};
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!ok(m_context->Map(t.Get(), 0, D3D11_MAP_WRITE, 0, &m))) return {};
+    const auto *from = static_cast<const std::uint8_t *>(data);
+    auto *to = static_cast<std::uint8_t *>(m.pData);
+    if (m.RowPitch == pitch) std::memcpy(to, from, pitch * std::size_t(h));
+    else for (int y = 0; y < h; ++y) std::memcpy(to + std::size_t(y) * m.RowPitch, from + std::size_t(y) * pitch, std::size_t(w) * 4);
+    m_context->Unmap(t.Get(), 0);
+    m_context->CopyResource(i.texture.Get(), t.Get());
     return i;
 }
 

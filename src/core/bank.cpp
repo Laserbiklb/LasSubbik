@@ -8,7 +8,8 @@ namespace core {
 namespace {
 constexpr std::uint64_t kFile = 128ull << 20;              // файл кэша: по стольку и стирается
 constexpr std::uint32_t kMark = 0x314B534C;                // LSK1
-constexpr int kThreads = 3;
+// Кадр 4K распаковывается 8–20 мс: при 60 и 120 кадрах в секунду трёх потоков мало
+const int kThreads = std::clamp(int(std::thread::hardware_concurrency()) / 2, 3, 6);
 struct Head {
     std::uint32_t mark = kMark, kind = 1;                  // kind — вид сжатия
     std::int32_t w = 0, h = 0;

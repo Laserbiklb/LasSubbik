@@ -36,6 +36,8 @@ public:
     std::vector<std::string> codes(std::int64_t frame, int count) const;
     std::vector<Span> spans() const { std::lock_guard g(m_lock); return m_spans; }
     void setTight(bool on) { m_tight = on; }               // видеопамяти мало: не считать и свою отдать
+    // Рядом делается лёгкая копия, больше нуля — счёт ждёт её: диск и процессор нужнее ей. Общее, потому что копия может пережить кэш
+    std::shared_ptr<std::atomic<int>> held() const { return m_held; }
     bool busy() const { return m_busy; }                   // считает кадры
 
     static constexpr double kCalm = 2000;                  // мс
@@ -84,6 +86,7 @@ private:
     std::int64_t m_limit = 0;                              // сколько кадров влезает
     double m_rest = 0;                                     // некуда писать: до этого времени не пробуем
     std::atomic<bool> m_busy{false}, m_ready{false}, m_tight{false};
+    const std::shared_ptr<std::atomic<int>> m_held = std::make_shared<std::atomic<int>>(0);
     std::jthread m_thread;
 };
 
