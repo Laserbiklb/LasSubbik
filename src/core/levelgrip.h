@@ -11,6 +11,7 @@ inline constexpr double kLineHeight = 32, kCornerWidth = 40;       // ниже �
 double levelY(double db, const ClipBox &b);               // −∞ — низ, +12 и выше — верх
 double levelAt(double y, const ClipBox &b);
 std::int64_t timeOfSample(const Clip &c, std::int64_t at);        // где отсчёт файла на таймлайне, флики; бывает и за краем клипа
+std::int64_t sampleOfTime(const Clip &c, std::int64_t time);        // и обратно: отсчёт файла
 double lineDb(const Clip &c, std::int64_t time);          // уровень линии в этом месте таймлайна
 
 struct LevelDot { int index = 0; double x = 0, y = 0; };

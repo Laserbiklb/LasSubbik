@@ -1,4 +1,5 @@
 #include "timelineart.h"
+#include "levelgrip.h"
 #include "failure.h"
 #include "timecode.h"
 #include "timeline_bar.h"
@@ -390,6 +391,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     std::vector<Label> labels;
     struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
     std::vector<Outline> outlines;
+    struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover; };
+    std::vector<Level> levels;
     m_quads.clear();
     m_tiles.clear();
     m_waves.clear();
@@ -445,6 +448,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 if (sound) waves(*s.strips, b, q.rect, x, end, dots, mute ? 0x6a6a6a : c.ink, ink, q.radius, width);
                 else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
             }
+            if (sound && !lost && b.kind == core::Kind::Clip && bottom - top >= core::kLineHeight * k && end - x > 3 * k)
+                levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked});
             if (b.look != core::Look::Voice && b.look != core::Look::Music && b.look != core::Look::Record && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
             else if (lost && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
@@ -475,6 +480,57 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         color(rgb, a);
         d->FillRectangle(D2D1::RectF(float(x), float(y), float(x + w), float(y + h)), t.brush);
     };
+    // Громкость поверх волны: затемнение входа и выхода, жёлтая линия, точки и уголки
+    for (const Level &l : levels) {
+        const core::ClipBox &b = l.box;
+        const double left = std::max(b.x, 0.), right = std::min(b.x + b.w, double(width)), length = double(l.clip->length);
+        d->PushAxisAlignedClip(D2D1::RectF(float(left), float(std::max(b.y, double(ruler))), float(right), float(b.y + b.h)), D2D1_ANTIALIAS_MODE_ALIASED);
+        const core::Fades f = core::fadesOf(*l.clip);
+        for (const bool out : {false, true}) {
+            const double w = double(out ? f.out : f.in) / length * b.w, edge = out ? b.x + b.w : b.x, to = out ? edge - w : edge + w;
+            if (w < 1.5 || std::max(edge, to) < left || std::min(edge, to) > right) continue;
+            Com<ID2D1PathGeometry> g;
+            Com<ID2D1GeometrySink> sink;
+            if (FAILED(t.shapes->CreatePathGeometry(g.GetAddressOf())) || FAILED(g->Open(sink.GetAddressOf()))) continue;
+            sink->BeginFigure(D2D1::Point2F(float(edge), float(b.y + b.h)), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(float(to), float(b.y)));
+            sink->AddLine(D2D1::Point2F(float(edge), float(b.y)));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            if (FAILED(sink->Close())) continue;
+            color(0x000000, .45f);
+            d->FillGeometry(g.Get(), t.brush);
+        }
+        // Ровные отрезки — одной чертой, наклонные — кусками по две точки: шкала кривая
+        const auto timeAt = [&](double x) { return l.clip->start + std::int64_t((x - b.x) / b.w * length); };
+        const auto yAt = [&](double x) { return std::min(core::levelY(core::lineDb(*l.clip, timeAt(x)), b), b.y + b.h - .75 * k); };
+        const float thick = float(1.5 * k);
+        color(0xe3bd55, l.alpha);
+        std::vector<double> stops{left, right};
+        const std::vector<core::LevelDot> dots_ = core::levelDots(*l.clip, b);
+        for (const core::LevelDot &p : dots_) if (p.x > left && p.x < right) stops.push_back(p.x);
+        std::sort(stops.begin(), stops.end());
+        for (std::size_t i = 0; i + 1 < stops.size(); ++i) {
+            double x = stops[i], y = yAt(x);
+            const double to = stops[i + 1];
+            const bool even = std::abs(yAt(to) - y) < .01 && std::abs(yAt((x + to) / 2) - y) < .01;
+            while (x < to) {
+                const double next = even ? to : std::min(to, x + 2 * k), z = yAt(next);
+                d->DrawLine(D2D1::Point2F(float(x), float(y)), D2D1::Point2F(float(next), float(z)), t.brush, thick);
+                x = next;
+                y = z;
+            }
+        }
+        for (const core::LevelDot &p : dots_) {
+            const double side = 4 * k;
+            fill(p.x - side, p.y - side, side * 2, side * 2, 0x262d2a, l.alpha);
+            fill(p.x - side + k, p.y - side + k, side * 2 - 2 * k, side * 2 - 2 * k, 0xffd15c, l.alpha);
+        }
+        if (l.hover && b.w > core::kCornerWidth * k) for (const bool out : {false, true}) {
+            const core::ClipBox one{b.x / k, b.y / k, b.w / k, b.h / k};
+            fill(std::round((core::cornerX(*l.clip, one, out) - 5) * k), b.y, std::round(10 * k), std::round(10 * k), 0xffffff);
+        }
+        d->PopAxisAlignedClip();
+    }
     if (t.fonts) for (const Label &l : labels) {
         const double size = (l.bar->look == core::Look::Subs ? 12 : 11.5) * k;
         // Имя остаётся на виду, когда начало клипа ушло за край
@@ -595,6 +651,15 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     if (s.clock && s.line) line(s.place(at), 0xf2f2f2);
     if (s.cut >= 0) if (const double x = dot(s.cut); x > -2 && x < width) fill(x, ruler, std::max(1., std::round(k)), height - ruler, 0xffffff, .85f);
     if (s.caught >= 0) if (const double x = dot(s.caught); x > -2 && x < width) fill(x, 0, std::max(1., std::round(1.5 * k)), height, 0xffd15c);
+    if (!s.tip.text.empty() && t.fonts) {
+        const Text &z = text(t, s.tip.text, 12 * k, false);
+        const double w = z.width + 16 * k, h = z.height + 8 * k;
+        const double x = std::clamp(s.tip.x * k + 14 * k, 0., std::max(0., width - w)), y = std::clamp(s.tip.y * k - h - 8 * k, 0., std::max(0., height - h));
+        color(0x2d2d2d);
+        d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(std::round(x)), float(std::round(y)), float(std::round(x + w)), float(std::round(y + h))), float(5 * k), float(5 * k)), t.brush);
+        color(0xececec);
+        d->DrawTextLayout(D2D1::Point2F(float(std::round(x + 8 * k)), float(std::round(y + 4 * k))), z.layout.Get(), t.brush);
+    }
     const HRESULT hr = d->EndDraw();
     d->SetTarget(nullptr);
     check("EndDraw", hr);

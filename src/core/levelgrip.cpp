@@ -18,6 +18,7 @@ double pointDb(const Clip &c, int i) { return decibels(c.volume) + c.levels[std:
 double levelY(double db, const ClipBox &b) { return b.y + b.h * (1 - sliderPlace(db)); }
 double levelAt(double y, const ClipBox &b) { return sliderDb(std::clamp(1 - (y - b.y) / b.h, 0., 1.)); }
 std::int64_t timeOfSample(const Clip &c, std::int64_t at) { return c.start + std::int64_t(std::llround((double(at) - firstSample(c)) / stepOf(c))); }
+std::int64_t sampleOfTime(const Clip &c, std::int64_t time) { return std::int64_t(std::llround(firstSample(c) + double(time - c.start) * stepOf(c))); }
 double lineDb(const Clip &c, std::int64_t time) { return decibels(ClipLevel(c).line(firstSample(c) + double(time - c.start) * stepOf(c))); }
 
 std::vector<LevelDot> levelDots(const Clip &c, const ClipBox &b) {

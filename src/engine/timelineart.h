@@ -47,6 +47,7 @@ struct TimelineScene {
     std::shared_ptr<const std::vector<Gone>> gone;
     static constexpr double kAppear = 160, kFlash = 700;       // мс
     struct Box { double x = 0, y = 0, w = 0, h = 0; } frame;     // рамка выделения, точки от угла таймлайна; пустая — нет
+    struct Tip { std::string text; double x = 0, y = 0; } tip;     // число у мыши, пока тянут громкость: «−6,0 дБ»
     std::string lostText;          // «: нет файла»
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них
     // Воспроизведение: секунда, которую слышно сейчас, и скорость. Пусто — стоит

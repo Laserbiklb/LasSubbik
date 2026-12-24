@@ -3,6 +3,7 @@
 #include "options.h"
 #include "sequence.h"
 #include "timeline.h"
+#include "levelgrip.h"
 #include "montage.h"
 #include "tracktools.h"
 #include "tracks.h"
@@ -151,7 +152,7 @@ protected:
 
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
-    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut };
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level };
     engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
@@ -166,7 +167,7 @@ private:
     void hover(const QPointF &p);
     bool nearLine(const QPointF &p) const;
     void drag(double x);
-    struct Hit { const core::Bar *bar = nullptr; int row = -1; bool left = false, right = false; };    // left, right — за край
+    struct Hit { const core::Bar *bar = nullptr; int row = -1; bool left = false, right = false; core::LevelHit level; core::ClipBox box; };    // left, right — за край; level — громкость на звуковом клипе
     Hit hitAt(const QPointF &p) const;
     void grabLine(const QPointF &at);
     int lanesOver() const;                     // тянут у верхнего или нижнего края: листать дорожки
@@ -182,6 +183,11 @@ private:
     bool motion() const { return !m_settings || optionOn(*m_settings, "motion"); }
     void edit(core::Project p, const char *title, const QString &merge = {});
     core::Id markerAt(double x) const;
+    void pullLevel(const QPointF &p, Qt::KeyboardModifiers m);         // тянут линию, точку или уголок
+    void dropLevel();
+    void clickLevel(const QPointF &p);                                 // щелчок по линии ставит точку
+    void editClip(const core::Id &id, const char *title, const std::function<void(core::Clip &)> &f);
+    QList<MenuItem> levelMenu(const core::Id &id, const core::LevelHit &h);
     void markAt(std::int64_t at);
     void rangeAt(bool start, std::int64_t at);
     std::int64_t here() const { return m_player->playing() ? m_player->place() : m_cursor; }
@@ -229,6 +235,11 @@ private:
     std::unique_ptr<core::Move> m_move;
     std::unique_ptr<core::Trim> m_trim;
     std::unique_ptr<core::Ripple> m_ripple;    // край тянут с Shift
+    std::unique_ptr<core::LevelDrag> m_level;
+    Hit m_levelAt;                             // за что взялись; bar здесь не хранится
+    core::Magnet m_levelMagnet;
+    std::pair<core::Id, int> m_freshPoint{{}, -1};     // точку поставил первый щелчок двойного: второй её не удаляет
+    engine::TimelineScene::Tip m_tip;
     core::Id m_marker;
     bool m_dropping = false;                   // над дорожками держат файлы
     double m_rangeFrom = -1, m_rangeTo = -1;

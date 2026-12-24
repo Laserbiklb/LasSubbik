@@ -1177,6 +1177,93 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
     QTest::qWait(260);
 }
 
+// Громкость на звуковом клипе: линия, точки, уголки, меню
+static void loudness(MainWindow &w, Settings &s) {
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto &doc = w.workspace().session().doc;
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto scene = [&] { return std::get<engine::TimelineScene>(v->scene()); };
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto find = [](const QList<MenuItem> &menu, const QString &name) { for (const MenuItem &m : menu) if (m.text == name) return m; return MenuItem(); };
+    const auto move = [&](QPointF p, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, p, v->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(v, &e); };
+    const std::size_t steps = doc.state().pos;
+    s.set("magnet", false);
+    t.setView({0, 100});
+    w.player().go(0, false);
+    core::Id id;
+    int row = -1;
+    for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->type == int(core::TrackType::Audio) && !t.rows().rows[std::size_t(i)]->bars.empty()) { row = i; id = t.rows().rows[std::size_t(i)]->bars[0].id; break; }
+    CHECK(row >= 0);
+    if (row < 0) return;
+    const core::Lane lane = t.lanes()[std::size_t(row)];
+    CHECK(lane.h - 2 >= core::kLineHeight);
+    const core::ClipBox box{0, 24. + lane.y + 1, 400, lane.h - 2.};
+    const auto clip = [&] { return *now().get<core::Clip>(id); };
+    const auto y = [&](double db) { return core::levelY(db, box); };
+    // Линия: число у мыши, просмотр меняется на ходу, один шаг; Esc возвращает
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
+    move({200, y(0) + 10});
+    move({200, y(0) + 20});
+    CHECK(scene().tip.text.ends_with(" дБ") && clip().volume == 1 && doc.state().pos == steps);
+    saveWhole(w, "громкость_тянут");
+    CHECK(t.cancel() && scene().tip.text.empty());
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 20));
+    CHECK(clip().volume == 1 && doc.state().pos == steps);
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
+    move({200, y(0) + 10});
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 10));
+    CHECK(clip().volume < 1 && clip().volume > 0 && title() == "Громкость клипа" && doc.state().pos == steps + 1);
+    w.commands().trigger("undo");
+    CHECK(clip().volume == 1);
+    // Щелчок ставит точку; второй щелчок этого же двойного её не удаляет, следующий двойной — удаляет
+    const QPoint on(150, qRound(y(0)));
+    QTest::mouseClick(v, Qt::LeftButton, {}, on);
+    CHECK(clip().levels.size() == 1 && title() == "Точка громкости" && t.picked().contains(id));
+    QTest::mouseDClick(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
+    CHECK(clip().levels.size() == 2);
+    QTest::qWait(QApplication::doubleClickInterval() + 50);
+    QTest::mousePress(v, Qt::LeftButton, {}, on);
+    move({140, y(0) + 6});
+    move({120, y(0) + 12});
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(120, qRound(y(0)) + 12));
+    CHECK(clip().levels.size() == 2 && title() == "Кривая громкости" && clip().levels[0].db < 0 && std::abs(double(clip().levels[0].at) / 48000 - 1.2) < .02);
+    saveWhole(w, "громкость_точки");
+    const QPointF first(120, y(clip().levels[0].db));
+    auto menu = t.menuAt(first);
+    CHECK(menu.size() == 8 && find(menu, "Ровно").checked && find(menu, "Скачком").run);
+    if (find(menu, "Скачком").run) find(menu, "Скачком").run();
+    CHECK(clip().levels[0].ease == core::Ease::Hold && title() == "Форма точки");
+    { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(300, y(0)), v->mapToGlobal(QPointF(300, y(0))), Qt::LeftButton, Qt::LeftButton, {}); QApplication::sendEvent(v, &e); }
+    CHECK(clip().levels.size() == 1 && title() == "Удалить точку");
+    menu = t.menuAt(first);
+    if (find(menu, "Удалить все точки").run) find(menu, "Удалить все точки").run();
+    CHECK(clip().levels.empty());
+    // Уголок входа
+    const double corner = core::cornerX(clip(), box, false);
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(qRound(corner), int(box.y) + 3));
+    move({corner + 50, box.y + 3});
+    move({corner + 100, box.y + 3});
+    CHECK(scene().tip.text.ends_with(" мс"));
+    saveWhole(w, "вход_клипа");
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(qRound(corner) + 100, int(box.y) + 3));
+    CHECK(std::abs(double(clip().fadeIn) / double(core::kFlicks) - 1.01) < .02 && title() == "Вход клипа");
+    menu = t.menuAt({core::cornerX(clip(), box, false), box.y + 3});
+    CHECK(menu.size() == 4 && find(menu, "Плавно (по мощности)").checked);
+    if (find(menu, "Ровно").run) find(menu, "Ровно").run();
+    CHECK(clip().fadeInShape == core::Fade::Even && title() == "Форма входа");
+    // «Обрезка» линию не ловит
+    t.setTool(TimelinePanel::Tool::Cut);
+    move({250, y(0)});
+    t.setTool(TimelinePanel::Tool::Cursor);
+    while (doc.state().pos > steps) w.commands().trigger("undo");
+    CHECK(clip().levels.empty() && clip().volume == 1 && now().table(core::Kind::Clip).size() == 2);
+    s.remove("magnet");
+    t.setPicked({});
+    t.fitAll();
+    QTest::qWait(260);
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -1713,6 +1800,7 @@ int playerPart(int argc, char **argv) {
         montage(w, s);
         manage(w, s);
         dropping(w, s, dir);
+        loudness(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);
