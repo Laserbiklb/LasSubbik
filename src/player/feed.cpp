@@ -1,5 +1,5 @@
 #include "feed.h"
-#include "files.h"
+#include "frames.h"
 #include "lightcopy.h"
 #include <algorithm>
 #include <cstdlib>
@@ -15,11 +15,10 @@ std::shared_ptr<const core::FrameIndex> Indexes::get(const fs::path &file, std::
     { std::lock_guard g(m_lock); cache = m_cache; make = m_make; auto &x = m_slots[file]; if (!x) x = std::make_shared<Slot>(); s = x; }
     std::lock_guard g(s->lock);
     std::error_code ec;
-    const auto size = fs::file_size(file, ec);
-    const auto time = ec ? fs::file_time_type{} : fs::last_write_time(file, ec);
-    if (ec) { if (why) *why = media::Fail::NotFound; return {}; }
+    const auto there = core::stampOf(file);
+    if (!there) { if (why) *why = media::Fail::NotFound; return {}; }
     // Файл поменяли — указатель строится заново
-    const std::string stamp = std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+    const std::string stamp = there->text();
     if (s->index && s->stamp == stamp) return s->index;
     auto x = std::make_shared<core::FrameIndex>();
     const fs::path saved = cache.empty() ? fs::path() : cache / (core::quickHash(core::toUtf8(fs::absolute(file, ec)) + " " + stamp) + ".idx");

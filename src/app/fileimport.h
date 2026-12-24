@@ -18,9 +18,10 @@ struct Probed {
     QString path;
     core::NewFile file;
     media::Fail fail = media::Fail::None;
+    bool noFrames = false;                     // папка, а кадров с номерами в ней нет
 };
 Probed probe(const QString &path);             // читает диск; из любого потока
-QString reason(media::Fail f);                 // «Файл занят другой программой.»
+QString reason(const Probed &p);               // «Файл занят другой программой.»
 
 }  // namespace fileimport
 

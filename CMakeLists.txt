@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -218,6 +218,13 @@ endforeach()
 add_executable(media_tests tests/media_tests.cpp)
 target_include_directories(media_tests SYSTEM PRIVATE ${LAS_FFMPEG}/include)
 target_link_libraries(media_tests PRIVATE las_media las_engine)
+# Папка кадров как видео: только процессор, без видеокарты
+add_executable(frames_tests tests/frames_tests.cpp)
+target_link_libraries(frames_tests PRIVATE las_media)
+target_compile_definitions(frames_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
+target_include_directories(frames_tests SYSTEM PRIVATE ${LAS_FFMPEG}/include)
+las_options(frames_tests)
+add_test(NAME frames COMMAND frames_tests)
 target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)

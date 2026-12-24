@@ -1,6 +1,7 @@
 #pragma once
-// Файлы проекта: папка кадров как видео, поиск переехавших файлов рядом с проектом, «Собрать проект».
+// Файлы проекта: поиск переехавших файлов рядом с проектом, «Собрать проект».
 #include "files.h"
+#include "frames.h"
 #include "history.h"
 #include "lsub.h"
 #include <optional>
@@ -8,16 +9,6 @@
 #include <stop_token>
 
 namespace core {
-
-// ---------- Последовательность кадров: «кадр_0001.png», «кадр_0002.png»…
-struct FrameRun {
-    std::string prefix, suffix;                    // до номера и после него, вместе с расширением
-    int digits = 0;                                // знаков в номере; 0 — без нулей впереди
-    std::int64_t first = 0, count = 0;
-    std::string name(std::int64_t i) const;        // имя кадра по счёту, с нуля
-};
-// Самый длинный непрерывный ряд картинок среди этих имён; меньше двух — пусто
-std::optional<FrameRun> frameRun(const std::vector<std::string> &names);
 
 // ---------- Файлы рядом с проектом
 // Перед сохранением: путь каждого файла от папки проекта. На другом диске — только имя

@@ -1469,7 +1469,7 @@ void MainWindow::openReport() {
 namespace {
 QStringList droppedFiles(const QMimeData *m) {
     QStringList r;
-    for (const QUrl &u : m->urls()) if (const QString f = u.toLocalFile(); !f.isEmpty() && !QFileInfo(f).isDir()) r << f;
+    for (const QUrl &u : m->urls()) if (const QString f = u.toLocalFile(); !f.isEmpty()) r << f;
     return r;
 }
 }  // namespace
@@ -1532,7 +1532,7 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
         if (bad.empty()) return;
         QStringList names;
         for (const auto *p : bad) names << QFileInfo(p->path).fileName();
-        if (bad.size() == 1) m_messages->show(core::MessageKind::Error, tx("import.fail").arg(names[0]), fileimport::reason(bad[0]->fail));
+        if (bad.size() == 1) m_messages->show(core::MessageKind::Error, tx("import.fail").arg(names[0]), fileimport::reason(*bad[0]));
         else m_messages->show(core::MessageKind::Error, tx("import.fail.many").arg(bad.size()), names.mid(0, 5).join(QStringLiteral(", ")) + (names.size() > 5 ? QStringLiteral("…") : QString()));
     });
 }

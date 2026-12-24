@@ -179,6 +179,7 @@ struct Reader::Impl {
     std::int64_t sent = INT64_MIN;     // dts последнего отданного декодеру пакета
     bool drained = false, atEnd = false;
     Frame last, ahead;                 // последний отданный и прочитанный лишним
+    bool searching = false;            // ищем замену испорченному кадру
 
 
     AVStream *av() const { return format->streams[stream]; }
@@ -221,7 +222,9 @@ AVPixelFormat Reader::Impl::pick(AVCodecContext *c, const AVPixelFormat *list) {
 void Reader::Impl::describe() {
     info = {};
     info.container = format->iformat->name;
-    info.still = isStill(format.get());
+    const bool picture = isStill(format.get());        // и у ряда картинок цвет — как у картинки
+    std::error_code ec;
+    info.still = picture && !std::filesystem::is_directory(file, ec);
     info.comment = tag(format->metadata, "comment");
     if (format->duration != AV_NOPTS_VALUE) info.duration = flicks(format->duration, {1, AV_TIME_BASE});
     const std::int64_t zero = format->start_time == AV_NOPTS_VALUE ? 0 : format->start_time;
@@ -261,11 +264,11 @@ void Reader::Impl::describe() {
     case AVCOL_SPC_BT709: c.matrix = Matrix::Bt709; break;
     case AVCOL_SPC_BT470BG: case AVCOL_SPC_SMPTE170M: case AVCOL_SPC_FCC: c.matrix = Matrix::Bt601; break;
     case AVCOL_SPC_BT2020_NCL: case AVCOL_SPC_BT2020_CL: c.matrix = Matrix::Bt2020; break;
-    default: c.matrix = info.still ? Matrix::Bt601 : guessMatrix(p->width, p->height);   // JPEG всегда BT.601
+    default: c.matrix = picture ? Matrix::Bt601 : guessMatrix(p->width, p->height);   // JPEG всегда BT.601
     }
     if (rgb) c.matrix = Matrix::Rgb;
     const std::string name = fmt ? fmt->name : "";
-    c.full = rgb || p->color_range == AVCOL_RANGE_JPEG || name.starts_with("yuvj") || (info.still && p->color_range == AVCOL_RANGE_UNSPECIFIED);
+    c.full = rgb || p->color_range == AVCOL_RANGE_JPEG || name.starts_with("yuvj") || (picture && p->color_range == AVCOL_RANGE_UNSPECIFIED);
     c.curve = p->color_trc == AVCOL_TRC_SMPTE2084 ? Curve::Pq : p->color_trc == AVCOL_TRC_ARIB_STD_B67 ? Curve::Hlg : Curve::Sdr;
     c.wide = p->color_primaries == AVCOL_PRI_BT2020 || (p->color_primaries == AVCOL_PRI_UNSPECIFIED && c.matrix == Matrix::Bt2020);
 
@@ -421,6 +424,7 @@ bool Reader::Impl::feed(const std::stop_token &stop) {
 }
 
 Frame Reader::Impl::next(const std::stop_token &stop) {
+    int errors = 0;
     for (;;) {
         FramePtr f(av_frame_alloc());
         const int e = avcodec_receive_frame(codec.get(), f.get());
@@ -443,6 +447,8 @@ Frame Reader::Impl::next(const std::stop_token &stop) {
             said = errorText(e);
             if (e == AVERROR(ENOMEM)) { full = true; return {}; }
             if (gpu && !count) return {};                  // видеокарта взялась, но не справилась
+            // Файл кончился, а в декодере ещё лежат хорошие кадры: испорченный их не отменяет
+            if (atEnd && ++errors < 100 && !stop.stop_requested()) continue;
         }
         if (!feed(stop)) return {};
     }
@@ -461,7 +467,7 @@ Fail Reader::open(const std::filesystem::path &file, ID3D11Device *device, int v
     d = std::make_unique<Impl>();
     d->file = file;
     d->device = device;
-    if (loose && !d->own.open(file)) return Fail::NotFound;
+    if (std::error_code ec; loose && !std::filesystem::is_directory(file, ec) && !d->own.open(file)) return Fail::NotFound;
     if (const int e = openFile(file, d->format, nullptr, d->own.io); e < 0) { d->said = errorText(e); return failOf(e); }
     d->stream = videoStream(d->format.get(), video);
     d->describe();
@@ -519,10 +525,18 @@ Frame Reader::read(int i, std::stop_token stop) {
                 if (d->openCodec(false) != Fail::None) break;
                 continue;
             }
+            // Декодер кончил раньше времени: споткнулся о прошлый кадр. Нужный ещё может читаться со своего опорного
+            if (!f && d->drained && d->from != k) continue;
             d->ahead = f;
         }
         // Кадра в файле нет: испорчен. Отдаём соседний, просмотр не останавливается
-        if (!before) before = d->ahead;
+        if (!before && !d->searching) {
+            d->searching = true;
+            const Frame after = d->ahead;
+            for (int j = i - 1; j >= 0 && j >= i - 8 && !before && !stop.stop_requested(); --j) before = read(j, stop);
+            d->searching = false;
+            if (!before) before = after;
+        }
         if (!before) break;
         before.damaged = true;
         d->last = before;
@@ -601,6 +615,15 @@ bool openTable(const std::filesystem::path &file, Skipper &s, FormatPtr &out) {
 
 Fail indexFile(const std::filesystem::path &file, core::FrameIndex &out, std::stop_token stop, const std::function<void(double)> &progress, bool table, int video) {
     av_log_set_level(AV_LOG_QUIET);
+    if (std::error_code ec; table && std::filesystem::is_directory(file, ec)) {      // ряд картинок: читать их для этого незачем
+        const auto run = core::framesIn(file);
+        if (!run) return Fail::NotMedia;
+        std::vector<core::Packet> all;
+        for (std::int64_t i = 0; i < run->count; ++i) all.push_back({i, i, 1, true, false});
+        out = core::FrameIndex::build(all, 1, core::kFrameRate, 0);
+        if (progress) progress(1);
+        return Fail::None;
+    }
     Skipper skipper;                               // живёт дольше файла
     FormatPtr f;
     if (!table || !openTable(file, skipper, f)) {

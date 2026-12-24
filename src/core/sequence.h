@@ -71,6 +71,7 @@ struct NewFile {
     std::int64_t fpsNum = 0, fpsDen = 1;
     int width = 0, height = 0;                     // как видно
     bool sound = false;                            // у видео есть звук
+    bool frames = false;                           // папка кадров: своей частоты нет, встаёт кадр в кадр проекта
 };
 struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски"; const std::string &of(TrackType t) const; };
 // Новая дорожка: наверх своей группы, звуковая — вниз

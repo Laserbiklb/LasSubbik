@@ -1,4 +1,5 @@
 #include "baker.h"
+#include "frames.h"
 #include "stage.h"
 #include <algorithm>
 
@@ -65,10 +66,7 @@ std::vector<std::string> Baker::codes(std::int64_t frame, int count) const {
 std::string Baker::stamp(const std::string &path) {
     const auto [i, fresh] = m_stamps.try_emplace(path);
     if (fresh) {
-        std::error_code ec;
-        const auto size = fs::file_size(core::fromUtf8(path), ec);
-        const auto time = ec ? fs::file_time_type{} : fs::last_write_time(core::fromUtf8(path), ec);
-        if (!ec) i->second = std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+        if (const auto there = core::stampOf(core::fromUtf8(path))) i->second = there->text();
     }
     return i->second;
 }

@@ -24,11 +24,6 @@ std::string lower(const std::string &s) {
     }
     return r;
 }
-bool picture(const std::string &suffix) {
-    const auto dot = suffix.rfind('.');
-    static const std::set<std::string> kinds{"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"};
-    return dot != std::string::npos && kinds.contains(lower(suffix.substr(dot + 1)));
-}
 bool own(const std::string &path) { return path.rfind(dataName(""), 0) == 0; }      // лежит в папке данных проекта
 
 // Тот же проход по всем версиям файла в проекте и его истории
@@ -49,42 +44,6 @@ void eachMedia(State &s, const std::function<bool(Media &)> &f) {
 void put(std::string &s, std::uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) s += char(v >> (8 * i) & 255); }
 constexpr std::uint32_t kStamp = 0x5b980000;       // дата в архиве одинаковая: сборка не зависит от часов
 }  // namespace
-
-// ---------------------------------------------------------------- последовательность кадров
-
-std::string FrameRun::name(std::int64_t i) const {
-    std::string n = std::to_string(first + i);
-    if (int(n.size()) < digits) n.insert(0, std::size_t(digits) - n.size(), '0');
-    return prefix + n + suffix;
-}
-
-std::optional<FrameRun> frameRun(const std::vector<std::string> &names) {
-    struct Key { std::string prefix, suffix; int digits; auto operator<=>(const Key &) const = default; };
-    std::map<Key, std::set<std::int64_t>> rows;
-    for (const std::string &n : names) {
-        const auto dot = n.rfind('.');
-        if (dot == std::string::npos || !dot) continue;
-        std::size_t end = dot;                     // последнее число перед расширением
-        while (end > 0 && !std::isdigit(static_cast<unsigned char>(n[end - 1]))) --end;
-        std::size_t from = end;
-        while (from > 0 && std::isdigit(static_cast<unsigned char>(n[from - 1]))) --from;
-        if (from == end || end - from > 15 || !picture(n.substr(end))) continue;
-        const int width = int(end - from);
-        const bool padded = n[from] == '0' && width > 1;
-        const std::int64_t v = std::stoll(n.substr(from, end - from));
-        // «кадр10» подходит и ряду «кадр9», и ряду «кадр08»
-        if (!padded) rows[{n.substr(0, from), n.substr(end), 0}].insert(v);
-        rows[{n.substr(0, from), n.substr(end), width}].insert(v);
-    }
-    std::optional<FrameRun> best;
-    for (const auto &[k, numbers] : rows) {
-        std::int64_t from = 0, last = -2;
-        const auto close = [&] { if (last - from + 1 >= 2 && (!best || last - from + 1 > best->count)) best = FrameRun{k.prefix, k.suffix, k.digits, from, last - from + 1}; };
-        for (const std::int64_t v : numbers) { if (v != last + 1) { if (last >= 0) close(); from = v; } last = v; }
-        if (last >= 0) close();
-    }
-    return best;
-}
 
 // ---------------------------------------------------------------- файлы рядом с проектом
 
@@ -113,9 +72,9 @@ int relink(State &s, const fs::path &folder) {
             for (const std::string &name : {m.relative, toUtf8(fromUtf8(m.path).filename())}) {
                 if (name.empty()) continue;
                 const fs::path near_ = (folder / fromUtf8(name)).lexically_normal();
-                if (!fs::is_regular_file(near_, ec)) continue;
-                if (m.size && std::int64_t(fs::file_size(near_, ec)) != m.size) continue;
-                if (!m.print.empty() && quickPrint(near_) != m.print) continue;
+                const auto there = stampOf(near_);
+                if (!there || (m.size && std::int64_t(there->size) != m.size)) continue;
+                if (!m.print.empty() && printOf(near_) != m.print) continue;
                 i->second = toUtf8(near_);
                 ++count;
                 break;
@@ -148,15 +107,22 @@ PackPlan packPlan(const State &s, const std::string &project, const fs::path &da
         const auto [i, fresh] = places.try_emplace(m.path);
         if (fresh) {
             const fs::path from = fromUtf8(m.path);
-            std::error_code ec;
-            const std::uint64_t size = fs::file_size(from, ec);
-            if (ec) { if (live.contains(m.id)) lost.insert(toUtf8(from.filename())); }
+            const auto there = stampOf(from);
+            const std::uint64_t size = there ? there->size : 0;
+            if (!there) { if (live.contains(m.id)) lost.insert(toUtf8(from.filename())); }
             else if (live.contains(m.id)) {
-                const std::string stem = toUtf8(from.stem()), end = toUtf8(from.extension());
+                const auto run = framesIn(from);
+                const std::string stem = toUtf8(run ? from.filename() : from.stem()), end = run ? std::string() : toUtf8(from.extension());
                 std::string name = stem + end;
                 for (int n = 2; !used.insert(lower(name)).second; ++n) name = stem + " (" + std::to_string(n) + ")" + end;
                 i->second = "Файлы/" + name;
-                r.items.push_back({from, i->second, size});
+                if (run) {                         // папка кадров — все её кадры
+                    for (std::int64_t k = 0; k < run->count; ++k) {
+                        std::error_code ec;
+                        const fs::path one = from / fromUtf8(run->name(k));
+                        r.items.push_back({one, i->second + "/" + run->name(k), std::uint64_t(fs::file_size(one, ec))});
+                    }
+                } else r.items.push_back({from, i->second, size});
                 r.size += size;
             }
         }

@@ -1128,6 +1128,23 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
     if (t.picked().size() == 1) CHECK(core::pieceOf(now(), *t.picked().begin())->start == second(1));
     w.commands().trigger("undo");
     CHECK(t.rows().rows.size() == 4 && now().table(core::Kind::Clip).size() == 2);
+    // Папка кадров — одно видео; папка без кадров — причина словами
+    CHECK(QDir(dir).mkpath("кадры") && QDir(dir).mkpath("пустая") && make(dir, "-f lavfi -i testsrc2=s=640x360:r=25 -frames:v 25 кадры/к%03d.png"));
+    mime.setUrls({QUrl::fromLocalFile(dir + "/кадры")});
+    enter({500, y(0)});
+    CHECK(w.dropCover()->names()->isVisible() && until([&] { return bars() == 3; }));
+    QDropEvent third(place({500, y(0)}), Qt::CopyAction, &mime, Qt::LeftButton, {});
+    QApplication::sendEvent(&w, &third);
+    CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 3; }));
+    now().each<core::Clip>([&](const core::Clip &c) { if (now().get<core::Media>(c.media)->path.ends_with("кадры")) CHECK(c.start == second(5) && c.length == second(1) && c.speedNum == c.speedDen); });
+    w.player().go(second(5.5), false);
+    QTest::qWait(400);
+    saveWhole(w, "папка_кадров");
+    w.importFiles({dir + "/пустая"});
+    CHECK(until([&] { return toasts(w).contains("Не удалось добавить «пустая»"); }) && now().table(core::Kind::Clip).size() == 3);
+    w.commands().trigger("undo");
+    CHECK(now().table(core::Kind::Clip).size() == 2);
+    w.player().go(0, false);
     s.remove("magnet");
     t.fitAll();
     QTest::qWait(260);

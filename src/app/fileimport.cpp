@@ -1,4 +1,5 @@
 #include "fileimport.h"
+#include "frames.h"
 #include "controls.h"
 #include "files.h"
 #include "theme.h"
@@ -33,6 +34,7 @@ QString upper(QString s) { if (!s.isEmpty()) s[0] = s[0].toUpper(); return s; }
 }  // namespace
 
 Kind kindOf(const QString &path) {
+    if (QFileInfo(path).isDir()) return Kind::Video;         // папка кадров
     const QString e = QFileInfo(path).suffix().toLower();
     for (const Kind k : {Kind::Video, Kind::Audio, Kind::Image, Kind::Subs, Kind::Project}) if (extensions(k).contains(e)) return k;
     return Kind::Other;
@@ -75,8 +77,10 @@ Probed probe(const QString &path) {
     core::Media &m = r.file.media;
     m.path = core::toUtf8(p);
     std::error_code ec;
-    m.size = std::int64_t(std::filesystem::file_size(p, ec));
-    m.print = core::quickPrint(p);
+    r.file.frames = std::filesystem::is_directory(p, ec);
+    if (r.file.frames && !core::framesIn(p)) { r.fail = media::Fail::NoVideo; r.noFrames = true; return r; }
+    if (const auto there = core::stampOf(p)) m.size = std::int64_t(there->size);
+    m.print = core::printOf(p);
     if (f == media::Fail::NoVideo && !i.audio.empty()) {
         f = media::Fail::None;
         m.type = int(core::MediaType::Audio);
@@ -101,8 +105,9 @@ Probed probe(const QString &path) {
     return r;
 }
 
-QString reason(media::Fail f) {
-    switch (f) {
+QString reason(const Probed &p) {
+    if (p.noFrames) return tx("import.no.frames");
+    switch (p.fail) {
     case media::Fail::NotFound: return tx("import.gone");
     case media::Fail::Busy: return tx("import.busy");
     case media::Fail::NoDecoder: return tx("import.format");

@@ -1,4 +1,5 @@
 #include "lightcopies.h"
+#include "frames.h"
 #include "baker.h"
 #include "download.h"
 #include "files.h"
@@ -28,11 +29,9 @@ int sizeFor(ID3D11Device *device) {
 
 fs::path LightCopies::nameOf(const fs::path &file) {
     std::error_code ec;
-    const auto size = fs::file_size(file, ec);
-    if (ec) return {};
-    const auto time = fs::last_write_time(file, ec);
-    if (ec) return {};
-    return core::quickHash(core::toUtf8(fs::absolute(file, ec)) + " " + std::to_string(size) + " " + std::to_string(time.time_since_epoch().count())) + ".light.mp4";
+    const auto there = core::stampOf(file);
+    if (!there) return {};
+    return core::quickHash(core::toUtf8(fs::absolute(file, ec)) + " " + there->text()) + ".light.mp4";
 }
 
 LightCopies::LightCopies(QObject *parent, Tasks &tasks, player::Stage &stage) : QObject(parent), m_tasks(tasks), m_stage(stage) {

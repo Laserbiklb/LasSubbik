@@ -88,6 +88,7 @@
 <message id="import.busy"><source></source><translation>Файл занят другой программой.</translation></message>
 <message id="import.format"><source></source><translation>Такой формат программа прочитать не может.</translation></message>
 <message id="import.broken"><source></source><translation>Файл повреждён.</translation></message>
+<message id="import.no.frames"><source></source><translation>В папке нет картинок с номерами подряд.</translation></message>
 <message id="import.not.media"><source></source><translation>Это не видео, не звук и не картинка.</translation></message>
 <message id="import.subs"><source></source><translation>Загрузка субтитров ещё не готова</translation></message>
 <message id="media.bad"><source></source><translation>«%1» не читается</translation></message>

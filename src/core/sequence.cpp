@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace core {
 
@@ -327,6 +328,18 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
     const Grid grid(p);
     const std::int64_t frame = grid.time(1);
     auto longEnough = [&](std::int64_t from, std::int64_t length) { return std::max(grid.snap(from + length) - from, frame); };
+    const auto fps = p.settings();
+    const std::int64_t num = fps->fpsNum, den = fps->fpsDen;
+    const auto lasts = [&](const NewFile &f) { return f.frames ? scaled(f.media.duration, f.fpsNum * den, f.fpsDen * num) : f.media.duration; };
+    const auto even = [&](const Id &id, const NewFile &f) {        // одна картинка — один кадр проекта: разница уходит в скорость
+        const std::int64_t a = num * f.fpsDen, b = den * f.fpsNum, g = std::gcd(a, b);
+        if (!f.frames || a == b) return;
+        Clip n = *p.get<Clip>(id);
+        n.speedNum = a / g;
+        n.speedDen = b / g;
+        n.out = f.media.duration;
+        p.put(n);
+    };
     auto media = [&](const NewFile &f) {           // тот же файл второй раз — та же запись
         Id same;
         p.each<Media>([&](const Media &m) { if (!f.media.path.empty() && m.path == f.media.path && m.size == f.media.size && m.print == f.media.print) same = m.id; });
@@ -367,12 +380,13 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
             const auto type = MediaType(f.media.type);
             if (type == MediaType::Cube) continue;
             if (type != MediaType::Audio) at = grid.snap(at);      // одиночный звук — точно туда, куда бросили
-            const std::int64_t length = type == MediaType::Audio ? std::max<std::int64_t>(f.media.duration, 1) : longEnough(at, type == MediaType::Image ? 5 * kFlicks : f.media.duration);
+            const std::int64_t length = type == MediaType::Audio ? std::max<std::int64_t>(f.media.duration, 1) : longEnough(at, type == MediaType::Image ? 5 * kFlicks : lasts(f));
             const Id m = media(f), link = type == MediaType::Video && f.sound ? Id::make() : Id{};
             const TrackType kind = type == MediaType::Video ? TrackType::Video : type == MediaType::Audio ? TrackType::Audio : TrackType::Image;
             const Id c = put(on(kind, at, at + length), m, at, length, link, type == MediaType::Audio);
             if (link) put(on(TrackType::Audio, at, at + length), m, at, length, link, true);
             if (type == MediaType::Image) half(c, f);
+            even(c, f);
             r.clips.push_back(c);
             at += length;
         }
@@ -390,9 +404,10 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
         std::int64_t start = 0;
         p.each<Clip>([&](const Clip &c) { if (c.track == track) start = std::max(start, c.start + c.length); });
         start = grid.snap(start);
-        const std::int64_t length = longEnough(start, f.media.duration);
+        const std::int64_t length = longEnough(start, lasts(f));
         const Id m = media(f), link = f.sound ? Id::make() : Id{};
         r.clips.push_back(put(track, m, start, length, link));
+        even(r.clips.back(), f);
         if (f.sound) put(place(p, TrackType::Audio, names.audio, start, start + length), m, start, length, link, true);
     }
     std::int64_t videoEnd = 0;

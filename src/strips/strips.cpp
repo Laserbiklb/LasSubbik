@@ -1,4 +1,5 @@
 #include "strips.h"
+#include "frames.h"
 #include "baker.h"
 #include "compose.h"
 #include "engine.h"
@@ -22,11 +23,8 @@ constexpr int kReaders = 4;                                // открытых �
 constexpr double kRest = 3000;                             // без дела видеофайлы закрываются, мс
 
 std::string stampOf(const std::string &path) {
-    std::error_code ec;
-    const fs::path p = core::fromUtf8(path);
-    const auto size = fs::file_size(p, ec);
-    const auto time = ec ? fs::file_time_type{} : fs::last_write_time(p, ec);
-    return ec ? std::string() : std::to_string(size) + " " + std::to_string(time.time_since_epoch().count());
+    const auto there = core::stampOf(core::fromUtf8(path));
+    return there ? there->text() : std::string();
 }
 
 // JPEG средствами Windows: миниатюра занимает около 8 КБ
