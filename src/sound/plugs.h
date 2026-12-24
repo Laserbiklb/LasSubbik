@@ -19,6 +19,7 @@ class Plugs {
 public:
     explicit Plugs(bool offline = false);
     ~Plugs();
+    bool offline() const { return m_offline; }
     static constexpr int kMost = 32;                   // столько клиповых плагинов держится сразу: ближайшие к месту просмотра
     // Где искать плагин, которого нет на прежнем месте: по номеру. Пусто — не нашёлся
     static void setFinder(std::function<std::string(const std::string &cid)> f);

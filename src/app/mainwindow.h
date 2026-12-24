@@ -166,6 +166,8 @@ private:
     void projectChanged();
     std::uint64_t storeLimit() const;
     void placeStore();
+    void placeData();
+    std::pair<core::Id, std::filesystem::path> m_dataOf;   // чья папка данных сейчас у звука
     std::filesystem::path m_storeAt;              // где сейчас кэш просмотра
     void setEditing(bool on);
     void showStart();

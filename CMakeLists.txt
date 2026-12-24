@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -68,6 +68,11 @@ add_executable(effect_tests tests/effect_tests.cpp)
 target_link_libraries(effect_tests PRIVATE las_core)
 las_options(effect_tests)
 add_test(NAME effect COMMAND effect_tests)
+# Разовые эффекты: каждый — с формулами плана, счёт с любого места
+add_executable(edit_tests tests/edit_tests.cpp)
+target_link_libraries(edit_tests PRIVATE las_core)
+las_options(edit_tests)
+add_test(NAME edit COMMAND edit_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)
@@ -98,7 +103,7 @@ endif()
 # Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
 add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
     src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/anim.cpp src/core/effect.cpp src/core/soundfx.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+    src/core/anim.cpp src/core/effect.cpp src/core/soundfx.cpp src/core/edits.cpp src/core/sequence.cpp src/core/join.cpp src/core/frameindex.cpp src/core/level.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -168,7 +173,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -203,6 +208,11 @@ add_executable(fx_tests tests/fx_tests.cpp)
 target_link_libraries(fx_tests PRIVATE las_sound)
 las_options(fx_tests)
 add_test(NAME fx COMMAND fx_tests)
+# Разовые эффекты в файлах: готовый звук, досчёт в фоне, просмотр и готовое видео
+add_executable(bake_tests tests/bake_tests.cpp)
+target_link_libraries(bake_tests PRIVATE las_sound)
+las_options(bake_tests)
+add_test(NAME bake COMMAND bake_tests)
 add_executable(sound_tests tests/sound_tests.cpp)
 target_link_libraries(sound_tests PRIVATE las_media)
 target_compile_definitions(sound_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")

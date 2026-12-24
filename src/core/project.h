@@ -2,6 +2,7 @@
 // Данные проекта. Проект — неизменяемая версия: копия стоит как копия нескольких указателей,
 // поэтому просмотр, рендер и сохранение берут себе версию и читают её без замков.
 #include "anim.h"
+#include "edits.h"
 #include "effect.h"
 #include "json.h"
 #include "level.h"
@@ -42,6 +43,7 @@ public:
     void operator()(const char *name, std::vector<Effect> &v);
     void operator()(const char *name, Levels &v);
     void operator()(const char *name, SoundChain &v);
+    void operator()(const char *name, Edits &v);
 
 private:
     Json *m_out = nullptr;
@@ -113,6 +115,7 @@ struct Clip : Object {
     std::int64_t fadeIn = 0, fadeOut = 0;     // вход и выход
     Fade fadeInShape = Fade::Smooth, fadeOutShape = Fade::Smooth;
     Channels channels = Channels::Both;
+    Edits edits;                              // разовые эффекты, по порядку
     int stream = 0;                           // «В файле»: какая по счёту звуковая дорожка файла, с 1; 0 — главная
     bool off = false;                         // «Выключить клип»
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt

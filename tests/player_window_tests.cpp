@@ -566,6 +566,57 @@ static void plugins(MainWindow &w, const QString &dir) {
     CHECK(until([&] { return !all.info(track, 1); }));
 }
 
+// Разовый эффект: готовый звук лежит у проекта, переезжает при сохранении, лишнее убирается
+static void edits(MainWindow &w, const QString &dir) {
+    namespace fs = std::filesystem;
+    Workspace &all = w.workspace();
+    core::Id id;
+    all.project().each<core::Clip>([&](const core::Clip &c) { if (const auto t = all.project().get<core::Track>(c.track); t && t->type == 1) id = c.id; });
+    const auto clip = [&] { return *all.project().get<core::Clip>(id); };
+    const auto media = [&] { return *all.project().get<core::Media>(clip().media); };
+    const auto files = [&] { int n = 0; std::error_code ec; for (fs::directory_iterator it(all.session().dataFolder() / "audio" / "edits", ec), end; !ec && it != end; ++it) ++n; return n; };
+    const auto apply = [&](core::SoundEdit t) {
+        const core::Clip c = clip();
+        const auto r = sound::makeEdit(media(), c, core::newEdit(c, t), *w.player().edits());
+        CHECK(r.result == sound::EditMade::Result::Done);
+        core::Project p = all.project();
+        p.put(*core::withEdit(c, c, r.step));
+        all.edit(p, "Эффект");
+    };
+    const auto ready = [&] { return w.player().edits()->state(clip(), media()) == sound::EditStore::State::Ready; };
+    CHECK(clip().edits.empty() && files() == 0);
+    apply(core::SoundEdit::Normalize);
+    CHECK(files() == 1 && ready());
+    apply(core::SoundEdit::FadeOut);
+    CHECK(files() == 2 && ready());
+    // Сохранили: папка данных теперь рядом с проектом, прежней нет, звук на месте
+    const fs::path before = all.session().dataFolder();
+    all.pickSave = [&](const QString &) { return dir + "/ролик.lsub"; };
+    bool saved = false;
+    all.save([&] { saved = true; });
+    CHECK(until([&] { return saved; }) && fs::exists((dir + "/ролик.lsub").toStdWString()) && all.session().dataFolder() != before && files() == 2);
+    CHECK(!fs::exists(before / "audio" / "edits"));
+    CHECK(until([&] { return ready(); }));
+    // Отменили и стёрли папку — звук досчитывается сам и ложится в новую
+    w.commands().trigger("undo");
+    CHECK(clip().edits.size() == 1);
+    std::error_code ec;
+    fs::remove_all(all.session().dataFolder() / "audio", ec);
+    w.player().setEdits({}, {});
+    w.player().setEdits(all.session().dataFolder() / "audio" / "edits", {});
+    CHECK(until([&] { return files() == 1 && ready(); }));
+    // Шагов больше нет ни в проекте, ни в истории — при сохранении файл уходит
+    w.commands().trigger("undo");
+    core::Clip c = clip();
+    c.volume = .5;
+    core::Project p = all.project();
+    p.put(c);
+    all.edit(p, "Громкость клипа");
+    saved = false;
+    all.save([&] { saved = true; });
+    CHECK(until([&] { return saved; }) && until([&] { return files() == 0; }));
+}
+
 int playerPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -598,6 +649,7 @@ int playerPart(int argc, char **argv) {
         storing(w, dir);
         light(w);
         plugins(w, dir);
+        edits(w, dir);
         w.hide();
     }
     missing(engine, dir);

@@ -11,19 +11,21 @@ namespace sound {
 struct Mixer::Source {
     std::shared_ptr<const core::Clip> clip;
     std::shared_ptr<const core::Media> media;
-    int stream = 0;
-    bool center = false;
+    core::Clip took;                           // каким был клип, когда файл открывали: важны дорожка, каналы, разовые эффекты
     std::int64_t first = 0;                    // с какого отсчёта файла понадобится
     std::mutex lock;                           // открывает один поток, читает другой
-    media::Sound file;
+    ClipFile file;
     bool tried = false, good = false;
     ClipSound sound;                           // только для потока сведения
     Chain chain;
     std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 
-    void take(const core::Clip &c) { stream = c.stream; center = c.channels == core::Channels::Center; }
-    bool fits(const core::Clip &c, const core::Media &m) const { return m.path == media->path && stream == c.stream && center == (c.channels == core::Channels::Center); }
-    bool sameFile(const Source &o) const { return media->path == o.media->path && stream == o.stream && center == o.center; }
+    static bool alike(const core::Clip &a, const core::Clip &b) {
+        return a.edits == b.edits && a.stream == b.stream && (!a.edits.empty() || (a.channels == core::Channels::Center) == (b.channels == core::Channels::Center));
+    }
+    // Вытянутому краю после разового эффекта готового звука может не хватить: ищем снова
+    bool fits(const core::Clip &c, const core::Media &m) const { return m.path == media->path && alike(took, c) && (c.edits.empty() || (c.in == took.in && core::pieceEnd(c) == core::pieceEnd(took))); }
+    bool sameFile(const Source &o) const { return media->path == o.media->path && alike(took, o.took); }
 };
 
 Mixer::Mixer(bool film, std::shared_ptr<Plugs> plugs) : m_film(film), m_plugs(plugs ? std::move(plugs) : std::make_shared<Plugs>()), m_opener([this](std::stop_token s) { opener(s); }) {}
@@ -41,6 +43,10 @@ void Mixer::setProject(core::Project p) {
         const auto m = c ? m_project.get<core::Media>(c->media) : nullptr;
         return !m || !x.second->fits(*c, *m);
     });
+    for (auto &x : m_open) if (!x.second->took.edits.empty()) {
+        std::lock_guard g(x.second->lock);
+        if (x.second->tried && x.second->file.refresh()) x.second->sound = ClipSound();    // запомненное — из прежнего звука
+    }
     std::erase_if(m_chains, [&](const auto &x) { return core::chainOf(m_project, x.first).empty(); });
     m_lanes.clear();
     std::map<core::Id, std::size_t> places;
@@ -58,7 +64,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
     if (!s) {
         s = std::make_shared<Source>();
         s->media = l.media;
-        s->take(*l.clip);
+        s->took = *l.clip;
         s->chain.seats = [this, owner = l.clip->id](int id) { return m_plugs->seat(owner, id); };
         s->first = l.at / kSample - (l.clip->reversed ? kRate : 0);
         m_count = int(m_open.size());
@@ -68,7 +74,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
 }
 
 void Mixer::open(Source &s) {
-    s.good = s.file.open(core::fromUtf8(s.media->path), s.stream, s.center) == media::Fail::None;
+    s.good = s.file.open(*s.media, s.took, edits, m_film || m_plugs->offline());
     float warm[2 * kBlock];
     if (s.good) s.file.read(s.first, warm, kBlock);    // место найдено заранее
     s.tried = true;
@@ -139,12 +145,7 @@ void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int coun
         for (auto &x : m_open) if (x.second.get() != &s && x.second->done == p.start && s.sameFile(*x.second) && s.sound.follow(x.second->sound, c)) break;
     s.sound.play([&](std::int64_t place, float *to, int k) { s.file.read(place, to, k); }, c, begin, o, n);
     s.done = p.start + end;
-    switch (c.channels) {
-    case core::Channels::Left: for (int i = 0; i < n; ++i) o[i * 2 + 1] = o[i * 2]; break;
-    case core::Channels::Right: for (int i = 0; i < n; ++i) o[i * 2] = o[i * 2 + 1]; break;
-    case core::Channels::Mono: for (int i = 0; i < n; ++i) o[i * 2] = o[i * 2 + 1] = (o[i * 2] + o[i * 2 + 1]) / 2; break;
-    case core::Channels::Both: case core::Channels::Center: break;     // центр уже выбран при чтении файла
-    }
+    core::takeChannels(c.channels, o, n);
 }
 
 void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {

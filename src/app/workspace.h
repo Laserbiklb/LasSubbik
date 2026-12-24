@@ -59,6 +59,7 @@ public:
     std::function<void(const QJsonObject &)> placeBack;
 
 signals:
+    void saved();
     void changed();                           // проект, его имя или «сохранено»
     void startChanged();
 

@@ -68,6 +68,7 @@ void Fields::operator()(const char *n, std::vector<Effect> &v) { if (m_out) { if
 
 void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty()) m_out->set(n, levelsJson(v)); } else v = parseLevels((*m_in)[n]); }
 void Fields::operator()(const char *n, SoundChain &v) { if (m_out) { if (!v.empty()) m_out->set(n, chainJson(v)); } else v = parseChain((*m_in)[n]); }
+void Fields::operator()(const char *n, Edits &v) { if (m_out) { if (!v.empty()) m_out->set(n, editsJson(v)); } else v = parseEdits((*m_in)[n]); }
 
 namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
@@ -115,7 +116,7 @@ void Clip::fields(Fields &f) {
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
     f("effects", effects); f("joinTo", joinTo);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels);
-    f("sounds", sounds); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
+    f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));

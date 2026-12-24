@@ -148,6 +148,7 @@ void Workspace::write(const QString &path, std::function<void()> then) {
             remember();
             if (m_restored) m_messages.close(std::exchange(m_restored, 0));  // «Сохраните его» — уже сохранён
             emit changed();
+            emit saved();
             if (!path.isEmpty()) cloudWarning();
             if (then) then();
             return;

@@ -942,6 +942,9 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_start->onRestore = [this](int i) { m_workspace->restore(i); };
     m_start->onDiscard = [this](int i) { m_workspace->discard(i); };
     connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
+    connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
+        report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state()] { store->sweep(core::editsIn(state)); }, [] {});
+    });
     connect(m_workspace, &Workspace::startChanged, this, [this] {
         if (m_workspace->hasProject()) return;
         setEditing(false);
@@ -1052,8 +1055,19 @@ void MainWindow::placeStore() {
     m_lights->setPlace(mine, make);
 }
 
+// Тяжёлое, что едет вместе с проектом. Проект сохранили в другое место — папка другая
+void MainWindow::placeData() {
+    core::Session &s = m_workspace->session();
+    const std::pair now{m_workspace->hasProject() ? s.id() : core::Id{}, s.file()};
+    if (now == m_dataOf) return;
+    m_dataOf = now;
+    const core::fs::path folder = now.first ? s.dataFolder() : core::fs::path();
+    m_player->setEdits(folder.empty() ? folder : folder / "audio" / "edits", [folder, now] { if (!now.second.empty()) core::markDataFolder(folder, now.first); });
+}
+
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
+    placeData();
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;
         m_library->projectOpened(id, w.session().file().empty() ? std::string() : w.session().name());

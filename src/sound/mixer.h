@@ -3,6 +3,7 @@
 // (эффекты, громкость). Один поток.
 #include "chain.h"
 #include "clipsound.h"
+#include "edits.h"
 #include "sequence.h"
 #include <atomic>
 #include <condition_variable>
@@ -39,6 +40,7 @@ public:
     void forget();                                                     // пуск или переход: плагинам — с чистого листа
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
     std::function<void(const core::Id &media)> onBad;
+    std::shared_ptr<const EditStore> edits;                            // готовый звук после разовых эффектов; задать до первого проекта
 
 private:
     struct Source;
