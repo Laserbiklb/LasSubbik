@@ -10,9 +10,10 @@
 // Свои наборы: общие для всех проектов, лежат в настройках программы
 namespace fxsets {
 QStringList names(const Settings &s, core::SoundFx t);
+QStringList names(const Settings &s, const core::SoundEffect &e);            // и у плагина
 bool use(const Settings &s, core::SoundEffect &e, const QString &name);      // ложь — такого нет
 void save(Settings &s, const core::SoundEffect &e, const QString &name);
-void drop(Settings &s, core::SoundFx t, const QString &name);
+void drop(Settings &s, const core::SoundEffect &e, const QString &name);
 QString nameOf(const Settings &s, const core::SoundEffect &e);               // какой набор сейчас; пусто — «Свои настройки»
 QStringList usual(core::SoundFx t);                                          // встроенные, по порядку core::SoundSet
 bool useUsual(core::SoundEffect &e, const QString &name);
@@ -50,6 +51,9 @@ public:
     void update(const core::SoundEffect &e);                                 // отмена и правки со стороны
     void squeeze(double db) { m_most = qMax(m_most, db); }                   // «Сжатие сейчас»
     void setLearning(bool on);
+    void setDelay(double ms);                                                // плагин: «задержка 5 мс»; меньше нуля — ещё загружается
+    QPoint under() const;                                                    // куда поставить окно плагина: точки экрана, настоящие
+    std::function<void()> onMoved, onClosed;
     bool learning() const { return m_learning; }
     const core::SoundEffect &effect() const { return m_e; }
     // Для проверок
@@ -67,6 +71,7 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
     void resizeEvent(QResizeEvent *) override { arrange(); }
+    void moveEvent(QMoveEvent *) override { if (onMoved) onMoved(); }
 
 private:
     class Graph;
@@ -93,6 +98,7 @@ private:
     ProgressBar *m_bar = nullptr;
     double m_most = 0;
     QTimer m_tick;
+    Label *m_delay = nullptr;                                                // плагин
     Label *m_step[2]{}, *m_state = nullptr;                                  // шумодав
     Button *m_learn = nullptr;
     bool m_learning = false, m_wasPlaying = false;

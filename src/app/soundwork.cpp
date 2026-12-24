@@ -36,6 +36,7 @@ void MainWindow::makeSound() {
         if (!f.isEmpty()) m_settings.set(QStringLiteral("musicFolder"), QFileInfo(f[0]).path());
         return f;
     };
+    makePlugs();
     m_sound->onMusic = [this] { if (const QStringList f = pickMusic(); !f.isEmpty()) importFiles(f); };
     m_sound->onStreams = [this](const core::Media &m) {
         struct Got { QStringList names; int channels = 0; };
@@ -58,6 +59,7 @@ void MainWindow::makeSound() {
         } else if (m_pick.what == core::SoundPick::Clips) m_pick = {core::SoundPick::Track, {}, m_soundTrack};
         showSound();
     };
+    m_timeline->onOne = [this](const core::Id &clip, core::SoundEdit type, bool part) { openOne(clip, type, part); };
     m_timeline->heads()->onTouch = [this](const core::Id &id) {
         const auto t = m_workspace->project().get<core::Track>(id);
         if (!t || t->type != int(core::TrackType::Audio)) return;

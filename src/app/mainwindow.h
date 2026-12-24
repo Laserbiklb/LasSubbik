@@ -12,6 +12,7 @@
 #include "lightcopies.h"
 #include "loudfit.h"
 #include "notify.h"
+#include "onewindow.h"
 #include "catalog.h"
 #include "player.h"
 #include "reportwindow.h"
@@ -121,6 +122,7 @@ public:
     bool importing() const { return m_importing > 0; }
     LoudFit &loudFit() { return *m_fit; }
     SoundTab &sound() { return *m_sound; }
+    OneWindow *oneWindow() const { return m_one; }
     FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
     std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
     // «Собрать проект», архив с проектом, пропавшие файлы
@@ -227,11 +229,22 @@ private:
     void showSound();
     void fitClips(const std::vector<core::Id> &clips);
     void measureFilm();
+    // Разовые эффекты
+    QPointer<OneWindow> m_one;
+    OneListen *m_listen = nullptr;
+    void openOne(const core::Id &clip, core::SoundEdit type, bool part);
+    void applyOne(const core::Clip &was, const core::Media &media, const core::EditStep &step);
+    void sayOne(sound::EditMade::Result r, core::SoundEdit type);
     // Окна эффектов: по одному на эффект
     std::map<std::pair<core::Id, int>, QPointer<FxWindow>> m_fx;
     void openFx(const core::Id &owner, int id);
     void showFx();                            // проект изменился: новые числа, пропавшие эффекты закрываются
     void learnNoise(const core::Id &owner, int id, bool on);
+    // Плагины VST3
+    void makePlugs();
+    QList<MenuItem> pluginMenu(const std::function<void(const core::PluginUse &)> &add);
+    void placePlug(const core::Id &owner, int id, bool move);      // окно плагина — под нашей полоской
+    double m_lateSaid = -1e9;
     std::int64_t m_noiseFrom = -1;            // с какого места запоминается шум
     int m_fxTurn = 0;
     double m_fxTurned = 0;

@@ -37,6 +37,7 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
             if (e.what.kind == K::Changed) emit plugTurned(e.owner, e.id, e.what.use);
             else if (e.what.kind == K::State) emit plugState(e.owner, e.id, e.state, QString::fromStdString(e.why));
             else if (e.what.kind == K::Late) emit plugLate(e.owner, e.id);
+            else if (e.what.kind == K::Closed) emit plugClosed(e.owner, e.id, e.what.byHand);
         }, Qt::QueuedConnection);
     };
     auto s = std::get<engine::PreviewScene>(view->scene());

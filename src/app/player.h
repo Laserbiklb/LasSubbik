@@ -89,6 +89,7 @@ signals:
     void memoryHeavy(const core::Id &media);           // и этого мало: помогла бы лёгкая копия
     void plugTurned(const core::Id &owner, int id, const std::shared_ptr<const core::PluginUse> &use);   // покрутили ручку в окне плагина
     void plugState(const core::Id &owner, int id, sound::PlugState state, const QString &why);
+    void plugClosed(const core::Id &owner, int id, bool byHand);
     void plugLate(const core::Id &owner, int id);      // кусок звука прошёл мимо плагина
     void heavyFile(const core::Id &media);             // не успевает читаться, помогла бы лёгкая копия
 

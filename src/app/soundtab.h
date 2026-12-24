@@ -2,6 +2,7 @@
 // Вкладка «Звук»: слева дорожки и общий выход, справа — настройки выбранного. Листы TabSound, TabSoundClip, AllSound, StSoundEmpty.
 #include "controls.h"
 #include "meter.h"
+#include "popup.h"
 #include "settings.h"
 #include "soundpick.h"
 #include "tabs.h"
@@ -71,6 +72,12 @@ public:
     std::function<bool()> refuse;
     std::function<void()> onMusic, onMeasure;
     std::function<void(const std::vector<core::Id> &clips)> onFit;                       // «Громкость −14»
+    // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
+    std::function<QList<MenuItem>(std::function<void(const core::PluginUse &)> add)> pluginMenu;
+    std::function<void()> onSearchPlugins;
+    std::function<QString(const core::Id &owner, int id)> plugTrouble;                   // пусто — работает
+    std::function<void(const core::Id &owner, int id)> onRetry;
+    void plugsChanged() { buildRight(); }
     std::function<void(const core::Id &owner, int id)> onOpenFx;                         // окно эффекта
     std::function<void(const core::Media &)> onStreams;        // узнать, что внутри файла
     std::function<void(const QString &title, const QString &text)> say;

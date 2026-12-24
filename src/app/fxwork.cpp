@@ -2,13 +2,14 @@
 #include "fit.h"
 #include "mainwindow.h"
 #include <QFileInfo>
+#include <QJsonArray>
 
 void MainWindow::openFx(const core::Id &owner, int id) {
     if (FxWindow *w = fxWindow(owner, id)) { w->raise(); w->activateWindow(); return; }
     const core::Project &p = m_workspace->project();
     core::SoundChain chain = core::chainOf(p, owner);
     const core::SoundEffect *e = core::soundOf(chain, id);
-    if (!e || e->type == core::SoundFx::Plugin) return;
+    if (!e) return;
     QString place = tx("fx.at.output");
     if (const auto t = p.get<core::Track>(owner)) place = tx("fx.at.track").arg(QString::fromStdString(t->name));
     else if (const auto c = p.get<core::Clip>(owner)) if (const auto m = p.get<core::Media>(c->media)) place = tx("fx.at.clip").arg(QFileInfo(QString::fromStdString(m->path)).fileName());
@@ -33,6 +34,107 @@ void MainWindow::openFx(const core::Id &owner, int id) {
     auto *w = new FxWindow(this, *e, place, std::move(l));
     m_fx[{owner, id}] = w;
     w->open();
+    if (e->type != core::SoundFx::Plugin) return;
+    w->onMoved = [this, owner, id] { placePlug(owner, id, true); };
+    w->onClosed = [this, owner, id] { m_player->transport().mixer().plugs().hide(owner, id); };
+    placePlug(owner, id, false);
+}
+
+void MainWindow::placePlug(const core::Id &owner, int id, bool move) {
+    FxWindow *w = fxWindow(owner, id);
+    sound::Plugs &plugs = m_player->transport().mixer().plugs();
+    const auto info = plugs.info(owner, id);
+    if (!w || !info || info->state != sound::PlugState::Ready) return;         // загрузится — придёт plugState
+    w->setDelay(info->delay / 48.);
+    const QPoint at = w->under();
+    core::Json place{core::Json::Object()};
+    place.set("x", at.x());
+    place.set("y", at.y());
+    if (move) place.set("move", true);
+    plugs.show(owner, id, w->effect().plugin->name, place);
+}
+
+void MainWindow::makePlugs() {
+    using P = sound::PlugState;
+    sound::Plugs &plugs = m_player->transport().mixer().plugs();
+    const auto words = [](P s) { return s == P::Missing ? tx("plug.missing") : s == P::Failed ? tx("plug.failed") : s == P::Crashed ? tx("plug.crashed") : s == P::Slow ? tx("plug.slow") : s == P::Hung ? tx("plug.hung") : QString(); };
+    m_sound->plugTrouble = [&plugs, words](const core::Id &owner, int id) { const auto i = plugs.info(owner, id); return i ? words(i->state) : QString(); };
+    m_sound->onRetry = [&plugs](const core::Id &owner, int id) { plugs.retry(owner, id); };
+    m_sound->pluginMenu = [this](const std::function<void(const core::PluginUse &)> &add) { return pluginMenu(add); };
+    m_sound->onSearchPlugins = [this] { m_plugins->search(); };
+    const auto nameOf = [this](const core::Id &owner, int id) {
+        core::SoundChain c = core::chainOf(m_workspace->project(), owner);
+        const core::SoundEffect *e = core::soundOf(c, id);
+        return e && e->plugin ? QString::fromStdString(e->plugin->name) : QString();
+    };
+    connect(m_player, &Player::plugState, this, [this, nameOf](const core::Id &owner, int id, P s, const QString &) {
+        if (s == P::Ready) placePlug(owner, id, false);
+        else if (FxWindow *w = fxWindow(owner, id)) w->setDelay(-1);
+        if (const QString name = nameOf(owner, id); !name.isEmpty()) {
+            if (s == P::Crashed || s == P::Hung) m_messages->show(core::MessageKind::Error, tx("plug.crashed.title").arg(name), tx("plug.crashed.text"));
+            else if (s == P::Slow) m_messages->show(core::MessageKind::Info, tx("plug.slow.title").arg(name), tx("plug.slow.text"));
+        }
+        m_sound->plugsChanged();
+    });
+    connect(m_player, &Player::plugLate, this, [this, nameOf](const core::Id &owner, int id) {
+        const double now = engine::nowMs();
+        if (now - m_lateSaid < 10000) return;
+        m_lateSaid = now;
+        m_messages->show(core::MessageKind::Info, tx("plug.late").arg(nameOf(owner, id)), tx("plug.late.text"));
+    });
+    connect(m_player, &Player::plugClosed, this, [this](const core::Id &owner, int id, bool byHand) { if (FxWindow *w = fxWindow(owner, id); w && byHand) w->close(); });
+    connect(m_plugins, &PluginCatalog::finished, this, [this] { m_hint->flash(tx("plug.found").arg(m_plugins->list().effects().size())); });
+}
+
+QList<MenuItem> MainWindow::pluginMenu(const std::function<void(const core::PluginUse &)> &add) {
+    if (!m_plugins->known() && !m_plugins->searching()) m_plugins->search();       // первый раз — сам
+    QList<MenuItem> l;
+    const auto gray = [&](const QString &text, const QString &hint = {}) { MenuItem m; m.text = text; m.enabled = false; m.hint = hint; l << m; };
+    const auto item = [this, add](const core::PluginFound &f) {
+        MenuItem m;
+        m.text = QString::fromStdString(f.effect->name);
+        m.run = [this, add, use = core::PluginUse{f.effect->cid, f.file->path, f.effect->name, f.effect->vendor, {}, {}}] {
+            QJsonArray recent = m_settings.value(QStringLiteral("plugRecent")).toArray();
+            const QString cid = QString::fromStdString(use.cid);
+            for (qsizetype i = recent.size(); i-- > 0;) if (recent[i].toString() == cid) recent.removeAt(i);
+            recent.prepend(cid);
+            while (recent.size() > 8) recent.removeLast();
+            m_settings.set(QStringLiteral("plugRecent"), recent);
+            add(use);
+        };
+        return m;
+    };
+    const auto all = m_plugins->list().effects();
+    if (m_plugins->searching()) gray(tx("plug.searching").arg(m_plugins->done()).arg(m_plugins->total()));
+    else if (all.empty()) gray(tx("plug.none"));
+    QList<MenuItem> recent;
+    for (const QJsonValue &v : m_settings.value(QStringLiteral("plugRecent")).toArray()) for (const auto &f : all) if (f.effect->cid == v.toString().toStdString()) recent << item(f);
+    if (!recent.isEmpty()) { gray(tx("plug.recent")); l << recent << MenuItem::separator(); }
+    // Список уже по производителям и именам
+    for (std::size_t i = 0; i < all.size();) {
+        const std::string vendor = all[i].effect->vendor;
+        QList<MenuItem> sub;
+        for (; i < all.size() && all[i].effect->vendor == vendor; ++i) sub << item(all[i]);
+        MenuItem m;
+        m.text = vendor.empty() ? tx("plug.novendor") : QString::fromStdString(vendor);
+        m.sub = [sub] { return sub; };
+        l << m;
+    }
+    if (const auto bad = m_plugins->list().failed(); !bad.empty()) {
+        QList<MenuItem> sub;
+        for (const core::PluginFile *f : bad) {
+            MenuItem m;
+            m.text = QFileInfo(QString::fromStdString(f->path)).fileName();
+            m.right = tx(f->why == "crash" ? "plug.why.crash" : f->why == "time" ? "plug.why.time" : f->why == "bits" ? "plug.why.bits" : "plug.why.module");
+            m.enabled = false;
+            sub << m;
+        }
+        MenuItem m;
+        m.text = tx("plug.bad");
+        m.sub = [sub] { return sub; };
+        l << MenuItem::separator() << m;
+    }
+    return l;
 }
 
 void MainWindow::showFx() {

@@ -8,6 +8,7 @@
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <cmath>
+#include <windows.h>
 
 using namespace theme;
 
@@ -18,49 +19,70 @@ QString keyOf(core::SoundFx t) { return QString::fromLatin1(core::soundFxKind(t)
 Button *plain(const QString &t, QWidget *p) { auto *b = new Button(Button::Normal, t, {}, p); b->setFill(QColor(0x3d, 0x3d, 0x3d)); b->setPadding(11, 11); return b; }
 const char *about(core::SoundFx t) { static const char *const all[] = {"fx.about.equalizer", "fx.about.compressor", "fx.about.denoise", "fx.about.deess", "fx.about.gain", "fx.about.limiter", "fx.about.plugin"}; return all[int(t)]; }
 const char *fxName(core::SoundFx t) { static const char *const all[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.plugin"}; return all[int(t)]; }
-int wideOf(core::SoundFx t) { return t == core::SoundFx::Equalizer || t == core::SoundFx::Compressor ? 620 : t == core::SoundFx::Denoise ? 480 : 420; }
+int wideOf(core::SoundFx t) { return t == core::SoundFx::Equalizer || t == core::SoundFx::Compressor ? 620 : t == core::SoundFx::Denoise ? 480 : t == core::SoundFx::Plugin ? 520 : 420; }
 }  // namespace
 
 // ---------------------------------------------------------------- наборы
 
 namespace fxsets {
+// У плагина набор — его собственные данные, отдельно для каждого плагина
+static QString plugKey(const core::SoundEffect &e) { return QStringLiteral("vst3:") + QString::fromStdString(e.plugin ? e.plugin->cid : std::string()); }
+static QString keyFor(const core::SoundEffect &e) { return e.type == core::SoundFx::Plugin ? plugKey(e) : keyOf(e.type); }
+QStringList names(const Settings &s, const core::SoundEffect &e) { return s.value(QStringLiteral("soundSets")).toObject()[keyFor(e)].toObject().keys(); }
 QStringList names(const Settings &s, core::SoundFx t) { return s.value(QStringLiteral("soundSets")).toObject()[keyOf(t)].toObject().keys(); }
 bool use(const Settings &s, core::SoundEffect &e, const QString &name) {
-    const QJsonValue v = s.value(QStringLiteral("soundSets")).toObject()[keyOf(e.type)].toObject()[name];
+    const QJsonValue v = s.value(QStringLiteral("soundSets")).toObject()[keyFor(e)].toObject()[name];
     if (!v.isObject()) return false;
+    if (e.plugin) {
+        auto n = std::make_shared<core::PluginUse>(*e.plugin);
+        n->state = QByteArray::fromBase64(v["state"].toString().toLatin1()).toStdString();
+        n->view = QByteArray::fromBase64(v["view"].toString().toLatin1()).toStdString();
+        e.plugin = n;
+        return true;
+    }
     const auto &k = core::soundFxKind(e.type).settings;
     for (std::size_t i = 0; i < k.size(); ++i) core::setSound(e, int(i), v[QLatin1String(k[i].name)].toDouble(k[i].usual));
     return true;
 }
 void save(Settings &s, const core::SoundEffect &e, const QString &name) {
-    QJsonObject all = s.value(QStringLiteral("soundSets")).toObject(), mine = all[keyOf(e.type)].toObject(), v;
+    QJsonObject all = s.value(QStringLiteral("soundSets")).toObject(), mine = all[keyFor(e)].toObject(), v;
+    if (e.plugin) { v["state"] = QString::fromLatin1(QByteArray::fromStdString(e.plugin->state).toBase64()); v["view"] = QString::fromLatin1(QByteArray::fromStdString(e.plugin->view).toBase64()); }
     const auto &k = core::soundFxKind(e.type).settings;
     for (std::size_t i = 0; i < k.size(); ++i) v[QLatin1String(k[i].name)] = e.v[i];
     mine[name] = v;
-    all[keyOf(e.type)] = mine;
+    all[keyFor(e)] = mine;
     s.set(QStringLiteral("soundSets"), all);
 }
-void drop(Settings &s, core::SoundFx t, const QString &name) {
-    QJsonObject all = s.value(QStringLiteral("soundSets")).toObject(), mine = all[keyOf(t)].toObject();
+void drop(Settings &s, const core::SoundEffect &e, const QString &name) {
+    QJsonObject all = s.value(QStringLiteral("soundSets")).toObject(), mine = all[keyFor(e)].toObject();
     mine.remove(name);
-    all[keyOf(t)] = mine;
+    all[keyFor(e)] = mine;
     s.set(QStringLiteral("soundSets"), all);
 }
 QStringList usual(core::SoundFx t) {
     QStringList l;
+    if (t == core::SoundFx::Plugin) return {tx("fxset.usual")};
     const char *const words[] = {"fxset.usual", "fxset.voice", t == core::SoundFx::Equalizer ? "fxset.room" : "fxset.quiet"};
     for (int i = 0; i < 3; ++i) { core::SoundEffect e = core::usualSound(t); if (core::useSet(e, core::SoundSet(i))) l << tx(words[i]); }
     return l;
 }
 bool useUsual(core::SoundEffect &e, const QString &name) {
+    if (e.plugin) {
+        if (name != tx("fxset.usual")) return false;
+        auto n = std::make_shared<core::PluginUse>(*e.plugin);
+        n->state.clear();
+        n->view.clear();
+        e.plugin = n;
+        return true;
+    }
     const char *const words[] = {"fxset.usual", "fxset.voice", e.type == core::SoundFx::Equalizer ? "fxset.room" : "fxset.quiet"};
     for (int i = 0; i < 3; ++i) if (name == tx(words[i])) return core::useSet(e, core::SoundSet(i));
     return false;
 }
 QString nameOf(const Settings &s, const core::SoundEffect &e) {
-    const auto same = [&](core::SoundEffect n) { const auto &k = core::soundFxKind(e.type).settings; for (std::size_t i = 0; i < k.size(); ++i) if (std::abs(n.v[i] - e.v[i]) > 1e-9) return false; return true; };
+    const auto same = [&](core::SoundEffect n) { if (e.plugin) return n.plugin->state == e.plugin->state; const auto &k = core::soundFxKind(e.type).settings; for (std::size_t i = 0; i < k.size(); ++i) if (std::abs(n.v[i] - e.v[i]) > 1e-9) return false; return true; };
     for (const QString &n : usual(e.type)) { core::SoundEffect x = e; if (useUsual(x, n) && same(x)) return n; }
-    for (const QString &n : names(s, e.type)) { core::SoundEffect x = e; if (use(s, x, n) && same(x)) return n; }
+    for (const QString &n : names(s, e)) { core::SoundEffect x = e; if (use(s, x, n) && same(x)) return n; }
     return {};
 }
 }  // namespace fxsets
@@ -235,7 +257,7 @@ private:
 
 // ---------------------------------------------------------------- окно
 
-FxWindow::FxWindow(QWidget *owner, const core::SoundEffect &e, const QString &place, Links l) : Dialog(owner, tx(fxName(e.type)), wideOf(e.type)), m_e(e), m_l(std::move(l)) {
+FxWindow::FxWindow(QWidget *owner, const core::SoundEffect &e, const QString &place, Links l) : Dialog(owner, e.plugin ? QString::fromStdString(e.plugin->name) : tx(fxName(e.type)), wideOf(e.type)), m_e(e), m_l(std::move(l)) {
     m_place = new Label(place, 13, 400, kGray, this);
     m_place->setElide(true);
     m_place->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -312,7 +334,11 @@ FxWindow::FxWindow(QWidget *owner, const core::SoundEffect &e, const QString &pl
         addLine("fx.ceiling", fx::Ceiling, "unit.db", .5, 1);
         addLine("fx.back", fx::LimitRelease, "unit.ms", 10, 0);
         break;
-    case SoundFx::Plugin: break;
+    case SoundFx::Plugin:
+        m_delay = new Label(tx("fx.plug.loading"), 13, 400, kGray, this);
+        m_delay->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_about->hide();
+        break;
     }
     if (m_bands) showBand(); else { fill(); arrange(); }
 }
@@ -360,7 +386,7 @@ void FxWindow::fill() {
         if (!l.slider->isSliderDown()) { const QSignalBlocker quiet(l.slider); l.slider->setValue(qRound(qBound(0., place, 1.) * 1000)); }
         l.field->setQuiet(v);
     }
-    const QStringList all = fxsets::usual(m_e.type) + fxsets::names(m_l.settings, m_e.type);
+    const QStringList all = fxsets::usual(m_e.type) + fxsets::names(m_l.settings, m_e);
     const QString now = fxsets::nameOf(m_l.settings, m_e);
     m_set->setItems(all, int(all.indexOf(now)));
     m_set->setShown(now.isEmpty() ? tx("fxset.own") : QString(), int(all.indexOf(now)), false);
@@ -374,6 +400,15 @@ void FxWindow::fill() {
     }
     if (m_graph) m_graph->update();
     QWidget::update();
+}
+
+void FxWindow::setDelay(double ms) { if (m_delay) m_delay->setText(ms < 0 ? tx("fx.plug.loading") : tx("fx.plug.delay").arg(qRound(ms))); }
+QPoint FxWindow::under() const {
+    // Окно плагина ставит чужой процесс: ему нужны настоящие точки
+    RECT r{};
+    GetWindowRect(HWND(winId()), &r);
+    const double k = devicePixelRatioF();
+    return {int(r.left + std::lround(body().left() * k)), int(r.top + std::lround((body().bottom() + 1) * k))};
 }
 
 void FxWindow::setLearning(bool on) { m_learning = on; fill(); }
@@ -394,13 +429,13 @@ void FxWindow::arrange() {
     const int head = int(textWidth(windowTitle(), inter(15, 600))) + 10;
     m_place->setGeometry(x + head, b.top() + 1, qMax(0, w - head - 28), kHeader);
     int y = b.top() + kHeader + 4;
-    m_about->setGeometry(x, y, w, m_about->heightForWidth(w));
-    y += m_about->height() + 12;
+    if (!m_delay) { m_about->setGeometry(x, y, w, m_about->heightForWidth(w)); y += m_about->height() + 12; }
     m_set->setGeometry(x, y, 190, 28);
     m_more->setGeometry(x + 198, y, 28, 28);
     m_on->setGeometry(x + w - 26, y + 6, 26, 16);
     const int t = m_onText->sizeHint().width();
     m_onText->setGeometry(x + w - 26 - 8 - t, y, t, 28);
+    if (m_delay) m_delay->setGeometry(x + 234, y, w - 234 - 26 - 8 - t - 26, 28);
     y += 28 + 14;
     int left = x, wide = w;
     const auto lines = [&](int from, int to) {
@@ -459,16 +494,16 @@ QList<MenuItem> FxWindow::setsMenu() {
         m_name->onName = [this](const QString &n) {
             const auto put = [this, n] { fxsets::save(m_l.settings, m_e, n); fill(); };
             if (fxsets::usual(m_e.type).contains(n)) { if (m_l.say) m_l.say(tx("fx.set.usual").arg(n), tx("fx.set.usual.text")); return; }
-            if (!fxsets::names(m_l.settings, m_e.type).contains(n)) return put();
+            if (!fxsets::names(m_l.settings, m_e).contains(n)) return put();
             (new Question(this, tx("fx.set.there").arg(n), tx("fx.set.there.text"), {{tx("cancel"), {}}, {tx("fx.set.replace"), [put](bool) { put(); }}}))->ask();
         };
         m_name->ask();
     };
     const QString now = fxsets::nameOf(m_l.settings, m_e);
     b.text = tx("fx.set.drop");
-    b.enabled = fxsets::names(m_l.settings, m_e.type).contains(now);
+    b.enabled = fxsets::names(m_l.settings, m_e).contains(now);
     if (!b.enabled) b.hint = tx("fx.set.drop.hint");
-    b.run = [this, now] { fxsets::drop(m_l.settings, m_e.type, now); fill(); };
+    b.run = [this, now] { fxsets::drop(m_l.settings, m_e, now); fill(); };
     return l << a << b;
 }
 
@@ -487,6 +522,7 @@ void FxWindow::closeEvent(QCloseEvent *e) {
     QJsonObject all = m_l.settings.value(QStringLiteral("fxPlace")).toObject();
     all[keyOf(m_e.type)] = QJsonArray{p.x(), p.y()};
     m_l.settings.set(QStringLiteral("fxPlace"), all);
+    if (onClosed) onClosed();
     Dialog::closeEvent(e);
 }
 

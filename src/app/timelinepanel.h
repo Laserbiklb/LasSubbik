@@ -152,6 +152,7 @@ public:
     void muteMarked();                         // «Выключить клип»
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
+    std::function<void(const core::Id &clip, core::SoundEdit type, bool part)> onOne;      // разовый эффект
     std::function<void()> onPicked;            // выделение изменилось
     core::Id taken() const { return m_taken; } // по какому клипу щёлкнули последним
     std::function<void(const sound::Heard &, double seconds, bool playing)> onHeard;       // уровни: спрашивает их только таймлайн

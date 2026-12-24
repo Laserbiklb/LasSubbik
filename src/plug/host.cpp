@@ -304,6 +304,10 @@ void Host::lift() {
 }
 
 void Host::show(const std::wstring &title, const core::Json &place) {
+    if (place["move"].toBool()) {                      // наша полоска над окном уехала — окно за ней
+        if (m_window) SetWindowPos(m_window, nullptr, int(place["x"].toInt()), int(place["y"].toInt()), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
     if (m_window) { SetWindowTextW(m_window, title.c_str()); ShowWindow(m_window, SW_RESTORE); SetForegroundWindow(m_window); return; }
     if (!m_controller || !m_hasWindow) return;
     IPlugView *made = m_controller->createView(ViewType::kEditor);

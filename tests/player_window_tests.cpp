@@ -902,7 +902,7 @@ static void montage(MainWindow &w, Settings &s) {
     w.commands().trigger("undo");
     // Меню: звук, пустое место, щелчок вне выделения
     menu = t.menuAt(at(7, a1));
-    CHECK(t.picked() == core::Picked{core::Id({40, 6})} && !find("Эффект на весь клип").enabled && find("Выключить клип").run);
+    CHECK(t.picked() == core::Picked{core::Id({40, 6})} && find("Эффект на весь клип").sub && find("Выключить клип").run);
     find("Выключить клип").run();
     CHECK(now().get<core::Clip>({40, 6})->off);
     menu = t.menuAt(at(7, a1));
@@ -1390,7 +1390,7 @@ static void soundTab(MainWindow &w) {
         settle();
         Menu *m = nullptr;
         for (QWidget *x : QApplication::topLevelWidgets()) if (auto *k = dynamic_cast<Menu *>(x); k && k->isVisible()) m = k;
-        CHECK(m && m->items().size() == 8 && m->items()[0].text == "Эквалайзер" && !m->items()[7].enabled);
+        CHECK(m && m->items().size() == 9 && m->items()[0].text == "Эквалайзер" && m->items()[7].text == "Плагины VST3" && m->items()[7].sub && m->items()[8].run);
         if (m) { m->trigger(1); settle(); }
     }
     CHECK(now().get<core::Track>(track)->sounds.size() == 1 && now().get<core::Track>(track)->sounds[0].type == core::SoundFx::Compressor && title() == "Добавить эффект");
@@ -1531,6 +1531,68 @@ static void effectWindows(MainWindow &w, Settings &s) {
     CHECK(!effect(chain[2].id).on);
     while (doc.state().pos > steps) w.commands().trigger("undo");
     CHECK(until([&] { for (const auto &e : chain) if (w.fxWindow(track, e.id)) return false; return true; }));
+}
+
+// Разовые эффекты: меню, окно, «Послушать», применить одним шагом
+static void oneTime(MainWindow &w) {
+    TimelinePanel &t = *w.timeline();
+    const auto &doc = w.workspace().session().doc;
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto find = [](const QList<MenuItem> &menu, const QString &name) { for (const MenuItem &m : menu) if (m.text == name) return m; return MenuItem(); };
+    const std::size_t steps = doc.state().pos;
+    core::Id id;
+    int row = -1;
+    for (int i = 0; i < int(t.rows().rows.size()); ++i) if (const auto &r = *t.rows().rows[std::size_t(i)]; r.track->type == int(core::TrackType::Audio) && !r.bars.empty()) { row = i; id = r.bars[0].id; }
+    if (row < 0) { CHECK(false); return; }
+    t.setView({0, 100});
+    const core::Lane lane = t.lanes()[std::size_t(row)];
+    const auto kinds = [&] { const MenuItem m = find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект на весь клип"); return m.sub ? m.sub() : QList<MenuItem>(); };
+    QList<MenuItem> menu = kinds();
+    CHECK(menu.size() == 7 && menu[0].text == "Усилить…" && menu[2].text == "Плавное появление");
+    if (menu.size() != 7) return;
+    const char *const shots_[] = {"разовый_усилить", "разовый_нормализовать", "", "", "разовый_щелчки", "разовый_перегруз", "разовый_затвор"};
+    for (const int k : {1, 4, 5, 6}) {
+        kinds()[k].run();
+        CHECK(w.oneWindow() && w.oneWindow()->isModal() && w.oneWindow()->body().width() == 400);
+        QTest::qWait(150);
+        if (w.oneWindow()) { save(*w.oneWindow(), qPrintable(QString::fromUtf8(shots_[k]))); w.oneWindow()->close(); }
+        CHECK(until([&] { return !w.oneWindow(); }));
+    }
+    // «Усилить»: число по самому громкому месту; громче — только с разрешением
+    kinds()[0].run();
+    OneWindow *o = w.oneWindow();
+    CHECK(o && until([&] { return o->about().contains("станет"); }));
+    if (!o) return;
+    auto *gain = o->field("Громкость");
+    CHECK(gain && gain->value() > 3 && o->applyButton()->isEnabled());
+    save(*o, qPrintable(QString::fromUtf8(shots_[0])));
+    const double usual = gain->value();
+    gain->setValue(usual + 5);
+    CHECK(!o->applyButton()->isEnabled());
+    o->option()->click();
+    CHECK(o->applyButton()->isEnabled());
+    gain->setValue(usual);
+    // Послушать и остановить: проект не меняется
+    o->listenButton()->click();
+    CHECK(until([&] { return o->listenButton()->text() == "Стоп"; }) && doc.state().pos == steps);
+    o->listenButton()->click();
+    CHECK(o->listenButton()->text() == "Послушать");
+    o->applyButton()->click();
+    CHECK(until([&] { return title() == "Эффект: Усилить"; }) && doc.state().pos == steps + 1 && now().get<core::Clip>(id)->edits.size() == 1);
+    CHECK(until([&] { return kinds().size() == 7; }));
+    // Затухание — сразу, без окна; щелчков нет — плашка
+    kinds()[3].run();
+    CHECK(until([&] { return title() == "Эффект: Плавное затухание"; }) && !w.oneWindow() && now().get<core::Clip>(id)->edits.size() == 2);
+    CHECK(until([&] { return find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект на весь клип").enabled; }));
+    kinds()[4].run();
+    if (w.oneWindow()) w.oneWindow()->applyButton()->click();
+    CHECK(until([&] { return toasts(w).contains("Щелчков не найдено"); }) && doc.state().pos == steps + 2);
+    while (doc.state().pos > steps) w.commands().trigger("undo");
+    CHECK(now().get<core::Clip>(id)->edits.empty());
+    t.setPicked({});
+    t.fitAll();
+    QTest::qWait(260);
 }
 
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
@@ -1786,9 +1848,19 @@ static void plugins(MainWindow &w, const QString &dir) {
     const auto state = [&] { return core::chainOf(w.workspace().project(), track)[0].plugin->state; };
     const auto before = pos();
     CHECK(state().empty());                                // загрузка проект не меняет
-    all.show(track, 1, "Probe Plain", {});
+    // Наша полоска с набором, под ней — окно самого плагина; едут вместе
+    w.sound().onOpenFx(track, 1);
+    FxWindow *strip = w.fxWindow(track, 1);
+    CHECK(strip && strip->isVisible() && strip->body().width() == 520 && strip->setBox()->items() == QStringList{"Обычный"});
     HWND v = nullptr;
     CHECK(until([&] { return (v = pluginWindow(all.process(track, 1))) != nullptr; }));
+    const auto beside = [&] { RECT r{}; GetWindowRect(GetAncestor(v, GA_ROOT), &r); const QPoint a = strip->under(); return std::abs(r.left - a.x()) <= 1 && std::abs(r.top - a.y()) <= 1; };
+    if (strip) {
+        CHECK(until(beside, 3000));
+        save(*strip, "окно_плагин");
+        strip->move(strip->pos() + QPoint(-60, 30));
+        CHECK(until(beside, 3000));
+    }
     // Три быстрых поворота — один шаг, через секунду — другой
     for (const int x : {40, 80, 120}) { PostMessageW(v, WM_LBUTTONDOWN, 0, MAKELPARAM(x, 20)); QTest::qWait(300); }
     CHECK(until([&] { return pos() == before + 1 && !state().empty(); }, 3000));
@@ -1802,7 +1874,7 @@ static void plugins(MainWindow &w, const QString &dir) {
     CHECK(state() == first && pos() == before + 1);        // плагин на отмену новой правкой не отвечает
     w.commands().trigger("undo");
     w.commands().trigger("undo");
-    CHECK(until([&] { return !all.info(track, 1); }));
+    CHECK(until([&] { return !all.info(track, 1); }) && until([&] { return !w.fxWindow(track, 1); }));
 }
 
 // Разовый эффект: готовый звук лежит у проекта, переезжает при сохранении, лишнее убирается
@@ -2102,6 +2174,7 @@ int playerPart(int argc, char **argv) {
         loudness(w, s);
         soundTab(w);
         effectWindows(w, s);
+        oneTime(w);
         storing(w, dir);
         light(w);
         plugins(w, dir);
