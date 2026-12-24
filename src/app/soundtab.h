@@ -1,6 +1,6 @@
 #pragma once
 // Вкладка «Звук»: слева дорожки и общий выход, справа — настройки выбранного. Листы TabSound, TabSoundClip, AllSound, StSoundEmpty.
-#include "controls.h"
+#include "board.h"
 #include "meter.h"
 #include "popup.h"
 #include "settings.h"
@@ -56,7 +56,7 @@ private:
     std::array<sound::Needle, 2> m_needle;
 };
 
-class SoundTab : public QObject {
+class SoundTab : public Board {
 public:
     SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent);
     // Проект или выбор изменились
@@ -67,9 +67,6 @@ public:
     void setStreams(const std::string &path, QStringList names, int channels);           // дорожки внутри файла
 
     std::function<void(const core::SoundPick &)> onPick;
-    std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;
-    std::function<void(const core::Project &)> onLive;         // пока тянут
-    std::function<bool()> refuse;
     std::function<void()> onMusic, onMeasure;
     std::function<void(const std::vector<core::Id> &clips)> onFit;                       // «Громкость −14»
     // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
@@ -80,29 +77,16 @@ public:
     void plugsChanged() { buildRight(); }
     std::function<void(const core::Id &owner, int id)> onOpenFx;                         // окно эффекта
     std::function<void(const core::Media &)> onStreams;        // узнать, что внутри файла
-    std::function<void(const QString &title, const QString &text)> say;
 
     // Для проверок
     QList<SoundStrip *> strips() const { return m_strips; }
     SoundStrip *output() const { return m_output; }
-    QWidget *right() const { return m_right; }
     QString title() const { return m_title; }
-    template <class T> T *control(const QString &name) const { for (QWidget *x : m_right->findChildren<QWidget *>()) if (T *w = dynamic_cast<T *>(x); w && w->accessibleName() == name && w->isVisibleTo(m_right)) return w; return nullptr; }
-    void openSection(const QString &key, bool on);
 
 private:
-    class Section;
     class EffectRow;
     void buildLeft();
-    void buildRight();
-    void fill();                                               // значения в уже стоящие поля
-    void edit(const char *title, const std::function<void(core::Project &)> &f, const QString &merge = {});
-    void live(const std::function<void(core::Project &)> &f);
-    QHBoxLayout *line(QBoxLayout *v, const QString &name);
-    // Ползунок и поле: число одно, вид разный. read — число из проекта, пусто — у выбранных разные
-    struct Range { double min, max, step; int decimals; QString unit; std::function<double(double)> place, value; };      // place — доля 0…1
-    void amount(QBoxLayout *v, const QString &name, const Range &r, const char *title, std::function<std::optional<double>(const core::Project &)> read, std::function<void(core::Project &, double)> write, int wide = 58, const QString &tip = {});
-    QBoxLayout *section(QBoxLayout *v, const QString &key, const QString &name, std::function<QString(const core::Project &)> right);     // пусто — закрыт
+    void buildRight() override;
     void improve(QBoxLayout *v);
     void effects(QBoxLayout *v, const QString &key, const QString &name, const core::Id &owner);
     void clipPage(QBoxLayout *v);
@@ -110,16 +94,13 @@ private:
     void outputPage(QBoxLayout *v);
     std::string signature() const;                             // то же — строить заново не нужно
 
-    Settings &m_settings;
-    core::Project m_project;
     core::SoundPick m_pick;
-    QWidget *m_left, *m_list, *m_empty, *m_right, *m_body = nullptr;
+    QWidget *m_left, *m_list, *m_empty;
     QList<SoundStrip *> m_strips;
     std::vector<core::Id> m_tracks;
     SoundStrip *m_output;
     QString m_title;
     std::string m_built;
-    std::vector<std::function<void()>> m_fill;
     struct Inside { QStringList names; int channels = 0; };
     std::map<std::string, Inside> m_inside;
     std::set<std::string> m_asked;

@@ -220,6 +220,7 @@ public:
     void setQuiet(double v);  // показать, onChange не зовётся; пока в поле печатают — не трогать
     void setUnit(const QString &u) { m_unit = u; show(); }     // «дБ»: виден, пока поле не правят
     void setStep(double s) { m_step = s; }                     // ▲ и ▼
+    void commit();            // записать напечатанное
     std::function<void(double)> onChange;
 
 protected:
@@ -228,7 +229,6 @@ protected:
     void focusOutEvent(QFocusEvent *e) override;
 
 private:
-    void commit();
     void show();
     double m_value, m_min, m_max;
     int m_decimals;

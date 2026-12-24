@@ -9,6 +9,7 @@
 #include "timeline.h"
 #include "levelgrip.h"
 #include "montage.h"
+#include "placing.h"
 #include "tracktools.h"
 #include "tracks.h"
 #include <QGuiApplication>
@@ -153,6 +154,9 @@ public:
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
     std::function<void(const core::Id &clip, core::SoundEdit type, bool part)> onOne;      // разовый эффект
+    std::function<void(const core::Id &clip, core::Speed)> onSpeed;                        // Ctrl и правый край видео
+    std::function<core::PaceRules()> paceRules;
+    std::function<void(const std::vector<core::Id> &clips, const QPoint &global)> onSpeedMenu;     // «Скорость…»
     std::function<void()> onPicked;            // выделение изменилось
     core::Id taken() const { return m_taken; } // по какому клипу щёлкнули последним
     std::function<void(const sound::Heard &, double seconds, bool playing)> onHeard;       // уровни: спрашивает их только таймлайн
@@ -262,6 +266,7 @@ private:
     double m_fromY = 0;                        // и место по высоте, с прокруткой
     std::unique_ptr<core::Move> m_move;
     std::unique_ptr<core::Trim> m_trim;
+    std::unique_ptr<core::EdgePace> m_pace;    // правый край видео тянут с Ctrl
     std::unique_ptr<core::Ripple> m_ripple;    // край тянут с Shift
     std::unique_ptr<core::LevelDrag> m_level;
     Hit m_levelAt;                             // за что взялись; bar здесь не хранится

@@ -1,4 +1,5 @@
 #include "timelinepanel.h"
+#include "timecode.h"
 #include "onewindow.h"
 #include <QLocale>
 #include <QApplication>
@@ -437,7 +438,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     // Правка пришла со стороны, например отмена, — начатое мышью больше не к месту
     dropLeave();
     if (m_grab == Grab::Level || m_level) { m_grab = Grab::None; m_level.reset(); m_live = {}; m_tip = {}; }
-    if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_ripple.reset(); m_live = {}; m_frame = {}; }
+    if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_pace.reset(); m_tip = {}; m_ripple.reset(); m_live = {}; m_frame = {}; }
     if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_grab = Grab::None; m_edge.stop(); }
     // В пустой проект добавили ролик — он виден целиком; дальше масштаб выбирает человек
     if (m_fresh && (other || before <= 0) && end() > 0) m_aim = core::fitView(end(), viewWidth());
@@ -855,6 +856,24 @@ void TimelinePanel::arrange(const QPointF &p, Qt::KeyboardModifiers m) {
         w.reach = reach();
         w.fine = frame > 12;
         show(m_move->to(w), w.copy);
+    } else if (m_grab == Grab::Trim && m_pace) {
+        const auto c = m_project.get<core::Clip>(m_taken);
+        m_pace->to(c->start + c->length + flicks(p.x()) - m_from, reach());
+        m_live.rows = std::make_shared<const core::Rows>(core::rowsOf(m_pace->now(), m_project, *m_rows));
+        m_live.picked = m_picked;
+        m_live.caught = m_pace->caught() ? double(*m_pace->caught()) / double(core::kFlicks) : -1;
+        m_live.insert = -1;
+        const double v = m_pace->speed().value();
+        QString s = QString::number(v, 'f', 2);
+        while (s.endsWith(u'0')) s.chop(1);
+        if (s.endsWith(u'.')) s.chop(1);
+        m_tip.text = (s.replace(u'.', u',') + QStringLiteral("× · ")).toStdString() + core::formatTime(double(m_pace->length()) / double(core::kFlicks));
+        m_tip.x = shown().x(double(m_pace->edge()) / double(core::kFlicks));
+        m_tip.y = p.y();
+        // Просмотр — как будет, когда отпустят: последний кадр клипа
+        const core::Paced full = core::setPace(m_project, std::span(&m_taken, 1), [&] { core::Pace x = core::paceOf(*c); x.speed = m_pace->speed(); return x; }(), paceRules ? paceRules() : core::PaceRules{});
+        m_player->showLive(full.project, m_pace->edge() - core::Grid(m_project).time(1));
+        push();
     } else if (m_grab == Grab::Trim) {
         show(m_ripple ? m_ripple->to(flicks(p.x()) - m_from, reach()) : m_trim->to(flicks(p.x()) - m_from, reach(), frame > 12), false);
     } else if (m_grab == Grab::Frame) {
@@ -889,6 +908,8 @@ void TimelinePanel::restore() {
     m_frame = {};
     m_move.reset();
     m_trim.reset();
+    m_pace.reset();
+    m_tip = {};
     m_ripple.reset();
     measureApart(m_project);
     push();
@@ -1249,7 +1270,11 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         if (look == core::Look::Video) {
             const auto c = static_cast<const core::Clip *>(h.bar->what.get());
             if (c->link) item("clip.voice", nullptr);
-            item("clip.speed", nullptr);
+            item("clip.speed", [this, id, at = m_view->mapToGlobal(p).toPoint()] {
+                std::vector<core::Id> clips;
+                for (const core::Id &k : m_picked) if (const auto v = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(v->track); t && t->type == int(core::TrackType::Video)) clips.push_back(k);
+                if (onSpeedMenu) onSpeedMenu(clips.empty() ? std::vector<core::Id>{id} : clips, at);
+            });
             item("clip.join", nullptr);
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
     }
@@ -1374,6 +1399,13 @@ void TimelinePanel::release(QMouseEvent *e) {
         m_player->dropCursor();
         playChanged();
         push();
+    } else if (was == Grab::Trim && m_pace) {
+        const bool changed = m_pace->changed();
+        const core::Speed s = m_pace->speed();
+        restore();
+        m_player->showLive(m_project, m_player->cursor());
+        m_quiet = changed;
+        if (changed && onSpeed) onSpeed(m_taken, s);
     } else if (was == Grab::Move || (was == Grab::Trim && (m_trim || m_ripple))) {
         const bool move = was == Grab::Move, changed = move ? m_move->changed() : m_ripple ? m_ripple->changed() : m_trim->changed(), copy = move && m_live.ghosts.size();
         core::Project p = move ? m_move->drop() : m_ripple ? m_ripple->drop() : m_trim->drop();
@@ -1430,11 +1462,14 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             grabLine(p);
             return true;
         }
-        if (pulled && ((m_grab == Grab::Trim && !m_trim && !m_ripple) || m_grab == Grab::Body || m_grab == Grab::Click)) {
+        if (pulled && ((m_grab == Grab::Trim && !m_trim && !m_ripple && !m_pace) || m_grab == Grab::Body || m_grab == Grab::Click)) {
             if (m_grab != Grab::Click && refuse && refuse()) { m_grab = Grab::None; return true; }
             // С Ctrl клип ещё не выделен: тянут и его
             if (m_grab != Grab::Click && !m_picked.contains(m_taken)) { core::Picked s = unit(m_taken); if (m_held & Qt::ControlModifier) s.insert(m_picked.begin(), m_picked.end()); setPicked(std::move(s)); }
-            if (m_grab == Grab::Trim && m_held & Qt::ShiftModifier) m_ripple = std::make_unique<core::Ripple>(m_project, *m_rows, m_taken, m_left, m_cursor);
+            const auto taken = m_project.get<core::Clip>(m_taken);
+            const auto file = taken ? m_project.get<core::Media>(taken->media) : nullptr;
+            if (m_grab == Grab::Trim && m_held & Qt::ControlModifier && !m_left && file && file->type == int(core::MediaType::Video) && m_project.get<core::Track>(taken->track)->type == int(core::TrackType::Video)) m_pace = std::make_unique<core::EdgePace>(m_project, m_taken, m_cursor);
+            else if (m_grab == Grab::Trim && m_held & Qt::ShiftModifier) m_ripple = std::make_unique<core::Ripple>(m_project, *m_rows, m_taken, m_left, m_cursor);
             else if (m_grab == Grab::Trim) m_trim = std::make_unique<core::Trim>(m_project, *m_rows, m_picked, m_taken, m_left, m_cursor);
             else if (m_grab == Grab::Body) { m_move = std::make_unique<core::Move>(m_project, *m_rows, m_picked, m_taken, m_cursor); m_grab = Grab::Move; }
             else { m_before = m_picked; m_grab = Grab::Frame; }
@@ -1469,7 +1504,7 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             return true;
         }
         if (m_grab == Grab::Cursor) { drag(p.x()); return true; }
-        if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && (m_trim || m_ripple))) { arrange(p, m->modifiers()); return true; }
+        if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && (m_trim || m_ripple || m_pace))) { arrange(p, m->modifiers()); return true; }
         if (m_grab == Grab::Lanes) {
             const int all = core::lanesHeight(m_lanes);
             const double h = qMax(24., double(room()) * room() / all);

@@ -6,6 +6,7 @@
 #include "stage.h"
 #include "strips.h"
 #include "transport.h"
+#include <QCursor>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
@@ -59,6 +60,17 @@ public:
     void setZoom(double k);                            // вокруг середины
     void setZoom(const core::Zoom &z);
 
+    QSize pixels() const;                              // окно в точках экрана
+    core::Rect frameRect() const;                      // где в нём кадр
+    void setGrips(const std::optional<engine::PreviewScene::Grips> &g);     // рамка выбранного видео
+    // Мышь по кадру, точки экрана: вкладка «Профи» двигает ею видео. press: ложь — не её дело
+    struct FrameMouse {
+        std::function<bool(const QPointF &)> press;
+        std::function<void(const QPointF &, Qt::KeyboardModifiers)> pull;
+        std::function<void(const QPointF &)> drop;
+        std::function<std::optional<QCursor>(const QPointF &)> over;
+    } frameMouse;
+
     player::Stage &stage() { return *m_stage; }
     std::vector<player::Span> stored() const { return m_stage->baker()->spans(); }
     // Где лежат собранные кадры; make создаёт папку проекта
@@ -103,7 +115,6 @@ private:
     void tick();
     void place(std::int64_t t, bool moving = false, bool exact = false);
     void updateScene();
-    QSize pixels() const;
     core::Rect map() const;
     void mapTo(const QPointF &px);
     void bad(const core::Id &media, bool missing);
@@ -129,7 +140,7 @@ private:
     int m_holdKey = 0, m_holdStep = 0;
     core::Zoom m_zoom;
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
-    bool m_mapDrag = false;
+    bool m_mapDrag = false, m_frameDrag = false;
     QSet<QString> m_bad;
     std::int64_t m_stoppedAt = 0;
     std::set<core::Id> m_missing;

@@ -2,6 +2,7 @@
 // Движок: одно устройство Direct3D 11 и один поток, который отдаёт команды видеокарте.
 // Окно только ставит задания и никогда не ждёт. Кадр рисуется, когда он изменился.
 #include "layout.h"
+#include "placing.h"
 #include "timelineart.h"
 #include <windows.h>
 #include <d2d1_1.h>
@@ -14,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <variant>
@@ -39,6 +41,10 @@ struct PreviewScene {
     std::shared_ptr<Painter> painter;
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
+    // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
+    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; };
+    std::optional<Grips> grips;
+    static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота
 };
 
 using Scene = std::variant<PreviewScene, TimelineScene>;

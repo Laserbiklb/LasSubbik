@@ -251,7 +251,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
-        if (m_timeline->cancel()) return true;
+        if (cancelMouse()) return true;
         if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
         if (previewFull()) { setPreviewFull(false); return true; }
         return false;
@@ -593,6 +593,7 @@ void MainWindow::setTab(Tab t) {
     m_timeline->strip()->setTab(t);
     m_timeline->heads()->setPlain(t == Tab::Sound);
     showVoice();
+    showPro();
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
     if (!m_loading) m_settings.set("tab", int(t));
@@ -970,6 +971,7 @@ void MainWindow::loadPanels(const QJsonObject &all) {
 void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
+    if (key == u"timeInFrames" || key == u"paceTogether") showPro();
     if (key.isEmpty() || key == u"messageSpot") {
         const QString s = option(m_settings, "messageSpot").toString();
         for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
@@ -1010,6 +1012,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
     makeVoice();
     makeSound();
+    makePro();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
@@ -1221,7 +1224,9 @@ void MainWindow::projectChanged() {
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();
+    m_press.reset();                           // правка пришла со стороны: начатое мышью больше не к месту
     showSound();
+    showPro();
 }
 
 QList<MenuItem> MainWindow::recentMenu() {

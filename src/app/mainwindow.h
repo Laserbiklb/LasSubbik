@@ -15,6 +15,7 @@
 #include "onewindow.h"
 #include "catalog.h"
 #include "player.h"
+#include "protab.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingsfile.h"
@@ -122,6 +123,10 @@ public:
     bool importing() const { return m_importing > 0; }
     LoudFit &loudFit() { return *m_fit; }
     SoundTab &sound() { return *m_sound; }
+    ProTab &pro() { return *m_pro; }
+    bool cancelMouse() { return cancelFrame() || m_timeline->cancel(); }        // Esc: отменить начатое мышью
+    SpeedPopup *speedPopup() const { return m_speedPopup; }
+    std::function<QString(const QString &was)> pickReplace;    // «Заменить»; автотест подставляет своё
     OneWindow *oneWindow() const { return m_one; }
     FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
     std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
@@ -227,6 +232,26 @@ private:
     core::Id m_soundTrack;                    // текущая звуковая дорожка: которой коснулись последней
     void makeSound();
     void showSound();
+    // Вкладка «Профи»
+    ProTab *m_pro = nullptr;
+    QPointer<SpeedPopup> m_speedPopup;
+    std::map<std::string, double> m_shapes;   // ширина на высоту картинки файла; 0 — ещё читается
+    struct FramePress { QPointF px; core::GripHit hit; bool click = false; std::unique_ptr<core::PlaceDrag> drag; };   // click — нажали внутри уже выбранного
+    std::optional<FramePress> m_press;
+    void makePro();
+    void showPro();
+    double shapeOf(const core::Id &media);
+    std::optional<core::FrameBox> gripBox(const core::Project &p);
+    void showGrips(const core::Project &p);
+    core::GripHit gripAt(const core::FrameBox &b, const QPointF &px) const;
+    core::Id clipUnder(const QPointF &px);
+    bool pressFrame(const QPointF &px);
+    void pullFrame(const QPointF &px, Qt::KeyboardModifiers k);
+    void dropFrame(const QPointF &px);
+    bool cancelFrame();
+    std::optional<QCursor> overFrame(const QPointF &px);
+    void changePace(const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge);
+    void replaceClip(const core::Id &clip);
     void fitClips(const std::vector<core::Id> &clips);
     void measureFilm();
     // Разовые эффекты

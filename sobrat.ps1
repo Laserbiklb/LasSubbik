@@ -11,6 +11,8 @@ if (-not $vs) { throw 'Не найдена Visual Studio с C++' }
 $env:PATH += ";${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"  # vcvars ищет здесь vswhere
 $cm = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake"
 $qt = if ($env:LASSUBBIK_QT) { $env:LASSUBBIK_QT } else { 'D:\Qt\6.12.1\msvc2022_64' }
+# Тесты переключают консоль на UTF-8, и тогда ninja не узнаёт строки компилятора о заголовках: правка заголовка не пересобрала бы файлы
+chcp ([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) | Out-Null
 # Берём окружение компилятора Visual Studio (64 бита)
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] }

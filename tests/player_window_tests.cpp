@@ -899,7 +899,7 @@ static void montage(MainWindow &w, Settings &s) {
     QTest::mouseClick(v, Qt::LeftButton, Qt::ControlModifier, at(7, subs));
     auto menu = t.menuAt(at(1, v1));
     const auto find = [&](const QString &name) { for (const MenuItem &m : menu) if (m.text == name) return m; return MenuItem(); };
-    CHECK(find("Соединить").run && find("Удалить").right == "Delete" && find("Вырезать").right == "Ctrl+X" && !find("Скорость…").enabled && t.picked().size() == 2);
+    CHECK(find("Соединить").run && find("Удалить").right == "Delete" && find("Вырезать").right == "Ctrl+X" && find("Скорость…").run && t.picked().size() == 2);
     find("Соединить").run();
     CHECK(now().get<core::Clip>(A)->group && now().get<core::Clip>(A)->group == now().get<core::Cue>(Cue)->group && title() == "Соединение");
     QTest::mouseClick(v, Qt::LeftButton, {}, at(8.5, v1));
@@ -1780,6 +1780,180 @@ static void louder(engine::Engine &engine, const QString &dir) {
     w.hide();
 }
 
+// Вкладка «Профи»: место и скорость видео, рамка с ручками на кадре, край клипа с Ctrl, «Заменить»
+static void proTab(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set6";
+    Settings s(set);
+    s.set("serviceFolder", dir + "/кэш6");
+    MainWindow w(engine, s, set + "-data");
+    w.open();
+    w.resize(1366, 768);
+    w.importFiles({dir + "/видео.mp4"});
+    CHECK(until([&] { return !w.importing() && !w.player().empty(); }));
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    ProTab &a = w.pro();
+    EngineView *v = w.preview(), *lanes = t.view();
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto pos = [&] { return w.workspace().session().doc.state().pos; };
+    const auto settle = [] { QTest::qWait(60); };
+    const auto sec = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    core::Id film, sound;
+    now().each<core::Clip>([&](const core::Clip &c) { (now().get<core::Track>(c.track)->type == int(core::TrackType::Video) ? film : sound) = c.id; });
+    const auto clip = [&](const core::Id &id) { return *now().get<core::Clip>(id); };
+    const auto grips = [&] { return std::get<engine::PreviewScene>(v->scene()).grips; };
+    const auto undoTo = [&](std::size_t to) { while (pos() > to) w.commands().trigger("undo"); settle(); };
+    s.set("magnet", false);
+    p.go(sec(1), false);
+    // Ничего не выбрано: слева то, что на кадре, справа подсказка. На других вкладках рамки нет
+    t.setPicked({});
+    w.setTab(Tab::Pro);
+    settle();
+    CHECK(a.rows().size() == 1 && a.rows()[0]->text() == "видео.mp4" && !a.rows()[0]->picked() && a.title().isEmpty() && !grips());
+    saveWhole(w, "профи_пусто");
+    a.rows()[0]->click();
+    CHECK(until([&] { return grips().has_value(); }));         // размер картинки читается в стороне
+    CHECK(t.picked().contains(film) && a.rows()[0]->picked() && a.title() == "видео.mp4" && a.clips() == std::vector<core::Id>{film});
+    w.setTab(Tab::Subs);
+    CHECK(!grips());
+    w.setTab(Tab::Pro);
+    CHECK(grips().has_value());
+    // Разделы закрыты, открытые помнятся
+    CHECK(!a.control<NumberField>("Размер"));
+    for (const char *k : {"place", "crop"}) a.openSection(k, true);
+    settle();
+    saveWhole(w, "профи_место");
+    const std::size_t first = pos();
+    auto *fit = a.control<Segmented>("В кадре");
+    CHECK(fit && fit->current() == 0 && a.control<NumberField>("Размер")->text() == "100 %" && a.control<NumberField>("Поворот")->text() == "0°");
+    const auto number = [&](const char *name, double x) { if (auto *f = a.control<NumberField>(name)) { f->setValue(x); settle(); } else CHECK(false); };
+    number("Размер", 50);
+    CHECK(clip(film).size == .5 && title() == "Размер видео" && pos() == first + 1 && a.control<Segmented>("В кадре")->current() == -1);
+    number("Поворот", 30);
+    number("Вбок", 100);
+    number("Вниз", -50);
+    number("Видимость", 80);
+    CHECK(clip(film).turn == 30 && clip(film).x == 100 && clip(film).y == -50 && std::abs(clip(film).opacity - .8) < 1e-9 && title() == "Видимость видео" && clip(film).keys.empty());
+    number("Слева", 60);
+    number("Справа", 60);
+    CHECK(std::abs(clip(film).left - .6) < 1e-9 && std::abs(clip(film).right - .39) < 1e-9 && a.control<NumberField>("Справа")->text() == "39" && title() == "Обрезка краёв");
+    saveWhole(w, "профи_повёрнуто");
+    if (auto *f = a.control<Segmented>("В кадре")) { f->setCurrent(0); settle(); }
+    CHECK(clip(film).size == 1 && clip(film).turn == 0 && clip(film).x == 0 && title() == "Место видео");
+    undoTo(first);
+    CHECK(clip(film).size == 1 && clip(film).left == 0);
+    // Мышью на кадре
+    const double ratio = v->devicePixelRatioF();
+    const auto at = [&](double x, double y) { const core::Rect f = p.frameRect(); return QPoint(qRound((f.x + x * f.w) / ratio), qRound((f.y + y * f.h) / ratio)); };   // доли кадра
+    const auto down = [&](QPoint q) { QTest::mousePress(v, Qt::LeftButton, {}, q); };
+    const auto move = [&](QPoint q, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(q), v->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(v, &e); };
+    const auto up = [&](QPoint q) { QTest::mouseRelease(v, Qt::LeftButton, {}, q); settle(); };
+    down(at(.5, .5));
+    move(at(.55, .5));
+    move(at(.75, .6));
+    CHECK(clip(film).x == 0 && std::abs(grips()->box.cx - 640 * .75) < 3 && a.control<NumberField>("Вбок")->text() != "0");       // на экране уже сдвинуто, шага ещё нет
+    saveWhole(w, "профи_перенос");
+    up(at(.75, .6));
+    CHECK(std::abs(clip(film).x - 480) < 8 && std::abs(clip(film).y - 108) < 8 && title() == "Место видео" && pos() == first + 1);
+    down(at(.75, .6));                                         // Esc возвращает
+    move(at(.3, .3));
+    w.cancelMouse();
+    up(at(.3, .3));
+    CHECK(std::abs(clip(film).x - 480) < 8 && pos() == first + 1);
+    undoTo(first);
+    // Ровная рамка не вылезает за окно: угол полного кадра — в 8 точках от края
+    const core::Rect f = p.frameRect();
+    const QPoint corner(qMin(qRound((f.x + f.w) / ratio), v->width() - 8), qMin(qRound((f.y + f.h) / ratio), v->height() - 8)), middle = at(.5, .5);
+    down(corner);
+    move((corner + middle) / 2 + QPoint(1, 1));
+    up((corner + middle) / 2);
+    CHECK(std::abs(clip(film).size - .5) < .03 && title() == "Размер видео" && pos() == first + 1);
+    const QPoint top = at(.5, .25) - QPoint(0, 22);            // кружок поворота
+    down(top);
+    move(at(.7, .3));
+    move(at(.9, .5));
+    up(at(.9, .5));
+    CHECK(std::abs(clip(film).turn - 90) < 3 && title() == "Поворот видео");
+    saveWhole(w, "профи_ручки");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(.02, .02));    // мимо всего
+    settle();
+    CHECK(t.picked().empty() && !grips());
+    QTest::mouseClick(v, Qt::LeftButton, {}, middle);
+    settle();
+    CHECK(t.picked().contains(film) && grips());
+    undoTo(first);
+    // Скорость
+    for (const char *k : {"place", "crop"}) a.openSection(k, false);
+    a.openSection("speed", true);
+    settle();
+    p.go(sec(2), false);
+    number("Скорость", 2);
+    CHECK(clip(film).length == sec(2) && clip(sound).length == sec(2) && clip(film).speedNum == 2 * clip(film).speedDen && title() == "Скорость видео" && p.cursor() == sec(1));      // курсор — на том же кадре
+    auto *length = a.control<LengthField>("Длина");
+    CHECK(length && length->text() == "00:02.000");
+    saveWhole(w, "профи_скорость");
+    if (length) { length->setFocus(); length->selectAll(); QTest::keyClicks(length, "0:08"); QTest::keyClick(length, Qt::Key_Return); settle(); }
+    CHECK(clip(film).length == sec(8) && a.control<NumberField>("Скорость")->text() == "0,5×");
+    if (auto *b = a.control<CheckBox>("Задом наперёд")) { b->click(); settle(); }
+    CHECK(clip(film).reversed && clip(sound).reversed && clip(film).length == sec(8));
+    if (auto *b = a.control<CheckBox>("Не менять высоту голоса")) { CHECK(b->isEnabled() && b->isChecked()); b->click(); settle(); }
+    CHECK(!clip(sound).keepPitch);
+    if (auto *b = a.control<CheckBox>("Субтитры и маски вместе с видео")) { CHECK(b->isEnabled() && b->isChecked()); b->click(); settle(); }
+    CHECK(!s.value("paceTogether").toBool(true));
+    s.remove("paceTogether");
+    if (auto *b = a.control<Button>("Вернуть 1×")) { b->click(); settle(); } else CHECK(false);
+    CHECK(clip(film).speedNum == clip(film).speedDen && clip(film).length == sec(4) && clip(film).reversed);
+    undoTo(first);
+    // Ctrl и правый край: пока тянут, шага нет. Верхняя дорожка — пустая «Видео 2»
+    t.setView({0, 40});
+    const int row = [&] { for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == clip(film).track) return i; return 0; }();
+    const auto edge = [&](double x) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h / 2); };
+    const auto pull = [&](QPoint q) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::LeftButton, Qt::ControlModifier); QApplication::sendEvent(lanes, &e); };
+    const QPoint from = edge(4) - QPoint(2, 0);
+    QTest::mousePress(lanes, Qt::LeftButton, Qt::ControlModifier, from);
+    pull(from + QPoint(20, 0));
+    pull(from + QPoint(160, 0));
+    CHECK(pos() == first && std::get<engine::TimelineScene>(lanes->scene()).tip.text == "0,5× · 00:08.000");
+    saveWhole(w, "профи_край");
+    QTest::mouseRelease(lanes, Qt::LeftButton, Qt::ControlModifier, from + QPoint(160, 0));
+    settle();
+    CHECK(clip(film).length == sec(8) && clip(sound).length == sec(8) && title() == "Скорость видео" && pos() == first + 1);
+    undoTo(first);
+    // «Скорость…» в меню правой кнопки
+    bool there = false;
+    for (const MenuItem &m : t.menuAt(edge(1))) if (m.text == "Скорость…") { there = m.enabled; if (m.run) m.run(); }
+    CHECK(there && until([&] { return w.speedPopup() != nullptr; }));
+    if (SpeedPopup *x = w.speedPopup()) {
+        CHECK(x->speed()->text() == "1" || x->speed()->text() == "1×");
+        QTest::qWait(60);
+        x->speed()->setText("4");
+        x->speed()->setModified(true);
+        save(*x, "профи_окошко");
+        QTest::keyClick(x->speed(), Qt::Key_Return);
+        settle();
+    }
+    CHECK(clip(film).length == sec(1) && title() == "Скорость видео");
+    undoTo(first);
+    // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
+    CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
+    a.openSection("place", true);
+    number("Размер", 70);
+    w.pickReplace = [&](const QString &was) { CHECK(was.endsWith("видео.mp4")); return dir + "/звук.wav"; };
+    if (auto *b = a.control<Button>("Заменить")) b->click(); else CHECK(false);
+    CHECK(until([&] { return toasts(w).contains("«звук.wav» не подходит"); }));
+    w.pickReplace = [&](const QString &) { return dir + "/замена.mp4"; };
+    if (auto *b = a.control<Button>("Заменить")) b->click();
+    CHECK(until([&] { return title() == "Замена видео"; }));
+    settle();
+    CHECK(clip(film).length == sec(2) && clip(film).size == .7 && !clip(film).link && clip(sound).length == sec(4) && a.title() == "замена.mp4" && grips());
+    // Заперта: всё серое
+    { core::Project q = now(); core::Track x = *q.get<core::Track>(clip(film).track); x.locked = true; q.put(x); w.workspace().edit(q, "Проба"); settle(); }
+    CHECK(a.rows().size() == 1 && !a.rows()[0]->isEnabled() && !grips());
+    CHECK(engine.error().empty());
+    w.hide();
+}
+
 // «Собрать проект» и открытие архива: из программы в программу
 static void collecting(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set4", home = dir + "/сборка";
@@ -2204,6 +2378,7 @@ int playerPart(int argc, char **argv) {
     missing(engine, dir);
     collecting(engine, dir);
     louder(engine, dir);
+    proTab(engine, dir);
     CHECK(engine.error().empty());
     std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
