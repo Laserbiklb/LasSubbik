@@ -1932,6 +1932,107 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     }
     CHECK(clip(film).length == sec(1) && title() == "Скорость видео");
     undoTo(first);
+    // Ключи: ромб у числа, «Запись ключей», список слева
+    a.openSection("speed", false);
+    a.openSection("place", true);
+    p.go(sec(1), false);
+    settle();
+    using Mark = core::KeyMark;
+    const auto rhomb = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Ключ: ") + name); };
+    CHECK(rhomb("Размер") && rhomb("Размер")->mark() == Mark::None && a.keyRows().isEmpty());
+    if (auto *b = rhomb("Размер")) { b->click(); settle(); }
+    CHECK(rhomb("Размер")->mark() == Mark::Here && title() == "Ключ" && a.keyRows().size() == 1 && a.keyRows()[0]->text() == "Размер" && rhomb("Поворот")->mark() == Mark::None);
+    p.go(sec(3), false);
+    settle();
+    CHECK(rhomb("Размер")->mark() == Mark::Elsewhere);
+    w.commands().trigger("autokey");
+    CHECK(w.autokey());
+    number("Размер", 200);
+    CHECK(rhomb("Размер")->mark() == Mark::Here && clip(film).keys.find("size")->keys.size() == 2 && title() == "Размер видео");
+    down(at(.5, .5));                                          // и мышью
+    move(at(.55, .5));
+    move(at(.6, .5));
+    up(at(.6, .5));
+    CHECK(clip(film).keys.find("place") && rhomb("Вбок")->mark() == Mark::Here && rhomb("Вниз")->mark() == Mark::Here);
+    saveWhole(w, "профи_ключи");
+    w.commands().trigger("autokey");
+    p.go(sec(2), false);
+    settle();
+    CHECK(!w.autokey() && a.control<NumberField>("Размер")->text() == "150 %");
+    number("Размер", 160);                                     // между ключами едут оба
+    CHECK(std::abs(core::placementAt(clip(film), sec(1)).size - 1.1) < 1e-6 && std::abs(core::placementAt(clip(film), sec(3)).size - 2.1) < 1e-6);
+    w.commands().trigger("key.add");
+    CHECK(rhomb("Размер")->mark() == Mark::Here && title() == "Ключ");
+    w.commands().trigger("key.add");
+    CHECK(toasts(w).contains("Ключ здесь уже стоит"));
+    if (auto *b = rhomb("Размер")) { b->click(); settle(); }
+    CHECK(rhomb("Размер")->mark() == Mark::Elsewhere && title() == "Убрать ключ");
+    undoTo(first);
+    // Эффекты
+    a.openSection("place", false);
+    a.openSection("effects", true);
+    settle();
+    const auto menu = [] { Menu *m = nullptr; for (QWidget *x : QApplication::topLevelWidgets()) if (auto *k = dynamic_cast<Menu *>(x); k && k->isVisible()) m = k; return m; };
+    const auto add = [&](int i) {
+        if (auto *b = a.control<Button>("Добавить эффект")) b->click(); else { CHECK(false); return; }
+        settle();
+        Menu *m = menu();
+        CHECK(m && m->items().size() >= 8 && m->items()[0].text == "Цвет" && m->items()[7].right == "слева направо или сверху вниз");
+        if (m) { if (i == 0) save(*m, "профи_меню_эффектов"); m->trigger(i); settle(); }
+    };
+    add(0);
+    CHECK(clip(film).effects.size() == 1 && a.control<NumberField>("Яркость") && title() == "Добавить эффект");
+    number("Яркость", 12);
+    CHECK(clip(film).effects[0].v[0] == 12 && a.control<NumberField>("Яркость")->text() == "+12" && title() == "Настройки эффекта");
+    add(3);
+    number("Сила", 250);
+    CHECK(clip(film).effects[1].v[0] == 250);
+    saveWhole(w, "профи_эффекты");
+    if (auto *x = a.control<Switch>("Размытие")) { x->click(); settle(); } else CHECK(false);
+    CHECK(!clip(film).effects[1].on);
+    const auto more = [&](const char *name, int i) {           // меню «…» — у раскрытого
+        for (QWidget *x : a.right()->findChildren<QWidget *>("fxHead")) if (x->accessibleName().startsWith(name)) for (QWidget *b : x->findChildren<QWidget *>()) if (auto *k = dynamic_cast<Button *>(b)) { k->click(); break; }
+        settle();
+        if (Menu *m = menu()) { CHECK(m->items().size() == 5); m->trigger(i); settle(); } else CHECK(false);
+    };
+    more("Размытие", 0);
+    CHECK(clip(film).effects[0].type == core::EffectType::Blur && title() == "Порядок эффектов");
+    more("Цвет", 3);
+    CHECK(clip(film).effects[1].v[0] == 0);
+    more("Цвет", 4);
+    CHECK(clip(film).effects.size() == 1 && title() == "Удалить эффект");
+    more("Размытие", 4);
+    // «Взять с видео»: цвет точки, по которой щёлкнули
+    add(6);
+    p.go(sec(1), false);
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(sec(1)); }));
+    core::Rgb before{};
+    if (auto *b = a.control<Switch>("Убрать цвет фона")) { b->click(); QTest::qWait(300); }      // без него видно сам кадр
+    const QPoint spot = at(.3, .7);
+    const QColor seen = engineShot(*v).pixelColor(spot * ratio);
+    if (auto *b = a.control<Button>("Взять с видео")) b->click(); else CHECK(false);
+    QTest::mouseClick(v, Qt::LeftButton, {}, spot);
+    if (!clip(film).effects.empty()) before = clip(film).effects[0].color;
+    CHECK(until([&] { return title() == "Настройки эффекта"; }));
+    if (!clip(film).effects.empty()) {
+        const core::Rgb now_ = clip(film).effects[0].color;
+        std::printf("Цвет с видео: %.0f %.0f %.0f, на экране %d %d %d\n", now_[0], now_[1], now_[2], seen.red(), seen.green(), seen.blue());
+        CHECK(now_ != before && std::abs(now_[0] - seen.red()) < 12 && std::abs(now_[1] - seen.green()) < 12 && std::abs(now_[2] - seen.blue()) < 12);
+    }
+    more("Убрать", 4);
+    // Готовый цвет: негодный файл не добавляется
+    { QFile q(dir + "/плохой.cube"); if (q.open(QIODevice::WriteOnly)) q.write("LUT_3D_SIZE 2\n0 0 0\n"); }
+    { QFile q(dir + "/кино.cube"); if (q.open(QIODevice::WriteOnly)) q.write("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"); }
+    w.pickCube = [&] { return dir + "/плохой.cube"; };
+    add(1);
+    CHECK(until([&] { return toasts(w).contains("плохой.cube"); }) && clip(film).effects.empty());
+    w.pickCube = [&] { return dir + "/кино.cube"; };
+    add(1);
+    CHECK(until([&] { return clip(film).effects.size() == 1; }));
+    settle();
+    CHECK(a.control<ComboBox>("Файл") && a.control<ComboBox>("Файл")->currentText() == "кино.cube");
+    saveWhole(w, "профи_готовый_цвет");
+    undoTo(first);
     // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
     a.openSection("place", true);

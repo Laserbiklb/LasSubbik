@@ -23,7 +23,7 @@ double fillSize(const ProjectSettings &s, double shape);   // «Заполнит
 enum class Fit { Whole, Fill, Own };                       // Own — стоит другой размер, поворот или сдвиг
 Fit fitOf(const ProjectSettings &s, const Placement &p, double shape);
 
-// Правка настройки места с её ключами: см. core::change. Чужие ключи не трогаются
+// Правка настройки места или эффекта («fx3.amount») с её ключами: см. core::change. record — «Запись ключей»
 Edit editAt(const Project &p, const Clip &c, std::int64_t time, bool record = false);
 void changePlace(Project &p, const Id &clip, const std::string &name, const Value &v, std::int64_t time, bool record = false);
 void changeFit(Project &p, const Id &clip, Fit f, double shape, std::int64_t time, bool record = false);

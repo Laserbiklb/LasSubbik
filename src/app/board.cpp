@@ -36,7 +36,6 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.fillRect(0, 0, width(), 1, QColor(kLine));
-        if (dim()) p.setOpacity(kDisabled);
         const QRectF r(0, 1, width(), 31);
         theme::text(p, r, Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText));
         theme::text(p, r.adjusted(0, 0, -21, 0), Qt::AlignRight | Qt::AlignVCenter, m_right, inter(), QColor(kGray));
@@ -87,6 +86,7 @@ QHBoxLayout *Board::amount(QBoxLayout *v, const QString &name, const Range &r, c
     auto *s = new Slider(name, 0, 1000);
     auto *f = new NumberField(name, 0, r.min, r.max, r.decimals);
     f->setUnit(r.unit);
+    f->setPlus(r.plus);
     f->setStep(r.step);
     f->setFixedSize(wide, 28);
     if (!tip.isEmpty()) { s->setToolTip(tip); f->setToolTip(tip); }
@@ -127,10 +127,4 @@ QBoxLayout *Board::section(QBoxLayout *v, const QString &key, const QString &nam
     in->setSpacing(5);
     v->addLayout(in);
     return in;
-}
-
-void Board::later(QBoxLayout *v, const QString &name) {
-    auto *head = new Section(name, false);
-    head->setNotReady();
-    v->addWidget(head);
 }

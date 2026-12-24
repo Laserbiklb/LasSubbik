@@ -126,6 +126,8 @@ public:
     ProTab &pro() { return *m_pro; }
     bool cancelMouse() { return cancelFrame() || m_timeline->cancel(); }        // Esc: отменить начатое мышью
     SpeedPopup *speedPopup() const { return m_speedPopup; }
+    bool autokey() const { return m_autokey; }
+    std::function<QString()> pickCube;         // файл готового цвета; автотест подставляет своё
     std::function<QString(const QString &was)> pickReplace;    // «Заменить»; автотест подставляет своё
     OneWindow *oneWindow() const { return m_one; }
     FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
@@ -252,6 +254,15 @@ private:
     std::optional<QCursor> overFrame(const QPointF &px);
     void changePace(const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge);
     void replaceClip(const core::Id &clip);
+    bool m_autokey = false;                   // «Запись ключей»
+    void keyHere();                           // «Ключ на этом кадре»
+    // «Взять с видео»: ждём щелчка по кадру
+    struct Take { core::Id clip; int effect = 0; };
+    std::optional<Take> m_take;
+    void stopTake();
+    void takeColor(const QPointF &px);
+    void askCube(std::function<void(const core::Media &)> done);
+    std::map<std::string, bool> m_cubes;      // есть ли файл цвета на месте
     void fitClips(const std::vector<core::Id> &clips);
     void measureFilm();
     // Разовые эффекты

@@ -220,6 +220,7 @@ public:
     void setQuiet(double v);  // показать, onChange не зовётся; пока в поле печатают — не трогать
     void setUnit(const QString &u) { m_unit = u; show(); }     // «дБ»: виден, пока поле не правят
     void setStep(double s) { m_step = s; }                     // ▲ и ▼
+    void setPlus(bool on) { m_plus = on; show(); }             // «+12»
     void commit();            // записать напечатанное
     std::function<void(double)> onChange;
 
@@ -234,7 +235,7 @@ private:
     int m_decimals;
     double m_step = 1;
     QString m_unit;
-    bool m_mixed = false;
+    bool m_mixed = false, m_plus = false;
 };
 
 class ListRow : public Control {

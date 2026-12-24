@@ -485,6 +485,7 @@ void NumberField::show() {
     // Ниже −100 дБ — тишина
     if (!m_unit.isEmpty() && m_unit == tx("unit.db") && m_value < -100) s = QStringLiteral("−∞");
     s.replace(u'.', u',').replace(u'-', u'−');
+    if (m_plus && !hasFocus() && s != QStringLiteral("0") && !s.startsWith(u'−')) s.prepend(u'+');
     setText(m_mixed ? QStringLiteral("—") : m_unit.isEmpty() || hasFocus() ? s : m_unit == QStringLiteral("°") || m_unit == QStringLiteral("×") ? s + m_unit : s + u' ' + m_unit);
 }
 

@@ -2,6 +2,9 @@
 #include "mainwindow.h"
 #include "mixer.h"
 #include "options.h"
+#include "keyrules.h"
+#include "pick.h"
+#include <fstream>
 #include <QFileDialog>
 #include <QPainter>
 #include <cmath>
@@ -34,6 +37,21 @@ void MainWindow::makePro() {
     m_pro->shape = [this](const core::Id &media) { return shapeOf(media); };
     m_pro->onPick = [this](const core::Id &id) { m_timeline->setPicked(m_timeline->unit(id)); };
     m_pro->onPace = [this](const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) { changePace(clips, f, drop, merge); };
+    m_pro->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
+    m_pro->record = [this] { return m_autokey; };
+    m_pro->onPickColor = [this](const core::Id &clip, int effect) { m_take = Take{clip, effect}; m_hint->setHint(tx("vfx.take.hint")); };
+    m_pro->onCube = [this](std::function<void(const core::Media &)> done) { askCube(std::move(done)); };
+    m_pro->lost = [this](const core::Id &media) {
+        const auto m = m_workspace->project().get<core::Media>(media);
+        if (!m) return true;
+        const auto i = m_cubes.find(m->path);
+        if (i != m_cubes.end()) return !i->second;
+        m_cubes[m->path] = true;                               // уже спросили
+        auto there = std::make_shared<bool>(true);
+        report::background(this, [there, path = m->path] { std::error_code ec; *there = std::filesystem::exists(core::realPath(path), ec); }, [this, there, path = m->path] { m_cubes[path] = *there; if (!*there) m_pro->shapesChanged(); });
+        return false;
+    };
+    pickCube = [this] { return QFileDialog::getOpenFileName(this, tx("vfx.cube.pick"), m_settings.value(QStringLiteral("cubeFolder")).toString(), tx("vfx.cube.filter") + QStringLiteral(" (*.cube);;") + tx("import.filter.any") + QStringLiteral(" (*)")); };
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
     pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
@@ -128,6 +146,7 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
 }
 
 bool MainWindow::pressFrame(const QPointF &px) {
+    if (m_take) { takeColor(px); return true; }
     if (m_tab != Tab::Pro || previewFull() || m_player->empty() || m_player->recording()) return false;
     core::GripHit hit;
     if (const auto b = gripBox(m_workspace->project())) hit = gripAt(*b, px);
@@ -155,7 +174,7 @@ void MainWindow::pullFrame(const QPointF &px, Qt::KeyboardModifiers k) {
         if (!b) { m_press.reset(); return; }
         const QPointF q = inFrame(m_press->px);
         const core::Id id = m_pro->clips().front();
-        m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place());
+        m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place(), m_autokey);
     }
     const QPointF q = inFrame(px);
     const core::Project &now = m_press->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
@@ -180,6 +199,7 @@ void MainWindow::dropFrame(const QPointF &px) {
 }
 
 bool MainWindow::cancelFrame() {
+    if (m_take) { stopTake(); return true; }
     auto press = std::exchange(m_press, {});
     if (!press || !press->drag) return false;
     m_player->showLive(m_workspace->project(), m_player->cursor());
@@ -188,6 +208,7 @@ bool MainWindow::cancelFrame() {
 }
 
 std::optional<QCursor> MainWindow::overFrame(const QPointF &px) {
+    if (m_take) return QCursor(Qt::CrossCursor);
     const auto b = gripBox(m_workspace->project());
     if (!b) return {};
     const core::GripHit h = gripAt(*b, px);
@@ -264,5 +285,80 @@ void MainWindow::replaceClip(const core::Id &clip) {
             };
             m_tasks->start(std::move(s));
         });
+    });
+}
+
+void MainWindow::keyHere() {
+    if (m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    const std::int64_t at = m_player->place();
+    bool any = false, on = false;
+    for (const core::Id &id : m_timeline->picked()) {
+        const auto c = p.get<core::Clip>(id);
+        const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+        if (!t || t->locked || t->type == int(core::TrackType::Audio)) continue;
+        on = on || (at >= c->start && at < c->start + c->length);
+        any = core::keyHere(p, id, at) || any;
+    }
+    if (any) m_workspace->edit(std::move(p), tx("step.key"));
+    else if (on) m_messages->show(core::MessageKind::Info, tx("key.there"), tx("key.there.text"));
+    else m_messages->show(core::MessageKind::Info, tx("pro.key.away"), tx("pro.key.away.text"));
+}
+
+void MainWindow::stopTake() {
+    m_take.reset();
+    m_preview->unsetCursor();
+    m_hint->setHint(tabHint(m_tab));
+}
+
+void MainWindow::takeColor(const QPointF &px) {
+    const Take take = *m_take;
+    stopTake();
+    const core::Project p = m_workspace->project();
+    const core::Rect f = m_player->frameRect();
+    const double x = (px.x() - f.x) * p.settings()->width / f.w, y = (px.y() - f.y) * p.settings()->height / f.h;
+    const std::int64_t at = m_player->place();
+    const auto card = m_player->stage().baker()->card();
+    if (!card) return;
+    auto color = std::make_shared<std::optional<core::Rgb>>();
+    report::background(this, [color, p, take, at, x, y, card = *card, &indexes = m_player->stage().indexes()] { *color = player::colorAt(indexes, card, p, take.clip, take.effect, at, x, y); }, [this, color, take, at, id = m_workspace->session().id()] {
+        if (!(m_workspace->session().id() == id)) return;
+        if (!*color) { m_messages->show(core::MessageKind::Info, tx("vfx.take.failed")); return; }
+        m_voice->later([this, color, take, at] {
+            core::Project q = m_workspace->project();
+            const auto c = q.get<core::Clip>(take.clip);
+            if (!c || std::none_of(c->effects.begin(), c->effects.end(), [&](const core::Effect &e) { return e.id == take.effect; })) return;
+            const core::Rgb &k = **color;
+            core::changePlace(q, take.clip, core::effectRow(take.effect, "color"), {{k[0], k[1], k[2]}, {}}, at, m_autokey);
+            m_workspace->edit(std::move(q), tx("step.fx.set"));
+        });
+    });
+}
+
+void MainWindow::askCube(std::function<void(const core::Media &)> done) {
+    const QString file = pickCube();
+    if (file.isEmpty()) return;
+    m_settings.set(QStringLiteral("cubeFolder"), QFileInfo(file).path());
+    struct Got { core::Media media; bool good = false; };
+    auto got = std::make_shared<Got>();
+    report::background(this, [got, file] {
+        const std::filesystem::path path = file.toStdWString();
+        got->media.type = int(core::MediaType::Cube);
+        got->media.path = core::toUtf8(path);
+        std::error_code ec;
+        got->media.size = std::int64_t(std::filesystem::file_size(path, ec));
+        if (ec || got->media.size > 64 << 20) return;          // самая большая таблица, 65 точек, — около 8 МБ
+        got->media.print = core::printOf(path);
+        std::ifstream in(path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        core::Cube cube;
+        got->good = core::parseCube(text, cube);
+    }, [this, got, file, done = std::move(done), id = m_workspace->session().id()] {
+        if (!(m_workspace->session().id() == id)) return;
+        if (!got->good) { m_messages->show(core::MessageKind::Error, QFileInfo(file).fileName(), tx("vfx.cube.bad")); return; }
+        // Тот же файл уже в проекте — берётся он
+        got->media.id = core::Id::make();
+        m_workspace->project().each<core::Media>([&](const core::Media &m) { if (m.type == got->media.type && m.path == got->media.path && m.print == got->media.print) got->media = m; });
+        done(got->media);
     });
 }

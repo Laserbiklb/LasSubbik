@@ -41,10 +41,9 @@ protected:
     void live(const std::function<void(core::Project &)> &f);
     QHBoxLayout *line(QBoxLayout *v, const QString &name);
     // Ползунок и поле: число одно, вид разный. read — число из проекта, пусто — у выбранных разные
-    struct Range { double min, max, step; int decimals; QString unit; std::function<double(double)> place, value; };      // place — доля 0…1
+    struct Range { double min, max, step; int decimals; QString unit; std::function<double(double)> place, value; bool plus = false; };      // place — доля 0…1; plus — «+12»
     QHBoxLayout *amount(QBoxLayout *v, const QString &name, const Range &r, const char *title, std::function<std::optional<double>(const core::Project &)> read, std::function<void(core::Project &, double)> write, int wide = 58, const QString &tip = {});
     QBoxLayout *section(QBoxLayout *v, const QString &key, const QString &name, std::function<QString(const core::Project &)> right);     // пусто — закрыт
-    void later(QBoxLayout *v, const QString &name);        // раздел, которого ещё нет: серый
 
     Settings &m_settings;
     const QString m_key;
