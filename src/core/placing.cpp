@@ -62,7 +62,7 @@ Fit fitOf(const ProjectSettings &s, const Placement &p, double shape) {
 
 Edit editAt(const Project &p, const Clip &c, std::int64_t time, bool record) {
     const Grid g(p);
-    const std::int64_t at = g.frame(time);
+    const std::int64_t at = g.snap(time);
     return {at - c.start, g.time(1) / 2, at >= c.start && at < c.start + c.length, record};
 }
 
@@ -71,7 +71,11 @@ void changePlace(Project &p, const Id &clip, const std::string &name, const Valu
     if (!was) return;
     Clip c = *was;
     Value base = clipValue(c, name);
-    change(c.keys, name, Blend::Number, base, v, editAt(p, c, time, record), clipLimits(name));
+    int id;
+    std::string part;
+    Edit e = editAt(p, c, time, record);
+    if (splitRow(name, id, part)) if (const Effect *x = effectOf(c, id); x && !effectKind(x->type).animated) e.record = false;      // у «Отразить» ключей нет
+    change(c.keys, name, part == "color" ? Blend::Color : Blend::Number, base, v, e, clipLimits(c, name));
     setClipValue(c, name, base);
     p.put(std::move(c));
 }
@@ -105,7 +109,7 @@ GripHit gripHit(const FrameBox &b, double w, double h, double x, double y, doubl
 
 PlaceDrag::PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record)
     : m_base(p), m_id(clip), m_hit(hit), m_shape(shape), m_x(x), m_y(y), m_time(time), m_record(record), m_now(p) {
-    m_was = placementAt(*p.get<Clip>(clip), Grid(p).frame(time));
+    m_was = placementAt(*p.get<Clip>(clip), Grid(p).snap(time));
     m_box = frameBox(*p.settings(), m_was, shape);
 }
 

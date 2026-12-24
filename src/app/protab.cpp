@@ -22,7 +22,7 @@ core::Speed speedOf(double shown) { return {std::max<std::int64_t>(1, std::llrou
 
 // ---------------------------------------------------------------- строка списка
 
-FrameRow::FrameRow(const QString &icon, const QString &name, const core::Id &id) : m_icon(icon), m_id(id) {
+FrameRow::FrameRow(const QString &icon, const QString &name, const core::Id &id, const QString &right) : m_icon(icon), m_right(right), m_id(id) {
     setText(name);
     setAccessibleName(name);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -35,8 +35,23 @@ void FrameRow::paintEvent(QPaintEvent *) {
     if (m_picked) round(p, rect(), 5, QColor(0x1f, 0x33, 0x54));
     else if (hot()) round(p, rect(), 5, QColor(kButton));
     drawIcon(p, m_icon, QRectF(8, (height() - 16) / 2., 16, 16), QColor(m_picked ? kText : kGray));
-    theme::text(p, QRectF(33, 0, width() - 41, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
+    theme::text(p, QRectF(33, 0, width() - (m_right.isEmpty() ? 41 : 66), height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
+    if (!m_right.isEmpty()) theme::text(p, QRectF(0, 0, width() - 8, height()), Qt::AlignRight | Qt::AlignVCenter, m_right, inter(12), QColor(kGray));
     if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
+}
+
+KeyButton::KeyButton(const QString &name) {
+    setAccessibleName(tx("pro.key.of").arg(name));
+    setToolTip(tx("pro.key"));
+    setFixedSize(14, 28);
+}
+void KeyButton::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (dim()) p.setOpacity(kDisabled);
+    const bool none = m_mark == core::KeyMark::None;
+    drawIcon(p, m_mark == core::KeyMark::Elsewhere ? QStringLiteral("keyo") : QStringLiteral("key"), QRectF(1.5, 8.5, 11, 11), none ? QColor(hot() ? 0xffa6a6a6 : 0xff6b6b6b) : QColor(0xff, 0xd1, 0x5c));
+    if (ring()) innerLine(p, rect(), 4, 1.5, QColor(kAccent));
 }
 
 // ---------------------------------------------------------------- поле длины
@@ -147,15 +162,18 @@ ProTab::ProTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *p
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(6);
     v->insertWidget(1, m_list);
+    m_keys = new QWidget;
+    auto *k = new QVBoxLayout(m_keys);
+    k->setContentsMargins(0, 6, 0, 0);
+    k->setSpacing(6);
+    v->insertWidget(2, m_keys);
+    m_keys->hide();
     buildRight();
 }
 
 bool ProTab::frames() const { return optionOn(m_settings, "timeInFrames"); }
 
-std::int64_t ProTab::at(const core::Clip &c) const {
-    const core::Grid g(m_project);
-    return qBound(c.start, g.snap(m_at), std::max(c.start, c.start + c.length - g.time(1)));
-}
+std::int64_t ProTab::at() const { return core::Grid(m_project).snap(m_at); }
 
 std::optional<double> ProTab::same(const core::Project &p, const std::function<double(const core::Clip &)> &get) const {
     std::optional<double> r;
@@ -173,6 +191,7 @@ void ProTab::show(const core::Project &p, const core::Rows &rows, const core::Pi
     m_clips.clear();
     for (const auto &x : order) m_clips.push_back(x.second);
     buildLeft(rows);
+    buildKeys();
     if (signature() != m_built) buildRight(); else fill();
 }
 
@@ -215,33 +234,51 @@ void ProTab::buildLeft(const core::Rows &rows) {
 std::string ProTab::signature() const {
     std::string s = std::to_string(m_picked.size()) + (m_picked.empty() ? std::string() : m_picked.begin()->text());
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += "|" + id.text() + c->media.text() + (locked(m_project, *c) ? "L" : "l");
+    if (m_clips.size() == 1) if (const auto c = m_project.get<core::Clip>(m_clips.front())) for (const core::Effect &e : c->effects) s += "/" + std::to_string(e.id) + (e.on ? "+" : "-") + e.file;
     for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
     return s;
 }
 
-// Строка настройки места; справа — пустое место под ромб ключа, его ставит следующий шаг
-void ProTab::setting(QBoxLayout *v, const char *name, const Range &r, const char *title, const std::function<double(const core::Placement &)> &get, const std::function<void(core::Project &, const core::Clip &, double)> &set) {
-    QHBoxLayout *h = amount(v, tx(name), r, title,
-        [this, get](const core::Project &p) { return same(p, [&](const core::Clip &c) { return round1(get(core::placementAt(c, at(c)))); }); },
-        [this, set](core::Project &p, double x) { for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) set(p, *c, x); }, 50);
-    auto *key = new Button(Button::Tool, {}, QStringLiteral("key"));
-    key->setIconSize(11);
-    key->setFixedSize(14, 28);
-    key->setNotReady();
-    key->setAccessibleName(tx("pro.key"));
-    key->setToolTip(tx("not.ready.named").arg(tx("pro.key")));
-    h->addWidget(key);
+KeyButton *ProTab::keyButton(const QString &name, const std::string &row) {
+    auto *b = new KeyButton(name);
+    connect(b, &QAbstractButton::clicked, this, [this, b, row, name] {
+        const bool put = b->mark() != core::KeyMark::Here;
+        const core::Grid g(m_project);
+        bool on = false;
+        for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) on = on || (at() >= c->start && at() < c->start + c->length);
+        if (!on) { if (say) say(tx("pro.key.away"), tx("pro.key.away.text")); return; }
+        edit(put ? "step.key" : "step.key.drop", [&](core::Project &p) { for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id); c && (core::keyMark(p, *c, row, at()) != core::KeyMark::Here) == put) core::toggleKey(p, id, row, at()); });
+    });
+    m_fill.push_back([this, b, row] {
+        std::size_t here = 0, none = 0;
+        for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) { const auto m = core::keyMark(m_project, *c, row, at()); here += m == core::KeyMark::Here; none += m == core::KeyMark::None; }
+        b->setMark(here == m_clips.size() ? core::KeyMark::Here : none == m_clips.size() ? core::KeyMark::None : core::KeyMark::Elsewhere);
+    });
+    return b;
+}
+
+void ProTab::setting(QBoxLayout *v, const QString &name, const Range &r, const char *title, const Part &part) {
+    QHBoxLayout *h = amount(v, name, r, title,
+        [this, part, r](const core::Project &p) { return same(p, [&](const core::Clip &c) { const auto x = core::valueNow(c, part.row, at()); const double k = std::pow(10., r.decimals); return std::size_t(part.n) < x.n.size() ? std::round(x.n[std::size_t(part.n)] * part.k * k) / k : 0.; }); },
+        [this, part](core::Project &p, double x) {
+            for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) {
+                core::Value now = core::valueNow(*c, part.row, at());
+                if (std::size_t(part.n) >= now.n.size()) continue;
+                now.n[std::size_t(part.n)] = part.bound ? part.bound(*c, x / part.k) : x / part.k;
+                core::changePlace(p, id, part.row, now, at(), recording());
+            }
+        }, 50);
+    h->addWidget(keyButton(name, part.row));
 }
 
 void ProTab::place(QBoxLayout *v) {
-    using P = core::Placement;
     const auto fit = [this](const core::Project &p) -> std::optional<double> {
-        return same(p, [&](const core::Clip &c) { const double k = shape ? shape(c.media) : 0; return double(int(core::fitOf(*p.settings(), core::placementAt(c, at(c)), k > 0 ? k : 1e-3))); });
+        return same(p, [&](const core::Clip &c) { const double k = shape ? shape(c.media) : 0; return double(int(core::fitOf(*p.settings(), core::placementAt(c, at()), k > 0 ? k : 1e-3))); });
     };
     QBoxLayout *in = section(v, QStringLiteral("place"), tx("pro.place"), [this, fit](const core::Project &p) {
         const auto f = fit(p);
         if (f && *f != double(int(core::Fit::Own))) return tx(*f == double(int(core::Fit::Whole)) ? "pro.whole.s" : "pro.fill.s");
-        const auto size = same(p, [this](const core::Clip &c) { return std::round(core::placementAt(c, at(c)).size * 100); });
+        const auto size = same(p, [this](const core::Clip &c) { return std::round(core::placementAt(c, at()).size * 100); });
         return size ? QString::number(*size) + QStringLiteral(" %") : QStringLiteral("—");
     });
     if (!in) return;
@@ -249,7 +286,7 @@ void ProTab::place(QBoxLayout *v) {
     auto *box = new Segmented(tx("pro.fit"), {tx("pro.whole"), tx("pro.fill")});
     h->addWidget(box, 1);
     box->onChange = [this](int i) {
-        edit("step.video.place", [&](core::Project &p) { for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) core::changeFit(p, id, i ? core::Fit::Fill : core::Fit::Whole, shape ? shape(c->media) : 0, at(*c)); });
+        edit("step.video.place", [&](core::Project &p) { for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) core::changeFit(p, id, i ? core::Fit::Fill : core::Fit::Whole, shape ? shape(c->media) : 0, at(), recording()); });
         fill();
     };
     m_fill.push_back([this, box, fit] {
@@ -259,38 +296,35 @@ void ProTab::place(QBoxLayout *v) {
         box->setItemEnabled(1, known);                     // размер картинки ещё читается
         box->setCurrentQuiet(f && *f != double(int(core::Fit::Own)) ? int(*f) : -1);
     });
-    const auto one = [this](const char *what, double k) { return [this, what, k](core::Project &p, const core::Clip &c, double x) { core::changePlace(p, c.id, what, {{x / k}, {}}, at(c)); }; };
     const auto whole = [](double a, double b) { return [a, b](double k) { return std::round(a + k * (b - a)); }; };
     const auto part = [](double a, double b) { return [a, b](double x) { return (x - a) / (b - a); }; };
-    setting(in, "pro.size", {1, 1000, 1, 1, tx("unit.percent"), part(10, 300), whole(10, 300)}, "step.video.size", [](const P &p) { return p.size * 100; }, one("size", 100));
-    setting(in, "pro.turn", {-180, 180, 1, 1, QStringLiteral("°"), {}, whole(-180, 180)}, "step.video.turn", [](const P &p) { return p.turn; }, one("turn", 1));
+    setting(in, tx("pro.size"), {1, 1000, 1, 1, tx("unit.percent"), part(10, 300), whole(10, 300)}, "step.video.size", {"size", 0, 100, {}});
+    setting(in, tx("pro.turn"), {-180, 180, 1, 1, QStringLiteral("°"), {}, whole(-180, 180)}, "step.video.turn", {"turn", 0, 1, {}});
     // Ползунок — от края до края кадра, дальше — числом
     const auto size = m_project.settings();
     const double unit = 540. / std::min(size->width, size->height), wide = size->width * unit, high = size->height * unit;
-    setting(in, "pro.x", {-6000, 6000, 1, 1, {}, part(-wide, wide), whole(-wide, wide)}, "step.video.place", [](const P &p) { return p.x; },
-            [this](core::Project &p, const core::Clip &c, double x) { core::changePlace(p, c.id, "place", {{x, core::placementAt(c, at(c)).y}, {}}, at(c)); });
-    setting(in, "pro.y", {-6000, 6000, 1, 1, {}, part(-high, high), whole(-high, high)}, "step.video.place", [](const P &p) { return p.y; },
-            [this](core::Project &p, const core::Clip &c, double x) { core::changePlace(p, c.id, "place", {{core::placementAt(c, at(c)).x, x}, {}}, at(c)); });
-    setting(in, "pro.opacity", {0, 100, 1, 1, tx("unit.percent"), {}, whole(0, 100)}, "step.video.opacity", [](const P &p) { return p.opacity * 100; }, one("opacity", 100));
+    setting(in, tx("pro.x"), {-6000, 6000, 1, 1, {}, part(-wide, wide), whole(-wide, wide)}, "step.video.place", {"place", 0, 1, {}});
+    setting(in, tx("pro.y"), {-6000, 6000, 1, 1, {}, part(-high, high), whole(-high, high)}, "step.video.place", {"place", 1, 1, {}});
+    setting(in, tx("pro.opacity"), {0, 100, 1, 1, tx("unit.percent"), {}, whole(0, 100)}, "step.video.opacity", {"opacity", 0, 100, {}});
 }
 
 void ProTab::crop(QBoxLayout *v) {
     using P = core::Placement;
     QBoxLayout *in = section(v, QStringLiteral("crop"), tx("pro.crop"), [this](const core::Project &p) {
         bool any = false;
-        for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) { const P x = core::placementAt(*c, at(*c)); any = any || x.left > 0 || x.right > 0 || x.top > 0 || x.bottom > 0; }
+        for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) { const P x = core::placementAt(*c, at()); any = any || x.left > 0 || x.right > 0 || x.top > 0 || x.bottom > 0; }
         return tx(any ? "sound.yes" : "sound.no");
     });
     if (!in) return;
     // Противоположные вместе — не больше 99 %
-    const auto side = [&](const char *name, const char *what, double P::*own, double P::*other) {
-        setting(in, name, {0, 100, 1, 1, {}, {}, [](double k) { return std::round(k * 100); }}, "step.video.crop", [own](const P &p) { return p.*own * 100; },
-                [this, what, other](core::Project &p, const core::Clip &c, double x) { core::changePlace(p, c.id, what, {{std::min(x / 100, .99 - core::placementAt(c, at(c)).*other)}, {}}, at(c)); });
+    const auto side = [&](const char *name, const char *what, double P::*other) {
+        setting(in, tx(name), {0, 100, 1, 1, {}, {}, [](double k) { return std::round(k * 100); }}, "step.video.crop",
+                {what, 0, 100, [this, other](const core::Clip &c, double x) { return std::min(x, .99 - core::placementAt(c, at()).*other); }});
     };
-    side("pro.left", "left", &P::left, &P::right);
-    side("pro.right.side", "right", &P::right, &P::left);
-    side("pro.top", "top", &P::top, &P::bottom);
-    side("pro.bottom", "bottom", &P::bottom, &P::top);
+    side("pro.left", "left", &P::right);
+    side("pro.right.side", "right", &P::left);
+    side("pro.top", "top", &P::bottom);
+    side("pro.bottom", "bottom", &P::top);
 }
 
 void ProTab::speed(QBoxLayout *v) {
@@ -298,7 +332,7 @@ void ProTab::speed(QBoxLayout *v) {
     const auto back = [this](const core::Project &p) { return same(p, [](const core::Clip &c) { return double(c.reversed); }); };
     QBoxLayout *in = section(v, QStringLiteral("speed"), tx("pro.speed"), [rate, back](const core::Project &p) {
         const auto s = rate(p), b = back(p);
-        return s && b ? *b > 0 ? tx("pro.speed.back").arg(times(*s)) : times(*s) : QStringLiteral("—");
+        return s && b ? *s == 1 && *b == 0 ? tx("pro.speed.usual") : *b > 0 ? tx("pro.speed.back").arg(times(*s)) : times(*s) : QStringLiteral("—");
     });
     if (!in) return;
     const auto change = [this](const Change &f, bool drop = true, const QString &merge = {}) {
@@ -387,6 +421,271 @@ void ProTab::speed(QBoxLayout *v) {
     });
 }
 
+namespace {
+constexpr const char *kFxNames[] = {"vfx.color", "vfx.cube", "vfx.sharpen", "vfx.blur", "vfx.grain", "vfx.edges", "vfx.key", "vfx.mirror"};
+constexpr const char *kFxNotes[] = {"vfx.color.note", "vfx.cube.note", "vfx.sharpen.note", "vfx.blur.note", "vfx.grain.note", "vfx.edges.note", "vfx.key.note", "vfx.mirror.note"};
+// Подписи настроек, по порядку core::effectKind
+const char *fxLabel(core::EffectType t, std::size_t i) {
+    using T = core::EffectType;
+    static const std::map<T, std::vector<const char *>> all{{T::Color, {"vfx.brightness", "vfx.contrast", "vfx.saturation", "vfx.warmth", "vfx.shadows", "vfx.highlights"}}, {T::Cube, {"vfx.amount"}}, {T::Sharpen, {"vfx.amount"}}, {T::Blur, {"vfx.amount"}},
+        {T::Grain, {"vfx.amount", "vfx.size"}}, {T::Edges, {"vfx.amount", "vfx.size", "vfx.soft"}}, {T::Key, {"vfx.reach", "vfx.soft.edge", "vfx.spill"}}, {T::Mirror, {"vfx.how"}}};
+    return all.at(t)[i];
+}
+// Как называется настройка с ключами: «Размер», «Обрезка: слева», «Размытие: Сила»
+QString rowName(const core::Clip &c, const std::string &row) {
+    static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
+    if (const auto i = own.find(row); i != own.end()) return tx(i->second);
+    int id;
+    std::string set;
+    if (core::splitRow(row, id, set)) for (const core::Effect &e : c.effects) if (e.id == id) {
+        QString label = tx("vfx.tint");
+        const auto &all = core::effectKind(e.type).settings;
+        for (std::size_t i = 0; i < all.size(); ++i) if (set == all[i].name) label = tx(fxLabel(e.type, i));
+        return tx(kFxNames[int(e.type)]) + QStringLiteral(": ") + label;
+    }
+    return QString::fromStdString(row);
+}
+
+// Заголовок эффекта: выключатель, имя, «…» у раскрытого и стрелка. За имя строку переставляют
+class FxHead : public Control {
+public:
+    FxHead(const QString &name, bool on, bool open, bool locked) : m_switch(new Switch(name, this)), m_open(open), m_locked(locked) {
+        setText(name);
+        setAccessibleName(tx("vfx.fold").arg(name));
+        setFixedHeight(30);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_switch->setChecked(on);
+        m_switch->setGeometry(0, 7, 26, 16);
+        if (!open) return;
+        m_more = new Button(Button::Tool, {}, QStringLiteral("more"), this);
+        m_more->setAccessibleName(tx("vfx.menu"));
+        m_more->setToolTip(tx("vfx.menu"));
+        m_more->setProperty("edits", true);
+    }
+    Switch *onOff() const { return m_switch; }
+    Button *more() const { return m_more; }
+    std::function<void(int by)> onDrag;                       // на сколько точек утащили
+
+protected:
+    void resizeEvent(QResizeEvent *) override { if (m_more) m_more->setGeometry(width() - 22 - 24, 1, 24, 28); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (m_by) round(p, rect(), 5, QColor(kButtonHover));
+        theme::text(p, QRectF(34, 0, width() - 34 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);
+        p.translate(width() - 6.5, 15);
+        if (m_open) p.rotate(180);
+        drawIcon(p, QStringLiteral("dn"), QRectF(-6.5, -6.5, 13, 13), QColor(kGray));
+        if (ring()) { p.resetTransform(); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
+    }
+    void mousePressEvent(QMouseEvent *e) override { m_from = e->button() == Qt::LeftButton && !m_locked ? e->globalPosition().toPoint().y() : INT_MIN; Control::mousePressEvent(e); }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (m_from == INT_MIN || !(e->buttons() & Qt::LeftButton)) return Control::mouseMoveEvent(e);
+        const int by = e->globalPosition().toPoint().y() - m_from;
+        if (!m_by && std::abs(by) < 6) return;
+        setDown(false);                                       // это уже не щелчок
+        move(x(), y() + by - m_by);
+        m_by = by;
+        raise();
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        const int by = std::exchange(m_by, 0);
+        m_from = INT_MIN;
+        if (!by) return Control::mouseReleaseEvent(e);
+        move(x(), y() - by);
+        update();
+        if (onDrag) onDrag(by);
+    }
+
+private:
+    Switch *m_switch;
+    Button *m_more = nullptr;
+    const bool m_open, m_locked;
+    int m_from = INT_MIN, m_by = 0;
+};
+}  // namespace
+
+void ProTab::buildKeys() {
+    std::vector<std::pair<QString, int>> seen;
+    std::vector<std::string> names;
+    const auto c = m_clips.size() == 1 ? m_project.get<core::Clip>(m_clips.front()) : nullptr;
+    if (c) for (const core::KeyedSetting &k : core::keyedSettings(*c)) { seen.push_back({rowName(*c, k.name), k.count}); names.push_back(k.name); }
+    if (seen == m_seenKeys) return;
+    m_seenKeys = seen;
+    m_keyRows.clear();
+    auto *l = static_cast<QVBoxLayout *>(m_keys->layout());
+    board::clear(l);
+    m_keys->setVisible(!seen.empty());
+    if (seen.empty()) return;
+    auto *title = new Label(tx("pro.keys"), 12, 400, kGray);
+    title->setFixedHeight(24);
+    l->addWidget(title);
+    for (std::size_t i = 0; i < seen.size(); ++i) {
+        auto *row = new FrameRow(QStringLiteral("key"), seen[i].first, c->id, QString::number(seen[i].second));
+        connect(row, &QAbstractButton::clicked, this, [this, id = c->id, name = names[i]] { if (onCurve) onCurve(id, name); });
+        auto *h = new QHBoxLayout;
+        h->setContentsMargins(-4, 0, -4, 0);
+        h->addWidget(row);
+        l->addLayout(h);
+        m_keyRows << row;
+    }
+}
+
+void ProTab::changeFx(const char *title, const std::function<void(core::Clip &)> &f) {
+    edit(title, [&](core::Project &p) { if (const auto c = p.get<core::Clip>(m_clips.front())) { core::Clip n = *c; f(n); p.put(n); } });
+}
+
+void ProTab::effects(QBoxLayout *v) {
+    const core::Id id = m_clips.front();
+    QBoxLayout *in = section(v, QStringLiteral("effects"), tx("pro.effects"), [id](const core::Project &p) { const auto c = p.get<core::Clip>(id); return c && !c->effects.empty() ? QString::number(c->effects.size()) : tx("sound.no"); });
+    if (!in) return;
+    const auto c = m_project.get<core::Clip>(id);
+    const int count = int(c->effects.size());
+    for (int i = 0; i < count; ++i) effect(in, c->effects[std::size_t(i)], i, count);
+    auto *add = new Button(Button::Link, tx("fx.add"), QStringLiteral("plus"));
+    add->setIconSize(15);
+    add->setPadding(0, 4);
+    add->setProperty("edits", true);
+    const bool full = count >= core::kMostEffects;
+    add->setEnabled(!full);
+    if (full) add->setToolTip(tx("vfx.full"));
+    connect(add, &QAbstractButton::clicked, this, [this, add] { addMenu(add); });
+    in->addWidget(add, 0, Qt::AlignLeft);
+}
+
+void ProTab::addMenu(QWidget *under) {
+    QList<MenuItem> l;
+    const auto put = [this](core::EffectType t, const core::Id &file, const std::optional<core::Media> &media) {
+        int id = 0;
+        edit("step.fx.add", [&](core::Project &p) {
+            if (media && !p.get<core::Media>(media->id)) p.put(*media);
+            core::Clip c = *p.get<core::Clip>(m_clips.front());
+            if (!(id = core::addEffect(c, t, file))) return;
+            m_openFx.insert({c.id, id});
+            p.put(c);
+        });
+    };
+    for (int k = 0; k < core::kEffectTypes; ++k) {
+        MenuItem m;
+        m.text = tx(kFxNames[k]);
+        m.right = tx(kFxNotes[k]);
+        const auto t = core::EffectType(k);
+        if (t != core::EffectType::Cube) m.run = [put, t] { put(t, {}, {}); };
+        else m.run = [this, put] { if (onCube && !(refuse && refuse())) onCube([this, put, id = m_clips.front()](const core::Media &f) { if (m_clips.size() == 1 && m_clips.front() == id) put(core::EffectType::Cube, f.id, f); }); };
+        l << m;
+    }
+    if (m_copied) {
+        MenuItem m;
+        m.text = tx("vfx.paste");
+        m.right = tx(kFxNames[int(m_copied->effect.type)]);
+        m.run = [this] { changeFx("step.fx.add", [this](core::Clip &c) { if (const int id = core::pasteEffect(c, *m_copied)) m_openFx.insert({c.id, id}); }); };
+        l << MenuItem::separator() << m;
+    }
+    auto *m = new Menu(m_right->window());
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->setMinWidth(330);
+    m->set(l);
+    const QPoint at = under->mapToGlobal(QPoint(0, 0));
+    m->popupAt(at + QPoint(0, under->height()), at.y());
+}
+
+void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) {
+    using T = core::EffectType;
+    const core::Id clip = m_clips.front();
+    const int id = e.id;
+    const bool open = m_openFx.contains({clip, id});
+    auto *head = new FxHead(tx(kFxNames[int(e.type)]), e.on, open, locked(m_project, *m_project.get<core::Clip>(clip)));
+    head->setObjectName(QStringLiteral("fxHead"));
+    v->addWidget(head);
+    connect(head, &QAbstractButton::clicked, this, [this, id, open] { openEffect(id, !open); });
+    connect(head->onOff(), &QAbstractButton::clicked, this, [this, id] { changeFx("step.fx.toggle", [id](core::Clip &c) { if (auto *x = core::effectOf(c, id)) x->on = !x->on; }); });
+    const auto moveTo = [this, id](int to) { changeFx("step.fx.order", [id, to](core::Clip &c) { core::moveEffect(c, id, to); }); };
+    head->onDrag = [this, head, moveTo, index](int by) {
+        // Встаёт туда, сколько чужих заголовков прошла его середина
+        int to = 0;
+        const int y = head->mapTo(m_body, QPoint(0, head->height() / 2)).y() + by;
+        for (QWidget *o : m_body->findChildren<QWidget *>(QStringLiteral("fxHead"))) if (o != head && o->mapTo(m_body, QPoint(0, o->height() / 2)).y() < y) ++to;
+        if (to != index) moveTo(to);
+    };
+    if (!open) return;
+    connect(head->more(), &QAbstractButton::clicked, this, [this, head, id, index, count, moveTo] {
+        QList<MenuItem> l;
+        const auto item = [&](const char *text, std::function<void()> run, bool on = true) { MenuItem m; m.text = tx(text); m.enabled = on; m.run = std::move(run); l << m; };
+        item("vfx.up", [moveTo, index] { moveTo(index - 1); }, index > 0);
+        item("vfx.down", [moveTo, index] { moveTo(index + 1); }, index + 1 < count);
+        item("vfx.copy", [this, id] { if (const auto c = m_project.get<core::Clip>(m_clips.front())) m_copied = core::copyEffect(*c, id); });
+        item("vfx.reset", [this, id] { changeFx("step.fx.set", [id](core::Clip &c) { core::resetEffect(c, id); }); });
+        item("fx.drop", [this, id] { changeFx("step.fx.drop", [id](core::Clip &c) { core::dropEffect(c, id); }); });
+        auto *m = new Menu(m_right->window());
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        m->set(l);
+        const QPoint at = head->more()->mapToGlobal(QPoint(0, 0));
+        m->popupAt(at + QPoint(0, head->more()->height()), at.y());
+    });
+    const auto now = [this, clip, id] { const auto c = m_project.get<core::Clip>(clip); if (c) for (const core::Effect &x : c->effects) if (x.id == id) return x; return core::Effect{}; };
+    if (e.type == T::Cube) {
+        auto *h = line(v, tx("vfx.file"));
+        QStringList names;
+        std::vector<core::Id> files;
+        m_project.each<core::Media>([&](const core::Media &m) { if (m.type == int(core::MediaType::Cube)) { files.push_back(m.id); names << QString::fromStdString(m.path).section(u'/', -1).section(u'\\', -1); } });
+        int at = -1;
+        for (std::size_t i = 0; i < files.size(); ++i) if (files[i].text() == e.file) at = int(i);
+        auto *box = new ComboBox(tx("vfx.file"), names, at);
+        h->addWidget(box, 1);
+        auto *room = new QWidget;                             // под ромбом: у файла ключей нет
+        room->setFixedSize(14, 28);
+        h->addWidget(room);
+        const auto use = [this, id](const core::Id &file, const std::optional<core::Media> &media) {
+            edit("step.fx.set", [&](core::Project &p) { if (media && !p.get<core::Media>(media->id)) p.put(*media); core::Clip c = *p.get<core::Clip>(m_clips.front()); if (auto *x = core::effectOf(c, id)) x->file = file.text(); p.put(c); });
+        };
+        box->onChange = [use, files](int i) { if (i >= 0 && i < int(files.size())) use(files[std::size_t(i)], {}); };
+        box->more = [this, use, clip] {
+            MenuItem m;
+            m.text = tx("vfx.file.other");
+            m.run = [this, use, clip] { if (onCube && !(refuse && refuse())) onCube([this, use, clip](const core::Media &f) { if (m_clips.size() == 1 && m_clips.front() == clip) use(f.id, f); }); };
+            return QList<MenuItem>{m};
+        };
+        auto *gone = new Label(tx("vfx.file.lost"), 12.5, 400, 0xffff8a80);
+        gone->setObjectName(QStringLiteral("cubeLost"));
+        v->addWidget(gone);
+        m_fill.push_back([this, gone, now] { gone->setVisible(lost && lost(core::Id::parse(now().file))); });
+    }
+    if (e.type == T::Key) {
+        const std::string row = core::effectRow(id, "color");
+        auto *h = line(v, tx("vfx.tint"));
+        auto *color = new ColorButton(tx("vfx.tint"), QColor());
+        color->setNotReady();                                  // окошко выбора цвета придёт с «Оформлением»
+        h->addWidget(color);
+        auto *take = new Button(Button::Normal, tx("vfx.take"));
+        take->setFill(QColor(kButton));
+        take->setProperty("edits", true);
+        connect(take, &QAbstractButton::clicked, this, [this, clip, id] { if (onPickColor && !(refuse && refuse())) onPickColor(clip, id); });
+        h->addWidget(take);
+        h->addStretch();
+        h->addWidget(keyButton(tx("vfx.tint"), row));
+        m_fill.push_back([this, color, clip, row] { if (const auto c = m_project.get<core::Clip>(clip)) if (const auto x = core::valueNow(*c, row, at()); x.n.size() == 3) color->setColor(QColor(qRound(x.n[0]), qRound(x.n[1]), qRound(x.n[2]))); });
+    }
+    if (e.type == T::Mirror) {
+        auto *h = line(v, tx("vfx.how"));
+        auto *box = new Segmented(tx("vfx.how"), {tx("vfx.aside"), tx("vfx.upside")}, 0);
+        h->addWidget(box, 1);
+        box->onChange = [this, id](int i) { changeFx("step.fx.set", [id, i](core::Clip &c) { if (auto *x = core::effectOf(c, id)) x->v[0] = i; }); };
+        m_fill.push_back([box, now] { box->setCurrentQuiet(now().v[0] > .5); });
+        return;
+    }
+    const auto &all = core::effectKind(e.type).settings;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const core::EffectSetting &s = all[i];
+        const bool grain = e.type == T::Grain && i == 1, blur = e.type == T::Blur, color = e.type == T::Color;
+        const double top = blur ? 100 : s.max;                 // «Размытие»: ползунок до 100, дальше — числом
+        Range r{s.min, s.max, grain ? .1 : 1, 1, grain || blur || color ? QString() : tx("unit.percent"), [a = s.min, top](double x) { return (x - a) / (top - a); },
+                [a = s.min, top, grain](double k) { const double x = a + k * (top - a); return grain ? std::round(x * 10) / 10 : std::round(x); }};
+        r.plus = color;
+        setting(v, tx(fxLabel(e.type, i)), r, "step.fx.set", {core::effectRow(id, s.name), 0, 1, {}});
+    }
+}
+
 void ProTab::buildRight() {
     auto *page = static_cast<QVBoxLayout *>(m_right->layout());
     board::clear(page);
@@ -439,7 +738,7 @@ void ProTab::buildRight() {
         place(all);
         crop(all);
         speed(all);
-        if (one) later(all, tx("pro.effects"));
+        if (one) effects(all);
         else {
             auto *l = new Label(tx("pro.effects.one"), 12.5, 400, kGray);
             l->setWrap(1.45);
@@ -449,7 +748,7 @@ void ProTab::buildRight() {
         }
         v->addStretch();
         if (closed) m_fill.push_back([this] {
-            for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<Segmented *>(w) || dynamic_cast<CheckBox *>(w)) w->setEnabled(false);
+            for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<Segmented *>(w) || dynamic_cast<CheckBox *>(w) || dynamic_cast<KeyButton *>(w) || dynamic_cast<Switch *>(w) || dynamic_cast<ColorButton *>(w) || dynamic_cast<ComboBox *>(w) || w->property("edits").toBool()) w->setEnabled(false);
         });
     }
     page->addWidget(m_body, 1);

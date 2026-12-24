@@ -449,8 +449,8 @@ void MainWindow::makeCommands() {
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = watch;
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = watch;
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
-    c.add("autokey", tx("tool.autokey"), {"R"});
-    c.add("key.add", tx("tool.key"));
+    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { m_autokey = !m_autokey; m_timeline->strip()->setKeys(m_autokey); }).enabled = editing;
+    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = editing;
     c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
@@ -593,6 +593,7 @@ void MainWindow::setTab(Tab t) {
     m_timeline->strip()->setTab(t);
     m_timeline->heads()->setPlain(t == Tab::Sound);
     showVoice();
+    if (m_take) stopTake();
     showPro();
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();

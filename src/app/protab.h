@@ -3,17 +3,19 @@
 // Листы TabProVid, TabProSpeed, StProEmpty, AllVideo; окошко скорости — WinSmall.
 #include "board.h"
 #include "arrange.h"
+#include "keyrules.h"
 #include "popup.h"
 #include "sequence.h"
 #include "speed.h"
 #include "tabs.h"
 #include "tracks.h"
 #include <map>
+#include <set>
 
 // Строка списка «На этом кадре»
 class FrameRow : public Control {
 public:
-    FrameRow(const QString &icon, const QString &name, const core::Id &id);
+    FrameRow(const QString &icon, const QString &name, const core::Id &id, const QString &right = {});
     void setPicked(bool on) { if (on != m_picked) { m_picked = on; update(); } }
     bool picked() const { return m_picked; }
     const core::Id &id() const { return m_id; }
@@ -23,9 +25,24 @@ protected:
     void paintEvent(QPaintEvent *) override;
 
 private:
-    const QString m_icon;
+    const QString m_icon, m_right;
     const core::Id m_id;
     bool m_picked = false;
+};
+
+// Ромб у числа: серый — ключей нет, жёлтый контур — есть на других кадрах, жёлтый полный — на этом
+class KeyButton : public Control {
+public:
+    explicit KeyButton(const QString &name);
+    void setMark(core::KeyMark m) { if (m != m_mark) { m_mark = m; update(); } }
+    core::KeyMark mark() const { return m_mark; }
+    QSize sizeHint() const override { return {14, 28}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    core::KeyMark m_mark = core::KeyMark::None;
 };
 
 // Поле с длиной клипа: время или, если счётчик в кадрах, их число
@@ -82,14 +99,22 @@ public:
     const std::vector<core::Id> &clips() const { return m_clips; }      // выбранные видео
     std::function<double(const core::Id &media)> shape;        // ширина на высоту; 0 — ещё не известно
     void shapesChanged() { fill(); }
+    std::function<bool()> record;                              // «Запись ключей» включена
 
     std::function<void(const core::Id &)> onPick;
     std::function<void(const core::Id &)> onReplace;
     using Change = std::function<void(core::Pace &)>;
     std::function<void(const std::vector<core::Id> &, const Change &, bool drop, const QString &merge)> onPace;
 
+    std::function<void(const core::Id &clip, int effect)> onPickColor;     // «Взять с видео»
+    std::function<void(std::function<void(const core::Media &)> done)> onCube;    // выбрать файл цвета: done — когда он прочитан и годится
+    std::function<bool(const core::Id &media)> lost;           // файла цвета нет на месте
+    std::function<void(const core::Id &clip, const std::string &setting)> onCurve;     // щёлкнули по настройке с ключами
+
     // Для проверок
     QList<FrameRow *> rows() const { return m_rows; }
+    QList<FrameRow *> keyRows() const { return m_keyRows; }
+    void openEffect(int id, bool on) { if (on) m_openFx.insert({m_clips.front(), id}); else m_openFx.erase({m_clips.front(), id}); buildRight(); }
     QString title() const { return m_title; }
 
 private:
@@ -98,17 +123,30 @@ private:
     void place(QBoxLayout *v);
     void crop(QBoxLayout *v);
     void speed(QBoxLayout *v);
+    void effects(QBoxLayout *v);
+    void effect(QBoxLayout *v, const core::Effect &e, int index, int count);
+    void addMenu(QWidget *under);
+    void buildKeys();
+    void changeFx(const char *title, const std::function<void(core::Clip &)> &f);
+    bool recording() const { return record && record(); }
+    KeyButton *keyButton(const QString &name, const std::string &row);
     std::string signature() const;
-    std::int64_t at(const core::Clip &c) const;                // время курсора, но не за краем клипа
+    std::int64_t at() const;                                   // время курсора, на кадре
     std::optional<double> same(const core::Project &p, const std::function<double(const core::Clip &)> &get) const;
-    void setting(QBoxLayout *v, const char *name, const Range &r, const char *title, const std::function<double(const core::Placement &)> &get, const std::function<void(core::Project &, const core::Clip &, double)> &set);
+    // Строка настройки с ромбом. row — имя в ключах, n — которое из его чисел, k — во сколько раз показанное больше хранимого
+    struct Part { std::string row; int n = 0; double k = 1; std::function<double(const core::Clip &, double)> bound; };
+    void setting(QBoxLayout *v, const QString &name, const Range &r, const char *title, const Part &part);
     bool frames() const;
 
     core::Picked m_picked;
     std::vector<core::Id> m_clips;
     std::int64_t m_at = 0;
     QWidget *m_list;
-    QList<FrameRow *> m_rows;
+    QList<FrameRow *> m_rows, m_keyRows;
+    QWidget *m_keys;
+    std::vector<std::pair<QString, int>> m_seenKeys;
+    std::set<std::pair<core::Id, int>> m_openFx;               // раскрытые эффекты; забываются вместе с программой
+    std::optional<core::EffectCopy> m_copied;
     std::vector<std::pair<core::Id, QString>> m_seen;
     QString m_title;
     std::string m_built;

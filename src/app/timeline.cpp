@@ -57,6 +57,13 @@ void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) 
 
 void ToolStrip::setTool(int tool) { for (int i = 0; i < 2; ++i) m_tools[i]->setChecked(i == tool); }
 
+void ToolStrip::setKeys(bool on) {
+    m_recording = on;
+    m_keys->setFill(on ? QColor(0xc9, 0x3f, 0x43) : QColor());
+    m_keys->update();
+    setTab(m_tab);
+}
+
 void ToolStrip::setMagnet(bool on) { m_tools[3]->setColor(QColor(on ? kAccent : kText)); m_tools[3]->update(); }
 
 void ToolStrip::setFrames(bool on) { m_frames = on; refreshTime(); }
@@ -170,7 +177,8 @@ void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
 }
 
 void ToolStrip::setTab(Tab t) {
-    m_keys->setVisible(t == Tab::Clean || t == Tab::Pro);
+    m_tab = t;
+    m_keys->setVisible(t == Tab::Clean || t == Tab::Pro || m_recording);
     arrange();
 }
 
