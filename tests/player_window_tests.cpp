@@ -1899,7 +1899,8 @@ static void edits(MainWindow &w, const QString &dir) {
         all.edit(p, "Эффект");
     };
     const auto ready = [&] { return w.player().edits()->state(clip(), media()) == sound::EditStore::State::Ready; };
-    CHECK(clip().edits.empty() && files() == 0);
+    // Звук от разовых эффектов прошлой проверки ещё лежит: его могли бы вернуть повтором
+    CHECK(clip().edits.empty() && until([&] { w.player().edits()->sweep({}); return files() == 0; }));
     apply(core::SoundEdit::Normalize);
     CHECK(files() == 1 && ready());
     apply(core::SoundEdit::FadeOut);
