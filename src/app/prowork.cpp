@@ -1,0 +1,268 @@
+// Окно программы и вкладка «Профи»: место видео мышью на кадре, скорость, «Заменить».
+#include "mainwindow.h"
+#include "mixer.h"
+#include "options.h"
+#include <QFileDialog>
+#include <QPainter>
+#include <cmath>
+
+namespace {
+constexpr double kReach = 9;                                   // ручка ловится с 9 точек
+// Круговая стрелка: белая с тёмным краем, видна на любом кадре
+QCursor turnCursor() {
+    static const QCursor c = [] {
+        QPixmap m(24, 24);
+        m.fill(Qt::transparent);
+        QPainter p(&m);
+        p.setRenderHint(QPainter::Antialiasing);
+        for (const auto &[color, width] : {std::pair(QColor(0, 0, 0, 200), 4.), {QColor(255, 255, 255), 1.8}}) {
+            p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawArc(QRectF(5, 5, 14, 14), 60 * 16, 290 * 16);
+            p.drawPolyline(QPolygonF{QPointF(11.5, 3.2), QPointF(15.5, 5.9), QPointF(12.2, 9.4)});
+        }
+        return QCursor(m, 12, 12);
+    }();
+    return c;
+}
+}  // namespace
+
+void MainWindow::makePro() {
+    m_pro = new ProTab(*m_left, *m_right, m_settings, this);
+    m_pro->refuse = [this] { return m_voice->refuse(); };
+    m_pro->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) showPro(); };
+    m_pro->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
+    m_pro->shape = [this](const core::Id &media) { return shapeOf(media); };
+    m_pro->onPick = [this](const core::Id &id) { m_timeline->setPicked(m_timeline->unit(id)); };
+    m_pro->onPace = [this](const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) { changePace(clips, f, drop, merge); };
+    m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
+    pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::videoFilter()); };
+    connect(m_player, &Player::moved, this, [this] {
+        if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
+        m_pro->setTime(m_player->place(), m_timeline->rows());
+        showGrips(m_workspace->project());
+    });
+    m_timeline->onSpeed = [this](const core::Id &clip, core::Speed s) { changePace({clip}, [s](core::Pace &p) { p.speed = s; }, true, {}); };
+    m_timeline->paceRules = [this] { return core::PaceRules{optionOn(m_settings, "paceTogether"), optionOn(m_settings, "closeGaps")}; };
+    m_timeline->onSpeedMenu = [this](const std::vector<core::Id> &clips, const QPoint &at) {
+        if (m_voice->refuse()) return;
+        auto *p = new SpeedPopup(m_workspace->project(), clips, optionOn(m_settings, "timeInFrames"), this);
+        p->onDone = [this, clips](core::Speed s) { changePace(clips, [s](core::Pace &x) { x.speed = s; }, true, {}); };
+        const QRect screen = QGuiApplication::screenAt(at) ? QGuiApplication::screenAt(at)->availableGeometry() : QRect(at, QSize(1, 1));
+        p->placeBody({qBound(screen.left(), at.x(), screen.right() - p->body().width()), qBound(screen.top(), at.y(), screen.bottom() - p->body().height())});
+        p->show();
+        p->speed()->setFocus();
+        p->speed()->selectAll();
+        m_speedPopup = p;
+    };
+    Player::FrameMouse &m = m_player->frameMouse;
+    m.press = [this](const QPointF &px) { return pressFrame(px); };
+    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { pullFrame(px, k); };
+    m.drop = [this](const QPointF &px) { dropFrame(px); };
+    m.over = [this](const QPointF &px) { return overFrame(px); };
+    showPro();
+}
+
+double MainWindow::shapeOf(const core::Id &media) {
+    const auto m = m_workspace->project().get<core::Media>(media);
+    if (!m) return 0;
+    const auto i = m_shapes.find(m->path);
+    if (i != m_shapes.end()) return i->second;
+    m_shapes[m->path] = 0;                                     // уже спросили
+    auto shape = std::make_shared<double>(0);
+    report::background(this, [shape, path = m->path] {
+        media::Reader r;
+        if (r.open(core::realPath(path)) == media::Fail::None && r.info().showHeight > 0) *shape = double(r.info().showWidth) / r.info().showHeight;
+    }, [this, shape, path = m->path] {
+        if (*shape <= 0) return;
+        m_shapes[path] = *shape;
+        m_pro->shapesChanged();
+        showGrips(m_workspace->project());
+    });
+    return 0;
+}
+
+void MainWindow::showPro() {
+    if (!m_pro) return;
+    if (m_tab == Tab::Pro) m_pro->show(m_workspace->project(), m_timeline->rows(), m_timeline->picked(), m_player->place());
+    showGrips(m_workspace->project());
+}
+
+// Рамка — только у одного выбранного видео, на вкладке «Профи» и пока его видно
+std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
+    if (m_tab != Tab::Pro || previewFull() || m_pro->clips().size() != 1 || m_player->recording()) return {};
+    const auto c = p.get<core::Clip>(m_pro->clips().front());
+    const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+    const std::int64_t at = m_player->place();
+    if (!t || !t->visible || t->locked || at < c->start || at >= c->start + c->length) return {};
+    const double shape = shapeOf(c->media);
+    return shape > 0 ? std::optional(core::frameBox(*p.settings(), core::placementAt(*c, at), shape)) : std::nullopt;
+}
+
+void MainWindow::showGrips(const core::Project &p) {
+    std::optional<engine::PreviewScene::Grips> g;
+    if (const auto b = m_pro ? gripBox(p) : std::nullopt) {
+        g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
+        if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
+    }
+    m_player->setGrips(g);
+}
+
+core::GripHit MainWindow::gripAt(const core::FrameBox &b, const QPointF &px) const {
+    const double k = m_preview->devicePixelRatioF();
+    const QSize s = m_player->pixels();
+    return core::gripHit(core::boxInView(b, *m_workspace->project().settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k), s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
+}
+
+// Верхнее видео или картинка под мышью; пусто — нет
+core::Id MainWindow::clipUnder(const QPointF &px) {
+    const core::Project &p = m_workspace->project();
+    const std::int64_t at = m_player->place();
+    const auto all = core::layersAt(p, at);
+    for (auto i = all.rbegin(); i != all.rend(); ++i) {
+        const auto t = p.get<core::Track>(i->clip->track);
+        const double shape = shapeOf(i->clip->media);
+        if (!t || t->locked || shape <= 0) continue;
+        if (gripAt(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), px).what) return i->clip->id;
+    }
+    return {};
+}
+
+bool MainWindow::pressFrame(const QPointF &px) {
+    if (m_tab != Tab::Pro || previewFull() || m_player->empty() || m_player->recording()) return false;
+    core::GripHit hit;
+    if (const auto b = gripBox(m_workspace->project())) hit = gripAt(*b, px);
+    const bool mine = hit.what;
+    if (!mine) {
+        const core::Id id = clipUnder(px);
+        m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
+        if (!id) return false;
+        if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};      // картинки пока только выбираются
+    }
+    m_press = FramePress{px, hit, mine && hit.what == core::GripHit::Body, nullptr};
+    return true;
+}
+
+void MainWindow::pullFrame(const QPointF &px, Qt::KeyboardModifiers k) {
+    if (!m_press || !m_press->hit.what) return;
+    const core::Rect f = m_player->frameRect();
+    const core::Project &p = m_workspace->project();
+    const auto inFrame = [&](const QPointF &q) { return QPointF((q.x() - f.x) * p.settings()->width / f.w, (q.y() - f.y) * p.settings()->height / f.h); };
+    if (!m_press->drag) {
+        if ((px - m_press->px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return;
+        if (m_voice->refuse()) { m_press.reset(); return; }
+        if (m_player->playing()) m_player->pause();
+        const auto b = gripBox(p);
+        if (!b) { m_press.reset(); return; }
+        const QPointF q = inFrame(m_press->px);
+        const core::Id id = m_pro->clips().front();
+        m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place());
+    }
+    const QPointF q = inFrame(px);
+    const core::Project &now = m_press->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
+    m_player->showLive(now, m_player->cursor());
+    m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place());
+    showGrips(now);
+}
+
+void MainWindow::dropFrame(const QPointF &px) {
+    auto press = std::exchange(m_press, {});
+    if (!press) return;
+    if (!press->drag) {                                        // щелчок внутри выбранного: берётся то, что сверху
+        if (press->click) if (const core::Id id = clipUnder(px); id && !m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+        return;
+    }
+    const core::Id id = m_pro->clips().front();
+    const auto was = m_workspace->project().get<core::Clip>(id), now = press->drag->now().get<core::Clip>(id);
+    const std::int64_t at = m_player->place();
+    if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); return showPro(); }
+    using H = core::GripHit;
+    if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? "step.video.size" : press->hit.what == H::Turn ? "step.video.turn" : "step.video.place"))) showPro();
+}
+
+bool MainWindow::cancelFrame() {
+    auto press = std::exchange(m_press, {});
+    if (!press || !press->drag) return false;
+    m_player->showLive(m_workspace->project(), m_player->cursor());
+    showPro();
+    return true;
+}
+
+std::optional<QCursor> MainWindow::overFrame(const QPointF &px) {
+    const auto b = gripBox(m_workspace->project());
+    if (!b) return {};
+    const core::GripHit h = gripAt(*b, px);
+    if (h.what == core::GripHit::Turn) return turnCursor();
+    if (h.what == core::GripHit::Body) return QCursor(Qt::SizeAllCursor);
+    if (h.what != core::GripHit::Corner) return {};
+    // Куда смотрит угол на экране: у повёрнутого видео — по-своему
+    const double a = std::remainder(std::atan2(b->y[h.corner] - b->cy, b->x[h.corner] - b->cx) * 180 / 3.14159265358979, 180);
+    return QCursor(std::abs(a) < 22.5 || std::abs(a) > 67.5 ? (std::abs(a) < 22.5 ? Qt::SizeHorCursor : Qt::SizeVerCursor) : a > 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+}
+
+void MainWindow::changePace(const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) {
+    const core::Project &p = m_workspace->project();
+    bool same = true;
+    for (const core::Id &id : clips) if (const auto c = p.get<core::Clip>(id)) {
+        const core::Pace a = core::paceOf(*c);
+        core::Pace b = a;
+        f(b);
+        same = same && a.speed.num * b.speed.den == b.speed.num * a.speed.den && a.reversed == b.reversed && a.keepPitch == b.keepPitch;
+    }
+    if (drop && same) return;
+    core::Paced r = core::repace(p, clips, f, m_timeline->paceRules());
+    const std::int64_t to = r.moved(m_player->cursor());
+    if (!drop) { m_player->showLive(r.project, to); return showGrips(r.project); }
+    if (!m_workspace->edit(std::move(r.project), tx("step.video.speed"), merge)) return showPro();
+    if (to != m_player->cursor() && !m_player->playing()) m_player->go(to, false);     // тот же кадр
+}
+
+void MainWindow::replaceClip(const core::Id &clip) {
+    const auto c = m_workspace->project().get<core::Clip>(clip);
+    const auto old = c ? m_workspace->project().get<core::Media>(c->media) : nullptr;
+    if (!old) return;
+    const QString file = pickReplace(QString::fromStdString(old->path));
+    if (file.isEmpty()) return;
+    auto got = std::make_shared<fileimport::Probed>();
+    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, clip, type = old->type, id = m_workspace->session().id()] {
+        if (!(m_workspace->session().id() == id)) return;
+        if (got->fail != media::Fail::None || !got->layers.empty() || got->file.media.type != type) {
+            m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx("pro.replace.wrong"));
+            return;
+        }
+        if (got->file.height > 0) m_shapes[got->file.media.path] = double(got->file.width) / got->file.height;
+        m_voice->later([this, got, clip] {
+            core::Project p = m_workspace->project();
+            std::map<core::Id, core::Edits> redo;
+            if (!core::replaceFile(p, clip, got->file, &redo)) return;
+            if (redo.empty()) { m_workspace->edit(std::move(p), tx("step.video.replace")); return; }
+            // Разовые эффекты — по новому звуку; ставится всё вместе, когда он готов
+            struct Out { core::Project was, now; bool good = true; };
+            auto out = std::make_shared<Out>(Out{m_workspace->project(), std::move(p)});
+            TaskSpec s;
+            s.kind = "one";
+            s.text = {tx("step.video.replace"), tx("one.note"), tx("pro.replace.stop"), tx("pro.replace.stop.text"), tx("pro.replace.busy"), tx("fit.busy.text"), {}};
+            s.work = [out, redo, store = m_player->edits()](TaskControl &t) {
+                for (const auto &[id, steps] : redo) {
+                    core::Clip k = *out->now.get<core::Clip>(id);
+                    const auto m = out->now.get<core::Media>(k.media);
+                    for (std::size_t i = 0; i < steps.size() && !t.stopped(); ++i) {
+                        const core::EditStep e = core::refit(k, steps[i]);
+                        if (e.to <= e.from) continue;          // этого места в новом файле нет
+                        using R = sound::EditMade::Result;
+                        const sound::EditMade made = sound::makeEdit(*m, k, e, *store, t.stop(), [&](double v) { t.part((double(i) + v) / double(steps.size())); });
+                        if (made.result == R::Done) { if (const auto n = core::withEdit(k, k, made.step)) k = *n; }
+                        else if (made.result != R::Nothing && made.result != R::Silent) { out->good = false; return; }
+                    }
+                    out->now.put(k);
+                }
+            };
+            s.done = [this, out, id = m_workspace->session().id(), state = m_workspace->session().doc.state().id()](bool stopped) {
+                if (stopped || !(m_workspace->session().id() == id)) return;
+                if (!out->good) { m_messages->show(core::MessageKind::Error, tx("pro.replace.failed")); return; }
+                if (m_workspace->session().doc.state().id() != state) { m_messages->show(core::MessageKind::Info, tx("pro.replace.changed"), tx("pro.replace.changed.text")); return; }
+                m_voice->later([this, out] { m_workspace->edit(std::move(out->now), tx("step.video.replace")); });
+            };
+            m_tasks->start(std::move(s));
+        });
+    });
+}

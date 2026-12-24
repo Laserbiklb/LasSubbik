@@ -204,6 +204,24 @@ bool onlyItself(const Project &p, std::span<const Id> clips) {
     return std::any_of(clips.begin(), clips.end(), [&](const Id &id) { const auto c = p.get<Clip>(id); return c && blocked(p, *c, clips); });
 }
 
+Pace paceOf(const Clip &c) { return {{c.speedNum, c.speedDen}, c.reversed, c.keepPitch}; }
+
+Paced repace(Project p, std::span<const Id> clips, const std::function<void(Pace &)> &change, const PaceRules &rules, const Names &names) {
+    std::vector<std::pair<Clip, Pace>> all;
+    for (const Id &id : clips) if (const auto c = p.get<Clip>(id)) { Pace x = paceOf(*c); change(x); all.push_back({*c, x}); }
+    const auto same = [](const Pace &a, const Pace &b) { return a.speed.num * b.speed.den == b.speed.num * a.speed.den && a.reversed == b.reversed && a.keepPitch == b.keepPitch; };
+    if (std::all_of(all.begin(), all.end(), [&](const auto &x) { return same(x.second, all.front().second); })) return all.empty() ? Paced{std::move(p), {}} : setPace(std::move(p), clips, all.front().second, rules, names);
+    // Скорости разные: слева направо, каждый со своей
+    std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.first.start != b.first.start ? a.first.start < b.first.start : a.first.id < b.first.id; });
+    Paced r{std::move(p), {}};
+    for (const auto &[c, pace] : all) {
+        Paced one = setPace(std::move(r.project), std::span(&c.id, 1), pace, rules, names);
+        r.project = std::move(one.project);
+        for (auto &f : one.steps) r.steps.push_back(std::move(f));
+    }
+    return r;
+}
+
 Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const PaceRules &rules, const Names &names) {
     Paced r;
     const Grid g(p);

@@ -9,39 +9,18 @@
 #include <cmath>
 
 using namespace theme;
+using namespace board;
 
 namespace {
 constexpr int kSide = 8, kButtonW = 22;
 constexpr double kNo = std::numeric_limits<double>::quiet_NaN();
 QString number(double v, int decimals) { QString s = QLocale(QLocale::Russian).toString(std::abs(v), 'f', decimals); return (v < 0 && std::round(std::abs(v) * std::pow(10, decimals)) > 0 ? QStringLiteral("−") : QString()) + s; }
 QString decibels(double db) { return tx("level.db").arg(!std::isfinite(db) ? QStringLiteral("−∞") : std::abs(db - std::round(db)) < .05 ? number(db, 0) : number(db, 1)); }
-Button *flat(const QString &text, QWidget *parent) {
-    auto *b = new Button(Button::Normal, text, {}, parent);
-    b->setFill(QColor(0x2d, 0x2d, 0x2d));
-    b->setFontSize(12.5, 400);
-    b->setPadding(8, 8);
-    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    return b;
-}
-class Rule : public QWidget {
-public:
-    explicit Rule(int around) { setFixedHeight(around * 2 + 1); }
-
-protected:
-    void paintEvent(QPaintEvent *) override { QPainter(this).fillRect(0, height() / 2, width(), 1, QColor(kLine)); }
-};
 const char *effectName(core::SoundFx t) {
     static const char *const names[] = {"fx.equalizer", "fx.compressor", "fx.denoise", "fx.deess", "fx.gain", "fx.limiter", "fx.plugin"};
     return names[int(t)];
 }
 QString nameOf(const core::SoundEffect &e) { return e.plugin ? QString::fromStdString(e.plugin->name) : tx(effectName(e.type)); }
-void clear(QLayout *l) {
-    while (QLayoutItem *i = l->takeAt(0)) {
-        if (QWidget *w = i->widget()) { w->hide(); w->setParent(nullptr); w->deleteLater(); }      // нажатая кнопка ещё может быть в деле
-        else if (QLayout *k = i->layout()) clear(k);
-        delete i;
-    }
-}
 }  // namespace
 
 // ---------------------------------------------------------------- полоса дорожки
@@ -164,31 +143,7 @@ void SoundStrip::paintEvent(QPaintEvent *) {
     }
 }
 
-// ---------------------------------------------------------------- раздел и строка эффекта
-
-class SoundTab::Section : public Control {
-public:
-    Section(const QString &name, bool open, QWidget *parent = nullptr) : Control(parent), m_open(open) { setText(name); setAccessibleName(name); setFixedHeight(32); setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); }
-    void setRight(const QString &s) { if (s != m_right) { m_right = s; update(); } }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(0, 0, width(), 1, QColor(kLine));
-        const QRectF r(0, 1, width(), 31);
-        theme::text(p, r, Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText));
-        theme::text(p, r.adjusted(0, 0, -21, 0), Qt::AlignRight | Qt::AlignVCenter, m_right, inter(), QColor(kGray));
-        p.translate(width() - 6.5, 16.5);
-        if (m_open) p.rotate(180);
-        drawIcon(p, QStringLiteral("dn"), QRectF(-6.5, -6.5, 13, 13), QColor(kGray));
-        if (ring()) { p.resetTransform(); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
-    }
-
-private:
-    bool m_open;
-    QString m_right;
-};
+// ---------------------------------------------------------------- строка эффекта
 
 // Выключатель, имя, шестерёнка. За имя строку переставляют, правая кнопка — меню
 class SoundTab::EffectRow : public QWidget {
@@ -260,21 +215,11 @@ private:
 
 // ---------------------------------------------------------------- вкладка
 
-SoundTab::SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent) : QObject(parent), m_settings(settings) {
+SoundTab::SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("soundOpen"), right.page(Tab::Sound), parent) {
     m_left = left.page(Tab::Sound);
-    m_right = right.page(Tab::Sound);
     buildLeft();
     buildRight();
 }
-
-void SoundTab::edit(const char *title, const std::function<void(core::Project &)> &f, const QString &merge) {
-    if (refuse && refuse()) return fill();
-    core::Project p = m_project;
-    f(p);
-    if (onEdit) onEdit(std::move(p), tx(title), merge);
-    else fill();
-}
-void SoundTab::live(const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onLive) onLive(p); }
 
 void SoundTab::buildLeft() {
     // Кнопка записи уже стоит первой; под ней — либо «Звука пока нет», либо дорожки
@@ -311,7 +256,7 @@ std::string SoundTab::signature() const {
     } else if (m_pick.what == core::SoundPick::Track) {
         if (const auto t = m_project.get<core::Track>(m_pick.track)) { s += t->id.text(); chain(t->sounds); s += core::leadOf(m_project, *t) ? "d" : "n"; for (const auto &id : core::leadsFor(m_project, t->id)) s += id.text() + m_project.get<core::Track>(id)->name; }
     } else if (m_pick.what == core::SoundPick::Output) { chain(m_project.settings()->sounds); s += m_measured ? "m" : "-"; }
-    for (const QJsonValue &v : m_settings.value(QStringLiteral("soundOpen")).toArray()) s += "o" + v.toString().toStdString();
+    for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
     return s;
 }
 
@@ -370,74 +315,6 @@ void SoundTab::show(const core::Project &p, const core::SoundPick &pick) {
     m_output->setOutput(p.settings()->volume, pick.what == core::SoundPick::Output);
     // Справа: те же строки — только новые числа
     if (const std::string now = signature(); now != m_built) buildRight(); else fill();
-}
-
-void SoundTab::fill() { for (const auto &f : m_fill) f(); }
-
-void SoundTab::openSection(const QString &key, bool on) {
-    QJsonArray a = m_settings.value(QStringLiteral("soundOpen")).toArray();
-    for (qsizetype i = a.size(); i-- > 0;) if (a[i].toString() == key) a.removeAt(i);
-    if (on) a.append(key);
-    m_settings.set(QStringLiteral("soundOpen"), a);
-    buildRight();
-}
-
-QHBoxLayout *SoundTab::line(QBoxLayout *v, const QString &name) {
-    auto *h = new QHBoxLayout;
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(8);
-    auto *l = new Label(name, 13, 400, kGray);
-    l->setFixedSize(80, 28);
-    l->setObjectName(QStringLiteral("name"));
-    h->addWidget(l);
-    v->addLayout(h);
-    return h;
-}
-
-void SoundTab::amount(QBoxLayout *v, const QString &name, const Range &r, const char *title, std::function<std::optional<double>(const core::Project &)> read, std::function<void(core::Project &, double)> write, int wide, const QString &tip) {
-    auto *h = line(v, name);
-    auto *s = new Slider(name, 0, 1000);
-    auto *f = new NumberField(name, 0, r.min, r.max, r.decimals);
-    f->setUnit(r.unit);
-    f->setStep(r.step);
-    f->setFixedSize(wide, 28);
-    if (!tip.isEmpty()) { s->setToolTip(tip); f->setToolTip(tip); }
-    h->addWidget(s, 1);
-    h->addWidget(f);
-    const auto place = r.place ? r.place : [r](double x) { return (x - r.min) / (r.max - r.min); };
-    const auto value = r.value ? r.value : [r](double k) { return r.min + k * (r.max - r.min); };
-    const auto rounded = [r](double x) { const double k = std::pow(10., r.decimals); return std::round(x * k) / k; };
-    connect(s, &QSlider::valueChanged, this, [this, s, f, value, rounded, write, title, name](int at) {
-        const double x = rounded(value(at / 1000.));
-        if (s->isSliderDown()) { f->setQuiet(x); return live([&](core::Project &p) { write(p, x); }); }
-        edit(title, [&](core::Project &p) { write(p, x); }, QStringLiteral("slider ") + name);       // стрелками
-    });
-    connect(s, &QSlider::sliderReleased, this, [this, s, value, rounded, write, title, read] {
-        const double x = rounded(value(s->value() / 1000.));
-        if (const auto was = read(m_project); was && std::abs(*was - x) < 1e-9) { if (onLive) onLive(m_project); return fill(); }
-        edit(title, [&](core::Project &p) { write(p, x); });
-    });
-    f->onChange = [this, write, title](double x) { edit(title, [&](core::Project &p) { write(p, x); }); };
-    m_fill.push_back([this, s, f, place, read] {
-        const auto x = read(m_project);
-        if (!s->isSliderDown()) { const QSignalBlocker quiet(s); s->setValue(qRound(qBound(0., place(x.value_or(0)), 1.) * 1000)); }
-        if (x) f->setQuiet(*x); else f->setMixed();
-    });
-}
-
-QBoxLayout *SoundTab::section(QBoxLayout *v, const QString &key, const QString &name, std::function<QString(const core::Project &)> right) {
-    bool open = false;
-    for (const QJsonValue &x : m_settings.value(QStringLiteral("soundOpen")).toArray()) open = open || x.toString() == key;
-    auto *head = new Section(name, open);
-    connect(head, &QAbstractButton::clicked, this, [this, key, open] { openSection(key, !open); });
-    v->addWidget(head);
-    m_fill.push_back([this, head, right, open] { head->setRight(open && !right ? QString() : right ? right(m_project) : QString()); });
-    if (!open) return nullptr;
-    auto *in = new QVBoxLayout;
-    in->setContentsMargins(0, 0, 0, 8);
-    in->setSpacing(5);
-    v->addLayout(in);
-    return in;
 }
 
 void SoundTab::improve(QBoxLayout *v) {

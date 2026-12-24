@@ -299,6 +299,19 @@ void Player::setVolume(int percent) { const double v = std::clamp(percent, 0, 10
 
 QSize Player::pixels() const { const qreal k = m_view->devicePixelRatioF(); return {qMax(1, qRound(m_view->width() * k)), qMax(1, qRound(m_view->height() * k))}; }
 
+core::Rect Player::frameRect() const {
+    const QSize s = pixels();
+    const auto size = m_project.settings();
+    return core::zoomedFrame(s.width(), s.height(), size->width, size->height, m_zoom);
+}
+
+void Player::setGrips(const std::optional<engine::PreviewScene::Grips> &g) {
+    auto s = std::get<engine::PreviewScene>(m_view->scene());
+    if (!g && !s.grips) return;
+    s.grips = g;
+    m_view->setScene(s);
+}
+
 core::Rect Player::map() const {
     if (m_zoom.k <= 1) return {};
     const QSize s = pixels();
@@ -370,6 +383,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         auto *m = static_cast<QMouseEvent *>(e);
         const QPointF px = m->position() * ratio;
         if (m->button() == Qt::LeftButton && onMap(px)) { m_mapDrag = true; mapTo(px); return true; }
+        if (m->button() == Qt::LeftButton && frameMouse.press && frameMouse.press(px)) { m_frameDrag = true; return true; }
         if (m->button() == Qt::LeftButton) emit pressed();
         if (m->button() == Qt::MiddleButton && m_zoom.k > 1) { m_drag = px; m_view->setCursor(Qt::ClosedHandCursor); return true; }
         break;
@@ -377,13 +391,16 @@ bool Player::eventFilter(QObject *, QEvent *e) {
     case QEvent::MouseMove: {
         const QPointF px = static_cast<QMouseEvent *>(e)->position() * ratio;
         if (m_mapDrag) { mapTo(px); return true; }
+        if (m_frameDrag) { frameMouse.pull(px, static_cast<QMouseEvent *>(e)->modifiers()); return true; }
         if (m_drag) { const QPointF d = px - *m_drag; m_drag = px; shift(d.x(), d.y()); return true; }
-        m_view->setCursor(onMap(px) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        if (const auto c = !onMap(px) && frameMouse.over ? frameMouse.over(px) : std::nullopt) m_view->setCursor(*c);
+        else m_view->setCursor(onMap(px) ? Qt::PointingHandCursor : Qt::ArrowCursor);
         break;
     }
     case QEvent::MouseButtonRelease: {
         auto *m = static_cast<QMouseEvent *>(e);
         if (m->button() == Qt::LeftButton && m_mapDrag) { m_mapDrag = false; return true; }
+        if (m->button() == Qt::LeftButton && m_frameDrag) { m_frameDrag = false; frameMouse.drop(m->position() * ratio); return true; }
         if (m->button() == Qt::MiddleButton && m_drag) { m_drag.reset(); m_view->unsetCursor(); return true; }
         break;
     }

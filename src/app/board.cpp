@@ -1,0 +1,136 @@
+#include "board.h"
+#include <QJsonArray>
+#include <QPainter>
+#include <cmath>
+
+using namespace theme;
+
+namespace board {
+Button *flat(const QString &text, QWidget *parent) {
+    auto *b = new Button(Button::Normal, text, {}, parent);
+    b->setFill(QColor(0x2d, 0x2d, 0x2d));
+    b->setFontSize(12.5, 400);
+    b->setPadding(8, 8);
+    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    return b;
+}
+
+void clear(QLayout *l) {
+    while (QLayoutItem *i = l->takeAt(0)) {
+        if (QWidget *w = i->widget()) { w->hide(); w->setParent(nullptr); w->deleteLater(); }      // нажатая кнопка ещё может быть в деле
+        else if (QLayout *k = i->layout()) clear(k);
+        delete i;
+    }
+}
+
+void Rule::paintEvent(QPaintEvent *) { QPainter(this).fillRect(0, height() / 2, width(), 1, QColor(kLine)); }
+}  // namespace board
+
+class Board::Section : public Control {
+public:
+    Section(const QString &name, bool open, QWidget *parent = nullptr) : Control(parent), m_open(open) { setText(name); setAccessibleName(name); setFixedHeight(32); setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); }
+    void setRight(const QString &s) { if (s != m_right) { m_right = s; update(); } }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(0, 0, width(), 1, QColor(kLine));
+        if (dim()) p.setOpacity(kDisabled);
+        const QRectF r(0, 1, width(), 31);
+        theme::text(p, r, Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText));
+        theme::text(p, r.adjusted(0, 0, -21, 0), Qt::AlignRight | Qt::AlignVCenter, m_right, inter(), QColor(kGray));
+        p.translate(width() - 6.5, 16.5);
+        if (m_open) p.rotate(180);
+        drawIcon(p, QStringLiteral("dn"), QRectF(-6.5, -6.5, 13, 13), QColor(kGray));
+        if (ring()) { p.resetTransform(); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
+    }
+
+private:
+    bool m_open;
+    QString m_right;
+};
+
+void Board::edit(const char *title, const std::function<void(core::Project &)> &f, const QString &merge) {
+    if (refuse && refuse()) return fill();
+    core::Project p = m_project;
+    f(p);
+    if (onEdit) onEdit(std::move(p), tx(title), merge);
+    else fill();
+}
+void Board::live(const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onLive) onLive(p); }
+
+void Board::fill() { for (const auto &f : m_fill) f(); }
+
+void Board::openSection(const QString &key, bool on) {
+    QJsonArray a = m_settings.value(m_key).toArray();
+    for (qsizetype i = a.size(); i-- > 0;) if (a[i].toString() == key) a.removeAt(i);
+    if (on) a.append(key);
+    m_settings.set(m_key, a);
+    buildRight();
+}
+
+QHBoxLayout *Board::line(QBoxLayout *v, const QString &name) {
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(8);
+    auto *l = new Label(name, 13, 400, kGray);
+    l->setFixedSize(80, 28);
+    l->setObjectName(QStringLiteral("name"));
+    h->addWidget(l);
+    v->addLayout(h);
+    return h;
+}
+
+QHBoxLayout *Board::amount(QBoxLayout *v, const QString &name, const Range &r, const char *title, std::function<std::optional<double>(const core::Project &)> read, std::function<void(core::Project &, double)> write, int wide, const QString &tip) {
+    auto *h = line(v, name);
+    auto *s = new Slider(name, 0, 1000);
+    auto *f = new NumberField(name, 0, r.min, r.max, r.decimals);
+    f->setUnit(r.unit);
+    f->setStep(r.step);
+    f->setFixedSize(wide, 28);
+    if (!tip.isEmpty()) { s->setToolTip(tip); f->setToolTip(tip); }
+    h->addWidget(s, 1);
+    h->addWidget(f);
+    const auto place = r.place ? r.place : [r](double x) { return (x - r.min) / (r.max - r.min); };
+    const auto value = r.value ? r.value : [r](double k) { return r.min + k * (r.max - r.min); };
+    const auto rounded = [r](double x) { const double k = std::pow(10., r.decimals); return std::round(x * k) / k; };
+    connect(s, &QSlider::valueChanged, this, [this, s, f, value, rounded, write, title, name](int at) {
+        const double x = rounded(value(at / 1000.));
+        if (s->isSliderDown()) { f->setQuiet(x); return live([&](core::Project &p) { write(p, x); }); }
+        edit(title, [&](core::Project &p) { write(p, x); }, QStringLiteral("slider ") + name);       // стрелками
+    });
+    connect(s, &QSlider::sliderReleased, this, [this, s, value, rounded, write, title, read] {
+        const double x = rounded(value(s->value() / 1000.));
+        if (const auto was = read(m_project); was && std::abs(*was - x) < 1e-9) { if (onLive) onLive(m_project); return fill(); }
+        edit(title, [&](core::Project &p) { write(p, x); });
+    });
+    f->onChange = [this, write, title](double x) { edit(title, [&](core::Project &p) { write(p, x); }); };
+    m_fill.push_back([this, s, f, place, read] {
+        const auto x = read(m_project);
+        if (!s->isSliderDown()) { const QSignalBlocker quiet(s); s->setValue(qRound(qBound(0., place(x.value_or(0)), 1.) * 1000)); }
+        if (x) f->setQuiet(*x); else f->setMixed();
+    });
+    return h;
+}
+
+QBoxLayout *Board::section(QBoxLayout *v, const QString &key, const QString &name, std::function<QString(const core::Project &)> right) {
+    bool open = false;
+    for (const QJsonValue &x : m_settings.value(m_key).toArray()) open = open || x.toString() == key;
+    auto *head = new Section(name, open);
+    connect(head, &QAbstractButton::clicked, this, [this, key, open] { openSection(key, !open); });
+    v->addWidget(head);
+    m_fill.push_back([this, head, right, open] { head->setRight(open && !right ? QString() : right ? right(m_project) : QString()); });
+    if (!open) return nullptr;
+    auto *in = new QVBoxLayout;
+    in->setContentsMargins(0, 0, 0, 8);
+    in->setSpacing(5);
+    v->addLayout(in);
+    return in;
+}
+
+void Board::later(QBoxLayout *v, const QString &name) {
+    auto *head = new Section(name, false);
+    head->setNotReady();
+    v->addWidget(head);
+}

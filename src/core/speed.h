@@ -30,6 +30,10 @@ bool onlyItself(const Project &p, std::span<const Id> clips);
 // Одним действием всем этим видео; сцеплённый звук меняется вместе с ними
 Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const PaceRules &rules = {}, const Names &names = {});
 
+// То же, но меняется только часть: у каждого клипа остальное — своё
+Paced repace(Project p, std::span<const Id> clips, const std::function<void(Pace &)> &change, const PaceRules &rules = {}, const Names &names = {});
+Pace paceOf(const Clip &c);
+
 // Кадр файла, который виден у клипа в этот миг
 int shownFrame(const Clip &c, const FrameIndex &x, std::int64_t time);
 // В переходе файл мог кончиться раньше клипа: виден крайний кадр, и всё остальное у клипа стоит на том же миге

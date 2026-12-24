@@ -254,6 +254,28 @@ void Engine::draw(View &v, const PreviewScene &s) {
         s.painter->paint(m_device.Get(), m_context.Get(), v.target.Get(), r, v.at);
         m_context->ClearState();
     }
+    if (s.grips) {
+        const PreviewScene::Grips &g = *s.grips;
+        const float k = float(s.scale);
+        const core::FrameBox b = core::boxInView(g.box, g.frame, f, int(v.w), int(v.h), PreviewScene::kGripInset * s.scale);
+        const auto at = [&](int i) { return D2D1::Point2F(float(b.x[i]), float(b.y[i])); };
+        double tx, ty;
+        core::turnGrip(b, v.w, v.h, PreviewScene::kTurnFar * s.scale, tx, ty);
+        m_d2d->SetTarget(v.bitmap.Get());
+        m_d2d->BeginDraw();
+        m_brush->SetColor(color(0xffd15c));
+        if (g.lineX) { const float x = float(f.x + *g.lineX * f.w / g.frame.width); m_d2d->DrawLine(D2D1::Point2F(x, float(f.y)), D2D1::Point2F(x, float(f.y + f.h)), m_brush.Get(), 1.5f * k); }
+        if (g.lineY) { const float y = float(f.y + *g.lineY * f.h / g.frame.height); m_d2d->DrawLine(D2D1::Point2F(float(f.x), y), D2D1::Point2F(float(f.x + f.w), y), m_brush.Get(), 1.5f * k); }
+        m_brush->SetColor(color(0x4d94ff));
+        for (int i = 0; i < 4; ++i) m_d2d->DrawLine(at(i), at((i + 1) % 4), m_brush.Get(), 1.5f * k);
+        const D2D1_POINT_2F turn = D2D1::Point2F(float(tx), float(ty));
+        m_d2d->DrawLine(D2D1::Point2F(float((b.x[0] + b.x[1]) / 2), float((b.y[0] + b.y[1]) / 2)), turn, m_brush.Get(), 1.5f * k);
+        m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+        for (int i = 0; i < 4; ++i) m_d2d->FillEllipse(D2D1::Ellipse(at(i), 4.5f * k, 4.5f * k), m_brush.Get());
+        m_d2d->FillEllipse(D2D1::Ellipse(turn, 4.5f * k, 4.5f * k), m_brush.Get());
+        check("EndDraw", m_d2d->EndDraw());
+        m_d2d->SetTarget(nullptr);
+    }
     if (s.zoom.k <= 1) return;
     // Карта кадра: видно, какая часть на экране, остальное притемнено
     const core::Rect m = core::zoomMap(int(v.w), int(v.h), s.frameW, s.frameH, s.scale);
