@@ -96,7 +96,8 @@ bool Workspace::edit(core::Project p, const QString &title, const QString &key) 
     if (refuse && refuse()) return false;
     return editWhole(core::wholeOf(core::withoutTouched(project(), std::move(p))), title, key);      // сам изменил громкость — к −14 уже не приводим
 }
-core::Id Workspace::at() const { return m_at && whole().get<core::Media>(m_at) ? m_at : core::Id{}; }       // отменили сворачивание — открыт весь ролик
+// Отменили сворачивание — открыт весь ролик, и повтор обратно внутрь не возвращает
+core::Id Workspace::at() const { if (m_at && !whole().get<core::Media>(m_at)) m_at = {}; return m_at; }
 const core::Project &Workspace::project() const { return m_viewer.look(whole(), at()); }
 void Workspace::openAt(const core::Id &media) { if (media == at()) return; m_at = media; emit changed(); }
 bool Workspace::editWhole(core::Project p, const QString &title, const QString &key) {
