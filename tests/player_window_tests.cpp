@@ -1,5 +1,7 @@
 // Просмотр в окне: добавить файлы, пуск, шаг, приближение, «перейти ко времени». Без звука и без экрана.
 #include "app.h"
+#include "files.h"
+#include "recordplace.h"
 #include "mainwindow.h"
 #include "theme.h"
 #include <QDir>
@@ -637,6 +639,170 @@ static void ducking(MainWindow &w) {
     w.commands().trigger("undo");
 }
 
+// Микрофон для проверок: гудок, по 10 мс в настоящем времени
+struct FakeMic : sound::Input {
+    static inline Trouble trouble = Trouble::None;
+    static inline std::function<void(Trouble)> lost;
+    std::jthread t;
+    Trouble start(const std::wstring &, Take take, std::function<void(Trouble)> l, std::string &why) override {
+        why = "0x88890004";
+        if (trouble != Trouble::None) return trouble;
+        lost = std::move(l);
+        t = std::jthread([take](std::stop_token s) {
+            LARGE_INTEGER f, q;
+            QueryPerformanceFrequency(&f);
+            QueryPerformanceCounter(&q);
+            const double from = double(q.QuadPart) / double(f.QuadPart);
+            for (int i = 0; !s.stop_requested(); ++i) {
+                float b[480];
+                for (int k = 0; k < 480; ++k) b[k] = float(.3 * std::sin((i * 480 + k) * .05));
+                for (;; Sleep(1)) { QueryPerformanceCounter(&q); if (double(q.QuadPart) / double(f.QuadPart) >= from + (i + 1) * .01) break; }
+                take(b, 480, from + i * .01, 0);
+            }
+        });
+        return Trouble::None;
+    }
+    void stop() override { t = {}; }
+    int rate() const override { return 48000; }
+    int channels() const override { return 1; }
+};
+
+static void recording(MainWindow &w, const QString &dir) {
+    namespace fs = std::filesystem;
+    VoiceOver::makeInput = [] { return std::make_unique<FakeMic>(); };
+    Workspace &all = w.workspace();
+    VoiceOver &v = w.voice();
+    Player &p = w.player();
+    const auto steps = [&] { return all.session().doc.state().pos; };
+    const auto title = [&] { const auto &s = all.session().doc.state(); return QString::fromStdString(s.steps[s.pos - 1]->title); };
+    const auto clips = [&] { return all.project().table(core::Kind::Clip).size(); };
+    const auto newest = [&] { core::Clip r; for (const core::Change &c : all.session().doc.state().steps[steps() - 1]->changes()) if (c.kind == core::Kind::Clip && c.after) r = static_cast<const core::Clip &>(*c.after); return r; };
+    w.setTab(Tab::Sound);
+    RecordButton *b = w.leftPanel()->recordButton();
+    CHECK(b && until([&] { return b->isEnabled(); }) && b->text() == "Записать озвучку");
+    save(w, "голос-до");
+    w.setTab(Tab::Subs);
+    w.commands().trigger("go.start");
+    p.setSpeed(1.5);
+    const auto before = steps();
+    const auto count = clips();
+    CHECK(w.commands().trigger("record") && v.active());
+    CHECK(until([&] { return v.rolling(); }) && w.tab() == Tab::Sound && p.recording() && p.speed() == 1);
+    CHECK(until([&] { return b->text().startsWith("Остановить запись, 0:01"); }));
+    CHECK(w.hintBar()->shown().startsWith("Идёт запись. ") && w.hintBar()->shown().contains("Ctrl+R") && w.hintBar()->shown().endsWith("или Esc — остановить"));
+    save(w, "голос-запись");
+    // Ничего не правится и не сохраняется, перемотки нет; всё объясняется одной плашкой
+    for (const char *id : {"undo", "save", "import"}) CHECK(!w.commands().trigger(id));
+    w.commands().trigger("frame.next");
+    w.commands().trigger("go.end");
+    p.setSpeed(2);
+    all.edit(core::Project(), "Чужое");
+    CHECK(steps() == before && v.rolling() && p.speed() == 1 && toasts(w).contains("Идёт запись — сначала остановите её."));
+    save(w, "голос-плашка");
+    int late = 0;
+    v.later([&] { CHECK(clips() == count + 1); ++late; });     // итог начатого раньше — сразу после записи
+    w.commands().trigger("play");
+    CHECK(until([&] { return !v.active(); }) && late == 1 && !p.playing() && p.cursor() == 0 && p.speed() == 1.5);
+    CHECK(steps() == before + 1 && title() == "Запись" && clips() == count + 1 && b->text() == "Записать озвучку");
+    core::Clip c = newest();
+    const auto media = all.project().get<core::Media>(c.media);
+    CHECK(c.length > core::kFlicks && c.start < core::kFlicks / 10 && media && media->path.starts_with(":data/audio/recordings/Запись 20") && media->duration == c.length);
+    const fs::path file = core::realPath(media->path);
+    CHECK(fs::exists(file) && !fs::exists(sound::Recorder::notePath(file)));
+    // Слышно ли то, что записали
+    core::Track own = *all.project().get<core::Track>(c.track);
+    {
+        sound::Mixer m;
+        core::Project q = all.project();
+        own.solo = true;
+        q.put(own);
+        m.setProject(q);
+        std::vector<float> s(9600);
+        m.mix((c.start + c.length / 2) / sound::kSample, s.data(), 4800);
+        float peak = 0;
+        for (const float x : s) peak = std::max(peak, std::abs(x));
+        CHECK(std::abs(peak - .3) < .01);
+    }
+    p.setSpeed(1);
+    // Esc; микрофон пропал посреди записи — записанное остаётся
+    w.commands().trigger("record");
+    CHECK(until([&] { return v.rolling() && v.seconds() > .4; }));
+    key(w, VK_ESCAPE);
+    CHECK(until([&] { return !v.active(); }) && steps() == before + 2);
+    w.commands().trigger("record");
+    CHECK(until([&] { return v.rolling() && v.seconds() > .4; }));
+    FakeMic::lost(sound::Input::Trouble::Lost);
+    CHECK(until([&] { return !v.active(); }) && steps() == before + 3 && toasts(w).contains("Запись остановлена: микрофон пропал"));
+    // Совсем короткая — ничего
+    w.commands().trigger("record");
+    CHECK(until([&] { return v.rolling(); }));
+    w.commands().trigger("record");
+    CHECK(until([&] { return !v.active(); }) && steps() == before + 3);
+    // Windows не пускает; микрофона нет
+    FakeMic::trouble = sound::Input::Trouble::Denied;
+    QString url;
+    w.openUrl = [&](const QString &u) { url = u; };
+    w.commands().trigger("record");
+    CHECK(until([&] { return v.question() != nullptr && !v.active(); }) && v.question()->title() == "Windows не пускает к микрофону" && v.question()->buttons().size() == 2);
+    if (v.question()) { save(*v.question(), "голос-не-пускает"); v.question()->buttons()[1]->click(); }
+    CHECK(until([&] { return url == "ms-settings:privacy-microphone"; }));
+    FakeMic::trouble = sound::Input::Trouble::NotFound;
+    w.commands().trigger("record");
+    CHECK(until([&] { return toasts(w).contains("Микрофон не найден"); }) && until([&] { return !v.active(); }));
+    FakeMic::trouble = sound::Input::Trouble::None;
+
+    // Программа упала посреди записи: рядом с файлом осталась записка
+    const fs::path folder = core::recordingsFolder(all.session().dataFolder()), broken = folder / core::fromUtf8("Запись 2026-01-01 00-00-00.wav");
+    fs::copy_file(file, broken);
+    core::writeFile(sound::Recorder::notePath(broken), "{\"track\":\"" + core::Id{}.text() + "\",\"name\":\"Запись 77\",\"begun\":true,\"first\":96000,\"last\":100000,\"between\":4000}");
+    v.rescue();
+    CHECK(until([&] { return steps() == before + 4; }) && title() == "Запись" && newest().start == 2 * core::kFlicks && all.project().get<core::Track>(newest().track)->name == "Запись 77");
+    CHECK(until([&] { return !fs::exists(sound::Recorder::notePath(broken)); }));
+
+    // Закрывают посреди записи: сначала запись дописывается, потом вопрос со строкой о записях
+    w.commands().trigger("record");
+    CHECK(until([&] { return v.rolling() && v.seconds() > .7; }));
+    // Таким проект останется на диске, если программа упадёт сейчас: сам файл, журнал и папка данных
+    const fs::path here = dir.toStdWString(), crash = here / L"упало";
+    fs::create_directories(crash);
+    for (const wchar_t *n : {L"ролик.lsub", L"ролик.lsub-recovery"}) fs::copy_file(here / n, crash / n);
+    fs::copy(all.session().dataFolder(), crash / all.session().dataFolder().filename(), fs::copy_options::recursive);
+    bool left = false;
+    all.leave([&] { left = true; });
+    CHECK(until([&] { return all.question() != nullptr; }) && !v.active() && steps() == before + 5);
+    if (all.question()) {
+        CHECK(all.question()->text().contains("Записи с микрофона (5) будут удалены, если не сохранить."));
+        save(*all.question(), "голос-вопрос");
+        all.question()->buttons()[0]->click();             // «Не сохранять»
+    }
+    CHECK(until([&] { return left; }));
+    const auto files = [&] { int n = 0; std::error_code ec; for (fs::directory_iterator it(folder, ec), end; !ec && it != end; ++it) ++n; return n; };
+    CHECK(until([&] { return files() == 0; }) && fs::exists((dir + "/ролик.lsub").toStdWString()));
+}
+
+// Программа упала посреди записи: восстановили работу — запись на месте
+static void crashed(engine::Engine &engine, const QString &dir) {
+    namespace fs = std::filesystem;
+    fs::remove(fs::path((dir + "/ролик.lsub").toStdWString()));
+    Settings s(dir + "/crash");
+    s.set("serviceFolder", dir + "/кэш2");
+    MainWindow w(engine, s, dir + "/crash-data");
+    w.open();
+    Workspace &all = w.workspace();
+    all.open(dir + "/упало/ролик.lsub");
+    CHECK(until([&] { return all.question() != nullptr; }));
+    if (!all.question()) return;
+    CHECK(all.question()->buttons().size() == 3);
+    all.question()->buttons()[2]->click();                 // «Восстановить»
+    const auto title = [&] { const auto &x = all.session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    // Четыре прежние записи и та, что оборвалась
+    CHECK(until([&] { return all.hasProject() && title() == "Запись" && core::recordingsIn(all.session().doc.state()).size() == 5; }));
+    bool there = false;
+    all.project().each<core::Media>([&](const core::Media &m) { there = there || (m.path.starts_with(":data/") && m.duration > core::kFlicks / 2 && std::filesystem::exists(core::realPath(m.path))); });
+    CHECK(there && all.session().dirty());
+    w.hide();
+}
+
 int playerPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -671,8 +837,10 @@ int playerPart(int argc, char **argv) {
         plugins(w, dir);
         edits(w, dir);
         ducking(w);
+        recording(w, dir);
         w.hide();
     }
+    crashed(engine, dir);
     missing(engine, dir);
     CHECK(engine.error().empty());
     std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);

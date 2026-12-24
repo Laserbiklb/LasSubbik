@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -78,6 +78,11 @@ add_executable(duck_tests tests/duck_tests.cpp)
 target_link_libraries(duck_tests PRIVATE las_core)
 las_options(duck_tests)
 add_test(NAME duck COMMAND duck_tests)
+# Запись озвучки в проекте: дорожка, клип, файлы записей
+add_executable(voice_tests tests/voice_tests.cpp)
+target_link_libraries(voice_tests PRIVATE las_core)
+las_options(voice_tests)
+add_test(NAME voice COMMAND voice_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)
@@ -178,7 +183,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/input.cpp src/sound/recorder.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -208,6 +213,11 @@ target_link_libraries(mix_tests PRIVATE las_sound)
 target_compile_definitions(mix_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(mix_tests)
 add_test(NAME mix COMMAND mix_tests)
+# Запись: место на таймлайне, расхождение часов, потери, сбои
+add_executable(record_tests tests/record_tests.cpp)
+target_link_libraries(record_tests PRIVATE las_sound winmm)
+las_options(record_tests)
+add_test(NAME record COMMAND record_tests)
 # Эффекты звука: расчёт, цепочки, задержки, «Громкость −14»
 add_executable(fx_tests tests/fx_tests.cpp)
 target_link_libraries(fx_tests PRIVATE las_sound)
@@ -340,6 +350,7 @@ qt_add_library(las_app STATIC
     src/app/library.cpp src/app/library.h
     src/app/lightcopies.cpp src/app/lightcopies.h
     src/app/catalog.cpp src/app/catalog.h
+    src/app/voiceover.cpp src/app/voiceover.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h
     src/app/options.cpp src/app/options.h

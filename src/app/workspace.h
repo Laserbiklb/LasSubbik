@@ -27,6 +27,9 @@ public:
     void undo();
     void redo();
     void goTo(int step);
+    std::function<void(const core::fs::path &data)> onDrop;    // несохранённая работа этого проекта не нужна
+    std::function<bool()> refuse;             // правда — сейчас править и сохранять нельзя (идёт запись)
+    void whenIdle(std::function<void()> f);   // когда допишется проект
     std::function<void()> onUndo;             // сейчас будет отмена, повтор или переход по истории
 
     void open(const QString &path = {});      // пусто — спросить файл
@@ -60,6 +63,7 @@ public:
 
 signals:
     void saved();
+    void openedProject();                     // открыт или восстановлен
     void changed();                           // проект, его имя или «сохранено»
     void startChanged();
 
@@ -67,7 +71,7 @@ private:
     struct Opening;
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});
     void background(std::function<void()> work, std::function<void()> done);
-    void whenIdle(std::function<void()> f);
+    int unsavedRecordings() const;
     void write(const QString &path, std::function<void()> then);
     void openRead(std::shared_ptr<Opening> o);
     void openCopy(std::shared_ptr<Opening> o);

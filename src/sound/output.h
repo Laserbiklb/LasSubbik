@@ -15,6 +15,9 @@ public:
     virtual void start(Fill fill) = 0;             // с чистого листа: место снова 0
     virtual void stop() = 0;                       // после возврата fill больше не зовётся
     virtual double position() const = 0;           // сколько отсчётов уже прозвучало с start()
+    // Сколько прозвучало к этому мигу по часам QueryPerformanceCounter, секунды: по последнему ответу карты, без округлений. Меньше нуля — ещё ничего
+    virtual double positionAt(double) const { return position(); }
+    virtual bool alive() const { return true; }    // ложь — устройства нет, время ведут системные часы
     virtual void setDevice(const std::wstring &) {}   // пусто — как в Windows
     virtual std::string text() const = 0;          // чем выводится, для журнала
 };

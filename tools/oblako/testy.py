@@ -43,7 +43,7 @@ def show(r):
 if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
-names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'bank', 'report', 'storage', 'update'] + (['media', 'light', 'sound', 'mix', 'fx', 'bake', 'compose', 'app', 'guard'] if what == 'всё' else [])
+names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'bank', 'report', 'storage', 'update'] + (['media', 'light', 'sound', 'mix', 'fx', 'bake', 'compose', 'app', 'guard'] if what == 'всё' else [])
 jobs = [(n, exe(n)) for n in names]
 if what == 'всё':
     jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
@@ -54,6 +54,7 @@ if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
     done.append(show(run('engine', exe('engine'))))
     done.append(show(run('speech', exe('speech'))))
+    done.append(show(run('record', exe('record'))))
     done.append(show(run('vst', exe('vst'))))       # и здесь меряется время ответа плагинов
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
     for part in range(3):

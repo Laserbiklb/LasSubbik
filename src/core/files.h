@@ -12,6 +12,10 @@ namespace fs = std::filesystem;
 std::string toUtf8(const fs::path &p);
 fs::path fromUtf8(std::string_view s);
 std::int64_t nowMs();
+// Файл из папки данных проекта хранится в нём не полным путём, а «:data/audio/…»: папка переезжает вместе с проектом
+std::string dataName(std::string_view inside);
+void setDataFolder(const fs::path &folder);    // папка данных открытого проекта
+fs::path realPath(std::string_view stored);    // где файл на самом деле; обычный путь — он сам
 
 enum class Error { None, NotFound, Busy, NoSpace, ReadOnly, Broken, Newer, NotProject, Io };
 

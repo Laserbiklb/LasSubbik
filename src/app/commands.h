@@ -36,6 +36,7 @@ public:
     core::KeyMap &map() { return m_map; }
     void apply();
     std::function<void()> onKeys;
+    std::function<bool(const QString &id)> refuse;   // правда — сейчас нельзя: идёт запись
     int pressed = 0;                 // какой клавишей позвали; 0 — кнопкой или из меню
 
 private:

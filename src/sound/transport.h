@@ -35,6 +35,8 @@ public:
     void stop();
     bool playing() const { return m_playing; }
     std::int64_t now() const;                                          // что слышно в этот миг, флики
+    // Какое место, в отсчётах таймлайна, слышно было в этот миг (секунды по QueryPerformanceCounter). Пусто — ничего не играло
+    std::optional<double> heardAt(double seconds) const;
     void scrub(std::int64_t at);                                       // отрывок 70 мс; во время воспроизведения — ничего
     Heard levels();                                                    // на паузе LUFS — последние
     Output &output() { return *m_output; }

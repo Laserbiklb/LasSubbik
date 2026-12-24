@@ -1,4 +1,5 @@
 #pragma once
+#include "controls.h"
 #include <QWidget>
 // Пять вкладок: что слева и что справа. Пока проекта нет — их пустой вид.
 enum class Tab { Subs, Clean, Decor, Sound, Pro };
@@ -8,11 +9,19 @@ QString tabHint(Tab t);
 QWidget *leftPage(Tab t);
 QWidget *rightPage(Tab t);
 
+// «Записать озвучку» во вкладке «Звук»: синяя, во время записи — красная «Остановить запись, 0:07»
+class RecordButton : public Button {
+public:
+    RecordButton();
+    void setRecording(bool on, double seconds);
+};
+
 // Боковая панель: страницы вкладок, прокрутка, если не помещаются
 class SidePanel : public QWidget {
 public:
     explicit SidePanel(bool left, QWidget *parent = nullptr);
     void setTab(Tab t);
+    RecordButton *recordButton() const;       // пусто — «Звук» ещё не открывали
 
 protected:
     void resizeEvent(QResizeEvent *) override;

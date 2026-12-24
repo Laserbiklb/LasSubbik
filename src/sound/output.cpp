@@ -40,7 +40,12 @@ public:
     }
     double position() const override {
         std::lock_guard g(m_lock);
-        return m_since ? std::min(m_top, m_base + (seconds() - m_since) * kRate) : m_base;
+        const double now = m_since ? std::min(m_top, m_base + (seconds() - m_since) * kRate) : m_base;
+        return m_shown = std::max(m_shown, now);   // назад часы не идут
+    }
+    double positionAt(double t) const override {
+        std::lock_guard g(m_lock);
+        return m_since ? std::min(m_top, m_base + (t - m_since) * kRate) : -1;         // ещё ничего не прозвучало
     }
 
 protected:
@@ -48,7 +53,7 @@ protected:
     void begin(Fill f) {
         m_fill = std::move(f);
         std::lock_guard g(m_lock);
-        m_base = m_top = m_since = 0;
+        m_base = m_top = m_since = m_shown = 0;
         m_quit = false;
     }
     void hold() {                                  // часы стоят там, где остановились
@@ -61,10 +66,9 @@ protected:
     void clock(double base, double since, double top) {   // место base было в миг since; дальше top ещё ничего нет
         std::lock_guard g(m_lock);
         if (m_quit) return;
-        const double now = m_since ? std::min(m_top, m_base + (since - m_since) * kRate) : m_base;
-        m_base = std::max(base, now);              // назад часы не идут
+        m_base = base;                             // как есть: карта чуть медленнее часов компьютера — отставание не копится
         m_since = since;
-        m_top = std::max(top, m_base);
+        m_top = std::max(top, base);
     }
     // Без устройства: отдаём звук в никуда по системным часам
     void silent(double &sent, const std::function<bool()> &back) {
@@ -85,6 +89,7 @@ protected:
     std::thread m_thread;
     mutable std::mutex m_lock;
     double m_base = 0, m_since = 0, m_top = 0;
+    mutable double m_shown = 0;
 };
 
 class Silent final : public Common {
@@ -127,6 +132,7 @@ public:
         SetEvent(m_wake);
     }
     std::string text() const override { std::lock_guard g(m_names); return m_text; }
+    bool alive() const override { return m_alive; }
 
 private:
     void say(const std::string &s) { std::lock_guard g(m_names); m_text = s; }
@@ -178,6 +184,7 @@ private:
     void close() { m_render.Reset(); m_clock.Reset(); m_client.Reset(); m_now.clear(); }
     void open() {
         close();
+        m_alive = false;
         const auto d = device();
         ComPtr<IAudioClient> c;
         if (!d || FAILED(d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &c))) return say("нет устройства");
@@ -206,6 +213,7 @@ private:
             return say(s);
         }
         m_client = c;
+        m_alive = true;
         m_now = idOf(d.Get());
         say("звуковая карта");
     }
@@ -236,14 +244,14 @@ private:
             WaitForSingleObject(m_wake, 200);
         }
         m_client->Stop();
-        if (broken) close();
+        if (broken) { close(); m_alive = false; }
         if (!m_quit) { const double p = position(); clock(p, seconds(), p); }
     }
 
     mutable std::mutex m_names;
     std::wstring m_id;
     std::string m_text;
-    std::atomic<bool> m_change{false}, m_go{false}, m_end{false};
+    std::atomic<bool> m_change{false}, m_go{false}, m_end{false}, m_alive{false};
     bool m_busy = false;                           // только для того, кто зовёт start и stop
     HANDLE m_done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Только для своего потока

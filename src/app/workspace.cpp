@@ -2,6 +2,7 @@
 #include "identity.h"
 #include "log.h"
 #include "options.h"
+#include "recordplace.h"
 #include <QElapsedTimer>
 #include <QApplication>
 #include <QDir>
@@ -90,13 +91,14 @@ void Workspace::ask(const QString &title, const QString &text, const QList<Quest
 // ---------------------------------------------------------------- правки
 
 bool Workspace::edit(core::Project p, const QString &title, const QString &key) {
+    if (refuse && refuse()) return false;
     const bool r = m_session->doc.commit(std::move(p), title.toStdString(), core::nowMs(), key.toStdString());
     emit changed();
     return r;
 }
-void Workspace::undo() { if (onUndo) onUndo(); if (m_session->doc.undo()) emit changed(); }
-void Workspace::redo() { if (onUndo) onUndo(); if (m_session->doc.redo()) emit changed(); }
-void Workspace::goTo(int n) { if (onUndo) onUndo(); if (n >= 0 && m_session->doc.goTo(std::size_t(n))) emit changed(); }
+void Workspace::undo() { if (refuse && refuse()) return; if (onUndo) onUndo(); if (m_session->doc.undo()) emit changed(); }
+void Workspace::redo() { if (refuse && refuse()) return; if (onUndo) onUndo(); if (m_session->doc.redo()) emit changed(); }
+void Workspace::goTo(int n) { if (refuse && refuse()) return; if (onUndo) onUndo(); if (n >= 0 && m_session->doc.goTo(std::size_t(n))) emit changed(); }
 
 void Workspace::trouble(Error e) {
     if (m_trouble) m_messages.close(m_trouble);
@@ -180,11 +182,19 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
     if (m_session->saving()) return whenIdle([this, then = std::move(then), how] { leave(then, how); });
     auto go = [this, then = std::move(then)] {
         remember();
+        // Записи, которых нет в сохранённом проекте, без него не нужны: посчитать их заново нельзя, но и найти уже нечем
+        const core::fs::path data = m_session->file().empty() || m_session->readOnly() ? core::fs::path() : m_session->dataFolder();
+        auto keep = std::make_shared<core::State>(m_session->saved());
+        const bool lost = !data.empty() && unsavedRecordings() > 0;
         m_lastFile = m_session->file();
         m_session->close();
         if (m_trouble) m_messages.close(std::exchange(m_trouble, 0));
         if (m_restored) m_messages.close(std::exchange(m_restored, 0));
         emit changed();
+        if (lost) background([data, keep, now = core::nowMs()] {
+            const auto need = core::recordingsIn(*keep);
+            for (int i = 0; i < 20; ++i) { core::sweepRecordings(data, need, now); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }   // просмотр отпускает файлы не сразу
+        }, [] {});
         then();
     };
     if (!hasProject() || !m_session->dirty()) return go();
@@ -192,10 +202,16 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
     const bool saved = !m_session->file().empty() && !m_session->readOnly();
     if (saved && m_settings.value(QStringLiteral("saveSilently")).toBool()) return save(go);
     const std::int64_t last = m_session->lastEdit();
-    ask(tx("ask.save"), tx("ask.save.text").arg(name(), timeText(last ? last : core::nowMs())),
+    const int voices = unsavedRecordings();
+    ask(tx("ask.save"), tx("ask.save.text").arg(name(), timeText(last ? last : core::nowMs())) + (voices ? QStringLiteral("\n") + tx("ask.save.voices").arg(voices) : QString()),
         {{tx("ask.save.no"), [go](bool) { go(); }}, {tx("cancel"), {}},
          {tx("menu.save"), [this, go](bool always) { if (always) m_settings.set(QStringLiteral("saveSilently"), true); save(go); }}},
         tx("ask.save.always"));
+}
+
+int Workspace::unsavedRecordings() const {
+    const auto now = core::recordingsIn(m_session->doc.state()), before = core::recordingsIn(m_session->saved());
+    return int(std::count_if(now.begin(), now.end(), [&](const std::string &s) { return !before.contains(s); }));
 }
 
 // ---------------------------------------------------------------- открытие
@@ -319,7 +335,7 @@ void Workspace::openLock(std::shared_ptr<Opening> o) {
 
 void Workspace::openNow(std::shared_ptr<Opening> o) {
     std::string owner;
-    if (o->dropWork) core::discard(m_data, o->pending);
+    if (o->dropWork) { core::discard(m_data, o->pending); if (onDrop) onDrop(core::findDataFolder(o->file, o->pending.id)); }
     const Error e = o->useWork ? m_session->openRecovered(o->pending, std::move(o->recovered), owner)
                                : m_session->open(o->file, std::move(o->loaded), o->force, owner);
     if (e != Error::None) { refreshStart(); return openFailed(o->path, e); }
@@ -334,6 +350,7 @@ void Workspace::opened() {
     for (const QJsonValue &v : m_settings.value(QStringLiteral("places")).toArray())
         if (v[QStringLiteral("id")].toString() == id && placeBack) placeBack(v.toObject());
     emit changed();
+    emit openedProject();
     cloudWarning();
 }
 
@@ -378,7 +395,9 @@ void Workspace::restore(int i) {
 
 void Workspace::discard(int i) {
     if (i < 0 || i >= int(m_pending.size())) return;
-    core::discard(m_data, m_pending[std::size_t(i)]);
+    const core::Pending &p = m_pending[std::size_t(i)];
+    if (!p.project.empty() && onDrop) onDrop(core::findDataFolder(p.project, p.id));
+    core::discard(m_data, p);
     m_pending.erase(m_pending.begin() + i);
     emit startChanged();
 }

@@ -33,6 +33,11 @@ public:
     void step(int direction, int vk = 0);              // vk держат — быстрый проход
     void go(std::int64_t to, bool sound);              // во время воспроизведения продолжает оттуда
     bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
+    // Запись озвучки: ролик идёт со звуком на 1×, останавливает её только VoiceOver. Место начала — recordFrom
+    void record();
+    void recordEnd();                                  // курсор — туда, где запись началась
+    bool recording() const { return m_recording; }
+    std::int64_t recordFrom() const { return m_back; }
     void setVolume(int percent);
     void setSpeed(double rate);                // скорость просмотра; на готовое видео не влияет
     void setQuality(const QString &q);         // auto, full, half, quarter: только на ходу, на паузе кадр полный
@@ -55,6 +60,8 @@ public:
     std::function<bool(int vk)> isDown;                // держат ли клавишу; автотест подменяет
 
 signals:
+    void recordStop();                                 // пробел, пуск, Enter во время записи
+    void recordRefused();                              // перемотка и другое, чего сейчас нельзя
     void moved();                                      // курсор, бегущая линия, длина
     void stateChanged();                               // пошло или встало
     void zoomChanged();
@@ -96,7 +103,8 @@ private:
     std::atomic<int> m_opened{0};                      // который проект по счёту
     core::Grid m_grid{30, 1};
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
-    bool m_playing = false, m_return = true;
+    bool m_playing = false, m_return = true, m_recording = false;
+    double m_rateBefore = 1;
     QTimer m_tick, m_hold;
     QElapsedTimer m_held;
     int m_holdKey = 0, m_holdStep = 0;

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <mutex>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -191,6 +192,19 @@ Error copyTree(const fs::path &from, const fs::path &to) {
         if (ec) return ec == std::errc::no_space_on_device ? Error::NoSpace : Error::Io;
     }
     return ec ? Error::Io : Error::None;
+}
+
+namespace {
+constexpr std::string_view kData = ":data/";       // двоеточием имя файла начинаться не может
+std::mutex g_dataLock;
+fs::path g_data;
+}  // namespace
+std::string dataName(std::string_view inside) { return std::string(kData) + std::string(inside); }
+void setDataFolder(const fs::path &folder) { std::lock_guard g(g_dataLock); g_data = folder; }
+fs::path realPath(std::string_view s) {
+    if (!s.starts_with(kData)) return fromUtf8(s);
+    std::lock_guard g(g_dataLock);
+    return g_data / fromUtf8(s.substr(kData.size()));
 }
 
 std::string quickHash(std::string_view s) {

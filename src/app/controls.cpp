@@ -153,6 +153,7 @@ void Button::paintEvent(QPaintEvent *) {
     case Tab: fg = isChecked() ? kWhite : h || d ? kText : kGray; if (isChecked()) weight = 600; break;
     case Window: if (d) bg = kToolOn; else if (h) bg = kButtonHover; break;
     case Close: if (d) bg = QColor(0xb0, 0x26, 0x1a); else if (h) bg = QColor(0xc4, 0x2b, 0x1c); if (h || d) fg = kWhite; break;
+    case Stop: bg = d ? QColor(0xb1, 0x35, 0x39) : h ? QColor(0xd6, 0x4c, 0x50) : QColor(0xc9, 0x3f, 0x43); fg = QColor(kWhite); break;
     case Play: bg = d ? QColor(0xc9, 0xc9, 0xc9) : h ? QColor(kWhite) : QColor(kText); fg = kTop; break;
     }
     if (m_fill.isValid() && !d && !h) bg = m_fill;

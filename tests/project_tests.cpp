@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #include <cstring>
 #include <deque>
 #include <random>
@@ -283,6 +284,7 @@ static void session() {
         fs::create_directories(s.dataFolder() / "voice");
         writeFile(s.dataFolder() / "voice" / "a.wav", "звук");
         CHECK(save(l, s, f) == Error::None && !s.dirty() && s.id() == id && s.name() == "проект");
+        for (int i = 0; i < 200 && fs::exists(data / id.text() / "voice"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));    // прежняя убирается чуть позже
         CHECK(fs::exists(dataFolderFor(f) / "voice" / "a.wav") && !fs::exists(data / id.text() / "voice"));
         CHECK(s.drain(5000) && findPending(data).empty() && !fs::exists(Journal::nearPath(f)));
         // Отмена к сохранённому — снова «сохранено»

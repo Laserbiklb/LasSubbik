@@ -24,7 +24,7 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
     m_transport->mixer().onBad = [this](const core::Id &m) { QMetaObject::invokeMethod(this, [this, m] {
         const auto x = m_project.get<core::Media>(m);
         std::error_code ec;
-        if (x) bad(m, !std::filesystem::exists(core::fromUtf8(x->path), ec));
+        if (x) bad(m, !std::filesystem::exists(core::realPath(x->path), ec));
     }, Qt::QueuedConnection); };
     m_transport->mixer().edits = m_edits;
     m_transport->mixer().speech = m_speech;
@@ -72,7 +72,7 @@ Player::~Player() {
 void Player::setProject(const core::Project &p, const core::Id &id) {
     const bool other = id != m_id;
     if (other) ++m_opened;
-    if (other) { if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); }
+    if (other) { m_recording = false; if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); }
     m_id = id;
     m_project = p;
     m_grid = core::Grid(p);
@@ -86,7 +86,7 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     m_transport->setProject(p);
     m_edits->want(p);
     m_speech->want(p);
-    if (m_playing && empty()) stop();
+    if (m_playing && empty() && !m_recording) stop();
     if (!m_playing) place(m_cursor);
     if (other || resized) { updateScene(); emit zoomChanged(); }
     m_view->refresh();
@@ -100,7 +100,7 @@ void Player::bad(const core::Id &media, bool missing) {
     emit badFile(QString::fromStdString(m->path), missing);
 }
 
-std::int64_t Player::place() const { return m_playing ? std::clamp<std::int64_t>(m_transport->now(), 0, m_end) : m_cursor; }
+std::int64_t Player::place() const { return m_playing ? std::clamp<std::int64_t>(m_transport->now(), 0, m_recording ? INT64_MAX : m_end) : m_cursor; }
 
 void Player::place(std::int64_t t, bool moving) {
     m_cursor = std::clamp<std::int64_t>(m_grid.snap(t), 0, m_end);
@@ -111,7 +111,30 @@ void Player::place(std::int64_t t, bool moving) {
 
 void Player::runStage() { m_stage->run([t = m_transport] { return t->now(); }, m_transport->rate()); }
 
+void Player::record() {
+    m_hold.stop();
+    const bool on = m_playing;
+    m_rateBefore = speed();
+    const std::int64_t from = on ? place() : m_cursor;
+    m_recording = true;
+    if (m_rateBefore != 1) { m_transport->setRate(1); emit speedChanged(); }
+    m_back = m_cursor = from;
+    m_playing = true;
+    if (!on || m_rateBefore != 1) start(from);         // уже играет — не прерываем
+    emit stateChanged();
+}
+
+void Player::recordEnd() {
+    if (!m_recording) return;
+    halt();
+    m_recording = false;
+    if (m_rateBefore != 1) { m_transport->setRate(m_rateBefore); emit speedChanged(); }
+    place(m_back);
+    emit stateChanged();
+}
+
 void Player::setSpeed(double rate) {
+    if (m_recording) { emit recordRefused(); emit speedChanged(); return; }
     rate = std::clamp(rate, .25, 2.);
     if (rate == speed()) return;
     m_transport->setRate(rate);
@@ -139,6 +162,7 @@ void Player::halt() {
 }
 
 void Player::toggle(bool here) {
+    if (m_recording) { emit recordStop(); return; }
     if (m_playing) return here || !m_return ? pause() : stop();
     if (empty()) return;
     m_hold.stop();
@@ -151,7 +175,7 @@ void Player::toggle(bool here) {
 }
 
 void Player::pause() {
-    if (!m_playing) return;
+    if (!m_playing || m_recording) return;
     const std::int64_t at = place();
     halt();
     place(at);
@@ -159,7 +183,7 @@ void Player::pause() {
 }
 
 void Player::stop() {
-    if (!m_playing) return;
+    if (!m_playing || m_recording) return;
     const std::int64_t at = m_return ? m_back : place();
     halt();
     place(at);
@@ -167,17 +191,18 @@ void Player::stop() {
 }
 
 void Player::tick() {
-    if (m_transport->now() >= m_end) {
+    if (!m_recording && m_transport->now() >= m_end) {
         halt();
         place(m_return ? m_back : m_end);
         emit stateChanged();
         return;
     }
-    if (!m_return) m_cursor = place();                 // красный курсор едет сам
+    if (!m_return && !m_recording) m_cursor = place();                 // красный курсор едет сам
     emit moved();
 }
 
 void Player::step(int direction, int vk) {
+    if (m_recording) { emit recordRefused(); return; }
     if (empty()) return;
     pause();
     const std::int64_t f = m_grid.frame(m_cursor);
@@ -191,6 +216,7 @@ void Player::step(int direction, int vk) {
 }
 
 void Player::go(std::int64_t to, bool sound) {
+    if (m_recording) { emit recordRefused(); return; }
     if (empty()) return;
     m_hold.stop();
     if (!m_playing) { place(to); if (sound) m_transport->scrub(m_cursor); return; }
@@ -202,6 +228,7 @@ void Player::go(std::int64_t to, bool sound) {
 bool Player::goTo(const QString &text) {
     const auto t = core::parseTime(text.toStdString());
     if (!t) return false;
+    if (m_recording) { emit recordRefused(); return true; }
     pause();
     std::int64_t to = t->frame >= 0 ? m_grid.time(t->frame) : std::int64_t(std::llround(t->seconds * double(core::kFlicks)));
     if (t->relative && t->frame >= 0) to = m_grid.time(m_grid.frame(m_cursor) + t->relative * t->frame);

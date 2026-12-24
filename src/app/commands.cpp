@@ -53,6 +53,7 @@ Command *Commands::byKey(const core::Key &k) {
 bool Commands::trigger(const QString &id) {
     const Command *c = get(id);
     if (!c || !c->run || !enabled(*c)) return false;
+    if (refuse && refuse(id)) return false;
     const auto run = c->run;
     noteAction(id);
     run();

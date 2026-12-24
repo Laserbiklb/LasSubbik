@@ -39,11 +39,12 @@ class RingOverlay;
 
 class Button : public Control {
 public:
-    enum Kind { Primary, Normal, Tool, Link, Menu, Tab, Window, Close, Play };
+    enum Kind { Primary, Normal, Tool, Link, Menu, Tab, Window, Close, Play, Stop };   // Stop — красная: остановить запись
     Button(Kind kind, const QString &text, const QString &icon = {}, QWidget *parent = nullptr);
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
     void setIconSize(qreal s) { m_iconSize = s; }
+    void setKind(Kind k) { m_kind = k; updateGeometry(); update(); }
     void setIconName(const QString &n) { m_icon = n; update(); }
     void setColor(const QColor &c) { m_color = c; update(); }  // свой цвет значка или текста
     void setFill(const QColor &c) { m_fill = c; }              // свой фон вместо обычного

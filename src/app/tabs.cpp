@@ -166,6 +166,23 @@ QString tabHint(Tab t) {
     }
 }
 
+RecordButton::RecordButton() : Button(Primary, tx("sound.record"), QStringLiteral("mic")) { setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed); }
+void RecordButton::setRecording(bool on, double seconds) {
+    const int s = int(seconds);
+    setText(on ? tx("record.stop").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')) : tx("sound.record"));
+    setAccessibleName(text());
+    setIconName(on ? QStringLiteral("stop") : QStringLiteral("mic"));
+    setIconSize(on ? 10 : 15);
+    setPadding(on ? 10 : 8, on ? 12 : 11);
+    setGap(on ? 8 : 6);
+    setFontSize(13, 600);
+    setKind(on ? Stop : Primary);
+}
+RecordButton *SidePanel::recordButton() const {
+    for (QScrollArea *p : m_pages) if (p) for (QAbstractButton *b : p->findChildren<QAbstractButton *>()) if (auto *r = dynamic_cast<RecordButton *>(b)) return r;
+    return nullptr;
+}
+
 QWidget *leftPage(Tab t) {
     QWidget *w;
     auto *v = page(w);
@@ -233,7 +250,7 @@ QWidget *leftPage(Tab t) {
         break;
     }
     case Tab::Sound: {
-        h->addWidget(off(new Button(Button::Primary, tx("sound.record"), QStringLiteral("mic"))));
+        h->addWidget(new RecordButton);
         h->addStretch();
         auto *m = middle(v, tx("sound.none"), tx("sound.none.text"), 16, 30);
         m->addWidget(off(new Button(Button::Normal, tx("sound.music"))), 0, Qt::AlignHCenter);

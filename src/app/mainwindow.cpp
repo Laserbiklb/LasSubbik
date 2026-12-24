@@ -251,6 +251,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
+        if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
         if (previewFull()) { setPreviewFull(false); return true; }
         return false;
     };
@@ -291,7 +292,7 @@ void MainWindow::makePlayer() {
         // Правки с промежутком меньше секунды — один шаг
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (now - std::exchange(m_plugTurned, now) >= 1000) ++m_plugStep;
-        m_workspace->edit(core::withPlugin(m_workspace->project(), owner, id, use), tx("step.sound"), QStringLiteral("plugin %1 %2 %3").arg(QString::fromStdString(owner.text())).arg(id).arg(m_plugStep));
+        m_voice->later([this, owner, id, use, step = m_plugStep] { m_workspace->edit(core::withPlugin(m_workspace->project(), owner, id, use), tx("step.sound"), QStringLiteral("plugin %1 %2 %3").arg(QString::fromStdString(owner.text())).arg(id).arg(step)); });
     });
     connect(m_player, &Player::plugState, this, [](const core::Id &, int, sound::PlugState s, const QString &why) {
         if (s != sound::PlugState::Loading && s != sound::PlugState::Ready) core::warn("plugin.off", {{"state", int(s)}, {"late", int(why == QLatin1String("time") || why == QLatin1String("slow"))}});
@@ -379,7 +380,7 @@ void MainWindow::makeCommands() {
     c.add("frame.next", tx("play.next"), {"→"}, [this] { m_player->step(1, m_commands.pressed); }).enabled = watch;
     c.add("go.start", tx("play.start"), {"Home"}, [this] { m_player->go(0, false); }).enabled = watch;
     c.add("go.end", tx("play.end"), {"End"}, [this] { m_player->go(m_player->end(), true); }).enabled = watch;
-    c.add("record", tx("sound.record"), {"Ctrl+R"});
+    c.add("record", tx("sound.record"), {"Ctrl+R"}, [this] { m_voice->toggle(); }).enabled = [this] { return m_editing && m_voice && (m_voice->active() || m_voice->canStart()); };
     c.add("cursor", tx("tool.cursor"), {"V"});
     c.add("cut.tool", tx("tool.cut"), {"C"});
     c.add("pencil", tx("tool.pen"), {"P"});
@@ -528,7 +529,7 @@ void MainWindow::setTab(Tab t) {
     m_left->setTab(t);
     m_right->setTab(t);
     m_timeline->strip()->setTab(t);
-    m_hint->setHint(tabHint(t));
+    showVoice();
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
     if (!m_loading) m_settings.set("tab", int(t));
@@ -942,8 +943,12 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_start->onRestore = [this](int i) { m_workspace->restore(i); };
     m_start->onDiscard = [this](int i) { m_workspace->discard(i); };
     connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
+    makeVoice();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
-        report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state()] { store->sweep(core::editsIn(state)); }, [] {});
+        report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
+            store->sweep(core::editsIn(state));
+            core::sweepRecordings(folder, core::recordingsIn(state), now);
+        }, [] {});
     });
     connect(m_workspace, &Workspace::startChanged, this, [this] {
         if (m_workspace->hasProject()) return;
@@ -961,6 +966,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
     m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
+        if (m_voice->active()) { m_voice->stop(std::move(again)); return true; }    // запись сначала дописывается
         m_player->pause();
         if (!m_tasks->blocks(how)) return false;
         m_tasks->askBusy(how, std::move(again));
@@ -1056,6 +1062,34 @@ void MainWindow::placeStore() {
     m_lights->setPlace(mine, make);
 }
 
+void MainWindow::makeVoice() {
+    m_voice = new VoiceOver(this, *m_player, *m_workspace, *m_messages, m_settings);
+    m_voice->openUrl = [this](const QString &u) { if (openUrl) openUrl(u); };
+    m_voice->onStart = [this] { setTab(Tab::Sound); };
+    connect(m_voice, &VoiceOver::changed, this, [this] { showVoice(); });
+    connect(m_workspace, &Workspace::openedProject, m_voice, &VoiceOver::rescue);
+    m_workspace->onDrop = [](const core::fs::path &of) { if (!of.empty()) VoiceOver::forget(of); };
+    m_workspace->refuse = [this] { return m_voice->refuse(); };
+    // Остальное, что меняет проект, останавливает сама правка; перемотку — просмотр
+    m_commands.refuse = [this](const QString &id) {
+        static const QSet<QString> no{"import", "subs.load", "save", "save.as", "collect", "render", "save.frame", "undo", "redo"};
+        return no.contains(id) && m_voice->refuse();
+    };
+}
+
+void MainWindow::showVoice() {
+    const bool on = m_voice && m_voice->active();
+    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : tabHint(m_tab));
+    RecordButton *b = m_left->recordButton();
+    if (!b || !m_voice) return;
+    if (std::exchange(m_recordButton, b) != b) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger("record"); });
+    b->setRecording(on, m_voice->seconds());
+    const bool can = on || m_voice->canStart();
+    b->setEnabled(can);
+    b->setToolTip(can ? QString() : tx("record.nowhere"));
+    Tooltips::setKey(b, can ? m_commands.key("record") : QString());
+}
+
 // Тяжёлое, что едет вместе с проектом. Проект сохранили в другое место — папка другая
 void MainWindow::placeData() {
     core::Session &s = m_workspace->session();
@@ -1063,6 +1097,7 @@ void MainWindow::placeData() {
     if (now == m_dataOf) return;
     m_dataOf = now;
     const core::fs::path folder = now.first ? s.dataFolder() : core::fs::path();
+    core::setDataFolder(folder);
     m_player->setEdits(folder.empty() ? folder : folder / "audio" / "edits", [folder, now] { if (!now.second.empty()) core::markDataFolder(folder, now.first); });
 }
 
@@ -1375,6 +1410,7 @@ QStringList droppedFiles(const QMimeData *m) {
 }  // namespace
 
 void MainWindow::importFiles(const QStringList &files) {
+    if (m_voice->refuse()) return;
     using fileimport::Kind;
     QStringList list;
     bool subs = false;
@@ -1395,8 +1431,10 @@ void MainWindow::importFiles(const QStringList &files) {
         for (const auto &p : *got) if (p.fail == media::Fail::None) good.push_back(p.file); else bad.push_back(&p);
         if (!good.empty()) {
             const bool first = m_player->empty();
-            m_workspace->edit(core::addFiles(m_workspace->project(), good, m_player->cursor()).project, tx("step.add"));
-            if (first) setTab(Tab::Subs);
+            m_voice->later([this, good, first] {
+                m_workspace->edit(core::addFiles(m_workspace->project(), good, m_player->cursor()).project, tx("step.add"));
+                if (first) setTab(Tab::Subs);
+            });
         }
         if (bad.empty()) return;
         QStringList names;

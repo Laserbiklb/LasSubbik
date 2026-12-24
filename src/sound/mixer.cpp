@@ -11,6 +11,7 @@ namespace sound {
 struct Mixer::Source {
     std::shared_ptr<const core::Clip> clip;
     std::shared_ptr<const core::Media> media;
+    std::filesystem::path where;               // откуда на самом деле: папка проекта могла переехать
     core::Clip took;                           // каким был клип, когда файл открывали: важны дорожка, каналы, разовые эффекты
     std::int64_t first = 0;                    // с какого отсчёта файла понадобится
     std::mutex lock;                           // открывает один поток, читает другой
@@ -24,7 +25,7 @@ struct Mixer::Source {
         return a.edits == b.edits && a.stream == b.stream && (!a.edits.empty() || (a.channels == core::Channels::Center) == (b.channels == core::Channels::Center));
     }
     // Вытянутому краю после разового эффекта готового звука может не хватить: ищем снова
-    bool fits(const core::Clip &c, const core::Media &m) const { return m.path == media->path && alike(took, c) && (c.edits.empty() || (c.in == took.in && core::pieceEnd(c) == core::pieceEnd(took))); }
+    bool fits(const core::Clip &c, const core::Media &m) const { return m.path == media->path && core::realPath(m.path) == where && alike(took, c) && (c.edits.empty() || (c.in == took.in && core::pieceEnd(c) == core::pieceEnd(took))); }
     bool sameFile(const Source &o) const { return media->path == o.media->path && alike(took, o.took); }
 };
 
@@ -72,6 +73,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
         s = std::make_shared<Source>();
         s->media = l.media;
         s->took = *l.clip;
+        s->where = core::realPath(l.media->path);
         s->chain.seats = [this, owner = l.clip->id](int id) { return m_plugs->seat(owner, id); };
         s->first = l.at / kSample - (l.clip->reversed ? kRate : 0);
         m_count = int(m_open.size());

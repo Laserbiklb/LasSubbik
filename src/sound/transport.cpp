@@ -93,6 +93,14 @@ std::int64_t Transport::now() const {
     return m_start;
 }
 
+std::optional<double> Transport::heardAt(double seconds) const {
+    const double p = m_output->positionAt(seconds);
+    std::lock_guard g(m_lock);
+    if (m_mode != Mode::Play || m_heard.empty() || p < m_heard.front().at) return {};
+    for (auto i = m_heard.rbegin(); i != m_heard.rend(); ++i) if (p >= i->at) return i->from + (p - i->at) * i->rate;
+    return {};
+}
+
 // Поток звука: только переложить готовое
 void Transport::fill(float *out, int frames) {
     std::lock_guard g(m_lock);

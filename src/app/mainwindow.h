@@ -20,6 +20,7 @@
 #include "timeline.h"
 #include "toasts.h"
 #include "updates.h"
+#include "voiceover.h"
 #include "workspace.h"
 #include <QElapsedTimer>
 #include <array>
@@ -81,6 +82,8 @@ public:
     Library &library() { return *m_library; }
     LightCopies &lights() { return *m_lights; }
     PluginCatalog &plugins() { return *m_plugins; }
+    VoiceOver &voice() { return *m_voice; }
+    SidePanel *leftPanel() const { return m_left; }
     TaskStrip *strip() const { return m_strip; }
     Notifier &notifier() { return *m_notifier; }
     // Итог задачи: плашка, а если окно не на виду — ещё и уведомление Windows
@@ -213,6 +216,10 @@ private:
     Library *m_library = nullptr;
     LightCopies *m_lights = nullptr;
     PluginCatalog *m_plugins = nullptr;
+    VoiceOver *m_voice = nullptr;
+    RecordButton *m_recordButton = nullptr;   // уже подключённая
+    void makeVoice();
+    void showVoice();                         // кнопка записи и подсказка внизу
     qint64 m_plugTurned = 0;                  // когда крутили в прошлый раз
     int m_plugStep = 0;
     Updates *m_updates = nullptr;

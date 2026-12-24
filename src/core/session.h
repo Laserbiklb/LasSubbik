@@ -1,6 +1,7 @@
 #pragma once
 // Открытый проект: данные с историей, файл, замок, журнал восстановления и запись в фоне.
 #include "recovery.h"
+#include <atomic>
 
 namespace core {
 
@@ -27,6 +28,9 @@ public:
     // Записать в фоне; пустой путь — туда же. done зовётся в потоке окна.
     void save(const fs::path &file, std::function<void(Error)> done);
     bool saving() const { return m_saving; }
+    // Записать сейчас полную копию: до первой правки журнала нет, а терять уже есть что
+    void guard() { m_journal.start(m_file, m_meta, doc.state(), m_savedId, true); m_journal.drain(3000); }
+    const State &saved() const { return m_saved; }     // что лежит в .lsub
     void waitSave();                          // дождаться записи (done придёт как обычно)
     void close();                             // правки уже сохранены или не нужны
     bool drain(int ms) { return m_journal.drain(ms); }
@@ -34,7 +38,8 @@ public:
 
 private:
     Error lock(const fs::path &file, std::string &owner);
-    static Error moveData(const fs::path &from, const fs::path &to, const Id &project, bool copy);
+    static Error moveData(const fs::path &from, const fs::path &to, const Id &project);
+    void dropOld(const fs::path &folder);          // прежняя папка данных; пока файлы заняты — подождать
     const fs::path m_data;
     const std::string m_app;
     Post m_post;
@@ -44,7 +49,8 @@ private:
     std::int64_t m_savedId = 0, m_lastEdit = 0;
     bool m_readOnly = false, m_saving = false;
     std::unique_ptr<LockFile> m_lock;
-    std::thread m_thread;
+    std::thread m_thread, m_sweeper;
+    std::atomic<bool> m_leaving{false};
     std::vector<std::pair<fs::path, std::function<void(Error)>>> m_queue;
     int m_turn = 0;                           // растёт с каждым закрытием
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

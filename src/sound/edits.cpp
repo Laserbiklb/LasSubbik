@@ -29,7 +29,7 @@ struct Counting {                                  // звук по шагам, 
     bool good;
     std::unique_ptr<core::EditChain> chain;
     Counting(const core::Media &m, const core::Edits &e, std::stop_token stop) {
-        good = !e.empty() && file.open(core::fromUtf8(m.path), e[0].stream, e[0].channels == core::Channels::Center) == media::Fail::None;
+        good = !e.empty() && file.open(core::realPath(m.path), e[0].stream, e[0].channels == core::Channels::Center) == media::Fail::None;
         if (good) chain = std::make_unique<core::EditChain>(e, lengthOf(m), [this, stop](std::int64_t at, float *o, int n) { return file.read(at, o, n, stop); });
     }
 };
@@ -270,7 +270,7 @@ bool ClipFile::open(const core::Media &m, const core::Clip &c, std::shared_ptr<c
 bool ClipFile::source() {
     if (!m_tried) {
         m_tried = true;
-        m_good = m_file.open(core::fromUtf8(m_media.path), m_stream, m_center) == media::Fail::None;
+        m_good = m_file.open(core::realPath(m_media.path), m_stream, m_center) == media::Fail::None;
         if (m_good && m_live && !m_edits.empty())
             m_chain = std::make_unique<core::EditChain>(m_edits, lengthOf(m_media), [this](std::int64_t at, float *o, int n) { return m_file.read(at, o, n); });
     }
