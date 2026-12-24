@@ -51,6 +51,22 @@ struct TimelineScene {
     // Идёт запись: красный клип растёт до бегущей линии. peaks — громкость по порядку, каждая — за step секунд
     struct Take { int row = -1; double from = 0, step = 1; std::shared_ptr<const std::vector<float>> peaks; } take;
     struct Tip { std::string text; double x = 0, y = 0; } tip;     // число у мыши, пока тянут громкость: «−6,0 дБ»
+    // Ромбики ключей рисуются по самим клипам; key — выбранный, at — от начала клипа
+    struct Key { core::Id clip; std::int64_t at = -1; } key;
+    // Переходы: секунды; still — сколько стоит крайний кадр, эта часть заштрихована
+    struct Join { core::Id left; int row = 0; double from = 0, to = 0, edge = 0, stillLeft = 0, stillRight = 0; bool picked = false; };
+    std::vector<Join> joins;
+    int plusRow = -1;              // «+» на стыке: на какой дорожке; меньше нуля — нет
+    double plus = 0;
+    bool plusHot = false;
+    // Полоска кривой под дорожкой. y — доля снизу вверх
+    struct Curve {
+        struct Line { UINT color = 0; std::vector<std::pair<double, float>> points; };
+        struct Dot { double at = 0; float y = 0; bool picked = false; };
+        int row = -1, height = 0, pad = 0;
+        std::vector<Line> lines;
+        std::vector<Dot> dots;
+    } curve;
     std::string lostText;          // «: нет файла»
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них
     // Воспроизведение: секунда, которую слышно сейчас, и скорость. Пусто — стоит

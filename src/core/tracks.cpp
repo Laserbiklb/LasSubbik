@@ -205,12 +205,18 @@ std::vector<Lane> lanes(const Rows &r, int height) {
     return l;
 }
 
-int lanesHeight(const std::vector<Lane> &l) { return l.empty() ? 0 : l.back().y + l.back().h; }
+void openCurve(std::vector<Lane> &l, int row) {
+    if (row < 0 || row >= int(l.size())) return;
+    l[std::size_t(row)].below = kCurveHeight;
+    for (std::size_t i = std::size_t(row) + 1; i < l.size(); ++i) l[i].y += kCurveHeight;
+}
+
+int lanesHeight(const std::vector<Lane> &l) { return l.empty() ? 0 : l.back().y + l.back().h + l.back().below; }
 
 int laneAt(const std::vector<Lane> &l, int y) {
     if (y < 0) return -1;
     const auto i = std::upper_bound(l.begin(), l.end(), y, [](int v, const Lane &x) { return v < x.y + x.h; });
-    return i == l.end() ? -1 : int(i - l.begin());
+    return i == l.end() || y < i->y ? -1 : int(i - l.begin());
 }
 
 // ---------------------------------------------------------------- масштаб и прокрутка

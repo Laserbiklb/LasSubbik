@@ -2033,6 +2033,99 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(a.control<ComboBox>("Файл") && a.control<ComboBox>("Файл")->currentText() == "кино.cube");
     saveWhole(w, "профи_готовый_цвет");
     undoTo(first);
+    // Ромбики на таймлайне: тянутся, Delete, плавность
+    p.go(sec(1), false);
+    w.commands().trigger("key.add");
+    p.go(sec(3), false);
+    a.openSection("effects", false);
+    a.openSection("place", true);
+    settle();
+    w.commands().trigger("autokey");
+    number("Размер", 200);
+    w.commands().trigger("autokey");
+    t.setView({0, 100});
+    settle();
+    const auto onLane = [&](double x, int up_) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[0].y + t.lanes()[0].h - up_); };
+    const auto pullTo = [&](QPoint q, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(lanes, &e); };
+    const auto dragTo = [&](QPoint q, QPoint to, Qt::KeyboardModifiers m = {}) { QTest::mousePress(lanes, Qt::LeftButton, m, q); pullTo((q + to) / 2, m); pullTo(to, m); QTest::mouseRelease(lanes, Qt::LeftButton, m, to); settle(); };
+    const auto scene = [&] { return std::get<engine::TimelineScene>(lanes->scene()); };
+    CHECK(clip(film).keys.names().size() == 4 && core::keyFrames(now(), clip(film)).size() == 2);
+    saveWhole(w, "ключи_на_клипе");
+    dragTo(onLane(3, 8), onLane(3.4, 8));
+    CHECK(core::keyFrames(now(), clip(film)) == std::vector<std::int64_t>({sec(1), sec(3.4)}) && title() == "Перенос ключа" && t.key().at == sec(3.4));
+    QTest::mousePress(lanes, Qt::LeftButton, {}, onLane(1, 8));        // Esc возвращает
+    pullTo(onLane(1.3, 8));
+    pullTo(onLane(1.6, 8));
+    CHECK(w.cancelMouse());
+    QTest::mouseRelease(lanes, Qt::LeftButton, {}, onLane(1.6, 8));
+    CHECK(core::keyFrames(now(), clip(film)).front() == sec(1));
+    // Меню ключа и своя кривая
+    auto items = t.keyMenu(onLane(1, 8));
+    CHECK(items.size() == 10 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Убрать ключ");
+    if (items.size() == 10) {
+        items[2].run();
+        CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Smooth && title() == "Плавность ключа");
+        t.keyMenu(onLane(1, 8))[6].run();
+        settle();
+        CurveWindow *c = t.curveWindow();
+        CHECK(c != nullptr);
+        if (c) {
+            c->use({.2, 1.4, .6, 1});
+            settle();
+            save(*c, "своя_кривая");
+            CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Smooth);         // пока только видно
+            QTest::keyClick(c, Qt::Key_Return);
+            settle();
+        }
+        CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Custom && std::abs(core::easeAt(now(), clip(film), sec(1)).curve[1] - 1.4) < 1e-9);
+    }
+    // Полоска кривой: открывает щелчок по настройке в списке слева
+    const int high = core::lanesHeight(t.lanes());
+    for (FrameRow *r : a.keyRows()) if (r->text() == "Размер") { r->click(); break; }
+    settle();
+    CHECK(scene().curve.row == 0 && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[0].below == core::kCurveHeight && core::lanesHeight(t.lanes()) <= qMax(high, lanes->height()));
+    saveWhole(w, "полоска_кривой");
+    const auto dotAt = [&](std::size_t i) { const auto s_ = scene().curve; return QPoint(int(std::lround(t.shown().x(s_.dots[i].at))), int(std::lround(24 + t.lanes()[0].y + t.lanes()[0].h + s_.pad + (1 - s_.dots[i].y) * (s_.height - 2 * s_.pad)))); };
+    const double was = core::placementAt(clip(film), sec(3.4)).size;
+    if (scene().curve.dots.size() == 2) dragTo(dotAt(1), dotAt(1) + QPoint(3, 10), Qt::ShiftModifier);      // Shift — только значение
+    CHECK(core::placementAt(clip(film), sec(3.4)).size < was - .05 && core::keyFrames(now(), clip(film)).back() == sec(3.4) && title() == "Ключ: Размер");
+    t.closeCurve();
+    CHECK(scene().curve.row < 0 && t.lanes()[0].below == 0);
+    QTest::mouseClick(lanes, Qt::LeftButton, {}, onLane(3.4, 8));
+    CHECK(w.commands().item("delete").enabled && t.key().clip == film);
+    w.commands().trigger("delete");
+    CHECK(core::keyFrames(now(), clip(film)).size() == 1 && title() == "Убрать ключ" && clip(film).length == sec(4));      // клип цел
+    undoTo(first);
+    // Переход: «+» на стыке, край, меню, Delete
+    p.go(sec(2), false);
+    t.setPicked({});
+    w.commands().trigger("split");
+    t.setView({0, 100});
+    settle();
+    const auto glide = [&](QPoint q) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(lanes, &e); settle(); };
+    const auto half = [&](double x) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[0].y + t.lanes()[0].h / 2); };
+    glide(half(1));
+    CHECK(scene().plusRow < 0);
+    glide(half(2));
+    CHECK(scene().plusRow == 0 && scene().plusHot);
+    saveWhole(w, "переход_плюс");
+    QTest::mouseClick(lanes, Qt::LeftButton, {}, half(2));
+    settle();
+    core::Id left;
+    now().each<core::Clip>([&](const core::Clip &c) { if (c.joinTo) left = c.id; });
+    CHECK(left && clip(left).joinType == 0 && title() == "Переход" && scene().joins.size() == 1 && t.join() == left);
+    if (!left) return;
+    dragTo(half(2 + core::Grid(now()).time(core::Grid(now()).nearest(clip(left).joinLength)) / double(core::kFlicks) / 2) - QPoint(1, 0), half(2.4));
+    CHECK(clip(left).joinLength > sec(.7) && title() == "Длина перехода");
+    saveWhole(w, "переход");
+    t.joinMenu(left, lanes->mapToGlobal(half(2)));
+    settle();
+    CHECK(t.joinPopup() != nullptr);
+    if (JoinPopup *x = t.joinPopup()) { save(*x, "переход_меню"); x->choose(3); settle(); }
+    CHECK(clip(left).joinType == 3 && title() == "Переход");
+    if (t.join()) w.commands().trigger("delete");
+    CHECK(!clip(left).joinTo && title() == "Убрать переход" && scene().joins.empty());
+    undoTo(first);
     // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
     a.openSection("place", true);

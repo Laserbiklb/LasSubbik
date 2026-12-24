@@ -1,4 +1,5 @@
 #include "timelinepanel.h"
+#include "protab.h"
 #include "timecode.h"
 #include "onewindow.h"
 #include <QLocale>
@@ -36,8 +37,15 @@ TrackHeads::Place TrackHeads::at(const QPoint &p) const {
     return {row, p.x() >= 194 ? (sound ? Meter : None) : p.x() >= 174 ? Lock : p.x() >= 153 ? Eye : sound && p.x() >= kSlider - 6 ? Volume : Name};
 }
 
+QRect TrackHeads::curveCross() const {
+    if (m_curveRow < 0 || m_curveRow >= int(m_lanes.size())) return {};
+    const core::Lane &l = m_lanes[std::size_t(m_curveRow)];
+    return {188, l.y + l.h - m_scroll + (core::kCurveHeight - 20) / 2, 20, 20};
+}
+
 void TrackHeads::mousePressEvent(QMouseEvent *e) {
     m_from = e->position().toPoint();
+    if (e->button() == Qt::LeftButton && curveCross().contains(m_from) && onCurveClose) return onCurveClose();
     const Place p = at(m_from);
     if (e->button() == Qt::RightButton) { if (const core::Track *t = track(core::laneAt(m_lanes, m_from.y() + m_scroll)); t && onMenu) onMenu(t->id, e->globalPosition().toPoint()); return; }
     if (e->button() != Qt::LeftButton) return e->ignore();
@@ -235,6 +243,12 @@ void TrackHeads::paintEvent(QPaintEvent *) {
         p.setOpacity(1);
         drawIcon(p, QStringLiteral("lock"), QRectF(177, r.y() + (r.height() - 13) / 2., 13, 13), t.locked ? QColor(kText) : icon(i, Lock));
     }
+    if (const QRect x = curveCross(); !x.isEmpty()) {
+        const int top = x.center().y() - core::kCurveHeight / 2;
+        p.fillRect(0, top, width(), core::kCurveHeight, QColor(0x1f, 0x1f, 0x1f));
+        text(p, QRectF(22, top, 160, core::kCurveHeight), Qt::AlignLeft | Qt::AlignVCenter, m_curveName, inter(12.5), QColor(kGray), true);
+        drawIcon(p, QStringLiteral("x"), QRectF(x.center().x() - 6, x.center().y() - 6, 13, 13), QColor(kGray));
+    }
     if (m_grab == Grab::Move && m_line >= 0) p.fillRect(0, (m_line < int(m_lanes.size()) ? m_lanes[std::size_t(m_line)].y : core::lanesHeight(m_lanes)) - m_scroll - 1, width(), 2, QColor(kAccent));
 }
 
@@ -301,6 +315,7 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
     m_addTrack->setColor(QColor(kGray));
     connect(m_addTrack, &QAbstractButton::clicked, this, [this] { popup(kindsMenu(), m_addTrack->mapToGlobal(QPoint(0, m_addTrack->height() + 2)), m_addTrack->mapToGlobal(QPoint(0, -2)).y()); });
     m_heads->refuse = [this] { return refuse && refuse(); };
+    m_heads->onCurveClose = [this] { closeCurve(); };
     m_heads->onToggle = [this](const core::Id &id, bool lock) {
         if (refuse && refuse()) return;
         core::Project p = m_project;
@@ -421,7 +436,13 @@ void TimelinePanel::setPlayer(Player &p, Settings &s) {
 int TimelinePanel::room() const { return qMax(0, m_view->height() - kRuler); }
 
 void TimelinePanel::settle() {
-    m_lanes = core::lanes(m_live.rows ? *m_live.rows : *m_rows, room());    // пока тянут высоту — уже по ней
+    const core::Rows &rows = m_live.rows ? *m_live.rows : *m_rows;             // пока тянут высоту — уже по ней
+    m_curveRow = -1;
+    const auto c = m_curve.clip ? m_project.get<core::Clip>(m_curve.clip) : nullptr;
+    if (c) for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == c->track) m_curveRow = i;
+    m_lanes = core::lanes(rows, room() - (m_curveRow >= 0 ? core::kCurveHeight : 0));
+    core::openCurve(m_lanes, m_curveRow);
+    m_heads->setCurve(m_curveRow, m_curveRow >= 0 ? keyName(*c, m_curve.row) : QString());
     m_scroll = qBound(0, m_scroll, qMax(0, core::lanesHeight(m_lanes) - room()));
 }
 
@@ -448,6 +469,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) m_grab = Grab::None;
     showRange();
     measureApart(p);
+    keysChanged();
     settle();
     m_heads->set(m_rows, m_lanes, m_scroll);
     push();
@@ -486,6 +508,7 @@ void TimelinePanel::push() {
     s.take = m_take;
     s.segment = {m_segment.clip, double(m_segment.from) / double(core::kFlicks), double(m_segment.to) / double(core::kFlicks)};
     s.cut = m_cut;
+    keyScene(s);
     s.marks.clear();
     m_project.each<core::Marker>([&](const core::Marker &m) { s.marks.push_back({double(m.time) / double(core::kFlicks), m.id == m_marker}); });
     s.rangeFrom = m_rangeFrom;
@@ -718,6 +741,7 @@ void TimelinePanel::hover(const QPointF &p) {
         if (was != m_cut || caught != m_caught || !(at == m_hover) || m_bright) { m_hover = at; m_bright = false; push(); }
         return;
     }
+    if (hoverKeys(p)) return;
     const Hit h = hitAt(p);
     using Level = core::LevelHit;
     const bool grip = h.level.what == Level::Point || h.level.what == Level::In || h.level.what == Level::Out;
@@ -804,6 +828,7 @@ void TimelinePanel::press(QMouseEvent *e) {
         }
         return grabLine(p);
     }
+    if (pressKeys(e)) return;
     const Hit h = hitAt(p);
     if (m_tool == Tool::Cut) {                 // курсор этим инструментом — только на линейке
         if (h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked) cutHere(h.bar->id, cutPlace(p.x()));
@@ -917,6 +942,7 @@ void TimelinePanel::restore() {
 
 bool TimelinePanel::cancel() {
     if (m_heads->cancel()) return true;
+    if (cancelKeys()) return true;
     if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) { m_grab = Grab::None; m_caught = -1; showRange(); push(); return true; }
     // Esc во время записи останавливает её, а не снимает отрезок
     if (m_take.row < 0 && m_segment.clip && (m_grab == Grab::Segment || m_grab == Grab::None)) { m_grab = Grab::None; clearSegment(); return true; }
@@ -1133,6 +1159,7 @@ void TimelinePanel::cutAtCursor() {
 }
 
 void TimelinePanel::eraseMarked() {
+    if (eraseKeys()) return;
     if (m_marker) {
         if (refuse && refuse()) return;
         core::Project p = m_project;
@@ -1275,7 +1302,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
                 for (const core::Id &k : m_picked) if (const auto v = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(v->track); t && t->type == int(core::TrackType::Video)) clips.push_back(k);
                 if (onSpeedMenu) onSpeedMenu(clips.empty() ? std::vector<core::Id>{id} : clips, at);
             });
-            item("clip.join", nullptr);
+            l << joinItem(id, at);
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
     }
     l << MenuItem::separator();
@@ -1284,7 +1311,20 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     return l;
 }
 
-void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) { if (end() > 0) popup(menuAt(p), global); }
+void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) {
+    if (end() <= 0) return;
+    if (const auto keys = keyMenu(p); !keys.isEmpty()) return popup(keys, global);
+    if (curveAt(p) != -2) return;
+    if (const JoinSpot j = joinAt(p); j.left) {
+        setPicked({});
+        m_key = {};
+        m_join = j.left;
+        push();
+        if (const auto c = m_project.get<core::Clip>(j.left); !m_project.get<core::Track>(c->track)->locked) joinMenu(j.left, global);
+        return;
+    }
+    popup(menuAt(p), global);
+}
 
 void TimelinePanel::popup(const QList<MenuItem> &items, const QPoint &global, int otherY) {
     auto *m = new Menu(this);
@@ -1394,6 +1434,7 @@ void TimelinePanel::release(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const Grab was = std::exchange(m_grab, Grab::None);
     m_edge.stop();
+    if (dropKeys(was)) return;
     if (was == Grab::Cursor) {
         m_caught = -1;
         m_player->dropCursor();
@@ -1503,6 +1544,7 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             pullLevel(p, m->modifiers());
             return true;
         }
+        if (pullKeys(p, m->modifiers(), pulled)) return true;
         if (m_grab == Grab::Cursor) { drag(p.x()); return true; }
         if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && (m_trim || m_ripple || m_pace))) { arrange(p, m->modifiers()); return true; }
         if (m_grab == Grab::Lanes) {

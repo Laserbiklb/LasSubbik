@@ -12,6 +12,10 @@ std::int64_t joinLimit(const Project &p, const Clip &left, const Clip &right);  
 struct JoinSpan { std::int64_t from = 0, count = 0; std::shared_ptr<const Clip> right; explicit operator bool() const { return count > 0; } };
 JoinSpan joinSpan(const Project &p, const Clip &left);
 
+// Сколько времени на экране стоит крайний кадр: у левого — в конце, у правого — в начале. В файле дальше ничего нет
+struct JoinStill { std::int64_t left = 0, right = 0; };
+JoinStill joinStill(const Project &p, const Clip &left, const JoinSpan &s);
+
 // Поставить или поменять; длина подгоняется под пределы. Ложь — нельзя: нет соседа, заперта дорожка, клип короток
 bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length = kFlicks / 2);
 void dropJoin(Project &p, const Id &left);

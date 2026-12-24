@@ -431,8 +431,10 @@ const char *fxLabel(core::EffectType t, std::size_t i) {
         {T::Grain, {"vfx.amount", "vfx.size"}}, {T::Edges, {"vfx.amount", "vfx.size", "vfx.soft"}}, {T::Key, {"vfx.reach", "vfx.soft.edge", "vfx.spill"}}, {T::Mirror, {"vfx.how"}}};
     return all.at(t)[i];
 }
+}  // namespace
+
 // Как называется настройка с ключами: «Размер», «Обрезка: слева», «Размытие: Сила»
-QString rowName(const core::Clip &c, const std::string &row) {
+QString keyName(const core::Clip &c, const std::string &row) {
     static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
     if (const auto i = own.find(row); i != own.end()) return tx(i->second);
     int id;
@@ -446,6 +448,7 @@ QString rowName(const core::Clip &c, const std::string &row) {
     return QString::fromStdString(row);
 }
 
+namespace {
 // Заголовок эффекта: выключатель, имя, «…» у раскрытого и стрелка. За имя строку переставляют
 class FxHead : public Control {
 public:
@@ -510,7 +513,7 @@ void ProTab::buildKeys() {
     std::vector<std::pair<QString, int>> seen;
     std::vector<std::string> names;
     const auto c = m_clips.size() == 1 ? m_project.get<core::Clip>(m_clips.front()) : nullptr;
-    if (c) for (const core::KeyedSetting &k : core::keyedSettings(*c)) { seen.push_back({rowName(*c, k.name), k.count}); names.push_back(k.name); }
+    if (c) for (const core::KeyedSetting &k : core::keyedSettings(*c)) { seen.push_back({keyName(*c, k.name), k.count}); names.push_back(k.name); }
     if (seen == m_seenKeys) return;
     m_seenKeys = seen;
     m_keyRows.clear();

@@ -434,6 +434,8 @@ qt_add_library(las_app STATIC
     src/app/protab.cpp src/app/protab.h
     src/app/soundwork.cpp
     src/app/prowork.cpp
+    src/app/keywindows.cpp src/app/keywindows.h
+    src/app/timelinekeys.cpp
     src/app/fxwindow.cpp src/app/fxwindow.h
     src/app/fxwork.cpp
     src/app/onewindow.cpp src/app/onewindow.h

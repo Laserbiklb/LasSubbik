@@ -109,10 +109,11 @@ int Menu::at(const QPoint &p) const {
 void Menu::popupAt(const QPoint &pos, int otherY) {
     qreal w = 0;
     int h = 2 * kPad;
+    for (const MenuItem &m : m_items) m_checks = m_checks || m.checked;    // есть что отметить — место под галочку
     for (const MenuItem &m : m_items) {
         h += m.line ? kLineRow : kRow;
         const qreal right = m.sub ? 12 : m.right.isEmpty() ? 0 : textWidth(m.right, inter(12));
-        w = qMax(w, 24 + 2 * kPad + textWidth(m.text, inter()) + 10 + right + (m_checks ? 20 : 0));
+        w = qMax(w, 24 + 2 * kPad + textWidth(m.text, inter()) + 10 + right + (m_checks ? 20 : 0) + (m.picture ? 30 : 0));
     }
     setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
     QPoint at = pos;
@@ -150,6 +151,7 @@ void Menu::paintEvent(QPaintEvent *e) {
             if (m.checked) check(t.x() - 2);
             t.adjust(20, 0, 0, 0);
         }
+        if (m.picture) { m.picture(p, QRectF(t.x(), r.center().y() - 8.5, 18, 18), fg); t.adjust(30, 0, 0, 0); }
         theme::text(p, t, Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg);
         if (m.sub) {
             const QPointF c(t.right() - 3, r.center().y());
