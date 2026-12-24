@@ -84,6 +84,7 @@ private:
     std::set<std::string> m_failed;
     std::map<std::string, std::string> m_stamps;
     std::int64_t m_limit = 0;                              // сколько кадров влезает
+    int m_restTurn = 0;                                    // какая папка тогда была: с новой пробуем сразу
     double m_rest = 0;                                     // некуда писать: до этого времени не пробуем
     std::atomic<bool> m_busy{false}, m_ready{false}, m_tight{false};
     const std::shared_ptr<std::atomic<int>> m_held = std::make_shared<std::atomic<int>>(0);

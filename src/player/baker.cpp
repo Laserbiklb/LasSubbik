@@ -202,8 +202,10 @@ bool Baker::bake(const Task &task, std::stop_token stop) {
         m_stage->paint(m_device.Get(), m_context.Get(), m_target.Get(), {0, 0, 16, 16}, engine::nowMs());
         if (const auto s = m_stage->stats(); s.exact && s.frame == task.frame) {
             const auto image = m_stage->last();
+            const int turn = m_bank.turn();
             const bool ok = image && m_stage->composer()->save(image, [&](const void *data, std::size_t pitch) { return m_bank.put(task.code, image.width, image.height, data, pitch); });
-            if (!ok) m_rest = engine::nowMs() + 60000;     // диск полон или папка пропала
+            // Диск полон или папка пропала — отдыхаем. Папку сменили, пока кадр писался, — это не беда
+            if (!ok && turn == m_bank.turn() && !m_bank.loading()) { m_rest = engine::nowMs() + 60000; m_restTurn = turn; }
             return ok;
         }
         m_context->Flush();
@@ -232,7 +234,7 @@ void Baker::run(std::stop_token stop) {
         if (replan) { plan(); paintSpans(); full = false; continue; }
         if (m_tight || *m_held > 0) m_stage.reset();
         if (!quiet()) { full = false; paintSpans(); continue; }
-        const std::vector<Task> list = engine::nowMs() < m_rest ? std::vector<Task>() : todo();
+        const std::vector<Task> list = engine::nowMs() < m_rest && m_restTurn == m_bank.turn() ? std::vector<Task>() : todo();
         full = list.empty();
         if (full || !makeDevice()) {
             paintSpans();
