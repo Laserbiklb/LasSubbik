@@ -49,6 +49,7 @@ public:
     // Где лежит звук после разовых эффектов: папка данных проекта
     void setEdits(const std::filesystem::path &folder, std::function<void()> make) { m_edits->setFolder(folder, std::move(make)); }
     std::shared_ptr<sound::EditStore> edits() const { return m_edits; }
+    std::shared_ptr<sound::SpeechStore> speech() const { return m_speech; }     // где говорят, для «Тише под речь»
     void setStoreLimit(std::uint64_t limit) { m_stage->baker()->bank().setLimit(limit); }
     sound::Transport &transport() { return *m_transport; }
     std::function<bool(int vk)> isDown;                // держат ли клавишу; автотест подменяет
@@ -60,6 +61,7 @@ signals:
     void speedChanged();
     void storedChanged();                              // готовы кадры кэша: полоски на линейке
     void editsChanged();                               // досчитан звук после разового эффекта
+    void speechFound();                                // нашлась речь или искать не вышло
     void badFile(const QString &path, bool missing);
     void memoryTight();                                // видеопамяти мало: кадров наготове меньше
     void memoryHeavy(const core::Id &media);           // и этого мало: помогла бы лёгкая копия
@@ -88,6 +90,7 @@ private:
     std::shared_ptr<player::Stage> m_stage;
     std::shared_ptr<sound::Transport> m_transport;
     std::shared_ptr<sound::EditStore> m_edits = std::make_shared<sound::EditStore>();
+    std::shared_ptr<sound::SpeechStore> m_speech = std::make_shared<sound::SpeechStore>(m_edits);
     core::Project m_project;
     core::Id m_id;
     std::atomic<int> m_opened{0};                      // который проект по счёту

@@ -1,4 +1,4 @@
-﻿# Берёт для сборки в облаке Qt, FFmpeg и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
+﻿# Берёт для сборки в облаке Qt, FFmpeg, Windows ML и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
 #   vzyat.ps1 -To папка [-Vpk]
 param([Parameter(Mandatory)][string]$To, [switch]$Vpk)
 $ErrorActionPreference = 'Stop'
@@ -38,6 +38,15 @@ if (-not (Test-Path "$To\ffmpeg\bin\avcodec-63.dll")) {
     Remove-Item "$To\ffmpeg.zip"
     if (Test-Path "$To\ffmpeg") { Remove-Item -Recurse -Force "$To\ffmpeg" }
     Rename-Item "$To\$name" ffmpeg
+}
+if (-not (Test-Path "$To\winml\bin\onnxruntime.dll")) {
+    # Из пакета Microsoft нужна одна библиотека и её заголовки
+    Get-Checked 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.6.93/microsoft.windows.ai.machinelearning.2.6.93.nupkg' "$To\winml.zip" '219bd7862a617f63f95e598c1c7e3b7c21c1e0fa28bf54ff9e6484d72ff6eba6'
+    & 7z e -y "-o$To\winml\include" "$To\winml.zip" 'include\winml\*.h' | Out-Null
+    & 7z e -y "-o$To\winml\lib" "$To\winml.zip" 'lib\native\x64\onnxruntime.lib' | Out-Null
+    & 7z e -y "-o$To\winml\bin" "$To\winml.zip" 'runtimes\win-x64\native\onnxruntime.dll' | Out-Null
+    if (-not (Test-Path "$To\winml\bin\onnxruntime.dll")) { throw 'Не распаковался Windows ML' }
+    Remove-Item "$To\winml.zip"
 }
 if ($Vpk -and -not (Test-Path "$To\vpk\vpk.nuspec")) {
     Get-Checked 'https://github.com/velopack/velopack/releases/download/1.2.161/vpk.1.2.161.nupkg' "$To\vpk.zip" '2b56ce117f803fc70c103cb423bd040e395e40370f6ff6e10818e9ff9c26a323'

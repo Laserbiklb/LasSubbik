@@ -4,6 +4,7 @@
 #include "chain.h"
 #include "clipsound.h"
 #include "edits.h"
+#include "speech.h"
 #include "sequence.h"
 #include <atomic>
 #include <condition_variable>
@@ -41,6 +42,7 @@ public:
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
     std::function<void(const core::Id &media)> onBad;
     std::shared_ptr<const EditStore> edits;                            // готовый звук после разовых эффектов; задать до первого проекта
+    std::shared_ptr<const SpeechStore> speech;                         // где говорят, для «Тише под речь»; тоже заранее
 
 private:
     struct Source;
@@ -64,6 +66,7 @@ private:
     core::Audible m_audible{m_project};
     std::map<core::Id, std::shared_ptr<Source>> m_open;                // по клипу
     std::vector<Lane> m_lanes;
+    std::map<core::Id, core::DuckLevel> m_ducks;                       // приглушаемые дорожки
     std::map<core::Id, Chain> m_chains;                                // дорожек и общего выхода; у клипов — в Source
     std::vector<float> m_part, m_lane;
     std::vector<TrackPeak> *m_peaks = nullptr;

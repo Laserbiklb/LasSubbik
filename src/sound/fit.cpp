@@ -32,11 +32,15 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
 }
 }  // namespace
 
-Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress) {
+Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress, const Stores &have) {
+    if (have.speech)
+        if (const auto w = have.speech->finish(p, stop); w != SpeechStore::Waited::Done) return {{}, 0, w == SpeechStore::Waited::Stopped, {}, {}, w == SpeechStore::Waited::Failed};
     Mixer m(true, std::make_shared<Plugs>(true));
+    m.edits = have.edits;
+    m.speech = have.speech;
     m.setProject(p);
     Loudness loud(true);
-    const auto broken = [&] { const auto f = m.plugs().failure(); return Measured{{}, 0, !f, {}, f}; };
+    const auto broken = [&] { const auto f = m.plugs().failure(); return Measured{{}, 0, !f, {}, f, false}; };
     const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
     if (a >= b) return {};
     // Запас 10 с до начала: компрессор и хвосты звучат как в целом ролике
@@ -44,10 +48,10 @@ Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std
         if (!walk(m, early, a, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [](std::int64_t, const float *, int) {}, {})) return broken();
     const bool whole = walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [&](std::int64_t, const float *s, int n) { loud.add(s, n); }, progress);
     if (!whole) return broken();
-    return {loud.whole(), loud.truePeak(), false, m.plugs().missing(), {}};
+    return {loud.whole(), loud.truePeak(), false, m.plugs().missing(), {}, false};
 }
 
-Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop, const Progress &progress) {
+Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop, const Progress &progress, const Stores &have) {
     using R = Fitted::Result;
     Fitted f;
     const auto was = p.get<core::Clip>(id);
@@ -67,6 +71,7 @@ Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop,
         t.muted = false;
         q.put(t);
         Mixer m(true, plugs);
+        m.edits = have.edits;
         m.setProject(q);
         m.forget();
         const double done = 1 - std::pow(.5, pass), part = std::pow(.5, ++pass);
@@ -109,7 +114,7 @@ Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop,
     return f;
 }
 
-std::shared_ptr<const core::NoiseProfile> learnNoise(const core::Project &p, const core::Id &owner, int effect, std::int64_t from, std::int64_t to, std::stop_token stop) {
+std::shared_ptr<const core::NoiseProfile> learnNoise(const core::Project &p, const core::Id &owner, int effect, std::int64_t from, std::int64_t to, std::stop_token stop, const Stores &have) {
     const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
     if (b - a < kPart) return nullptr;
     core::SoundChain c = core::chainOf(p, owner);
@@ -117,6 +122,8 @@ std::shared_ptr<const core::NoiseProfile> learnNoise(const core::Project &p, con
     if (i == c.end()) return nullptr;
     c.erase(i, c.end());
     Mixer m(false, std::make_shared<Plugs>(true));                     // как слышит человек: и «только эта» действует
+    m.edits = have.edits;
+    m.speech = have.speech;
     m.setProject(core::withChain(p, owner, std::move(c)));
     NoiseEar ear;
     if (!walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.tap(owner, at, s, n); }, [&](std::int64_t, const float *s, int n) { ear.add(s, n); }, {})) return nullptr;

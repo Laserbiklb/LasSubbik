@@ -85,6 +85,12 @@ struct Media : Object {  // файл: видео, звук, картинка
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
+struct Ducking {            // «Тише под речь», см. duck.h
+    Id under;                                 // под какую дорожку; пусто — нет
+    double by = -12;                          // дБ
+    int fall = 250, rise = 800, sense = 50, pause = 400;   // «Быстрота» и «Возврат», мс; «Чуткость», %; «Паузы до», мс
+    bool operator==(const Ducking &) const = default;
+};
 struct Track : Object {
     static constexpr Kind kKind = Kind::Track;
     int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски
@@ -95,6 +101,7 @@ struct Track : Object {
     bool solo = false;                        // «только эта»: лишь для прослушивания
     int balance = 0;                          // −100 — лево, +100 — право
     SoundChain sounds;                        // эффекты звука дорожки
+    Ducking duck;
     bool main = false;                        // основная своего вида: сама не убирается
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;

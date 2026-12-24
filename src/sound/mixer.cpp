@@ -49,6 +49,13 @@ void Mixer::setProject(core::Project p) {
     }
     std::erase_if(m_chains, [&](const auto &x) { return core::chainOf(m_project, x.first).empty(); });
     m_lanes.clear();
+    m_ducks.clear();
+    if (speech) m_project.each<core::Track>([&](const core::Track &t) {
+        const auto l = core::leadOf(m_project, t);
+        if (!l) return;
+        core::DuckLevel d(core::spokenOn(m_project, l->id, t.duck.sense, t.duck.pause, [&](const core::Media &m, const core::Clip &c) { return speech->find(m, c); }), t.duck);
+        if (!d.empty()) m_ducks.emplace(t.id, std::move(d));
+    });
     std::map<core::Id, std::size_t> places;
     for (const core::Layer &l : core::soundsIn(m_project, INT64_MIN, INT64_MAX, !m_film)) {
         const auto [i, first] = places.try_emplace(l.clip->track, m_lanes.size());
@@ -186,6 +193,7 @@ void Mixer::sum(std::int64_t from, float *out, int count) {
         if (t.sounds.empty() && std::none_of(l.pieces.begin(), l.pieces.end(), [&](const Piece &p) { return p.start < from + count && p.end > from; })) continue;
         m_lane.resize(std::size_t(count) * 2);
         treated(l, from, m_lane.data(), count);
+        if (const auto d = m_ducks.find(t.id); d != m_ducks.end()) d->second.apply(from, m_lane.data(), count);
         float left, right;
         core::balanceGains(t.balance, left, right);
         left *= float(std::max(0., t.volume));

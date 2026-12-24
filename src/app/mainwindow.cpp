@@ -1052,6 +1052,7 @@ void MainWindow::placeStore() {
     const auto make = [cache = core::Cache(service), id, name] { cache.project(id, name, core::nowMs()); };
     m_player->stage().indexes().setCache(mine, make);
     m_player->setStore(mine, make, storeLimit());
+    m_player->speech()->setFolder(mine, make);
     m_lights->setPlace(mine, make);
 }
 

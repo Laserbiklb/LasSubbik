@@ -108,6 +108,12 @@ void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", 
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
     f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds);
+    f("duckUnder", duck.under); f("duckBy", duck.by); f("duckFall", duck.fall); f("duckRise", duck.rise); f("duckSense", duck.sense); f("duckPause", duck.pause);
+    duck.by = std::clamp(duck.by, -40., 0.);
+    duck.fall = std::clamp(duck.fall, 0, 2000);
+    duck.rise = std::clamp(duck.rise, 0, 3000);
+    duck.sense = std::clamp(duck.sense, 10, 90);
+    duck.pause = std::clamp(duck.pause, 0, 3000);
 }
 void Clip::fields(Fields &f) {
     f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);

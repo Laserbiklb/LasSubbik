@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -73,6 +73,11 @@ add_executable(edit_tests tests/edit_tests.cpp)
 target_link_libraries(edit_tests PRIVATE las_core)
 las_options(edit_tests)
 add_test(NAME edit COMMAND edit_tests)
+# «Тише под речь»: где говорят и насколько тише
+add_executable(duck_tests tests/duck_tests.cpp)
+target_link_libraries(duck_tests PRIVATE las_core)
+las_options(duck_tests)
+add_test(NAME duck COMMAND duck_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)
@@ -173,7 +178,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -278,6 +283,27 @@ las_options(vst_tests)
 add_dependencies(vst_tests LasSubbik2Plug Probe ProbeCrash ProbeHang)
 add_test(NAME vst COMMAND vst_tests)
 
+# Нейросети — в своём помощнике. ONNX Runtime 1.30.1 из пакета Microsoft Windows ML 2.6.93
+set(LAS_WINML "$ENV{LASSUBBIK_WINML}" CACHE PATH "Папка Windows ML: bin, include, lib")
+if(NOT LAS_WINML)
+    set(LAS_WINML "D:/ByLaserbik/LasSubbik2-tools/winml" CACHE PATH "" FORCE)
+endif()
+file(TO_CMAKE_PATH "${LAS_WINML}" LAS_WINML)
+if(NOT EXISTS "${LAS_WINML}/include/onnxruntime_cxx_api.h")
+    message(FATAL_ERROR "Нет Windows ML в ${LAS_WINML}: укажите папку в переменной LASSUBBIK_WINML")
+endif()
+add_executable(LasSubbik2Neuro WIN32 src/neuro/main.cpp src/app/app.rc src/app/app.manifest)
+target_include_directories(LasSubbik2Neuro SYSTEM PRIVATE ${LAS_WINML}/include)
+target_link_libraries(LasSubbik2Neuro PRIVATE ${LAS_WINML}/lib/onnxruntime.lib)
+las_options(LasSubbik2Neuro)
+configure_file(${LAS_WINML}/bin/onnxruntime.dll ${CMAKE_BINARY_DIR}/onnxruntime.dll COPYONLY)
+configure_file(res/models/silero_vad.onnx ${CMAKE_BINARY_DIR}/silero_vad.onnx COPYONLY)
+add_executable(speech_tests tests/speech_tests.cpp)
+target_link_libraries(speech_tests PRIVATE las_sound sapi)
+las_options(speech_tests)
+add_dependencies(speech_tests LasSubbik2Neuro)
+add_test(NAME speech COMMAND speech_tests)
+
 # Окно на Qt. Версия закреплена: 6.12 — последняя, что работает на Windows 10.
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)
 qt_standard_project_setup()
@@ -341,7 +367,7 @@ qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
 target_link_libraries(LasSubbik2 PRIVATE las_app las_guard)
 target_compile_definitions(LasSubbik2 PRIVATE LAS_VERSION="${PROJECT_VERSION}")
-add_dependencies(LasSubbik2 LasSubbik2Guard LasSubbik2Start LasSubbik2Plug)
+add_dependencies(LasSubbik2 LasSubbik2Guard LasSubbik2Start LasSubbik2Plug LasSubbik2Neuro)
 las_options(LasSubbik2)
 
 # Проверка кнопок и окон. Снимки листов — без показа на экране.

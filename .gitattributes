@@ -1,3 +1,4 @@
 * text=auto
 *.png binary
 third_party/** -text
+*.onnx binary

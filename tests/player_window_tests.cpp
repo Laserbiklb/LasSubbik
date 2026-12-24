@@ -617,6 +617,26 @@ static void edits(MainWindow &w, const QString &dir) {
     CHECK(until([&] { return saved; }) && until([&] { return files() == 0; }));
 }
 
+// «Тише под речь»: речь ищется сама, найденное ложится в кэш проекта, просмотр при этом не ждёт
+static void ducking(MainWindow &w) {
+    Workspace &all = w.workspace();
+    core::Id lead;
+    all.project().each<core::Clip>([&](const core::Clip &c) { if (const auto t = all.project().get<core::Track>(c.track); t && t->type == 1) lead = t->id; });
+    core::Project p = all.project();
+    const core::Id quiet = core::addTrack(p, core::TrackType::Audio, "Музыка");
+    core::Track t = *p.get<core::Track>(quiet);
+    t.duck.under = lead;
+    p.put(t);
+    int found = 0;
+    const auto c = QObject::connect(&w.player(), &Player::speechFound, [&] { ++found; });
+    all.edit(p, "Автоприглушение");
+    CHECK(until([&] { return found > 0 && w.player().speech()->state(all.project(), lead) == sound::SpeechStore::State::Ready; }));
+    const QString cache = QString::fromStdWString((w.library().serviceFolder() / all.session().id().text()).wstring());
+    CHECK(until([&] { return !QDir(cache).entryList({"*.rech"}).isEmpty(); }));
+    QObject::disconnect(c);
+    w.commands().trigger("undo");
+}
+
 int playerPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -650,6 +670,7 @@ int playerPart(int argc, char **argv) {
         light(w);
         plugins(w, dir);
         edits(w, dir);
+        ducking(w);
         w.hide();
     }
     missing(engine, dir);

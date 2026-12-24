@@ -27,6 +27,8 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
         if (x) bad(m, !std::filesystem::exists(core::fromUtf8(x->path), ec));
     }, Qt::QueuedConnection); };
     m_transport->mixer().edits = m_edits;
+    m_transport->mixer().speech = m_speech;
+    m_speech->onChange = [this] { QMetaObject::invokeMethod(this, [this] { m_transport->setProject(m_project); emit speechFound(); }, Qt::QueuedConnection); };
     m_edits->onChange = [this] { QMetaObject::invokeMethod(this, [this] { m_transport->setProject(m_project); emit editsChanged(); }, Qt::QueuedConnection); };
     m_transport->onPlug = [this](const sound::PlugEvent &e) {
         QMetaObject::invokeMethod(this, [this, e, opened = m_opened.load()] {
@@ -83,6 +85,7 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     if (other) m_stage->forget();                      // после нового проекта: иначе прежний успел бы открыться снова
     m_transport->setProject(p);
     m_edits->want(p);
+    m_speech->want(p);
     if (m_playing && empty()) stop();
     if (!m_playing) place(m_cursor);
     if (other || resized) { updateScene(); emit zoomChanged(); }
