@@ -15,7 +15,9 @@ public:
     Sound(const Sound &) = delete;
     Sound &operator=(const Sound &) = delete;
 
-    Fail open(const std::filesystem::path &file, int stream = -1);        // −1 — главная дорожка
+    // number — какая по счёту звуковая дорожка файла, с 1; 0 или такой нет — главная.
+    // center — только центральный канал, если он есть (5.1, 7.1); нет — как обычно
+    Fail open(const std::filesystem::path &file, int number = 0, bool center = false);
     // count отсчётов с места from: лево, право, лево, право. Где звука нет — тишина. Ложь — остановлено
     bool read(std::int64_t from, float *out, int count, std::stop_token stop = {});
     std::string detail() const;

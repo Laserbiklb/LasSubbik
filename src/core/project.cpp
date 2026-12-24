@@ -3,6 +3,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <random>
 
 namespace core {
@@ -32,6 +33,29 @@ Id Id::make() {
     return {(g() & ~0xF000ull) | 0x4000ull, (g() & ~(3ull << 62)) | (2ull << 62)};
 }
 
+Json levelsJson(const Levels &v) {
+    Json::Array a;
+    for (const LevelPoint &p : v) {
+        Json::Array x{p.at, std::isfinite(p.db) ? Json(p.db) : Json()};
+        if (p.ease != Ease::Linear) x.push_back(int(p.ease));
+        a.push_back(std::move(x));
+    }
+    return a;
+}
+Levels parseLevels(const Json &j) {
+    Levels r;
+    for (const Json &x : j.array()) {
+        const auto &a = x.array();
+        if (a.size() < 2) continue;
+        LevelPoint p{a[0].toInt(), a[1].isNull() ? -std::numeric_limits<double>::infinity() : a[1].toDouble()};
+        if (a.size() > 2) p.ease = Ease(std::clamp<std::int64_t>(a[2].toInt(), 0, int(Ease::Hold)));
+        r.push_back(p);
+    }
+    std::stable_sort(r.begin(), r.end(), [](const LevelPoint &a, const LevelPoint &b) { return a.at < b.at; });
+    r.erase(std::unique(r.begin(), r.end(), [](const LevelPoint &a, const LevelPoint &b) { return a.at == b.at; }), r.end());
+    return r;
+}
+
 void Fields::operator()(const char *n, std::string &v) { if (m_out) m_out->set(n, v); else if (const Json &j = (*m_in)[n]; j.isString()) v = j.toString(); }
 void Fields::operator()(const char *n, std::int64_t &v) { if (m_out) m_out->set(n, v); else v = (*m_in)[n].toInt(v); }
 void Fields::operator()(const char *n, int &v) { if (m_out) m_out->set(n, v); else v = int(std::clamp<std::int64_t>((*m_in)[n].toInt(v), INT32_MIN, INT32_MAX)); }
@@ -41,6 +65,8 @@ void Fields::operator()(const char *n, Id &v) { if (m_out) { if (v) m_out->set(n
 void Fields::operator()(const char *n, Json &v) { if (m_out) { if (!v.isNull()) m_out->set(n, v); } else v = (*m_in)[n]; }
 void Fields::operator()(const char *n, Keys &v) { if (m_out) { if (!v.empty()) m_out->set(n, v.json()); } else v = Keys::parse((*m_in)[n]); }
 void Fields::operator()(const char *n, std::vector<Effect> &v) { if (m_out) { if (!v.empty()) m_out->set(n, effectsJson(v)); } else v = parseEffects((*m_in)[n]); }
+
+void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty()) m_out->set(n, levelsJson(v)); } else v = parseLevels((*m_in)[n]); }
 
 namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
@@ -75,11 +101,11 @@ ObjectPtr readObject(Kind k, const Json &j) {
     return o;
 }
 
-void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); }
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); }
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
-    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main);
+    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance);
 }
 void Clip::fields(Fields &f) {
     f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
@@ -87,6 +113,12 @@ void Clip::fields(Fields &f) {
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
     f("effects", effects); f("joinTo", joinTo);
+    int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels);
+    f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
+    f("channels", which); f("stream", stream); f("off", off);
+    fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
+    fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
+    channels = Channels(std::clamp(which, 0, int(Channels::Mono)));
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }

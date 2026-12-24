@@ -1,127 +1,17 @@
 #include "transport.h"
-#include "files.h"
-#include "sound.h"
+#include "frameindex.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <windows.h>
 
 namespace sound {
-using core::kFlicks;
-
-struct Mixer::Source {
-    std::shared_ptr<const core::Clip> clip;
-    std::shared_ptr<const core::Media> media;
-    std::int64_t first = 0;                    // с какого отсчёта файла понадобится
-    std::mutex lock;                           // открывает один поток, читает другой
-    media::Sound file;
-    bool tried = false, good = false;
-    ClipSound sound;                           // только для потока сведения
-    std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
-};
-
-Mixer::Mixer() : m_opener([this](std::stop_token s) { opener(s); }) {}
-Mixer::~Mixer() { m_opener.request_stop(); m_wake.notify_all(); }
-int Mixer::opened() const { return m_count; }
-
-void Mixer::setProject(core::Project p) {
-    m_project = std::move(p);
-    // Клипа больше нет или у него другой файл — закрываем
-    std::erase_if(m_open, [&](auto &x) {
-        const auto c = m_project.get<core::Clip>(x.first);
-        const auto m = c ? m_project.get<core::Media>(c->media) : nullptr;
-        return !m || m->path != x.second->media->path;
-    });
-    m_count = int(m_open.size());
-}
-
-std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
-    auto &s = m_open[l.clip->id];
-    if (!s) {
-        s = std::make_shared<Source>();
-        s->media = l.media;
-        s->first = l.at / kSample - (l.clip->reversed ? kRate : 0);
-        m_count = int(m_open.size());
-    }
-    s->clip = l.clip;
-    return s;
-}
-
-static void openNow(media::Sound &f, const core::Media &m, std::int64_t first, bool &good) {
-    good = f.open(core::fromUtf8(m.path)) == media::Fail::None;
-    float warm[2 * kBlock];
-    if (good) f.read(first, warm, kBlock);     // место найдено заранее
-}
-
-void Mixer::opener(std::stop_token stop) {
-    for (;;) {
-        std::shared_ptr<Source> s;
-        {
-            std::unique_lock g(m_lock);
-            if (!m_wake.wait(g, stop, [&] { return !m_wait.empty(); })) return;
-            s = std::move(m_wait.front());
-            m_wait.pop_front();
-        }
-        std::lock_guard g(s->lock);
-        if (s->tried) continue;
-        openNow(s->file, *s->media, s->first, s->good);
-        s->tried = true;
-        if (!s->good && onBad) onBad(s->media->id);
-    }
-}
-
-void Mixer::prepare(std::int64_t from, std::int64_t to) {
-    std::vector<core::Id> need;
-    for (const core::Layer &l : core::soundsIn(m_project, from * kSample, to * kSample)) {
-        need.push_back(l.clip->id);
-        if (m_open.count(l.clip->id)) continue;
-        auto s = source(l);
-        { std::lock_guard g(m_lock); m_wait.push_back(std::move(s)); }
-        m_wake.notify_all();
-    }
-    // Далёкие закрываются: открытых файлов немного и в длинном проекте
-    if (m_open.size() > need.size() + 8)
-        std::erase_if(m_open, [&](const auto &x) { return std::find(need.begin(), need.end(), x.first) == need.end(); });
-    m_count = int(m_open.size());
-}
-
-void Mixer::mix(std::int64_t from, float *out, int count) {
-    std::fill_n(out, count * 2, 0.f);
-    m_part.resize(std::size_t(count) * 2);
-    auto layers = core::soundsIn(m_project, from * kSample, (from + count) * kSample);
-    // По времени: правая половина разреза продолжает левую
-    std::stable_sort(layers.begin(), layers.end(), [](const core::Layer &a, const core::Layer &b) { return a.clip->start < b.clip->start; });
-    for (const core::Layer &l : layers) {
-        const core::Clip &c = *l.clip;
-        const auto track = m_project.get<core::Track>(c.track);
-        const auto s = source(l);
-        std::lock_guard g(s->lock);
-        if (!s->tried) {
-            openNow(s->file, *s->media, s->first, s->good);
-            s->tried = true;
-            if (!s->good && onBad) onBad(s->media->id);
-        }
-        if (!s->good) continue;
-        // Края клипа — с точностью до отсчёта
-        const std::int64_t begin = std::max(from, core::scaled(c.start, 1, kSample)), end = std::min(from + count, core::scaled(c.start + c.length, 1, kSample));
-        if (begin >= end) continue;
-        const std::int64_t start = core::scaled(c.start, 1, kSample);
-        if (begin == start && s->done != begin)
-            for (auto &x : m_open) if (x.second != s && x.second->done == begin && x.second->media->path == s->media->path && s->sound.follow(x.second->sound, c)) break;
-        s->sound.play([&](std::int64_t at, float *o, int n) { s->file.read(at, o, n); }, c, begin - start, m_part.data(), int(end - begin));
-        s->done = end;
-        const float v = float(c.volume * (track ? track->volume : 1));
-        float *to = out + (begin - from) * 2;
-        for (std::int64_t i = 0; i < (end - begin) * 2; ++i) to[i] += m_part[std::size_t(i)] * v;
-    }
-}
-
-// ---------------------------------------------------------------- Transport
 
 namespace {
 constexpr std::size_t kAhead = 20;             // запас — 200 мс
 constexpr std::size_t kKeep = 5;               // правка на ходу слышна через 50 мс
 constexpr int kFade = 240;                     // 5 мс
+constexpr int kPatch = 3;                      // правка пересчитывает столько кусков
 constexpr int kScrub = 7;                      // отрывок — 70 мс
 }  // namespace
 
@@ -146,6 +36,7 @@ void Transport::play(std::int64_t from) {
         m_start = std::max<std::int64_t>(0, from);
         ++m_turn;
         m_heard.clear();
+        if (!m_playing) m_fresh = true;
         m_playing = true;
     }
     m_wake.notify_all();
@@ -158,6 +49,7 @@ void Transport::setRate(double r) {
 
 void Transport::stop() {
     const std::int64_t at = now();
+    follow(at);
     {
         std::lock_guard g(m_lock);
         if (m_mode == Mode::Idle) return;
@@ -221,26 +113,77 @@ void Transport::fill(float *out, int frames) {
     m_wake.notify_all();
 }
 
+// Записывается то, что идёт на выход, до обрезки: пик выше 0 дБ должен быть виден
+void Transport::read(std::int64_t at, float *out, int count) {
+    if (m_recording) {                             // после правки место считается заново: прежняя запись дальше него не нужна
+        std::lock_guard g(m_meterLock);
+        while (!m_records.empty() && m_records.back().from >= at) m_records.pop_back();
+        if (!m_records.empty()) m_records.back().count = int(std::min<std::int64_t>(m_records.back().count, at - m_records.back().from));
+    }
+    for (int done = 0; done < count;) {
+        const int n = std::min(kBlock, count - done);
+        float *s = out + done * 2;
+        if (m_recording) {
+            Record r{at + done, n, {}, {}};
+            m_mixer.mix(at + done, s, n, &r.tracks);
+            r.s.assign(s, s + n * 2);
+            std::lock_guard g(m_meterLock);
+            m_records.push_back(std::move(r));
+        } else m_mixer.mix(at + done, s, n);
+        for (int i = 0; i < n * 2; ++i) s[i] = std::clamp(s[i], -1.f, 1.f);    // громче 0 дБ обрезается, как в готовом видео
+        done += n;
+    }
+}
+
+void Transport::follow(std::int64_t at) {
+    const std::int64_t place = core::scaled(at, 1, kSample);
+    std::lock_guard g(m_meterLock);
+    while (!m_records.empty() && m_records.front().from + m_records.front().count <= place) {
+        const Record &r = m_records.front();
+        m_loud.add(r.s.data(), r.count);
+        for (int i = 0; i < r.count; ++i) {
+            m_heardNow.left = std::max(m_heardNow.left, std::abs(r.s[std::size_t(i) * 2]));
+            m_heardNow.right = std::max(m_heardNow.right, std::abs(r.s[std::size_t(i) * 2 + 1]));
+        }
+        for (const TrackPeak &t : r.tracks) {
+            const auto i = std::find_if(m_heardNow.tracks.begin(), m_heardNow.tracks.end(), [&](const TrackPeak &x) { return x.track == t.track; });
+            if (i == m_heardNow.tracks.end()) m_heardNow.tracks.push_back(t);
+            else { i->left = std::max(i->left, t.left); i->right = std::max(i->right, t.right); }
+        }
+        m_records.pop_front();
+    }
+}
+
+Heard Transport::levels() {
+    if (m_playing) follow(now());
+    std::lock_guard g(m_meterLock);
+    Heard h = std::exchange(m_heardNow, {});
+    h.now = m_loud.now();
+    h.whole = m_loud.whole();
+    h.peak = m_loud.peak();
+    return h;
+}
+
 Transport::BlockPtr Transport::make(std::int64_t from, double rate) {
     auto b = std::make_unique<Block>();
     b->from = from;
     b->rate = rate;
     if (rate == 1) {
         m_follow = -1;
-        m_mixer.mix(from, b->s, kBlock);
+        read(from, b->s, kBlock);
         return b;
     }
     if (!m_stretch) m_stretch = std::make_unique<Stretch>();
-    const auto read = [&](std::int64_t at, int n) { m_input.resize(std::size_t(n) * 2); m_mixer.mix(at, m_input.data(), n); };
+    const auto take = [&](std::int64_t at, int n) { m_input.resize(std::size_t(n) * 2); read(at, m_input.data(), n); };
     if (from != m_follow || rate != m_followRate) {
         const int n = m_stretch->seekLength(rate);
-        read(from, n);
+        take(from, n);
         m_stretch->seek(m_input.data(), n);
         m_fed = from + n;
         m_followRate = rate;
     }
     const int n = int(span(rate));
-    read(m_fed, n);
+    take(m_fed, n);
     m_stretch->process(m_input.data(), n, b->s, kBlock);
     m_fed += n;
     m_follow = from + n;
@@ -249,6 +192,7 @@ Transport::BlockPtr Transport::make(std::int64_t from, double rate) {
 
 void Transport::run(std::stop_token stop) {
     int seen = 0;
+    double used = 1;                               // скорость последних кусков
     for (;;) {
         core::Project project;
         bool edited = false, changed = false;      // пересчитать звук; правка в проекте
@@ -263,7 +207,7 @@ void Transport::run(std::stop_token stop) {
             });
             if (stop.stop_requested()) return;
             m_old.clear();
-            if (m_edited) { project = m_project; edited = changed = true; m_edited = false; m_follow = -1; }
+            if (m_edited) { project = m_project; edited = changed = true; m_edited = false; }
             if (m_rated) { edited = true; m_rated = false; }
             turn = m_turn;
             mode = m_mode;
@@ -271,7 +215,12 @@ void Transport::run(std::stop_token stop) {
             next = m_next;
             rate = mode == Mode::Scrub ? 1 : m_rate;
         }
-        if (changed) m_mixer.setProject(std::move(project));
+        if (mode == Mode::Play && turn == seen) follow(now());
+        // Чем продолжился бы звук без правки: если переделывать уже готовое поздно, новое плавно сменит это
+        BlockPtr tail;
+        if (edited && mode == Mode::Play && turn == seen) tail = make(next, used);
+        if (changed) { m_mixer.setProject(std::move(project)); m_follow = -1; }
+        used = rate;
         if (turn != seen) {                        // пуск, стоп, переход или отрывок
             seen = turn;
             if (mode == Mode::Idle) {
@@ -281,6 +230,12 @@ void Transport::run(std::stop_token stop) {
                 m_queue.clear();
                 m_used = 0;
                 continue;
+            }
+            m_recording = mode == Mode::Play;
+            {
+                std::lock_guard g(m_meterLock);
+                m_records.clear();
+                if (m_recording && m_fresh.exchange(false)) { m_loud = Loudness(); m_heardNow = {}; }
             }
             const std::int64_t from = core::scaled(start, 1, kSample);
             m_mixer.prepare(from, from + kRate * 5);
@@ -332,30 +287,29 @@ void Transport::run(std::stop_token stop) {
         }
         if (mode != Mode::Play) continue;
         if (edited) {                              // звук после ближайших 50 мс пересчитывается
-            std::int64_t from = 0;
-            {
-                std::lock_guard g(m_lock);
-                if (m_queue.size() <= kKeep + 3) from = -1;
-                else from = m_queue[kKeep]->from;
-            }
-            if (from >= 0) {
+            for (bool back = true;; back = false) {
+                std::int64_t from = next;
+                {
+                    std::lock_guard g(m_lock);
+                    if (back && m_queue.size() > kKeep) from = m_queue[kKeep]->from;
+                    else back = false;
+                }
                 std::vector<BlockPtr> fresh;
-                for (int i = 0; i < 3; ++i) fresh.push_back(make(from + i * span(rate), rate));
+                for (int i = 0; i < kPatch; ++i) fresh.push_back(make(from + i * span(rate), rate));
                 std::lock_guard g(m_lock);
-                if (m_turn != turn) continue;
+                if (m_turn != turn) break;
                 std::size_t k = 0;
                 while (k < m_queue.size() && m_queue[k]->from != from) ++k;
-                if (k < m_queue.size() && k > 0) { // без щелчка: старое плавно уходит в новое
-                    for (int i = 0; i < kFade; ++i)
-                        for (int c = 0; c < 2; ++c) {
-                            const float v = float(i) / float(kFade);
-                            float &x = fresh[0]->s[i * 2 + c];
-                            x = x * v + m_queue[k]->s[i * 2 + c] * (1 - v);
-                        }
-                    while (m_queue.size() > k) { m_old.push_back(std::move(m_queue.back())); m_queue.pop_back(); }
-                    for (auto &b : fresh) m_queue.push_back(std::move(b));
-                    m_next = from + 3 * span(rate);
+                if (back && (k == 0 || k == m_queue.size())) continue;     // пока считали, это место уже заиграло
+                const Block &old = back ? *m_queue[k] : *tail;
+                for (int i = 0; i < kBlock * 2; ++i) {     // смена усиления — ровно за 10 мс
+                    const float v = float(i / 2 + 1) / float(kBlock);
+                    fresh[0]->s[i] = fresh[0]->s[i] * v + old.s[i] * (1 - v);
                 }
+                if (back) while (m_queue.size() > k) { m_old.push_back(std::move(m_queue.back())); m_queue.pop_back(); }
+                for (auto &b : fresh) m_queue.push_back(std::move(b));
+                m_next = from + kPatch * span(rate);
+                break;
             }
             continue;
         }

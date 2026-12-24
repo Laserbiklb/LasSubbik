@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -58,6 +58,11 @@ add_executable(speed_tests tests/speed_tests.cpp)
 target_link_libraries(speed_tests PRIVATE las_core)
 las_options(speed_tests)
 add_test(NAME speed COMMAND speed_tests)
+# Громкость клипа: линия, вход и выход, баланс, хранение
+add_executable(level_tests tests/level_tests.cpp)
+target_link_libraries(level_tests PRIVATE las_core)
+las_options(level_tests)
+add_test(NAME level COMMAND level_tests)
 # Эффекты видео и переходы
 add_executable(effect_tests tests/effect_tests.cpp)
 target_link_libraries(effect_tests PRIVATE las_core)
@@ -163,7 +168,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -187,6 +192,12 @@ target_link_libraries(light_tests PRIVATE las_media)
 target_compile_definitions(light_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(light_tests)
 add_test(NAME light COMMAND light_tests)
+# Сведение: баланс, «только эта», каналы, уровни, громкость LUFS
+add_executable(mix_tests tests/mix_tests.cpp)
+target_link_libraries(mix_tests PRIVATE las_sound)
+target_compile_definitions(mix_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
+las_options(mix_tests)
+add_test(NAME mix COMMAND mix_tests)
 add_executable(sound_tests tests/sound_tests.cpp)
 target_link_libraries(sound_tests PRIVATE las_media)
 target_compile_definitions(sound_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")

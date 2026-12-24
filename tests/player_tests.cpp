@@ -541,7 +541,10 @@ static void stored(Card &c) {
     }
     CHECK(most * 1023 < 1.6);
     // Играет с диска, дальше без рывка переходит на обычный клип
+    int inside = 0;                                        // сколько кадров готового участка показано
     const auto play = [&](std::int64_t from, int frames, int &wrong) {
+        std::int64_t seen = -1;
+        inside = 0;
         CHECK(still(from));
         Sleep(300);
         paint();
@@ -555,6 +558,8 @@ static void stored(Card &c) {
             const double t = nowMs();
             paint();
             const auto st = s->stats();
+            if (st.frame != seen && st.frame >= 0 && st.frame < 100) ++inside;
+            seen = st.frame;
             if (st.late != lately) { std::printf("      %s: кэш, на кадре %d опоздало %d, из кэша %d, рисование %.1f мс\n", c.name.c_str(), int(st.frame), st.late - lately, st.baked, nowMs() - t); lately = st.late; }
             if (st.exact && c.hard && st.frame >= checked + 9) if (checked = st.frame; true) if (const int n = number(*s); n != expected(st.frame)) ++wrong;
             Sleep(4);
@@ -563,7 +568,8 @@ static void stored(Card &c) {
     };
     int wrong = 0;
     const auto a = play(0, 130, wrong);
-    CHECK(a.baked >= (c.hard ? 90 : 40) && wrong == 0);
+    // Без видеокарты кадров успевает меньше, но каждый показанный — из кэша
+    CHECK(a.baked >= (c.hard ? 90 : 15) && a.baked >= inside - 2 && wrong == 0);
     if (c.hard) CHECK(a.late <= 2);
     // Правка другого клипа этот участок не трогает, своя — сбрасывает
     { core::Clip k = *p.get<core::Clip>({3, 2}); k.size = .5; p.put(k); }
@@ -584,7 +590,7 @@ static void stored(Card &c) {
     s = make();
     CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
     const auto d = play(0, 60, wrong);
-    CHECK(d.baked >= (c.hard ? 50 : 20) && wrong == 0);
+    CHECK(d.baked >= (c.hard ? 50 : 10) && d.baked >= inside - 2 && wrong == 0);
     std::printf("  %s, кэш кадров: 100 кадров за %.0f мс, отличие до %.2f из 1023, с диска %d, опоздало %d\n", c.name.c_str(), took, most * 1023, a.baked, a.late);
 }
 

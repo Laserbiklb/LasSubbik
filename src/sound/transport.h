@@ -1,49 +1,24 @@
 #pragma once
 // Воспроизведение: сведение звука проекта и часы. Время ведёт звук, видео берёт кадры по now().
 // Вызовы из окна не ждут диска: файлы открывает и читает свой поток.
+#include "meter.h"
+#include "mixer.h"
 #include "output.h"
-#include "sequence.h"
-#include "clipsound.h"
 #include "stretch.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
-#include <map>
 #include <mutex>
 #include <thread>
 
-namespace media { class Sound; }
-
 namespace sound {
 
-inline constexpr int kRate = 48000, kBlock = 480;                      // кусок — 10 мс
-inline constexpr std::int64_t kSample = core::kFlicks / kRate;
-
-// Сведение: скорость и направление клипа, клип × дорожка, сумма. Один поток. Файлы открывает заранее другой поток
-class Mixer {
-public:
-    Mixer();
-    ~Mixer();
-    void setProject(core::Project p);
-    // count отсчётов таймлайна с отсчёта from
-    void mix(std::int64_t from, float *out, int count);
-    void prepare(std::int64_t from, std::int64_t to);                  // открыть в стороне файлы этого отрезка
-    int opened() const;
-    // Прочитать нельзя: какой файл. Зовётся из чужого потока
-    std::function<void(const core::Id &media)> onBad;
-
-private:
-    struct Source;
-    std::shared_ptr<Source> source(const core::Layer &l);
-    void opener(std::stop_token stop);
-    core::Project m_project;
-    std::map<core::Id, std::shared_ptr<Source>> m_open;                // по клипу
-    std::vector<float> m_part;
-    std::mutex m_lock;
-    std::condition_variable_any m_wake;
-    std::deque<std::shared_ptr<Source>> m_wait;
-    std::atomic<int> m_count{0};
-    std::jthread m_opener;
+// Что показывают индикаторы: то, что слышно сейчас. Пики — самое громкое с прошлого вопроса, поэтому спрашивает кто-то один
+struct Heard {
+    std::vector<TrackPeak> tracks;                                     // и у выключенных дорожек
+    float left = 0, right = 0;                                         // общий выход
+    std::optional<double> now, whole;                                  // LUFS: за 3 секунды; с запуска
+    double peak = 0;                                                   // самый громкий отсчёт с запуска
 };
 
 class Transport {
@@ -60,6 +35,7 @@ public:
     bool playing() const { return m_playing; }
     std::int64_t now() const;                                          // что слышно в этот миг, флики
     void scrub(std::int64_t at);                                       // отрывок 70 мс; во время воспроизведения — ничего
+    Heard levels();                                                    // на паузе LUFS — последние
     Output &output() { return *m_output; }
     Mixer &mixer() { return m_mixer; }
     int gaps() const { return m_gaps; }                                // сколько раз звук не успел
@@ -75,6 +51,8 @@ private:
     void run(std::stop_token stop);
     void fill(float *out, int frames);
     BlockPtr make(std::int64_t from, double rate);
+    void read(std::int64_t at, float *out, int count);                 // сведённое; попутно — запись для индикаторов
+    void follow(std::int64_t at);                                      // услышанное до этого места — в индикаторы
     static std::int64_t span(double rate) { return std::int64_t(kBlock * rate + .5); }   // таймлайна в одном куске
 
     std::unique_ptr<Output> m_output;
@@ -102,6 +80,14 @@ private:
     double m_rate = 1;
     bool m_edited = false, m_rated = false, m_running = false;
     core::Project m_project;
+
+    struct Record { std::int64_t from; int count; std::vector<float> s; std::vector<TrackPeak> tracks; };
+    std::mutex m_meterLock;                                            // вместе с m_lock не держится
+    std::deque<Record> m_records;                                      // сведено, но ещё не слышно
+    Loudness m_loud;
+    Heard m_heardNow;
+    bool m_recording = false;                                          // только для своего потока
+    std::atomic<bool> m_fresh{false};                                  // пуск после паузы: счёт сначала
     std::jthread m_thread;
 };
 

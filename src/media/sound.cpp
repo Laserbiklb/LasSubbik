@@ -23,7 +23,8 @@ struct Sound::Impl {
     std::unique_ptr<SwrContext, SwrDeleter> swr;
     std::stop_token stop;
     std::string detail;
-    int stream = -1, seeks = 0;
+    int stream = -1, number = 0, seeks = 0;
+    bool center = false;
     // Во что настроен пересчёт
     AVChannelLayout layout{};
     int rate = 0, sampleFormat = -1;
@@ -92,6 +93,11 @@ struct Sound::Impl {
         swr.reset(s);
         av_opt_set_int(s, "filter_size", 64, 0);
         av_opt_set_double(s, "cutoff", .97, 0);
+        if (const int place = av_channel_layout_index_from_channel(&layout, AV_CHAN_FRONT_CENTER); center && !mono && place >= 0) {
+            std::vector<double> take(std::size_t(layout.nb_channels) * 2);   // центр — в оба уха, прочего не слышно
+            take[std::size_t(place)] = take[std::size_t(place + layout.nb_channels)] = 1;
+            swr_set_matrix(s, take.data(), layout.nb_channels);
+        }
         if (const int e = swr_init(s); e < 0) { detail = errorText(e); swr.reset(); return false; }
         unit = rate / std::gcd(rate, kRate);
         // Сбились с сетки из-за другой раскладки: следующую не угадываем
@@ -219,6 +225,8 @@ struct Sound::Impl {
     int begin() {
         if (const int e = openFile(file, format, &stop); e < 0) return e;
         AVFormatContext *f = format.get();
+        for (unsigned i = 0, n = 0; stream < 0 && number > 0 && i < f->nb_streams; ++i)
+            if (f->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && int(++n) == number) stream = int(i);
         if (stream < 0) stream = av_find_best_stream(f, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
         if (stream < 0 || stream >= int(f->nb_streams) || f->streams[stream]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) return AVERROR_STREAM_NOT_FOUND;
         for (unsigned i = 0; i < f->nb_streams; ++i) f->streams[i]->discard = int(i) == stream ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
@@ -237,10 +245,11 @@ Sound::~Sound() = default;
 std::string Sound::detail() const { return d->detail; }
 int Sound::seeks() const { return d->seeks; }
 
-Fail Sound::open(const std::filesystem::path &file, int stream) {
+Fail Sound::open(const std::filesystem::path &file, int number, bool center) {
     d = std::make_unique<Impl>();
     d->file = file;
-    d->stream = stream;
+    d->number = number;
+    d->center = center;
     if (const int e = d->begin(); e < 0) {
         d->detail = errorText(e);
         d->codec.reset();

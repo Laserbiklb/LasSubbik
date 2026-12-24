@@ -4,6 +4,7 @@
 #include "anim.h"
 #include "effect.h"
 #include "json.h"
+#include "level.h"
 #include <array>
 #include <compare>
 #include <functional>
@@ -38,6 +39,7 @@ public:
     void operator()(const char *name, Json &v);
     void operator()(const char *name, Keys &v);
     void operator()(const char *name, std::vector<Effect> &v);
+    void operator()(const char *name, Levels &v);
 
 private:
     Json *m_out = nullptr;
@@ -65,6 +67,7 @@ struct ProjectSettings : Object {
     static constexpr Id kId{0, 1};
     int width = 1920, height = 1080;
     std::int64_t fpsNum = 30, fpsDen = 1;
+    double volume = 1;                        // громкость общего выхода
     ProjectSettings() { id = kId; }
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -84,6 +87,8 @@ struct Track : Object {
     double order = 0, volume = 1;
     int height = 0;                           // 0 — обычная
     bool visible = true, locked = false, muted = false;
+    bool solo = false;                        // «только эта»: лишь для прослушивания
+    int balance = 0;                          // −100 — лево, +100 — право
     bool main = false;                        // основная своего вида: сама не убирается
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -97,7 +102,14 @@ struct Clip : Object {
     std::int64_t in = 0, out = 0;
     std::int64_t speedNum = 1, speedDen = 1;  // точная скорость дробью
     bool reversed = false, keepPitch = true;  // keepPitch — «Не менять высоту голоса»
+    // Звук, см. level.h
     double volume = 1;
+    Levels levels;                            // точки линии громкости
+    std::int64_t fadeIn = 0, fadeOut = 0;     // вход и выход
+    Fade fadeInShape = Fade::Smooth, fadeOutShape = Fade::Smooth;
+    Channels channels = Channels::Both;
+    int stream = 0;                           // «В файле»: какая по счёту звуковая дорожка файла, с 1; 0 — главная
+    bool off = false;                         // «Выключить клип»
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt
     double size = 1;                          // 1 — «Целиком»
     double turn = 0, x = 0, y = 0, opacity = 1;

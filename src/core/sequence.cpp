@@ -201,13 +201,13 @@ Placement placementAt(const Clip &c, std::int64_t time) {
 namespace {
 bool audioTrack(const Track &t) { return t.type == int(TrackType::Audio); }
 
-std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to, bool audio) {
+std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to, bool audio, bool muted = false) {
     struct Row { double order; Layer layer; };
     std::vector<Row> rows;
     p.each<Clip>([&](const Clip &c) {
         if (c.start >= to || c.start + c.length <= from) return;
         const auto t = p.get<Track>(c.track);
-        if (!t || audioTrack(*t) != audio || (audio ? t->muted : !t->visible)) return;
+        if (!t || audioTrack(*t) != audio || (audio ? c.off || (t->muted && !muted) : !t->visible)) return;
         auto m = p.get<Media>(c.media);
         if (!m) return;
         rows.push_back({t->order, {p.get<Clip>(c.id), std::move(m), insideFile(c, std::max(from, c.start)), c.start, c.start + c.length}});
@@ -250,7 +250,7 @@ std::vector<Layer> layersAt(const Project &p, std::int64_t time) {
     });
     return r;
 }
-std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to) { return collect(p, from, to, true); }
+std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to, bool muted) { return collect(p, from, to, true, muted); }
 
 namespace {
 using TrackPtr = std::shared_ptr<const Track>;
@@ -336,7 +336,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
         p.put(m);
         return m.id;
     };
-    auto put = [&](const Id &track, const Id &m, std::int64_t start, std::int64_t length, Id link = {}) {
+    auto put = [&](const Id &track, const Id &m, std::int64_t start, std::int64_t length, Id link = {}, bool sound = false) {
         Clip c;
         c.id = Id::make();
         c.track = track;
@@ -344,6 +344,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
         c.link = link;
         c.start = start;
         c.length = length;
+        if (sound) newFades(c);
         p.put(c);
         return c.id;
     };
@@ -360,7 +361,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
         const std::int64_t length = longEnough(start, f.media.duration);
         const Id m = media(f), link = f.sound ? Id::make() : Id{};
         r.clips.push_back(put(track, m, start, length, link));
-        if (f.sound) put(place(p, TrackType::Audio, names.audio, start, start + length), m, start, length, link);
+        if (f.sound) put(place(p, TrackType::Audio, names.audio, start, start + length), m, start, length, link, true);
     }
     std::int64_t videoEnd = 0;
     p.each<Clip>([&](const Clip &c) { if (const auto t = p.get<Track>(c.track); t && t->type == int(TrackType::Video)) videoEnd = std::max(videoEnd, c.start + c.length); });
@@ -368,7 +369,7 @@ Added addFiles(Project p, std::span<const NewFile> files, std::int64_t cursor, c
     for (const NewFile &f : files) {
         if (f.media.type == int(MediaType::Audio)) {
             const std::int64_t length = std::max<std::int64_t>(f.media.duration, 1);  // одиночный звук — по своему отсчёту
-            r.clips.push_back(put(place(p, TrackType::Audio, names.audio, soundAt, soundAt + length), media(f), soundAt, length));
+            r.clips.push_back(put(place(p, TrackType::Audio, names.audio, soundAt, soundAt + length), media(f), soundAt, length, {}, true));
             soundAt += length;
         } else if (f.media.type == int(MediaType::Image)) {
             const std::int64_t left = videoEnd - imageAt, five = 5 * kFlicks;

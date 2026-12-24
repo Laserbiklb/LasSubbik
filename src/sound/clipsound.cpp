@@ -77,7 +77,24 @@ void ClipSound::play(const Read &read, const core::Clip &c, std::int64_t begin, 
         if (now.reversed != m_way.reversed) m_back.clear();
         m_way = now;
         m_next = -1;
+        m_kept.clear();
     }
+    std::int64_t end = m_keptAt + std::int64_t(m_kept.size() / 2);
+    if (m_kept.empty() || begin < m_keptAt || begin > end) { m_kept.clear(); m_keptAt = end = begin; }
+    if (const std::int64_t more = begin + count - end; more > 0) {
+        m_kept.resize(m_kept.size() + std::size_t(more) * 2);
+        make(read, end, m_kept.data() + (end - m_keptAt) * 2, int(more));
+    }
+    std::memcpy(out, m_kept.data() + (begin - m_keptAt) * 2, std::size_t(count) * 2 * sizeof(float));
+    if (m_kept.size() > 48000 * 2 * 2) {
+        const std::size_t old = m_kept.size() - 48000 * 2;
+        m_kept.erase(m_kept.begin(), m_kept.begin() + std::ptrdiff_t(old));
+        m_keptAt += std::int64_t(old / 2);
+    }
+}
+
+void ClipSound::make(const Read &read, std::int64_t begin, float *out, int count) {
+    const Way &now = m_way;
     if (now.num == now.den) fetch(read, begin, out, count);    // высота и так прежняя: отсчёт в отсчёт
     else if (!now.keepPitch) tape(read, begin, out, count);
     else {
@@ -111,6 +128,7 @@ bool ClipSound::follow(ClipSound &left, const core::Clip &c) {
     m_backAt = left.m_backAt;
     m_fed = left.m_fed - u;
     m_next = 0;
+    m_kept.clear();
     left.m_next = -1;
     left.m_back.clear();
     return true;
