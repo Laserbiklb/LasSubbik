@@ -126,6 +126,7 @@ public:
     ProTab &pro() { return *m_pro; }
     bool cancelMouse() { return cancelFrame() || m_timeline->cancel(); }        // Esc: отменить начатое мышью
     SpeedPopup *speedPopup() const { return m_speedPopup; }
+    NameDialog *nameDialog() const { return m_nameDialog; }
     bool autokey() const { return m_autokey; }
     std::function<QString()> pickCube;         // файл готового цвета; автотест подставляет своё
     std::function<QString(const QString &was)> pickReplace;    // «Заменить»; автотест подставляет своё
@@ -254,6 +255,17 @@ private:
     std::optional<QCursor> overFrame(const QPointF &px);
     void changePace(const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge);
     void replaceClip(const core::Id &clip);
+    // Составные клипы
+    std::vector<core::Id> m_compTabs;         // открытые вкладки, по порядку
+    std::map<core::Id, std::pair<std::int64_t, core::TimeView>> m_compPlaces;      // где стоял курсор и какой был вид; пустой номер — весь ролик
+    QPointer<NameDialog> m_nameDialog;
+    void makeCompounds();
+    void foldPicked();
+    void unpackCompounds(const std::vector<core::Id> &clips);
+    void renameCompound(const core::Id &media);
+    void openCompound(const core::Id &id, const core::Id &from = {});
+    void closeCompound(const core::Id &id);
+    void showCompounds();
     bool m_autokey = false;                   // «Запись ключей»
     void keyHere();                           // «Ключ на этом кадре»
     // «Взять с видео»: ждём щелчка по кадру

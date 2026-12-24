@@ -1,4 +1,5 @@
 #include "protab.h"
+#include "compound.h"
 #include "options.h"
 #include "placing.h"
 #include "timecode.h"
@@ -14,7 +15,7 @@ using namespace theme;
 namespace {
 QString times(double v) { QString s = QString::number(v, 'f', 2); while (s.endsWith(u'0')) s.chop(1); if (s.endsWith(u'.')) s.chop(1); return s.replace(u'.', u',') + QStringLiteral("×"); }
 double round1(double v) { return std::round(v * 10) / 10; }
-bool isVideo(const core::Project &p, const core::Clip &c) { const auto m = p.get<core::Media>(c.media); return m && m->type == int(core::MediaType::Video); }
+bool isVideo(const core::Project &p, const core::Clip &c) { const auto m = p.get<core::Media>(c.media); return m && (m->type == int(core::MediaType::Video) || core::isCompound(*m)); }
 bool locked(const core::Project &p, const core::Clip &c) { const auto t = p.get<core::Track>(c.track); return t && t->locked; }
 }  // namespace
 
@@ -211,7 +212,7 @@ void ProTab::buildLeft(const core::Rows &rows) {
         const core::Bar *b = r->at(m_at);
         if (!b) continue;
         seen.push_back({b->id, QString::fromStdString(core::barName(*b))});
-        looks.push_back({b->look == core::Look::Subs ? QStringLiteral("sub") : b->look == core::Look::Image ? QStringLiteral("frm") : QStringLiteral("film"), r->track->locked});
+        looks.push_back({b->look == core::Look::Subs ? QStringLiteral("sub") : b->look == core::Look::Image ? QStringLiteral("frm") : b->look == core::Look::Compound ? QStringLiteral("lay") : QStringLiteral("film"), r->track->locked});
     }
     if (seen != m_seen || m_rows.size() != qsizetype(seen.size())) {
         m_seen = seen;
@@ -233,7 +234,7 @@ void ProTab::buildLeft(const core::Rows &rows) {
 
 std::string ProTab::signature() const {
     std::string s = std::to_string(m_picked.size()) + (m_picked.empty() ? std::string() : m_picked.begin()->text());
-    for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += "|" + id.text() + c->media.text() + (locked(m_project, *c) ? "L" : "l");
+    for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += "|" + id.text() + c->media.text() + (m_project.get<core::Media>(c->media) ? m_project.get<core::Media>(c->media)->name : std::string()) + (locked(m_project, *c) ? "L" : "l");
     if (m_clips.size() == 1) if (const auto c = m_project.get<core::Clip>(m_clips.front())) for (const core::Effect &e : c->effects) s += "/" + std::to_string(e.id) + (e.on ? "+" : "-") + e.file;
     for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
     return s;
@@ -409,6 +410,7 @@ void ProTab::speed(QBoxLayout *v) {
         } else length->setMixed();
         bool sound = false;                                // без звука высоту менять не у чего
         m_project.each<core::Clip>([&](const core::Clip &a) { if (sound || !a.link) return; for (const core::Id &id : m_clips) if (const auto k = m_project.get<core::Clip>(id); k && k->link == a.link && a.id != k->id) sound = true; });
+        for (const core::Id &id : m_clips) if (const auto k = m_project.get<core::Clip>(id); k && core::isCompound(m_project, *k)) sound = sound || core::soundInside(m_project, k->media);
         const auto keep = same(m_project, [](const core::Clip &k) { return double(k.keepPitch); }), b = back(m_project);
         pitch->setChecked(keep.value_or(0) > 0);
         pitch->setEnabled(sound);
@@ -717,7 +719,8 @@ void ProTab::buildRight() {
         const bool one = m_clips.size() == 1;
         bool closed = false;
         for (const core::Id &id : m_clips) closed = closed || locked(m_project, *m_project.get<core::Clip>(id));
-        m_title = one ? QString::fromStdString(media ? media->path : std::string()).section(u'/', -1).section(u'\\', -1) : tx("pro.many").arg(m_clips.size());
+        const bool comp = one && media && core::isCompound(*media);
+        m_title = comp ? QString::fromStdString(media->name) : one ? QString::fromStdString(media ? media->path : std::string()).section(u'/', -1).section(u'\\', -1) : tx("pro.many").arg(m_clips.size());
         auto *h = new QHBoxLayout;
         h->setSpacing(8);
         auto *title = new Label(m_title, 13, 600);
@@ -726,10 +729,11 @@ void ProTab::buildRight() {
         title->setToolTip(m_title);
         h->addWidget(title, 1);
         if (one) {
-            auto *b = new Button(Button::Link, tx("pro.replace"));
+            auto *b = new Button(Button::Link, tx(comp ? "comp.open" : "pro.replace"));
             b->setPadding(0, 0);
-            b->setEnabled(!closed);
-            connect(b, &QAbstractButton::clicked, this, [this] { if (onReplace && !(refuse && refuse())) onReplace(m_clips.front()); });
+            b->setEnabled(comp || !closed);
+            if (comp) connect(b, &QAbstractButton::clicked, this, [this] { if (onCompound) onCompound(m_clips.front()); });
+            else connect(b, &QAbstractButton::clicked, this, [this] { if (onReplace && !(refuse && refuse())) onReplace(m_clips.front()); });
             h->addWidget(b);
         }
         v->addLayout(h);

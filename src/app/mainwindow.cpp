@@ -297,7 +297,7 @@ void MainWindow::makePlayer() {
         // Щелчок по клипу открывает его вкладку; «Профи» остаётся, кроме масок и звука
         if (l == core::Look::Mask) setTab(Tab::Clean);
         else if (l == core::Look::Voice || l == core::Look::Music || l == core::Look::Record) setTab(Tab::Sound);
-        else if (l != core::Look::Video && m_tab != Tab::Pro) setTab(l == core::Look::Subs ? Tab::Subs : Tab::Decor);
+        else if (l != core::Look::Video && l != core::Look::Compound && m_tab != Tab::Pro) setTab(l == core::Look::Subs ? Tab::Subs : Tab::Decor);
     };
     connect(m_player, &Player::storedChanged, this, [this] {
         std::vector<engine::TimelineScene::Stripe> s;
@@ -401,8 +401,13 @@ void MainWindow::makeCommands() {
     c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = [this, marked] { return marked() || (m_editing && (m_timeline->marker() || m_timeline->key().clip || m_timeline->join())); };
     c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this] { return m_editing && !m_player->empty(); };
-    c.add("compound", tx("menu.compound"), {"Alt+G"});
-    c.add("unpack", tx("menu.unpack"));
+    c.add("compound", tx("menu.compound"), {"Alt+G"}, [this] { foldPicked(); }).enabled = marked;
+    c.add("unpack", tx("menu.unpack"), {}, [this] { unpackCompounds({m_timeline->picked().begin(), m_timeline->picked().end()}); }).enabled = [this, marked] {
+        if (!marked()) return false;
+        const core::Project &p = m_workspace->project();
+        for (const core::Id &id : m_timeline->picked()) if (const auto c = p.get<core::Clip>(id); c && core::isCompound(p, *c)) return true;
+        return false;
+    };
     c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); }).enabled = editing;
     c.add("second.screen", tx("view.second"));
     c.add("panels", tx("view.panels")).sub = [this] { return m_commands.menu("panel.left panel.right panel.timeline panel.preview panel.history"); };
@@ -446,8 +451,8 @@ void MainWindow::makeCommands() {
     c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
     c.add("pencil", tx("tool.pen"), {"P"});
     c.add("marker", tx("tool.marker"), {"M"}, [this] { m_timeline->markHere(); }).enabled = watch;
-    c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = watch;
-    c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = watch;
+    c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
+    c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
     c.add("autokey", tx("tool.autokey"), {"R"}, [this] { m_autokey = !m_autokey; m_timeline->strip()->setKeys(m_autokey); }).enabled = editing;
     c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = editing;
@@ -1014,6 +1019,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeVoice();
     makeSound();
     makePro();
+    makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
@@ -1061,7 +1067,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); else m_lights->look(); });
     m_fit = new LoudFit(this);
     m_fit->free = [this] { return m_editing && !m_voice->active() && !m_timeline->busy() && !m_workspace->session().doc.canRedo() && !m_workspace->busy(); };
-    m_fit->apply = [this](core::Project p) { m_workspace->edit(std::move(p), tx("step.loud")); };
+    m_fit->apply = [this](core::Project p) { m_workspace->editWhole(std::move(p), tx("step.loud")); };
     m_fit->told = [this](const QList<LoudFit::File> &files) {
         QStringList quiet, helped;
         for (const LoudFit::File &f : files) {
@@ -1073,7 +1079,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         if (quiet.isEmpty() && helped.isEmpty()) m_hint->flash(tx("loud.done"));
     };
     m_fit->failed = [this](const QString &name) { m_messages->show(core::MessageKind::Error, tx("loud.failed").arg(name)); };
-    connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->project(), m_workspace->session().id()); });
+    connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->whole(), m_workspace->session().id()); });
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
@@ -1218,10 +1224,13 @@ void MainWindow::projectChanged() {
     m_redo->setEnabled(w.session().doc.canRedo());
     // Папку кэша ещё не выбирали, а класть в неё уже есть что
     if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
-    m_timeline->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});      // раньше просмотра: курсору нужен новый конец
+    // Открыт составной клип — для таймлайна и просмотра это другой проект
+    const core::Id shown = w.at() ? w.at() : w.hasProject() ? w.session().id() : core::Id{};
+    showCompounds();
+    m_timeline->setProject(w.project(), shown);      // раньше просмотра: курсору нужен новый конец
     if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
-    m_player->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});
-    if (m_lights) m_lights->setProject(w.hasProject() ? w.project() : core::Project());
+    m_player->setProject(w.project(), shown);
+    if (m_lights) m_lights->setProject(w.hasProject() ? w.whole() : core::Project());
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();

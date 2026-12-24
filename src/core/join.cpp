@@ -41,7 +41,7 @@ JoinStill joinStill(const Project &p, const Clip &left, const JoinSpan &s) {
     // Запас файла за краем: у левого — после конца, у правого — до начала; у идущего назад наоборот
     const auto spare = [&](const Clip &c, bool end) {
         const auto m = p.get<Media>(c.media);
-        if (!m || m->type != int(MediaType::Video) || m->duration <= 0) return INT64_MAX;      // картинка стоит всегда
+        if (!m || (m->type != int(MediaType::Video) && m->type != int(MediaType::Compound)) || m->duration <= 0) return INT64_MAX;      // картинка стоит всегда
         const std::int64_t file = end != c.reversed ? m->duration - pieceEnd(c) : c.in;
         return std::int64_t(double(std::max<std::int64_t>(0, file)) * double(c.speedDen) / double(c.speedNum));
     };

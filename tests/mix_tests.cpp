@@ -2,6 +2,9 @@
 #include "transport.h"
 #include "fit.h"
 #include "files.h"
+#include "compound.h"
+#include "montage.h"
+#include "speed.h"
 #include <windows.h>
 #include <algorithm>
 #include <chrono>
@@ -382,6 +385,78 @@ static void speed() {
     CHECK(peaks.size() == 24 && ms < 250);
 }
 
+// Составной клип звучит так же, как то, из чего он свёрнут
+static void compounds() {
+    wav("one.wav", tone(4, 440, .3, .2));
+    wav("two.wav", tone(4, 700, .1, .25));
+    core::Project p;
+    core::Track a = track(p, 1);
+    a.volume = .5; a.balance = 40; p.put(a);
+    core::Track b = track(p, 2);
+    core::SoundEffect gain; { core::SoundChain x; core::addSound(x, core::SoundFx::Gain); gain = x[0]; }
+    b.sounds = {gain}; p.put(b);
+    core::Clip k = clip(p, 1, "one.wav", .5, 3);
+    k.fadeIn = kFlicks / 4; k.volume = .8; p.put(k);
+    clip(p, 2, "two.wav", 1, 2);
+    core::Track subs; subs.id = {1, 9}; subs.type = 2; subs.order = -5; p.put(subs);
+    core::Cue q; q.id = {5, 1}; q.track = subs.id; q.start = 0; q.end = kFlicks * 4; p.put(q);
+    const int n = 4 * kRate;
+    const auto apart = [&](const std::vector<float> &x, const std::vector<float> &y, int from = 0) { double d = 0; for (std::size_t i = std::size_t(from) * 2; i < x.size(); ++i) d = std::max(d, double(std::abs(x[i] - y[i]))); return d; };
+    const std::vector<float> was = mixed(p, n);
+    CHECK(apart(was, std::vector<float>(was.size())) > .1);
+    // С надписью — на видеодорожке: звук прямо в общий выход
+    const core::Compounded c = core::compound(p, {{3, 1}, {3, 2}, {5, 1}}, "Составной");
+    CHECK(c.clip && c.project.get<core::Track>(c.project.get<core::Clip>(c.clip)->track)->type == 0);
+    CHECK(apart(was, mixed(c.project, n)) < 1e-5 && apart(was, mixed(c.project, n, nullptr, true)) < 1e-5);
+    // Составной в составном, только звук, разрезанный
+    const core::Compounded two = core::compound(c.project, {c.clip}, "Составной");
+    CHECK(apart(was, mixed(two.project, n)) < 1e-5);
+    const core::Compounded sound = core::compound(p, {{3, 1}, {3, 2}}, "Составной");
+    CHECK(sound.project.get<core::Track>(sound.project.get<core::Clip>(sound.clip)->track)->type == 1 && apart(was, mixed(sound.project, n)) < 1e-5);
+    core::Project cut = sound.project;
+    CHECK(core::cutPiece(cut, sound.clip, kFlicks * 2) == core::Cut::Done);
+    // Разрез слышен не больше, чем у обычного клипа: те же короткие вход и выход у стыка
+    core::Project plain;
+    clip(plain, 1, "one.wav", .5, 3);
+    track(plain, 1);
+    const std::vector<float> whole = mixed(plain, n);
+    CHECK(core::cutPiece(plain, {3, 1}, kFlicks * 2) == core::Cut::Done);
+    const auto wide = [&](const std::vector<float> &x, const std::vector<float> &y) { int a_ = n, b_ = 0; for (int i = 0; i < n; ++i) if (std::abs(x[std::size_t(i) * 2] - y[std::size_t(i) * 2]) > 2e-3) { a_ = std::min(a_, i); b_ = std::max(b_, i); } return std::max(0, b_ - a_); };
+    const int usual = wide(whole, mixed(plain, n)), ours = wide(was, mixed(cut, n));
+    std::printf("  разрез: у обычного клипа %.1f мс, у составного %.1f мс\n", usual / 48., ours / 48.);
+    CHECK(ours <= usual + 48);
+    // Распаковали — то же самое
+    CHECK(apart(was, mixed(core::unpack(c.project, c.clip).project, n)) < 1e-5);
+    // Выключен — молчит; слушают другую дорожку — тоже, но в готовое видео идёт
+    core::Project off = c.project;
+    core::Clip z = *off.get<core::Clip>(c.clip);
+    z.off = true; off.put(z);
+    CHECK(apart(mixed(off, n), std::vector<float>(was.size())) == 0);
+    off = c.project;
+    core::Track solo = track(off, 7); solo.solo = true; off.put(solo);
+    CHECK(apart(mixed(off, n), std::vector<float>(was.size())) == 0 && apart(was, mixed(off, n, nullptr, true)) < 1e-5);
+    // Вдвое быстрее, как плёнка: то же, что ускорить готовый звук
+    const core::Id one[]{c.clip};
+    const core::Project fast = core::setPace(c.project, one, {{2, 1}, false, false}).project;
+    const std::vector<float> quick = mixed(fast, n);
+    double loud = 0, tail = 0;
+    for (int i = kRate; i < 3 * kRate / 2; ++i) loud = std::max(loud, double(std::abs(quick[std::size_t(i) * 2])));
+    for (int i = 2 * kRate + kRate / 10; i < n; ++i) tail = std::max(tail, double(std::abs(quick[std::size_t(i) * 2])));
+    CHECK(loud > .05 && tail < 1e-6);
+    // Правка внутри слышна сразу
+    Mixer m;
+    m.setProject(c.project);
+    std::vector<float> s(std::size_t(n) * 2);
+    m.mix(0, s.data(), n);
+    core::Project in = *core::contentOf(c.project, c.project.get<core::Clip>(c.clip)->media);
+    std::vector<core::Id> all;
+    in.each<core::Clip>([&](const core::Clip &x) { all.push_back(x.id); });
+    for (const core::Id &id : all) { core::Clip x = *in.get<core::Clip>(id); x.off = true; in.put(x); }
+    m.setProject(core::viewOf(core::wholeOf(in)));
+    m.mix(0, s.data(), n);
+    CHECK(apart(s, std::vector<float>(s.size())) < 1e-6);
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     dir = fs::temp_directory_path() / ("lassubbik-mix-" + std::to_string(GetCurrentProcessId()));
@@ -392,6 +467,7 @@ int main() {
     live();
     needle();
     speed();
+    compounds();
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Сведение звука: проверок %d, не прошло %d\n", total, failed);

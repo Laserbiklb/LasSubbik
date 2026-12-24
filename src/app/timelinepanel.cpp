@@ -1,4 +1,5 @@
 #include "timelinepanel.h"
+#include "compound.h"
 #include "protab.h"
 #include "timecode.h"
 #include "onewindow.h"
@@ -299,6 +300,8 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
     m_strip = new ToolStrip(commands, this);
     m_view = new EngineView(engine, engine::TimelineScene{}, this);
     m_view->installEventFilter(this);
+    m_tabs = new CompTabs(this);
+    m_tabs->hide();
     m_heads = new TrackHeads(this);
     m_heads->onWheel = [this](QWheelEvent *e) { wheel(e, 0); };
     m_bar = new TimeBar(this);
@@ -835,6 +838,10 @@ void TimelinePanel::press(QMouseEvent *e) {
         else { m_taken = {}; m_grab = Grab::Click; }
         return;
     }
+    if (e->type() == QEvent::MouseButtonDblClick && h.bar && h.bar->look == core::Look::Compound && !h.level.what && onCompound) {
+        m_grab = Grab::None;
+        return onCompound(Comp::Open, h.bar->id);
+    }
     const bool free = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
     m_taken = free ? h.bar->id : core::Id{};
     m_left = h.left;
@@ -1256,7 +1263,15 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     if (!m_picked.contains(id)) setPicked(unit(id));   // внутри выделения оно остаётся
     if (h.level.what && h.level.what != core::LevelHit::Line) return levelMenu(id, h.level);
     const core::Look look = h.bar->look;
-    const bool sound = look == core::Look::Voice || look == core::Look::Music || look == core::Look::Record;
+    const bool comp = look == core::Look::Compound;
+    const bool sound = look == core::Look::Voice || look == core::Look::Music || look == core::Look::Record || (comp && m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio));
+    if (comp) {
+        item("comp.open", [this, id] { if (onCompound) onCompound(Comp::Open, id); });
+        l.last().right = tx("comp.open.how");
+        item("comp.rename", [this, id] { if (onCompound) onCompound(Comp::Rename, id); });
+        item("menu.unpack", [this, id] { if (onCompound) onCompound(Comp::Unpack, id); }, "unpack");
+        l << MenuItem::separator();
+    }
     item("menu.cut", [this] { cutMarked(); }, "cut");
     item("menu.copy", [this] { copyMarked(); }, "copy");
     item("clip.split", [this, id, at] { cutHere(id, at); });
@@ -1284,6 +1299,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             }
             return kinds;
         };
+        if (comp) { l.last().sub = {}; l.last().enabled = false; l.last().hint = tx("comp.no.effect"); }
         // Звук этого клипа ещё досчитывается после прошлого эффекта
         if (const auto k = m_project.get<core::Clip>(id)) if (const auto media = m_project.get<core::Media>(k->media); media && !k->edits.empty() && m_player->edits()->state(*k, *media) == sound::EditStore::State::Working) { l.last().enabled = false; l.last().hint = tx("one.wait"); }
         item("clip.voice", nullptr);
@@ -1294,9 +1310,10 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         joined();
     } else {
         joined();
-        if (look == core::Look::Video) {
+        if (look == core::Look::Video || comp) {
             const auto c = static_cast<const core::Clip *>(h.bar->what.get());
-            if (c->link) item("clip.voice", nullptr);
+            if (c->link || comp) item("clip.voice", nullptr);
+            if (comp) { item("clip.off", [this, id] { editClip(id, "step.mute", [](core::Clip &k) { k.off = !k.off; }); }); l.last().checked = c->off; }
             item("clip.speed", [this, id, at = m_view->mapToGlobal(p).toPoint()] {
                 std::vector<core::Id> clips;
                 for (const core::Id &k : m_picked) if (const auto v = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(v->track); t && t->type == int(core::TrackType::Video)) clips.push_back(k);
@@ -1427,7 +1444,8 @@ void TimelinePanel::click(const QPointF &p, Qt::KeyboardModifiers m) {
     }
     setPicked(unit(m_taken));
     const Hit h = hitAt(p);
-    if (h.bar && onOpen) onOpen(h.bar->look);
+    // Составной на звуковой дорожке — звуковой клип
+    if (h.bar && onOpen) onOpen(h.bar->look == core::Look::Compound && m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio) ? core::Look::Music : h.bar->look);
 }
 
 void TimelinePanel::release(QMouseEvent *e) {
@@ -1509,7 +1527,7 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             if (m_grab != Grab::Click && !m_picked.contains(m_taken)) { core::Picked s = unit(m_taken); if (m_held & Qt::ControlModifier) s.insert(m_picked.begin(), m_picked.end()); setPicked(std::move(s)); }
             const auto taken = m_project.get<core::Clip>(m_taken);
             const auto file = taken ? m_project.get<core::Media>(taken->media) : nullptr;
-            if (m_grab == Grab::Trim && m_held & Qt::ControlModifier && !m_left && file && file->type == int(core::MediaType::Video) && m_project.get<core::Track>(taken->track)->type == int(core::TrackType::Video)) m_pace = std::make_unique<core::EdgePace>(m_project, m_taken, m_cursor);
+            if (m_grab == Grab::Trim && m_held & Qt::ControlModifier && !m_left && file && (file->type == int(core::MediaType::Video) || core::isCompound(*file)) && m_project.get<core::Track>(taken->track)->type == int(core::TrackType::Video)) m_pace = std::make_unique<core::EdgePace>(m_project, m_taken, m_cursor);
             else if (m_grab == Grab::Trim && m_held & Qt::ShiftModifier) m_ripple = std::make_unique<core::Ripple>(m_project, *m_rows, m_taken, m_left, m_cursor);
             else if (m_grab == Grab::Trim) m_trim = std::make_unique<core::Trim>(m_project, *m_rows, m_picked, m_taken, m_left, m_cursor);
             else if (m_grab == Grab::Body) { m_move = std::make_unique<core::Move>(m_project, *m_rows, m_picked, m_taken, m_cursor); m_grab = Grab::Move; }
@@ -1562,13 +1580,24 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
     }
 }
 
+int TimelinePanel::top() const { return kStripH + (m_tabs->isHidden() ? 0 : CompTabs::kHeight); }
+
+void TimelinePanel::setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now) {
+    const bool on = !tabs.empty(), was = !m_tabs->isHidden();
+    m_tabs->set(std::move(tabs), now);
+    if (on == was) return;
+    m_tabs->setVisible(on);
+    resizeEvent(nullptr);
+}
+
 void TimelinePanel::resizeEvent(QResizeEvent *) {
     const int w = width(), h = height();
     const bool first = m_fresh && end() > 0;
     m_strip->setGeometry(0, 0, w, kStripH);
-    m_view->setGeometry(kHead, kStripH, qMax(1, w - kHead), qMax(1, h - kStripH - kScroll));
-    m_heads->setGeometry(0, kStripH + kRuler, qMin(w, kHead), qMax(0, h - kStripH - kRuler - kScroll));
-    m_addTrack->setGeometry(12, kStripH, m_addTrack->sizeHint().width(), kRuler);
+    m_tabs->setGeometry(0, kStripH, w, CompTabs::kHeight);
+    m_view->setGeometry(kHead, top(), qMax(1, w - kHead), qMax(1, h - top() - kScroll));
+    m_heads->setGeometry(0, top() + kRuler, qMin(w, kHead), qMax(0, h - top() - kRuler - kScroll));
+    m_addTrack->setGeometry(12, top(), m_addTrack->sizeHint().width(), kRuler);
     m_scale->setGeometry(w - 10 - 80, h - kScroll, 80, kScroll);
     m_fit->setGeometry(w - 10 - 80 - 10 - 14, h - kScroll, 14, kScroll);
     m_bar->setGeometry(kHead, h - kScroll, qMax(0, w - kHead - 10 - 80 - 10 - 14 - 10), kScroll);

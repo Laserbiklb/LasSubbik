@@ -104,6 +104,7 @@ public:
 
     std::function<void(const core::Id &)> onPick;
     std::function<void(const core::Id &)> onReplace;
+    std::function<void(const core::Id &)> onCompound;          // «Открыть» у составного
     using Change = std::function<void(core::Pace &)>;
     std::function<void(const std::vector<core::Id> &, const Change &, bool drop, const QString &merge)> onPace;
 

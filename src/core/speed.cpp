@@ -14,7 +14,7 @@ std::int64_t piece(const Clip &c) { return pieceEnd(c) - c.in; }
 bool isVideo(const Project &p, const Clip &c) {
     const auto t = p.get<Track>(c.track);
     const auto m = p.get<Media>(c.media);
-    return t && t->type == int(TrackType::Video) && m && m->type == int(MediaType::Video);
+    return t && t->type == int(TrackType::Video) && m && (m->type == int(MediaType::Video) || m->type == int(MediaType::Compound));
 }
 bool locked(const Project &p, const Id &track) { const auto t = p.get<Track>(track); return t && t->locked; }
 

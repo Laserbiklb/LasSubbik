@@ -112,25 +112,25 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
         if (m_custom) { refresh(); m_w->setFocus(Qt::OtherFocusReason); }
         else setFrame(kSizes[i].w, kSizes[i].h);
     };
-    m_fps->onChange = [this](int i) { m_workspace.edit(core::withFps(m_workspace.project(), kRates[i].num, kRates[i].den), tx("step.fps")); };
-    m_w->onChange = [this](double v) { setFrame(evenSide(v), m_workspace.project().settings()->height); };
-    m_h->onChange = [this](double v) { setFrame(m_workspace.project().settings()->width, evenSide(v)); };
+    m_fps->onChange = [this](int i) { m_workspace.editWhole(core::withFps(m_workspace.whole(), kRates[i].num, kRates[i].den), tx("step.fps")); };
+    m_w->onChange = [this](double v) { setFrame(evenSide(v), m_workspace.whole().settings()->height); };
+    m_h->onChange = [this](double v) { setFrame(m_workspace.whole().settings()->width, evenSide(v)); };
     connect(&w, &Workspace::changed, this, [this] { refresh(); });
     setBodyHeight(kH);
     refresh();
 }
 
 void SettingsWindow::setFrame(int w, int h) {
-    core::ProjectSettings s = *m_workspace.project().settings();
+    core::ProjectSettings s = *m_workspace.whole().settings();
     s.width = w;
     s.height = h;
-    core::Project p = m_workspace.project();
+    core::Project p = m_workspace.whole();
     p.put(s);
-    m_workspace.edit(std::move(p), tx("step.size"));
+    m_workspace.editWhole(std::move(p), tx("step.size"));
 }
 
 void SettingsWindow::refresh() {
-    const auto s = m_workspace.project().settings();
+    const auto s = m_workspace.whole().settings();
     int at = int(std::size(kSizes));
     for (int i = 0; i < int(std::size(kSizes)); ++i) if (kSizes[i].w == s->width && kSizes[i].h == s->height) at = i;
     if (at == int(std::size(kSizes))) m_custom = true;

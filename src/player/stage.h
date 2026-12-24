@@ -3,6 +3,7 @@
 #include "baker.h"
 #include "engine.h"
 #include "compose.h"
+#include "compound.h"
 #include "feed.h"
 #include "join.h"
 #include "luts.h"
@@ -67,15 +68,21 @@ public:
     void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
     void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) override;
     void lost() override;
+    int nested() const;                                    // для проверок: сколько сцен внутри
     // Для проверок: собранный кадр, 8 бит, как на экране
     engine::Composer::Image last() const { return m_canvas; }
-    engine::Composer *composer() { return m_composer ? &*m_composer : nullptr; }
+    engine::Composer *composer() { return m_composer.get(); }
 
 private:
     void clean(std::stop_token stop);
     struct Open {                                          // открытый клип
         std::unique_ptr<Feed> feed;
         std::unique_ptr<Feed> full;                        // пауза, а клип идёт из копии: сам файл
+        // Составной клип: его содержимое собирает своя сцена на прозрачный холст; image — этот холст, index — его номер
+        std::unique_ptr<Stage> nest;
+        std::shared_ptr<const core::Project> content;
+        std::uint64_t version = 0;                         // к какой версии проекта относится content и clip
+        std::shared_ptr<const core::Clip> from, clip;      // внутри составного: каким клип видится снаружи, и из чего это посчитано
         std::string path;
         std::filesystem::path light;
         bool rough = false;                                // image — из копии
@@ -98,6 +105,14 @@ private:
     std::function<void(const core::Id &)> m_onHeavy;
     std::function<void(Tight, const core::Id &)> m_onTight;
     Open &open(const core::Layer &l);
+    // Внутри составного: какие клипы снаружи, от ролика внутрь. Файл читается по времени ролика — с учётом всех скоростей
+    struct Outer { std::vector<std::shared_ptr<const core::Clip>> chain; std::int64_t frame = 0; };
+    Stage &nest(Open &o, const core::Layer &l, const core::Project &p);
+    std::int64_t gather(Open &o, const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less, std::size_t room);   // номер холста
+    void warm(const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid);      // открыть заранее: этот кадр покажут скоро
+    Feed::View view(Open &o, const core::Layer &l, const core::Grid &grid, std::int64_t frame, bool running, std::size_t room);
+    std::int64_t rootFrame(std::int64_t frame, const core::Grid &grid) const;
+    void evict();
     Memory ask();
     void squeeze();                                        // следит за видеопамятью, раз в полсекунды
     void judge(Open &o, const core::Id &media, bool late, int less);
@@ -111,6 +126,9 @@ private:
     Indexes m_own;
     Indexes &m_indexes;
     const bool m_plain = false;
+    Outer m_outer;                                         // не пусто — это сцена внутри составного
+    std::int64_t m_made = 0;                               // сколько холстов собрано
+    std::vector<std::unique_ptr<Stage>> m_oldNests;        // закрываются в стороне, как и файлы
     mutable std::mutex m_lock;                             // задания окна
     core::Project m_project;
     std::uint64_t m_version = 1;
@@ -127,9 +145,9 @@ private:
 
     // Только для потока видеокарты и того, кто взял m_painting
     ID3D11Device *m_device = nullptr;
-    std::optional<engine::Composer> m_composer;
-    std::optional<media::Pictures> m_pictures;
-    std::unique_ptr<Luts> m_luts;
+    std::shared_ptr<engine::Composer> m_composer;          // у сцен внутри — тот же
+    std::shared_ptr<media::Pictures> m_pictures;
+    std::shared_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };

@@ -2148,6 +2148,108 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     w.hide();
 }
 
+// Составной клип: Alt+G, вкладка над линейкой, правка внутри, «Распаковать»
+static void compounds(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set7";
+    Settings s(set);
+    s.set("serviceFolder", dir + "/кэш7");
+    MainWindow w(engine, s, set + "-data");
+    w.open();
+    w.resize(1366, 768);
+    w.importFiles({dir + "/видео.mp4"});
+    CHECK(until([&] { return !w.importing() && !w.player().empty(); }));
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto sec = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    const auto settle = [] { QTest::qWait(60); };
+    const auto clips = [&] { return int(now().table(core::Kind::Clip).size()); };
+    const auto exact = [&](std::int64_t at) { return until([&] { const auto z = p.stage().stats(); return z.exact && z.frame == p.grid().frame(at); }); };
+    p.go(sec(1), false);
+    CHECK(exact(sec(1)));
+    const QImage before = engineShot(*w.preview());
+    t.pickAll();
+    CHECK(w.commands().item("compound").enabled && !w.commands().item("unpack").enabled);
+    w.commands().trigger("compound");
+    settle();
+    CHECK(clips() == 1 && title() == "Составной клип" && t.picked().size() == 1 && w.commands().item("unpack").enabled && p.end() == sec(4) && t.tabs()->isHidden());
+    if (t.picked().size() != 1) return;
+    const core::Id id = *t.picked().begin(), media = now().get<core::Clip>(id)->media;
+    CHECK(now().get<core::Media>(media)->name == "Составной 1" && exact(sec(1)) && p.stage().nested() == 1);
+    // На экране то же самое
+    const QImage after = engineShot(*w.preview());
+    int apart = 0;
+    CHECK(before.size() == after.size() && !before.isNull());
+    if (before.size() == after.size()) for (int y = 3; y < before.height(); y += 7) for (int x = 3; x < before.width(); x += 7) { const QColor a = before.pixelColor(x, y), b = after.pixelColor(x, y); apart = std::max({apart, std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())}); }
+    std::printf("Составной в просмотре отличается на %d из 255\n", apart);
+    CHECK(apart <= 6);
+    saveWhole(w, "составной");
+    // Меню и двойной щелчок
+    const auto row = [&] { for (int i = 0; i < int(t.rows().rows.size()); ++i) if (!t.rows().rows[std::size_t(i)]->bars.empty()) return i; return 0; };
+    const auto at = [&](double x) { const core::Lane l = t.lanes()[std::size_t(row())]; return QPoint(int(std::lround(t.shown().x(x))), 24 + l.y + l.h / 2); };
+    const auto menu = t.menuAt(at(2));
+    CHECK(menu.size() > 4 && menu[0].text == "Открыть" && menu[0].right == "двойной щелчок" && menu[1].text == "Переименовать…" && menu[2].text == "Распаковать");
+    QTest::mouseDClick(v, Qt::LeftButton, {}, at(2));
+    settle();
+    CHECK(w.workspace().at() == media && clips() == 2 && !t.tabs()->isHidden() && t.tabs()->tabs().size() == 2 && t.tabs()->now() == media && p.cursor() == sec(1) && p.end() == sec(4));
+    CHECK(!w.commands().item("range.in").enabled && exact(sec(1)));
+    saveWhole(w, "составной_открыт");
+    // Правка внутри: разрезали и убрали середину — снаружи клип на месте, а картинка другая
+    t.setPicked({});
+    p.go(sec(2), false);
+    w.commands().trigger("split");
+    CHECK(clips() == 4 && title() == "Разрез");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(3));
+    w.commands().trigger("delete");
+    settle();
+    CHECK(clips() == 2 && p.end() == sec(2));
+    QTest::mouseClick(t.tabs(), Qt::LeftButton, {}, t.tabs()->place(0).center());
+    settle();
+    CHECK(!w.workspace().at() && clips() == 1 && now().get<core::Clip>(id)->length == sec(4) && now().get<core::Media>(media)->duration == sec(2) && t.tabs()->tabs().size() == 2 && p.cursor() == sec(1));
+    // Отмена работает и отсюда; отменили сворачивание — вкладки больше нет
+    QTest::mouseClick(t.tabs(), Qt::LeftButton, {}, t.tabs()->place(1).center());
+    settle();
+    CHECK(w.workspace().at() == media && p.cursor() == sec(2));
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    settle();
+    CHECK(w.workspace().at() == media && clips() == 2 && p.end() == sec(4));
+    w.commands().trigger("undo");
+    settle();
+    CHECK(!w.workspace().at() && clips() == 2 && t.tabs()->isHidden() && title() == "Добавление файлов");
+    w.commands().trigger("redo");
+    settle();
+    CHECK(clips() == 1 && title() == "Составной клип");
+    // Имя, «Профи», закрыть вкладку
+    if (t.onCompound) t.onCompound(TimelinePanel::Comp::Rename, id);
+    settle();
+    CHECK(w.nameDialog() != nullptr);
+    if (NameDialog *n = w.nameDialog()) { CHECK(n->field()->text() == "Составной 1"); n->field()->setText("Заставка"); n->okButton()->click(); settle(); }
+    CHECK(now().get<core::Media>(media)->name == "Заставка" && title() == "Имя составного клипа");
+    t.setPicked({id});
+    w.setTab(Tab::Pro);
+    settle();
+    CHECK(w.pro().title() == "Заставка" && w.pro().control<Button>("Открыть") && !w.pro().control<Button>("Заменить"));
+    if (auto *b = w.pro().control<Button>("Открыть")) { b->click(); settle(); }
+    CHECK(w.workspace().at() == media && t.tabs()->tabs().size() == 2 && t.tabs()->tabs()[1].name == "Заставка");
+    QTest::mouseClick(t.tabs(), Qt::LeftButton, {}, t.tabs()->cross(1).center());
+    settle();
+    CHECK(!w.workspace().at() && t.tabs()->isHidden());
+    // Распаковали: клипы на прежних дорожках
+    t.setPicked({id});
+    w.commands().trigger("unpack");
+    settle();
+    CHECK(clips() == 2 && title() == "Распаковать" && t.picked().size() == 2 && now().table(core::Kind::Media).size() == 1 && p.end() == sec(4));
+    CHECK(exact(p.cursor()) && engine.error().empty());
+    // Файл проекта хранит составной
+    w.commands().trigger("undo");
+    settle();
+    CHECK(clips() == 1 && w.workspace().whole().table(core::Kind::Clip).size() == 3);
+    w.hide();
+}
+
 // «Собрать проект» и открытие архива: из программы в программу
 static void collecting(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set4", home = dir + "/сборка";
@@ -2573,6 +2675,7 @@ int playerPart(int argc, char **argv) {
     collecting(engine, dir);
     louder(engine, dir);
     proTab(engine, dir);
+    compounds(engine, dir);
     CHECK(engine.error().empty());
     std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

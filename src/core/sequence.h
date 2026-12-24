@@ -7,7 +7,7 @@
 
 namespace core {
 
-enum class MediaType { Video, Audio, Image, Cube };
+enum class MediaType { Video, Audio, Image, Cube, Compound };
 enum class TrackType { Video, Audio, Subs, Image, Mask };
 
 // Сетка кадров проекта всегда начинается с нуля. Время кадра считается от его номера: ошибка не копится.
