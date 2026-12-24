@@ -27,6 +27,9 @@ template <class F> static bool until(F f, int ms = 15000) { QElapsedTimer t; t.s
 static void key(MainWindow &w, int vk) {
     PostMessageW(w.hwnd(), WM_KEYDOWN, WPARAM(vk), 1);
     PostMessageW(w.hwnd(), WM_KEYUP, WPARAM(vk), LPARAM(0xC0000001));
+    // Занятая машина берёт нажатие не сразу: ждём, пока его не станет в очереди
+    MSG m;
+    until([&] { return !PeekMessageW(&m, w.hwnd(), WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE); }, 5000);
     QTest::qWait(30);
 }
 static QStringList toasts(MainWindow &w) { QStringList r; for (const auto &m : w.messages().center().history()) r << QString::fromStdU32String(m.title); return r; }
