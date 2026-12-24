@@ -204,12 +204,19 @@ static void drawing() {
     e.setScene(h, s);
     struct Shot { int w, h; std::vector<UINT> d; };
     const auto shoot = [&](const char *name) {
-        until([&] { Sleep(60); return store->stats().quiet; });
-        Sleep(100);
         auto r = std::make_shared<Shot>();
-        auto done = std::make_shared<std::atomic<bool>>(false);
-        e.capture(h, [=](int w, int hh, std::vector<UINT> d) { *r = {w, hh, std::move(d)}; *done = true; });
-        CHECK(until([&] { return done->load(); }));
+        // Тихо бывает и до первого рисования. Снимок верен, если само рисование ничего нового не попросило
+        const auto work = [&] { const auto x = store->stats(); return x.read + x.loaded + x.waves + x.blocks; };
+        CHECK(until([&] {
+            until([&] { Sleep(60); return store->stats().quiet; });
+            Sleep(100);
+            const auto before = work();
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            e.capture(h, [=](int w, int hh, std::vector<UINT> d) { *r = {w, hh, std::move(d)}; *done = true; });
+            if (!until([&] { return done->load(); })) return false;
+            Sleep(100);
+            return store->stats().quiet && work() == before;
+        }, 60000));
         if (!shots.empty()) {
             BITMAPFILEHEADER f{0x4d42, DWORD(54 + r->d.size() * 4), 0, 0, 54};
             BITMAPINFOHEADER bi{40, r->w, -r->h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
