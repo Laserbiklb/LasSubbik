@@ -512,7 +512,7 @@ void NumberField::commit() {
     const bool silent = !m_unit.isEmpty() && m_unit == tx("unit.db") && (s == QStringLiteral("-∞") || s == QStringLiteral("-inf"));
     const double v = silent ? m_min : s.toDouble(&ok);
     ok = ok || silent;
-    if (ok && (!m_mixed || isModified())) setValue(v);
+    if (ok) setValue(v);
     else show();  // не число — остаётся прежнее
 }
 

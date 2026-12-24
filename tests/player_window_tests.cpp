@@ -1265,6 +1265,8 @@ static void loudness(MainWindow &w, Settings &s) {
     if (find(menu, "Ровно").run) find(menu, "Ровно").run();
     CHECK(clip().fadeInShape == core::Fade::Even && title() == "Форма входа");
     // Ползунок в названии дорожки: тяга от нынешнего места, число вместо имени, двойной щелчок — 0 дБ, колесо — после щелчка
+    w.setTab(Tab::Subs);                       // во вкладке «Звук» ползунки — слева, а не в названиях
+    QTest::qWait(60);
     {
         TrackHeads &h = *t.heads();
         const int hy = lane.y + lane.h / 2;
@@ -1373,7 +1375,7 @@ static void soundTab(MainWindow &w) {
     CHECK(balance && balance->text() == "0");
     if (balance) { balance->setValue(-30); settle(); }
     CHECK(now().get<core::Track>(track)->balance == -30 && title() == "Баланс дорожки" && a.control<NumberField>("Баланс")->text() == "−30");
-    if (auto *x = a.control<Slider>("Баланс")) slide(x, {x->width() / 2, 14}, {x->width() - 1, 14});
+    if (auto *x = a.control<Slider>("Баланс")) slide(x, {x->width() / 2, 14}, {x->width() + 5, 14});
     CHECK(now().get<core::Track>(track)->balance == 100);
     // Приглушение под вторую дорожку; эффекты
     a.openSection("duck", true);
@@ -1428,12 +1430,13 @@ static void soundTab(MainWindow &w) {
     hit(a.output(), {20, 16});
     a.openSection("loudness", true);
     settle();
-    CHECK(a.title() == "Общий выход" && a.control<Label>("Сейчас") && !a.control<Label>("Весь ролик"));
+    const auto value = [&](const QString &name) { auto *l = dynamic_cast<Label *>(a.right()->findChild<QWidget *>(name)); return l ? l->text() : QString(); };
+    CHECK(a.title() == "Общий выход" && !value("Сейчас").isEmpty() && value("Весь ролик").isEmpty());
     if (auto *b = a.control<Button>("Измерить весь ролик")) b->click();
-    CHECK(until([&] { return a.control<Label>("Весь ролик") != nullptr; }, 30000) && a.control<Label>("Весь ролик")->text().startsWith("−"));
+    CHECK(until([&] { return value("Весь ролик").startsWith("−"); }, 30000));
     saveWhole(w, "звук_выход");
     if (auto *f = a.control<NumberField>("Громкость")) { f->setValue(-3); settle(); }
-    CHECK(std::abs(core::decibels(now().settings()->volume) + 3) < 1e-6 && title() == "Громкость выхода" && a.control<Label>("Сейчас") && !a.control<Label>("Весь ролик"));
+    CHECK(std::abs(core::decibels(now().settings()->volume) + 3) < 1e-6 && title() == "Громкость выхода" && !value("Сейчас").isEmpty() && value("Весь ролик").isEmpty());
     while (doc.state().pos > steps) w.commands().trigger("undo");
     for (const char *key : {"duck", "trackFx", "fades", "channels", "loudness"}) a.openSection(key, false);
     t.setPicked({});

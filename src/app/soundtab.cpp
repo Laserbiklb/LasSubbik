@@ -651,14 +651,14 @@ void SoundTab::trackPage(QBoxLayout *v) {
         box->onChange = [this, id, can](int i) { edit("step.duck", [&](core::Project &p) { core::Track t = *p.get<core::Track>(id); t.duck.under = i ? can[std::size_t(i - 1)] : core::Id{}; p.put(t); }); };
         m_fill.push_back([this, box, can, lead] { const auto t = lead(m_project); int at = 0; for (std::size_t k = 0; t && k < can.size(); ++k) if (can[k] == t->id) at = int(k) + 1; box->setShown({}, at, false); });
         if (lead(m_project)) {
-            const auto part = [&](const char *name, double max, double min, double step, int decimals, const char *unit, auto read, std::function<void(core::Ducking &, double)> write) {
-                amount(in, tx(name), {min, max, step, decimals, tx(unit), {}, {}}, "step.duck.set", get([read](const core::Track &t) { return read(t.duck); }), set([write](core::Track &t, double x) { write(t.duck, x); }), 58, tx((std::string(name) + ".tip").c_str()));
+            const auto part = [&](const char *name, const char *tip, double max, double min, double step, int decimals, const char *unit, auto read, std::function<void(core::Ducking &, double)> write) {
+                amount(in, tx(name), {min, max, step, decimals, tx(unit), {}, {}}, "step.duck.set", get([read](const core::Track &t) { return read(t.duck); }), set([write](core::Track &t, double x) { write(t.duck, x); }), 58, tx(tip));
             };
-            part("duck.by", 40, 0, 1, 0, "unit.db", [](const core::Ducking &d) { return -d.by; }, [](core::Ducking &d, double x) { d.by = -x; });
-            part("duck.fall", 2, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.fall / 1000.; }, [](core::Ducking &d, double x) { d.fall = qRound(x * 1000); });
-            part("duck.rise", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.rise / 1000.; }, [](core::Ducking &d, double x) { d.rise = qRound(x * 1000); });
-            part("duck.sense", 90, 10, 1, 0, "unit.percent", [](const core::Ducking &d) { return d.sense; }, [](core::Ducking &d, double x) { d.sense = int(x); });
-            part("duck.pause", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.pause / 1000.; }, [](core::Ducking &d, double x) { d.pause = qRound(x * 1000); });
+            part("duck.by", "duck.by.tip", 40, 0, 1, 0, "unit.db", [](const core::Ducking &d) { return -d.by; }, [](core::Ducking &d, double x) { d.by = -x; });
+            part("duck.fall", "duck.fall.tip", 2, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.fall / 1000.; }, [](core::Ducking &d, double x) { d.fall = qRound(x * 1000); });
+            part("duck.rise", "duck.rise.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.rise / 1000.; }, [](core::Ducking &d, double x) { d.rise = qRound(x * 1000); });
+            part("duck.sense", "duck.sense.tip", 90, 10, 1, 0, "unit.percent", [](const core::Ducking &d) { return d.sense; }, [](core::Ducking &d, double x) { d.sense = int(x); });
+            part("duck.pause", "duck.pause.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.pause / 1000.; }, [](core::Ducking &d, double x) { d.pause = qRound(x * 1000); });
         }
         auto *l = new Label(tx("duck.note"), 12.5, 400, kGray);
         l->setWrap(1.45);
@@ -677,7 +677,7 @@ void SoundTab::outputPage(QBoxLayout *v) {
             auto *h = line(in, tx(name));
             auto *b = new Label({}, 13);
             b->setAlignment(Qt::AlignCenter);
-            b->setAccessibleName(tx(name));
+            b->setObjectName(tx(name));                        // имя строки — у надписи слева
             auto *box = new QWidget;                           // серая плашка, как у полей
             box->setFixedSize(lufs ? 58 : 70, 28);
             box->setAutoFillBackground(true);
