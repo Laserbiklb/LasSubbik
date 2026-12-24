@@ -21,6 +21,7 @@ class SidePanel : public QWidget {
 public:
     explicit SidePanel(bool left, QWidget *parent = nullptr);
     void setTab(Tab t);
+    QWidget *page(Tab t) const;               // содержимое вкладки
     RecordButton *recordButton() const;       // пусто — «Звук» ещё не открывали
 
 protected:

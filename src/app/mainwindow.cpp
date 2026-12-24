@@ -591,6 +591,7 @@ void MainWindow::setTab(Tab t) {
     m_left->setTab(t);
     m_right->setTab(t);
     m_timeline->strip()->setTab(t);
+    m_timeline->heads()->setPlain(t == Tab::Sound);
     showVoice();
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
@@ -1008,6 +1009,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_start->onDiscard = [this](int i) { m_workspace->discard(i); };
     connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
     makeVoice();
+    makeSound();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
@@ -1158,6 +1160,7 @@ void MainWindow::makeVoice() {
     m_voice->onStart = [this] { setTab(Tab::Sound); };
     connect(m_voice, &VoiceOver::changed, this, [this] { showVoice(); if (!m_voice->rolling()) m_timeline->setTake({}, {}, 0, {}, 1); });
     connect(m_voice, &VoiceOver::heard, this, [this] { m_timeline->setTake(m_voice->place().track, m_voice->place().name, m_player->recordFrom(), m_voice->peaks(), VoiceOver::kPeak); });
+    m_voice->current = [this] { return m_soundTrack; };
     connect(m_workspace, &Workspace::openedProject, m_voice, &VoiceOver::rescue);
     m_workspace->onDrop = [](const core::fs::path &of) { if (!of.empty()) VoiceOver::forget(of); };
     m_workspace->refuse = [this] { return m_voice->refuse(); };
@@ -1218,6 +1221,7 @@ void MainWindow::projectChanged() {
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();
+    showSound();
 }
 
 QList<MenuItem> MainWindow::recentMenu() {

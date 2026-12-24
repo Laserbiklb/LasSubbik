@@ -30,6 +30,7 @@ public:
     void later(std::function<void()> f);      // сейчас или сразу после записи: итоги начатого раньше
     void rescue();                            // проект открыт: нет ли записи, оборванной сбоем
     static void forget(const core::fs::path &data);   // «Не нужно»: и оборванные записи тоже
+    std::function<core::Id()> current;        // текущая звуковая дорожка: на неё и пишем
     std::function<void()> onStart;            // запись пошла: открыть «Звук»
     std::function<void(const QString &)> openUrl;
     Question *question() const { return m_question; }

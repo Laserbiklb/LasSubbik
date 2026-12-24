@@ -174,6 +174,7 @@ protected:
     void focusInEvent(QFocusEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override { e->ignore(); }
 
 private:
@@ -216,6 +217,9 @@ public:
     double value() const { return m_value; }
     void setValue(double v);  // вне пределов берётся ближайшее допустимое
     void setMixed();          // у выбранных разные значения: «—»
+    void setQuiet(double v);  // показать, onChange не зовётся; пока в поле печатают — не трогать
+    void setUnit(const QString &u) { m_unit = u; show(); }     // «дБ»: виден, пока поле не правят
+    void setStep(double s) { m_step = s; }                     // ▲ и ▼
     std::function<void(double)> onChange;
 
 protected:
@@ -228,6 +232,8 @@ private:
     void show();
     double m_value, m_min, m_max;
     int m_decimals;
+    double m_step = 1;
+    QString m_unit;
     bool m_mixed = false;
 };
 

@@ -30,7 +30,7 @@ TrackHeads::Place TrackHeads::at(const QPoint &p) const {
     }
     const int row = core::laneAt(m_lanes, p.y() + m_scroll);
     if (row < 0) return {};
-    const bool sound = track(row) && track(row)->type == int(core::TrackType::Audio);
+    const bool sound = !m_plain && track(row) && track(row)->type == int(core::TrackType::Audio);
     return {row, p.x() >= 194 ? (sound ? Meter : None) : p.x() >= 174 ? Lock : p.x() >= 153 ? Eye : sound && p.x() >= kSlider - 6 ? Volume : Name};
 }
 
@@ -42,6 +42,7 @@ void TrackHeads::mousePressEvent(QMouseEvent *e) {
     if (QWidget *f = QApplication::focusWidget()) f->clearFocus();
     const core::Track *t = track(p.row);
     if (!t || p.part == None) return e->ignore();      // пустое место снимает выделение
+    if (onTouch) onTouch(t->id);
     if (p.part == Meter) { if (const auto i = m_needles.find(t->id); i != m_needles.end()) for (auto &n : i->second) n.clear(); update(); return; }
     if (p.part == Volume) { m_wheel = t->id; m_place = core::sliderPlace(core::decibels(t->volume)); m_live = core::decibels(t->volume); m_lastX = m_from.x(); }
     m_down = p;
@@ -206,8 +207,8 @@ void TrackHeads::paintEvent(QPaintEvent *) {
         if (r.bottom() < 0 || r.top() >= height()) continue;
         const bool sound = t.type == int(core::TrackType::Audio), on = sound ? !t.muted : t.visible;
         const bool turning = sound && m_grab == Grab::Volume && t.id == m_held;       // пока тянут, вместо имени — число
-        text(p, QRectF(12, r.y(), (sound ? kSlider : 156) - 7 - 12, r.height()), Qt::AlignLeft | Qt::AlignVCenter, turning ? volumeText(m_live) : QString::fromStdString(t.name), inter(12.5), QColor(kText), true);
-        if (sound) {
+        text(p, QRectF(12, r.y(), (sound && !m_plain ? kSlider : 156) - 7 - 12, r.height()), Qt::AlignLeft | Qt::AlignVCenter, turning ? volumeText(m_live) : QString::fromStdString(t.name), inter(12.5), QColor(kText), true);
+        if (sound && !m_plain) {
             const double place = core::sliderPlace(turning ? m_live : core::decibels(t.volume)), y = r.y() + r.height() / 2.;
             const double side = r.height() < 22 ? 8 : 11;
             round(p, QRectF(kSlider, y - 1.5, kSliderWide, 3), 1.5, QColor(kTrack));
@@ -356,7 +357,10 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
     connect(&m_meters, &QTimer::timeout, this, [this] {
         const double now = engine::nowMs(), passed = std::exchange(m_metered, now);
         const bool on = m_player->playing();
-        if (!m_heads->step(m_player->transport().levels().tracks, qBound(0., (now - passed) / 1000, .2), on) && !on) m_meters.stop();
+        const sound::Heard heard = m_player->transport().levels();
+        const double seconds = qBound(0., (now - passed) / 1000, .2);
+        if (onHeard) onHeard(heard, seconds, on);
+        if (!m_heads->step(heard.tracks, seconds, on) && !on) m_meters.stop();
     });
     m_heads->onMenu = [this](const core::Id &id, const QPoint &at) { popup(trackMenu(id), at); };
     m_fit = new Button(Button::Link, {}, QStringLiteral("fit"), this);
@@ -647,6 +651,7 @@ void TimelinePanel::setPicked(core::Picked s) {
     if (s == m_picked) return;
     m_picked = std::move(s);
     push();
+    if (onPicked) onPicked();
 }
 
 // На этом месте уже было то же самое: другой кусок того же файла — это не то же

@@ -400,6 +400,8 @@ void Slider::mousePressEvent(QMouseEvent *e) {
     update();
 }
 
+void Slider::mouseReleaseEvent(QMouseEvent *e) { if (e->button() == Qt::LeftButton && isSliderDown()) { setSliderDown(false); update(); } }      // сам QSlider её не отпускает: нажатие было нашим
+
 void Slider::mouseMoveEvent(QMouseEvent *e) { if (isSliderDown()) setSliderPosition(valueAt(e->position().x())); }
 
 void Slider::paintEvent(QPaintEvent *) {
@@ -480,7 +482,10 @@ void NumberField::show() {
     // Дробная часть через запятую, лишние нули не пишутся
     QString s = QString::number(m_value, 'f', m_decimals);
     if (m_decimals) { while (s.endsWith(u'0')) s.chop(1); if (s.endsWith(u'.')) s.chop(1); }
-    setText(m_mixed ? QStringLiteral("—") : s.replace(u'.', u','));
+    // Ниже −100 дБ — тишина
+    if (!m_unit.isEmpty() && m_unit == tx("unit.db") && m_value < -100) s = QStringLiteral("−∞");
+    s.replace(u'.', u',').replace(u'-', u'−');
+    setText(m_mixed ? QStringLiteral("—") : m_unit.isEmpty() || hasFocus() ? s : s + u' ' + m_unit);
 }
 
 void NumberField::setValue(double v) {
@@ -492,31 +497,43 @@ void NumberField::setValue(double v) {
     if (changed && onChange) onChange(n);
 }
 
-void NumberField::setMixed() { m_mixed = true; show(); }
+void NumberField::setMixed() { m_mixed = true; if (!hasFocus()) show(); }
+void NumberField::setQuiet(double v) {
+    m_value = v;
+    m_mixed = false;
+    if (!hasFocus() || !isModified()) show();
+}
 
 void NumberField::commit() {
     bool ok = false;
-    const double v = text().trimmed().replace(u',', u'.').toDouble(&ok);
-    if (ok) setValue(v);
+    QString s = text().trimmed().toLower();
+    if (!m_unit.isEmpty() && s.endsWith(m_unit.toLower())) s = s.chopped(m_unit.size()).trimmed();
+    s.replace(u',', u'.').replace(u'−', u'-');
+    const bool silent = !m_unit.isEmpty() && m_unit == tx("unit.db") && (s == QStringLiteral("-∞") || s == QStringLiteral("-inf"));
+    const double v = silent ? m_min : s.toDouble(&ok);
+    ok = ok || silent;
+    if (ok && (!m_mixed || isModified())) setValue(v);
     else show();  // не число — остаётся прежнее
 }
 
 void NumberField::keyPressEvent(QKeyEvent *e) {
-    const double step = e->modifiers() & Qt::ShiftModifier ? 10 : 1;
+    const double step = m_step * (e->modifiers() & Qt::ShiftModifier ? 10 : 1);
     switch (e->key()) {
     case Qt::Key_Return: case Qt::Key_Enter: commit(); selectAll(); break;
     case Qt::Key_Escape: show(); clearFocus(); break;
     case Qt::Key_Up: case Qt::Key_Down:
         commit();
-        setValue(m_value + (e->key() == Qt::Key_Up ? step : -step));
+        // У громкости ниже −60 дБ — сразу тишина, и обратно так же
+        if (!m_unit.isEmpty() && m_unit == tx("unit.db") && m_min < -100 && (m_value < -60 || (m_value <= -60 && e->key() == Qt::Key_Down))) setValue(e->key() == Qt::Key_Up ? -60 : m_min);
+        else setValue(m_value + (e->key() == Qt::Key_Up ? step : -step));
         selectAll();
         break;
     default: TextField::keyPressEvent(e);
     }
 }
 
-void NumberField::focusInEvent(QFocusEvent *e) { TextField::focusInEvent(e); QMetaObject::invokeMethod(this, [this] { if (hasFocus()) selectAll(); }, Qt::QueuedConnection); }
-void NumberField::focusOutEvent(QFocusEvent *e) { TextField::focusOutEvent(e); commit(); }
+void NumberField::focusInEvent(QFocusEvent *e) { TextField::focusInEvent(e); if (!m_unit.isEmpty()) show(); QMetaObject::invokeMethod(this, [this] { if (hasFocus()) selectAll(); }, Qt::QueuedConnection); }
+void NumberField::focusOutEvent(QFocusEvent *e) { TextField::focusOutEvent(e); commit(); if (!m_unit.isEmpty()) show(); }
 
 // ---------------------------------------------------------------- ListRow, ProgressBar
 

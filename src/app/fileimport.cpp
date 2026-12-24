@@ -53,6 +53,12 @@ QString filter() {
          + tx("import.filter.audio") + u' ' + masks({Kind::Audio}) + QStringLiteral(";;") + tx("import.filter.image") + u' ' + masks({Kind::Image}) + QStringLiteral(";;") + tx("import.filter.any") + QStringLiteral(" (*)");
 }
 
+QString soundFilter() {
+    QStringList l;
+    for (const QString &e : extensions(Kind::Audio)) l << QStringLiteral("*.") + e;
+    return tx("import.filter.audio") + QStringLiteral(" (") + l.join(u' ') + QStringLiteral(");;") + tx("import.filter.any") + QStringLiteral(" (*)");
+}
+
 QString dropText(const QStringList &files) {
     int n[6]{};
     for (const QString &f : files) ++n[int(kindOf(f))];

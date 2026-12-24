@@ -64,7 +64,7 @@ void VoiceOver::begin() {
     core::fs::create_directories(folder, ec);
     if (!m_workspace.session().file().empty()) core::markDataFolder(data, m_workspace.session().id());
     const std::int64_t at = m_player.playing() ? m_player.place() : m_player.cursor();
-    m_place = core::recordPlace(m_workspace.project(), at, {}, m_last, tx("record.track").toStdString());
+    m_place = core::recordPlace(m_workspace.project(), at, current ? current() : core::Id{}, m_last, tx("record.track").toStdString());
     sound::Recorder::Plan plan;
     plan.file = folder / core::fromUtf8(core::recordingName(core::nowMs(), folder));
     plan.device = m_settings.value(QStringLiteral("audioIn")).toObject()[QStringLiteral("id")].toString().toStdWString();

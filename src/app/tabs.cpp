@@ -252,9 +252,14 @@ QWidget *leftPage(Tab t) {
     case Tab::Sound: {
         h->addWidget(new RecordButton);
         h->addStretch();
-        auto *m = middle(v, tx("sound.none"), tx("sound.none.text"), 16, 30);
-        m->addWidget(off(new Button(Button::Normal, tx("sound.music"))), 0, Qt::AlignHCenter);
+        auto *none = new QWidget;                 // пока звука нет; дорожки поставит SoundTab
+        none->setObjectName(QStringLiteral("empty"));
+        auto *nv = new QVBoxLayout(none);
+        nv->setContentsMargins(0, 0, 0, 0);
+        auto *m = middle(nv, tx("sound.none"), tx("sound.none.text"), 16, 30);
+        m->addWidget(new Button(Button::Normal, tx("sound.music")), 0, Qt::AlignHCenter);
         m->addStretch();
+        v->addWidget(none, 1);
         break;
     }
     case Tab::Pro: {
@@ -334,6 +339,8 @@ SidePanel::SidePanel(bool left, QWidget *parent) : QWidget(parent) {
         m_pages[i] = s;
     }
 }
+
+QWidget *SidePanel::page(Tab t) const { return m_pages[int(t)]->widget(); }
 
 void SidePanel::setTab(Tab t) {
     if (t == m_tab) return;

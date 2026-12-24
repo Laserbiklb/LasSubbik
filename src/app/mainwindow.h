@@ -17,6 +17,7 @@
 #include "settings.h"
 #include "settingsfile.h"
 #include "settingswindow.h"
+#include "soundtab.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -118,6 +119,8 @@ public:
     void importFiles(const QStringList &files, std::optional<core::DropAt> at = {});
     bool importing() const { return m_importing > 0; }
     LoudFit &loudFit() { return *m_fit; }
+    SoundTab &sound() { return *m_sound; }
+    std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
     void openArchive(const QString &zip);
@@ -214,6 +217,15 @@ private:
     Player *m_player = nullptr;
     DropCover *m_drop = nullptr;
     LoudFit *m_fit = nullptr;
+    // Вкладка «Звук»
+    SoundTab *m_sound = nullptr;
+    core::SoundPick m_pick;
+    core::Id m_soundTrack;                    // текущая звуковая дорожка: которой коснулись последней
+    void makeSound();
+    void showSound();
+    void fitClips(const std::vector<core::Id> &clips);
+    void measureFilm();
+    std::int64_t m_measuredAt = -1;           // при какой версии проекта меряли
     int m_importing = 0;
     QPointer<CollectWindow> m_collect;
     QPointer<MissingWindow> m_missing;

@@ -3,6 +3,7 @@
 #include "options.h"
 #include "meter.h"
 #include "mixer.h"
+#include "transport.h"
 #include <array>
 #include "sequence.h"
 #include "timeline.h"
@@ -39,6 +40,8 @@ public:
     bool step(const std::vector<sound::TrackPeak> &peaks, double seconds, bool playing);
     double level(const core::Id &id) const { const auto i = m_needles.find(id); return i == m_needles.end() ? sound::Needle::kFloor : i->second[0].level(); }
     static QString volumeText(double db);      // «−3,5 дБ»
+    void setPlain(bool on) { if (on != m_plain) { m_plain = on; update(); } }     // вкладка «Звук»: громкость и уровни — в ней самой
+    std::function<void(const core::Id &)> onTouch;     // нажали на название
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -64,6 +67,7 @@ private:
     std::map<core::Id, std::array<sound::Needle, 2>> m_needles;
     double m_place = 0, m_live = 0;            // положение ползунка в тяге, 0…1; громкость сейчас
     int m_lastX = 0;
+    bool m_plain = false;
     core::Id m_wheel;                          // по ползунку щёлкнули и мышь с него не уходила: его крутит колесо
     QPointer<TextField> m_field;
     core::Id m_renaming, m_held;
@@ -148,6 +152,9 @@ public:
     void muteMarked();                         // «Выключить клип»
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
+    std::function<void()> onPicked;            // выделение изменилось
+    core::Id taken() const { return m_taken; } // по какому клипу щёлкнули последним
+    std::function<void(const sound::Heard &, double seconds, bool playing)> onHeard;       // уровни: спрашивает их только таймлайн
     void undone() { m_undone = true; }         // следующая версия — после отмены: вернувшиеся клипы подсветить
     QList<MenuItem> menuAt(const QPointF &p);  // правая кнопка
     std::function<void()> onCopy;
