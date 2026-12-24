@@ -8,6 +8,7 @@ using namespace theme;
 
 namespace {
 constexpr int kHead = 212, kRuler = 24, kScroll = 16, kStripH = 40;
+constexpr int kSlider = 95, kSliderWide = 54;   // ползунок громкости в названии дорожки
 constexpr int kNear = 4;                       // с какого расстояния берётся линия курсора
 constexpr double kStep = 1.25;                 // масштаб за один щелчок колёсика
 constexpr int kSmooth = 90, kGlide = 200;      // колёсико и подъезд к курсору, мс
@@ -29,7 +30,8 @@ TrackHeads::Place TrackHeads::at(const QPoint &p) const {
     }
     const int row = core::laneAt(m_lanes, p.y() + m_scroll);
     if (row < 0) return {};
-    return {row, p.x() >= 197 ? None : p.x() >= 174 ? Lock : p.x() >= 150 ? Eye : Name};
+    const bool sound = track(row) && track(row)->type == int(core::TrackType::Audio);
+    return {row, p.x() >= 194 ? (sound ? Meter : None) : p.x() >= 174 ? Lock : p.x() >= 153 ? Eye : sound && p.x() >= kSlider - 6 ? Volume : Name};
 }
 
 void TrackHeads::mousePressEvent(QMouseEvent *e) {
@@ -40,6 +42,8 @@ void TrackHeads::mousePressEvent(QMouseEvent *e) {
     if (QWidget *f = QApplication::focusWidget()) f->clearFocus();
     const core::Track *t = track(p.row);
     if (!t || p.part == None) return e->ignore();      // пустое место снимает выделение
+    if (p.part == Meter) { if (const auto i = m_needles.find(t->id); i != m_needles.end()) for (auto &n : i->second) n.clear(); update(); return; }
+    if (p.part == Volume) { m_wheel = t->id; m_place = core::sliderPlace(core::decibels(t->volume)); m_live = core::decibels(t->volume); m_lastX = m_from.x(); }
     m_down = p;
     m_held = t->id;
     m_grab = Grab::Pressed;
@@ -51,6 +55,20 @@ void TrackHeads::mouseMoveEvent(QMouseEvent *e) {
     if (m_grab == Grab::Pressed && (p - m_from).manhattanLength() >= 4 && (m_down.part == Name || m_down.part == Edge)) {
         if (refuse && refuse()) { m_grab = Grab::No; return; }
         m_grab = m_down.part == Edge ? Grab::Height : Grab::Move;
+    }
+    if (m_grab == Grab::Pressed && m_down.part == Volume && p.x() != m_lastX) {
+        if (refuse && refuse()) { m_grab = Grab::No; return; }
+        m_grab = Grab::Volume;
+        Tooltips::hideNow();
+    }
+    if (m_grab == Grab::Volume) {
+        // От нынешнего места, а не прыжком под мышь; с Ctrl — вдесятеро точнее
+        m_place = qBound(0., m_place + double(p.x() - m_lastX) / kSliderWide * (e->modifiers() & Qt::ControlModifier ? .1 : 1), 1.);
+        m_lastX = p.x();
+        m_live = core::sliderDb(m_place);
+        update();
+        if (onVolume) onVolume(m_held, m_live, false);
+        return;
     }
     if (m_grab == Grab::Height && onHeight) return onHeight(m_held, qBound(core::kLaneMin, m_height + p.y() - m_from.y(), core::kLaneMax), false);
     if (m_grab == Grab::Move) {
@@ -64,11 +82,12 @@ void TrackHeads::mouseMoveEvent(QMouseEvent *e) {
     if (m_grab != Grab::No) return;
     const Place now = at(p);
     setCursor(now.part == Edge ? Qt::SizeVerCursor : Qt::ArrowCursor);
+    if (now.part != Volume) m_wheel = {};
     if (now == m_over) return;
     m_over = now;
     const core::Track *t = track(now.row);
     const bool sound = t && t->type == int(core::TrackType::Audio);
-    setToolTip(!t ? QString() : now.part == Eye ? tx(sound ? "track.mute" : "track.hide") : now.part == Lock ? tx("track.lock") : now.part == Name ? QString::fromStdString(t->name) : QString());
+    setToolTip(!t ? QString() : now.part == Eye ? tx(sound ? "track.mute" : "track.hide") : now.part == Lock ? tx("track.lock") : now.part == Name ? QString::fromStdString(t->name) : now.part == Volume ? volumeText(core::decibels(t->volume)) : QString());
     Tooltips::hideNow();
     update();
 }
@@ -77,7 +96,8 @@ void TrackHeads::mouseReleaseEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const Grab was = std::exchange(m_grab, Grab::No);
     unsetCursor();
-    if (was == Grab::Height && onHeight) onHeight(m_held, qBound(core::kLaneMin, m_height + e->position().toPoint().y() - m_from.y(), core::kLaneMax), true);
+    if (was == Grab::Volume && onVolume) onVolume(m_held, m_live, true);
+    else if (was == Grab::Height && onHeight) onHeight(m_held, qBound(core::kLaneMin, m_height + e->position().toPoint().y() - m_from.y(), core::kLaneMax), true);
     else if (was == Grab::Move && onMove) onMove(m_held, std::exchange(m_line, -1), true);
     else if (was == Grab::Pressed && at(e->position().toPoint()) == m_down && (m_down.part == Eye || m_down.part == Lock) && onToggle) onToggle(m_held, m_down.part == Lock);
 }
@@ -87,6 +107,7 @@ void TrackHeads::mouseDoubleClickEvent(QMouseEvent *e) {
     const core::Track *t = track(p.row);
     if (e->button() != Qt::LeftButton || !t) return;
     if (p.part == Edge && onHeight) { if (!(refuse && refuse())) onHeight(t->id, 0, true); }
+    else if (p.part == Volume) { if (t->volume != 1 && onVolume && !(refuse && refuse())) onVolume(t->id, 0, true); }
     else if (p.part == Name) rename(t->id);
     else mousePressEvent(e);                   // быстрые щелчки по глазу — каждый считается
 }
@@ -96,9 +117,42 @@ bool TrackHeads::cancel() {
     const Grab was = std::exchange(m_grab, Grab::No);
     m_line = -1;
     unsetCursor();
+    if (was == Grab::Volume && onVolume) onVolume(m_held, std::nan(""), false);
     if (was == Grab::Move && onMove) onMove(m_held, -1, false);
     if (was == Grab::Height && onHeight) onHeight(m_held, -1, false);
     return true;
+}
+
+void TrackHeads::wheelEvent(QWheelEvent *e) {
+    // Ползунок крутится, только если по нему щёлкнули; иначе колесо, как везде, листает дорожки
+    const Place p = at(e->position().toPoint());
+    const core::Track *t = track(p.row);
+    if (p.part == Volume && t && t->id == m_wheel && e->angleDelta().y() && !(e->modifiers() & Qt::AltModifier)) {
+        e->accept();
+        if (onVolumeStep && !(refuse && refuse())) onVolumeStep(t->id, e->angleDelta().y() / 120. * (e->modifiers() & Qt::ControlModifier ? .1 : .5));
+        return;
+    }
+    if (onWheel) onWheel(e);
+}
+
+QString TrackHeads::volumeText(double db) {
+    if (!std::isfinite(db)) return tx("level.db").arg(QStringLiteral("−∞"));
+    return tx("level.db").arg((std::abs(db) < .05 ? QString() : db < 0 ? QStringLiteral("−") : QStringLiteral("+")) + QLocale(QLocale::Russian).toString(std::abs(db), 'f', 1));
+}
+
+bool TrackHeads::step(const std::vector<sound::TrackPeak> &peaks, double seconds, bool playing) {
+    bool lit = false;
+    if (m_rows) for (const auto &r : m_rows->rows) {
+        const core::Track &t = *r->track;
+        if (t.type != int(core::TrackType::Audio)) continue;
+        const auto i = std::find_if(peaks.begin(), peaks.end(), [&](const sound::TrackPeak &x) { return x.track == t.id; });
+        auto &n = m_needles[t.id];
+        n[0].step(i == peaks.end() ? 0 : i->left, seconds, playing);
+        n[1].step(i == peaks.end() ? 0 : i->right, seconds, playing);
+        lit = lit || n[0].level() > sound::Needle::kFloor || n[1].level() > sound::Needle::kFloor;
+    }
+    update(197, 0, 8, height());
+    return lit;
 }
 
 void TrackHeads::rename(const core::Id &id) {
@@ -151,7 +205,28 @@ void TrackHeads::paintEvent(QPaintEvent *) {
         const QRect r(0, m_lanes[i].y - m_scroll, width(), m_lanes[i].h);
         if (r.bottom() < 0 || r.top() >= height()) continue;
         const bool sound = t.type == int(core::TrackType::Audio), on = sound ? !t.muted : t.visible;
-        text(p, QRectF(12, r.y(), 156 - 7 - 12, r.height()), Qt::AlignLeft | Qt::AlignVCenter, QString::fromStdString(t.name), inter(12.5), QColor(kText), true);
+        const bool turning = sound && m_grab == Grab::Volume && t.id == m_held;       // пока тянут, вместо имени — число
+        text(p, QRectF(12, r.y(), (sound ? kSlider : 156) - 7 - 12, r.height()), Qt::AlignLeft | Qt::AlignVCenter, turning ? volumeText(m_live) : QString::fromStdString(t.name), inter(12.5), QColor(kText), true);
+        if (sound) {
+            const double place = core::sliderPlace(turning ? m_live : core::decibels(t.volume)), y = r.y() + r.height() / 2.;
+            const double side = r.height() < 22 ? 8 : 11;
+            round(p, QRectF(kSlider, y - 1.5, kSliderWide, 3), 1.5, QColor(kTrack));
+            round(p, QRectF(kSlider, y - 1.5, kSliderWide * place, 3), 1.5, QColor(kTrackGray));
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(kKnob));
+            p.drawEllipse(QPointF(kSlider + kSliderWide * place, y), side / 2, side / 2);
+            // Уровень: два столбика, −60…+6 дБ; верх красный, если звук зашкалил
+            const QRectF m(197, r.y() + 4, 7, r.height() - 8);
+            p.fillRect(m, QColor(0x1b, 0x1b, 0x1b));
+            if (const auto n = m_needles.find(t.id); n != m_needles.end())
+                for (int c = 0; c < 2; ++c) {
+                    const double x = m.left() + c * 4, h = m.height() * (n->second[std::size_t(c)].level() - sound::Needle::kFloor) / (sound::Needle::kTop - sound::Needle::kFloor);
+                    p.setOpacity(on ? 1 : kDisabled);
+                    p.fillRect(QRectF(x, m.bottom() - h, 3, h), QColor(0x3e, 0xcf, 0x8e));
+                    p.setOpacity(1);
+                    if (n->second[std::size_t(c)].over()) p.fillRect(QRectF(x, m.top(), 3, 3), QColor(0xff, 0x5a, 0x5a));
+                }
+        }
         p.setOpacity(on ? 1 : kDisabled);
         drawIcon(p, sound ? QStringLiteral("spk") : QStringLiteral("eye"), QRectF(156, r.y() + (r.height() - 14) / 2., 14, 14), icon(i, Eye));
         p.setOpacity(1);
@@ -251,6 +326,38 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
         push();
         if (drop && height != -1) edit(std::move(p), "step.track.height");
     };
+    m_heads->onVolume = [this](const core::Id &id, double db, bool drop) {
+        const auto was = m_project.get<core::Track>(id);
+        if (!was) return;
+        if (std::isnan(db)) return m_player->showLive(m_project, {});
+        core::Track t = *was;
+        t.volume = core::gainOf(db);
+        core::Project p = m_project;
+        p.put(t);
+        if (!drop) return m_player->showLive(p, {});
+        if (t.volume == was->volume) return m_player->showLive(m_project, {});
+        edit(std::move(p), "step.track.volume");
+    };
+    m_heads->onVolumeStep = [this](const core::Id &id, double by) {
+        core::Track t = *m_project.get<core::Track>(id);
+        const double db = core::decibels(t.volume), to = std::isfinite(db) ? core::raised(db, by) : by > 0 ? -60 : db;      // от тишины вверх — сразу слышно
+        t.volume = core::gainOf(!std::isfinite(db) || db + by >= -60 ? to : to - 100);
+        if (t.volume == m_project.get<core::Track>(id)->volume) return;
+        // Щелчки колеса с промежутком меньше секунды — один шаг
+        const double now = engine::nowMs();
+        if (!(m_turned == id) || now - m_turnedAt > 1000) ++m_turn;
+        m_turned = id;
+        m_turnedAt = now;
+        core::Project p = m_project;
+        p.put(t);
+        edit(std::move(p), "step.track.volume", QStringLiteral("track volume %1").arg(m_turn));
+    };
+    m_meters.setInterval(33);
+    connect(&m_meters, &QTimer::timeout, this, [this] {
+        const double now = engine::nowMs(), passed = std::exchange(m_metered, now);
+        const bool on = m_player->playing();
+        if (!m_heads->step(m_player->transport().levels().tracks, qBound(0., (now - passed) / 1000, .2), on) && !on) m_meters.stop();
+    });
     m_heads->onMenu = [this](const core::Id &id, const QPoint &at) { popup(trackMenu(id), at); };
     m_fit = new Button(Button::Link, {}, QStringLiteral("fit"), this);
     m_fit->setIconSize(14);
@@ -301,7 +408,7 @@ void TimelinePanel::setPlayer(Player &p, Settings &s) {
     p.setStripsView(m_view);
     push();
     connect(&p, &Player::moved, this, [this] { cursorMoved(); });
-    connect(&p, &Player::stateChanged, this, [this] { playChanged(); });
+    connect(&p, &Player::stateChanged, this, [this] { playChanged(); if (m_player->playing() && !m_meters.isActive()) { m_metered = engine::nowMs(); m_meters.start(); } });
     connect(&p, &Player::speedChanged, this, [this] { push(); });
 }
 
@@ -861,10 +968,8 @@ void TimelinePanel::pullLevel(const QPointF &p, Qt::KeyboardModifiers m) {
     m_live.picked = m_picked;
     m_live.caught = m_level->caught() ? double(*m_level->caught()) / double(core::kFlicks) : -1;
     using Step = core::LevelDrag::Step;
-    const QLocale ru(QLocale::Russian);
-    const double db = m_level->db();
     m_tip.text = (m_level->step() == Step::In || m_level->step() == Step::Out ? tx("level.ms").arg(qRound(double(m_level->length()) * 1000 / double(core::kFlicks)))
-                  : tx("level.db").arg(!std::isfinite(db) ? QStringLiteral("−∞") : (std::abs(db) < .05 ? QString() : db < 0 ? QStringLiteral("−") : QStringLiteral("+")) + ru.toString(std::abs(db), 'f', 1))).toStdString();
+                  : TrackHeads::volumeText(m_level->db())).toStdString();
     m_tip.x = p.x();
     m_tip.y = p.y();
     m_player->showLive(now, {});

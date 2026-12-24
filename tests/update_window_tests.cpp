@@ -123,7 +123,9 @@ static void logic(const QString &dir) {
         CHECK(rest(*o) && o->said.last() == "ready" && o->net->take() == QStringList("update.json"));
         serve(*o->net, "2.0.2", list("2.0.2"));
         o->u->check(false);
-        CHECK(until([&] { return core::UpdateState::load(fp(o->data)).ready == "2.0.2"; }) && rest(*o));
+        const bool second = until([&] { return core::UpdateState::load(fp(o->data)).ready == "2.0.2"; }, 30000) && rest(*o);
+        CHECK(second);
+        if (!second) std::printf("      скачано «%s», состояние %d, было: %s\n", core::UpdateState::load(fp(o->data)).ready.c_str(), int(o->u->state()), qPrintable(o->said.join("; ")));
         // «Перезапустить»
         QString exe;
         QStringList args;

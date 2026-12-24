@@ -1252,6 +1252,39 @@ static void loudness(MainWindow &w, Settings &s) {
     CHECK(menu.size() == 4 && find(menu, "Плавно (по мощности)").checked);
     if (find(menu, "Ровно").run) find(menu, "Ровно").run();
     CHECK(clip().fadeInShape == core::Fade::Even && title() == "Форма входа");
+    // Ползунок в названии дорожки: тяга от нынешнего места, число вместо имени, двойной щелчок — 0 дБ, колесо — после щелчка
+    {
+        TrackHeads &h = *t.heads();
+        const int hy = lane.y + lane.h / 2;
+        const auto track = [&] { return *t.rows().rows[std::size_t(row)]->track; };
+        const auto slide = [&](QPoint a, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(a), h.mapToGlobal(QPointF(a)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(&h, &e); };
+        const std::size_t before = doc.state().pos;
+        QTest::mouseClick(&h, Qt::LeftButton, {}, QPoint(120, hy));
+        CHECK(track().volume == 1 && doc.state().pos == before);
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+        QTest::mousePress(&h, Qt::LeftButton, {}, QPoint(135, hy));
+        slide({130, hy});
+        slide({122, hy});
+        CHECK(track().volume == 1);
+        saveWhole(w, "громкость_дорожки");
+        QTest::mouseRelease(&h, Qt::LeftButton, {}, QPoint(122, hy));
+        CHECK(std::abs(core::sliderPlace(core::decibels(track().volume)) - (core::sliderPlace(0) - 13 / 54.)) < 1e-6 && title() == "Громкость дорожки" && doc.state().pos == before + 1);
+        const auto turn = [&](int by) { QWheelEvent e(QPointF(122, hy), h.mapToGlobal(QPointF(122, hy)), {}, {0, by}, Qt::NoButton, {}, Qt::NoScrollPhase, false); QApplication::sendEvent(&h, &e); };
+        const double was = core::decibels(track().volume);
+        turn(120); turn(120);
+        CHECK(std::abs(core::decibels(track().volume) - was - 1) < 1e-6 && doc.state().pos == before + 2);
+        QTest::mouseMove(&h, QPoint(30, hy));
+        { QMouseEvent e(QEvent::MouseMove, QPointF(30, hy), h.mapToGlobal(QPointF(30, hy)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(&h, &e); }
+        turn(120);
+        CHECK(std::abs(core::decibels(track().volume) - was - 1) < 1e-6);
+        { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(122, hy), h.mapToGlobal(QPointF(122, hy)), Qt::LeftButton, Qt::LeftButton, {}); QApplication::sendEvent(&h, &e); }
+        CHECK(track().volume == 1);
+        // Индикатор: растёт сразу, на паузе гаснет
+        CHECK(h.step({{track().id, .5f, .25f}}, .03, true) && std::abs(h.level(track().id) + 6) < .1);
+        bool lit = true;
+        for (int i = 0; i < 40; ++i) lit = h.step({}, .03, false);
+        CHECK(!lit && h.level(track().id) == sound::Needle::kFloor);
+    }
     // «Обрезка» линию не ловит
     t.setTool(TimelinePanel::Tool::Cut);
     move({250, y(0)});

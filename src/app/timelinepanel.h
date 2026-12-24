@@ -1,6 +1,9 @@
 #pragma once
 // Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка и масштаб.
 #include "options.h"
+#include "meter.h"
+#include "mixer.h"
+#include <array>
 #include "sequence.h"
 #include "timeline.h"
 #include "levelgrip.h"
@@ -21,7 +24,7 @@ public:
     void set(std::shared_ptr<const core::Rows> rows, std::vector<core::Lane> lanes, int scroll);
     void rename(const core::Id &id);           // поле на месте имени
     TextField *field() const { return m_field; }
-    bool busy() const { return m_grab == Grab::Move || m_grab == Grab::Height; }
+    bool busy() const { return m_grab == Grab::Move || m_grab == Grab::Height || m_grab == Grab::Volume; }
     bool cancel();                             // Esc: ложь — отменять нечего
     std::function<void(QWheelEvent *)> onWheel;
     std::function<void(const core::Id &, bool lock)> onToggle;         // глаз с динамиком или замок
@@ -30,20 +33,26 @@ public:
     std::function<void(const core::Id &, int height, bool drop)> onHeight;     // 0 — автоматическая, −1 — отменили
     std::function<void(const core::Id &, const QPoint &global)> onMenu;
     std::function<bool()> refuse;
+    std::function<void(const core::Id &, double db, bool drop)> onVolume;      // NaN — отменили
+    std::function<void(const core::Id &, double by)> onVolumeStep;             // колесо, дБ
+    // Уровни звуковых дорожек, усиление; правда — ещё не погасли
+    bool step(const std::vector<sound::TrackPeak> &peaks, double seconds, bool playing);
+    double level(const core::Id &id) const { const auto i = m_needles.find(id); return i == m_needles.end() ? sound::Needle::kFloor : i->second[0].level(); }
+    static QString volumeText(double db);      // «−3,5 дБ»
 
 protected:
     void paintEvent(QPaintEvent *) override;
-    void wheelEvent(QWheelEvent *e) override { if (onWheel) onWheel(e); }
+    void wheelEvent(QWheelEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
-    void leaveEvent(QEvent *) override { m_over = {-1, None}; update(); }
+    void leaveEvent(QEvent *) override { m_over = {-1, None}; m_wheel = {}; update(); }
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
-    enum Part { None, Name, Eye, Lock, Edge };
-    enum class Grab { No, Pressed, Move, Height };
+    enum Part { None, Name, Eye, Lock, Edge, Volume, Meter };
+    enum class Grab { No, Pressed, Move, Height, Volume };
     struct Place { int row = -1; Part part = None; bool operator==(const Place &) const = default; };
     Place at(const QPoint &p) const;
     const core::Track *track(int row) const { return row >= 0 && m_rows && row < int(m_rows->rows.size()) ? m_rows->rows[std::size_t(row)]->track.get() : nullptr; }
@@ -52,6 +61,10 @@ private:
     Grab m_grab = Grab::No;
     QPoint m_from;
     int m_height = 0, m_line = -1;
+    std::map<core::Id, std::array<sound::Needle, 2>> m_needles;
+    double m_place = 0, m_live = 0;            // положение ползунка в тяге, 0…1; громкость сейчас
+    int m_lastX = 0;
+    core::Id m_wheel;                          // по ползунку щёлкнули и мышь с него не уходила: его крутит колесо
     QPointer<TextField> m_field;
     core::Id m_renaming, m_held;
     std::shared_ptr<const core::Rows> m_rows;
@@ -256,5 +269,10 @@ private:
     engine::TimelineScene::Box m_frame;
     core::Magnet m_magnet;                     // для курсора
     double m_caught = -1;
+    QTimer m_meters;
+    double m_metered = 0;
+    core::Id m_turned;                         // чью громкость крутят колесом
+    double m_turnedAt = 0;
+    int m_turn = 0;
     QTimer m_ease, m_edge;                     // конец плавного перехода; прокрутка у края
 };
