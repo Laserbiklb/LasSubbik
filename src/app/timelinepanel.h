@@ -9,6 +9,8 @@
 #include "timeline.h"
 #include "levelgrip.h"
 #include "montage.h"
+#include "keyrules.h"
+#include "keywindows.h"
 #include "placing.h"
 #include "tracktools.h"
 #include "tracks.h"
@@ -43,6 +45,8 @@ public:
     static QString volumeText(double db);      // «−3,5 дБ»
     void setPlain(bool on) { if (on != m_plain) { m_plain = on; update(); } }     // вкладка «Звук»: громкость и уровни — в ней самой
     std::function<void(const core::Id &)> onTouch;     // нажали на название
+    void setCurve(int row, const QString &name) { m_curveRow = row; m_curveName = name; update(); }     // полоска кривой под этой дорожкой; −1 — нет
+    std::function<void()> onCurveClose;
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -72,6 +76,10 @@ private:
     core::Id m_wheel;                          // по ползунку щёлкнули и мышь с него не уходила: его крутит колесо
     QPointer<TextField> m_field;
     core::Id m_renaming, m_held;
+    int m_curveRow = -1;
+    QString m_curveName;
+    QRect curveCross() const;                  // крестик полоски
+    bool m_crossHot = false;
     std::shared_ptr<const core::Rows> m_rows;
     std::vector<core::Lane> m_lanes;
     int m_scroll = 0;
@@ -139,6 +147,16 @@ public:
     const Segment &segment() const { return m_segment; }
     void clearSegment() { if (m_segment.clip) { m_segment = {}; push(); } }
     core::Id marker() const { return m_marker; }       // выбранный
+    // Ключи и переходы
+    struct KeySpot { core::Id clip; std::int64_t at = 0; };    // at — от начала клипа
+    const KeySpot &key() const { return m_key; }       // выбранный ромбик
+    core::Id join() const { return m_join; }           // выбранный переход: его левый клип
+    void openCurve(const core::Id &clip, const std::string &row);      // полоска кривой; второй раз — закрыть
+    void closeCurve();
+    void joinMenu(const core::Id &left, const QPoint &at);
+    QList<MenuItem> keyMenu(const QPointF &p);
+    CurveWindow *curveWindow() const { return m_curveWindow; }
+    JoinPopup *joinPopup() const { return m_joinPopup; }
     enum class Tool { Cursor, Cut };
     void setTool(Tool t);
     Tool tool() const { return m_tool; }
@@ -184,7 +202,26 @@ protected:
 
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
-    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level, Segment };
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level, Segment, Key, Dot, Join, Plus };     // Dot — ключ в полоске кривой
+    struct JoinSpot { core::Id left; int edge = 0; };              // edge: −1 и 1 — за край
+    struct Seam { core::Id left; int row = -1; double at = 0; bool taken = false; };
+    KeySpot keyAt(const QPointF &p) const;
+    int curveAt(const QPointF &p) const;       // номер ромбика; −1 — мимо, −2 — не полоска
+    double stripTop() const;
+    double stripY(double part) const;
+    JoinSpot joinAt(const QPointF &p) const;
+    Seam seamAt(double x, int row, double reach) const;
+    std::vector<engine::TimelineScene::Join> joinsOf(const core::Project &p, const core::Rows &rows) const;
+    void keyScene(engine::TimelineScene &s) const;
+    void keysChanged();
+    bool pressKeys(QMouseEvent *e);
+    bool pullKeys(const QPointF &p, Qt::KeyboardModifiers m, bool pulled);
+    bool dropKeys(Grab was);
+    bool cancelKeys();
+    bool hoverKeys(const QPointF &p);
+    bool eraseKeys();
+    void showPiece(core::Project p, std::optional<std::int64_t> at);
+    MenuItem joinItem(const core::Id &clip, std::int64_t at);
     engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
@@ -296,5 +333,18 @@ private:
     core::Id m_turned;                         // чью громкость крутят колесом
     double m_turnedAt = 0;
     int m_turn = 0;
+    KeySpot m_key;
+    std::int64_t m_keyNow = 0;                 // куда его утащили
+    core::Id m_join;
+    int m_joinEdge = 0;
+    std::vector<engine::TimelineScene::Join> m_joins;
+    Seam m_seam;                               // стык под мышью
+    bool m_plusHot = false;
+    struct { core::Id clip; std::string row; } m_curve;        // чья полоска открыта
+    int m_curveRow = -1, m_line = 0;           // под какой дорожкой; какую из линий тянут
+    std::optional<std::pair<double, double>> m_range;          // пока тянут, пределы полоски прежние
+    std::unique_ptr<core::Project> m_livePiece;                // пока тянут ключ или край перехода
+    QPointer<CurveWindow> m_curveWindow;
+    QPointer<JoinPopup> m_joinPopup;
     QTimer m_ease, m_edge;                     // конец плавного перехода; прокрутка у края
 };

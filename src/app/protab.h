@@ -88,6 +88,7 @@ private:
     std::optional<core::Speed> m_now;                          // точная скорость; пусто — у выбранных разная и её не меняли
 };
 
+QString keyName(const core::Clip &c, const std::string &row);   // как называется настройка с ключами: «Размер», «Размытие: Сила»
 core::Speed speedOf(double shown);                             // «1,5» — 3/2
 
 class ProTab : public Board {

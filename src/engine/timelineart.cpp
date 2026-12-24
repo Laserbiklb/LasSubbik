@@ -605,6 +605,97 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         d->PopAxisAlignedClip();
     }
 
+    d->PushAxisAlignedClip(D2D1::RectF(0, float(ruler), float(width), float(height)), D2D1_ANTIALIAS_MODE_ALIASED);
+    const auto gem = [&](double x, double y, double r, UINT rgb, bool edge = true) {
+        const auto one = [&](double side, UINT c) {
+            d->SetTransform(D2D1::Matrix3x2F::Rotation(45) * D2D1::Matrix3x2F::Translation(float(x), float(y)));
+            color(c);
+            const float q = float(side * .7071);
+            d->FillRectangle(D2D1::RectF(-q, -q, q, q), t.brush);
+            d->SetTransform(D2D1::Matrix3x2F::Identity());
+        };
+        if (edge) one(r + 1.2 * k, 0x1b1b1b);              // тёмный край: видно и на светлой миниатюре
+        one(r, rgb);
+    };
+    const auto laneTop = [&](int row) { return ruler + std::round((s.lanes[std::size_t(row)].y - s.scroll) * k); };
+    // Переходы: слева светлый кадр уходит в тёмный
+    for (const TimelineScene::Join &j : s.joins) {
+        if (j.row < 0 || j.row >= int(s.lanes.size())) continue;
+        const double middle = dot(j.edge), x0 = std::min(dot(j.from), middle - 12 * k), x1 = std::max(dot(j.to), middle + 12 * k), top = laneTop(j.row) + k, bottom = top + (s.lanes[std::size_t(j.row)].h - 2) * k;
+        if (x1 < 0 || x0 > width || bottom <= ruler || top >= height) continue;
+        const D2D1_RECT_F r = D2D1::RectF(float(x0), float(top), float(x1), float(bottom));
+        color(0x5b7288);
+        d->FillRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush);
+        Com<ID2D1PathGeometry> g;
+        Com<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(t.shapes->CreatePathGeometry(g.GetAddressOf())) && SUCCEEDED(g->Open(sink.GetAddressOf()))) {
+            sink->BeginFigure(D2D1::Point2F(r.left + float(2 * k), r.top + float(2 * k)), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(r.right - float(2 * k), r.top + float(2 * k)));
+            sink->AddLine(D2D1::Point2F(r.left + float(2 * k), r.bottom - float(2 * k)));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            if (SUCCEEDED(sink->Close())) { color(0xcfd8e2); d->FillGeometry(g.Get(), t.brush); }
+        }
+        const auto hatch = [&](double a, double b) {       // здесь кадр стоит
+            a = std::max(a, x0); b = std::min(b, x1);
+            if (b - a < 2 * k) return;
+            d->PushAxisAlignedClip(D2D1::RectF(float(a), r.top, float(b), r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+            color(0x1b1b1b, .75f);
+            const double h = bottom - top;
+            for (double x = a - h; x < b; x += 5 * k) d->DrawLine(D2D1::Point2F(float(x), r.bottom), D2D1::Point2F(float(x + h), r.top), t.brush, float(1.2 * k));
+            d->PopAxisAlignedClip();
+        };
+        if (j.stillLeft > 0) hatch(dot(j.to - j.stillLeft), dot(j.to));
+        if (j.stillRight > 0) hatch(dot(j.from), dot(j.from + j.stillRight));
+        color(j.picked ? 0x4d94ff : 0x1b1b1b);
+        d->DrawRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
+    }
+    // Ромбики ключей; стоят на каждом кадре — сливаются в полосу
+    if (s.rows) for (std::size_t i = 0; i < s.rows->rows.size() && i < s.lanes.size(); ++i) {
+        const core::TrackRow &row = *s.rows->rows[i];
+        const double top = laneTop(int(i)), y = top + (s.lanes[i].h - 8) * k;
+        if (s.lanes[i].h < 14 || y < ruler - 8 * k || top > height) continue;
+        for (std::size_t n = row.from(std::int64_t(std::max(0., v.start) * double(core::kFlicks))); n < row.bars.size() && flick(row.bars[n].start) < width; ++n) {
+            const core::Bar &b = row.bars[n];
+            if (b.kind != core::Kind::Clip) continue;
+            const auto &c = static_cast<const core::Clip &>(*b.what);
+            if (c.keys.empty()) continue;
+            double begin = -1e9, last = -1e9;
+            const auto close = [&] { if (last - begin > 1) fill(begin, y - 1.5 * k, last - begin, 3 * k, 0xffffff); };
+            for (const std::int64_t at_ : c.keys.frames()) {
+                const double x = flick(c.start + at_);
+                if (x < -8 * k || at_ > c.length || at_ < 0) continue;
+                if (x > width + 8 * k) break;
+                if (x - last > 7 * k) { close(); begin = x; gem(x, y, 4.5 * k, 0xffffff); }
+                last = x;
+            }
+            close();
+            if (s.key.clip == c.id && s.key.at >= 0) gem(flick(c.start + s.key.at), y, 6.5 * k, 0xffd15c);
+        }
+    }
+    if (s.plusRow >= 0 && s.plusRow < int(s.lanes.size())) {
+        const float x = float(dot(s.plus)), y = float(laneTop(s.plusRow) + s.lanes[std::size_t(s.plusRow)].h * k / 2), r = float(9 * k), a = float(4 * k);
+        color(s.plusHot ? 0x4d94ff : 0x2b6fe8);
+        d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), r, r), t.brush);
+        color(0xffffff);
+        d->DrawLine(D2D1::Point2F(x - a, y), D2D1::Point2F(x + a, y), t.brush, float(1.6 * k));
+        d->DrawLine(D2D1::Point2F(x, y - a), D2D1::Point2F(x, y + a), t.brush, float(1.6 * k));
+    }
+    if (const auto &z = s.curve; z.row >= 0 && z.row < int(s.lanes.size())) {
+        const double top = laneTop(z.row) + s.lanes[std::size_t(z.row)].h * k, high = (z.height - 2 * z.pad) * k;
+        const auto yAt = [&](float part) { return top + z.pad * k + (1 - part) * high; };
+        fill(0, top, width, z.height * k, 0x1b1b1b);
+        for (const auto &l : z.lines) {
+            if (l.points.empty()) continue;
+            color(l.color);
+            double x = -4, y = yAt(l.points.front().second);
+            const auto to = [&](double nx, double ny) { if (nx > -4 && x < width + 4) d->DrawLine(D2D1::Point2F(float(x), float(y)), D2D1::Point2F(float(nx), float(ny)), t.brush, float(2 * k)); x = nx; y = ny; };
+            for (const auto &q : l.points) to((q.first - v.start) * dots, yAt(q.second));
+            to(width + 4., y);
+        }
+        for (const auto &q : z.dots) gem((q.at - v.start) * dots, yAt(q.y), (q.picked ? 6 : 4.5) * k, q.picked ? 0xffd15c : 0xffffff);
+    }
+    d->PopAxisAlignedClip();
+
     // Выделенные — белая рамка внутри края; место оригинала при копии — пунктир; разошлись со звуком — пометка справа
     d->PushAxisAlignedClip(D2D1::RectF(0, float(ruler), float(width), float(height)), D2D1_ANTIALIAS_MODE_ALIASED);
     for (const Outline &o : outlines) {

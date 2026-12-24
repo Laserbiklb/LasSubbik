@@ -1,0 +1,465 @@
+// Таймлайн: ромбики ключей, полоска кривой под дорожкой и переходы на стыках.
+#include "keywindows.h"
+#include "protab.h"
+#include "timelinepanel.h"
+#include <cmath>
+
+namespace {
+constexpr int kRuler = 24, kStripPad = 5;
+constexpr double kGem = 7, kPlus = 9, kNearJoin = 12, kIcon = 24;      // ромбик ловится с 7 точек; «+» — кружок 18; значок перехода не уже 24
+double secs(std::int64_t t) { return double(t) / double(core::kFlicks); }
+}  // namespace
+
+// ---------------------------------------------------------------- что под мышью
+
+TimelinePanel::KeySpot TimelinePanel::keyAt(const QPointF &p) const {
+    if (p.y() < kRuler || m_tool != Tool::Cursor) return {};
+    const int row = core::laneAt(m_lanes, int(p.y()) - kRuler + m_scroll);
+    if (row < 0 || m_rows->rows[std::size_t(row)]->track->locked) return {};
+    const core::Lane &l = m_lanes[std::size_t(row)];
+    if (l.h < 14 || std::abs(p.y() - (kRuler + l.y - m_scroll + l.h - 8)) > kGem) return {};
+    const core::TimeView v = shown();
+    KeySpot best;
+    double near_ = kGem;
+    for (const double by : {0., -kGem, kGem}) {            // ромбик у края клипа заходит за него
+        const core::Bar *b = m_rows->rows[std::size_t(row)]->at(flicks(p.x() + by));
+        if (!b || b->kind != core::Kind::Clip) continue;
+        const auto &c = static_cast<const core::Clip &>(*b->what);
+        if (c.keys.empty()) continue;
+        for (const std::int64_t at : core::keyFrames(m_project, c)) if (const double d = std::abs(v.x(secs(c.start + at)) - p.x()); d < near_) { near_ = d; best = {c.id, at}; }
+    }
+    return best;
+}
+
+double TimelinePanel::stripTop() const { return m_curveRow < 0 ? -1 : kRuler + m_lanes[std::size_t(m_curveRow)].y + m_lanes[std::size_t(m_curveRow)].h - m_scroll; }
+
+int TimelinePanel::curveAt(const QPointF &p) const {
+    if (m_curveRow < 0 || p.y() < kRuler || p.y() < stripTop() || p.y() >= stripTop() + core::kCurveHeight) return -2;
+    const auto c = m_project.get<core::Clip>(m_curve.clip);
+    if (!c) return -2;
+    int best = -1;
+    double near_ = kGem + 1;
+    const core::TimeView v = shown();
+    const core::CurveStrip s = core::curveStrip(*c, m_curve.row);
+    for (std::size_t i = 0; i < s.dots.size(); ++i) {
+        const double d = std::hypot(v.x(secs(c->start + s.dots[i].at)) - p.x(), stripY(s.dots[i].y) - p.y());
+        if (d < near_) { near_ = d; best = int(i); }
+    }
+    return best;
+}
+double TimelinePanel::stripY(double part) const { return stripTop() + kStripPad + (1 - part) * (core::kCurveHeight - 2 * kStripPad); }
+
+TimelinePanel::JoinSpot TimelinePanel::joinAt(const QPointF &p) const {
+    if (p.y() < kRuler || m_tool != Tool::Cursor) return {};
+    const int row = core::laneAt(m_lanes, int(p.y()) - kRuler + m_scroll);
+    const core::TimeView v = shown();
+    for (const auto &j : m_joins) {
+        if (j.row != row) continue;
+        const double a = v.x(j.from), b = v.x(j.to), middle = v.x(j.edge), x0 = std::min(a, middle - kIcon / 2), x1 = std::max(b, middle + kIcon / 2);
+        if (p.x() < x0 - 2 || p.x() > x1 + 2) continue;
+        const bool free = !m_rows->rows[std::size_t(row)]->track->locked;
+        return {j.left, !free ? 0 : p.x() < x0 + 5 ? -1 : p.x() > x1 - 5 ? 1 : 0};
+    }
+    return {};
+}
+
+// Стык двух видео без перехода; на нём можно поставить
+TimelinePanel::Seam TimelinePanel::seamAt(double x, int row, double reach_) const {
+    if (row < 0) return {};
+    const core::TrackRow &r = *m_rows->rows[std::size_t(row)];
+    if (r.track->type != int(core::TrackType::Video) || r.track->locked) return {};
+    const core::TimeView v = shown();
+    Seam best;
+    double near_ = reach_;
+    for (std::size_t i = r.from(flicks(x - reach_)); i + 1 < r.bars.size() && r.bars[i].start <= flicks(x + reach_); ++i) {
+        const core::Bar &a = r.bars[i], &b = r.bars[i + 1];
+        const double d = std::abs(v.x(secs(a.end)) - x);
+        if (a.end != b.start || d > near_) continue;
+        const auto &left = static_cast<const core::Clip &>(*a.what);
+        if (!core::joinLimit(m_project, left, static_cast<const core::Clip &>(*b.what))) continue;
+        near_ = d;
+        best = {a.id, row, secs(a.end), bool(core::joinSpan(m_project, left))};
+    }
+    return best;
+}
+
+// ---------------------------------------------------------------- рисование
+
+std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Project &p, const core::Rows &rows) const {
+    std::vector<engine::TimelineScene::Join> r;
+    const core::Grid g(p);
+    for (int i = 0; i < int(rows.rows.size()); ++i) {
+        if (rows.rows[std::size_t(i)]->track->type != int(core::TrackType::Video)) continue;
+        for (const core::Bar &b : rows.rows[std::size_t(i)]->bars) {
+            const auto &c = static_cast<const core::Clip &>(*b.what);
+            if (!c.joinTo) continue;
+            const core::JoinSpan s = core::joinSpan(p, c);
+            if (!s) continue;
+            const core::JoinStill z = core::joinStill(p, c, s);
+            r.push_back({c.id, i, secs(g.time(s.from)), secs(g.time(s.from + s.count)), secs(b.end), secs(z.left), secs(z.right), false});
+        }
+    }
+    return r;
+}
+
+void TimelinePanel::keyScene(engine::TimelineScene &s) const {
+    s.key = {m_key.clip, m_key.clip ? m_key.at : -1};
+    s.joins = m_joins;
+    for (auto &j : s.joins) j.picked = m_join && j.left == m_join;
+    s.plusRow = m_seam.left ? m_seam.row : -1;
+    s.plus = m_seam.at;
+    s.plusHot = m_plusHot;
+    s.curve = {};
+    if (m_curveRow < 0) return;
+    const core::Project &p = m_livePiece ? *m_livePiece : m_project;
+    const auto c = p.get<core::Clip>(m_curve.clip);
+    if (!c) return;
+    const core::CurveStrip z = core::curveStrip(*c, m_curve.row, m_range);
+    s.curve.row = m_curveRow;
+    s.curve.height = core::kCurveHeight;
+    s.curve.pad = kStripPad;
+    for (std::size_t i = 0; i < z.lines.size(); ++i) {
+        // У «Места» две линии: вбок — голубая, вниз — зелёная. До первого ключа и после последнего — ровно
+        engine::TimelineScene::Curve::Line l;
+        l.color = z.lines.size() == 1 ? 0x4d94ff : i == 0 ? 0x5cc8ff : 0x3ecf8e;
+        for (const auto &q : z.lines[i].points) l.points.push_back({secs(c->start + q.first), float(q.second)});
+        s.curve.lines.push_back(std::move(l));
+    }
+    for (const core::CurveDot &d : z.dots) s.curve.dots.push_back({secs(c->start + d.at), float(d.y), m_key.clip == m_curve.clip && m_key.at == d.at});
+}
+
+void TimelinePanel::openCurve(const core::Id &clip, const std::string &row) {
+    if (m_curve.clip == clip && m_curve.row == row) return closeCurve();   // второй щелчок закрывает
+    m_curve = {clip, row};
+    settle();
+    m_heads->set(m_rows, m_lanes, m_scroll);
+    push();
+}
+void TimelinePanel::closeCurve() {
+    if (!m_curve.clip) return;
+    m_curve = {};
+    m_range.reset();
+    settle();
+    m_heads->set(m_rows, m_lanes, m_scroll);
+    push();
+}
+
+// После любой правки: чего больше нет, то и не выбрано
+void TimelinePanel::keysChanged() {
+    m_livePiece.reset();
+    m_range.reset();
+    if (m_grab == Grab::Key || m_grab == Grab::Dot || m_grab == Grab::Join || m_grab == Grab::Plus) { m_grab = Grab::None; m_live = {}; }
+    if (m_key.clip) {
+        const auto c = m_project.get<core::Clip>(m_key.clip);
+        const auto all = c ? core::keyFrames(m_project, *c) : std::vector<std::int64_t>{};
+        if (std::find(all.begin(), all.end(), m_key.at) == all.end()) m_key = {};
+    }
+    if (m_curve.clip) if (const auto c = m_project.get<core::Clip>(m_curve.clip); !c || !c->keys.find(m_curve.row)) m_curve = {};
+    m_seam = {};
+    m_joins = joinsOf(m_project, *m_rows);
+    if (m_join && std::none_of(m_joins.begin(), m_joins.end(), [&](const auto &j) { return j.left == m_join; })) m_join = {};
+}
+
+// ---------------------------------------------------------------- мышь
+
+bool TimelinePanel::pressKeys(QMouseEvent *e) {
+    const QPointF p = e->position();
+    if (m_tool != Tool::Cursor || (m_held & Qt::AltModifier)) return false;
+    const bool twice = e->type() == QEvent::MouseButtonDblClick;
+    if (const int dot = curveAt(p); dot >= -1) {           // полоска кривой: клипов в ней нет
+        m_join = {};
+        if (dot < 0) { m_key = {}; m_grab = Grab::None; push(); return true; }
+        const auto c = m_project.get<core::Clip>(m_curve.clip);
+        const core::CurveStrip s = core::curveStrip(*c, m_curve.row);
+        m_key = {m_curve.clip, s.dots[std::size_t(dot)].at};
+        m_line = s.dots[std::size_t(dot)].line;
+        m_range = {s.low, s.high};
+        m_grab = m_project.get<core::Track>(c->track)->locked ? Grab::None : Grab::Dot;
+        m_magnet = core::Magnet(m_project, {m_curve.clip}, m_cursor);
+        push();
+        return true;
+    }
+    if (const KeySpot k = keyAt(p); k.clip) {
+        if (!m_picked.contains(k.clip)) setPicked(unit(k.clip));
+        m_key = k;
+        m_join = {};
+        m_grab = Grab::Key;
+        m_magnet = core::Magnet(m_project, {k.clip}, m_cursor);
+        push();
+        return true;
+    }
+    if (const JoinSpot j = joinAt(p); j.left) {
+        setPicked({});
+        m_key = {};
+        m_join = j.left;
+        push();
+        m_grab = j.edge ? Grab::Join : Grab::None;
+        m_joinEdge = j.edge;
+        if (twice) { m_grab = Grab::None; joinMenu(j.left, m_view->mapToGlobal(p).toPoint()); }
+        return true;
+    }
+    if (m_plusHot && m_seam.left) { m_grab = Grab::Plus; return true; }
+    if (m_key.clip || m_join) { m_key = {}; m_join = {}; push(); }
+    return false;
+}
+
+// Показать, как будет: на таймлайне и в просмотре
+void TimelinePanel::showPiece(core::Project p, std::optional<std::int64_t> at) {
+    m_live.rows = std::make_shared<const core::Rows>(core::rowsOf(p, m_project, *m_rows));
+    m_live.picked = m_picked;
+    m_live.caught = m_caught;
+    m_joins = joinsOf(p, *m_live.rows);
+    m_livePiece = std::make_unique<core::Project>(std::move(p));
+    m_player->showLive(*m_livePiece, at);
+    push();
+}
+
+bool TimelinePanel::pullKeys(const QPointF &p, Qt::KeyboardModifiers m, bool pulled) {
+    if (m_grab == Grab::Plus) return true;
+    if (m_grab != Grab::Key && m_grab != Grab::Dot && m_grab != Grab::Join) return false;
+    if (!pulled && !m_livePiece) return true;
+    if (!m_livePiece && refuse && refuse()) { m_grab = Grab::None; return true; }
+    const std::int64_t by = flicks(p.x()) - m_from;
+    core::Project q = m_project;
+    if (m_grab == Grab::Join) {
+        const auto c = m_project.get<core::Clip>(m_join);
+        core::setJoin(q, m_join, core::JoinType(c->joinType), c->joinLength + 2 * by * m_joinEdge);    // стоит посередине стыка: край тянет за собой другой
+        if (const auto n = q.get<core::Clip>(m_join)) m_tip.text = tx("join.tip").arg(QLocale(QLocale::Russian).toString(secs(n->joinLength), 'f', 2)).toStdString();
+        m_tip.x = p.x();
+        m_tip.y = p.y();
+        showPiece(std::move(q), {});
+        return true;
+    }
+    const auto c = m_project.get<core::Clip>(m_key.clip);
+    // С Shift — либо время, либо значение: куда потянули сильнее
+    const QPointF d = p - m_pressed;
+    const bool strip = m_grab == Grab::Dot, one = strip && m & Qt::ShiftModifier, time = !one || std::abs(d.x()) >= std::abs(d.y()), value = strip && (!one || !time);
+    std::int64_t to = c->start + m_key.at + (time ? by : 0);
+    const auto n = time && reach() ? m_magnet.near_(to, reach()) : std::nullopt;
+    if (n) to = *n;
+    const std::int64_t place = core::keyPlace(m_project, *c, to - c->start);
+    m_caught = n && c->start + place == core::Grid(m_project).snap(*n) ? secs(*n) : -1;
+    if (!strip) core::shiftKeys(q, m_key.clip, m_key.at, place);
+    else {
+        const core::Row &row = *c->keys.find(m_curve.row);
+        core::Value v = row.keys[std::size_t(std::max(0, core::keyAt(row, m_key.at, core::Grid(m_project).time(1) / 2)))].value;
+        if (value && std::size_t(m_line) < v.n.size() && row.blend == core::Blend::Number) v.n[std::size_t(m_line)] -= d.y() / (core::kCurveHeight - 2 * kStripPad) * (m_range->second - m_range->first);
+        core::placeKey(q, m_key.clip, m_curve.row, m_key.at, place, v);
+    }
+    m_keyNow = place;
+    showPiece(std::move(q), c->start + place);
+    return true;
+}
+
+bool TimelinePanel::dropKeys(Grab was) {
+    if (was == Grab::Plus) {
+        if (!m_seam.left || (refuse && refuse())) return true;
+        core::Project q = m_project;
+        const core::Id left = m_seam.left;
+        if (core::setJoin(q, left, core::JoinType::Dissolve)) { edit(std::move(q), "step.join"); m_join = left; push(); }
+        return true;
+    }
+    if (was != Grab::Key && was != Grab::Dot && was != Grab::Join) return false;
+    auto q = std::exchange(m_livePiece, {});
+    const KeySpot moved{m_key.clip, m_keyNow};
+    m_range.reset();
+    m_caught = -1;
+    if (!q) return true;                                   // просто щёлкнули
+    restore();
+    m_joins = joinsOf(m_project, *m_rows);
+    m_quiet = true;
+    if (was == Grab::Join) edit(std::move(*q), "step.join.length");
+    else {
+        const auto c = m_project.get<core::Clip>(m_key.clip);
+        const QString title = was == Grab::Dot ? tx("step.key.named").arg(keyName(*c, m_curve.row)) : tx("step.key.move");
+        if (onEdit) onEdit(std::move(*q), title, {});
+        m_key = moved;
+    }
+    m_player->showLive(m_project, m_player->cursor());
+    push();
+    return true;
+}
+
+bool TimelinePanel::cancelKeys() {
+    if (m_grab != Grab::Key && m_grab != Grab::Dot && m_grab != Grab::Join && m_grab != Grab::Plus) return false;
+    m_grab = Grab::None;
+    m_caught = -1;
+    const bool pulled = bool(std::exchange(m_livePiece, {}));
+    m_range.reset();
+    restore();
+    m_joins = joinsOf(m_project, *m_rows);
+    if (pulled) m_player->showLive(m_project, m_player->cursor());
+    push();
+    return true;
+}
+
+// Правда — мышь над чем-то из этого, остальному указатель не нужен
+bool TimelinePanel::hoverKeys(const QPointF &p) {
+    const Seam was = m_seam;
+    const bool hot = m_plusHot;
+    m_seam = {};
+    m_plusHot = false;
+    bool mine = false;
+    if (m_tool == Tool::Cursor && p.y() >= kRuler) {
+        const int dot = curveAt(p);
+        const JoinSpot j = dot == -2 ? joinAt(p) : JoinSpot{};
+        if (dot >= -1) { m_view->setCursor(dot >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor); mine = true; }
+        else if (keyAt(p).clip) { m_view->setCursor(Qt::PointingHandCursor); mine = true; }
+        else if (j.left) {
+            m_view->setCursor(j.edge ? Qt::SizeHorCursor : Qt::PointingHandCursor);
+            for (const auto &z : m_joins) if (z.left == j.left) {
+                const auto c = m_project.get<core::Clip>(z.left);
+                QString tip = joinName(core::JoinType(c->joinType));
+                if (const double still = std::max(z.stillLeft, z.stillRight); still > 0) tip += u'\n' + tx("join.still").arg(QLocale(QLocale::Russian).toString(still, 'f', 2));
+                if (m_view->toolTip() != tip) m_view->setToolTip(tip);
+            }
+            mine = true;
+        } else {
+            const int row = core::laneAt(m_lanes, int(p.y()) - kRuler + m_scroll);
+            const Seam s = seamAt(p.x(), row, kNearJoin);
+            if (s.left && !s.taken) {
+                m_seam = s;
+                const core::Lane &l = m_lanes[std::size_t(row)];
+                m_plusHot = std::hypot(p.x() - shown().x(s.at), p.y() - (kRuler + l.y - m_scroll + l.h / 2.)) <= kPlus;
+                if (m_plusHot) { m_view->setCursor(Qt::PointingHandCursor); if (m_view->toolTip() != tx("join.add")) m_view->setToolTip(tx("join.add")); mine = true; }
+            }
+        }
+    }
+    if (!(was.left == m_seam.left) || hot != m_plusHot) push();
+    if (mine) { m_hover = {}; m_bright = false; }
+    return mine;
+}
+
+// ---------------------------------------------------------------- меню
+
+bool TimelinePanel::eraseKeys() {
+    if (!m_key.clip && !m_join) return false;
+    if (refuse && refuse()) return true;
+    core::Project q = m_project;
+    if (m_join) { core::dropJoin(q, m_join); m_join = {}; edit(std::move(q), "step.join.drop"); }
+    else if (const KeySpot k = std::exchange(m_key, {}); k.clip) { core::dropKeysAt(q, k.clip, k.at); edit(std::move(q), "step.key.drop"); }
+    return true;
+}
+
+// Правая кнопка: ключ на клипе — у всех его настроек, в полоске — только у этой. Пусто — здесь ключа нет
+QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
+    KeySpot k;
+    std::string only;
+    if (const int dot = curveAt(p); dot >= 0) {
+        only = m_curve.row;
+        k = {m_curve.clip, core::curveStrip(*m_project.get<core::Clip>(m_curve.clip), only).dots[std::size_t(dot)].at};
+    } else k = keyAt(p);
+    QList<MenuItem> l;
+    if (!k.clip) return l;
+    m_key = k;
+    m_join = {};
+    push();
+    const auto c = m_project.get<core::Clip>(k.clip);
+    const core::EaseNow now = core::easeAt(m_project, *c, k.at, only);
+    const auto put = [this, k, only](core::Ease e, const core::Curve &curve, bool every) {
+        if (refuse && refuse()) return;
+        core::Project q = m_project;
+        core::setEase(q, k.clip, k.at, e, curve, every, only);
+        edit(std::move(q), "step.ease");
+        m_key = k;
+        push();
+    };
+    MenuItem head;
+    head.text = tx("ease.title");
+    head.enabled = false;
+    l << head;
+    const char *const names[] = {"ease.linear", "ease.smooth", "ease.in", "ease.out", "ease.hold", "ease.custom"};
+    for (int i = 0; i < 6; ++i) {
+        const auto e = core::Ease(i);
+        MenuItem m;
+        m.text = tx(names[i]);
+        m.checked = now.ease == e;
+        m.picture = [e](QPainter &q, const QRectF &r, const QColor &color) { drawEase(q, r, e, color); };
+        if (e != core::Ease::Custom) m.run = [put, e] { put(e, core::Curve{.25, .25, .75, .75}, false); };
+        else m.run = [this, k, only, put, now] {
+            if (refuse && refuse()) return;
+            auto *w = new CurveWindow(window(), now.ease == core::Ease::Custom ? now.curve : core::Curve{.5, 0, .5, 1});
+            m_curveWindow = w;
+            const auto live = [this, k, only](const core::Curve &z) { core::Project q = m_project; core::setEase(q, k.clip, k.at, core::Ease::Custom, z, false, only); showPiece(std::move(q), m_player->cursor()); };
+            w->onLive = live;
+            w->onCancel = [this] { m_livePiece.reset(); restore(); m_player->showLive(m_project, m_player->cursor()); };
+            w->onDone = [this, put](const core::Curve &z) { m_livePiece.reset(); restore(); put(core::Ease::Custom, z, false); };
+            w->open();
+        };
+        l << m;
+    }
+    l << MenuItem::separator();
+    MenuItem every, drop;
+    every.text = tx("ease.every");
+    every.enabled = now.ease.has_value();
+    if (now.ease) every.run = [put, now] { put(*now.ease, now.curve, true); };
+    drop.text = tx("step.key.drop");
+    drop.right = QStringLiteral("Delete");
+    drop.run = [this, k, only] {
+        if (only.empty()) { m_key = k; eraseKeys(); return; }
+        if (refuse && refuse()) return;
+        core::Project q = m_project;
+        core::Clip n = *q.get<core::Clip>(k.clip);
+        core::Value base = core::clipValue(n, only);
+        core::dropKey(n.keys, only, base, {k.at, core::Grid(q).time(1) / 2});
+        core::setClipValue(n, only, base);
+        q.put(n);
+        edit(std::move(q), "step.key.drop");
+    };
+    l << every << drop;
+    return l;
+}
+
+void TimelinePanel::joinMenu(const core::Id &left, const QPoint &at) {
+    const auto c = m_project.get<core::Clip>(left);
+    const core::JoinSpan s = c ? core::joinSpan(m_project, *c) : core::JoinSpan{};
+    if (!s || (refuse && refuse())) return;
+    auto *w = new JoinPopup(core::JoinType(c->joinType), secs(c->joinLength), secs(core::joinLimit(m_project, *c, *s.right)), window());
+    const auto change = [this, left](const char *title, const std::function<void(core::Project &, const core::Clip &)> &f) {
+        const auto now = m_project.get<core::Clip>(left);
+        if (!now) return;
+        core::Project q = m_project;
+        f(q, *now);
+        edit(std::move(q), title);
+        m_join = q.get<core::Clip>(left) ? left : core::Id{};
+        push();
+    };
+    w->onType = [change, left](core::JoinType t) { change("step.join", [&](core::Project &q, const core::Clip &k) { core::setJoin(q, left, t, k.joinLength); }); };
+    w->onLength = [change, left](double v) { change("step.join.length", [&](core::Project &q, const core::Clip &k) { core::setJoin(q, left, core::JoinType(k.joinType), std::int64_t(std::llround(v * double(core::kFlicks)))); }); };
+    w->onDrop = [this, left] { m_join = left; m_key = {}; eraseKeys(); };
+    m_joinPopup = w;
+    w->popupAt(at);
+}
+
+// «Переход ▸» в меню видео: у ближнего стыка этого клипа
+MenuItem TimelinePanel::joinItem(const core::Id &clip, std::int64_t at) {
+    MenuItem m;
+    m.text = tx("clip.join");
+    const auto c = m_project.get<core::Clip>(clip);
+    core::Id left;
+    if (c) {
+        const auto right = core::nextTo(m_project, *c);
+        std::shared_ptr<const core::Clip> before;
+        m_project.each<core::Clip>([&](const core::Clip &o) { if (o.track == c->track && o.start + o.length == c->start && !(o.id == c->id)) before = m_project.get<core::Clip>(o.id); });
+        const bool a = before && core::joinLimit(m_project, *before, *c), b = right && core::joinLimit(m_project, *c, *right);
+        if (a && (!b || at - c->start < c->start + c->length - at)) left = before->id;
+        else if (b) left = c->id;
+    }
+    m.enabled = bool(left);
+    if (!left) { m.hint = tx("join.none"); return m; }
+    const auto l = m_project.get<core::Clip>(left);
+    const bool there = bool(core::joinSpan(m_project, *l));
+    m.sub = [this, left, there, type = l->joinType, length = l->joinLength] {
+        QList<MenuItem> all;
+        for (int i = 0; i < 4; ++i) {
+            MenuItem k;
+            k.text = joinName(core::JoinType(i));
+            k.checked = there && type == i;
+            k.picture = [i](QPainter &q, const QRectF &r, const QColor &) { drawJoin(q, QRectF(r.x() - 5, r.y(), 28, 18), core::JoinType(i)); };
+            k.run = [this, left, i, there, length] { if (refuse && refuse()) return; core::Project q = m_project; if (core::setJoin(q, left, core::JoinType(i), there ? length : core::kFlicks / 2)) edit(std::move(q), "step.join"); };
+            all << k;
+        }
+        return all;
+    };
+    return m;
+}

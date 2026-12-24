@@ -34,6 +34,22 @@ JoinSpan joinSpan(const Project &p, const Clip &left) {
     return {g.nearest(right->start) - n / 2, n, std::move(right)};
 }
 
+JoinStill joinStill(const Project &p, const Clip &left, const JoinSpan &s) {
+    if (!s) return {};
+    const Grid g(p);
+    const std::int64_t edge = s.right->start, before = edge - g.time(s.from), after = g.time(s.from + s.count) - edge;
+    // Запас файла за краем: у левого — после конца, у правого — до начала; у идущего назад наоборот
+    const auto spare = [&](const Clip &c, bool end) {
+        const auto m = p.get<Media>(c.media);
+        if (!m || m->type != int(MediaType::Video) || m->duration <= 0) return INT64_MAX;      // картинка стоит всегда
+        const std::int64_t file = end != c.reversed ? m->duration - pieceEnd(c) : c.in;
+        return std::int64_t(double(std::max<std::int64_t>(0, file)) * double(c.speedDen) / double(c.speedNum));
+    };
+    const std::int64_t frame = g.time(1) / 2;              // доли кадра не видно
+    const std::int64_t a = after - spare(left, true), b = before - spare(*s.right, false);
+    return {a > frame ? a : 0, b > frame ? b : 0};
+}
+
 bool setJoin(Project &p, const Id &left, JoinType type, std::int64_t length) {
     const auto c = p.get<Clip>(left);
     const auto t = c ? p.get<Track>(c->track) : nullptr;

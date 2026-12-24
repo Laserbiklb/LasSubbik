@@ -101,6 +101,59 @@ void shiftKeys(Project &p, const Id &clip, std::int64_t from, std::int64_t to) {
     p.put(std::move(c));
 }
 
+void placeKey(Project &p, const Id &clip, const std::string &name, std::int64_t from, std::int64_t to, const Value &v) {
+    const auto was = p.get<Clip>(clip);
+    const Row *r = was ? was->keys.find(name) : nullptr;
+    const int i = r ? keyAt(*r, from, half(p)) : -1;
+    if (i < 0) return;
+    Clip c = *was;
+    Row row = *r;
+    AnimKey k = row.keys[std::size_t(i)];
+    row.keys.erase(row.keys.begin() + i);
+    k.at = keyPlace(p, c, to);
+    k.value = v;
+    const Limits l = clipLimits(c, name);
+    for (double &x : k.value.n) x = std::clamp(x, l.min, l.max);
+    if (const int j = keyAt(row, k.at, half(p)); j >= 0) row.keys.erase(row.keys.begin() + j);
+    row.keys.insert(std::upper_bound(row.keys.begin(), row.keys.end(), k.at, [](std::int64_t t, const AnimKey &x) { return t < x.at; }), k);
+    c.keys.set(name, std::move(row));
+    p.put(std::move(c));
+}
+
+CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) {
+    CurveStrip r;
+    const Row *row = c.keys.find(name);
+    if (!row || row->keys.empty()) return r;
+    const auto &keys = row->keys;
+    const std::size_t count = row->blend == Blend::Number ? keys.front().value.n.size() : 0;
+    if (!count) { for (const AnimKey &k : keys) r.dots.push_back({k.at, 0, .5}); return r; }
+    r.lines.resize(count);
+    const auto put = [&](std::int64_t at, const Value &v) { for (std::size_t n = 0; n < count && n < v.n.size(); ++n) r.lines[n].points.push_back({at, v.n[n]}); };
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        put(keys[i].at, keys[i].value);
+        if (i + 1 == keys.size()) break;
+        const std::int64_t a = keys[i].at, b = keys[i + 1].at;
+        if (keys[i].ease == Ease::Hold) { put(b - 1, keys[i].value); continue; }
+        const int steps = keys[i].ease == Ease::Linear ? 1 : 32;
+        for (int k = 1; k < steps; ++k) { const std::int64_t t = a + (b - a) * k / steps; put(t, valueAt(*row, t)); }
+    }
+    double low = 1e300, high = -1e300;
+    for (const CurveLine &l : r.lines) for (const auto &p : l.points) { low = std::min(low, p.second); high = std::max(high, p.second); }
+    if (range) { low = range->first; high = range->second; }
+    else if (high - low < 1e-9) {                          // всё одинаково — посередине; размах — чтобы ключ было куда тянуть
+        const Limits l = clipLimits(c, name);
+        const double by = l.max - l.min < 1e6 ? (l.max - l.min) / 20 : 1;
+        low -= by;
+        high += by;
+    } else { const double by = (high - low) * .1; low -= by; high += by; }
+    r.low = low;
+    r.high = high;
+    const auto y = [&](double v) { return std::clamp((v - low) / (high - low), 0., 1.); };
+    for (CurveLine &l : r.lines) for (auto &p : l.points) p.second = y(p.second);
+    for (const AnimKey &k : keys) for (std::size_t n = 0; n < count && n < k.value.n.size(); ++n) r.dots.push_back({k.at, int(n), y(k.value.n[n])});
+    return r;
+}
+
 EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::string &name) {
     EaseNow r;
     bool first = true;

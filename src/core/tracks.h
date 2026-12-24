@@ -39,11 +39,13 @@ Rows rowsOf(const Project &p);
 Rows rowsOf(const Project &p, const Project &was, const Rows &before);
 
 // Место дорожки по высоте, точки от верха первой. Нерастянутые делят свободное место поровну
-struct Lane { int y = 0, h = 0; };
+struct Lane { int y = 0, h = 0, below = 0; };              // below — полоска кривой под дорожкой
 inline constexpr int kLaneLow = 22, kLaneHigh = 54, kLaneMin = 16, kLaneMax = 240;
 std::vector<Lane> lanes(const Rows &r, int height);
+inline constexpr int kCurveHeight = 40;
+void openCurve(std::vector<Lane> &l, int row);     // раздвинуть под этой дорожкой место для полоски
 int lanesHeight(const std::vector<Lane> &l);
-int laneAt(const std::vector<Lane> &l, int y);     // −1 — ниже последней
+int laneAt(const std::vector<Lane> &l, int y);     // −1 — ниже последней или на полоске кривой
 
 // Что видно по времени: секунда у левого края и точек в секунде
 struct TimeView {

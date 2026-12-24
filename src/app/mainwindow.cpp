@@ -398,7 +398,7 @@ void MainWindow::makeCommands() {
     c.add("copy", tx("menu.copy"), {"Ctrl+C"}, [this] { m_timeline->copyMarked(); }).enabled = marked;
     c.add("paste", tx("menu.paste"), {"Ctrl+V"}, [this] { m_timeline->paste(m_player->playing() ? m_player->place() : m_player->cursor()); }).enabled = [this] { return m_editing && m_timeline->canPaste(); };
     c.add("duplicate", tx("menu.duplicate"), {}, [this] { m_timeline->duplicateMarked(); }).enabled = marked;
-    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = [this, marked] { return marked() || (m_editing && m_timeline->marker()); };
+    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = [this, marked] { return marked() || (m_editing && (m_timeline->marker() || m_timeline->key().clip || m_timeline->join())); };
     c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("compound", tx("menu.compound"), {"Alt+G"});

@@ -41,6 +41,7 @@ struct MenuItem {
     int subWidth = 0;                      // его наименьшая ширина
     QString hint;                          // почему пункт серый
     bool line = false;                     // разделитель
+    std::function<void(QPainter &, const QRectF &, const QColor &)> picture;   // значок перед словами, 18×18
     static MenuItem separator() { MenuItem m; m.line = true; return m; }
 };
 

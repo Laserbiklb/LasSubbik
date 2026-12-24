@@ -1227,5 +1227,29 @@
 <message id="vfx.take.failed"><source></source><translation>Цвет взять не вышло</translation></message>
 <message id="key.there"><source></source><translation>Ключ здесь уже стоит</translation></message>
 <message id="key.there.text"><source></source><translation>Перейдите на другой кадр и поставьте следующий.</translation></message>
+<message id="ease.title"><source></source><translation>Как меняется до следующего ключа</translation></message>
+<message id="ease.custom"><source></source><translation>Своя кривая…</translation></message>
+<message id="ease.every"><source></source><translation>Так же у всех ключей</translation></message>
+<message id="step.ease"><source></source><translation>Плавность ключа</translation></message>
+<message id="step.key.move"><source></source><translation>Перенос ключа</translation></message>
+<message id="step.key.named"><source></source><translation>Ключ: %1</translation></message>
+<message id="curve.title"><source></source><translation>Своя кривая</translation></message>
+<message id="curve.note"><source></source><translation>Тяните жёлтые точки. Результат сразу виден на видео.</translation></message>
+<message id="curve.done"><source></source><translation>Готово</translation></message>
+<message id="curve.spring"><source></source><translation>Пружинка</translation></message>
+<message id="join.title"><source></source><translation>Переход</translation></message>
+<message id="join.dissolve"><source></source><translation>Растворение</translation></message>
+<message id="join.black"><source></source><translation>Через чёрный</translation></message>
+<message id="join.slide"><source></source><translation>Сдвиг</translation></message>
+<message id="join.wipe"><source></source><translation>Шторка</translation></message>
+<message id="join.length"><source></source><translation>Длится, с</translation></message>
+<message id="join.drop"><source></source><translation>Убрать переход</translation></message>
+<message id="join.add"><source></source><translation>Добавить переход</translation></message>
+<message id="join.none"><source></source><translation>Нужны два видео встык, каждое не короче 0,2 с</translation></message>
+<message id="join.tip"><source></source><translation>%1 с</translation></message>
+<message id="join.still"><source></source><translation>Здесь %1 с стоит крайний кадр: в файле больше нет кадров. Обрежьте край видео, чтобы было плавно.</translation></message>
+<message id="step.join"><source></source><translation>Переход</translation></message>
+<message id="step.join.length"><source></source><translation>Длина перехода</translation></message>
+<message id="step.join.drop"><source></source><translation>Убрать переход</translation></message>
 </context>
 </TS>

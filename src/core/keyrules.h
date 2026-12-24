@@ -23,6 +23,16 @@ std::vector<std::int64_t> keyFrames(const Project &p, const Clip &c);      // г
 std::int64_t keyPlace(const Project &p, const Clip &c, std::int64_t at);   // ближайшее возможное место
 void shiftKeys(Project &p, const Id &clip, std::int64_t from, std::int64_t to);
 
+// Ключ одной настройки: в полоске кривой его тянут и по времени, и по значению
+void placeKey(Project &p, const Id &clip, const std::string &name, std::int64_t from, std::int64_t to, const Value &v);
+
+// Полоска кривой: линии по числам настройки и её ключи. Время — от начала клипа, y — доля от нижнего предела до верхнего
+struct CurveLine { std::vector<std::pair<std::int64_t, double>> points; };
+struct CurveDot { std::int64_t at = 0; int line = 0; double y = .5; };
+struct CurveStrip { std::vector<CurveLine> lines; std::vector<CurveDot> dots; double low = 0, high = 1; };   // у цвета линии нет, ромбики посередине
+// Пока ключ тянут, пределы прежние: range
+CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range = {});
+
 // Плавность до следующего ключа. name пусто — у всех настроек с ключом на этом кадре
 struct EaseNow { std::optional<Ease> ease; Curve curve{.25, .25, .75, .75}; };                 // пусто — разные
 EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::string &name = {});
