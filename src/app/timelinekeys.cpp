@@ -421,7 +421,7 @@ void TimelinePanel::joinMenu(const core::Id &left, const QPoint &at) {
         core::Project q = m_project;
         f(q, *now);
         edit(std::move(q), title);
-        m_join = q.get<core::Clip>(left) ? left : core::Id{};
+        m_join = m_project.get<core::Clip>(left) ? left : core::Id{};       // остаётся выбранным: Delete уберёт его
         push();
     };
     w->onType = [change, left](core::JoinType t) { change("step.join", [&](core::Project &q, const core::Clip &k) { core::setJoin(q, left, t, k.joinLength); }); };
