@@ -88,7 +88,7 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     m_edits->want(p);
     m_speech->want(p);
     if (m_playing && empty() && !m_recording) stop();
-    if (!m_playing) place(m_cursor);
+    if (!m_playing) place(m_cursor, false, true);
     if (other || resized) { updateScene(); emit zoomChanged(); }
     m_view->refresh();
     emit moved();
@@ -104,8 +104,8 @@ void Player::bad(const core::Id &media, bool missing) {
 
 std::int64_t Player::place() const { return m_playing ? std::clamp<std::int64_t>(m_transport->now(), 0, m_recording ? INT64_MAX : m_end) : m_cursor; }
 
-void Player::place(std::int64_t t, bool moving) {
-    m_cursor = std::clamp<std::int64_t>(m_grid.snap(t), 0, m_end);
+void Player::place(std::int64_t t, bool moving, bool exact) {
+    m_cursor = std::clamp<std::int64_t>(exact ? t : m_grid.snap(t), 0, m_end);
     m_stage->show(m_cursor, moving);
     m_view->refresh();
     emit moved();
@@ -123,10 +123,17 @@ bool Player::grabCursor() {
     return true;
 }
 
-void Player::dragCursor(std::int64_t to) {
+void Player::showLive(const core::Project &p, std::optional<std::int64_t> at) {
+    setProject(p, m_id);
+    if (m_playing || !at) return;
+    m_stage->show(std::clamp<std::int64_t>(*at, 0, std::max<std::int64_t>(0, m_end)), true);
+    m_view->refresh();
+}
+
+void Player::dragCursor(std::int64_t to, bool exact) {
     if (!m_grab) return;
     const std::int64_t was = m_cursor;
-    place(to, true);
+    place(to, true, exact);
     if (m_cursor != was) m_transport->scrub(m_cursor);
 }
 
@@ -136,7 +143,7 @@ void Player::dropCursor() {
         m_back = m_cursor;
         m_playing = true;
         start(m_cursor);
-    } else place(m_cursor);                            // точный кадр
+    } else place(m_cursor, false, true);               // точный кадр
     emit stateChanged();
 }
 
@@ -355,6 +362,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         auto *m = static_cast<QMouseEvent *>(e);
         const QPointF px = m->position() * ratio;
         if (m->button() == Qt::LeftButton && onMap(px)) { m_mapDrag = true; mapTo(px); return true; }
+        if (m->button() == Qt::LeftButton) emit pressed();
         if (m->button() == Qt::MiddleButton && m_zoom.k > 1) { m_drag = px; m_view->setCursor(Qt::ClosedHandCursor); return true; }
         break;
     }

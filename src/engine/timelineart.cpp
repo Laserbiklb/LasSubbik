@@ -99,6 +99,8 @@ TimelineArt::TimelineArt(const Tools &t) {
     g->EndFigure(D2D1_FIGURE_END_OPEN);
     check("замок", g->Close());
     check("линия", t.shapes->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &m_round));
+    const float dashes[] = {3, 2.5f};
+    check("пунктир", t.shapes->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10, D2D1_DASH_STYLE_CUSTOM), dashes, 2, &m_dash));
 }
 
 const TimelineArt::Text &TimelineArt::text(const Tools &t, const std::string &s, double px, bool bold) {
@@ -355,6 +357,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
 
     struct Label { const core::Bar *bar; float x, y, w, h, alpha; bool locked, lost; };
     std::vector<Label> labels;
+    struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
+    std::vector<Outline> outlines;
     m_quads.clear();
     m_tiles.clear();
     m_waves.clear();
@@ -391,6 +395,11 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             q.left = c.edge && end - x > 6 * k ? float(x + 3 * k - left) : 0.f;
             q.radius = float(std::min({4 * k, (end - x) / 2, (bottom - top) / 2}));
             if (end - x < 3) q.radius = 0;
+            const std::string *badge = nullptr;
+            if (s.apart) if (const auto z = s.apart->find(b.id); z != s.apart->end()) badge = &z->second;
+            const bool ghost = s.ghosts && s.ghosts->contains(b.id), chosen = s.picked && s.picked->contains(b.id);
+            if (ghost || chosen || badge) outlines.push_back({q.rect[0], q.rect[1], q.rect[2], q.rect[3], std::max(q.radius, 0.f), ghost, chosen, badge});
+            if (ghost) continue;
             // Выключенный звук — серый, а не бледный: он на своей дорожке
             const bool mute = b.off && sound;
             if (mute) { put(q.a, 0x2a2a2a, light, row.track->locked ? .7 : 1); put(q.b, 0x2a2a2a, light * .886, row.track->locked ? .7 : 1); }
@@ -455,6 +464,32 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         d->PopAxisAlignedClip();
     }
 
+    // Выделенные — белая рамка внутри края; место оригинала при копии — пунктир; разошлись со звуком — пометка справа
+    d->PushAxisAlignedClip(D2D1::RectF(0, float(ruler), float(width), float(height)), D2D1_ANTIALIAS_MODE_ALIASED);
+    for (const Outline &o : outlines) {
+        const float line = float(1.5 * k);
+        const auto box = D2D1::RoundedRect(D2D1::RectF(o.x + line / 2, o.y + line / 2, o.x + o.w - line / 2, o.y + o.h - line / 2), std::max(0.f, o.radius - line / 2), std::max(0.f, o.radius - line / 2));
+        if (o.badge && t.fonts && !o.ghost) {
+            const Text &z = text(t, *o.badge, 11.5 * k, false);
+            const float h = float(18 * k), w = z.width + float(14 * k), right = std::min(o.x + o.w, float(width)) - float(6 * k), y = std::round(o.y + (o.h - h) / 2);
+            if (right - w > std::max(o.x, 0.f) + 20 * k && o.h > 14 * k) {
+                color(0x6b2a2a);
+                d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(right - w, y, right, y + h), h / 2, h / 2), t.brush);
+                color(0xffc9c9);
+                d->DrawTextLayout(D2D1::Point2F(std::round(right - w + float(7 * k)), std::round(y + (h - z.height) / 2)), z.layout.Get(), t.brush);
+            }
+        }
+        if (o.ghost) { color(0x7f9cc4); d->DrawRoundedRectangle(box, t.brush, line, m_dash.Get()); }
+        else if (o.chosen) { color(0xffffff); d->DrawRoundedRectangle(box, t.brush, line); }
+    }
+    if (s.insert >= 0) fill(0, std::round(ruler + (s.insert - s.scroll) * k - 1 * k), width, std::max(2., std::round(2 * k)), 0x4d94ff);
+    if (s.frame.w > 0 || s.frame.h > 0) {
+        fill(s.frame.x * k, s.frame.y * k, s.frame.w * k, s.frame.h * k, 0x4d94ff, .15f);
+        color(0x4d94ff);
+        d->DrawRectangle(D2D1::RectF(float(std::round(s.frame.x * k) + .5), float(std::round(s.frame.y * k) + .5), float(std::round((s.frame.x + s.frame.w) * k) - .5), float(std::round((s.frame.y + s.frame.h) * k) - .5)), t.brush, std::max(1.f, float(k)));
+    }
+    d->PopAxisAlignedClip();
+
     // Линейка: чёрточка 1×12, подпись правее на 5 точек
     fill(0, 0, width, ruler, kPanel);
     const double one = std::max(1., std::round(k));
@@ -483,6 +518,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     };
     line(s.clock && !s.line ? s.place(at) : s.cursor, s.bright && !(s.clock && s.line) ? 0xff8080 : 0xff5a5a);
     if (s.clock && s.line) line(s.place(at), 0xf2f2f2);
+    if (s.caught >= 0) if (const double x = dot(s.caught); x > -2 && x < width) fill(x, 0, std::max(1., std::round(1.5 * k)), height, 0xffd15c);
     const HRESULT hr = d->EndDraw();
     d->SetTarget(nullptr);
     check("EndDraw", hr);

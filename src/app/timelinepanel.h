@@ -1,8 +1,12 @@
 #pragma once
 // Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка и масштаб.
 #include "timeline.h"
+#include "arrange.h"
 #include "tracks.h"
+#include <QGuiApplication>
 #include <QTimer>
+#include <map>
+#include <memory>
 #include <set>
 
 // Названия дорожек слева: имя, глаз или динамик, замок
@@ -63,6 +67,15 @@ public:
     core::TimeView aim() const { return m_aim; }
     void setView(const core::TimeView &v, int ms = 0);   // ms — за сколько доехать
     bool dragging() const { return m_grab == Grab::Cursor; }
+    bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
+    const core::Picked &picked() const { return m_picked; }
+    void setPicked(core::Picked s);
+    void pickAll() { setPicked(core::everything(m_project)); }
+    bool cancel();                             // Esc: начатое мышью отменить; ложь — нечего
+    std::function<Qt::KeyboardModifiers()> heldKeys = [] { return QGuiApplication::queryKeyboardModifiers(); };     // автотест подменяет
+    std::function<bool()> refuse;              // правда — править нельзя: идёт запись
+    std::function<void(core::Project, const QString &title)> onEdit;   // отпустили — один шаг отмены
+    std::function<void(core::Look)> onOpen;    // щёлкнули по клипу: открыть его вкладку
 
 protected:
     void resizeEvent(QResizeEvent *) override;
@@ -71,7 +84,8 @@ protected:
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
-    enum class Grab { None, Near, Click, Cursor, Lanes };   // Near — нажали у линии, но ещё не потянули
+    // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame };
     engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
@@ -86,6 +100,17 @@ private:
     void hover(const QPointF &p);
     bool nearLine(const QPointF &p) const;
     void drag(double x);
+    struct Hit { const core::Bar *bar = nullptr; int row = -1; bool left = false, right = false; };    // left, right — за край
+    Hit hitAt(const QPointF &p) const;
+    void grabLine(const QPointF &at);
+    int lanesOver() const;                     // тянут у верхнего или нижнего края: листать дорожки
+    void arrange(const QPointF &p, Qt::KeyboardModifiers m);   // мышь тянет клип, край или рамку
+    void show(const core::Arranged &a, bool copy);
+    void click(const QPointF &p, Qt::KeyboardModifiers m);
+    void restore();                            // таймлайн и просмотр — как было до правки
+    std::int64_t flicks(double x) const { return std::int64_t(std::llround(shown().at(x) * double(core::kFlicks))); }
+    std::int64_t reach() const;                // магнит: 12 точек, во времени
+    void measureApart(const core::Project &p);
     void press(QMouseEvent *e);
     void release(QMouseEvent *e);
 
@@ -101,7 +126,7 @@ private:
     core::Id m_id;
     std::shared_ptr<const core::Rows> m_rows = std::make_shared<core::Rows>();
     std::vector<core::Lane> m_lanes;
-    core::TimeView m_aim, m_from;              // куда едет вид и откуда
+    core::TimeView m_aim, m_was;               // куда едет вид и откуда
     double m_since = 0, m_lasts = 0;
     int m_scroll = 0;
     std::int64_t m_cursor = 0;
@@ -112,5 +137,20 @@ private:
     QPointF m_pressed;
     double m_offset = 0;                       // от мыши до линии; у прокрутки дорожек — до верха полоски
     double m_mouse = 0;
+    QPointF m_at;                              // где мышь сейчас
+    Qt::KeyboardModifiers m_held;
+    core::Picked m_picked, m_before;           // before — что было выделено до рамки
+    core::Id m_taken;                          // за какой клип взялись
+    bool m_left = false;                       // за левый край
+    std::int64_t m_from = 0;                   // время под мышью, когда нажали
+    double m_fromY = 0;                        // и место по высоте, с прокруткой
+    std::unique_ptr<core::Move> m_move;
+    std::unique_ptr<core::Trim> m_trim;
+    std::shared_ptr<const std::map<core::Id, std::string>> m_apart;
+    // Пока тянут, рисуется это, а не m_rows
+    struct Live { std::shared_ptr<const core::Rows> rows; core::Picked picked, ghosts; double caught = -1; int insert = -1; } m_live;
+    engine::TimelineScene::Box m_frame;
+    core::Magnet m_magnet;                     // для курсора
+    double m_caught = -1;
     QTimer m_ease, m_edge;                     // конец плавного перехода; прокрутка у края
 };

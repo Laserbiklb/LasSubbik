@@ -53,6 +53,8 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
 
+void ToolStrip::setMagnet(bool on) { m_tools[3]->setColor(QColor(on ? kAccent : kText)); m_tools[3]->update(); }
+
 void ToolStrip::setFrames(bool on) { m_frames = on; refreshTime(); }
 
 void ToolStrip::refreshTime() {

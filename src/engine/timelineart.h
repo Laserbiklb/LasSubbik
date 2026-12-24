@@ -31,6 +31,12 @@ struct TimelineScene {
     int scroll = 0;                // на сколько дорожки прокручены вниз
     core::Id hover;                // клип под мышью
     std::shared_ptr<const std::set<core::Id>> lost;    // файлы, которых нет
+    std::shared_ptr<const std::set<core::Id>> picked;  // выделены
+    std::shared_ptr<const std::set<core::Id>> ghosts;  // копируются: на месте оригинала — пунктир
+    std::shared_ptr<const std::map<core::Id, std::string>> apart;     // видео разошлось со звуком: «+3 кадра»
+    double caught = -1;            // за что зацепился магнит, секунда; меньше нуля — ни за что
+    int insert = -1;               // где встанет новая дорожка: точки от верха первой; меньше нуля — нигде
+    struct Box { double x = 0, y = 0, w = 0, h = 0; } frame;     // рамка выделения, точки от угла таймлайна; пустая — нет
     std::string lostText;          // «: нет файла»
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них
     // Воспроизведение: секунда, которую слышно сейчас, и скорость. Пусто — стоит
@@ -108,7 +114,7 @@ private:
     Com<ID3D11BlendState> m_blend;
     Com<ID3D11RasterizerState> m_raster;
     Com<ID2D1PathGeometry> m_lock;
-    Com<ID2D1StrokeStyle> m_round;
+    Com<ID2D1StrokeStyle> m_round, m_dash;
     int m_drawn = 0;
 };
 

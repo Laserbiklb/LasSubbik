@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -88,6 +88,11 @@ add_executable(tracks_tests tests/tracks_tests.cpp)
 target_link_libraries(tracks_tests PRIVATE las_core)
 las_options(tracks_tests)
 add_test(NAME tracks COMMAND tracks_tests)
+# Перенос, копия и подрезка мышью, магнит
+add_executable(arrange_tests tests/arrange_tests.cpp)
+target_link_libraries(arrange_tests PRIVATE las_core)
+las_options(arrange_tests)
+add_test(NAME arrange COMMAND arrange_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)

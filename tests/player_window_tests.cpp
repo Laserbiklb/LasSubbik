@@ -622,6 +622,171 @@ static void tracks(MainWindow &w, Settings &s) {
     still();
 }
 
+// Выделение, перенос, копия, подрезка, магнит — мышью, как человек
+static void arranging(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto second = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    const auto &now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    core::Project q = now();
+    core::Id film, v1, a1;
+    q.each<core::Media>([&](const core::Media &m) { if (m.type == 0) film = m.id; });
+    q.each<core::Track>([&](const core::Track &x) { if (x.main) (x.type == 0 ? v1 : a1) = x.id; });
+    std::vector<core::Id> old, spare;
+    q.each<core::Clip>([&](const core::Clip &c) { old.push_back(c.id); });
+    q.each<core::Track>([&](const core::Track &x) { if (!x.main) spare.push_back(x.id); });
+    for (const core::Id &id : old) q.erase<core::Clip>(id);
+    for (const core::Id &id : spare) q.erase<core::Track>(id);
+    const core::Id v2 = core::addTrack(q, core::TrackType::Video, "Видео", false);
+    const auto put = [&](int n, const core::Id &on, double at, double length, double in, int link) { core::Clip c; c.id = {30, std::uint64_t(n)}; c.track = on; c.media = film; c.start = second(at); c.length = second(length); c.in = second(in); if (link) c.link = {31, std::uint64_t(link)}; q.put(c); };
+    put(1, v1, 0, 3, 0, 1); put(2, a1, 0, 3, 0, 1);
+    put(3, v1, 5, 2, 1, 2); put(4, a1, 5, 2, 1, 2);
+    put(5, v2, 8, 1, 0, 0);
+    w.workspace().edit(q, "Проба");
+    const core::Id A{30, 1}, Aa{30, 2}, B{30, 3}, Ba{30, 4}, X{30, 5};
+    t.setView({0, 40});
+    const auto row = [&](const core::Id &track) { for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) return i; return -1; };
+    const auto y = [&](const core::Id &track) { const core::Lane l = t.lanes()[std::size_t(row(track))]; return 24 + l.y + l.h / 2; };
+    const auto at = [&](double sec, const core::Id &track) { return QPoint(int(std::lround(t.shown().x(sec))), y(track)); };
+    const auto start = [&](const core::Id &id) { const auto c = now().get<core::Clip>(id); return c ? double(c->start) / double(core::kFlicks) : -1; };
+    const auto end = [&](const core::Id &id) { const auto c = now().get<core::Clip>(id); return double(c->start + c->length) / double(core::kFlicks); };
+    const auto near_ = [](double a, double b) { return std::abs(a - b) < 1e-4; };
+    Qt::KeyboardModifiers held;
+    const auto down = [&](QPoint a, Qt::KeyboardModifiers m = {}) { QTest::mousePress(v, Qt::LeftButton, m, a); };
+    const auto move = [&](QPoint a, Qt::KeyboardModifiers m = {}) { held = m; QMouseEvent e(QEvent::MouseMove, QPointF(a), v->mapToGlobal(QPointF(a)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(v, &e); };
+    const auto up = [&](QPoint a, Qt::KeyboardModifiers m = {}) { QTest::mouseRelease(v, Qt::LeftButton, m, a); };
+    p.go(second(9), false);
+    const auto usual = std::exchange(t.heldKeys, [&] { return held; });
+    s.set("magnet", false);
+    // Щелчок выделяет, Ctrl добавляет и убирает, пустое место и просмотр снимают
+    w.setTab(Tab::Subs);
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(1, v1));
+    CHECK(t.picked() == core::Picked{A} && w.tab() == Tab::Subs && p.cursor() == second(9));
+    QTest::mouseClick(v, Qt::LeftButton, Qt::ControlModifier, at(6, v1));
+    CHECK((t.picked() == core::Picked{A, B}));
+    QTest::mouseClick(v, Qt::LeftButton, Qt::ControlModifier, at(1, v1));
+    CHECK(t.picked() == core::Picked{B});
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(1, a1));
+    CHECK(t.picked() == core::Picked{Aa} && w.tab() == Tab::Sound);     // звук — вкладка «Звук»
+    saveWhole(w, "выбран_звук");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(4, v1));
+    CHECK(t.picked().empty() && p.cursor() == second(4));
+    w.commands().trigger("select.all");
+    CHECK(t.picked().size() == 5);
+    QTest::mousePress(w.preview(), Qt::LeftButton, {}, QPoint(20, 20));
+    QTest::mouseRelease(w.preview(), Qt::LeftButton, {}, QPoint(20, 20));
+    CHECK(t.picked().empty());
+    // Рамка
+    down(at(3.5, v2) + QPoint(0, 0)); move(at(4, v2)); move(at(5.5, a1));
+    CHECK((t.picked() == core::Picked{B, Ba}) && t.arranging());
+    saveWhole(w, "рамка");
+    up(at(5.5, a1));
+    CHECK((t.picked() == core::Picked{B, Ba}) && !t.arranging() && p.cursor() == second(4));
+    // Перенос: звук вместе с видео, просмотр меняется на ходу, один шаг отмены
+    p.go(second(3.2), false);
+    const auto steps = doc.state().pos;
+    down(at(1, v1)); move(at(1.2, v1)); move(at(1.8, v1));
+    CHECK(near_(start(A), 0) && t.arranging() && t.picked() == core::Picked{A});          // проект ещё прежний
+    CHECK(until([&] { return p.stage().stats().exact && p.stage().stats().frame >= 0; }));
+    saveWhole(w, "перенос");
+    up(at(1.8, v1));
+    CHECK(near_(start(A), .8) && near_(start(Aa), .8) && doc.state().pos == steps + 1 && title() == "Перенос" && t.picked() == core::Picked{A});
+    w.commands().trigger("undo");
+    CHECK(near_(start(A), 0) && near_(start(Aa), 0));
+    // Esc возвращает всё, шага нет
+    down(at(1, v1)); move(at(2, v1)); move(at(2.5, v1));
+    CHECK(t.cancel() && !t.arranging() && near_(start(A), 0) && doc.state().pos == steps && p.end() == second(9));
+    up(at(2.5, v1));
+    CHECK(near_(start(A), 0) && doc.state().pos == steps);
+    // На дорожку выше; неосновная опустевшая дорожка исчезает
+    down(at(6, v1)); move(at(6.1, v1)); move(at(5.5, v2));
+    up(at(5.5, v2));
+    CHECK(now().get<core::Clip>(B)->track == v2 && near_(start(B), 4.52) && near_(start(Ba), 4.52));
+    w.commands().trigger("undo");
+    down(at(8.5, v2)); move(at(8.4, v2)); move(at(8.5, v1)); up(at(8.5, v1));
+    CHECK(now().get<core::Clip>(X)->track == v1 && row(v2) == -1);
+    w.commands().trigger("undo");
+    CHECK(row(v2) == 0);
+    // Выше всех дорожек — новая; синяя линия показывает, где
+    down(at(1, v1)); move(at(1.2, v1)); move({at(1, v1).x(), 5});
+    CHECK(std::get<engine::TimelineScene>(v->scene()).insert == 0);
+    saveWhole(w, "новая_дорожка");
+    up({at(1, v1).x(), 5});
+    CHECK(t.rows().rows.size() == 4 && t.rows().rows[0]->bars.size() == 1 && t.rows().rows[0]->bars[0].id == A);
+    w.commands().trigger("undo");
+    // Ctrl — копия, на месте оригинала пунктир
+    down(at(1, v1), Qt::ControlModifier); move(at(1.5, v1), Qt::ControlModifier); move(at(11, v1), Qt::ControlModifier);
+    CHECK(std::get<engine::TimelineScene>(v->scene()).ghosts && std::get<engine::TimelineScene>(v->scene()).ghosts->size() == 2);
+    saveWhole(w, "копия");
+    up(at(11, v1), Qt::ControlModifier);
+    CHECK(now().table(core::Kind::Clip).size() == 7 && near_(start(A), 0) && title() == "Копия" && t.picked().size() == 2 && !t.picked().count(A));
+    w.commands().trigger("undo");
+    CHECK(now().table(core::Kind::Clip).size() == 5 && t.picked().empty());
+    // Подрезка: просмотр показывает край, курсор стоит
+    p.go(second(8.4), false);
+    CHECK(until([&] { return p.stage().stats().exact; }));
+    const QPoint edge = at(3, v1) - QPoint(3, 0);
+    move(edge);
+    { QMouseEvent e(QEvent::MouseMove, QPointF(edge), v->mapToGlobal(QPointF(edge)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(v, &e); }
+    CHECK(v->cursor().shape() == Qt::SizeHorCursor);
+    down(edge); move(edge - QPoint(20, 0)); move(edge - QPoint(40, 0));
+    CHECK(until([&] { return p.stage().stats().frame == 49; }) && p.cursor() == second(8.4));
+    saveWhole(w, "подрезка");
+    up(edge - QPoint(40, 0));
+    CHECK(near_(end(A), 2) && near_(end(Aa), 2) && title() == "Подрезка" && until([&] { return p.stage().stats().frame == p.grid().frame(second(8.4)); }));
+    w.commands().trigger("undo");
+    // Магнит: S и кнопка; край встаёт точно к соседу
+    w.commands().trigger("magnet");
+    CHECK(optionOn(s, "magnet"));
+    down(at(1, v1)); move(at(1.5, v1)); move(at(2.9, v1));
+    CHECK(std::get<engine::TimelineScene>(v->scene()).caught >= 0);
+    saveWhole(w, "магнит");
+    up(at(2.9, v1));
+    CHECK(near_(start(A), 2) && near_(end(A), start(B)) && std::get<engine::TimelineScene>(v->scene()).caught < 0);
+    w.commands().trigger("undo");
+    // И курсор цепляется за край клипа
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(at(4, v1).x(), 10));
+    move({at(4.9, v1).x(), 10});
+    CHECK(p.cursor() == second(5));
+    up({at(4.9, v1).x(), 10});
+    CHECK(p.cursor() == second(5));
+    // Запертая дорожка: клип не берётся, пара разошлась — пометка
+    core::Project locked = now();
+    { core::Track x = *locked.get<core::Track>(a1); x.locked = true; locked.put(x); }
+    w.workspace().edit(locked, "Замок");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(6, a1));
+    CHECK(t.picked().empty());
+    down(at(1, v1)); move(at(1.3, v1)); move(at(2, v1)); up(at(2, v1));
+    const auto apart = std::get<engine::TimelineScene>(v->scene()).apart;
+    CHECK(near_(start(A), 1) && near_(start(Aa), 0) && apart && apart->count(A) && apart->at(A) == "−25 кадров");
+    saveWhole(w, "разошлись");
+    // Отмена посреди движения: начатое бросается
+    down(at(2, v1)); move(at(2.3, v1)); move(at(3, v1));
+    w.commands().trigger("undo");
+    CHECK(!t.arranging() && near_(start(A), 0));
+    up(at(3, v1));
+    CHECK(near_(start(A), 0));
+    // Во время воспроизведения перенос не останавливает просмотр
+    w.commands().trigger("undo");
+    p.go(0, false);
+    key(w, VK_SPACE);
+    CHECK(p.playing());
+    down(at(8.5, v2)); move(at(8.7, v2)); move(at(9.5, v2)); up(at(9.5, v2));
+    CHECK(p.playing() && near_(start(X), 9));
+    key(w, VK_SPACE);
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    s.remove("magnet");
+    t.heldKeys = usual;
+    CHECK(p.end() == second(4) && t.picked().empty());
+    p.go(0, false);
+    t.fitAll();
+    QTest::qWait(260);
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -1081,6 +1246,7 @@ int playerPart(int argc, char **argv) {
         zoom(w, s);
         places(w);
         tracks(w, s);
+        arranging(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

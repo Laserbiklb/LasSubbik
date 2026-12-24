@@ -37,8 +37,10 @@ public:
     bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
     // Курсор тянут мышью: видео ждёт, показывает кадр под ним, а отпустили — играет дальше оттуда. Ложь — нельзя, идёт запись
     bool grabCursor();
-    void dragCursor(std::int64_t to);
+    void dragCursor(std::int64_t to, bool exact = false);     // exact — магнит: точно туда, а не на кадр
     void dropCursor();
+    // Правка мышью ещё не закончена: просмотр уже по новой версии; at — показать этот миг, курсор стоит
+    void showLive(const core::Project &p, std::optional<std::int64_t> at = {});
     bool returns() const { return m_return || m_recording; }    // после остановки курсор вернётся: бегущая линия отдельно
     std::function<double()> clock() const;             // секунда, которую слышно сейчас; из любого потока
     std::set<core::Id> missing() const { return m_missing; }   // файлы, которых нет на месте
@@ -73,6 +75,7 @@ public:
 signals:
     void recordStop();                                 // пробел, пуск, Enter во время записи
     void recordRefused();                              // перемотка и другое, чего сейчас нельзя
+    void pressed();                                    // нажали на кадр мимо всего
     void moved();                                      // курсор, бегущая линия, длина
     void stateChanged();                               // пошло или встало
     void zoomChanged();
@@ -96,7 +99,7 @@ private:
     void runStage();
     void halt();
     void tick();
-    void place(std::int64_t t, bool moving = false);
+    void place(std::int64_t t, bool moving = false, bool exact = false);
     void updateScene();
     QSize pixels() const;
     core::Rect map() const;

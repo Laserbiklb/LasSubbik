@@ -143,6 +143,12 @@
 <message id="range.out"><source></source><translation>Конец отрезка</translation></message>
 <message id="range.clear"><source></source><translation>Убрать отрезок</translation></message>
 <message id="clip.lost"><source></source><translation>: нет файла</translation></message>
+<message id="clip.apart.one"><source></source><translation>%1 кадр</translation></message>
+<message id="clip.apart.few"><source></source><translation>%1 кадра</translation></message>
+<message id="clip.apart.many"><source></source><translation>%1 кадров</translation></message>
+<message id="step.move"><source></source><translation>Перенос</translation></message>
+<message id="step.copy"><source></source><translation>Копия</translation></message>
+<message id="step.trim"><source></source><translation>Подрезка</translation></message>
 <message id="clip.keys"><source></source><translation>ключей: %1</translation></message>
 <message id="track.add"><source></source><translation>Дорожка</translation></message>
 <message id="zoom.name"><source></source><translation>Масштаб кадра</translation></message>

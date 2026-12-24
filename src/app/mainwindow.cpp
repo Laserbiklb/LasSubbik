@@ -251,6 +251,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
+        if (m_timeline->cancel()) return true;
         if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
         if (previewFull()) { setPreviewFull(false); return true; }
         return false;
@@ -272,6 +273,15 @@ void MainWindow::makePlayer() {
     ToolStrip *strip = m_timeline->strip();
     m_timeline->setPlayer(*m_player, m_settings);
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
+    connect(m_player, &Player::pressed, this, [this] { m_timeline->setPicked({}); });
+    m_timeline->refuse = [this] { return m_workspace->refuse && m_workspace->refuse(); };
+    m_timeline->onEdit = [this](core::Project p, const QString &title) { m_workspace->edit(std::move(p), title); };
+    m_timeline->onOpen = [this](core::Look l) {
+        // Щелчок по клипу открывает его вкладку; «Профи» остаётся, кроме масок и звука
+        if (l == core::Look::Mask) setTab(Tab::Clean);
+        else if (l == core::Look::Voice || l == core::Look::Music || l == core::Look::Record) setTab(Tab::Sound);
+        else if (l != core::Look::Video && m_tab != Tab::Pro) setTab(l == core::Look::Subs ? Tab::Subs : Tab::Decor);
+    };
     connect(m_player, &Player::storedChanged, this, [this] {
         std::vector<engine::TimelineScene::Stripe> s;
         for (const player::Span &x : m_player->stored()) s.push_back({double(x.from) / double(core::kFlicks), double(x.to) / double(core::kFlicks), x.ready});
@@ -341,7 +351,7 @@ void MainWindow::makeCommands() {
     c.add("paste", tx("menu.paste"), {"Ctrl+V"});
     c.add("duplicate", tx("menu.duplicate"));
     c.add("delete", tx("menu.delete"), {"Delete", "Backspace"});
-    c.add("select.all", tx("menu.select.all"), {"Ctrl+A"});
+    c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("split", tx("menu.split"), {"Ctrl+B"});
     c.add("compound", tx("menu.compound"), {"Alt+G"});
     c.add("unpack", tx("menu.unpack"));
@@ -352,7 +362,9 @@ void MainWindow::makeCommands() {
     c.get("panels")->enabled = editing;
     c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); }).enabled = editing;
     c.add("timeline.fit", tx("timeline.fit"), {"Shift+Z"}, [this] { m_timeline->fitAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
-    c.add("magnet", tx("tool.magnet"), {"S"});
+    Command &magnet = c.add("magnet", tx("tool.magnet"), {"S"}, [this] { m_settings.set(QStringLiteral("magnet"), !optionOn(m_settings, "magnet")); });
+    magnet.enabled = editing;
+    magnet.checked = [this] { return optionOn(m_settings, "magnet"); };
     auto panel = [&](const char *id, const QString &text, Panel p) {
         Command &a = c.add(QString::fromLatin1(id), text, {}, [this, p] { setPanelVisible(p, m_panel[int(p)].hidden); });
         a.checked = [this, p] { return !m_panel[int(p)].hidden; };
@@ -907,6 +919,7 @@ void MainWindow::loadPanels(const QJsonObject &all) {
 
 // Настройку поменяли в окне или взяли из файла — действует сразу
 void MainWindow::settingChanged(const QString &key) {
+    if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key.isEmpty() || key == u"messageSpot") {
         const QString s = option(m_settings, "messageSpot").toString();
@@ -1498,7 +1511,10 @@ void MainWindow::closeEvent(QCloseEvent *e) {
 
 bool MainWindow::event(QEvent *e) {
     const bool r = FrameWindow::event(e);
-    if (e->type() == QEvent::MouseButtonPress && QApplication::focusWidget()) QApplication::focusWidget()->clearFocus();
+    if (e->type() == QEvent::MouseButtonPress) {
+        if (QApplication::focusWidget()) QApplication::focusWidget()->clearFocus();
+        if (m_built) m_timeline->setPicked({});        // щелчок по пустому месту панелей
+    }
     return r;
 }
 

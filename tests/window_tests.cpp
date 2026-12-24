@@ -228,7 +228,7 @@ static void menus(MainWindow &w) {
         for (const Command &d : w.commands().all())
             for (const core::Key &k : d.keys) CHECK(&d == &c || !c.keys.contains(k));  // одна клавиша — одно действие
     }
-    CHECK(ready == 25);
+    CHECK(ready == 26);
     key(w.hwnd(), VK_F10);
     CHECK(w.openedMenu() && w.openedMenu()->isVisible());
     if (w.openedMenu()) {
