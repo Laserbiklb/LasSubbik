@@ -19,19 +19,22 @@ Stage::~Stage() {
 void Stage::clean(std::stop_token stop) {
     for (;;) {
         std::vector<std::unique_ptr<Feed>> old;
+        std::vector<std::unique_ptr<Stage>> nests;
         {
             std::unique_lock g(m_trashLock);
-            if (!m_trashWake.wait(g, stop, [&] { return !m_trash.empty() || m_forget; })) return;
+            if (!m_trashWake.wait(g, stop, [&] { return !m_trash.empty() || !m_oldNests.empty() || m_forget; })) return;
             old.swap(m_trash);
+            nests.swap(m_oldNests);
         }
         old.clear();
+        nests.clear();
         if (m_forget) { std::lock_guard g(m_painting); drop(); }   // кто первый: рисование или мы
     }
 }
 
 void Stage::close(Open &o) {
-    if (!o.feed && !o.full) return;
-    { std::lock_guard g(m_trashLock); for (auto *f : {&o.feed, &o.full}) if (*f) m_trash.push_back(std::move(*f)); }
+    if (!o.feed && !o.full && !o.nest) return;
+    { std::lock_guard g(m_trashLock); if (o.nest) m_oldNests.push_back(std::move(o.nest)); for (auto *f : {&o.feed, &o.full}) if (*f) m_trash.push_back(std::move(*f)); }
     m_trashWake.notify_all();
 }
 
@@ -78,6 +81,20 @@ void Stage::reset() {
 
 Stage::Open &Stage::open(const core::Layer &l) {
     Open &o = m_open[l.clip->id];
+    o.used = engine::nowMs();
+    if (core::isCompound(*l.media)) {
+        if (!o.nest || o.path != l.media->id.text()) {
+            close(o);
+            o = {};
+            o.path = l.media->id.text();
+            o.used = engine::nowMs();
+            o.nest = std::make_unique<Stage>(m_indexes);
+            // Внутренняя сцена говорит через нас
+            o.nest->setHooks([this] { ready(); }, [this](const core::Id &media, bool missing) { std::lock_guard g(m_readyLock); if (m_onBad) m_onBad(media, missing); });
+            o.nest->setHeavy([this](const core::Id &media) { std::lock_guard g(m_readyLock); if (m_onHeavy) m_onHeavy(media); });
+        }
+        return o;
+    }
     std::filesystem::path light;
     if (m_use) if (const auto i = m_use->find(l.media->path); i != m_use->end()) light = i->second;
     if (!o.feed || o.path != l.media->path || (!m_running && o.light != light)) {
@@ -87,14 +104,104 @@ Stage::Open &Stage::open(const core::Layer &l) {
         o.light = light;
         o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); }, light);
     }
-    o.used = engine::nowMs();
     return o;
+}
+
+// ---------------------------------------------------------------- составной клип
+
+Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
+    Stage &n = *o.nest;
+    if (n.m_composer != m_composer) {
+        n.reset();
+        n.m_device = m_device;
+        n.m_composer = m_composer;
+        n.m_pictures = m_pictures;
+    }
+    n.m_luts = m_luts;
+    if (!o.content || o.version != m_seen) {
+        o.content = core::contentOf(p, l.media->id);
+        o.version = m_seen;
+        if (!o.content) o.content = std::make_shared<const core::Project>();
+        n.m_layersAt = -1;
+        n.m_seen = m_seen;
+        std::erase_if(n.m_open, [&](auto &x) { if (o.content->get<core::Clip>(x.first)) return false; n.close(x.second); return true; });
+        n.m_drawn.assign(1, {});                           // холст устарел
+        n.m_outer.chain = m_outer.chain;
+        n.m_outer.chain.push_back(l.clip);
+    }
+    n.m_use = m_use;
+    n.m_running = m_running;
+    n.m_ran = m_ran;
+    return n;
+}
+
+// Кадр ролика, на котором виден этот кадр внутри
+std::int64_t Stage::rootFrame(std::int64_t frame, const core::Grid &grid) const {
+    if (m_outer.chain.empty()) return frame;
+    std::int64_t t = grid.time(frame) + (grid.time(frame + 1) - grid.time(frame)) / 2;
+    for (auto i = m_outer.chain.rbegin(); i != m_outer.chain.rend(); ++i) t = core::outside(**i, t);
+    return std::max<std::int64_t>(0, grid.frame(std::max<std::int64_t>(0, t)));
+}
+
+Feed::View Stage::view(Open &o, const core::Layer &l, const core::Grid &grid, std::int64_t frame, bool running, std::size_t room) {
+    if (m_outer.chain.empty()) return {l.clip, grid, frame, running, room, l.from, l.to};
+    if (o.from != l.clip || o.version != m_seen || !o.clip) {
+        core::Clip c = *l.clip;
+        for (auto i = m_outer.chain.rbegin(); i != m_outer.chain.rend(); ++i) c = core::carried(c, **i);
+        o.clip = std::make_shared<const core::Clip>(std::move(c));
+        o.from = l.clip;
+        o.version = m_seen;
+    }
+    std::int64_t a = l.from, b = l.to;
+    for (auto i = m_outer.chain.rbegin(); i != m_outer.chain.rend(); ++i) { a = core::outside(**i, a); b = core::outside(**i, b); }
+    return {o.clip, grid, m_outer.frame, running, room, std::min(a, b), std::max(a, b)};
+}
+
+std::int64_t Stage::gather(Open &o, const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less, std::size_t room) {
+    Stage &n = nest(o, l, p);
+    const std::int64_t inner = core::innerFrame(*l.clip, *o.content, grid, grid.time(frame));
+    n.m_room = room;
+    n.m_outer.frame = m_outer.chain.empty() ? frame : m_outer.frame;
+    // Содержимое кончилось раньше клипа: стоит крайний кадр, и файл читается на нём же
+    if (const std::int64_t shown = n.rootFrame(inner, grid); std::abs(shown - n.m_outer.frame) > std::max<std::int64_t>(1, 2 * l.clip->speedDen / std::max<std::int64_t>(1, l.clip->speedNum) + 1)) n.m_outer.frame = shown;
+    n.compose(*o.content, inner, grid, running, moving, less);
+    n.m_frame = inner;
+    n.evict();
+    return n.m_canvas ? n.m_made : -1;
+}
+
+void Stage::warm(const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid) {
+    Open &o = open(l);
+    if (o.nest) {
+        Stage &n = nest(o, l, p);
+        const std::int64_t inner = core::innerFrame(*l.clip, *o.content, grid, grid.time(frame)), was = n.m_outer.frame;
+        n.m_outer.frame = m_outer.chain.empty() ? frame : m_outer.frame;
+        for (const core::Layer &x : core::layersAt(*o.content, grid.time(inner))) n.warm(x, *o.content, inner, grid);
+        n.m_outer.frame = was;
+        return;
+    }
+    o.feed->show(view(o, l, grid, frame, false, 0));
+    std::shared_ptr<const engine::Lut> early;
+    for (const core::Effect &e : l.clip->effects) if (e.on && e.type == core::EffectType::Cube) lut(p, e, early);
+}
+
+int Stage::nested() const { int n = 0; for (const auto &x : m_open) if (x.second.nest) n += 1 + x.second.nest->nested(); return n; }
+
+// Давно не нужное закрывается
+void Stage::evict() {
+    while (m_open.size() > kOpen) {
+        auto old = m_open.end();
+        for (auto i = m_open.begin(); i != m_open.end(); ++i) if (old == m_open.end() || i->second.used < old->second.used) old = i;
+        if (engine::nowMs() - old->second.used < 500) break;
+        close(old->second);
+        m_open.erase(old);
+    }
 }
 
 Luts::State Stage::lut(const core::Project &p, const core::Effect &e, std::shared_ptr<const engine::Lut> &out) {
     const auto m = p.get<core::Media>(core::Id::parse(e.file));
     if (!m) return Luts::State::Missing;
-    if (!m_luts) m_luts = std::make_unique<Luts>(m_device, [this] { ready(); });
+    if (!m_luts) m_luts = std::make_shared<Luts>(m_device, [this] { ready(); });
     return m_luts->get(m->path, out);
 }
 
@@ -145,11 +252,14 @@ void Stage::squeeze() {
     const auto say = [&](Tight what, const core::Id &media) { std::lock_guard g(m_readyLock); if (m_onTight) m_onTight(what, media); };
     m_composer->trim();
     // Файлы, которых сейчас нет на экране, закрываются
-    std::erase_if(m_open, [&](auto &x) {
-        if (now - x.second.used < 500) return false;
-        close(x.second);
-        return true;
-    });
+    const std::function<void(Stage &)> slim = [&](Stage &z) {
+        std::erase_if(z.m_open, [&](auto &x) {
+            if (now - x.second.used < 500) { if (x.second.nest) slim(*x.second.nest); return false; }
+            z.close(x.second);
+            return true;
+        });
+    };
+    slim(*this);
     if (m_running) for (auto &x : m_open) if (x.second.full) { { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(x.second.full)); } m_trashWake.notify_all(); }
     if (m_room > kLeast) {
         m_room = std::max(kLeast, m_room / 4);
@@ -232,7 +342,7 @@ bool Stage::baked(std::int64_t frame, bool running, const core::Project &p, cons
     // Готовое скоро кончится — клипы открываются и встают на место заранее
     if (const auto end = std::find(has.begin(), has.end(), 0); end != has.end()) {
         const std::int64_t next = frame + (end - has.begin());
-        for (const core::Layer &l : core::layersAt(p, grid.time(next))) open(l).feed->show({l.clip, grid, next, false, 0, l.from, l.to});
+        for (const core::Layer &l : core::layersAt(p, grid.time(next))) warm(l, p, next, grid);
     }
     return true;
 }
@@ -244,22 +354,34 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         m_layersAt = frame;
         for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
-        if (running && frame % 8 == 0)
+        if (running && frame % 8 == 0 && m_outer.chain.empty())
             for (const core::Layer &l : core::layersAt(p, grid.time(frame) + kFlicks * 2))
                 // Клип мог быть открыт раньше и стоять на другом месте
                 if (std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == l.clip->id; })) {
-                    open(l).feed->show({l.clip, grid, grid.nearest(l.from), false, 0, l.from, l.to});
-                    std::shared_ptr<const engine::Lut> early;
-                    for (const core::Effect &e : l.clip->effects) if (e.on && e.type == core::EffectType::Cube) lut(p, e, early);
+                    warm(l, p, grid.nearest(l.from), grid);
                 }
     }
     std::vector<Drawn> now;
     bool all = true, fine = true;                          // fine — на паузе все кадры из самих файлов
     m_light = 0;
     std::vector<Open *> ready;
-    const auto back = std::count_if(m_layers.begin(), m_layers.end(), [](const core::Layer &l) { return l.clip->reversed; });
+    const auto back = std::count_if(m_layers.begin(), m_layers.end(), [&](const core::Layer &l) { bool r = l.clip->reversed; for (const auto &c : m_outer.chain) r = r != c->reversed; return r; });
     for (const core::Layer &l : m_layers) {
         Open &o = open(l);
+        if (o.nest) {
+            const std::int64_t made = gather(o, l, p, frame, grid, running, moving, less, m_room / std::max<std::size_t>(1, m_layers.size()));
+            all = all && o.nest->m_exact;
+            fine = fine && o.nest->m_exact;
+            m_light += o.nest->m_light;
+            if (made < 0) { all = false; continue; }
+            if (o.index != int(made) || !o.image) { o.image = o.nest->m_canvas; o.index = int(made); o.less = less; o.ready = {}; }
+            // Содержимое стоит на крайнем кадре — и эффекты с ним
+            const bool whole = effects(o, p, core::effectsAt(*l.clip, grid.time(frame), grid));
+            all = all && whole;
+            now.push_back({l.clip->id, o.index, o.less, false, core::placementAt(*l.clip, grid.time(frame)), o.effects, whole, l.join, l.part});
+            ready.push_back(&o);
+            continue;
+        }
         const auto state = o.feed->state();
         if (state == Feed::State::Bad) {
             if (std::find(m_bad.begin(), m_bad.end(), l.media->id) == m_bad.end()) {
@@ -271,11 +393,17 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             }
             continue;
         }
-        const int i = o.feed->show({l.clip, grid, frame, running, m_room / (running ? std::size_t(std::max<std::ptrdiff_t>(1, back)) : std::max<std::size_t>(1, m_layers.size())), l.from, l.to});
+        const Feed::View seen = view(o, l, grid, frame, running, m_room / (running ? std::size_t(std::max<std::ptrdiff_t>(1, back)) : std::max<std::size_t>(1, m_layers.size())));
+        const int i = o.feed->show(seen);
         if (state != Feed::State::Works || i < 0) { all = false; continue; }
         // В переходе файл мог кончиться: стоит крайний кадр, а с ним и ключи.
         // Мельче в столько раз, чтобы картинке не пришлось увеличиваться на черновом холсте
-        const std::int64_t time = o.feed->live(*l.clip, grid.time(frame));
+        std::int64_t time = grid.time(frame);
+        if (m_outer.chain.empty()) time = o.feed->live(*l.clip, time);
+        else if (const std::int64_t root = grid.time(seen.frame), t = o.feed->live(*seen.clip, root); t != root) {
+            time = t;
+            for (const auto &c : m_outer.chain) time = core::insideFile(*c, time);
+        }
         const core::Placement at = core::placementAt(*l.clip, time);
         const auto coarse = [&](const Feed &f) {
             const media::Info x = f.info();
@@ -289,7 +417,10 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         // На ходу файл остаётся открытым: закрытие 4K задерживало рисование на Intel, а следующей паузе он снова нужен
         if (o.feed->light() && !running && !moving) {
             if (!o.full) o.full = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { this->ready(); });
-            const int k = o.full->show({l.clip, grid, frame, false, 0, l.from, l.to});
+            Feed::View still = seen;
+            still.running = false;
+            still.room = 0;
+            const int k = o.full->show(still);
             if (k == i && o.full->state() == Feed::State::Works) best = o.full->take(i, Feed::Exact);
             if (!best && !(o.index == i && !o.rough) && o.full->state() != Feed::State::Bad) fine = false;
         }
@@ -328,9 +459,10 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
     if (m_canvas && now == m_drawn && m_canvas.width == w && m_canvas.height == h) return;
-    auto canvas = m_composer->canvas(w, h);
+    auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty());
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
+    ++m_made;
     for (std::size_t k = 0; k < ready.size(); ++k) {
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
@@ -349,8 +481,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (m_device != device) {
         reset();
         m_device = device;
-        m_composer.emplace(device, context);
-        m_pictures.emplace(device, context);
+        m_composer = std::make_shared<engine::Composer>(device, context);
+        m_pictures = std::make_shared<media::Pictures>(device, context);
         if (m_baker) m_baker->setCard(device);
         // Под ход назад — четверть памяти видеокарты; у встроенной память общая с компьютером
         m_room = std::size_t(512) << 20;
@@ -426,14 +558,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_stats.spent = m_composer->spent();
     }
     m_frame = frame;
-    // Закрываем давно не нужное
-    while (m_open.size() > kOpen) {
-        auto old = m_open.end();
-        for (auto i = m_open.begin(); i != m_open.end(); ++i) if (old == m_open.end() || i->second.used < old->second.used) old = i;
-        if (engine::nowMs() - old->second.used < 500) break;
-        close(old->second);
-        m_open.erase(old);
-    }
+    evict();
 }
 
 }  // namespace player

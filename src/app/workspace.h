@@ -1,6 +1,7 @@
 #pragma once
 // Открытый проект и всё вокруг него: открыть, сохранить, спросить, закрыть, восстановить, последние проекты.
 // Файлы читаются и пишутся в фоне, окно не ждёт.
+#include "compound.h"
 #include "dialog.h"
 #include "session.h"
 #include "settings.h"
@@ -18,7 +19,12 @@ public:
     static QString defaultData();             // «AppData\Local\LasSubbik 2 Data»
 
     core::Session &session() { return *m_session; }
-    const core::Project &project() const { return m_session->doc.project(); }
+    // То, что открыто на таймлайне: весь ролик или содержимое составного клипа. Правят это же: edit сам вернёт на место
+    const core::Project &project() const;
+    const core::Project &whole() const { return m_session->doc.project(); }     // всё целиком: для файла, сборки, проверок
+    core::Id at() const;                      // какой составной открыт; пусто — весь ролик
+    void openAt(const core::Id &media);
+    bool editWhole(core::Project p, const QString &title, const QString &mergeKey = {});       // правка не только открытого: размер, частота, громкость к −14
     bool hasProject() const { return !m_session->empty(); }
     QString name() const;                     // «интервью» или «Новый проект»
     bool busy() const { return m_busy; }      // проект читается
@@ -69,6 +75,8 @@ signals:
     void startChanged();
 
 private:
+    mutable core::Viewer m_viewer;
+    core::Id m_at;
     struct Opening;
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});
     void background(std::function<void()> work, std::function<void()> done);

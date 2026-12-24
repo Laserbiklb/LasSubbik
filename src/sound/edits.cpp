@@ -1,4 +1,5 @@
 #include "edits.h"
+#include "compound.h"
 #include "log.h"
 #include "sequence.h"
 #include <algorithm>
@@ -101,7 +102,8 @@ EditStore::State EditStore::state(const core::Clip &c, const core::Media &m) con
     return m_failed.contains(key + m.path) ? State::Lost : State::Working;
 }
 
-void EditStore::want(const core::Project &p) {
+void EditStore::want(const core::Project &view) {
+    const core::Project p = core::everythingOf(view);      // и у клипов внутри составных
     std::vector<Job> jobs;
     p.each<core::Clip>([&](const core::Clip &c) {
         if (c.edits.empty()) return;

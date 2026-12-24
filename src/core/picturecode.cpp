@@ -1,4 +1,5 @@
 #include "picturecode.h"
+#include "compound.h"
 #include "files.h"
 #include "join.h"
 #include <algorithm>
@@ -30,12 +31,22 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
     bool pair = false;                                     // второй клип перехода
     for (const Layer &l : layers) {
         const Clip &c = *l.clip;
-        const std::string file = stamp(l.media->path);
-        if (file.empty()) return {};
-        k(l.media->path);
-        k(file);
-        k(l.at);
-        k(c.reversed);
+        if (isCompound(*l.media)) {                        // что внутри на этом кадре
+            const auto in = contentOf(p, l.media->id);
+            if (!in) return {};
+            const std::int64_t f = innerFrame(c, *in, g, time);
+            const std::string code = pictureCode(*in, f, g, stamp);
+            if (code.empty() && !layersAt(*in, g.time(f)).empty()) return {};      // файла нет
+            k(std::string("составной"));
+            k(code);
+        } else {
+            const std::string file = stamp(l.media->path);
+            if (file.empty()) return {};
+            k(l.media->path);
+            k(file);
+            k(l.at);
+            k(c.reversed);
+        }
         k(l.join);
         k(l.part);
         const Placement a = placementAt(c, time);

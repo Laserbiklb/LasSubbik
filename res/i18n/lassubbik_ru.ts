@@ -1251,5 +1251,23 @@
 <message id="step.join"><source></source><translation>Переход</translation></message>
 <message id="step.join.length"><source></source><translation>Длина перехода</translation></message>
 <message id="step.join.drop"><source></source><translation>Убрать переход</translation></message>
+<message id="comp.name"><source></source><translation>Составной</translation></message>
+<message id="comp.all"><source></source><translation>Весь ролик</translation></message>
+<message id="comp.close"><source></source><translation>Закрыть вкладку</translation></message>
+<message id="comp.open"><source></source><translation>Открыть</translation></message>
+<message id="comp.open.how"><source></source><translation>двойной щелчок</translation></message>
+<message id="comp.rename"><source></source><translation>Переименовать…</translation></message>
+<message id="comp.rename.field"><source></source><translation>Название</translation></message>
+<message id="comp.hint"><source></source><translation>Открыт клип «%1». Правки сразу попадают во весь ролик</translation></message>
+<message id="comp.parted"><source></source><translation>Дорожка «%1» больше не тихнет под «%2»</translation></message>
+<message id="comp.parted.text"><source></source><translation>Они теперь в разных местах. Сверните их вместе.</translation></message>
+<message id="comp.stuck"><source></source><translation>Распаковать нельзя</translation></message>
+<message id="comp.stuck.fast"><source></source><translation>У клипа внутри вышла бы скорость больше 10×.</translation></message>
+<message id="comp.stuck.slow"><source></source><translation>У клипа внутри вышла бы скорость меньше 0,1×.</translation></message>
+<message id="comp.lost"><source></source><translation>Настройки звука составного клипа не перенесены</translation></message>
+<message id="comp.no.effect"><source></source><translation>Откройте составной клип и примените эффект к звуку внутри</translation></message>
+<message id="step.comp"><source></source><translation>Составной клип</translation></message>
+<message id="step.comp.unpack"><source></source><translation>Распаковать</translation></message>
+<message id="step.comp.name"><source></source><translation>Имя составного клипа</translation></message>
 </context>
 </TS>

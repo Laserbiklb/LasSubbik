@@ -104,10 +104,11 @@ ObjectPtr readObject(Kind k, const Json &j) {
 }
 
 void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
-void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
+void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); f("name", name); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("given", given); f("order", order); f("volume", volume); f("height", height);
     f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds);
+    f("inside", inside); f("origin", origin);
     f("duckUnder", duck.under); f("duckBy", duck.by); f("duckFall", duck.fall); f("duckRise", duck.rise); f("duckSense", duck.sense); f("duckPause", duck.pause);
     duck.by = std::clamp(duck.by, -40., 0.);
     duck.fall = std::clamp(duck.fall, 0, 2000);
@@ -116,6 +117,7 @@ void Track::fields(Fields &f) {
     duck.pause = std::clamp(duck.pause, 0, 3000);
 }
 void Clip::fields(Fields &f) {
+    f("inside", inside);
     f("track", track); f("media", media); f("link", link); f("group", group); f("start", start); f("length", length); f("in", in);
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
@@ -130,9 +132,9 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
-void Mask::fields(Fields &f) { f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
-void Marker::fields(Fields &f) { f("time", time); f("name", name); f("color", color); }
+void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
+void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
+void Marker::fields(Fields &f) { f("inside", inside); f("time", time); f("name", name); f("color", color); }
 
 // ---------------------------------------------------------------- Table
 

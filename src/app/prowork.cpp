@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 #include "mixer.h"
 #include "options.h"
+#include "compound.h"
 #include "keyrules.h"
 #include "pick.h"
 #include <fstream>
@@ -84,6 +85,7 @@ void MainWindow::makePro() {
 double MainWindow::shapeOf(const core::Id &media) {
     const auto m = m_workspace->project().get<core::Media>(media);
     if (!m) return 0;
+    if (core::isCompound(*m)) return double(m_workspace->project().settings()->width) / m_workspace->project().settings()->height;
     const auto i = m_shapes.find(m->path);
     if (i != m_shapes.end()) return i->second;
     m_shapes[m->path] = 0;                                     // уже спросили

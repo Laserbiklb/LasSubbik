@@ -80,7 +80,8 @@ struct ProjectSettings : Object {
 };
 struct Media : Object {  // файл: видео, звук, картинка
     static constexpr Kind kKind = Kind::Media;
-    int type = 0;                             // 0 видео, 1 звук, 2 картинка, 3 .cube
+    int type = 0;                             // 0 видео, 1 звук, 2 картинка, 3 .cube, 4 составной клип
+    std::string name;                         // у составного; у файла имя — в пути
     std::string path, relative, print;        // print — короткий отпечаток
     std::int64_t size = 0, duration = 0;
     Kind kind() const override { return kKind; }
@@ -94,6 +95,8 @@ struct Ducking {            // «Тише под речь», см. duck.h
 };
 struct Track : Object {
     static constexpr Kind kKind = Kind::Track;
+    Id inside;                                // лежит внутри этого составного; пусто — в самом ролике, см. compound.h
+    Id origin;                                // внутри составного: с какой дорожки ушли клипы
     int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски
     std::string name, given;                  // given — имя от программы, если человек дал своё
     double order = 0, volume = 1;
@@ -109,7 +112,7 @@ struct Track : Object {
 };
 struct Clip : Object {
     static constexpr Kind kKind = Kind::Clip;
-    Id track, media, link;                    // link — общий номер видео и его звука
+    Id inside, track, media, link;                    // link — общий номер видео и его звука
     Id group;                                 // «Соединить»: общий номер соединённых клипов, реплик и масок
     std::int64_t start = 0, length = 0;
     // Кусок файла: от in до out. out = 0 — скорость не меняли, конец считается по длине. Подрезка меняет и in, и out:
@@ -142,7 +145,7 @@ struct Clip : Object {
 };
 struct Cue : Object {  // реплика
     static constexpr Kind kKind = Kind::Cue;
-    Id track, group;
+    Id inside, track, group;
     std::int64_t start = 0, end = 0;
     std::string text, original, speaker;
     Json style;                               // только своё, остальное — от общего вида
@@ -152,7 +155,7 @@ struct Cue : Object {  // реплика
 };
 struct Mask : Object {
     static constexpr Kind kKind = Kind::Mask;
-    Id track, group;
+    Id inside, track, group;
     std::int64_t start = 0, end = 0;
     Json shape, fill;
     Keys keys;
@@ -161,6 +164,7 @@ struct Mask : Object {
 };
 struct Marker : Object {
     static constexpr Kind kKind = Kind::Marker;
+    Id inside;
     std::int64_t time = 0;
     std::string name;
     int color = 0;
@@ -175,6 +179,7 @@ public:
     void put(ObjectPtr o);
     bool erase(const Id &id);
     std::size_t size() const { return m_size; }
+    bool shared(const Table &o) const { return m_root == o.m_root; }      // та же самая таблица, сравнивать нечего
     void each(const std::function<void(const ObjectPtr &)> &f) const;
     // Чем вторая версия отличается от первой; одинаковые корзинки пропускаются сразу
     static void diff(const Table &from, const Table &to, const std::function<void(const ObjectPtr &, const ObjectPtr &)> &f);
@@ -187,8 +192,12 @@ private:
     std::size_t m_size = 0;
 };
 
+class Whole;
 class Project {
 public:
+    // Если есть составные клипы, это вид: только ролик или только то, что внутри одного из них (at). whole — всё целиком
+    std::shared_ptr<const Whole> whole;
+    Id at;
     Project();                                // пустой, с обычными настройками
     const Table &table(Kind k) const { return m_tables[int(k)]; }
     template <class T> std::shared_ptr<const T> get(const Id &id) const { return std::static_pointer_cast<const T>(table(T::kKind).find(id)); }

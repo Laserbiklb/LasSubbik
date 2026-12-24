@@ -1,4 +1,5 @@
 #include "soundtab.h"
+#include "compound.h"
 #include "popup.h"
 #include "sequence.h"
 #include "timelinepanel.h"
@@ -424,7 +425,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     const bool one = ids.size() == 1;
     const auto track = m_project.get<core::Track>(first->track);
     const bool locked = track && track->locked;
-    m_title = one ? QString::fromStdString(media ? media->path : std::string()).section(u'/', -1).section(u'\\', -1) : tx("sound.many").arg(ids.size());
+    m_title = one && media && core::isCompound(*media) ? QString::fromStdString(media->name) : one ? QString::fromStdString(media ? media->path : std::string()).section(u'/', -1).section(u'\\', -1) : tx("sound.many").arg(ids.size());
     // Одинаково ли у всех; нет — «—»
     const auto same = [this](auto get) { return [this, get](const core::Project &p) -> std::optional<double> {
         std::optional<double> r;
@@ -475,12 +476,13 @@ void SoundTab::clipPage(QBoxLayout *v) {
     Inside inside;
     bool file = media != nullptr;
     for (const core::Id &id : ids) if (const auto c = m_project.get<core::Clip>(id)) file = file && c->media == first->media;
-    if (media) {
+    const bool comp = media && core::isCompound(*media);
+    if (media && !comp) {
         if (const auto i = m_inside.find(media->path); i != m_inside.end()) inside = i->second;
         else if (m_asked.insert(media->path).second && onStreams) onStreams(*media);
     }
     static const char *const words[] = {"channels.both", "channels.left", "channels.right", "channels.center", "channels.mono"};
-    if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
+    if (comp) {} else if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
         auto *r = line(in, tx("channels.heard"));
         QList<int> kinds{0, 1, 2};
         if (inside.channels > 2 || first->channels == core::Channels::Center) kinds << 3;

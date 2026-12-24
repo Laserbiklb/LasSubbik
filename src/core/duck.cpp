@@ -1,4 +1,5 @@
 #include "duck.h"
+#include "compound.h"
 #include "files.h"
 #include "frameindex.h"
 #include "sequence.h"
@@ -65,9 +66,16 @@ Spans spokenOn(const Project &p, const Id &track, int sense, int pause, const Vo
     p.each<Clip>([&](const Clip &c) {
         if (c.track != track || c.off || c.length <= 0) return;
         const auto m = p.get<Media>(c.media);
-        const auto v = m ? voice(*m, c) : nullptr;
-        if (!v) return;
-        Spans mine = spoken(*v, c, sense), quiet = silentParts(c);
+        Spans mine;
+        if (const auto in = m ? contentOf(p, m->id) : nullptr) {      // составной: речь любой его дорожки
+            in->each<Track>([&](const Track &x) { if (x.type == int(TrackType::Audio)) for (const Span &s : spokenOn(*in, x.id, sense, pause, voice)) mine.push_back(s); });
+            std::sort(mine.begin(), mine.end(), [](const Span &a, const Span &b) { return a.from < b.from; });
+        } else {
+            const auto v = m ? voice(*m, c) : nullptr;
+            if (!v) return;
+            mine = spoken(*v, c, sense);
+        }
+        const Spans quiet = silentParts(c);
         for (const Span &q : quiet) {
             Spans left;
             for (const Span &s : mine) {

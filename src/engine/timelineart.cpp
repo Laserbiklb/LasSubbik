@@ -27,6 +27,7 @@ Paint paintOf(core::Look l) {
     case core::Look::Subs: return {0x3b4450, 0x8ea6c4};
     case core::Look::Image: return {0x2c4260};
     case core::Look::Mask: return {0x413a59};
+    case core::Look::Compound: return {0x5a4a2c, 0, 0xc4a66a};
     }
     return {0x364250};
 }
@@ -110,6 +111,19 @@ TimelineArt::TimelineArt(const Tools &t) {
     g->AddLine({4.5f, 10.5f});
     g->EndFigure(D2D1_FIGURE_END_CLOSED);
     check("маркер", g->Close());
+    // Слои у составного: значок lay
+    check("слои", t.shapes->CreatePathGeometry(&m_layers));
+    check("слои", m_layers->Open(&g));
+    g->BeginFigure({8, 2}, D2D1_FIGURE_BEGIN_HOLLOW);
+    for (const D2D1_POINT_2F q : {D2D1_POINT_2F{14, 5.5f}, {8, 9}, {2, 5.5f}}) g->AddLine(q);
+    g->EndFigure(D2D1_FIGURE_END_CLOSED);
+    for (const float y : {8.3f, 11.f}) {
+        g->BeginFigure({2.5f, y}, D2D1_FIGURE_BEGIN_HOLLOW);
+        g->AddLine({8, y + 3.2f});
+        g->AddLine({13.5f, y});
+        g->EndFigure(D2D1_FIGURE_END_OPEN);
+    }
+    check("слои", g->Close());
     // Цепочка у соединённых
     check("цепочка", t.shapes->CreatePathGeometry(&m_chain));
     check("цепочка", m_chain->Open(&g));
@@ -445,7 +459,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             m_quads.push_back(q);
             if (s.strips && b.media && !lost && bottom - top >= 8 * k) {
                 const float ink = float(mute ? (shown ? 1. : .4) * (row.track->locked ? .7 : 1.) : alpha);
-                if (sound) waves(*s.strips, b, q.rect, x, end, dots, mute ? 0x6a6a6a : c.ink, ink, q.radius, width);
+                if (b.look == core::Look::Compound) {}         // у составного ни волны, ни миниатюр: видно, что это не файл
+                else if (sound) waves(*s.strips, b, q.rect, x, end, dots, mute ? 0x6a6a6a : c.ink, ink, q.radius, width);
                 else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
             }
             if (sound && !lost && b.kind == core::Kind::Clip && bottom - top >= core::kLineHeight * k && end - x > 3 * k)
@@ -597,6 +612,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(3.5f, 7, 12.5f, 13.5f), 1.5f, 1.5f), t.brush, 1.5f);
             d->DrawGeometry(m_lock.Get(), t.brush, 1.5f, m_round.Get());
         });
+        if (l.bar->look == core::Look::Compound && !l.quiet) icon([&] { d->DrawGeometry(m_layers.Get(), t.brush, 1.5f, m_round.Get()); });
         if (chained) icon([&] { d->DrawGeometry(m_chain.Get(), t.brush, 1.5f, m_round.Get()); });
         const double was = x;
         if (!l.quiet) say(shortened(core::barName(*l.bar)) + (l.lost ? s.lostText : std::string()), false, l.low && !l.lost ? 0xa6a6a6 : 0xffffff);

@@ -11,6 +11,7 @@ constexpr double kEase = .5;                       // сколько окон п
 
 Look lookOf(const Track &t, const Media *m) {
     static const std::string records = dataName("audio/recordings/");
+    if (m && m->type == int(MediaType::Compound)) return Look::Compound;
     if (t.type == int(TrackType::Image) || (m && m->type == int(MediaType::Image))) return Look::Image;
     if (t.type != int(TrackType::Audio)) return Look::Video;
     if (m && m->path.rfind(records, 0) == 0) return Look::Record;
@@ -91,6 +92,7 @@ double lengthOf(double end, double width, double scale) { return std::max(0., en
 std::string barName(const Bar &b) {
     std::string s;
     if (b.kind == Kind::Cue) s = static_cast<const Cue &>(*b.what).text;
+    else if (b.media && b.media->type == int(MediaType::Compound)) s = b.media->name;
     else if (b.media) {
         s = b.media->path;
         if (const auto i = s.find_last_of("/\\"); i != std::string::npos) s.erase(0, i + 1);

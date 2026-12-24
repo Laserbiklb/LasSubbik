@@ -1,6 +1,8 @@
 // Просмотр: на каждый миг — тот самый кадр. Номер кадра закодирован столбцами прямо в ролике.
 //   player_tests [--keep папка] [--part 0…6]   — части независимы: 0–2 видеокарта по счёту, 3 — остальное, 4–6 — скорость клипа на них же
 #include "stage.h"
+#include "compound.h"
+#include "picturecode.h"
 #include "awake.h"
 #include "engine.h"
 #include "files.h"
@@ -427,6 +429,77 @@ static void speeds(Card &c) {
         s.setProject(p);
         for (const int n : {40, 41, 39}) { s.show(g.time(n)); CHECK(exact() && number(s) == (back ? 99 - n : n)); }
     }
+}
+
+// Составной клип: на экране то же, что было до него; со скоростью, назад, вложенный, подвинутый и с эффектом
+static void nests(Card &c) {
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    const core::Grid g(p);
+    const auto put = [&](int id, const core::Id &on, std::int64_t from, std::int64_t frames, std::int64_t in, double size) {
+        core::Media m = *p.get<core::Media>({2, 1}); m.path = core::toUtf8(dir / "d.mp4"); m.duration = g.time(300); p.put(m);
+        core::Clip k; k.id = {3, std::uint64_t(id)}; k.track = on; k.media = m.id; k.start = g.time(from); k.length = g.time(frames); k.in = g.time(in); k.size = size;
+        p.put(k);
+        return k.id;
+    };
+    const core::Id one = put(21, {1, 1}, 10, 60, 100, 1);
+    core::Track over; over.id = {1, 8}; over.order = -3; p.put(over);
+    const core::Id two = put(22, over.id, 20, 30, 7, .5);
+    core::Clip k = *p.get<core::Clip>(two); k.x = 300; k.y = -200; k.turn = 10; k.opacity = .7; p.put(k);
+    player::Stage s(dir / "cache");
+    const auto shot = [&](const core::Project &q, std::int64_t frame) {
+        s.setProject(q);
+        s.show(g.time(frame));
+        CHECK(until([&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); return s.stats().exact; }));
+        return s.composer()->read(s.last());
+    };
+    const auto apart = [](const std::vector<float> &a, const std::vector<float> &b) { if (a.size() != b.size() || a.empty()) return 9.; double d = 0; for (std::size_t i = 0; i < a.size(); ++i) if (i % 4 != 3) d = std::max(d, double(std::abs(a[i] - b[i]))); return d; };
+    const core::Compounded x = core::compound(p, {one, two}, "Составной");
+    const core::Compounded y = core::compound(x.project, {x.clip}, "Составной");
+    CHECK(x.clip && y.clip);
+    double worst = 0;
+    for (const int f : {10, 25, 49, 60, 69}) {
+        const auto was = shot(p, f);
+        worst = std::max({worst, apart(was, shot(x.project, f)), apart(was, shot(y.project, f))});
+    }
+    CHECK(s.nested() > 0);
+    std::printf("  составной: на экране то же с точностью %.4f\n", worst);
+    CHECK(worst < .02);
+    CHECK(apart(shot(x.project, 5), std::vector<float>(std::size_t(p.settings()->width) * p.settings()->height * 4)) < 1e-3);     // до него — чёрный
+    // Скорость и направление: кадры того же видео по порядку
+    const core::Id ids[]{x.clip};
+    for (const auto &[pace, name] : {std::pair(core::Pace{{2, 1}, false, true}, 0), {core::Pace{{1, 2}, false, true}, 1}, {core::Pace{{1, 1}, true, true}, 2}}) {
+        core::Project q = p;
+        q.erase<core::Clip>(two);
+        const core::Compounded z = core::compound(q, {one}, "Составной");
+        const core::Id only[]{z.clip};
+        q = core::setPace(z.project, only, pace).project;
+        const core::Clip o = *q.get<core::Clip>(z.clip);
+        const int n = int(g.nearest(o.length));
+        s.setProject(q);
+        for (const int f : {0, 7, n / 2, n - 1}) {
+            shot(q, 10 + f);
+            const int want = o.reversed ? 100 + 59 - f : 100 + int(f * o.speedNum / o.speedDen), got = number(s);
+            if (got != want) std::printf("  скорость %d, кадр %d: виден %d, нужен %d\n", name, f, got, want);
+            CHECK(got == want);
+        }
+    }
+    // Правка внутри видна сразу, и код кадра для кэша другой
+    const auto stamp = [](const std::string &path) { return path.empty() ? std::string() : std::string("есть"); };
+    core::Project in = *core::contentOf(x.project, x.project.get<core::Clip>(x.clip)->media);
+    in.erase<core::Clip>(two);
+    const core::Project less = core::viewOf(core::wholeOf(in));
+    CHECK(apart(shot(x.project, 30), shot(less, 30)) > .1);
+    CHECK(!core::pictureCode(less, 30, g, stamp).empty() && core::pictureCode(less, 30, g, stamp) != core::pictureCode(x.project, 30, g, stamp) && core::pictureCode(x.project, 30, g, stamp) == core::pictureCode(x.project, 30, g, stamp));
+    // На ходу
+    s.setProject(x.project);
+    const double from = nowMs();
+    s.clearStats();
+    s.run([&] { return g.time(10) + std::int64_t((nowMs() - from) / 1000 * double(kFlicks)); });
+    const bool ran = until([&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); Sleep(5); return nowMs() - from > 1500; });
+    const auto z = s.stats();
+    std::printf("  составной на ходу: показано %d, опоздало %d\n", z.shown, z.late);
+    CHECK(ran && z.shown > 20);
 }
 
 // Тяжёлый ролик: 4K с пятью эффектами. «Авто» снижает качество само, и опоздания прекращаются
@@ -1094,7 +1167,7 @@ int main(int argc, char **argv) {
     auto list = cards();
     for (int i = 0; i < int(list.size()); ++i) {
         if (part < 0 || part == std::min(i, 2)) one(list[std::size_t(i)], list[std::size_t(i)].hard);
-        if (part < 0 || part == std::min(i, 2) + 4) speeds(list[std::size_t(i)]);
+        if (part < 0 || part == std::min(i, 2) + 4) { speeds(list[std::size_t(i)]); nests(list[std::size_t(i)]); }
         if (part < 0 || part == std::min(i, 2) + 7) { mixes(list[std::size_t(i)]); steps(list[std::size_t(i)], "d.mp4", 240, true); steps(list[std::size_t(i)], "e.mpg", 88, false); }        // переходы и эффекты
     }
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 10) heavy(list[std::size_t(i)]);

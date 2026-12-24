@@ -26,7 +26,8 @@ struct Squeeze { core::Id owner; int id = 0; double db = 0; };         // «Сж
 class Mixer {
 public:
     // film — для готового видео: «только эта» не действует. plugs — свои плагины; с offline их ждут сколько нужно
-    explicit Mixer(bool film = false, std::shared_ptr<Plugs> plugs = {});
+    // nested — сведение внутри составного клипа: «только эта» не действует, общего выхода нет
+    explicit Mixer(bool film = false, std::shared_ptr<Plugs> plugs = {}, bool nested = false);
     ~Mixer();
     void setProject(core::Project p);
     // count отсчётов таймлайна с отсчёта from. Громче 0 дБ не обрезается.
@@ -56,16 +57,19 @@ private:
     void treated(const Lane &l, std::int64_t from, float *out, int count);
     void sum(std::int64_t from, float *out, int count);
     void total(std::int64_t from, float *out, int count);
+    void straight(std::int64_t from, float *out, int count);                         // составные с видеодорожек: сразу в общий выход
     Chain &chain(const core::Id &owner);
     void opener(std::stop_token stop);
     void open(Source &s);
-    const bool m_film;
+    const bool m_film, m_nested;
+    bool m_solo = false;                                               // где-то включена «только эта»
     const std::shared_ptr<Plugs> m_plugs;
     std::int64_t m_place = 0;                                          // где играет: ближние плагины нужнее
     core::Project m_project;
     core::Audible m_audible{m_project};
     std::map<core::Id, std::shared_ptr<Source>> m_open;                // по клипу
     std::vector<Lane> m_lanes;
+    std::vector<Piece> m_direct;                                       // по времени
     std::map<core::Id, core::DuckLevel> m_ducks;                       // приглушаемые дорожки
     std::map<core::Id, Chain> m_chains;                                // дорожек и общего выхода; у клипов — в Source
     std::vector<float> m_part, m_lane;

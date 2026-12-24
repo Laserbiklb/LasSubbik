@@ -1,5 +1,6 @@
 #pragma once
 // Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка и масштаб.
+#include "comptabs.h"
 #include "options.h"
 #include "meter.h"
 #include "mixer.h"
@@ -147,6 +148,11 @@ public:
     const Segment &segment() const { return m_segment; }
     void clearSegment() { if (m_segment.clip) { m_segment = {}; push(); } }
     core::Id marker() const { return m_marker; }       // выбранный
+    // Составные клипы
+    enum class Comp { Open, Unpack, Rename };
+    std::function<void(Comp what, const core::Id &clip)> onCompound;
+    CompTabs *tabs() const { return m_tabs; }
+    void setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now);        // пусто — полоски нет
     // Ключи и переходы
     struct KeySpot { core::Id clip; std::int64_t at = 0; };    // at — от начала клипа
     const KeySpot &key() const { return m_key; }       // выбранный ромбик
@@ -267,7 +273,9 @@ private:
     void press(QMouseEvent *e);
     void release(QMouseEvent *e);
 
+    int top() const;                           // где начинается линейка
     ToolStrip *m_strip;
+    CompTabs *m_tabs;
     EngineView *m_view;
     TrackHeads *m_heads;
     TimeBar *m_bar;

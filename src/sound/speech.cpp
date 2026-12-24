@@ -1,4 +1,5 @@
 #include "speech.h"
+#include "compound.h"
 #include "helper.h"
 #include "log.h"
 #include "sequence.h"
@@ -113,17 +114,29 @@ void SpeechStore::setFolder(const fs::path &folder, std::function<void()> make) 
 }
 
 std::vector<SpeechStore::Job> SpeechStore::jobsOf(const core::Project &p, const core::Id &only) {
-    std::set<core::Id> tracks;
-    if (only) tracks.insert(only);
-    else p.each<core::Track>([&](const core::Track &t) { if (const auto l = core::leadOf(p, t); l && !l->muted) tracks.insert(l->id); });
     std::vector<Job> r;
-    if (!tracks.empty()) p.each<core::Clip>([&](const core::Clip &c) {
-        if (!tracks.contains(c.track) || c.off) return;
-        const auto m = p.get<core::Media>(c.media);
-        if (!m) return;
-        const core::Span parts = core::voiceParts(c, *m);
-        if (parts.from < parts.to) r.push_back({core::voiceKey(*m, c), *m, c, parts});
-    });
+    // Составной на ведущей дорожке: речь — на всех звуковых дорожках внутри него
+    const std::function<void(const core::Project &, const std::set<core::Id> &)> look = [&](const core::Project &q, const std::set<core::Id> &tracks) {
+        if (tracks.empty()) return;
+        q.each<core::Clip>([&](const core::Clip &c) {
+            if (!tracks.contains(c.track) || c.off) return;
+            const auto m = q.get<core::Media>(c.media);
+            if (!m) return;
+            if (const auto in = core::contentOf(q, m->id)) {
+                std::set<core::Id> all;
+                in->each<core::Track>([&](const core::Track &t) { if (t.type == int(core::TrackType::Audio) && !t.muted) all.insert(t.id); });
+                return look(*in, all);
+            }
+            const core::Span parts = core::voiceParts(c, *m);
+            if (parts.from < parts.to) r.push_back({core::voiceKey(*m, c), *m, c, parts});
+        });
+    };
+    const auto leads = [&](const core::Project &q) { std::set<core::Id> s; q.each<core::Track>([&](const core::Track &t) { if (const auto l = core::leadOf(q, t); l && !l->muted) s.insert(l->id); }); look(q, s); };
+    if (only) look(p, {only});
+    else {
+        leads(p);
+        p.each<core::Media>([&](const core::Media &m) { if (const auto in = core::contentOf(p, m.id)) leads(*in); });      // приглушение внутри составных
+    }
     std::sort(r.begin(), r.end(), [](const Job &a, const Job &b) { return a.clip.start < b.clip.start; });
     return r;
 }

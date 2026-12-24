@@ -1,5 +1,6 @@
 #include "montage.h"
 #include "frameindex.h"
+#include "compound.h"
 #include "join.h"
 #include "level.h"
 #include <algorithm>
@@ -354,6 +355,18 @@ Clipboard copyOut(const Project &p, const Picked &picked) {
             for (const Effect &e : k->effects) if (!e.file.empty()) if (const auto m = p.get<Media>(Id::parse(e.file))) c.part.put(*m);
         }
     }
+    // Составной едет вместе с тем, что внутри, на любой глубине: его могут вставить в другой проект
+    if (p.whole) {
+        std::vector<Id> todo;
+        c.part.each<Media>([&](const Media &m) { if (isCompound(m)) todo.push_back(m.id); });
+        for (std::size_t i = 0; i < todo.size(); ++i)
+            if (const auto in = contentOf(p, todo[i])) in->each<Clip>([&](const Clip &k) {
+                const auto add = [&](const Id &id) { if (const auto m = p.whole->project.get<Media>(id); m && !c.part.get<Media>(id)) { c.part.put(*m); if (isCompound(*m)) todo.push_back(id); } };
+                add(k.media);
+                for (const Effect &e : k.effects) if (!e.file.empty()) add(Id::parse(e.file));
+            });
+        if (!todo.empty()) c.part.whole = p.whole;
+    }
     if (c.empty()) c.start = 0;
     loners(c.part, true);
     // Переход едет, только если скопированы оба клипа
@@ -370,6 +383,9 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
     const Grid g(p);
     std::vector<Piece> all;
     for (const Kind k : {Kind::Clip, Kind::Cue, Kind::Mask}) c.part.table(k).each([&](const ObjectPtr &o) { all.push_back(*pieceOf(c.part, o->id)); });
+    // Составной нельзя положить внутрь него самого
+    if (was.at) std::erase_if(all, [&](const Piece &x) { const auto k = c.part.get<Clip>(x.id); return k && isCompound(c.part, *k) && holds(was.get<Media>(k->media) ? was : c.part, k->media, was.at); });
+    if (all.empty()) return r;
     std::sort(all.begin(), all.end(), [](const Piece &a, const Piece &b) { return a.start != b.start ? a.start < b.start : a.id < b.id; });
     // Одиночный звук встаёт точно на курсор, остальное — по кадрам
     const bool exact = all.size() == 1 && c.part.get<Track>(all[0].track) && c.part.get<Track>(all[0].track)->type == int(TrackType::Audio);
@@ -381,8 +397,8 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         const auto m = c.part.get<Media>(id);
         if (!m) return id;
         Id there;
-        if (const auto same_ = p.get<Media>(id); same_ && same_->path == m->path) there = id;
-        else p.each<Media>([&](const Media &x) { if (x.path == m->path && x.type == m->type) there = x.id; });
+        if (const auto same_ = p.get<Media>(id); same_ && same_->path == m->path && same_->type == m->type) there = id;
+        else if (!m->path.empty()) p.each<Media>([&](const Media &x) { if (x.path == m->path && x.type == m->type) there = x.id; });
         if (!there) { Media n = *m; if (p.get<Media>(id)) n.id = Id::make(); p.put(n); there = n.id; }
         return media[id] = there;
     };
@@ -437,6 +453,27 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         } else if (x.kind == Kind::Cue) { Cue n = common(*c.part.get<Cue>(x.id)); n.end = b; p.put(n); }
         else { Mask n = common(*c.part.get<Mask>(x.id)); n.end = b; p.put(n); }
         r.pieces.insert(fresh);
+    }
+    if (c.part.whole) {                            // содержимое составных, которых здесь ещё нет
+        Project w = wholeOf(p);
+        bool any = false;
+        std::vector<Id> todo;
+        for (const auto &[from, to] : media) if (from == to && !was.get<Media>(from) && isCompound(*c.part.get<Media>(from))) todo.push_back(from);
+        for (std::size_t n = 0; n < todo.size(); ++n) {
+            any = true;
+            const Project &there = c.part.whole->project;
+            for (const Kind k : {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask})
+                there.table(k).each([&](const ObjectPtr &o) {
+                    const Id in = k == Kind::Track ? static_cast<const Track &>(*o).inside : k == Kind::Clip ? static_cast<const Clip &>(*o).inside : k == Kind::Cue ? static_cast<const Cue &>(*o).inside : static_cast<const Mask &>(*o).inside;
+                    if (!(in == todo[n])) return;
+                    w.putObject(o);
+                    if (k != Kind::Clip) return;
+                    const auto add = [&](const Id &id) { if (w.get<Media>(id)) return; if (const auto m = c.part.get<Media>(id)) { w.put(*m); if (isCompound(*m)) todo.push_back(id); } };
+                    add(static_cast<const Clip &>(*o).media);
+                    for (const Effect &e : static_cast<const Clip &>(*o).effects) if (!e.file.empty()) add(Id::parse(e.file));
+                });
+        }
+        if (any) p = viewOf(w, was.at);
     }
     settleJoins(p);
     return r;
