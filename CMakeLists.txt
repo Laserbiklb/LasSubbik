@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -108,6 +108,11 @@ add_executable(files_tests tests/files_tests.cpp)
 target_link_libraries(files_tests PRIVATE las_core)
 las_options(files_tests)
 add_test(NAME files COMMAND files_tests)
+# Файлы Photoshop: слои, маски, папки, испорченные данные
+add_executable(psd_tests tests/psd_tests.cpp)
+target_link_libraries(psd_tests PRIVATE las_core)
+las_options(psd_tests)
+add_test(NAME psd COMMAND psd_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)
