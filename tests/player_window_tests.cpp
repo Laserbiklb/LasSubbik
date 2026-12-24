@@ -597,7 +597,7 @@ static void edits(MainWindow &w, const QString &dir) {
     bool saved = false;
     all.save([&] { saved = true; });
     CHECK(until([&] { return saved; }) && fs::exists((dir + "/ролик.lsub").toStdWString()) && all.session().dataFolder() != before && files() == 2);
-    CHECK(!fs::exists(before / "audio" / "edits"));
+    CHECK(until([&] { return !fs::exists(before / "audio" / "edits"); }));    // убирается в стороне
     CHECK(until([&] { return ready(); }));
     // Отменили и стёрли папку — звук досчитывается сам и ложится в новую
     w.commands().trigger("undo");
