@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -47,13 +48,14 @@ public:
         std::lock_guard g(m_lock);
         return m_since ? std::min(m_top, m_base + (t - m_since) * kRate) : -1;         // ещё ничего не прозвучало
     }
+    bool settled() const override { std::lock_guard g(m_lock); return m_since && (m_since - m_steady > .15 || m_since - m_woke > 1); }
 
 protected:
     virtual void run() = 0;
     void begin(Fill f) {
         m_fill = std::move(f);
         std::lock_guard g(m_lock);
-        m_base = m_top = m_since = m_shown = 0;
+        m_base = m_top = m_since = m_shown = m_woke = 0;
         m_quit = false;
     }
     void hold() {                                  // часы стоят там, где остановились
@@ -68,6 +70,9 @@ protected:
         if (m_quit) return;
         m_base = base;                             // как есть: карта чуть медленнее часов компьютера — отставание не копится
         m_since = since;
+        const double skew = base - since * kRate;
+        if (!m_woke) m_woke = since;
+        if (m_woke == since || std::abs(skew - m_skew) > kRate / 1000) { m_skew = skew; m_steady = since; }     // скачок больше 1 мс
         m_top = std::max(top, base);
     }
     // Без устройства: отдаём звук в никуда по системным часам
@@ -90,6 +95,7 @@ protected:
     mutable std::mutex m_lock;
     double m_base = 0, m_since = 0, m_top = 0;
     mutable double m_shown = 0;
+    double m_woke = 0, m_steady = 0, m_skew = 0;   // первый ответ карты; с какого мига она отвечает ровно
 };
 
 class Silent final : public Common {

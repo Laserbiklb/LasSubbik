@@ -1,5 +1,6 @@
 // Запись озвучки. Карта и микрофон придуманные, время идёт быстрее настоящего; часы у них врут по-разному.
 //   record_tests --real секунд — настоящая карта: неслышный шум −70 дБ играет, и та же карта записывает его с выхода
+//   record_tests --mic секунд — то же с настоящим микрофоном: насколько разошлись часы. Запись сразу удаляется
 #include "files.h"
 #include "log.h"
 #include "recorder.h"
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <random>
 
 static int failed = 0, total = 0;
@@ -19,6 +21,9 @@ using core::kFlicks;
 static fs::path dir;
 template <class F> static bool until(F f, int ms = 10000) { for (int i = 0; i < ms; ++i) { if (f()) return true; Sleep(1); } return f(); }
 
+static int pace = 8;                                           // сколько шагов по 10 мс подряд без передышки
+static bool starved = false;                                   // компьютер занят: сведение не успело за ускоренным временем
+
 struct World {                                                 // общее время, секунды
     std::atomic<double> now{100};
     double outRate = 48000, inRate = 48000;                    // настоящие частоты карт
@@ -27,11 +32,12 @@ struct Card : Output {
     World &w;
     Fill fill;
     std::atomic<bool> on{false}, there{true};
-    double since = 0, asked = 0;
+    double since = 0, asked = 0, wrong = 0;                    // wrong — на столько мс врёт первые 60 мс, как Bluetooth
     explicit Card(World &x) : w(x) {}
     void start(Fill f) override { fill = std::move(f); since = w.now + .03; asked = 0; on = true; }     // звук доходит до ушей через 30 мс
     void stop() override { on = false; }
-    double positionAt(double t) const override { return std::min(asked, (t - since) * w.outRate); }
+    double positionAt(double t) const override { return std::min(asked, (t - since) * w.outRate + (w.now < since + .06 ? wrong * 48 : 0)); }
+    bool settled() const override { return w.now > since + .2; }
     double position() const override { return std::max(0., positionAt(w.now)); }
     bool alive() const override { return there; }
     std::string text() const override { return "придуманная"; }
@@ -89,6 +95,7 @@ struct Stage_ {
     void run(double seconds, double skip = -1, double skipFor = 0) {
         const double end = w.now + seconds;
         std::vector<float> s;
+        int gaps = -1;
         while (w.now < end) {
             w.now = w.now + .01;
             card->pull();
@@ -105,8 +112,11 @@ struct Stage_ {
                 if (mic->on && mic->take) mic->take(s.data(), n, at, std::exchange(continue_, 0));
                 sent += n;
             }
-            if (++steps % 8 == 0) Sleep(1);                // сведению нужно успевать
+            if (++steps % pace == 0) Sleep(1);             // сведению нужно успевать
+            if (steps == 30) gaps = t->gaps();             // при пуске провал возможен и в жизни
+            else if (gaps < 0 && steps > 30) gaps = t->gaps();
         }
+        if (gaps >= 0 && t->gaps() > gaps) starved = true;
     }
     std::int64_t continue_ = 0;
     int steps = 0;
@@ -150,6 +160,23 @@ static void places() {
         std::printf("  %s: щелчков %d, ошибка до %.3f мс, часы разошлись на %.1f мс\n", c.name, count, worst, r->drift);
         CHECK(r->rate == c.rate && r->channels == c.channels && r->at >= std::int64_t(5.5 * 48000) && r->at < 5.5 * 48000 + 2400);
         CHECK(count >= int(c.seconds) - 2 && worst < (c.straight ? .2 : 1.) && r->straightened == c.straight && x.ended == -1);
+    }
+}
+
+// Карта вывода врёт, пока просыпается: ни сдвига, ни ложного выравнивания
+static void waking() {
+    for (const double wrong : {32., -25.}) {
+        Stage_ x(0, 0);
+        x.card->wrong = wrong;
+        CHECK(x.begin(dir / (wrong > 0 ? "спешит.wav" : "отстаёт.wav"), 48000));
+        x.run(20);
+        CHECK(until([&] { return x.r->frames() > 19 * 48000; }));
+        const auto r = x.r->finish();
+        CHECK(r.has_value());
+        if (!r) continue;
+        const auto [worst, count] = clicks(*r);
+        std::printf("  вывод сначала врёт на %.0f мс: щелчков %d, ошибка до %.3f мс, часы разошлись на %.1f мс\n", wrong, count, worst, r->drift);
+        CHECK(count >= 18 && worst < 1 && !r->straightened && r->at < 48000 + 2400);
     }
 }
 
@@ -216,7 +243,22 @@ static void rescuing() {
 }
 
 // Настоящая карта. Шум тише порога слышимости, но в числах с плавающей запятой он точен
-static int real(double seconds) {
+// Петля Bluetooth-наушников помечает звук временем, когда он дойдёт до ушей, — это впереди. Отдаём его, когда время придёт
+struct Patient : Input {
+    std::unique_ptr<Input> in = deviceInput(true);
+    std::deque<std::pair<double, std::vector<float>>> wait;
+    static double now() { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return double(t.QuadPart) / double(f.QuadPart); }
+    Trouble start(const std::wstring &id, Take take, std::function<void(Trouble)> lost, std::string &why) override {
+        return in->start(id, [this, take](const float *s, int n, double at, std::int64_t) {
+            wait.push_back({at, {s, s + n * in->channels()}});
+            for (; !wait.empty() && wait.front().first < now() - .02; wait.pop_front()) take(wait.front().second.data(), int(wait.front().second.size()) / in->channels(), wait.front().first, 0);
+        }, lost, why);
+    }
+    void stop() override { in->stop(); }
+    int rate() const override { return in->rate(); }
+    int channels() const override { return in->channels(); }
+};
+static void real(double seconds, bool mic) {
     dir = fs::temp_directory_path() / ("lassubbik-record-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     std::mt19937 g(7);
@@ -232,7 +274,7 @@ static int real(double seconds) {
     Transport tr(deviceOutput());
     tr.setProject(p);
     CHECK(until([&] { return tr.output().alive(); }));
-    Recorder r(tr, deviceInput(true));
+    Recorder r(tr, mic ? deviceInput() : std::make_unique<Patient>());
     std::atomic<int> ready{-1}, ended{-1};
     r.onReady = [&](Input::Trouble x, const std::string &w) { if (x != Input::Trouble::None) std::printf("  %d %s\n", int(x), w.c_str()); ready = int(x); };
     r.onEnd = [&](Recorder::End x) { ended = int(x); };
@@ -251,7 +293,8 @@ static int real(double seconds) {
         // Сдвиг записи против ролика: в начале, в середине и в конце
         double lowest = 1e9, highest = -1e9;
         for (const double part : {.02, .5, .97}) {
-            constexpr int n = 96000, reach = 2400;
+            if (mic) break;
+            constexpr int n = 24000, reach = 9600;
             const std::int64_t at = std::int64_t(part * double(x->frames - n));
             std::vector<float> a(std::size_t(n * x->channels));
             f->read(at, a.data(), n);
@@ -266,23 +309,36 @@ static int real(double seconds) {
             highest = std::max(highest, shift / 48.);
         }
         // Постоянный сдвиг — особенность петли: она отмечает время не так, как микрофон. Важно, что он не растёт
-        CHECK(highest - lowest < 5 && std::abs(highest) < 45);
+        if (!mic) CHECK(highest - lowest < 5 && std::abs(highest) < 190);
+        else CHECK(std::abs(x->drift) < 3);        // метки времени гуляют на миллисекунду, больше — ошибка
     }
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    std::printf("Запись с настоящей карты: проверок %d, не прошло %d\n", total, failed);
-    return failed ? 1 : 0;
 }
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    if (argc > 2) return real(std::atof(argv[2]));
+    if (argc > 2) {
+        real(std::atof(argv[2]), std::string(argv[1]) == "--mic");
+        std::error_code ec;
+        fs::remove_all(dir, ec);                   // после real: шум ещё держало воспроизведение
+        CHECK(!fs::exists(dir));                   // записанного с микрофона не остаётся
+        std::printf("Запись с настоящей карты: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
     dir = fs::temp_directory_path() / ("lassubbik-record-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     timeBeginPeriod(1);
-    places(); losses(); rescuing();
     std::error_code ec;
+    for (;;) {
+        places(); waking(); losses(); rescuing();
+        if (!failed || !starved || pace == 1) break;
+        pace /= 2;
+        std::printf("Компьютер занят, сведение не успевало: всё заново, время идёт медленнее (%d)\n", pace);
+        failed = total = 0;
+        starved = false;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir);
+    }
     fs::remove_all(dir, ec);
     std::printf("Запись: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

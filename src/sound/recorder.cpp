@@ -2,6 +2,7 @@
 #include "log.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <windows.h>
 
 namespace sound {
@@ -43,11 +44,11 @@ void Recorder::run() {
         {
             std::unique_lock g(m_lock);
             m_wake.wait_for(g, std::chrono::milliseconds(200), [&] { return m_quit || !m_queue.empty(); });
-            if (m_queue.empty()) { if (m_quit) return; if (m_rolling && !m_transport.output().alive()) { g.unlock(); end(End::NoOutput); } continue; }
+            if (m_queue.empty()) { if (m_quit) { g.unlock(); release(); return; } if (m_rolling && !m_transport.output().alive()) { g.unlock(); end(End::NoOutput); } continue; }
             c = std::move(m_queue.front());
             m_queue.pop_front();
         }
-        if (!m_ended && !take(c)) continue;
+        take(std::move(c));
         if (const auto now = GetTickCount64(); m_begun && now - m_noted > 2000) {
             m_noted = now;
             m_file.header();
@@ -57,7 +58,17 @@ void Recorder::run() {
     }
 }
 
-bool Recorder::take(const Chunk &c) {
+void Recorder::take(Chunk c) {
+    if (!m_begun && !m_transport.output().settled()) { m_held.push_back(std::move(c)); return; }
+    release();
+    if (!m_ended) lay(c);
+}
+
+void Recorder::release() {
+    for (const Chunk &c : std::exchange(m_held, {})) if (!m_ended) lay(c);
+}
+
+bool Recorder::lay(const Chunk &c) {
     const int channels = m_input->channels(), rate = m_input->rate();
     const double step = 48000. / rate;             // отсчётов таймлайна в одном отсчёте микрофона
     std::int64_t n = std::int64_t(c.s.size()) / channels, skip = 0;
@@ -124,7 +135,7 @@ bool Recorder::straighten(const fs::path &file, Recording &r, double first, doub
     const double must = double(between) * 48000 / r.rate, apart = last - first - must, ratio = (last - first) / must;
     r.drift = apart / 48;
     if (std::abs(apart) <= 240) return false;
-    if (std::abs(ratio - 1) > .001) { core::warn("record.clock", {{"ms", int(r.drift)}}); return false; }      // так часы не врут: ошибка меток времени
+    if (std::abs(ratio - 1) > .0005) { core::warn("record.clock", {{"ms", int(r.drift)}}); return false; }      // так часы не врут: ошибка меток времени
     auto in = WavFile::open(file);
     if (!in) return false;
     fs::path made = file;

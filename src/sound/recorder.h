@@ -53,7 +53,9 @@ public:
 private:
     struct Chunk { std::vector<float> s; double seconds; std::int64_t missed; };
     void run();
-    bool take(const Chunk &c);                     // ложь — больше не пишем
+    void take(Chunk c);
+    void release();                                // отложенное — в файл
+    bool lay(const Chunk &c);                      // ложь — больше не пишем
     void remember();
     static bool straighten(const std::filesystem::path &file, Recording &r, double first, double last, std::int64_t between);
     static std::optional<Recording> complete(Recording r, double first, double last, std::int64_t between);
@@ -71,6 +73,7 @@ private:
     std::atomic<float> m_peak{0};
     std::atomic<bool> m_ended{false};
     // Только для пишущего потока, потом — для finish
+    std::vector<Chunk> m_held;                     // карта вывода ещё не отвечает ровно: место неизвестно
     bool m_begun = false;
     double m_first = 0, m_last = 0;                // место первого отсчёта и начала последнего куска, 48 кГц
     std::int64_t m_between = 0;                    // записано между ними

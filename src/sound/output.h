@@ -17,6 +17,8 @@ public:
     virtual double position() const = 0;           // сколько отсчётов уже прозвучало с start()
     // Сколько прозвучало к этому мигу по часам QueryPerformanceCounter, секунды: по последнему ответу карты, без округлений. Меньше нуля — ещё ничего
     virtual double positionAt(double) const { return position(); }
+    // Карта отвечает ровно. В первые доли секунды, особенно у Bluetooth, она называет место с ошибкой в десятки миллисекунд
+    virtual bool settled() const { return true; }
     virtual bool alive() const { return true; }    // ложь — устройства нет, время ведут системные часы
     virtual void setDevice(const std::wstring &) {}   // пусто — как в Windows
     virtual std::string text() const = 0;          // чем выводится, для журнала
