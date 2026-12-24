@@ -124,13 +124,14 @@ static void speaking() {
     store->want(p);
     CHECK(until([&] { return store->state(p, {2, 1}) == SpeechStore::State::Ready; }));
     // Закрыли и открыли: читается из кэша, помощник не нужен
-    CHECK(until([&] { int n = 0; for (const auto &x : fs::directory_iterator(cache)) { (void)x; ++n; } return n == 2; }));
+    CHECK(until([&] { int n = 0; for (const auto &x : fs::directory_iterator(cache)) { if (x.path().extension() == L".tmp") return false; ++n; } return n == 2; }));     // .tmp — ещё дописывается
     SpeechStore::setHelper(dir / "нет.exe");
     SpeechStore again(edits);
     again.setFolder(cache, {});
     again.want(p);
     CHECK(until([&] { return again.state(p, {2, 1}) == SpeechStore::State::Ready; }, 3000));
-    CHECK(*again.find(m, c)->parts[1] == *store->find(m, c)->parts[1]);
+    const auto read = again.find(m, c), kept = store->find(m, c);
+    CHECK(read && kept && *read->parts[1] == *kept->parts[1]);
     SpeechStore::setHelper({});
     // Испорченный кэш не страшен
     for (const auto &x : fs::directory_iterator(cache)) core::writeFile(x.path(), "LASRECH1мусор");

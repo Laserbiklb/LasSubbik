@@ -826,7 +826,7 @@ static void montage(MainWindow &w, Settings &s) {
     p.go(second(1), false);
     // «Обрезка»: линия под мышью, щелчок режет вместе со звуком, курсор — на разрез
     key(w, 'C');
-    CHECK(t.tool() == TimelinePanel::Tool::Cut);
+    CHECK(until([&] { return t.tool() == TimelinePanel::Tool::Cut; }, 3000));      // на медленной машине клавиша доходит не сразу
     glide(at(4.01, v1), Qt::NoButton);
     CHECK(near_(scene().cut, 4));
     saveWhole(w, "обрезка");
