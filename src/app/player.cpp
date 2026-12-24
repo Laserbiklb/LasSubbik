@@ -26,6 +26,15 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
         std::error_code ec;
         if (x) bad(m, !std::filesystem::exists(core::fromUtf8(x->path), ec));
     }, Qt::QueuedConnection); };
+    m_transport->onPlug = [this](const sound::PlugEvent &e) {
+        QMetaObject::invokeMethod(this, [this, e, opened = m_opened.load()] {
+            using K = sound::Plug::Kind;
+            if (opened != m_opened) return;            // это уже о прошлом проекте
+            if (e.what.kind == K::Changed) emit plugTurned(e.owner, e.id, e.what.use);
+            else if (e.what.kind == K::State) emit plugState(e.owner, e.id, e.state, QString::fromStdString(e.why));
+            else if (e.what.kind == K::Late) emit plugLate(e.owner, e.id);
+        }, Qt::QueuedConnection);
+    };
     auto s = std::get<engine::PreviewScene>(view->scene());
     s.painter = m_stage;
     view->setScene(s);
@@ -58,6 +67,7 @@ Player::~Player() {
 
 void Player::setProject(const core::Project &p, const core::Id &id) {
     const bool other = id != m_id;
+    if (other) ++m_opened;
     if (other) { if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); }
     m_id = id;
     m_project = p;

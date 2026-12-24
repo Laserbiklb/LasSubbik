@@ -9,6 +9,7 @@
 #include "library.h"
 #include "lightcopies.h"
 #include "notify.h"
+#include "catalog.h"
 #include "player.h"
 #include "reportwindow.h"
 #include "settings.h"
@@ -79,6 +80,7 @@ public:
     Tasks &tasks() { return *m_tasks; }
     Library &library() { return *m_library; }
     LightCopies &lights() { return *m_lights; }
+    PluginCatalog &plugins() { return *m_plugins; }
     TaskStrip *strip() const { return m_strip; }
     Notifier &notifier() { return *m_notifier; }
     // Итог задачи: плашка, а если окно не на виду — ещё и уведомление Windows
@@ -208,6 +210,9 @@ private:
     TaskStrip *m_strip;
     Library *m_library = nullptr;
     LightCopies *m_lights = nullptr;
+    PluginCatalog *m_plugins = nullptr;
+    qint64 m_plugTurned = 0;                  // когда крутили в прошлый раз
+    int m_plugStep = 0;
     Updates *m_updates = nullptr;
     int m_updateToast = 0;
     bool m_updateWaits = false;               // плашка «готова» ждёт конца задач

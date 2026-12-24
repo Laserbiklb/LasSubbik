@@ -53,6 +53,7 @@ with ThreadPoolExecutor(4) as pool:
 if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
     done.append(show(run('engine', exe('engine'))))
+    done.append(show(run('vst', exe('vst'))))       # и здесь меряется время ответа плагинов
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
     for part in range(3):
         done.append(show(run(f'transport {part}', exe('transport') + ['--part', str(part)])))

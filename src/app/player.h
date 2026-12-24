@@ -59,6 +59,9 @@ signals:
     void badFile(const QString &path, bool missing);
     void memoryTight();                                // видеопамяти мало: кадров наготове меньше
     void memoryHeavy(const core::Id &media);           // и этого мало: помогла бы лёгкая копия
+    void plugTurned(const core::Id &owner, int id, const std::shared_ptr<const core::PluginUse> &use);   // покрутили ручку в окне плагина
+    void plugState(const core::Id &owner, int id, sound::PlugState state, const QString &why);
+    void plugLate(const core::Id &owner, int id);      // кусок звука прошёл мимо плагина
     void heavyFile(const core::Id &media);             // не успевает читаться, помогла бы лёгкая копия
 
 protected:
@@ -82,6 +85,7 @@ private:
     std::shared_ptr<sound::Transport> m_transport;
     core::Project m_project;
     core::Id m_id;
+    std::atomic<int> m_opened{0};                      // который проект по счёту
     core::Grid m_grid{30, 1};
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
     bool m_playing = false, m_return = true;

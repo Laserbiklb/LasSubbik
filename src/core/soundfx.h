@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace core {
@@ -12,8 +13,8 @@ namespace core {
 struct Id;
 class Project;
 
-enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter };
-inline constexpr int kSoundFx = 6;
+enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter, Plugin };
+inline constexpr int kSoundFx = 7;
 
 struct SoundFxSetting { const char *name; double usual, min, max; };
 struct SoundFxKind { const char *name; std::vector<SoundFxSetting> settings; };
@@ -31,6 +32,15 @@ enum Limit { Ceiling, LimitRelease };
 inline constexpr int kNoiseBands = 1025;
 using NoiseProfile = std::array<std::vector<float>, 2>;        // средняя сила шума по полосам, слева и справа
 
+// Сторонний плагин VST3. Настройки — данные самого плагина, у нас они просто хранятся
+struct PluginUse {
+    std::string cid;                          // номер плагина, 32 знака
+    std::string path;                         // откуда загружен в последний раз
+    std::string name, vendor;
+    std::string state, view;                  // настройки обработки и окна; пусто — как у нового
+    bool operator==(const PluginUse &) const = default;
+};
+
 struct SoundEffect {
     int id = 0;                               // свой внутри цепочки
     SoundFx type = SoundFx::Gain;
@@ -38,12 +48,14 @@ struct SoundEffect {
     bool fitted = false;                      // поставлен кнопкой «Громкость −14»: в следующий раз она его заменит
     std::array<double, 12> v{};
     std::shared_ptr<const NoiseProfile> noise;     // у шумодава; пусто — шум не запомнен
+    std::shared_ptr<const PluginUse> plugin;       // только у Plugin и всегда
     bool operator==(const SoundEffect &o) const;
 };
 using SoundChain = std::vector<SoundEffect>;
 
 SoundEffect usualSound(SoundFx t);
 int addSound(SoundChain &c, SoundFx t);                        // в конец; номер
+int addPlugin(SoundChain &c, PluginUse p);
 int copySound(SoundChain &c, int id);                          // «Дублировать»: сразу ниже
 bool moveSound(SoundChain &c, int id, int to);
 void dropSound(SoundChain &c, int id);
@@ -60,5 +72,7 @@ SoundChain parseChain(const Json &j);
 // Цепочка по номеру хозяина: клип, дорожка или настройки проекта — это общий выход
 SoundChain chainOf(const Project &p, const Id &owner);
 Project withChain(Project p, const Id &owner, SoundChain c);
+// Человек покрутил ручку в окне плагина. Эффекта уже нет — проект прежний
+Project withPlugin(Project p, const Id &owner, int id, std::shared_ptr<const PluginUse> use);
 
 }  // namespace core

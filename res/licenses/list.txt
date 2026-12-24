@@ -7,6 +7,7 @@ zlib | zlib | zlib.net | zlib.txt
 Velopack | MIT | velopack.io | Velopack.txt
 Signalsmith Stretch 1.4.0 | MIT | github.com/Signalsmith-Audio/signalsmith-stretch | Signalsmith-Stretch.txt
 Signalsmith Linear 0.6.4 | MIT | github.com/Signalsmith-Audio/linear | Signalsmith-Linear.txt
+VST 3 SDK 3.8.1 | MIT | github.com/steinbergmedia/vst3sdk | VST3.txt
 Inter | SIL Open Font License 1.1 | rsms.me/inter | Inter.txt
 mpack | MIT | github.com/ludocode/mpack | mpack.txt
 getopt | свободная | crashpad.chromium.org | getopt.txt

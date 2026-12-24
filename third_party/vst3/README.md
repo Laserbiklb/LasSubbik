@@ -1,0 +1,1 @@
+VST3 SDK 3.8.1 (build 84), https://github.com/steinbergmedia/vst3sdk — MIT, без правок. Взяты части pluginterfaces, base и public.sdk: то, что нужно для загрузки плагинов и для пробных плагинов в проверках.

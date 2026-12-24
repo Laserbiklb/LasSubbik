@@ -18,6 +18,8 @@ constexpr int kScrub = 7;                      // отрывок — 70 мс
 Transport::Transport(std::unique_ptr<Output> output) : m_output(std::move(output)), m_thread([this](std::stop_token s) { run(s); }) {}
 
 Transport::~Transport() {
+    // Кто-то ещё рассказывает о плагине — пусть закончит
+    for (const std::weak_ptr<int> w = std::exchange(m_life, nullptr); !w.expired();) Sleep(1);
     m_thread.request_stop();
     m_wake.notify_all();
     m_thread.join();
@@ -25,6 +27,14 @@ Transport::~Transport() {
 }
 
 void Transport::setProject(core::Project p) {
+    if (!m_mixer.plugs().onEvent) {                // загрузился или сломался — цепочка собирается заново
+        m_mixer.plugs().onEvent = [this, own = std::weak_ptr<int>(m_life)](const PlugEvent &e) {
+            const auto alive = own.lock();
+            if (!alive) return;
+            if (e.what.kind == Plug::Kind::State) { { std::lock_guard g(m_lock); m_edited = true; } m_wake.notify_all(); }
+            if (onPlug) onPlug(e);
+        };
+    }
     { std::lock_guard g(m_lock); m_project = std::move(p); m_edited = true; }
     m_wake.notify_all();
 }
@@ -207,6 +217,7 @@ void Transport::run(std::stop_token stop) {
         Mode mode;
         std::int64_t start, next;
         double rate;
+        std::size_t ready = 0;                     // запас, кусков
         {
             std::unique_lock g(m_lock);
             m_wake.wait(g, stop, [&] {
@@ -220,9 +231,12 @@ void Transport::run(std::stop_token stop) {
             mode = m_mode;
             start = m_start;
             next = m_next;
+            ready = m_queue.size();
             rate = mode == Mode::Scrub ? 1 : m_rate;
         }
         if (mode == Mode::Play && turn == seen) follow(now());
+        // Плагин может задуматься, пока есть запас готового звука
+        m_mixer.plugs().setPatience(double(ready) * 10 - 60, mode == Mode::Play && !edited && turn == seen);
         // Чем продолжился бы звук без правки: если переделывать уже готовое поздно, новое плавно сменит это
         BlockPtr tail;
         if (edited && mode == Mode::Play && turn == seen) tail = make(next, used);
@@ -245,6 +259,8 @@ void Transport::run(std::stop_token stop) {
                 if (m_recording && m_fresh.exchange(false)) { m_loud = Loudness(); m_heardNow = {}; }
             }
             const std::int64_t from = core::scaled(start, 1, kSample);
+            m_mixer.forget();
+            m_mixer.plugs().setPatience(1000, false);
             m_mixer.prepare(from, from + kRate * 5);
             std::deque<BlockPtr> fresh;
             const std::size_t count = mode == Mode::Scrub ? kScrub : 6;

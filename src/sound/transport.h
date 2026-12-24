@@ -39,6 +39,8 @@ public:
     Heard levels();                                                    // на паузе LUFS — последние
     Output &output() { return *m_output; }
     Mixer &mixer() { return m_mixer; }
+    // Плагины: загрузился, упал, не успевает, покрутили ручку. Зовётся из чужого потока; задать до первого проекта
+    std::function<void(const PlugEvent &)> onPlug;
     int gaps() const { return m_gaps; }                                // сколько раз звук не успел
 
 private:
@@ -89,6 +91,7 @@ private:
     Heard m_heardNow;
     bool m_recording = false;                                          // только для своего потока
     std::atomic<bool> m_fresh{false};                                  // пуск после паузы: счёт сначала
+    std::shared_ptr<int> m_life = std::make_shared<int>(0);
     std::jthread m_thread;
 };
 

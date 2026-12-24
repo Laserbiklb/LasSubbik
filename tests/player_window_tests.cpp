@@ -500,6 +500,72 @@ static void missing(engine::Engine &engine, const QString &dir) {
     }
 }
 
+// Плагины VST3 и программа: список в папке данных, правка из окна плагина — шаг в проекте, отмена возвращает и плагин
+static HWND pluginWindow(unsigned long pid) {
+    std::pair<DWORD, HWND> x{pid, nullptr};
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        auto &y = *reinterpret_cast<std::pair<DWORD, HWND> *>(l);
+        DWORD p = 0;
+        GetWindowThreadProcessId(h, &p);
+        if (p == y.first && IsWindowVisible(h)) if (const HWND v = FindWindowExW(h, nullptr, L"LasProbeView", nullptr)) y.second = v;
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&x));
+    return x.second;
+}
+static void plugins(MainWindow &w, const QString &dir) {
+    namespace fs = std::filesystem;
+    const fs::path here = QCoreApplication::applicationDirPath().toStdWString(), own = (dir + "/плагины").toStdWString(), data = dir.toStdWString();
+    fs::create_directories(own);
+    fs::copy_file(here / "plugins" / "Probe.vst3", own / "Probe.vst3");
+    core::writeFile(own / "junk.vst3", "мусор");
+    core::PluginUse use;
+    {
+        PluginCatalog c(data, {own});
+        CHECK(!c.known() && c.list().files.empty());
+        int steps = 0;
+        QObject::connect(&c, &PluginCatalog::changed, [&] { ++steps; });
+        QElapsedTimer t;
+        t.start();
+        c.search();
+        c.search();                                        // второй раз подряд ничего не портит
+        CHECK(c.searching() && t.elapsed() < 50);
+        CHECK(until([&] { return !c.searching(); }));
+        CHECK(c.known() && steps >= 4 && c.total() == 2 && c.list().effects().size() == 10 && c.list().failed().size() == 1);
+        for (const auto &x : c.list().effects()) if (x.effect->name == "Probe Plain") use = {x.effect->cid, "Z:/нет/Probe.vst3", x.effect->name, x.effect->vendor, {}, {}};
+    }
+    PluginCatalog c(data, {own});                          // с прошлого раза; место находится по номеру
+    CHECK(c.known() && c.list().effects().size() == 10 && !use.cid.empty());
+    core::Id track;
+    w.workspace().project().each<core::Track>([&](const core::Track &t) { track = t.id; });
+    core::SoundChain chain;
+    core::addPlugin(chain, use);
+    w.workspace().edit(core::withChain(w.workspace().project(), track, chain), "Добавить эффект");
+    sound::Plugs &all = w.player().transport().mixer().plugs();
+    CHECK(until([&] { const auto i = all.info(track, 1); return i && i->state == sound::PlugState::Ready; }));
+    QTest::qWait(700);
+    const auto pos = [&] { return w.workspace().session().doc.state().pos; };
+    const auto state = [&] { return core::chainOf(w.workspace().project(), track)[0].plugin->state; };
+    const auto before = pos();
+    CHECK(state().empty());                                // загрузка проект не меняет
+    all.show(track, 1, "Probe Plain", {});
+    HWND v = nullptr;
+    CHECK(until([&] { return (v = pluginWindow(all.process(track, 1))) != nullptr; }));
+    // Три быстрых поворота — один шаг, через секунду — другой
+    for (const int x : {40, 80, 120}) { PostMessageW(v, WM_LBUTTONDOWN, 0, MAKELPARAM(x, 20)); QTest::qWait(300); }
+    CHECK(until([&] { return pos() == before + 1 && !state().empty(); }, 3000));
+    QTest::qWait(1100);
+    const std::string first = state();
+    PostMessageW(v, WM_LBUTTONDOWN, 0, MAKELPARAM(200, 20));
+    CHECK(until([&] { return pos() == before + 2 && state() != first; }, 3000));
+    CHECK(QString::fromStdString(w.workspace().session().doc.state().steps.back()->title) == "Настройки эффекта");
+    w.commands().trigger("undo");
+    QTest::qWait(800);
+    CHECK(state() == first && pos() == before + 1);        // плагин на отмену новой правкой не отвечает
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    CHECK(until([&] { return !all.info(track, 1); }));
+}
+
 int playerPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -531,6 +597,7 @@ int playerPart(int argc, char **argv) {
         places(w);
         storing(w, dir);
         light(w);
+        plugins(w, dir);
         w.hide();
     }
     missing(engine, dir);

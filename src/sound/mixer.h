@@ -23,7 +23,8 @@ struct Squeeze { core::Id owner; int id = 0; double db = 0; };         // «Сж
 
 class Mixer {
 public:
-    explicit Mixer(bool film = false);                                 // film — для готового видео: «только эта» не действует
+    // film — для готового видео: «только эта» не действует. plugs — свои плагины; с offline их ждут сколько нужно
+    explicit Mixer(bool film = false, std::shared_ptr<Plugs> plugs = {});
     ~Mixer();
     void setProject(core::Project p);
     // count отсчётов таймлайна с отсчёта from. Громче 0 дБ не обрезается.
@@ -34,6 +35,8 @@ public:
     std::vector<Squeeze> squeezes();                                   // наибольшее с прошлого вопроса
     void prepare(std::int64_t from, std::int64_t to);                  // открыть в стороне файлы этого отрезка
     int opened() const;
+    Plugs &plugs() { return *m_plugs; }
+    void forget();                                                     // пуск или переход: плагинам — с чистого листа
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
     std::function<void(const core::Id &media)> onBad;
 
@@ -49,9 +52,12 @@ private:
     void treated(const Lane &l, std::int64_t from, float *out, int count);
     void sum(std::int64_t from, float *out, int count);
     void total(std::int64_t from, float *out, int count);
+    Chain &chain(const core::Id &owner);
     void opener(std::stop_token stop);
     void open(Source &s);
     const bool m_film;
+    const std::shared_ptr<Plugs> m_plugs;
+    std::int64_t m_place = 0;                                          // где играет: ближние плагины нужнее
     core::Project m_project;
     core::Audible m_audible{m_project};
     std::map<core::Id, std::shared_ptr<Source>> m_open;                // по клипу

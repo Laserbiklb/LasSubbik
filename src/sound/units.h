@@ -12,6 +12,8 @@ public:
     virtual void set(const core::SoundEffect &e) = 0;
     virtual int delay() const { return 0; }                    // на сколько отсчётов выход позже входа
     virtual void process(float *stereo, int count) = 0;
+    // at — какое место звука пришло; dry — звук без этого эффекта с его задержкой
+    virtual void pass(std::int64_t, float *stereo, int count, const float *) { process(stereo, count); }
     virtual double squeeze() { return 0; }                     // «Сжатие сейчас»: наибольшее с прошлого вопроса, дБ
 };
 std::unique_ptr<Unit> makeUnit(core::SoundFx t);

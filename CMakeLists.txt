@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -168,7 +168,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/fit.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -233,6 +233,41 @@ add_custom_command(TARGET LasSubbik2Guard POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:crashpad_wer> $<TARGET_FILE_DIR:LasSubbik2Guard>)
 add_dependencies(LasSubbik2Guard crashpad_wer)
 
+# Плагины VST3: каждый — в своём процессе-помощнике
+set(vst3 third_party/vst3)
+set(vst3src ${vst3}/public.sdk/source)
+add_library(las_vst3 STATIC ${vst3}/pluginterfaces/base/coreiids.cpp ${vst3}/pluginterfaces/base/funknown.cpp ${vst3}/pluginterfaces/base/ustring.cpp ${vst3}/pluginterfaces/base/conststringtable.cpp
+    ${vst3}/base/source/baseiids.cpp ${vst3}/base/source/fbuffer.cpp ${vst3}/base/source/fdebug.cpp ${vst3}/base/source/fobject.cpp ${vst3}/base/source/fstreamer.cpp ${vst3}/base/source/fstring.cpp
+    ${vst3}/base/source/timer.cpp ${vst3}/base/source/updatehandler.cpp ${vst3}/base/thread/source/flock.cpp ${vst3}/base/thread/source/fcondition.cpp
+    ${vst3src}/common/commoniids.cpp ${vst3src}/common/commonstringconvert.cpp ${vst3src}/common/memorystream.cpp ${vst3src}/common/threadchecker_win32.cpp ${vst3src}/vst/vstinitiids.cpp ${vst3src}/vst/utility/stringconvert.cpp
+    ${vst3src}/vst/hosting/connectionproxy.cpp ${vst3src}/vst/hosting/eventlist.cpp ${vst3src}/vst/hosting/hostclasses.cpp ${vst3src}/vst/hosting/module.cpp ${vst3src}/vst/hosting/module_win32.cpp
+    ${vst3src}/vst/hosting/parameterchanges.cpp ${vst3src}/vst/hosting/pluginterfacesupport.cpp ${vst3src}/vst/hosting/plugprovider.cpp ${vst3src}/vst/hosting/processdata.cpp)
+target_include_directories(las_vst3 SYSTEM PUBLIC ${vst3})
+target_compile_definitions(las_vst3 PUBLIC RELEASE=1 NOMINMAX PRIVATE UNICODE _UNICODE)
+target_compile_options(las_vst3 PRIVATE /utf-8 /W0)
+set_target_properties(las_vst3 PROPERTIES CXX_STANDARD 17)      # с C++20 набор сам не собирается
+add_executable(LasSubbik2Plug WIN32 src/plug/main.cpp src/plug/host.cpp src/app/app.rc src/app/app.manifest)
+target_include_directories(LasSubbik2Plug PRIVATE src/plug)
+target_link_libraries(LasSubbik2Plug PRIVATE las_core las_vst3 avrt dwmapi ole32 shell32 user32)
+las_options(LasSubbik2Plug)
+# Пробные плагины для проверок; в программу не входят
+foreach(p Probe:0 ProbeCrash:1 ProbeHang:2)
+    string(REPLACE ":" ";" p ${p})
+    list(GET p 0 name)
+    list(GET p 1 bad)
+    add_library(${name} MODULE tests/plugins/probe.cpp ${vst3src}/main/dllmain.cpp ${vst3src}/main/pluginfactory.cpp ${vst3src}/vst/vstcomponentbase.cpp ${vst3src}/common/pluginview.cpp
+        ${vst3src}/vst/vstsinglecomponenteffect.cpp ${vst3src}/vst/vstparameters.cpp ${vst3src}/vst/vstbus.cpp)
+    target_link_libraries(${name} PRIVATE las_vst3 user32 gdi32)
+    target_compile_definitions(${name} PRIVATE LAS_BAD=${bad} UNICODE _UNICODE)
+    target_compile_options(${name} PRIVATE /utf-8 /W0)
+    set_target_properties(${name} PROPERTIES CXX_STANDARD 17 SUFFIX .vst3 LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins)
+endforeach()
+add_executable(vst_tests tests/vst_tests.cpp)
+target_link_libraries(vst_tests PRIVATE las_sound user32 gdi32)
+las_options(vst_tests)
+add_dependencies(vst_tests LasSubbik2Plug Probe ProbeCrash ProbeHang)
+add_test(NAME vst COMMAND vst_tests)
+
 # Окно на Qt. Версия закреплена: 6.12 — последняя, что работает на Windows 10.
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)
 qt_standard_project_setup()
@@ -268,6 +303,7 @@ qt_add_library(las_app STATIC
     src/app/notify.cpp src/app/notify.h
     src/app/library.cpp src/app/library.h
     src/app/lightcopies.cpp src/app/lightcopies.h
+    src/app/catalog.cpp src/app/catalog.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h
     src/app/options.cpp src/app/options.h
@@ -295,7 +331,7 @@ qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
 target_link_libraries(LasSubbik2 PRIVATE las_app las_guard)
 target_compile_definitions(LasSubbik2 PRIVATE LAS_VERSION="${PROJECT_VERSION}")
-add_dependencies(LasSubbik2 LasSubbik2Guard LasSubbik2Start)
+add_dependencies(LasSubbik2 LasSubbik2Guard LasSubbik2Start LasSubbik2Plug)
 las_options(LasSubbik2)
 
 # Проверка кнопок и окон. Снимки листов — без показа на экране.
@@ -316,7 +352,7 @@ add_executable(start_probe WIN32 tests/start_probe.cpp)
 set_target_properties(start_probe PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_compile_options(start_probe PRIVATE /utf-8 /W4 /WX)
 target_compile_definitions(start_probe PRIVATE UNICODE _UNICODE)
-add_dependencies(window_tests LasSubbik2 start_probe)
+add_dependencies(window_tests LasSubbik2 start_probe Probe)
 add_test(NAME window COMMAND window_tests)
 
 # Сторож: программа падает и зависает по-настоящему, окон на экране нет

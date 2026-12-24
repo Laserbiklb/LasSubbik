@@ -110,6 +110,7 @@
 <message id="light.failed"><source></source><translation>Лёгкая копия «%1» не получилась</translation></message>
 <message id="light.failed.text"><source></source><translation>Просмотр идёт из самого файла, как раньше.</translation></message>
 <message id="media.bad.text"><source></source><translation>На его месте в просмотре будет пусто.</translation></message>
+<message id="step.sound"><source></source><translation>Настройки эффекта</translation></message>
 <message id="step.add"><source></source><translation>Добавление файлов</translation></message>
 <message id="drop.release"><source></source><translation>Отпустите, чтобы добавить</translation></message>
 <message id="drop.video.one"><source></source><translation>Видео встанет в конец</translation></message>

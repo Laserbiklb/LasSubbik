@@ -1,4 +1,5 @@
 #include "soundfx.h"
+#include "base64.h"
 #include "project.h"
 #include <algorithm>
 #include <cmath>
@@ -14,12 +15,14 @@ const SoundFxKind &soundFxKind(SoundFx t) {
         {"denoise", {{"strength", 70, 0, 100}, {"smooth", 30, 0, 100}}},
         {"deess", {{"hz", 6500, 3000, 12000}, {"threshold", -24, -60, 0}, {"depth", 8, 0, 24}}},
         {"gain", {{"gain", 0, -24, 24}}},
-        {"limiter", {{"ceiling", -1, -12, 0}, {"release", 50, 1, 500}}}};
+        {"limiter", {{"ceiling", -1, -12, 0}, {"release", 50, 1, 500}}},
+        {"vst3", {}}};
     return all[std::clamp(int(t), 0, kSoundFx - 1)];
 }
 
 bool SoundEffect::operator==(const SoundEffect &o) const {
-    return id == o.id && type == o.type && on == o.on && fitted == o.fitted && v == o.v && (noise == o.noise || (noise && o.noise && *noise == *o.noise));
+    return id == o.id && type == o.type && on == o.on && fitted == o.fitted && v == o.v && (noise == o.noise || (noise && o.noise && *noise == *o.noise)) &&
+           (plugin == o.plugin || (plugin && o.plugin && *plugin == *o.plugin));
 }
 
 SoundEffect usualSound(SoundFx t) {
@@ -36,6 +39,11 @@ auto find(SoundChain &c, int id) { return std::find_if(c.begin(), c.end(), [&](c
 }  // namespace
 
 int addSound(SoundChain &c, SoundFx t) { SoundEffect e = usualSound(t); e.id = freeId(c); c.push_back(e); return e.id; }
+int addPlugin(SoundChain &c, PluginUse p) {
+    const int id = addSound(c, SoundFx::Plugin);
+    c.back().plugin = std::make_shared<const PluginUse>(std::move(p));
+    return id;
+}
 int copySound(SoundChain &c, int id) {
     const auto i = find(c, id);
     if (i == c.end()) return 0;
@@ -66,6 +74,7 @@ void setSound(SoundEffect &e, int setting, double value) {
 }
 
 bool useSet(SoundEffect &e, SoundSet set) {
+    if (e.type == SoundFx::Plugin) return false;
     SoundEffect n = usualSound(e.type);
     auto &v = n.v;
     if (set == SoundSet::Voice) {
@@ -88,29 +97,13 @@ std::optional<SoundSet> setOf(const SoundEffect &e) {
 }
 
 namespace {
-constexpr char kLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 std::string noiseText(const NoiseProfile &n) {
     std::string raw;
     for (const auto &side : n) raw.append(reinterpret_cast<const char *>(side.data()), side.size() * sizeof(float));
-    std::string r;
-    for (std::size_t i = 0; i < raw.size(); i += 3) {
-        std::uint32_t x = 0;
-        for (std::size_t k = 0; k < 3; ++k) x = x << 8 | (i + k < raw.size() ? std::uint8_t(raw[i + k]) : 0u);
-        for (std::size_t k = 0; k < 4; ++k) r += i + k > raw.size() ? '=' : kLetters[x >> (18 - 6 * k) & 63];
-    }
-    return r;
+    return toText64(raw);
 }
 std::shared_ptr<const NoiseProfile> parseNoise(const std::string &t) {
-    std::string raw;
-    std::uint32_t x = 0;
-    int bits = 0;
-    for (const char c : t) {
-        if (c == '=') break;
-        const char *at = c ? std::strchr(kLetters, c) : nullptr;
-        if (!at) return nullptr;
-        x = x << 6 | std::uint32_t(at - kLetters);
-        if ((bits += 6) >= 8) { bits -= 8; raw += char(x >> bits & 255); }
-    }
+    const std::string raw = fromText64(t).value_or(std::string());
     constexpr std::size_t side = kNoiseBands * sizeof(float);
     if (raw.size() != side * 2) return nullptr;
     auto n = std::make_shared<NoiseProfile>();
@@ -134,6 +127,15 @@ Json chainJson(const SoundChain &c) {
         if (e.fitted) j.set("fitted", true);
         for (std::size_t i = 0; i < k.settings.size(); ++i) j.set(k.settings[i].name, e.v[i]);
         if (e.noise) j.set("noise", noiseText(*e.noise));
+        if (e.plugin) {
+            const PluginUse &p = *e.plugin;
+            j.set("cid", p.cid);
+            j.set("path", p.path);
+            j.set("name", p.name);
+            j.set("vendor", p.vendor);
+            if (!p.state.empty()) j.set("state", toText64(p.state));
+            if (!p.view.empty()) j.set("view", toText64(p.view));
+        }
         list.push_back(std::move(j));
     }
     return Json(std::move(list));
@@ -153,6 +155,13 @@ SoundChain parseChain(const Json &j) {
         for (std::size_t i = 0; i < s.size(); ++i) setSound(e, int(i), x[s[i].name].toDouble(s[i].usual));
         e.fitted = x["fitted"].toBool();
         if (e.type == SoundFx::Denoise) e.noise = parseNoise(x["noise"].toString());
+        if (e.type == SoundFx::Plugin) {
+            PluginUse p{x["cid"].toString(), x["path"].toString(), x["name"].toString(), x["vendor"].toString(), {}, {}};
+            if (p.cid.empty()) continue;
+            p.state = fromText64(x["state"].toString()).value_or(std::string());
+            p.view = fromText64(x["view"].toString()).value_or(std::string());
+            e.plugin = std::make_shared<const PluginUse>(std::move(p));
+        }
         r.push_back(std::move(e));
     }
     return r;
@@ -168,6 +177,13 @@ Project withChain(Project p, const Id &owner, SoundChain c) {
     else if (const auto o2 = p.get<Track>(owner)) { Track n = *o2; n.sounds = std::move(c); p.put(std::move(n)); }
     else if (owner == ProjectSettings::kId) { ProjectSettings n = *p.settings(); n.sounds = std::move(c); p.put(std::move(n)); }
     return p;
+}
+Project withPlugin(Project p, const Id &owner, int id, std::shared_ptr<const PluginUse> use) {
+    SoundChain c = chainOf(p, owner);
+    SoundEffect *e = soundOf(c, id);
+    if (!e || e->type != SoundFx::Plugin || !use || use->cid != e->plugin->cid) return p;
+    e->plugin = std::move(use);
+    return withChain(std::move(p), owner, std::move(c));
 }
 
 }  // namespace core

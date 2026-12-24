@@ -26,13 +26,15 @@ struct Mixer::Source {
     bool sameFile(const Source &o) const { return media->path == o.media->path && stream == o.stream && center == o.center; }
 };
 
-Mixer::Mixer(bool film) : m_film(film), m_opener([this](std::stop_token s) { opener(s); }) {}
+Mixer::Mixer(bool film, std::shared_ptr<Plugs> plugs) : m_film(film), m_plugs(plugs ? std::move(plugs) : std::make_shared<Plugs>()), m_opener([this](std::stop_token s) { opener(s); }) {}
 Mixer::~Mixer() { m_opener.request_stop(); m_wake.notify_all(); }
 int Mixer::opened() const { return m_count; }
 
 void Mixer::setProject(core::Project p) {
     m_project = std::move(p);
     m_audible = core::Audible(m_project, m_film);
+    m_plugs->want(m_project, m_place * kSample);
+    m_plugs->settle();
     // Клипа больше нет или у него другой файл — закрываем
     std::erase_if(m_open, [&](auto &x) {
         const auto c = m_project.get<core::Clip>(x.first);
@@ -57,6 +59,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
         s = std::make_shared<Source>();
         s->media = l.media;
         s->take(*l.clip);
+        s->chain.seats = [this, owner = l.clip->id](int id) { return m_plugs->seat(owner, id); };
         s->first = l.at / kSample - (l.clip->reversed ? kRate : 0);
         m_count = int(m_open.size());
     }
@@ -86,7 +89,21 @@ void Mixer::opener(std::stop_token stop) {
     }
 }
 
+void Mixer::forget() {
+    m_plugs->forget();
+    for (auto &x : m_open) x.second->chain.forget();
+    for (auto &x : m_chains) x.second.forget();
+}
+
+Chain &Mixer::chain(const core::Id &owner) {
+    Chain &c = m_chains[owner];
+    if (!c.seats) c.seats = [this, owner](int id) { return m_plugs->seat(owner, id); };
+    return c;
+}
+
 void Mixer::prepare(std::int64_t from, std::int64_t to) {
+    m_place = from;
+    m_plugs->want(m_project, from * kSample);
     std::vector<core::Id> need;
     for (const core::Layer &l : core::soundsIn(m_project, from * kSample, to * kSample, !m_film)) {
         need.push_back(l.clip->id);
@@ -154,7 +171,7 @@ void Mixer::lane(const Lane &l, std::int64_t from, float *out, int count) {
 
 void Mixer::treated(const Lane &l, std::int64_t from, float *out, int count) {
     if (l.track->sounds.empty()) return lane(l, from, out, count);
-    m_chains[l.track->id].pull(l.track->sounds, [&](std::int64_t a, float *o, int n) { lane(l, a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
+    chain(l.track->id).pull(l.track->sounds, [&](std::int64_t a, float *o, int n) { lane(l, a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
 }
 
 void Mixer::sum(std::int64_t from, float *out, int count) {
@@ -189,7 +206,7 @@ void Mixer::sum(std::int64_t from, float *out, int count) {
 void Mixer::total(std::int64_t from, float *out, int count) {
     const auto s = m_project.settings();
     if (s->sounds.empty()) return sum(from, out, count);
-    m_chains[s->id].pull(s->sounds, [&](std::int64_t a, float *o, int n) { sum(a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
+    chain(s->id).pull(s->sounds, [&](std::int64_t a, float *o, int n) { sum(a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
 }
 
 void Mixer::mix(std::int64_t from, float *out, int count, std::vector<TrackPeak> *peaks) {

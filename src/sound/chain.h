@@ -1,5 +1,6 @@
 #pragma once
 // Цепочка эффектов одного хозяина. Отдаёт звук ровно на своём месте: задержки эффектов возмещаются чтением вперёд.
+#include "plugs.h"
 #include "units.h"
 #include <deque>
 #include <functional>
@@ -13,7 +14,9 @@ public:
     // другое — с чистого листа и с разгоном. begin — раньше него звука нет.
     // remember — хранить состояния последней секунды: просмотру — для правки на ходу
     void pull(const core::SoundChain &fx, const Read &read, std::int64_t at, float *out, int count, std::int64_t begin, bool remember);
-    static int delay(const core::SoundChain &fx);
+    static int delay(const core::SoundChain &fx);              // без плагинов: их задержка известна, когда загрузятся
+    std::function<PlugSeat(int id)> seats;                     // где взять плагин; нет — звук идёт мимо
+    void forget();                                             // пуск или переход: у цепочки с плагином всё сначала
     double squeeze(std::size_t i) { return i < m_slots.size() && m_slots[i].on ? m_slots[i].unit->squeeze() : 0; }
 
 private:
@@ -23,7 +26,8 @@ private:
         std::unique_ptr<Unit> unit;
         std::vector<float> dry;                // необработанный звук с той же задержкой
         bool on = true;
-        Slot copy() const { return {id, type, unit->clone(), dry, on}; }
+        PlugSeat seat;
+        Slot copy() const { return {id, type, unit->clone(), dry, on, seat}; }
     };
     struct Shot { std::int64_t next; std::vector<Slot> units; };
     void feed(const Read &read, float *out, int count);

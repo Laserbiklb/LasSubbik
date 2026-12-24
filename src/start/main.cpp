@@ -129,7 +129,7 @@ Others others() {                             // кто ещё работает 
         wchar_t path[1024];
         DWORD n = DWORD(std::size(path));
         if (p && QueryFullProcessImageNameW(p, 0, path, &n) && !_wcsicmp(fs::path(path).parent_path().c_str(), here.c_str())) {
-            if (_wcsicmp(e.szExeFile, L"LasSubbik2Guard.exe")) r = Others::Program;
+            if (_wcsicmp(e.szExeFile, L"LasSubbik2Guard.exe") && _wcsicmp(e.szExeFile, L"LasSubbik2Plug.exe")) r = Others::Program;
             else if (r == Others::None) r = Others::Guard;
         }
         if (p) CloseHandle(p);

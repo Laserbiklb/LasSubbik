@@ -285,6 +285,17 @@ void MainWindow::makePlayer() {
         core::warn("memory.less");
         m_messages->show(core::MessageKind::Info, tx("memory.less"), tx("memory.less.text"));
     });
+    m_plugins = new PluginCatalog(core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()), {}, this);
+    connect(m_plugins, &PluginCatalog::finished, m_player, [this] { m_player->transport().mixer().plugs().retryLost(); });
+    connect(m_player, &Player::plugTurned, this, [this](const core::Id &owner, int id, const std::shared_ptr<const core::PluginUse> &use) {
+        // Правки с промежутком меньше секунды — один шаг
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - std::exchange(m_plugTurned, now) >= 1000) ++m_plugStep;
+        m_workspace->edit(core::withPlugin(m_workspace->project(), owner, id, use), tx("step.sound"), QStringLiteral("plugin %1 %2 %3").arg(QString::fromStdString(owner.text())).arg(id).arg(m_plugStep));
+    });
+    connect(m_player, &Player::plugState, this, [](const core::Id &, int, sound::PlugState s, const QString &why) {
+        if (s != sound::PlugState::Loading && s != sound::PlugState::Ready) core::warn("plugin.off", {{"state", int(s)}, {"late", int(why == QLatin1String("time") || why == QLatin1String("slow"))}});
+    });
     m_drop = new DropCover(this);
     pickFiles = [this] {
         // Первый раз — «Видео», дальше — папка, откуда брали в прошлый раз
