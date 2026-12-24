@@ -124,8 +124,9 @@ void Transport::read(std::int64_t at, float *out, int count) {
         const int n = std::min(kBlock, count - done);
         float *s = out + done * 2;
         if (m_recording) {
-            Record r{at + done, n, {}, {}};
+            Record r{at + done, n, {}, {}, {}};
             m_mixer.mix(at + done, s, n, &r.tracks);
+            r.squeezes = m_mixer.squeezes();
             r.s.assign(s, s + n * 2);
             std::lock_guard g(m_meterLock);
             m_records.push_back(std::move(r));
@@ -149,6 +150,11 @@ void Transport::follow(std::int64_t at) {
             const auto i = std::find_if(m_heardNow.tracks.begin(), m_heardNow.tracks.end(), [&](const TrackPeak &x) { return x.track == t.track; });
             if (i == m_heardNow.tracks.end()) m_heardNow.tracks.push_back(t);
             else { i->left = std::max(i->left, t.left); i->right = std::max(i->right, t.right); }
+        }
+        for (const Squeeze &q : r.squeezes) {
+            const auto i = std::find_if(m_heardNow.squeezes.begin(), m_heardNow.squeezes.end(), [&](const Squeeze &x) { return x.owner == q.owner && x.id == q.id; });
+            if (i == m_heardNow.squeezes.end()) m_heardNow.squeezes.push_back(q);
+            else i->db = std::max(i->db, q.db);
         }
         m_records.pop_front();
     }
@@ -191,6 +197,7 @@ Transport::BlockPtr Transport::make(std::int64_t from, double rate) {
 }
 
 void Transport::run(std::stop_token stop) {
+    const NoDust clean;
     int seen = 0;
     double used = 1;                               // скорость последних кусков
     for (;;) {

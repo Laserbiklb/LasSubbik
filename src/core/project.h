@@ -5,6 +5,7 @@
 #include "effect.h"
 #include "json.h"
 #include "level.h"
+#include "soundfx.h"
 #include <array>
 #include <compare>
 #include <functional>
@@ -40,6 +41,7 @@ public:
     void operator()(const char *name, Keys &v);
     void operator()(const char *name, std::vector<Effect> &v);
     void operator()(const char *name, Levels &v);
+    void operator()(const char *name, SoundChain &v);
 
 private:
     Json *m_out = nullptr;
@@ -68,6 +70,7 @@ struct ProjectSettings : Object {
     int width = 1920, height = 1080;
     std::int64_t fpsNum = 30, fpsDen = 1;
     double volume = 1;                        // громкость общего выхода
+    SoundChain sounds;                        // эффекты общего выхода
     ProjectSettings() { id = kId; }
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -89,6 +92,7 @@ struct Track : Object {
     bool visible = true, locked = false, muted = false;
     bool solo = false;                        // «только эта»: лишь для прослушивания
     int balance = 0;                          // −100 — лево, +100 — право
+    SoundChain sounds;                        // эффекты звука дорожки
     bool main = false;                        // основная своего вида: сама не убирается
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -105,6 +109,7 @@ struct Clip : Object {
     // Звук, см. level.h
     double volume = 1;
     Levels levels;                            // точки линии громкости
+    SoundChain sounds;                        // эффекты звука клипа
     std::int64_t fadeIn = 0, fadeOut = 0;     // вход и выход
     Fade fadeInShape = Fade::Smooth, fadeOutShape = Fade::Smooth;
     Channels channels = Channels::Both;

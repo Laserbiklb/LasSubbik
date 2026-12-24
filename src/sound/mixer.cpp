@@ -1,10 +1,10 @@
 #include "mixer.h"
 #include "files.h"
 #include "frameindex.h"
-#include "meter.h"
 #include "sound.h"
 #include <algorithm>
 #include <cmath>
+#include <xmmintrin.h>
 
 namespace sound {
 
@@ -18,6 +18,7 @@ struct Mixer::Source {
     media::Sound file;
     bool tried = false, good = false;
     ClipSound sound;                           // только для потока сведения
+    Chain chain;
     std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 
     void take(const core::Clip &c) { stream = c.stream; center = c.channels == core::Channels::Center; }
@@ -38,6 +39,15 @@ void Mixer::setProject(core::Project p) {
         const auto m = c ? m_project.get<core::Media>(c->media) : nullptr;
         return !m || !x.second->fits(*c, *m);
     });
+    std::erase_if(m_chains, [&](const auto &x) { return core::chainOf(m_project, x.first).empty(); });
+    m_lanes.clear();
+    std::map<core::Id, std::size_t> places;
+    for (const core::Layer &l : core::soundsIn(m_project, INT64_MIN, INT64_MAX, !m_film)) {
+        const auto [i, first] = places.try_emplace(l.clip->track, m_lanes.size());
+        if (first) m_lanes.push_back({m_project.get<core::Track>(l.clip->track), {}});
+        m_lanes[i->second].pieces.push_back({l.clip, l.media, core::scaled(l.clip->start, 1, kSample), core::scaled(l.clip->start + l.clip->length, 1, kSample)});
+    }
+    for (Lane &l : m_lanes) std::stable_sort(l.pieces.begin(), l.pieces.end(), [](const Piece &a, const Piece &b) { return a.start < b.start; });
     m_count = int(m_open.size());
 }
 
@@ -91,84 +101,127 @@ void Mixer::prepare(std::int64_t from, std::int64_t to) {
     m_count = int(m_open.size());
 }
 
-void Mixer::mix(std::int64_t from, float *out, int count, std::vector<TrackPeak> *peaks) {
+Mixer::Source *Mixer::ready(const Piece &p, std::int64_t from) {
+    const std::int64_t at = std::max(from * kSample, p.clip->start);
+    const auto s = source({p.clip, p.media, core::insideFile(*p.clip, at), p.clip->start, p.clip->start + p.clip->length});
+    std::lock_guard g(s->lock);
+    if (!s->tried) open(*s);
+    return s->good ? s.get() : nullptr;
+}
+
+void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
     std::fill_n(out, count * 2, 0.f);
-    m_part.resize(std::size_t(count) * 2);
-    auto layers = core::soundsIn(m_project, from * kSample, (from + count) * kSample, peaks != nullptr);
-    // По времени: правая половина разреза продолжает левую
-    std::stable_sort(layers.begin(), layers.end(), [](const core::Layer &a, const core::Layer &b) { return a.clip->start < b.clip->start; });
-    std::size_t lanes = 0;
-    for (const core::Layer &l : layers) {
-        const core::Clip &c = *l.clip;
-        const auto track = m_project.get<core::Track>(c.track);
-        if (!peaks && !m_audible(*track)) continue;
-        const auto s = source(l);
-        std::lock_guard g(s->lock);
-        if (!s->tried) open(*s);
-        if (!s->good) continue;
-        // Края клипа — с точностью до отсчёта
-        const std::int64_t start = core::scaled(c.start, 1, kSample), begin = std::max(from, start), end = std::min(from + count, core::scaled(c.start + c.length, 1, kSample));
-        if (begin >= end) continue;
-        const int n = int(end - begin);
-        if (begin == start && s->done != begin)
-            for (auto &x : m_open) if (x.second != s && x.second->done == begin && s->sameFile(*x.second) && s->sound.follow(x.second->sound, c)) break;
-        s->sound.play([&](std::int64_t at, float *o, int k) { s->file.read(at, o, k); }, c, begin - start, m_part.data(), n);
-        s->done = end;
-        float *p = m_part.data();
-        switch (c.channels) {
-        case core::Channels::Left: for (int i = 0; i < n; ++i) p[i * 2 + 1] = p[i * 2]; break;
-        case core::Channels::Right: for (int i = 0; i < n; ++i) p[i * 2] = p[i * 2 + 1]; break;
-        case core::Channels::Mono: for (int i = 0; i < n; ++i) p[i * 2] = p[i * 2 + 1] = (p[i * 2] + p[i * 2 + 1]) / 2; break;
-        case core::Channels::Both: case core::Channels::Center: break;     // центр уже выбран при чтении файла
-        }
-        core::ClipLevel(c).apply(begin - start, p, n);
-        std::size_t lane = 0;
-        while (lane < lanes && m_lanes[lane].track->id != track->id) ++lane;
-        if (lane == lanes) {
-            if (m_lanes.size() == lanes) m_lanes.emplace_back();
-            m_lanes[lane].track = track;
-            m_lanes[lane].sum.assign(std::size_t(count) * 2, 0.f);
-            ++lanes;
-        }
-        float *to = m_lanes[lane].sum.data() + (begin - from) * 2;
-        for (int i = 0; i < n * 2; ++i) to[i] += p[i];
+    const core::Clip &c = *p.clip;
+    const std::int64_t begin = std::max<std::int64_t>(at, 0), end = std::min(at + count, p.end - p.start);
+    if (begin >= end) return;
+    const int n = int(end - begin);
+    float *o = out + (begin - at) * 2;
+    std::lock_guard g(s.lock);
+    // Правая половина разреза продолжает левую
+    if (!begin && s.done != p.start)
+        for (auto &x : m_open) if (x.second.get() != &s && x.second->done == p.start && s.sameFile(*x.second) && s.sound.follow(x.second->sound, c)) break;
+    s.sound.play([&](std::int64_t place, float *to, int k) { s.file.read(place, to, k); }, c, begin, o, n);
+    s.done = p.start + end;
+    switch (c.channels) {
+    case core::Channels::Left: for (int i = 0; i < n; ++i) o[i * 2 + 1] = o[i * 2]; break;
+    case core::Channels::Right: for (int i = 0; i < n; ++i) o[i * 2] = o[i * 2 + 1]; break;
+    case core::Channels::Mono: for (int i = 0; i < n; ++i) o[i * 2] = o[i * 2 + 1] = (o[i * 2] + o[i * 2 + 1]) / 2; break;
+    case core::Channels::Both: case core::Channels::Center: break;     // центр уже выбран при чтении файла
     }
-    const float all = float(std::max(0., m_project.settings()->volume));
-    for (std::size_t k = 0; k < lanes; ++k) {
-        const core::Track &t = *m_lanes[k].track;
+}
+
+void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
+    if (p.clip->sounds.empty()) return raw(p, s, at, out, count);
+    s.chain.pull(p.clip->sounds, [&](std::int64_t a, float *o, int n) { raw(p, s, a, o, n); }, at, out, count, 0, !m_film);
+}
+
+void Mixer::lane(const Lane &l, std::int64_t from, float *out, int count) {
+    std::fill_n(out, count * 2, 0.f);
+    for (const Piece &p : l.pieces) {
+        if (p.start >= from + count) break;
+        const std::int64_t begin = std::max(from, p.start), end = std::min(from + count, p.end);
+        if (begin >= end) continue;
+        Source *s = ready(p, begin);
+        if (!s) continue;
+        const int n = int(end - begin);
+        m_part.resize(std::size_t(n) * 2);
+        whole(p, *s, begin - p.start, m_part.data(), n);
+        core::ClipLevel(*p.clip).apply(begin - p.start, m_part.data(), n);
+        float *to = out + (begin - from) * 2;
+        for (int i = 0; i < n * 2; ++i) to[i] += m_part[std::size_t(i)];
+    }
+}
+
+void Mixer::treated(const Lane &l, std::int64_t from, float *out, int count) {
+    if (l.track->sounds.empty()) return lane(l, from, out, count);
+    m_chains[l.track->id].pull(l.track->sounds, [&](std::int64_t a, float *o, int n) { lane(l, a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
+}
+
+void Mixer::sum(std::int64_t from, float *out, int count) {
+    std::fill_n(out, count * 2, 0.f);
+    const bool shown = m_peaks && from + count > m_from;
+    for (const Lane &l : m_lanes) {
+        const core::Track &t = *l.track;
+        const bool heard = m_audible(t);
+        if (!heard && !m_peaks) continue;
+        // Хвосты эффектов дорожки звучат и там, где клипов уже нет
+        if (t.sounds.empty() && std::none_of(l.pieces.begin(), l.pieces.end(), [&](const Piece &p) { return p.start < from + count && p.end > from; })) continue;
+        m_lane.resize(std::size_t(count) * 2);
+        treated(l, from, m_lane.data(), count);
         float left, right;
         core::balanceGains(t.balance, left, right);
         left *= float(std::max(0., t.volume));
         right *= float(std::max(0., t.volume));
-        const bool heard = m_audible(t);
         TrackPeak peak{t.id};
-        const float *s = m_lanes[k].sum.data();
         for (int i = 0; i < count; ++i) {
-            const float l = s[i * 2] * left, r = s[i * 2 + 1] * right;
-            peak.left = std::max(peak.left, std::abs(l));
-            peak.right = std::max(peak.right, std::abs(r));
-            if (heard) { out[i * 2] += l * all; out[i * 2 + 1] += r * all; }
+            const float a = m_lane[std::size_t(i) * 2] * left, b = m_lane[std::size_t(i) * 2 + 1] * right;
+            peak.left = std::max(peak.left, std::abs(a));
+            peak.right = std::max(peak.right, std::abs(b));
+            if (heard) { out[i * 2] += a; out[i * 2 + 1] += b; }
         }
-        if (peaks) peaks->push_back(peak);
+        if (!shown) continue;
+        const auto i = std::find_if(m_peaks->begin(), m_peaks->end(), [&](const TrackPeak &x) { return x.track == t.id; });
+        if (i == m_peaks->end()) m_peaks->push_back(peak);
+        else { i->left = std::max(i->left, peak.left); i->right = std::max(i->right, peak.right); }
     }
 }
 
-Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const std::function<void(double)> &progress) {
-    Mixer m(true);
-    m.setProject(p);
-    Loudness loud(true);
-    std::vector<float> s(std::size_t(kRate) / 10 * 2);
-    const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
-    for (std::int64_t at = a; at < b;) {
-        if (stop.stop_requested()) return {{}, 0, true};
-        const int n = int(std::min<std::int64_t>(b - at, kRate / 10));
-        if ((at - a) % (kRate * 5) == 0) m.prepare(at, at + kRate * 10);
-        m.mix(at, s.data(), n);
-        loud.add(s.data(), n);
-        at += n;
-        if (progress) progress(double(at - a) / double(b - a));
-    }
-    return {loud.whole(), loud.truePeak(), false};
+void Mixer::total(std::int64_t from, float *out, int count) {
+    const auto s = m_project.settings();
+    if (s->sounds.empty()) return sum(from, out, count);
+    m_chains[s->id].pull(s->sounds, [&](std::int64_t a, float *o, int n) { sum(a, o, n); }, from, out, count, INT64_MIN / 2, !m_film);
 }
+
+void Mixer::mix(std::int64_t from, float *out, int count, std::vector<TrackPeak> *peaks) {
+    m_peaks = peaks;
+    m_from = from;
+    total(from, out, count);
+    m_peaks = nullptr;
+    const float all = float(std::max(0., m_project.settings()->volume));
+    if (all != 1) for (int i = 0; i < count * 2; ++i) out[i] *= all;
+}
+
+void Mixer::tap(const core::Id &owner, std::int64_t from, float *out, int count) {
+    if (owner == core::ProjectSettings::kId) return total(from, out, count);
+    for (const Lane &l : m_lanes) {
+        if (l.track->id == owner) return treated(l, from, out, count);
+        for (const Piece &p : l.pieces)
+            if (p.clip->id == owner) if (Source *s = ready(p, from)) return whole(p, *s, from - p.start, out, count);
+    }
+    std::fill_n(out, count * 2, 0.f);
+}
+
+std::vector<Squeeze> Mixer::squeezes() {
+    std::vector<Squeeze> r;
+    const auto ask = [&](const core::Id &owner, const core::SoundChain &fx, Chain &c) {
+        for (std::size_t i = 0; i < fx.size(); ++i) if (fx[i].type == core::SoundFx::Compressor) if (const double db = c.squeeze(i); db > 0) r.push_back({owner, fx[i].id, db});
+    };
+    for (auto &x : m_open) if (x.second->clip) ask(x.first, x.second->clip->sounds, x.second->chain);
+    for (auto &x : m_chains) ask(x.first, core::chainOf(m_project, x.first), x.second);
+    return r;
+}
+
+NoDust::NoDust() : m_was(_mm_getcsr()) { _mm_setcsr(m_was | 0x8040); }
+NoDust::~NoDust() { _mm_setcsr(m_was); }
 
 }  // namespace sound

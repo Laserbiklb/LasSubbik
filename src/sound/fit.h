@@ -1,0 +1,27 @@
+#pragma once
+// Измерения в стороне от воспроизведения: громкость ролика, «Громкость −14», запоминание шума. Долго: в своём потоке.
+#include "mixer.h"
+
+namespace sound {
+
+using Progress = std::function<void(double)>;                          // 0…1
+
+// «Измерить весь ролик»: отрезок таймлайна, как в готовом видео
+struct Measured { std::optional<double> lufs; double truePeak = 0; bool stopped = false; };   // пик — усиление, см. core::decibels
+Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop = {}, const Progress &progress = {});
+
+// Видимая часть клипа к −14 LUFS: хватает громкости клипа — меняется она, иначе в конец цепочки встают «Усиление» и «Ограничитель».
+// Мерится с каналами, скоростью и включёнными эффектами, без линии, входа и выхода
+struct Fitted {
+    enum class Result { Done, Silent, Stopped } result = Result::Done;
+    core::Clip clip;                                                   // исправленный
+    bool effects = false;                                              // понадобились эффекты
+    double lufs = 0;                                                   // что вышло; на 1 и больше тише −14 — «Громче не получилось»
+};
+inline constexpr double kGoal = -14;
+Fitted fitClip(const core::Project &p, const core::Id &clip, std::stop_token stop = {}, const Progress &progress = {});
+
+// «Запомнить шум»: звук перед этим шумодавом на отрезке таймлайна. Пусто — записано меньше 0,1 с
+std::shared_ptr<const core::NoiseProfile> learnNoise(const core::Project &p, const core::Id &owner, int effect, std::int64_t from, std::int64_t to, std::stop_token stop = {});
+
+}  // namespace sound

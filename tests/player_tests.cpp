@@ -571,6 +571,12 @@ static void stored(Card &c) {
     // Без видеокарты кадров успевает меньше, но каждый показанный — из кэша
     CHECK(a.baked >= (c.hard ? 90 : 15) && a.baked >= inside - 2 && wrong == 0);
     if (c.hard) CHECK(a.late <= 2);
+    // На медленном компьютере тяжёлым окажется и второй клип: смотрим только на участок первого
+    const auto first = [&](bool ready) {
+        std::int64_t at = 0;
+        for (const player::Span &x : s->baker()->spans()) if (x.from <= at && x.to > at && at < g.time(100)) { if (x.ready != ready) return false; at = x.to; }
+        return at >= g.time(100);
+    };
     // Правка другого клипа этот участок не трогает, своя — сбрасывает
     { core::Clip k = *p.get<core::Clip>({3, 2}); k.size = .5; p.put(k); }
     s->setProject(p);
@@ -579,16 +585,16 @@ static void stored(Card &c) {
     { core::Clip k = *p.get<core::Clip>({3, 1}); core::effectOf(k, 1)->v[0] = 4; p.put(k); }
     s->setProject(p);
     CHECK(until([&] { return s->baker()->codes(50, 1)[0].size() == 32; }) && !s->baker()->bank().has(s->baker()->codes(50, 1)[0]));
-    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), false}}; }));
+    CHECK(until([&] { return first(false); }));
     const auto b = play(20, 20, wrong);
     CHECK(b.baked == 0 && wrong == 0);
     p = was;                                               // отменили — готовое снова годится
     s->setProject(p);
-    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
+    CHECK(until([&] { return first(true); }));
     // Открыли проект в другой раз: готовое находится само
     s.reset();
     s = make();
-    CHECK(until([&] { return s->baker()->spans() == std::vector<player::Span>{{0, g.time(100), true}}; }));
+    CHECK(until([&] { return first(true); }));
     const auto d = play(0, 60, wrong);
     CHECK(d.baked >= (c.hard ? 50 : 10) && d.baked >= inside - 2 && wrong == 0);
     std::printf("  %s, кэш кадров: 100 кадров за %.0f мс, отличие до %.2f из 1023, с диска %d, опоздало %d\n", c.name.c_str(), took, most * 1023, a.baked, a.late);

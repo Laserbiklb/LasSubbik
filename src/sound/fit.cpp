@@ -1,0 +1,113 @@
+#include "fit.h"
+#include "frameindex.h"
+#include "meter.h"
+#include <algorithm>
+#include <cmath>
+
+namespace sound {
+namespace {
+constexpr int kPart = kRate / 10;
+
+// Весь отрезок кусками по 0,1 с. Ложь — остановлено
+template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress) {
+    const NoDust clean;
+    std::vector<float> s(std::size_t(kPart) * 2);
+    for (std::int64_t at = a; at < b;) {
+        if (stop.stop_requested()) return false;
+        const int n = int(std::min<std::int64_t>(b - at, kPart));
+        if ((at - a) % (kRate * 5) == 0) m.prepare(at, at + kRate * 10);
+        take(at, s.data(), n);
+        use(at, s.data(), n);
+        at += n;
+        if (progress) progress(double(at - a) / double(b - a));
+    }
+    return true;
+}
+}  // namespace
+
+Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress) {
+    Mixer m(true);
+    m.setProject(p);
+    Loudness loud(true);
+    const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
+    if (a >= b) return {};
+    // Запас 10 с до начала: компрессор и хвосты звучат как в целом ролике
+    if (const std::int64_t early = std::max<std::int64_t>(0, a - kRate * 10); early < a)
+        if (!walk(m, early, a, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [](std::int64_t, const float *, int) {}, {})) return {{}, 0, true};
+    const bool whole = walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [&](std::int64_t, const float *s, int n) { loud.add(s, n); }, progress);
+    if (!whole) return {{}, 0, true};
+    return {loud.whole(), loud.truePeak(), false};
+}
+
+Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop, const Progress &progress) {
+    using R = Fitted::Result;
+    Fitted f;
+    const auto was = p.get<core::Clip>(id);
+    if (!was) { f.result = R::Silent; return f; }
+    core::Clip c = *was;
+    f.clip = c;
+    std::erase_if(c.sounds, [](const core::SoundEffect &e) { return e.fitted; });
+    const std::int64_t a = core::scaled(c.start, 1, kSample), b = core::scaled(c.start + c.length, 1, kSample);
+    int pass = 0;
+    const auto listen = [&](const core::Clip &now, Loudness &loud) {   // ход: первый проход — половина, дальше всё меньшие доли
+        core::Project q = p;
+        core::Clip k = now;
+        k.off = false;
+        q.put(k);
+        core::Track t = *q.get<core::Track>(k.track);
+        t.muted = false;
+        q.put(t);
+        Mixer m(true);
+        m.setProject(q);
+        const double done = 1 - std::pow(.5, pass), part = std::pow(.5, ++pass);
+        return walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.tap(id, at, s, n); }, [&](std::int64_t, const float *s, int n) { loud.add(s, n); },
+                    progress ? Progress([&](double v) { progress(done + part * v); }) : Progress());
+    };
+    Loudness first(true);
+    if (!listen(c, first)) { f.result = R::Stopped; return f; }
+    const auto quiet = first.whole();
+    if (!quiet) { f.result = R::Silent; return f; }
+    const double need = kGoal - *quiet, tenth = std::round(need * 10) / 10;
+    if (need <= core::kLoudest && core::decibels(first.truePeak()) + need <= -1) {
+        c.volume = core::gainOf(tenth);
+        f.clip = c;
+        f.lufs = *quiet + tenth;
+        if (progress) progress(1);
+        return f;
+    }
+    c.volume = 1;
+    const int gain = core::addSound(c.sounds, core::SoundFx::Gain), limit = core::addSound(c.sounds, core::SoundFx::Limiter);
+    const auto &range = core::soundFxKind(core::SoundFx::Gain).settings[0];
+    double g = std::clamp(need, range.min, range.max), best = 1e9, wasGain = 0, wasLoud = 0, k = 1;
+    for (int i = 0; i < 8; ++i) {
+        core::setSound(*core::soundOf(c.sounds, gain), 0, g);
+        for (const int e : {gain, limit}) core::soundOf(c.sounds, e)->fitted = true;
+        Loudness loud;
+        if (!listen(c, loud)) { f.result = R::Stopped; f.clip = *was; f.effects = false; return f; }
+        const double now = loud.whole().value_or(-70), short_ = kGoal - now;
+        if (std::abs(short_) < best) { best = std::abs(short_); f.clip = c; f.lufs = now; f.effects = true; }
+        if (std::abs(short_) <= .1 || (g >= range.max && short_ > 0) || (g <= range.min && short_ < 0)) break;
+        if (i && g != wasGain) k = std::clamp((now - wasLoud) / (g - wasGain), .25, 1.);
+        wasGain = g;
+        wasLoud = now;
+        g = std::clamp(g + short_ / k, range.min, range.max);
+    }
+    if (progress) progress(1);
+    return f;
+}
+
+std::shared_ptr<const core::NoiseProfile> learnNoise(const core::Project &p, const core::Id &owner, int effect, std::int64_t from, std::int64_t to, std::stop_token stop) {
+    const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
+    if (b - a < kPart) return nullptr;
+    core::SoundChain c = core::chainOf(p, owner);
+    const auto i = std::find_if(c.begin(), c.end(), [&](const core::SoundEffect &e) { return e.id == effect; });
+    if (i == c.end()) return nullptr;
+    c.erase(i, c.end());
+    Mixer m;                                                           // как слышит человек: и «только эта» действует
+    m.setProject(core::withChain(p, owner, std::move(c)));
+    NoiseEar ear;
+    if (!walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.tap(owner, at, s, n); }, [&](std::int64_t, const float *s, int n) { ear.add(s, n); }, {})) return nullptr;
+    return ear.profile();
+}
+
+}  // namespace sound

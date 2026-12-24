@@ -1,5 +1,7 @@
 #pragma once
-// Сведение проекта: клип (каналы, линия, вход и выход) → дорожка (громкость, баланс) → общий выход. Один поток.
+// Сведение проекта: клип (каналы, эффекты, линия, вход и выход) → дорожка (эффекты, громкость, баланс) → общий выход
+// (эффекты, громкость). Один поток.
+#include "chain.h"
 #include "clipsound.h"
 #include "sequence.h"
 #include <atomic>
@@ -17,6 +19,8 @@ inline constexpr std::int64_t kSample = core::kFlicks / kRate;
 
 struct TrackPeak { core::Id track; float left = 0, right = 0; };       // после громкости и баланса, до «без звука» и «только эта»
 
+struct Squeeze { core::Id owner; int id = 0; double db = 0; };         // «Сжатие сейчас» у компрессора
+
 class Mixer {
 public:
     explicit Mixer(bool film = false);                                 // film — для готового видео: «только эта» не действует
@@ -25,6 +29,9 @@ public:
     // count отсчётов таймлайна с отсчёта from. Громче 0 дБ не обрезается.
     // peaks — уровни дорожек; тогда считаются и выключенные, если на них сейчас есть звук
     void mix(std::int64_t from, float *out, int count, std::vector<TrackPeak> *peaks = nullptr);
+    // Звук хозяина цепочки сразу после его эффектов: до линии, громкости и баланса
+    void tap(const core::Id &owner, std::int64_t from, float *out, int count);
+    std::vector<Squeeze> squeezes();                                   // наибольшее с прошлого вопроса
     void prepare(std::int64_t from, std::int64_t to);                  // открыть в стороне файлы этого отрезка
     int opened() const;
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
@@ -32,16 +39,27 @@ public:
 
 private:
     struct Source;
-    struct Lane { std::shared_ptr<const core::Track> track; std::vector<float> sum; };
+    struct Piece { std::shared_ptr<const core::Clip> clip; std::shared_ptr<const core::Media> media; std::int64_t start, end; };
+    struct Lane { std::shared_ptr<const core::Track> track; std::vector<Piece> pieces; };    // по времени
     std::shared_ptr<Source> source(const core::Layer &l);
+    Source *ready(const Piece &p, std::int64_t from);
+    void raw(const Piece &p, Source &s, std::int64_t at, float *out, int count);     // от начала клипа; вне клипа — тишина
+    void whole(const Piece &p, Source &s, std::int64_t at, float *out, int count);   // с эффектами
+    void lane(const Lane &l, std::int64_t from, float *out, int count);
+    void treated(const Lane &l, std::int64_t from, float *out, int count);
+    void sum(std::int64_t from, float *out, int count);
+    void total(std::int64_t from, float *out, int count);
     void opener(std::stop_token stop);
     void open(Source &s);
     const bool m_film;
     core::Project m_project;
     core::Audible m_audible{m_project};
     std::map<core::Id, std::shared_ptr<Source>> m_open;                // по клипу
-    std::vector<float> m_part;
-    std::vector<Lane> m_lanes;                                         // место под дорожки, чтобы не заводить каждый раз
+    std::vector<Lane> m_lanes;
+    std::map<core::Id, Chain> m_chains;                                // дорожек и общего выхода; у клипов — в Source
+    std::vector<float> m_part, m_lane;
+    std::vector<TrackPeak> *m_peaks = nullptr;
+    std::int64_t m_from = 0;                                           // раньше этого места — разгон эффектов, индикаторам не нужен
     std::mutex m_lock;
     std::condition_variable_any m_wake;
     std::deque<std::shared_ptr<Source>> m_wait;
@@ -49,8 +67,13 @@ private:
     std::jthread m_opener;
 };
 
-// «Измерить весь ролик»: отрезок таймлайна, как в готовом видео
-struct Measured { std::optional<double> lufs; double truePeak = 0; bool stopped = false; };   // пик — усиление, см. core::decibels
-Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop = {}, const std::function<void(double)> &progress = {});
+// Обработка мельчайших чисел процессором в сотни раз медленнее обычных: в тишине они считаются нулём
+class NoDust {
+public:
+    NoDust();
+    ~NoDust();
+private:
+    unsigned m_was;
+};
 
 }  // namespace sound

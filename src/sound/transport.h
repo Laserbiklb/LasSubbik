@@ -16,6 +16,7 @@ namespace sound {
 // Что показывают индикаторы: то, что слышно сейчас. Пики — самое громкое с прошлого вопроса, поэтому спрашивает кто-то один
 struct Heard {
     std::vector<TrackPeak> tracks;                                     // и у выключенных дорожек
+    std::vector<Squeeze> squeezes;                                     // где компрессор сейчас сжимает
     float left = 0, right = 0;                                         // общий выход
     std::optional<double> now, whole;                                  // LUFS: за 3 секунды; с запуска
     double peak = 0;                                                   // самый громкий отсчёт с запуска
@@ -81,7 +82,7 @@ private:
     bool m_edited = false, m_rated = false, m_running = false;
     core::Project m_project;
 
-    struct Record { std::int64_t from; int count; std::vector<float> s; std::vector<TrackPeak> tracks; };
+    struct Record { std::int64_t from; int count; std::vector<float> s; std::vector<TrackPeak> tracks; std::vector<Squeeze> squeezes; };
     std::mutex m_meterLock;                                            // вместе с m_lock не держится
     std::deque<Record> m_records;                                      // сведено, но ещё не слышно
     Loudness m_loud;

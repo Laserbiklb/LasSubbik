@@ -1,5 +1,6 @@
 // Сведение: дорожки, баланс, каналы, общий выход, правки на ходу, уровни; громкость LUFS сверяется с FFmpeg.
 #include "transport.h"
+#include "fit.h"
 #include "files.h"
 #include <windows.h>
 #include <algorithm>

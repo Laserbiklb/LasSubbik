@@ -67,6 +67,7 @@ void Fields::operator()(const char *n, Keys &v) { if (m_out) { if (!v.empty()) m
 void Fields::operator()(const char *n, std::vector<Effect> &v) { if (m_out) { if (!v.empty()) m_out->set(n, effectsJson(v)); } else v = parseEffects((*m_in)[n]); }
 
 void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty()) m_out->set(n, levelsJson(v)); } else v = parseLevels((*m_in)[n]); }
+void Fields::operator()(const char *n, SoundChain &v) { if (m_out) { if (!v.empty()) m_out->set(n, chainJson(v)); } else v = parseChain((*m_in)[n]); }
 
 namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
@@ -101,11 +102,11 @@ ObjectPtr readObject(Kind k, const Json &j) {
     return o;
 }
 
-void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); }
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); }
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
-    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance);
+    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds);
 }
 void Clip::fields(Fields &f) {
     f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
@@ -114,7 +115,7 @@ void Clip::fields(Fields &f) {
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
     f("effects", effects); f("joinTo", joinTo);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels);
-    f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
+    f("sounds", sounds); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
