@@ -250,6 +250,7 @@ static void playing() {
     const auto store = std::make_shared<EditStore>();
     store->setFolder(dir / "e4", {});
     Wave heard;
+    std::size_t played = 0;                        // сколько прозвучало до «стоп»: за ним может идти тишина
     {
         Transport t(std::move(out));
         t.mixer().edits = store;
@@ -275,14 +276,16 @@ static void playing() {
         CHECK(until([&] { return store->state(k, m) == EditStore::State::Ready; }));
         t.setProject(p);
         Sleep(200);
-        t.stop();
         CHECK(t.gaps() == 0);
+        played = std::size_t(tape.at.load()) * 2;
+        t.stop();
         heard = tape.all;
     }
     double jump = 0;
-    for (std::size_t i = 4000; i + 2 < heard.size() - 2000; ++i) jump = std::max(jump, double(std::abs(heard[i + 2] - heard[i])));
-    std::printf("  правки на ходу: самый большой скачок %.4f\n", jump);
-    CHECK(heard.size() > 48000 && jump < .012);
+    std::size_t where = 0;
+    for (std::size_t i = 4000; i + 2 < played; ++i) if (const double d = std::abs(heard[i + 2] - heard[i]); d > jump) { jump = d; where = i; }
+    std::printf("  правки на ходу: самый большой скачок %.4f на %.0f мс, до «стоп» %.0f мс, всего %.0f мс\n", jump, double(where) / 96, double(played) / 96, double(heard.size()) / 96);
+    CHECK(heard.size() >= played && played > 48000 && jump < .012);
 }
 
 int main() {
