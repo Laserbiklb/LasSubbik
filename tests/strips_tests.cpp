@@ -49,8 +49,11 @@ struct Asker {                                 // спрашивает, как �
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Asker() { D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr); if (!device) D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr); }
     Strips::PicturePtr picture(const core::Media &m, double at, double step) {
-        Strips::PicturePtr p, last;
-        until([&] { store.begin(device.Get()); store.shape(m); p = store.picture(m, sec(at), sec(step)); store.end(); Sleep(5); if (p && p == last && store.stats().quiet) return true; last = p; return false; });
+        Strips::PicturePtr p;
+        const auto ask = [&] { store.begin(device.Get()); store.shape(m); p = store.picture(m, sec(at), sec(step)); store.end(); };
+        // Кадр мог дочитаться между вопросом и проверкой тишины: ответ верен, если после тишины спросили ещё раз и работы не прибавилось
+        until([&] { ask(); Sleep(5); if (!p || !store.stats().quiet) return false; ask(); Sleep(5); return store.stats().quiet; });
+        ask();
         return p;
     }
     Strips::WavePtr wave(const core::Media &m, const core::Clip &c = {}) {
