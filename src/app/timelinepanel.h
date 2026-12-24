@@ -1,7 +1,8 @@
 #pragma once
 // Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка и масштаб.
+#include "options.h"
 #include "timeline.h"
-#include "arrange.h"
+#include "montage.h"
 #include "tracks.h"
 #include <QGuiApplication>
 #include <QTimer>
@@ -70,7 +71,28 @@ public:
     bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
     const core::Picked &picked() const { return m_picked; }
     void setPicked(core::Picked s);
+    core::Picked unit(const core::Id &id) const;
     void pickAll() { setPicked(core::everything(m_project)); }
+    enum class Tool { Cursor, Cut };
+    void setTool(Tool t);
+    Tool tool() const { return m_tool; }
+    // Действия над выделенным: из меню, с клавиш и правой кнопкой
+    void cutAtCursor();                        // Ctrl+B
+    void eraseMarked();
+    void copyMarked();
+    void cutMarked();                          // «Вырезать»
+    void paste(std::int64_t at);
+    void duplicateMarked();
+    void groupMarked(bool on);                 // «Соединить» и «Разъединить»
+    void muteMarked();                         // «Выключить клип»
+    bool canPaste() const { return !m_clipboard.empty(); }
+    const core::Clipboard &clipboard() const { return m_clipboard; }
+    void undone() { m_undone = true; }         // следующая версия — после отмены: вернувшиеся клипы подсветить
+    QList<MenuItem> menuAt(const QPointF &p);  // правая кнопка
+    std::function<void()> onCopy;
+    std::function<core::Project(core::Project)> beforePaste;           // чужим записям с микрофона нужна своя копия файла
+    std::function<void(const QString &title, const QString &text)> say;   // плашка
+    std::function<QString(const char *command)> keyOf;                 // клавиша команды для меню
     bool cancel();                             // Esc: начатое мышью отменить; ложь — нечего
     std::function<Qt::KeyboardModifiers()> heldKeys = [] { return QGuiApplication::queryKeyboardModifiers(); };     // автотест подменяет
     std::function<bool()> refuse;              // правда — править нельзя: идёт запись
@@ -110,6 +132,12 @@ private:
     void restore();                            // таймлайн и просмотр — как было до правки
     std::int64_t flicks(double x) const { return std::int64_t(std::llround(shown().at(x) * double(core::kFlicks))); }
     std::int64_t reach() const;                // магнит: 12 точек, во времени
+    std::int64_t cutPlace(double x);           // с магнитом
+    void cutHere(const core::Id &id, std::int64_t at);
+    void appear(const core::Project &now, const std::shared_ptr<core::Rows> &rows);
+    bool motion() const { return !m_settings || optionOn(*m_settings, "motion"); }
+    void edit(core::Project p, const char *title);
+    void contextMenu(const QPointF &p, const QPoint &global);
     void measureApart(const core::Project &p);
     void press(QMouseEvent *e);
     void release(QMouseEvent *e);
@@ -146,6 +174,14 @@ private:
     double m_fromY = 0;                        // и место по высоте, с прокруткой
     std::unique_ptr<core::Move> m_move;
     std::unique_ptr<core::Trim> m_trim;
+    std::unique_ptr<core::Ripple> m_ripple;    // край тянут с Shift
+    Tool m_tool = Tool::Cursor;
+    double m_cut = -1;                         // где пройдёт разрез, секунда
+    core::Clipboard m_clipboard;               // переживает открытие другого проекта
+    bool m_undone = false, m_quiet = false;    // quiet — клипы и так были на глазах: без появления
+    std::shared_ptr<const std::map<core::Id, engine::TimelineScene::Fade>> m_fades;
+    std::shared_ptr<const std::vector<engine::TimelineScene::Gone>> m_gone;
+    QTimer m_fading;
     std::shared_ptr<const std::map<core::Id, std::string>> m_apart;
     // Пока тянут, рисуется это, а не m_rows
     struct Live { std::shared_ptr<const core::Rows> rows; core::Picked picked, ghosts; double caught = -1; int insert = -1; } m_live;

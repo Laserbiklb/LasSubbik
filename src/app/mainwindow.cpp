@@ -263,6 +263,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
 }
 
 MainWindow::~MainWindow() {
+    clearBuffer();
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
     delete m_player;                          // раньше просмотра и движка
@@ -276,6 +277,22 @@ void MainWindow::makePlayer() {
     connect(m_player, &Player::pressed, this, [this] { m_timeline->setPicked({}); });
     m_timeline->refuse = [this] { return m_workspace->refuse && m_workspace->refuse(); };
     m_timeline->onEdit = [this](core::Project p, const QString &title) { m_workspace->edit(std::move(p), title); };
+    m_timeline->onCopy = [this] {               // где записи лежат сейчас: проект могут закрыть раньше вставки
+        clearBuffer();
+        const core::fs::path buffer = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()) / L"buffer";
+        m_timeline->clipboard().part.each<core::Media>([&](const core::Media &m) {
+            if (m.path.rfind(core::dataName(""), 0) != 0) return;
+            // Проект могут закрыть без сохранения, и его папка исчезнет: держим вторую ссылку на файл
+            core::fs::path file = core::realPath(m.path), kept = buffer / file.filename();
+            std::error_code ec;
+            core::fs::create_directories(buffer, ec);
+            core::fs::create_hard_link(file, kept, ec);
+            m_away[m.path] = {ec ? file : kept, m_workspace->session().dataFolder()};
+        });
+    };
+    m_timeline->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
+    m_timeline->keyOf = [this](const char *id) { return m_commands.key(QString::fromLatin1(id)); };
+    m_timeline->beforePaste = [this](core::Project part) { return ownRecordings(std::move(part)); };
     m_timeline->onOpen = [this](core::Look l) {
         // Щелчок по клипу открывает его вкладку; «Профи» остаётся, кроме масок и звука
         if (l == core::Look::Mask) setTab(Tab::Clean);
@@ -319,6 +336,34 @@ void MainWindow::makePlayer() {
     };
 }
 
+void MainWindow::clearBuffer() {
+    m_away.clear();
+    std::error_code ec;
+    core::fs::remove_all(core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()) / L"buffer", ec);
+}
+
+// Запись с микрофона лежит в папке данных своего проекта: вставляют в другой — нужна своя копия
+core::Project MainWindow::ownRecordings(core::Project part) {
+    std::vector<core::Media> away;
+    part.each<core::Media>([&](const core::Media &m) { if (m_away.contains(m.path)) away.push_back(m); });
+    const core::fs::path place = m_workspace->session().dataFolder();
+    for (core::Media &m : away) {
+        const auto &[from, home] = m_away[m.path];
+        if (home == place || place.empty()) continue;
+        std::error_code ec;
+        const core::fs::path folder = core::recordingsFolder(place);
+        core::fs::create_directories(folder, ec);
+        core::fs::path to = folder / from.filename();
+        for (int i = 2; core::fs::exists(to, ec) && !core::fs::equivalent(to, from, ec); ++i) to = folder / (from.stem().wstring() + L" " + std::to_wstring(i) + from.extension().wstring());
+        // На том же диске — вторая ссылка на тот же файл, мгновенно; на другом — копия
+        if (!core::fs::exists(to, ec)) { core::fs::create_hard_link(from, to, ec); if (ec) core::fs::copy_file(from, to, ec); }
+        if (ec) continue;
+        m.path = core::dataName("audio/recordings/" + core::toUtf8(to.filename()));
+        part.put(m);
+    }
+    return part;
+}
+
 void MainWindow::makeCommands() {
     Commands &c = m_commands;
     // Без действия — функция ещё не готова: пункт серый
@@ -346,13 +391,14 @@ void MainWindow::makeCommands() {
     redo.enabled = [this] { return m_workspace->session().doc.canRedo(); };
     redo.repeat = true;
     c.add("history", tx("menu.history"), {}, [this] { toggleHistory(); }).enabled = editing;
-    c.add("cut", tx("menu.cut"), {"Ctrl+X"});
-    c.add("copy", tx("menu.copy"), {"Ctrl+C"});
-    c.add("paste", tx("menu.paste"), {"Ctrl+V"});
-    c.add("duplicate", tx("menu.duplicate"));
-    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"});
+    const auto marked = [this] { return m_editing && !m_timeline->picked().empty(); };
+    c.add("cut", tx("menu.cut"), {"Ctrl+X"}, [this] { m_timeline->cutMarked(); }).enabled = marked;
+    c.add("copy", tx("menu.copy"), {"Ctrl+C"}, [this] { m_timeline->copyMarked(); }).enabled = marked;
+    c.add("paste", tx("menu.paste"), {"Ctrl+V"}, [this] { m_timeline->paste(m_player->playing() ? m_player->place() : m_player->cursor()); }).enabled = [this] { return m_editing && m_timeline->canPaste(); };
+    c.add("duplicate", tx("menu.duplicate"), {}, [this] { m_timeline->duplicateMarked(); }).enabled = marked;
+    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = marked;
     c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
-    c.add("split", tx("menu.split"), {"Ctrl+B"});
+    c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("compound", tx("menu.compound"), {"Alt+G"});
     c.add("unpack", tx("menu.unpack"));
     c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); }).enabled = editing;
@@ -394,8 +440,8 @@ void MainWindow::makeCommands() {
     c.add("go.start", tx("play.start"), {"Home"}, [this] { m_player->go(0, false); }).enabled = watch;
     c.add("go.end", tx("play.end"), {"End"}, [this] { m_player->go(m_player->end(), true); }).enabled = watch;
     c.add("record", tx("sound.record"), {"Ctrl+R"}, [this] { m_voice->toggle(); }).enabled = [this] { return m_editing && m_voice && (m_voice->active() || m_voice->canStart()); };
-    c.add("cursor", tx("tool.cursor"), {"V"});
-    c.add("cut.tool", tx("tool.cut"), {"C"});
+    c.add("cursor", tx("tool.cursor"), {"V"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cursor); }).enabled = editing;
+    c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
     c.add("pencil", tx("tool.pen"), {"P"});
     c.add("marker", tx("tool.marker"), {"M"});
     c.add("range.in", tx("range.in"), {"I"});
@@ -403,7 +449,7 @@ void MainWindow::makeCommands() {
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"});
     c.add("autokey", tx("tool.autokey"), {"R"});
     c.add("key.add", tx("tool.key"));
-    c.add("clip.mute", tx("clip.mute"));
+    c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
     c.onKeys = [this] {
@@ -945,7 +991,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         m_placeBack = std::int64_t(qBound(0., o["cursor"].toDouble(), 9e15));
         if (o["scale"].toDouble() > 0) m_viewBack = core::TimeView{qMax(0., o["start"].toDouble()), o["scale"].toDouble()};
     };
-    m_workspace->onUndo = [this] { m_player->pause(); };
+    m_workspace->onUndo = [this] { m_player->pause(); m_timeline->undone(); };
     m_start = new StartScreen(this);
     m_start->onOpen = [this] { m_workspace->open(); };
     m_start->onFiles = [this] { importFiles(pickFiles()); };

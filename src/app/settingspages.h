@@ -28,6 +28,7 @@ public:
     GeneralPage(const SettingsLinks &l, QWidget *parent);
     void refresh();
     Switch *silent() const { return m_silent; }
+    Switch *gaps() const { return m_gaps; }
     Switch *touchpad() const { return m_touchpad; }
     Switch *notify() const { return m_notify; }
     Button *tryButton() const { return m_try; }
@@ -43,7 +44,7 @@ public:
 
 private:
     SettingsLinks m_l;
-    Switch *m_silent, *m_notify, *m_touchpad;
+    Switch *m_silent, *m_notify, *m_touchpad, *m_gaps, *m_start, *m_motion;
     ComboBox *m_steps, *m_spot;
     Segmented *m_time, *m_play;
     Button *m_try, *m_save, *m_load, *m_reset;

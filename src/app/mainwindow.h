@@ -202,6 +202,9 @@ private:
     DropCover *m_drop = nullptr;
     int m_importing = 0;
     std::int64_t m_placeBack = -1;            // где остановились в прошлый раз
+    core::Project ownRecordings(core::Project part);
+    void clearBuffer();
+    std::map<std::string, std::pair<core::fs::path, core::fs::path>> m_away;    // записи из буфера обмена: файл и папка данных его проекта
     std::optional<core::TimeView> m_viewBack; // и каким был вид таймлайна
     Commands m_commands;
     KeyFilter m_keys{m_commands};

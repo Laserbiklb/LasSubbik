@@ -38,6 +38,13 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     const auto later = [](auto *w) { w->setNotReady(); return w; };
     m_silent = toggle(tx("set.silent"), false, p);
     connect(m_silent, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("saveSilently"), on); });
+    const auto flag = [&](Switch *&to, const char *name, const char *key) {
+        to = toggle(tx(name), true, p);
+        connect(to, &QAbstractButton::toggled, this, [&s, key](bool on) { s.set(QLatin1String(key), on); });
+    };
+    flag(m_gaps, "set.gaps", "closeGaps");
+    flag(m_start, "set.start", "toStart");
+    flag(m_motion, "set.motion", "motion");
     m_touchpad = toggle(tx("set.touchpad"), false, p);
     connect(m_touchpad, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("touchpad"), on); });
     QStringList n;
@@ -69,13 +76,13 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     m_page->setFooter({m_reset}, {});
     m_page->setFooterHeight(28 + 14);
     m_page->set({{tx("set.work"), {}, {row("set.silent", "set.silent.text", {m_silent}),
-                                       row("set.gaps", "set.gaps.text", {later(toggle(tx("set.gaps"), true, p))}),
-                                       row("set.start", "set.start.text", {later(toggle(tx("set.start"), true, p))}),
+                                       row("set.gaps", "set.gaps.text", {m_gaps}),
+                                       row("set.start", "set.start.text", {m_start}),
                                        row("set.touchpad", "set.touchpad.text", {m_touchpad}),
                                        row("set.space", "set.space.text", {m_play}),
                                        row("set.steps", nullptr, {m_steps})}},
                  {tx("set.look"), {}, {row("set.time", nullptr, {m_time}),
-                                       row("set.motion", "set.motion.text", {later(toggle(tx("set.motion"), true, p))}),
+                                       row("set.motion", "set.motion.text", {m_motion}),
                                        row("set.spot", nullptr, {m_spot}),
                                        row("set.notify", "set.notify.text", {m_try, m_notify})}},
                  {tx("set.move"), {}, {row("set.file", "set.file.text", {m_save, m_load}),
@@ -87,6 +94,9 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
 void GeneralPage::refresh() {
     const Settings &s = m_l.settings;
     m_silent->setChecked(optionOn(s, "saveSilently"));
+    m_gaps->setChecked(optionOn(s, "closeGaps"));
+    m_start->setChecked(optionOn(s, "toStart"));
+    m_motion->setChecked(optionOn(s, "motion"));
     m_touchpad->setChecked(optionOn(s, "touchpad"));
     m_notify->setChecked(optionOn(s, "windowsNotify"));
     m_try->setEnabled(m_notify->isChecked());

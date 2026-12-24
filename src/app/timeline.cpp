@@ -28,10 +28,12 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     auto *cursor = tool("cur", tx("tool.cursor"), "cursor");
     cursor->setCheckable(true);
     cursor->setChecked(true);
+    auto *cutter = tool("cut", tx("tool.cut"), "cut.tool");
+    cutter->setCheckable(true);
     auto *magnet = tool("mag", tx("tool.magnet"), "magnet");
     magnet->setColor(QColor(kAccent));
     m_keys = tool("krec", tx("tool.autokey"), "autokey");
-    m_tools = {cursor, tool("cut", tx("tool.cut"), "cut.tool"), tool("pen", tx("tool.pen"), "pencil"), magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
+    m_tools = {cursor, cutter, tool("pen", tx("tool.pen"), "pencil"), magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
     m_keys->hide();
     m_prev = tool("prev", tx("play.prev"), "frame.prev");
     m_next = tool("next", tx("play.next"), "frame.next");
@@ -52,6 +54,8 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
 }
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
+
+void ToolStrip::setTool(int tool) { for (int i = 0; i < 2; ++i) m_tools[i]->setChecked(i == tool); }
 
 void ToolStrip::setMagnet(bool on) { m_tools[3]->setColor(QColor(on ? kAccent : kText)); m_tools[3]->update(); }
 

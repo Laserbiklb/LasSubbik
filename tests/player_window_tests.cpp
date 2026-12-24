@@ -787,6 +787,152 @@ static void arranging(MainWindow &w, Settings &s) {
     QTest::qWait(260);
 }
 
+// Разрез, удаление, вставка, «Соединить», сдвиг с Shift и меню правой кнопки
+static void montage(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto second = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    const auto &now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto near_ = [](double a, double b) { return std::abs(a - b) < 1e-4; };
+    core::Project q = now();
+    core::Id film, v1, a1;
+    q.each<core::Media>([&](const core::Media &m) { if (m.type == 0) film = m.id; });
+    q.each<core::Track>([&](const core::Track &x) { if (x.main) (x.type == 0 ? v1 : a1) = x.id; });
+    std::vector<core::Id> old, spare;
+    q.each<core::Clip>([&](const core::Clip &c) { old.push_back(c.id); });
+    q.each<core::Track>([&](const core::Track &x) { if (!x.main) spare.push_back(x.id); });
+    for (const core::Id &id : old) q.erase<core::Clip>(id);
+    for (const core::Id &id : spare) q.erase<core::Track>(id);
+    const core::Id subs = core::addTrack(q, core::TrackType::Subs, "Субтитры", true);
+    const auto put = [&](int n, const core::Id &on, double at, double length, double in, int link) { core::Clip c; c.id = {40, std::uint64_t(n)}; c.track = on; c.media = film; c.start = second(at); c.length = second(length); c.in = second(in); c.link = {41, std::uint64_t(link)}; q.put(c); };
+    for (int i = 0; i < 3; ++i) { put(1 + i * 2, v1, i * 3, 3, .4 * i, i + 1); put(2 + i * 2, a1, i * 3, 3, .4 * i, i + 1); }
+    { core::Cue c; c.id = {40, 9}; c.track = subs; c.start = second(6.4); c.end = second(8); c.text = "Привет"; q.put(c); }
+    w.workspace().edit(q, "Проба");
+    const core::Id A{40, 1}, B{40, 3}, C{40, 5}, Cue{40, 9};
+    t.setView({0, 40});
+    s.set("magnet", false);
+    const auto row = [&](const core::Id &track) { for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) return i; return -1; };
+    const auto at = [&](double sec, const core::Id &track) { const core::Lane l = t.lanes()[std::size_t(row(track))]; return QPoint(int(std::lround(t.shown().x(sec))), 24 + l.y + l.h / 2); };
+    const auto piece = [&](const core::Id &id) { return core::pieceOf(now(), id); };
+    const auto from = [&](const core::Id &id) { const auto x = piece(id); return x ? double(x->start) / double(core::kFlicks) : -1; };
+    const auto till = [&](const core::Id &id) { const auto x = piece(id); return x ? double(x->end) / double(core::kFlicks) : -1; };
+    const auto count = [&] { return int(now().table(core::Kind::Clip).size()); };
+    const auto glide = [&](QPoint a, Qt::MouseButtons b, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(a), v->mapToGlobal(QPointF(a)), Qt::NoButton, b, m); QApplication::sendEvent(v, &e); };
+    const auto scene = [&] { return std::get<engine::TimelineScene>(v->scene()); };
+    p.go(second(1), false);
+    // «Обрезка»: линия под мышью, щелчок режет вместе со звуком, курсор — на разрез
+    key(w, 'C');
+    CHECK(t.tool() == TimelinePanel::Tool::Cut);
+    glide(at(4.01, v1), Qt::NoButton);
+    CHECK(near_(scene().cut, 4));
+    saveWhole(w, "обрезка");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(4, v1));
+    CHECK(count() == 8 && near_(till(B), 4) && title() == "Разрез" && p.cursor() == second(4));
+    const auto before = toasts(w).size();
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(3.01, v1));
+    CHECK(count() == 8 && toasts(w).size() == before + 1 && toasts(w).contains("Здесь не разрезать"));
+    glide(at(8.5, subs), Qt::NoButton);
+    CHECK(scene().cut < 0);
+    w.commands().trigger("undo");
+    key(w, 'V');
+    CHECK(t.tool() == TimelinePanel::Tool::Cursor && count() == 6 && scene().cut < 0);
+    // Ctrl+B — по курсору
+    p.go(second(7), false);
+    w.commands().trigger("split");
+    CHECK(count() == 8 && near_(till(C), 7) && near_(till(Cue), 8));
+    w.commands().trigger("undo");
+    // Удаление: всё правее подъехало, субтитры тоже, курсор вместе с ними, плашка
+    CHECK(!w.commands().item("delete").enabled && !w.commands().item("copy").enabled);
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(4, v1));
+    p.go(second(7), false);
+    w.commands().trigger("delete");
+    CHECK(count() == 4 && near_(from(C), 3) && near_(from(Cue), 3.4) && p.cursor() == second(4) && title() == "Удаление" && toasts(w).contains("Вырезано 3,0 с"));
+    CHECK(scene().gone && !scene().gone->empty());
+    w.commands().trigger("undo");
+    CHECK(count() == 6 && near_(from(C), 6) && scene().fades && scene().fades->count(B) && scene().fades->at(B).flash);
+    saveWhole(w, "вернулось");
+    QTest::qWait(800);
+    CHECK(!scene().fades);
+    // Настройки: дырка остаётся; без анимации — сразу
+    s.set("closeGaps", false);
+    s.set("motion", false);
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(4, v1));
+    w.commands().trigger("delete");
+    CHECK(count() == 4 && near_(from(C), 6) && !scene().gone);
+    w.commands().trigger("undo");
+    s.remove("closeGaps");
+    s.remove("motion");
+    // Копировать и вставить на курсор; вставленное выделено
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(1, v1));
+    w.commands().trigger("copy");
+    p.go(second(9), false);
+    w.commands().trigger("paste");
+    CHECK(count() == 8 && t.picked().size() == 2 && title() == "Вставка" && p.end() == second(12));
+    p.go(second(1), false);
+    w.commands().trigger("paste");
+    CHECK(count() == 10 && t.rows().rows.size() == 5);     // занято — новые дорожки
+    saveWhole(w, "вставка");
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(7, v1));
+    w.commands().trigger("duplicate");
+    CHECK(count() == 8 && p.end() == second(12) && title() == "Дублирование");
+    w.commands().trigger("undo");
+    // «Соединить»: щелчок берёт всех, цепочка у имени
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(1, v1));
+    QTest::mouseClick(v, Qt::LeftButton, Qt::ControlModifier, at(7, subs));
+    auto menu = t.menuAt(at(1, v1));
+    const auto find = [&](const QString &name) { for (const MenuItem &m : menu) if (m.text == name) return m; return MenuItem(); };
+    CHECK(find("Соединить").run && find("Удалить").right == "Delete" && find("Вырезать").right == "Ctrl+X" && !find("Скорость…").enabled && t.picked().size() == 2);
+    find("Соединить").run();
+    CHECK(now().get<core::Clip>(A)->group && now().get<core::Clip>(A)->group == now().get<core::Cue>(Cue)->group && title() == "Соединение");
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(8.5, v1));
+    QTest::mouseClick(v, Qt::LeftButton, {}, at(1, v1));
+    CHECK(t.picked().size() == 3);
+    QTest::qWait(200);
+    saveWhole(w, "соединены");
+    menu = t.menuAt(at(1, v1));
+    find("Разъединить").run();
+    CHECK(!now().get<core::Clip>(A)->group && !now().get<core::Clip>(A)->link);
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+    // Меню: звук, пустое место, щелчок вне выделения
+    menu = t.menuAt(at(7, a1));
+    CHECK(t.picked() == core::Picked{core::Id({40, 6})} && !find("Эффект на весь клип").enabled && find("Выключить клип").run);
+    find("Выключить клип").run();
+    CHECK(now().get<core::Clip>({40, 6})->off);
+    menu = t.menuAt(at(7, a1));
+    CHECK(find("Выключить клип").checked);
+    w.commands().trigger("undo");
+    menu = t.menuAt(at(2, subs));
+    CHECK(menu.size() == 1 && find("Вставить").run);
+    QMouseEvent right(QEvent::MouseButtonPress, QPointF(at(1, v1)), v->mapToGlobal(QPointF(at(1, v1))), Qt::RightButton, Qt::RightButton, {});
+    QApplication::sendEvent(v, &right);
+    QTest::qWait(30);
+    Menu *shown = t.findChild<Menu *>();
+    CHECK(shown && shown->isVisible());
+    if (shown) { save(*shown, "меню_видео"); shown->close(); }
+    QTest::qWait(30);
+    // Край с Shift: всё правее едет вместе с ним
+    const QPoint edge = at(3, v1) - QPoint(3, 0);
+    QTest::mousePress(v, Qt::LeftButton, Qt::ShiftModifier, edge);
+    glide(edge - QPoint(20, 0), Qt::LeftButton, Qt::ShiftModifier);
+    glide(edge - QPoint(40, 0), Qt::LeftButton, Qt::ShiftModifier);
+    saveWhole(w, "сдвиг");
+    QTest::mouseRelease(v, Qt::LeftButton, Qt::ShiftModifier, edge - QPoint(40, 0));
+    CHECK(near_(till(A), 2) && near_(from(B), 2) && near_(from(C), 5) && near_(from(Cue), 5.4) && title() == "Подрезка со сдвигом");
+    w.commands().trigger("undo");
+    CHECK(near_(from(C), 6));
+    s.remove("magnet");
+    w.commands().trigger("undo");
+    CHECK(p.end() == second(4));
+    p.go(0, false);
+    t.fitAll();
+    QTest::qWait(260);
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -1212,6 +1358,22 @@ static void crashed(engine::Engine &engine, const QString &dir) {
     bool there = false;
     all.project().each<core::Media>([&](const core::Media &m) { there = there || (m.path.starts_with(":data/") && m.duration > core::kFlicks / 2 && std::filesystem::exists(core::realPath(m.path))); });
     CHECK(there && all.session().dirty());
+    // Скопировали записи и открыли другой проект, а этот закрыли без сохранения: файлы едут вместе с клипами
+    w.timeline()->pickAll();
+    w.commands().trigger("copy");
+    const auto first = all.session().dataFolder();
+    w.commands().trigger("new");
+    CHECK(until([&] { return all.question() != nullptr; }));
+    if (all.question()) all.question()->buttons()[0]->click();     // «Не сохранять»
+    CHECK(until([&] { return !w.editing(); }));
+    core::Project fresh;
+    core::Cue cue; cue.id = core::Id::make(); cue.end = core::kFlicks; fresh.put(cue);
+    all.edit(fresh, "Проба");
+    CHECK(until([&] { return w.editing(); }) && w.commands().item("paste").enabled);
+    w.commands().trigger("paste");
+    int voices = 0, alive = 0;
+    all.project().each<core::Media>([&](const core::Media &m) { if (m.path.starts_with(":data/")) { ++voices; std::error_code ec; alive += fs::exists(core::realPath(m.path), ec); } });
+    CHECK(all.session().dataFolder() != first && voices == 5 && alive == 5);
     w.hide();
 }
 
@@ -1247,6 +1409,7 @@ int playerPart(int argc, char **argv) {
         places(w);
         tracks(w, s);
         arranging(w, s);
+        montage(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

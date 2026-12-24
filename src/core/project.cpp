@@ -116,7 +116,7 @@ void Track::fields(Fields &f) {
     duck.pause = std::clamp(duck.pause, 0, 3000);
 }
 void Clip::fields(Fields &f) {
-    f("track", track); f("media", media); f("link", link); f("start", start); f("length", length); f("in", in);
+    f("track", track); f("media", media); f("link", link); f("group", group); f("start", start); f("length", length); f("in", in);
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
@@ -130,8 +130,8 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
-void Mask::fields(Fields &f) { f("track", track); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
+void Cue::fields(Fields &f) { f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
+void Mask::fields(Fields &f) { f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
 void Marker::fields(Fields &f) { f("time", time); f("name", name); f("color", color); }
 
 // ---------------------------------------------------------------- Table

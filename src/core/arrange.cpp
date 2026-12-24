@@ -11,18 +11,18 @@ constexpr std::int64_t kSample = kFlicks / 48000;
 constexpr Kind kKindsHere[] = {Kind::Clip, Kind::Cue, Kind::Mask};
 
 Piece pieceFrom(Kind k, const Object &o) {
-    if (k == Kind::Clip) { const auto &c = static_cast<const Clip &>(o); return {k, c.id, c.track, c.link, c.start, c.start + c.length}; }
-    if (k == Kind::Cue) { const auto &c = static_cast<const Cue &>(o); return {k, c.id, c.track, {}, c.start, c.end}; }
+    if (k == Kind::Clip) { const auto &c = static_cast<const Clip &>(o); return {k, c.id, c.track, c.link, c.group, c.start, c.start + c.length}; }
+    if (k == Kind::Cue) { const auto &c = static_cast<const Cue &>(o); return {k, c.id, c.track, {}, c.group, c.start, c.end}; }
     const auto &c = static_cast<const Mask &>(o);
-    return {k, c.id, c.track, {}, c.start, c.end};
+    return {k, c.id, c.track, {}, c.group, c.start, c.end};
 }
 template <class F> void eachPiece(const Project &p, F f) { for (const Kind k : kKindsHere) p.table(k).each([&](const ObjectPtr &o) { f(pieceFrom(k, *o)); }); }
 bool locked(const Project &p, const Id &track) { const auto t = p.get<Track>(track); return !t || t->locked; }
 bool isSound(const Project &p, const Id &track) { const auto t = p.get<Track>(track); return t && t->type == int(TrackType::Audio); }
 
 // Поставить кусок на дорожку и время; as — под этим номером: копия
-void place(Project &p, const Piece &x, const Id &track, std::int64_t by, const Id &as, const Id &link) {
-    const auto set = [&](auto c) { c.id = as; c.track = track; c.start += by; return c; };
+void place(Project &p, const Piece &x, const Id &track, std::int64_t by, const Id &as, const Id &link, const Id &group) {
+    const auto set = [&](auto c) { c.id = as; c.track = track; c.start += by; c.group = group; return c; };
     if (x.kind == Kind::Clip) { Clip c = set(*p.get<Clip>(x.id)); if (!(as == x.id)) { c.link = link; c.joinTo = {}; c.joinLength = 0; } p.put(c); }
     else if (x.kind == Kind::Cue) { Cue c = set(*p.get<Cue>(x.id)); c.end += by; p.put(c); }
     else { Mask c = set(*p.get<Mask>(x.id)); c.end += by; p.put(c); }
@@ -86,9 +86,14 @@ Picked inFrame(const Rows &r, int firstRow, int lastRow, std::int64_t from, std:
 
 Picked together(const Project &p, const Picked &s) {
     Picked r = prune(p, s);
-    std::set<Id> links;
-    for (const Id &id : r) if (const auto x = pieceOf(p, id); x->link) links.insert(x->link);
-    if (!links.empty()) p.each<Clip>([&](const Clip &c) { if (c.link && links.contains(c.link) && !locked(p, c.track)) r.insert(c.id); });
+    // Соединённый клип тянет свой звук, а тот — свою группу: пока прибавляется
+    for (std::size_t before = 0; before != r.size();) {
+        before = r.size();
+        std::set<Id> marks;
+        for (const Id &id : r) { const auto x = pieceOf(p, id); if (x->link) marks.insert(x->link); if (x->group) marks.insert(x->group); }
+        if (marks.empty()) break;
+        eachPiece(p, [&](const Piece &x) { if ((marks.contains(x.link) || marks.contains(x.group)) && !locked(p, x.track)) r.insert(x.id); });
+    }
     return r;
 }
 
@@ -115,18 +120,21 @@ Move::Move(const Project &p, const Rows &rows, const Picked &picked, const Id &g
     Picked s = picked;
     s.insert(grabbed);
     m_all = together(p, s);
-    m_single = prune(p, s).size() == 1;
+    // Один — это клип, хотя бы и со своим звуком; соединённые — уже несколько
+    m_single = prune(p, s).size() == 1 && !(pieceOf(p, grabbed) && pieceOf(p, grabbed)->group);
     if (const auto x = pieceOf(p, grabbed); x && m_all.contains(grabbed)) m_pieces.push_back(*x);
     for (const Id &id : m_all) if (!(id == grabbed)) m_pieces.push_back(*pieceOf(p, id));
     m_first = INT64_MAX;
-    std::map<Id, int> linked;
+    std::map<Id, int> linked, grouped;
     for (const Piece &x : m_pieces) {
         m_first = std::min(m_first, x.start);
         m_copies[x.id] = Id::make();
         if (x.link) ++linked[x.link];
+        if (x.group) ++grouped[x.group];
     }
+    for (const auto &[g, n] : grouped) if (n > 1) m_groups[g] = Id::make();
     for (const auto &[link, n] : linked) if (n > 1) m_links[link] = Id::make();      // скопирована половина пары — сцепки у копии нет
-    m_exact = m_pieces.size() == 1 && !m_pieces[0].link && isSound(p, m_pieces[0].track);
+    m_exact = m_pieces.size() == 1 && !m_pieces[0].link && !m_pieces[0].group && isSound(p, m_pieces[0].track);
     m_magnet = Magnet(p, m_all, cursor);
     m_magnetCopy = Magnet(p, {}, cursor);
     m_now = {p, rows, {}, -1, m_all, {}};
@@ -218,8 +226,9 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         m_moved = m_moved || !(to == x.track);
         const Id as = w.copy ? m_copies[x.id] : x.id;
         const Id link = m_links.contains(x.link) ? m_links[x.link] : Id{};
-        place(out.project, x, to, t.by, as, link);
-        place(shown, x, m_base.get<Track>(to) ? to : x.track, t.by, as, link);
+        const Id group = !w.copy ? x.group : m_groups.contains(x.group) ? m_groups[x.group] : Id{};
+        place(out.project, x, to, t.by, as, link, group);
+        place(shown, x, m_base.get<Track>(to) ? to : x.track, t.by, as, link, group);
         out.pieces.insert(as);
     }
     out.rows = shownRows(planned ? shown : out.project, m_base, m_rows, m_pieces.size());

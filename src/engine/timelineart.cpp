@@ -38,6 +38,7 @@ std::wstring wide(const std::string &s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
     return w;
 }
+core::Id groupOf(const core::Bar &b) { return b.kind == core::Kind::Clip ? static_cast<const core::Clip &>(*b.what).group : b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).group : static_cast<const core::Mask &>(*b.what).group; }
 // Подпись длинной реплики всё равно не видна дальше края
 std::string shortened(std::string s) {
     std::size_t n = 300;
@@ -98,6 +99,26 @@ TimelineArt::TimelineArt(const Tools &t) {
     g->AddArc(D2D1::ArcSegment({10.5f, 5}, {2.5f, 2.5f}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
     g->EndFigure(D2D1_FIGURE_END_OPEN);
     check("замок", g->Close());
+    // Цепочка у соединённых
+    check("цепочка", t.shapes->CreatePathGeometry(&m_chain));
+    check("цепочка", m_chain->Open(&g));
+    const auto arc = [](float x, float y) { return D2D1::ArcSegment({x, y}, {2.3f, 2.3f}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL); };
+    g->BeginFigure({7, 9.5f}, D2D1_FIGURE_BEGIN_HOLLOW);
+    g->AddLine({9, 6.5f});
+    g->EndFigure(D2D1_FIGURE_END_OPEN);
+    g->BeginFigure({6.5f, 11.5f}, D2D1_FIGURE_BEGIN_HOLLOW);
+    g->AddLine({5.5f, 12.5f});
+    g->AddArc(arc(2.2f, 9.2f));
+    g->AddLine({4.2f, 7.2f});
+    g->AddArc(arc(7.5f, 7));
+    g->EndFigure(D2D1_FIGURE_END_OPEN);
+    g->BeginFigure({9.5f, 4.5f}, D2D1_FIGURE_BEGIN_HOLLOW);
+    g->AddLine({10.5f, 3.5f});
+    g->AddArc(arc(13.8f, 6.8f));
+    g->AddLine({11.8f, 8.8f});
+    g->AddArc(arc(8.5f, 9));
+    g->EndFigure(D2D1_FIGURE_END_OPEN);
+    check("цепочка", g->Close());
     check("линия", t.shapes->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &m_round));
     const float dashes[] = {3, 2.5f};
     check("пунктир", t.shapes->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10, D2D1_DASH_STYLE_CUSTOM), dashes, 2, &m_dash));
@@ -383,7 +404,12 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             if (end - x > 4 * k) end -= std::max(1., std::round(k));      // между соседями видна щель
             const Paint c = paintOf(b.look);
             const bool lost = b.media && s.lost && s.lost->contains(b.media->id);
-            const double alpha = (shown && !b.off ? 1. : .4) * (row.track->locked ? .7 : 1.), light = b.id == s.hover ? 1.2 : 1;
+            double alpha = (shown && !b.off ? 1. : .4) * (row.track->locked ? .7 : 1.), light = b.id == s.hover ? 1.2 : 1;
+            if (s.fades) if (const auto z = s.fades->find(b.id); z != s.fades->end()) {
+                const double age = std::max(0., at - z->second.since);
+                if (z->second.flash) light *= 1 + .6 * std::max(0., 1 - age / TimelineScene::kFlash);
+                else alpha *= std::min(1., age / TimelineScene::kAppear);
+            }
             Quad q{};
             // За краями окна — запас, чтобы скругление не появлялось на краю
             const double left = std::max(x, -64.), right = std::min(end, width + 64.);
@@ -405,7 +431,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             if (mute) { put(q.a, 0x2a2a2a, light, row.track->locked ? .7 : 1); put(q.b, 0x2a2a2a, light * .886, row.track->locked ? .7 : 1); }
             m_quads.push_back(q);
             if (s.strips && b.media && !lost && bottom - top >= 8 * k) {
-                const float ink = float((shown ? 1. : .4) * (row.track->locked ? .7 : 1.));
+                const float ink = float(mute ? (shown ? 1. : .4) * (row.track->locked ? .7 : 1.) : alpha);
                 if (sound) waves(*s.strips, b, q.rect, x, end, dots, mute ? 0x6a6a6a : c.ink, ink, q.radius, width);
                 else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
             }
@@ -414,6 +440,19 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             else if (lost && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
         }
+    }
+    // Удалённые тают на прежнем месте
+    if (s.gone) for (const TimelineScene::Gone &z : *s.gone) {
+        const double left = 1 - (at - z.since) / TimelineScene::kAppear;
+        if (left <= 0 || z.row < 0 || z.row >= int(s.lanes.size())) continue;
+        const core::Lane &lane = s.lanes[std::size_t(z.row)];
+        const double top = ruler + std::round((lane.y - s.scroll + 1) * k), bottom = ruler + std::round((lane.y - s.scroll + lane.h - 1) * k), x = std::max(flick(z.bar.start), -64.), end = std::min(flick(z.bar.end), width + 64.);
+        if (end <= x || bottom <= ruler || top >= height) continue;
+        Quad q{};
+        q.rect[0] = float(x); q.rect[1] = float(top); q.rect[2] = float(end - x); q.rect[3] = float(bottom - top);
+        put(q.a, paintOf(z.bar.look).fill, 1.3, std::min(1., left));
+        q.radius = float(std::min({4 * k, (end - x) / 2, (bottom - top) / 2}));
+        m_quads.push_back(q);
     }
     if (s.strips) s.strips->end();
     flush(t, target, width, height, ruler);
@@ -442,7 +481,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             x += z.width;
         };
         if (plate) {                                   // под именем — тёмная подложка: на кадрах его иначе не прочесть
-            double w = l.locked ? 16 * k : 0;
+            double w = (l.locked ? 16 * k : 0) + (groupOf(*l.bar) ? 16 * k : 0);
             const Text &z = text(t, shortened(core::barName(*l.bar)), size, false);
             w += z.width;
             if (const std::string speed = core::barSpeed(*l.bar); !speed.empty()) w += 4 * k + text(t, speed, size, true).width;
@@ -450,15 +489,20 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             color(0x1b2530, .82f * l.alpha);
             d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(x - 6 * k), float(std::round(y)), float(std::min(x + w + 6 * k, right + 2 * k)), float(std::round(y + h))), float(3 * k), float(3 * k)), t.brush);
         }
-        if (l.locked) {
+        const bool chained = bool(groupOf(*l.bar));
+        const auto icon = [&](const auto &draw) {
             const float side = float(12 * k / 16), y = std::round(l.y + (l.h - float(12 * k)) / 2);
             d->SetTransform(D2D1::Matrix3x2F::Scale(side, side) * D2D1::Matrix3x2F::Translation(float(std::round(x)), y));
             color(0xffffff, l.alpha);
-            d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(3.5f, 7, 12.5f, 13.5f), 1.5f, 1.5f), t.brush, 1.5f);
-            d->DrawGeometry(m_lock.Get(), t.brush, 1.5f, m_round.Get());
+            draw();
             d->SetTransform(D2D1::Matrix3x2F::Identity());
             x += 16 * k;
-        }
+        };
+        if (l.locked) icon([&] {
+            d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(3.5f, 7, 12.5f, 13.5f), 1.5f, 1.5f), t.brush, 1.5f);
+            d->DrawGeometry(m_lock.Get(), t.brush, 1.5f, m_round.Get());
+        });
+        if (chained) icon([&] { d->DrawGeometry(m_chain.Get(), t.brush, 1.5f, m_round.Get()); });
         say(shortened(core::barName(*l.bar)) + (l.lost ? s.lostText : std::string()), false, 0xffffff);
         if (const std::string speed = core::barSpeed(*l.bar); !speed.empty() && !l.lost) { x += 4 * k; say(speed, true, 0xa9c8ff); }
         d->PopAxisAlignedClip();
@@ -518,6 +562,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     };
     line(s.clock && !s.line ? s.place(at) : s.cursor, s.bright && !(s.clock && s.line) ? 0xff8080 : 0xff5a5a);
     if (s.clock && s.line) line(s.place(at), 0xf2f2f2);
+    if (s.cut >= 0) if (const double x = dot(s.cut); x > -2 && x < width) fill(x, ruler, std::max(1., std::round(k)), height - ruler, 0xffffff, .85f);
     if (s.caught >= 0) if (const double x = dot(s.caught); x > -2 && x < width) fill(x, 0, std::max(1., std::round(1.5 * k)), height, 0xffd15c);
     const HRESULT hr = d->EndDraw();
     d->SetTarget(nullptr);

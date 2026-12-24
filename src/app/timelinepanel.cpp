@@ -1,5 +1,4 @@
 #include "timelinepanel.h"
-#include "options.h"
 #include <QApplication>
 #include <QEvent>
 #include <QMouseEvent>
@@ -122,6 +121,8 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
     });
     m_ease.setSingleShot(true);
     connect(&m_ease, &QTimer::timeout, this, [this] { m_lasts = 0; push(); showBar(); });
+    m_fading.setSingleShot(true);
+    connect(&m_fading, &QTimer::timeout, this, [this] { m_fades.reset(); m_gone.reset(); push(); showBar(); });
     m_edge.setInterval(15);
     m_edge.setTimerType(Qt::PreciseTimer);
     connect(&m_edge, &QTimer::timeout, this, [this] {
@@ -164,11 +165,13 @@ void TimelinePanel::settle() {
 void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     const bool other = !(id == m_id);
     const double before = end();
-    m_rows = std::make_shared<core::Rows>(other ? core::rowsOf(p) : core::rowsOf(p, m_project, *m_rows));
+    auto rows = std::make_shared<core::Rows>(other ? core::rowsOf(p) : core::rowsOf(p, m_project, *m_rows));
+    if (!other) appear(p, rows); else { m_fades.reset(); m_gone.reset(); m_undone = false; }
+    m_rows = std::move(rows);
     m_project = p;
     m_id = id;
     // Правка пришла со стороны, например отмена, — начатое мышью больше не к месту
-    if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_live = {}; m_frame = {}; }
+    if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_ripple.reset(); m_live = {}; m_frame = {}; }
     if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_grab = Grab::None; m_edge.stop(); }
     // В пустой проект добавили ролик — он виден целиком; дальше масштаб выбирает человек
     if (m_fresh && (other || before <= 0) && end() > 0) m_aim = core::fitView(end(), viewWidth());
@@ -209,6 +212,9 @@ void TimelinePanel::push() {
     s.caught = m_live.rows ? m_live.caught : m_caught;
     s.insert = m_live.insert;
     s.frame = m_frame;
+    s.cut = m_cut;
+    s.fades = m_fades;
+    s.gone = m_gone;
     s.lanes = m_lanes;
     s.scroll = m_scroll;
     s.hover = m_hover;
@@ -226,15 +232,16 @@ void TimelinePanel::setView(const core::TimeView &v, int ms) {
     m_aim = v;
     m_fresh = false;
     m_since = engine::nowMs();
+    if (!motion()) ms = 0;                     // «Анимация интерфейса» выключена
     m_lasts = ms;
     if (ms > 0) m_ease.start(ms + 20); else m_ease.stop();
-    m_view->setRunning(m_running || ms > 0);
+    m_view->setRunning(m_running || ms > 0 || m_fading.isActive());
     push();
     showBar();
 }
 
 void TimelinePanel::showBar() {
-    if (m_ease.isActive() == false && !m_running) m_view->setRunning(false);
+    if (!m_ease.isActive() && !m_fading.isActive() && !m_running) m_view->setRunning(false);
     const core::TimeView v = m_lasts > 0 && !m_running ? m_aim : shown();
     const double w = viewWidth(), to = v.start + w / v.scale, all = qMax(end(), to);
     m_bar->set(end() > 0 ? v.start / all : 0, end() > 0 ? to / all : 1);
@@ -342,6 +349,15 @@ void TimelinePanel::measureApart(const core::Project &p) {
     m_apart = std::move(r);
 }
 
+// Соединённые выделяются все сразу
+core::Picked TimelinePanel::unit(const core::Id &id) const {
+    const auto x = core::pieceOf(m_project, id);
+    if (!x || !x->group) return {id};
+    core::Picked s;
+    for (const auto &r : m_rows->rows) for (const core::Bar &b : r->bars) if (core::pieceOf(m_project, b.id)->group == x->group) s.insert(b.id);
+    return s;
+}
+
 void TimelinePanel::setPicked(core::Picked s) {
     s = core::prune(m_project, s);
     if (s == m_picked) return;
@@ -349,7 +365,68 @@ void TimelinePanel::setPicked(core::Picked s) {
     push();
 }
 
+// На этом месте уже было то же самое: другой кусок того же файла — это не то же
+static bool sameThere(const core::Bar &a, const core::Bar &b, std::int64_t at) {
+    if (a.kind == core::Kind::Clip) return a.media == b.media && std::abs(core::insideFile(static_cast<const core::Clip &>(*a.what), at) - core::insideFile(static_cast<const core::Clip &>(*b.what), at)) < core::kFlicks / 1000;
+    return a.kind != core::Kind::Cue || static_cast<const core::Cue &>(*a.what).text == static_cast<const core::Cue &>(*b.what).text;
+}
+
+// Появились и исчезли: плавно. Разрезанное, перенесённое и подрезанное и так было на глазах
+void TimelinePanel::appear(const core::Project &now, const std::shared_ptr<core::Rows> &rows) {
+    const bool undone = std::exchange(m_undone, false), quiet = std::exchange(m_quiet, false);
+    if (!motion() || quiet) return;
+    auto fades = std::make_shared<std::map<core::Id, engine::TimelineScene::Fade>>();
+    auto gone = std::make_shared<std::vector<engine::TimelineScene::Gone>>();
+    const double at = engine::nowMs();
+    const auto look = [&](const core::Rows &here, const core::Rows &there, const core::Project &other, auto f) {
+        for (std::size_t r = 0; r < here.rows.size(); ++r) {
+            const core::TrackRow &row = *here.rows[r];
+            const core::TrackRow *same = nullptr;
+            for (const auto &x : there.rows) if (x->track->id == row.track->id) same = x.get();
+            if (same == &row) continue;        // дорожку не трогали
+            for (const core::Bar &b : row.bars) {
+                if (other.table(b.kind).find(b.id)) continue;
+                const std::int64_t middle = b.start + (b.end - b.start) / 2;
+                if (same) if (const core::Bar *was = same->at(middle); was && was->kind == b.kind && sameThere(*was, b, middle)) continue;
+                f(b, int(r));
+            }
+        }
+    };
+    look(*rows, *m_rows, m_project, [&](const core::Bar &b, int) { (*fades)[b.id] = {at, undone}; });
+    look(*m_rows, *rows, now, [&](const core::Bar &b, int row) { gone->push_back({b, row, at}); });
+    // Много сразу — например, автосубтитры: появляются все вместе, но удалённые не рисуем
+    if (gone->size() > 2000) gone->clear();
+    if (fades->empty() && gone->empty()) return;
+    m_fades = std::move(fades);
+    m_gone = std::move(gone);
+    m_fading.start(int(undone ? engine::TimelineScene::kFlash : engine::TimelineScene::kAppear) + 20);
+    m_view->setRunning(true);
+}
+
+std::int64_t TimelinePanel::cutPlace(double x) {
+    const std::int64_t t = qMax<std::int64_t>(0, flicks(x));
+    const auto n = core::Magnet(m_project, {}, m_cursor).near_(t, reach());
+    m_caught = n ? double(*n) / double(core::kFlicks) : -1;
+    return n ? *n : t;
+}
+
 void TimelinePanel::hover(const QPointF &p) {
+    if (m_tool == Tool::Cut) {
+        const Hit h = hitAt(p);
+        const bool on = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
+        const double was = m_cut, caught = m_caught;
+        m_caught = -1;
+        // Линия — там, где разрез и встанет: на кадре, а у одиночного звука точнее
+        if (on) {
+            const std::int64_t t = cutPlace(p.x());
+            const bool sound = m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio) && core::together(m_project, {h.bar->id}).size() == 1;
+            m_cut = double(sound ? t : core::Grid(m_project).snap(t)) / double(core::kFlicks);
+        } else m_cut = -1;
+        m_view->setCursor(on ? Qt::SplitHCursor : Qt::ArrowCursor);
+        const core::Id at = h.bar ? h.bar->id : core::Id{};
+        if (was != m_cut || caught != m_caught || !(at == m_hover) || m_bright) { m_hover = at; m_bright = false; push(); }
+        return;
+    }
     const Hit h = hitAt(p);
     const bool bright = nearLine(p) && !h.left && !h.right;      // край клипа главнее линии
     core::Id at;
@@ -398,6 +475,7 @@ int TimelinePanel::lanesOver() const {
 
 void TimelinePanel::press(QMouseEvent *e) {
     if (QWidget *f = QApplication::focusWidget()) f->clearFocus();
+    if (e->button() == Qt::RightButton && m_grab == Grab::None && m_player) return contextMenu(e->position(), e->globalPosition().toPoint());
     if (e->button() != Qt::LeftButton || !m_player || end() <= 0) return;
     const QPointF p = e->position();
     m_pressed = m_at = p;
@@ -415,13 +493,18 @@ void TimelinePanel::press(QMouseEvent *e) {
     }
     if (p.y() < kRuler) return grabLine(p);
     const Hit h = hitAt(p);
+    if (m_tool == Tool::Cut) {                 // курсор этим инструментом — только на линейке
+        if (h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked) cutHere(h.bar->id, cutPlace(p.x()));
+        else { m_taken = {}; m_grab = Grab::Click; }
+        return;
+    }
     const bool free = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
     m_taken = free ? h.bar->id : core::Id{};
     m_left = h.left;
     if (h.left || h.right) m_grab = Grab::Trim;
     else m_grab = nearLine(p) ? Grab::Near : free ? Grab::Body : Grab::Click;
     // Клип выделяется сразу на нажатии; с Ctrl — когда ясно, что это не копия
-    if (free && m_grab != Grab::Near && !(m_held & Qt::ControlModifier) && !m_picked.contains(m_taken)) setPicked({m_taken});
+    if (free && m_grab != Grab::Near && !(m_held & Qt::ControlModifier) && !m_picked.contains(m_taken)) setPicked(unit(m_taken));
 }
 
 void TimelinePanel::arrange(const QPointF &p, Qt::KeyboardModifiers m) {
@@ -441,7 +524,7 @@ void TimelinePanel::arrange(const QPointF &p, Qt::KeyboardModifiers m) {
         w.fine = frame > 12;
         show(m_move->to(w), w.copy);
     } else if (m_grab == Grab::Trim) {
-        show(m_trim->to(flicks(p.x()) - m_from, reach(), frame > 12), false);
+        show(m_ripple ? m_ripple->to(flicks(p.x()) - m_from, reach()) : m_trim->to(flicks(p.x()) - m_from, reach(), frame > 12), false);
     } else if (m_grab == Grab::Frame) {
         const double top = qMin(p.y() + m_scroll, m_fromY), bottom = qMax(p.y() + m_scroll, m_fromY);
         const std::int64_t now = flicks(p.x()), a = qMin(now, m_from), b = qMax(now, m_from);
@@ -474,6 +557,7 @@ void TimelinePanel::restore() {
     m_frame = {};
     m_move.reset();
     m_trim.reset();
+    m_ripple.reset();
     measureApart(m_project);
     push();
 }
@@ -489,6 +573,157 @@ bool TimelinePanel::cancel() {
     return true;
 }
 
+// ---------------------------------------------------------------- действия
+
+void TimelinePanel::setTool(Tool t) {
+    m_tool = t;
+    m_strip->setTool(int(t));
+    m_cut = m_caught = -1;
+    m_view->setCursor(Qt::ArrowCursor);
+    push();
+}
+
+void TimelinePanel::edit(core::Project p, const char *title) { if (onEdit) onEdit(std::move(p), tx(title)); }
+
+void TimelinePanel::cutHere(const core::Id &id, std::int64_t at) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    std::vector<core::Id> right;
+    const core::Cut r = core::cutPiece(p, id, at, &right);
+    if (r == core::Cut::Close && say) say(tx("cut.close"), tx("cut.close.text"));
+    if (r != core::Cut::Done) return;
+    const std::int64_t place = core::pieceOf(p, right[0])->start;
+    m_quiet = true;
+    edit(std::move(p), "step.split");
+    if (!m_player->playing()) m_player->go(place, false);      // курсор перебегает на разрез
+}
+
+void TimelinePanel::cutAtCursor() {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    const core::Cut r = core::cutAt(p, m_picked, m_player->playing() ? m_player->place() : m_cursor);
+    if (r == core::Cut::Close && say) say(tx("cut.close"), tx("cut.close.text"));
+    if (r != core::Cut::Done) return;
+    m_quiet = true;
+    edit(std::move(p), "step.split");
+}
+
+void TimelinePanel::eraseMarked() {
+    if (m_picked.empty() || (refuse && refuse())) return;
+    const core::Erased e = core::erase(m_project, m_picked, {!m_settings || optionOn(*m_settings, "closeGaps"), !m_settings || optionOn(*m_settings, "toStart")});
+    const std::int64_t to = e.moved(m_cursor);
+    edit(e.project, "step.delete");
+    if (to != m_cursor && !m_player->playing()) m_player->go(to, false);
+    if (e.shifted && say) say(tx("erase.shifted").arg(QString::number(double(e.shifted) / double(core::kFlicks), 'f', 1).replace(QLatin1Char('.'), QLatin1Char(','))), tx("erase.shifted.text"));
+}
+
+void TimelinePanel::copyMarked() {
+    if (m_picked.empty()) return;
+    m_clipboard = core::copyOut(m_project, m_picked);
+    if (onCopy) onCopy();
+}
+void TimelinePanel::cutMarked() { if (m_picked.empty() || (refuse && refuse())) return; copyMarked(); eraseMarked(); }
+
+void TimelinePanel::paste(std::int64_t at) {
+    if (m_clipboard.empty() || (refuse && refuse())) return;
+    core::Clipboard c = m_clipboard;
+    if (beforePaste) c.part = beforePaste(std::move(c.part));
+    core::Pasted r = core::pasteIn(m_project, c, at);
+    const core::Picked fresh = r.pieces;
+    edit(std::move(r.project), "step.paste");
+    setPicked(fresh);
+}
+
+void TimelinePanel::duplicateMarked() {
+    if (m_picked.empty() || (refuse && refuse())) return;
+    core::Pasted r = core::duplicate(m_project, m_picked);
+    const core::Picked fresh = r.pieces;
+    edit(std::move(r.project), "step.duplicate");
+    setPicked(fresh);
+}
+
+void TimelinePanel::groupMarked(bool on) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    if (on) core::group(p, m_picked); else core::ungroup(p, m_picked);
+    edit(std::move(p), on ? "step.group" : "step.ungroup");
+}
+
+void TimelinePanel::muteMarked() {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    std::vector<core::Clip> sounds;
+    for (const core::Id &id : core::prune(p, m_picked))
+        if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Audio)) sounds.push_back(*c);
+    if (sounds.empty()) return;
+    const bool off = !std::all_of(sounds.begin(), sounds.end(), [](const core::Clip &c) { return c.off; });
+    for (core::Clip &c : sounds) { c.off = off; p.put(c); }
+    edit(std::move(p), "step.mute");
+}
+
+QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
+    QList<MenuItem> l;
+    const auto item = [&](const char *name, std::function<void()> run, const char *command = nullptr) {
+        MenuItem m;
+        m.text = tx(name);
+        if (command && keyOf) m.right = keyOf(command);
+        m.enabled = bool(run);
+        if (!run) m.hint = tx("not.ready");
+        m.run = std::move(run);
+        l << m;
+    };
+    const Hit h = hitAt(p);
+    const std::int64_t at = qMax<std::int64_t>(0, flicks(p.x()));
+    if (!h.bar || m_rows->rows[std::size_t(h.row)]->track->locked) {
+        item("menu.paste", m_clipboard.empty() ? std::function<void()>() : [this, at] { paste(core::Grid(m_project).snap(at)); }, "paste");
+        if (m_clipboard.empty()) l.last().hint = tx("paste.empty");
+        return l;
+    }
+    const core::Id id = h.bar->id;
+    if (!m_picked.contains(id)) setPicked(unit(id));   // внутри выделения оно остаётся
+    const core::Look look = h.bar->look;
+    const bool sound = look == core::Look::Voice || look == core::Look::Music || look == core::Look::Record;
+    item("menu.cut", [this] { cutMarked(); }, "cut");
+    item("menu.copy", [this] { copyMarked(); }, "copy");
+    item("clip.split", [this, id, at] { cutHere(id, at); });
+    l << MenuItem::separator();
+    const auto joined = [&] {
+        const bool can = core::canGroup(m_project, m_picked);
+        if (can || !core::canUngroup(m_project, m_picked)) {
+            item("clip.group", can ? std::function<void()>([this] { groupMarked(true); }) : nullptr);
+            if (!can) l.last().hint = tx("clip.group.hint");
+        } else item("clip.ungroup", [this] { groupMarked(false); });
+    };
+    if (sound) {
+        item("clip.effect", nullptr);
+        item("clip.voice", nullptr);
+        item("clip.off", [this] { muteMarked(); }, "clip.mute");
+        const auto c = m_project.get<core::Clip>(id);
+        l.last().checked = c && c->off;
+        l << MenuItem::separator();
+        joined();
+    } else {
+        joined();
+        if (look == core::Look::Video) {
+            const auto c = static_cast<const core::Clip *>(h.bar->what.get());
+            if (c->link) item("clip.voice", nullptr);
+            item("clip.speed", nullptr);
+            item("clip.join", nullptr);
+        } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
+    }
+    l << MenuItem::separator();
+    item("menu.delete", [this] { eraseMarked(); }, "delete");
+    return l;
+}
+
+void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) {
+    if (p.y() < kRuler || end() <= 0) return;
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->set(menuAt(p));
+    m->popupAt(global);
+}
+
 // Щелчок без движения: по клипу — выделить и открыть его вкладку, по пустому месту — курсор
 void TimelinePanel::click(const QPointF &p, Qt::KeyboardModifiers m) {
     if (!m_taken) {
@@ -498,10 +733,11 @@ void TimelinePanel::click(const QPointF &p, Qt::KeyboardModifiers m) {
     }
     if (m & Qt::ControlModifier) {
         core::Picked s = m_picked;
-        if (!s.erase(m_taken)) s.insert(m_taken);
+        const bool out = s.contains(m_taken);
+        for (const core::Id &id : unit(m_taken)) if (out) s.erase(id); else s.insert(id);
         return setPicked(std::move(s));
     }
-    setPicked({m_taken});
+    setPicked(unit(m_taken));
     const Hit h = hitAt(p);
     if (h.bar && onOpen) onOpen(h.bar->look);
 }
@@ -515,14 +751,18 @@ void TimelinePanel::release(QMouseEvent *e) {
         m_player->dropCursor();
         playChanged();
         push();
-    } else if (was == Grab::Move || (was == Grab::Trim && m_trim)) {
-        const bool move = was == Grab::Move, changed = move ? m_move->changed() : m_trim->changed(), copy = move && m_live.ghosts.size();
-        core::Project p = move ? m_move->drop() : m_trim->drop();
+    } else if (was == Grab::Move || (was == Grab::Trim && (m_trim || m_ripple))) {
+        const bool move = was == Grab::Move, changed = move ? m_move->changed() : m_ripple ? m_ripple->changed() : m_trim->changed(), copy = move && m_live.ghosts.size();
+        core::Project p = move ? m_move->drop() : m_ripple ? m_ripple->drop() : m_trim->drop();
+        const bool shifted = bool(m_ripple);
+        const std::int64_t to = m_ripple ? m_ripple->moved(m_cursor) : m_cursor;
         const core::Picked pieces = move ? m_move->now().pieces : m_picked;
         restore();
         if (!changed) return m_player->showLive(m_project, m_player->cursor());
-        if (onEdit) onEdit(std::move(p), tx(!move ? "step.trim" : copy ? "step.copy" : "step.move"));
-        m_player->showLive(m_project, m_player->cursor());
+        m_quiet = true;
+        if (onEdit) onEdit(std::move(p), tx(shifted ? "step.ripple" : !move ? "step.trim" : copy ? "step.copy" : "step.move"));
+        if (to != m_cursor && !m_player->playing()) m_player->go(to, false);
+        else m_player->showLive(m_project, m_player->cursor());
         if (copy) setPicked(pieces);
     } else if (was == Grab::Frame) {
         m_frame = {};
@@ -547,18 +787,19 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             grabLine(p);
             return true;
         }
-        if (pulled && ((m_grab == Grab::Trim && !m_trim) || m_grab == Grab::Body || m_grab == Grab::Click)) {
+        if (pulled && ((m_grab == Grab::Trim && !m_trim && !m_ripple) || m_grab == Grab::Body || m_grab == Grab::Click)) {
             if (m_grab != Grab::Click && refuse && refuse()) { m_grab = Grab::None; return true; }
             // С Ctrl клип ещё не выделен: тянут и его
-            if (m_grab != Grab::Click && !m_picked.contains(m_taken)) { core::Picked s = m_picked; s.insert(m_taken); setPicked(m_held & Qt::ControlModifier ? std::move(s) : core::Picked{m_taken}); }
-            if (m_grab == Grab::Trim) m_trim = std::make_unique<core::Trim>(m_project, *m_rows, m_picked, m_taken, m_left, m_cursor);
+            if (m_grab != Grab::Click && !m_picked.contains(m_taken)) { core::Picked s = unit(m_taken); if (m_held & Qt::ControlModifier) s.insert(m_picked.begin(), m_picked.end()); setPicked(std::move(s)); }
+            if (m_grab == Grab::Trim && m_held & Qt::ShiftModifier) m_ripple = std::make_unique<core::Ripple>(m_project, *m_rows, m_taken, m_left, m_cursor);
+            else if (m_grab == Grab::Trim) m_trim = std::make_unique<core::Trim>(m_project, *m_rows, m_picked, m_taken, m_left, m_cursor);
             else if (m_grab == Grab::Body) { m_move = std::make_unique<core::Move>(m_project, *m_rows, m_picked, m_taken, m_cursor); m_grab = Grab::Move; }
             else { m_before = m_picked; m_grab = Grab::Frame; }
             Tooltips::hideNow();
             m_edge.start();
         }
         if (m_grab == Grab::Cursor) { drag(p.x()); return true; }
-        if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && m_trim)) { arrange(p, m->modifiers()); return true; }
+        if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && (m_trim || m_ripple))) { arrange(p, m->modifiers()); return true; }
         if (m_grab == Grab::Lanes) {
             const int all = core::lanesHeight(m_lanes);
             const double h = qMax(24., double(room()) * room() / all);

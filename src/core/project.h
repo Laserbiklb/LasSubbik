@@ -108,7 +108,8 @@ struct Track : Object {
 };
 struct Clip : Object {
     static constexpr Kind kKind = Kind::Clip;
-    Id track, media, link;                    // link — общий номер сцепленных клипов
+    Id track, media, link;                    // link — общий номер видео и его звука
+    Id group;                                 // «Соединить»: общий номер соединённых клипов, реплик и масок
     std::int64_t start = 0, length = 0;
     // Кусок файла: от in до out. out = 0 — скорость не меняли, конец считается по длине. Подрезка меняет и in, и out:
     // у идущего назад левый край — это out
@@ -139,7 +140,7 @@ struct Clip : Object {
 };
 struct Cue : Object {  // реплика
     static constexpr Kind kKind = Kind::Cue;
-    Id track;
+    Id track, group;
     std::int64_t start = 0, end = 0;
     std::string text, original, speaker;
     Json style;                               // только своё, остальное — от общего вида
@@ -149,7 +150,7 @@ struct Cue : Object {  // реплика
 };
 struct Mask : Object {
     static constexpr Kind kKind = Kind::Mask;
-    Id track;
+    Id track, group;
     std::int64_t start = 0, end = 0;
     Json shape, fill;
     Keys keys;

@@ -13,6 +13,7 @@ public:
     QRect gripPlace() const;  // где появляется полоска отрыва: между инструментами и временем
     Button *fullButton() const { return m_full; }
     void setPlayer(Player &p, Settings &s);
+    void setTool(int i);                      // 0 — «Курсор», 1 — «Обрезка»
     void setMagnet(bool on);                  // магнит включён — синий
     void setFrames(bool on);                  // время кадрами
     TextField *timeField() const { return m_field; }  // «перейти ко времени»; пусто — закрыто

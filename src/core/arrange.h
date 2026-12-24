@@ -12,14 +12,14 @@ using Picked = std::set<Id>;                       // выделенные кл�
 
 struct Piece {                                     // общее у клипа, реплики и маски
     Kind kind = Kind::Clip;
-    Id id, track, link;
+    Id id, track, link, group;
     std::int64_t start = 0, end = 0;
 };
 std::optional<Piece> pieceOf(const Project &p, const Id &id);
 Picked prune(const Project &p, const Picked &s);   // без исчезнувших и тех, что на запертых дорожках
 Picked everything(const Project &p);               // Ctrl+A: всё, кроме запертых дорожек
 Picked inFrame(const Rows &r, int firstRow, int lastRow, std::int64_t from, std::int64_t to);   // рамка
-Picked together(const Project &p, const Picked &s);        // вместе со сцеплёнными; на запертых дорожках остаются на месте
+Picked together(const Project &p, const Picked &s);        // вместе со сцеплёнными и соединёнными; на запертых дорожках остаются на месте
 
 // Магнит: за что цепляются края. Места отсортированы, ближайшее ищется сразу
 class Magnet {
@@ -70,7 +70,7 @@ private:
     std::vector<Piece> m_pieces;                   // они же, взятый — первый
     bool m_single = false, m_exact = false;        // тянут один клип; одиночный звук
     std::int64_t m_first = 0;                      // самое раннее начало
-    std::map<Id, Id> m_copies, m_links;            // копии получают номера один раз
+    std::map<Id, Id> m_copies, m_links, m_groups;            // копии получают номера один раз
     Magnet m_magnet, m_magnetCopy;
     Arranged m_now;
     bool m_changed = false, m_moved = false;       // moved — у последней попытки что-то сдвинулось
