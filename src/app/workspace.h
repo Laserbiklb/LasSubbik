@@ -76,7 +76,7 @@ signals:
 
 private:
     mutable core::Viewer m_viewer;
-    core::Id m_at;
+    mutable core::Id m_at;
     struct Opening;
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});
     void background(std::function<void()> work, std::function<void()> done);
