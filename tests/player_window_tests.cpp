@@ -2132,6 +2132,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(!clip(left).joinTo && title() == "Убрать переход" && scene().joins.empty());
     undoTo(first);
     t.setPicked({film});
+    p.go(sec(1), false);                                       // новое видео короче: курсор должен остаться на нём
     settle();
     // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
