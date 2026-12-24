@@ -1,5 +1,6 @@
 #pragma once
 #include "about.h"
+#include "collect.h"
 #include "commands.h"
 #include "engineview.h"
 #include "frame.h"
@@ -115,6 +116,15 @@ public:
     // Читает в стороне, потом ставит на таймлайн одним шагом; at — бросили на дорожки
     void importFiles(const QStringList &files, std::optional<core::DropAt> at = {});
     bool importing() const { return m_importing > 0; }
+    // «Собрать проект», архив с проектом, пропавшие файлы
+    void collect();
+    void openArchive(const QString &zip);
+    void lookForLost(bool opening);            // нет всех на месте — окно со списком
+    CollectWindow *collectWindow() const { return m_collect; }
+    MissingWindow *missingWindow() const { return m_missing; }
+    std::function<QString(const QString &now)> pickCollect;    // окна Windows; автотест подставляет свои
+    std::function<QString()> pickLostFolder;
+    std::function<QString(const QString &was)> pickLost;
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -202,6 +212,10 @@ private:
     Player *m_player = nullptr;
     DropCover *m_drop = nullptr;
     int m_importing = 0;
+    QPointer<CollectWindow> m_collect;
+    QPointer<MissingWindow> m_missing;
+    void pack(std::shared_ptr<core::PackPlan> plan, const QString &name, const QString &to);
+    void useFound(const std::map<std::string, std::string> &found);
     struct Reading;                           // файлы читаются, пока их ещё держат: отпустили — они уже готовы
     std::shared_ptr<Reading> read(const QStringList &files);
     std::shared_ptr<Reading> m_reading;

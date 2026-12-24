@@ -92,6 +92,31 @@ std::vector<Media> missingFiles(const Project &p) {
     return r;
 }
 
+std::map<std::string, std::string> findMoved(const std::vector<Media> &lost, const fs::path &folder, std::stop_token stop) {
+    std::map<std::string, std::string> r;
+    std::multimap<std::int64_t, const Media *> bySize;
+    std::multimap<std::string, const Media *> byName;
+    for (const Media &m : lost) if (m.size && !m.print.empty()) bySize.emplace(m.size, &m); else byName.emplace(lower(toUtf8(fromUtf8(m.path).filename())), &m);
+    const std::size_t all = [&] { std::set<std::string> s; for (const Media &m : lost) s.insert(m.path); return s.size(); }();
+    const auto look = [&](const fs::path &p, std::int64_t size) {
+        std::string print;
+        for (auto [i, end] = bySize.equal_range(size); i != end; ++i) {
+            if (r.contains(i->second->path)) continue;
+            if (print.empty()) print = printOf(p);
+            if (print == i->second->print) r[i->second->path] = toUtf8(p);
+        }
+    };
+    if (const auto s = framesIn(folder)) if (const auto there = stampOf(folder)) look(folder, std::int64_t(there->size));      // указали саму папку кадров
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && r.size() < all && !stop.stop_requested(); it.increment(ec)) {
+        std::error_code no;
+        if (it->is_directory(no)) { if (const auto there = stampOf(it->path())) look(it->path(), std::int64_t(there->size)); continue; }
+        look(it->path(), std::int64_t(it->file_size(no)));
+        for (auto [i, last] = byName.equal_range(lower(toUtf8(it->path().filename()))); i != last; ++i) r.try_emplace(i->second->path, toUtf8(it->path()));
+    }
+    return r;
+}
+
 // ---------------------------------------------------------------- «Собрать проект»
 
 PackPlan packPlan(const State &s, const std::string &project, const fs::path &data) {
@@ -124,6 +149,9 @@ PackPlan packPlan(const State &s, const std::string &project, const fs::path &da
                     }
                 } else r.items.push_back({from, i->second, size});
                 r.size += size;
+                PackPlan::Part &part = m.type == int(MediaType::Video) ? r.video : m.type == int(MediaType::Audio) ? r.sound : m.type == int(MediaType::Image) ? r.picture : r.rest;
+                ++part.count;
+                part.size += size;
             }
         }
         if (i->second.empty()) return false;
@@ -134,13 +162,44 @@ PackPlan packPlan(const State &s, const std::string &project, const fs::path &da
     if (!data.empty() && fs::is_directory(data, ec))
         for (fs::recursive_directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
+            // Замки, журнал восстановления и недописанное — не часть проекта; номер папки у архива свой
+            const std::string name = toUtf8(it->path().filename());
+            if (name == "lassubbik.id" || name.starts_with("project.lsub-recovery") || name.ends_with(".tmp") || name.ends_with(".part") || name.ends_with("-lock")) continue;
             const std::uint64_t size = it->file_size(ec);
             r.items.push_back({it->path(), toUtf8(dataFolderFor(fromUtf8(project + ".lsub")).filename()) + "/" + toUtf8(it->path().lexically_relative(data)), size});
             std::replace(r.items.back().name.begin(), r.items.back().name.end(), '\\', '/');
             r.size += size;
+            r.rest.size += size;
         }
     r.missing.assign(lost.begin(), lost.end());
     return r;
+}
+
+Error packProject(const PackPlan &plan, const std::string &project, const std::string &app, const fs::path &to, std::stop_token stop, const std::function<void(double)> &progress) {
+    fs::path part = to, lsub = to;
+    part += ".part";
+    lsub += ".lsub.tmp";
+    std::error_code ec;
+    Meta m;
+    m.project = Id::make();                        // архив — отдельный проект: с прежним на одном компьютере не спорит
+    m.mark = Id::make();
+    m.app = app;
+    Error e = writeProject(lsub, plan.state, m);
+    ZipWriter z;
+    if (e == Error::None) e = z.create(part);
+    if (e == Error::None) e = z.add(project + ".lsub", lsub, stop);
+    if (e == Error::None) e = z.addData(toUtf8(dataFolderFor(fromUtf8(project + ".lsub")).filename()) + "/lassubbik.id", m.project.text());
+    std::uint64_t done = 0;
+    for (const PackItem &i : plan.items) {
+        if (e != Error::None) break;
+        e = z.add(i.name, i.from, stop, [&](std::uint64_t n) { done += n; if (progress && plan.size) progress(std::min(1., double(done) / double(plan.size))); });
+    }
+    if (const Error f = z.finish(); e == Error::None) e = f;
+    if (e == Error::None && stop.stop_requested()) e = Error::Io;
+    if (e == Error::None) e = replaceFile(part, to);
+    if (e != Error::None) fs::remove(part, ec);
+    fs::remove(lsub, ec);
+    return e;
 }
 
 std::uint32_t crc32(std::uint32_t crc, const void *data, std::size_t size) {

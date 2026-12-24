@@ -18,7 +18,7 @@ const QStringList &extensions(Kind k) {
     static const QStringList video = QStringLiteral("mp4 mov mkv avi webm m4v mts m2ts ts mpg mpeg wmv flv 3gp ogv vob mxf gif").split(u' '),
                              audio = QStringLiteral("mp3 wav m4a aac flac ogg opus wma aif aiff ac3 mka amr").split(u' '),
                              image = QStringLiteral("png jpg jpeg webp bmp tif tiff avif heic psd psb").split(u' '),
-                             subs = QStringLiteral("srt vtt ass ssa").split(u' '), project = {QStringLiteral("lsub")}, none;
+                             subs = QStringLiteral("srt vtt ass ssa").split(u' '), project = {QStringLiteral("lsub"), QStringLiteral("zip")}, none;
     switch (k) {
     case Kind::Video: return video;
     case Kind::Audio: return audio;

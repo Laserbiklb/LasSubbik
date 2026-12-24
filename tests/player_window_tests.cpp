@@ -1300,8 +1300,65 @@ static void missing(engine::Engine &engine, const QString &dir) {
         CHECK(w.player().playing());
         w.player().stop();
         CHECK(toasts(w).count("«пропажа.mp4»: файл не найден") == 1);
+        // Окно со списком: поиск по папке находит и переименованный файл, клипы оживают
+        CHECK(until([&] { return w.missingWindow() != nullptr; }));
+        if (MissingWindow *m = w.missingWindow()) {
+            CHECK(m->rows().size() == 1 && m->restButton()->text() == "Открыть без них" && m->searchButton()->isVisible() && m->body().width() == 620);
+            save(*m, "missing");
+            w.pickLostFolder = [&] { return dir + "/set2"; };
+            m->searchButton()->click();
+            CHECK(until([&] { return toasts(w).contains("В этой папке их нет"); }) && m->searchButton()->isEnabled());
+            w.pickLost = [&](const QString &) { return dir + "/картинка.png"; };
+            m->pointButton(0)->click();
+            CHECK(until([&] { return toasts(w).contains("«картинка.png» не подходит"); }));
+            CHECK(QDir(dir).mkpath("нашлось/глубже") && QFile::copy(dir + "/видео.mp4", dir + "/нашлось/глубже/новое имя.mp4"));
+            w.pickLostFolder = [&] { return dir + "/нашлось"; };
+            m->searchButton()->click();
+            CHECK(until([&] { return m->rows()[0].found.endsWith("новое имя.mp4"); }) && m->restButton()->text() == "Готово" && !m->searchButton()->isVisible());
+            save(*m, "missing_found");
+            CHECK(until([&] { return core::missingFiles(w.workspace().project()).empty() && w.player().missing().empty(); }));
+            m->restButton()->click();
+            CHECK(until([&] { return !w.missingWindow(); }) && w.unsavedDot());
+        }
         w.hide();
     }
+}
+
+// «Собрать проект» и открытие архива: из программы в программу
+static void collecting(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set4", home = dir + "/сборка";
+    CHECK(QDir(home).mkpath(".") && QFile::copy(dir + "/видео.mp4", home + "/ролик.mp4"));
+    Settings s(set);
+    s.set("serviceFolder", dir + "/кэш4");
+    MainWindow w(engine, s, set + "-data");
+    w.open();
+    w.importFiles({home + "/ролик.mp4", dir + "/картинка.png"});
+    CHECK(until([&] { return !w.importing() && !w.player().empty(); }));
+    s.set("collectFolder", home);
+    w.commands().trigger("collect");
+    CollectWindow *c = w.collectWindow();
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(until([&] { return c->goButton()->isEnabled(); }) && c->body().width() == 500);
+    CHECK(c->rows().size() == 2 && c->rows()[0].startsWith("Видео 1 — ") && c->rows()[1].startsWith("Картинки 1 — ") && c->totalText().startsWith("Всего "));
+    save(*c, "collect");
+    const QString zip = home + "/проба.zip";
+    w.pickCollect = [&](const QString &) { return zip; };
+    c->browseButton()->click();
+    CHECK(QDir::fromNativeSeparators(c->to()) == zip);
+    c->goButton()->click();
+    CHECK(until([&] { return toasts(w).contains("Проект собран"); }) && QFile::exists(zip) && !w.collectWindow());
+    w.workspace().pickSave = [&](const QString &) { return dir + "/прежний.lsub"; };
+    bool saved = false;
+    w.workspace().save([&] { saved = true; });
+    CHECK(until([&] { return saved; }));
+    w.workspace().open(zip);
+    CHECK(until([&] { return w.projectText() == "Новый проект" && w.workspace().session().file().parent_path().filename() == L"проба"; }));
+    CHECK(until([&] { return !w.player().empty(); }) && w.workspace().project().table(core::Kind::Clip).size() == 3 && core::missingFiles(w.workspace().project()).empty());
+    { QFile f(home + "/чужой.zip"); if (f.open(QIODevice::WriteOnly)) f.write("не архив"); }
+    w.workspace().open(home + "/чужой.zip");
+    CHECK(until([&] { return toasts(w).contains("Проект «чужой» не открылся"); }));
+    w.hide();
 }
 
 // Плагины VST3 и программа: список в папке данных, правка из окна плагина — шаг в проекте, отмена возвращает и плагин
@@ -1666,6 +1723,7 @@ int playerPart(int argc, char **argv) {
     }
     crashed(engine, dir);
     missing(engine, dir);
+    collecting(engine, dir);
     CHECK(engine.error().empty());
     std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

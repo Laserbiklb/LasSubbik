@@ -768,11 +768,14 @@ static void projects() {
         CHECK(w.editing() && w.unsavedDot() && w.projectText() == "третий");
         // Перетащили проект в окно
         QMimeData mime;
-        mime.setUrls({QUrl::fromLocalFile(files)});                    // папку не берём
+        mime.setUrls({QUrl::fromLocalFile(files)});                    // папку берём: в ней могут быть кадры
         QDragEnterEvent no(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
         no.ignore();
         QApplication::sendEvent(&w, &no);
-        CHECK(!no.isAccepted());
+        CHECK(no.isAccepted());
+        QDragLeaveEvent away;
+        QApplication::sendEvent(&w, &away);
+        CHECK(w.workspace().question() == nullptr && w.projectText() == "третий");
         mime.setUrls({QUrl::fromLocalFile(one)});
         QDragEnterEvent in(QPointF(50, 50), Qt::CopyAction, &mime, Qt::LeftButton, {});
         in.ignore();

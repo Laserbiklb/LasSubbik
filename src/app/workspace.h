@@ -33,6 +33,7 @@ public:
     std::function<void()> onUndo;             // сейчас будет отмена, повтор или переход по истории
 
     void open(const QString &path = {});      // пусто — спросить файл
+    std::function<void(const QString &zip)> onArchive;     // архив «Собрать проект»: сначала распаковать
     void save(std::function<void()> then = {});
     void saveAs(std::function<void()> then = {});
     // Идёт задача — вопрос о ней, потом «Сохранить?»; проект закрыт — then

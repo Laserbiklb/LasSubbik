@@ -1,4 +1,6 @@
 #include "unzip.h"
+#include "download.h"
+#include "filetools.h"
 #include <algorithm>
 #include <fstream>
 #include <vector>
@@ -64,8 +66,9 @@ Error extract(std::ifstream &f, const Entry &e, std::stop_token stop, const std:
 }
 }  // namespace
 
-Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const std::string &)> &where, std::stop_token stop, const std::function<void(double)> &progress) {
-    std::ifstream f(zip, std::ios::binary);
+// Список файлов архива: для каждого спрашивается, куда его положить
+static Error listed(std::ifstream &f, const core::fs::path &zip, const std::function<core::fs::path(const std::string &, std::uint64_t size)> &where, std::vector<Entry> &all) {
+    f.open(zip, std::ios::binary);
     if (!f) return Error::NotFound;
     f.seekg(0, std::ios::end);
     const std::int64_t size = f.tellg(), tail = std::min<std::int64_t>(size, 65557);
@@ -91,8 +94,6 @@ Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const 
     std::vector<char> d(static_cast<std::size_t>(length));
     f.seekg(std::streamoff(start));
     if (length && !f.read(d.data(), std::streamsize(length))) return Error::Broken;
-    std::vector<Entry> all;
-    std::uint64_t total = 0, done = 0;
     std::size_t at = 0;
     for (std::uint64_t i = 0; i < count; ++i) {
         if (at + 46 > d.size() || le(&d[at], 4) != 0x02014b50) return Error::Broken;
@@ -100,10 +101,8 @@ Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const 
         if (at + 46 + n + extra > d.size()) return Error::Broken;
         const std::string name(&d[at] + 46, n);
         const std::uint64_t method = le(&d[at + 10], 2);
-        const core::fs::path to = name.ends_with('/') ? core::fs::path() : where(name);
-        if (!to.empty()) {
-            if (method != 0 && method != 8) return Error::Broken;
-            Entry e{method, le(&d[at + 16], 4), le(&d[at + 20], 4), le(&d[at + 24], 4), le(&d[at + 42], 4), to};
+        if (!name.ends_with('/')) {
+            Entry e{method, le(&d[at + 16], 4), le(&d[at + 20], 4), le(&d[at + 24], 4), le(&d[at + 42], 4), {}};
             for (std::size_t x = at + 46 + n, bound = x + extra; x + 4 <= bound;) {      // не поместилось в 4 байта — по порядку здесь
                 const std::size_t id = std::size_t(le(&d[x], 2)), last = x + 4 + std::size_t(le(&d[x + 2], 2));
                 if (last > bound) break;
@@ -112,15 +111,59 @@ Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const 
                 x = last;
             }
             if (e.at > std::uint64_t(size) || e.packed > std::uint64_t(size) - e.at) return Error::Broken;
-            all.push_back(std::move(e));
-            total += all.back().packed;
+            e.to = where(name, e.size);
+            if (!e.to.empty()) {
+                if (method != 0 && method != 8) return Error::Broken;
+                all.push_back(std::move(e));
+            }
         }
         at += 46 + n + more;
     }
+    return Error::None;
+}
+
+Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const std::string &)> &where, std::stop_token stop, const std::function<void(double)> &progress) {
+    std::ifstream f;
+    std::vector<Entry> all;
+    if (const Error e = listed(f, zip, [&](const std::string &n, std::uint64_t) { return where(n); }, all); e != Error::None) return e;
+    std::uint64_t total = 0, done = 0;
+    for (const Entry &e : all) total += e.packed;
     if (all.empty()) return Error::NotFound;
     for (const Entry &e : all) {
         const Error r = extract(f, e, stop, [&](std::uint64_t n) { done += n; if (progress && total) progress(double(done) / double(total)); });
         if (r != Error::None || stop.stop_requested()) return r;
     }
     return Error::None;
+}
+
+Unpacked unpackProject(const core::fs::path &zip, std::stop_token stop, const std::function<void(double)> &progress, const std::function<std::uint64_t(const core::fs::path &)> &space) {
+    Unpacked r;
+    std::string project;
+    bool safe = true;
+    {
+        std::ifstream f;
+        std::vector<Entry> none;
+        r.error = listed(f, zip, [&](const std::string &n, std::uint64_t size) {
+            safe = safe && core::safeName(n);
+            r.need += size;
+            if (n.ends_with(".lsub") && n.find('/') == std::string::npos && project.empty()) project = n;
+            return core::fs::path();
+        }, none);
+    }
+    if (r.error != Error::None) return r;
+    if (!safe) { r.error = Error::Broken; return r; }
+    if (project.empty()) { r.error = Error::NotProject; return r; }
+    const core::fs::path home = zip.parent_path();
+    if ((space ? space(home) : core::freeSpace(home)) < r.need + 50'000'000) { r.error = Error::NoSpace; return r; }
+    std::error_code ec;
+    core::fs::path to = home / zip.stem();
+    // Папка заводится здесь же: чужая с таким именем не тронута
+    for (int i = 2; !core::fs::create_directory(to, ec); ++i) {
+        if (ec && !core::fs::exists(to)) { r.error = ec == std::errc::permission_denied ? Error::ReadOnly : Error::Io; return r; }
+        to = home / (zip.stem().wstring() + L" (" + std::to_wstring(i) + L")");
+    }
+    r.error = unzip(zip, [&](const std::string &n) { return to / core::fromUtf8(n); }, stop, progress);
+    if (r.error == Error::None && stop.stop_requested()) r.error = Error::Io;
+    if (r.error != Error::None) core::fs::remove_all(to, ec); else r.project = to / core::fromUtf8(project);
+    return r;
 }

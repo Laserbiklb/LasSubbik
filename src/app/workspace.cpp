@@ -43,7 +43,7 @@ Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, co
                                                 [here](std::function<void()> f) { QMetaObject::invokeMethod(here, std::move(f), Qt::QueuedConnection); });
     m_session->onTrouble = [this](Error e) { trouble(e); };
     pickOpen = [this] {
-        return QFileDialog::getOpenFileName(m_window, tx("open.title"), m_settings.value(QStringLiteral("projectFolder")).toString(), tx("file.filter"));
+        return QFileDialog::getOpenFileName(m_window, tx("open.title"), m_settings.value(QStringLiteral("projectFolder")).toString(), tx("file.filter.open"));
     };
     pickSave = [this](const QString &s) { return QFileDialog::getSaveFileName(m_window, tx("save.title"), s, tx("file.filter")); };
     for (const QJsonValue &v : m_settings.value(QStringLiteral("recent")).toArray())
@@ -230,6 +230,7 @@ void Workspace::open(const QString &asked) {
     if (m_busy || m_question) return;
     const QString path = asked.isEmpty() ? pickOpen() : asked;
     if (path.isEmpty()) return;
+    if (onArchive && path.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) return onArchive(path);
     auto o = std::make_shared<Opening>();
     o->path = QDir::fromNativeSeparators(path);
     o->file = fp(path);

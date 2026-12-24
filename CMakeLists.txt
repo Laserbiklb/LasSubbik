@@ -406,6 +406,8 @@ qt_add_library(las_app STATIC
     src/app/library.cpp src/app/library.h
     src/app/lightcopies.cpp src/app/lightcopies.h
     src/app/catalog.cpp src/app/catalog.h
+    src/app/collect.cpp src/app/collect.h
+    src/app/fileswork.cpp
     src/app/voiceover.cpp src/app/voiceover.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h

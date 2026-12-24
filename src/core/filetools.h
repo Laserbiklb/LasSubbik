@@ -6,6 +6,7 @@
 #include "lsub.h"
 #include <optional>
 #include <functional>
+#include <map>
 #include <stop_token>
 
 namespace core {
@@ -17,6 +18,9 @@ Project withRelative(const Project &p, const fs::path &folder);
 // Правится и история, шага отмены нет. Вернёт, сколько нашлось
 int relink(State &s, const fs::path &folder);
 std::vector<Media> missingFiles(const Project &p);         // которых нет на месте; трогает диск
+// Поискать в папке и во всех внутри: по размеру и отпечатку — найдётся и переименованный; без них — по имени.
+// Прежний путь — новый
+std::map<std::string, std::string> findMoved(const std::vector<Media> &lost, const fs::path &folder, std::stop_token stop = {});
 
 // ---------- «Собрать проект»
 struct PackItem { fs::path from; std::string name; std::uint64_t size = 0; };      // name — путь внутри архива
@@ -25,6 +29,7 @@ struct PackPlan {
     std::vector<PackItem> items;                   // кроме самого .lsub
     std::vector<std::string> missing;              // чего нет на месте: в архив не попадут
     std::uint64_t size = 0;
+    struct Part { int count = 0; std::uint64_t size = 0; } video, sound, picture, rest;    // для окна; rest — папка данных
 };
 // project — имя без расширения; data — папка данных (может не быть). Одинаковые имена получают « (2)»
 PackPlan packPlan(const State &s, const std::string &project, const fs::path &data);
@@ -46,6 +51,8 @@ private:
     std::vector<Entry> m_all;
     std::string m_out;
 };
+// Весь архив: проект с новым номером, папка данных, файлы. Пишется рядом и встаёт на место целым; остановлено — Error::Io
+Error packProject(const PackPlan &plan, const std::string &project, const std::string &app, const fs::path &to, std::stop_token stop = {}, const std::function<void(double)> &progress = {});
 std::uint32_t crc32(std::uint32_t crc, const void *data, std::size_t size);
 // Имя из архива годится, чтобы положить файл внутрь папки: не наружу, не на другой диск
 bool safeName(std::string_view name);
