@@ -351,14 +351,15 @@ core::Project MainWindow::ownRecordings(core::Project part) {
         const auto &[from, home] = m_away[m.path];
         if (home == place || place.empty()) continue;
         std::error_code ec;
-        const core::fs::path folder = core::recordingsFolder(place);
+        const bool picture = m.type == int(core::MediaType::Image);      // слой Photoshop
+        const core::fs::path folder = picture ? place / "images" : core::recordingsFolder(place);
         core::fs::create_directories(folder, ec);
         core::fs::path to = folder / from.filename();
         for (int i = 2; core::fs::exists(to, ec) && !core::fs::equivalent(to, from, ec); ++i) to = folder / (from.stem().wstring() + L" " + std::to_wstring(i) + from.extension().wstring());
         // На том же диске — вторая ссылка на тот же файл, мгновенно; на другом — копия
         if (!core::fs::exists(to, ec)) { core::fs::create_hard_link(from, to, ec); if (ec) core::fs::copy_file(from, to, ec); }
         if (ec) continue;
-        m.path = core::dataName("audio/recordings/" + core::toUtf8(to.filename()));
+        m.path = core::dataName((picture ? "images/" : "audio/recordings/") + core::toUtf8(to.filename()));
         part.put(m);
     }
     return part;
@@ -1490,7 +1491,7 @@ std::shared_ptr<MainWindow::Reading> MainWindow::read(const QStringList &files) 
         for (const QString &f : r->files) all.push_back(fileimport::probe(f));
         r->made.set_value(std::move(all));
     }, [this, r] {
-        for (const auto &p : r->all.get()) if (p.fail == media::Fail::None) r->good.push_back(p.file);
+        for (const auto &p : r->all.get()) if (p.fail == media::Fail::None) for (auto &f : p.files()) r->good.push_back(std::move(f));
         if (m_reading == r) dragOver(m_dragAt);            // мышь может стоять на месте
     });
     return r;
@@ -1512,12 +1513,24 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
     auto got = std::make_shared<std::vector<fileimport::Probed>>();
     auto reading = std::exchange(m_reading, {});
     if (!reading || reading->files != list) reading = read(list);
-    report::background(this, [got, reading] { *got = reading->all.get(); }, [this, got, at, id = m_workspace->session().id()] {
+    const core::fs::path place = m_workspace->session().dataFolder();
+    const core::Id id = m_workspace->session().id();
+    report::background(this, [got, reading, place, id, saved = !m_workspace->session().file().empty()] {
+        *got = reading->all.get();
+        for (auto &p : *got) if (!p.layers.empty()) {      // слои Photoshop ложатся картинками в папку данных
+            if (!fileimport::saveLayers(p, place)) p.fail = media::Fail::Broken;
+            else if (saved) core::markDataFolder(place, id);
+        }
+    }, [this, got, at, id, files, place] {
         --m_importing;
         if (m_workspace->session().id() != id) return;           // пока читали, открыли другой проект
+        if (m_workspace->session().dataFolder() != place && std::any_of(got->begin(), got->end(), [](const auto &p) { return !p.layers.empty(); })) return importFiles(files, at);   // сохранили, и папка переехала
         std::vector<core::NewFile> good;
         std::vector<const fileimport::Probed *> bad;
-        for (const auto &p : *got) if (p.fail == media::Fail::None) good.push_back(p.file); else bad.push_back(&p);
+        for (const auto &p : *got) if (p.fail == media::Fail::None) {
+            for (auto &f : p.files()) good.push_back(std::move(f));
+            if (p.blends) m_messages->show(core::MessageKind::Info, tx("psd.blend").arg(QFileInfo(p.path).fileName()), tx("psd.blend.text"));
+        } else bad.push_back(&p);
         if (!good.empty()) {
             const bool first = m_player->empty();
             m_voice->later([this, good, first, at] {

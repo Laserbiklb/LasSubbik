@@ -3,6 +3,7 @@
 #include "files.h"
 #include "recordplace.h"
 #include "mainwindow.h"
+#include "psd_build.h"
 #include "theme.h"
 #include <QDir>
 #include <QDragEnterEvent>
@@ -1144,6 +1145,32 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(until([&] { return toasts(w).contains("Не удалось добавить «пустая»"); }) && now().table(core::Kind::Clip).size() == 3);
     w.commands().trigger("undo");
     CHECK(now().table(core::Kind::Clip).size() == 2);
+    // Photoshop: слои — картинки в папке данных, каждый на своей дорожке
+    {
+        psdfile::Layer back, front, away;
+        back.name = "Фон"; back.w = 640; back.h = 360;
+        front.name = "Знак: 1/2"; front.left = 600; front.top = 100; front.w = 100; front.h = 80; front.way = psdfile::Rle; front.opacity = 51;
+        away.name = "за краем"; away.left = 700; away.w = 10; away.h = 10;
+        psdfile::Doc doc;
+        doc.w = 640; doc.h = 360;
+        CHECK(core::writeFile((dir + "/лист.psd").toStdWString(), psdfile::build(doc, {back, front, away})) == core::Error::None);
+        w.importFiles({dir + "/лист.psd"});
+        CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 4; }) && t.rows().rows.size() == 6 && t.picked().size() == 2);
+        now().each<core::Clip>([&](const core::Clip &c) {
+            const auto m = now().get<core::Media>(c.media);
+            if (m->type != int(core::MediaType::Image)) return;
+            const QImage i(QString::fromStdWString(core::realPath(m->path).wstring()));
+            const bool sign = now().get<core::Track>(c.track)->name == "Знак: 1/2";
+            CHECK(!i.isNull() && i.size() == (sign ? QSize(40, 80) : QSize(640, 360)) && m->size > 0 && !m->print.empty());
+            // Точка (10, 5) слоя: R = 10·3 + 5, G = 200 − 10, B = 5·5
+            CHECK(i.pixelColor(10, 5) == QColor(35, 190, 25) && i.pixelColor(2, 5).alpha() == 0);
+            if (sign) CHECK(std::abs(c.opacity - .2) < 1e-9);
+        });
+        QTest::qWait(400);
+        saveWhole(w, "слои_psd");
+        w.commands().trigger("undo");
+        CHECK(now().table(core::Kind::Clip).size() == 2 && t.rows().rows.size() == 4);
+    }
     w.player().go(0, false);
     s.remove("magnet");
     t.fitAll();

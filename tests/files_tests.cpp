@@ -55,6 +55,28 @@ static void dropping() {
     CHECK(b.project.settings()->fpsNum == 25 && rowsOf(b.project).rows.size() == 4 && at(0).start == sec(2));
 }
 
+// Лист Photoshop: слои на своих местах, каждый на своей дорожке, снизу вверх
+static void sheets() {
+    const auto layer = [](const char *name, int left, int top, int w, int h, int number = 1) { NewFile f = file(MediaType::Image, 0, false, name); f.width = w; f.height = h; f.sheet = {number, name, 2000, 1000, left, top, .5, false}; return f; };
+    NewFile all[] = {layer("фон", 0, 0, 2000, 1000), layer("угол", 0, 0, 200, 100), layer("точка", 1500, 750, 100, 100), layer("другой", 0, 0, 2000, 1000, 2)};
+    all[1].sheet.hidden = true;
+    const NewFile film[] = {file(MediaType::Video, 20, false, "а.mp4")};
+    const Project base = addFiles({}, film, 0).project;
+    for (const bool drop : {false, true}) {
+        const Added a = drop ? addFilesAt(base, all, {sec(2), {}}) : addFiles(base, all, sec(2));
+        CHECK(a.clips.size() == 4);
+        if (a.clips.size() != 4) continue;
+        const auto clip = [&](int i) { return *a.project.get<Clip>(a.clips[std::size_t(i)]); };
+        const auto track = [&](int i) { return *a.project.get<Track>(clip(i).track); };
+        for (int i = 0; i < 4; ++i) CHECK(clip(i).start == sec(i < 3 ? 2 : 7) && clip(i).length == sec(5) && clip(i).opacity == .5 && track(i).type == int(TrackType::Image) && track(i).visible == (i != 1));
+        CHECK(track(0).order > track(1).order && track(1).order > track(2).order && track(0).name == "фон" && !track(0).given.empty());
+        // Лист 2000×1000 в кадре 1920×1080: 0,96 точки на точку, по высоте — посередине
+        CHECK(std::abs(clip(0).size - 1) < 1e-9 && clip(0).x == 0 && clip(0).y == 0);
+        CHECK(std::abs(clip(1).size - .1) < 1e-9 && std::abs(clip(1).x + 864) < 1e-6 && std::abs(clip(1).y + 432) < 1e-6);
+        CHECK(std::abs(clip(2).size - .96 / 10.8) < 1e-9 && std::abs(clip(2).x - 528) < 1e-6 && std::abs(clip(2).y - 288) < 1e-6);
+    }
+}
+
 static void runs() {
     auto r = frameRun({"кадр_0003.png", "кадр_0001.png", "кадр_0002.png", "заметки.txt", "кадр_0007.png"});
     CHECK(r && r->prefix == "кадр_" && r->suffix == ".png" && r->digits == 4 && r->first == 1 && r->count == 3 && r->name(1) == "кадр_0002.png");
@@ -205,7 +227,7 @@ int main(int argc, char **argv) {
 #endif
     dir = fs::temp_directory_path() / ("lassubbik-files-" + std::to_string(Id::make().a % 1000000));
     fs::create_directories(dir);
-    dropping(); runs(); moved(); session(); packing(argc > 1 ? fs::path(argv[1]) : fs::path());
+    dropping(); sheets(); runs(); moved(); session(); packing(argc > 1 ? fs::path(argv[1]) : fs::path());
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Файлы: проверок %d, не прошло %d\n", total, failed);

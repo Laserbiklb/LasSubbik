@@ -89,6 +89,9 @@
 <message id="import.format"><source></source><translation>Такой формат программа прочитать не может.</translation></message>
 <message id="import.broken"><source></source><translation>Файл повреждён.</translation></message>
 <message id="import.no.frames"><source></source><translation>В папке нет картинок с номерами подряд.</translation></message>
+<message id="psd.layer"><source></source><translation>Слой %1</translation></message>
+<message id="psd.blend"><source></source><translation>В «%1» есть режимы наложения слоёв</translation></message>
+<message id="psd.blend.text"><source></source><translation>Они пока не поддерживаются: такие слои показаны обычными.</translation></message>
 <message id="import.not.media"><source></source><translation>Это не видео, не звук и не картинка.</translation></message>
 <message id="import.subs"><source></source><translation>Загрузка субтитров ещё не готова</translation></message>
 <message id="media.bad"><source></source><translation>«%1» не читается</translation></message>

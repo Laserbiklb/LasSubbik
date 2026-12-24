@@ -66,11 +66,20 @@ std::vector<Layer> layersAt(const Project &p, std::int64_t time);  // видео
 std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to, bool muted = false);  // звучащие клипы отрезка; muted — и с выключенных дорожек, для их индикаторов
 
 // Файл, который добавляют. Сведения прочитаны заранее.
+// Слой Photoshop: где он на своём листе. Все слои одного листа идут подряд, нижний — первый
+struct Sheet {
+    int number = 0;                                // который по счёту лист; 0 — это не слой
+    std::string name;
+    int width = 0, height = 0, left = 0, top = 0;  // лист и место слоя на нём
+    double opacity = 1;
+    bool hidden = false;
+};
 struct NewFile {
     Media media;                                   // без номера
     std::int64_t fpsNum = 0, fpsDen = 1;
     int width = 0, height = 0;                     // как видно
     bool sound = false;                            // у видео есть звук
+    Sheet sheet;
     bool frames = false;                           // папка кадров: своей частоты нет, встаёт кадр в кадр проекта
 };
 struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски"; const std::string &of(TrackType t) const; };

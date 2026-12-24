@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace core {
 
@@ -369,6 +370,27 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
         n.size = std::min(.5, 1 / fit);
         p.put(n);
     };
+    // Лист встаёт целиком в кадр, каждый слой — на свою дорожку и своё место; скрытый — на выключенную
+    const auto layer = [&](const NewFile &f, std::int64_t at, std::int64_t length) {
+        const Id track = addTrack(p, TrackType::Image, names.image);
+        Track t = *p.get<Track>(track);
+        t.given = std::exchange(t.name, f.sheet.name);     // сотрут имя — вернётся обычное
+        t.visible = !f.sheet.hidden;
+        p.put(t);
+        const Id id = put(track, media(f), at, length);
+        const auto s = p.settings();
+        const double all = std::min(double(s->width) / f.sheet.width, double(s->height) / f.sheet.height);     // точек кадра в точке листа
+        const double fit = std::min(double(s->width) / f.width, double(s->height) / f.height), k = std::min(s->width, s->height) / 1080.;
+        Clip c = *p.get<Clip>(id);
+        c.size = all / fit;
+        c.x = (f.sheet.left + f.width / 2. - f.sheet.width / 2.) * all / k;
+        c.y = (f.sheet.top + f.height / 2. - f.sheet.height / 2.) * all / k;
+        c.opacity = f.sheet.opacity;
+        p.put(c);
+        r.clips.push_back(id);
+    };
+    int sheet = 0;                                 // чьи слои сейчас ставятся
+    std::int64_t sheetAt = 0, sheetLength = 0;
     if (drop) {
         std::int64_t at = std::max<std::int64_t>(0, drop->at);
         const auto on = [&](TrackType type, std::int64_t from, std::int64_t to) {
@@ -379,6 +401,11 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
         for (const NewFile &f : files) {
             const auto type = MediaType(f.media.type);
             if (type == MediaType::Cube) continue;
+            if (f.sheet.number) {
+                if (std::exchange(sheet, f.sheet.number) != f.sheet.number) { sheetAt = grid.snap(at); sheetLength = longEnough(sheetAt, 5 * kFlicks); at = sheetAt + sheetLength; }
+                layer(f, sheetAt, sheetLength);
+                continue;
+            }
             if (type != MediaType::Audio) at = grid.snap(at);      // одиночный звук — точно туда, куда бросили
             const std::int64_t length = type == MediaType::Audio ? std::max<std::int64_t>(f.media.duration, 1) : longEnough(at, type == MediaType::Image ? 5 * kFlicks : lasts(f));
             const Id m = media(f), link = type == MediaType::Video && f.sound ? Id::make() : Id{};
@@ -419,8 +446,10 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
             r.clips.push_back(put(place(p, TrackType::Audio, names.audio, soundAt, soundAt + length), media(f), soundAt, length, {}, true));
             soundAt += length;
         } else if (f.media.type == int(MediaType::Image)) {
+            if (f.sheet.number && f.sheet.number == sheet) { layer(f, sheetAt, sheetLength); continue; }
             const std::int64_t left = videoEnd - imageAt, five = 5 * kFlicks;
             const std::int64_t length = longEnough(imageAt, left >= kFlicks ? std::min(left, five) : five);
+            if (f.sheet.number) { sheet = f.sheet.number; sheetAt = imageAt; sheetLength = length; layer(f, imageAt, length); imageAt += length; continue; }
             const Id c = put(place(p, TrackType::Image, names.image, imageAt, imageAt + length), media(f), imageAt, length);
             half(c, f);
             r.clips.push_back(c);

@@ -4,8 +4,11 @@
 #include "files.h"
 #include "theme.h"
 #include <QFileInfo>
+#include <QImage>
 #include <QPainter>
 #include <QScreen>
+#include <atomic>
+#include <thread>
 
 using namespace theme;
 
@@ -14,7 +17,7 @@ namespace {
 const QStringList &extensions(Kind k) {
     static const QStringList video = QStringLiteral("mp4 mov mkv avi webm m4v mts m2ts ts mpg mpeg wmv flv 3gp ogv vob mxf gif").split(u' '),
                              audio = QStringLiteral("mp3 wav m4a aac flac ogg opus wma aif aiff ac3 mka amr").split(u' '),
-                             image = QStringLiteral("png jpg jpeg webp bmp tif tiff avif heic").split(u' '),
+                             image = QStringLiteral("png jpg jpeg webp bmp tif tiff avif heic psd psb").split(u' '),
                              subs = QStringLiteral("srt vtt ass ssa").split(u' '), project = {QStringLiteral("lsub")}, none;
     switch (k) {
     case Kind::Video: return video;
@@ -67,6 +70,87 @@ QString dropText(const QStringList &files) {
     return what.isEmpty() ? QString() : upper(what) + tx(image + audio + other == 1 ? "drop.line.one" : "drop.line.many");
 }
 
+namespace {
+// Имя слоя годится для имени файла
+std::string fileName(const std::string &s) {
+    QString r;
+    for (const QChar c : QString::fromStdString(s)) r += c < u' ' || QStringLiteral("\\/:*?\"<>|").contains(c) ? QChar(u'_') : c;
+    r = r.left(60).trimmed();
+    if (!r.isEmpty() && r.back().isHighSurrogate()) r.chop(1);
+    while (r.endsWith(u'.') || r.endsWith(u' ')) r.chop(1);
+    return r.toStdString();
+}
+// Слои листа: обрезаны по его краям, как видно в Photoshop. Нет ни одного — ложь
+bool layersOf(Probed &r, const std::filesystem::path &p) {
+    auto psd = std::make_shared<core::Psd>();
+    if (psd->open(p) != core::Psd::Fail::None || psd->layers().empty()) return false;
+    const auto there = core::stampOf(p);
+    const std::string folder = "images/" + core::quickHash(core::toUtf8(p) + " " + (there ? there->text() : std::string())) + "/";
+    static std::atomic<int> sheets{0};
+    const int sheet = ++sheets, w = psd->width(), h = psd->height();
+    for (int i = 0; i < int(psd->layers().size()); ++i) {
+        const core::PsdLayer &l = psd->layers()[std::size_t(i)];
+        int x0 = std::max(0, l.left), y0 = std::max(0, l.top), x1 = std::min(w, l.left + l.width), y1 = std::min(h, l.top + l.height);
+        if (x0 >= x1 || y0 >= y1) continue;                // весь за краем листа
+        // Совсем крошечный — с прозрачными полями: мельче сотой доли кадра клип не бывает
+        const auto grow = [](int &a, int &b, int all) { const int least = std::min(all, all / 50 + 1); if (b - a < least) { a = std::min(a, all - least); b = a + least; } };
+        grow(x0, x1, w);
+        grow(y0, y1, h);
+        Probed::Cut c;
+        c.layer = i;
+        c.left = x0 - l.left;
+        c.top = y0 - l.top;
+        c.file.width = x1 - x0;
+        c.file.height = y1 - y0;
+        c.file.media.type = int(core::MediaType::Image);
+        const std::string name = l.name.empty() ? tx("psd.layer").arg(i + 1).toStdString() : l.name, number = std::to_string(i + 1), safe = fileName(name);
+        c.file.media.path = core::dataName(folder + (number.size() < 2 ? "0" : "") + number + (safe.empty() ? "" : " " + safe) + ".png");
+        c.file.sheet = {sheet, name, w, h, x0, y0, l.opacity, l.hidden};
+        r.blends = r.blends || (l.blend != "norm" && l.blend != "pass");
+        r.layers.push_back(std::move(c));
+    }
+    r.psd = std::move(psd);
+    return !r.layers.empty();
+}
+}  // namespace
+
+std::vector<core::NewFile> Probed::files() const {
+    if (layers.empty()) return {file};
+    std::vector<core::NewFile> r;
+    for (const Cut &c : layers) r.push_back(c.file);
+    return r;
+}
+
+bool saveLayers(Probed &p, const core::fs::path &data) {
+    std::atomic<std::size_t> next = 0;
+    std::atomic<bool> good = true;
+    const auto work = [&] {
+        for (std::size_t i; good && (i = next++) < p.layers.size();) {
+            Probed::Cut &c = p.layers[i];
+            const core::PsdLayer &l = p.psd->layers()[std::size_t(c.layer)];
+            const core::fs::path to = data / core::fromUtf8(c.file.media.path.substr(core::dataName("").size()));
+            std::error_code ec;
+            if (!core::fs::exists(to, ec)) {
+                std::vector<std::uint8_t> dots;
+                if (!p.psd->pixels(c.layer, dots)) { good = false; return; }
+                const QImage all(dots.data(), l.width, l.height, qsizetype(l.width) * 4, QImage::Format_RGBA8888);
+                core::fs::create_directories(to.parent_path(), ec);
+                core::fs::path part = to;
+                part += L".part";
+                // Сжатие лёгкое: важнее, чтобы слои встали сразу
+                if (!all.copy(c.left, c.top, c.file.width, c.file.height).save(QString::fromStdWString(part.wstring()), "PNG", 80) || core::replaceFile(part, to) != core::Error::None) { core::fs::remove(part, ec); good = false; return; }
+            }
+            c.file.media.size = std::int64_t(core::fs::file_size(to, ec));
+            c.file.media.print = core::quickPrint(to);
+        }
+    };
+    std::vector<std::jthread> pool;
+    for (std::size_t i = 1; i < std::min<std::size_t>(4, p.layers.size()); ++i) pool.emplace_back(work);
+    work();
+    pool.clear();
+    return good;
+}
+
 Probed probe(const QString &path) {
     Probed r;
     r.path = path;
@@ -81,6 +165,7 @@ Probed probe(const QString &path) {
     if (r.file.frames && !core::framesIn(p)) { r.fail = media::Fail::NoVideo; r.noFrames = true; return r; }
     if (const auto there = core::stampOf(p)) m.size = std::int64_t(there->size);
     m.print = core::printOf(p);
+    if (const QString e = QFileInfo(path).suffix().toLower(); (e == QStringLiteral("psd") || e == QStringLiteral("psb")) && layersOf(r, p)) return r;
     if (f == media::Fail::NoVideo && !i.audio.empty()) {
         f = media::Fail::None;
         m.type = int(core::MediaType::Audio);
