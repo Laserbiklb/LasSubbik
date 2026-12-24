@@ -74,6 +74,12 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     const bool other = id != m_id;
     if (other) ++m_opened;
     if (other) { m_recording = false; if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); if (m_strips) m_strips->forget(); m_missing.clear(); m_grab = m_resume = false; }
+    // Файлу указали другое место: прежняя жалоба больше не о нём
+    if (!other && !m_bad.isEmpty())
+        p.each<core::Media>([&](const core::Media &m) {
+            const auto was = m_project.get<core::Media>(m.id);
+            if (was && was->path != m.path) { m_bad.remove(QString::fromStdString(m.id.text())); m_missing.erase(m.id); }
+        });
     m_id = id;
     m_project = p;
     m_grid = core::Grid(p);
