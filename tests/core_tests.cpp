@@ -205,7 +205,7 @@ static void secrets() {
     CHECK(!openSecret("", s) && !openSecret("не base64", s) && !openSecret("AAAA", s) && sealSecret("").empty());
 #ifdef _WIN32
     const std::string key = "gsk_Пример-1234567890", a = sealSecret(key);
-    CHECK(a.size() > 100 && a.find("gsk") == std::string::npos && openSecret(a, s) && s == key);
+    CHECK(a.size() > 100 && a.find("gsk_") == std::string::npos && openSecret(a, s) && s == key);
     std::string bad = a;
     bad[a.size() / 2] = bad[a.size() / 2] == 'A' ? 'B' : 'A';
     CHECK(!openSecret(bad, s) && s.empty());

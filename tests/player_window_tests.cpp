@@ -533,7 +533,8 @@ static void tracks(MainWindow &w, Settings &s) {
     slide(v, QPoint(x(20), 80));
     CHECK(p.cursor() == p.grid().snap(second(20)));
     QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(x(20), 80));
-    CHECK(!t.dragging() && !p.playing() && until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(p.cursor()) % 100; }));
+    CHECK(!t.dragging() && !p.playing());
+    if (!until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(p.cursor()) % 100; })) { const auto z = p.stage().stats(); std::printf("[НЕТ] кадр после протяжки: %lld, нужен %lld, точный %d\n", z.frame, p.grid().frame(p.cursor()) % 100, int(z.exact)); ++failed; }
     // Сама линия: рядом с ней указатель меняется, тянется и поверх клипа, без прыжка
     slide(v, QPoint(x(20) + 40, 60));
     CHECK(v->cursor().shape() == Qt::ArrowCursor);
@@ -584,8 +585,16 @@ static void tracks(MainWindow &w, Settings &s) {
     still();
     CHECK(near_(line(), width / 2, 6) && near_(t.shown().scale, 160, .1));
     // Потянули бегущую линию: видео ждёт, потом играет с нового места
-    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(int(std::lround(line())), 60));
-    slide(v, QPoint(int(width / 2) + 80, 60));
+    // Медленная машина может отстать от линии на несколько точек: тогда мышь взяла бы клип под ней
+    for (int i = 0; i < 5; ++i) {
+        QTest::mousePress(v, Qt::LeftButton, {}, QPoint(int(std::lround(line())), 60));
+        slide(v, QPoint(int(width / 2) + 80, 60));
+        if (t.dragging()) break;
+        t.cancel();
+        QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(int(width / 2) + 80, 60));
+        t.setPicked({});
+        still();
+    }
     CHECK(t.dragging() && !p.playing());
     const auto held = p.cursor();
     QTest::qWait(80);

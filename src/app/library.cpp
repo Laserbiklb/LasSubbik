@@ -4,6 +4,8 @@
 #include "sha256.h"
 #include "unzip.h"
 #include "workspace.h"
+#include <chrono>
+#include <thread>
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -229,7 +231,10 @@ void Library::choose(Place p) {
             setFolder(p, own);
             m_settings.saveSoon();
             emit changed();                   // просмотр сразу пишет в новую
-            after([now] { if (!now.empty()) core::Cache(now).clearAll(); }, [this] { refresh(); });
+            after([now] {
+                // Просмотр мог ещё дочитывать кадр оттуда: занятый файл стирается со второго раза. Окно не ждёт
+                for (int i = 0; !now.empty() && i < 50 && !core::Cache(now).clearAll(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }, [this] { refresh(); });
             return;
         }
         if (!m_gone && !*empty) return startMove(own);

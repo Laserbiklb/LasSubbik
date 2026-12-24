@@ -33,6 +33,10 @@ def show(r):
     lines = [x for x in out.splitlines() if x.strip()]
     if code != 0:
         wrong = [x for x in lines if '[НЕТ]' in x] or lines[-15:]
+        # Где упало — первым: это важнее всего, что посыпалось до падения
+        fall = next((i for i, x in enumerate(lines) if '[НЕТ] падение' in x), None)
+        if fall is not None:
+            wrong = lines[fall:fall + 1] + [x for x in lines[fall + 1:fall + 26] if x.startswith('   ')][:12] + [x for x in wrong if x != lines[fall]]
         wrong = wrong[:30] + [x for x in lines if ' мс' in x and x not in wrong]   # замеры — рядом с ошибкой
         note('error', f'{name}: код {code}, {sec:.0f} с\n' + '\n'.join(x[-300:] for x in wrong[:40]))
         bad.append(name)
@@ -43,7 +47,7 @@ def show(r):
 if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
-names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'psd', 'bank', 'report', 'storage', 'update'] + (['unzip', 'frames', 'media', 'light', 'sound', 'mix', 'fx', 'bake', 'strips', 'compose', 'app', 'guard'] if what == 'всё' else [])
+names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'psd', 'bank', 'report', 'storage', 'update'] + (['unzip', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'strips', 'compose', 'app', 'guard'] if what == 'всё' else [])
 jobs = [(n, exe(n)) for n in names]
 if what == 'всё':
     jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
@@ -54,6 +58,7 @@ if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
     done.append(show(run('engine', exe('engine'))))
     done.append(show(run('speech', exe('speech'))))
+    done.append(show(run('mix', exe('mix'))))       # считает звук вовремя: рядом с другими не успевает
     done.append(show(run('record', exe('record'))))
     done.append(show(run('vst', exe('vst'))))       # и здесь меряется время ответа плагинов
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
