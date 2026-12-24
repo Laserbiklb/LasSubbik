@@ -33,6 +33,7 @@ public:
     std::uint64_t size() const { std::lock_guard g(m_lock); return m_size; }
     std::size_t count() const { std::lock_guard g(m_lock); return m_index.size(); }
     bool loading() const { std::lock_guard g(m_lock); return m_scan; }
+    int turn() const { std::lock_guard g(m_lock); return m_turn; }          // которая по счёту папка
     int age() const { std::lock_guard g(m_lock); return m_age; }            // растёт, когда меняется состав
 
     // Что понадобится, по порядку; остальное из памяти уходит

@@ -125,7 +125,7 @@ static void logic(const QString &dir) {
         o->u->check(false);
         const bool second = until([&] { return core::UpdateState::load(fp(o->data)).ready == "2.0.2"; }, 30000) && rest(*o);
         CHECK(second);
-        if (!second) std::printf("      скачано «%s», состояние %d, было: %s\n", core::UpdateState::load(fp(o->data)).ready.c_str(), int(o->u->state()), qPrintable(o->said.join("; ")));
+        if (!second) std::printf("[НЕТ]   скачано «%s», состояние %d, было: %s; просили: %s\n", core::UpdateState::load(fp(o->data)).ready.c_str(), int(o->u->state()), qPrintable(o->said.join("; ")), qPrintable(o->net->take().join("; ")));
         // «Перезапустить»
         QString exe;
         QStringList args;
