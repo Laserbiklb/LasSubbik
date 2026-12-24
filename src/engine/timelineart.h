@@ -47,6 +47,9 @@ struct TimelineScene {
     std::shared_ptr<const std::vector<Gone>> gone;
     static constexpr double kAppear = 160, kFlash = 700;       // мс
     struct Box { double x = 0, y = 0, w = 0, h = 0; } frame;     // рамка выделения, точки от угла таймлайна; пустая — нет
+    struct Segment { core::Id clip; double from = 0, to = 0; } segment;    // отрезок звука для эффекта, секунды; clip пуст — нет
+    // Идёт запись: красный клип растёт до бегущей линии. peaks — громкость по порядку, каждая — за step секунд
+    struct Take { int row = -1; double from = 0, step = 1; std::shared_ptr<const std::vector<float>> peaks; } take;
     struct Tip { std::string text; double x = 0, y = 0; } tip;     // число у мыши, пока тянут громкость: «−6,0 дБ»
     std::string lostText;          // «: нет файла»
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них

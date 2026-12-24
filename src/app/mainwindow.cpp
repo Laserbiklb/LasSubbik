@@ -1141,7 +1141,8 @@ void MainWindow::makeVoice() {
     m_voice = new VoiceOver(this, *m_player, *m_workspace, *m_messages, m_settings);
     m_voice->openUrl = [this](const QString &u) { if (openUrl) openUrl(u); };
     m_voice->onStart = [this] { setTab(Tab::Sound); };
-    connect(m_voice, &VoiceOver::changed, this, [this] { showVoice(); });
+    connect(m_voice, &VoiceOver::changed, this, [this] { showVoice(); if (!m_voice->rolling()) m_timeline->setTake({}, {}, 0, {}, 1); });
+    connect(m_voice, &VoiceOver::heard, this, [this] { m_timeline->setTake(m_voice->place().track, m_voice->place().name, m_player->recordFrom(), m_voice->peaks(), VoiceOver::kPeak); });
     connect(m_workspace, &Workspace::openedProject, m_voice, &VoiceOver::rescue);
     m_workspace->onDrop = [](const core::fs::path &of) { if (!of.empty()) VoiceOver::forget(of); };
     m_workspace->refuse = [this] { return m_voice->refuse(); };

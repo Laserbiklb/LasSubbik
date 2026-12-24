@@ -34,7 +34,13 @@ public:
     std::function<void(const QString &)> openUrl;
     Question *question() const { return m_question; }
 
+    // Что рисовать на таймлайне, пока идёт запись
+    const core::RecordPlace &place() const { return m_place; }
+    std::shared_ptr<const std::vector<float>> peaks() const { return m_peaks; }
+    static constexpr double kPeak = .04;      // одна громкость — за столько секунд
+
 signals:
+    void heard();                             // новые громкости
     void changed();                           // началась, кончилась, прошла секунда
 
 private:
@@ -56,6 +62,8 @@ private:
     core::RecordPlace m_place;
     core::Id m_last;                          // куда писали в прошлый раз
     int m_turn = 0;
+    std::shared_ptr<std::vector<float>> m_peaks;
+    QTimer m_draw;
     QTimer m_tick, m_look;                    // look — не появилось ли устройство вывода, не пропало ли
     bool m_could = false;
     std::vector<std::function<void()>> m_then;

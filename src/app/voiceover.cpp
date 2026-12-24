@@ -16,6 +16,17 @@ constexpr std::int64_t kSample = sound::kSample;
 
 VoiceOver::VoiceOver(QWidget *window, Player &player, Workspace &workspace, Messages &messages, Settings &settings)
     : QObject(window), m_window(window), m_player(player), m_workspace(workspace), m_messages(messages), m_settings(settings) {
+    m_draw.setTimerType(Qt::PreciseTimer);
+    connect(&m_draw, &QTimer::timeout, this, [this] {
+        if (m_state != State::Rolling || !m_recorder) { m_draw.stop(); return; }
+        // Место громкости — по записанному, а не по часам окна: опоздали — повторяем последнюю
+        const std::size_t want = std::size_t(double(m_recorder->frames()) / 48000 / kPeak);
+        if (want <= m_peaks->size()) return;
+        auto next = std::make_shared<std::vector<float>>(*m_peaks);        // прежний ещё может рисоваться
+        next->resize(want, m_recorder->peak());
+        m_peaks = std::move(next);
+        emit heard();
+    });
     m_tick.setInterval(100);
     connect(&m_tick, &QTimer::timeout, this, &VoiceOver::changed);
     m_look.setInterval(500);
@@ -77,6 +88,9 @@ void VoiceOver::opened(sound::Input::Trouble t, const std::string &why) {
     if (t == T::None) {
         m_player.record();
         m_recorder->roll(core::scaled(m_player.recordFrom(), 1, kSample));
+        m_peaks = std::make_shared<std::vector<float>>();
+        m_recorder->peak();                    // что было до начала — не нужно
+        m_draw.start(20);
         set(State::Rolling);
         if (onStart) onStart();
         return;

@@ -387,7 +387,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     const float back[4] = {(kBack >> 16 & 255) / 255.f, (kBack >> 8 & 255) / 255.f, (kBack & 255) / 255.f, 1};
     t.context->ClearRenderTargetView(target, back);
 
-    struct Label { const core::Bar *bar; float x, y, w, h, alpha; bool locked, lost; };
+    struct Label { const core::Bar *bar; float x, y, w, h, alpha; bool locked, lost, low = false, quiet = false; };    // low — в нижней строке; quiet — только значки
     std::vector<Label> labels;
     struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
     std::vector<Outline> outlines;
@@ -452,8 +452,12 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked});
             if (b.look != core::Look::Voice && b.look != core::Look::Music && b.look != core::Look::Record && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
-            else if (lost && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
-                labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
+            else if ((lost || b.off || groupOf(b)) && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k) {
+                // У звука имя видно, только когда он выключен; оно и значок сцепки — у самого низа, чтобы линия громкости их не перечёркивала
+                const bool low = !lost && bottom - top >= core::kLineHeight * k;
+                const double h = low ? 17 * k : bottom - top;
+                labels.push_back({&b, float(x), float(bottom - h), float(end - x), float(h), float(mute ? 1 : alpha), row.track->locked && !low, lost, true, !lost && !b.off});
+            }
         }
     }
     // Удалённые тают на прежнем месте
@@ -480,6 +484,25 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         color(rgb, a);
         d->FillRectangle(D2D1::RectF(float(x), float(y), float(x + w), float(y + h)), t.brush);
     };
+    // Красный клип записи: столбики 2 точки через 3
+    if (const auto &z = s.take; z.row >= 0 && z.row < int(s.lanes.size())) {
+        const core::Lane &lane = s.lanes[std::size_t(z.row)];
+        const double top = ruler + std::round((lane.y - s.scroll + 1) * k), bottom = ruler + std::round((lane.y - s.scroll + lane.h - 1) * k), x = dot(z.from), end = dot(s.place(at));
+        if (end > x && bottom > ruler && top < height && end > 0 && x < width) {
+            d->PushAxisAlignedClip(D2D1::RectF(float(std::max(x, 0.)), float(std::max(top, double(ruler))), float(std::min(end, double(width))), float(bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
+            color(0xb8373b);
+            d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(x), float(top), float(end + 8 * k), float(bottom)), float(4 * k), float(4 * k)), t.brush);
+            const double pitch = 3 * k, mid = (top + bottom) / 2, high = (bottom - top) / 2 - 3 * k, perBar = pitch / dots / z.step;
+            if (z.peaks && high > 0)
+                for (std::int64_t i = std::int64_t(std::max(0., -x / pitch)); x + double(i) * pitch < std::min(end, double(width)); ++i) {
+                    const std::size_t a = std::size_t(double(i) * perBar), b = std::min(z.peaks->size(), std::max(a + 1, std::size_t(double(i + 1) * perBar)));
+                    if (a >= z.peaks->size()) break;
+                    const double loud = std::clamp(double(*std::max_element(z.peaks->begin() + std::ptrdiff_t(a), z.peaks->begin() + std::ptrdiff_t(b))), 0., 1.), h = std::max(1. * k, high * std::sqrt(loud));
+                    fill(std::round(x + double(i) * pitch), mid - h, std::max(1., std::round(2 * k)), h * 2, 0xffd3d4);
+                }
+            d->PopAxisAlignedClip();
+        }
+    }
     // Громкость поверх волны: затемнение входа и выхода, жёлтая линия, точки и уголки
     for (const Level &l : levels) {
         const core::ClipBox &b = l.box;
@@ -519,6 +542,12 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 x = next;
                 y = z;
             }
+        }
+        if (l.clip->id == s.segment.clip && s.segment.clip) {
+            const double a = dot(s.segment.from), z = std::max(dot(s.segment.to), a + 1), one = std::max(1., std::round(k));
+            fill(a, b.y, z - a, b.h, 0x6fb7ff, .3f);
+            fill(a, b.y, one, b.h, 0x6fb7ff);
+            fill(z - one, b.y, one, b.h, 0x6fb7ff);
         }
         for (const core::LevelDot &p : dots_) {
             const double side = 4 * k;
@@ -569,7 +598,9 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             d->DrawGeometry(m_lock.Get(), t.brush, 1.5f, m_round.Get());
         });
         if (chained) icon([&] { d->DrawGeometry(m_chain.Get(), t.brush, 1.5f, m_round.Get()); });
-        say(shortened(core::barName(*l.bar)) + (l.lost ? s.lostText : std::string()), false, 0xffffff);
+        const double was = x;
+        if (!l.quiet) say(shortened(core::barName(*l.bar)) + (l.lost ? s.lostText : std::string()), false, l.low && !l.lost ? 0xa6a6a6 : 0xffffff);
+        if (l.low && !l.lost && !l.quiet) fill(was, std::round(l.y + l.h / 2.), x - was, std::max(1., std::round(k)), 0xa6a6a6);
         if (const std::string speed = core::barSpeed(*l.bar); !speed.empty() && !l.lost) { x += 4 * k; say(speed, true, 0xa9c8ff); }
         d->PopAxisAlignedClip();
     }

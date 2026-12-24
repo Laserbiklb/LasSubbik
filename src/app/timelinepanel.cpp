@@ -427,6 +427,8 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     m_rows = std::move(rows);
     m_project = p;
     m_id = id;
+    // Клип сдвинули или подрезали — отрезок уже не о том месте
+    if (m_segment.clip) if (const auto z = core::pieceOf(p, m_segment.clip); other || !z || m_segment.from < z->start || m_segment.to > z->end) m_segment = {};
     // Правка пришла со стороны, например отмена, — начатое мышью больше не к месту
     dropLeave();
     if (m_grab == Grab::Level || m_level) { m_grab = Grab::None; m_level.reset(); m_live = {}; m_tip = {}; }
@@ -475,6 +477,8 @@ void TimelinePanel::push() {
     s.insert = m_live.insert;
     s.frame = m_frame;
     s.tip = m_tip;
+    s.take = m_take;
+    s.segment = {m_segment.clip, double(m_segment.from) / double(core::kFlicks), double(m_segment.to) / double(core::kFlicks)};
     s.cut = m_cut;
     s.marks.clear();
     m_project.each<core::Marker>([&](const core::Marker &m) { s.marks.push_back({double(m.time) / double(core::kFlicks), m.id == m_marker}); });
@@ -803,6 +807,15 @@ void TimelinePanel::press(QMouseEvent *e) {
     m_taken = free ? h.bar->id : core::Id{};
     m_left = h.left;
     const auto fresh = std::exchange(m_freshPoint, {{}, -1});
+    if (free && m_held & Qt::AltModifier && h.box.w > 0) {      // Alt — только отрезок, что бы ни было под мышью
+        m_grab = Grab::Segment;
+        m_levelAt = h;
+        m_levelAt.bar = nullptr;
+        m_levelMagnet = core::Magnet(m_project, {}, m_cursor);
+        if (!m_picked.contains(m_taken)) setPicked(unit(m_taken));
+        return clearSegment();
+    }
+    if (m_segment.clip && !(m_segment.clip == m_taken)) clearSegment();
     if (const auto what = h.level.what; free && what && !(what == core::LevelHit::Line && nearLine(p))) {
         // Второй щелчок двойного: точка убирается, если не он её и поставил
         if (e->type() == QEvent::MouseButtonDblClick && what == core::LevelHit::Point) {
@@ -878,6 +891,8 @@ void TimelinePanel::restore() {
 bool TimelinePanel::cancel() {
     if (m_heads->cancel()) return true;
     if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) { m_grab = Grab::None; m_caught = -1; showRange(); push(); return true; }
+    // Esc во время записи останавливает её, а не снимает отрезок
+    if (m_take.row < 0 && m_segment.clip && (m_grab == Grab::Segment || m_grab == Grab::None)) { m_grab = Grab::None; clearSegment(); return true; }
     if (m_grab == Grab::Level) {
         m_grab = Grab::None;
         const bool pulled = bool(m_level);
@@ -936,6 +951,39 @@ void TimelinePanel::dropLeave() {
 }
 
 // ---------------------------------------------------------------- громкость на клипе
+
+void TimelinePanel::setTake(const core::Id &track, const std::string &name, std::int64_t from, std::shared_ptr<const std::vector<float>> peaks, double step) {
+    const bool began = peaks && m_take.row < 0, ended = !peaks && m_take.row >= 0;
+    if (!peaks) m_take = {};
+    if (began) {
+        core::Id id = track;
+        if (!m_project.get<core::Track>(id)) {             // дорожки ещё нет: показываем её, пока пишем
+            core::Project p = m_project;
+            id = core::addTrack(p, core::TrackType::Audio, name);
+            core::Track t = *p.get<core::Track>(id);
+            t.name = name;
+            p.put(t);
+            m_live.rows = std::make_shared<const core::Rows>(core::rowsOf(p, m_project, *m_rows));
+            m_live.picked = m_picked;
+        }
+        const core::Rows &rows = m_live.rows ? *m_live.rows : *m_rows;
+        for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == id) m_take.row = i;
+        m_take.from = double(from) / double(core::kFlicks);
+        m_take.step = step;
+    }
+    if (ended && !arranging()) m_live = {};
+    if (peaks) m_take.peaks = std::move(peaks);
+    if (began || ended) {
+        settle();
+        if (began && m_take.row >= 0) {                    // дорожка записи — на виду
+            const core::Lane &l = m_lanes[std::size_t(m_take.row)];
+            if (l.y + l.h - m_scroll > room()) m_scroll = l.y + l.h - room();
+            if (l.y < m_scroll) m_scroll = l.y;
+        }
+        m_heads->set(m_live.rows ? m_live.rows : m_rows, m_lanes, m_scroll);
+    }
+    push();
+}
 
 void TimelinePanel::editClip(const core::Id &id, const char *title, const std::function<void(core::Clip &)> &f) {
     const auto was = m_project.get<core::Clip>(id);
@@ -1167,7 +1215,8 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         } else item("clip.ungroup", [this] { groupMarked(false); });
     };
     if (sound) {
-        item("clip.effect", nullptr);
+        // Щелчок внутри отрезка — эффект только на него
+        item(m_segment.clip == id && at >= m_segment.from && at <= m_segment.to ? "clip.effect.part" : "clip.effect", nullptr);
         item("clip.voice", nullptr);
         item("clip.off", [this] { muteMarked(); }, "clip.mute");
         const auto c = m_project.get<core::Clip>(id);
@@ -1379,6 +1428,16 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             const core::Grid g(m_project);
             const double at = double(g.snap(n ? *n : t)) / double(core::kFlicks), least = double(g.time(1)) / double(core::kFlicks);
             if (m_grab == Grab::RangeIn) m_rangeFrom = qMin(at, m_rangeTo - least); else m_rangeTo = qMax(at, m_rangeFrom + least);
+            push();
+            return true;
+        }
+        if (m_grab == Grab::Segment) {
+            const auto z = core::pieceOf(m_project, m_taken);
+            if (!z || (!pulled && !m_segment.clip)) return true;
+            // По отсчётам, с магнитом, не дальше краёв клипа
+            const auto place = [&](std::int64_t t) { const auto n = m_levelMagnet.near_(t, reach()); return qBound(z->start, (n ? *n : t) / 14700 * 14700, z->end); };
+            const std::int64_t a = place(m_from), b = place(flicks(p.x()));
+            m_segment = a == b ? Segment{} : Segment{m_taken, qMin(a, b), qMax(a, b)};
             push();
             return true;
         }

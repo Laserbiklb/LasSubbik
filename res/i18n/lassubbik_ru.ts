@@ -169,6 +169,7 @@
 <message id="fade.fast"><source></source><translation>Быстрее в начале</translation></message>
 <message id="fade.slow"><source></source><translation>Медленнее в начале</translation></message>
 <message id="step.track.volume"><source></source><translation>Громкость дорожки</translation></message>
+<message id="clip.effect.part"><source></source><translation>Эффект на отрезок</translation></message>
 <message id="import.not.media"><source></source><translation>Это не видео, не звук и не картинка.</translation></message>
 <message id="import.subs"><source></source><translation>Загрузка субтитров ещё не готова</translation></message>
 <message id="media.bad"><source></source><translation>«%1» не читается</translation></message>

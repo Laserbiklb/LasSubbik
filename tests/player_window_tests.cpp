@@ -12,6 +12,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -1296,6 +1297,31 @@ static void loudness(MainWindow &w, Settings &s) {
         for (int i = 0; i < 40; ++i) lit = h.step({}, .03, false);
         CHECK(!lit && h.level(track().id) == sound::Needle::kFloor);
     }
+    // Alt и протяжка — отрезок для эффекта, даже поверх линии; шага отмены нет, Esc и щелчок мимо снимают
+    {
+        const std::size_t before = doc.state().pos;
+        const auto pull = [&](double from, double to) {
+            QTest::mousePress(v, Qt::LeftButton, Qt::AltModifier, QPoint(qRound(from), qRound(y(0))));
+            move({(from + to) / 2, y(0) + 9}, Qt::AltModifier);
+            move({to, y(0) + 9}, Qt::AltModifier);
+            QTest::mouseRelease(v, Qt::LeftButton, Qt::AltModifier, QPoint(qRound(to), qRound(y(0)) + 9));
+        };
+        pull(250, 150);
+        CHECK(t.segment().clip == id && std::abs(double(t.segment().from) / double(core::kFlicks) - 1.5) < .01 && std::abs(double(t.segment().to) / double(core::kFlicks) - 2.5) < .01 && doc.state().pos == before);
+        saveWhole(w, "отрезок_звука");
+        CHECK(!find(t.menuAt({200, box.y + box.h - 5}), "Эффект на отрезок").text.isEmpty() && !find(t.menuAt({350, box.y + box.h - 5}), "Эффект на весь клип").text.isEmpty());
+        CHECK(t.cancel() && !t.segment().clip);
+        pull(300, 900);                        // дальше конца клипа не идёт
+        CHECK(t.segment().to == core::pieceOf(now(), id)->end);
+        QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(600, qRound(y(0))));
+        CHECK(!t.segment().clip);
+        // Выключенный: имя внизу, перечёркнуто
+        t.setPicked({id});
+        t.muteMarked();
+        QTest::qWait(60);
+        saveWhole(w, "звук_выключен");
+        w.commands().trigger("undo");
+    }
     // «Обрезка» линию не ловит
     t.setTool(TimelinePanel::Tool::Cut);
     move({250, y(0)});
@@ -1680,6 +1706,13 @@ static void recording(MainWindow &w, const QString &dir) {
     CHECK(until([&] { return v.rolling(); }) && w.tab() == Tab::Sound && p.recording() && p.speed() == 1);
     CHECK(until([&] { return b->text().startsWith("Остановить запись, 0:01"); }));
     CHECK(w.hintBar()->shown().startsWith("Идёт запись. ") && w.hintBar()->shown().contains("Ctrl+R") && w.hintBar()->shown().endsWith("или Esc — остановить"));
+    {   // На таймлайне растёт красный клип, дорожка для него видна
+        const auto take = [&] { return std::get<engine::TimelineScene>(w.timeline()->view()->scene()).take; };
+        CHECK(until([&] { const auto z = take(); return z.row >= 0 && z.peaks && z.peaks->size() > 20; }) && take().row < int(w.timeline()->lanes().size()));
+        const auto loud = take().peaks;
+        CHECK(loud && *std::max_element(loud->begin(), loud->end()) > .01f);
+        saveWhole(w, "голос-таймлайн");
+    }
     save(w, "голос-запись");
     // Ничего не правится и не сохраняется, перемотки нет; всё объясняется одной плашкой
     for (const char *id : {"undo", "save", "import"}) CHECK(!w.commands().trigger(id));
@@ -1693,6 +1726,7 @@ static void recording(MainWindow &w, const QString &dir) {
     v.later([&] { CHECK(clips() == count + 1); ++late; });     // итог начатого раньше — сразу после записи
     w.commands().trigger("play");
     CHECK(until([&] { return !v.active(); }) && late == 1 && !p.playing() && p.cursor() == 0 && p.speed() == 1.5);
+    CHECK(std::get<engine::TimelineScene>(w.timeline()->view()->scene()).take.row < 0 && w.timeline()->lanes().size() == w.timeline()->rows().rows.size());
     CHECK(steps() == before + 1 && title() == "Запись" && clips() == count + 1 && b->text() == "Записать озвучку");
     core::Clip c = newest();
     const auto media = all.project().get<core::Media>(c.media);

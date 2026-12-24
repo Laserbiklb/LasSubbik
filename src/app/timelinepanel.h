@@ -126,6 +126,12 @@ public:
     void markHere();                           // M
     void setRange(bool start);                 // I и O
     void clearRange();
+    // Идёт запись: на какую дорожку (пусто — новая, с этим именем), откуда и громкости. peaks пуст — записи нет
+    void setTake(const core::Id &track, const std::string &name, std::int64_t from, std::shared_ptr<const std::vector<float>> peaks, double step);
+    // Отрезок звука для эффекта: Alt и протяжка по клипу; пусто — нет
+    struct Segment { core::Id clip; std::int64_t from = 0, to = 0; };
+    const Segment &segment() const { return m_segment; }
+    void clearSegment() { if (m_segment.clip) { m_segment = {}; push(); } }
     core::Id marker() const { return m_marker; }       // выбранный
     enum class Tool { Cursor, Cut };
     void setTool(Tool t);
@@ -165,7 +171,7 @@ protected:
 
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
-    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level };
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level, Segment };
     engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
@@ -253,6 +259,8 @@ private:
     core::Magnet m_levelMagnet;
     std::pair<core::Id, int> m_freshPoint{{}, -1};     // точку поставил первый щелчок двойного: второй её не удаляет
     engine::TimelineScene::Tip m_tip;
+    engine::TimelineScene::Take m_take;
+    Segment m_segment;
     core::Id m_marker;
     bool m_dropping = false;                   // над дорожками держат файлы
     double m_rangeFrom = -1, m_rangeTo = -1;
