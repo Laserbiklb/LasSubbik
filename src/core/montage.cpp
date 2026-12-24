@@ -104,6 +104,16 @@ void markers(Project &p, const std::function<std::int64_t(std::int64_t)> &to) { 
     }
 }
 
+// Отрезок для рендера едет вместе с роликом; схлопнулся — его больше нет
+void range(Project &p, const std::function<std::int64_t(std::int64_t)> &to) {
+    ProjectSettings s = *p.settings();
+    if (s.rangeIn < 0 && s.rangeOut < 0) return;
+    if (s.rangeIn >= 0) s.rangeIn = to(s.rangeIn);
+    if (s.rangeOut >= 0) s.rangeOut = to(s.rangeOut);
+    if (s.rangeOut >= 0 && s.rangeOut <= std::max<std::int64_t>(0, s.rangeIn)) s.rangeIn = s.rangeOut = -1;
+    p.put(s);
+}
+
 // Один клип группы или пары остался без остальных — метки снимаются
 void loners(Project &p, bool links) {
     std::map<Id, std::vector<Id>> groups;
@@ -183,6 +193,7 @@ void removeTime(Project &p, std::int64_t from, std::int64_t to) {
     }
     links.settle(p);
     markers(p, [&](std::int64_t t) { return t < from ? t : t < to ? -1 : t - (to - from); });
+    range(p, [&](std::int64_t t) { return t < from ? t : std::max(from, t - (to - from)); });
 }
 
 Erased erase(const Project &was, const Picked &picked, const EraseRules &rules) {
@@ -306,6 +317,7 @@ const Arranged &Ripple::to(std::int64_t by, std::int64_t reach) {
         links.settle(p);
         for (const Piece &x : m_pieces) { shiftEdge(p, x.id, m_left, m_by); if (m_left) shift(p, x.id, -m_by); }
         markers(p, [&](std::int64_t t) { return moved(t); });
+        range(p, [&](std::int64_t t) { return moved(t); });
         settleJoins(p);
         loners(p, true);
     }
@@ -458,5 +470,6 @@ void ungroup(Project &p, const Picked &picked) {
     loners(p, true);
 }
 void settleGroups(Project &p) { loners(p, false); }
+void settleLinks(Project &p) { loners(p, true); }
 
 }  // namespace core

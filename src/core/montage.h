@@ -57,6 +57,7 @@ bool canGroup(const Project &p, const Picked &picked);             // есть �
 bool canUngroup(const Project &p, const Picked &picked);
 void group(Project &p, const Picked &picked);
 void ungroup(Project &p, const Picked &picked);                    // убирает и соединение, и сцепку со звуком
+void settleLinks(Project &p);                      // и у пары видео со звуком: половины больше нет
 void settleGroups(Project &p);                     // в группе остался один — метка снимается
 
 }  // namespace core

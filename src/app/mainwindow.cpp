@@ -276,7 +276,7 @@ void MainWindow::makePlayer() {
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
     connect(m_player, &Player::pressed, this, [this] { m_timeline->setPicked({}); });
     m_timeline->refuse = [this] { return m_workspace->refuse && m_workspace->refuse(); };
-    m_timeline->onEdit = [this](core::Project p, const QString &title) { m_workspace->edit(std::move(p), title); };
+    m_timeline->onEdit = [this](core::Project p, const QString &title, const QString &merge) { m_workspace->edit(std::move(p), title, merge); };
     m_timeline->onCopy = [this] {               // где записи лежат сейчас: проект могут закрыть раньше вставки
         clearBuffer();
         const core::fs::path buffer = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()) / L"buffer";
@@ -396,7 +396,7 @@ void MainWindow::makeCommands() {
     c.add("copy", tx("menu.copy"), {"Ctrl+C"}, [this] { m_timeline->copyMarked(); }).enabled = marked;
     c.add("paste", tx("menu.paste"), {"Ctrl+V"}, [this] { m_timeline->paste(m_player->playing() ? m_player->place() : m_player->cursor()); }).enabled = [this] { return m_editing && m_timeline->canPaste(); };
     c.add("duplicate", tx("menu.duplicate"), {}, [this] { m_timeline->duplicateMarked(); }).enabled = marked;
-    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = marked;
+    c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = [this, marked] { return marked() || (m_editing && m_timeline->marker()); };
     c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("compound", tx("menu.compound"), {"Alt+G"});
@@ -443,10 +443,10 @@ void MainWindow::makeCommands() {
     c.add("cursor", tx("tool.cursor"), {"V"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cursor); }).enabled = editing;
     c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
     c.add("pencil", tx("tool.pen"), {"P"});
-    c.add("marker", tx("tool.marker"), {"M"});
-    c.add("range.in", tx("range.in"), {"I"});
-    c.add("range.out", tx("range.out"), {"O"});
-    c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"});
+    c.add("marker", tx("tool.marker"), {"M"}, [this] { m_timeline->markHere(); }).enabled = watch;
+    c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = watch;
+    c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = watch;
+    c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
     c.add("autokey", tx("tool.autokey"), {"R"});
     c.add("key.add", tx("tool.key"));
     c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;

@@ -73,6 +73,7 @@ struct ProjectSettings : Object {
     std::int64_t fpsNum = 30, fpsDen = 1;
     double volume = 1;                        // громкость общего выхода
     SoundChain sounds;                        // эффекты общего выхода
+    std::int64_t rangeIn = -1, rangeOut = -1; // отрезок для рендера; −1 — край не задан
     ProjectSettings() { id = kId; }
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -94,7 +95,7 @@ struct Ducking {            // «Тише под речь», см. duck.h
 struct Track : Object {
     static constexpr Kind kKind = Kind::Track;
     int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски
-    std::string name;
+    std::string name, given;                  // given — имя от программы, если человек дал своё
     double order = 0, volume = 1;
     int height = 0;                           // 0 — обычная
     bool visible = true, locked = false, muted = false;

@@ -103,10 +103,10 @@ ObjectPtr readObject(Kind k, const Json &j) {
     return o;
 }
 
-void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); }
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); }
 void Track::fields(Fields &f) {
-    f("type", type); f("name", name); f("order", order); f("volume", volume); f("height", height);
+    f("type", type); f("name", name); f("given", given); f("order", order); f("volume", volume); f("height", height);
     f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds);
     f("duckUnder", duck.under); f("duckBy", duck.by); f("duckFall", duck.fall); f("duckRise", duck.rise); f("duckSense", duck.sense); f("duckPause", duck.pause);
     duck.by = std::clamp(duck.by, -40., 0.);
@@ -240,6 +240,8 @@ Project withFps(Project p, std::int64_t num, std::int64_t den) {
         const double frame = std::round(double(t) * double(num) / (double(kFlicks) * double(den)));
         return std::int64_t(std::llround(frame * double(den) * double(kFlicks) / double(num)));
     };
+    for (std::int64_t *t : {&s.rangeIn, &s.rangeOut}) if (*t >= 0) *t = snap(*t);
+    p.put(s);
     const std::int64_t one = snap(kFlicks * den / num);
     auto span = [&](std::int64_t &from, std::int64_t &to) { from = snap(from); to = std::max(snap(to), from + one); };
     // Два ключа попали на один кадр — второй уходит на следующий свободный

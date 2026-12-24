@@ -3,25 +3,55 @@
 #include "options.h"
 #include "timeline.h"
 #include "montage.h"
+#include "tracktools.h"
 #include "tracks.h"
 #include <QGuiApplication>
+#include <QPointer>
 #include <QTimer>
 #include <map>
 #include <memory>
 #include <set>
 
-// Названия дорожек слева: имя, глаз или динамик, замок
+// Названия дорожек слева: имя, глаз или динамик, замок. Имя тянут — дорожка переставляется, нижний край — меняется высота
 class TrackHeads : public QWidget {
 public:
-    explicit TrackHeads(QWidget *parent) : QWidget(parent) {}
+    explicit TrackHeads(QWidget *parent) : QWidget(parent) { setMouseTracking(true); }
     void set(std::shared_ptr<const core::Rows> rows, std::vector<core::Lane> lanes, int scroll);
+    void rename(const core::Id &id);           // поле на месте имени
+    TextField *field() const { return m_field; }
+    bool busy() const { return m_grab == Grab::Move || m_grab == Grab::Height; }
+    bool cancel();                             // Esc: ложь — отменять нечего
     std::function<void(QWheelEvent *)> onWheel;
+    std::function<void(const core::Id &, bool lock)> onToggle;         // глаз с динамиком или замок
+    std::function<void(const core::Id &, const QString &)> onRename;
+    std::function<void(const core::Id &, int line, bool drop)> onMove; // line — выше какой строки; −1 — отменили
+    std::function<void(const core::Id &, int height, bool drop)> onHeight;     // 0 — автоматическая, −1 — отменили
+    std::function<void(const core::Id &, const QPoint &global)> onMenu;
+    std::function<bool()> refuse;
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void wheelEvent(QWheelEvent *e) override { if (onWheel) onWheel(e); }
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *) override { m_over = {-1, None}; update(); }
+    bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
+    enum Part { None, Name, Eye, Lock, Edge };
+    enum class Grab { No, Pressed, Move, Height };
+    struct Place { int row = -1; Part part = None; bool operator==(const Place &) const = default; };
+    Place at(const QPoint &p) const;
+    const core::Track *track(int row) const { return row >= 0 && m_rows && row < int(m_rows->rows.size()) ? m_rows->rows[std::size_t(row)]->track.get() : nullptr; }
+    void closeField(bool keep);
+    Place m_over, m_down;
+    Grab m_grab = Grab::No;
+    QPoint m_from;
+    int m_height = 0, m_line = -1;
+    QPointer<TextField> m_field;
+    core::Id m_renaming, m_held;
     std::shared_ptr<const core::Rows> m_rows;
     std::vector<core::Lane> m_lanes;
     int m_scroll = 0;
@@ -73,6 +103,15 @@ public:
     void setPicked(core::Picked s);
     core::Picked unit(const core::Id &id) const;
     void pickAll() { setPicked(core::everything(m_project)); }
+    // Дорожки, маркеры, отрезок
+    QList<MenuItem> kindsMenu();               // «Добавить дорожку ▸»
+    QList<MenuItem> trackMenu(const core::Id &id);
+    void addTrack(core::TrackType t);
+    void removeTrack(const core::Id &id);
+    void markHere();                           // M
+    void setRange(bool start);                 // I и O
+    void clearRange();
+    core::Id marker() const { return m_marker; }       // выбранный
     enum class Tool { Cursor, Cut };
     void setTool(Tool t);
     Tool tool() const { return m_tool; }
@@ -96,7 +135,7 @@ public:
     bool cancel();                             // Esc: начатое мышью отменить; ложь — нечего
     std::function<Qt::KeyboardModifiers()> heldKeys = [] { return QGuiApplication::queryKeyboardModifiers(); };     // автотест подменяет
     std::function<bool()> refuse;              // правда — править нельзя: идёт запись
-    std::function<void(core::Project, const QString &title)> onEdit;   // отпустили — один шаг отмены
+    std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;   // отпустили — один шаг отмены
     std::function<void(core::Look)> onOpen;    // щёлкнули по клипу: открыть его вкладку
 
 protected:
@@ -107,7 +146,7 @@ protected:
 
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
-    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame };
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut };
     engine::TimelineScene scene() const { return std::get<engine::TimelineScene>(m_view->scene()); }
     double viewWidth() const { return qMax(1, m_view->width()); }
     double end() const { return double(m_rows->end) / double(core::kFlicks); }
@@ -136,7 +175,13 @@ private:
     void cutHere(const core::Id &id, std::int64_t at);
     void appear(const core::Project &now, const std::shared_ptr<core::Rows> &rows);
     bool motion() const { return !m_settings || optionOn(*m_settings, "motion"); }
-    void edit(core::Project p, const char *title);
+    void edit(core::Project p, const char *title, const QString &merge = {});
+    core::Id markerAt(double x) const;
+    void markAt(std::int64_t at);
+    void rangeAt(bool start, std::int64_t at);
+    std::int64_t here() const { return m_player->playing() ? m_player->place() : m_cursor; }
+    void showRange();                          // отрезок и маркеры — в рисование
+    void popup(const QList<MenuItem> &items, const QPoint &global, int otherY = -1);
     void contextMenu(const QPointF &p, const QPoint &global);
     void measureApart(const core::Project &p);
     void press(QMouseEvent *e);
@@ -147,6 +192,10 @@ private:
     TrackHeads *m_heads;
     TimeBar *m_bar;
     Button *m_addTrack, *m_fit;
+public:
+    Button *addButton() const { return m_addTrack; }
+
+private:
     Slider *m_scale;
     Player *m_player = nullptr;
     Settings *m_settings = nullptr;
@@ -175,6 +224,8 @@ private:
     std::unique_ptr<core::Move> m_move;
     std::unique_ptr<core::Trim> m_trim;
     std::unique_ptr<core::Ripple> m_ripple;    // край тянут с Shift
+    core::Id m_marker;
+    double m_rangeFrom = -1, m_rangeTo = -1;
     Tool m_tool = Tool::Cursor;
     double m_cut = -1;                         // где пройдёт разрез, секунда
     core::Clipboard m_clipboard;               // переживает открытие другого проекта

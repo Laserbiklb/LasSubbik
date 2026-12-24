@@ -933,6 +933,152 @@ static void montage(MainWindow &w, Settings &s) {
     QTest::qWait(260);
 }
 
+// Дорожки, маркеры и отрезок для рендера
+static void manage(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    TrackHeads &h = *t.heads();
+    EngineView *v = t.view();
+    const auto second = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    const auto &now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto scene = [&] { return std::get<engine::TimelineScene>(v->scene()); };
+    const auto find = [](const QList<MenuItem> &menu, const QString &name) { for (const MenuItem &m : menu) if (m.text == name) return m; return MenuItem(); };
+    const auto names = [&] { QStringList l; for (const auto &r : t.rows().rows) l << QString::fromStdString(r->track->name); return l; };
+    const auto undo = [&] { w.commands().trigger("undo"); };
+    s.set("magnet", false);
+    t.setView({0, 100});
+    p.go(second(1), false);
+    CHECK(names() == QStringList({"Видео 2", "Видео 1", "Аудио 1", "Аудио 2"}));
+    const auto y = [&](int row) { return t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h / 2; };
+    // Глаз, динамик, замок
+    QTest::mouseClick(&h, Qt::LeftButton, {}, QPoint(163, y(1)));
+    CHECK(!t.rows().rows[1]->track->visible && title() == "Видимость дорожки");
+    QTest::mouseClick(&h, Qt::LeftButton, {}, QPoint(163, y(2)));
+    CHECK(t.rows().rows[2]->track->muted && title() == "Звук дорожки");
+    QTest::mouseClick(&h, Qt::LeftButton, {}, QPoint(183, y(1)));
+    CHECK(t.rows().rows[1]->track->locked && title() == "Замок дорожки");
+    saveWhole(w, "дорожки_выключены");
+    undo(); undo(); undo();
+    CHECK(t.rows().rows[1]->track->visible && !t.rows().rows[1]->track->locked && !t.rows().rows[2]->track->muted);
+    // Имя: двойной щелчок, Enter, Esc, пустое — прежнее от программы
+    const auto rename = [&](int row, const QString &text, int key) {
+        QTest::mouseDClick(&h, Qt::LeftButton, {}, QPoint(40, y(row)));
+        CHECK(h.field() && h.field()->selectedText() == h.field()->text());
+        if (!h.field()) return;
+        h.field()->setText(text);
+        QTest::keyClick(h.field(), Qt::Key(key));
+        CHECK(!h.field());
+    };
+    rename(1, "  Интервью ", Qt::Key_Return);
+    CHECK(names()[1] == "Интервью" && title() == "Имя дорожки");
+    rename(1, "Другое", Qt::Key_Escape);
+    CHECK(names()[1] == "Интервью");
+    rename(1, "", Qt::Key_Return);
+    CHECK(names()[1] == "Видео 1");
+    undo(); undo();
+    // Переставить: синяя линия, звук выше видео не встаёт
+    const auto slideHead = [&](QPoint a) { QMouseEvent e(QEvent::MouseMove, QPointF(a), h.mapToGlobal(QPointF(a)), Qt::NoButton, Qt::LeftButton, {}); QApplication::sendEvent(&h, &e); };
+    QTest::mousePress(&h, Qt::LeftButton, {}, QPoint(40, y(1)));
+    slideHead({40, y(1) - 8});
+    slideHead({40, 2});
+    CHECK(scene().insert == 0);
+    saveWhole(w, "дорожку_тянут");
+    QTest::mouseRelease(&h, Qt::LeftButton, {}, QPoint(40, 2));
+    CHECK(names() == QStringList({"Видео 1", "Видео 2", "Аудио 1", "Аудио 2"}) && title() == "Порядок дорожек" && scene().insert < 0);
+    undo();
+    QTest::mousePress(&h, Qt::LeftButton, {}, QPoint(40, y(3)));
+    slideHead({40, y(3) - 8});
+    slideHead({40, 2});
+    QTest::mouseRelease(&h, Qt::LeftButton, {}, QPoint(40, 2));
+    CHECK(names() == QStringList({"Видео 2", "Видео 1", "Аудио 2", "Аудио 1"}));
+    undo();
+    // Высота: край, двойной щелчок по краю, Alt и колёсико; Esc возвращает
+    const int bottom = t.lanes()[0].y + t.lanes()[0].h, high = t.lanes()[0].h;
+    QTest::mousePress(&h, Qt::LeftButton, {}, QPoint(40, bottom));
+    slideHead({40, bottom + 10});
+    slideHead({40, bottom + 30});
+    CHECK(t.lanes()[0].h == high + 30 && now().get<core::Track>(t.rows().rows[0]->track->id)->height == 0);
+    CHECK(t.cancel() && t.lanes()[0].h == high);
+    QTest::mouseRelease(&h, Qt::LeftButton, {}, QPoint(40, bottom + 30));
+    CHECK(t.lanes()[0].h == high);
+    QTest::mousePress(&h, Qt::LeftButton, {}, QPoint(40, bottom));
+    slideHead({40, bottom + 10});
+    slideHead({40, bottom + 30});
+    QTest::mouseRelease(&h, Qt::LeftButton, {}, QPoint(40, bottom + 30));
+    CHECK(t.lanes()[0].h == high + 30 && title() == "Высота дорожек");
+    QTest::mouseDClick(&h, Qt::LeftButton, {}, QPoint(40, t.lanes()[0].y + t.lanes()[0].h));
+    CHECK(t.rows().rows[0]->track->height == 0);
+    undo(); undo();
+    const auto steps = doc.state().pos;
+    for (int i = 0; i < 3; ++i) { QWheelEvent e(QPointF(300, 60), v->mapToGlobal(QPointF(300, 60)), {}, QPoint(-120, 0), {}, Qt::AltModifier, Qt::NoScrollPhase, false); QApplication::sendEvent(v, &e); }
+    CHECK(t.lanes()[0].h == qMax(core::kLaneMin, high - 18) && t.lanes()[3].h < high && doc.state().pos == steps + 1);      // один шаг отмены
+    undo();
+    // Меню дорожки и «+ Дорожка»
+    const core::Id top = t.rows().rows[0]->track->id, low = t.rows().rows[1]->track->id;
+    auto menu = t.trackMenu(top);
+    CHECK(find(menu, "Переименовать…").run && find(menu, "Добавить дорожку").sub && find(menu, "Удалить дорожку").enabled);
+    find(menu, "Удалить дорожку").run();
+    CHECK(names() == QStringList({"Видео 1", "Аудио 1", "Аудио 2"}) && title() == "Удаление дорожки");
+    CHECK(!find(t.trackMenu(low), "Удалить дорожку").enabled);     // последняя видеодорожка
+    undo();
+    CHECK(t.addButton()->isEnabled());
+    find(t.kindsMenu(), "Субтитры").run();
+    CHECK(names()[0] == "Субтитры 1" && t.rows().rows[0]->track->main && title() == "Новая дорожка" && !find(t.kindsMenu(), "Рисунки").enabled);
+    undo();
+    QTest::mouseClick(t.addButton(), Qt::LeftButton);
+    QTest::qWait(30);
+    Menu *shown = t.findChild<Menu *>();
+    CHECK(shown && shown->isVisible() && shown->items().size() == 6);
+    if (shown) { save(*shown, "меню_дорожка"); shown->close(); }
+    QTest::qWait(30);
+    // Маркеры: M, щелчок, Delete
+    w.commands().trigger("marker");
+    CHECK(now().table(core::Kind::Marker).size() == 1 && scene().marks.size() == 1 && title() == "Маркер");
+    w.commands().trigger("marker");
+    CHECK(now().table(core::Kind::Marker).size() == 1);            // второй на том же кадре не нужен
+    p.go(second(3), false);
+    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(102, 10));
+    CHECK(p.cursor() == second(1) && t.marker() && scene().marks[0].picked && w.commands().item("delete").enabled);
+    saveWhole(w, "маркер");
+    menu = t.menuAt({100, 10});
+    CHECK(menu.size() == 1 && find(menu, "Удалить маркер").run);
+    w.commands().trigger("delete");
+    CHECK(!now().table(core::Kind::Marker).size() && !t.marker());
+    menu = t.menuAt({250, 10});
+    find(menu, "Поставить маркер здесь").run();
+    now().each<core::Marker>([&](const core::Marker &m) { CHECK(m.time == p.grid().snap(second(2.5))); });
+    undo(); undo(); undo();
+    // Отрезок: I, O, скобки, меню
+    CHECK(!w.commands().item("range.clear").enabled);
+    p.go(second(1), false);
+    w.commands().trigger("range.in");
+    CHECK(core::rangeOf(now())->from == second(1) && core::rangeOf(now())->to == second(4) && std::abs(scene().rangeTo - 4) < 1e-6);
+    p.go(second(3), false);
+    w.commands().trigger("range.out");
+    CHECK(core::rangeOf(now())->to == second(3) && title() == "Отрезок для рендера");
+    saveWhole(w, "отрезок");
+    const auto slideView = [&](QPoint a) { QMouseEvent e(QEvent::MouseMove, QPointF(a), v->mapToGlobal(QPointF(a)), Qt::NoButton, Qt::LeftButton, {}); QApplication::sendEvent(v, &e); };
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(298, 14));
+    slideView({280, 14});
+    slideView({200, 14});
+    CHECK(std::abs(scene().rangeTo - 2) < .05 && core::rangeOf(now())->to == second(3));
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, 14));
+    CHECK(core::rangeOf(now())->to == second(2));
+    menu = t.menuAt({50, 10});
+    CHECK(find(menu, "Начало отрезка здесь").run && find(menu, "Конец отрезка здесь").run && find(menu, "Убрать отрезок").right == "Ctrl+Shift+X");
+    CHECK(find(t.menuAt(QPointF(150, 24 + y(1))), "Убрать отрезок для рендера").run);
+    w.commands().trigger("range.clear");
+    CHECK(!core::hasRange(now()) && scene().rangeFrom < 0);
+    while (doc.state().pos > steps) undo();
+    s.remove("magnet");
+    CHECK(!core::hasRange(now()) && names().size() == 4 && p.end() == second(4));
+    p.go(0, false);
+    t.fitAll();
+    QTest::qWait(260);
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -1410,6 +1556,7 @@ int playerPart(int argc, char **argv) {
         tracks(w, s);
         arranging(w, s);
         montage(w, s);
+        manage(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

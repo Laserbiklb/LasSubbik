@@ -21,12 +21,130 @@ void TrackHeads::set(std::shared_ptr<const core::Rows> rows, std::vector<core::L
     update();
 }
 
+TrackHeads::Place TrackHeads::at(const QPoint &p) const {
+    for (int i = 0; i < int(m_lanes.size()); ++i) {
+        const int bottom = m_lanes[std::size_t(i)].y + m_lanes[std::size_t(i)].h - m_scroll;
+        if (std::abs(p.y() - bottom) <= 3) return {i, Edge};
+    }
+    const int row = core::laneAt(m_lanes, p.y() + m_scroll);
+    if (row < 0) return {};
+    return {row, p.x() >= 197 ? None : p.x() >= 174 ? Lock : p.x() >= 150 ? Eye : Name};
+}
+
+void TrackHeads::mousePressEvent(QMouseEvent *e) {
+    m_from = e->position().toPoint();
+    const Place p = at(m_from);
+    if (e->button() == Qt::RightButton) { if (const core::Track *t = track(core::laneAt(m_lanes, m_from.y() + m_scroll)); t && onMenu) onMenu(t->id, e->globalPosition().toPoint()); return; }
+    if (e->button() != Qt::LeftButton) return e->ignore();
+    if (QWidget *f = QApplication::focusWidget()) f->clearFocus();
+    const core::Track *t = track(p.row);
+    if (!t || p.part == None) return e->ignore();      // пустое место снимает выделение
+    m_down = p;
+    m_held = t->id;
+    m_grab = Grab::Pressed;
+    m_height = m_lanes[std::size_t(p.row)].h;
+}
+
+void TrackHeads::mouseMoveEvent(QMouseEvent *e) {
+    const QPoint p = e->position().toPoint();
+    if (m_grab == Grab::Pressed && (p - m_from).manhattanLength() >= 4 && (m_down.part == Name || m_down.part == Edge)) {
+        if (refuse && refuse()) { m_grab = Grab::No; return; }
+        m_grab = m_down.part == Edge ? Grab::Height : Grab::Move;
+    }
+    if (m_grab == Grab::Height && onHeight) return onHeight(m_held, qBound(core::kLaneMin, m_height + p.y() - m_from.y(), core::kLaneMax), false);
+    if (m_grab == Grab::Move) {
+        const int y = p.y() + m_scroll, row = core::laneAt(m_lanes, qMax(0, y));
+        const int line = row < 0 ? int(m_lanes.size()) : row + (y - m_lanes[std::size_t(row)].y > m_lanes[std::size_t(row)].h / 2);
+        m_line = m_rows ? core::trackLine(*m_rows, m_held, line) : -1;
+        setCursor(Qt::ClosedHandCursor);
+        if (onMove) onMove(m_held, m_line, false);
+        return;
+    }
+    if (m_grab != Grab::No) return;
+    const Place now = at(p);
+    setCursor(now.part == Edge ? Qt::SizeVerCursor : Qt::ArrowCursor);
+    if (now == m_over) return;
+    m_over = now;
+    const core::Track *t = track(now.row);
+    const bool sound = t && t->type == int(core::TrackType::Audio);
+    setToolTip(!t ? QString() : now.part == Eye ? tx(sound ? "track.mute" : "track.hide") : now.part == Lock ? tx("track.lock") : now.part == Name ? QString::fromStdString(t->name) : QString());
+    Tooltips::hideNow();
+    update();
+}
+
+void TrackHeads::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() != Qt::LeftButton) return;
+    const Grab was = std::exchange(m_grab, Grab::No);
+    unsetCursor();
+    if (was == Grab::Height && onHeight) onHeight(m_held, qBound(core::kLaneMin, m_height + e->position().toPoint().y() - m_from.y(), core::kLaneMax), true);
+    else if (was == Grab::Move && onMove) onMove(m_held, std::exchange(m_line, -1), true);
+    else if (was == Grab::Pressed && at(e->position().toPoint()) == m_down && (m_down.part == Eye || m_down.part == Lock) && onToggle) onToggle(m_held, m_down.part == Lock);
+}
+
+void TrackHeads::mouseDoubleClickEvent(QMouseEvent *e) {
+    const Place p = at(e->position().toPoint());
+    const core::Track *t = track(p.row);
+    if (e->button() != Qt::LeftButton || !t) return;
+    if (p.part == Edge && onHeight) { if (!(refuse && refuse())) onHeight(t->id, 0, true); }
+    else if (p.part == Name) rename(t->id);
+    else mousePressEvent(e);                   // быстрые щелчки по глазу — каждый считается
+}
+
+bool TrackHeads::cancel() {
+    if (!busy()) return false;
+    const Grab was = std::exchange(m_grab, Grab::No);
+    m_line = -1;
+    unsetCursor();
+    if (was == Grab::Move && onMove) onMove(m_held, -1, false);
+    if (was == Grab::Height && onHeight) onHeight(m_held, -1, false);
+    return true;
+}
+
+void TrackHeads::rename(const core::Id &id) {
+    if (refuse && refuse()) return;
+    closeField(true);
+    for (int i = 0; m_rows && i < int(m_rows->rows.size()); ++i) {
+        const core::Track *t = track(i);
+        if (!(t->id == id)) continue;
+        m_renaming = id;
+        m_field = new TextField(tx("track.name"), this);
+        m_field->setMaxLength(core::kTrackName);
+        const core::Lane l = m_lanes[std::size_t(i)];
+        m_field->setGeometry(5, l.y - m_scroll + (l.h - 24) / 2, 141, 24);
+        m_field->setText(QString::fromStdString(t->name));
+        m_field->installEventFilter(this);
+        connect(m_field, &QLineEdit::returnPressed, this, [this] { closeField(true); });
+        m_field->show();
+        m_field->setFocus();
+        m_field->selectAll();
+        return;
+    }
+}
+
+void TrackHeads::closeField(bool keep) {
+    if (!m_field) return;
+    TextField *f = m_field;
+    m_field = nullptr;                         // уход фокуса придёт сюда же
+    const QString text = f->text();
+    f->hide();
+    f->deleteLater();
+    if (keep && onRename) onRename(m_renaming, text);
+}
+
+bool TrackHeads::eventFilter(QObject *o, QEvent *e) {
+    if (o == m_field) {
+        if (e->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(e)->reason() != Qt::PopupFocusReason) closeField(true);
+        else if (e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) { closeField(false); return true; }
+    }
+    return QWidget::eventFilter(o, e);
+}
+
 void TrackHeads::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.fillRect(rect(), QColor(kPanel));
     if (!m_rows) return;
-    const QColor icon(0x7d, 0x7d, 0x7d);
+    const auto icon = [&](std::size_t row, Part part) { return m_over == Place{int(row), part} ? QColor(kText) : QColor(0x7d, 0x7d, 0x7d); };
     for (std::size_t i = 0; i < m_rows->rows.size() && i < m_lanes.size(); ++i) {
         const core::Track &t = *m_rows->rows[i]->track;
         const QRect r(0, m_lanes[i].y - m_scroll, width(), m_lanes[i].h);
@@ -34,10 +152,11 @@ void TrackHeads::paintEvent(QPaintEvent *) {
         const bool sound = t.type == int(core::TrackType::Audio), on = sound ? !t.muted : t.visible;
         text(p, QRectF(12, r.y(), 156 - 7 - 12, r.height()), Qt::AlignLeft | Qt::AlignVCenter, QString::fromStdString(t.name), inter(12.5), QColor(kText), true);
         p.setOpacity(on ? 1 : kDisabled);
-        drawIcon(p, sound ? QStringLiteral("spk") : QStringLiteral("eye"), QRectF(156, r.y() + (r.height() - 14) / 2., 14, 14), icon);
+        drawIcon(p, sound ? QStringLiteral("spk") : QStringLiteral("eye"), QRectF(156, r.y() + (r.height() - 14) / 2., 14, 14), icon(i, Eye));
         p.setOpacity(1);
-        drawIcon(p, QStringLiteral("lock"), QRectF(177, r.y() + (r.height() - 13) / 2., 13, 13), t.locked ? QColor(kText) : icon);
+        drawIcon(p, QStringLiteral("lock"), QRectF(177, r.y() + (r.height() - 13) / 2., 13, 13), t.locked ? QColor(kText) : icon(i, Lock));
     }
+    if (m_grab == Grab::Move && m_line >= 0) p.fillRect(0, (m_line < int(m_lanes.size()) ? m_lanes[std::size_t(m_line)].y : core::lanesHeight(m_lanes)) - m_scroll - 1, width(), 2, QColor(kAccent));
 }
 
 // ---------------------------------------------------------------- прокрутка по времени
@@ -101,7 +220,37 @@ TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget
     m_addTrack->setIconSize(13);
     m_addTrack->setGap(5);
     m_addTrack->setColor(QColor(kGray));
-    m_addTrack->setNotReady();
+    connect(m_addTrack, &QAbstractButton::clicked, this, [this] { popup(kindsMenu(), m_addTrack->mapToGlobal(QPoint(0, m_addTrack->height() + 2)), m_addTrack->mapToGlobal(QPoint(0, -2)).y()); });
+    m_heads->refuse = [this] { return refuse && refuse(); };
+    m_heads->onToggle = [this](const core::Id &id, bool lock) {
+        if (refuse && refuse()) return;
+        core::Project p = m_project;
+        core::Track t = *p.get<core::Track>(id);
+        const bool sound = t.type == int(core::TrackType::Audio);
+        if (lock) t.locked = !t.locked; else if (sound) t.muted = !t.muted; else t.visible = !t.visible;
+        p.put(t);
+        edit(std::move(p), lock ? "step.lock" : sound ? "step.track.mute" : "step.track.hide");
+    };
+    m_heads->onRename = [this](const core::Id &id, const QString &name) { core::Project p = m_project; if (core::renameTrack(p, id, name.toStdString())) edit(std::move(p), "step.track.name"); };
+    m_heads->onMove = [this](const core::Id &id, int line, bool drop) {
+        if (drop) {
+            m_live.insert = -1;
+            core::Project p = m_project;
+            if (line >= 0 && core::moveTrack(p, *m_rows, id, line)) edit(std::move(p), "step.track.order");
+        } else m_live.insert = line < 0 ? -1 : line < int(m_lanes.size()) ? m_lanes[std::size_t(line)].y : core::lanesHeight(m_lanes);
+        push();
+    };
+    m_heads->onHeight = [this](const core::Id &id, int height, bool drop) {
+        core::Project p = m_project;
+        if (height >= 0) core::setTrackHeight(p, id, height);
+        m_live.rows.reset();
+        if (!drop && height >= 0) { m_live.rows = std::make_shared<const core::Rows>(core::rowsOf(p, m_project, *m_rows)); m_live.picked = m_picked; m_live.caught = -1; }
+        settle();
+        m_heads->set(m_rows, m_lanes, m_scroll);
+        push();
+        if (drop && height != -1) edit(std::move(p), "step.track.height");
+    };
+    m_heads->onMenu = [this](const core::Id &id, const QPoint &at) { popup(trackMenu(id), at); };
     m_fit = new Button(Button::Link, {}, QStringLiteral("fit"), this);
     m_fit->setIconSize(14);
     m_fit->setColor(QColor(kGray));
@@ -158,7 +307,7 @@ void TimelinePanel::setPlayer(Player &p, Settings &s) {
 int TimelinePanel::room() const { return qMax(0, m_view->height() - kRuler); }
 
 void TimelinePanel::settle() {
-    m_lanes = core::lanes(*m_rows, room());
+    m_lanes = core::lanes(m_live.rows ? *m_live.rows : *m_rows, room());    // пока тянут высоту — уже по ней
     m_scroll = qBound(0, m_scroll, qMax(0, core::lanesHeight(m_lanes) - room()));
 }
 
@@ -177,6 +326,9 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     if (m_fresh && (other || before <= 0) && end() > 0) m_aim = core::fitView(end(), viewWidth());
     m_aim = core::boundView(m_aim, end(), viewWidth());
     m_picked = core::prune(p, m_picked);
+    if (!p.get<core::Marker>(m_marker)) m_marker = {};
+    if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) m_grab = Grab::None;
+    showRange();
     measureApart(p);
     settle();
     m_heads->set(m_rows, m_lanes, m_scroll);
@@ -213,6 +365,10 @@ void TimelinePanel::push() {
     s.insert = m_live.insert;
     s.frame = m_frame;
     s.cut = m_cut;
+    s.marks.clear();
+    m_project.each<core::Marker>([&](const core::Marker &m) { s.marks.push_back({double(m.time) / double(core::kFlicks), m.id == m_marker}); });
+    s.rangeFrom = m_rangeFrom;
+    s.rangeTo = m_rangeTo;
     s.fades = m_fades;
     s.gone = m_gone;
     s.lanes = m_lanes;
@@ -293,10 +449,16 @@ void TimelinePanel::scrollLanes(int to) {
 
 void TimelinePanel::wheel(QWheelEvent *e, double x) {
     e->accept();
-    // С Alt Windows меняет оси местами — это «высота дорожек», её время ещё не пришло
-    if (e->modifiers() & Qt::AltModifier || end() <= 0) return;
     const double w = viewWidth();
     const QPoint d = e->angleDelta();
+    if (e->modifiers() & Qt::AltModifier) {    // высота всех дорожек; с Alt Windows меняет оси местами
+        const int turn = d.y() ? d.y() : d.x();
+        if (!turn || m_rows->rows.empty() || arranging() || (refuse && refuse())) return;
+        core::Project p = m_project;
+        core::stepHeights(p, m_lanes, *m_rows, qRound(turn / 120. * 6));
+        return edit(std::move(p), "step.track.height", QStringLiteral("heights"));
+    }
+    if (end() <= 0) return;
     if (e->modifiers() & Qt::ControlModifier) {
         if (!d.y()) return;
         const core::TimeView v = shown();
@@ -360,6 +522,7 @@ core::Picked TimelinePanel::unit(const core::Id &id) const {
 
 void TimelinePanel::setPicked(core::Picked s) {
     s = core::prune(m_project, s);
+    if (!s.empty()) m_marker = {};
     if (s == m_picked) return;
     m_picked = std::move(s);
     push();
@@ -491,7 +654,26 @@ void TimelinePanel::press(QMouseEvent *e) {
         m_grab = Grab::Lanes;
         return;
     }
-    if (p.y() < kRuler) return grabLine(p);
+    if (p.y() < kRuler) {
+        if (const core::Id m = markerAt(p.x())) {      // щелчок по маркеру: выбран, и курсор на нём
+            setPicked({});
+            m_marker = m;
+            push();
+            m_grab = Grab::None;
+            return m_player->go(m_project.get<core::Marker>(m)->time, true);
+        }
+        if (m_rangeFrom >= 0) {                        // скобки отрезка
+            const core::TimeView v = shown();
+            const double a = v.x(m_rangeFrom), b = v.x(m_rangeTo);
+            if (p.y() >= 5 && (std::abs(p.x() - a - 2) <= 5 || std::abs(p.x() - b + 2) <= 5)) {
+                if (refuse && refuse()) return;
+                m_grab = std::abs(p.x() - a - 2) < std::abs(p.x() - b + 2) ? Grab::RangeIn : Grab::RangeOut;
+                m_magnet = core::Magnet(m_project, {}, m_cursor);
+                return;
+            }
+        }
+        return grabLine(p);
+    }
     const Hit h = hitAt(p);
     if (m_tool == Tool::Cut) {                 // курсор этим инструментом — только на линейке
         if (h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked) cutHere(h.bar->id, cutPlace(p.x()));
@@ -563,6 +745,8 @@ void TimelinePanel::restore() {
 }
 
 bool TimelinePanel::cancel() {
+    if (m_heads->cancel()) return true;
+    if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) { m_grab = Grab::None; m_caught = -1; showRange(); push(); return true; }
     if (!arranging()) return false;
     const bool frame = m_grab == Grab::Frame;
     m_grab = Grab::None;
@@ -583,7 +767,7 @@ void TimelinePanel::setTool(Tool t) {
     push();
 }
 
-void TimelinePanel::edit(core::Project p, const char *title) { if (onEdit) onEdit(std::move(p), tx(title)); }
+void TimelinePanel::edit(core::Project p, const char *title, const QString &merge) { if (onEdit) onEdit(std::move(p), tx(title), merge); }
 
 void TimelinePanel::cutHere(const core::Id &id, std::int64_t at) {
     if (refuse && refuse()) return;
@@ -609,6 +793,12 @@ void TimelinePanel::cutAtCursor() {
 }
 
 void TimelinePanel::eraseMarked() {
+    if (m_marker) {
+        if (refuse && refuse()) return;
+        core::Project p = m_project;
+        p.erase<core::Marker>(m_marker);
+        return edit(std::move(p), "step.marker.drop");
+    }
     if (m_picked.empty() || (refuse && refuse())) return;
     const core::Erased e = core::erase(m_project, m_picked, {!m_settings || optionOn(*m_settings, "closeGaps"), !m_settings || optionOn(*m_settings, "toStart")});
     const std::int64_t to = e.moved(m_cursor);
@@ -672,11 +862,27 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         m.run = std::move(run);
         l << m;
     };
-    const Hit h = hitAt(p);
     const std::int64_t at = qMax<std::int64_t>(0, flicks(p.x()));
+    // «Убрать отрезок для рендера» — в любом меню, если он задан
+    const auto ranged = [&] { if (core::hasRange(m_project)) { l << MenuItem::separator(); item("range.drop", [this] { clearRange(); }, "range.clear"); } };
+    if (p.y() < kRuler) {
+        if (const core::Id m = markerAt(p.x())) {
+            item("marker.drop", [this, m] { m_marker = m; eraseMarked(); });
+            return l;
+        }
+        item("marker.here", [this, at] { markAt(at); }, "marker");
+        l << MenuItem::separator();
+        item("range.start.here", [this, at] { rangeAt(true, at); });
+        item("range.end.here", [this, at] { rangeAt(false, at); });
+        if (core::hasRange(m_project)) item("range.clear", [this] { clearRange(); }, "range.clear");
+        return l;
+    }
+    const Hit h = hitAt(p);
     if (!h.bar || m_rows->rows[std::size_t(h.row)]->track->locked) {
         item("menu.paste", m_clipboard.empty() ? std::function<void()>() : [this, at] { paste(core::Grid(m_project).snap(at)); }, "paste");
         if (m_clipboard.empty()) l.last().hint = tx("paste.empty");
+        item("marker.here", [this, at] { markAt(at); });
+        ranged();
         return l;
     }
     const core::Id id = h.bar->id;
@@ -712,16 +918,97 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
     }
     l << MenuItem::separator();
-    item("menu.delete", [this] { eraseMarked(); }, "delete");
+    item("menu.delete", [this] { m_marker = {}; eraseMarked(); }, "delete");
+    ranged();
     return l;
 }
 
-void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) {
-    if (p.y() < kRuler || end() <= 0) return;
+void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) { if (end() > 0) popup(menuAt(p), global); }
+
+void TimelinePanel::popup(const QList<MenuItem> &items, const QPoint &global, int otherY) {
     auto *m = new Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    m->set(menuAt(p));
-    m->popupAt(global);
+    m->set(items);
+    m->popupAt(global, otherY);
+}
+
+// ---------------------------------------------------------------- дорожки, маркеры, отрезок
+
+QList<MenuItem> TimelinePanel::kindsMenu() {
+    QList<MenuItem> l;
+    const std::pair<const char *, core::TrackType> kinds[] = {{"track.video", core::TrackType::Video}, {"track.audio", core::TrackType::Audio}, {"track.subs", core::TrackType::Subs}, {"track.masks", core::TrackType::Mask}, {"track.images", core::TrackType::Image}};
+    for (const auto &[name, type] : kinds) { MenuItem m; m.text = tx(name); m.run = [this, type = type] { addTrack(type); }; l << m; }
+    MenuItem later;                            // рисунков пока нет
+    later.text = tx("track.drawings");
+    later.enabled = false;
+    later.hint = tx("not.ready");
+    return l << later;
+}
+
+QList<MenuItem> TimelinePanel::trackMenu(const core::Id &id) {
+    QList<MenuItem> l;
+    MenuItem name, add, drop;
+    name.text = tx("track.rename");
+    name.run = [this, id] { m_heads->rename(id); };
+    add.text = tx("track.new");
+    add.sub = [this] { return kindsMenu(); };
+    drop.text = tx("track.remove");
+    drop.run = [this, id] { removeTrack(id); };
+    const core::Removal can = core::canRemove(m_project, id);
+    drop.enabled = can == core::Removal::Yes;
+    if (can == core::Removal::Locked) drop.hint = tx("track.remove.locked");
+    if (can == core::Removal::Last) drop.hint = tx("track.remove.last");
+    return l << name << add << MenuItem::separator() << drop;
+}
+
+void TimelinePanel::addTrack(core::TrackType t) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    bool first = true;
+    p.each<core::Track>([&](const core::Track &x) { if (x.type == int(t)) first = false; });
+    core::addTrack(p, t, core::Names().of(t), first && t != core::TrackType::Image);
+    edit(std::move(p), "step.track.new");
+}
+
+void TimelinePanel::removeTrack(const core::Id &id) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    if (!core::removeTrack(p, id)) return;
+    core::settleLinks(p);
+    edit(std::move(p), "step.track.remove");
+}
+
+core::Id TimelinePanel::markerAt(double x) const { return core::markerAt(m_project, flicks(x - 7), flicks(x + 7)).value_or(core::Id{}); }
+
+void TimelinePanel::markAt(std::int64_t at) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    const std::size_t was = p.table(core::Kind::Marker).size();
+    core::addMarker(p, at);
+    if (p.table(core::Kind::Marker).size() != was) edit(std::move(p), "step.marker");
+}
+void TimelinePanel::markHere() { markAt(here()); }
+
+void TimelinePanel::rangeAt(bool start, std::int64_t at) {
+    if (refuse && refuse()) return;
+    core::Project p = m_project;
+    if (start) core::setRangeStart(p, at); else core::setRangeEnd(p, at);
+    if (p.settings()->rangeIn != m_project.settings()->rangeIn || p.settings()->rangeOut != m_project.settings()->rangeOut) edit(std::move(p), "step.range");
+}
+void TimelinePanel::setRange(bool start) { rangeAt(start, here()); }
+
+void TimelinePanel::clearRange() {
+    if (!core::hasRange(m_project) || (refuse && refuse())) return;
+    core::Project p = m_project;
+    core::clearRange(p);
+    edit(std::move(p), "step.range.drop");
+}
+
+void TimelinePanel::showRange() {
+    const auto s = m_project.settings();
+    const bool on = core::hasRange(m_project);
+    m_rangeFrom = on ? double(qMax<std::int64_t>(0, s->rangeIn)) / double(core::kFlicks) : -1;
+    m_rangeTo = !on ? -1 : s->rangeOut >= 0 ? double(s->rangeOut) / double(core::kFlicks) : qMax(end(), m_rangeFrom);
 }
 
 // Щелчок без движения: по клипу — выделить и открыть его вкладку, по пустому месту — курсор
@@ -760,10 +1047,18 @@ void TimelinePanel::release(QMouseEvent *e) {
         restore();
         if (!changed) return m_player->showLive(m_project, m_player->cursor());
         m_quiet = true;
-        if (onEdit) onEdit(std::move(p), tx(shifted ? "step.ripple" : !move ? "step.trim" : copy ? "step.copy" : "step.move"));
+        if (onEdit) onEdit(std::move(p), tx(shifted ? "step.ripple" : !move ? "step.trim" : copy ? "step.copy" : "step.move"), {});
         if (to != m_cursor && !m_player->playing()) m_player->go(to, false);
         else m_player->showLive(m_project, m_player->cursor());
         if (copy) setPicked(pieces);
+    } else if (was == Grab::RangeIn || was == Grab::RangeOut) {
+        m_caught = -1;
+        core::Project p = m_project;
+        const auto t = [](double s) { return std::int64_t(std::llround(s * double(core::kFlicks))); };
+        if (was == Grab::RangeIn) core::setRangeStart(p, t(m_rangeFrom)); else core::setRangeEnd(p, t(m_rangeTo));
+        if (p.settings()->rangeIn != m_project.settings()->rangeIn || p.settings()->rangeOut != m_project.settings()->rangeOut) edit(std::move(p), "step.range");
+        showRange();
+        push();
     } else if (was == Grab::Frame) {
         m_frame = {};
         push();
@@ -797,6 +1092,17 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
             else { m_before = m_picked; m_grab = Grab::Frame; }
             Tooltips::hideNow();
             m_edge.start();
+        }
+        if (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut) {
+            if (!pulled) return true;
+            std::int64_t t = qMax<std::int64_t>(0, flicks(p.x()));
+            const auto n = m_magnet.near_(t, reach());
+            m_caught = n ? double(*n) / double(core::kFlicks) : -1;
+            const core::Grid g(m_project);
+            const double at = double(g.snap(n ? *n : t)) / double(core::kFlicks), least = double(g.time(1)) / double(core::kFlicks);
+            if (m_grab == Grab::RangeIn) m_rangeFrom = qMin(at, m_rangeTo - least); else m_rangeTo = qMax(at, m_rangeFrom + least);
+            push();
+            return true;
         }
         if (m_grab == Grab::Cursor) { drag(p.x()); return true; }
         if (m_grab == Grab::Move || m_grab == Grab::Frame || (m_grab == Grab::Trim && (m_trim || m_ripple))) { arrange(p, m->modifiers()); return true; }

@@ -36,6 +36,9 @@ struct TimelineScene {
     std::shared_ptr<const std::map<core::Id, std::string>> apart;     // видео разошлось со звуком: «+3 кадра»
     double caught = -1;            // за что зацепился магнит, секунда; меньше нуля — ни за что
     int insert = -1;               // где встанет новая дорожка: точки от верха первой; меньше нуля — нигде
+    struct Mark { double at = 0; bool picked = false; };
+    std::vector<Mark> marks;       // маркеры на линейке, секунды
+    double rangeFrom = -1, rangeTo = -1;       // отрезок для рендера; меньше нуля — не задан
     double cut = -1;               // инструмент «Обрезка»: где пройдёт разрез, секунда
     // Новые клипы плавно появляются, вернувшиеся после отмены коротко светлее, удалённые плавно исчезают
     struct Fade { double since = 0; bool flash = false; };
@@ -120,7 +123,7 @@ private:
     Com<ID3D11Buffer> m_view;
     Com<ID3D11BlendState> m_blend;
     Com<ID3D11RasterizerState> m_raster;
-    Com<ID2D1PathGeometry> m_lock, m_chain;
+    Com<ID2D1PathGeometry> m_lock, m_chain, m_flag;
     Com<ID2D1StrokeStyle> m_round, m_dash;
     int m_drawn = 0;
 };

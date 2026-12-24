@@ -268,6 +268,9 @@ Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const Pace
                 const std::int64_t t = f.together || m.time >= f.b ? g.snap(f.at(m.time)) : m.time;
                 if (t != m.time) { Marker n = m; n.time = t; p.put(n); }
             });
+            ProjectSettings set = *p.settings();
+            for (std::int64_t *t : {&set.rangeIn, &set.rangeOut}) if (*t >= 0 && (f.together || *t >= f.b)) *t = g.snap(f.at(*t));
+            if (set.rangeIn != was.settings()->rangeIn || set.rangeOut != was.settings()->rangeOut) p.put(set);
             // Другие видео и звук: меняется только начало, сцеплённые едут вместе со своим видео
             std::map<Id, Clip> leaders;
             was.each<Clip>([&](const Clip &c) { if (c.link && isVideo(was, c)) leaders.emplace(c.link, c); });

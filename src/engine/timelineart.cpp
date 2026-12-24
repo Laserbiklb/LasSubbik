@@ -99,6 +99,16 @@ TimelineArt::TimelineArt(const Tools &t) {
     g->AddArc(D2D1::ArcSegment({10.5f, 5}, {2.5f, 2.5f}, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
     g->EndFigure(D2D1_FIGURE_END_OPEN);
     check("замок", g->Close());
+    // Маркер: значок mrk
+    check("маркер", t.shapes->CreatePathGeometry(&m_flag));
+    check("маркер", m_flag->Open(&g));
+    g->BeginFigure({4.5f, 2.5f}, D2D1_FIGURE_BEGIN_FILLED);
+    g->AddLine({11.5f, 2.5f});
+    g->AddLine({11.5f, 10.5f});
+    g->AddLine({8, 13.5f});
+    g->AddLine({4.5f, 10.5f});
+    g->EndFigure(D2D1_FIGURE_END_CLOSED);
+    check("маркер", g->Close());
     // Цепочка у соединённых
     check("цепочка", t.shapes->CreatePathGeometry(&m_chain));
     check("цепочка", m_chain->Open(&g));
@@ -549,6 +559,27 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     for (const TimelineScene::Stripe &z : s.stripes) {
         const double a = std::max(0., dot(z.from)), b = std::min(double(width), dot(z.to)), thick = std::max(1., std::round(2 * k));
         if (b > a) fill(a, ruler - thick, b - a, thick, z.ready ? 0x4d94ff : 0x5e5e5e);
+    }
+    // Отрезок для рендера: вне его линейка темнее, внизу голубая полоса, по краям скобки
+    if (s.rangeTo > s.rangeFrom && s.rangeFrom >= 0) {
+        const double a = dot(s.rangeFrom), b = dot(s.rangeTo), l = std::clamp(a, 0., double(width)), r = std::clamp(b, 0., double(width)), thick = std::round(4 * k), two = std::max(1., std::round(2 * k)), side = std::round(8 * k), top = std::round(6 * k);
+        if (l > 0) fill(0, 0, l, ruler, 0x000000, .35f);
+        if (r < width) fill(r, 0, width - r, ruler, 0x000000, .35f);
+        if (r > l) { fill(l, ruler - thick, r - l, thick, 0x4d94ff); fill(l, ruler, r - l, height - ruler, 0x4d94ff, .05f); }
+        fill(a, top, two, ruler - top, 0x4d94ff);
+        fill(a, top, side, two, 0x4d94ff);
+        fill(b - two, top, two, ruler - top, 0x4d94ff);
+        fill(b - side, top, side, two, 0x4d94ff);
+    }
+    for (const TimelineScene::Mark &m : s.marks) {
+        const double x = dot(m.at);
+        if (x < -10 * k || x > width + 10 * k) continue;
+        const float z = float(13 * k / 16);
+        d->SetTransform(D2D1::Matrix3x2F::Scale(z, z) * D2D1::Matrix3x2F::Translation(float(std::round(x) - 6.5 * k), float(std::round(5 * k))));
+        color(0xffd15c);
+        if (m.picked) d->FillGeometry(m_flag.Get(), t.brush);
+        d->DrawGeometry(m_flag.Get(), t.brush, 1.5f, m_round.Get());
+        d->SetTransform(D2D1::Matrix3x2F::Identity());
     }
     // Полоса прокрутки дорожек — поверх, когда они не помещаются
     if (const int all = core::lanesHeight(s.lanes); all > (height - ruler) / k + .5) {
