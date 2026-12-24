@@ -3,7 +3,7 @@
 const std::vector<Option> &options() {
     static const std::vector<Option> all = {
         {"saveSilently", false}, {"undoSteps", 1000, false}, {"timeInFrames", false}, {"playStay", false}, {"touchpad", false}, {"magnet", true, false}, {"closeGaps", true}, {"toStart", true}, {"motion", true}, {"volume", 100, false}, {"quality", QStringLiteral("auto")}, {"messageSpot", QStringLiteral("br")},
-        {"windowsNotify", true}, {"serviceLimit", 50, false}, {"updateAuto", true}};
+        {"windowsNotify", true}, {"serviceLimit", 50, false}, {"updateAuto", true}, {"fitLoud", false}};
     return all;
 }
 

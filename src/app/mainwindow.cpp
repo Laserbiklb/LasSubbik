@@ -1053,6 +1053,21 @@ void MainWindow::makeWorkspace(const QString &folder) {
     connect(m_player, &Player::memoryHeavy, m_lights, [this](const core::Id &m) { core::warn("memory.copy"); m_lights->offer(m, true); });
     // Папку сменили или кэш очистили
     connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); else m_lights->look(); });
+    m_fit = new LoudFit(this);
+    m_fit->free = [this] { return m_editing && !m_voice->active() && !m_timeline->busy() && !m_workspace->session().doc.canRedo() && !m_workspace->busy(); };
+    m_fit->apply = [this](core::Project p) { m_workspace->edit(std::move(p), tx("step.loud")); };
+    m_fit->told = [this](const QList<LoudFit::File> &files) {
+        QStringList quiet, helped;
+        for (const LoudFit::File &f : files) {
+            if (f.lufs <= sound::kGoal - 1) quiet << tx("loud.quiet.one").arg(f.name).arg(qRound(f.lufs)).replace(u'-', u'−');
+            else if (f.effects) helped << u'«' + f.name + u'»';
+        }
+        if (!quiet.isEmpty()) m_messages->show(core::MessageKind::Info, tx("loud.quiet"), quiet.join(QStringLiteral(", ")) + u'.');
+        if (!helped.isEmpty()) m_messages->show(core::MessageKind::Info, tx("loud.done"), tx("loud.effects").arg(helped.join(QStringLiteral(", "))));
+        if (quiet.isEmpty() && helped.isEmpty()) m_hint->flash(tx("loud.done"));
+    };
+    m_fit->failed = [this](const QString &name) { m_messages->show(core::MessageKind::Error, tx("loud.failed").arg(name)); };
+    connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->project(), m_workspace->session().id()); });
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
@@ -1547,7 +1562,7 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
             const bool first = m_player->empty();
             m_voice->later([this, good, first, at] {
                 const core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at) : core::addFiles(m_workspace->project(), good, m_player->cursor());
-                m_workspace->edit(a.project, tx("step.add"));
+                m_workspace->edit(optionOn(m_settings, "fitLoud") ? core::withFitMark(a.project, m_workspace->project(), core::Id::make()) : a.project, tx("step.add"));
                 core::Picked pictures;                     // картинка после импорта выделена
                 for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
                 if (!pictures.empty()) m_timeline->setPicked(pictures);

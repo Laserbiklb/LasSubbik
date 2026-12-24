@@ -1481,6 +1481,28 @@ static void missing(engine::Engine &engine, const QString &dir) {
     }
 }
 
+// Добавленные файлы — к −14: один шаг на весь импорт, отмена его не возвращает
+static void louder(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set5";
+    Settings s(set);
+    s.set("serviceFolder", dir + "/кэш5");
+    s.set("fitLoud", true);
+    MainWindow w(engine, s, set + "-data");
+    w.open();
+    w.importFiles({dir + "/видео.mp4", dir + "/звук.wav"});
+    const auto title = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    CHECK(until([&] { return title() == "Громкость к −14"; }, 60000));
+    int waits = 0, changed = 0;
+    const auto count = [&] { waits = changed = 0; w.workspace().project().each<core::Clip>([&](const core::Clip &c) { waits += bool(c.fit); changed += c.volume != 1 || !c.sounds.empty(); }); };
+    count();
+    CHECK(waits == 0 && changed == 2 && w.workspace().session().doc.state().pos == 2);
+    w.commands().trigger("undo");
+    QTest::qWait(1000);
+    count();
+    CHECK(changed == 0 && title() == "Добавление файлов" && w.workspace().session().doc.canRedo());
+    w.hide();
+}
+
 // «Собрать проект» и открытие архива: из программы в программу
 static void collecting(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set4", home = dir + "/сборка";
@@ -1890,6 +1912,7 @@ int playerPart(int argc, char **argv) {
     crashed(engine, dir);
     missing(engine, dir);
     collecting(engine, dir);
+    louder(engine, dir);
     CHECK(engine.error().empty());
     std::printf("Просмотр в окне: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

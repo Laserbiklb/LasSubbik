@@ -128,11 +128,11 @@ SoundPage::SoundPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(paren
             else if (i <= all.size()) m_l.settings.set(field, QJsonObject{{"id", all[i - 1].id}, {"name", all[i - 1].name}});
         };
     }
-    auto *norm = toggle(tx("set.loud"), false, m_page);
-    norm->setNotReady();
-    m_page->set({{{}, {}, {row(names[0], nullptr, {m_box[0]}), row(names[1], nullptr, {m_box[1]})}}, {{}, {}, {row("set.loud", "set.loud.text", {norm})}}});
+    m_loud = toggle(tx("set.loud"), option(l.settings, "fitLoud").toBool(), m_page);
+    connect(m_loud, &QAbstractButton::toggled, this, [&s = l.settings](bool on) { s.set(QStringLiteral("fitLoud"), on); });
+    m_page->set({{{}, {}, {row(names[0], nullptr, {m_box[0]}), row(names[1], nullptr, {m_box[1]})}}, {{}, {}, {row("set.loud", "set.loud.text", {m_loud})}}});
     connect(&m_devices, &AudioDevices::changed, this, [this] { refresh(); });
-    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key.startsWith(QLatin1String("audio"))) refresh(); });
+    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key.startsWith(QLatin1String("audio"))) refresh(); if (key == QStringLiteral("fitLoud") || key.isEmpty()) { const QSignalBlocker quiet(m_loud); m_loud->setChecked(option(m_l.settings, "fitLoud").toBool()); m_loud->update(); } });
     refresh();
     m_devices.refresh();
 }

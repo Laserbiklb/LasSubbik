@@ -56,12 +56,14 @@ public:
     SoundPage(const SettingsLinks &l, QWidget *parent);
     void refresh();
     ComboBox *box(AudioDevices::Kind k) const { return m_box[k]; }
+    Switch *loud() const { return m_loud; }
     AudioDevices &devices() { return m_devices; }
 
 private:
     SettingsLinks m_l;
     AudioDevices m_devices{this};
     ComboBox *m_box[2];
+    Switch *m_loud;
 };
 
 // Поле ключа: точками, пока в него не печатают. Записывается, когда поле теряет фокус

@@ -9,6 +9,7 @@
 #include "fileimport.h"
 #include "library.h"
 #include "lightcopies.h"
+#include "loudfit.h"
 #include "notify.h"
 #include "catalog.h"
 #include "player.h"
@@ -116,6 +117,7 @@ public:
     // Читает в стороне, потом ставит на таймлайн одним шагом; at — бросили на дорожки
     void importFiles(const QStringList &files, std::optional<core::DropAt> at = {});
     bool importing() const { return m_importing > 0; }
+    LoudFit &loudFit() { return *m_fit; }
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
     void openArchive(const QString &zip);
@@ -211,6 +213,7 @@ private:
     Settings &m_settings;
     Player *m_player = nullptr;
     DropCover *m_drop = nullptr;
+    LoudFit *m_fit = nullptr;
     int m_importing = 0;
     QPointer<CollectWindow> m_collect;
     QPointer<MissingWindow> m_missing;

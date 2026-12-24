@@ -1,5 +1,7 @@
 // Громкость мышью на клипе: где линия, точки и уголки, что ловит мышь и что меняет тяга.
 #include "levelgrip.h"
+#include "fitmark.h"
+#include "montage.h"
 #include "sequence.h"
 #include <cmath>
 #include <cstdio>
@@ -148,6 +150,39 @@ static void corners() {
     CHECK(e.length() % (kFlicks / 48000) == 0 && std::abs(e.length() - sec(2)) < kFlicks / 20000 && get(e.now(), kB).fadeOut == sec(.5));
 }
 
+// Пометка «ждёт измерения»: ставится новым, копируется, снимается, когда человек меняет звук сам
+static void marks() {
+    NewFile f, g;
+    f.media.type = int(MediaType::Video); f.media.duration = sec(4); f.media.path = "a.mp4"; f.fpsNum = 25; f.sound = true;
+    g.media.type = int(MediaType::Audio); g.media.duration = sec(3); g.media.path = "b.mp3";
+    const NewFile both[] = {f, g};
+    const Project before = project();
+    const Id one{9, 1};
+    Project p = withFitMark(addFiles(before, both, 0).project, before, one);
+    std::vector<Clip> marked;
+    const auto scan = [&](const Project &x) { marked.clear(); x.each<Clip>([&](const Clip &c) { if (c.fit) marked.push_back(c); }); return marked.size(); };
+    CHECK(scan(p) == 2 && marked[0].fit == one && !p.get<Clip>(kA)->fit);
+    auto w = fitWaiting(p);
+    CHECK(w.imports.size() == 1 && w.media[one].size() == 2);
+    const Clip song = marked[0].media == marked[1].media ? marked[0] : *std::find_if(marked.begin(), marked.end(), [&](const Clip &c) { return p.get<Media>(c.media)->path == "b.mp3"; });
+    Project q = p;
+    CHECK(cutPiece(q, song.id, song.start + sec(1), nullptr) == Cut::Done && scan(q) == 3);
+    // Сдвинули — ждёт; сам сделал тише — уже нет
+    Clip c = song; c.start += sec(20);
+    CHECK(scan(withoutTouched(p, with(p, c))) == 2);
+    c.volume = .5;
+    CHECK(scan(withoutTouched(p, with(p, c))) == 1);
+    FitSound z{.7, {}};
+    addSound(z.sounds, SoundFx::Limiter);
+    const Id film = p.get<Media>(marked[0].media)->path == "a.mp4" ? marked[0].media : marked[1].media;
+    Project r = withFit(p, one, {{song.media, z}, {film, std::nullopt}});
+    CHECK(scan(r) == 0 && r.get<Clip>(song.id)->volume == .7 && r.get<Clip>(song.id)->sounds.size() == 1);
+    r = withFit(p, one, {{song.media, z}});                // второй файл пропал: ждёт дальше
+    CHECK(scan(r) == 1);
+    Track t = *p.get<Track>(song.track); t.locked = true; q = p; q.put(t);
+    CHECK(withFit(q, one, {{song.media, z}}).get<Clip>(song.id)->volume == 1);
+}
+
 static void anything() {
     std::mt19937 g(7);
     const auto f = [&](double a, double b) { return std::uniform_real_distribution<>(a, b)(g); };
@@ -182,7 +217,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    places(); hits(); lines(); dots(); corners(); anything();
+    places(); hits(); lines(); dots(); corners(); marks(); anything();
     std::printf("Громкость мышью: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

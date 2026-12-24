@@ -170,6 +170,12 @@
 <message id="fade.slow"><source></source><translation>Медленнее в начале</translation></message>
 <message id="step.track.volume"><source></source><translation>Громкость дорожки</translation></message>
 <message id="clip.effect.part"><source></source><translation>Эффект на отрезок</translation></message>
+<message id="step.loud"><source></source><translation>Громкость к −14</translation></message>
+<message id="loud.done"><source></source><translation>Громкость приведена к −14 LUFS.</translation></message>
+<message id="loud.effects"><source></source><translation>У %1 для этого стоят эффекты «Усиление» и «Ограничитель»: они приглушают резкие громкие места.</translation></message>
+<message id="loud.quiet"><source></source><translation>Тише −14 LUFS: громче не получилось</translation></message>
+<message id="loud.quiet.one"><source></source><translation>%1 (%2)</translation></message>
+<message id="loud.failed"><source></source><translation>Не удалось измерить громкость файла «%1»</translation></message>
 <message id="import.not.media"><source></source><translation>Это не видео, не звук и не картинка.</translation></message>
 <message id="import.subs"><source></source><translation>Загрузка субтитров ещё не готова</translation></message>
 <message id="media.bad"><source></source><translation>«%1» не читается</translation></message>

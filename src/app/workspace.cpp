@@ -1,5 +1,6 @@
 #include "workspace.h"
 #include "filetools.h"
+#include "fitmark.h"
 #include "identity.h"
 #include "log.h"
 #include "options.h"
@@ -93,6 +94,7 @@ void Workspace::ask(const QString &title, const QString &text, const QList<Quest
 
 bool Workspace::edit(core::Project p, const QString &title, const QString &key) {
     if (refuse && refuse()) return false;
+    p = core::withoutTouched(m_session->doc.project(), std::move(p));      // сам изменил громкость — к −14 уже не приводим
     const bool r = m_session->doc.commit(std::move(p), title.toStdString(), core::nowMs(), key.toStdString());
     emit changed();
     return r;

@@ -123,7 +123,7 @@ void Clip::fields(Fields &f) {
     f("effects", effects); f("joinTo", joinTo);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
-    f("channels", which); f("stream", stream); f("off", off);
+    f("channels", which); f("stream", stream); f("off", off); f("fit", fit);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
     channels = Channels(std::clamp(which, 0, int(Channels::Mono)));

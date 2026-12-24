@@ -114,6 +114,7 @@ public:
     void setView(const core::TimeView &v, int ms = 0);   // ms — за сколько доехать
     bool dragging() const { return m_grab == Grab::Cursor; }
     bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
+    bool busy() const { return m_grab != Grab::None || m_heads->busy(); }      // мышью что-то держат
     const core::Picked &picked() const { return m_picked; }
     void setPicked(core::Picked s);
     core::Picked unit(const core::Id &id) const;
