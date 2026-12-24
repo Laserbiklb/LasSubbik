@@ -2045,7 +2045,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     w.commands().trigger("autokey");
     t.setView({0, 100});
     settle();
-    const auto onLane = [&](double x, int up_) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[0].y + t.lanes()[0].h - up_); };
+    const auto onLane = [&](double x, int up_) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h - up_); };
     const auto pullTo = [&](QPoint q, Qt::KeyboardModifiers m = {}) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(lanes, &e); };
     const auto dragTo = [&](QPoint q, QPoint to, Qt::KeyboardModifiers m = {}) { QTest::mousePress(lanes, Qt::LeftButton, m, q); pullTo((q + to) / 2, m); pullTo(to, m); QTest::mouseRelease(lanes, Qt::LeftButton, m, to); settle(); };
     const auto scene = [&] { return std::get<engine::TimelineScene>(lanes->scene()); };
@@ -2083,14 +2083,14 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     const int high = core::lanesHeight(t.lanes());
     for (FrameRow *r : a.keyRows()) if (r->text() == "Размер") { r->click(); break; }
     settle();
-    CHECK(scene().curve.row == 0 && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[0].below == core::kCurveHeight && core::lanesHeight(t.lanes()) <= qMax(high, lanes->height()));
+    CHECK(scene().curve.row == row && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[std::size_t(row)].below == core::kCurveHeight && core::lanesHeight(t.lanes()) <= qMax(high, lanes->height()));
     saveWhole(w, "полоска_кривой");
-    const auto dotAt = [&](std::size_t i) { const auto s_ = scene().curve; return QPoint(int(std::lround(t.shown().x(s_.dots[i].at))), int(std::lround(24 + t.lanes()[0].y + t.lanes()[0].h + s_.pad + (1 - s_.dots[i].y) * (s_.height - 2 * s_.pad)))); };
+    const auto dotAt = [&](std::size_t i) { const auto s_ = scene().curve; return QPoint(int(std::lround(t.shown().x(s_.dots[i].at))), int(std::lround(24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h + s_.pad + (1 - s_.dots[i].y) * (s_.height - 2 * s_.pad)))); };
     const double was = core::placementAt(clip(film), sec(3.4)).size;
     if (scene().curve.dots.size() == 2) dragTo(dotAt(1), dotAt(1) + QPoint(3, 10), Qt::ShiftModifier);      // Shift — только значение
     CHECK(core::placementAt(clip(film), sec(3.4)).size < was - .05 && core::keyFrames(now(), clip(film)).back() == sec(3.4) && title() == "Ключ: Размер");
     t.closeCurve();
-    CHECK(scene().curve.row < 0 && t.lanes()[0].below == 0);
+    CHECK(scene().curve.row < 0 && t.lanes()[std::size_t(row)].below == 0);
     QTest::mouseClick(lanes, Qt::LeftButton, {}, onLane(3.4, 8));
     CHECK(w.commands().item("delete").enabled && t.key().clip == film);
     w.commands().trigger("delete");
@@ -2103,11 +2103,11 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     t.setView({0, 100});
     settle();
     const auto glide = [&](QPoint q) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(lanes, &e); settle(); };
-    const auto half = [&](double x) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[0].y + t.lanes()[0].h / 2); };
+    const auto half = [&](double x) { return QPoint(int(std::lround(t.shown().x(x))), 24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h / 2); };
     glide(half(1));
     CHECK(scene().plusRow < 0);
     glide(half(2));
-    CHECK(scene().plusRow == 0 && scene().plusHot);
+    CHECK(scene().plusRow == row && scene().plusHot);
     saveWhole(w, "переход_плюс");
     QTest::mouseClick(lanes, Qt::LeftButton, {}, half(2));
     settle();
