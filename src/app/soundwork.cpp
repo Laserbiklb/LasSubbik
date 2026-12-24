@@ -28,6 +28,7 @@ void MainWindow::makeSound() {
     };
     m_sound->onFit = [this](const std::vector<core::Id> &c) { fitClips(c); };
     m_sound->onMeasure = [this] { measureFilm(); };
+    m_sound->onOpenFx = [this](const core::Id &owner, int id) { openFx(owner, id); };
     pickMusic = [this] {
         QString folder = m_settings.value(QStringLiteral("musicFolder")).toString();
         if (folder.isEmpty() || !QDir(folder).exists()) folder = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
@@ -64,7 +65,15 @@ void MainWindow::makeSound() {
         m_pick = {core::SoundPick::Track, {}, id};
         showSound();
     };
-    m_timeline->onHeard = [this](const sound::Heard &h, double seconds, bool playing) { m_sound->heard(h, seconds, playing); };
+    // Остановили — это то же, что второе нажатие «Запомнить шум»
+    connect(m_player, &Player::stateChanged, this, [this] {
+        if (m_player->playing()) return;
+        for (const auto &[key, w] : std::map(m_fx)) if (w && w->learning()) learnNoise(key.first, key.second, false);
+    });
+    m_timeline->onHeard = [this](const sound::Heard &h, double seconds, bool playing) {
+        m_sound->heard(h, seconds, playing);
+        for (const sound::Squeeze &z : h.squeezes) if (FxWindow *w = fxWindow(z.owner, z.id)) w->squeeze(z.db);
+    };
     showSound();
 }
 
@@ -79,6 +88,7 @@ void MainWindow::showSound() {
     if (!core::hasSounds(p)) m_pick = {};
     if (m_measuredAt >= 0 && m_measuredAt != m_workspace->session().doc.state().id()) { m_measuredAt = -1; m_sound->setMeasured({}, -1, false); }    // звук мог измениться
     m_sound->show(p, m_pick);
+    showFx();
 }
 
 // «Громкость −14»: видимая часть каждого клипа, с его каналами, скоростью и эффектами

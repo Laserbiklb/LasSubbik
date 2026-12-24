@@ -421,6 +421,8 @@ qt_add_library(las_app STATIC
     src/app/loudfit.cpp src/app/loudfit.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/soundwork.cpp
+    src/app/fxwindow.cpp src/app/fxwindow.h
+    src/app/fxwork.cpp
     src/app/voiceover.cpp src/app/voiceover.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h

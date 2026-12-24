@@ -19,6 +19,10 @@ public:
 std::unique_ptr<Unit> makeUnit(core::SoundFx t);
 
 // Быстрое преобразование Фурье на 2048 точек; back — обратное, без деления на 2048
+// Для окон: что эквалайзер делает на этой частоте, дБ; во что компрессор превращает уровень x, без подъёма
+double equalizerDb(const core::SoundEffect &e, double hz);
+double compressedDb(const core::SoundEffect &e, double x);
+
 struct Complex { float re, im; };
 void fourier(Complex *x, bool back);
 inline constexpr int kFrame = 2048, kHop = 512;

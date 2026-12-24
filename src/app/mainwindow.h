@@ -7,6 +7,7 @@
 #include "historywindow.h"
 #include "layout.h"
 #include "fileimport.h"
+#include "fxwindow.h"
 #include "library.h"
 #include "lightcopies.h"
 #include "loudfit.h"
@@ -120,6 +121,7 @@ public:
     bool importing() const { return m_importing > 0; }
     LoudFit &loudFit() { return *m_fit; }
     SoundTab &sound() { return *m_sound; }
+    FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
     std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
@@ -225,6 +227,14 @@ private:
     void showSound();
     void fitClips(const std::vector<core::Id> &clips);
     void measureFilm();
+    // Окна эффектов: по одному на эффект
+    std::map<std::pair<core::Id, int>, QPointer<FxWindow>> m_fx;
+    void openFx(const core::Id &owner, int id);
+    void showFx();                            // проект изменился: новые числа, пропавшие эффекты закрываются
+    void learnNoise(const core::Id &owner, int id, bool on);
+    std::int64_t m_noiseFrom = -1;            // с какого места запоминается шум
+    int m_fxTurn = 0;
+    double m_fxTurned = 0;
     std::int64_t m_measuredAt = -1;           // при какой версии проекта меряли
     int m_importing = 0;
     QPointer<CollectWindow> m_collect;

@@ -71,6 +71,7 @@ public:
     std::function<bool()> refuse;
     std::function<void()> onMusic, onMeasure;
     std::function<void(const std::vector<core::Id> &clips)> onFit;                       // «Громкость −14»
+    std::function<void(const core::Id &owner, int id)> onOpenFx;                         // окно эффекта
     std::function<void(const core::Media &)> onStreams;        // узнать, что внутри файла
     std::function<void(const QString &title, const QString &text)> say;
 

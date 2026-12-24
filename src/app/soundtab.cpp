@@ -200,12 +200,15 @@ public:
         m_switch->setEnabled(!locked);
         m_switch->setGeometry(0, 6, 26, 16);
         m_gear = new Button(Button::Tool, {}, QStringLiteral("sliders"), this);
-        m_gear->setNotReady();
-        m_gear->setToolTip(tx("not.ready.named").arg(tx("fx.window")));
+        m_gear->setAccessibleName(tx("fx.window"));
+        m_gear->setToolTip(tx("fx.window"));
+        connect(m_gear, &QAbstractButton::clicked, this, [this] { if (onOpen) onOpen(); });
+        if (e.type == core::SoundFx::Plugin) { m_gear->setNotReady(); m_gear->setToolTip(tx("not.ready.named").arg(tx("fx.window"))); }
     }
     Switch *onOff() const { return m_switch; }
     std::function<void(const QPoint &)> onMenu;
     std::function<void(int by)> onMove;                        // на сколько строк
+    std::function<void()> onOpen;
 
 protected:
     void resizeEvent(QResizeEvent *) override { m_gear->setGeometry(width() - 24, 2, 24, 24); }
@@ -219,6 +222,7 @@ protected:
         if (e->button() == Qt::RightButton && onMenu && !m_locked) return onMenu(e->globalPosition().toPoint());
         m_from = e->button() == Qt::LeftButton && !m_locked ? e->globalPosition().toPoint().y() : -1;
     }
+    void mouseDoubleClickEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && m_gear->isEnabled() && onOpen) onOpen(); }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (m_from < 0) return;
         const int by = qRound((e->globalPosition().toPoint().y() - m_from) / 33.);
@@ -435,7 +439,8 @@ void SoundTab::improve(QBoxLayout *v) {
     g->setSpacing(6);
     const auto off = [](Button *b) { b->setNotReady(); return b; };
     auto *loud = flat(tx("sound.fit"), nullptr), *duck = flat(tx("sound.duck"), nullptr);
-    g->addWidget(off(flat(tx("sound.denoise"), nullptr)), 0, 0);
+    auto *noise = flat(tx("sound.denoise"), nullptr);
+    g->addWidget(noise, 0, 0);
     g->addWidget(off(flat(tx("sound.voiceless"), nullptr)), 0, 1);
     g->addWidget(loud, 1, 0);
     g->addWidget(duck, 1, 1);
@@ -451,9 +456,21 @@ void SoundTab::improve(QBoxLayout *v) {
         edit("step.duck", [&](core::Project &q) { core::duckUnderFirst(q, id); });
         if (onPick) onPick({core::SoundPick::Track, {}, id});
     });
-    m_fill.push_back([this, loud, clips, track] {
+    // Уже есть шумодав — открывается его окно
+    connect(noise, &QAbstractButton::clicked, this, [this] {
+        const bool whole = m_pick.what == core::SoundPick::Track;
+        const core::Id owner = whole ? m_pick.track : m_pick.clips.empty() ? core::Id{} : m_pick.clips.front();
+        int id = 0;
+        for (const core::SoundEffect &e : core::chainOf(m_project, owner)) if (e.type == core::SoundFx::Denoise) id = e.id;
+        const QString key = whole ? QStringLiteral("trackFx") : QStringLiteral("clipFx");
+        if (!id) edit("step.fx.add", [&](core::Project &p) { auto x = core::chainOf(p, owner); id = core::addSound(x, core::SoundFx::Denoise); p = core::withChain(std::move(p), owner, std::move(x)); });
+        openSection(key, true);
+        if (onOpenFx) onOpenFx(owner, id);
+    });
+    m_fill.push_back([this, loud, noise, clips, track] {
         const auto t = m_project.get<core::Track>(track());
         loud->setEnabled(t && !t->locked && !clips().empty());
+        noise->setEnabled(t && (!t->locked || m_pick.what == core::SoundPick::Track));
     });
 }
 
@@ -472,10 +489,13 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const QString &name, c
         const auto turn = [change, id] { change("step.fx.toggle", [&](core::SoundChain &x) { if (auto *s = core::soundOf(x, id)) s->on = !s->on; }); };
         connect(row->onOff(), &QAbstractButton::clicked, this, turn);
         row->onMove = [change, id, i, n = int(chain.size())](int by) { change("step.fx.order", [&](core::SoundChain &x) { core::moveSound(x, id, qBound(0, i + by, n - 1)); }); };
-        row->onMenu = [this, change, id, turn, on = e.on](const QPoint &at) {
+        const bool plugin = e.type == core::SoundFx::Plugin;
+        const auto open = [this, owner, id] { if (onOpenFx) onOpenFx(owner, id); };
+        row->onOpen = open;
+        row->onMenu = [this, change, id, turn, open, plugin, on = e.on](const QPoint &at) {
             QList<MenuItem> l;
             const auto item = [&](const char *text, std::function<void()> run) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!run) m.hint = tx("not.ready"); m.run = std::move(run); l << m; };
-            item("fx.open", {});
+            item("fx.open", plugin ? std::function<void()>() : open);
             item(on ? "fx.off" : "fx.on", turn);
             item("fx.copy", [change, id] { change("step.fx.add", [&](core::SoundChain &x) { core::copySound(x, id); }); });
             item("fx.drop", [change, id] { change("step.fx.drop", [&](core::SoundChain &x) { core::dropSound(x, id); }); });
@@ -490,9 +510,9 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const QString &name, c
     add->setIconSize(15);
     add->setPadding(0, 4);
     add->setEnabled(!locked);
-    connect(add, &QAbstractButton::clicked, this, [this, add, change] {
+    connect(add, &QAbstractButton::clicked, this, [this, add, change, owner] {
         QList<MenuItem> l;
-        for (int k = 0; k < int(core::SoundFx::Plugin); ++k) { MenuItem m; m.text = tx(effectName(core::SoundFx(k))); m.run = [change, k] { change("step.fx.add", [&](core::SoundChain &x) { core::addSound(x, core::SoundFx(k)); }); }; l << m; }
+        for (int k = 0; k < int(core::SoundFx::Plugin); ++k) { MenuItem m; m.text = tx(effectName(core::SoundFx(k))); m.run = [this, change, owner, k] { int id = 0; change("step.fx.add", [&](core::SoundChain &x) { id = core::addSound(x, core::SoundFx(k)); }); if (onOpenFx) onOpenFx(owner, id); }; l << m; }
         l << MenuItem::separator();
         MenuItem later;                                        // вместе с окнами эффектов
         later.text = tx("fx.plugins");

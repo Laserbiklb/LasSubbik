@@ -296,4 +296,26 @@ std::unique_ptr<Unit> makeUnit(core::SoundFx t) {
     return std::make_unique<Gain>();
 }
 
+double equalizerDb(const core::SoundEffect &e, double hz) {
+    Equalizer q;
+    q.set(e);
+    const double w = 2 * kPi * hz / kFs, c1 = std::cos(w), s1 = std::sin(w), c2 = std::cos(2 * w), s2 = std::sin(2 * w);
+    const auto db = [&](const Band &b) {
+        const double tr = b.b0 + b.b1 * c1 + b.b2 * c2, ti = b.b1 * s1 + b.b2 * s2, br = 1 + b.a1 * c1 + b.a2 * c2, bi = b.a1 * s1 + b.a2 * s2;
+        return 10 * std::log10(std::max((tr * tr + ti * ti) / (br * br + bi * bi), 1e-12));
+    };
+    double r = q.cutting ? db(q.cut) : 0;
+    const Band *all[]{&q.low, &q.mid1, &q.mid2, &q.high};
+    for (int i = 0; i < 4; ++i) if (q.use[i]) r += db(*all[i]);
+    return r;
+}
+
+double compressedDb(const core::SoundEffect &e, double x) {
+    using namespace core::fx;
+    const double t = e.v[Threshold], r = std::max(1., e.v[Ratio]), w = e.v[Knee], over = x - t;
+    if (2 * over < -w) return x;
+    if (w > 0 && std::abs(2 * over) <= w) return x - (1 - 1 / r) * (over + w / 2) * (over + w / 2) / (2 * w);
+    return t + over / r;
+}
+
 }  // namespace sound

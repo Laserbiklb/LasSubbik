@@ -1440,6 +1440,99 @@ static void soundTab(MainWindow &w) {
     settle();
 }
 
+// Окна эффектов: ползунки, график, наборы, шум; одно окно на эффект, закрывается вместе с ним
+static void effectWindows(MainWindow &w, Settings &s) {
+    SoundTab &a = w.sound();
+    const auto &doc = w.workspace().session().doc;
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto settle = [] { QTest::qWait(60); };
+    const std::size_t steps = doc.state().pos;
+    w.setTab(Tab::Sound);
+    core::Id track;
+    now().each<core::Clip>([&](const core::Clip &c) { if (now().get<core::Track>(c.track)->type == int(core::TrackType::Audio)) track = c.track; });
+    core::SoundChain chain;
+    for (int k = 0; k < int(core::SoundFx::Plugin); ++k) core::addSound(chain, core::SoundFx(k));
+    w.workspace().edit(core::withChain(now(), track, chain), "Эффекты");
+    a.onPick({core::SoundPick::Track, {}, track});
+    settle();
+    const auto effect = [&](int id) { core::SoundChain c = core::chainOf(now(), track); const auto *e = core::soundOf(c, id); return e ? *e : core::SoundEffect{}; };
+    const char *const names[] = {"окно_эквалайзер", "окно_компрессор", "окно_шумодав", "окно_шипящие", "окно_усиление", "окно_ограничитель"};
+    for (int k = 0; k < 6; ++k) {
+        a.onOpenFx(track, chain[std::size_t(k)].id);
+        FxWindow *f = w.fxWindow(track, chain[std::size_t(k)].id);
+        CHECK(f && f->isVisible() && !f->isModal() && f->body().width() == (k < 2 ? 620 : k == 2 ? 480 : 420));
+        if (!f) return;
+        settle();
+        save(*f, qPrintable(QString::fromUtf8(names[k])));
+        a.onOpenFx(track, chain[std::size_t(k)].id);
+        CHECK(w.fxWindow(track, chain[std::size_t(k)].id) == f);
+    }
+    // Эквалайзер: точку тянут, набор, возврат отменой
+    FxWindow *eq = w.fxWindow(track, chain[0].id);
+    CHECK(eq->bands()->current() == 3 && eq->field("Громкость") && eq->field("Ширина") && eq->setBox()->shown() == "Обычный");
+    QWidget *g = eq->graph();
+    const auto x = [&](double hz) { return int(std::lround(std::log10(hz / 20) / 3 * g->width())); };
+    const auto drag = [&](QPoint from, QPoint to) {
+        QTest::mousePress(g, Qt::LeftButton, {}, from);
+        for (const QPoint p : {(from + to) / 2, to}) { QMouseEvent e(QEvent::MouseMove, QPointF(p), g->mapToGlobal(QPointF(p)), Qt::NoButton, Qt::LeftButton, {}); QApplication::sendEvent(g, &e); }
+        QTest::mouseRelease(g, Qt::LeftButton, {}, to);
+        settle();
+    };
+    const auto before = doc.state().pos;
+    drag({x(500), g->height() / 2}, {x(1000), g->height() / 2 - 40});
+    CHECK(eq->bands()->current() == 2 && std::abs(effect(chain[0].id).v[core::fx::Mid1Hz] - 1000) < 30 && effect(chain[0].id).v[core::fx::Mid1Db] > 8 && title() == "Настройки эффекта" && doc.state().pos == before + 1);
+    CHECK(eq->setBox()->shown() == "Свои настройки");
+    save(*eq, "окно_эквалайзер_правка");
+    eq->bands()->setCurrent(0);
+    CHECK(!eq->field("Громкость") && !eq->field("Ширина") && eq->field("Частота"));
+    w.commands().trigger("undo");
+    settle();
+    CHECK(eq->effect().v == chain[0].v && eq->setBox()->shown() == "Обычный");
+    CHECK(eq->setBox()->items() == QStringList({"Обычный", "Голос", "Место голосу"}));
+    eq->setBox()->setCurrent(1);
+    settle();
+    CHECK(effect(chain[0].id).v[core::fx::CutOn] == 1 && effect(chain[0].id).v[core::fx::Mid2Db] == 3 && eq->setBox()->shown() == "Голос");
+    // Свой набор
+    FxWindow *gain = w.fxWindow(track, chain[4].id);
+    CHECK(gain->setBox()->items() == QStringList({"Обычный", "Музыка тише"}) && !gain->setsMenu()[1].enabled);
+    gain->field("Громкость")->setValue(4.5);
+    settle();
+    CHECK(effect(chain[4].id).v[0] == 4.5);
+    gain->setsMenu()[0].run();
+    settle();
+    CHECK(gain->nameDialog() && !gain->nameDialog()->okButton()->isEnabled());
+    if (NameDialog *n = gain->nameDialog()) { save(*n, "имя_набора"); n->field()->setText("Мой"); n->okButton()->click(); }
+    settle();
+    CHECK(gain->setBox()->shown() == "Мой" && gain->setsMenu()[1].enabled && fxsets::names(s, core::SoundFx::Gain) == QStringList{"Мой"});
+    gain->setsMenu()[1].run();
+    CHECK(gain->setBox()->shown() == "Свои настройки" && fxsets::names(s, core::SoundFx::Gain).isEmpty());
+    // Шумодав: на паузе — подсказка; пока играет — запоминается
+    FxWindow *noise = w.fxWindow(track, chain[2].id);
+    w.player().stop();
+    noise->learnButton()->click();
+    CHECK(!noise->learning() && toasts(w).contains("Включите воспроизведение на месте, где только шум"));
+    w.player().go(0, false);
+    w.player().toggle(false);
+    CHECK(until([&] { return w.player().playing() && w.player().place() > core::kFlicks / 10; }));
+    noise->learnButton()->click();
+    CHECK(noise->learning() && noise->learnButton()->text() == "Готово");
+    const std::int64_t began = w.player().place();
+    CHECK(until([&] { return w.player().place() - began > core::kFlicks * 7 / 10; }));
+    noise->learnButton()->click();
+    CHECK(until([&] { return effect(chain[2].id).noise != nullptr; }) && title() == "Запомнить шум");
+    w.player().stop();
+    settle();
+    save(*noise, "окно_шумодав_готов");
+    CHECK(noise->learnButton()->text() == "Запомнить заново");
+    // Выключатель; эффект убрали — окно закрылось
+    noise->onSwitch()->click();
+    settle();
+    CHECK(!effect(chain[2].id).on);
+    while (doc.state().pos > steps) w.commands().trigger("undo");
+    CHECK(until([&] { for (const auto &e : chain) if (w.fxWindow(track, e.id)) return false; return true; }));
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -2008,6 +2101,7 @@ int playerPart(int argc, char **argv) {
         dropping(w, s, dir);
         loudness(w, s);
         soundTab(w);
+        effectWindows(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

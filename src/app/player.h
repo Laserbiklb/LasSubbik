@@ -25,6 +25,7 @@ public:
     bool empty() const { return m_end <= 0; }
     bool playing() const { return m_playing; }
     std::int64_t cursor() const { return m_cursor; }   // красный курсор
+    std::int64_t stopped() const { return m_stoppedAt; }     // где звук остановился в прошлый раз, хотя курсор мог вернуться
     std::int64_t place() const;                        // что на экране: во время воспроизведения — бегущая линия
     std::int64_t end() const { return m_end; }
     core::Grid grid() const { return m_grid; }
@@ -129,5 +130,6 @@ private:
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
     bool m_mapDrag = false;
     QSet<QString> m_bad;
+    std::int64_t m_stoppedAt = 0;
     std::set<core::Id> m_missing;
 };

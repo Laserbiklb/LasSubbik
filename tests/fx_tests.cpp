@@ -65,6 +65,11 @@ static void equalizer() {
     e = fx(SoundFx::Equalizer, {{Mid2Db, -24}, {Mid2Hz, 16000}, {Mid2Wide, .1}});
     std::printf("  узкая полоса 16 кГц: %.2f дБ, рядом %.2f дБ\n", response(e, 16000), response(e, 8000));
     CHECK(close(response(e, 16000), -24, .1) && close(response(e, 8000), 0, .4));      // у глубокой полосы пологие края
+    // График в окне — то же, что слышно
+    e = fx(SoundFx::Equalizer, {{CutOn, 1}, {LowDb, 5}, {Mid1Db, -7}, {Mid2Db, 9}, {HighDb, 4}});
+    for (const double hz : {30., 80., 200., 500., 1500., 3000., 9000., 15000.}) CHECK(close(equalizerDb(e, hz), response(e, hz), .05));
+    CHECK(equalizerDb(fx(SoundFx::Equalizer), 1000) == 0);
+    { auto c = fx(SoundFx::Compressor, {{Threshold, -20}, {Ratio, 4}, {Knee, 6}}); CHECK(close(compressedDb(c, -40), -40, 1e-9) && close(compressedDb(c, 0), -15, 1e-9) && close(compressedDb(c, -20), -20 - .75 * 9 / 12, 1e-9) && close(compressedDb(c, -17), -19.25, 1e-9)); }
     // Все крайние значения — звук не разваливается
     for (const double edge : {0., 1.}) {
         e = fx(SoundFx::Equalizer);

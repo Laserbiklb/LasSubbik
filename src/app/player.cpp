@@ -206,6 +206,7 @@ void Player::start(std::int64_t from) {
 
 void Player::halt() {
     *m_busy = false;
+    if (m_playing) m_stoppedAt = m_transport->now();
     m_transport->stop();
     m_tick.stop();
     m_playing = false;
