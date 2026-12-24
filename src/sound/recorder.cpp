@@ -53,7 +53,7 @@ void Recorder::run() {
             m_noted = now;
             m_file.header();
             remember();
-            if (const auto s = fs::space(m_plan.file.parent_path(), ec); !ec && s.available < kSpace) end(End::Disk);
+            if (const auto s = fs::space(m_plan.file.parent_path(), ec); !ec && s.available < kSpace) { m_full = true; end(End::Disk); }
         }
     }
 }
@@ -61,11 +61,11 @@ void Recorder::run() {
 void Recorder::take(Chunk c) {
     if (!m_begun && !m_transport.output().settled()) { m_held.push_back(std::move(c)); return; }
     release();
-    if (!m_ended) lay(c);
+    if (!m_full) lay(c);
 }
 
 void Recorder::release() {
-    for (const Chunk &c : std::exchange(m_held, {})) if (!m_ended) lay(c);
+    for (const Chunk &c : std::exchange(m_held, {})) if (!m_full) lay(c);
 }
 
 bool Recorder::lay(const Chunk &c) {
@@ -83,7 +83,7 @@ bool Recorder::lay(const Chunk &c) {
     } else {
         if (c.missed > 0) {                        // потерянное — тишиной той же длины: дальше всё на своих местах
             const std::vector<float> zero(std::size_t(std::min<std::int64_t>(c.missed, rate * 60)) * std::size_t(channels));
-            if (m_file.add(zero.data(), std::int64_t(zero.size()) / channels) != core::Error::None) { end(End::Disk); return false; }
+            if (m_file.add(zero.data(), std::int64_t(zero.size()) / channels) != core::Error::None) { m_full = true; end(End::Disk); return false; }
         }
         if (place) { m_last = *place; m_between = m_file.frames(); }
     }
@@ -92,9 +92,9 @@ bool Recorder::lay(const Chunk &c) {
     float peak = m_peak;
     for (std::int64_t i = skip * channels; i < (skip + n) * channels; ++i) peak = std::max(peak, std::abs(c.s[std::size_t(i)]));
     m_peak = peak;
-    if (n > 0) if (const core::Error e = m_file.add(c.s.data() + skip * channels, n); e != core::Error::None) { end(End::Disk); return false; }
+    if (n > 0) if (const core::Error e = m_file.add(c.s.data() + skip * channels, n); e != core::Error::None) { m_full = true; end(End::Disk); return false; }
     m_frames = m_file.frames();
-    if (n >= room) { end(End::Reached); return false; }
+    if (n >= room) { m_full = true; end(End::Reached); return false; }
     return true;
 }
 

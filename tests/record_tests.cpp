@@ -210,6 +210,13 @@ static void losses() {
     CHECK(a.ended == int(Recorder::End::Lost));
     r = a.r->finish();
     CHECK(r && r->frames > 48000);
+    // Выдернули сразу, пока часы вывода ещё не успокоились: записанное остаётся
+    Stage_ e(0, 0);
+    CHECK(e.begin(dir / "сразу.wav", 0));
+    e.run(.19);
+    e.mic->lost(Input::Trouble::Lost);
+    r = e.r->finish();
+    CHECK(r && r->frames > 4800);
     Stage_ b(0, 0);
     CHECK(b.begin(dir / "вывод.wav", 0));
     b.run(1);

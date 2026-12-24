@@ -1597,6 +1597,7 @@ static void oneTime(MainWindow &w) {
 
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
+    w.player().go(0, false);                   // кадры готовятся вперёд от курсора
     using Stripe = engine::TimelineScene::Stripe;
     Player &p = w.player();
     core::Bank &bank = p.stage().baker()->bank();

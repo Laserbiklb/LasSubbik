@@ -72,6 +72,7 @@ private:
     std::atomic<std::int64_t> m_frames{0};
     std::atomic<float> m_peak{0};
     std::atomic<bool> m_ended{false};
+    bool m_full = false;                           // больше не пишем: место кончилось или дальше другой клип. Пропал микрофон — пришедшее раньше дописывается
     // Только для пишущего потока, потом — для finish
     std::vector<Chunk> m_held;                     // карта вывода ещё не отвечает ровно: место неизвестно
     bool m_begun = false;
