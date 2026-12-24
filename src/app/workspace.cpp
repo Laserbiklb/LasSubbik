@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "filetools.h"
 #include "identity.h"
 #include "log.h"
 #include "options.h"
@@ -245,6 +246,7 @@ void Workspace::openRead(std::shared_ptr<Opening> o) {
     background([o, data = m_data] {
         o->loaded = core::loadProject(o->file);
         if (o->loaded.error != Error::None) return;
+        core::relink(o->loaded.state, o->file.parent_path());      // папку с проектом могли перенести
         const core::fs::path before = core::fromUtf8(o->loaded.meta.path);
         std::error_code ec;
         core::Meta m;
@@ -297,7 +299,7 @@ void Workspace::openWork(std::shared_ptr<Opening> o) {
 void Workspace::openRestored(std::shared_ptr<Opening> o) {
     m_busy = true;
     o->useWork = true;
-    background([o, limit = m_session->doc.limit()] { o->recovered = core::recover(o->pending, limit); }, [this, o] {
+    background([o, limit = m_session->doc.limit()] { o->recovered = core::recover(o->pending, limit); if (o->recovered.error == Error::None) core::relink(o->recovered.state, o->file.parent_path()); }, [this, o] {
         m_busy = false;
         if (o->recovered.error != Error::None) return openFailed(o->path, o->recovered.error);
         openLock(o);

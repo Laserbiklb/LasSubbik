@@ -29,6 +29,7 @@ class DropCover : public QWidget {
 public:
     explicit DropCover(QWidget *owner);
     void showOver(const QRect &global, const QStringList &files);
+    void setZone(bool on) { if (on != isVisible()) setVisible(on); }    // над таймлайном зоны нет: там видно само место
     void moveNames(const QPoint &global);      // список имён едет у мыши
     void hideAll();
     const QString &text() const { return m_text; }

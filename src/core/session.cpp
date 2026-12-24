@@ -1,4 +1,5 @@
 #include "session.h"
+#include "filetools.h"
 
 namespace core {
 namespace {
@@ -154,7 +155,10 @@ void Session::save(const fs::path &file, std::function<void(Error)> done) {
     m_thread = std::thread([this, alive = std::weak_ptr(m_alive), turn = m_turn, now, m, target, same, lock, ticket, done, before = m_saved, markBefore = m_meta.mark, from = m_file, oldId = m_meta.project] {
         m_journal.wait(ticket);
         fs::path left;                             // откуда переехали
-        Error e = same ? updateProject(target, before, markBefore, now, m) : writeProject(target, now, m);
+        // В файл ложится и путь от папки проекта: перенесли её целиком — ролики найдутся
+        State put = now;
+        put.project = withRelative(now.project, target.parent_path());
+        Error e = same ? updateProject(target, before, markBefore, put, m) : writeProject(target, put, m);
         if (e == Error::None && !same) {
             // Тяжёлое едет следом: у нового проекта переезжает, у «Сохранить как» копируется
             const fs::path old = from.empty() ? m_data / oldId.text() : findDataFolder(from, oldId);
@@ -164,7 +168,7 @@ void Session::save(const fs::path &file, std::function<void(Error)> done) {
             if (any) e = moveData(old, dataFolderFor(target), m.project);
             if (any && e == Error::None && from.empty()) left = old;
         }
-        m_post([this, alive, turn, e, left, now, m, target, lock, same, done] {
+        m_post([this, alive, turn, e, left, now, put, m, target, lock, same, done] {
             if (!alive.lock()) return;
             if (turn != m_turn) { if (done) done(e); if (!left.empty()) dropOld(left); return; }  // проект уже закрыт
             if (m_thread.joinable()) m_thread.join();
@@ -179,7 +183,7 @@ void Session::save(const fs::path &file, std::function<void(Error)> done) {
                 }
                 m_file = target;
                 m_meta = m;
-                m_saved = now;
+                m_saved = put;
                 m_savedId = now.id();
                 m_journal.saved(m_file, m_meta, now);
             } else

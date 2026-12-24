@@ -98,6 +98,15 @@ static bool sameState(const State &a, const State &b) {
     return true;
 }
 
+// То же, но без пути от папки проекта: его дописывает само сохранение (проверяется в files_tests)
+static State noRelative(State s) {
+    Project p = s.project;
+    s.project.each<Media>([&](const Media &m) { if (!m.relative.empty()) { Media n = m; n.relative.clear(); p.put(n); } });
+    s.project = p;
+    return s;
+}
+static bool sameSaved(const State &a, const State &b) { return sameState(noRelative(a), noRelative(b)); }
+
 static void json() {
     Json j;
     for (const char *s : {"", "{", "[1,", "{\"a\"}", "tru", "\"\\u12\"", "\"\\ud800\"", "1 2", "[1]]", "-", "{\"a\":1,}"}) CHECK(!Json::parse(s, j));
@@ -308,20 +317,20 @@ static void session() {
         const State was = loadProject(f).state;
         CHECK(save(l, s, dir / "copy.lsub") == Error::None && s.id() != id && !s.dirty() && s.drain(5000) && !fs::exists(Journal::nearPath(f)));
         CHECK(sameState(loadProject(f).state, was) && fs::exists(dir / fromUtf8("copy — данные") / "voice" / "a.wav") && fs::exists(dataFolderFor(f) / "voice" / "a.wav"));
-        CHECK(sameState(loadProject(dir / "copy.lsub").state, s.doc.state()));
+        CHECK(sameSaved(loadProject(dir / "copy.lsub").state, s.doc.state()));
         // Правки во время записи: сохранилось то, что было при нажатии, остальное — несохранённое
         for (int i = 0; i < 20; ++i) {
             int done = 0;
             for (int k = 0; k < 5; ++k) action(s.doc, r);
             const State at = s.doc.state();
-            s.save({}, [&](Error e) { CHECK(e == Error::None); if (++done == 1) CHECK(sameState(loadProject(dir / "copy.lsub").state, at)); });
+            s.save({}, [&](Error e) { CHECK(e == Error::None); if (++done == 1) CHECK(sameSaved(loadProject(dir / "copy.lsub").state, at)); });
             for (int k = 0; k < 5; ++k) action(s.doc, r);
             if (i % 3 == 0) s.save({}, [&](Error e) { CHECK(e == Error::None); ++done; }); else ++done;
             for (int k = 0; k < 3; ++k) action(s.doc, r);
             CHECK(l.until([&] { return done == 2 && !s.saving(); }) && s.drain(5000));
             Pending p2;
             const bool have = findPendingFor(data, dir / "copy.lsub", p2);
-            if (have) CHECK(sameState(recover(p2, 1000).state, s.doc.state()));
+            if (have) CHECK(sameSaved(recover(p2, 1000).state, s.doc.state()));
             else CHECK(!s.dirty());
         }
         s.close();
@@ -483,9 +492,9 @@ static void killOne(const fs::path &self, unsigned seed) {
     // То же самое без сбоя: совпасть должно с состоянием не раньше последнего подтверждённого действия
     Document d;
     Rng r(seed);
-    bool found = confirmed == 0 && sameState(d.state(), got);
+    bool found = confirmed == 0 && sameSaved(d.state(), got);
     int i = 1;
-    for (; i <= confirmed + 400 && !found; ++i) { action(d, r); if (i >= confirmed && d.state().id() == got.id() && sameState(d.state(), got)) found = true; }
+    for (; i <= confirmed + 400 && !found; ++i) { action(d, r); if (i >= confirmed && d.state().id() == got.id() && sameSaved(d.state(), got)) found = true; }
     if (!found) std::printf("  сбой %u: подтверждено %d, журналов %zu, файл %d\n", seed, confirmed, list.size(), int(fs::exists(f)));
     CHECK(found);
 }

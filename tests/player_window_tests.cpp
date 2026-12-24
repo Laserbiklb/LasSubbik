@@ -1079,6 +1079,60 @@ static void manage(MainWindow &w, Settings &s) {
     QTest::qWait(260);
 }
 
+// Файлы держат над дорожками: видно, куда встанут; отпустили — там и стоят
+static void dropping(MainWindow &w, Settings &s, const QString &dir) {
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto second = [](double x) { return std::int64_t(std::llround(x * double(core::kFlicks))); };
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto scene = [&] { return std::get<engine::TimelineScene>(v->scene()); };
+    const auto y = [&](int row) { return 24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h / 2; };
+    const auto place = [&](QPoint p) { return QPointF(w.mapFromGlobal(v->mapToGlobal(p))); };
+    const auto bars = [&] { std::size_t n = 0; for (const auto &r : scene().rows->rows) n += r->bars.size(); return n; };
+    s.set("magnet", true);
+    t.setView({0, 100});
+    CHECK(t.rows().rows.size() == 4 && now().table(core::Kind::Clip).size() == 2);
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(dir + "/видео.mp4")});
+    const auto enter = [&](QPoint p) { QDragEnterEvent e(place(p), Qt::CopyAction, &mime, Qt::LeftButton, {}); QApplication::sendEvent(&w, &e); };
+    const auto over = [&](QPoint p) { QDragMoveEvent e(place(p), Qt::CopyAction, &mime, Qt::LeftButton, {}); QApplication::sendEvent(&w, &e); };
+    // Верхняя видеодорожка, 6-я секунда: зоны поверх просмотра нет, имена есть, клип показан
+    enter({600, y(0)});
+    CHECK(!w.dropCover()->isVisible() && w.dropCover()->names()->isVisible());
+    CHECK(until([&] { return bars() == 4; }) && scene().rows->rows[0]->bars.size() == 1 && now().table(core::Kind::Clip).size() == 2);
+    saveWhole(w, "бросок_над_дорожкой");
+    over({405, y(0)});                         // магнит: конец первого ролика
+    CHECK(scene().caught >= 0 && std::abs(scene().caught - 4) < 1e-6);
+    over({200, 10});                           // линейка — не дорожка
+    CHECK(w.dropCover()->isVisible() && bars() == 2 && scene().caught < 0);
+    over({405, y(0)});
+    QDragLeaveEvent out;
+    QApplication::sendEvent(&w, &out);
+    CHECK(!w.dropCover()->isVisible() && !w.dropCover()->names()->isVisible() && bars() == 2 && scene().caught < 0);
+    // Отпустили: одна правка, ролик на дорожке под мышью, звук — в то же время
+    enter({405, y(0)});
+    QDropEvent drop(place({405, y(0)}), Qt::CopyAction, &mime, Qt::LeftButton, {});
+    QApplication::sendEvent(&w, &drop);
+    CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 4; }));
+    int right = 0;
+    now().each<core::Clip>([&](const core::Clip &c) { right += c.start == second(4) && (c.track == t.rows().rows[0]->track->id || now().get<core::Track>(c.track)->type == int(core::TrackType::Audio)); });
+    CHECK(right == 2 && t.rows().rows.size() == 4);
+    w.commands().trigger("undo");
+    // Картинке своей дорожки нет: пока держат — только линия новой, потом дорожка; картинка выделена
+    mime.setUrls({QUrl::fromLocalFile(dir + "/картинка.png")});
+    enter({100, y(1)});
+    CHECK(until([&] { return scene().insert >= 0; }) && scene().rows->rows.size() == 4);
+    QDropEvent second_(place({100, y(1)}), Qt::CopyAction, &mime, Qt::LeftButton, {});
+    QApplication::sendEvent(&w, &second_);
+    CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 3; }) && t.rows().rows.size() == 5 && t.picked().size() == 1);
+    if (t.picked().size() == 1) CHECK(core::pieceOf(now(), *t.picked().begin())->start == second(1));
+    w.commands().trigger("undo");
+    CHECK(t.rows().rows.size() == 4 && now().table(core::Kind::Clip).size() == 2);
+    s.remove("magnet");
+    t.fitAll();
+    QTest::qWait(260);
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -1557,6 +1611,7 @@ int playerPart(int argc, char **argv) {
         arranging(w, s);
         montage(w, s);
         manage(w, s);
+        dropping(w, s, dir);
         storing(w, dir);
         light(w);
         plugins(w, dir);

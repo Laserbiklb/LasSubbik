@@ -112,7 +112,8 @@ public:
     PanelWindow *panelWindow(Panel p) const { return m_panel[int(p)].window; }
     EngineView *preview() const { return m_preview; }
     Player &player() { return *m_player; }
-    void importFiles(const QStringList &files);  // читает в стороне, потом ставит на таймлайн одним шагом
+    // Читает в стороне, потом ставит на таймлайн одним шагом; at — бросили на дорожки
+    void importFiles(const QStringList &files, std::optional<core::DropAt> at = {});
     bool importing() const { return m_importing > 0; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
@@ -201,6 +202,11 @@ private:
     Player *m_player = nullptr;
     DropCover *m_drop = nullptr;
     int m_importing = 0;
+    struct Reading;                           // файлы читаются, пока их ещё держат: отпустили — они уже готовы
+    std::shared_ptr<Reading> read(const QStringList &files);
+    std::shared_ptr<Reading> m_reading;
+    void dragOver(const QPoint &global);
+    QPoint m_dragAt;                          // где файлы держат сейчас
     std::int64_t m_placeBack = -1;            // где остановились в прошлый раз
     core::Project ownRecordings(core::Project part);
     void clearBuffer();

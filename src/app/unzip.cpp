@@ -7,15 +7,15 @@
 using core::Error;
 
 namespace {
-std::uint32_t le(const char *p, int n) { std::uint32_t v = 0; for (int i = 0; i < n; ++i) v |= std::uint32_t(static_cast<unsigned char>(p[i])) << (8 * i); return v; }
-struct Entry { std::uint32_t method, crc, packed, size, at; core::fs::path to; };
+std::uint64_t le(const char *p, int n) { std::uint64_t v = 0; for (int i = 0; i < n; ++i) v |= std::uint64_t(static_cast<unsigned char>(p[i])) << (8 * i); return v; }
+struct Entry { std::uint64_t method, crc, packed, size, at; core::fs::path to; };
 
 Error extract(std::ifstream &f, const Entry &e, std::stop_token stop, const std::function<void(std::uint64_t)> &step) {
     char h[30];
     f.clear();
-    f.seekg(e.at);
+    f.seekg(std::streamoff(e.at));
     if (!f.read(h, 30) || le(h, 4) != 0x04034b50) return Error::Broken;
-    f.seekg(std::streamoff(e.at) + 30 + le(h + 26, 2) + le(h + 28, 2));
+    f.seekg(std::streamoff(e.at + 30 + le(h + 26, 2) + le(h + 28, 2)));
     core::fs::path temp = e.to;
     temp += ".tmp";
     std::error_code ec;
@@ -76,23 +76,43 @@ Error unzip(const core::fs::path &zip, const std::function<core::fs::path(const 
     std::int64_t end = -1;
     for (std::int64_t i = tail - 22; i >= 0; --i) if (le(&t[std::size_t(i)], 4) == 0x06054b50) { end = i; break; }
     if (!f || end < 0) return Error::Broken;
-    const std::uint32_t count = le(&t[std::size_t(end) + 10], 2), length = le(&t[std::size_t(end) + 12], 4), start = le(&t[std::size_t(end) + 16], 4);
-    if (std::int64_t(start) + length > size) return Error::Broken;
-    std::vector<char> d(length);
-    f.seekg(start);
-    if (length && !f.read(d.data(), length)) return Error::Broken;
+    std::uint64_t count = le(&t[std::size_t(end) + 10], 2), length = le(&t[std::size_t(end) + 12], 4), start = le(&t[std::size_t(end) + 16], 4);
+    if (end >= 20 && le(&t[std::size_t(end) - 20], 4) == 0x07064b50) {     // ZIP64: настоящие числа — в отдельной записи
+        const std::uint64_t at = le(&t[std::size_t(end) - 12], 8);
+        char h[56];
+        if (at > std::uint64_t(size) || std::uint64_t(size) - at < 56) return Error::Broken;
+        f.seekg(std::streamoff(at));
+        if (!f.read(h, 56) || le(h, 4) != 0x06064b50) return Error::Broken;
+        count = le(h + 32, 8);
+        length = le(h + 40, 8);
+        start = le(h + 48, 8);
+    }
+    if (start > std::uint64_t(size) || length > std::uint64_t(size) - start || length > (1u << 30)) return Error::Broken;
+    std::vector<char> d(static_cast<std::size_t>(length));
+    f.seekg(std::streamoff(start));
+    if (length && !f.read(d.data(), std::streamsize(length))) return Error::Broken;
     std::vector<Entry> all;
     std::uint64_t total = 0, done = 0;
-    for (std::size_t at = 0, i = 0; i < count; ++i) {
+    std::size_t at = 0;
+    for (std::uint64_t i = 0; i < count; ++i) {
         if (at + 46 > d.size() || le(&d[at], 4) != 0x02014b50) return Error::Broken;
-        const std::size_t n = le(&d[at + 28], 2), more = le(&d[at + 30], 2) + le(&d[at + 32], 2);
-        if (at + 46 + n > d.size()) return Error::Broken;
+        const std::size_t n = std::size_t(le(&d[at + 28], 2)), extra = std::size_t(le(&d[at + 30], 2)), more = extra + std::size_t(le(&d[at + 32], 2));
+        if (at + 46 + n + extra > d.size()) return Error::Broken;
         const std::string name(&d[at] + 46, n);
-        const std::uint32_t method = le(&d[at + 10], 2);
+        const std::uint64_t method = le(&d[at + 10], 2);
         const core::fs::path to = name.ends_with('/') ? core::fs::path() : where(name);
         if (!to.empty()) {
             if (method != 0 && method != 8) return Error::Broken;
-            all.push_back({method, le(&d[at + 16], 4), le(&d[at + 20], 4), le(&d[at + 24], 4), le(&d[at + 42], 4), to});
+            Entry e{method, le(&d[at + 16], 4), le(&d[at + 20], 4), le(&d[at + 24], 4), le(&d[at + 42], 4), to};
+            for (std::size_t x = at + 46 + n, bound = x + extra; x + 4 <= bound;) {      // не поместилось в 4 байта — по порядку здесь
+                const std::size_t id = std::size_t(le(&d[x], 2)), last = x + 4 + std::size_t(le(&d[x + 2], 2));
+                if (last > bound) break;
+                if (std::size_t q = x + 4; id == 1)
+                    for (std::uint64_t *v : {&e.size, &e.packed, &e.at}) if (*v == 0xffffffff) { if (q + 8 > last) return Error::Broken; *v = le(&d[q], 8); q += 8; }
+                x = last;
+            }
+            if (e.at > std::uint64_t(size) || e.packed > std::uint64_t(size) - e.at) return Error::Broken;
+            all.push_back(std::move(e));
             total += all.back().packed;
         }
         at += 46 + n + more;

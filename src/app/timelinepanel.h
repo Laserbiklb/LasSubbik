@@ -1,6 +1,7 @@
 #pragma once
 // Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка и масштаб.
 #include "options.h"
+#include "sequence.h"
 #include "timeline.h"
 #include "montage.h"
 #include "tracktools.h"
@@ -133,6 +134,10 @@ public:
     std::function<void(const QString &title, const QString &text)> say;   // плашка
     std::function<QString(const char *command)> keyOf;                 // клавиша команды для меню
     bool cancel();                             // Esc: начатое мышью отменить; ложь — нечего
+    // Файлы держат над дорожками: место с магнитом и как они встанут. files пуст — ещё читаются, видна только линия.
+    // Пусто — мышь не над дорожками или таймлайн пуст: файлы встанут как обычно
+    std::optional<core::DropAt> dropOver(const QPoint &global, const std::vector<core::NewFile> &files);
+    void dropLeave();
     std::function<Qt::KeyboardModifiers()> heldKeys = [] { return QGuiApplication::queryKeyboardModifiers(); };     // автотест подменяет
     std::function<bool()> refuse;              // правда — править нельзя: идёт запись
     std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;   // отпустили — один шаг отмены
@@ -225,6 +230,7 @@ private:
     std::unique_ptr<core::Trim> m_trim;
     std::unique_ptr<core::Ripple> m_ripple;    // край тянут с Shift
     core::Id m_marker;
+    bool m_dropping = false;                   // над дорожками держат файлы
     double m_rangeFrom = -1, m_rangeTo = -1;
     Tool m_tool = Tool::Cursor;
     double m_cut = -1;                         // где пройдёт разрез, секунда

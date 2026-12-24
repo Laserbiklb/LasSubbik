@@ -320,6 +320,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     m_project = p;
     m_id = id;
     // Правка пришла со стороны, например отмена, — начатое мышью больше не к месту
+    dropLeave();
     if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_ripple.reset(); m_live = {}; m_frame = {}; }
     if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_grab = Grab::None; m_edge.stop(); }
     // В пустой проект добавили ролик — он виден целиком; дальше масштаб выбирает человек
@@ -755,6 +756,46 @@ bool TimelinePanel::cancel() {
     restore();
     if (!frame) m_player->showLive(m_project, m_player->cursor());
     return true;
+}
+
+std::optional<core::DropAt> TimelinePanel::dropOver(const QPoint &global, const std::vector<core::NewFile> &files) {
+    const QPoint p = m_view->mapFromGlobal(global);
+    if (!m_player || end() <= 0 || m_grab != Grab::None || !isVisible() || !m_view->rect().contains(p) || p.y() < kRuler) { dropLeave(); return {}; }
+    m_dropping = true;
+    m_cut = -1;
+    core::DropAt r{cutPlace(p.x()), {}};
+    if (const int row = core::laneAt(m_lanes, p.y() - kRuler + m_scroll); row >= 0) r.track = m_rows->rows[std::size_t(row)]->track->id;
+    m_live = {};
+    if (files.empty()) { m_caught = double(r.at) / double(core::kFlicks); push(); return r; }
+    core::Added a = core::addFilesAt(m_project, files, r);
+    // Новая дорожка пока только показана линией: иначе строки прыгали бы под мышью
+    const core::Rows all = core::rowsOf(a.project);
+    std::set<core::Id> fresh;
+    int line = 0, insert = -1;
+    for (const auto &row : all.rows) {
+        if (m_project.get<core::Track>(row->track->id)) { ++line; continue; }
+        fresh.insert(row->track->id);
+        if (insert < 0) insert = line;
+    }
+    core::Project shown = a.project;
+    if (!fresh.empty()) {
+        a.project.each<core::Clip>([&](const core::Clip &c) { if (fresh.contains(c.track)) shown.erase<core::Clip>(c.id); });
+        for (const core::Id &t : fresh) shown.erase<core::Track>(t);
+    }
+    m_live.rows = std::make_shared<const core::Rows>(core::rowsOf(shown, m_project, *m_rows));
+    m_live.picked = core::together(shown, core::prune(shown, {a.clips.begin(), a.clips.end()}));
+    m_live.caught = m_caught;
+    if (insert >= 0) m_live.insert = insert < int(m_lanes.size()) ? m_lanes[std::size_t(insert)].y : core::lanesHeight(m_lanes);
+    push();
+    return r;
+}
+
+void TimelinePanel::dropLeave() {
+    if (!m_dropping) return;
+    m_dropping = false;
+    m_live = {};
+    m_caught = -1;
+    push();
 }
 
 // ---------------------------------------------------------------- действия

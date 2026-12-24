@@ -1,10 +1,14 @@
 // Файлы: бросок на место таймлайна, папка кадров, переехавшие файлы, архив «Собрать проект».
 #include "arrange.h"
 #include "filetools.h"
+#include "session.h"
 #include "tracktools.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -92,6 +96,50 @@ static void moved() {
     CHECK(relink(u, at_("рядом")) == 1 && missingFiles(u.project).empty());
 }
 
+// Сохранили, перенесли папку, открыли: ролик находится, отмена и пометка «сохранено» на месте
+static void session() {
+    std::mutex lock;
+    std::deque<std::function<void()>> queue;
+    const auto post = [&](std::function<void()> f) { std::lock_guard l(lock); queue.push_back(std::move(f)); };
+    const auto save = [&](Session &s, const fs::path &to) {
+        bool done = false;
+        Error r = Error::Io;
+        s.save(to, [&](Error e) { r = e; done = true; });
+        for (int i = 0; i < 2000 && !done; ++i) {
+            std::function<void()> f;
+            { std::lock_guard l(lock); if (!queue.empty()) { f = std::move(queue.front()); queue.pop_front(); } }
+            if (f) f(); else std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return r;
+    };
+    const fs::path was = at_("дом"), now = at_("дача"), file = was / fromUtf8("фильм.lsub");
+    write(was / fromUtf8("видео/а.mp4"), "кино кино кино");
+    {
+        Session s(dir / "data", "2.0.0", 1000, post);
+        Project p = s.doc.project();
+        p.put(media(1, was / fromUtf8("видео/а.mp4")));
+        s.doc.commit(p, "Добавление", 1);
+        CHECK(save(s, file) == Error::None && !s.dirty());
+        Marker m;
+        m.id = {5, 5};
+        p.put(m);
+        s.doc.commit(p, "Маркер", 2);
+        CHECK(save(s, {}) == Error::None && !s.dirty());          // второй раз пишется только разница
+        CHECK(s.doc.project().get<Media>({1, 1})->path == toUtf8(was / fromUtf8("видео/а.mp4")));
+        s.close();
+    }
+    fs::rename(was, now);
+    Loaded l = loadProject(now / fromUtf8("фильм.lsub"));
+    CHECK(l.error == Error::None && !l.state.project.get<Media>({1, 1})->relative.empty() && missingFiles(l.state.project).size() == 1);
+    CHECK(relink(l.state, now) == 1 && missingFiles(l.state.project).empty());
+    Session s(dir / "data", "2.0.0", 1000, post);
+    std::string owner;
+    CHECK(s.open(now / fromUtf8("фильм.lsub"), std::move(l), false, owner) == Error::None && !s.dirty());
+    CHECK(s.doc.undo() && s.doc.undo() && !s.doc.project().get<Media>({1, 1}) && s.doc.redo() && s.doc.project().get<Media>({1, 1})->path == toUtf8((now / fromUtf8("видео/а.mp4")).lexically_normal()));
+    CHECK(save(s, {}) == Error::None && loadProject(now / fromUtf8("фильм.lsub")).error == Error::None);
+    s.close();
+}
+
 // Разбор архива по описанию формата: независимо от того, кто его писал
 static std::map<std::string, std::string> unpack(const fs::path &p) {
     std::ifstream f(p, std::ios::binary);
@@ -157,7 +205,7 @@ int main(int argc, char **argv) {
 #endif
     dir = fs::temp_directory_path() / ("lassubbik-files-" + std::to_string(Id::make().a % 1000000));
     fs::create_directories(dir);
-    dropping(); runs(); moved(); packing(argc > 1 ? fs::path(argv[1]) : fs::path());
+    dropping(); runs(); moved(); session(); packing(argc > 1 ? fs::path(argv[1]) : fs::path());
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Файлы: проверок %d, не прошло %d\n", total, failed);

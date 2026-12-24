@@ -440,6 +440,13 @@ set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_pre
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
 qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp src/app/app.manifest)
+# Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
+add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
+target_include_directories(unzip_tests PRIVATE src/app)
+target_include_directories(unzip_tests SYSTEM PRIVATE third_party/crashpad)
+target_link_libraries(unzip_tests PRIVATE las_core crashpad_zlib)
+las_options(unzip_tests)
+add_test(NAME unzip COMMAND unzip_tests)
 target_link_libraries(window_tests PRIVATE las_app Qt6::Test dbghelp ws2_32 d3d11 dxgi)
 target_compile_definitions(window_tests PRIVATE LAS_SOURCE="${CMAKE_SOURCE_DIR}" LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(window_tests)

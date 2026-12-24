@@ -1474,7 +1474,29 @@ QStringList droppedFiles(const QMimeData *m) {
 }
 }  // namespace
 
-void MainWindow::importFiles(const QStringList &files) {
+struct MainWindow::Reading {
+    QStringList files;
+    std::promise<std::vector<fileimport::Probed>> made;
+    std::shared_future<std::vector<fileimport::Probed>> all = made.get_future().share();
+    std::vector<core::NewFile> good;          // прочитано: чем станут на таймлайне
+};
+
+std::shared_ptr<MainWindow::Reading> MainWindow::read(const QStringList &files) {
+    auto r = std::make_shared<Reading>();
+    for (const QString &f : files) if (const auto k = fileimport::kindOf(f); k != fileimport::Kind::Subs && k != fileimport::Kind::Project) r->files << f;
+    if (r->files.isEmpty()) return {};
+    report::background(this, [r] {
+        std::vector<fileimport::Probed> all;
+        for (const QString &f : r->files) all.push_back(fileimport::probe(f));
+        r->made.set_value(std::move(all));
+    }, [this, r] {
+        for (const auto &p : r->all.get()) if (p.fail == media::Fail::None) r->good.push_back(p.file);
+        if (m_reading == r) dragOver(m_dragAt);            // мышь может стоять на месте
+    });
+    return r;
+}
+
+void MainWindow::importFiles(const QStringList &files, std::optional<core::DropAt> at) {
     if (m_voice->refuse()) return;
     using fileimport::Kind;
     QStringList list;
@@ -1488,7 +1510,9 @@ void MainWindow::importFiles(const QStringList &files) {
     if (list.isEmpty()) return;
     ++m_importing;
     auto got = std::make_shared<std::vector<fileimport::Probed>>();
-    report::background(this, [got, list] { for (const QString &f : list) got->push_back(fileimport::probe(f)); }, [this, got, id = m_workspace->session().id()] {
+    auto reading = std::exchange(m_reading, {});
+    if (!reading || reading->files != list) reading = read(list);
+    report::background(this, [got, reading] { *got = reading->all.get(); }, [this, got, at, id = m_workspace->session().id()] {
         --m_importing;
         if (m_workspace->session().id() != id) return;           // пока читали, открыли другой проект
         std::vector<core::NewFile> good;
@@ -1496,8 +1520,12 @@ void MainWindow::importFiles(const QStringList &files) {
         for (const auto &p : *got) if (p.fail == media::Fail::None) good.push_back(p.file); else bad.push_back(&p);
         if (!good.empty()) {
             const bool first = m_player->empty();
-            m_voice->later([this, good, first] {
-                m_workspace->edit(core::addFiles(m_workspace->project(), good, m_player->cursor()).project, tx("step.add"));
+            m_voice->later([this, good, first, at] {
+                const core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at) : core::addFiles(m_workspace->project(), good, m_player->cursor());
+                m_workspace->edit(a.project, tx("step.add"));
+                core::Picked pictures;                     // картинка после импорта выделена
+                for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
+                if (!pictures.empty()) m_timeline->setPicked(pictures);
                 if (first) setTab(Tab::Subs);
             });
         }
@@ -1517,21 +1545,31 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
     if (!droppedProject(e->mimeData()).isEmpty() || fileimport::dropText(files).isEmpty()) return;
     QWidget *over = m_preview->isVisible() ? static_cast<QWidget *>(m_preview) : m_timeline->isVisible() ? static_cast<QWidget *>(m_timeline) : this;
     m_drop->showOver({over->mapToGlobal(QPoint()), over->size()}, files);
-    m_drop->moveNames(QCursor::pos());
+    m_reading = read(files);
+    dragOver(mapToGlobal(e->position()).toPoint());
+}
+void MainWindow::dragOver(const QPoint &global) {
+    m_dragAt = global;
+    if (!m_drop->names()->isVisible() && !m_drop->isVisible()) return;
+    const bool lanes = m_reading && m_timeline->dropOver(global, m_reading->good).has_value();
+    m_drop->setZone(!lanes);
+    m_drop->moveNames(global);
 }
 void MainWindow::dragMoveEvent(QDragMoveEvent *e) {
     e->acceptProposedAction();
-    if (m_drop->isVisible()) m_drop->moveNames(QCursor::pos());
+    dragOver(mapToGlobal(e->position()).toPoint());
 }
-void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); m_drop->hideAll(); }
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); m_drop->hideAll(); m_timeline->dropLeave(); m_reading.reset(); }
 void MainWindow::dropEvent(QDropEvent *e) {
     m_start->setDropHot(false);
+    const auto at = m_reading && m_drop->names()->isVisible() ? m_timeline->dropOver(mapToGlobal(e->position()).toPoint(), {}) : std::nullopt;
+    m_timeline->dropLeave();
     m_drop->hideAll();
     const QStringList files = droppedFiles(e->mimeData());
     if (files.isEmpty()) return;
     e->acceptProposedAction();
     // Проводник ждёт, пока мы не ответим, — открываем после
-    QTimer::singleShot(0, this, [this, files] { importFiles(files); });
+    QTimer::singleShot(0, this, [this, files, at] { importFiles(files, at); });
 }
 
 void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }, Leaving::Quit); }
