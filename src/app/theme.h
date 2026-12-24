@@ -6,6 +6,8 @@
 #include <QPixmap>
 #include <QProxyStyle>
 #include <QString>
+#include <cstddef>
+#include <vector>
 
 // Надпись по имени из файла перевода res/i18n/lassubbik_ru.ts
 inline QString tx(const char *id) { return qtTrId(id); }
@@ -22,7 +24,7 @@ inline constexpr QRgb kError = 0xfff2555a, kSegment = 0xff434343, kPopupLine = 0
 inline constexpr qreal kDisabled = .4;
 
 void loadFonts();
-QByteArray fontFile();  // Inter Regular для надписей движка
+std::vector<std::vector<std::byte>> fontFiles();  // Inter для надписей движка: обычный и полужирный
 QFont inter(qreal px = 13, int weight = 400);
 
 // Значок рисуется контуром цвета color; готовая картинка запоминается

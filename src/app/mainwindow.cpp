@@ -269,9 +269,8 @@ MainWindow::~MainWindow() {
 void MainWindow::makePlayer() {
     m_player = new Player(m_preview, m_settings, this);
     ToolStrip *strip = m_timeline->strip();
-    strip->setPlayer(*m_player, m_settings);
+    m_timeline->setPlayer(*m_player, m_settings);
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
-    connect(m_player, &Player::moved, this, [this] { m_timeline->setCursor(double(m_player->cursor()) / double(core::kFlicks)); });
     connect(m_player, &Player::storedChanged, this, [this] {
         std::vector<engine::TimelineScene::Stripe> s;
         for (const player::Span &x : m_player->stored()) s.push_back({double(x.from) / double(core::kFlicks), double(x.to) / double(core::kFlicks), x.ready});
@@ -280,6 +279,7 @@ void MainWindow::makePlayer() {
     connect(m_player, &Player::badFile, this, [this](const QString &path, bool missing) {
         const QString name = QFileInfo(path).fileName();
         core::warn("media.bad", {{"missing", int(missing)}});
+        if (missing) m_timeline->setLost(m_player->missing());
         m_messages->show(core::MessageKind::Error, tx(missing ? "recent.gone" : "media.bad").arg(name), tx("media.bad.text"));
     });
     connect(m_player, &Player::memoryTight, this, [this] {
@@ -350,7 +350,7 @@ void MainWindow::makeCommands() {
     c.get("panels")->subWidth = 200;
     c.get("panels")->enabled = editing;
     c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); }).enabled = editing;
-    c.add("timeline.fit", tx("timeline.fit"), {"Shift+Z"});
+    c.add("timeline.fit", tx("timeline.fit"), {"Shift+Z"}, [this] { m_timeline->fitAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
     c.add("magnet", tx("tool.magnet"), {"S"});
     auto panel = [&](const char *id, const QString &text, Panel p) {
         Command &a = c.add(QString::fromLatin1(id), text, {}, [this, p] { setPanelVisible(p, m_panel[int(p)].hidden); });
@@ -924,10 +924,11 @@ void MainWindow::settingChanged(const QString &key) {
 
 void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace = new Workspace(this, m_settings, *m_messages, folder);
-    m_workspace->placeNow = [this] { return QJsonObject{{"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}}; };
+    m_workspace->placeNow = [this] { const core::TimeView v = m_timeline->shown(); return QJsonObject{{"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}, {"start", v.start}, {"scale", v.scale}}; };
     m_workspace->placeBack = [this](const QJsonObject &o) {
         setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1)));
         m_placeBack = std::int64_t(qBound(0., o["cursor"].toDouble(), 9e15));
+        if (o["scale"].toDouble() > 0) m_viewBack = core::TimeView{qMax(0., o["start"].toDouble()), o["scale"].toDouble()};
     };
     m_workspace->onUndo = [this] { m_player->pause(); };
     m_start = new StartScreen(this);
@@ -1120,6 +1121,8 @@ void MainWindow::projectChanged() {
     m_redo->setEnabled(w.session().doc.canRedo());
     // Папку кэша ещё не выбирали, а класть в неё уже есть что
     if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
+    m_timeline->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});      // раньше просмотра: курсору нужен новый конец
+    if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
     m_player->setProject(w.project(), w.hasProject() ? w.session().id() : core::Id{});
     if (m_lights) m_lights->setProject(w.hasProject() ? w.project() : core::Project());
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились

@@ -2,6 +2,7 @@
 // Движок: одно устройство Direct3D 11 и один поток, который отдаёт команды видеокарте.
 // Окно только ставит задания и никогда не ждёт. Кадр рисуется, когда он изменился.
 #include "layout.h"
+#include "timelineart.h"
 #include <windows.h>
 #include <d2d1_1.h>
 #include <d3d11_4.h>
@@ -40,17 +41,6 @@ struct PreviewScene {
     double scale = 1;              // точек экрана в точке
 };
 
-// Таймлайн: линейка и место под дорожки. Размеры в точках, scale — точек экрана в точке.
-struct TimelineScene {
-    double scale = 1;
-    double start = 0;              // какая секунда у левого края
-    double pxPerSecond = 123.7 / 6;
-    double cursor = 0;             // красный курсор, секунды
-    double ruler = 24;             // высота линейки
-    struct Stripe { double from = 0, to = 0; bool ready = false; bool operator==(const Stripe &) const = default; };
-    std::vector<Stripe> stripes;   // кэш собранных кадров: серая полоска — ждёт счёта, голубая — готово; секунды
-};
-
 using Scene = std::variant<PreviewScene, TimelineScene>;
 
 struct FrameInfo {
@@ -68,8 +58,8 @@ public:
     ~Engine();
     Engine(const Engine &) = delete;
 
-    // Шрифт надписей таймлайна: содержимое файла .ttf
-    void setFont(std::vector<std::byte> ttf);
+    // Шрифт надписей таймлайна: содержимое файлов .ttf, обычный и полужирный
+    void setFont(std::vector<std::vector<std::byte>> ttf);
 
     // Эти вызовы не ждут: задание уходит в поток видеокарты.
     void attach(HWND hwnd, UINT w, UINT h);
@@ -84,6 +74,9 @@ public:
     // Сколько кадров держать готовыми, пока идёт воспроизведение. Видеокарту может занять другая программа,
     // и наш кадр ждёт, пока она досчитает свой. Действует на окна, подключённые после вызова.
     void setAhead(int frames);
+
+    // Точки следующего кадра этого окна, 0xAARRGGBB: для проверок и снимков. Зовётся из потока видеокарты
+    void capture(HWND hwnd, std::function<void(int width, int height, std::vector<UINT> dots)> to);
 
     std::vector<FrameInfo> frames(HWND hwnd, double from, double to) const;
     SIZE bufferSize(HWND hwnd) const;
@@ -104,6 +97,7 @@ private:
         int ahead = 1;             // кадров в очереди к экрану, не больше
         int held = 0;              // мест в очереди взято и придержано: на паузе очередь — один кадр
         bool dirty = true, running = false;
+        std::function<void(int, int, std::vector<UINT>)> capture;
         double at = 0;             // когда рисуемый кадр появится на экране, мс
     };
     void post(std::function<void()> job);
@@ -131,8 +125,8 @@ private:
     Com<IDWriteFactory5> m_write;
     Com<IDWriteInMemoryFontFileLoader> m_fontLoader;
     Com<IDWriteFontCollection1> m_fonts;
-    std::map<int, Com<IDWriteTextFormat>> m_formats;  // по размеру в десятых точки
-    std::vector<std::byte> m_ttf;
+    std::unique_ptr<TimelineArt> m_art;
+    std::vector<std::vector<std::byte>> m_ttf;
     std::map<HWND, View> m_views;  // только для потока видеокарты
 
     mutable std::mutex m_lock;  // очередь, замеры, имя и ошибка

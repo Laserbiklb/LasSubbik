@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QTimer>
 #include <optional>
+#include <set>
 
 class Player : public QObject {
     Q_OBJECT
@@ -33,6 +34,13 @@ public:
     void step(int direction, int vk = 0);              // vk держат — быстрый проход
     void go(std::int64_t to, bool sound);              // во время воспроизведения продолжает оттуда
     bool goTo(const QString &text);                    // поле «перейти ко времени»; ложь — не разобрано
+    // Курсор тянут мышью: видео ждёт, показывает кадр под ним, а отпустили — играет дальше оттуда. Ложь — нельзя, идёт запись
+    bool grabCursor();
+    void dragCursor(std::int64_t to);
+    void dropCursor();
+    bool returns() const { return m_return || m_recording; }    // после остановки курсор вернётся: бегущая линия отдельно
+    std::function<double()> clock() const;             // секунда, которую слышно сейчас; из любого потока
+    std::set<core::Id> missing() const { return m_missing; }   // файлы, которых нет на месте
     // Запись озвучки: ролик идёт со звуком на 1×, останавливает её только VoiceOver. Место начала — recordFrom
     void record();
     void recordEnd();                                  // курсор — туда, где запись началась
@@ -104,6 +112,7 @@ private:
     core::Grid m_grid{30, 1};
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
     bool m_playing = false, m_return = true, m_recording = false;
+    bool m_grab = false, m_resume = false;             // курсор держат мышью; до этого играло
     double m_rateBefore = 1;
     QTimer m_tick, m_hold;
     QElapsedTimer m_held;
@@ -112,4 +121,5 @@ private:
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
     bool m_mapDrag = false;
     QSet<QString> m_bad;
+    std::set<core::Id> m_missing;
 };

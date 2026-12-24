@@ -17,7 +17,7 @@
 #include "settingswindow.h"
 #include "startscreen.h"
 #include "tabs.h"
-#include "timeline.h"
+#include "timelinepanel.h"
 #include "toasts.h"
 #include "updates.h"
 #include "voiceover.h"
@@ -202,6 +202,7 @@ private:
     DropCover *m_drop = nullptr;
     int m_importing = 0;
     std::int64_t m_placeBack = -1;            // где остановились в прошлый раз
+    std::optional<core::TimeView> m_viewBack; // и каким был вид таймлайна
     Commands m_commands;
     KeyFilter m_keys{m_commands};
     ReportSender m_reports;

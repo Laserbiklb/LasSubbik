@@ -49,25 +49,3 @@ private:
     QPointer<TextField> m_field;
     bool m_frames = false;
 };
-
-// Таймлайн целиком: полоса инструментов, названия дорожек, линейка с дорожками, прокрутка
-class TimelinePanel : public QWidget {
-public:
-    TimelinePanel(engine::Engine &engine, Commands &commands, QWidget *parent = nullptr);
-    ToolStrip *strip() const { return m_strip; }
-    EngineView *view() const { return m_view; }
-    void setCursor(double seconds);           // красный курсор
-    void setStripes(std::vector<engine::TimelineScene::Stripe> s);   // кэш собранных кадров на линейке
-
-protected:
-    void resizeEvent(QResizeEvent *) override;
-    void paintEvent(QPaintEvent *) override;
-    bool event(QEvent *e) override;
-
-private:
-    void updateScene();
-    ToolStrip *m_strip;
-    EngineView *m_view;
-    Button *m_addTrack, *m_fit;
-    Slider *m_scale;
-};

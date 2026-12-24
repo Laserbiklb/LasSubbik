@@ -11,6 +11,8 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 
 extern void showCrashes();
@@ -375,6 +377,239 @@ static void places(MainWindow &w) {
     p.stop();
 }
 
+// Что нарисовал движок в этом месте окна
+static QImage engineShot(EngineView &v) {
+    auto got = std::make_shared<QImage>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    v.engine().capture(v.hwnd(), [=](int width, int height, std::vector<UINT> dots) { *got = QImage(reinterpret_cast<const uchar *>(dots.data()), width, height, width * 4, QImage::Format_RGB32).copy(); *done = true; });
+    CHECK(until([&] { return done->load(); }));
+    return *got;
+}
+// Окно вместе с таймлайном: сам Qt места движка в снимок не берёт
+static void saveWhole(MainWindow &w, const char *name) {
+    if (shots.isEmpty()) return;
+    QImage all = w.grab().toImage();
+    QPainter p(&all);
+    for (EngineView *v : {w.preview(), w.timeline()->view()}) {
+        QImage i = engineShot(*v);
+        i.setDevicePixelRatio(v->devicePixelRatioF());
+        p.drawImage(v->mapTo(&w, QPoint()), i);
+    }
+    p.end();
+    all.save(shots + "/" + name + ".png");
+}
+
+// Таймлайн: дорожки, масштаб, прокрутка, тяга курсора, слежение
+// QTest без нажатой кнопки двигает настоящий курсор; здесь событие идёт прямо виджету
+static void slide(QWidget *w, QPoint at) {
+    QMouseEvent e(QEvent::MouseMove, QPointF(at), w->mapToGlobal(QPointF(at)), Qt::NoButton, QGuiApplication::mouseButtons(), {});
+    QApplication::sendEvent(w, &e);
+}
+
+static void tracks(MainWindow &w, Settings &s) {
+    Player &p = w.player();
+    TimelinePanel &t = *w.timeline();
+    EngineView *v = t.view();
+    const auto second = [](double x) { return std::int64_t(x * double(core::kFlicks)); };
+    const auto near_ = [](double a, double b, double e) { return std::abs(a - b) <= e; };
+    const auto still = [&] { QTest::qWait(260); };          // плавные переходы кончились
+    const double width = v->width();
+    // Ролик добавили в пустой проект — он виден целиком
+    CHECK(t.rows().rows.size() == 4 && t.lanes().size() == 4 && core::lanesHeight(t.lanes()) <= v->height() - 24);
+    const double whole = (1366 - 212) * .96 / 4;           // окно с тех пор стало шире, масштаб прежний
+    CHECK(near_(t.shown().scale, whole, 1) && t.bar()->thumb().isEmpty() && t.scale()->isEnabled());
+    // Две минуты: видео со звуком, реплики, маска, музыка, запертая и выключенная дорожки
+    core::Project q = w.workspace().project();
+    core::Id film, song, video, audio, second1;
+    q.each<core::Media>([&](const core::Media &m) { if (m.type == 0) film = m.id; });
+    q.each<core::Track>([&](const core::Track &x) { if (x.main) (x.type == 0 ? video : audio) = x.id; else if (x.type == 1) second1 = x.id; });
+    core::Media music; music.id = core::Id::make(); music.type = 1; music.path = "C:/музыка.mp3"; music.duration = second(200); q.put(music); song = music.id;
+    std::vector<core::Id> old;
+    q.each<core::Clip>([&](const core::Clip &c) { old.push_back(c.id); });
+    for (const core::Id &id : old) q.erase<core::Clip>(id);
+    for (int i = 0; i < 30; ++i) for (const core::Id &on : {video, audio}) { core::Clip c; c.id = core::Id::make(); c.track = on; c.media = film; c.start = second(i * 4); c.length = second(4); if (i == 2) { c.speedNum = 3; c.speedDen = 2; c.out = 0; } q.put(c); }
+    { core::Clip c; c.id = core::Id::make(); c.track = second1; c.media = song; c.start = second(3); c.length = second(80); q.put(c); }
+    const core::Id subs = core::addTrack(q, core::TrackType::Subs, "Субтитры", true), masks = core::addTrack(q, core::TrackType::Mask, "Маски", true);
+    for (int i = 0; i < 40; ++i) { core::Cue c; c.id = core::Id::make(); c.track = subs; c.start = second(i * 3 + .2); c.end = second(i * 3 + 2.6); c.text = "Сначала проверим звук"; q.put(c); }
+    { core::Mask m; m.id = core::Id::make(); m.track = masks; m.start = second(6); m.end = second(30); q.put(m); core::Track x = *q.get<core::Track>(masks); x.locked = true; q.put(x); }
+    w.workspace().edit(q, "Проба");
+    CHECK(t.rows().rows.size() == 6 && p.end() == second(120));
+    CHECK(near_(t.shown().scale, whole, 1));                // масштаб сам не меняется
+    t.setView({0, 20});
+    saveWhole(w, "дорожки");
+    {
+        const QImage i = engineShot(*v);
+        const double k = v->devicePixelRatioF();
+        const auto dot = [&](double sec, int row) { return i.pixel(int(sec * 20 * k), int((24 + t.lanes()[std::size_t(row)].y + t.lanes()[std::size_t(row)].h * .85) * k)) & 0xffffff; };
+        CHECK(dot(1.9, 0) == 0x3b4450 && dot(2.8, 0) == 0x1b1b1b && dot(3.5, 3) == 0x364250 && dot(3.5, 4) == 0x262d2a && dot(3.5, 5) == 0x272b2f);
+    }
+    // «Показать весь таймлайн»
+    w.commands().trigger("timeline.fit");
+    still();
+    CHECK(near_(t.shown().x(120), width * .96, 1) && t.shown().start == 0);
+    // Ctrl и колёсико: точка под мышью на месте; ползунок показывает масштаб
+    const auto wheel = [&](double x, double y, int turn, Qt::KeyboardModifiers m = {}, int side = 0) {
+        QWheelEvent e(QPointF(x, y), v->mapToGlobal(QPointF(x, y)), {}, QPoint(side, turn), {}, m, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(v, &e);
+    };
+    const double at = t.shown().at(300);
+    const int slider = t.scale()->value();
+    for (int i = 0; i < 6; ++i) { wheel(300, 60, 120, Qt::ControlModifier); QTest::qWait(16); }
+    still();
+    CHECK(near_(t.shown().at(300), at, .02) && near_(t.shown().scale, width * .96 / 120 * std::pow(1.25, 6), .01) && t.scale()->value() > slider && !t.bar()->thumb().isEmpty());
+    for (int i = 0; i < 80; ++i) wheel(300, 60, 120, Qt::ControlModifier);
+    still();
+    CHECK(near_(t.shown().scale, 48000, 1) && near_(t.shown().at(300), at, .02));
+    saveWhole(w, "дорожки_крупно");
+    // Колёсико: время, когда дорожки помещаются; Shift — всегда время; дальше края — не уезжает
+    t.setView({40, 50});
+    wheel(300, 60, -120);
+    still();
+    CHECK(near_(t.shown().start, 40 + width * .1 / 50, .01));
+    wheel(300, 60, 120, Qt::ShiftModifier);
+    still();
+    CHECK(near_(t.shown().start, 40, .01));
+    for (int i = 0; i < 100; ++i) wheel(300, 60, 120);
+    still();
+    CHECK(t.shown().start == 0);
+    wheel(300, 60, 0, {}, -240);
+    still();
+    CHECK(near_(t.shown().start, width * .2 / 50, .01));
+    // Дорожек больше, чем помещается: колёсико листает их; полоска справа
+    core::Project tall = w.workspace().project();
+    for (int i = 0; i < 12; ++i) core::addTrack(tall, core::TrackType::Image, "Картинки", false);
+    w.workspace().edit(tall, "Ещё дорожки");
+    CHECK(core::lanesHeight(t.lanes()) > v->height() - 24);
+    const auto scroll = [&] { return std::get<engine::TimelineScene>(v->scene()).scroll; };
+    const double start = t.shown().start;
+    wheel(300, 60, -120);
+    CHECK(scroll() == 48 && t.shown().start == start);
+    saveWhole(w, "дорожки_много");
+    for (int i = 0; i < 40; ++i) wheel(300, 60, -120);
+    CHECK(scroll() == core::lanesHeight(t.lanes()) - (v->height() - 24));
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(int(width) - 5, v->height() - 6));
+    slide(v, QPoint(int(width) - 5, 26));
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(int(width) - 5, 26));
+    CHECK(scroll() == 0);
+    w.commands().trigger("undo");
+    CHECK(t.rows().rows.size() == 6 && scroll() == 0);
+    s.set("touchpad", true);                               // тачпад: вверх-вниз — только дорожки
+    wheel(300, 60, -120);
+    still();
+    CHECK(t.shown().start == start);
+    s.remove("touchpad");
+    // Полоса прокрутки внизу
+    t.setView({0, 50});
+    const QRectF thumb = t.bar()->thumb();
+    CHECK(near_(thumb.width(), t.bar()->width() * (width / 50) / 120, 1) && thumb.left() == 0);
+    QTest::mousePress(t.bar(), Qt::LeftButton, {}, thumb.center().toPoint());
+    slide(t.bar(), QPoint(t.bar()->width() + 50, 8));
+    QTest::mouseRelease(t.bar(), Qt::LeftButton, {}, QPoint(t.bar()->width() + 50, 8));
+    CHECK(near_(t.shown().x(120), width, 1));
+    // Ползунок масштаба
+    t.scale()->setValue(1000);
+    CHECK(near_(t.shown().scale, 48000, 50));
+
+    // Линейка: щелчок и протяжка
+    t.setView({0, 20});
+    const auto x = [&](double sec) { return int(std::lround(t.shown().x(sec))); };
+    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(x(10), 10));
+    CHECK(p.cursor() == p.grid().snap(second(10)));
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(x(10), 10));
+    CHECK(t.dragging());
+    slide(v, QPoint(x(20), 80));
+    CHECK(p.cursor() == p.grid().snap(second(20)));
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(x(20), 80));
+    CHECK(!t.dragging() && !p.playing() && until([&] { return p.stage().stats().exact && p.stage().stats().frame == p.grid().frame(p.cursor()) % 100; }));
+    // Сама линия: рядом с ней указатель меняется, тянется и поверх клипа, без прыжка
+    slide(v, QPoint(x(20) + 40, 60));
+    CHECK(v->cursor().shape() == Qt::ArrowCursor);
+    slide(v, QPoint(x(20) + 3, 60));
+    CHECK(v->cursor().shape() == Qt::SizeHorCursor && std::get<engine::TimelineScene>(v->scene()).bright);
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(x(20) + 3, 60));
+    slide(v, QPoint(x(20) + 5, 60));
+    CHECK(p.cursor() == second(20) && !t.dragging());      // ещё не потянули
+    slide(v, QPoint(x(25) + 3, 60));
+    CHECK(t.dragging() && p.cursor() == second(25));
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(x(25) + 3, 60));
+    // Щелчок по пустому месту ставит курсор, по клипу — нет
+    int empty = 24 + t.lanes()[0].y + t.lanes()[0].h / 2;
+    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(x(32.9), empty));
+    CHECK(p.cursor() == p.grid().snap(second(32.9)));
+    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(x(40), empty));
+    CHECK(p.cursor() == p.grid().snap(second(32.9)));
+    // Имя клипа — подсказкой, клип под мышью светлее
+    slide(v, QPoint(x(40), empty));
+    CHECK(v->toolTip() == "Сначала проверим звук" && std::get<engine::TimelineScene>(v->scene()).hover);
+    // Тянут к краю — таймлайн едет
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(x(40), 10));
+    slide(v, QPoint(int(width) + 60, 10));
+    CHECK(until([&] { return t.shown().start > 5; }, 3000) && p.cursor() > second(width / 20 + 4));
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(int(width) + 60, 10));
+    QTest::qWait(30);
+    const auto stood = t.shown().start;
+    QTest::qWait(60);
+    CHECK(t.shown().start == stood);
+    // Курсор ушёл за край от клавиши — таймлайн за ним
+    key(w, VK_HOME);
+    still();
+    CHECK(p.cursor() == 0 && t.shown().start == 0);
+
+    // Воспроизведение: линия до середины, дальше стоит она, а едут клипы
+    t.setView({0, 200});
+    p.go(second(1), false);
+    key(w, VK_SPACE);
+    QTest::qWait(300);
+    CHECK(p.playing() && t.shown().start == 0);
+    const auto line = [&] { return t.shown().x(double(p.place()) / double(core::kFlicks)); };
+    CHECK(until([&] { return t.shown().start > .5; }, 8000) && near_(line(), width / 2, 6));
+    saveWhole(w, "дорожки_играет");
+    wheel(300, 60, 360);                                   // прокрутить рукой нельзя: держится за линию
+    CHECK(near_(line(), width / 2, 6));
+    wheel(100, 60, -120, Qt::ControlModifier);             // масштаб — вокруг линии
+    still();
+    CHECK(near_(line(), width / 2, 6) && near_(t.shown().scale, 160, .1));
+    // Потянули бегущую линию: видео ждёт, потом играет с нового места
+    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(int(std::lround(line())), 60));
+    slide(v, QPoint(int(width / 2) + 80, 60));
+    CHECK(t.dragging() && !p.playing());
+    const auto held = p.cursor();
+    QTest::qWait(80);
+    CHECK(p.cursor() == held);
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(int(width / 2) + 80, 60));
+    CHECK(p.playing() && p.cursor() == held && until([&] { return p.place() > held + second(.2); }));
+    still();
+    CHECK(near_(line(), width / 2, 6));                     // стояла правее середины — таймлайн подъехал
+    // Остановили с возвратом
+    p.go(second(100), false);
+    QTest::qWait(300);
+    CHECK(near_(line(), width / 2, 8));
+    key(w, VK_SPACE);
+    still();
+    CHECK(!p.playing() && p.cursor() == second(100) && t.shown().x(100) >= 0 && t.shown().x(100) <= width);
+    p.go(second(2), false);
+    still();
+    CHECK(t.shown().start == 0);
+    // Весь ролик виден — ничего не едет
+    w.commands().trigger("timeline.fit");
+    still();
+    key(w, VK_SPACE);
+    QTest::qWait(200);
+    CHECK(t.shown().start == 0);
+    key(w, VK_SPACE);
+    // Вынесли таймлайн: рисуется и там
+    w.detach(Panel::Timeline);
+    QTest::qWait(200);
+    CHECK(engineShot(*v).width() > 100);
+    w.dock(Panel::Timeline);
+    QTest::qWait(100);
+    w.commands().trigger("undo");
+    CHECK(p.end() == second(4) && t.rows().rows.size() == 4);
+    t.fitAll();
+    p.go(0, false);
+    still();
+}
+
 // Кэш собранных кадров: в тишине готовится сам, полоска на линейке показывает, что готово
 static void storing(MainWindow &w, const QString &dir) {
     using Stripe = engine::TimelineScene::Stripe;
@@ -597,7 +832,7 @@ static void edits(MainWindow &w, const QString &dir) {
     bool saved = false;
     all.save([&] { saved = true; });
     CHECK(until([&] { return saved; }) && fs::exists((dir + "/ролик.lsub").toStdWString()) && all.session().dataFolder() != before && files() == 2);
-    CHECK(until([&] { return !fs::exists(before / "audio" / "edits"); }));    // убирается в стороне
+    CHECK(until([&] { return ([&] { std::error_code ec; return !fs::exists(before / "audio" / "edits", ec) && !ec; })(); }));    // убирается в стороне
     CHECK(until([&] { return ready(); }));
     // Отменили и стёрли папку — звук досчитывается сам и ложится в новую
     w.commands().trigger("undo");
@@ -819,6 +1054,7 @@ int playerPart(int argc, char **argv) {
     for (const char *n : {"мусор.mp4", "речь.srt"}) { QFile f(dir + "/" + QString::fromUtf8(n)); if (f.open(QIODevice::WriteOnly)) f.write("не видео"); }
     words();
     engine::Engine engine;
+    engine.setFont(theme::fontFiles());
     {
         Settings s(dir + "/set");
         s.set("serviceFolder", dir + "/кэш");
@@ -832,6 +1068,7 @@ int playerPart(int argc, char **argv) {
         time(w, s);
         zoom(w, s);
         places(w);
+        tracks(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

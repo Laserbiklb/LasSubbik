@@ -1,31 +1,15 @@
 #include "engine.h"
+#include "failure.h"
 #include "layout.h"
-#include "timecode.h"
 #include <algorithm>
 #include <dwmapi.h>
 #include <cmath>
-#include <cstdio>
-#include <stdexcept>
+#include <cstring>
+#include <utility>
 
 namespace engine {
 namespace {
 constexpr UINT kChainFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-
-struct Failure : std::runtime_error {
-    HRESULT hr;
-    Failure(const std::string &text, HRESULT h) : std::runtime_error(text), hr(h) {}
-    bool lost() const {
-        return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
-               hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR || hr == D2DERR_RECREATE_TARGET;
-    }
-};
-
-void check(const char *what, HRESULT hr) {
-    if (SUCCEEDED(hr)) return;
-    char s[160];
-    std::snprintf(s, sizeof s, "%s: 0x%08lX", what, static_cast<unsigned long>(hr));
-    throw Failure(s, hr);
-}
 
 D2D1_COLOR_F color(UINT rgb, float a = 1) { return D2D1::ColorF(rgb, a); }
 }  // namespace
@@ -112,6 +96,7 @@ void Engine::dropDevice() {
         if (const auto *s = std::get_if<PreviewScene>(&v.scene); s && s->painter) s->painter->lost();
         closeView(v);
     }
+    m_art.reset();
     m_brush.Reset();
     m_d2d.Reset();
     m_d2dDevice.Reset();
@@ -126,17 +111,18 @@ void Engine::dropDevice() {
 void Engine::createFont() {
     if (!m_write)
         check("DWriteCreateFactory", DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), &m_write));
-    m_formats.clear();
+    if (m_art) m_art->forgetText();
     if (m_fontLoader) m_write->UnregisterFontFileLoader(m_fontLoader.Get());
     m_fontLoader.Reset();
     check("CreateInMemoryFontFileLoader", m_write->CreateInMemoryFontFileLoader(&m_fontLoader));
     check("RegisterFontFileLoader", m_write->RegisterFontFileLoader(m_fontLoader.Get()));
-    Com<IDWriteFontFile> file;
-    check("CreateInMemoryFontFileReference",
-          m_fontLoader->CreateInMemoryFontFileReference(m_write.Get(), m_ttf.data(), UINT32(m_ttf.size()), nullptr, &file));
     Com<IDWriteFontSetBuilder1> builder;
     check("CreateFontSetBuilder", m_write->CreateFontSetBuilder(&builder));
-    check("AddFontFile", builder->AddFontFile(file.Get()));
+    for (const auto &f : m_ttf) {
+        Com<IDWriteFontFile> file;
+        check("CreateInMemoryFontFileReference", m_fontLoader->CreateInMemoryFontFileReference(m_write.Get(), f.data(), UINT32(f.size()), nullptr, &file));
+        check("AddFontFile", builder->AddFontFile(file.Get()));
+    }
     Com<IDWriteFontSet> set;
     check("CreateFontSet", builder->CreateFontSet(&set));
     check("CreateFontCollection", m_write->CreateFontCollectionFromFontSet(set.Get(), &m_fonts));
@@ -147,7 +133,7 @@ void Engine::post(std::function<void()> job) {
     SetEvent(m_wake);
 }
 
-void Engine::setFont(std::vector<std::byte> ttf) {
+void Engine::setFont(std::vector<std::vector<std::byte>> ttf) {
     post([this, data = std::move(ttf)]() mutable {
         m_ttf = std::move(data);
         createFont();
@@ -174,6 +160,10 @@ void Engine::setRunning(HWND hwnd, bool on) {
 }
 
 void Engine::refresh(HWND hwnd) { post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) it->second.dirty = true; }); }
+
+void Engine::capture(HWND hwnd, std::function<void(int, int, std::vector<UINT>)> to) {
+    post([=, this] { if (auto it = m_views.find(hwnd); it != m_views.end()) { it->second.capture = to; it->second.dirty = true; } });
+}
 
 void Engine::setAhead(int frames) { post([=, this] { m_ahead = std::clamp(frames, 1, 8); }); }
 
@@ -293,50 +283,9 @@ void Engine::draw(View &v, const PreviewScene &s) {
 }
 
 void Engine::draw(View &v, const TimelineScene &s) {
-    const float k = float(s.scale), w = float(v.w), h = float(v.h), ruler = std::round(float(s.ruler) * k);
-    m_d2d->SetTarget(v.bitmap.Get());
-    m_d2d->BeginDraw();
-    m_d2d->Clear(color(0x1b1b1b));
-    auto fill = [&](float x, float y, float fw, float fh, UINT rgb) {
-        m_brush->SetColor(color(rgb));
-        m_d2d->FillRectangle(D2D1::RectF(x, y, x + fw, y + fh), m_brush.Get());
-    };
-    fill(0, 0, w, ruler, 0x232323);
-    // Деления: чёрточка 1×12, подпись правее на 5 точек
-    const int size = int(std::lround(11 * k * 10));
-    if (m_fonts && !m_formats.count(size)) {
-        Com<IDWriteTextFormat> f;
-        check("CreateTextFormat", m_write->CreateTextFormat(L"Inter", m_fonts.Get(), DWRITE_FONT_WEIGHT_NORMAL,
-                                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                                            size / 10.f, L"ru", &f));
-        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        m_formats[size] = f;
-    }
-    const double step = core::markStep(s.pxPerSecond, 90);
-    for (const core::Mark &m : core::marks(s.start, s.pxPerSecond, w / s.scale)) {
-        const float x = std::round(float(m.x) * k);
-        fill(x, std::round(6 * k), std::max(1.f, std::round(k)), std::round(12 * k), 0x4a4a4a);
-        const std::string t = core::formatMark(m.seconds, step);
-        const std::wstring text(t.begin(), t.end());
-        if (!m_formats.count(size)) continue;
-        Com<IDWriteTextLayout> l;
-        check("CreateTextLayout", m_write->CreateTextLayout(text.c_str(), UINT32(text.size()), m_formats[size].Get(), 1000, 100, &l));
-        Com<IDWriteTypography> tnum;  // цифры одной ширины, как во всём окне
-        check("CreateTypography", m_write->CreateTypography(&tnum));
-        tnum->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1});
-        l->SetTypography(tnum.Get(), {0, UINT32(text.size())});
-        m_brush->SetColor(color(0xa6a6a6));
-        m_d2d->DrawTextLayout(D2D1::Point2F(x + std::round(5 * k), std::round(5 * k)), l.Get(), m_brush.Get());
-    }
-    for (const TimelineScene::Stripe &z : s.stripes) {
-        const float a = std::max(0.f, std::round(float((z.from - s.start) * s.pxPerSecond) * k)), b = std::min(w, std::round(float((z.to - s.start) * s.pxPerSecond) * k));
-        const float thick = std::max(1.f, std::round(2 * k));
-        if (b > a) fill(a, ruler - thick, b - a, thick, z.ready ? 0x4d94ff : 0x5e5e5e);
-    }
-    const float x = std::round(float((s.cursor - s.start) * s.pxPerSecond) * k);
-    if (x > -2 && x < w) fill(x, ruler, std::max(1.f, std::round(1.5f * k)), h - ruler, 0xff5a5a);
-    check("EndDraw", m_d2d->EndDraw());
-    m_d2d->SetTarget(nullptr);
+    const TimelineArt::Tools t{m_device.Get(), m_context.Get(), m_d2dFactory.Get(), m_d2d.Get(), m_brush.Get(), m_write.Get(), m_fonts.Get()};
+    if (!m_art) m_art = std::make_unique<TimelineArt>(t);
+    m_art->draw(t, v.target.Get(), v.bitmap.Get(), int(v.w), int(v.h), s, v.at);
 }
 
 // Кадр встанет в очередь за уже отданными: Windows говорит, какой из них и когда был показан последним
@@ -358,6 +307,23 @@ void Engine::renderView(HWND hwnd, View &v) {
     v.dirty = v.running;
     v.at = showTime(v);
     std::visit([&](const auto &s) { draw(v, s); }, v.scene);
+    if (v.capture) {
+        const auto to = std::exchange(v.capture, {});
+        Com<ID3D11Texture2D> from, copy;
+        check("GetBuffer", v.chain->GetBuffer(0, IID_PPV_ARGS(&from)));
+        const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_B8G8R8A8_UNORM, v.w, v.h, 1, 1, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+        check("снимок", m_device->CreateTexture2D(&d, nullptr, &copy));
+        m_context->CopyResource(copy.Get(), from.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        check("снимок", m_context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m));
+        std::vector<UINT> dots(std::size_t(v.w) * v.h);
+        for (UINT y = 0; y < v.h; ++y) {
+            std::memcpy(&dots[std::size_t(y) * v.w], static_cast<const char *>(m.pData) + std::size_t(y) * m.RowPitch, std::size_t(v.w) * 4);
+            for (UINT x = 0; x < v.w; ++x) dots[std::size_t(y) * v.w + x] |= 0xff000000;
+        }
+        m_context->Unmap(copy.Get(), 0);
+        to(int(v.w), int(v.h), std::move(dots));
+    }
     const double t0 = nowMs();
     const HRESULT hr = v.chain->Present(1, 0);
     const double t1 = nowMs();

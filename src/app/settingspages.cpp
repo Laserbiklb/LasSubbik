@@ -38,6 +38,8 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     const auto later = [](auto *w) { w->setNotReady(); return w; };
     m_silent = toggle(tx("set.silent"), false, p);
     connect(m_silent, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("saveSilently"), on); });
+    m_touchpad = toggle(tx("set.touchpad"), false, p);
+    connect(m_touchpad, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("touchpad"), on); });
     QStringList n;
     for (const int k : kUndoSteps) n << QString::number(k);
     m_steps = combo(tx("set.steps"), n, 90, p);
@@ -69,7 +71,7 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     m_page->set({{tx("set.work"), {}, {row("set.silent", "set.silent.text", {m_silent}),
                                        row("set.gaps", "set.gaps.text", {later(toggle(tx("set.gaps"), true, p))}),
                                        row("set.start", "set.start.text", {later(toggle(tx("set.start"), true, p))}),
-                                       row("set.touchpad", "set.touchpad.text", {later(toggle(tx("set.touchpad"), false, p))}),
+                                       row("set.touchpad", "set.touchpad.text", {m_touchpad}),
                                        row("set.space", "set.space.text", {m_play}),
                                        row("set.steps", nullptr, {m_steps})}},
                  {tx("set.look"), {}, {row("set.time", nullptr, {m_time}),
@@ -85,6 +87,7 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
 void GeneralPage::refresh() {
     const Settings &s = m_l.settings;
     m_silent->setChecked(optionOn(s, "saveSilently"));
+    m_touchpad->setChecked(optionOn(s, "touchpad"));
     m_notify->setChecked(optionOn(s, "windowsNotify"));
     m_try->setEnabled(m_notify->isChecked());
     m_time->setCurrentQuiet(optionOn(s, "timeInFrames"));

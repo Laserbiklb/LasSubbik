@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -83,6 +83,11 @@ add_executable(voice_tests tests/voice_tests.cpp)
 target_link_libraries(voice_tests PRIVATE las_core)
 las_options(voice_tests)
 add_test(NAME voice COMMAND voice_tests)
+# Таймлайн: дорожки, высота, масштаб, слежение
+add_executable(tracks_tests tests/tracks_tests.cpp)
+target_link_libraries(tracks_tests PRIVATE las_core)
+las_options(tracks_tests)
+add_test(NAME tracks COMMAND tracks_tests)
 add_executable(bank_tests tests/bank_tests.cpp)
 target_link_libraries(bank_tests PRIVATE las_core)
 las_options(bank_tests)
@@ -148,14 +153,23 @@ foreach(s blur:cs effects:ps joined:ps)
         DEPENDS src/engine/effects.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/effects_${name}.h)
 endforeach()
-add_library(las_engine STATIC src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp ${shaders})
+foreach(s bars:vs bar:ps)
+    string(REPLACE ":" ";" s ${s})
+    list(GET s 0 name)
+    list(GET s 1 kind)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/timeline_${name}.h
+        COMMAND ${LAS_FXC} /nologo /O3 /WX /T ${kind}_5_0 /E ${name} /Vn g_${name} /Fh ${CMAKE_BINARY_DIR}/gen/timeline_${name}.h ${CMAKE_SOURCE_DIR}/src/engine/timeline.hlsl
+        DEPENDS src/engine/timeline.hlsl VERBATIM)
+    list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/timeline_${name}.h)
+endforeach()
+add_library(las_engine STATIC src/engine/timelineart.cpp src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp ${shaders})
 target_include_directories(las_engine PRIVATE ${CMAKE_BINARY_DIR}/gen)
 target_include_directories(las_engine PUBLIC src/engine)
 target_link_libraries(las_engine PUBLIC las_core d3d11 d2d1 dwrite dxgi dxguid user32 dwmapi)
 las_options(las_engine)
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE las_engine d3dcompiler)
-target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
+target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-")
 las_options(engine_tests)
 add_test(NAME engine COMMAND engine_tests)
 
@@ -329,7 +343,7 @@ qt_add_library(las_app STATIC
     src/app/settings.cpp src/app/settings.h
     src/app/toasts.cpp src/app/toasts.h
     src/app/tabs.cpp src/app/tabs.h
-    src/app/timeline.cpp src/app/timeline.h
+    src/app/timeline.cpp src/app/timeline.h src/app/timelinepanel.cpp src/app/timelinepanel.h
     src/app/dialog.cpp src/app/dialog.h
     src/app/startscreen.cpp src/app/startscreen.h
     src/app/historywindow.cpp src/app/historywindow.h

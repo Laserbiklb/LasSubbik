@@ -16,9 +16,14 @@ void loadFonts() {
             qWarning("Шрифт Inter-%s не загрузился", f);
 }
 
-QByteArray fontFile() {
-    QFile f(QStringLiteral(":/fonts/Inter-Regular.ttf"));
-    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+std::vector<std::vector<std::byte>> fontFiles() {
+    std::vector<std::vector<std::byte>> r;
+    for (const char *name : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-SemiBold.ttf"}) {
+        QFile f(QString::fromLatin1(name));
+        const QByteArray a = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        r.emplace_back(reinterpret_cast<const std::byte *>(a.constData()), reinterpret_cast<const std::byte *>(a.constData()) + a.size());
+    }
+    return r;
 }
 
 QFont inter(qreal px, int weight) {

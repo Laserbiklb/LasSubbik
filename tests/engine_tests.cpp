@@ -1,6 +1,9 @@
 // Проверка движка без показа на экране: окно создаётся, но остаётся невидимым.
 #include "engine.h"
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -26,14 +29,128 @@ static HWND window() {
     return CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 800, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
 }
 
+static std::vector<std::vector<std::byte>> fonts() {
+    std::vector<std::vector<std::byte>> r;
+    for (const char *name : {"Regular.ttf", "SemiBold.ttf"}) {
+        std::ifstream f(std::string(LAS_FONT) + name, std::ios::binary);
+        const std::vector<char> s((std::istreambuf_iterator<char>(f)), {});
+        CHECK(s.size() > 100000);
+        r.emplace_back(s.size());
+        std::memcpy(r.back().data(), s.data(), s.size());
+    }
+    return r;
+}
+
+struct Shot { int w = 0, h = 0; std::vector<UINT> dots; UINT at(int x, int y) const { return dots[std::size_t(y) * std::size_t(w) + std::size_t(x)] & 0xffffff; } };
+static Shot shoot(Engine &e, HWND h) {
+    auto s = std::make_shared<Shot>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    e.capture(h, [=](int w, int hh, std::vector<UINT> d) { *s = {w, hh, std::move(d)}; *done = true; });
+    CHECK(until([&] { return done->load(); }));
+    return *s;
+}
+static std::string shots;
+static void save(const Shot &s, const std::string &name) {
+    if (shots.empty()) return;
+    BITMAPFILEHEADER f{0x4d42, DWORD(54 + s.dots.size() * 4), 0, 0, 54};
+    BITMAPINFOHEADER i{40, s.w, -s.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    std::ofstream o(shots + "/" + name + ".bmp", std::ios::binary);
+    o.write(reinterpret_cast<const char *>(&f), 14).write(reinterpret_cast<const char *>(&i), 40).write(reinterpret_cast<const char *>(s.dots.data()), std::streamsize(s.dots.size() * 4));
+}
+
+// Клипы на дорожках: места, цвета, обрезка, скорость рисования
+static core::Project project(int clips) {
+    core::Project p;
+    const auto flicks = [](double s) { return std::int64_t(s * double(core::kFlicks)); };
+    const auto track = [&](int n, core::TrackType t, bool on = true, bool locked = false) { core::Track x; x.id = {2, std::uint64_t(n)}; x.type = int(t); x.order = n; x.visible = on; x.muted = !on; x.locked = locked; p.put(x); };
+    track(1, core::TrackType::Subs); track(2, core::TrackType::Image, true, true); track(3, core::TrackType::Mask); track(4, core::TrackType::Video); track(5, core::TrackType::Audio); track(6, core::TrackType::Audio, false);
+    const auto media = [&](int n, core::MediaType t, const char *path) { core::Media m; m.id = {1, std::uint64_t(n)}; m.type = int(t); m.path = path; p.put(m); };
+    media(1, core::MediaType::Video, "интервью.mp4"); media(2, core::MediaType::Audio, "музыка.mp3"); media(3, core::MediaType::Image, "стрелка.png"); media(4, core::MediaType::Video, "нет.mp4");
+    int n = 0;
+    const auto clip = [&](int on, int m, double from, double to) { core::Clip c; c.id = {3, std::uint64_t(++n)}; c.track = {2, std::uint64_t(on)}; c.media = {1, std::uint64_t(m)}; c.start = flicks(from); c.length = flicks(to) - flicks(from); return c; };
+    core::Clip a = clip(4, 1, 0, 20);
+    p.put(a);
+    a = clip(4, 1, 20, 30); a.speedNum = 3; a.speedDen = 2; p.put(a);
+    p.put(clip(4, 4, 32, 40));
+    p.put(clip(5, 1, 0, 20)); p.put(clip(5, 2, 20, 40)); p.put(clip(6, 2, 5, 25)); p.put(clip(2, 3, 10, 18));
+    core::Mask k; k.id = {5, 1}; k.track = {2, 3}; k.start = flicks(2); k.end = flicks(12); p.put(k);
+    for (int i = 0; i < clips; ++i) { core::Cue c; c.id = {4, std::uint64_t(i)}; c.track = {2, 1}; c.start = flicks(i * 2); c.end = flicks(i * 2 + 1.5); c.text = "Сначала проверим звук " + std::to_string(i); p.put(c); }
+    return p;
+}
+
+static void timeline(Adapter adapter, const char *name) {
+    Engine e(adapter);
+    e.setFont(fonts());
+    const HWND h = window();
+    for (const double k : {1., 1.25, 2.}) {
+        e.attach(h, UINT(800 * k), UINT(200 * k));
+        TimelineScene s;
+        s.scale = k;
+        s.rows = std::make_shared<core::Rows>(core::rowsOf(project(20)));
+        s.lanes = core::lanes(*s.rows, 176);
+        s.view = {0, 20};
+        s.cursor = 15;
+        s.lost = std::make_shared<std::set<core::Id>>(std::set<core::Id>{{1, 4}});
+        s.lostText = ": нет файла";
+        e.setScene(h, s);
+        const Shot p = shoot(e, h);
+        save(p, std::string("таймлайн_") + name + "_" + std::to_string(int(k * 100)));
+        CHECK(p.w == int(800 * k) && p.h == int(200 * k));
+        const auto at = [&](double seconds, int row, double part = .8) { return p.at(int(seconds * 20 * k), int((24 + s.lanes[std::size_t(row)].y + s.lanes[std::size_t(row)].h * part) * k)); };
+        CHECK(at(19.5, 3) == 0x364250 && at(29, 3) == 0x364250 && at(31, 3) == 0x1b1b1b && at(19, 4) == 0x262d2a && at(39, 4) == 0x272b2f);
+        CHECK(at(1.3, 0) == 0x3b4450 && at(1.8, 0) == 0x1b1b1b && at(11, 2) == 0x413a59 && at(0, 0, .5) == 0x8ea6c4);
+        CHECK(at(24, 5) != 0x272b2f && at(24, 5) != 0x1b1b1b);         // выключенная дорожка бледная
+        CHECK(at(39, 3) == 0x5a2b2b || at(39, 3) == 0x4a2424 || (at(39, 3) >> 16) > 0x40);     // файла нет — красная
+        CHECK(p.at(int(std::round(15 * 20 * k)), int(100 * k)) == 0xff5a5a && p.at(int(700 * k), int(3 * k)) == 0x232323);
+        // Линейка закрывает дорожки, когда они прокручены
+        s.scroll = 30;
+        e.setScene(h, s);
+        CHECK(shoot(e, h).at(int(700 * k), int(3 * k)) == 0x232323);
+        // Линия во время воспроизведения стоит посередине, клипы едут
+        s.scroll = 0;
+        s.view = {0, 40};
+        s.clock = [] { return 30.; };
+        s.rate = 0;
+        e.setScene(h, s);
+        const Shot run = shoot(e, h);
+        CHECK(run.at(int(std::round(400 * k)) + (k > 1 ? 1 : 0), int(100 * k)) == 0xf2f2f2 || run.at(int(std::round(400 * k)), int(100 * k)) == 0xf2f2f2);
+        CHECK(e.error().empty());
+        e.detachAndWait(h);
+    }
+    // 30 000 реплик: мелко — сливаются, крупно — рисуются только видимые
+    e.attach(h, 1600, 400);
+    TimelineScene s;
+    s.scale = 1.25;
+    s.rows = std::make_shared<core::Rows>(core::rowsOf(project(30000)));
+    s.lanes = core::lanes(*s.rows, 176);
+    const auto t0 = nowMs();
+    double at = 0;
+    s.clock = [t0] { return (nowMs() - t0) * 5; };     // проносится весь ролик
+    for (const double scale : {.02, 1., 20., 200.}) {
+        s.view = {0, scale};
+        e.setScene(h, s);
+        e.setRunning(h, true);
+        const double from = nowMs();
+        until([&] { return nowMs() - from > 1500; });
+        const auto f = e.frames(h, from + 300, 1e18);
+        double worst = 0;
+        std::vector<double> gaps;
+        for (std::size_t i = 1; i < f.size(); ++i) gaps.push_back(f[i].time - f[i - 1].time);
+        std::sort(gaps.begin(), gaps.end());
+        if (!gaps.empty()) worst = gaps[gaps.size() * 99 / 100];
+        std::printf("      30 000 реплик, %.2f точек в секунде: кадров %zu, промежуток обычно %.1f мс, в худшем проценте %.1f мс\n", scale, f.size(), gaps.empty() ? 0 : gaps[gaps.size() / 2], worst);
+        CHECK(!gaps.empty() && gaps[gaps.size() / 2] < 40);
+        at = worst;
+    }
+    (void)at;
+    CHECK(e.error().empty());
+    e.detachAndWait(h);
+    DestroyWindow(h);
+}
+
 static void run(Adapter adapter, const char *name) {
     Engine e(adapter);
-    std::ifstream f(LAS_FONT, std::ios::binary);
-    std::vector<char> s((std::istreambuf_iterator<char>(f)), {});
-    std::vector<std::byte> font(s.size());
-    std::memcpy(font.data(), s.data(), s.size());
-    CHECK(font.size() > 100000);
-    e.setFont(font);
+    e.setFont(fonts());
     const HWND a = window(), b = window();
     auto count = [&](HWND h) { return e.frames(h, 0, 1e18).size(); };
     e.attach(a, 800, 300);
@@ -206,6 +323,9 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 4 && !std::strcmp(argv[1], "--load")) return load(std::atoi(argv[2]), std::atoi(argv[3]), std::atof(argv[4]));
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen();
+    if (argc > 1) shots = argv[1];
+    timeline(Adapter::Auto, "карта");
+    timeline(Adapter::Warp, "программная");
     run(Adapter::Auto, "основная видеокарта");
     run(Adapter::Warp, "программная видеокарта");
     std::printf("Движок: проверок %d, не прошло %d\n", total, failed);

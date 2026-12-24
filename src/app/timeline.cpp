@@ -8,8 +8,6 @@
 
 using namespace theme;
 
-namespace { constexpr int kHead = 212, kRuler = 24, kScroll = 16, kStripH = 40; }
-
 ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     auto tool = [&](const char *icon, const QString &name, const QString &cmd) {
         auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icon), this);
@@ -233,60 +231,3 @@ void ToolStrip::paintEvent(QPaintEvent *) {
         drawIcon(p, QStringLiteral("spk"), QRectF(m_spkX, height() / 2 - 8, 16, 16), QColor(kGray));
     }
 }
-
-TimelinePanel::TimelinePanel(engine::Engine &engine, Commands &commands, QWidget *parent) : QWidget(parent) {
-    m_strip = new ToolStrip(commands, this);
-    m_view = new EngineView(engine, engine::TimelineScene{}, this);
-    m_addTrack = new Button(Button::Link, tx("track.add"), QStringLiteral("plus"), this);
-    m_addTrack->setFontSize(12, 400);
-    m_addTrack->setIconSize(13);
-    m_addTrack->setGap(5);
-    m_addTrack->setColor(QColor(kGray));
-    m_addTrack->setNotReady();
-    m_fit = new Button(Button::Link, {}, QStringLiteral("fit"), this);
-    m_fit->setIconSize(14);
-    m_fit->setColor(QColor(kGray));
-    m_fit->setNotReady();
-    m_fit->setToolTip(tx("not.ready.named").arg(tx("timeline.fit")));
-    m_scale = new Slider(tx("timeline.scale"), 44, 100, this);
-    m_scale->setGray(true);
-    m_scale->setNotReady();
-}
-
-void TimelinePanel::resizeEvent(QResizeEvent *) {
-    const int w = width(), h = height();
-    m_strip->setGeometry(0, 0, w, kStripH);
-    m_view->setGeometry(kHead, kStripH, qMax(1, w - kHead), qMax(1, h - kStripH - kScroll));
-    m_addTrack->setGeometry(12, kStripH, m_addTrack->sizeHint().width(), kRuler);
-    m_scale->setGeometry(w - 10 - 80, h - kScroll, 80, kScroll);
-    m_fit->setGeometry(w - 10 - 80 - 10 - 14, h - kScroll, 14, kScroll);
-    updateScene();
-}
-
-bool TimelinePanel::event(QEvent *e) {
-    if (e->type() == QEvent::DevicePixelRatioChange || e->type() == QEvent::ParentChange || e->type() == QEvent::Show) updateScene();
-    return QWidget::event(e);
-}
-
-void TimelinePanel::updateScene() {
-    auto s = std::get<engine::TimelineScene>(m_view->scene());
-    if (s.scale == devicePixelRatioF()) return;
-    s.scale = devicePixelRatioF();
-    m_view->setScene(s);
-}
-
-void TimelinePanel::setCursor(double seconds) {
-    auto s = std::get<engine::TimelineScene>(m_view->scene());
-    if (s.cursor == seconds) return;
-    s.cursor = seconds;
-    m_view->setScene(s);
-}
-
-void TimelinePanel::setStripes(std::vector<engine::TimelineScene::Stripe> stripes) {
-    auto s = std::get<engine::TimelineScene>(m_view->scene());
-    if (s.stripes == stripes) return;
-    s.stripes = std::move(stripes);
-    m_view->setScene(s);
-}
-
-void TimelinePanel::paintEvent(QPaintEvent *) { QPainter(this).fillRect(rect(), QColor(kPanel)); }

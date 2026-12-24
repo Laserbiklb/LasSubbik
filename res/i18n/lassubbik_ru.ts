@@ -142,6 +142,8 @@
 <message id="range.in"><source></source><translation>Начало отрезка</translation></message>
 <message id="range.out"><source></source><translation>Конец отрезка</translation></message>
 <message id="range.clear"><source></source><translation>Убрать отрезок</translation></message>
+<message id="clip.lost"><source></source><translation>: нет файла</translation></message>
+<message id="clip.keys"><source></source><translation>ключей: %1</translation></message>
 <message id="track.add"><source></source><translation>Дорожка</translation></message>
 <message id="zoom.name"><source></source><translation>Масштаб кадра</translation></message>
 <message id="zoom.fit"><source></source><translation>Весь кадр</translation></message>

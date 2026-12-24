@@ -525,10 +525,7 @@ static int onScreen(int argc, char **argv) {
     CHECK(prepareApp(app, tr));
     app.setQuitOnLastWindowClosed(false);
     engine::Engine engine;
-    const QByteArray font = theme::fontFile();
-    std::vector<std::byte> bytes(size_t(font.size()));
-    std::memcpy(bytes.data(), font.constData(), bytes.size());
-    engine.setFont(std::move(bytes));
+    engine.setFont(theme::fontFiles());
     QTemporaryDir dir;
     Settings s(dir.path());
     MainWindow w(engine, s, s.path() + "-data");
@@ -938,10 +935,7 @@ static int inside(int argc, char **argv) {
     }
     QTemporaryDir dir, dir2;
     engine::Engine engine;
-    const QByteArray font = theme::fontFile();
-    std::vector<std::byte> bytes(size_t(font.size()));
-    std::memcpy(bytes.data(), font.constData(), bytes.size());
-    engine.setFont(std::move(bytes));
+    engine.setFont(theme::fontFiles());
     QRect floated;
     QSize lastSize;
     {

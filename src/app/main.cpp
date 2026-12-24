@@ -73,10 +73,7 @@ int main(int argc, char **argv) {
     prepareApp(app, tr);
     Settings settings(folder);
     engine::Engine engine;
-    const QByteArray font = theme::fontFile();
-    std::vector<std::byte> bytes(size_t(font.size()));
-    std::memcpy(bytes.data(), font.constData(), bytes.size());
-    engine.setFont(std::move(bytes));
+    engine.setFont(theme::fontFiles());
     MainWindow w(engine, settings, data);
     one.onCall = [&](const QString &f) { w.raiseFromOther(); w.openFromOther(f); };
     one.closing = [&] { return w.closing(); };
