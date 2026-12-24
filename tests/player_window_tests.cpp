@@ -2126,9 +2126,12 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(t.joinPopup() != nullptr);
     if (JoinPopup *x = t.joinPopup()) { save(*x, "переход_меню"); x->choose(3); settle(); }
     CHECK(clip(left).joinType == 3 && title() == "Переход");
-    if (t.join()) w.commands().trigger("delete");
+    CHECK(t.join() == left);
+    w.commands().trigger("delete");
     CHECK(!clip(left).joinTo && title() == "Убрать переход" && scene().joins.empty());
     undoTo(first);
+    t.setPicked({film});
+    settle();
     // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
     a.openSection("place", true);
