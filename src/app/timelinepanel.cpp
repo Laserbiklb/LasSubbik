@@ -138,6 +138,8 @@ void TimelinePanel::setPlayer(Player &p, Settings &s) {
     m_player = &p;
     m_settings = &s;
     m_strip->setPlayer(p, s);
+    p.setStripsView(m_view);
+    push();
     connect(&p, &Player::moved, this, [this] { cursorMoved(); });
     connect(&p, &Player::stateChanged, this, [this] { playChanged(); });
     connect(&p, &Player::speedChanged, this, [this] { push(); });
@@ -194,7 +196,7 @@ void TimelinePanel::push() {
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
     s.clock = m_running ? m_player->clock() : std::function<double()>();
-    if (m_player) { s.rate = m_player->speed(); s.line = m_player->returns(); s.open = m_player->recording(); }
+    if (m_player) { s.rate = m_player->speed(); s.line = m_player->returns(); s.open = m_player->recording(); s.strips = m_player->strips(); }
     m_view->setScene(s);
 }
 

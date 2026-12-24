@@ -257,6 +257,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     };
     qApp->installNativeEventFilter(&m_keys);
     loadPlaces();
+    m_built = true;
     makeWorkspace(folder);
 }
 
@@ -452,6 +453,7 @@ core::LayoutIn MainWindow::layoutIn() const {
 }
 
 void MainWindow::arrange() {
+    if (!m_built) return;
     if (m_fullWindow == this) {
         m_preview->setGeometry(rect());
         return;
@@ -1060,6 +1062,7 @@ void MainWindow::placeStore() {
     m_player->stage().indexes().setCache(mine, make);
     m_player->setStore(mine, make, storeLimit());
     m_player->speech()->setFolder(mine, make);
+    m_player->strips()->setFolder(mine, make);
     m_lights->setPlace(mine, make);
 }
 

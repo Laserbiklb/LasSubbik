@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -153,7 +153,7 @@ foreach(s blur:cs effects:ps joined:ps)
         DEPENDS src/engine/effects.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/effects_${name}.h)
 endforeach()
-foreach(s bars:vs bar:ps)
+foreach(s bars:vs bar:ps tiles:vs tile:ps wave:vs waved:ps)
     string(REPLACE ":" ";" s ${s})
     list(GET s 0 name)
     list(GET s 1 kind)
@@ -207,6 +207,16 @@ add_library(las_player STATIC src/player/feed.cpp src/player/stage.cpp src/playe
 target_include_directories(las_player PUBLIC src/player)
 target_link_libraries(las_player PUBLIC las_core las_media las_sound las_engine)
 las_options(las_player)
+# Миниатюры и волна для таймлайна
+add_library(las_strips STATIC src/strips/strips.cpp)
+target_include_directories(las_strips PUBLIC src/strips)
+target_link_libraries(las_strips PUBLIC las_player windowscodecs ole32)
+las_options(las_strips)
+add_executable(strips_tests tests/strips_tests.cpp)
+target_link_libraries(strips_tests PRIVATE las_strips)
+target_compile_definitions(strips_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe" LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-")
+las_options(strips_tests)
+add_test(NAME strips COMMAND strips_tests)
 add_executable(player_tests tests/player_tests.cpp)
 target_link_libraries(player_tests PRIVATE las_player)
 target_compile_definitions(player_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe" LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
@@ -375,7 +385,7 @@ qt_add_library(las_app STATIC
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard src/start ${CMAKE_BINARY_DIR}/gen)
-target_link_libraries(las_app PUBLIC las_core las_engine las_player las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
+target_link_libraries(las_app PUBLIC las_core las_engine las_player las_strips las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
 target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)

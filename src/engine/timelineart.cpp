@@ -3,21 +3,26 @@
 #include "timecode.h"
 #include "timeline_bar.h"
 #include "timeline_bars.h"
+#include "timeline_tile.h"
+#include "timeline_tiles.h"
+#include "timeline_wave.h"
+#include "timeline_waved.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace engine {
 namespace {
 constexpr UINT kBack = 0x1b1b1b, kPanel = 0x232323;
 
-struct Paint { UINT fill, edge = 0; };
+struct Paint { UINT fill, edge = 0, ink = 0; };
 // Цвета — с листов «Таймлайн: как выглядят куски» и «Звук: выбран кусок»
 Paint paintOf(core::Look l) {
     switch (l) {
     case core::Look::Video: return {0x364250};
-    case core::Look::Voice: return {0x262d2a};
-    case core::Look::Music: return {0x272b2f};
-    case core::Look::Record: return {0x33282a};
+    case core::Look::Voice: return {0x262d2a, 0, 0x7d9c8e};
+    case core::Look::Music: return {0x272b2f, 0, 0x75899a};
+    case core::Look::Record: return {0x33282a, 0, 0xb38a8a};
     case core::Look::Subs: return {0x3b4450, 0x8ea6c4};
     case core::Look::Image: return {0x2c4260};
     case core::Look::Mask: return {0x413a59};
@@ -65,6 +70,16 @@ TimelineArt::TimelineArt(const Tools &t) {
     check("таймлайн, точки", t.device->CreatePixelShader(g_bar, sizeof g_bar, nullptr, &m_ps));
     const CD3D11_BUFFER_DESC view(16, D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
     check("таймлайн, размер", t.device->CreateBuffer(&view, nullptr, &m_view));
+    check("миниатюры, вершины", t.device->CreateVertexShader(g_tiles, sizeof g_tiles, nullptr, &m_tileVs));
+    check("миниатюры, точки", t.device->CreatePixelShader(g_tile, sizeof g_tile, nullptr, &m_tilePs));
+    check("волна, вершины", t.device->CreateVertexShader(g_wave, sizeof g_wave, nullptr, &m_waveVs));
+    check("волна, точки", t.device->CreatePixelShader(g_waved, sizeof g_waved, nullptr, &m_wavePs));
+    static_assert(sizeof(Sound) % 16 == 0);
+    const CD3D11_BUFFER_DESC sound(sizeof(Sound), D3D11_BIND_CONSTANT_BUFFER, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE);
+    check("волна, настройки", t.device->CreateBuffer(&sound, nullptr, &m_sound));
+    CD3D11_SAMPLER_DESC smooth{CD3D11_DEFAULT{}};
+    smooth.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    check("миниатюры, сглаживание", t.device->CreateSamplerState(&smooth, &m_smooth));
     CD3D11_BLEND_DESC blend{CD3D11_DEFAULT{}};
     blend.RenderTarget[0].BlendEnable = TRUE;
     blend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
@@ -111,19 +126,21 @@ const TimelineArt::Text &TimelineArt::text(const Tools &t, const std::string &s,
     return r;
 }
 
-void TimelineArt::flush(const Tools &t, ID3D11RenderTargetView *target, int width, int height, int top) {
-    m_drawn = int(m_quads.size());
-    if (m_quads.empty()) return;
-    if (m_quads.size() > m_room) {
-        m_room = std::max<std::size_t>(1024, m_quads.size() * 2);
-        CD3D11_BUFFER_DESC d(UINT(m_room * sizeof(Quad)), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(Quad));
-        check("таймлайн, список", t.device->CreateBuffer(&d, nullptr, m_buffer.ReleaseAndGetAddressOf()));
-        check("таймлайн, список", t.device->CreateShaderResourceView(m_buffer.Get(), nullptr, m_list.ReleaseAndGetAddressOf()));
+template <class T> void TimelineArt::fillList(const Tools &t, List<T> &l, const std::vector<T> &v) {
+    if (v.size() > l.room) {
+        l.room = std::max<std::size_t>(1024, v.size() * 2);
+        const CD3D11_BUFFER_DESC d(UINT(l.room * sizeof(T)), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DYNAMIC, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(T));
+        check("таймлайн, список", t.device->CreateBuffer(&d, nullptr, l.buffer.ReleaseAndGetAddressOf()));
+        check("таймлайн, список", t.device->CreateShaderResourceView(l.buffer.Get(), nullptr, l.view.ReleaseAndGetAddressOf()));
     }
     D3D11_MAPPED_SUBRESOURCE m{};
-    check("таймлайн, запись", t.context->Map(m_buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
-    std::memcpy(m.pData, m_quads.data(), m_quads.size() * sizeof(Quad));
-    t.context->Unmap(m_buffer.Get(), 0);
+    check("таймлайн, запись", t.context->Map(l.buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
+    std::memcpy(m.pData, v.data(), v.size() * sizeof(T));
+    t.context->Unmap(l.buffer.Get(), 0);
+}
+
+void TimelineArt::setUp(const Tools &t, ID3D11RenderTargetView *target, int width, int height, int top) {
+    D3D11_MAPPED_SUBRESOURCE m{};
     check("таймлайн, запись", t.context->Map(m_view.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
     const float size[4] = {float(width), float(height), 0, 0};
     std::memcpy(m.pData, size, sizeof size);
@@ -138,13 +155,191 @@ void TimelineArt::flush(const Tools &t, ID3D11RenderTargetView *target, int widt
     c->RSSetScissorRects(1, &cut);
     c->IASetInputLayout(nullptr);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    c->VSSetConstantBuffers(0, 1, m_view.GetAddressOf());
+}
+
+void TimelineArt::flush(const Tools &t, ID3D11RenderTargetView *target, int width, int height, int top) {
+    m_shown = {int(m_quads.size()), int(m_tiles.size()), int(m_waves.size())};
+    m_drawn = m_shown.bars;
+    if (m_quads.empty()) return;
+    ID3D11DeviceContext *c = t.context;
+    fillList(t, m_quadList, m_quads);
+    if (!m_tiles.empty()) fillList(t, m_tileList, m_tiles);
+    setUp(t, target, width, height, top);
     c->VSSetShader(m_vs.Get(), nullptr, 0);
     c->PSSetShader(m_ps.Get(), nullptr, 0);
-    c->VSSetConstantBuffers(0, 1, m_view.GetAddressOf());
-    c->VSSetShaderResources(0, 1, m_list.GetAddressOf());
-    c->PSSetShaderResources(0, 1, m_list.GetAddressOf());
+    c->VSSetShaderResources(0, 1, m_quadList.view.GetAddressOf());
+    c->PSSetShaderResources(0, 1, m_quadList.view.GetAddressOf());
     c->DrawInstanced(4, UINT(m_quads.size()), 0, 0);
+    if (!m_tiles.empty()) {
+        c->VSSetShader(m_tileVs.Get(), nullptr, 0);
+        c->PSSetShader(m_tilePs.Get(), nullptr, 0);
+        c->VSSetShaderResources(0, 1, m_tileList.view.GetAddressOf());
+        ID3D11ShaderResourceView *in[2] = {m_tileList.view.Get(), m_atlasView.Get()};
+        c->PSSetShaderResources(0, 2, in);
+        c->PSSetSamplers(0, 1, m_smooth.GetAddressOf());
+        c->DrawInstanced(4, UINT(m_tiles.size()), 0, 0);
+    }
+    if (!m_waves.empty()) {
+        c->VSSetShader(m_waveVs.Get(), nullptr, 0);
+        c->PSSetShader(m_wavePs.Get(), nullptr, 0);
+        c->VSSetConstantBuffers(1, 1, m_sound.GetAddressOf());
+        c->PSSetConstantBuffers(1, 1, m_sound.GetAddressOf());
+        for (const WaveJob &j : m_waves) {
+            ID3D11ShaderResourceView *v = peaksOf(t, j.wave);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            check("волна, запись", c->Map(m_sound.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
+            std::memcpy(m.pData, &j.args, sizeof j.args);
+            c->Unmap(m_sound.Get(), 0);
+            c->PSSetShaderResources(2, 1, &v);
+            c->Draw(4, 0);
+        }
+    }
     c->ClearState();
+    // Волны, которых давно нет на экране, видеопамять не занимают
+    std::erase_if(m_peaks, [&](const auto &x) { return x.second.used + 120 < m_tick; });
+}
+
+int TimelineArt::cellOf(const Tools &t, const Strips::PicturePtr &p) {
+    if (const auto i = m_where.find(p.get()); i != m_where.end()) { m_cells[std::size_t(i->second)].used = m_tick; return i->second; }
+    if (!m_atlas) {
+        const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_B8G8R8A8_UNORM, UINT(kCellsX * Strips::kPictureW), UINT(kCellsY * Strips::kPictureH), kSlices, kLevels);
+        check("миниатюры", t.device->CreateTexture2D(&d, nullptr, &m_atlas));
+        check("миниатюры", t.device->CreateShaderResourceView(m_atlas.Get(), nullptr, &m_atlasView));
+        m_cells.assign(std::size_t(kCellsX * kCellsY * kSlices), {});
+    }
+    int at = -1;
+    for (int i = 0; i < int(m_cells.size()); ++i) {
+        const Cell &c = m_cells[std::size_t(i)];
+        if (!c.picture) { at = i; break; }
+        if (c.used < m_tick && (at < 0 || c.used < m_cells[std::size_t(at)].used)) at = i;
+    }
+    if (at < 0) return -1;
+    Cell &c = m_cells[std::size_t(at)];
+    if (c.picture) m_where.erase(c.picture.get());
+    c = {p, m_tick};
+    m_where[p.get()] = at;
+    // Уменьшенные копии считаем сами: в общей картинке соседи не должны смешиваться
+    std::vector<std::uint32_t> now = p->dots, next;
+    int w = p->w, h = p->h;
+    const int x = at % (kCellsX * kCellsY) % kCellsX * Strips::kPictureW, y = at % (kCellsX * kCellsY) / kCellsX * Strips::kPictureH;
+    for (int l = 0; l < kLevels; ++l) {
+        const D3D11_BOX box{UINT(x >> l), UINT(y >> l), 0, UINT((x >> l) + w), UINT((y >> l) + h), 1};
+        t.context->UpdateSubresource(m_atlas.Get(), D3D11CalcSubresource(UINT(l), UINT(at / (kCellsX * kCellsY)), kLevels), &box, now.data(), UINT(w * 4), 0);
+        const int nw = std::max(1, (w + 1) / 2), nh = std::max(1, (h + 1) / 2);
+        next.assign(std::size_t(nw) * std::size_t(nh), 0);
+        for (int j = 0; j < nh; ++j)
+            for (int i = 0; i < nw; ++i) {
+                std::uint32_t r = 0;
+                const int x1 = std::min(w - 1, i * 2 + 1), y1 = std::min(h - 1, j * 2 + 1);
+                const std::uint32_t q[4] = {now[std::size_t(j * 2 * w + i * 2)], now[std::size_t(j * 2 * w + x1)], now[std::size_t(y1 * w + i * 2)], now[std::size_t(y1 * w + x1)]};
+                for (int s = 0; s < 32; s += 8) r |= (((q[0] >> s & 255) + (q[1] >> s & 255) + (q[2] >> s & 255) + (q[3] >> s & 255) + 2) / 4) << s;
+                next[std::size_t(j * nw + i)] = r;
+            }
+        now.swap(next);
+        w = nw;
+        h = nh;
+    }
+    return at;
+}
+
+ID3D11ShaderResourceView *TimelineArt::peaksOf(const Tools &t, const std::shared_ptr<const core::Wave> &w) {
+    Peaks &p = m_peaks[w.get()];
+    p.used = m_tick;
+    if (!p.view) {
+        p.wave = w;
+        const auto &v = w->peaks();
+        const CD3D11_BUFFER_DESC d(UINT(v.size() * sizeof(core::Peak)), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+        const D3D11_SUBRESOURCE_DATA data{v.data(), 0, 0};
+        check("волна", t.device->CreateBuffer(&d, &data, &p.buffer));
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC vd(p.buffer.Get(), DXGI_FORMAT_R16G16_SNORM, 0, UINT(v.size()));
+        check("волна", t.device->CreateShaderResourceView(p.buffer.Get(), &vd, &p.view));
+    }
+    return p.view.Get();
+}
+
+// Миниатюры стоят на местах файла, а не клипа: подрезали край или разрезали — остальные не сдвинулись
+void TimelineArt::pictures(const Tools &t, Strips &s, const core::Bar &b, const float bar[4], double x, double end, double dots, float alpha, float radius, int width) {
+    const double shape = s.shape(*b.media);
+    if (shape <= 0 || b.kind != core::Kind::Clip) return;
+    const auto &c = static_cast<const core::Clip &>(*b.what);
+    const double high = bar[3], wide_ = std::max(8., std::round(high * std::min(shape, double(Strips::kPictureW) / Strips::kPictureH * 1.6)));
+    const double speed = double(c.speedNum) / double(c.speedDen), perDot = speed * double(core::kFlicks) / dots;     // времени файла в точке
+    const std::int64_t step = std::int64_t(wide_ * perDot), pieceEnd = core::pieceEnd(c);
+    // Где на экране начало файла: у идущего назад оно справа
+    const double zero = c.reversed ? x + double(pieceEnd) / perDot : x - double(c.in) / perDot;
+    const double left = std::max(x, 0.), right = std::min(end, double(width));
+    const auto number = [&](double at) { return std::floor((c.reversed ? zero - at : at - zero) / wide_); };
+    double first = number(c.reversed ? right : left), last = number(c.reversed ? left : right);
+    if (b.media->type == int(core::MediaType::Image)) { first = std::floor((left - x) / wide_); last = std::floor((right - x) / wide_); }
+    const bool still = b.media->type == int(core::MediaType::Image);
+    for (double n = first; n <= last && n < first + 2000; ++n) {
+        const double from = still ? x + n * wide_ : c.reversed ? zero - (n + 1) * wide_ : zero + n * wide_;
+        if (from >= right || from + wide_ <= left) continue;
+        const std::int64_t time = still ? 0 : std::clamp<std::int64_t>(std::int64_t(n * wide_ * perDot), c.in, std::max(c.in, pieceEnd - 1));
+        const auto p = s.picture(*b.media, time, step);
+        if (!p) continue;
+        const int cell = cellOf(t, p);
+        if (cell < 0) return;
+        const double a = std::max(std::round(from), double(bar[0])), z = std::min(std::round(from + wide_), double(bar[0] + bar[2]));
+        if (z <= a) continue;
+        Tile q{};
+        q.rect[0] = float(a); q.rect[1] = bar[1]; q.rect[2] = float(z - a); q.rect[3] = bar[3];
+        std::copy(bar, bar + 4, q.bar);
+        // Картинка заполняет своё место целиком; лишнее по высоте или ширине — за краем
+        const double fit = std::max(wide_ / p->w, high / p->h), w = kCellsX * Strips::kPictureW, h = kCellsY * Strips::kPictureH;
+        const double cx = cell % (kCellsX * kCellsY) % kCellsX * Strips::kPictureW + (p->w - wide_ / fit) / 2, cy = cell % (kCellsX * kCellsY) / kCellsX * Strips::kPictureH + (p->h - high / fit) / 2;
+        q.uv[0] = float((cx + (a - std::round(from)) / fit) / w);
+        q.uv[1] = float(cy / h);
+        q.uv[2] = float((z - a) / fit / w);
+        q.uv[3] = float(high / fit / h);
+        q.radius = radius;
+        q.alpha = alpha * .75f;
+        q.slice = float(cell / (kCellsX * kCellsY));
+        q.level = float(std::clamp(std::log2(1 / fit), 0., double(kLevels - 1)));
+        m_tiles.push_back(q);
+    }
+}
+
+void TimelineArt::waves(Strips &s, const core::Bar &b, const float bar[4], double x, double end, double dots, UINT ink, float alpha, float radius, int width) {
+    if (b.kind != core::Kind::Clip || end - x < 2) return;
+    const auto &c = static_cast<const core::Clip &>(*b.what);
+    const auto whole = s.wave(*b.media, c);
+    const double perDot = double(c.speedNum) / double(c.speedDen) * 48000 / dots;    // отсчётов файла в точке
+    const double head = c.reversed ? double(core::pieceEnd(c)) / 14700 : double(c.in) / 14700;
+    const double left = std::max(x, 0.), right = std::min(end, double(width));
+    if (right <= left) return;
+    const auto job = [&](const std::shared_ptr<const core::Wave> &w, double from, double to, double origin, bool fine) {
+        WaveJob j{w, {}};
+        Sound &a = j.args;
+        a.place[0] = float(from); a.place[1] = bar[1]; a.place[2] = float(to - from); a.place[3] = bar[3];
+        std::copy(bar, bar + 4, a.whole);
+        for (int i = 0; i < 3; ++i) a.ink[i] = float(ink >> (16 - i * 8) & 255) / 255.f;
+        a.ink[3] = alpha;
+        const double at = head + (c.reversed ? -1 : 1) * (from - x) * perDot - origin, base = std::floor(at);
+        a.start = std::int32_t(base);
+        a.part = float(at - base);
+        a.step = float(c.reversed ? -perDot : perDot);
+        const int level = w->levelFor(perDot);
+        a.first = std::int32_t(w->step(level));
+        a.offset = std::int32_t(w->offset(level));
+        a.count = std::int32_t(w->count(level));
+        a.radius = radius;
+        a.single = fine && perDot < 2;
+        m_waves.push_back(std::move(j));
+    };
+    if (perDot >= core::Wave(1, 256).first()) { if (whole) job(whole, left, right, 0, false); return; }
+    // Крупно: куски по отсчётам; пока кусок считается — то, что есть, погрубее
+    const auto fileAt = [&](double dot) { return head + (c.reversed ? -1 : 1) * (dot - x) * perDot; };
+    const auto dotAt = [&](double sample) { return x + (c.reversed ? head - sample : sample - head) / perDot; };
+    const double a = std::max(0., std::min(fileAt(left), fileAt(right))), z = std::max(fileAt(left), fileAt(right));
+    for (std::int64_t n = std::int64_t(a) / Strips::kBlock; double(n) * Strips::kBlock < z; ++n) {
+        const double d1 = dotAt(double(n) * Strips::kBlock), d2 = dotAt(double(n + 1) * Strips::kBlock);
+        const double from = std::max(left, std::round(std::min(d1, d2))), to = std::min(right, std::round(std::max(d1, d2)));
+        if (to <= from) continue;
+        if (const auto w = s.block(*b.media, c, n)) job(w, from, to, double(n) * Strips::kBlock, true);
+        else if (whole) job(whole, from, to, 0, false);
+    }
 }
 
 void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitmap1 *bitmap, int width, int height, const TimelineScene &s, double at) {
@@ -161,6 +356,10 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     struct Label { const core::Bar *bar; float x, y, w, h, alpha; bool locked, lost; };
     std::vector<Label> labels;
     m_quads.clear();
+    m_tiles.clear();
+    m_waves.clear();
+    ++m_tick;
+    if (s.strips) s.strips->begin(t.device);
     const std::size_t rows = s.rows ? std::min(s.rows->rows.size(), s.lanes.size()) : 0;
     const std::int64_t from = std::int64_t(v.start * double(core::kFlicks));
     for (std::size_t r = 0; r < rows; ++r) {
@@ -192,13 +391,22 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             q.left = c.edge && end - x > 6 * k ? float(x + 3 * k - left) : 0.f;
             q.radius = float(std::min({4 * k, (end - x) / 2, (bottom - top) / 2}));
             if (end - x < 3) q.radius = 0;
+            // Выключенный звук — серый, а не бледный: он на своей дорожке
+            const bool mute = b.off && sound;
+            if (mute) { put(q.a, 0x2a2a2a, light, row.track->locked ? .7 : 1); put(q.b, 0x2a2a2a, light * .886, row.track->locked ? .7 : 1); }
             m_quads.push_back(q);
+            if (s.strips && b.media && !lost && bottom - top >= 8 * k) {
+                const float ink = float((shown ? 1. : .4) * (row.track->locked ? .7 : 1.));
+                if (sound) waves(*s.strips, b, q.rect, x, end, dots, mute ? 0x6a6a6a : c.ink, ink, q.radius, width);
+                else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
+            }
             if (b.look != core::Look::Voice && b.look != core::Look::Music && b.look != core::Look::Record && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
             else if (lost && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
         }
     }
+    if (s.strips) s.strips->end();
     flush(t, target, width, height, ruler);
 
     ID2D1DeviceContext *d = t.d2d;
@@ -213,7 +421,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         const double size = (l.bar->look == core::Look::Subs ? 12 : 11.5) * k;
         // Имя остаётся на виду, когда начало клипа ушло за край
         const double seen = std::max(0.f, l.x);
-        double x = seen + 7 * k + (l.bar->look == core::Look::Subs && l.x >= 0 ? 3 * k : 0);
+        const bool plate = s.strips && !l.lost && (l.bar->look == core::Look::Video || l.bar->look == core::Look::Image);
+        double x = seen + (plate ? 10 : 7) * k + (l.bar->look == core::Look::Subs && l.x >= 0 ? 3 * k : 0);
         const double right = l.x + l.w - 4 * k;
         if (right - x < 6 * k) continue;
         d->PushAxisAlignedClip(D2D1::RectF(float(seen), std::max(l.y, float(ruler)), float(right), l.y + l.h), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -223,6 +432,15 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             d->DrawTextLayout(D2D1::Point2F(float(std::round(x)), std::round(l.y + (l.h - z.height) / 2)), z.layout.Get(), t.brush);
             x += z.width;
         };
+        if (plate) {                                   // под именем — тёмная подложка: на кадрах его иначе не прочесть
+            double w = l.locked ? 16 * k : 0;
+            const Text &z = text(t, shortened(core::barName(*l.bar)), size, false);
+            w += z.width;
+            if (const std::string speed = core::barSpeed(*l.bar); !speed.empty()) w += 4 * k + text(t, speed, size, true).width;
+            const double h = std::min(z.height + 4 * k, l.h - 2 * k), y = l.y + (l.h - h) / 2;
+            color(0x1b2530, .82f * l.alpha);
+            d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(x - 6 * k), float(std::round(y)), float(std::min(x + w + 6 * k, right + 2 * k)), float(std::round(y + h))), float(3 * k), float(3 * k)), t.brush);
+        }
         if (l.locked) {
             const float side = float(12 * k / 16), y = std::round(l.y + (l.h - float(12 * k)) / 2);
             d->SetTransform(D2D1::Matrix3x2F::Scale(side, side) * D2D1::Matrix3x2F::Translation(float(std::round(x)), y));

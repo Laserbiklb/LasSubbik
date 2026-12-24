@@ -1,9 +1,11 @@
 // Таймлайн без окна: какие клипы на каких дорожках, высота дорожек, масштаб, прокрутка, слежение.
 #include "tracks.h"
 #include "files.h"
+#include "wave.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <random>
 
 static int failed = 0, total = 0;
@@ -139,6 +141,44 @@ static void views() {
     CHECK(scaleToSlider(1, 1) == 0 && scaleToSlider(48000, 1) == 1);
 }
 
+// Волна: на любом уровне то же, что счёт в лоб
+static void waves() {
+    std::mt19937 g(3);
+    std::uniform_real_distribution<float> d(-1.2f, 1.2f);
+    const int n = 100003;
+    std::vector<float> s(std::size_t(n) * 2);
+    for (float &x : s) x = d(g) * .3f;
+    s[2 * 70000] = 5; s[2 * 70001 + 1] = -5;               // громче 0 дБ — до края
+    for (const int first : {256, 1}) {
+        Wave w(n, first);
+        const int part = first * 37;
+        for (int at = 0; at < n; at += part) w.put(at, s.data() + at * 2, std::min(part, n - at));
+        CHECK(w.levels() > 4 && w.count(w.levels() - 1) == 1 && w.step(1) == first * 4);
+        CHECK(w.over(0, n, w.levels() - 1) == Peak{-32767, 32767});
+        bool good = true;
+        for (int i = 0; i < 300; ++i) {
+            const int l = int(g() % unsigned(w.levels())), step = int(w.step(l)), a = int(g() % unsigned(n)) / step * step, b = std::min<int>(n, a + step * int(1 + g() % 5));
+            float lo = 1, hi = -1;
+            for (int k = a * 2; k < b * 2; ++k) { lo = std::min(lo, std::clamp(s[std::size_t(k)], -1.f, 1.f)); hi = std::max(hi, std::clamp(s[std::size_t(k)], -1.f, 1.f)); }
+            const Peak p = w.over(a, b, l);
+            good = good && p.lo == std::int16_t(std::lround(lo * 32767)) && p.hi == std::int16_t(std::lround(hi * 32767));
+        }
+        CHECK(good);
+        CHECK(w.levelFor(first) == 0 && w.levelFor(first * 4) == 1 && w.levelFor(first * 63.) == 2 && w.levelFor(1e12) == w.levels() - 1);
+        w.setReady(n);
+        Wave back;
+        CHECK(Wave::load(w.save(), back) && back.peaks() == w.peaks() && back.samples() == n && back.ready() == n && back.first() == first);
+        std::string bad = w.save();
+        bad.pop_back();
+        CHECK(!Wave::load(bad, back) && !Wave::load("LASVOLN1", back) && !Wave::load("", back));
+    }
+    CHECK(Wave(0, 256).over(0, 10, 0) == Peak{} && Wave(10, 256).over(-5, 0, 0) == Peak{});
+    const double t = ms();
+    Wave hour(std::int64_t(48000) * 3600, 256);
+    std::printf("  волна на час: %.1f МБ, место под неё %.1f мс\n", double(hour.peaks().size() * sizeof(Peak)) / 1e6, ms() - t);
+    CHECK(hour.peaks().size() * sizeof(Peak) < 4'000'000);
+}
+
 static void speed() {
     Project p;
     const Id s = track(p, 1, TrackType::Subs, 0), v = track(p, 2, TrackType::Video, 1), film = file(p, 1, MediaType::Video, "a.mp4");
@@ -164,7 +204,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    contents(); editing(); heights(); views(); speed();
+    contents(); editing(); heights(); views(); waves(); speed();
     std::printf("Таймлайн: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

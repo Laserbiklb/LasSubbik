@@ -4,6 +4,7 @@
 #include "engineview.h"
 #include "settings.h"
 #include "stage.h"
+#include "strips.h"
 #include "transport.h"
 #include <QElapsedTimer>
 #include <QObject>
@@ -62,6 +63,8 @@ public:
     // Где лежит звук после разовых эффектов: папка данных проекта
     void setEdits(const std::filesystem::path &folder, std::function<void()> make) { m_edits->setFolder(folder, std::move(make)); }
     std::shared_ptr<sound::EditStore> edits() const { return m_edits; }
+    std::shared_ptr<strips::Store> strips() const { return m_strips; }        // миниатюры и волна для таймлайна
+    void setStripsView(EngineView *timeline);          // где их рисуют
     std::shared_ptr<sound::SpeechStore> speech() const { return m_speech; }     // где говорят, для «Тише под речь»
     void setStoreLimit(std::uint64_t limit) { m_stage->baker()->bank().setLimit(limit); }
     sound::Transport &transport() { return *m_transport; }
@@ -106,12 +109,14 @@ private:
     std::shared_ptr<sound::Transport> m_transport;
     std::shared_ptr<sound::EditStore> m_edits = std::make_shared<sound::EditStore>();
     std::shared_ptr<sound::SpeechStore> m_speech = std::make_shared<sound::SpeechStore>(m_edits);
+    std::shared_ptr<strips::Store> m_strips;
     core::Project m_project;
     core::Id m_id;
     std::atomic<int> m_opened{0};                      // который проект по счёту
     core::Grid m_grid{30, 1};
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
     bool m_playing = false, m_return = true, m_recording = false;
+    const std::shared_ptr<std::atomic<bool>> m_busy = std::make_shared<std::atomic<bool>>(false);    // играет: тяжёлое в стороне ждёт
     bool m_grab = false, m_resume = false;             // курсор держат мышью; до этого играло
     double m_rateBefore = 1;
     QTimer m_tick, m_hold;

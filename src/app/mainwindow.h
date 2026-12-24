@@ -267,5 +267,6 @@ private:
 
     FrameWindow *m_fullWindow = nullptr;
     QPointer<QWidget> m_fullHint;
+    bool m_built = false;                     // всё окно собрано: до этого размер может прийти раньше панелей
     bool m_fullTemp = false, m_loading = true;
 };

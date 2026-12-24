@@ -29,7 +29,7 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
     m_transport->mixer().edits = m_edits;
     m_transport->mixer().speech = m_speech;
     m_speech->onChange = [this] { QMetaObject::invokeMethod(this, [this] { m_transport->setProject(m_project); emit speechFound(); }, Qt::QueuedConnection); };
-    m_edits->onChange = [this] { QMetaObject::invokeMethod(this, [this] { m_transport->setProject(m_project); emit editsChanged(); }, Qt::QueuedConnection); };
+    m_edits->onChange = [this] { QMetaObject::invokeMethod(this, [this] { m_transport->setProject(m_project); if (m_strips) m_strips->editsChanged(); emit editsChanged(); }, Qt::QueuedConnection); };
     m_transport->onPlug = [this](const sound::PlugEvent &e) {
         QMetaObject::invokeMethod(this, [this, e, opened = m_opened.load()] {
             using K = sound::Plug::Kind;
@@ -56,6 +56,7 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
 }
 
 Player::~Player() {
+    if (m_strips) m_strips->close();
     m_stage->dropFrames();
     m_stage->setHooks({}, {});
     m_stage->setHeavy({});
@@ -72,7 +73,7 @@ Player::~Player() {
 void Player::setProject(const core::Project &p, const core::Id &id) {
     const bool other = id != m_id;
     if (other) ++m_opened;
-    if (other) { m_recording = false; if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); m_missing.clear(); m_grab = m_resume = false; }
+    if (other) { m_recording = false; if (m_playing) halt(); m_hold.stop(); m_cursor = 0; m_zoom = {}; m_bad.clear(); if (m_strips) m_strips->forget(); m_missing.clear(); m_grab = m_resume = false; }
     m_id = id;
     m_project = p;
     m_grid = core::Grid(p);
@@ -139,6 +140,11 @@ void Player::dropCursor() {
     emit stateChanged();
 }
 
+void Player::setStripsView(EngineView *timeline) {
+    m_strips = std::make_shared<strips::Store>(std::shared_ptr<player::Indexes>(m_stage, &m_stage->indexes()), m_edits, [timeline] { timeline->refresh(); });
+    m_strips->wait = [on = m_busy] { return on->load(); };
+}
+
 void Player::runStage() { m_stage->run([t = m_transport] { return t->now(); }, m_transport->rate()); }
 
 void Player::record() {
@@ -178,6 +184,7 @@ void Player::setQuality(const QString &q) {
 }
 
 void Player::start(std::int64_t from) {
+    *m_busy = true;
     m_transport->play(from);
     runStage();
     m_view->setRunning(true);
@@ -185,6 +192,7 @@ void Player::start(std::int64_t from) {
 }
 
 void Player::halt() {
+    *m_busy = false;
     m_transport->stop();
     m_tick.stop();
     m_playing = false;

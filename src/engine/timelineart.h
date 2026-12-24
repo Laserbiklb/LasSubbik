@@ -1,5 +1,6 @@
 #pragma once
 // Рисование таймлайна: линейка, клипы, подписи, курсор. Живёт в потоке видеокарты, пока живо устройство.
+#include "pictures.h"
 #include "tracks.h"
 #include <d2d1_1.h>
 #include <d3d11_1.h>
@@ -31,6 +32,7 @@ struct TimelineScene {
     core::Id hover;                // клип под мышью
     std::shared_ptr<const std::set<core::Id>> lost;    // файлы, которых нет
     std::string lostText;          // «: нет файла»
+    std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них
     // Воспроизведение: секунда, которую слышно сейчас, и скорость. Пусто — стоит
     std::function<double()> clock;
     double rate = 1;
@@ -59,6 +61,8 @@ public:
     // at — когда рисунок появится на экране, мс
     void draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitmap1 *bitmap, int width, int height, const TimelineScene &s, double at);
     void forgetText() { m_text.clear(); m_formats.clear(); }
+    struct Shown { int bars = 0, tiles = 0, waves = 0; };
+    Shown shown() const { return m_shown; }            // сколько чего в прошлый раз
     int drawn() const { return m_drawn; }              // прямоугольников в прошлый раз
 
 private:
@@ -66,19 +70,45 @@ private:
     struct Quad { float rect[4], a[4], b[4], edge[4], radius, stripe, left, pad; };
     struct Text { Com<IDWriteTextLayout> layout; float width = 0, height = 0; };
     const Text &text(const Tools &t, const std::string &s, double px, bool bold);
+    struct Tile { float rect[4], bar[4], uv[4], radius, alpha, slice, level; };
+    struct Sound { float place[4], whole[4], ink[4]; std::int32_t start; float part, step; std::int32_t first, offset, count; float radius; std::int32_t single; };
+    struct Cell { std::shared_ptr<const Strips::Picture> picture; std::uint64_t used = 0; };
+    struct Peaks { std::shared_ptr<const core::Wave> wave; Com<ID3D11Buffer> buffer; Com<ID3D11ShaderResourceView> view; std::uint64_t used = 0; };
+    struct WaveJob { std::shared_ptr<const core::Wave> wave; Sound args; };
+    template <class T> struct List { Com<ID3D11Buffer> buffer; Com<ID3D11ShaderResourceView> view; std::size_t room = 0; };
+    template <class T> void fillList(const Tools &t, List<T> &l, const std::vector<T> &v);
+    void setUp(const Tools &t, ID3D11RenderTargetView *target, int width, int height, int top);
     void flush(const Tools &t, ID3D11RenderTargetView *target, int width, int height, int top);
+    int cellOf(const Tools &t, const Strips::PicturePtr &p);   // место в общей картинке; −1 — все заняты
+    ID3D11ShaderResourceView *peaksOf(const Tools &t, const std::shared_ptr<const core::Wave> &w);
+    void pictures(const Tools &t, Strips &s, const core::Bar &b, const float bar[4], double x, double end, double dots, float alpha, float radius, int width);
+    void waves(Strips &s, const core::Bar &b, const float bar[4], double x, double end, double dots, UINT ink, float alpha, float radius, int width);
+    static constexpr int kCellsX = 10, kCellsY = 10, kSlices = 6, kLevels = 3;
+    std::vector<Tile> m_tiles;
+    std::vector<WaveJob> m_waves;
+    std::vector<Cell> m_cells;
+    std::map<const Strips::Picture *, int> m_where;
+    std::map<const core::Wave *, Peaks> m_peaks;
+    std::uint64_t m_tick = 0;
+    Com<ID3D11Texture2D> m_atlas;
+    Com<ID3D11ShaderResourceView> m_atlasView;
+    Com<ID3D11SamplerState> m_smooth;
+    Com<ID3D11VertexShader> m_tileVs, m_waveVs;
+    Com<ID3D11PixelShader> m_tilePs, m_wavePs;
+    Com<ID3D11Buffer> m_sound;
+    List<Tile> m_tileList;
+    List<Quad> m_quadList;
+    Shown m_shown;
     std::vector<Quad> m_quads;
     std::map<std::pair<int, std::string>, Text> m_text;
     std::map<int, Com<IDWriteTextFormat>> m_formats;
     Com<ID3D11VertexShader> m_vs;
     Com<ID3D11PixelShader> m_ps;
-    Com<ID3D11Buffer> m_buffer, m_view;
-    Com<ID3D11ShaderResourceView> m_list;
+    Com<ID3D11Buffer> m_view;
     Com<ID3D11BlendState> m_blend;
     Com<ID3D11RasterizerState> m_raster;
     Com<ID2D1PathGeometry> m_lock;
     Com<ID2D1StrokeStyle> m_round;
-    std::size_t m_room = 0;
     int m_drawn = 0;
 };
 
