@@ -1938,6 +1938,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     // Ключи: ромб у числа, «Запись ключей», список слева
     a.openSection("speed", false);
     a.openSection("place", true);
+    settle();
     p.go(sec(1), false);
     settle();
     using Mark = core::KeyMark;
@@ -2135,6 +2136,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     // «Заменить»: место остаётся, короче — до конца файла; звука нет — прежний остаётся сам
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x320:r=25 -t 2 -c:v libopenh264 -g 25 -b:v 1M замена.mp4"));
     a.openSection("place", true);
+    settle();
     number("Размер", 70);
     w.pickReplace = [&](const QString &was) { CHECK(was.endsWith("видео.mp4")); return dir + "/звук.wav"; };
     if (auto *b = a.control<Button>("Заменить")) b->click(); else CHECK(false);
