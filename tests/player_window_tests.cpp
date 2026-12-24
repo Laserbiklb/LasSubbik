@@ -907,7 +907,7 @@ static void montage(MainWindow &w, Settings &s) {
     CHECK(find("Выключить клип").checked);
     w.commands().trigger("undo");
     menu = t.menuAt(at(2, subs));
-    CHECK(menu.size() == 1 && find("Вставить").run);
+    CHECK(menu.size() == 2 && find("Вставить").run && find("Поставить маркер здесь").run);
     QMouseEvent right(QEvent::MouseButtonPress, QPointF(at(1, v1)), v->mapToGlobal(QPointF(at(1, v1))), Qt::RightButton, Qt::RightButton, {});
     QApplication::sendEvent(v, &right);
     QTest::qWait(30);

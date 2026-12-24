@@ -256,7 +256,9 @@ static void playing() {
         t.mixer().edits = store;
         t.setProject(p);
         t.play(0);
-        Sleep(300);
+        // Ждём по проигранному, а не по часам: медленная машина за то же время играет меньше
+        const auto play = [&](int ms) { const std::int64_t to = tape.at.load() + ms * 48; CHECK(until([&] { return tape.at.load() >= to; })); };
+        play(300);
         core::Clip k = c;
         for (int i = 0; i < 6; ++i) {
             core::EditStep e = core::newEdit(k, SoundEdit::Amplify);
@@ -264,18 +266,18 @@ static void playing() {
             k = *core::withEdit(k, k, makeEdit(m, k, e, *store).step);
             p.put(k);
             t.setProject(p);
-            Sleep(120);
+            play(120);
         }
         store->setFolder(dir / "e5", {});          // «Сохранить» увезло папку проекта
         t.setProject(p);
-        Sleep(150);
+        play(150);
         std::error_code ec;
         fs::remove_all(dir / "e4", ec);
         CHECK(!fs::exists(dir / "e4"));
         store->want(p);
         CHECK(until([&] { return store->state(k, m) == EditStore::State::Ready; }));
         t.setProject(p);
-        Sleep(200);
+        play(200);
         CHECK(t.gaps() == 0);
         played = std::size_t(tape.at.load()) * 2;
         t.stop();
