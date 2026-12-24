@@ -1196,8 +1196,15 @@ static void loudness(MainWindow &w, Settings &s) {
     for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->type == int(core::TrackType::Audio) && !t.rows().rows[std::size_t(i)]->bars.empty()) { row = i; id = t.rows().rows[std::size_t(i)]->bars[0].id; break; }
     CHECK(row >= 0);
     if (row < 0) return;
+    {   // В маленьком окне дорожка ниже 34 точек, и линии на ней нет: задаём высоту сами
+        core::Project p = now();
+        core::setTrackHeight(p, t.rows().rows[std::size_t(row)]->track->id, 60);
+        w.workspace().edit(std::move(p), "Высота");
+    }
+    const std::size_t tall = doc.state().pos;
     const core::Lane lane = t.lanes()[std::size_t(row)];
-    CHECK(lane.h - 2 >= core::kLineHeight);
+    CHECK(lane.h - 2 >= core::kLineHeight && lane.y + lane.h <= v->height() - 24);
+    if (lane.h - 2 < core::kLineHeight) return;
     const core::ClipBox box{0, 24. + lane.y + 1, 400, lane.h - 2.};
     const auto clip = [&] { return *now().get<core::Clip>(id); };
     const auto y = [&](double db) { return core::levelY(db, box); };
@@ -1205,23 +1212,27 @@ static void loudness(MainWindow &w, Settings &s) {
     QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
     move({200, y(0) + 10});
     move({200, y(0) + 20});
-    CHECK(scene().tip.text.ends_with(" дБ") && clip().volume == 1 && doc.state().pos == steps);
+    CHECK(scene().tip.text.ends_with(" дБ") && clip().volume == 1 && doc.state().pos == tall);
     saveWhole(w, "громкость_тянут");
     CHECK(t.cancel() && scene().tip.text.empty());
     QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 20));
-    CHECK(clip().volume == 1 && doc.state().pos == steps);
+    CHECK(clip().volume == 1 && doc.state().pos == tall);
     QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
     move({200, y(0) + 10});
     QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 10));
-    CHECK(clip().volume < 1 && clip().volume > 0 && title() == "Громкость клипа" && doc.state().pos == steps + 1);
+    CHECK(clip().volume < 1 && clip().volume > 0 && title() == "Громкость клипа" && doc.state().pos == tall + 1);
     w.commands().trigger("undo");
     CHECK(clip().volume == 1);
     // Щелчок ставит точку; второй щелчок этого же двойного её не удаляет, следующий двойной — удаляет
     const QPoint on(150, qRound(y(0)));
     QTest::mouseClick(v, Qt::LeftButton, {}, on);
     CHECK(clip().levels.size() == 1 && title() == "Точка громкости" && t.picked().contains(id));
-    QTest::mouseDClick(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
+    // Настоящий двойной: щелчок, второе нажатие, отпускание
+    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
+    { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(300, y(0)), v->mapToGlobal(QPointF(300, y(0))), Qt::LeftButton, Qt::LeftButton, {}); QApplication::sendEvent(v, &e); }
+    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
     CHECK(clip().levels.size() == 2);
+    if (clip().levels.size() != 2) return;
     QTest::qWait(QApplication::doubleClickInterval() + 50);
     QTest::mousePress(v, Qt::LeftButton, {}, on);
     move({140, y(0) + 6});
