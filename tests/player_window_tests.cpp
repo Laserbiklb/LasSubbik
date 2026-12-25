@@ -3429,9 +3429,11 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             drag(spot(c[0]) - QPoint(5, 5), spot(c[0]) - QPoint(5, 5) + QPoint(-30, 10), Qt::ControlModifier);
             CHECK(title() == "Перспектива" && (spot(form().corners()[0]) - spot(c[0]) - QPoint(-30, 10)).manhattanLength() <= 3);
             w.setForming(one, Forming::Corners);
-            send(QEvent::MouseButtonPress, QPoint(6, 6), Qt::LeftButton);
-            send(QEvent::MouseButtonRelease, QPoint(6, 6), Qt::LeftButton);
-            CHECK(w.forming() == Forming::None && w.timeline()->picked().empty());
+            const QPoint aside(6, w.preview()->height() - 6);      // надпись — у верхнего края
+            send(QEvent::MouseButtonPress, aside, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, aside, Qt::LeftButton);
+            CHECK(w.forming() == Forming::None);
+            CHECK(w.timeline()->picked().empty());
             // Изгиб: сетку тянут — он стал сеткой той же формы, тем же шагом отмены
             {
                 w.timeline()->setPicked({one});

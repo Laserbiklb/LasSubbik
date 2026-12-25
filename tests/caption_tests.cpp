@@ -154,6 +154,12 @@ int main(int argc, char **argv) {
     bool soft = argc > 2 && !std::strcmp(argv[2], "--warp");
     Card c;
     for (const D3D_DRIVER_TYPE k : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) if (!c.device && !(soft && k == D3D_DRIVER_TYPE_HARDWARE)) D3D11CreateDevice(nullptr, k, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &c.device, nullptr, &c.context), soft = k == D3D_DRIVER_TYPE_WARP;
+    // В облаке «видеокартой» называется программная от Microsoft: рисует тоже процессор
+    if (ComPtr<IDXGIDevice> dx; c.device && SUCCEEDED(c.device.As(&dx))) {
+        ComPtr<IDXGIAdapter> card;
+        DXGI_ADAPTER_DESC about{};
+        if (SUCCEEDED(dx->GetAdapter(&card)) && SUCCEEDED(card->GetDesc(&about)) && about.VendorId == 0x1414) soft = true;
+    }
     c.composer = std::make_unique<engine::Composer>(c.device.Get(), c.context.Get());
     const auto fonts = letters::systemFonts();
     c.captions = std::make_unique<engine::Captions>(c.device.Get(), c.context.Get(), fonts);
