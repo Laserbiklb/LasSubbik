@@ -10,11 +10,52 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <atomic>
+#include <thread>
+#include <windows.h>
+#include <dbghelp.h>
 
 extern void showCrashes();
 static int failed = 0, total = 0;
 #define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
 template <class F> static bool until(F f, int ms = 60000) { QElapsedTimer t; t.start(); while (!f()) { if (t.elapsed() > ms) return false; QTest::qWait(5); } return true; }
+
+// Окно занято дольше 60 мс — печатает, чем: стек главного потока в этот миг
+class Watch {
+public:
+    std::atomic<double> since{0};
+    Watch() {
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &m_main, 0, FALSE, DUPLICATE_SAME_ACCESS);
+        SymInitialize(GetCurrentProcess(), nullptr, TRUE);
+        m_thread = std::jthread([this](std::stop_token s) { double told = 0; while (!s.stop_requested()) { Sleep(5); const double a = since; if (a > 0 && a != told && engine::nowMs() - a > 60) { told = a; stack(); } } });
+    }
+    ~Watch() { m_thread = {}; CloseHandle(m_main); }
+
+private:
+    void stack() {
+        std::vector<DWORD64> at;
+        SuspendThread(m_main);
+        CONTEXT c{};
+        c.ContextFlags = CONTEXT_FULL;
+        GetThreadContext(m_main, &c);
+        STACKFRAME64 f{};
+        f.AddrPC = {c.Rip, 0, AddrModeFlat}; f.AddrStack = {c.Rsp, 0, AddrModeFlat}; f.AddrFrame = {c.Rbp, 0, AddrModeFlat};
+        for (int n = 0; n < 60 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), m_main, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++n) at.push_back(f.AddrPC.Offset);
+        ResumeThread(m_main);                  // печатать — только когда он снова идёт: у него может быть замок печати
+        for (const DWORD64 a : at) {
+            alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{};
+            auto *s = reinterpret_cast<SYMBOL_INFO *>(buf);
+            s->SizeOfStruct = sizeof(SYMBOL_INFO);
+            s->MaxNameLen = 255;
+            IMAGEHLP_LINE64 l{sizeof l};
+            DWORD d = 0;
+            if (SymFromAddr(GetCurrentProcess(), a, nullptr, s)) std::printf("      занято: %s:%lu\n", s->Name, SymGetLineFromAddr64(GetCurrentProcess(), a, &d, &l) ? l.LineNumber : 0);
+        }
+    }
+    HANDLE m_main = nullptr;
+    std::jthread m_thread;
+};
+static Watch *watch = nullptr;
 
 // Одно движение много раз подряд, как рука: шаг каждые 16 мс. Печатает, сколько окно занято на шаг и как часто рисует видеокарта
 struct Pace { double usual = 0, slow = 0, worst = 0; };
@@ -24,8 +65,10 @@ static Pace measure(MainWindow &w, const char *what, int steps, const std::funct
     const double from = engine::nowMs();
     for (int i = 0; i < steps; ++i) {
         const double a = engine::nowMs();
+        if (watch) watch->since = a;
         step(i);
         QCoreApplication::processEvents();
+        if (watch) watch->since = 0;
         const double spent = engine::nowMs() - a;
         took.push_back(spent);
         if (spent < 16) Sleep(DWORD(16 - spent));
@@ -71,6 +114,8 @@ int longPart(int argc, char **argv) {
     p.setNativeArguments("-hide_banner -loglevel error -y -f lavfi -i sine=600:r=48000 -t 300 музыка.wav");
     p.start();
     CHECK(p.waitForFinished(60000) && p.exitCode() == 0);
+    Watch seen;
+    watch = &seen;
     engine::Engine engine;
     engine.setFont(theme::fontFiles());
     Settings s(dir + "/set");
