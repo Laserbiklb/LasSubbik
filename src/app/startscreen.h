@@ -2,12 +2,14 @@
 // Стартовый экран: листы WinStart, WinStartFirst и WinStartRestore.
 #include "controls.h"
 #include <QDateTime>
+#include <QImage>
 #include <QScrollArea>
 
 struct RecentProject {
     QString path;
     QDateTime time;
     bool missing = false;
+    QImage frame;                             // где остановились; пусто — «нет кадра»
     QString name() const;
 };
 struct PendingWork { QString name; QDateTime time; QString otherVersion; };  // otherVersion — чьей версии работа

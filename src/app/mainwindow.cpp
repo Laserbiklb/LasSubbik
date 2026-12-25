@@ -1080,6 +1080,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
             core::sweepCuts(folder, core::cutsIn(state), now);
         }, [] {});
     });
+    connect(m_workspace, &Workspace::saved, this, [this] { cardFrame(); });
     connect(m_workspace, &Workspace::startChanged, this, [this] {
         if (m_workspace->hasProject()) return;
         setEditing(false);

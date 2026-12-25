@@ -147,7 +147,15 @@ int Feed::show(const View &v) {
         std::lock_guard g(m_lock);
         if (v.clip == m_view.clip && v.frame == m_view.frame && v.running == m_view.running && v.room == m_view.room && v.from == m_view.from && v.to == m_view.to) return m_index ? m_list[0] : -1;
         const bool turned = m_view.clip && m_view.clip->reversed != v.clip->reversed, less = v.room < m_view.room / 2;
+        const bool other = m_view.clip && m_view.clip->id != v.clip->id;
         m_view = v;
+        if (other) {                           // файл достался другому клипу: прежние кадры ему не показывать
+            old.swap(m_have);
+            m_part.clear();
+            m_fresh = -1;
+            ++m_owner;
+            m_cancel.request_stop();
+        }
         if (!m_index) return -1;               // указатель ещё строится: кадр найдётся потом
         if (turned) { m_have.clear(); m_part.clear(); }     // там кадры из запаса декодера, а он мал
         follow();
@@ -182,6 +190,7 @@ Feed::Set Feed::take(int i, Pick pick) const {
 }
 
 void Feed::run(std::stop_token stop) {
+    ++s_opened;
     media::Reader reader;
     const auto index = m_indexes.get(m_file, stop);
     media::Fail f = media::Fail::Broken;
@@ -226,6 +235,7 @@ void Feed::run(std::stop_token stop) {
         bool back = false, keep = false, calm = false;
         std::vector<media::Frame> copy;
         std::stop_token cancel;
+        int owner = 0;
         std::vector<media::Frame> old;         // освобождаются без замка
         {
             std::unique_lock g(m_lock);
@@ -249,6 +259,7 @@ void Feed::run(std::stop_token stop) {
             keep = back || (!m_view.running && m_view.room);                // держать надо больше, чем запас декодера
             if (keep) for (const auto &x : m_have) if (!x.mine) copy.push_back(x);
             m_reading = i;
+            owner = m_owner;
             m_cancel = std::stop_source();
             cancel = m_cancel.get_token();
         }
@@ -267,7 +278,8 @@ void Feed::run(std::stop_token stop) {
         if (keep && r) { r = r.own(m_spare); full = !r; }         // запас декодера мал, а держать надо десятки кадров
         {
             std::lock_guard g(m_lock);
-            if (full && m_have.size() > 8) { m_most = std::max<std::size_t>(8, m_have.size() / 2); follow(); }   // память кончилась: держим меньше
+            if (owner != m_owner) {}                   // пока читали, файл перешёл к другому клипу
+            else if (full && m_have.size() > 8) { m_most = std::max<std::size_t>(8, m_have.size() / 2); follow(); }   // память кончилась: держим меньше
             else if (r && back != (m_view.clip && m_view.clip->reversed)) {}   // пока читали, клип развернули
             else if (r) { r.index = i; m_fresh = i; m_have.push_back(std::move(r)); }
             else if (!cancel.stop_requested()) {

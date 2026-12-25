@@ -104,6 +104,7 @@ public:
     // Для проверок
     const QList<DecorRow *> &rows() const { return m_rows; }
     WholeRow *markRow() const { return m_markRow; }
+    void fillMark(const core::WaterMark &m);       // строка знака в списке; текст печатают — меняется вместе с ним
     WholeRow *coverRow() const { return m_coverRow; }
     MarkTab *mark() const { return m_mark; }
     AnimPopup *anims() const { return m_anims; }

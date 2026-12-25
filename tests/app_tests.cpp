@@ -890,6 +890,7 @@ static void decorPanel(const QDir &d) {
     for (const DecorRow *r : a.rows()) names << r->name();
     CHECK(names == QStringList({"стрелка.png", "Рисунок 2", "Рисунок 1"}));
     CHECK(a.markRow()->toggle()->isChecked() && a.markRow()->state() == "@laserbik");
+    { WaterMark x = markOf(p); x.text = "@las"; a.fillMark(x); CHECK(a.markRow()->state() == "@las"); x.text.clear(); a.fillMark(x); CHECK(a.markRow()->state() == "нет текста"); again(); CHECK(a.markRow()->state() == "@laserbik"); }
     a.pictures().get(*p.get<Media>({4, 1}), 48);
     for (int i = 0; i < 200 && a.pictures().get(*p.get<Media>({4, 1}), 48).isNull(); ++i) { QThread::msleep(5); QCoreApplication::processEvents(); }
 

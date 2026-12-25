@@ -9,6 +9,7 @@
 #include "pick.h"
 #include "settingspages.h"
 #include "still.h"
+#include "tracks.h"
 #include <QFileDialog>
 #include <QStandardPaths>
 #include <cmath>
@@ -74,6 +75,7 @@ void MainWindow::makeDecor() {
         edit(std::move(p), title, merge);
     };
     k->onMarkLive = [this](const core::WaterMark &m) {
+        m_decor->fillMark(m);
         core::Project p = m_workspace->project();
         core::setMark(p, m);
         m_player->showLive(p, m_player->cursor());
@@ -517,6 +519,39 @@ void MainWindow::coverFrame(bool chat) {
             if (i.isNull()) { m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); return; }
             if (chat) return openChat(i);
             saveCover(i, "cover_frame", false, [this](bool good) { if (good) m_hint->flash(tx("cover.taken")); else m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); });
+        }, Qt::QueuedConnection);
+    });
+}
+
+// Проект сохранён — кадр под курсором ложится на его карточку. Пусто под курсором — первый кадр ролика
+void MainWindow::cardFrame() {
+    if (m_player->playing()) return;                       // просмотру не мешаем: останется прежний
+    const core::Project p = m_workspace->whole();
+    const QString file = m_workspace->frameFile(QString::fromStdWString(m_workspace->session().file().wstring()));
+    std::int64_t at = m_workspace->project().at ? 0 : m_player->place();
+    if (core::layersAt(p, at).empty()) {
+        at = -1;
+        p.each<core::Clip>([&](const core::Clip &c) { if (const auto t = p.get<core::Track>(c.track); t && t->visible && t->type != int(core::TrackType::Audio) && (at < 0 || c.start < at)) at = c.start; });
+        if (at < 0) { QFile::remove(file); return; }
+    }
+    if (!m_cardShot) m_cardShot = std::make_unique<player::Still>(m_player->stage().indexes(), [this]() -> std::optional<LUID> { const auto *b = m_player->stage().baker(); return b ? b->card() : std::nullopt; });
+    // Место на карточке — 214×122; вдвое больше, чтобы было чётко и на крупном масштабе
+    const double wide = p.settings()->width, high = p.settings()->height, k = std::max(428 / wide, 244 / high);
+    player::Still::Shot s;
+    s.project = p;
+    s.version = ++m_cardOf;
+    s.time = at;
+    s.width = int(std::lround(wide * k));
+    s.height = int(std::lround(high * k));
+    s.captions = s.mark = true;
+    m_cardShot->ask(std::move(s), [this, file, of = m_cardOf](int w, int h, std::vector<std::uint32_t> dots) {
+        if (w > 0) {
+            QDir().mkpath(QFileInfo(file).path());
+            QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, QImage::Format_RGB32).save(file, "JPG", 88);
+        }
+        QMetaObject::invokeMethod(this, [this, of] {
+            if (of == m_cardOf) m_cardShot.reset();        // видеопамять — тем, кто работает
+            if (!m_workspace->hasProject()) m_workspace->refreshStart();
         }, Qt::QueuedConnection);
     });
 }

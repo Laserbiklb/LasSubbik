@@ -382,12 +382,13 @@ void DecorTab::setPencil(bool on) {
     if (signature() != m_built) buildRight();
 }
 
+void DecorTab::fillMark(const core::WaterMark &m) { m_markRow->set(m.on ? m.text.empty() ? tx("mark.text.none") : QString::fromStdString(m.text) : tx("decor.mark.off"), m.on); }
+
 void DecorTab::fillWhole() {
-    const core::WaterMark m = core::markOf(m_project);
     const core::Cover c = core::coverOf(m_project);
     const auto file = m_project.get<core::Media>(c.media);
     for (WholeRow *r : {m_markRow, m_coverRow}) r->setEnabled(!m_project.at);
-    m_markRow->set(m.on ? m.text.empty() ? tx("mark.text.none") : QString::fromStdString(m.text) : tx("decor.mark.off"), m.on);
+    fillMark(core::markOf(m_project));
     m_coverRow->set(!c.on ? tx("decor.cover.off") : !file ? tx("cover.none") : m_small.lost(*file) ? tx("cover.lost") : tx(c.own ? "cover.own" : "cover.frame"), c.on);
     m_markRow->setPicked(m_what == What::Mark);
     m_coverRow->setPicked(m_what == What::Cover);

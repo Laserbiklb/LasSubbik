@@ -120,19 +120,36 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
 std::vector<Stretch> stretches(const Project &p) {
     const Grid g(p);
     std::vector<std::int64_t> cuts;
+    // Клип нужен с начала до конца, а в переходе — оба соседа весь переход
+    struct Span { std::int64_t from, to; std::shared_ptr<const Clip> clip; };
+    std::vector<Span> spans;
     p.each<Clip>([&](const Clip &c) {
         cuts.push_back(g.nearest(c.start));
         cuts.push_back(g.nearest(c.start + c.length));
+        const auto me = p.get<Clip>(c.id);
+        spans.push_back({cuts[cuts.size() - 2], cuts.back() + 1, me});      // время кадра и край клипа округляются по-разному
         if (!c.joinTo) return;
-        if (const JoinSpan s = joinSpan(p, c)) { cuts.push_back(s.from); cuts.push_back(s.from + s.count); }
+        if (const JoinSpan s = joinSpan(p, c)) {
+            cuts.push_back(s.from);
+            cuts.push_back(s.from + s.count);
+            spans.push_back({s.from, s.from + s.count, me});
+            spans.push_back({s.from, s.from + s.count, p.get<Clip>(s.right->id)});
+        }
     });
+    std::sort(spans.begin(), spans.end(), [](const Span &a, const Span &b) { return a.from < b.from; });
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
     std::vector<Stretch> r;
+    std::vector<const Span *> here;                        // что может быть на экране: идём слева направо
+    std::size_t next = 0;
     for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
         Stretch s{std::max<std::int64_t>(0, cuts[i]), cuts[i + 1], {}};
         if (s.from >= s.to) continue;
-        for (const Layer &l : layersAt(p, g.time(s.from))) s.clips.push_back(l.clip->id);
+        for (; next < spans.size() && spans[next].from <= s.from; ++next) here.push_back(&spans[next]);
+        std::erase_if(here, [&](const Span *x) { return x->to <= s.from; });
+        ClipList only;
+        for (const Span *x : here) if (std::none_of(only.begin(), only.end(), [&](const auto &c) { return c->id == x->clip->id; })) only.push_back(x->clip);
+        for (const Layer &l : layersAt(p, g.time(s.from), &only)) s.clips.push_back(l.clip->id);
         if (s.clips.empty()) continue;
         if (!r.empty() && r.back().to == s.from && r.back().clips == s.clips) r.back().to = s.to;   // стык внутри перехода
         else r.push_back(std::move(s));

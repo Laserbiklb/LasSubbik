@@ -3,6 +3,8 @@
 #include "files.h"
 #include "mainwindow.h"
 #include "theme.h"
+#include "cueanim.h"
+#include "cuestyle.h"
 #include <QElapsedTimer>
 #include <QScrollBar>
 #include <QProcess>
@@ -15,6 +17,7 @@
 #include <thread>
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 
 extern void showCrashes();
 static int failed = 0, total = 0;
@@ -33,25 +36,50 @@ public:
     ~Watch() { m_thread = {}; CloseHandle(m_main); }
 
 private:
-    void stack() {
+    // Стек потока. Печатать — только когда он снова идёт: у него может быть замок печати
+    static std::vector<DWORD64> walk(HANDLE thread) {
         std::vector<DWORD64> at;
-        SuspendThread(m_main);
+        if (SuspendThread(thread) == DWORD(-1)) return at;
         CONTEXT c{};
         c.ContextFlags = CONTEXT_FULL;
-        GetThreadContext(m_main, &c);
+        GetThreadContext(thread, &c);
         STACKFRAME64 f{};
         f.AddrPC = {c.Rip, 0, AddrModeFlat}; f.AddrStack = {c.Rsp, 0, AddrModeFlat}; f.AddrFrame = {c.Rbp, 0, AddrModeFlat};
-        for (int n = 0; n < 60 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), m_main, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++n) at.push_back(f.AddrPC.Offset);
-        ResumeThread(m_main);                  // печатать — только когда он снова идёт: у него может быть замок печати
-        for (const DWORD64 a : at) {
-            alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{};
-            auto *s = reinterpret_cast<SYMBOL_INFO *>(buf);
-            s->SizeOfStruct = sizeof(SYMBOL_INFO);
-            s->MaxNameLen = 255;
-            IMAGEHLP_LINE64 l{sizeof l};
-            DWORD d = 0;
-            if (SymFromAddr(GetCurrentProcess(), a, nullptr, s)) std::printf("      занято: %s:%lu\n", s->Name, SymGetLineFromAddr64(GetCurrentProcess(), a, &d, &l) ? l.LineNumber : 0);
+        for (int n = 0; n < 60 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), thread, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++n) at.push_back(f.AddrPC.Offset);
+        ResumeThread(thread);
+        return at;
+    }
+    static std::string name(DWORD64 a) {
+        alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{};
+        auto *s = reinterpret_cast<SYMBOL_INFO *>(buf);
+        s->SizeOfStruct = sizeof(SYMBOL_INFO);
+        s->MaxNameLen = 255;
+        IMAGEHLP_LINE64 l{sizeof l};
+        DWORD d = 0;
+        return SymFromAddr(GetCurrentProcess(), a, nullptr, s) ? std::string(s->Name) + ":" + std::to_string(SymGetLineFromAddr64(GetCurrentProcess(), a, &d, &l) ? l.LineNumber : 0) : std::string();
+    }
+    void stack() {
+        for (const DWORD64 a : walk(m_main)) if (const std::string n = name(a); !n.empty()) std::printf("      занято: %s\n", n.c_str());
+        // Чем в этот миг заняты остальные потоки программы; спящие пропускаются
+        const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        THREADENTRY32 e{sizeof e};
+        for (BOOL ok = Thread32First(all, &e); ok; ok = Thread32Next(all, &e)) {
+            if (e.th32OwnerProcessID != GetCurrentProcessId() || e.th32ThreadID == GetCurrentThreadId() || e.th32ThreadID == GetThreadId(m_main)) continue;
+            const HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, e.th32ThreadID);
+            if (!t) continue;
+            std::string line;
+            int n = 0;
+            bool asleep = false;
+            for (const DWORD64 a : walk(t)) {
+                const std::string x = name(a);
+                if (x.empty()) continue;
+                if (!n && (x.starts_with("NtWaitForAlert") || x.starts_with("NtWaitForWork") || x.starts_with("NtDelay") || x.starts_with("ZwWaitForAlert") || x.starts_with("ZwWaitForWork") || x.starts_with("ZwDelay"))) { asleep = true; break; }
+                if (n++ < 14) line += (line.empty() ? "" : " < ") + x;
+            }
+            CloseHandle(t);
+            if (!asleep && !line.empty()) std::printf("      поток: %s\n", line.c_str());
         }
+        CloseHandle(all);
     }
     HANDLE m_main = nullptr;
     std::jthread m_thread;
@@ -231,13 +259,92 @@ int longPart(int argc, char **argv) {
     w.player().toggle(false);
     CHECK(until([&] { return w.player().playing(); }));
     QTest::qWait(500);
+    const auto told = [&] { const auto x = w.player().stage().stats(); std::printf("    показано кадров %d, опоздало %d, мельче в %d, рисование %.1f мс, из копии %d\n", x.shown, x.late, x.less, x.spent, x.light); w.player().stage().clearStats(); };
     measure(w, "Воспроизведение", 300, [](int) {});
+    told();
     w.player().stop();
+    // То же без субтитров и без таймлайна: видно, чьё это время
+    const auto play = [&](const char *what) {
+        w.player().go(sec(1700), false);
+        QTest::qWait(500);
+        w.player().toggle(false);
+        CHECK(until([&] { return w.player().playing(); }));
+        QTest::qWait(500);
+        measure(w, what, 200, [](int) {});
+        told();
+        w.player().stop();
+    };
+    { core::Project z = now(); core::Track x = *z.get<core::Track>(subs); x.visible = false; z.put(x); w.workspace().edit(z, "Скрыть"); }
+    play("Воспроизведение без субтитров");
+    w.commands().trigger("undo");
+    play("Воспроизведение ещё раз");
+    // 4K, и на каждом кадре две надписи: появление по буквам, сияние, внутренняя тень, выпуклость, изгиб
+    {
+        p.setNativeArguments("-hide_banner -loglevel error -y -f lavfi -i testsrc2=s=3840x2160:r=30 -t 12 -c:v libopenh264 -g 30 -b:v 30M большое.mp4");
+        p.start();
+        CHECK(p.waitForFinished(120000) && p.exitCode() == 0);
+        const core::Project hour = now();
+        core::Project z = hour;
+        core::ProjectSettings size = *z.settings();
+        size.width = 3840;
+        size.height = 2160;
+        z.put(size);
+        core::Media big = *z.get<core::Media>(film);
+        big.id = {74, 1};
+        big.path = (dir + "/большое.mp4").toStdString();
+        big.duration = sec(12);
+        z.put(big);
+        std::vector<core::Id> all;
+        z.each<core::Clip>([&](const core::Clip &c) { all.push_back(c.id); });
+        for (const core::Id &id : all) z.erase<core::Clip>(id);
+        all.clear();
+        z.each<core::Cue>([&](const core::Cue &c) { all.push_back(c.id); });
+        for (const core::Id &id : all) z.erase<core::Cue>(id);
+        { core::Clip c; c.id = {74, 2}; c.track = v1; c.media = big.id; c.length = sec(12); z.put(c); }
+        core::CueStyle look;
+        look.glow = look.innerShadow = look.bevel = look.shadow = true;
+        look.shadowBlur = 8;
+        look.in = int(core::Enter::Drop);
+        look.out = 2;
+        look.bend = 1;
+        for (int i = 0; i < 24; ++i) {
+            core::Cue c;
+            c.id = {75, std::uint64_t(i + 1)};
+            c.track = subs;
+            c.start = sec(i / 2 * 1.);
+            c.end = c.start + sec(.95);
+            c.text = "Надпись со всеми эффектами " + std::to_string(i);
+            core::CueStyle own = look;
+            own.offset = i % 2 ? 60 : 500;
+            c.style = core::toJson(own);
+            z.put(c);
+        }
+        w.workspace().edit(z, "4K");
+        QTest::qWait(1500);
+        const auto show = [&](const char *what) {
+            w.player().go(0, false);
+            CHECK(until([&] { return w.player().stage().stats().exact; }));
+            QTest::qWait(500);
+            w.player().stage().clearStats();
+            w.player().toggle(false);
+            CHECK(until([&] { return w.player().playing(); }));
+            measure(w, what, 600, [](int) {});
+            const auto x = w.player().stage().stats();
+            told();
+            CHECK(x.shown > 200 && x.late <= 3 && x.less == 1);
+            w.player().stop();
+        };
+        show("4K, две надписи со всеми эффектами");
+        w.commands().trigger("undo");
+        QTest::qWait(300);
+        CHECK(now().table(core::Kind::Cue).size() == 2400);
+    }
     // Файл проекта
     const QString file = dir + "/час.lsub";
     w.workspace().pickSave = [&](const QString &) { return file; };
     once("Сохранить (окно не ждёт диска)", [&] { w.commands().trigger("save"); }, 50);
     CHECK(until([&] { return QFile::exists(file) && !w.workspace().session().saving(); }));
+    CHECK(until([&] { return QImage(w.workspace().frameFile(file)).width() >= 428; }));      // кадр для карточки
     w.hide();
     CHECK(engine.error().empty());
     std::printf("Часовой проект: проверок %d, не прошло %d\n", total, failed);

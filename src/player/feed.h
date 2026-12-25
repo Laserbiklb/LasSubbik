@@ -54,6 +54,7 @@ public:
     std::int64_t live(const core::Clip &c, std::int64_t time) const { std::lock_guard g(m_lock); return m_index ? core::liveTime(c, *m_index, time) : time; }
     // Exact — только этот кадр; Late — если не успел, последний из показанных раньше; Near — ближайший с любой стороны
     enum Pick { Exact, Late, Near };
+    static int opened() { return s_opened; }   // для проверок: сколько раз файл открывали
     int decoded() const { return m_decoded; }  // сколько кадров раскодировано: видна лишняя работа
     Set take(int i, Pick pick) const;
     std::string detail() const;
@@ -87,10 +88,12 @@ private:
     std::size_t m_ahead = 1;                   // из них — этот кадр и следующие; дальше — те, что перед курсором
     bool m_more = false;                       // дальше в клипе ещё есть кадры
     std::vector<int> m_part;                   // ход назад: кусок, который сейчас читается, вперёд по файлу
+    static inline std::atomic<int> s_opened{0};
     std::size_t m_most = 360;                  // кадров в памяти, не больше
     std::atomic<int> m_decoded{0};
     std::shared_ptr<media::Spare> m_spare = std::make_shared<media::Spare>();
     int m_reading = -1, m_fresh = -1;          // читается; прочитан последним
+    int m_owner = 0;                           // сколько раз файл переходил к другому клипу
     std::stop_source m_cancel;                 // то, что читается, больше не нужно
     std::jthread m_thread;
 };

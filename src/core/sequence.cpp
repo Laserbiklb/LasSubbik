@@ -204,10 +204,15 @@ Placement placementAt(const Clip &c, std::int64_t time) {
 namespace {
 bool audioTrack(const Track &t) { return t.type == int(TrackType::Audio); }
 
-std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to, bool audio, bool muted = false) {
+// only — известно, какие клипы могут быть здесь: весь проект не перебирается
+template <class F> void eachClip(const Project &p, const ClipList *only, F f) {
+    if (only) for (const auto &c : *only) f(*c);
+    else p.each<Clip>(f);
+}
+std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to, bool audio, bool muted = false, const ClipList *only = nullptr) {
     struct Row { double order; Layer layer; };
     std::vector<Row> rows;
-    p.each<Clip>([&](const Clip &c) {
+    eachClip(p, only, [&](const Clip &c) {
         if (c.start >= to || c.start + c.length <= from) return;
         const auto t = p.get<Track>(c.track);
         if (!t || audioTrack(*t) != audio || (audio ? c.off || (t->muted && !muted) : !t->visible)) return;
@@ -223,12 +228,12 @@ std::vector<Layer> collect(const Project &p, std::int64_t from, std::int64_t to,
 }
 }  // namespace
 
-std::vector<Layer> layersAt(const Project &p, std::int64_t time) {
-    std::vector<Layer> r = collect(p, time, time + 1, false);
+std::vector<Layer> layersAt(const Project &p, std::int64_t time, const ClipList *only) {
+    std::vector<Layer> r = collect(p, time, time + 1, false, false, only);
     const Grid g(p);
     const std::int64_t frame = g.frame(time);
     // Переходы: левый клип идёт дальше своего конца, правый начинается раньше
-    p.each<Clip>([&](const Clip &c) {
+    eachClip(p, only, [&](const Clip &c) {
         if (!c.joinTo) return;
         const JoinSpan s = joinSpan(p, c);
         if (!s) return;

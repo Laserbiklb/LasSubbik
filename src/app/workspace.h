@@ -53,6 +53,7 @@ public:
     std::function<void()> onRisk;             // сейчас начнётся восстановление: если программа упадёт, это заметят
     const core::fs::path &lastFile() const { return m_lastFile; }  // закрытый последним; пусто — его не сохраняли
     void removeRecent(int i);
+    QString frameFile(const QString &project) const;       // кадр для карточки: картинка в папке данных, сам проект не тяжелеет
     void refreshStart();                      // перечитать, что восстановить и какие файлы пропали
 
     const QList<RecentProject> &recent() const { return m_recent; }

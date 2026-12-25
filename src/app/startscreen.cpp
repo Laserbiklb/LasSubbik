@@ -4,6 +4,8 @@
 #include <QHelpEvent>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QPainterPath>
+#include <algorithm>
 
 using namespace theme;
 
@@ -62,7 +64,21 @@ void ProjectCard::paintEvent(QPaintEvent *) {
     p.setClipRect(QRectF(1, 1, r.width() - 2, 122));
     round(p, QRectF(1, 1, r.width() - 2, 140), 9, QColor(0x15, 0x15, 0x15));
     p.restore();
-    theme::text(p, QRectF(1, 1, r.width() - 2, 122), Qt::AlignCenter, tx("start.noframe"), inter(12), QColor(0x8a, 0x8a, 0x8a));
+    if (const QImage &f = m_project.frame; !f.isNull() && !m_project.missing) {        // закрывает место целиком, лишнее срезается по краям
+        const QRectF place(1, 1, r.width() - 2, 122);
+        const double k = std::max(place.width() / f.width(), place.height() / f.height());
+        const QSizeF part = place.size() / k;
+        p.save();
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        QPainterPath shape;
+        shape.addRoundedRect(place.adjusted(0, 0, 0, 20), 9, 9);
+        p.setClipRect(place);
+        p.setClipPath(shape, Qt::IntersectClip);
+        p.drawImage(place, f, QRectF(QPointF((f.width() - part.width()) / 2, (f.height() - part.height()) / 2), part));
+        p.restore();
+    } else {
+        theme::text(p, QRectF(1, 1, r.width() - 2, 122), Qt::AlignCenter, tx("start.noframe"), inter(12), QColor(0x8a, 0x8a, 0x8a));
+    }
     innerLine(p, r, 10, 1, QColor(hot() ? 0xff4a4a4a : 0xff363636));
     QColor name(kText);
     if (m_project.missing) name.setAlphaF(.55f);

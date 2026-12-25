@@ -63,7 +63,8 @@ int pasteEffect(Clip &c, const EffectCopy &from);
 // Что считать в этот миг, с ключами. Выключенных и ничего не меняющих нет. frame — номер кадра от начала клипа, для шума
 struct EffectNow { Effect effect; std::int64_t frame = 0; bool operator==(const EffectNow &) const = default; };
 std::vector<EffectNow> effectsAt(const Clip &c, std::int64_t time, const Grid &g);
-std::vector<Layer> layersAt(const Project &p, std::int64_t time);  // видео и картинки, снизу вверх
+using ClipList = std::vector<std::shared_ptr<const Clip>>;
+std::vector<Layer> layersAt(const Project &p, std::int64_t time, const ClipList *only = nullptr);  // видео и картинки, снизу вверх
 std::vector<Layer> soundsIn(const Project &p, std::int64_t from, std::int64_t to, bool muted = false);  // звучащие клипы отрезка; muted — и с выключенных дорожек, для их индикаторов
 
 // Файл, который добавляют. Сведения прочитаны заранее.

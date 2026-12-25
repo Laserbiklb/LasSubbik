@@ -212,6 +212,26 @@ static void codes() {
     clip(4, 230, 10, 0);
     const auto gap = stretches(p);
     CHECK(gap.size() == 3 && gap[2].from == 230 && gap[2].to == 240);
+    // Быстрый счёт участков обязан совпасть с простым, где на каждый стык перебирается весь проект
+    p = was;
+    std::uint32_t dice = 7;
+    const auto roll = [&](int n) { dice = dice * 1664525u + 1013904223u; return std::int64_t(dice >> 8) % n; };
+    for (int i = 0; i < 300; ++i) clip(100 + i, 300 + i * 12, 12, 0);
+    for (int i = 0; i < 300; i += 3) setJoin(p, {3, std::uint64_t(100 + i)}, JoinType::Dissolve, 5 * f);
+    // Часть клипов без переходов сдвинута меньше чем на кадр: края не попадают на сетку
+    for (int i = 2; i < 300; i += 3) if (roll(2)) { Clip x = *p.get<Clip>({3, std::uint64_t(100 + i)}); x.start += roll(int(f)); x.length -= 2 * f; p.put(x); }
+    const auto fast = stretches(p);
+    const Grid grid(p);
+    bool right = fast.size() > 300;
+    std::size_t joined = 0;
+    for (const Stretch &x : fast) {
+        std::vector<Id> ids;
+        for (const Layer &l : layersAt(p, grid.time(x.from))) ids.push_back(l.clip->id);
+        right = right && ids == x.clips;
+        joined += x.clips.size() > 1;
+    }
+    CHECK(right);
+    CHECK(joined == 100);
 }
 
 int main() {

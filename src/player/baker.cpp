@@ -224,7 +224,7 @@ void Baker::run(std::stop_token stop) {
         bool replan;
         {
             std::unique_lock g(m_lock);
-            const auto news = [&] { return m_version != m_planned || m_newSlow; };
+            const auto news = [&] { return m_version != m_planned || (m_newSlow && !m_playing); };      // пока идёт — не мешать: готовить всё равно начнём на паузе
             const double wait = full || m_tight || *m_held > 0 ? 500 : std::clamp(m_touched + kCalm - engine::nowMs(), 1., 500.);
             m_wake.wait_for(g, stop, std::chrono::milliseconds(int(wait)), news);
             replan = news() || (m_age != m_bank.age() && m_parts.empty());   // или склад прочитан после открытия

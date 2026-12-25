@@ -283,6 +283,62 @@ static void paced(Card &c, const char *file, int all, std::vector<std::pair<core
         std::puts("");
     }
 }
+// Ролик, нарезанный из одного файла: куски берут уже открытый файл, а не открывают заново
+static void pieces(Card &c) {
+    core::Project p = project();
+    for (int i = 1; i <= 3; ++i) p.erase<core::Clip>({3, std::uint64_t(i)});
+    core::Media m = *p.get<core::Media>({2, 1});
+    m.path = core::toUtf8(dir / "d.mp4");
+    p.put(m);
+    const core::Grid g(p);
+    const int from[]{200, 20, 90, 0, 240, 60, 150, 30}, count = 36;
+    for (int i = 0; i < 8; ++i) {
+        core::Clip k;
+        k.id = {3, std::uint64_t(20 + i)};
+        k.track = {1, 1};
+        k.media = m.id;
+        k.start = g.time(i * count);
+        k.length = g.time((i + 1) * count) - k.start;
+        k.in = g.time(from[i]);
+        p.put(k);
+    }
+    const auto want = [&](std::int64_t n) { return from[n / count] + int(n % count); };
+    player::Stage s(dir / "cache");
+    s.setProject(p);
+    const auto paint = [&] { s.paint(c.device.Get(), c.context.Get(), c.target.Get(), {0, 0, 640, 360}, nowMs()); c.context->Flush(); };
+    const auto exact = [&] { return until([&] { paint(); return s.stats().exact; }); };
+    for (const bool look : {false, true}) {                // второй проход — что на картинке
+        s.show(0);
+        CHECK(exact());
+        s.clearStats();
+        const int was = player::Feed::opened();
+        int checks = 0, wrong = 0;
+        std::int64_t seen = -1;
+        const double t0 = nowMs();
+        s.run([&] { return std::int64_t((nowMs() - t0) / 1000 * double(kFlicks)); });
+        while (nowMs() - t0 < 8 * count / 30. * 1000 - 40) {
+            const double a = nowMs();
+            paint();
+            const auto now = s.stats();
+            if (look && now.frame != seen && now.exact) { ++checks; wrong += number(s) != want(now.frame); }
+            seen = now.frame;
+            Sleep(DWORD(std::clamp(7 - (nowMs() - a), 1., 7.)));
+        }
+        const int opened = player::Feed::opened() - was, late = s.stats().late;
+        std::printf("  %s, 8 кусков одного файла: открыт %d раз, опоздало %d, сверено %d\n", c.name.c_str(), opened, late, checks);
+        CHECK(opened <= 3 && wrong == 0);                 // на экране, следующий и тот, что через один: куски короче двух секунд
+        if (c.hard && !look) CHECK(late <= 6);
+        if (c.hard && look) CHECK(checks > 60);
+    }
+    // И на паузе прыжок с куска на кусок показывает свой кадр
+    std::mt19937 r(3);
+    for (int i = 0; i < 30; ++i) {
+        const std::int64_t n = r() % (8 * count);
+        s.show(g.time(n));
+        CHECK(exact() && number(s) == want(n));
+        if (i % 5 == 0) Sleep(550);
+    }
+}
 // Переходы и эффекты на настоящих файлах. Столбцы номера кадра: белые .954, чёрные .018
 static void mixes(Card &c) {
     const core::Grid g(project());
@@ -1181,7 +1237,7 @@ int main(int argc, char **argv) {
     auto list = cards();
     for (int i = 0; i < int(list.size()); ++i) {
         if (part < 0 || part == std::min(i, 2)) one(list[std::size_t(i)], list[std::size_t(i)].hard);
-        if (part < 0 || part == std::min(i, 2) + 4) { speeds(list[std::size_t(i)]); nests(list[std::size_t(i)]); }
+        if (part < 0 || part == std::min(i, 2) + 4) { pieces(list[std::size_t(i)]); speeds(list[std::size_t(i)]); nests(list[std::size_t(i)]); }
         if (part < 0 || part == std::min(i, 2) + 7) { mixes(list[std::size_t(i)]); steps(list[std::size_t(i)], "d.mp4", 240, true); steps(list[std::size_t(i)], "e.mpg", 88, false); }        // переходы и эффекты
     }
     for (int i = 0; i < std::min(2, int(list.size())); ++i) if (part < 0 || part == i + 10) heavy(list[std::size_t(i)]);

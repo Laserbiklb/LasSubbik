@@ -112,6 +112,22 @@ Stage::Open &Stage::open(const core::Layer &l) {
         o = {};
         o.path = path;
         o.light = light;
+        o.used = engine::nowMs();
+        // Ролик, разрезанный на куски, — один файл: берётся уже открытый у куска, который давно не на экране.
+        // Открыть заново — это новый декодер, и видеодрайвер на это время держит всё окно
+        auto spare = m_open.end();
+        for (auto i = m_open.begin(); i != m_open.end(); ++i) {
+            const Open &x = i->second;
+            if (&x == &o || !x.feed || x.path != path || x.light != light || o.used - x.used < 500 || x.feed->state() != Feed::State::Works) continue;
+            if (std::any_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &y) { return y.clip->id == i->first; })) continue;
+            if (spare == m_open.end() || x.used < spare->second.used) spare = i;
+        }
+        if (spare != m_open.end()) {
+            o.feed = std::move(spare->second.feed);
+            close(spare->second);
+            m_open.erase(spare);
+            return o;
+        }
         o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); }, light);
     }
     return o;

@@ -369,18 +369,21 @@ void Workspace::opened() {
 // ---------------------------------------------------------------- восстановление и последние проекты
 
 void Workspace::refreshStart() {
-    struct Found { std::vector<core::Pending> work; QList<bool> missing; };
+    struct Found { std::vector<core::Pending> work; QList<bool> missing; QList<QImage> frames; };
     auto f = std::make_shared<Found>();
-    QStringList paths;
-    for (const RecentProject &r : m_recent) paths << r.path;
+    QStringList paths, frames;
+    for (const RecentProject &r : m_recent) { paths << r.path; frames << frameFile(r.path); }
     // Флешка или сеть могут отвечать долго — спрашиваем не в окне
-    background([f, paths, data = m_data] {
+    background([f, paths, frames, data = m_data] {
         f->work = core::findPending(data);
         for (const QString &p : paths) { std::error_code ec; f->missing << !core::fs::exists(fp(p), ec); }
+        for (const QString &p : frames) f->frames << QImage(p);
+        // Кадры проектов, которых в списке уже нет
+        if (!frames.isEmpty()) for (const QFileInfo &i : QDir(QFileInfo(frames[0]).path()).entryInfoList({QStringLiteral("*.jpg")}, QDir::Files)) if (!frames.contains(i.filePath())) QFile::remove(i.filePath());
     }, [this, f, paths] {
         if (hasProject()) return;
         m_pending = std::move(f->work);
-        for (RecentProject &r : m_recent) if (const auto i = paths.indexOf(r.path); i >= 0) r.missing = f->missing[i];
+        for (RecentProject &r : m_recent) if (const auto i = paths.indexOf(r.path); i >= 0) { r.missing = f->missing[i]; r.frame = f->frames[i]; }
         emit startChanged();
     });
 }
@@ -412,6 +415,11 @@ void Workspace::discard(int i) {
     core::discard(m_data, p);
     m_pending.erase(m_pending.begin() + i);
     emit startChanged();
+}
+
+QString Workspace::frameFile(const QString &project) const {
+    const QString same = QDir::fromNativeSeparators(project).toLower();
+    return QDir::fromNativeSeparators(qs(m_data)) + QStringLiteral("/frames/") + QString::fromStdString(core::quickHash(same.toStdString())) + QStringLiteral(".jpg");
 }
 
 void Workspace::addRecent(const QString &path) {

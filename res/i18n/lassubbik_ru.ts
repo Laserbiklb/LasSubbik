@@ -1905,7 +1905,8 @@
 <message id="font.empty.favorite"><source></source><translation>Избранных шрифтов пока нет.
 Нажмите звёздочку слева от названия шрифта — он появится здесь.</translation></message>
 <message id="font.empty.category"><source></source><translation>В категории пока пусто.
-Перетащите сюда шрифты из списка или нажмите «В категорию» в карточке шрифта.</translation></message>
+Перетащите сюда шрифты из списка
+или нажмите «В категорию» в карточке шрифта.</translation></message>
 <message id="font.recent"><source></source><translation>Недавние</translation></message>
 <message id="font.window"><source></source><translation>Все шрифты…</translation></message>
 <message id="font.missing"><source></source><translation>%1 — нет на компьютере</translation></message>

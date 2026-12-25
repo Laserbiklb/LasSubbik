@@ -378,6 +378,9 @@ private:
     std::optional<MarkPress> m_markPress;
     bool m_markOver = false;
     bool m_coverBusy = false;
+    void cardFrame();                                          // кадр для карточки проекта на стартовом экране
+    std::unique_ptr<player::Still> m_cardShot;
+    std::uint64_t m_cardOf = 0;
     std::unique_ptr<player::Still> m_frames;                   // кадр целиком: обложка
     std::uint64_t m_framesOf = 0;
     QPointer<CoverWindow> m_chat;

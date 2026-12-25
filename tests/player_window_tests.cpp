@@ -1189,6 +1189,8 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
         psdfile::Doc doc;
         doc.w = 640; doc.h = 360;
         CHECK(core::writeFile((dir + "/лист.psd").toStdWString(), psdfile::build(doc, {back, front, away})) == core::Error::None);
+        const auto gone = w.player().missing();            // пропавшие в прежних, уже отменённых правках
+        std::printf("    пропавших до .psd: %d\n", int(gone.size()));
         w.importFiles({dir + "/лист.psd"});
         CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 4; }) && t.rows().rows.size() == 6 && t.picked().size() == 2);
         now().each<core::Clip>([&](const core::Clip &c) {
@@ -1202,7 +1204,7 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
             if (sign) CHECK(std::abs(c.opacity - .2) < 1e-9);
         });
         QTest::qWait(400);
-        CHECK(w.player().missing().empty());               // файлы из папки данных видны и просмотру
+        CHECK(w.player().missing() == gone);               // файлы из папки данных видны и просмотру
         saveWhole(w, "слои_psd");
         w.commands().trigger("undo");
         CHECK(now().table(core::Kind::Clip).size() == 2 && t.rows().rows.size() == 4);
@@ -2541,6 +2543,7 @@ static void edits(MainWindow &w, const QString &dir) {
     bool saved = false;
     all.save([&] { saved = true; });
     CHECK(until([&] { return saved; }) && fs::exists((dir + "/ролик.lsub").toStdWString()) && all.session().dataFolder() != before && files() == 2);
+    CHECK(until([&] { const QImage i(all.frameFile(dir + "/ролик.lsub")); return i.width() >= 428 && i.height() >= 244; }));      // кадр для карточки проекта
     CHECK(until([&] { return ([&] { std::error_code ec; return !fs::exists(before / "audio" / "edits", ec) && !ec; })(); }));    // убирается в стороне
     CHECK(until([&] { return ready(); }));
     // Отменили и стёрли папку — звук досчитывается сам и ложится в новую
