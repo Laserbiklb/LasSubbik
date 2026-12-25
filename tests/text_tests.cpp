@@ -93,7 +93,7 @@ static void stacking() {
     CueStyle s = inter();
     { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
     const Id a = addCue(p, 0, "нижняя\nв две строки"), b = addCue(p, 0, "верхняя"), c = addCue(p, 0, "третья");
-    const auto shown = [&] { return letters::shownAt(p, letters::cuesAt(p, kFlicks), f); };
+    const auto shown = [&] { return letters::shownAt(p, letters::cuesAt(p, kFlicks), kFlicks, f); };
     const auto place = [&](const letters::Shown &x) { return letters::lay(x.text, x.style, 1920, 1080, f).frame; };
     auto r = shown();
     CHECK(r.size() == 3 && r[0].cue->id == a && r[1].cue->id == b && r[2].cue->id == c && letters::cuesAt(p, 3 * kFlicks).empty());
@@ -118,7 +118,7 @@ static void stacking() {
     const std::int64_t t0 = nowMs();
     for (int i = 0; i < 100000; ++i) seen += int(times.at(std::int64_t(i % 30000) * 3 * kFlicks + kFlicks).size());
     CHECK(seen == 100000 && nowMs() - t0 < 1000);
-    CHECK(shown().size() == 2 && !letters::codeOf(p, letters::cuesAt(p, 0)).empty());
+    CHECK(shown().size() == 2);
 }
 
 // Правка мышью: рамка, захват, перенос с магнитом, размер, растяжение, своя рамка, поворот, несколько сразу
@@ -130,7 +130,7 @@ static void dragging() {
     { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
     const Id a = addCue(p, 0, "Проверим звук"), far = addCue(p, 10 * kFlicks, "Потом");
     const auto style = [&](const Project &q, const Id &id) { return styleOf(q, *q.get<Cue>(id)); };
-    const auto box = [&](const Project &q, const Id &id) { const auto all = letters::shownAt(q, letters::cuesAt(q, q.get<Cue>(id)->start), *f); for (const auto &x : all) if (x.cue->id == id) return letters::captionBox(x, 1920, 1080, *f); return FrameBox{}; };
+    const auto box = [&](const Project &q, const Id &id) { const auto all = letters::shownAt(q, letters::cuesAt(q, q.get<Cue>(id)->start), q.get<Cue>(id)->start, *f); for (const auto &x : all) if (x.cue->id == id) return letters::captionBox(x, 1920, 1080, *f); return FrameBox{}; };
     const auto drag = [&](const Project &q, const Picked &who, H::What what, int corner, bool shift, double x, double y) { return letters::CaptionDrag(q, who, a, {what, corner}, shift, x, y, 0, f); };
     const auto near_ = [](double u, double v, double by = .01) { return std::abs(u - v) < by; };
     const FrameBox b = box(p, a);

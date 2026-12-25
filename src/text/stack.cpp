@@ -1,4 +1,5 @@
 #include "stack.h"
+#include "cuekeys.h"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -24,9 +25,13 @@ std::vector<std::shared_ptr<const Cue>> CueTimes::at(std::int64_t time) const {
 }
 std::vector<std::shared_ptr<const Cue>> cuesAt(const Project &p, std::int64_t time) { return CueTimes(p).at(time); }
 
-std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<const Cue>> &cues, Fonts &fonts) {
+std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<const Cue>> &cues, std::int64_t time, Fonts &fonts) {
     std::vector<Shown> r;
-    for (const auto &c : cues) r.push_back({c, {c->text, wordsFrom(c->words, c->text.size())}, styleOf(p, *c)});
+    for (const auto &c : cues) {
+        r.push_back({c, {c->text, wordsFrom(c->words, c->text.size())}, styleAt(p, *c, time), {}});
+        r.back().moves = !c->keys.empty() || animated(r.back().style);
+    }
+    moveTo(r, time);
     if (r.size() < 2) return r;
     const int w = p.settings()->width, h = p.settings()->height;
     const auto plain = [](const CueStyle &s) { return std::abs(s.turn) < .05 && s.corners.isNull() && s.mesh.isNull(); };
@@ -41,7 +46,8 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
         const double tall = l.frame.bottom - l.frame.top, seen = tall * std::max(.05, x.style.high / 100);         // «Высота букв» растит от низа рамки
         const auto pile = std::find_if(piles.begin(), piles.end(), [&](const Pile &q) { return q.first.edge == x.style.edge && std::abs(q.first.offset - x.style.offset) < .05 && std::abs(q.first.side - x.style.side) < .05; });
         double bottom = l.frame.bottom;
-        if (pile != piles.end() && levelOf(p, *x.cue) != Level::Cue) {
+        // Своё место или ключи места — стоит, где поставили
+        if (pile != piles.end() && levelOf(p, *x.cue) != Level::Cue && !x.cue->keys.find("place")) {
             bottom = down ? std::max(bottom, pile->end + seen) : std::min(bottom, pile->end);
             const double top = bottom - tall;
             x.style.offset = (down ? top : x.style.edge == CueStyle::Center ? (h - tall) / 2 - top : h - bottom) / l.scale;
@@ -52,16 +58,22 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
     return r;
 }
 
-std::string codeOf(const Project &p, const std::vector<std::shared_ptr<const Cue>> &cues) {
-    std::string r;
-    for (const auto &c : cues) {
-        r += c->text;
-        r += '\0';
-        c->words.dump(r);
-        toJson(styleOf(p, *c)).dump(r);
-        r += levelOf(p, *c) == Level::Cue ? '1' : '0';
-    }
-    return r;
+void moveTo(std::vector<Shown> &all, std::int64_t time) {
+    const auto ms = [](std::int64_t t) { return double(t) * 1000 / double(kFlicks); };
+    for (Shown &x : all) if (animated(x.style)) x.motion = motionAt(x.style, timingOf(x.style, ms(x.cue->end - x.cue->start)), ms(time - x.cue->start));
+}
+
+namespace {
+// Полная длина, обрезанная только половиной самой реплики
+Timing demoTiming(const Shown &s, const Demo &d) {
+    Timing t = timingOf(s.style, double(s.cue->end - s.cue->start) * 1000 / double(kFlicks));
+    t.length = std::max(200., (d.parts & kIn && s.style.in ? t.in : 0) + d.still + (d.parts & kOut && s.style.out ? t.out : 0));
+    return t;
+}
+}  // namespace
+double demoLength(const Shown &s, const Demo &d) { return demoTiming(s, d).length; }
+void moveTo(std::vector<Shown> &all, const Demo &d) {
+    for (Shown &x : all) if (const Timing t = demoTiming(x, d); animated(x.style)) x.motion = d.ms < t.length ? motionAt(x.style, t, d.ms, d.parts) : Motion();
 }
 
 }  // namespace letters

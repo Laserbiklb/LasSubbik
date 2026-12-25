@@ -8,6 +8,12 @@ namespace {
 constexpr int kRuler = 24, kStripPad = 5;
 constexpr double kGem = 7, kPlus = 9, kNearJoin = 12, kIcon = 24;      // ромбик ловится с 7 точек; «+» — кружок 18; значок перехода не уже 24
 double secs(std::int64_t t) { return double(t) / double(core::kFlicks); }
+// Чьи это ключи: клипа или реплики
+template <class F> bool owner(const core::Project &p, const core::Id &id, const F &f) {
+    if (const auto c = p.get<core::Clip>(id)) { f(*c); return true; }
+    if (const auto c = p.get<core::Cue>(id)) { f(*c); return true; }
+    return false;
+}
 }  // namespace
 
 // ---------------------------------------------------------------- что под мышью
@@ -23,10 +29,10 @@ TimelinePanel::KeySpot TimelinePanel::keyAt(const QPointF &p) const {
     double near_ = kGem;
     for (const double by : {0., -kGem, kGem}) {            // ромбик у края клипа заходит за него
         const core::Bar *b = m_rows->rows[std::size_t(row)]->at(flicks(p.x() + by));
-        if (!b || b->kind != core::Kind::Clip) continue;
-        const auto &c = static_cast<const core::Clip &>(*b->what);
-        if (c.keys.empty()) continue;
-        for (const std::int64_t at : core::keyFrames(m_project, c)) if (const double d = std::abs(v.x(secs(c.start + at)) - p.x()); d < near_) { near_ = d; best = {c.id, at}; }
+        if (!b) continue;
+        owner(m_project, b->id, [&](const auto &c) {
+            if (!c.keys.empty()) for (const std::int64_t at : core::keyFrames(m_project, c)) if (const double d = std::abs(v.x(secs(c.start + at)) - p.x()); d < near_) { near_ = d; best = {c.id, at}; }
+        });
     }
     return best;
 }
@@ -150,8 +156,8 @@ void TimelinePanel::keysChanged() {
     m_range.reset();
     if (m_grab == Grab::Key || m_grab == Grab::Dot || m_grab == Grab::Join || m_grab == Grab::Plus) { m_grab = Grab::None; m_live = {}; }
     if (m_key.clip) {
-        const auto c = m_project.get<core::Clip>(m_key.clip);
-        const auto all = c ? core::keyFrames(m_project, *c) : std::vector<std::int64_t>{};
+        std::vector<std::int64_t> all;
+        owner(m_project, m_key.clip, [&](const auto &c) { all = core::keyFrames(m_project, c); });
         if (std::find(all.begin(), all.end(), m_key.at) == all.end()) m_key = {};
     }
     if (m_curve.clip) if (const auto c = m_project.get<core::Clip>(m_curve.clip); !c || !c->keys.find(m_curve.row)) m_curve = {};
@@ -230,24 +236,25 @@ bool TimelinePanel::pullKeys(const QPointF &p, Qt::KeyboardModifiers m, bool pul
         showPiece(std::move(q), {});
         return true;
     }
-    const auto c = m_project.get<core::Clip>(m_key.clip);
+    const auto start = [&] { std::int64_t t = 0; owner(m_project, m_key.clip, [&](const auto &c) { t = c.start; }); return t; }();
     // С Shift — либо время, либо значение: куда потянули сильнее
     const QPointF d = p - m_pressed;
     const bool strip = m_grab == Grab::Dot, one = strip && m & Qt::ShiftModifier, time = !one || std::abs(d.x()) >= std::abs(d.y()), value = strip && (!one || !time);
-    std::int64_t to = c->start + m_key.at + (time ? by : 0);
+    std::int64_t to = start + m_key.at + (time ? by : 0);
     const auto n = time && reach() ? m_magnet.near_(to, reach()) : std::nullopt;
     if (n) to = *n;
-    const std::int64_t place = core::keyPlace(m_project, *c, to - c->start);
-    m_caught = n && c->start + place == core::Grid(m_project).snap(*n) ? secs(*n) : -1;
+    std::int64_t place = m_key.at;
+    owner(m_project, m_key.clip, [&](const auto &c) { place = core::keyPlace(m_project, c, to - start); });
+    m_caught = n && start + place == core::Grid(m_project).snap(*n) ? secs(*n) : -1;
     if (!strip) core::shiftKeys(q, m_key.clip, m_key.at, place);
     else {
-        const core::Row &row = *c->keys.find(m_curve.row);
+        const core::Row row = *m_project.get<core::Clip>(m_key.clip)->keys.find(m_curve.row);
         core::Value v = row.keys[std::size_t(std::max(0, core::keyAt(row, m_key.at, core::Grid(m_project).time(1) / 2)))].value;
         if (value && std::size_t(m_line) < v.n.size() && row.blend == core::Blend::Number) v.n[std::size_t(m_line)] -= d.y() / (core::kCurveHeight - 2 * kStripPad) * (m_range->second - m_range->first);
         core::placeKey(q, m_key.clip, m_curve.row, m_key.at, place, v);
     }
     m_keyNow = place;
-    showPiece(std::move(q), c->start + place);
+    showPiece(std::move(q), start + place);
     return true;
 }
 
@@ -354,8 +361,8 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
     m_key = k;
     m_join = {};
     push();
-    const auto c = m_project.get<core::Clip>(k.clip);
-    const core::EaseNow now = core::easeAt(m_project, *c, k.at, only);
+    core::EaseNow now;
+    owner(m_project, k.clip, [&](const auto &c) { now = core::easeAt(m_project, c, k.at, only); });
     const auto put = [this, k, only](core::Ease e, const core::Curve &curve, bool every) {
         if (refuse && refuse()) return;
         core::Project q = m_project;
@@ -399,11 +406,7 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
         if (only.empty()) { m_key = k; eraseKeys(); return; }
         if (refuse && refuse()) return;
         core::Project q = m_project;
-        core::Clip n = *q.get<core::Clip>(k.clip);
-        core::Value base = core::clipValue(n, only);
-        core::dropKey(n.keys, only, base, {k.at, core::Grid(q).time(1) / 2});
-        core::setClipValue(n, only, base);
-        q.put(n);
+        core::dropKeysAt(q, k.clip, k.at, only);
         edit(std::move(q), "step.key.drop");
     };
     l << every << drop;

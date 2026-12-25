@@ -60,6 +60,11 @@ public:
     void setZoom(double k);                            // вокруг середины
     void setZoom(const core::Zoom &z);
 
+    // Примерка анимаций надписей на паузе; length — мс
+    void playDemo(const letters::Demo &d, double length);
+    void stopDemo();
+    bool demo() const { return m_demo.isActive(); }
+
     QSize pixels() const;                              // окно в точках экрана
     core::Rect frameRect() const;                      // где в нём кадр
     void setGrips(const std::optional<engine::PreviewScene::Grips> &g);     // рамка выбранного видео
@@ -139,6 +144,9 @@ private:
     bool m_grab = false, m_resume = false;             // курсор держат мышью; до этого играло
     double m_rateBefore = 1;
     QTimer m_tick, m_hold;
+    QTimer m_demo;                                     // примерка анимаций
+    QElapsedTimer m_demoClock;
+    double m_demoEnd = 0;
     QElapsedTimer m_held;
     int m_holdKey = 0, m_holdStep = 0;
     core::Zoom m_zoom;

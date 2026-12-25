@@ -142,4 +142,26 @@ float blurred(Full i) : SV_Target {                  // простое окно 
     for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x) s += Soft.Load(int3(i.pos.xy + float2(x, y), 0));
     return min(s / ((2 * r + 1) * (2 * r + 1)) * power, 1) * plus_;
 }
+// Размытие всей надписи: мельче в kind раз, два прохода, обратно
+float4 smaller(Full i) : SV_Target {
+    int2 q = int2(i.pos.xy) * kind;
+    float4 s = 0;
+    for (int y = 0; y < kind; ++y) for (int x = 0; x < kind; ++x) s += Layer.Load(int3(q + int2(x, y), 0));      // за краем пусто
+    return s / (kind * kind);
+}
+float4 hazed(Full i) : SV_Target {
+    float4 s = 0;
+    float all = 0;
+    for (int k = -kind; k <= kind; ++k) {
+        float w = exp(-.5 * k * k / (power * power));
+        s += w * Layer.Load(int3(int2(i.pos.xy) + int2(shift) * k, 0));
+        all += w;
+    }
+    return s / all;
+}
+float4 larger(Full i) : SV_Target {
+    float2 p = i.pos.xy / kind - .5, b = floor(p), f = p - b;
+    int2 q = int2(b);
+    return lerp(lerp(Layer.Load(int3(q, 0)), Layer.Load(int3(q + int2(1, 0), 0)), f.x), lerp(Layer.Load(int3(q + int2(0, 1), 0)), Layer.Load(int3(q + int2(1, 1), 0)), f.x), f.y);
+}
 float4 stamp(Full i) : SV_Target { return Layer.Load(int3(i.pos.xy - area.xy, 0)) * power; }

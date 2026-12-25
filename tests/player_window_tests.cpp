@@ -3,6 +3,7 @@
 #include "files.h"
 #include "recordplace.h"
 #include "colorpopup.h"
+#include "animpopup.h"
 #include "looktab.h"
 #include "captiondrag.h"
 #include "richtext.h"
@@ -3177,7 +3178,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         const auto level = [&](const core::Id &id) { return core::levelOf(now(), *now().get<core::Cue>(id)); };
         const double ratio = w.preview()->devicePixelRatioF();
         const auto toView = [&](double x, double y) { const core::Rect f = pl.frameRect(); const auto s = now().settings(); return QPoint(qRound((f.x + x * f.w / s->width) / ratio), qRound((f.y + y * f.h / s->height) / ratio)); };
-        const auto box = [&](const core::Id &id) { for (const auto &x : letters::shownAt(now(), letters::cuesAt(now(), pl.place()), *letters::systemFonts())) if (x.cue->id == id) return letters::captionBox(x, now().settings()->width, now().settings()->height, *letters::systemFonts()); return core::FrameBox{}; };
+        const auto box = [&](const core::Id &id) { for (const auto &x : letters::shownAt(now(), letters::cuesAt(now(), pl.place()), pl.place(), *letters::systemFonts())) if (x.cue->id == id) return letters::captionBox(x, now().settings()->width, now().settings()->height, *letters::systemFonts()); return core::FrameBox{}; };
         const auto middle = [&](const core::Id &id) { const auto b = box(id); return toView(b.cx, b.cy); };
         const auto grips = [&] { return std::get<engine::PreviewScene>(w.preview()->scene()).grips; };
         const auto send = [&](QEvent::Type t, QPoint at, Qt::MouseButton b, Qt::KeyboardModifiers k = {}) { QMouseEvent e(t, QPointF(at), w.preview()->mapToGlobal(QPointF(at)), t == QEvent::MouseMove ? Qt::NoButton : b, t == QEvent::MouseButtonRelease ? Qt::NoButton : b, k); QApplication::sendEvent(w.preview(), &e); };
@@ -3282,6 +3283,134 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(w.timeline()->picked().empty());
         while (doc.state().pos > step0) w.commands().trigger("undo");
         CHECK(look(one) == core::CueStyle() && engine.error().empty());
+    }
+    w.timeline()->setPicked({});
+    // Окно «Появление»: плитки, длительность, примерка на видео
+    {
+        LookTab &look = *w.look();
+        Player &pl = w.player();
+        const auto step0 = doc.state().pos;
+        const core::Id one = list.idAt(0), two = list.idAt(1);
+        const auto style = [&](const core::Id &id) { return core::styleOf(now(), *now().get<core::Cue>(id)); };
+        using E = core::Enter;
+        pl.go(4 * core::kFlicks + core::kFlicks * 24 / 25, false);                    // появление к этому кадру уже кончилось
+        w.timeline()->setPicked({one});
+        QTest::qWait(60);
+        auto *box = look.control<ComboBox>("Появление");
+        CHECK(box && box->isEnabled() && box->shown() == "Нет");
+        if (!box) return;
+        const auto open = [&] { look.control<ComboBox>("Появление")->onOpen(); QTest::qWait(60); return look.anims(); };
+        const auto over = [](AnimTile *t, bool on) { if (on) { QEnterEvent e(QPointF(20, 20), QPointF(20, 20), t->mapToGlobal(QPointF(20, 20))); QApplication::sendEvent(t, &e); } else { QEvent e(QEvent::Leave); QApplication::sendEvent(t, &e); } };
+        const auto tile = [&](AnimPopup *a, const char *name) { for (AnimTile *t : a->tiles()) if (t->accessibleName() == QString::fromUtf8(name)) return t; CHECK(false); return a->tiles().first(); };
+        AnimPopup *a = open();
+        CHECK(a && a->tiles().size() == 25 && a->tiles()[0]->on() && !a->slider()->isEnabled() && !a->field()->isEnabled() && a->body().size() == QSize(356, 521));
+        if (!a) return;
+        // Стоит слева от панели, не заходя на неё
+        CHECK(a->mapToGlobal(a->body().topRight()).x() + 6 <= look.right()->mapToGlobal(QPoint(0, 0)).x() + 1);
+        QTest::qWait(500);
+        const QImage still = engineShot(*w.preview());
+        // Мышь над плиткой — играет, проект прежний; ушла — как было
+        over(tile(a, "Всплытие"), true);
+        CHECK(pl.demo() && doc.state().pos == step0 && style(one).in == 0);
+        QTest::qWait(40);
+        const QImage moving = engineShot(*w.preview());
+        CHECK(!moving.isNull() && moving != still);
+        over(tile(a, "Всплытие"), false);
+        CHECK(!pl.demo());
+        CHECK(until([&] { return engineShot(*w.preview()) == still; }, 3000));
+        // Щелчок выбирает: один шаг, у всех реплик, и показывает
+        QTest::mouseClick(tile(a, "Всплытие"), Qt::LeftButton);
+        CHECK(doc.state().pos == step0 + 1 && title() == "Появление надписи" && style(one).in == int(E::Up) && style(two).in == int(E::Up) && tile(a, "Всплытие")->on() && !a->tiles()[0]->on() && look.control<ComboBox>("Появление")->shown() == "Всплытие");
+        CHECK(pl.demo() && a->slider()->isEnabled());
+        over(tile(a, "Всплытие"), false);
+        CHECK(until([&] { return !pl.demo(); }, 3000) && until([&] { return engineShot(*w.preview()) == still; }, 3000));       // кончилась — надпись на месте
+        a->field()->setValue(700);
+        CHECK(style(one).inMs == 700 && title() == "Длительность анимации");
+        const auto steps = doc.state().pos;
+        a->slider()->setSliderDown(true);
+        for (const int v : {300, 400, 500}) a->slider()->setValue(v);
+        CHECK(doc.state().pos == steps && style(one).inMs == 700);
+        a->slider()->setSliderDown(false);
+        CHECK(style(one).inMs == 1030 && a->field()->text() == "1030 мс");
+        a->field()->setValue(300);
+        QTest::qWait(30);
+        save(*a, "анимации_появление");
+        // Прокрутка и последние плитки
+        { QWheelEvent e(QPointF(a->body().center()), a->mapToGlobal(QPointF(a->body().center())), {}, QPoint(0, -1200), Qt::NoButton, {}, Qt::NoScrollPhase, false); QApplication::sendEvent(a, &e); }
+        CHECK(a->tiles().last()->geometry().bottom() <= a->tiles().last()->parentWidget()->height());
+        save(*a, "анимации_появление_низ");
+        a->parts()->setCurrent(1);
+        CHECK(a->tiles().size() == 26 && a->tiles()[2]->accessibleName() == "Вниз" && a->tiles()[0]->on() && !a->field()->isEnabled());
+        QTest::mouseClick(tile(a, "Плавно"), Qt::LeftButton);
+        CHECK(title() == "Исчезание надписи" && style(one).out == int(E::Fade) && style(one).in == int(E::Up));
+        save(*a, "анимации_исчезание");
+        a->parts()->setCurrent(2);
+        CHECK(a->tiles().size() == 14 && a->body().size() == QSize(356, 421));
+        QTest::mouseClick(tile(a, "Парение"), Qt::LeftButton);
+        CHECK(title() == "Движение надписи" && style(one).loop == int(core::Around::Float) && a->field()->text() == "100 %");
+        a->field()->setValue(150);
+        CHECK(style(one).loopSpeed == 150 && title() == "Скорость анимации");
+        a->field()->setValue(100);
+        save(*a, "анимации_всё_время");
+        saveWhole(w, "анимации_панель");
+        // «Показать на видео» — всё вместе
+        a->play()->click();
+        CHECK(pl.demo());
+        a->close();
+        QTest::qWait(30);
+        CHECK(!look.anims() && !pl.demo());
+        // Не под курсором — подсказка
+        pl.go(core::kFlicks, false);
+        a = open();
+        a->play()->click();
+        CHECK(!pl.demo() && w.hintBar()->shown().startsWith("Чтобы увидеть анимацию"));
+        a->close();
+        QTest::qWait(30);
+        // В самом ролике: в начале реплики надписи почти нет, дальше стоит
+        const auto from = now().get<core::Cue>(one)->start;
+        const auto motion = [&](std::int64_t t) { for (const auto &x : letters::shownAt(now(), letters::cuesAt(now(), t), t, *letters::systemFonts())) if (x.cue->id == one) return x.motion; return core::Motion(); };
+        CHECK(motion(from).alpha < .2 && motion(from).dy > 60);
+        while (doc.state().pos > step0) w.commands().trigger("undo");
+        // Ключи реплики: «Запись ключей», числа панели идут за курсором, ромбик на таймлайне
+        const bool pro = s.value("pro").toBool();
+        s.set("pro", true);
+        pl.go(from, false);
+        w.timeline()->setPicked({one});
+        QTest::qWait(60);
+        CHECK(w.commands().trigger("autokey") && w.autokey());
+        look.control<NumberField>("Размер")->setValue(80);
+        const auto cue = [&] { return *now().get<core::Cue>(one); };
+        CHECK(cue().keys.names() == std::vector<std::string>{"size"} && style(one).size == 56 && look.control<NumberField>("Размер")->text() == "80");
+        const auto later = pl.grid().snap(from + core::kFlicks * 2 / 5);
+        pl.go(later, false);
+        QTest::qWait(30);
+        look.control<NumberField>("Размер")->setValue(160);
+        CHECK(cue().keys.find("size")->keys.size() == 2);
+        w.commands().trigger("autokey");
+        pl.go(pl.grid().snap(from + core::kFlicks / 5), false);
+        QTest::qWait(30);
+        CHECK(std::abs(look.control<NumberField>("Размер")->value() - 120) < 1e-6);
+        saveWhole(w, "ключи_реплики");
+        // Ромбик выбирается, тянется и удаляется
+        TimelinePanel &t = *w.timeline();
+        const auto spot = [&](std::int64_t at) { for (std::size_t i = 0; i < t.rows().rows.size(); ++i) for (const core::Bar &b : t.rows().rows[i]->bars) if (b.id == one) { const core::Lane l = t.lanes()[i]; return QPoint(qRound(t.shown().x(double(at) / double(core::kFlicks))), 24 + l.y + l.h - 8); } return QPoint(); };
+        QTest::mouseClick(t.view(), Qt::LeftButton, {}, spot(later));
+        QTest::qWait(30);
+        saveWhole(w, "ключи_ромбик");
+        const auto menu = t.menuAt(spot(later));
+        CHECK(menu.size() > 6 && menu.last().right == "Delete");
+        QTest::mouseClick(t.view(), Qt::LeftButton, {}, spot(later));
+        w.commands().trigger("delete");
+        CHECK(cue().keys.find("size") && cue().keys.find("size")->keys.size() == 1 && title() == "Убрать ключ" && cues() == 2);
+        // «Ключ на этом кадре» и мышью на видео
+        w.commands().trigger("key.add");
+        CHECK(cue().keys.find("size")->keys.size() == 2 && title() == "Ключ");
+        pl.go(core::kFlicks, false);
+        w.commands().trigger("key.add");
+        CHECK(toasts(w).contains("Курсор не на реплике"));
+        while (doc.state().pos > step0) w.commands().trigger("undo");
+        s.set("pro", pro);
+        CHECK(style(one) == core::CueStyle() && cue().keys.empty() && engine.error().empty());
     }
     w.timeline()->setPicked({});
     // Меню «Автосубтитры ▾»

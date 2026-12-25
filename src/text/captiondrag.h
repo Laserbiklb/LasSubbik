@@ -1,5 +1,6 @@
 #pragma once
 // Надпись мышью прямо на видео: рамка, ручки, перенос, размер, поворот, ширина и высота. Глава «Субтитры», «Правка на видео».
+#include "cuekeys.h"
 #include "placing.h"
 #include "stack.h"
 
@@ -14,7 +15,7 @@ CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, dou
 class CaptionDrag {
 public:
     // shift — в миг нажатия: угол и сторона тянут сами буквы. picked — выбранные; взятая всегда среди них
-    CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts);
+    CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record = false);       // record — запись ключей
     struct Where { double x = 0, y = 0; bool straight = false, magnet = true; };       // straight — Shift сейчас: одна ось, поворот по 15°
     const core::Project &to(const Where &w);
     const core::Project &now() const { return m_now; }
@@ -30,6 +31,7 @@ private:
     const CaptionHit m_hit;
     const bool m_shift;
     const double m_x, m_y;
+    const core::KeyPlace m_at;
     std::shared_ptr<Fonts> m_fonts;
     int m_w, m_h;
     std::vector<One> m_all;                        // взятая — первой
@@ -39,7 +41,9 @@ private:
 };
 
 // Alt + стрелки: сдвиг в единицах кадра. Правда — что-то сдвинулось
-bool nudge(core::Project &p, const core::Picked &picked, const core::Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts);
+bool nudge(core::Project &p, const core::Picked &picked, const core::Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts, bool record = false);
+// «Верх», «Центр», «Низ». У надписи с ключами места край прежний, а место пересчитано от него
+bool putAt(core::Project &p, core::Level level, const core::Picked &cues, core::CueStyle::Edge e, const core::KeyPlace &at, Fonts &fonts);
 // Двойной щелчок по стороне: размер рамки снова по тексту. Ложь — своего размера и не было
 bool resetSide(core::Project &p, const core::Id &cue, bool sideways);
 

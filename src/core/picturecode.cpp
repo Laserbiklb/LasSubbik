@@ -1,6 +1,7 @@
 #include "picturecode.h"
 #include "compound.h"
-#include "cuestyle.h"
+#include "cueanim.h"
+#include "cuekeys.h"
 #include "files.h"
 #include "join.h"
 #include <algorithm>
@@ -47,7 +48,9 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
                 if (q.start > t || q.end <= t || !lane || !lane->visible) return;
                 k(q.text);
                 k(q.words.dump());
-                k(toJson(styleOf(*in, q)).dump());
+                const CueStyle s = styleAt(*in, q, t);
+                k(toJson(s).dump());
+                if (animated(s)) { k(t - q.start); k(q.end - q.start); }
                 k(int(levelOf(*in, q)));
                 k(lane->order);
             });

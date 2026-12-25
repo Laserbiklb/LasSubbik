@@ -58,7 +58,7 @@ void MainWindow::makePro() {
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
     pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
-        if (m_tab == Tab::Subs && !m_caption) return showGrips(m_workspace->project());
+        if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
         if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
         m_pro->setTime(m_player->place(), m_timeline->rows());
         showGrips(m_workspace->project());
@@ -306,8 +306,16 @@ void MainWindow::keyHere() {
     if (m_voice->refuse()) return;
     core::Project p = m_workspace->project();
     const std::int64_t at = m_player->place();
-    bool any = false, on = false;
+    bool any = false, on = false, cues = false;
     for (const core::Id &id : m_timeline->picked()) {
+        if (const auto c = p.get<core::Cue>(id)) {
+            const auto t = p.get<core::Track>(c->track);
+            if (!t || t->locked) continue;
+            cues = true;
+            on = on || (at >= c->start && at <= c->end);
+            any = core::keyHere(p, id, at) || any;
+            continue;
+        }
         const auto c = p.get<core::Clip>(id);
         const auto t = c ? p.get<core::Track>(c->track) : nullptr;
         if (!t || t->locked || t->type == int(core::TrackType::Audio)) continue;
@@ -316,7 +324,7 @@ void MainWindow::keyHere() {
     }
     if (any) m_workspace->edit(std::move(p), tx("step.key"));
     else if (on) m_messages->show(core::MessageKind::Info, tx("key.there"), tx("key.there.text"));
-    else m_messages->show(core::MessageKind::Info, tx("pro.key.away"), tx("pro.key.away.text"));
+    else m_messages->show(core::MessageKind::Info, tx(cues ? "cue.key.away" : "pro.key.away"), tx(cues ? "cue.key.away.text" : "pro.key.away.text"));
 }
 
 void MainWindow::stopTake() {

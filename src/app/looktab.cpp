@@ -1,4 +1,6 @@
 #include "looktab.h"
+#include "animpopup.h"
+#include "captiondrag.h"
 #include "colorpopup.h"
 #include "personwindow.h"
 #include "settings.h"
@@ -200,16 +202,23 @@ std::vector<core::NamedStyle> LookTab::row() const {
     return r;
 }
 
+// Чей вид выбран, и поверх него — ключи реплики на этом кадре: правка этих настроек уйдёт в них же
 core::CueStyle LookTab::styleIn(const core::Project &p) const {
     const auto c = m_current ? p.get<core::Cue>(m_current) : nullptr;
-    if (!c || m_level == core::Level::All) return core::generalStyle(p);
-    if (m_level == core::Level::Cue) return core::styleOf(p, *c);
-    const auto who = core::speakerOf(p, *c);
-    return who && !who->style.isNull() ? core::styleFrom(who->style) : core::generalStyle(p);
+    if (!c) return core::generalStyle(p);
+    const auto who = m_level == core::Level::Person ? core::speakerOf(p, *c) : nullptr;
+    const core::CueStyle s = m_level == core::Level::Cue ? core::styleOf(p, *c) : who && !who->style.isNull() ? core::styleFrom(who->style) : core::generalStyle(p);
+    return c->keys.empty() ? s : core::withKeys(s, *c, place().time);
+}
+void LookTab::timeMoved() {
+    const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
+    if (!c || c->keys.empty()) return;
+    if (const QString s = shape(); s != m_shape) { m_shape = s; buildRight(); } else fill();
 }
 
-void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { core::restyle(p, m_level, m_picked, f); }, merge); }
-void LookTab::put(const core::CueStyle &s) { set("step.look.style", [&](core::CueStyle &x) { x = s; }); }
+void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), f); }, merge); }
+// Готовый вид ключей не ставит, а движение, что уже есть, остаётся
+void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
 void LookTab::setLevel(core::Level l) { if (l == m_level) return; m_level = l; m_shape = shape(); buildRight(); }
 
 std::shared_ptr<const core::Person> LookTab::person(bool *all) const {
@@ -258,7 +267,7 @@ void LookTab::color(QHBoxLayout *h, const char *name, const char *title, std::fu
         if (refuse && refuse()) return;
         core::CueStyle s = style();
         auto *c = new ColorPopup(b->window(), m_settings, QString::fromStdString(at(s)));
-        const auto write = [this, at](const QString &v) { return [this, at, v](core::Project &p) { core::restyle(p, m_level, m_picked, [&](core::CueStyle &x) { at(x) = v.toStdString(); }); }; };
+        const auto write = [this, at](const QString &v) { return [this, at, v](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &x) { at(x) = v.toStdString(); }); }; };
         c->onLive = [this, write](const QString &v) { live(write(v)); };
         c->onDone = [this, write, title](const QString &v) { edit(title, write(v)); };
         c->onHint = onHint;
@@ -345,7 +354,7 @@ void LookTab::buildRight() {
         r.value = [=](double k) { return std::round(low + (curved ? k * k : k) * (high - low)); };
         return amount(v, tx(name), r, title, [this, read](const core::Project &p) -> std::optional<double> {
             return read(styleIn(p));
-        }, [this, write](core::Project &p, double x) { core::restyle(p, m_level, m_picked, [&](core::CueStyle &s) { write(s, x); }); }, 46);
+        }, [this, write](core::Project &p, double x) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { write(s, x); }); }, 46);
     };
     h = number("look.size", .1, 2000, 8, 500, "step.look.size", [](const core::CueStyle &s) { return s.size; }, [](core::CueStyle &s, double x) {
         // Углы перспективы растут вместе с буквами
@@ -373,14 +382,21 @@ void LookTab::buildRight() {
     v->addWidget(new board::Rule(4));
     // ---- место
     h = line(v, tx("look.place"));
-    auto *place = new Segmented(tx("look.place"), {tx("place.top"), tx("place.middle"), tx("place.bottom")}, 2);
+    auto *spot = new Segmented(tx("look.place"), {tx("place.top"), tx("place.middle"), tx("place.bottom")}, 2);
     constexpr core::CueStyle::Edge kEdges[] = {core::CueStyle::Top, core::CueStyle::Center, core::CueStyle::Bottom};
-    place->onChange = [this, kEdges](int i) { set("step.look.place", [&](core::CueStyle &s) { core::placeAt(s, kEdges[i]); }); };
-    m_fill.push_back([this, place, kEdges] { const core::CueStyle s = style(); int at = -1; for (int i = 0; i < 3; ++i) if (core::placedAt(s, kEdges[i])) at = i; place->setCurrentQuiet(at); });
-    h->addWidget(place, 1);
+    spot->onChange = [this, kEdges](int i) { edit("step.look.place", [&](core::Project &p) { letters::putAt(p, m_level, m_picked, kEdges[i], place(), *letters::systemFonts()); }); };
+    m_fill.push_back([this, spot, kEdges] { const core::CueStyle s = style(); int at = -1; for (int i = 0; i < 3; ++i) if (core::placedAt(s, kEdges[i])) at = i; spot->setCurrentQuiet(at); });
+    h->addWidget(spot, 1);
     h = line(v, tx("look.appear"));
-    auto *appear = new ComboBox(tx("look.appear"), {tx("appear.none")});
-    appear->setNotReady();
+    auto *appear = new ComboBox(tx("look.appear"), {});
+    appear->onOpen = [this, appear] { openAnims(appear); };
+    // Видно первое из того, что есть: появление, исчезание, движение всё время
+    m_fill.push_back([this, appear] {
+        core::CueStyle s = style();
+        QString name = animName(core::AnimPart::In, 0);
+        for (const auto part : {core::AnimPart::Loop, core::AnimPart::Out, core::AnimPart::In}) if (const int k = core::animOf(s, part); k) name = animName(part, k);
+        appear->setShown(name, 0, false);
+    });
     h->addWidget(appear, 1);
     static_cast<QVBoxLayout *>(m_page->layout())->insertWidget(0, m_body);
     m_body->show();                                            // сразу, а не через миг: панель не мигает
@@ -388,6 +404,38 @@ void LookTab::buildRight() {
     // Запертая реплика: её вид не меняется
     if (m_all && m_picked.empty() && m_level != core::Level::All) m_body->setEnabled(false);
     fill();
+}
+
+void LookTab::openAnims(ComboBox *box) {
+    if (refuse && refuse()) return;
+    auto *w = new AnimPopup(box->window(), style());
+    m_anims = w;
+    const auto demoOf = [](core::AnimPart part) {              // появление и ещё чуть; исчезание — сначала стоит; кругом — 2,5 с
+        return part == core::AnimPart::In ? letters::Demo{core::kIn, 0, 600} : part == core::AnimPart::Out ? letters::Demo{core::kOut, 0, 500} : letters::Demo{core::kLoop, 0, 2500};
+    };
+    const auto put = [](core::AnimPart part, int kind) { return [part, kind](core::CueStyle &s) { core::animOf(s, part) = kind; }; };
+    const auto play = [this](const core::Project &p, const letters::Demo &d) { if (onDemo) onDemo(p, d); };
+    const auto stop = [this] { if (onDemoEnd) onDemoEnd(); if (onLive) onLive(m_project); };
+    w->onTry = [this, put, demoOf, play, stop](core::AnimPart part, int kind) {
+        if (kind < 0) return stop();
+        core::Project p = m_project;
+        core::restyleAt(p, m_level, m_picked, place(), put(part, kind));
+        if (onLive) onLive(p);
+        play(p, demoOf(part));
+    };
+    w->onPick = [this, put, demoOf, play](core::AnimPart part, int kind) {
+        set(part == core::AnimPart::In ? "step.appear" : part == core::AnimPart::Out ? "step.vanish" : "step.around", put(part, kind));
+        play(m_project, demoOf(part));
+    };
+    w->onAmount = [this](core::AnimPart part, double v, bool on) {
+        const auto f = [part, v](core::CueStyle &s) { (part == core::AnimPart::In ? s.inMs : part == core::AnimPart::Out ? s.outMs : s.loopSpeed) = v; };
+        if (on) live([&](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), f); });
+        else set(part == core::AnimPart::Loop ? "step.around.speed" : "step.appear.lasts", f, QStringLiteral("anim %1").arg(int(part)));
+    };
+    w->onPlay = [this, play] { play(m_project, {core::kAllParts, 0, style().loop ? 2000. : 600.}); };
+    box->setOpen(true);
+    connect(w, &Popup::closed, this, [stop, b = QPointer<ComboBox>(box)] { stop(); if (b) b->setOpen(false); });
+    w->openAt(box);
 }
 
 QList<MenuItem> LookTab::menu() {

@@ -67,7 +67,7 @@ struct Pen {
             if (!own) if (const auto o = fonts.other(run, wish(p.look))) f = o;
             const std::vector<Placed> set = f->shape(run, size, extra == 0);
             for (std::size_t g = 0; g < set.size(); ++g) {
-                if (out && !core::isSpace(run[set[g].at])) out->letters.push_back({f, set[g].glyph, x + set[g].x, base + set[g].y, size, piece, p.at[all[i].from + set[g].at]});
+                if (out && !core::isSpace(run[set[g].at])) out->letters.push_back({f, set[g].glyph, x + set[g].x, base + set[g].y, size, piece, p.at[all[i].from + set[g].at], set[g].advance});
                 x += set[g].advance;
                 const bool whole = g + 1 == set.size() || set[g + 1].at != set[g].at;      // буква с надстрочными — одна
                 if (whole && !(last && e == all.size() && g + 1 == set.size())) x += extra;

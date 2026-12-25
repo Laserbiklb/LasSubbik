@@ -297,6 +297,7 @@ void ComboBox::paintEvent(QPaintEvent *) {
     round(p, rect(), 5, down() ? QColor(kButtonDown) : m_fill.isValid() ? (hot() ? brighter(m_fill, 1.15) : m_fill) : QColor(hot() ? kButtonHover : kButton));
     theme::text(p, QRectF(10, 0, width() - 10 - 6 - 14, height()), Qt::AlignLeft | Qt::AlignVCenter, shown(), inter(), QColor(m_lit ? kAccent : kText), true);
     drawIcon(p, QStringLiteral("dn"), {width() - 20., (height() - 14) / 2., 14, 14}, QColor(kGray));
+    if (m_open) innerLine(p, rect(), 5, 2, QColor(kAccent));
     ringLater(this, ring(), rect(), 5);
 }
 

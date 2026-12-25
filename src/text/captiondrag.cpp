@@ -62,9 +62,9 @@ CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y,
     return {along >= 0 && along <= n && off <= reach ? CaptionHit::Body : CaptionHit::None, -1};
 }
 
-CaptionDrag::CaptionDrag(const Project &p, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts)
-    : m_base(p), m_hit(hit), m_shift(shift), m_x(x), m_y(y), m_fonts(std::move(fonts)), m_w(p.settings()->width), m_h(p.settings()->height), m_now(p) {
-    const auto all = shownAt(p, cuesAt(p, time), *m_fonts);
+CaptionDrag::CaptionDrag(const Project &p, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record)
+    : m_base(p), m_hit(hit), m_shift(shift), m_x(x), m_y(y), m_at{time, record && (hit.what != CaptionHit::Side || shift), hit.what == CaptionHit::Side && !shift}, m_fonts(std::move(fonts)), m_w(p.settings()->width), m_h(p.settings()->height), m_now(p) {
+    const auto all = shownAt(p, cuesAt(p, time), time, *m_fonts);
     int mine = 0;
     for (const Shown &s : all) mine += picked.contains(s.cue->id) || s.cue->id == cue;
     // Стороны и Shift + угол — только взятая
@@ -75,7 +75,7 @@ CaptionDrag::CaptionDrag(const Project &p, const Picked &picked, const Id &cue, 
         if (!t || t->locked || (!grabbed && (lone || !picked.contains(s.cue->id)))) continue;
         One o{s, lay(s.text, s.style, m_w, m_h, *m_fonts), lone && mine < 2 ? levelOf(p, *s.cue) : Level::Cue};
         // Стояла вместе с другими на том же виде — дальше двигается одна
-        if (grabbed && o.level != Level::Cue) for (const Shown &z : all) if (!(z.cue->id == cue) && sameLook(p, *z.cue, *s.cue)) { o.level = Level::Cue; m_parted = true; }
+        if (grabbed && o.level != Level::Cue && !toKeys(p, *s.cue, "place", m_at)) for (const Shown &z : all) if (!(z.cue->id == cue) && sameLook(p, *z.cue, *s.cue)) { o.level = Level::Cue; m_parted = true; }
         if (o.laid.empty()) continue;
         m_all.insert(grabbed ? m_all.begin() : m_all.end(), std::move(o));
     }
@@ -169,18 +169,37 @@ const Project &CaptionDrag::to(const Where &w) {
             const double k = m_all[0].laid.scale;
             at = {m_x + (s.side - was.side) * k, m_y + (s.edge == CueStyle::Top ? s.offset - was.offset : was.offset - s.offset) * k, false, false};
         }
-        restyle(m_now, m_all[i].level, {m_all[i].shown.cue->id}, [&](CueStyle &x) { x = s; });
+        restyleAt(m_now, m_all[i].level, {m_all[i].shown.cue->id}, m_at, [&](CueStyle &x) { x = s; });
     }
     return m_now;
 }
 
-bool nudge(Project &p, const Picked &picked, const Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts) {
-    CaptionDrag d(p, picked, cue, {CaptionHit::Body, -1}, false, 0, 0, time, std::move(fonts));
+bool nudge(Project &p, const Picked &picked, const Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts, bool record) {
+    CaptionDrag d(p, picked, cue, {CaptionHit::Body, -1}, false, 0, 0, time, std::move(fonts), record);
     const double k = std::min(p.settings()->width, p.settings()->height) / 1080.;
     const Project now = d.to({dx * k, dy * k, false, false});
     if (same(p, now)) return false;
     p = now;
     return true;
+}
+
+bool putAt(Project &p, Level level, const Picked &cues, CueStyle::Edge e, const KeyPlace &at, Fonts &fonts) {
+    const int w = p.settings()->width, h = p.settings()->height;
+    bool any = false, keyed = false;
+    for (const Id &id : cues) {
+        const auto c = p.get<Cue>(id);
+        const auto t = c ? p.get<Track>(c->track) : nullptr;
+        if (!t || t->locked || !toKeys(p, *c, "place", at)) { if (level == Level::Cue && t) any = restyle(p, level, {id}, [e](CueStyle &s) { placeAt(s, e); }) || any; continue; }
+        keyed = true;
+        CueStyle s = styleAt(p, *c, at.time), to = s;
+        placeAt(to, e);
+        const Laid was = lay({c->text, wordsFrom(c->words, c->text.size())}, s, w, h, fonts), now = lay({c->text, wordsFrom(c->words, c->text.size())}, to, w, h, fonts);
+        if (was.empty()) continue;
+        move(s, now.frame.left - was.frame.left, now.frame.top - was.frame.top, was.scale);
+        any = restyleAt(p, Level::Cue, {id}, at, [&](CueStyle &x) { x.side = s.side; x.offset = s.offset; }) || any;
+    }
+    if (level != Level::Cue && !keyed) any = restyle(p, level, cues, [e](CueStyle &s) { placeAt(s, e); });
+    return any;
 }
 
 bool resetSide(Project &p, const Id &cue, bool sideways) {

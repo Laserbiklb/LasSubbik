@@ -114,6 +114,7 @@ public:
     void setItems(const QStringList &items, int current) { m_items = items; m_current = current; update(); }  // onChange не зовётся
     const QStringList &items() const { return m_items; }
     void setFill(const QColor &c) { m_fill = c; }
+    void setOpen(bool on) { m_open = on; update(); }           // открыто своё окошко: синяя обводка
     // Показать не из списка («237 %»); lit — подсветить
     void setShown(const QString &text, int current, bool lit) { m_shown = text; m_current = current; m_lit = lit; update(); }
     QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
@@ -132,7 +133,7 @@ private:
     int m_current;
     QColor m_fill;
     QString m_shown;
-    bool m_lit = false;
+    bool m_lit = false, m_open = false;
 };
 
 // Переключатель из нескольких слов: «Верх», «Центр», «Низ»
@@ -227,6 +228,7 @@ public:
     void setQuiet(double v);  // показать, onChange не зовётся; пока в поле печатают — не трогать
     void setUnit(const QString &u) { m_unit = u; show(); }     // «дБ»: виден, пока поле не правят
     void setStep(double s) { m_step = s; }                     // ▲ и ▼
+    void setLimits(double min, double max) { m_min = min; m_max = max; }
     void setPlus(bool on) { m_plus = on; show(); }             // «+12»
     void commit();            // записать напечатанное
     std::function<void(double)> onChange;

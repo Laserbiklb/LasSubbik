@@ -1,8 +1,10 @@
 #include "cuestyle.h"
 #include "compound.h"
+#include "cuekeys.h"
 #include "richtext.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstdint>
 #include <set>
 #include <cmath>
@@ -74,6 +76,54 @@ void In::operator()(const char *n, Gradient &g) {
 }
 void In::operator()(const char *n, Outline &o) { In i{j[n]}; fields(i, o); }
 
+// Каждое поле — настройкой, у которой бывают ключи
+struct Leaves {
+    const std::function<void(const CueLeaf &)> &f;
+    std::string at;
+    static bool skipped(const std::string &n) {
+        static const std::set<std::string> no{"edge", "offset", "side", "frameWide", "frameHigh", "in", "out", "loop", "inMs", "outMs", "loopSpeed"};
+        return no.contains(n);
+    }
+    void leaf(const char *n, Blend b, Limits l, std::function<Value()> get, std::function<void(const Value &)> set) { if (at.size() || !skipped(n)) f({at + n, b, l, std::move(get), std::move(set)}); }
+    void operator()(const char *n, bool &v) { leaf(n, Blend::Step, {}, [&v] { return Value{{}, v ? "1" : "0"}; }, [&v](const Value &x) { v = x.word == "1"; }); }
+    void operator()(const char *n, int &v, int a, int b) { leaf(n, Blend::Step, {}, [&v] { return Value{{}, std::to_string(v)}; }, [&v, a, b](const Value &x) { v = std::clamp(std::atoi(x.word.c_str()), a, b); }); }
+    void operator()(const char *n, double &v, double a, double b) { leaf(n, Blend::Number, {a, b}, [&v] { return Value{{v}, {}}; }, [&v, a, b](const Value &x) { if (x.n.size() == 1) v = std::clamp(x.n[0], a, b); }); }
+    void operator()(const char *n, std::string &v, bool color) {
+        if (color) leaf(n, Blend::Color, {0, 255}, [&v] { return Value{numbers(v), {}}; }, [&v](const Value &x) { if (x.n.size() == 4) v = colorFrom(x.n, 0); });
+        else leaf(n, Blend::Step, {}, [&v] { return Value{{}, v}; }, [&v](const Value &x) { if (!x.word.empty()) v = x.word; });
+    }
+    void operator()(const char *, Json &) {}
+    void operator()(const char *n, Gradient &g) {
+        Leaves in{f, at + n + "."};
+        fields(in, g);
+        // Точек поровну — цвета и места едут плавно, иначе меняются на ключе
+        in.leaf("dots", Blend::Color, {0, 255}, [&g] {
+            Value v;
+            for (const GradientDot &d : g.dots) { for (const double x : numbers(d.color)) v.n.push_back(x); v.n.push_back(d.at); }
+            if (v.n.empty()) v.word = "-";         // точек нет, но значение есть
+            return v;
+        }, [&g](const Value &x) {
+            g.dots.clear();
+            for (std::size_t i = 0; i + 5 <= x.n.size(); i += 5) g.dots.push_back({colorFrom(x.n, i), std::clamp(x.n[i + 4], 0., 1.)});
+        });
+    }
+    void operator()(const char *n, Outline &o) { Leaves in{f, at + n + "."}; fields(in, o); }
+    static std::vector<double> numbers(const std::string &c) {
+        std::vector<double> r{0, 0, 0, 255};
+        for (std::size_t i = 0; i < 4 && 2 * i + 3 <= c.size(); ++i) r[i] = double(std::strtol(c.substr(1 + 2 * i, 2).c_str(), nullptr, 16));
+        return r;
+    }
+    static std::string colorFrom(const std::vector<double> &n, std::size_t from) {
+        std::string r = "#";
+        for (std::size_t i = 0; i < 4; ++i) {
+            const int v = int(std::lround(std::clamp(n[from + i], 0., 255.)));
+            if (i == 3 && v == 255) break;
+            for (const int d : {v / 16, v % 16}) r += "0123456789abcdef"[d];
+        }
+        return r;
+    }
+};
+
 Json generalJson(const Project &p) { return p.settings()->subs; }
 Json shownJson(const Project &p, const Cue &c) {
     if (!c.style.isNull()) return c.style;
@@ -94,6 +144,12 @@ std::set<Id> speakers(const Project &p, const Picked &cues) {
     return r;
 }
 }  // namespace
+
+void eachLeaf(CueStyle &s, const std::function<void(const CueLeaf &)> &f) {
+    Leaves l{f, {}};
+    fields(l, s);
+    f({"place", Blend::Number, {-6000, 6000}, [&s] { return Value{{s.side, s.offset}, {}}; }, [&s](const Value &v) { if (v.n.size() == 2) { s.side = std::clamp(v.n[0], -6000., 6000.); s.offset = std::clamp(v.n[1], -2000., 4000.); } }});
+}
 
 bool CueStyle::operator==(const CueStyle &o) const { return toJson(*this).dump() == toJson(o).dump(); }
 Json toJson(const CueStyle &s) { Out o; CueStyle c = s; fields(o, c); return std::move(o.j); }

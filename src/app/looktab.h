@@ -1,7 +1,10 @@
 #pragma once
 // Правая панель «Субтитров»: чей вид меняется, стиль, шрифт, размер, обводка, тень, фон, место. Лист TabSubs.
+#include "animpopup.h"
 #include "board.h"
-#include "cuestyle.h"
+#include "cuekeys.h"
+#include "stack.h"
+#include <QPointer>
 
 class StyleTile;
 
@@ -17,6 +20,11 @@ public:
     QList<MenuItem> menu();                                    // «…» справа от стилей
     void put(const core::CueStyle &s);                         // выбрать стиль
     void allStyles(QWidget *at);
+    void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
+    AnimPopup *anims() const { return m_anims; }
+    std::function<core::KeyPlace()> where;                     // курсор времени и запись ключей
+    std::function<void(const core::Project &, const letters::Demo &)> onDemo;  // сыграть анимации на видео, время стоит
+    std::function<void()> onDemoEnd;
     std::function<void(const QString &)> onHint;
     std::function<void(std::function<void(const QString &)>)> askName;         // «Сохранить стиль…»
     std::function<void()> onNewStyle;                          // сменился стиль для новых проектов
@@ -30,6 +38,8 @@ protected:
 
 private:
     core::CueStyle styleIn(const core::Project &p) const;
+    core::KeyPlace place() const { return where ? where() : core::KeyPlace{}; }
+    void openAnims(ComboBox *box);
     void set(const char *title, const core::Restyle &f, const QString &merge = {});
     void color(QHBoxLayout *h, const char *name, const char *title, std::function<std::string &(core::CueStyle &)> at);
     std::vector<core::NamedStyle> row() const;                 // четыре в ряду: последние свои, потом готовые
@@ -44,6 +54,7 @@ private:
     QString m_shape;
     int m_all = 0;                                             // выбрано всего
     QList<StyleTile *> m_tiles;
+    QPointer<AnimPopup> m_anims;
 };
 
 // Образец стиля «Аа»

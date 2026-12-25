@@ -1,6 +1,9 @@
 #include "caption.h"
 #include "caption_whole.h"
 #include "caption_blurred.h"
+#include "caption_hazed.h"
+#include "caption_larger.h"
+#include "caption_smaller.h"
 #include "caption_cover.h"
 #include "caption_covered.h"
 #include "caption_near_.h"
@@ -10,7 +13,11 @@
 #include "caption_stamp.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <map>
+#include <set>
+#include <utility>
 
 namespace engine {
 struct Captions::Look {
@@ -24,18 +31,8 @@ struct Captions::Look {
     float color[10][4], at[12];
 };
 
-namespace {
-constexpr double kPi = 3.14159265358979323846;
-constexpr std::size_t kKeep = 24;                  // готовых надписей в запасе
-struct Rgba { double r = 0, g = 0, b = 0, a = 1; };
-Rgba colorOf(const std::string &s, double alpha = 1) {
-    const auto two = [&](std::size_t i) { return s.size() >= i + 2 ? std::strtol(s.substr(i, 2).c_str(), nullptr, 16) / 255. : 0.; };
-    return {two(1), two(3), two(5), s.size() >= 9 ? two(7) : alpha};
-}
-void put(float (&to)[4], const Rgba &c, double k = 1) { const double a = c.a * k; to[0] = float(c.r * a); to[1] = float(c.g * a); to[2] = float(c.b * a); to[3] = float(a); }
-
 // Место в надписи → точка холста
-struct Turn {
+struct Captions::Turn {
     double a = 1, b = 0, c = 0, d = 1, x = 0, y = 0;           // X = a·x + c·y + x; Y = b·x + d·y + y
     letters::Point operator()(double px, double py) const { return {a * px + c * py + x, b * px + d * py + y}; }
     Turn then(const Turn &t) const { return {t.a * a + t.c * b, t.b * a + t.d * b, t.a * c + t.c * d, t.b * c + t.d * d, t.a * x + t.c * y + t.x, t.b * x + t.d * y + t.y}; }
@@ -45,10 +42,31 @@ struct Turn {
         return {std::sqrt(std::max(0., s / 2 - e)), std::sqrt(s / 2 + e)};
     }
 };
-void put(float (&x)[4], float (&y)[4], const Turn &t) { x[0] = float(t.a); x[1] = float(t.c); x[2] = float(t.x); x[3] = 0; y[0] = float(t.b); y[1] = float(t.d); y[2] = float(t.y); y[3] = 0; }
+struct Captions::Moved {
+    struct One { bool seen = true; bool still = true; Turn turn; std::string tint; };      // turn — в точках кадра
+    struct Span { double left, right; };
+    std::map<std::size_t, One> all;                // по месту в тексте; пусто — буквы стоят
+    letters::Contours cursor;
+    int cursorPiece = -1;
+    std::vector<std::vector<Span>> spans;          // у каждого куска: где видны его буквы — там подчёркивание и маркер
+    const One *of(std::size_t at) const { const auto i = all.find(at); return i == all.end() ? nullptr : &i->second; }
+};
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr std::size_t kKeep = 24;                  // готовых надписей в запасе
+constexpr int kLoose = 4;                          // из них — тех, что меняются каждый кадр
+struct Rgba { double r = 0, g = 0, b = 0, a = 1; };
+Rgba colorOf(const std::string &s, double alpha = 1) {
+    const auto two = [&](std::size_t i) { return s.size() >= i + 2 ? std::strtol(s.substr(i, 2).c_str(), nullptr, 16) / 255. : 0.; };
+    return {two(1), two(3), two(5), s.size() >= 9 ? two(7) : alpha};
+}
+void put(float (&to)[4], const Rgba &c, double k = 1) { const double a = c.a * k; to[0] = float(c.r * a); to[1] = float(c.g * a); to[2] = float(c.b * a); to[3] = float(a); }
+
+template <class T> void put(float (&x)[4], float (&y)[4], const T &t) { x[0] = float(t.a); x[1] = float(t.c); x[2] = float(t.x); x[3] = 0; y[0] = float(t.b); y[1] = float(t.d); y[2] = float(t.y); y[3] = 0; }
 letters::Bounds grown(letters::Bounds b, double x, double y) { return {b.left - x, b.top - y, b.right + x, b.bottom + y}; }
 letters::Bounds both(const letters::Bounds &a, const letters::Bounds &b) { return a.empty() ? b : b.empty() ? a : letters::Bounds{std::min(a.left, b.left), std::min(a.top, b.top), std::max(a.right, b.right), std::max(a.bottom, b.bottom)}; }
-letters::Bounds moved(const letters::Bounds &b, const Turn &t) {
+template <class T> letters::Bounds moved(const letters::Bounds &b, const T &t) {
     letters::Bounds r{1e300, 1e300, -1e300, -1e300};
     for (int i = 0; i < 4; ++i) { const auto p = t(i & 1 ? b.right : b.left, i & 2 ? b.bottom : b.top); r = {std::min(r.left, p.x), std::min(r.top, p.y), std::max(r.right, p.x), std::max(r.bottom, p.y)}; }
     return r;
@@ -67,16 +85,21 @@ Captions::Captions(ID3D11Device *device, ID3D11DeviceContext *context, std::shar
     ok(device->CreatePixelShader(g_silhouette, sizeof g_silhouette, nullptr, &m_silhouette));
     ok(device->CreatePixelShader(g_blurred, sizeof g_blurred, nullptr, &m_blurred));
     ok(device->CreatePixelShader(g_stamp, sizeof g_stamp, nullptr, &m_stamp));
-    const auto blend = [&](D3D11_BLEND to, D3D11_BLEND_OP op, Com<ID3D11BlendState> &s) {
+    ok(device->CreatePixelShader(g_smaller, sizeof g_smaller, nullptr, &m_smaller));
+    ok(device->CreatePixelShader(g_hazed, sizeof g_hazed, nullptr, &m_hazed));
+    ok(device->CreatePixelShader(g_larger, sizeof g_larger, nullptr, &m_larger));
+    const auto blend = [&](D3D11_BLEND to, D3D11_BLEND_OP op, Com<ID3D11BlendState> &s, D3D11_BLEND from = D3D11_BLEND_ONE) {
         D3D11_BLEND_DESC d{};
-        d.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, to, op, D3D11_BLEND_ONE, to, op, D3D11_COLOR_WRITE_ENABLE_ALL};
+        d.RenderTarget[0] = {TRUE, from, to, op, from, to, op, D3D11_COLOR_WRITE_ENABLE_ALL};
         ok(device->CreateBlendState(&d, &s));
     };
     blend(D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, m_sum);
     blend(D3D11_BLEND_ONE, D3D11_BLEND_OP_MIN, m_least);
     blend(D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, m_over);
+    blend(D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_OP_ADD, m_keep, D3D11_BLEND_ZERO);     // оставить от нарисованного эту долю
     D3D11_RASTERIZER_DESC r{D3D11_FILL_SOLID, D3D11_CULL_NONE};
     r.DepthClipEnable = TRUE;
+    r.ScissorEnable = TRUE;
     ok(device->CreateRasterizerState(&r, &m_raster));
     const D3D11_BUFFER_DESC b{sizeof(Look), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE};
     ok(device->CreateBuffer(&b, nullptr, &m_args));
@@ -147,6 +170,8 @@ void Captions::begin(const Plate &to, ID3D11VertexShader *vs, ID3D11PixelShader 
     const D3D11_VIEWPORT v{0, 0, float(to.w), float(to.h), 0, 1};
     m_context->RSSetViewports(1, view ? view : &v);
     m_context->RSSetState(m_raster.Get());
+    const D3D11_RECT everywhere{0, 0, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION};
+    m_context->RSSetScissorRects(1, m_part ? &*m_part : &everywhere);
     m_context->IASetInputLayout(nullptr);
     m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     m_context->VSSetShader(vs, nullptr, 0);
@@ -171,8 +196,8 @@ void Captions::contour(const Plate &to, bool distance, const Look &l, UINT first
     m_context->VSSetShaderResources(0, 1, &none);
 }
 
-void Captions::fill(const Plate &to, ID3D11PixelShader *ps, bool over, const Look &l, std::array<ID3D11ShaderResourceView *, 4> in) {
-    begin(to, m_allV.Get(), ps, over ? m_over.Get() : nullptr, l);
+void Captions::fill(const Plate &to, ID3D11PixelShader *ps, ID3D11BlendState *how, const Look &l, std::array<ID3D11ShaderResourceView *, 4> in) {
+    begin(to, m_allV.Get(), ps, how, l);
     m_context->PSSetShaderResources(0, 4, in.data());
     m_context->Draw(4, 0);
     ID3D11ShaderResourceView *none[4]{};
@@ -195,12 +220,12 @@ bool Captions::soft(const std::vector<Segment> &all, const letters::Bounds &ink,
     if (width > 0) contour(m_smallNear, true, s, 0, UINT(all.size()));
     s.power = float(width / shrink);
     s.scale = float(1 / shrink);                   // расстояние считалось в точках надписи
-    fill(m_softs[0], m_silhouette.Get(), false, s, {m_smallCover.view.Get(), m_smallNear.view.Get(), nullptr, nullptr});
+    fill(m_softs[0], m_silhouette.Get(), nullptr, s, {m_smallCover.view.Get(), m_smallNear.view.Get(), nullptr, nullptr});
     s.kind = radius;
     for (int i = 0; i < 3; ++i) {
         s.power = float(i == 2 ? gain : 1);
         s.plus = float(i == 2 ? top : 1);
-        fill(m_softs[1], m_blurred.Get(), false, s, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
+        fill(m_softs[1], m_blurred.Get(), nullptr, s, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
         std::swap(m_softs[0], m_softs[1]);
     }
     l.softAt[0] = float(r.left);
@@ -212,7 +237,26 @@ bool Captions::soft(const std::vector<Segment> &all, const letters::Bounds &ink,
     return true;
 }
 
-bool Captions::emojis(const letters::Laid &l, const Look &look, const Plate &to, UINT rgb, float alpha, double k) {
+// Размыть нарисованную надпись. Большое размытие считается мельче: разницы не видно, а быстрее в разы
+bool Captions::haze(const Plate &layer, double sigma) {
+    const int less = std::clamp(int(sigma / 3), 1, 8), w = (layer.w + less - 1) / less + 1, h = (layer.h + less - 1) / less + 1;
+    for (Plate &p : m_hazes) if (!plate(p, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
+    Look q{};
+    q.kind = less;
+    fill(m_hazes[0], m_smaller.Get(), nullptr, q, {nullptr, nullptr, nullptr, layer.view.Get()});
+    q.power = float(sigma / less);
+    q.kind = int(std::ceil(q.power * 3));
+    q.shift[0] = 1;
+    fill(m_hazes[1], m_hazed.Get(), nullptr, q, {nullptr, nullptr, nullptr, m_hazes[0].view.Get()});
+    q.shift[0] = 0;
+    q.shift[1] = 1;
+    fill(m_hazes[0], m_hazed.Get(), nullptr, q, {nullptr, nullptr, nullptr, m_hazes[1].view.Get()});
+    q.kind = less;
+    fill(layer, m_larger.Get(), nullptr, q, {nullptr, nullptr, nullptr, m_hazes[0].view.Get()});
+    return true;
+}
+
+bool Captions::emojis(const letters::Laid &l, const Moved &all, const Look &look, const Plate &to, UINT rgb, float alpha, double k) {
     if (!m_d2d) {
         Com<IDXGIDevice> dxgi;
         Com<ID2D1Device> d;
@@ -230,8 +274,12 @@ bool Captions::emojis(const letters::Laid &l, const Look &look, const Plate &to,
     m_d2d->SetTarget(bitmap.Get());
     m_d2d->BeginDraw();
     m_d2d->Clear(D2D1::ColorF(0, 0.f));
-    m_d2d->SetTransform(D2D1::Matrix3x2F(look.toX[0], look.toY[0], look.toX[1], look.toY[1], look.toX[2] - look.area[0], look.toY[2] - look.area[1]));
+    const D2D1::Matrix3x2F whole(look.toX[0], look.toY[0], look.toX[1], look.toY[1], look.toX[2] - look.area[0], look.toY[2] - look.area[1]);
     for (const letters::Emoji &e : l.emojis) {
+        const Moved::One *one = all.of(e.at);
+        if (one && !one->seen) continue;
+        const Turn z = one ? one->turn : Turn{};
+        m_d2d->SetTransform(D2D1::Matrix3x2F(float(z.a), float(z.b), float(z.c), float(z.d), float(z.x * k), float(z.y * k)) * whole);
         Com<IDWriteTextFormat> f;
         Com<IDWriteTextLayout> t;
         const std::u32string u = core::decode(e.what);
@@ -250,43 +298,126 @@ bool Captions::emojis(const letters::Laid &l, const Look &look, const Plate &to,
     return ok(hr);
 }
 
-bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, const D3D11_RECT &frame, const D3D11_RECT &clip, double k) {
+namespace {
+// Какое по счёту слово у этого места текста, и сколько их всего
+struct WordCount {
+    std::vector<std::size_t> starts;
+    explicit WordCount(const std::string &text) {
+        bool gap = true;
+        std::size_t at = 0;
+        for (const char32_t c : core::decode(text)) {
+            std::string one;
+            core::append(one, c);
+            if (core::isSpace(c)) gap = true;
+            else if (std::exchange(gap, false)) starts.push_back(at);
+            at += one.size();
+        }
+    }
+    int of(std::size_t at) const { return std::max(0, int(std::upper_bound(starts.begin(), starts.end(), at) - starts.begin()) - 1); }
+};
+}  // namespace
+
+bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &style, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &clip, double k) {
     const double u = l.scale;                      // единица стиля в точках кадра
+    core::CueStyle s = style;
+    if (m.glow >= 0) { s.glow = true; s.glowPower = m.glow; }
+    // Буквы анимации. Буква — то, что в тексте одно целое: лигатура и знак с ударением не рвутся
+    Moved spell;
+    if (m.spell != core::Spell::None) {
+        std::set<std::size_t> marks;
+        for (const letters::Letter &x : l.letters) if (!x.face->outline(x.glyph)->empty()) marks.insert(x.at);
+        for (const letters::Emoji &e : l.emojis) marks.insert(e.at);
+        const WordCount words(text);
+        const core::LetterMoves moves(m.spell, m.value, int(marks.size()), int(words.starts.size()));
+        struct Place { double x; std::size_t at; double right; };
+        std::vector<std::vector<Place>> places(l.pieces.size());         // у каждого куска — слева направо
+        for (const letters::Letter &x : l.letters) places[std::size_t(x.piece)].push_back({x.x, x.at, x.x + x.width});
+        for (const letters::Emoji &e : l.emojis) places[std::size_t(e.piece)].push_back({e.x, e.at, e.x + e.width});
+        std::map<std::size_t, core::LetterMove> now;
+        int n = 0;
+        for (const std::size_t at : marks) now[at] = moves.at(n++, words.of(at));
+        spell.spans.resize(l.pieces.size());
+        for (std::size_t i = 0; i < l.pieces.size(); ++i) {
+            const letters::Piece &p = l.pieces[i];
+            auto &all = places[i];
+            std::sort(all.begin(), all.end(), [](const Place &a, const Place &b) { return a.x < b.x; });
+            const auto seen = [&](std::size_t q) { const auto it = now.find(all[q].at); return it == now.end() || it->second.seen; };
+            for (std::size_t q = 0; q < all.size();) {
+                std::size_t next = q + 1;
+                double right = all[q].right;                     // своя ширина: пробел за буквой в неё не входит
+                while (next < all.size() && all[next].at == all[q].at) right = std::max(right, all[next++].right);       // несколько знаков одной буквы
+                if (const auto it = now.find(all[q].at); it != now.end()) {
+                    const core::LetterMove &z = it->second;
+                    const double cx = (all[q].x + right) / 2, cy = p.base - p.metrics.up * .35, a = z.turn * kPi / 180, co = std::cos(a) * z.size, si = std::sin(a) * z.size;
+                    Turn t{co, si, -si, co, 0, 0};
+                    t.x = cx + z.dx * l.px - co * cx + si * cy;
+                    t.y = cy + z.dy * l.px - si * cx - co * cy;
+                    spell.all[all[q].at] = {z.seen, !z.dx && !z.dy && !z.turn && z.size == 1, t, z.tint};
+                    if (z.cursor) { spell.cursor.box(right + l.px * .06, p.base - p.metrics.up * .82, std::max(1., l.px * .07), p.metrics.up * .82 + p.metrics.down * .35); spell.cursorPiece = int(i); }
+                }
+                if (seen(q)) {                                   // линия идёт сплошь до следующей видимой буквы, через пробел
+                    const double left = q ? all[q].x : p.x, end = next == all.size() ? p.x + p.width : seen(next) ? all[next].x : right;
+                    if (!spell.spans[i].empty() && spell.spans[i].back().right == left) spell.spans[i].back().right = end; else spell.spans[i].push_back({left, end});
+                }
+                q = next;
+            }
+        }
+    } else for (const letters::Piece &p : l.pieces) spell.spans.push_back({{p.x, p.x + p.width}});
     // Контуры в точках холста без поворота: расстояния — в них же
-    struct Group { std::string color; UINT first = 0, count = 0; };
+    struct Group { std::string color; UINT first = 0, count = 0; letters::Bounds ink; };
     std::vector<Group> groups;
     std::vector<Segment> all;
     const double sx = std::max(.05, s.wide / 100), sy = std::max(.05, s.high / 100), fine = .04 / std::max({1., sx, sy});
-    for (const auto &p : l.pieces) if (std::none_of(groups.begin(), groups.end(), [&](const Group &g) { return g.color == p.look.color; })) groups.push_back({p.look.color});
+    const auto colorFor = [&](const letters::Letter &x) -> const std::string & { const auto *one = spell.of(x.at); return one && !one->tint.empty() ? one->tint : l.pieces[std::size_t(x.piece)].look.color; };
+    const auto group = [&](const std::string &c) { if (std::none_of(groups.begin(), groups.end(), [&](const Group &g) { return g.color == c; })) groups.push_back({c}); };
+    for (const auto &p : l.pieces) group(p.look.color);
+    for (const letters::Letter &x : l.letters) group(colorFor(x));
     std::stable_sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.color.empty() > b.color.empty(); });    // слова своего цвета — поверх
-    letters::Bounds ink;
+    letters::Bounds ink, rest;                     // rest — где буквы стоят без анимации: от него градиент, чтобы не плыл
     for (Group &g : groups) {
         g.first = UINT(all.size());
-        for (const letters::Letter &x : l.letters) if (l.pieces[std::size_t(x.piece)].look.color == g.color) {
+        const auto add = [&](const letters::Contours &c) {
+            if (c.empty()) return;
+            const letters::Bounds b = letters::boundsOf(c);
+            ink = both(ink, b);
+            g.ink = both(g.ink, b);
+            segments(c, k, fine, all);
+        };
+        for (const letters::Letter &x : l.letters) if (colorFor(x) == g.color) {
+            const Moved::One *one = spell.of(x.at);
             letters::Contours c;
             c.add(*x.face->outline(x.glyph), x.px, x.x, x.y);
-            ink = both(ink, c.empty() ? letters::Bounds{} : letters::boundsOf(c));
-            segments(c, k, fine, all);
+            if (one && !c.empty()) {
+                rest = both(rest, letters::boundsOf(c));
+                if (!one->seen) continue;
+                if (!one->still) for (letters::Point &q : c.points) q = one->turn(q.x, q.y);
+            }
+            add(c);
         }
-        for (const letters::Piece &p : l.pieces) if (p.look.color == g.color) {
-            letters::Contours c;
-            if (p.look.under) c.box(p.x, p.base + p.metrics.under, p.width, p.metrics.thick);
-            if (p.look.strike) c.box(p.x, p.base - p.metrics.strike - p.metrics.thick / 2, p.width, p.metrics.thick);
-            if (c.empty()) continue;
-            ink = both(ink, letters::boundsOf(c));
-            if (p.look.under && p.look.strike) { letters::Contours one; one.box(p.x, p.base + p.metrics.under, p.width, p.metrics.thick); segments(one, k, fine, all); one = {}; one.box(p.x, p.base - p.metrics.strike - p.metrics.thick / 2, p.width, p.metrics.thick); segments(one, k, fine, all); }
-            else segments(c, k, fine, all);
+        for (std::size_t i = 0; i < l.pieces.size(); ++i) if (const letters::Piece &p = l.pieces[i]; p.look.color == g.color) {
+            for (const Moved::Span &q : spell.spans[i]) {
+                letters::Contours under, strike;
+                if (p.look.under) under.box(q.left, p.base + p.metrics.under, q.right - q.left, p.metrics.thick);
+                if (p.look.strike) strike.box(q.left, p.base - p.metrics.strike - p.metrics.thick / 2, q.right - q.left, p.metrics.thick);
+                add(under);
+                add(strike);
+            }
+            if (spell.cursorPiece == int(i)) add(spell.cursor);
         }
         g.count = UINT(all.size()) - g.first;
     }
+    if (rest.empty()) rest = ink;
     const bool outlined = s.outline.on && s.outline.width > 0;
     const double line = outlined ? s.outline.width * u : 0, drop = s.shadowShift * u, haze = s.shadowBlur * u, shine = s.glowWidth * u;
     const bool shadowed = s.shadow && (drop > 0 || haze > 0) && !all.empty(), shining = s.glow && s.glowPower > 0 && shine > 0 && !all.empty();
 
     // Место: растяжение букв от нижней середины рамки, потом поворот вокруг её середины
-    const double cx = (l.frame.left + l.frame.right) / 2, cy = (l.frame.top + l.frame.bottom) / 2, angle = s.turn * kPi / 180;
+    const double cx = (l.frame.left + l.frame.right) / 2, cy = (l.frame.top + l.frame.bottom) / 2, angle = (s.turn + m.turn) * kPi / 180, mist = m.blur * u;
     Turn t{sx, 0, 0, sy, cx - sx * cx, l.frame.bottom - sy * l.frame.bottom};
     t = t.then({std::cos(angle), std::sin(angle), -std::sin(angle), std::cos(angle), cx - std::cos(angle) * cx + std::sin(angle) * cy, cy - std::sin(angle) * cx - std::cos(angle) * cy});
+    if (m.scale != 1) t = t.then({m.scale, 0, 0, m.scale, cx * (1 - m.scale), cy * (1 - m.scale)});
+    t.x += m.dx * u;
+    t.y += m.dy * u;
     t.x = t.x * k + frame.left;
     t.y = t.y * k + frame.top;                                      // место в надписи уже в точках холста
 
@@ -298,17 +429,23 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
     const letters::Bounds back = grown(l.frame, pad, pad * .45);
     if (s.box) need = both(need, back);
     for (const letters::Piece &p : l.pieces) if (!p.look.back.empty()) need = both(need, grown({p.x, p.base - p.metrics.up, p.x + p.width, p.base + p.metrics.down}, p.px * .2, p.px * .2));
-    for (const letters::Emoji &e : l.emojis) need = both(need, {e.x - e.px * .2, e.base - e.px * 1.3, e.x + e.width + e.px * .2, e.base + e.px * .5});
+    for (const letters::Emoji &e : l.emojis) {
+        const Moved::One *one = spell.of(e.at);
+        const letters::Bounds b{e.x - e.px * .2, e.base - e.px * 1.3, e.x + e.width + e.px * .2, e.base + e.px * .5};
+        if (!one || one->seen) need = both(need, one ? moved(b, one->turn) : b);
+    }
+    if (mist > 0 && !need.empty()) need = grown(need, mist * 3, mist * 3);
     if (need.empty()) { r.layer = {}; return true; }
     const letters::Bounds seen = moved({need.left * k, need.top * k, need.right * k, need.bottom * k}, t);
     // За краем кадра — столько, сколько нужно тени, которая оттуда падает
-    const int beyond = shadowed ? int(std::ceil(drop * k * 1.5 * std::max(1., std::max(sx, sy)))) + 2 : 0;
+    const int beyond = (shadowed ? int(std::ceil(drop * k * 1.5 * std::max({1., sx * m.scale, sy * m.scale}))) + 2 : 0) + int(std::ceil(mist * k * 3));
     const int x0 = std::max(int(clip.left) - beyond, int(std::floor(std::max(seen.left, -1e6))) - 1), y0 = std::max(int(clip.top) - beyond, int(std::floor(std::max(seen.top, -1e6))) - 1);
     const int x1 = std::min(int(clip.right) + beyond, int(std::ceil(std::min(seen.right, 1e6))) + 1), y1 = std::min(int(clip.bottom) + beyond, int(std::ceil(std::min(seen.bottom, 1e6))) + 1);
     if (x0 >= x1 || y0 >= y1 || x0 >= clip.right || y0 >= clip.bottom || x1 <= clip.left || y1 <= clip.top) { r.layer = {}; return true; }
     r.x = x0;
     r.y = y0;
-    const int W = x1 - x0, H = y1 - y0;
+    // Каждый кадр — другой размер: ступенями, чтобы не заводить картинку заново
+    const int step = r.moves ? 128 : 1, W = std::min((x1 - x0 + step - 1) / step * step, 16384), H = std::min((y1 - y0 + step - 1) / step * step, 16384);
     if (!plate(r.layer, W, H, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
     const float clear[4]{};
     m_context->ClearRenderTargetView(r.layer.target.Get(), clear);
@@ -333,12 +470,12 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
         q.round[0] = float(std::min(rx, (b.right - b.left) / 2) * k);
         q.round[1] = float(std::min(ry, (b.bottom - b.top) / 2) * k);
         put(q.color[0], c, alpha);
-        fill(r.layer, m_paint.Get(), true, q, {});
+        fill(r.layer, m_paint.Get(), m_over.Get(), q, {});
     };
     if (s.box) rect(back, s.boxRadius * u, s.boxRadius * u, colorOf(s.boxColor), s.boxOpacity / 100);
-    for (const letters::Piece &p : l.pieces) if (!p.look.back.empty()) {
+    for (std::size_t i = 0; i < l.pieces.size(); ++i) for (const Moved::Span &z : spell.spans[i]) if (const letters::Piece &p = l.pieces[i]; !p.look.back.empty()) {
         const double side = (p.metrics.up + p.metrics.down) * .08;
-        const letters::Bounds b{p.x - side, p.base - p.metrics.up * .92, p.x + p.width + side, p.base + p.metrics.down * 1.1};
+        const letters::Bounds b{z.left - side, p.base - p.metrics.up * .92, z.right + side, p.base + p.metrics.down * 1.1};
         rect(b, (b.bottom - b.top) * .12, (b.bottom - b.top) * .12, colorOf(p.look.back), 1);
     }
 
@@ -350,7 +487,7 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
             q.mode = 3;
             put(q.color[0], colorOf(s.glowColor));
             if (!soft(all, ink, k, a, b, tiny, a * 2.2 + b + 2, std::max(1, int(even(a / tiny * .55))), .6 + power * 2.6, std::min(1., .25 + power), q)) return false;
-            fill(r.layer, m_paint.Get(), true, q, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
+            fill(r.layer, m_paint.Get(), m_over.Get(), q, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
         }
         // ---- буквы целиком и расстояние до них. Толстой обводке расстояние хватает мельче
         const double b = line * k, less = std::max(1., std::floor(b * most / 32));
@@ -375,14 +512,14 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
                 if (!soft(all, ink, k, a, b, tiny, a * 2.5 + b + 2, std::max(1, int(even(a / tiny * .5))), 1, 1, q)) return false;
                 q.softAt[0] += float(drop * k);
                 q.softAt[1] += float(drop * k);
-                fill(r.layer, m_paint.Get(), true, q, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
+                fill(r.layer, m_paint.Get(), m_over.Get(), q, {nullptr, nullptr, m_softs[0].view.Get(), nullptr});
             } else {
                 q.mode = 2;
                 q.power = float(b);
                 if (std::abs(dx - std::round(dx)) < 1e-3 && std::abs(dy - std::round(dy)) < 1e-3) {
                     q.shift[0] = float(std::round(dx));
                     q.shift[1] = float(std::round(dy));
-                    fill(r.layer, m_paint.Get(), true, q, {m_cover.view.Get(), m_near.view.Get(), nullptr, nullptr});
+                    fill(r.layer, m_paint.Get(), m_over.Get(), q, {m_cover.view.Get(), m_near.view.Get(), nullptr, nullptr});
                 } else {                           // не на целую точку: силуэт заново на своём месте, иначе край мылится
                     Look own = q;
                     own.toX[2] += float(dx);
@@ -390,7 +527,7 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
                     if (!plate(m_group, W, H, DXGI_FORMAT_R32_FLOAT) || (outlined && !plate(m_far, m_near.w, m_near.h, DXGI_FORMAT_R32_FLOAT))) return false;
                     contour(m_group, false, own, 0, UINT(all.size()));
                     if (outlined) contour(m_far, true, own, 0, UINT(all.size()), less);
-                    fill(r.layer, m_paint.Get(), true, q, {m_group.view.Get(), m_far.view.Get(), nullptr, nullptr});
+                    fill(r.layer, m_paint.Get(), m_over.Get(), q, {m_group.view.Get(), m_far.view.Get(), nullptr, nullptr});
                 }
             }
         }
@@ -412,18 +549,21 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
             return thin;
         };
         Look inkLook = look;
-        const double thin = paint(inkLook, s.gradient, s.color, ink);
+        const double thin = paint(inkLook, s.gradient, s.color, rest);
         if (outlined) {
             Look q = wide;
             q.mode = 1;
             q.power = float(b);
             q.part = thin < 1;                     // полупрозрачные буквы: обводка только снаружи
-            paint(q, s.outline.gradient, s.outline.color, grown(ink, line, line));
-            fill(r.layer, m_paint.Get(), true, q, {m_cover.view.Get(), m_near.view.Get(), nullptr, nullptr});
+            paint(q, s.outline.gradient, s.outline.color, grown(rest, line, line));
+            fill(r.layer, m_paint.Get(), m_over.Get(), q, {m_cover.view.Get(), m_near.view.Get(), nullptr, nullptr});
         }
         for (const Group &g : groups) {
             const Plate *from = &m_cover;
+            if (!g.count) continue;
             if (groups.size() > 1) {
+                const letters::Bounds z = moved({g.ink.left * k, g.ink.top * k, g.ink.right * k, g.ink.bottom * k}, t);
+                m_part = D3D11_RECT{std::max(0L, LONG(std::floor(z.left)) - x0 - 2), std::max(0L, LONG(std::floor(z.top)) - y0 - 2), LONG(std::clamp(std::ceil(z.right) - x0 + 2, 0., 16384.)), LONG(std::clamp(std::ceil(z.bottom) - y0 + 2, 0., 16384.))};
                 if (!plate(m_group, W, H, DXGI_FORMAT_R32_FLOAT)) return false;
                 contour(m_group, false, look, g.first, g.count);
                 from = &m_group;
@@ -431,26 +571,46 @@ bool Captions::make(Ready &r, const letters::Laid &l, const core::CueStyle &s, c
             Look q = inkLook;
             if (!g.color.empty()) { q = look; q.dots = 1; put(q.color[0], colorOf(g.color, colorOf(s.color).a)); }
             q.mode = 0;
-            fill(r.layer, m_paint.Get(), true, q, {from->view.Get(), nullptr, nullptr, nullptr});
+            fill(r.layer, m_paint.Get(), m_over.Get(), q, {from->view.Get(), nullptr, nullptr, nullptr});
+            m_part.reset();
         }
     }
     if (!l.emojis.empty()) {
         if (!plate(m_colored, W, H, DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
         const Rgba c = colorOf(s.color);
         const UINT rgb = UINT(std::lround(c.r * 255)) << 16 | UINT(std::lround(c.g * 255)) << 8 | UINT(std::lround(c.b * 255));
-        if (emojis(l, look, m_colored, rgb, float(c.a), k)) {
+        if (emojis(l, spell, look, m_colored, rgb, float(c.a), k)) {
             Look q{};
             q.power = 1;
-            fill(r.layer, m_stamp.Get(), true, q, {nullptr, nullptr, nullptr, m_colored.view.Get()});
+            fill(r.layer, m_stamp.Get(), m_over.Get(), q, {nullptr, nullptr, nullptr, m_colored.view.Get()});
         }
+    }
+    if (mist > 0 && !this->haze(r.layer, std::max(.3, mist * k))) return false;
+    if (m.open < 1) {                              // шторка: видна только открытая полоса, она лежит и крутится вместе с надписью
+        const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift : 0)) * u, v = std::max(0., m.open);
+        const letters::Bounds full = grown(l.frame, more, more);
+        const double wide = full.right - full.left, high = full.bottom - full.top, far_ = 4 * high + wide;
+        letters::Bounds b{full.left - far_, full.top - far_, full.right + far_, full.bottom + far_};
+        using M = core::Enter;
+        if (m.from == M::WipeLeft) b.left = full.right - wide * v;
+        else if (m.from == M::WipeUp) b.top = full.bottom - high * v;
+        else if (m.from == M::WipeDown) b.bottom = full.top + high * v;
+        else if (m.from == M::WipeMiddle) { b.left = full.left + wide * (1 - v) / 2; b.right = full.right - wide * (1 - v) / 2; }
+        else b.right = full.left + wide * v;
+        Look q = look;
+        q.mode = 4;
+        q.shape[0] = float(b.left * k); q.shape[1] = float(b.top * k); q.shape[2] = float(b.right * k); q.shape[3] = float(b.bottom * k);
+        q.color[0][0] = q.color[0][1] = q.color[0][2] = q.color[0][3] = 1;
+        fill(r.layer, m_paint.Get(), m_keep.Get(), q, {});
     }
     return true;
 }
 
-bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH) {
+bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m, bool moves) {
     const D3D11_RECT seen{std::max(0L, frame.left), std::max(0L, frame.top), std::min(LONG(targetW), frame.right), std::min(LONG(targetH), frame.bottom)};
     if (!target || !m_fonts) return false;
-    if (s.opacity <= 0 || seen.left >= seen.right || seen.top >= seen.bottom || frameW <= 0) return true;
+    const double part = std::clamp(s.opacity / 100, 0., 1.) * std::clamp(m.alpha, 0., 1.);
+    if (part <= 0 || seen.left >= seen.right || seen.top >= seen.bottom || frameW <= 0) return true;
     std::string key;
     for (const long long v : {(long long)frame.left, (long long)frame.top, (long long)frame.right, (long long)frame.bottom, (long long)targetW, (long long)targetH, (long long)frameW, (long long)frameH}) key += std::to_string(v) + ' ';
     key += t.text;
@@ -459,14 +619,25 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
     core::CueStyle solid = s;
     solid.opacity = 100;
     core::toJson(solid).dump(key);
+    core::Motion same = m;
+    same.alpha = 1;
+    if (!same.still()) {
+        moves = true;
+        for (const double v : {m.scale, m.dx, m.dy, m.turn, m.blur, m.open, m.value, m.glow, double(m.from), double(m.spell)}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
+    }
     auto r = std::find_if(m_ready.begin(), m_ready.end(), [&](const Ready &x) { return x.key == key; });
     if (r == m_ready.end()) {
         Ready n;
-        if (m_ready.size() >= kKeep) { n = std::move(m_ready.back()); m_ready.pop_back(); }
+        // Меняющиеся каждый кадр делят несколько мест и готовые из запаса не вытесняют
+        auto old = m_ready.end();
+        if (moves && std::count_if(m_ready.begin(), m_ready.end(), [](const Ready &x) { return x.moves; }) >= kLoose) for (auto i = m_ready.begin(); i != m_ready.end(); ++i) if (i->moves) old = i;
+        if (old == m_ready.end() && m_ready.size() >= kKeep) old = std::prev(m_ready.end());
+        if (old != m_ready.end()) { n = std::move(*old); m_ready.erase(old); }
+        n.moves = moves;
         const letters::Laid l = letters::lay(t, s, frameW, frameH, *m_fonts);
         ++m_made;
         if (l.empty()) n.layer = {};
-        else if (!make(n, l, s, frame, seen, double(frame.right - frame.left) / frameW)) return false;
+        else if (!make(n, t.text, l, s, m, frame, seen, double(frame.right - frame.left) / frameW)) return false;
         n.key = std::move(key);
         m_ready.push_front(std::move(n));
     } else m_ready.splice(m_ready.begin(), m_ready, r);
@@ -478,7 +649,7 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
     Look l{};
     l.area[0] = float(now.x);
     l.area[1] = float(now.y);
-    l.power = float(std::clamp(s.opacity / 100, 0., 1.));
+    l.power = float(part);
     Plate to;
     to.target = target;
     const D3D11_VIEWPORT v{float(at.left), float(at.top), float(at.right - at.left), float(at.bottom - at.top), 0, 1};

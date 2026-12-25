@@ -674,20 +674,20 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (s.lanes[i].h < 14 || y < ruler - 8 * k || top > height) continue;
         for (std::size_t n = row.from(std::int64_t(std::max(0., v.start) * double(core::kFlicks))); n < row.bars.size() && flick(row.bars[n].start) < width; ++n) {
             const core::Bar &b = row.bars[n];
-            if (b.kind != core::Kind::Clip) continue;
-            const auto &c = static_cast<const core::Clip &>(*b.what);
-            if (c.keys.empty()) continue;
+            if (b.kind != core::Kind::Clip && b.kind != core::Kind::Cue) continue;
+            const core::Keys &keys = b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).keys : static_cast<const core::Clip &>(*b.what).keys;
+            if (keys.empty()) continue;
             double begin = -1e9, last = -1e9;
             const auto close = [&] { if (last - begin > 1) fill(begin, y - 1.5 * k, last - begin, 3 * k, 0xffffff); };
-            for (const std::int64_t at_ : c.keys.frames()) {
-                const double x = flick(c.start + at_);
-                if (x < -8 * k || at_ > c.length || at_ < 0) continue;
+            for (const std::int64_t at_ : keys.frames()) {
+                const double x = flick(b.start + at_);
+                if (x < -8 * k || at_ > b.end - b.start || at_ < 0) continue;
                 if (x > width + 8 * k) break;
                 if (x - last > 7 * k) { close(); begin = x; gem(x, y, 4.5 * k, 0xffffff); }
                 last = x;
             }
             close();
-            if (s.key.clip == c.id && s.key.at >= 0) gem(flick(c.start + s.key.at), y, 6.5 * k, 0xffd15c);
+            if (s.key.clip == b.id && s.key.at >= 0) gem(flick(b.start + s.key.at), y, 6.5 * k, 0xffd15c);
         }
     }
     if (s.plusRow >= 0 && s.plusRow < int(s.lanes.size())) {

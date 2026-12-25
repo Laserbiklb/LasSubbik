@@ -16,58 +16,99 @@ bool canKey(const Clip &c, const std::string &name) {
     return false;
 }
 
-Value valueNow(const Clip &c, const std::string &name, std::int64_t time) {
-    const Row *r = c.keys.find(name);
-    return r && !r->keys.empty() ? valueAt(*r, time - c.start) : clipValue(c, name);
+namespace {
+// Чем клип и реплика отличаются для ключей
+Value baseOf(const Project &, const Clip &c, const std::string &n) { return clipValue(c, n); }
+Value baseOf(const Project &p, const Cue &c, const std::string &n) { return cueValue(styleOf(p, c), n); }
+void setBase(const Project &, Clip &c, const std::string &n, const Value &v) { setClipValue(c, n, v); }
+void setBase(const Project &p, Cue &c, const std::string &n, const Value &v) { CueStyle s = styleOf(p, c); if (cueValue(s, n) == v) return; setCueValue(s, n, v); c.style = toJson(s); }      // то же значение своего вида не заводит
+Blend blendFor(const Clip &, const std::string &n) { return blendOf(n); }
+Blend blendFor(const Cue &, const std::string &n) { return cueBlend(n); }
+Limits limitsOf(const Clip &c, const std::string &n) { return clipLimits(c, n); }
+Limits limitsOf(const Cue &, const std::string &n) { return cueLimits(n); }
+bool can(const Clip &c, const std::string &n) { return canKey(c, n); }
+bool can(const Cue &, const std::string &n) { return canKeyCue(n); }
+std::int64_t lastKey(const Grid &g, const Clip &c) { return std::max(c.start, g.snap(c.start + c.length) - g.time(1)); }
+std::int64_t lastKey(const Grid &, const Cue &c) { return c.end; }         // у реплики кадр конца входит
+
+// Правка того, что за этим номером: клип или реплика. f — ложь: ничего не менять
+template <class F> bool with(Project &p, const Id &id, const F &f) {
+    if (const auto was = p.get<Clip>(id)) { Clip c = *was; if (!f(c)) return false; p.put(std::move(c)); return true; }
+    if (const auto was = p.get<Cue>(id)) { Cue c = *was; if (!f(c)) return false; p.put(std::move(c)); return true; }
+    return false;
 }
 
-KeyMark keyMark(const Project &p, const Clip &c, const std::string &name, std::int64_t time) {
+template <class T> Value now_(const Project &p, const T &c, const std::string &name, std::int64_t time) {
+    const Row *r = c.keys.find(name);
+    return r && !r->keys.empty() ? valueAt(*r, time - c.start) : baseOf(p, c, name);
+}
+template <class T> KeyMark mark_(const Project &p, const T &c, const std::string &name, std::int64_t time) {
     const Row *r = c.keys.find(name);
     if (!r || r->keys.empty()) return KeyMark::None;
     const Edit e = editAt(p, c, time);
     return e.inside && keyAt(*r, e.at, e.half) >= 0 ? KeyMark::Here : KeyMark::Elsewhere;
 }
-
-bool toggleKey(Project &p, const Id &clip, const std::string &name, std::int64_t time) {
-    const auto was = p.get<Clip>(clip);
-    if (!was || !canKey(*was, name)) return false;
-    Clip c = *was;
-    Value base = clipValue(c, name);
-    const Edit e = editAt(p, c, time);
-    if (!e.inside) return false;
-    if (dropKey(c.keys, name, base, e)) setClipValue(c, name, base);
-    else putKey(c.keys, name, blendOf(name), base, e);
-    p.put(std::move(c));
-    return true;
-}
-
-bool keyHere(Project &p, const Id &clip, std::int64_t time) {
-    const auto was = p.get<Clip>(clip);
-    if (!was) return false;
-    Clip c = *was;
-    const Edit e = editAt(p, c, time);
-    std::vector<std::string> names = c.keys.names();
-    if (names.empty()) names = {"place", "size", "turn", "opacity"};
-    bool any = false;
-    for (const std::string &n : names) any = putKey(c.keys, n, blendOf(n), clipValue(c, n), e) || any;
-    if (any) p.put(std::move(c));
-    return any;
-}
-
-bool keyedHere(const Project &p, const Clip &c, std::int64_t time) {
-    for (const std::string &n : c.keys.names()) if (keyMark(p, c, n, time) == KeyMark::Here) return true;
+template <class T> bool here_(const Project &p, const T &c, std::int64_t time) {
+    for (const std::string &n : c.keys.names()) if (mark_(p, c, n, time) == KeyMark::Here) return true;
     return false;
 }
+template <class T> std::vector<std::int64_t> frames_(const Project &p, const T &c) {
+    const Grid g(p);
+    std::vector<std::int64_t> r;
+    for (const std::int64_t at : c.keys.frames()) if (const std::int64_t t = g.snap(c.start + at) - c.start; r.empty() || r.back() != t) r.push_back(t);
+    return r;
+}
+template <class T> std::int64_t place_(const Project &p, const T &c, std::int64_t at) {
+    const Grid g(p);
+    return std::clamp(g.snap(c.start + at), c.start, lastKey(g, c)) - c.start;
+}
+}  // namespace
 
-void dropKeysAt(Project &p, const Id &clip, std::int64_t at) {
-    const auto was = p.get<Clip>(clip);
-    if (!was) return;
-    Clip c = *was;
-    for (const std::string &n : c.keys.names()) {
-        Value base = clipValue(c, n);
-        if (dropKey(c.keys, n, base, {at, half(p)})) setClipValue(c, n, base);
-    }
-    p.put(std::move(c));
+Value valueNow(const Clip &c, const std::string &name, std::int64_t time) { return now_({}, c, name, time); }
+Value valueNow(const Project &p, const Cue &c, const std::string &name, std::int64_t time) { return now_(p, c, name, time); }
+KeyMark keyMark(const Project &p, const Clip &c, const std::string &name, std::int64_t time) { return mark_(p, c, name, time); }
+KeyMark keyMark(const Project &p, const Cue &c, const std::string &name, std::int64_t time) { return mark_(p, c, name, time); }
+bool keyedHere(const Project &p, const Clip &c, std::int64_t time) { return here_(p, c, time); }
+bool keyedHere(const Project &p, const Cue &c, std::int64_t time) { return here_(p, c, time); }
+std::vector<std::int64_t> keyFrames(const Project &p, const Clip &c) { return frames_(p, c); }
+std::vector<std::int64_t> keyFrames(const Project &p, const Cue &c) { return frames_(p, c); }
+std::int64_t keyPlace(const Project &p, const Clip &c, std::int64_t at) { return place_(p, c, at); }
+std::int64_t keyPlace(const Project &p, const Cue &c, std::int64_t at) { return place_(p, c, at); }
+
+bool toggleKey(Project &p, const Id &id, const std::string &name, std::int64_t time) {
+    return with(p, id, [&](auto &c) {
+        const Edit e = editAt(p, c, time);
+        if (!can(c, name) || !e.inside) return false;
+        Value base = baseOf(p, c, name);
+        if (dropKey(c.keys, name, base, e)) { if (!c.keys.find(name)) setBase(p, c, name, base); }
+        else putKey(c.keys, name, blendFor(c, name), base, e);
+        return true;
+    });
+}
+
+bool keyHere(Project &p, const Id &id, std::int64_t time) {
+    return with(p, id, [&](auto &c) {
+        const Edit e = editAt(p, c, time);
+        std::vector<std::string> names = c.keys.names();
+        if (names.empty()) names = {"place", "size", "turn", "opacity"};
+        bool any = false;
+        for (const std::string &n : names) any = putKey(c.keys, n, blendFor(c, n), baseOf(p, c, n), e) || any;
+        return any;
+    });
+}
+
+void dropKeysAt(Project &p, const Id &id, std::int64_t at, const std::string &only) {
+    with(p, id, [&](auto &c) {
+        bool any = false;
+        for (const std::string &n : c.keys.names()) {
+            if (!only.empty() && n != only) continue;
+            Value base = baseOf(p, c, n);
+            if (!dropKey(c.keys, n, base, {at, half(p)})) continue;
+            any = true;
+            if (!c.keys.find(n)) setBase(p, c, n, base);       // последний убран — его значение остаётся
+        }
+        return any;
+    });
 }
 
 std::vector<KeyedSetting> keyedSettings(const Clip &c) {
@@ -81,48 +122,31 @@ std::vector<KeyedSetting> keyedSettings(const Clip &c) {
     return r;
 }
 
-std::vector<std::int64_t> keyFrames(const Project &p, const Clip &c) {
-    const Grid g(p);
-    std::vector<std::int64_t> r;
-    for (const std::int64_t at : c.keys.frames()) if (const std::int64_t t = g.snap(c.start + at) - c.start; r.empty() || r.back() != t) r.push_back(t);
-    return r;
+void shiftKeys(Project &p, const Id &id, std::int64_t from, std::int64_t to) { with(p, id, [&](auto &c) { moveKeys(c.keys, from, keyPlace(p, c, to), half(p)); return true; }); }
+
+void placeKey(Project &p, const Id &id, const std::string &name, std::int64_t from, std::int64_t to, const Value &v) {
+    with(p, id, [&](auto &c) {
+        const Row *r = c.keys.find(name);
+        const int i = r ? keyAt(*r, from, half(p)) : -1;
+        if (i < 0) return false;
+        Row row = *r;
+        AnimKey k = row.keys[std::size_t(i)];
+        row.keys.erase(row.keys.begin() + i);
+        k.at = keyPlace(p, c, to);
+        k.value = v;
+        const Limits l = limitsOf(c, name);
+        for (double &x : k.value.n) x = std::clamp(x, l.min, l.max);
+        if (const int j = keyAt(row, k.at, half(p)); j >= 0) row.keys.erase(row.keys.begin() + j);
+        row.keys.insert(std::upper_bound(row.keys.begin(), row.keys.end(), k.at, [](std::int64_t t, const AnimKey &x) { return t < x.at; }), k);
+        c.keys.set(name, std::move(row));
+        return true;
+    });
 }
 
-std::int64_t keyPlace(const Project &p, const Clip &c, std::int64_t at) {
-    const Grid g(p);
-    return std::clamp(g.snap(c.start + at), c.start, std::max(c.start, g.snap(c.start + c.length) - g.time(1))) - c.start;
-}
-
-void shiftKeys(Project &p, const Id &clip, std::int64_t from, std::int64_t to) {
-    const auto was = p.get<Clip>(clip);
-    if (!was) return;
-    Clip c = *was;
-    moveKeys(c.keys, from, keyPlace(p, c, to), half(p));
-    p.put(std::move(c));
-}
-
-void placeKey(Project &p, const Id &clip, const std::string &name, std::int64_t from, std::int64_t to, const Value &v) {
-    const auto was = p.get<Clip>(clip);
-    const Row *r = was ? was->keys.find(name) : nullptr;
-    const int i = r ? keyAt(*r, from, half(p)) : -1;
-    if (i < 0) return;
-    Clip c = *was;
-    Row row = *r;
-    AnimKey k = row.keys[std::size_t(i)];
-    row.keys.erase(row.keys.begin() + i);
-    k.at = keyPlace(p, c, to);
-    k.value = v;
-    const Limits l = clipLimits(c, name);
-    for (double &x : k.value.n) x = std::clamp(x, l.min, l.max);
-    if (const int j = keyAt(row, k.at, half(p)); j >= 0) row.keys.erase(row.keys.begin() + j);
-    row.keys.insert(std::upper_bound(row.keys.begin(), row.keys.end(), k.at, [](std::int64_t t, const AnimKey &x) { return t < x.at; }), k);
-    c.keys.set(name, std::move(row));
-    p.put(std::move(c));
-}
-
-CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) {
+namespace {
+CurveStrip strip_(const Keys &all, const Limits &limits, const std::string &name, std::optional<std::pair<double, double>> range) {
     CurveStrip r;
-    const Row *row = c.keys.find(name);
+    const Row *row = all.find(name);
     if (!row || row->keys.empty()) return r;
     const auto &keys = row->keys;
     const std::size_t count = row->blend == Blend::Number ? keys.front().value.n.size() : 0;
@@ -141,8 +165,7 @@ CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std:
     for (const CurveLine &l : r.lines) for (const auto &p : l.points) { low = std::min(low, p.second); high = std::max(high, p.second); }
     if (range) { low = range->first; high = range->second; }
     else if (high - low < 1e-9) {                          // всё одинаково — посередине; размах — чтобы ключ было куда тянуть
-        const Limits l = clipLimits(c, name);
-        const double by = l.max - l.min < 1e6 ? (l.max - l.min) / 20 : 1;
+        const double by = limits.max - limits.min < 1e6 ? (limits.max - limits.min) / 20 : 1;
         low -= by;
         high += by;
     } else { const double by = (high - low) * .1; low -= by; high += by; }
@@ -153,13 +176,17 @@ CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std:
     for (const AnimKey &k : keys) for (std::size_t n = 0; n < count && n < k.value.n.size(); ++n) r.dots.push_back({k.at, int(n), y(k.value.n[n])});
     return r;
 }
+}  // namespace
+CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, clipLimits(c, name), name, range); }
+CurveStrip curveStrip(const Cue &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, cueLimits(name), name, range); }
 
-EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::string &name) {
+namespace {
+EaseNow ease_(const Project &p, const Keys &keys, std::int64_t at, const std::string &name) {
     EaseNow r;
     bool first = true;
-    for (const std::string &n : c.keys.names()) {
+    for (const std::string &n : keys.names()) {
         if (!name.empty() && n != name) continue;
-        const Row &row = *c.keys.find(n);
+        const Row &row = *keys.find(n);
         const int i = keyAt(row, at, half(p));
         if (i < 0) continue;
         const AnimKey &k = row.keys[std::size_t(i)];
@@ -170,19 +197,22 @@ EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::stri
     return r;
 }
 
-void setEase(Project &p, const Id &clip, std::int64_t at, Ease e, const Curve &curve, bool every, const std::string &name) {
-    const auto was = p.get<Clip>(clip);
-    if (!was) return;
-    Clip c = *was;
-    for (const std::string &n : c.keys.names()) {
-        if (!name.empty() && n != name) continue;
-        Row row = *c.keys.find(n);
-        const int i = keyAt(row, at, half(p));
-        if (i < 0) continue;
-        for (std::size_t k = 0; k < row.keys.size(); ++k) if (every || int(k) == i) { row.keys[k].ease = e; row.keys[k].curve = curve; }
-        c.keys.set(n, std::move(row));
-    }
-    p.put(std::move(c));
+}  // namespace
+EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::string &name) { return ease_(p, c.keys, at, name); }
+EaseNow easeAt(const Project &p, const Cue &c, std::int64_t at, const std::string &name) { return ease_(p, c.keys, at, name); }
+
+void setEase(Project &p, const Id &id, std::int64_t at, Ease e, const Curve &curve, bool every, const std::string &name) {
+    with(p, id, [&](auto &c) {
+        for (const std::string &n : c.keys.names()) {
+            if (!name.empty() && n != name) continue;
+            Row row = *c.keys.find(n);
+            const int i = keyAt(row, at, half(p));
+            if (i < 0) continue;
+            for (std::size_t k = 0; k < row.keys.size(); ++k) if (every || int(k) == i) { row.keys[k].ease = e; row.keys[k].curve = curve; }
+            c.keys.set(n, std::move(row));
+        }
+        return true;
+    });
 }
 
 }  // namespace core

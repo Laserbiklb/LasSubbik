@@ -47,6 +47,9 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
     m_tick.setInterval(15);
     m_tick.setTimerType(Qt::PreciseTimer);
     connect(&m_tick, &QTimer::timeout, this, [this] { tick(); });
+    m_demo.setTimerType(Qt::PreciseTimer);
+    m_demo.setInterval(8);
+    connect(&m_demo, &QTimer::timeout, this, [this] { if (m_playing || double(m_demoClock.nsecsElapsed()) / 1e6 >= m_demoEnd) stopDemo(); else m_view->refresh(); });
     m_hold.setInterval(kHoldEvery);
     m_hold.setTimerType(Qt::PreciseTimer);
     connect(&m_hold, &QTimer::timeout, this, [this] {
@@ -134,6 +137,24 @@ void Player::showLive(const core::Project &p, std::optional<std::int64_t> at) {
     setProject(p, m_id);
     if (m_playing || !at) return;
     m_stage->show(std::clamp<std::int64_t>(*at, 0, std::max<std::int64_t>(0, m_end)), true);
+    m_view->refresh();
+}
+
+void Player::playDemo(const letters::Demo &d, double length) {
+    if (m_playing || empty()) return;
+    auto s = std::make_shared<player::Stage::Demo>();
+    s->what = d;
+    m_demoClock.start();
+    s->ms = [t = m_demoClock] { return double(t.nsecsElapsed()) / 1e6; };
+    m_demoEnd = length;
+    m_stage->setDemo(s);
+    m_demo.start();
+    m_view->refresh();
+}
+void Player::stopDemo() {
+    if (!m_demo.isActive()) return;
+    m_demo.stop();
+    m_stage->setDemo({});
     m_view->refresh();
 }
 

@@ -464,7 +464,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
     if (!m_outer.chain.empty()) captions(p, grid.time(frame));
-    if (m_canvas && now == m_drawn && m_cues == m_cuesDrawn && m_canvas.width == w && m_canvas.height == h) return;
+    if (m_canvas && now == m_drawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) return;
     auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty());
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
@@ -480,14 +480,22 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     }
     if (!m_outer.chain.empty()) write(m_canvas.target.Get(), {0, 0, w, h});
     m_cuesDrawn = m_outer.chain.empty() ? std::vector<std::shared_ptr<const core::Cue>>() : m_cues;
+    m_cuesDrawnAt = m_cuesAt;
     m_drawn = std::move(now);
 }
 
 void Stage::captions(const core::Project &p, std::int64_t time) {
     if (m_cuesOf != m_seen) m_times = letters::CueTimes(p);
     auto now = m_times.at(time);
-    if (now == m_cues && m_cuesOf == m_seen) return;
-    m_shown = letters::shownAt(p, now, m_captions->fonts());
+    const bool same = now == m_cues && m_cuesOf == m_seen;
+    if (!same || (m_cuesMove && time != m_cuesAt)) {
+        // Без ключей меняются только анимации: раскладывать заново нечего
+        if (!same || std::any_of(now.begin(), now.end(), [](const auto &c) { return !c->keys.empty(); })) m_shown = letters::shownAt(p, now, time, m_captions->fonts());
+        else letters::moveTo(m_shown, time);
+        m_cuesMove = std::any_of(m_shown.begin(), m_shown.end(), [](const letters::Shown &x) { return x.moves; });
+    }
+    m_cuesAt = time;
+    if (same) return;
     m_cues = std::move(now);
     m_cuesOf = m_seen;
     m_wide = p.settings()->width;
@@ -502,7 +510,9 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
     if (FAILED(r.As(&t))) return;
     D3D11_TEXTURE2D_DESC d;
     t->GetDesc(&d);
-    for (const letters::Shown &x : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall);
+    std::vector<letters::Shown> demo;
+    if (m_demoNow) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
+    for (const letters::Shown &x : m_demoNow ? demo : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
 }
 
 void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
@@ -534,7 +544,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     bool moving;
     double rate;
     Quality quality;
-    { std::lock_guard g(m_lock); m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; }
+    { std::lock_guard g(m_lock); m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
     const bool running = bool(now);
     m_running = running;
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));

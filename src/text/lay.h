@@ -6,7 +6,7 @@
 
 namespace letters {
 
-struct Letter { std::shared_ptr<const Face> face; std::uint32_t glyph = 0; double x = 0, y = 0, px = 0; int piece = 0; std::size_t at = 0; };     // x, y — на базовой линии; at — место в тексте реплики
+struct Letter { std::shared_ptr<const Face> face; std::uint32_t glyph = 0; double x = 0, y = 0, px = 0; int piece = 0; std::size_t at = 0; double width = 0; };     // x, y — на базовой линии; width — до следующего знака, без «Между буквами»; at — место в тексте реплики
 struct Piece { core::WordLook look; Metrics metrics; double x = 0, base = 0, width = 0, px = 0; int line = 0; };          // кусок строки одного вида
 struct Emoji { std::string what; double x = 0, base = 0, px = 0, width = 0; int piece = 0; std::size_t at = 0; };
 struct Row { double x = 0, base = 0, width = 0; std::string text; };

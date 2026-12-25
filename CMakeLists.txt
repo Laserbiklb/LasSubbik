@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -161,6 +161,10 @@ add_executable(cuestyle_tests tests/cuestyle_tests.cpp)
 target_link_libraries(cuestyle_tests PRIVATE las_core)
 las_options(cuestyle_tests)
 add_test(NAME cuestyle COMMAND cuestyle_tests)
+add_executable(cueanim_tests tests/cueanim_tests.cpp)
+target_link_libraries(cueanim_tests PRIVATE las_core)
+las_options(cueanim_tests)
+add_test(NAME cueanim COMMAND cueanim_tests)
 # Место клипа в кадре: рамка, ручки, магнит, «Заменить»
 add_executable(placing_tests tests/placing_tests.cpp)
 target_link_libraries(placing_tests PRIVATE las_core)
@@ -250,7 +254,7 @@ foreach(s bars:vs bar:ps tiles:vs tile:ps wave:vs waved:ps)
         DEPENDS src/engine/timeline.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/timeline_${name}.h)
 endforeach()
-foreach(s cover:vs covered:ps near_:vs nearest:ps whole:vs paint:ps silhouette:ps blurred:ps stamp:ps)
+foreach(s cover:vs covered:ps near_:vs nearest:ps whole:vs paint:ps silhouette:ps blurred:ps stamp:ps smaller:ps hazed:ps larger:ps)
     string(REPLACE ":" ";" s ${s})
     list(GET s 0 name)
     list(GET s 1 kind)
@@ -489,7 +493,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/looktab.cpp src/app/looktab.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp

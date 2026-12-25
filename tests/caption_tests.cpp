@@ -48,9 +48,9 @@ static void writePng(const std::string &file, int w, int h, const std::vector<BY
 }
 
 struct Card { ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context; std::unique_ptr<engine::Composer> composer; std::unique_ptr<engine::Captions> captions; };
-static Shot drawn(Card &c, const RichText &t, const CueStyle &s, int w = 1920, int h = 1080, int less = 1) {
+static Shot drawn(Card &c, const RichText &t, const CueStyle &s, int w = 1920, int h = 1080, int less = 1, const Motion &m = {}) {
     const auto canvas = c.composer->canvas(w / less, h / less, true);
-    CHECK(c.captions->draw(canvas, t, s, w, h));
+    CHECK(c.captions->draw(canvas, t, s, w, h, m));
     return {canvas.width, canvas.height, c.composer->read(canvas)};
 }
 
@@ -100,15 +100,24 @@ static CueStyle styleFor(const Json &o) {
     return s;
 }
 
+// Вид анимации по прежнему имени
+static void animFor(const Json &o, CueStyle &s) {
+    static const char *const moves[] = {"none", "fade", "zoom_in", "zoom_out", "spring", "slide_up", "slide_down", "slide_left", "slide_right", "spin", "blur", "type", "letters", "words", "cursor", "drop", "scatter", "shuffle", "neon", "punch",
+                                        "wipe", "wipe_left", "wipe_up", "wipe_down", "wipe_mid", "fall", "lift"};
+    static const char *const around[] = {"none", "pulse", "shake", "swing", "bounce", "spin", "float", "wave", "jitter", "blink", "glow", "rainbow", "neon", "colors"};
+    for (int i = 0; i < 27; ++i) { if (o["anim_in"].toString() == moves[i]) s.in = i; if (o["anim_out"].toString() == moves[i]) s.out = i; }
+    for (int i = 0; i < 14; ++i) if (o["anim_loop"].toString() == around[i]) s.loop = i;
+}
+
 // Разница на сером фоне, в шагах из 255: средняя по краскам и доля заметно других точек
 struct Far { double mean = 0, share = 0; int worst = 0; };
-static Far compare(Shot &now, Shot &was, int x0, int y0, const std::string &to) {
+static Far compare(Shot &now, Shot &was, int x0, int y0, const std::string &to, bool cut = false) {
     const int pad = 6, l = std::max(0, x0 - pad), t = std::max(0, y0 - pad), r = std::min(now.w, x0 + was.w + pad), b = std::min(now.h, y0 + was.h + pad);
     Far f;
     double sum = 0;
-    long long touched = 0, bad = 0;
+    long long touched = 0, bad = 0, edge = 0;      // cut — строка среза шторки не в счёт: старая резала по целой точке, здесь край сглажен
     std::vector<BYTE> out(std::size_t(r - l) * (b - t) * 3 * 3);
-    for (int y = t; y < b; ++y) for (int x = l; x < r; ++x) {
+    for (int y = t; y < b; ++y) { const long long had = bad; for (int x = l; x < r; ++x) {
         const float none[4]{};
         const bool in = x >= x0 && y >= y0 && x < x0 + was.w && y < y0 + was.h;
         const float *p = now.at(x, y), *q = in ? was.at(x - x0, y - y0) : none;
@@ -125,7 +134,8 @@ static Far compare(Shot &now, Shot &was, int x0, int y0, const std::string &to) 
         if (p[3] > 0 || q[3] > 0) ++touched;
         bad += most > 24;
         f.worst = std::max(f.worst, most);
-    }
+    } edge = std::max(edge, bad - had); }
+    if (cut) bad -= edge;
     f.mean = sum / 3 / double(std::max(1ll, touched));
     f.share = double(bad) / double(std::max(1ll, touched));
     if (!to.empty()) writePng(to, r - l, (b - t) * 3, out);
@@ -149,20 +159,39 @@ int main(int argc, char **argv) {
     int seen = 0;
     for (const auto &[name, k] : all["cases"].object()) {
         const Json &own = k["own"];
-        // Чего ещё нет или что решено делать иначе: анимации, перспектива, сетка, потёртость, точечные шрифты, чужие размеры
-        if (name.starts_with("anim") || !own["warp"].isNull() || !own["mesh"].isNull() || !own["wear"].isNull() || name.starts_with("tochechny") || name == "slovo_krupno" || name == "ramka_nizkaya" || name == "znaki" || name == "chuzhie_bukvy" || name == "stolbik") continue;
+        // Чего ещё нет или что решено делать иначе: перспектива, сетка, потёртость, точечные шрифты, чужие размеры
+        if (!own["warp"].isNull() || !own["mesh"].isNull() || !own["wear"].isNull() || name.starts_with("tochechny") || name == "slovo_krupno" || name == "ramka_nizkaya" || name == "znaki" || name == "chuzhie_bukvy" || name == "stolbik") continue;
         CueStyle s = styleFor(own);
+        Motion m;
+        const bool anim = name.starts_with("anim");
+        if (anim) {
+            animFor(k["style"], s);
+            CHECK(animated(s));
+            m = motionAt(s, timingOf(s, k["length"].toDouble()), k["at"].toDouble());
+            // Старая округляла числа движения — здесь так же, чтобы сверять рисунок, а не округление
+            const auto round = [](double &v, double by) { v = std::round(v * by) / by; };
+            round(m.scale, 1000); round(m.dx, 10); round(m.dy, 10); round(m.turn, 100); round(m.blur, 100); round(m.open, 10000); round(m.alpha, 100);
+            if (m.spell != Spell::Jitter && m.spell != Spell::Colors) round(m.value, 1000);
+            if (m.glow >= 0) round(m.glow, 1);
+            if (k["place"].isNull()) {                           // у старой в этот миг ещё пусто
+                Shot x = drawn(c, textFor(name, k["text"].toString()), s, 1920, 1080, 1, m);
+                double sum = 0;
+                for (int y = 0; y < x.h; ++y) for (int q = 0; q < x.w; ++q) sum += x.at(q, y)[3];
+                CHECKF(sum < 50, "%s: видно %.1f точек", name.c_str(), sum);
+                continue;
+            }
+        }
         if (!fonts->known(s.face)) continue;
         if (s.letters) s.side -= s.letters / 2;                  // старая ставила строку левее на пол-интервала
-        Shot was, now = drawn(c, textFor(name, k["text"].toString()), s);
+        Shot was, now = drawn(c, textFor(name, k["text"].toString()), s, 1920, 1080, 1, m);
         if (!readPng(std::string(LAS_ETALON) + "/" + name + ".png", was)) { CHECKF(false, "%s: нет картинки", name.c_str()); continue; }
-        const Far f = compare(now, was, int(k["place"].array()[0].toInt()), int(k["place"].array()[1].toInt()), shots.empty() ? "" : shots + "/" + name + ".png");
+        const Far f = compare(now, was, int(k["place"].array()[0].toInt()), int(k["place"].array()[1].toInt()), shots.empty() ? "" : shots + "/" + name + ".png", name.find("wipe_up") != name.npos || name.find("wipe_down") != name.npos);
         ++seen;
         std::printf("  %-26s средняя %.2f, заметно других %.2f %%, худшая %d\n", name.c_str(), f.mean, f.share * 100, f.worst);
         // Эмодзи — другой ширины и из новой Windows; у остальных отличия — точность обводки: старая считала её приближённо
-        if (!name.starts_with("emodzi")) CHECKF(f.mean < 2.5 && f.share < .021, "%s: не похоже на эталон", name.c_str());
+        if (!name.starts_with("emodzi")) CHECKF((f.mean < 2.5 || name.find("wipe") != name.npos) && f.share < (anim ? .03 : .021), "%s: не похоже на эталон", name.c_str());
     }
-    CHECK(seen > 30 && c.captions->error() == S_OK && c.composer->error() == S_OK);
+    CHECK(seen > 120 && c.captions->error() == S_OK && c.composer->error() == S_OK);
     // Готовое берётся из запаса; прозрачность — одним слоем
     const int made = c.captions->made();
     CueStyle s;
@@ -182,6 +211,43 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 20; ++i) { s.size = 56 + i * .01; c.captions->draw(c.composer->canvas(h * 16 / 9, h, true), {"Сначала проверим звук,\nа потом запишем голос", {}}, s, h * 16 / 9, h); }
         c.composer->finish();
         std::printf("  новая надпись, %d: %.2f мс\n", h, (engine::nowMs() - t0) / 20);
+    }
+    // Анимация: каждый кадр новый, а запас готовых цел
+    for (const auto &[what, now] : {std::pair{"всплытие", int(Enter::Up)}, {"размытие", int(Enter::Blur)}, {"по буквам", int(Enter::Letters)}, {"шторка", int(Enter::Wipe)}, {"радуга", -int(Around::Rainbow)}})
+        for (const int h : {1080, 2160}) {
+            s = {};
+            (now > 0 ? s.in : s.loop) = std::abs(now);
+            const auto canvas = c.composer->canvas(h * 16 / 9, h, true);
+            c.composer->finish();
+            const double t0 = engine::nowMs();
+            for (int i = 0; i < 20; ++i) c.captions->draw(canvas, {"Сначала проверим звук,\nа потом запишем голос", {}}, s, h * 16 / 9, h, motionAt(s, timingOf(s, 3000), i * 18.));
+            c.composer->finish();
+            std::printf("  %s, %d: %.2f мс на кадр\n", what, h, (engine::nowMs() - t0) / 20);
+        }
+    s = {};
+    const int before = c.captions->made();
+    c.captions->draw(c.composer->canvas(3840, 2160, true), t, s, 3840, 2160);
+    s.in = int(Enter::Up);
+    for (int i = 0; i < 60; ++i) c.captions->draw(c.composer->canvas(3840, 2160, true), t, s, 3840, 2160, motionAt(s, timingOf(s, 3000), i));
+    s.in = 0;
+    c.captions->draw(c.composer->canvas(3840, 2160, true), t, s, 3840, 2160);
+    CHECK(c.captions->made() == before + 61);
+    // «Плавно» — только прозрачность: рисуется один раз. Невидимая — вовсе нет
+    s.in = int(Enter::Fade);
+    const int fade = c.captions->made();
+    for (int i = 0; i < 10; ++i) c.captions->draw(c.composer->canvas(3840, 2160, true), t, s, 3840, 2160, motionAt(s, timingOf(s, 3000), i * 20.));
+    CHECK(c.captions->made() == fade + 1);
+    // Подчёркивание, маркер и эмодзи приходят вместе со своими буквами
+    {
+        RichText r;
+        r.add("Раз ", {});
+        r.add("два", word("back", "#ffd54a"));
+        r.add(" три 😀", word("under"));
+        s = {};
+        s.in = int(Enter::Type);
+        const auto ink = [&](double k) { Shot x = drawn(c, r, s, 1920, 1080, 1, motionAt(s, {1000, 300, 3000}, k * 1000 - 20)); int right = 0; for (int y = 0; y < x.h; ++y) for (int q = 0; q < x.w; ++q) if (x.at(q, y)[3] > .01f) right = std::max(right, q); return right; };
+        const int one = ink(.25), two = ink(.55), e = ink(.85), z = ink(1);
+        CHECKF(one < two && two < e && e < z && one > 0, "по буквам: %d %d %d %d", one, two, e, z);
     }
     std::printf("Надписи: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

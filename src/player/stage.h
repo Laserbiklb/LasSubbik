@@ -61,6 +61,10 @@ public:
     enum class Quality { Auto, Full, Half, Quarter };
     void setQuality(Quality q) { std::lock_guard g(m_lock); m_quality = q; }
 
+    // Примерка анимаций на паузе: надписи играют, время ролика стоит. ms — сколько прошло; пусто — кончилась
+    struct Demo { letters::Demo what; std::function<double()> ms; };
+    void setDemo(std::shared_ptr<const Demo> d) { std::lock_guard g(m_lock); m_demo = std::move(d); }
+
     // less — во сколько раз мельче последний кадр; spent — сколько его собирала видеокарта, мс
     struct Stats { int shown = 0, late = 0; std::int64_t frame = -1; bool exact = false; int less = 1; double spent = -1; int baked = 0, light = 0; };   // baked — показано из кэша, light — клипов на этом кадре из копии
    
@@ -140,6 +144,7 @@ private:
     double m_rate = 1;                                     // скорость просмотра
     Stats m_stats;
     Quality m_quality = Quality::Auto;
+    std::shared_ptr<const Demo> m_demo;
     std::shared_ptr<const Lights> m_lights = std::make_shared<const Lights>();
 
     std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт
@@ -160,6 +165,9 @@ private:
     std::vector<letters::Shown> m_shown;
     letters::CueTimes m_times;
     std::uint64_t m_cuesOf = 0;
+    std::int64_t m_cuesAt = -1, m_cuesDrawnAt = -1;        // время, на которое посчитаны надписи и с которым лежат на холсте
+    bool m_cuesMove = false;                               // среди видимых есть меняющиеся со временем
+    std::shared_ptr<const Demo> m_demoNow;
     int m_wide = 0, m_tall = 0;                            // кадр проекта
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст

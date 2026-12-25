@@ -176,6 +176,16 @@ void MainWindow::makeLook() {
     m_look->refuse = [this] { return m_voice->refuse(); };
     m_look->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showSubs(); } };
     m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); };
+    m_look->where = [this] { return core::KeyPlace{m_player->place(), m_autokey}; };
+    m_look->onDemo = [this](const core::Project &p, const letters::Demo &d) {
+        if (m_player->playing()) return;
+        double length = 0;
+        const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
+        for (const auto &s : all) length = std::max(length, letters::demoLength(s, d));
+        if (all.empty()) m_hint->flash(tx("appear.no.cue"));
+        else m_player->playDemo(d, length);
+    };
+    m_look->onDemoEnd = [this] { m_player->stopDemo(); };
     m_look->onHint = [this](const QString &s) { if (s.isEmpty()) showHint(); else m_hint->setHint(s); };
     m_look->askName = [this](std::function<void(const QString &)> then) {
         auto *w = new NameDialog(this, tx("style.save.title"), tx("style.save.name"));

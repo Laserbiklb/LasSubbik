@@ -97,7 +97,7 @@ void MainWindow::finishText(bool write) {
 // ---------------------------------------------------------------- рамка и мышь
 
 std::optional<letters::Shown> MainWindow::captionShown(const core::Project &p, const core::Id &id) {
-    for (auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts())) if (s.cue->id == id) return s;
+    for (auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts())) if (s.cue->id == id) return s;
     return {};
 }
 core::FrameBox MainWindow::captionBox(const core::Project &p, const letters::Shown &s) const {
@@ -111,7 +111,7 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
     using H = letters::CaptionHit;
     if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording()) return {};
     const core::Project &p = m_workspace->project();
-    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts());
+    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     const double k = m_preview->devicePixelRatioF();
     const QSize s = m_player->pixels();
     const core::Picked &picked = m_timeline->picked();
@@ -137,7 +137,7 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
     if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
     const core::Id shown = m_caption ? m_caption->id : m_captionOver;
     int picked = 0;
-    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts());
+    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);
     for (const auto &s : all) {
         if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = true; }
@@ -173,7 +173,7 @@ void MainWindow::pullCaption(const QPointF &px, Qt::KeyboardModifiers k) {
         if ((px - m_caption->px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return;
         if (m_voice->refuse()) { m_caption.reset(); return; }
         const QPointF q = inFrame(m_caption->px);
-        m_caption->drag = std::make_unique<letters::CaptionDrag>(p, m_timeline->picked(), m_caption->id, m_caption->hit, m_caption->shift, q.x(), q.y(), m_player->place(), letters::systemFonts());
+        m_caption->drag = std::make_unique<letters::CaptionDrag>(p, m_timeline->picked(), m_caption->id, m_caption->hit, m_caption->shift, q.x(), q.y(), m_player->place(), letters::systemFonts(), m_autokey);
     }
     const QPointF q = inFrame(px);
     const core::Project &now = m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
@@ -248,7 +248,7 @@ bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
     if (!cue) return false;
     if (m_player->playing()) m_player->pause();
     if (!repeat) ++m_nudge;
-    if (letters::nudge(p, m_timeline->picked(), cue, m_player->place(), dx, dy, letters::systemFonts())) m_workspace->edit(std::move(p), tx("step.caption.move"), QStringLiteral("nudge %1").arg(m_nudge));
+    if (letters::nudge(p, m_timeline->picked(), cue, m_player->place(), dx, dy, letters::systemFonts(), m_autokey)) m_workspace->edit(std::move(p), tx("step.caption.move"), QStringLiteral("nudge %1").arg(m_nudge));
     showGrips(m_workspace->project());
     return true;
 }
@@ -256,12 +256,12 @@ bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
 // ---------------------------------------------------------------- меню
 
 void MainWindow::copyLook(const core::Id &id) {
-    if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleOf(m_workspace->project(), *c); m_hint->flash(tx("cue.look.copied")); }
+    if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleAt(m_workspace->project(), *c, m_player->place()); m_hint->flash(tx("cue.look.copied")); }
 }
 void MainWindow::pasteLook() {
     if (!m_lookCopied || m_voice->refuse()) return;
     core::Project p = m_workspace->project();
-    if (core::restyle(p, core::Level::Cue, m_timeline->picked(), [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); })) m_workspace->edit(std::move(p), tx("cue.look.paste"));
+    if (core::restyleAt(p, core::Level::Cue, m_timeline->picked(), {m_player->place(), false, true}, [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); })) m_workspace->edit(std::move(p), tx("cue.look.paste"));
 }
 
 void MainWindow::copyAbove() {
