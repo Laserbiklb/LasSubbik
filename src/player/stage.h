@@ -13,6 +13,7 @@
 #include "luts.h"
 #include "picture.h"
 #include "sequence.h"
+#include "render.h"
 #include <atomic>
 #include <dxgi1_4.h>
 #include <optional>
@@ -78,6 +79,12 @@ public:
     Stats stats() const { std::lock_guard g(m_lock); return m_stats; }
     void clearStats() { std::lock_guard g(m_lock); m_stats = {}; }
 
+    // Рендер: каждый кадр полный и точный, холст — сразу в размере ролика. Один раз, до первого кадра; только у сцены в стороне
+    struct Film { core::RenderFrame frame; core::Grid grid{30, 1}; bool clear = false; };      // clear — прозрачный фон
+    void setFilm(Film f, bool captions) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true}; }
+    // Кадр сетки ролика вместе с надписями и полями. Ложь — что-то ещё читается: ждать ready и звать снова
+    bool film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out);
+
     void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
     void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) override;
     void lost() override;
@@ -141,6 +148,12 @@ private:
     void closeAll();                                       // под m_painting
     void drop() { if (m_forget.exchange(false)) { closeAll(); if (m_luts) m_luts->forget(); m_bad.clear(); m_told.clear(); m_saidLess = false; m_auto = 1; } }
 
+    void begin(ID3D11Device *device, ID3D11DeviceContext *context);
+    void renew(const core::Project &p, std::uint64_t version);     // проект или шрифты сменились — что устарело
+    // Часы, по которым клип «давно не на экране». У рендера — время ролика: он бежит быстрее настоящего
+    double clock() const { return m_filmMs >= 0 ? m_filmMs : engine::nowMs(); }
+    std::optional<Film> m_film;
+    double m_filmMs = -1;
     Indexes m_own;
     Indexes &m_indexes;
     const bool m_plain = false;

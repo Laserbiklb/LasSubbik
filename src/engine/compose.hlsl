@@ -233,14 +233,25 @@ float3 seen(int2 p) {
     return Image.Load(int3(clamp(p, 0, int2(w, h) - 1), 0)).rgb;   // чуть ярче белого и темнее чёрного в видео бывает: не обрезаем
 }
 static const float3 kLuma = float3(.2126, .7152, .0722);
-float luma(float4 pos : SV_Position) : SV_Target { return (16 + 219 * dot(seen(int2(pos.xy)), kLuma)) / 255; }
+cbuffer Packing : register(b0) {
+    float mul;                 // 1 — 8 бит, 4 — 10 бит
+    float unit8;               // код → отсчёт текстуры
+    float grain;               // лёгкий шум: на градиентах без него видны полосы
+    float whole;               // 10 бит лежат в 16: младшие шесть должны быть нулями
+};
+float2 coded(float2 code, int2 p) {
+    code = code * mul + noise(p) * 255 * grain;
+    if (whole) code = floor(code + .5);
+    return code * unit8;
+}
+float luma(float4 pos : SV_Position) : SV_Target { int2 p = int2(pos.xy); return coded((16 + 219 * dot(seen(p), kLuma)).xx, p).x; }
 float2 paired(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy) * 2;
     float3 c = 0;
     [unroll] for (int y = 0; y < 2; ++y) c += seen(p + int2(-1, y)) + 2 * seen(p + int2(0, y)) + seen(p + int2(1, y));
     c /= 8;
     float l = dot(c, kLuma);
-    return (128 + 224 * float2((c.b - l) / 1.8556, (c.r - l) / 1.5748)) / 255;
+    return coded(128 + 224 * float2((c.b - l) / 1.8556, (c.r - l) / 1.5748), int2(pos.xy));
 }
 float veil(float4 pos : SV_Position) : SV_Target { return saturate(Image.Load(int3(int2(pos.xy), 0)).a); }
 

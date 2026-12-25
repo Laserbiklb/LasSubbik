@@ -1,0 +1,426 @@
+#include "film.h"
+#include "ff.h"
+#include "stage.h"
+extern "C" {
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
+}
+#include <array>
+#include <cmath>
+#include <cstring>
+
+namespace render {
+namespace fs = std::filesystem;
+using Microsoft::WRL::ComPtr;
+using core::RenderCodec;
+using core::RenderMaker;
+using media::BufferPtr;
+
+namespace {
+struct OutDeleter { void operator()(AVFormatContext *f) const { if (f->pb) avio_closep(&f->pb); avformat_free_context(f); } };
+
+// Как подаются кадры и насколько простые настройки. Не вышло первое — пробуется следующее
+struct Way { bool direct = true, simple = false; };
+
+std::string encoderName(RenderMaker m, RenderCodec c) {
+    if (m == RenderMaker::Cpu) return c == RenderCodec::Av1 ? "libsvtav1" : c == RenderCodec::Vp9 ? "libvpx-vp9" : "";
+    if (core::renderCpuOnly(c)) return "";
+    return std::string(c == RenderCodec::H264 ? "h264" : c == RenderCodec::H265 ? "hevc" : "av1") + (m == RenderMaker::Nvenc ? "_nvenc" : m == RenderMaker::Amf ? "_amf" : "_qsv");
+}
+
+BufferPtr cardOf(ID3D11Device *device) {
+    BufferPtr hw(av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA));
+    if (!hw) return {};
+    auto *ctx = static_cast<AVD3D11VADeviceContext *>(reinterpret_cast<AVHWDeviceContext *>(hw->data)->hwctx);
+    ctx->device = device;
+    device->AddRef();
+    ComPtr<ID3D11Multithread> mt;
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&mt)))) {
+        mt->SetMultithreadProtected(TRUE);
+        ctx->lock = [](void *x) { static_cast<ID3D11Multithread *>(x)->Enter(); };
+        ctx->unlock = [](void *x) { static_cast<ID3D11Multithread *>(x)->Leave(); };
+        ctx->lock_ctx = mt.Get();                          // живёт вместе с устройством
+    }
+    return av_hwdevice_ctx_init(hw.get()) >= 0 ? std::move(hw) : BufferPtr();
+}
+
+class Coder {
+public:
+    // out пусто — только проверить, что открывается
+    int open(const core::RenderSetup &s, RenderMaker maker, const Way &way, int w, int h, AVRational rate, std::int64_t simpleRate, ID3D11Device *device, bool global) {
+        const std::string name = encoderName(maker, s.codec);
+        const AVCodec *c = name.empty() ? nullptr : avcodec_find_encoder_by_name(name.c_str());
+        if (!c) return AVERROR_ENCODER_NOT_FOUND;
+        codec.reset(avcodec_alloc_context3(c));
+        if (!codec) return AVERROR(ENOMEM);
+        AVCodecContext *k = codec.get();
+        const bool cpu = maker == RenderMaker::Cpu;
+        ten = s.ten;
+        direct = way.direct && !cpu;
+        k->width = w;
+        k->height = h;
+        k->sample_aspect_ratio = {1, 1};
+        k->time_base = av_inv_q(rate);
+        k->framerate = rate;
+        k->gop_size = std::max(1, int(std::lround(2 * av_q2d(rate))));
+        k->max_b_frames = 0;
+        k->color_range = AVCOL_RANGE_MPEG;
+        k->colorspace = AVCOL_SPC_BT709;
+        k->color_primaries = AVCOL_PRI_BT709;
+        k->color_trc = AVCOL_TRC_BT709;
+        k->chroma_sample_location = AVCHROMA_LOC_LEFT;
+        const AVPixelFormat plain = ten ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
+        k->pix_fmt = cpu ? ten ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P : plain;
+        if (global) k->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (direct) if (const int e = surfaces(maker, plain, device); e < 0) return e;
+        const std::string q = std::to_string(core::renderNumber(maker, s.codec, s.quality));
+        AVDictionary *o = nullptr;
+        const auto set = [&](const char *a, const std::string &b) { av_dict_set(&o, a, b.c_str(), 0); };
+        if (s.codec == RenderCodec::H264) set("profile", "high");
+        if (s.codec == RenderCodec::H265) set("profile", ten ? "main10" : "main");
+        if (way.simple) k->bit_rate = simpleRate;
+        else switch (maker) {
+        case RenderMaker::Nvenc:
+            set("preset", s.quick ? "p1" : "p4");
+            set("rc", "vbr");
+            set("cq", q);
+            set("forced-idr", "1");
+            k->bit_rate = 0;
+            break;
+        case RenderMaker::Amf:
+            set("quality", s.quick ? "speed" : "balanced");
+            set("rc", "cqp");
+            set("qp_i", q);
+            set("qp_p", q);
+            set("forced_idr", "1");
+            if (ten) set("bitdepth", "10");
+            break;
+        case RenderMaker::Qsv:
+            set("preset", s.quick ? "veryfast" : "medium");
+            if (s.codec != RenderCodec::Av1) set("forced_idr", "1");
+            k->global_quality = core::renderNumber(maker, s.codec, s.quality);
+            k->bit_rate = 0;
+            break;
+        case RenderMaker::Cpu:
+            set("crf", q);
+            k->bit_rate = 0;
+            if (s.codec == RenderCodec::Av1) set("preset", s.quick ? "9" : "6");
+            else {
+                set("deadline", "good");
+                set("cpu-used", s.quick ? "4" : "2");
+                set("row-mt", "1");
+                k->thread_count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
+            }
+            break;
+        }
+        const int e = avcodec_open2(k, c, &o);
+        av_dict_free(&o);
+        return e;
+    }
+    // Пустой кадр для видеокарты: в него рисует шейдер
+    int blank(media::FramePtr &f) {
+        f.reset(av_frame_alloc());
+        if (!f) return AVERROR(ENOMEM);
+        const int e = av_hwframe_get_buffer(m_card.get(), f.get(), 0);
+        f->width = codec->width;
+        f->height = codec->height;
+        return e;
+    }
+    // Кадр видеокарты в том виде, в каком его ждёт кодировщик
+    int ready(media::FramePtr &f) {
+        if (!m_own) return 0;
+        media::FramePtr x(av_frame_alloc());
+        if (!x) return AVERROR(ENOMEM);
+        x->format = AV_PIX_FMT_QSV;
+        x->hw_frames_ctx = av_buffer_ref(m_own.get());
+        if (const int e = av_hwframe_map(x.get(), f.get(), AV_HWFRAME_MAP_DIRECT | AV_HWFRAME_MAP_READ); e < 0) return e;
+        x->width = codec->width;
+        x->height = codec->height;
+        f = std::move(x);
+        return 0;
+    }
+    media::CodecPtr codec;
+    bool direct = false, ten = false;
+
+private:
+    int surfaces(RenderMaker maker, AVPixelFormat inside, ID3D11Device *device) {
+        const BufferPtr card = cardOf(device);
+        if (!card) return AVERROR_EXTERNAL;
+        m_card.reset(av_hwframe_ctx_alloc(card.get()));
+        if (!m_card) return AVERROR(ENOMEM);
+        const bool intel = maker == RenderMaker::Qsv;
+        auto *f = reinterpret_cast<AVHWFramesContext *>(m_card->data);
+        f->format = AV_PIX_FMT_D3D11;
+        f->sw_format = inside;
+        f->width = intel ? FFALIGN(codec->width, 16) : codec->width;
+        f->height = intel ? FFALIGN(codec->height, 16) : codec->height;
+        f->initial_pool_size = intel ? 24 : 0;             // Intel берёт только готовый набор
+        static_cast<AVD3D11VAFramesContext *>(f->hwctx)->BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (const int e = av_hwframe_ctx_init(m_card.get()); e < 0) return e;
+        if (!intel) {
+            codec->pix_fmt = AV_PIX_FMT_D3D11;
+            codec->sw_pix_fmt = inside;
+            codec->hw_frames_ctx = av_buffer_ref(m_card.get());
+            return 0;
+        }
+        AVBufferRef *x = nullptr;
+        if (const int e = av_hwdevice_ctx_create_derived(&x, AV_HWDEVICE_TYPE_QSV, card.get(), 0); e < 0) return e;
+        const BufferPtr own(x);
+        x = nullptr;
+        if (const int e = av_hwframe_ctx_create_derived(&x, AV_PIX_FMT_QSV, own.get(), m_card.get(), AV_HWFRAME_MAP_DIRECT); e < 0) return e;
+        m_own.reset(x);
+        codec->pix_fmt = AV_PIX_FMT_QSV;
+        codec->sw_pix_fmt = inside;
+        codec->hw_frames_ctx = av_buffer_ref(x);
+        return 0;
+    }
+    BufferPtr m_card, m_own;
+};
+
+class Writer {
+public:
+    int open(const FilmJob &job, RenderMaker maker, const Way &way) {
+        disk = false;
+        static constexpr const char *kFormats[] = {"mp4", "mov", "matroska", "webm"};
+        AVFormatContext *f = nullptr;
+        int e = avformat_alloc_output_context2(&f, nullptr, kFormats[int(job.setup.box)], ("file:" + core::toUtf8(job.to)).c_str());   // имя нужно и потом: оглавление переносится в начало
+        if (e < 0) return e;
+        m_out.reset(f);
+        const AVRational rate{int(job.clock.num), int(job.clock.den)};
+        core::RenderJob guess{job.setup, job.frame, job.clock};
+        const auto simple = std::int64_t(std::max(100000., core::renderVideoBytes(guess) * 8 / guess.seconds()));
+        if (e = coder.open(job.setup, maker, way, job.frame.w, job.frame.h, rate, simple, job.device, f->oformat->flags & AVFMT_GLOBALHEADER); e < 0) return e;
+        AVCodecContext *k = coder.codec.get();
+        m_stream = avformat_new_stream(f, nullptr);
+        if (!m_stream) return AVERROR(ENOMEM);
+        m_stream->time_base = k->time_base;
+        m_stream->avg_frame_rate = m_stream->r_frame_rate = rate;
+        m_stream->sample_aspect_ratio = {1, 1};
+        if (e = avcodec_parameters_from_context(m_stream->codecpar, k); e < 0) return e;
+        AVDictionary *o = nullptr;
+        if (job.setup.box == core::RenderBox::Mp4 || job.setup.box == core::RenderBox::Mov) {
+            if (job.setup.codec == RenderCodec::H265) m_stream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
+            av_dict_set(&o, "movflags", "+faststart", 0);
+        }
+        disk = true;
+        if (e = avio_open(&f->pb, f->url, AVIO_FLAG_WRITE); e >= 0) e = avformat_write_header(f, &o);
+        av_dict_free(&o);
+        return e < 0 ? e : 0;
+    }
+    int send(AVFrame *f) {
+        int e = avcodec_send_frame(coder.codec.get(), f);
+        if (e < 0) return e;
+        for (;;) {
+            e = avcodec_receive_packet(coder.codec.get(), m_packet.get());
+            if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return 0;
+            if (e < 0) return e;
+            if (m_packet->duration <= 0) m_packet->duration = 1;
+            av_packet_rescale_ts(m_packet.get(), coder.codec->time_base, m_stream->time_base);
+            m_packet->stream_index = m_stream->index;
+            if (e = av_interleaved_write_frame(m_out.get(), m_packet.get()); e < 0) { disk = true; return e; }
+            ++written;
+        }
+    }
+    int close() {
+        if (const int e = send(nullptr); e < 0) return e;
+        disk = true;
+        if (const int e = av_write_trailer(m_out.get()); e < 0) return e;
+        return avio_closep(&m_out->pb);                    // здесь видно, что место кончилось
+    }
+    Coder coder;
+    std::int64_t written = 0;
+    bool disk = false;                                     // последняя ошибка — от записи, а не от кодировщика
+
+private:
+    std::unique_ptr<AVFormatContext, OutDeleter> m_out;
+    AVStream *m_stream = nullptr;
+    media::PacketPtr m_packet{av_packet_alloc()};
+};
+
+// Плоскости из памяти видеокарты — в кадр кодировщика
+int copied(const AVCodecContext *k, media::FramePtr &f, const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch) {
+    f.reset(av_frame_alloc());
+    if (!f) return AVERROR(ENOMEM);
+    f->format = k->pix_fmt;
+    f->width = k->width;
+    f->height = k->height;
+    if (const int e = av_frame_get_buffer(f.get(), 0); e < 0) return e;
+    const int w = f->width, h = f->height;
+    const auto row = [&](int p, int r) { return f->data[p] + std::ptrdiff_t(r) * f->linesize[p]; };
+    const bool ten = f->format == AV_PIX_FMT_YUV420P10, wide = ten || f->format == AV_PIX_FMT_P010;
+    const auto split = [&]<class T>(T, int shift) {        // плоскости по отдельности: так ждут кодировщики процессора
+        for (int r = 0; r < h; ++r) {
+            const auto *from = reinterpret_cast<const T *>(y + std::size_t(r) * yPitch);
+            auto *to = reinterpret_cast<T *>(row(0, r));
+            for (int x = 0; x < w; ++x) to[x] = T(from[x] >> shift);
+        }
+        for (int r = 0; r < h / 2; ++r) {
+            const auto *from = reinterpret_cast<const T *>(uv + std::size_t(r) * uvPitch);
+            auto *a = reinterpret_cast<T *>(row(1, r)), *b = reinterpret_cast<T *>(row(2, r));
+            for (int x = 0; x < w / 2; ++x) { a[x] = T(from[x * 2] >> shift); b[x] = T(from[x * 2 + 1] >> shift); }
+        }
+    };
+    if (ten) split(std::uint16_t(), 6);
+    else if (f->format == AV_PIX_FMT_YUV420P) split(std::uint8_t(), 0);
+    else {
+        const std::size_t line = std::size_t(w) * (wide ? 2 : 1);
+        for (int r = 0; r < h; ++r) std::memcpy(row(0, r), y + std::size_t(r) * yPitch, line);
+        for (int r = 0; r < h / 2; ++r) std::memcpy(row(1, r), uv + std::size_t(r) * uvPitch, line);
+    }
+    return 0;
+}
+
+// Сцена, которая ждёт свои кадры
+struct Set {
+    Set(const FilmJob &job) : stage(*job.indexes) {
+        const core::RenderClock &c = job.clock;
+        // Нулевой кадр ролика — кадр first этой сетки: до него сетка тянется к началу проекта, и время внутри клипов считается как в просмотре
+        core::Grid grid(c.num, c.den);
+        first = grid.frame(c.from);
+        grid.shift = c.from - grid.time(first);
+        stage.setFilm({job.frame, grid, job.setup.clear}, job.setup.subs);
+        stage.setHooks([this] { { std::lock_guard g(lock); fresh = true; } wake.notify_all(); }, {});
+        stage.setProject(job.project);
+    }
+    ~Set() { stage.setHooks({}, {}); }
+    FilmFail frame(const FilmJob &job, std::int64_t n, engine::Composer::Image &out, const std::stop_token &stop) {
+        for (const double end = engine::nowMs() + 30000;;) {
+            { std::lock_guard g(lock); fresh = false; }
+            if (stage.film(job.device, job.context, first + n, out)) return FilmFail::None;
+            if (stop.stop_requested()) return FilmFail::Stopped;
+            if (job.device->GetDeviceRemovedReason() != S_OK) return FilmFail::Device;
+            if (engine::nowMs() > end) return FilmFail::Stuck;
+            job.context->Flush();
+            std::unique_lock g(lock);
+            wake.wait_for(g, stop, std::chrono::milliseconds(20), [&] { return fresh; });
+        }
+    }
+    player::Stage stage;
+    std::int64_t first = 0;
+    std::mutex lock;
+    std::condition_variable_any wake;
+    bool fresh = false;
+};
+
+FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &unfit, const std::stop_token &stop) {
+    FilmResult r;
+    r.encoder = encoderName(maker, job.setup.codec);
+    r.direct = way.direct && maker != RenderMaker::Cpu;
+    unfit = false;
+    Writer out;
+    const auto failed = [&](int e) {
+        r.detail = media::errorText(e);
+        const bool gone = job.device->GetDeviceRemovedReason() != S_OK;
+        r.fail = gone ? FilmFail::Device : e == AVERROR(ENOSPC) ? FilmFail::Full : out.disk ? FilmFail::Disk : FilmFail::Encoder;
+        unfit = r.fail == FilmFail::Encoder && !out.written;
+        return r;
+    };
+    if (const int e = out.open(job, maker, way); e < 0) return failed(e);
+    const auto over = [&](FilmFail f) { r.fail = f; return r; };
+    Set set(job);
+    std::array<engine::Composer::Packed, 3> ring;          // видеокарта работает, пока процессор кодирует прошлые
+    std::int64_t sent = 0, taken = 0;
+    int code = 0;
+    media::FramePtr frame;
+    const auto put = [&](std::int64_t n) {
+        frame->pts = n;
+        // Опорный — ровно каждые две секунды, а не «не реже»; SVT-AV1 ставит их сам
+        const int gop = out.coder.codec->gop_size;
+        frame->pict_type = n % gop || r.encoder == "libsvtav1" ? AV_PICTURE_TYPE_NONE : AV_PICTURE_TYPE_I;
+        frame->color_range = AVCOL_RANGE_MPEG;
+        frame->colorspace = AVCOL_SPC_BT709;
+        frame->color_primaries = AVCOL_PRI_BT709;
+        frame->color_trc = AVCOL_TRC_BT709;
+        frame->chroma_location = AVCHROMA_LOC_LEFT;
+        code = out.send(frame.get());
+        if (code >= 0 && job.progress) job.progress(n + 1);
+        return code >= 0;
+    };
+    const auto take = [&] {
+        const auto &p = ring[std::size_t(taken % std::int64_t(ring.size()))];
+        const bool ok = set.stage.composer()->unpack(p, [&](const std::uint8_t *y, std::size_t yp, const std::uint8_t *uv, std::size_t uvp, const std::uint8_t *, std::size_t) {
+            code = copied(out.coder.codec.get(), frame, y, yp, uv, uvp);
+        });
+        if (!ok && code >= 0) code = AVERROR_EXTERNAL;
+        return code >= 0 && put(taken++);
+    };
+    for (std::int64_t n = 0; n < job.clock.frames; ++n) {
+        while (job.wait && job.wait() && !stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (stop.stop_requested()) return over(FilmFail::Stopped);
+        engine::Composer::Image image;
+        if (const FilmFail f = set.frame(job, n, image, stop); f != FilmFail::None) return over(f);
+        engine::Composer &composer = *set.stage.composer();
+        if (out.coder.direct) {
+            if (code = out.coder.blank(frame); code < 0) return failed(code);
+            const auto slice = UINT(reinterpret_cast<std::intptr_t>(frame->data[1]));
+            if (!composer.film(image, reinterpret_cast<ID3D11Texture2D *>(frame->data[0]), slice, out.coder.ten)) return failed(AVERROR_EXTERNAL);
+            if (code = out.coder.ready(frame); code < 0) return failed(code);
+            if (!put(n)) return failed(code);
+            continue;
+        }
+        if (!composer.pack(image, false, ring[std::size_t(sent++ % std::int64_t(ring.size()))], out.coder.ten, true)) return failed(AVERROR_EXTERNAL);
+        if (sent - taken == std::int64_t(ring.size()) && !take()) return failed(code);
+    }
+    while (taken < sent) if (!take()) return failed(code);
+    if (code = out.close(); code < 0) return failed(code);
+    r.frames = out.written;
+    if (r.frames != job.clock.frames) { r.fail = FilmFail::Encoder; r.detail = "кадров не столько"; }
+    return r;
+}
+
+bool opens(const core::RenderSetup &s, RenderMaker maker, int w, int h, ID3D11Device *device) {
+    Coder c;
+    if (c.open(s, maker, {true, false}, w, h, {30, 1}, 0, device, true) >= 0) return true;
+    Coder d;
+    return d.open(s, maker, {false, false}, w, h, {30, 1}, 0, device, true) >= 0;
+}
+}  // namespace
+
+FilmResult makeFilm(const FilmJob &job, std::stop_token stop) {
+    av_log_set_level(AV_LOG_QUIET);
+    const bool cpu = job.setup.cpu || core::renderCpuOnly(job.setup.codec);
+    const RenderMaker maker = cpu ? RenderMaker::Cpu : makerOf(job.device);
+    FilmResult r;
+    const auto erase = [&] { std::error_code ec; fs::remove(job.to, ec); };
+    if (encoderName(maker, job.setup.codec).empty()) { r.fail = FilmFail::NoMaker; return r; }
+    int ease = 0;
+    for (const Way &way : {Way{true, false}, Way{false, false}, Way{false, true}}) {
+        if (cpu && (way.direct || way.simple)) continue;   // процессору упрощать нечего
+        bool unfit = false;
+        r = attempt(job, maker, way, unfit, stop);
+        r.ease = ease++;
+        if (r.fail == FilmFail::None) return r;
+        erase();
+        if (!unfit) return r;
+    }
+    r.fail = FilmFail::NoMaker;
+    return r;
+}
+
+RenderMaker makerOf(ID3D11Device *device) {
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC d{};
+    if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&d))) return RenderMaker::Cpu;
+    return d.VendorId == 0x10DE ? RenderMaker::Nvenc : d.VendorId == 0x1002 ? RenderMaker::Amf : d.VendorId == 0x8086 ? RenderMaker::Qsv : RenderMaker::Cpu;
+}
+
+core::RenderCan canOf(ID3D11Device *device) {
+    av_log_set_level(AV_LOG_QUIET);
+    core::RenderCan can;
+    can.maker = makerOf(device);
+    if (can.maker == RenderMaker::Cpu) return can;
+    for (const auto &[codec, one] : {std::pair{RenderCodec::H264, &can.h264}, {RenderCodec::H265, &can.h265}, {RenderCodec::Av1, &can.av1}}) {
+        core::RenderSetup s;
+        s.codec = codec;
+        one->on = opens(s, can.maker, 1280, 720, device);
+        if (!one->on) continue;
+        one->most = 1920;
+        for (const int side : {8192, 4096, 2560}) if (opens(s, can.maker, side, side / 16 * 9, device)) { one->most = side; break; }
+        s.ten = codec != RenderCodec::H264;
+        one->ten = s.ten && opens(s, can.maker, 1280, 720, device);
+    }
+    return can;
+}
+
+}  // namespace render

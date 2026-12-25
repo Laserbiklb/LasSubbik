@@ -85,8 +85,11 @@ public:
     bool save(const Image &canvas, const std::function<bool(const void *data, std::size_t pitch)> &to);
     Image load(const void *data, std::size_t pitch, int w, int h);           // и обратно
     // Для кодировщика: яркость, цвет парами и прозрачность, по 8 бит. pack не ждёт, unpack ждёт этот кадр
-    struct Packed { std::array<Texture, 3> plane; int width = 0, height = 0; };
-    bool pack(const Image &canvas, bool alpha, Packed &to);
+    // ten — 10 бит, отсчёты по два байта; grain — шум против полос на градиентах
+    struct Packed { std::array<Texture, 3> plane; int width = 0, height = 0; bool ten = false; };
+    bool pack(const Image &canvas, bool alpha, Packed &to, bool ten = false, bool grain = false);
+    // То же, но сразу в кадр кодировщика (NV12 или P010): из видеокарты не выходит. Кадр шире холста — край повторяется
+    bool film(const Image &canvas, ID3D11Texture2D *to, UINT slice, bool ten);
     bool unpack(const Packed &p, const std::function<void(const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch, const std::uint8_t *a, std::size_t aPitch)> &to);
     // Только для проверок: ждёт видеокарту. Четыре числа на точку
     std::vector<float> read(const Image &image);

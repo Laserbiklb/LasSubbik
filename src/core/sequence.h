@@ -13,9 +13,9 @@ int rankOf(int type);                              // место группы с
 
 // Сетка кадров проекта всегда начинается с нуля. Время кадра считается от его номера: ошибка не копится.
 struct Grid {
-    std::int64_t num = 30, den = 1;
+    std::int64_t num = 30, den = 1, shift = 0;    // shift — когда начинается нулевой кадр: у отрезка с другой частотой он не на границе кадра
     explicit Grid(const Project &p) : num(p.settings()->fpsNum), den(p.settings()->fpsDen) {}
-    Grid(std::int64_t n, std::int64_t d) : num(n), den(d) {}
+    Grid(std::int64_t n, std::int64_t d, std::int64_t from = 0) : num(n), den(d), shift(from) {}
     std::int64_t time(std::int64_t frame) const;
     std::int64_t frame(std::int64_t time) const;   // кадр, который виден в этот миг
     std::int64_t nearest(std::int64_t time) const; // номер ближайшего кадра

@@ -377,18 +377,39 @@ Composer::Image Composer::load(const void *data, std::size_t pitch, int w, int h
     return i;
 }
 
-bool Composer::pack(const Image &c, bool alpha, Packed &to) {
+namespace {
+std::array<float, 4> packing(bool ten, bool grain) { return {ten ? 4.f : 1.f, ten ? 64 / 65535.f : 1 / 255.f, grain ? 1.f : 0.f, ten ? 1.f : 0.f}; }
+}  // namespace
+
+bool Composer::film(const Image &c, ID3D11Texture2D *to, UINT slice, bool ten) {
+    if (!c || !to || c.width % 2 || c.height % 2) return false;
+    D3D11_TEXTURE2D_DESC d;
+    to->GetDesc(&d);
+    const auto args = packing(ten, true);
+    for (int i = 0; i < 2; ++i) {
+        const DXGI_FORMAT format = ten ? i ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R16_UNORM : i ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
+        const CD3D11_RENDER_TARGET_VIEW_DESC v(D3D11_RTV_DIMENSION_TEXTURE2DARRAY, format, 0, slice, 1);
+        Com<ID3D11RenderTargetView> target;
+        if (!ok(m_device->CreateRenderTargetView(to, &v, &target))) return false;
+        const D3D11_RECT all{0, 0, LONG(i ? d.Width / 2 : d.Width), LONG(i ? d.Height / 2 : d.Height)};
+        pass(i ? m_paired.Get() : m_luma.Get(), target.Get(), all, all, args.data(), sizeof args, c.view.GetAddressOf(), 1, false);
+    }
+    m_context->Flush();
+    return true;
+}
+
+bool Composer::pack(const Image &c, bool alpha, Packed &to, bool ten, bool grain) {
     if (!c || c.width % 2 || c.height % 2) return false;
-    const float none[4]{};
+    const auto args = packing(ten, grain);
     for (int i = 0; i < (alpha ? 3 : 2); ++i) {
         const int w = i == 1 ? c.width / 2 : c.width, h = i == 1 ? c.height / 2 : c.height;
-        const DXGI_FORMAT format = i == 1 ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
+        const DXGI_FORMAT format = ten ? i == 1 ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R16_UNORM : i == 1 ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
         const Image flat = make(w, h, format);
         if (!flat) return false;
         const D3D11_RECT all{0, 0, w, h};
-        pass(i == 0 ? m_luma.Get() : i == 1 ? m_paired.Get() : m_veil.Get(), flat.target.Get(), all, all, none, sizeof none, c.view.GetAddressOf(), 1, false);
+        pass(i == 0 ? m_luma.Get() : i == 1 ? m_paired.Get() : m_veil.Get(), flat.target.Get(), all, all, args.data(), sizeof args, c.view.GetAddressOf(), 1, false);
         Texture &t = to.plane[std::size_t(i)];
-        if (to.width != c.width || to.height != c.height || !t) {
+        if (to.width != c.width || to.height != c.height || to.ten != ten || !t) {
             const CD3D11_TEXTURE2D_DESC d(format, UINT(w), UINT(h), 1, 1, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
             if (!ok(m_device->CreateTexture2D(&d, nullptr, t.ReleaseAndGetAddressOf()))) return false;
         }
@@ -397,6 +418,7 @@ bool Composer::pack(const Image &c, bool alpha, Packed &to) {
     if (!alpha) to.plane[2].Reset();
     to.width = c.width;
     to.height = c.height;
+    to.ten = ten;
     m_context->Flush();
     return true;
 }

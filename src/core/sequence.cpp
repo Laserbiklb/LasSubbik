@@ -9,8 +9,8 @@
 
 namespace core {
 
-std::int64_t Grid::time(std::int64_t f) const { return scaled(f, kFlicks * den, num); }
-std::int64_t Grid::nearest(std::int64_t t) const { return scaled(t, num, kFlicks * den); }
+std::int64_t Grid::time(std::int64_t f) const { return shift + scaled(f, kFlicks * den, num); }
+std::int64_t Grid::nearest(std::int64_t t) const { return scaled(t - shift, num, kFlicks * den); }
 std::int64_t Grid::frame(std::int64_t t) const {
     const std::int64_t n = nearest(t);
     return time(n) > t ? n - 1 : n;

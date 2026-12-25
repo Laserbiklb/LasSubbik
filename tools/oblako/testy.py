@@ -69,6 +69,7 @@ if what == 'всё':
         done.append(show(run(f'transport {part}', exe('transport') + ['--part', str(part)])))
     for part in range(26):
         done.append(show(run(f'player {part}', exe('player') + ['--part', str(part)])))
+    done.append(show(run('рендер кадров', exe('film'))))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))

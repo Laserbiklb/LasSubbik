@@ -89,13 +89,13 @@ void Stage::reset() {
 
 Stage::Open &Stage::open(const core::Layer &l) {
     Open &o = m_open[l.clip->id];
-    o.used = engine::nowMs();
+    o.used = clock();
     if (core::isCompound(*l.media)) {
         if (!o.nest || o.path != l.media->id.text()) {
             close(o);
             o = {};
             o.path = l.media->id.text();
-            o.used = engine::nowMs();
+            o.used = clock();
             o.nest = std::make_unique<Stage>(m_indexes);
             // Внутренняя сцена говорит через нас
             o.nest->setHooks([this] { ready(); }, [this](const core::Id &media, bool missing) { std::lock_guard g(m_readyLock); if (m_onBad) m_onBad(media, missing); });
@@ -112,7 +112,7 @@ Stage::Open &Stage::open(const core::Layer &l) {
         o = {};
         o.path = path;
         o.light = light;
-        o.used = engine::nowMs();
+        o.used = clock();
         // Ролик, разрезанный на куски, — один файл: берётся уже открытый у куска, который давно не на экране.
         // Открыть заново — это новый декодер, и видеодрайвер на это время держит всё окно
         auto spare = m_open.end();
@@ -159,6 +159,8 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
     }
     n.m_use = m_use;
     n.m_running = m_running;
+    n.m_film = m_film;
+    n.m_filmMs = m_filmMs;
     n.m_ran = m_ran;
     return n;
 }
@@ -220,7 +222,7 @@ void Stage::evict() {
     while (m_open.size() > kOpen) {
         auto old = m_open.end();
         for (auto i = m_open.begin(); i != m_open.end(); ++i) if (old == m_open.end() || i->second.used < old->second.used) old = i;
-        if (engine::nowMs() - old->second.used < 500) break;
+        if (clock() - old->second.used < 500) break;
         close(old->second);
         m_open.erase(old);
     }
@@ -410,9 +412,9 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         m_drawings = core::drawingsAt(p, grid.time(frame));
         std::reverse(m_drawings.begin(), m_drawings.end());
         m_layersAt = frame;
-        for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
+        for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && clock() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
-        if (running && frame % 8 == 0 && m_outer.chain.empty())
+        if ((m_film ? frame % 4 == 0 : running && frame % 8 == 0) && m_outer.chain.empty())
             for (const core::Layer &l : core::layersAt(p, grid.time(frame) + kFlicks * 2))
                 // Клип мог быть открыт раньше и стоять на другом месте
                 if (std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == l.clip->id; })) {
@@ -451,7 +453,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             }
             continue;
         }
-        const Feed::View seen = view(o, l, grid, frame, running, m_room / (running ? std::size_t(std::max<std::ptrdiff_t>(1, back)) : std::max<std::size_t>(1, m_layers.size())));
+        const bool ahead = running || m_film;              // рендеру тоже нужны кадры наперёд
+        const Feed::View seen = view(o, l, grid, frame, ahead, m_room / (ahead ? std::size_t(std::max<std::ptrdiff_t>(1, back)) : std::max<std::size_t>(1, m_layers.size())));
         const int i = o.feed->show(seen);
         if (state != Feed::State::Works || i < 0) { all = false; continue; }
         // В переходе файл мог кончиться: стоит крайний кадр, а с ним и ключи.
@@ -522,7 +525,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     m_exact = all && fine;
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
-    const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
+    const int w = m_film ? m_film->frame.picW : (s->width + less - 1) / less, h = m_film ? m_film->frame.picH : (s->height + less - 1) / less;
     if (!m_outer.chain.empty()) captions(p, grid.time(frame));
     std::vector<Inked> inked;
     for (const auto &d : m_drawings) {
@@ -530,7 +533,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         inked.push_back({d->strokes, std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; }))});
     }
     if (m_canvas && now == m_drawn && inked == m_inkedDrawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) return;
-    auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty());
+    auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
     ++m_made;
@@ -616,9 +619,7 @@ void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTar
     m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves);
 }
 
-void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
-    std::lock_guard painting(m_painting);
-    drop();
+void Stage::begin(ID3D11Device *device, ID3D11DeviceContext *context) {
     if (m_device != device) {
         reset();
         m_device = device;
@@ -633,24 +634,14 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
         DXGI_ADAPTER_DESC d{};
         m_adapter.Reset();
-        if (m_plain) m_room = 0;
+        if (m_plain && !m_film) m_room = 0;
         else if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) && (adapter.As(&m_adapter), true) && d.DedicatedVideoMemory >> 30)
             m_room = std::clamp<std::size_t>(d.DedicatedVideoMemory / 4, std::size_t(256) << 20, std::size_t(1) << 30);
         m_most = m_room;
     }
-    squeeze();
-    core::Project p;
-    std::function<std::int64_t()> now;
-    std::int64_t time;
-    std::uint64_t version;
-    bool moving;
-    double rate;
-    Quality quality;
-    Over over;
-    { std::lock_guard g(m_lock); over = m_over; m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
-    const bool running = bool(now);
-    m_running = running;
-    if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
+}
+
+void Stage::renew(const core::Project &p, std::uint64_t version) {
     const bool edited = version != m_seen;
     if (edited) {
         m_layersAt = -1;
@@ -665,6 +656,26 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_fontsSeen = f;
     }
     m_seen = version;
+}
+
+void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
+    std::lock_guard painting(m_painting);
+    drop();
+    begin(device, context);
+    squeeze();
+    core::Project p;
+    std::function<std::int64_t()> now;
+    std::int64_t time;
+    std::uint64_t version;
+    bool moving;
+    double rate;
+    Quality quality;
+    Over over;
+    { std::lock_guard g(m_lock); over = m_over; m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
+    const bool running = bool(now);
+    m_running = running;
+    if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
+    renew(p, version);
     const core::Grid grid(p);
     // В самом конце виден последний кадр, а не пустота
     std::int64_t frame = std::max<std::int64_t>(0, grid.frame(time));
@@ -711,6 +722,37 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     }
     m_frame = frame;
     evict();
+}
+
+bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out) {
+    if (!m_film) return false;
+    std::lock_guard painting(m_painting);
+    drop();
+    begin(device, context);
+    core::Project p;
+    std::uint64_t version;
+    Over over;
+    { std::lock_guard g(m_lock); p = m_project; version = m_version; over = m_over; }
+    renew(p, version);
+    const core::Grid &grid = m_film->grid;
+    const std::int64_t time = grid.time(frame);
+    m_filmMs = double(time) / double(kFlicks) * 1000;
+    compose(p, frame, grid, false, false, 1);
+    m_frame = frame;
+    evict();
+    if (!m_exact || !m_canvas) return false;
+    if (over.captions) captions(p, time);
+    const core::RenderFrame &f = m_film->frame;
+    if (!f.bars() && !m_mark.seen() && (!over.captions || m_shown.empty())) { out = m_canvas; return true; }
+    // Холст не трогаем: пока клипы стоят, он нужен и следующему кадру
+    const auto whole = m_composer->canvas(f.w, f.h, m_film->clear);
+    if (!whole) return false;
+    context->CopySubresourceRegion(whole.texture.Get(), 0, UINT(f.x), UINT(f.y), 0, m_canvas.texture.Get(), 0, nullptr);
+    const D3D11_RECT place{f.x, f.y, f.x + f.picW, f.y + f.picH};
+    if (over.captions) write(whole.target.Get(), place);
+    if (over.mark) writeMark(p, time, whole.target.Get(), place);
+    out = whole;
+    return true;
 }
 
 }  // namespace player
