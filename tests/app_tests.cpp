@@ -2,6 +2,12 @@
 //   app_tests [папка] — ещё и сохранить снимки листов
 #include "coverwindow.h"
 #include "decortab.h"
+#include "cuelist.h"
+#include "spellwindow.h"
+#include "settingspages.h"
+#include <QTextCursor>
+#include <atomic>
+#include <thread>
 #include "picturelook.h"
 #include "penbar.h"
 #include "controls.h"
@@ -1073,6 +1079,218 @@ static void decorPanel(const QDir &d) {
     qApp->removeEventFilter(&hide);
 }
 
+// Подчёркивание, меню слова и окно «Проверка текста»; LanguageTool — подделка
+struct FakeSpell : SpellNet {
+    struct Known { std::string was, to, type, category, message; };
+    std::vector<Known> all;
+    std::atomic<int> calls = 0, busy = 0;
+    std::atomic<bool> off = false;
+    FakeSpell() { pauseMs = busyMs = 20; }
+    Reply post(const std::string &form, std::stop_token) override {
+        ++calls;
+        if (off) return {};
+        if (busy > 0) { --busy; return {429, {}}; }
+        const QString text = QString::fromUtf8(QByteArray::fromPercentEncoding(QByteArray::fromStdString(form.substr(form.find("&text=") + 6))));
+        QJsonArray m;
+        for (const Known &k : all) {
+            const QString w = QString::fromStdString(k.was);
+            for (qsizetype i = 0; (i = text.indexOf(w, i)) >= 0; i += w.size()) {
+                QJsonArray to;
+                for (const QString &o : QString::fromStdString(k.to).split(u'|')) to << QJsonObject{{"value", o}};
+                m << QJsonObject{{"message", QString::fromStdString(k.message)}, {"offset", int(i)}, {"length", int(w.size())}, {"replacements", to}, {"rule", QJsonObject{{"issueType", QString::fromStdString(k.type)}, {"category", QJsonObject{{"id", QString::fromStdString(k.category)}, {"name", "Своя"}}}}}};
+            }
+        }
+        return {200, QJsonDocument(QJsonObject{{"matches", m}}).toJson(QJsonDocument::Compact).toStdString()};
+    }
+};
+
+static void spelling(const QDir &d) {
+    using namespace core;
+    struct Hide : QObject {
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    const auto until = [](const std::function<bool()> &ok, int ms = 15000) { QElapsedTimer t; t.start(); while (!ok() && t.elapsed() < ms) QTest::qWait(5); return ok(); };
+    const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    const QString words = QCoreApplication::applicationDirPath() + "/dictionaries";
+    Project p;
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Subs); p.put(t);
+    Track shut = t; shut.id = {2, 2}; shut.order = 1; shut.locked = true; p.put(shut);
+    const char *texts[] = {"Всем привет", "Сегодня говорим о звуке", "Это просто", "Сначала проверим", "Потом послушаем", "Микрофон стаял слишком далеко", "Вот так", "Хорошо", "Дальше", "Слушаем", "Ещё раз", "Готово", "Это зопись", "А теперь новая часть"};
+    for (int i = 0; i < 14; ++i) { Cue c; c.id = {3, std::uint64_t(i + 1)}; c.track = i == 12 ? shut.id : t.id; c.start = i * kFlicks; c.end = c.start + kFlicks / 2; c.text = texts[i]; p.put(c); }
+
+    // Без связи: словарь, а «стаял» он знает не как ошибку — слова «стаял» и «новая» верные
+    TextCheck check(s, words, nullptr);
+    CueList list;
+    list.setAttribute(Qt::WA_DontShowOnScreen);
+    list.resize(300, 420);
+    list.setSpelling(&check);
+    list.setVisible(true);
+    list.show(p, {false, true, false}, true);
+    check.quiet().setInterval(30);
+    int signals_ = 0;
+    QObject::connect(&check, &TextCheck::changed, &list, [&] { ++signals_; list.viewport()->update(); });
+    check.setLines(list.lines());
+    CHECK(check.count() == 0 && check.unchecked(false).size() == 14);
+    CHECK(until([&] { return check.count() == 1; }) && !check.allOnline());
+
+    // Появилась связь: сервер сначала просит подождать
+    auto net = std::make_shared<FakeSpell>();
+    net->all = {{"стаял", "стоял|ставил|таял", "misspelling", "TYPOS", "Возможно, опечатка. Подходит ли сюда это слово?"}, {"зопись", "запись", "misspelling", "TYPOS", "Возможно, найдена орфографическая ошибка."}, {"теперь новая", "теперь, новая", "uncategorized", "PUNCTUATION", "Пропущена запятая."}};
+    net->busy = 2;
+    TextCheck live(s, words, nullptr);
+    live.goOnline(net);
+    live.quiet().setInterval(30);
+    list.setSpelling(&live);
+    live.setLines(list.lines());
+    CHECK(until([&] { return live.count() == 3; }) && live.allOnline() && net->calls == 3);
+    const Id six{3, 6}, thirteen{3, 13}, last{3, 14};
+    CHECK(live.slips(six, texts[5]).size() == 1 && live.slips(last, texts[13]).at(0).kind == Flaw::Comma);
+    settle();
+    CHECK(list.grab().save(d.filePath("Spell-list.png")));
+
+    // Поле правки: черта и меню
+    list.edit(six);
+    settle();
+    CueField *f = list.editor()->field();
+    CHECK(until([&] { return f->slips().size() == 1; }) && f->extraSelections().size() == 1 && f->extraSelections()[0].cursor.selectedText() == "стаял");
+    const int at = int(f->toPlainText().indexOf("стаял"));
+    CHECK(f->mending(2).isEmpty() && f->mending(at + 5).size() == 6 && f->mending(at).size() == 6);
+    CHECK(list.grab().save(d.filePath("Spell-field.png")));
+    QTextCursor c(f->document());
+    c.setPosition(at); c.setPosition(at + 5, QTextCursor::KeepAnchor);
+    f->setTextCursor(c);
+    f->toggle(CueField::Bold);
+    const QList<MenuItem> m = f->mending(at + 1);
+    CHECK(m.size() == 6 && !m[0].enabled && m[1].text == "→ стоял" && m[4].text == tx("spell.remember.menu") && m[5].line);
+    m[1].run();
+    RichText r = f->rich();
+    CHECK(r.text == "Микрофон стоял слишком далеко" && r.words.size() == 1 && r.text.substr(r.words[0].from, r.words[0].to - r.words[0].from) == "стоял" && r.words[0].look.bold);
+    CHECK(until([&] { return f->extraSelections().isEmpty(); }));
+    // Недописанное слово не подчёркивается, пока курсор за ним; потом — да
+    f->selectAll();
+    f->insertPlainText("Это зопись");
+    CHECK(until([&] { return f->slips().size() == 1; }) && f->extraSelections().isEmpty());
+    CHECK(until([&] { return f->extraSelections().size() == 1; }, 4000));
+    QString kept;
+    f->onRemember = [&](const QString &w) { kept = w; };
+    { const auto items = f->mending(6); CHECK(items.size() > 2); if (items.size() > 2) items[items.size() - 2].run(); }
+    CHECK(kept == "зопись");
+    list.finish(false);
+
+    // Окно
+    QWidget owner;
+    owner.resize(1366, 768);
+    owner.show();
+    auto *w = new SpellWindow(&owner, live);
+    Id went;
+    int fixes = 0, again = 0;
+    w->number = [&](const Id &id) { return list.numberOf(id); };
+    w->locked = [&](const Id &id) { return p.get<Cue>(id)->track == shut.id; };
+    w->onPick = [&](const Id &id) { went = id; };
+    w->onAgain = [&] { ++again; };
+    w->onRemember = [&](const QString &x) { live.remember(x); };
+    w->onFix = [&](const SpellRow &x, const std::string &with) {
+        Cue k = *p.get<Cue>(x.cue);
+        if (k.text != x.text) return false;
+        RichText rich{k.text, {}};
+        if (!mend(rich, x.slip.from, x.slip.to, x.text.substr(x.slip.from, x.slip.to - x.slip.from), with)) return false;
+        k.text = rich.text;
+        p.put(k);
+        ++fixes;
+        list.show(p, {false, true, false}, false);
+        live.setLines(list.lines());
+        return true;
+    };
+    w->open();
+    settle();
+    CHECK(w->rows().size() == 3 && w->current() == 0 && went == six && w->phrase() == texts[5] && w->left() == "Осталось: 3");
+    CHECK(w->list()->lineAt(0) == "6 | стаял | Орфография" && w->list()->lineAt(1) == "13 | зопись | Орфография" && w->list()->lineAt(2) == "14 | теперь новая | Запятая");
+    CHECK(w->options().size() == 3 && w->options()[0]->text() == "стоял" && w->rememberButton()->isVisible());
+    CHECK(w->body().width() == 520 && w->list()->height() == 112);
+    const auto snap = [&](const char *name) { settle(); w->grab(); settle(); CHECK(w->grab(w->body()).save(d.filePath(name))); };
+    snap("WinSpell.png");
+    // Запертая — без замен; у запятой запоминать нечего
+    w->list()->onPick(1);
+    CHECK(went == thirteen && w->options().isEmpty());
+    w->list()->onPick(2);
+    CHECK(went == last && !w->rememberButton()->isVisible() && w->options().size() == 1);
+    snap("WinSpell-comma.png");
+    const int skipY = w->skipButton()->y();
+    w->options()[0]->click();
+    settle();
+    CHECK(fixes == 1 && p.get<Cue>(last)->text == "А теперь, новая часть" && w->rows().size() == 2 && w->current() == 1 && went == thirteen);
+    CHECK(w->skipButton()->y() == skipY);                  // кнопки не прыгают
+    // Слово запомнили — ушло отовсюду
+    w->rememberButton()->click();
+    settle();
+    CHECK(w->rows().size() == 1 && w->current() == 0 && went == six && WordsPage::words(s) == QStringList{"зопись"} && live.count() == 1);
+    // Реплику изменили мимо окна: ошибка остаётся у того же слова
+    { Cue k = *p.get<Cue>(six); k.text = "Наш микрофон стаял далеко"; p.put(k); list.show(p, {false, true, false}, false); live.setLines(list.lines()); }
+    settle();
+    CHECK(w->rows().size() == 1 && w->phrase() == "Наш микрофон стаял далеко" && w->rows()[0].text.substr(w->rows()[0].slip.from, w->rows()[0].slip.to - w->rows()[0].slip.from) == "стаял");
+    CHECK(until([&] { return live.allOnline(); }) && w->rows().size() == 1);
+    QTest::keyClick(w, Qt::Key_Return);                    // «Пропустить»
+    settle();
+    CHECK(w->rows().empty() && w->headline() == "Всё исправлено" && w->under() == "Проверены все 14 реплик" && live.count() == 0);
+    snap("WinSpellDone.png");
+    w->againButton()->click();
+    settle();
+    CHECK(again == 1 && w->rows().size() == 1);
+    w->setDoing("LanguageTool · часть 1 из 2");
+    CHECK(!w->againButton()->isEnabled());
+    w->setDoing({});
+    // Много ошибок: шесть строк и прокрутка; перенос вариантов
+    w->close();
+    settle();
+    net->all = {{"слово", "очень длинный вариант замены|второй длинный вариант|третий вариант подлиннее|четвёртый|пятый", "нечто", "MISC", "Длинное пояснение, которое не помещается в одну строку окна и поэтому переносится на вторую."}};
+    Project q;
+    q.put(t);
+    for (int i = 0; i < 300; ++i) { Cue k; k.id = {3, std::uint64_t(i + 1)}; k.track = t.id; k.start = i * kFlicks; k.end = k.start + kFlicks / 2; k.text = "Это слово номер " + std::to_string(i) + (i ? "" : " и длинная реплика, которая не поместится в одну строку окна проверки текста совсем никак"); q.put(k); }
+    CueList long_;
+    long_.setAttribute(Qt::WA_DontShowOnScreen);
+    long_.resize(300, 420);
+    long_.setVisible(true);
+    long_.show(q, {false, true, false}, true);
+    live.setLines(long_.lines());
+    CHECK(until([&] { return live.count() == 300; }));
+    auto *z = new SpellWindow(&owner, live);
+    z->number = [&](const Id &id) { return long_.numberOf(id); };
+    z->open();
+    settle();
+    CHECK(z->rows().size() == 300 && z->options().size() == 5 && z->list()->height() == 214 && z->list()->lineAt(299).startsWith("300 | слово | Своя"));
+    z->grab(); settle();
+    CHECK(z->grab(z->body()).save(d.filePath("WinSpell-long.png")));
+    z->close();
+    // Связи нет: только словарь, об этом сказано
+    net->off = true;
+    Cue only; only.id = {3, 900}; only.track = t.id; only.end = kFlicks; only.text = "Совсем другая реплика";
+    live.setLines({{only.id, only.text}});
+    CHECK(until([&] { return live.known(only.text); }) && !live.allOnline());
+    auto *n = new SpellWindow(&owner, live);
+    n->number = [](const Id &) { return 1; };
+    n->open();
+    settle();
+    CHECK(n->headline() == "Ошибок нет" && n->under() == "Проверена 1 реплика");
+    n->grab(); settle();
+    CHECK(n->grab(n->body()).save(d.filePath("WinSpell-offline.png")));
+    n->close();
+    // Остановка не ждёт сервера
+    net->off = false; net->busy = 100; net->busyMs = 60000;
+    std::stop_source stop;
+    std::thread later([&] { std::this_thread::sleep_for(std::chrono::milliseconds(100)); stop.request_stop(); });
+    QElapsedTimer clock; clock.start();
+    CHECK(live.job()({"новый текст"}, stop.get_token(), {}).stopped && clock.elapsed() < 3000);
+    later.join();
+    list.setSpelling(nullptr);
+    qApp->removeEventFilter(&hide);
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     QApplication app(argc, argv);
@@ -1087,6 +1305,28 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         cuePanel(d);
         std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
+    if (argc > 1 && !std::strcmp(argv[1], "--languagetool")) {   // настоящий сервер, по одному запросу на язык; в общий прогон не входит
+        const std::vector<std::string> texts{"Микрофон стаял слишком далеко", "Сначала проверим зопись", "А теперь новая часть", "This are a wrold", "и продолжаем со строчной", "Меня зовут Лазербик"};
+        const auto net = languageTool();
+        for (const auto &b : core::spellBatches(texts)) {
+            QElapsedTimer clock;
+            clock.start();
+            const auto a = net->post(core::spellForm(b), {});
+            std::vector<std::vector<core::Slip>> r;
+            const bool ok = a.code == 200 && core::readAnswer(b, a.body, texts, r);
+            CHECK(ok);
+            std::printf("ответ %d, %zu байт, %lld мс\n", a.code, a.body.size(), clock.elapsed());
+            for (std::size_t i = 0; i < r.size(); ++i) for (const auto &x : r[i]) { std::printf("  «%s» | %s | %s |", texts[i].substr(x.from, x.to - x.from).c_str(), qPrintable(TextCheck::kindName(x)), qPrintable(TextCheck::why(x))); for (const auto &o : x.options) std::printf(" %s;", o.c_str()); std::printf("\n"); }
+        }
+        return failed ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--spell")) {       // только проверка текста
+        const QDir d(QString::fromLocal8Bit(argv[1]));
+        d.mkpath(".");
+        spelling(d);
+        std::printf("Проверка текста: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
     if (argc > 2 && !std::strcmp(argv[2], "--decor")) {       // только вкладка «Оформление»
@@ -1141,6 +1381,7 @@ int main(int argc, char **argv) {
         soundPanels(d);
         cuePanel(d);
         decorPanel(d);
+        spelling(d);
         fontsWindow(d);
         fontsLoad(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {

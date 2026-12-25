@@ -200,11 +200,84 @@ void CueField::insertFromMimeData(const QMimeData *m) {
     ensureCursorVisible();
 }
 
+// ---- ошибки в словах
+
+void CueField::setSpelling(TextCheck *t) {
+    m_spelling = t;
+    if (!t) return;
+    m_pause.setSingleShot(true);
+    m_pause.setInterval(TextCheck::kQuiet);
+    connect(&m_pause, &QTimer::timeout, this, [this] { m_typing = false; showSlips(); });
+    connect(t, &TextCheck::changed, this, [this] { askSlips(); });
+    connect(document(), &QTextDocument::contentsChange, this, [this](int, int gone, int added) { if (gone != added || gone) { m_typing = true; m_pause.start(); } });
+    connect(this, &QTextEdit::textChanged, this, [this] { askSlips(); });
+    connect(this, &QTextEdit::cursorPositionChanged, this, [this] { if (m_typing) showSlips(); });
+    askSlips();
+}
+void CueField::askSlips() {
+    if (!m_spelling) return;
+    const std::string now = toPlainText().toStdString();
+    if (now != m_text) { m_text = now; m_slips.clear(); }      // черты прежнего текста встали бы не туда
+    m_spelling->ask(this, now, [this, now](std::vector<core::Slip> s) { if (now == m_text) { m_slips = std::move(s); showSlips(); } });
+}
+void CueField::showSlips() {
+    QList<QTextEdit::ExtraSelection> all;
+    const int at = textCursor().position();
+    for (const core::Slip &s : m_slips) {
+        const auto f = wavy(m_text, s);
+        if (m_typing && f.start + f.length == at) continue;
+        QTextEdit::ExtraSelection x;
+        x.cursor = QTextCursor(document());
+        x.cursor.setPosition(f.start);
+        x.cursor.setPosition(f.start + f.length, QTextCursor::KeepAnchor);
+        x.format = f.format;
+        all << x;
+    }
+    setExtraSelections(all);
+}
+QList<MenuItem> CueField::mending(int at) {
+    QList<MenuItem> l;
+    for (const core::Slip &s : m_slips) {
+        const auto f = wavy(m_text, s);
+        if (at < f.start || at > f.start + f.length) continue;
+        const int from = utf16(m_text, s.from), to = utf16(m_text, s.to);
+        const QString piece = toPlainText().mid(from, to - from);
+        MenuItem why;
+        why.text = TextCheck::why(s);
+        if (why.text.size() > 90) why.text = why.text.left(89).trimmed() + QStringLiteral("…");
+        why.enabled = false;
+        l << why;
+        for (const std::string &o : s.options) {
+            MenuItem m;
+            const QString with = QString::fromStdString(o);
+            m.text = QStringLiteral("→ ") + (with.isEmpty() ? tx("spell.erase") : with.trimmed().isEmpty() ? QString(with).replace(u' ', u'␣') : with);
+            m.run = [this, from, to, piece, with] {
+                if (toPlainText().mid(from, to - from) != piece) return;
+                QTextCursor c(document());
+                c.setPosition(from + (to > from));             // оформление — как у первой буквы слова
+                const QTextCharFormat k = c.charFormat();
+                c.setPosition(from);
+                c.setPosition(to, QTextCursor::KeepAnchor);
+                c.insertText(QString(with).replace(u'\n', QChar::LineSeparator), k);
+                m_typing = false;
+                setTextCursor(c);
+                askSlips();
+            };
+            l << m;
+        }
+        if (TextCheck::spelling(s)) { MenuItem m; m.text = tx("spell.remember.menu"); m.run = [this, piece] { if (onRemember) onRemember(piece); }; l << m; }
+        l << MenuItem::separator();
+        break;
+    }
+    return l;
+}
+
 void CueField::contextMenuEvent(QContextMenuEvent *e) {
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
     QList<MenuItem> l;
     const auto item = [&](const char *text, bool on, std::function<void()> run, const char *right = "", bool checked = false) { MenuItem x; x.text = tx(text); x.enabled = on; x.run = std::move(run); x.right = QString::fromLatin1(right); x.checked = checked; l << x; };
+    l << mending(e->reason() == QContextMenuEvent::Keyboard ? textCursor().position() : cursorForPosition(e->pos()).position());
     const bool some = textCursor().hasSelection();
     item("menu.cut", some, [this] { cut(); }, "Ctrl+X");
     item("menu.copy", some, [this] { copy(); }, "Ctrl+C");

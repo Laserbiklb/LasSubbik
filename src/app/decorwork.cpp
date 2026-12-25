@@ -125,7 +125,7 @@ void MainWindow::makeDecor() {
         m_messages->show(core::MessageKind::Info, tx("pen.nothing"));
         return false;
     };
-    m_penBar->onChange = [this] { m_ink.reset(); m_ring.reset(); m_player->showLive(m_workspace->project(), m_player->cursor()); showGrips(m_workspace->project()); showHint(); };
+    m_penBar->onChange = [this] { m_ink.reset(); m_ring.reset(); m_player->showLive(m_workspace->project(), m_player->cursor()); showGrips(m_workspace->project()); showHint(); if (m_pencil) m_hint->flash(penHint(), 0); };
     m_penBar->onHint = m_look->onHint;
     m_penBar->onBin = [this, edit] {
         if (m_voice->refuse()) return;

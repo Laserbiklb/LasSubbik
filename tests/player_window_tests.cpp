@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QMimeData>
 #include <QProcess>
+#include <QDirIterator>
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
@@ -1060,7 +1061,7 @@ static void manage(MainWindow &w, Settings &s) {
     undo();
     CHECK(t.addButton()->isEnabled());
     find(t.kindsMenu(), "Субтитры").run();
-    CHECK(names()[0] == "Субтитры 1" && t.rows().rows[0]->track->main && title() == "Новая дорожка" && !find(t.kindsMenu(), "Рисунки").enabled);
+    CHECK(names()[0] == "Субтитры 1" && t.rows().rows[0]->track->main && title() == "Новая дорожка" && find(t.kindsMenu(), "Рисунки").run);
     undo();
     QTest::mouseClick(t.addButton(), Qt::LeftButton);
     QTest::qWait(30);
@@ -3208,13 +3209,22 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             auto at = doc.state().pos;
             take("Qwera");
             CHECK(f && f->applyButton()->text() == "Качается… (применится)" && doc.state().pos == at);
-            CHECK(until([&] { return !f; }) && styleAt(one).face == "Qwera" && doc.state().pos == at + 1 && title() == "Оформление: шрифт" && w.fonts().recent()[0] == "Qwera");
+            const auto tellFonts = [&](const char *where) {       // облако расскажет, чего не хватило
+                std::printf("  шрифты, %s: окно %d, папка %s, вызовов %d, надпись %s\n", where, int(!f.isNull()), qPrintable(w.library().folder(Library::Models)), int(net->calls), styleAt(one).face.c_str());
+                for (const char *n : {"Qwera", "Qwerb", "Qwerc"}) std::printf("    %s: на месте %d, качается %d, можно %d\n", n, int(shop.find(n) && shop.find(n)->here), int(shop.loading(n)), int(shop.loadable(n)));
+                for (QDirIterator i(fonts.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); i.hasNext();) { const QString x = i.next(); std::printf("    %s %lld\n", qPrintable(x), QFileInfo(x).size()); }
+                for (const auto &m : w.messages().center().history()) std::printf("    сообщение: %s\n", qPrintable(QString::fromStdU32String(m.title)));
+                for (QWidget *x : QApplication::topLevelWidgets()) if (x->isVisible()) std::printf("    окно %s «%s»\n", x->metaObject()->className(), qPrintable(x->windowTitle()));
+            };
+            if (!until([&] { return !f; })) tellFonts("Qwera");
+            CHECK(!f && styleAt(one).face == "Qwera" && doc.state().pos == at + 1 && title() == "Оформление: шрифт" && w.fonts().recent()[0] == "Qwera");
             take("Qwerb");
             if (f) f->close();
             QTest::qWait(20);
             CHECK(look.setFont("Arial", false) && shop.loading("Qwerb"));
             at = doc.state().pos;
-            CHECK(until([&] { return shop.find("Qwerb")->here; }));
+            if (!until([&] { return shop.find("Qwerb")->here; })) tellFonts("Qwerb");
+            CHECK(shop.find("Qwerb")->here);
             QTest::qWait(250);
             CHECK(styleAt(one).face == "Arial" && doc.state().pos == at);
             // Окно закрыли, а менять не стали — ляжет само

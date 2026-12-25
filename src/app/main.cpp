@@ -84,6 +84,7 @@ int main(int argc, char **argv) {
     if (guard.block()) putText(guard.block()->display, core::toUtf8(core::fs::path(engine.adapterName())));
     if (const QString id = value("--resume"); !id.isEmpty() || !value("--project").isEmpty()) w.workspace().resume(id, value("--project"));
     else if (!file.isEmpty()) w.openFromOther(file);
+    w.text().goOnline(languageTool());
     w.updates().begin(optionOn(settings, "updateAuto"));
     const int r = app.exec();
     fine();

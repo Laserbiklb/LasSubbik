@@ -20,6 +20,16 @@ constexpr double kFadeMs = 1200;
 QString oneLine(const std::string &s) { QString r = QString::fromStdString(s).trimmed(); r.replace(u'\n', u' '); return r; }
 }  // namespace
 
+QTextLayout::FormatRange wavy(const std::string &text, const core::Slip &s) {
+    QTextLayout::FormatRange f;
+    f.start = utf16(text, s.from);
+    f.length = utf16(text, s.to) - f.start;
+    if (!f.length) { if (f.start) --f.start; f.length = 1; }                   // чего-то не хватает — видно у соседней буквы
+    f.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+    f.format.setUnderlineColor(TextCheck::spelling(s) ? QColor(0xff, 0x7b, 0x7b) : QColor(0xff, 0xb3, 0x47));
+    return f;
+}
+
 CueList::CueList(QWidget *parent) : QAbstractScrollArea(parent) {
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -117,8 +127,8 @@ void CueList::lay(QTextLayout &l, const Row &r, int wide, bool draw) const {
     QTextOption o;
     o.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     l.setTextOption(o);
+    QList<QTextLayout::FormatRange> all;
     if (!r.cue->words.isNull()) {
-        QList<QTextLayout::FormatRange> all;
         for (const core::WordSpan &w : core::wordsFrom(r.cue->words, s.size())) {
             QTextLayout::FormatRange f;
             f.start = int(QString::fromUtf8(s.data(), qsizetype(w.from)).size());
@@ -133,8 +143,9 @@ void CueList::lay(QTextLayout &l, const Row &r, int wide, bool draw) const {
             }
             all << f;
         }
-        l.setFormats(all);
     }
+    if (draw && m_spelling) for (const core::Slip &x : m_spelling->slips(r.cue->id, s)) all << wavy(s, x);
+    if (!all.isEmpty()) l.setFormats(all);
     // Без английского время стоит справа в первой строке
     const int first = under(r) ? wide : wide - timeWide(r) - 8;
     l.beginLayout();
@@ -353,6 +364,8 @@ void CueList::edit(const core::Id &id, bool time) {
     };
     m_editor->pickColor = pickColor;
     m_editor->pickFont = pickFont;
+    m_editor->field()->onRemember = [this](const QString &w) { if (onRemember) onRemember(w); };
+    m_editor->field()->setSpelling(m_spelling);
     m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
     showWho();
     place();
@@ -402,7 +415,21 @@ void CueList::mouseMoveEvent(QMouseEvent *e) {
     m_hover = row;
     // Подсказка — полное время и номер реплики
     const auto speaks = row < 0 ? m_people.end() : m_people.find(m_rows[std::size_t(row)].cue->speaker);
-    viewport()->setToolTip(row < 0 ? QString() : (speaks == m_people.end() ? QString() : speaks->second.first + QLatin1Char('\n')) + tx("cue.tip").arg(row + 1).arg(QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->start) / double(core::kFlicks))), QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->end) / double(core::kFlicks)))));
+    QString tip;
+    if (row >= 0) tip = (speaks == m_people.end() ? QString() : speaks->second.first + QLatin1Char('\n')) + tx("cue.tip").arg(row + 1).arg(QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->start) / double(core::kFlicks))), QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->end) / double(core::kFlicks))));
+    // Ошибки словами: до шести, у каждой до трёх вариантов
+    if (row >= 0 && m_spelling) {
+        const core::Cue &c = *m_rows[std::size_t(row)].cue;
+        int n = 0;
+        for (const core::Slip &x : m_spelling->slips(c.id, c.text)) {
+            if (++n > 6) break;
+            QStringList o;
+            for (const std::string &v : x.options) if (o.size() < 3 && !v.empty()) o << QString::fromStdString(v);
+            tip += u'\n' + tx("spell.tip").arg(QString::fromStdString(c.text.substr(x.from, x.to - x.from)), TextCheck::why(x));
+            if (!o.isEmpty()) tip += QStringLiteral(" → ") + o.join(QStringLiteral(", "));
+        }
+    }
+    viewport()->setToolTip(tip);
     viewport()->update();
 }
 

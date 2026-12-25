@@ -142,6 +142,8 @@ void MainWindow::editOnVideo(const core::Id &id) {
     m_videoText->onPlace = [this] { placeText(); };
     e->pickColor = m_cues->pickColor;
     e->pickFont = m_cues->pickFont;
+    e->field()->onRemember = [this](const QString &w) { rememberWord(w); };
+    e->field()->setSpelling(m_text);
     e->onLive = [this, id] { if (m_videoText) m_cues->onLive(id, m_videoText->editor->text()); };
     e->onDone = [this](int) { finishText(true); m_preview->setFocus(); };
     e->onCancel = [this] { finishText(false); m_preview->setFocus(); };

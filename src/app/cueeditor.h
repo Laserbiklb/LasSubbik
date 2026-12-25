@@ -1,12 +1,17 @@
 #pragma once
 // Раскрытая строка правки в списке реплик: оформление слов, текст, английский, начало и конец. Лист TabSubsEdit.
+#include "checker.h"
 #include "controls.h"
 #include "project.h"
 #include "richtext.h"
+#include "popup.h"
 #include "sequence.h"
 #include <QContextMenuEvent>
 #include <QMouseEvent>
 #include <QTextEdit>
+#include <QTextLayout>
+
+QTextLayout::FormatRange wavy(const std::string &text, const core::Slip &s);         // волнистая черта под ошибкой
 
 // Поле с оформлением слов. Буквы — как видны, «<» остаётся буквой
 class CueField : public QTextEdit {
@@ -26,6 +31,10 @@ public:
     int wantedHeight() const;                                  // от одной до пяти строк
     std::function<void()> onEnter, onEscape;
     std::function<void(bool back)> onTab;
+    void setSpelling(TextCheck *t);                            // подчёркивать ошибки и предлагать замены
+    std::function<void(const QString &)> onRemember;           // «Это не ошибка — запомнить слово»
+    const std::vector<core::Slip> &slips() const { return m_slips; }
+    QList<MenuItem> mending(int at);                           // пункты об ошибке в этом месте; пусто — ошибки нет
 
 protected:
     void initViewport();
@@ -35,6 +44,13 @@ protected:
 
 private:
     void apply(const std::function<void(core::WordLook &)> &f, bool all = false);
+    void askSlips();
+    void showSlips();
+    QPointer<TextCheck> m_spelling;
+    std::string m_text;                                        // для какого текста ошибки
+    std::vector<core::Slip> m_slips;
+    bool m_typing = false;                                     // слово у курсора ещё не дописано
+    QTimer m_pause;
 };
 
 class CueEditor : public QWidget {

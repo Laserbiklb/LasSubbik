@@ -24,6 +24,7 @@
 #include "settingswindow.h"
 #include "soundtab.h"
 #include "cuelist.h"
+#include "spellwindow.h"
 #include "subsin.h"
 #include "personwindow.h"
 #include "looktab.h"
@@ -188,6 +189,9 @@ public:
     SubsInWindow *subsInWindow() const { return m_subsIn; }
     LookTab *look() const { return m_look; }
     KeyFilter &keyFilter() { return m_keys; }
+    TextCheck &text() { return *m_text; }
+    void openSpelling();                      // окно «Проверка текста»
+    SpellWindow *spellWindow() const { return m_spell; }
     CueEditor *videoText() const;             // открытая правка на видео
     void editOnVideo(const core::Id &id);
     QList<MenuItem> captionMenu(const core::Id &id);
@@ -289,6 +293,13 @@ private:
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;
     QPointer<SubsInWindow> m_subsIn;
+    TextCheck *m_text = nullptr;              // проверка текста реплик
+    QPointer<SpellWindow> m_spell;
+    int m_spellTask = 0;
+    void makeSpelling();
+    void showErrors();                        // «3 ошибки» над списком
+    void rememberWord(const QString &w);
+    void checkText(bool all);
     LookTab *m_look = nullptr;                // правая панель «Субтитров»
     void makeLook();
     void makeFonts();

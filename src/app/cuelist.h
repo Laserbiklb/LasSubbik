@@ -2,6 +2,7 @@
 // Список реплик во вкладке «Субтитры»: все реплики по времени, выбор общий с таймлайном. Лист TabSubs.
 // Рисуются только видимые строки, поэтому десятки тысяч реплик не тормозят.
 #include "arrange.h"
+#include "checker.h"
 #include "cueeditor.h"
 #include "popup.h"
 #include "project.h"
@@ -39,6 +40,11 @@ public:
     std::function<void(const QString &)> onBad;                // почему время не записано
     std::function<void(const core::Id &, const core::RichText &)> onLive;      // печатают: показать на видео, шага нет. Без номера — вернуть как было
     std::function<void()> onEditing;                           // открыли или закрыли
+
+    void setSpelling(TextCheck *t) { m_spelling = t; }         // подчёркивать ошибки
+    std::function<void(const QString &)> onRemember;           // «Это не ошибка»
+    int numberOf(const core::Id &id) const { return rowOf(id) + 1; }
+    std::vector<TextCheck::Line> lines() const { std::vector<TextCheck::Line> r; r.reserve(m_rows.size()); for (const Row &x : m_rows) r.push_back({x.cue->id, x.cue->text}); return r; }
 
     // Для проверок
     QString textAt(int row) const { return QString::fromStdString(m_rows[std::size_t(row)].cue->text); }
@@ -79,6 +85,7 @@ private:
     void showWho();                                            // имя персонажа в раскрытой строке
     std::map<core::Id, std::pair<QString, int>> m_people;      // имя и цвет
     QPointer<CueEditor> m_editor;
+    TextCheck *m_spelling = nullptr;
     bool m_closing = false, m_byMouse = false;
     core::Id m_pressed;                                        // строка под первым щелчком
     static constexpr int kSide = 8, kBar = 3, kGap = 9, kPad = 4;

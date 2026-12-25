@@ -47,7 +47,19 @@ void MainWindow::makeSubs() {
     auto *count = new Label({}, 12.5, 400, theme::kGray);
     count->setObjectName(QStringLiteral("count"));
     count->setFixedHeight(26);
-    head->addWidget(count, 1);
+    count->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    head->setSpacing(8);
+    head->addWidget(count);
+    auto *errors = new Button(Button::Link, {});
+    errors->setObjectName(QStringLiteral("errors"));
+    errors->setColor(QColor(0xf0, 0xb4, 0x29));
+    errors->setPadding(0, 0);
+    errors->setFontSize(12.5, 400);
+    errors->setToolTip(tx("spell.count.tip"));
+    errors->hide();
+    connect(errors, &QAbstractButton::clicked, this, [this] { openSpelling(); });
+    head->addWidget(errors);
+    head->addStretch(1);
     auto *add = new Button(Button::Link, tx("cue.add"), QStringLiteral("plus"));
     add->setIconSize(13);
     add->setGap(4);
@@ -91,6 +103,7 @@ void MainWindow::makeSubs() {
         if (r == core::Retimed::Done) m_workspace->edit(std::move(p), tx("step.cue.time"));
         return QString();
     };
+    makeSpelling();
     makeLook();
     m_cues->pickColor = [this](QWidget *at, const QString &now, std::function<void(const QString &)> set) {
         auto *c = new ColorPopup(this, m_settings, now);
@@ -147,6 +160,7 @@ void MainWindow::showSubs() {
         m_cuesOf = p;
         m_cuesIn = shown;
         const int n = m_cues->count();
+        m_text->setLines(m_cues->lines());
         QWidget *page = m_left->page(Tab::Subs);
         const auto part = [&](const char *name) { return page->findChild<QWidget *>(QLatin1String(name)); };
         part("empty")->setVisible(!n);

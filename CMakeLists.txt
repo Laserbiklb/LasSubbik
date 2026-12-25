@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -131,6 +131,27 @@ add_executable(person_tests tests/person_tests.cpp)
 target_link_libraries(person_tests PRIVATE las_core las_sqlite)
 las_options(person_tests)
 add_test(NAME person COMMAND person_tests)
+# Проверка слов без интернета. Hunspell 1.7.6 без правок (лицензия MPL), словари LibreOffice — рядом с программой
+set(hun third_party/hunspell/src)
+add_library(las_hunspell STATIC ${hun}/affentry.cxx ${hun}/affixmgr.cxx ${hun}/csutil.cxx ${hun}/filemgr.cxx ${hun}/hashmgr.cxx ${hun}/hunspell.cxx ${hun}/hunspelltrace.cxx ${hun}/hunzip.cxx ${hun}/phonet.cxx ${hun}/replist.cxx ${hun}/suggestmgr.cxx)
+target_include_directories(las_hunspell SYSTEM PUBLIC ${hun})
+target_compile_definitions(las_hunspell PUBLIC HUNSPELL_STATIC PRIVATE _CRT_SECURE_NO_WARNINGS)
+if(MSVC)
+    target_compile_options(las_hunspell PRIVATE /utf-8 /W0 /EHsc)
+endif()
+add_library(las_spell STATIC src/spell/dictionary.cpp)
+target_include_directories(las_spell PUBLIC src/spell)
+target_link_libraries(las_spell PUBLIC las_core PRIVATE las_hunspell)
+las_options(las_spell)
+foreach(f ru_RU.aff ru_RU.dic en_US.aff en_US.dic)
+    configure_file(third_party/hunspell/dictionaries/${f} ${CMAKE_BINARY_DIR}/dictionaries/${f} COPYONLY)
+endforeach()
+add_executable(spell_tests tests/spell_tests.cpp)
+target_link_libraries(spell_tests PRIVATE las_spell)
+target_compile_definitions(spell_tests PRIVATE LAS_DICT="${CMAKE_SOURCE_DIR}/third_party/hunspell/dictionaries")
+las_options(spell_tests)
+add_test(NAME spell COMMAND spell_tests)
+
 # Шрифты и раскладка надписей. FreeType 2.15.0 читает контуры, HarfBuzz 15.2.0 расставляет буквы; оба без правок
 set(ft third_party/freetype/src)
 add_library(las_freetype STATIC ${ft}/base/ftsystem.c ${ft}/base/ftinit.c ${ft}/base/ftdebug.c ${ft}/base/ftbase.c ${ft}/base/ftbbox.c ${ft}/base/ftmm.c ${ft}/base/ftwinfnt.c ${ft}/base/ftbitmap.c
@@ -548,7 +569,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/checker.cpp src/app/checker.h src/app/spellwindow.cpp src/app/spellwindow.h src/app/spellwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
@@ -569,7 +590,7 @@ qt_add_library(las_app STATIC
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard src/start ${CMAKE_BINARY_DIR}/gen)
-target_link_libraries(las_app PUBLIC las_core las_engine las_player las_strips las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 PRIVATE crashpad_zlib)
+target_link_libraries(las_app PUBLIC las_core las_engine las_player las_strips las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 las_spell PRIVATE crashpad_zlib)
 target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
@@ -598,7 +619,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/spell_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
 # Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
 add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
 target_include_directories(unzip_tests PRIVATE src/app)
