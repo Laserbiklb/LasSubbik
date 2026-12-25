@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QImage>
+#include <QSize>
 #include <QPainterPath>
 #include <QTimer>
 #include <map>
@@ -54,7 +55,8 @@ public:
     bool loadable(const QString &name) const;
     bool loading(const QString &name) const { return m_loading.contains(name); }
     void load(const QStringList &names);                       // одной задачей, по порядку
-    QImage sample(const QString &name);                        // строка образцом 520×46, белым; пусто — ещё читается
+    static constexpr QSize kSampleSize{228, 40};               // образцы каталога нарисованы заранее, вдвое крупнее
+    QImage sample(const QString &name);                        // белым; пусто — ещё читается
     // Свои файлы: копируются в папку, о повторах — вопрос
     bool canAdd() const;
     void addFiles(QWidget *owner);
@@ -71,7 +73,7 @@ signals:
     void added(const QStringList &names);
 
 private:
-    struct CatalogFont { QString name; int group = 0, faces = 0, row = 0; std::uint64_t size = 0; std::vector<core::RemoteFile> files; bool ready = false; };
+    struct CatalogFont { QString name; int group = 0, faces = 0, row = 0; std::uint64_t size = 0; std::vector<core::RemoteFile> files; bool ready = false, russian = true; };
     struct Adding;
     const CatalogFont *catalog(const QString &name) const;
     void merge();

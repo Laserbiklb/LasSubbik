@@ -2,6 +2,10 @@
 //   app_tests [папка] — ещё и сохранить снимки листов
 #include "controls.h"
 #include "popup.h"
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainter>
 #include <QElapsedTimer>
 #include "sheets.h"
 #include "procue.h"
@@ -500,6 +504,22 @@ static void fontsLoad(const QDir &d) {
     Tasks tasks(&owner, s);
     FontShop shop(s);
     CHECK(shop.fonts().empty());
+    {   // Настоящий каталог: у каждого файла — размер, сумма и адрес закреплённой версии; образцов столько же
+        Settings own(dir.path() + "/каталог");
+        FontShop real(own);
+        real.net.tasks = &tasks;
+        real.net.http = [net] { return net; };
+        QDir(dir.path()).mkpath("каталог/m/Fonts");
+        real.setFolder(dir.path() + "/каталог/m");
+        CHECK(until([&] { return real.ready(); }));
+        QFile f(":/catalog/fonts.json");
+        CHECK(f.open(QIODevice::ReadOnly));
+        const auto all = QJsonDocument::fromJson(f.readAll()).object()["fonts"].toArray();
+        int good = 0;
+        for (const auto &x : all) good += real.loadable(x.toObject()["name"].toString()) && x.toObject()["faces"].toInt() > 0;
+        CHECK(all.size() == 66 && good == 66 && QImage(":/catalog/fonts.png").size() == QSize(2 * FontShop::kSampleSize.width(), 66 * 2 * FontShop::kSampleSize.height()));
+        CHECK(!real.find("Pixelify Sans")->russian || real.find("Pixelify Sans")->here);
+    }
     shop.readCatalog(fontCatalog(rows));
     QStringList told, lost, later;
     shop.net.tasks = &tasks;
@@ -510,7 +530,7 @@ static void fontsLoad(const QDir &d) {
     shop.setFolder(dir.path() + "/models");
     CHECK(until([&] { return shop.ready(); }) && shop.find("Qwera") && !shop.find("Qwera")->here && shop.loadable("Qwera") && !shop.names().contains("Qwera"));
     CHECK(!shop.loadable("Arial") && !shop.loadable("Нет такого"));
-    CHECK(shop.sample("Arial").isNull() && until([&] { return !shop.sample("Qwera").isNull(); }) && shop.sample("Qwera").size() == QSize(520, 46));
+    CHECK(shop.sample("Arial").isNull() && until([&] { return !shop.sample("Qwera").isNull(); }) && shop.sample("Qwera").size() == FontShop::kSampleSize * 2);
 
     FontWindow::Links l;
     l.now = "Arial";
@@ -801,6 +821,33 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         cuePanel(d);
         std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--katalog")) {     // образцы каталога из скачанных шрифтов: tools/katalog
+        const auto fonts = letters::systemFonts();
+        fonts->refresh(QDir::toNativeSeparators(QString::fromLocal8Bit(argv[1])).toStdString());
+        const auto have = fonts->families();
+        QFile f(QStringLiteral(LAS_SOURCE) + "/res/catalog/fonts.json");
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QJsonArray all = QJsonDocument::fromJson(f.readAll()).object()["fonts"].toArray();
+        const QSize z = FontShop::kSampleSize;
+        const QString text = "Сначала проверим звук";
+        QImage out(z.width() * 2, int(all.size()) * z.height() * 2, QImage::Format_Grayscale8);
+        out.fill(0);
+        QPainter p(&out);
+        for (int i = 0; i < all.size(); ++i) {
+            const QString name = all[i].toObject()["name"].toString();
+            const auto it = std::find_if(have.begin(), have.end(), [&](const auto &x) { return x.ours && core::sameFont(x.name, name.toStdString()); });
+            if (it == have.end()) { ++failed; std::printf("НЕТ\t%s\n", qPrintable(name)); continue; }
+            double px = 22;                                    // широкий шрифт — мельче, чтобы строка влезла целиком
+            while (px > 8 && fontPicture(*fonts, name, text, px).width > z.width() - 4) px -= .5;
+            QImage s = fontLine(*fonts, name, text, px, z, 2, Qt::white);
+            s.setDevicePixelRatio(1);
+            p.drawImage(0, i * z.height() * 2, s);
+            std::printf("%s\t%d\t%d\t%.1f\n", qPrintable(name), it->faces, int(it->russian), px);
+        }
+        p.end();
+        CHECK(out.save(QStringLiteral(LAS_SOURCE) + "/res/catalog/fonts.png"));
         return failed ? 1 : 0;
     }
     if (argc > 2 && !std::strcmp(argv[2], "--fonts")) {       // только окно «Шрифты»

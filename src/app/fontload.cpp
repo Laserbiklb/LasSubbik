@@ -49,6 +49,7 @@ void FontShop::readCatalog(const QByteArray &json) {
         c.group = int(f["group"].toInt());
         c.faces = int(f["faces"].toInt());
         c.size = std::uint64_t(f["size"].toInt());
+        c.russian = f["russian"].isNull() || f["russian"].toBool();
         c.row = int(m_catalog.size());
         c.ready = !commit.empty() && !f["files"].array().empty();
         for (const core::Json &x : f["files"].array()) {
@@ -75,7 +76,7 @@ void FontShop::merge() {
     for (const CatalogFont &c : m_catalog) {
         const std::string n = c.name.toStdString();
         const auto i = std::find_if(m_fonts.begin(), m_fonts.end(), [&](const auto &f) { return core::sameFont(f.name, n); });
-        core::FontInfo f{n, c.faces, true, false, c.group, c.size, 0};
+        core::FontInfo f{n, c.faces, c.russian, false, c.group, c.size, 0};
         if (i != m_fonts.end()) { f = *i; f.group = c.group; f.size = c.size; m_fonts.erase(i); }
         all.push_back(std::move(f));
     }
@@ -95,9 +96,16 @@ QImage FontShop::sample(const QString &name) {
     if (m_samples.isNull() && !m_sampling) {
         m_sampling = true;
         const auto i = std::make_shared<QImage>();
-        report::background(this, [i] { *i = QImage(QStringLiteral(":/catalog/fonts.png")).convertToFormat(QImage::Format_ARGB32_Premultiplied); }, [this, i] { m_samples = *i; emit loads(); });
+        report::background(this, [i] { // В файле — серым, насколько видна буква
+        const QImage g = QImage(QStringLiteral(":/catalog/fonts.png")).convertToFormat(QImage::Format_Grayscale8);
+        *i = QImage(g.size(), QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < g.height(); ++y) { const uchar *from = g.constScanLine(y); auto *to = reinterpret_cast<QRgb *>(i->scanLine(y)); for (int x = 0; x < g.width(); ++x) to[x] = from[x] * 0x01010101u; }
+    }, [this, i] { m_samples = *i; emit loads(); });
     }
-    return m_samples.isNull() ? QImage() : m_samples.copy(0, c->row * 46, 520, 46);
+    if (m_samples.isNull()) return {};
+    QImage i = m_samples.copy(0, c->row * 2 * kSampleSize.height(), 2 * kSampleSize.width(), 2 * kSampleSize.height());
+    i.setDevicePixelRatio(2);
+    return i;
 }
 
 void FontShop::load(const QStringList &names) {

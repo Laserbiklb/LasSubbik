@@ -707,7 +707,7 @@ void FontWindow::paintList(QPainter &p) {
             p.setClipRect(QRectF(r.left() + kSampleAt, r.top(), wide, r.height()), Qt::IntersectClip);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             p.setOpacity(.7);
-            p.drawImage(QRectF(r.left() + kSampleAt, r.center().y() - s.height() * .45, s.width() * .9, s.height() * .9), s);
+            p.drawImage(QRectF(QPointF(r.left() + kSampleAt, r.top() + 1), s.deviceIndependentSize()), s);
             p.restore();
         }
     }
@@ -736,8 +736,8 @@ void FontWindow::paintCard(QPainter &p) {
     const auto *f = m_shop.find(m_current);
     if (f && !f->here) if (const QImage s = m_shop.sample(m_current); !s.isNull()) {
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        const double k = 212. / s.width();
-        p.drawImage(QRectF(pic.left() + 10, pic.bottom() - 8 - s.height() * k, 212, s.height() * k), s);
+        const QSizeF z = s.deviceIndependentSize();
+        p.drawImage(QRectF(pic.left() + 2, pic.bottom() - 4 - z.height(), z.width(), z.height()), s);
     }
     p.restore();
     y += 130 + 12;
