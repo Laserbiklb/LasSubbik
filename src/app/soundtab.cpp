@@ -25,8 +25,9 @@ const char *effectName(core::SoundFx t) {
 }
 QString nameOf(const core::SoundEffect &e) { return e.plugin ? QString::fromStdString(e.plugin->name) : tx(effectName(e.type)); }
 const char *const kKinds[] = {"content.voice", "content.music", "content.sounds", "content.mix"};       // по порядку SoundKind
-// «0,4», «0», «1,25»: лишние нули не видны
+// «0,4», «0», «1,25»: лишние нули не видны. До 0,02 с — это защита от щелчка на краю, а не вход
 QString seconds(std::int64_t t) {
+    if (t <= core::kFlicks / 50) return QStringLiteral("0");
     QString s = number(double(t) / double(core::kFlicks), 2);
     while (s.endsWith(u'0')) s.chop(1);
     if (s.endsWith(u',')) s.chop(1);

@@ -1510,8 +1510,10 @@ static void soundTab(MainWindow &w, Settings &set) {
         CHECK(!now().get<core::Clip>(id)->off && toasts(w).contains("Дорожка заперта"));
         saveWhole(w, "звук_заперта");
         w.commands().trigger("undo");
+        settle();
     }
     // «Громкость −14» — в стороне, один шаг
+    CHECK(a.control<Button>("Громкость −14") != nullptr);
     if (auto *b = a.control<Button>("Громкость −14")) b->click();
     CHECK(until([&] { return title() == "Громкость к −14"; }, 30000) && doc.state().pos == steps + 1);
     w.commands().trigger("undo");
