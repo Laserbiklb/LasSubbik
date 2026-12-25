@@ -32,23 +32,31 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
 }
 }  // namespace
 
-Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress, const Stores &have) {
+Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std::function<void(const float *, int)> &use, std::stop_token stop, const Progress &progress, const Stores &have) {
+    using How = Mixed::How;
     if (have.speech)
-        if (const auto w = have.speech->finish(p, stop); w != SpeechStore::Waited::Done) return {{}, 0, w == SpeechStore::Waited::Stopped, {}, {}, w == SpeechStore::Waited::Failed};
+        if (const auto w = have.speech->finish(p, stop); w != SpeechStore::Waited::Done) return {w == SpeechStore::Waited::Stopped ? How::Stopped : How::NoSpeech};
     Mixer m(true, std::make_shared<Plugs>(true));
     m.edits = have.edits;
     m.speech = have.speech;
     m.setProject(p);
-    Loudness loud(true);
-    const auto broken = [&] { const auto f = m.plugs().failure(); return Measured{{}, 0, !f, {}, f, false}; };
-    const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
+    const auto broken = [&] { const auto f = m.plugs().failure(); return Mixed{f ? How::Plugin : How::Stopped, {}, f}; };
     if (a >= b) return {};
+    const auto take = [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); };
     // Запас 10 с до начала: компрессор и хвосты звучат как в целом ролике
     if (const std::int64_t early = std::max<std::int64_t>(0, a - kRate * 10); early < a)
-        if (!walk(m, early, a, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [](std::int64_t, const float *, int) {}, {})) return broken();
-    const bool whole = walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); }, [&](std::int64_t, const float *s, int n) { loud.add(s, n); }, progress);
-    if (!whole) return broken();
-    return {loud.whole(), loud.truePeak(), false, m.plugs().missing(), {}, false};
+        if (!walk(m, early, a, stop, take, [](std::int64_t, const float *, int) {}, {})) return broken();
+    if (!walk(m, a, b, stop, take, [&](std::int64_t, const float *s, int n) { use(s, n); }, progress)) return broken();
+    return {How::Done, m.plugs().missing(), {}};
+}
+
+Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress, const Stores &have) {
+    Loudness loud(true);
+    const std::int64_t a = core::scaled(from, 1, kSample), b = core::scaled(to, 1, kSample);
+    const Mixed m = mixdown(p, a, b, [&](const float *s, int n) { loud.add(s, n); }, stop, progress, have);
+    if (m.how != Mixed::How::Done) return {{}, 0, m.how == Mixed::How::Stopped, {}, m.broken, m.how == Mixed::How::NoSpeech};
+    if (a >= b) return {};
+    return {loud.whole(), loud.truePeak(), false, m.without, {}, false};
 }
 
 Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop, const Progress &progress, const Stores &have) {

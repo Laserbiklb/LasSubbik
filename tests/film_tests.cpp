@@ -2,6 +2,8 @@
 //   film_tests [--soft | --card N] [--speed]   — --soft: без видеокарты, только процессор
 #include "film.h"
 #include "engine.h"
+#include "sound.h"
+#include "soundtrack.h"
 #include "ff.h"
 #include "stage.h"
 #include <cmath>
@@ -240,6 +242,39 @@ static void trouble(Card &c, const RenderSetup &s) {
     CHECK(v.frames.size() == 10 && number(v.frames[3], j.frame) == 3 && std::abs(dot(v.frames[8], 300, 100)[0] - 16) <= 2);
 }
 
+// Вспышка и щелчок на одном кадре: в готовом файле расходятся не больше чем на 5 мс
+static void together(Card &c, RenderSetup s, const char *name, double from) {
+    Project p = base();
+    clip(p, 1, "flash.mp4", 0, 60, 0);
+    Track t; t.id = {1, 3}; t.type = int(TrackType::Audio); t.order = 5; p.put(t);
+    Clip k = clip(p, 2, "click.wav", 0, 60, 0, int(MediaType::Audio));
+    k.track = t.id;
+    p.put(k);
+    const Grid g(p);
+    auto j = job(c, p, s, name, RenderSpan{g.nearest(std::int64_t(from * double(kFlicks))) * g.time(1), g.time(60), from > 0});
+    render::SoundJob q;
+    q.project = p; q.from = j.clock.from; q.samples = render::samplesOf(j.clock); q.to = dir / "voice.f32"; q.norm = s.norm;
+    CHECK(render::makeSound(q).fail == render::SoundFail::None);
+    j.sound = q.to; j.samples = q.samples;
+    const auto r = render::makeFilm(j);
+    CHECK(r.fail == render::FilmFail::None);
+    const Shown v = read(j.to);
+    int lit = -1;
+    for (int i = 0; i < int(v.frames.size()) && lit < 0; ++i) if (dot(v.frames[std::size_t(i)], 320, 180)[0] > 150) lit = i;
+    media::Sound voice;
+    CHECK(voice.open(j.to) == media::Fail::None && v.info.audio.size() == 1);
+    std::vector<float> out(std::size_t(q.samples) * 2);
+    CHECK(voice.read(0, out.data(), int(q.samples)));
+    std::int64_t hit = 0;
+    float top = 0;
+    for (std::int64_t i = 0; i < q.samples; ++i) if (std::abs(out[std::size_t(i) * 2]) > top) { top = std::abs(out[std::size_t(i) * 2]); hit = i; }
+    const double apart = hit / 48. - lit * 1000 / 30.;
+    std::printf("  %s, %s: вспышка на кадре %d, щелчок %+.2f мс от неё, громкость %.2f\n", name, v.info.audio.empty() ? "" : v.info.audio[0].codec.c_str(), lit, apart, top);
+    CHECK(lit == 40 - int(std::lround(from * 30)) && std::abs(apart) <= 5 && top > .3f);
+    // Звук не длиннее и не короче картинки больше чем на кадр звука
+    if (!v.info.audio.empty()) CHECK(std::abs(double(v.info.audio[0].duration) / double(kFlicks) - double(q.samples) / 48000) < .03);
+}
+
 // Готовый кадр до сжатия — тот же, что в просмотре
 static void same(Card &c) {
     Project p = base(1280, 720);
@@ -321,6 +356,8 @@ int main(int argc, char **argv) {
     const std::string draw = "-vf \"geq=lum='if(mod(floor(N/pow(2,floor(X*16/W))),2),225,20)':cb=128:cr=128\" ";
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M a.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=25 " + draw + "-frames:v 150 -c:v libopenh264 -g 50 -b:v 2M b.mp4"));
+    CHECK(ffmpeg("-f lavfi -i color=black:s=640x360:r=30 -vf \"geq=lum='if(eq(N,40),225,20)':cb=128:cr=128\" -frames:v 60 -c:v libopenh264 -g 25 -b:v 2M flash.mp4"));
+    CHECK(ffmpeg("-f lavfi -i aevalsrc=\"between(n\\,64000\\,64003)*0.9|between(n\\,64000\\,64003)*0.9:s=48000:d=2\" -c:a pcm_f32le click.wav"));
     std::string flag;
     for (const char *x : {"0xFF0000", "0x00FF00", "0x0000FF", "0xFFFFFF", "0x808080", "0x000000", "0xF07828", "0x14C8DC"}) flag += std::string("-f lavfi -i color=") + x + ":s=80x360,format=rgb24 ";
     CHECK(ffmpeg(flag + "-filter_complex hstack=8 -frames:v 1 flag.png"));
@@ -364,6 +401,18 @@ int main(int argc, char **argv) {
                 CHECK(render::makeFilm(job(c, two(), no, "no.mp4")).fail == render::FilmFail::NoMaker);
             }
             colors(c, s, "flag.mp4");
+            together(c, s, "aac.mp4", 0);
+            together(c, s, "aac-part.mp4", .5);
+            {
+                RenderSetup x = s;
+                x.box = RenderBox::Mkv; x.sound = RenderSound::Opus;
+                together(c, x, "opus.mkv", 0);
+                x.sound = RenderSound::Plain;
+                together(c, x, "pcm.mkv", 0);
+                if (card) { x.box = RenderBox::Mov; together(c, x, "pcm.mov", 0); }
+                x.box = RenderBox::WebM; x.codec = RenderCodec::Vp9; x.cpu = true; x.sound = RenderSound::Opus;
+                together(c, x, "opus.webm", .5);
+            }
             bars(c, s);
             parts(c, s);
             backwards(c, s);

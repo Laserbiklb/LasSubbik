@@ -17,6 +17,7 @@ using core::RenderMaker;
 using media::BufferPtr;
 
 namespace {
+struct FileDeleter { void operator()(std::FILE *f) const { std::fclose(f); } };
 struct OutDeleter { void operator()(AVFormatContext *f) const { if (f->pb) avio_closep(&f->pb); avformat_free_context(f); } };
 
 // Как подаются кадры и насколько простые настройки. Не вышло первое — пробуется следующее
@@ -197,6 +198,7 @@ public:
         m_stream->avg_frame_rate = m_stream->r_frame_rate = rate;
         m_stream->sample_aspect_ratio = {1, 1};
         if (e = avcodec_parameters_from_context(m_stream->codecpar, k); e < 0) return e;
+        if (!job.sound.empty()) if (e = addSound(job); e < 0) return e;
         AVDictionary *o = nullptr;
         if (job.setup.box == core::RenderBox::Mp4 || job.setup.box == core::RenderBox::Mov) {
             if (job.setup.codec == RenderCodec::H265) m_stream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
@@ -210,19 +212,40 @@ public:
     int send(AVFrame *f) {
         int e = avcodec_send_frame(coder.codec.get(), f);
         if (e < 0) return e;
-        for (;;) {
-            e = avcodec_receive_packet(coder.codec.get(), m_packet.get());
-            if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return 0;
-            if (e < 0) return e;
-            if (m_packet->duration <= 0) m_packet->duration = 1;
-            av_packet_rescale_ts(m_packet.get(), coder.codec->time_base, m_stream->time_base);
-            m_packet->stream_index = m_stream->index;
-            if (e = av_interleaved_write_frame(m_out.get(), m_packet.get()); e < 0) { disk = true; return e; }
-            ++written;
+        return drain(coder.codec.get(), m_stream, &written);
+    }
+    // Звук догоняет картинку: в файле они лежат рядом
+    int soundTo(std::int64_t sample) {
+        while (m_codec && m_sent < std::min(sample, m_samples)) {
+            const int n = int(std::min<std::int64_t>(m_codec->frame_size > 0 ? m_codec->frame_size : 4096, m_samples - m_sent));
+            m_part.resize(std::size_t(n) * 2);
+            if (std::fread(m_part.data(), 8, std::size_t(n), m_file.get()) != std::size_t(n)) { disk = true; return AVERROR(EIO); }
+            media::FramePtr f(av_frame_alloc());
+            if (!f) return AVERROR(ENOMEM);
+            f->format = m_codec->sample_fmt;
+            f->nb_samples = n;
+            f->sample_rate = m_codec->sample_rate;
+            if (int e = av_channel_layout_copy(&f->ch_layout, &m_codec->ch_layout); e < 0 || (e = av_frame_get_buffer(f.get(), 0)) < 0) return e;
+            for (std::size_t i = 0; i < std::size_t(n); ++i) for (std::size_t c = 0; c < 2; ++c) {
+                const float v = m_part[i * 2 + c];
+                if (f->format == AV_SAMPLE_FMT_FLTP) reinterpret_cast<float *>(f->data[c])[i] = v;
+                else if (f->format == AV_SAMPLE_FMT_FLT) reinterpret_cast<float *>(f->data[0])[i * 2 + c] = v;
+                else reinterpret_cast<std::int32_t *>(f->data[0])[i * 2 + c] = std::int32_t(std::lround(std::clamp(double(v), -1., 8388607 / 8388608.) * 8388608)) * 256;
+            }
+            f->pts = m_sent;
+            m_sent += n;
+            if (const int e = avcodec_send_frame(m_codec.get(), f.get()); e < 0) return e;
+            if (const int e = drain(m_codec.get(), m_voice, nullptr); e < 0) return e;
         }
+        return 0;
     }
     int close() {
         if (const int e = send(nullptr); e < 0) return e;
+        if (const int e = soundTo(m_samples); e < 0) return e;
+        if (m_codec) {
+            if (const int e = avcodec_send_frame(m_codec.get(), nullptr); e < 0) return e;
+            if (const int e = drain(m_codec.get(), m_voice, nullptr); e < 0) return e;
+        }
         disk = true;
         if (const int e = av_write_trailer(m_out.get()); e < 0) return e;
         return avio_closep(&m_out->pb);                    // здесь видно, что место кончилось
@@ -232,6 +255,50 @@ public:
     bool disk = false;                                     // последняя ошибка — от записи, а не от кодировщика
 
 private:
+    int drain(AVCodecContext *k, AVStream *s, std::int64_t *count) {
+        for (;;) {
+            int e = avcodec_receive_packet(k, m_packet.get());
+            if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return 0;
+            if (e < 0) return e;
+            if (count && m_packet->duration <= 0) m_packet->duration = 1;
+            av_packet_rescale_ts(m_packet.get(), k->time_base, s->time_base);
+            m_packet->stream_index = s->index;
+            if (e = av_interleaved_write_frame(m_out.get(), m_packet.get()); e < 0) { disk = true; return e; }
+            if (count) ++*count;
+        }
+    }
+    int addSound(const FilmJob &job) {
+        using core::RenderSound;
+        const RenderSound kind = job.setup.sound;
+        std::FILE *file = nullptr;
+        disk = true;
+        if (_wfopen_s(&file, job.sound.c_str(), L"rb")) return AVERROR(EIO);
+        disk = false;
+        m_file.reset(file);
+        m_samples = job.samples;
+        const AVCodec *c = avcodec_find_encoder_by_name(kind == RenderSound::Aac ? "aac" : kind == RenderSound::Opus ? "libopus" : "pcm_s24le");
+        if (!c) return AVERROR_ENCODER_NOT_FOUND;
+        m_codec.reset(avcodec_alloc_context3(c));
+        if (!m_codec) return AVERROR(ENOMEM);
+        AVCodecContext *k = m_codec.get();
+        k->sample_rate = 48000;
+        k->time_base = {1, 48000};
+        k->sample_fmt = kind == RenderSound::Aac ? AV_SAMPLE_FMT_FLTP : kind == RenderSound::Opus ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_S32;
+        if (kind != RenderSound::Plain) k->bit_rate = core::renderSoundRate(kind);
+        else k->bits_per_raw_sample = 24;
+        av_channel_layout_default(&k->ch_layout, 2);
+        if (m_out->oformat->flags & AVFMT_GLOBALHEADER) k->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (const int e = avcodec_open2(k, c, nullptr); e < 0) return e;
+        m_voice = avformat_new_stream(m_out.get(), nullptr);
+        if (!m_voice) return AVERROR(ENOMEM);
+        m_voice->time_base = k->time_base;
+        return avcodec_parameters_from_context(m_voice->codecpar, k);
+    }
+    media::CodecPtr m_codec;                               // звук
+    std::unique_ptr<std::FILE, FileDeleter> m_file;
+    std::vector<float> m_part;
+    std::int64_t m_samples = 0, m_sent = 0;
+    AVStream *m_voice = nullptr;
     std::unique_ptr<AVFormatContext, OutDeleter> m_out;
     AVStream *m_stream = nullptr;
     media::PacketPtr m_packet{av_packet_alloc()};
@@ -333,6 +400,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         frame->color_trc = AVCOL_TRC_BT709;
         frame->chroma_location = AVCHROMA_LOC_LEFT;
         code = out.send(frame.get());
+        if (code >= 0) code = out.soundTo(core::scaled(n + 1, job.clock.den * 48000, job.clock.num));
         if (code >= 0 && job.progress) job.progress(n + 1);
         return code >= 0;
     };

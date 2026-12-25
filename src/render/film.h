@@ -15,6 +15,8 @@ struct FilmJob {
     core::RenderFrame frame;
     core::RenderClock clock;
     std::filesystem::path to;                              // временный файл: имя даёт тот, кто просит
+    std::filesystem::path sound;                           // звук от makeSound; пусто — ролик без звука
+    std::int64_t samples = 0;
     player::Indexes *indexes = nullptr;                    // общие с просмотром: файлы разобраны один раз
     ID3D11Device *device = nullptr;                        // своё, не просмотра
     ID3D11DeviceContext *context = nullptr;

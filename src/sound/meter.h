@@ -27,6 +27,17 @@ private:
     int m_at = 0;
 };
 
+// Наибольшее у отсчёта вместе с тем, что между ним и соседним: четыре точки на 4-кратной частоте, оба канала сразу
+class Between {
+public:
+    static constexpr int kDelay = 5;               // ответ — про отсчёт, который был столько назад
+    float next(const float *stereo);
+
+private:
+    std::array<std::array<float, 24>, 2> m_line{};
+    int m_at = 0;
+};
+
 // Столбик индикатора: растёт сразу, падает на 24 дБ в секунду; черта пика стоит 1,5 с; на паузе гаснет за 0,3 с
 class Needle {
 public:

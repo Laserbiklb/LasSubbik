@@ -9,6 +9,14 @@ struct Stores { std::shared_ptr<const EditStore> edits; std::shared_ptr<SpeechSt
 
 using Progress = std::function<void(double)>;                          // 0…1
 
+// Звук ролика подряд, как в готовом видео: отсчёты таймлайна от a до b. use получает куски стерео
+struct Mixed {
+    enum class How { Done, Stopped, Plugin, NoSpeech } how = How::Done;
+    std::vector<std::string> without{};                                // без этих плагинов
+    std::optional<PlugFailure> broken{};
+};
+Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std::function<void(const float *, int)> &use, std::stop_token stop = {}, const Progress &progress = {}, const Stores &have = {});
+
 // «Измерить весь ролик»: отрезок таймлайна, как в готовом видео
 struct Measured { std::optional<double> lufs; double truePeak = 0; bool stopped = false; std::vector<std::string> without{}; std::optional<PlugFailure> broken{}; bool noSpeech = false; };   // noSpeech — не вышло найти речь; without — плагины, которых нет или не загрузились; пик — усиление, см. core::decibels
 Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop = {}, const Progress &progress = {}, const Stores &have = {});
