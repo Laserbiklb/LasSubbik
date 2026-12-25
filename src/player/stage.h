@@ -17,6 +17,7 @@
 #include <atomic>
 #include <dxgi1_4.h>
 #include <optional>
+#include <set>
 
 namespace player {
 
@@ -84,6 +85,10 @@ public:
     void setFilm(Film f, bool captions) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true}; }
     // Кадр сетки ролика вместе с надписями и полями. Ложь — что-то ещё читается: ждать ready и звать снова
     bool film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out);
+    // Испорченные кадры исходников, попавшие в ролик: файл и номер кадра в нём; вместо каждого показан соседний
+    using Hurt = std::set<std::pair<core::Id, int>>;
+    const Hurt &hurt() const { return *m_hurt; }
+    bool painting() const { return m_paints; }             // сейчас рисует просмотр: рендер уступает
 
     void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
     void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) override;
@@ -153,6 +158,8 @@ private:
     // Часы, по которым клип «давно не на экране». У рендера — время ролика: он бежит быстрее настоящего
     double clock() const { return m_filmMs >= 0 ? m_filmMs : engine::nowMs(); }
     std::optional<Film> m_film;
+    std::shared_ptr<Hurt> m_hurt = std::make_shared<Hurt>();   // у сцен внутри — тот же
+    std::atomic<bool> m_paints{false};
     double m_filmMs = -1;
     Indexes m_own;
     Indexes &m_indexes;

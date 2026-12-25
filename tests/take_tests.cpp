@@ -1,0 +1,313 @@
+// Рендер целиком: звук с кадрами в одном файле, обложка, замена прежнего, остановка, сбои и уборка после падения.
+//   take_tests [--card]   — без ключа видеокарта не нужна: AV1 и VP9 процессором
+#include "take.h"
+#include "baker.h"
+#include "decor.h"
+#include "engine.h"
+#include "ff.h"
+#include "files.h"
+#include "sound.h"
+#include "stage.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <dxgi1_6.h>
+#include <fstream>
+
+static int failed = 0, total = 0;
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
+namespace fs = std::filesystem;
+using Microsoft::WRL::ComPtr;
+using namespace core;
+using namespace render;
+
+static fs::path dir;
+static bool card = false;
+static player::Indexes *indexes = nullptr;
+
+static bool ffmpeg(const std::string &args) {
+    const std::string line = "\"" LAS_FFMPEG_EXE "\" -hide_banner -loglevel error -y " + args;
+    std::wstring w(line.begin(), line.end());
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, w.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) return false;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code); else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
+static bool device(ComPtr<ID3D11Device> &d, ComPtr<ID3D11DeviceContext> &c) {
+    if (card) {                                            // первая настоящая, как у программы
+        ComPtr<IDXGIFactory6> f;
+        ComPtr<IDXGIAdapter1> a;
+        DXGI_ADAPTER_DESC1 x;
+        CreateDXGIFactory2(0, IID_PPV_ARGS(&f));
+        return f->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a)) == S_OK && SUCCEEDED(a->GetDesc1(&x)) && player::quietDevice(x.AdapterLuid, d, c);
+    }
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &c))) return false;
+    ComPtr<ID3D11Multithread> m;
+    if (SUCCEEDED(c.As(&m))) m->SetMultithreadProtected(TRUE);
+    return true;
+}
+
+// 60 кадров: вспышка и щелчок — на сороковом
+static Project flash() {
+    Project p;
+    ProjectSettings s = *p.settings();
+    s.width = 640; s.height = 360; s.fpsNum = 30; s.fpsDen = 1;
+    p.put(s);
+    Track t; t.id = {1, 1}; p.put(t);
+    Track a; a.id = {1, 2}; a.type = int(TrackType::Audio); a.order = 1; p.put(a);
+    const Grid g(p);
+    const auto add = [&](std::uint64_t n, const char *file, MediaType type, const Id &track) {
+        Media m; m.id = {2, n}; m.type = int(type); m.path = toUtf8(dir / file); p.put(m);
+        Clip c; c.id = {3, n}; c.track = track; c.media = m.id; c.length = g.time(60); p.put(c);
+    };
+    add(1, "flash.mp4", MediaType::Video, t.id);
+    add(2, "click.wav", MediaType::Audio, a.id);
+    return p;
+}
+static TakeJob job(const Project &p, const char *name) {
+    TakeJob j;
+    j.project = p;
+    j.setup.quick = true;
+    if (!card) { j.setup.codec = RenderCodec::Av1; j.setup.cpu = true; }
+    j.span = renderWhole(p);
+    j.to = dir / "out" / fromUtf8(name);
+    j.temp = dir / "temp";
+    j.indexes = indexes;
+    j.device = device;
+    return j;
+}
+static bool empty(const fs::path &p) { std::error_code ec; return !fs::exists(p, ec) || fs::is_empty(p, ec); }
+static int parts() { int n = 0; for (const auto &f : fs::directory_iterator(dir / "out")) n += f.path().extension() == L".part"; return n; }
+static void text(const fs::path &p, const char *s) { std::ofstream(p, std::ios::binary) << s; }
+static std::string text(const fs::path &p) { std::string s; readFile(p, s); return s; }
+
+struct Seen { int frames = 0, lit = -1; double click = -1, first = -1, corner = -1; bool sound = false; };
+static Seen see(const fs::path &file) {
+    Seen r;
+    auto x = std::make_shared<FrameIndex>();
+    media::Reader reader;
+    if (media::indexFile(file, *x) != media::Fail::None || reader.open(file) != media::Fail::None) return r;
+    reader.setIndex(x);
+    r.frames = x->size();
+    const auto light = [](const media::Frame &f, int px, int py) { const AVFrame *v = f.av(); return double(v->data[0][py * v->linesize[0] + px]); };
+    for (int i = 0; i < r.frames; ++i) {
+        const media::Frame f = reader.read(i).toCpu();
+        if (!f) return r;
+        if (!i) { r.first = light(f, 320, 180); r.corner = light(f, 20, 180); }
+        else if (r.lit < 0 && light(f, 320, 180) > 150) r.lit = i;
+    }
+    media::Sound s;
+    r.sound = !reader.info().audio.empty() && s.open(file) == media::Fail::None;
+    if (!r.sound) return r;
+    const int n = r.frames * 1600;
+    std::vector<float> v(std::size_t(n) * 2);
+    s.read(0, v.data(), n);
+    float top = .3f;
+    for (int i = 0; i < n; ++i) if (std::abs(v[std::size_t(i) * 2]) > top) { top = std::abs(v[std::size_t(i) * 2]); r.click = i / 1600.; }
+    return r;
+}
+
+static void whole() {
+    auto j = job(flash(), "Ролик.mp4");
+    int last = 0, steps = 0; bool grows = true; TakeStep step = TakeStep::Sound;
+    j.progress = [&](const TakeNow &n) { grows = grows && n.percent >= last && n.step >= step; last = n.percent; step = n.step; ++steps; };
+    const TakeResult r = takeAll(j);
+    CHECK(r.fail == TakeFail::None && r.file == j.to && r.renamed == Renamed::No && r.sounded && !r.noCover && !r.restarts && r.damaged.empty());
+    CHECK(grows && last == 100 && steps >= 60 && r.film.bytes == fs::file_size(j.to) && r.seconds > 0);
+    const Seen v = see(j.to);
+    CHECK(v.frames == 60 && v.lit == 40 && std::abs(v.click - 40) < .2);
+    CHECK(empty(j.temp) && !parts());
+
+    // Прежний файл заменяется только в самом конце
+    text(j.to, "прежний");
+    j.replace = true;
+    bool kept = true;
+    j.progress = [&](const TakeNow &n) { if (n.percent < 100) kept = kept && text(j.to) == "прежний"; };
+    CHECK(takeAll(j).fail == TakeFail::None && kept && fs::file_size(j.to) > 1000);
+
+    // Без звука в проекте звуковой дорожки нет
+    Project p = flash();
+    p.erase<Clip>({3, 2});
+    const auto quiet = job(p, "Немой.mp4");
+    CHECK(!takeAll(quiet).sounded && see(quiet.to).frames == 60 && !see(quiet.to).sound);
+}
+
+static void cover() {
+    Project p = flash();
+    Media m; m.id = {2, 9}; m.type = int(MediaType::Image); m.path = toUtf8(dir / "cover.png"); p.put(m);
+    setCover(p, {true, m.id, true});
+    auto j = job(p, "Обложка.mp4");
+    TakeResult r = takeAll(j);
+    Seen v = see(j.to);
+    std::printf("  обложка: %d кадров, середина %.0f, край %.0f, вспышка %d, щелчок %.2f\n", v.frames, v.first, v.corner, v.lit, v.click);
+    // Квадратная белая картинка в широком кадре: по бокам чёрное; вспышка и щелчок — на кадр позже
+    CHECK(r.fail == TakeFail::None && !r.noCover && v.frames == 61 && v.first > 225 && std::abs(v.corner - 16) <= 3 && v.lit == 41 && std::abs(v.click - 41) < .2);
+    j = job(p, "Отрезок.mp4");                             // у отрезка обложки нет
+    j.span = {Grid(p).time(30), Grid(p).time(60), true};
+    r = takeAll(j);
+    v = see(j.to);
+    CHECK(r.fail == TakeFail::None && !r.noCover && v.frames == 30 && v.lit == 10 && std::abs(v.click - 10) < .2);
+    for (const char *path : {"nothing.png", "broken.png"}) {
+        m.path = toUtf8(dir / path);
+        p.put(m);
+        j = job(p, "Без обложки.mp4");
+        j.replace = true;
+        r = takeAll(j);
+        v = see(j.to);
+        CHECK(r.fail == TakeFail::None && r.noCover && v.frames == 60 && v.lit == 40 && std::abs(v.click - 40) < .2);
+    }
+}
+
+static void stopping() {
+    for (const TakeStep at : {TakeStep::Sound, TakeStep::Film}) {
+        std::stop_source stop;
+        auto j = job(flash(), "Стоп.mp4");
+        text(j.to, "прежний");
+        j.replace = true;
+        double asked = 0;
+        j.progress = [&](const TakeNow &n) { if (n.step == at && (at == TakeStep::Sound || n.done == 5)) { asked = engine::nowMs(); stop.request_stop(); } };
+        const TakeResult r = takeAll(j, stop.get_token());
+        const double took = engine::nowMs() - asked;
+        std::printf("  остановка: %.0f мс\n", took);
+        CHECK(r.fail == TakeFail::Stopped && took < 1000 && text(j.to) == "прежний" && empty(j.temp) && !parts());
+    }
+}
+
+static void names() {
+    const fs::path to = dir / "out" / L"Имя.mp4", part = dir / "out" / L"Имя.mp4.part", second = dir / "out" / L"Имя (2).mp4";
+    Renamed why;
+    const auto clear = [&] { std::error_code ec; for (const auto &f : {to, part, second}) fs::remove(f, ec); };
+    const auto fresh = [&](const char *old) { clear(); text(part, "новый"); if (old) text(to, old); };
+    fresh(nullptr);
+    CHECK(settle(part, to, false, {}, why) == to && why == Renamed::No && text(to) == "новый");
+    fresh("чужой");                                        // появился уже во время рендера
+    CHECK(settle(part, to, false, {}, why) == second && why == Renamed::Appeared && text(to) == "чужой" && text(second) == "новый");
+    fresh("прежний");
+    CHECK(settle(part, to, true, {}, why) == to && why == Renamed::No && text(to) == "новый" && !fs::exists(part));
+    fresh("прежний");                                      // открыт в плеере
+    HANDLE h = CreateFileW(to.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(settle(part, to, true, {}, why) == second && why == Renamed::Busy);
+    CloseHandle(h);
+    CHECK(text(to) == "прежний");
+    fresh("в проекте");
+    CHECK(settle(part, to, true, [&](const fs::path &p) { return p == to; }, why) == second && why == Renamed::Used && text(to) == "в проекте");
+    fresh(nullptr);                                        // сам новый файл не отдают
+    h = CreateFileW(part.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(settle(part, to, false, {}, why).empty() && text(part) == "новый");
+    CloseHandle(h);
+    // Чужой .part рядом рендер не трогает
+    clear();
+    text(part, "чужой");
+    CHECK(takeAll(job(flash(), "Имя.mp4")).fail == TakeFail::None && text(part) == "чужой" && see(to).frames == 60);
+    clear();
+}
+
+static void trouble() {
+    // Видеодрайвер перезапустился: один раз сначала, второй — ошибка. Процент назад не идёт
+    int calls = 0, last = 0; bool grows = true;
+    auto j = job(flash(), "Сбой.mp4");
+    j.replace = true;
+    j.progress = [&](const TakeNow &n) { grows = grows && n.percent >= last; last = n.percent; };
+    const auto sick = [&](FilmFail f, int times) {
+        calls = last = 0;
+        return [&, f, times](const FilmJob &x, std::stop_token s) {
+            if (calls++ >= times) return makeFilm(x, s);
+            for (int i = 1; i <= 30; ++i) x.progress(i);
+            text(x.to, "недоделано");
+            FilmResult r; r.fail = f; return r;
+        };
+    };
+    j.film = sick(FilmFail::Device, 1);
+    TakeResult r = takeAll(j);
+    CHECK(r.fail == TakeFail::None && r.restarts == 1 && calls == 2 && grows && last == 100 && see(j.to).frames == 60);
+    j.film = sick(FilmFail::Device, 9);
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::Device && calls == 2 && !parts());
+    // Видеокарта не справилась: AV1 умеет процессор, H.264 без ffmpeg.exe — нет
+    j.setup.codec = RenderCodec::Av1;
+    j.setup.cpu = false;
+    j.film = sick(FilmFail::Encoder, 1);
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::None && r.cpuInstead && r.restarts == 1 && r.film.encoder == "libsvtav1");
+    j.setup.codec = RenderCodec::H264;
+    j.film = sick(FilmFail::NoMaker, 9);
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::Encoder && r.cpuCould && calls == 1 && !parts());
+    j.film = sick(FilmFail::Full, 9);
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::Full && r.file == j.to && !parts() && fs::exists(j.to) && empty(j.temp));
+
+    // Диска или папки нет
+    j = job(flash(), "Нет.mp4");
+    j.to = dir / "nowhere" / "x.mp4";
+    CHECK(takeAll(j).fail == TakeFail::Disk);
+    // Файла не было с самого начала — чёрное и тишина; пропал посреди — ошибка с его именем
+    Project p = flash();
+    Media m = *p.get<Media>({2, 1}); m.path = toUtf8(dir / "lost.mp4"); p.put(m);
+    j = job(p, "Чёрное.mp4");
+    CHECK(takeAll(j).fail == TakeFail::None && see(j.to).lit == -1);
+    fs::copy_file(dir / "flash.mp4", dir / "lost.mp4");
+    j = job(p, "Вынули.mp4");
+    j.progress = [&](const TakeNow &n) { if (n.step == TakeStep::Film && !n.done) { std::error_code ec; fs::remove(dir / "lost.mp4", ec); } };
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::Source && r.source == m.path && !fs::exists(j.to) && !parts());
+    // Испорченное место в файле рендер не останавливает
+    std::string s = text(dir / "noise.mp4");
+    CHECK(s.size() > 200000);
+    if (s.size() > 200000) std::memset(s.data() + s.size() / 2, 0x55, 20000);
+    writeFile(dir / "hurt.mp4", s);
+    m.path = toUtf8(dir / "hurt.mp4"); p.put(m);
+    j = job(p, "Битый.mp4");
+    r = takeAll(j);
+    std::printf("  испорченных кадров: %d\n", r.damaged.empty() ? 0 : r.damaged[0].second);
+    CHECK(r.fail == TakeFail::None && r.damaged.size() == 1 && r.damaged[0].first == m.path && r.damaged[0].second > 0 && r.damaged[0].second < 60 && see(j.to).frames == 60);
+}
+
+static void crash() {
+    const fs::path temp = dir / "temp", part = dir / "out" / L"Упал.mp4.part", own = dir / "out" / L"Моё.txt", live = dir / "out" / L"Идёт.mp4.part";
+    fs::create_directories(temp);
+    text(part, "x"); text(own, "x"); text(live, "x"); text(temp / "render-1-1.f32", "x");
+    text(temp / "render-1-1.todo", (toUtf8(part) + "\n" + toUtf8(own) + "\n" + toUtf8(temp / "render-1-1.f32") + "\n").c_str());
+    text(temp / "render-2-1.todo", (toUtf8(live) + "\n").c_str());
+    const HANDLE h = CreateFileW((temp / "render-2-1.todo").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    sweepTemps(temp);
+    CHECK(!fs::exists(part) && fs::exists(own) && !fs::exists(temp / "render-1-1.f32") && !fs::exists(temp / "render-1-1.todo"));
+    CHECK(fs::exists(live) && fs::exists(temp / "render-2-1.todo"));       // этот рендер ещё идёт
+    CloseHandle(h);
+    sweepTemps(temp);
+    CHECK(!fs::exists(live) && empty(temp));
+    sweepTemps(dir / "nothing");
+    // Во время рендера пометка на месте, и чужая уборка его не ломает
+    auto j = job(flash(), "Уборка.mp4");
+    j.progress = [&](const TakeNow &n) { if (n.done == 5) sweepTemps(temp); };
+    CHECK(takeAll(j).fail == TakeFail::None && see(j.to).frames == 60 && empty(temp));
+}
+
+int main(int argc, char **argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    _putenv_s("SVT_LOG", "1");
+    card = argc > 1 && !std::strcmp(argv[1], "--card");
+    dir = fs::temp_directory_path() / ("lassubbik-take-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir / "out");
+    CHECK(ffmpeg("-f lavfi -i color=black:s=640x360:r=30 -vf \"geq=lum='if(eq(N,40),225,20)':cb=128:cr=128\" -frames:v 60 -c:v libopenh264 -g 25 -b:v 2M flash.mp4"));
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=640x360:r=30 -vf noise=alls=60:allf=t -frames:v 60 -c:v libopenh264 -g 15 -b:v 8M noise.mp4"));
+    CHECK(ffmpeg("-f lavfi -i aevalsrc=\"between(n\\,64000\\,64003)*0.9|between(n\\,64000\\,64003)*0.9:s=48000:d=2\" -c:a pcm_f32le click.wav"));
+    CHECK(ffmpeg("-f lavfi -i color=white:s=300x300 -frames:v 1 cover.png"));
+    text(dir / "broken.png", "не картинка");
+    {
+        player::Indexes shared;
+        indexes = &shared;
+        const std::pair<const char *, void (*)()> all[] = {{"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
+        for (const auto &[name, f] : all) { const double t = engine::nowMs(); f(); std::printf("%s: %.1f с\n", name, (engine::nowMs() - t) / 1000); }
+        indexes = nullptr;
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::printf("Рендер целиком: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

@@ -71,6 +71,7 @@ if what == 'всё':
         done.append(show(run(f'player {part}', exe('player') + ['--part', str(part)])))
     done.append(show(run('рендер кадров', exe('film'))))
     done.append(show(run('звук рендера', exe('soundtrack'))))
+    done.append(show(run('рендер целиком', exe('take'))))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))

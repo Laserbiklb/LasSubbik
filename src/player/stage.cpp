@@ -160,6 +160,7 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
     n.m_use = m_use;
     n.m_running = m_running;
     n.m_film = m_film;
+    n.m_hurt = m_hurt;
     n.m_filmMs = m_filmMs;
     n.m_ran = m_ran;
     return n;
@@ -496,6 +497,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             }
         if (o.index != i || !o.image || o.less > want || (o.less < want && moving)) {
             const Feed::Set f = o.feed->take(i, running ? Feed::Late : moving ? Feed::Near : Feed::Exact);
+            if (m_film && f && f.frame.damaged) m_hurt->emplace(l.media->id, f.frame.index);
             if (f && (f.frame.index != o.index || !o.image || o.less != want)) {
                 if (auto image = m_composer->convert(m_pictures->make(f.frame, o.feed->info(), f.before, f.after), want)) {
                     o.image = std::move(image);
@@ -659,6 +661,7 @@ void Stage::renew(const core::Project &p, std::uint64_t version) {
 }
 
 void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
+    struct Busy { std::atomic<bool> &on; explicit Busy(std::atomic<bool> &b) : on(b) { on = true; } ~Busy() { on = false; } } busy(m_paints);
     std::lock_guard painting(m_painting);
     drop();
     begin(device, context);

@@ -157,6 +157,23 @@ static void guesses() {
     CHECK(time(1) == 5 && time(42) == 40 && time(58) == 100 && time(150) == 300 && time(5400) == 13000 && time(3590) == 10000);
 }
 
+static void pace() {
+    RenderPace p;
+    CHECK(p.percent() == 0 && !p.left());
+    p.add(100, 0);
+    p.add(100.5, .05);
+    CHECK(!p.left());                                          // ещё рано судить
+    for (int i = 1; i <= 10; ++i) p.add(100 + i, i * .05);
+    CHECK(p.percent() == 50 && p.left() && std::abs(*p.left() - 10) < .01);
+    for (int i = 1; i <= 12; ++i) p.add(110 + i, .5 + i * .01);      // стал медленнее: важны последние десять секунд
+    CHECK(p.left() && std::abs(*p.left() - 38) < 1);
+    p.restart();
+    p.add(130, 0);
+    CHECK(p.percent() == 62 && !p.left());                     // начался сначала — назад не идёт
+    p.add(131, 1);
+    CHECK(p.percent() == 99);                                  // сто — только у готового файла
+}
+
 int main() {
     pairs();
     sizes();
@@ -164,6 +181,7 @@ int main() {
     presets();
     names();
     guesses();
+    pace();
     std::printf("Правила рендера: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

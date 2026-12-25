@@ -316,4 +316,18 @@ ShownTime renderShownTime(double seconds) {
     return {m / 60, m % 60, 0};
 }
 
+void RenderPace::add(double now, double part) {
+    part = std::clamp(part, 0., 1.);
+    m_percent = std::max(m_percent, std::min(99, int(part * 100)));
+    m_marks.emplace_back(now, part);
+    while (m_marks.size() > 2 && m_marks[1].first <= now - 10) m_marks.pop_front();
+}
+std::optional<double> RenderPace::left() const {
+    if (m_marks.size() < 2) return {};
+    const auto [t0, a] = m_marks.front();
+    const auto [t1, b] = m_marks.back();
+    if (t1 - t0 < 1 || b <= a) return {};
+    return (1 - b) * (t1 - t0) / (b - a);
+}
+
 }  // namespace core

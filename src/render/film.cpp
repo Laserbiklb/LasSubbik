@@ -1,10 +1,12 @@
 #include "film.h"
 #include "ff.h"
+#include "picture.h"
 #include "stage.h"
 extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
 }
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -193,13 +195,16 @@ private:
 
 class Writer {
 public:
-    int open(const FilmJob &job, RenderMaker maker, const Way &way) {
+    int open(const FilmJob &job, RenderMaker maker, const Way &way, const std::stop_token &stop) {
         disk = false;
+        m_stop = stop;
         static constexpr const char *kFormats[] = {"mp4", "mov", "matroska", "webm"};
         AVFormatContext *f = nullptr;
         int e = avformat_alloc_output_context2(&f, nullptr, kFormats[int(job.setup.box)], ("file:" + core::toUtf8(job.to)).c_str());   // имя нужно и потом: оглавление переносится в начало
         if (e < 0) return e;
         m_out.reset(f);
+        // Остановка действует и пока файл дописывается: оглавление гигабайтного файла переносится в начало долго
+        f->interrupt_callback = {[](void *x) { return int(static_cast<Writer *>(x)->m_stop.stop_requested()); }, this};
         const AVRational rate{int(job.clock.num), int(job.clock.den)};
         core::RenderJob guess{job.setup, job.frame, job.clock};
         const auto simple = std::int64_t(std::max(100000., core::renderVideoBytes(guess) * 8 / guess.seconds()));
@@ -218,7 +223,7 @@ public:
             av_dict_set(&o, "movflags", "+faststart", 0);
         }
         disk = true;
-        if (e = avio_open(&f->pb, f->url, AVIO_FLAG_WRITE); e >= 0) e = avformat_write_header(f, &o);
+        if (e = avio_open2(&f->pb, f->url, AVIO_FLAG_WRITE, &f->interrupt_callback, nullptr); e >= 0) e = avformat_write_header(f, &o);
         av_dict_free(&o);
         return e < 0 ? e : 0;
     }
@@ -232,7 +237,9 @@ public:
         while (m_codec && m_sent < std::min(sample, m_samples)) {
             const int n = int(std::min<std::int64_t>(m_codec->frame_size > 0 ? m_codec->frame_size : 4096, m_samples - m_sent));
             m_part.resize(std::size_t(n) * 2);
-            if (std::fread(m_part.data(), 8, std::size_t(n), m_file.get()) != std::size_t(n)) { disk = true; return AVERROR(EIO); }
+            const auto quiet = std::size_t(std::clamp<std::int64_t>(m_lead - m_sent, 0, n)), rest = std::size_t(n) - quiet;      // на обложке — тишина
+            std::fill_n(m_part.begin(), quiet * 2, 0.f);
+            if (std::fread(m_part.data() + quiet * 2, 8, rest, m_file.get()) != rest) { disk = true; return AVERROR(EIO); }
             media::FramePtr f(av_frame_alloc());
             if (!f) return AVERROR(ENOMEM);
             f->format = m_codec->sample_fmt;
@@ -273,6 +280,7 @@ private:
             int e = avcodec_receive_packet(k, m_packet.get());
             if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return 0;
             if (e < 0) return e;
+            if (m_stop.stop_requested()) return AVERROR_EXIT;
             if (count && m_packet->duration <= 0) m_packet->duration = 1;
             av_packet_rescale_ts(m_packet.get(), k->time_base, s->time_base);
             m_packet->stream_index = s->index;
@@ -288,7 +296,8 @@ private:
         if (_wfopen_s(&file, job.sound.c_str(), L"rb")) return AVERROR(EIO);
         disk = false;
         m_file.reset(file);
-        m_samples = job.samples;
+        m_lead = job.cover.empty() ? 0 : std::int64_t(std::llround(48000. * double(job.clock.den) / double(job.clock.num)));
+        m_samples = m_lead + job.samples;
         const AVCodec *c = avcodec_find_encoder_by_name(kind == RenderSound::Aac ? "aac" : kind == RenderSound::Opus ? "libopus" : "pcm_s24le");
         if (!c) return AVERROR_ENCODER_NOT_FOUND;
         m_codec.reset(avcodec_alloc_context3(c));
@@ -310,7 +319,8 @@ private:
     media::CodecPtr m_codec;                               // звук
     std::unique_ptr<std::FILE, FileDeleter> m_file;
     std::vector<float> m_part;
-    std::int64_t m_samples = 0, m_sent = 0;
+    std::int64_t m_samples = 0, m_sent = 0, m_lead = 0;
+    std::stop_token m_stop;
     AVStream *m_voice = nullptr;
     std::unique_ptr<AVFormatContext, OutDeleter> m_out;
     AVStream *m_stream = nullptr;
@@ -359,14 +369,18 @@ struct Set {
         first = grid.frame(c.from);
         grid.shift = c.from - grid.time(first);
         stage.setFilm({job.frame, grid, job.setup.clear}, job.setup.subs);
-        stage.setHooks([this] { { std::lock_guard g(lock); fresh = true; } wake.notify_all(); }, {});
+        stage.setHooks([this] { { std::lock_guard g(lock); fresh = true; } wake.notify_all(); }, [this](const core::Id &media, bool) { suspects.push_back(media); });
         stage.setProject(job.project);
     }
     ~Set() { stage.setHooks({}, {}); }
     FilmFail frame(const FilmJob &job, std::int64_t n, engine::Composer::Image &out, const std::stop_token &stop) {
         for (const double end = engine::nowMs() + 30000;;) {
             { std::lock_guard g(lock); fresh = false; }
-            if (stage.film(job.device, job.context, first + n, out)) return FilmFail::None;
+            const std::size_t hurt = stage.hurt().size();
+            const bool done = stage.film(job.device, job.context, first + n, out);
+            if (stage.hurt().size() != hurt) for (const auto &h : stage.hurt()) if (std::find(suspects.begin(), suspects.end(), h.first) == suspects.end()) suspects.push_back(h.first);
+            for (const core::Id &m : std::exchange(suspects, {})) if (job.lost && job.lost(m)) { source = m; return FilmFail::Source; }
+            if (done) return FilmFail::None;
             if (stop.stop_requested()) return FilmFail::Stopped;
             if (job.device->GetDeviceRemovedReason() != S_OK) return FilmFail::Device;
             if (engine::nowMs() > end) return FilmFail::Stuck;
@@ -375,12 +389,37 @@ struct Set {
             wake.wait_for(g, stop, std::chrono::milliseconds(20), [&] { return fresh; });
         }
     }
+    std::vector<core::Id> suspects;                        // из потока рендера: сцена зовёт, пока собирает кадр
+    core::Id source;
     player::Stage stage;
     std::int64_t first = 0;
     std::mutex lock;
     std::condition_variable_any wake;
     bool fresh = false;
 };
+
+// Обложка целиком в кадре ролика: по центру, поля чёрные, у прозрачного ролика — прозрачные
+engine::Composer::Image coverOf(const FilmJob &job, engine::Composer &composer) {
+    media::Reader reader;
+    media::Pictures pictures(job.device, job.context);
+    auto index = std::make_shared<core::FrameIndex>();
+    if (media::indexFile(job.cover, *index) != media::Fail::None || reader.open(job.cover) != media::Fail::None) return {};
+    reader.setIndex(index);
+    const media::Frame f = reader.read(0);
+    if (!f || f.damaged) return {};
+    const auto pic = composer.convert(pictures.make(f, reader.info()));
+    const int w = job.frame.w, h = job.frame.h, pw = reader.info().showWidth, ph = reader.info().showHeight;
+    if (!pic || pw <= 0 || ph <= 0) return {};
+    const double k = std::min(double(w) / pw, double(h) / ph);
+    const int cw = std::clamp(int(std::lround(pw * k)), 1, w), ch = std::clamp(int(std::lround(ph * k)), 1, h);
+    const auto part = composer.canvas(cw, ch, job.setup.clear), whole = composer.canvas(w, h, job.setup.clear);
+    if (!part || !whole) return {};
+    engine::Place at;
+    at.size = engine::fillSize(pw, ph, cw, ch);
+    composer.add(part, pic, at);
+    job.context->CopySubresourceRegion(whole.texture.Get(), 0, UINT((w - cw) / 2), UINT((h - ch) / 2), 0, part.texture.Get(), 0, nullptr);
+    return whole;
+}
 
 FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &unfit, const std::stop_token &stop) {
     FilmResult r;
@@ -390,14 +429,15 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     Writer out;
     const auto failed = [&](int e) {
         r.detail = media::errorText(e);
+        if (stop.stop_requested()) { r.fail = FilmFail::Stopped; return r; }
         const bool gone = job.device->GetDeviceRemovedReason() != S_OK;
         r.fail = gone ? FilmFail::Device : e == AVERROR(ENOSPC) ? FilmFail::Full : out.disk ? FilmFail::Disk : FilmFail::Encoder;
         unfit = r.fail == FilmFail::Encoder && !out.written;
         return r;
     };
-    if (const int e = out.open(job, maker, way); e < 0) return failed(e);
-    const auto over = [&](FilmFail f) { r.fail = f; return r; };
+    if (const int e = out.open(job, maker, way, stop); e < 0) return failed(e);
     Set set(job);
+    const auto over = [&](FilmFail f) { r.fail = f; r.source = set.source; return r; };
     std::array<engine::Composer::Packed, 3> ring;          // видеокарта работает, пока процессор кодирует прошлые
     std::int64_t sent = 0, taken = 0;
     int code = 0;
@@ -425,12 +465,14 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         if (!ok && code >= 0) code = AVERROR_EXTERNAL;
         return code >= 0 && put(taken++);
     };
-    for (std::int64_t n = 0; n < job.clock.frames; ++n) {
+    const std::int64_t lead = job.cover.empty() ? 0 : 1, all = job.all();
+    for (std::int64_t n = 0; n < all; ++n) {
         while (job.wait && job.wait() && !stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         if (stop.stop_requested()) return over(FilmFail::Stopped);
         engine::Composer::Image image;
-        if (const FilmFail f = set.frame(job, n, image, stop); f != FilmFail::None) return over(f);
+        if (const FilmFail f = set.frame(job, std::max<std::int64_t>(0, n - lead), image, stop); f != FilmFail::None) return over(f);
         engine::Composer &composer = *set.stage.composer();
+        if (n < lead && !(image = coverOf(job, composer))) { r.noCover = true; r.fail = FilmFail::Encoder; return r; }
         if (out.coder.direct) {
             if (code = out.coder.blank(frame); code < 0) return failed(code);
             const auto [sheet, slice] = out.coder.sheet(frame.get());
@@ -445,7 +487,8 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     while (taken < sent) if (!take()) return failed(code);
     if (code = out.close(); code < 0) return failed(code);
     r.frames = out.written;
-    if (r.frames != job.clock.frames) { r.fail = FilmFail::Encoder; r.detail = "кадров не столько"; }
+    for (const auto &h : set.stage.hurt()) ++r.damaged[h.first];
+    if (r.frames != all) { r.fail = FilmFail::Encoder; r.detail = "кадров не столько"; }
     return r;
 }
 
@@ -457,7 +500,9 @@ bool opens(const core::RenderSetup &s, RenderMaker maker, int w, int h, ID3D11De
 }
 }  // namespace
 
-FilmResult makeFilm(const FilmJob &job, std::stop_token stop) {
+FilmResult makeFilm(const FilmJob &asked, std::stop_token stop) {
+    FilmJob job = asked;
+    bool noCover = false;
     av_log_set_level(AV_LOG_QUIET);
     const bool cpu = job.setup.cpu || core::renderCpuOnly(job.setup.codec);
     const RenderMaker maker = cpu ? RenderMaker::Cpu : makerOf(job.device);
@@ -469,7 +514,17 @@ FilmResult makeFilm(const FilmJob &job, std::stop_token stop) {
         if (cpu && (way.direct || way.simple)) continue;   // процессору упрощать нечего
         bool unfit = false;
         r = attempt(job, maker, way, unfit, stop);
+        if (r.noCover) {                                   // обложка не читается — ролик будет без неё
+            noCover = true;
+            job.cover.clear();
+            erase();
+            r = attempt(job, maker, way, unfit, stop);
+        }
+        r.noCover = noCover;
         r.ease = ease++;
+        std::error_code ec;
+        const auto size = fs::file_size(job.to, ec);
+        r.bytes = ec ? 0 : size;
         if (r.fail == FilmFail::None) return r;
         erase();
         if (!unfit) return r;
@@ -477,6 +532,8 @@ FilmResult makeFilm(const FilmJob &job, std::stop_token stop) {
     r.fail = FilmFail::NoMaker;
     return r;
 }
+
+bool cpuCan(RenderCodec c) { return !encoderName(RenderMaker::Cpu, c).empty(); }
 
 RenderMaker makerOf(ID3D11Device *device) {
     ComPtr<IDXGIDevice> dxgi;

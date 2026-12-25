@@ -2,6 +2,7 @@
 // Правила рендера: что с чем сочетается, размер и число кадров, качество в числах, пресеты, имя файла, прикидки размера и времени.
 #include "json.h"
 #include "sequence.h"
+#include <deque>
 #include <map>
 #include <optional>
 #include <string>
@@ -117,5 +118,18 @@ struct ShownSize { double value = 0; bool giga = false; };
 ShownSize renderShownSize(double bytes);
 struct ShownTime { int hours = 0, minutes = 0, seconds = 0; };   // секунды — только если меньше минуты
 ShownTime renderShownTime(double seconds);
+
+// Ход рендера: процент назад не идёт, даже если рендер начался сначала, и 100 — только у готового файла
+class RenderPace {
+public:
+    void add(double now, double part);                         // секунды; сделанная доля 0…1
+    void restart() { m_marks.clear(); }                        // рендер начался сначала: скорость считается заново
+    int percent() const { return m_percent; }
+    std::optional<double> left() const;                        // секунд до конца по последним десяти; пусто — ещё рано судить
+
+private:
+    std::deque<std::pair<double, double>> m_marks;
+    int m_percent = 0;
+};
 
 }  // namespace core
