@@ -1520,7 +1520,8 @@ static void soundTab(MainWindow &w, Settings &set) {
     // Общий выход: измерить ролик; правка измеренное убирает
     hit(a.output(), {20, 16});
     const auto value = [&](const QString &name) { auto *l = dynamic_cast<Label *>(a.right()->findChild<QWidget *>(name)); return l ? l->text() : QString(); };
-    CHECK(a.title() == "Общий выход" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty() && w.hintBar()->shown() == "Для YouTube обычно берут −14 LUFS");
+    CHECK(a.title() == "Общий выход" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty());
+    CHECK(until([&] { return w.hintBar()->shown() == "Для YouTube обычно берут −14 LUFS"; }, 6000));      // сначала — «Громкость приведена»
     if (auto *b = a.control<Button>("Измерить весь ролик")) b->click();
     CHECK(until([&] { return value("Весь ролик").startsWith("−"); }, 30000));
     saveWhole(w, "звук_выход");
