@@ -1172,6 +1172,14 @@
    "w": 1366,
    "h": 768,
    "title": "18. «Профи» включён: правая кнопка по куску"
+  },
+  "StProOn.dc.html": {
+   "page": "states",
+   "x": 1446,
+   "y": 9382,
+   "w": 1366,
+   "h": 768,
+   "title": "«Все настройки» включили «Профи»"
   }
  },
  "order": [
@@ -1317,7 +1325,8 @@
   "SoundStates.dc.html",
   "SoundPro.dc.html",
   "TabCleanPro.dc.html",
-  "SoundCtxPro.dc.html"
+  "SoundCtxPro.dc.html",
+  "StProOn.dc.html"
  ],
  "notes": {},
  "designSystems": []

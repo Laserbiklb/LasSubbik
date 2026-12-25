@@ -1,6 +1,6 @@
 # Макет LasSubbik 2
 
-Копия холста на claude.ai (https://claude.ai/artifact/M3qK6tQWr7fw8YWrjv3UVZ, версия 1798168736-c97c, 25.12.2026).
+Копия холста на claude.ai (https://claude.ai/artifact/M3qK6tQWr7fw8YWrjv3UVZ, версия 1798168860-f245, 25.12.2026).
 
 - `png/<Лист>.png` — картинка листа. По ней сверяется программа.
 - `<Лист>.dc.html` — исходник листа: точные надписи, размеры, цвета. Сам по себе в браузере не открывается, читать как текст.
@@ -150,6 +150,7 @@
 - [StCleanDraw](png/StCleanDraw.png) — Рисую маску по точкам, 1366×768
 - [StTrackGo](png/StTrackGo.png) — Слежение идёт, 1366×768
 - [StProEmpty](png/StProEmpty.png) — Профи: ничего не выбрано, 1366×768
+- [StProOn](png/StProOn.png) — «Все настройки» включили «Профи», 1366×768
 - [StAhead](png/StAhead.png) — Рендер заранее: полоска на таймлайне, 1366×768
 - [WinSetRender](png/WinSetRender.png) — Рендер заранее: настройка, 1366×768
 - [WinCoverGPT](png/WinCoverGPT.png) — Обложка через ChatGPT, 1366×768
