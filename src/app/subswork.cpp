@@ -51,7 +51,8 @@ void MainWindow::makeSubs() {
     add->setGap(4);
     add->setPadding(0, 0);
     add->setFontSize(12.5, 400);
-    add->setNotReady();
+    add->setToolTip(tx("cue.add.tip"));
+    connect(add, &QAbstractButton::clicked, this, [this] { addCue(); });
     head->addWidget(add);
     in->addLayout(head);
     m_cues = new CueList;
@@ -59,6 +60,27 @@ void MainWindow::makeSubs() {
     in->addWidget(m_cues, 1);
     board::addWide(v, all, 4, 1);
     all->hide();
+    m_cues->onText = [this](const core::Id &id, const core::RichText &t) {
+        core::Project p = m_workspace->project();
+        const auto was = p.get<core::Cue>(id);
+        const core::Json words = t.words.empty() ? core::Json() : core::toJson(t.words);
+        if (!was || (was->text == t.text && was->words.dump() == words.dump())) return false;
+        core::Cue c = *was;
+        c.text = t.text;
+        c.words = words;
+        p.put(std::move(c));
+        return m_workspace->edit(std::move(p), tx("step.cue.text"));
+    };
+    m_cues->onTime = [this](const core::Id &id, std::int64_t a, std::int64_t b) {
+        core::Project p = m_workspace->project();
+        const core::Retimed r = core::retime(p, id, a, b);
+        if (r == core::Retimed::NoRoom) return tx("cue.time.room");
+        if (r == core::Retimed::Short) return tx("cue.time.short");
+        if (r == core::Retimed::Done) m_workspace->edit(std::move(p), tx("step.cue.time"));
+        return QString();
+    };
+    m_cues->onEditing = [this] { showHint(); };
+    m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
         core::Picked units;                                    // вместе с соединёнными, как щелчок по таймлайну
@@ -132,7 +154,7 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     const bool open = t && !t->locked, foreign = c && !QString::fromStdString(c->original).trimmed().isEmpty();
     QList<MenuItem> l;
     const auto item = [&](const char *text, std::function<void()> run, bool ready = true, bool on = false) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!ready) m.hint = tx("not.ready"); m.checked = on; m.run = std::move(run); l << m; };
-    item("cue.edit", {}, false);
+    item("cue.edit", open ? std::function<void()>([this, id] { m_cues->edit(id); }) : nullptr);
     item("cue.who", {}, false);
     l << MenuItem::separator();
     if (foreign) item("cue.original.copy", [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
@@ -164,6 +186,17 @@ QList<MenuItem> MainWindow::subsMenu() {
     item("subs.file.load", nullptr, [this] { m_commands.trigger(QStringLiteral("subs.load")); });
     item("subs.file.save", nullptr, [this] { m_commands.trigger(QStringLiteral("subs.save")); });
     return l;
+}
+
+// «+ Реплика»: на месте курсора, сразу в правке. Воспроизведение не останавливается
+void MainWindow::addCue() {
+    if (m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    const core::Id id = core::addCue(p, m_player->playing() ? m_player->place() : m_player->cursor(), tx("cue.new").toStdString());
+    if (!m_workspace->edit(std::move(p), tx("step.cue.add"))) return;
+    setTab(Tab::Subs);
+    m_timeline->setPicked({id});
+    m_cues->edit(id);
 }
 
 // Читает в стороне. after — что сделать с прочитанным: добавить видео тем же шагом

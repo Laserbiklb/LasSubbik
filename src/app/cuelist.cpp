@@ -3,6 +3,7 @@
 #include "sequence.h"
 #include "theme.h"
 #include "timecode.h"
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
@@ -28,6 +29,15 @@ CueList::CueList(QWidget *parent) : QAbstractScrollArea(parent) {
     m_fade.setInterval(30);
     connect(&m_fade, &QTimer::timeout, this, [this] { if (m_freshAt.elapsed() > kFadeMs) { m_fresh.clear(); m_fade.stop(); } viewport()->update(); });
     m_rest.setInterval(0);
+    // Щёлкнули мимо строки — напечатанное записано. Меню и другие окна программы её не закрывают
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        // Щелчок по самому списку: сначала находится строка под мышью, потом правка сворачивается и строки съезжают
+        if (now == this && m_byMouse) return;
+        if (!m_editor || m_closing || (now && (now == m_editor || m_editor->isAncestorOf(now)))) return;
+        if (!now && (QApplication::activePopupWidget() || QApplication::activeWindow() != window())) return;
+        if (now && now->window() != window()) return;
+        finish(true);
+    });
     connect(&m_rest, &QTimer::timeout, this, [this] {
         // По две миллисекунды: окно не замечает
         QElapsedTimer t;
@@ -83,6 +93,10 @@ void CueList::show(const core::Project &p, const Look &look, bool other) {
     if (!fresh.empty() && look.motion) { m_fresh = std::move(fresh); m_freshAt.start(); m_fade.start(); }
     if (other) { m_fresh.clear(); verticalScrollBar()->setValue(0); }
     m_hover = -1;
+    if (m_editor) {                                // реплику удалили — строка закрывается без записи
+        const int row = other ? -1 : rowOf(m_editor->id());
+        if (row < 0 || m_rows[std::size_t(row)].locked) finish(false); else m_editor->setTimes(*m_rows[std::size_t(row)].cue);
+    }
     place();
     if (std::any_of(m_rows.begin(), m_rows.end(), [](const Row &r) { return !r.height; })) { m_next = 0; m_rest.start(); }
     viewport()->update();
@@ -130,6 +144,7 @@ void CueList::lay(QTextLayout &l, const Row &r, int wide, bool draw) const {
 }
 
 int CueList::measure(Row &r) const {
+    if (m_editor && m_editor->id() == r.cue->id) return r.height = m_editor->wantedHeight() + 4;
     if (!r.height) {
         QTextLayout l;
         lay(l, r, width(), false);
@@ -147,6 +162,7 @@ int CueList::guess(const Row &r) const {
 
 void CueList::place() {
     m_laid.start();
+    if (m_editor) if (const int row = rowOf(m_editor->id()); row >= 0) measure(m_rows[std::size_t(row)]);
     m_top.resize(m_rows.size() + 1);
     int y = 0;
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
@@ -157,6 +173,7 @@ void CueList::place() {
     m_top[m_rows.size()] = y;
     verticalScrollBar()->setPageStep(viewport()->height());
     verticalScrollBar()->setRange(0, std::max(0, y - viewport()->height()));
+    placeEditor();
 }
 
 int CueList::rowAt(int y) const {
@@ -198,6 +215,7 @@ void CueList::paintEvent(QPaintEvent *) {
         const QRect b = rectAt(i);
         if (b.top() >= high) break;
         const Row &r = m_rows[std::size_t(i)];
+        if (m_editor && m_editor->id() == r.cue->id) continue;
         const bool on = m_picked.contains(r.cue->id), now = r.cue->id == m_current;
         if (on) round(p, b, 5, now || m_picked.size() == 1 ? QColor(0x1f, 0x33, 0x54) : QColor(0x21, 0x2b, 0x3c));
         else if (i == m_hover) round(p, b, 5, QColor(0x2a, 0x2a, 0x2a));
@@ -226,6 +244,7 @@ void CueList::setPicked(const core::Picked &picked, const core::Id &current) {
     if (mine.empty() || !mine.contains(now)) now = mine.empty() ? core::Id{} : *mine.begin();
     if (mine == m_picked && now == m_current) return;
     const bool moved = !(now == m_current);
+    if (m_editor && !(m_editor->id() == now)) finish(true);
     m_picked = std::move(mine);
     m_current = now;
     if (moved && now) { m_from = now; for (int i = 0; i < count(); ++i) if (idAt(i) == now) bring(i); }
@@ -248,6 +267,7 @@ void CueList::bring(int row) {
 
 void CueList::pick(int row, Qt::KeyboardModifiers m, bool keep) {
     const core::Id id = idAt(row);
+    if (m_editor && !(m_editor->id() == id)) { finish(true); row = rowOf(id); if (row < 0) return; }
     core::Picked s;
     core::Id now = id;
     if (m & Qt::ControlModifier) {
@@ -272,7 +292,9 @@ void CueList::pick(int row, Qt::KeyboardModifiers m, bool keep) {
 void CueList::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const int row = rowAt(e->position().toPoint().y() + verticalScrollBar()->value());
+    m_pressed = row >= 0 ? idAt(row) : core::Id{};
     if (row >= 0) return pick(row, e->modifiers());
+    finish(true);
     m_picked.clear();
     m_current = {};
     viewport()->update();
@@ -280,8 +302,69 @@ void CueList::mousePressEvent(QMouseEvent *e) {
 }
 
 void CueList::mouseDoubleClickEvent(QMouseEvent *e) {
-    const int row = e->button() == Qt::LeftButton ? rowAt(e->position().toPoint().y() + verticalScrollBar()->value()) : -1;
-    if (row >= 0 && !m_rows[std::size_t(row)].locked && onEdit) onEdit(idAt(row));
+    // Первый щелчок мог свернуть правку выше — под мышью уже другая строка
+    if (e->button() == Qt::LeftButton && rowOf(m_pressed) >= 0) edit(m_pressed);
+}
+
+// ---------------------------------------------------------------- правка
+
+int CueList::rowOf(const core::Id &id) const { for (int i = 0; i < count(); ++i) if (idAt(i) == id) return i; return -1; }
+
+void CueList::placeEditor() {
+    if (!m_editor) return;
+    const int row = rowOf(m_editor->id());
+    if (row < 0) return;
+    m_editor->setGeometry(0, tops(row) - verticalScrollBar()->value() + 2, viewport()->width(), m_editor->wantedHeight());
+}
+
+void CueList::edit(const core::Id &id) {
+    if (m_editor && m_editor->id() == id) return m_editor->begin();
+    finish(true);
+    const int row = rowOf(id);
+    if (row < 0 || m_rows[std::size_t(row)].locked) return;
+    if (!(m_current == id)) pick(row, {});
+    const Row &r = m_rows[std::size_t(row)];
+    m_editor = new CueEditor(*r.cue, m_grid, m_look.frames, m_look.original, viewport());
+    m_editor->resize(viewport()->width(), 100);                // высота зависит от ширины
+    m_editor->onResize = [this] { place(); viewport()->update(); };
+    m_editor->onCancel = [this] { finish(false); setFocus(); };
+    m_editor->onText = [this] { writeText(); };
+    m_editor->onBad = [this](const QString &s) { if (onBad) onBad(s); };
+    m_editor->onTime = [this](std::int64_t a, std::int64_t b) { return onTime && m_editor ? onTime(m_editor->id(), a, b) : QString(); };
+    m_editor->onDone = [this](int step) {
+        const int now = m_editor ? rowOf(m_editor->id()) : -1;
+        finish(true);
+        setFocus();
+        if (step && now >= 0 && count()) pick(now + 1 < count() ? now + 1 : 0, {});      // за последней — первая
+    };
+    place();
+    m_editor->show();
+    bring(row);
+    m_editor->begin();
+    viewport()->update();
+    if (onEditing) onEditing();
+}
+
+void CueList::writeText() {
+    if (!m_editor || !onText) return;
+    const core::RichText t = m_editor->text();
+    if (!t.text.empty()) onText(m_editor->id(), t);            // пустой не сохраняется: остаётся прежний
+}
+
+void CueList::finish(bool write) {
+    if (!m_editor || m_closing) return;
+    m_closing = true;
+    if (write) writeText();
+    CueEditor *old = m_editor;
+    const int row = rowOf(old->id());
+    m_editor = nullptr;
+    old->hide();
+    old->deleteLater();
+    if (row >= 0) m_rows[std::size_t(row)].height = 0;
+    m_closing = false;
+    place();
+    viewport()->update();
+    if (onEditing) onEditing();
 }
 
 void CueList::mouseMoveEvent(QMouseEvent *e) {
@@ -300,11 +383,12 @@ bool CueList::viewportEvent(QEvent *e) {
 
 void CueList::contextMenuEvent(QContextMenuEvent *e) {
     const int row = rowAt(viewport()->mapFromGlobal(e->globalPos()).y() + verticalScrollBar()->value());
-    if (row < 0 || !menu) return;
+    if (row < 0 || !menu) return finish(true);
+    const core::Id id = idAt(row);
     pick(row, {}, true);                           // внутри выделения оно остаётся
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
-    m->set(menu(idAt(row)));
+    m->set(menu(id));
     m->popupAt(e->globalPos());
 }
 
@@ -319,7 +403,19 @@ void CueList::keyPressEvent(QKeyEvent *e) {
     case Qt::Key_Down: go(now + 1); break;
     case Qt::Key_PageUp: go(page(-1)); break;
     case Qt::Key_PageDown: go(page(1)); break;
-    case Qt::Key_F2: if (now >= 0 && !m_rows[std::size_t(now)].locked && onEdit) onEdit(m_current); break;
+    case Qt::Key_F2: if (now >= 0) edit(m_current); break;
+    case Qt::Key_Home: go(0); break;
+    case Qt::Key_End: go(count() - 1); break;
     default: QAbstractScrollArea::keyPressEvent(e);
     }
+}
+
+// Tab без открытой правки — к следующей и предыдущей строке, по кругу
+bool CueList::event(QEvent *e) {
+    if (e->type() == QEvent::KeyPress) if (const int k = static_cast<QKeyEvent *>(e)->key(); (k == Qt::Key_Tab || k == Qt::Key_Backtab) && count()) {
+        const int now = rowOf(m_current), to = k == Qt::Key_Tab && !(static_cast<QKeyEvent *>(e)->modifiers() & Qt::ShiftModifier) ? now + 1 : now - 1;
+        pick(to >= count() ? 0 : to < 0 ? count() - 1 : to, {});
+        return true;
+    }
+    return QAbstractScrollArea::event(e);
 }

@@ -2,6 +2,7 @@
 // Список реплик во вкладке «Субтитры»: все реплики по времени, выбор общий с таймлайном. Лист TabSubs.
 // Рисуются только видимые строки, поэтому десятки тысяч реплик не тормозят.
 #include "arrange.h"
+#include "cueeditor.h"
 #include "popup.h"
 #include "project.h"
 #include "sequence.h"
@@ -25,7 +26,15 @@ public:
 
     std::function<void(const core::Picked &, const core::Id &current)> onPick;     // щёлкнули: выделить и показать эту реплику
     std::function<QList<MenuItem>(const core::Id &)> menu;
-    std::function<void(const core::Id &)> onEdit;              // двойной щелчок, F2
+    // Правка: раскрытая строка. Текст и время пишет окно
+    void edit(const core::Id &id);
+    CueEditor *editor() const { return m_editor; }
+    void finish(bool write);                                   // закрыть строку; write — записать напечатанное
+    void writeText();                                          // записать, строка остаётся
+    std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
+    std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
+    std::function<void(const QString &)> onBad;                // почему время не записано
+    std::function<void()> onEditing;                           // открыли или закрыли
 
     // Для проверок
     QString textAt(int row) const { return QString::fromStdString(m_rows[std::size_t(row)].cue->text); }
@@ -42,7 +51,9 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
     bool viewportEvent(QEvent *e) override;
-    void scrollContentsBy(int, int) override { viewport()->update(); }
+    bool event(QEvent *e) override;
+    void focusInEvent(QFocusEvent *e) override { m_byMouse = e->reason() == Qt::MouseFocusReason; QAbstractScrollArea::focusInEvent(e); }   // раньше focusChanged
+    void scrollContentsBy(int, int) override { placeEditor(); viewport()->update(); }
 
 private:
     struct Row { std::shared_ptr<const core::Cue> cue; bool locked = false; int height = 0; double order = 0; bool foreign = false; };       // height 0 — ещё не измерена; foreign — есть английский, и он другой
@@ -57,6 +68,11 @@ private:
     int tops(int row) const { return m_top[std::size_t(row)]; }
     void pick(int row, Qt::KeyboardModifiers m, bool keep = false);
     void bring(int row);
+    int rowOf(const core::Id &id) const;
+    void placeEditor();
+    QPointer<CueEditor> m_editor;
+    bool m_closing = false, m_byMouse = false;
+    core::Id m_pressed;                                        // строка под первым щелчком
     static constexpr int kSide = 8, kBar = 3, kGap = 9, kPad = 4;
     std::vector<Row> m_rows;
     std::vector<int> m_top;

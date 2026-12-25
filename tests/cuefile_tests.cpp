@@ -169,6 +169,24 @@ static void placing() {
     CHECK(nameBefore("Серия 2.srt", "серия 10.srt") && !nameBefore("серия 10.srt", "Серия 2.srt") && nameBefore("a", "a1") && nameBefore("А.srt", "б.srt") && nameBefore("s01e02", "s1e10") && !nameBefore("x", "x"));
 }
 
+// «+ Реплика» и время числом
+static void timing() {
+    Project p;
+    const Grid g(p);
+    const auto sec = [](double s) { return std::int64_t(s * double(kFlicks)); };
+    const auto get = [&](const Id &id) { return *p.get<Cue>(id); };
+    const Id a = addCue(p, sec(1), "Текст"), b = addCue(p, sec(2), "Текст"), c = addCue(p, sec(3), "Текст");
+    CHECK(get(a).start == sec(1) && get(a).end == sec(3) && !(get(a).track == get(b).track) && get(c).track == get(a).track && p.table(Kind::Track).size() == 2);
+    { Track t = *p.get<Track>(get(a).track); t.locked = true; p.put(t); }
+    CHECK(get(addCue(p, sec(10), "Текст")).track == get(b).track);                       // на запертую не ложится
+    // a: 1–3, c: 3–5 на одной дорожке
+    CHECK(retime(p, a, sec(1), sec(3)) == Retimed::Same && retime(p, a, sec(2), sec(4)) == Retimed::NoRoom && get(a).start == sec(1));
+    CHECK(retime(p, a, sec(5), sec(7)) == Retimed::Done && get(a).start == sec(5) && retime(p, a, -sec(3), -sec(1)) == Retimed::Done && get(a).start == 0 && get(a).end == sec(2));
+    CHECK(retime(p, a, 0, sec(9)) == Retimed::Done && get(a).end == sec(3));             // подрезка — не дальше соседа
+    CHECK(retime(p, a, sec(2), sec(1)) == Retimed::Short && retime(p, a, sec(2.5), sec(2.5)) == Retimed::Short && retime(p, a, sec(2.9), sec(3)) == Retimed::Done && get(a).end - get(a).start == g.time(3));
+    CHECK(retime(p, c, sec(4) + 12345, sec(5)) == Retimed::Done && get(c).start == sec(4));       // на кадр
+}
+
 static void hard() {
     // Мусор не роняет; 20 000 реплик — быстро
     std::mt19937 r(9);
@@ -188,7 +206,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); hard();
+    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); hard();
     std::printf("Файлы субтитров: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

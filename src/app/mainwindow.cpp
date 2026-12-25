@@ -608,6 +608,7 @@ void MainWindow::setTab(Tab t) {
     if (t == Tab::Pro && !proOn()) t = Tab::Subs;
     for (int i = 0; i < kTabs; ++i) m_tabs[i]->setChecked(i == int(t));
     if (t == m_tab) return;
+    if (m_cues) m_cues->finish(true);
     m_tab = t;
     m_left->setTab(t);
     m_right->setTab(t);
@@ -1203,6 +1204,9 @@ void MainWindow::makeVoice() {
     m_workspace->refuse = [this] { return m_voice->refuse(); };
     // Остальное, что меняет проект, останавливает сама правка; перемотку — просмотр
     m_commands.refuse = [this](const QString &id) {
+        // Напечатанное не теряется и не спорит с отменой: сначала записывается своим шагом
+        static const QSet<QString> keep{"save", "save.as", "save.frame"}, close{"undo", "redo", "new", "open", "quit", "collect", "render", "import", "subs.load", "subs.save"};
+        if (m_cues && m_cues->editor()) { if (keep.contains(id)) m_cues->writeText(); else if (close.contains(id)) m_cues->finish(true); }
         static const QSet<QString> no{"import", "subs.load", "save", "save.as", "collect", "render", "save.frame", "undo", "redo"};
         return no.contains(id) && m_voice->refuse();
     };
@@ -1212,7 +1216,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
+    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {
@@ -1674,6 +1678,7 @@ void MainWindow::dropEvent(QDropEvent *e) {
 void MainWindow::quit() { m_workspace->leave([this] { m_quit = true; close(); }, Leaving::Quit); }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
+    if (m_cues) m_cues->finish(true);
     if (!m_quit && m_editing) {
         // Первый крестик ведёт к списку проектов, второй закрывает программу
         e->ignore();

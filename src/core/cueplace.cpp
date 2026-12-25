@@ -53,6 +53,58 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
     return r;
 }
 
+Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names) {
+    const Grid g(p);
+    Cue c;
+    c.id = Id::make();
+    c.start = g.snap(std::max<std::int64_t>(0, at));
+    c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + 2 * kFlicks));
+    c.text = text;
+    for (const auto &t : lanesUp(p)) {
+        if (t->locked || !t->visible || c.track) continue;
+        bool free = true;
+        p.each<Cue>([&](const Cue &x) { if (x.track == t->id && x.start < c.end && c.start < x.end) free = false; });
+        if (free) c.track = t->id;
+    }
+    if (!c.track) c.track = addTrack(p, TrackType::Subs, names.of(TrackType::Subs), lanesUp(p).empty());
+    p.put(c);
+    return c.id;
+}
+
+Retimed retime(Project &p, const Id &id, std::int64_t start, std::int64_t end) {
+    const auto was = p.get<Cue>(id);
+    if (!was) return Retimed::Same;
+    const Grid g(p);
+    start = g.snap(start);
+    end = g.snap(end);
+    // Соседи по дорожке
+    std::int64_t left = 0, right = INT64_MAX;
+    p.each<Cue>([&](const Cue &x) {
+        if (!(x.track == was->track) || x.id == id) return;
+        if (x.end <= was->start) left = std::max(left, x.end);
+        if (x.start >= was->end) right = std::min(right, x.start);
+    });
+    if (start == was->start && end == was->end) return Retimed::Same;
+    Cue c = *was;
+    if (start - was->start == end - was->end) {
+        if (start < 0) { end -= start; start = 0; }
+        bool free = true;
+        p.each<Cue>([&](const Cue &x) { if (x.track == was->track && !(x.id == id) && x.start < end && start < x.end) free = false; });
+        if (!free) return Retimed::NoRoom;
+    } else {
+        start = std::max(start, left);
+        end = std::min(end, right);
+        if (end < g.time(g.nearest(start) + 1)) return Retimed::Short;
+        // Ключи при подрезке остаются на своих кадрах
+        if (const std::int64_t by = start - was->start) c.keys.each([&](Row &r) { for (AnimKey &a : r.keys) a.at -= by; });
+    }
+    if (start == was->start && end == was->end) return Retimed::Same;
+    c.start = start;
+    c.end = end;
+    p.put(std::move(c));
+    return Retimed::Done;
+}
+
 std::vector<SavedCue> cuesToSave(const Project &p) {
     struct One { SavedCue cue; std::size_t lane; };
     std::vector<One> all;

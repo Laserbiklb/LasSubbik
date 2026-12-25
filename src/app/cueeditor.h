@@ -1,0 +1,82 @@
+#pragma once
+// Раскрытая строка правки в списке реплик: оформление слов, текст, английский, начало и конец. Лист TabSubsEdit.
+#include "controls.h"
+#include "project.h"
+#include "richtext.h"
+#include "sequence.h"
+#include <QContextMenuEvent>
+#include <QMouseEvent>
+#include <QTextEdit>
+
+// Поле с оформлением слов. Буквы — как видны, «<» остаётся буквой
+class CueField : public QTextEdit {
+public:
+    explicit CueField(QWidget *parent);
+    void setRich(const core::RichText &t);
+    core::RichText rich() const;                               // края обрезаны
+    enum Mark { Bold, Italic, Under, Strike };
+    bool marked(Mark m) const;                                 // всё выделенное, без выделения — буква перед курсором
+    void toggle(Mark m);
+    void setSize(int percent);                                 // 100 — как у строки
+    void setBack(const QString &color);                        // пусто — без маркера
+    void plain();                                              // убрать оформление у выделенного, без выделения — у всей реплики
+    core::WordLook look() const;                               // под курсором
+    int wantedHeight() const;                                  // от одной до пяти строк
+    std::function<void()> onEnter, onEscape;
+    std::function<void(bool back)> onTab;
+
+protected:
+    void initViewport();
+    void keyPressEvent(QKeyEvent *e) override;
+    void insertFromMimeData(const QMimeData *m) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
+
+private:
+    void apply(const std::function<void(core::WordLook &)> &f, bool all = false);
+};
+
+class CueEditor : public QWidget {
+public:
+    CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent);
+    core::Id id() const { return m_id; }
+    void begin();                                              // фокус в поле, всё выделено
+    // Время или текст изменились со стороны; открытое поле не трогается
+    void setTimes(const core::Cue &c);
+    core::RichText text() const { return m_field->rich(); }
+    int wantedHeight() const;
+    CueField *field() const { return m_field; }
+    TextField *start() const { return m_time[0]; }
+    TextField *end() const { return m_time[1]; }
+    QList<Button *> buttons() const { return m_marks; }
+
+    std::function<void()> onResize;                            // текст стал выше или ниже
+    std::function<void(int step)> onDone;                      // записать и закрыть: 0 — остаться на строке, 1 — к следующей
+    std::function<void()> onCancel;
+    std::function<QString(std::int64_t start, std::int64_t end)> onTime;       // записать время; непусто — почему нельзя
+    std::function<void(const QString &)> onBad;                // почему время не записано — словами в строку внизу
+    std::function<void()> onText;                              // ушли в поле времени: записать текст, строка остаётся
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override { e->accept(); }         // щелчок между кнопками — не щелчок по списку
+    void mouseDoubleClickEvent(QMouseEvent *e) override { e->accept(); }
+    void contextMenuEvent(QContextMenuEvent *e) override { e->accept(); }
+    bool eventFilter(QObject *o, QEvent *e) override;
+
+private:
+    void refresh();                                            // кнопки — по курсору
+    void writeTimes();
+    QString shown(std::int64_t t) const;
+    const core::Id m_id;
+    const core::Grid m_grid;
+    const bool m_frames;
+    QString m_original;
+    std::int64_t m_start, m_end;
+    CueField *m_field;
+    QList<Button *> m_marks;
+    Button *m_back, *m_size, *m_clear;
+    ColorButton *m_color;
+    Button *m_font;
+    TextField *m_time[2];
+};

@@ -2,6 +2,7 @@
 #include "app.h"
 #include "files.h"
 #include "recordplace.h"
+#include "richtext.h"
 #include "mainwindow.h"
 #include "psd_build.h"
 #include "theme.h"
@@ -2819,6 +2820,119 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(list.rectAt(0).height() == 8 + 51);
         s.remove("showOriginal");
         w.commands().trigger("undo");
+    }
+    // Правка в строке: двойной щелчок, оформление слов, Enter; один шаг отмены
+    {
+        const auto text = [&](int row) { const auto c = now().get<core::Cue>(list.idAt(row)); return core::RichText{c->text, core::wordsFrom(c->words, c->text.size())}; };
+        const auto pos = [&] { return doc.state().pos; };
+        const auto step0 = pos();
+        // keyClicks кириллицу не умеет
+        const auto type = [](QWidget *to, const char *what) { for (const QChar ch : QString::fromUtf8(what)) { QKeyEvent d(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch)), u(QEvent::KeyRelease, 0, Qt::NoModifier, QString(ch)); QApplication::sendEvent(to, &d); QApplication::sendEvent(to, &u); } };
+        w.hintBar()->flash({}, 1);      // «Загружено реплик» ещё на экране
+        QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(0).center());
+        QTest::qWait(60);
+        CueEditor *e = list.editor();
+        CHECK(e && e->field()->textCursor().selectedText() == "Первая реплика" && e->start()->text() == "00:04.520" && e->end()->text() == "00:05.520");
+        CHECK(w.hintBar()->shown().startsWith("Enter — готово, Tab"));
+        if (!e) return;
+        CHECK(!e->buttons()[1]->isChecked());                  // курсив не у всего выделенного
+        QTextCursor c = e->field()->textCursor();
+        c.setPosition(7); c.setPosition(14, QTextCursor::KeepAnchor);
+        e->field()->setTextCursor(c);
+        CHECK(e->buttons()[1]->isChecked() && !e->buttons()[0]->isChecked());
+        QTest::mouseClick(e->buttons()[0], Qt::LeftButton);
+        CHECK(list.editor() == e && e->field()->hasFocus() && e->field()->textCursor().selectedText() == "реплика");
+        QTest::mouseClick(e, Qt::LeftButton, {}, QPoint(e->width() - 3, e->height() - 3));
+        CHECK(list.editor() == e && e->field()->hasFocus());
+        e->field()->setBack("#ffe14d");
+        e->field()->setSize(150);
+        QTest::qWait(30);
+        saveWhole(w, "субтитры_правка");
+        QTest::keyClick(e->field(), Qt::Key_End);
+        type(e->field(), " <b>");
+        QTest::keyClick(e->field(), Qt::Key_Return, Qt::ShiftModifier);
+        type(e->field(), "две");
+        CHECK(list.rectAt(0).height() > 130);
+        QTest::keyClick(e->field(), Qt::Key_Return);
+        QTest::qWait(60);
+        CHECK(!list.editor() && pos() == step0 + 1 && title() == "Текст реплики" && text(0).text == "Первая реплика <b>\nдве" && list.hasFocus());
+        const core::WordLook k = text(0).at(std::string("Первая ").size());
+        CHECK(k.bold && k.italic && k.back == "#ffe14d" && k.size == 150 && !text(0).at(0).bold);
+        CHECK(w.hintBar()->shown() != "");
+        // Ничего не изменили — шага нет; Esc — как было; пустой не сохраняется
+        QTest::keyClick(&list, Qt::Key_F2);
+        QTest::qWait(30);
+        CHECK(list.editor());
+        if (list.editor()) QTest::keyClick(list.editor()->field(), Qt::Key_Return);
+        CHECK(pos() == step0 + 1);
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "новое");
+        QTest::keyClick(list.editor()->field(), Qt::Key_Escape);
+        CHECK(pos() == step0 + 1 && !list.editor());
+        list.edit(list.idAt(0));
+        QTest::keyClick(list.editor()->field(), Qt::Key_Delete);
+        QTest::keyClick(list.editor()->field(), Qt::Key_Return);
+        CHECK(pos() == step0 + 1 && text(0).text.starts_with("Первая"));
+        // Tab — записать и к следующей; щелчок по другой строке тоже записывает
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "Раз");
+        QTest::keyClick(list.editor()->field(), Qt::Key_Tab);
+        CHECK(text(0).text == "Раз" && !list.editor() && list.current() == list.idAt(1) && pos() == step0 + 2);
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "Два");
+        QTest::qWait(30);
+        QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(1).center());
+        QTest::qWait(30);
+        CHECK(text(0).text == "Два" && !list.editor() && list.current() == list.idAt(1));
+        // Двойной щелчок по строке ниже открытой правки открывает именно её
+        list.edit(list.idAt(0));
+        QTest::qWait(30);
+        const core::Id below = list.idAt(1);
+        QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(1).center());
+        CHECK(list.editor() && list.editor()->id() == below);
+        list.finish(false);
+        // Отмена при открытой правке отменяет напечатанное
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "Три");
+        w.commands().trigger("undo");
+        CHECK(text(0).text == "Два" && !list.editor());
+        // Ctrl+S при открытой правке: напечатанное записано, правка не закрылась
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "Сохранено");
+        w.commands().refuse("save");
+        CHECK(text(0).text == "Сохранено" && list.editor() && title() == "Текст реплики");
+        list.finish(false);
+        w.commands().trigger("undo");
+        CHECK(text(0).text == "Два");
+        // Время числом: уход в поле записывает текст, Enter — время; «+» — от нынешнего; ошибка — в поле
+        list.edit(list.idAt(0));
+        type(list.editor()->field(), "Время");
+        e = list.editor();
+        e->start()->setFocus();
+        QTest::qWait(30);
+        CHECK(list.editor() == e && text(0).text == "Время" && title() == "Текст реплики");
+        e->start()->setText("+0.2");
+        e->end()->setText("+0,2");
+        QTest::keyClick(e->end(), Qt::Key_Return);
+        CHECK(title() == "Время реплики" && now().get<core::Cue>(e->id())->start == core::kFlicks * 118 / 25 && now().get<core::Cue>(e->id())->end == core::kFlicks * 143 / 25 && e->start()->text() == "00:04.720");
+        e->end()->setText("абв");
+        QTest::keyClick(e->end(), Qt::Key_Return);
+        CHECK(e->end()->hasError());
+        e->end()->setText("1");
+        QTest::keyClick(e->end(), Qt::Key_Return);
+        CHECK(e->end()->hasError() && e->end()->toolTip().startsWith("Конец должен быть") && w.hintBar()->shown() == "Конец должен быть позже начала");
+        saveWhole(w, "субтитры_время");
+        QTest::keyClick(e->end(), Qt::Key_Escape);
+        QTest::keyClick(e->field(), Qt::Key_Escape);
+        // «+ Реплика»: на курсоре, сразу в правке
+        w.player().go(7 * core::kFlicks, false);
+        w.addCue();
+        QTest::qWait(60);
+        CHECK(list.count() == 3 && list.editor() && list.editor()->field()->textCursor().selectedText() == "Текст" && list.textAt(2) == "Текст" && title() == "Новая реплика");
+        // Реплику удалили со стороны — строка закрылась
+        w.commands().trigger("undo");
+        CHECK(list.count() == 2 && !list.editor());
+        while (pos() > step0) w.commands().trigger("undo");
     }
     w.timeline()->setPicked({});
     // Меню «Автосубтитры ▾»

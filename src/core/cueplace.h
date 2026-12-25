@@ -12,6 +12,11 @@ struct LaidCues { Project project; int cues = 0, tracks = 0; };
 LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool replace, const Names &names = {});
 // Реплики видимых дорожек по времени, при равном начале — сначала с нижней дорожки
 std::vector<SavedCue> cuesToSave(const Project &p);
+// «+ Реплика»: две секунды от этого места на первой свободной дорожке снизу; занято — на новой
+Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names = {});
+// Новые начало и конец числом. Оба сдвинуты одинаково — реплика переезжает целиком; иначе край встаёт не дальше соседа
+enum class Retimed { Same, Done, NoRoom, Short };          // NoRoom — мешает соседняя; Short — конец не позже начала
+Retimed retime(Project &p, const Id &cue, std::int64_t start, std::int64_t end);
 bool nameBefore(std::string_view a, std::string_view b);       // как в Проводнике: серия 2 раньше серии 10
 
 }  // namespace core

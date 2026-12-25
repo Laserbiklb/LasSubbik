@@ -150,6 +150,7 @@ public:
     std::function<std::pair<QString, bool>(const QString &name)> pickSubsSave;     // «Сохранить субтитры»; правда — .vtt
     void loadSubs(const QStringList &files, std::function<core::Added()> with = {});
     void saveSubs();
+    void addCue();
     CueList *cueList() const { return m_cues; }
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
