@@ -151,6 +151,7 @@ struct Cue : Object {  // реплика
     Id inside, track, group;
     std::int64_t start = 0, end = 0;
     std::string text, original, speaker;
+    Json words;                               // оформление слов, см. richtext.h; text — буквы как видны, без разметки
     Json style;                               // только своё, остальное — от общего вида
     Keys keys;
     Kind kind() const override { return kKind; }

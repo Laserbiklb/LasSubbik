@@ -133,7 +133,7 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("style", style); f("keys", keys); }
+void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("words", words); f("style", style); f("keys", keys); }
 void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
 void Marker::fields(Fields &f) { f("inside", inside); f("time", time); f("name", name); f("color", color); }
 

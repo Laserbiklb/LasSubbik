@@ -47,7 +47,7 @@ def show(r):
 if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
-names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'placing', 'keyrules', 'compound', 'psd', 'bank', 'report', 'storage', 'update'] + (['unzip', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'strips', 'compose', 'app', 'guard'] if what == 'всё' else [])
+names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'placing', 'keyrules', 'compound', 'psd', 'bank', 'report', 'storage', 'update'] + (['unzip', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'strips', 'compose', 'app', 'guard'] if what == 'всё' else [])
 jobs = [(n, exe(n)) for n in names]
 if what == 'всё':
     jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))

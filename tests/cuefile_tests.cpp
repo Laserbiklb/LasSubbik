@@ -1,0 +1,194 @@
+// Файлы субтитров: кодировки, разбор .srt, .vtt, .ass, раскладка по дорожкам, запись и обратное чтение.
+#include "cueplace.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+
+static int failed = 0, total = 0;
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
+using namespace core;
+using S = std::string;
+
+// Текст с оформлением для сравнения: [bi:буквы]
+static S shown(const RichText &t) {
+    S r;
+    std::size_t at = 0;
+    for (const Word &w : t.words) {
+        r += t.text.substr(at, w.from - at) + "[" + (w.look.bold ? "b" : "") + (w.look.italic ? "i" : "") + (w.look.under ? "u" : "") + (w.look.strike ? "s" : "") + ":" + t.text.substr(w.from, w.to - w.from) + "]";
+        at = w.to;
+    }
+    return r + t.text.substr(at);
+}
+static S one(const S &text) { const CueFile f = readCues("1\n00:00:01,000 --> 00:00:02,000\n" + text); return f.cues.size() == 1 ? shown(f.cues[0].text) : "(" + std::to_string(f.cues.size()) + ")"; }
+static S vtt(const S &text) { const CueFile f = readCues("WEBVTT\n\n00:01.000 --> 00:02.000 line:0\n" + text); return f.cues.size() == 1 ? shown(f.cues[0].text) : "(" + std::to_string(f.cues.size()) + ")"; }
+static S ass(const S &text, const S &more = "") { const CueFile f = readCues("[Script Info]\n" + more + "\n[V4+ Styles]\nFormat: Name, Fontname, Bold, Italic, Underline, StrikeOut\nStyle: Default,Arial,0,0,0,0\nStyle: Кур,Arial,0,-1,0,0\nStyle: Жир,Arial,700,0,0,0\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00," + text); return f.cues.size() == 1 ? shown(f.cues[0].text) : "(" + std::to_string(f.cues.size()) + ")"; }
+
+static void codes() {
+    CHECK(textOf("\xEF\xBB\xBFПривет") == "Привет" && textOf("Привет") == "Привет");
+    CHECK(textOf("\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0") == "Привет, мир");                      // 1251
+    CHECK(textOf("d\xE9j\xE0 vu, na\xEFve \x93" "caf\xE9\x94") == "déjà vu, naïve “café”");       // 1252
+    CHECK(textOf(S("\xFF\xFE\x1F\x04\x40\x04", 6)) == "Пр" && textOf(S("\xFE\xFF\x04\x1F\x04\x40", 6)) == "Пр");
+    CHECK(textOf(S("H\0i\0!\0", 6)) == "Hi!" && textOf(S("\0H\0i\0!", 6)) == "Hi!");               // UTF-16 без метки
+    CHECK(textOf(S("\xFF\xFEH\0i", 5)) == "H\xEF\xBF\xBD" && textOf(S("\xFF\xFE\x3D\xD8\x00\xDE", 6)) == "😀");
+    CHECK(!textOf(S("\xFF\xFE\0\0A\0\0\0", 8)) && !textOf(S("abc\0def and more", 16)) && !textOf(S(100, '\x01')) && textOf("") == "");
+    CHECK(readCues(S("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16)).state == CueFile::Unreadable && readCues("просто текст").state == CueFile::Empty && readCues("").state == CueFile::Empty);
+}
+
+static void times() {
+    const auto t = [](const S &line) { const CueFile f = readCues(line + "\nа"); return f.cues.size() == 1 ? std::pair{f.cues[0].start, f.cues[0].end} : std::pair<std::int64_t, std::int64_t>{-1, -1}; };
+    using P = std::pair<std::int64_t, std::int64_t>;
+    CHECK(t("00:00:01,000 --> 00:00:02,500") == P{1000, 2500} && t("0:0:1.5-->0:0:2.05") == P{1500, 2050} && t("00:01,000 --> 00:02,000") == P{1000, 2000});
+    CHECK(t("123:00:01,000 --> 123:00:02,000") == P{442801000, 442802000} && t("00:75,000 --> 01:80,000") == P{75000, 140000});
+    CHECK(t("время 00:00:01,000\xC2\xA0-->\xC2\xA0" "00:00:02,0001 X1:10") == P{1000, 2000} && t("-00:00:01,000 --> -00:00:02,000") == P{1000, 2000});
+    CHECK(t("00:00:01 --> 00:00:02") == P{-1, -1} && t("00:00:01,1234 --> 00:00:02,000") == P{-1, -1} && t("00:00:02,000 --> 00:00:02,000") == P{-1, -1} && t("00:00:02,000 --> 00:00:01,000") == P{-1, -1});
+}
+
+static void srt() {
+    const CueFile f = readCues("мусор\r\n5\r\n00:00:05,000 --> 00:00:06,000\r\nПятая\r\n1\r\n00:00:01,000 --> 00:00:02,000\r\n Первая \r\n\r\nпродолжение\r\n\r\nметка\r\n00:00:03,000 --> 00:00:04,000\r\nТретья\r\n");
+    CHECK(f.state == CueFile::Good && f.format == CueFormat::Srt && f.cues.size() == 3);
+    if (f.cues.size() == 3) CHECK(f.cues[0].text.text == "Первая\nпродолжение" && f.cues[1].text.text == "Третья" && f.cues[2].text.text == "Пятая");
+    CHECK(readCues("1\r00:00:01,000 --> 00:00:02,000\rОдна\r\r2\r00:00:03,000 --> 00:00:04,000\rДве").cues.size() == 2);        // одни CR
+    CHECK(readCues("00:00:01,000 --> 00:00:02,000\nа\n\n00:00:01,000 --> 00:00:02,000\nа").cues.size() == 2);                // повторы — оба
+    CHECK(one("<i>кур</i>сив <B>жир</B> <u>ч</u><s>з</s>") == "[i:кур]сив [b:жир] [u:ч][s:з]");
+    CHECK(one("<i>две\nстроки</i> и") == "[i:две]\n[i:строки] и" && one("<b>не закрыт") == "[b:не закрыт]" && one("лишний</b>") == "лишний");
+    CHECK(one("<font color=\"red\">цвет</font> <музыка> <music> a < b <3") == "цвет <музыка> <music> a < b <3");
+    CHECK(one("раз<br>два<BR/>три<br />") == "раз\nдва\nтри" && one("<i> </i>\nтекст") == "текст" && one("<i></i>") == "(0)");
+    CHECK(one("{\\i1}кур{\\i0} {\\an8}верх {\\b700}ж{\\b400}н {смех}") == "[i:кур] верх [b:ж]н {смех}");
+    CHECK(one("{\\b1\\i1}оба{\\r}нет {\\bord2\\blur1\\shad3}так") == "[bi:оба]нет так" && one("{\\t(0,100,\\b1)}нет") == "нет" && one("{\\i1 без пары") == "{\\i1 без пары");
+    CHECK(one("{\\\\i1}буквы") == "{\\i1}буквы");
+    CHECK(one("&lt;i&gt; &AMP; &nbsp;x &#33; &#x41; &copy; &foo; & b") == "<i> & \xC2\xA0x ! A &copy; &foo; & b");
+    CHECK(one("таб\tвнутри \xE3\x80\x80") == "таб\tвнутри" && one("\xC2\xA0\n \nтекст") == "текст");
+    CHECK(one("<00:00:01.500>слово") == "слово" && one("<i>a<b>b</i>c</b>") == "[i:a][bi:b][b:c]");
+}
+
+static void web() {
+    const CueFile f = readCues("\xEF\xBB\xBFWEBVTT - имя\nKind: captions\n\nNOTE тут\n00:01.000 --> 00:02.000\nне реплика\n\nSTYLE\n::cue{}\n\nметка\n00:03.000 --> 00:04.000 align:left\n<v Иван>Привет\n\n00:05.000 --> 00:06.000\n<c.red.big>да</c> <lang en>yes</lang>\nещё\n\nхвост без времени");
+    CHECK(f.format == CueFormat::Vtt && f.cues.size() == 2);
+    if (f.cues.size() == 2) CHECK(f.cues[0].text.text == "Привет" && f.cues[1].text.text == "да yes\nещё");
+    CHECK(vtt("<ruby>漢<rt>かん</rt></ruby>字") == "漢字" && vtt("&copy; &hellip; &rarr; &Omega; &eacute; &quot;") == "© … → Ω é \"" && vtt("<i.big>к</i>") == "[i:к]");
+    CHECK(formatOf("WEBVTTx\n") == CueFormat::Srt && formatOf("[events]\n") == CueFormat::Ass && formatOf("Dialogue: 0\n00:00:01,000 --> 00:00:02,000") == CueFormat::Srt);
+}
+
+static void script() {
+    CHECK(ass("Default,раз\\Nдва\\nтри\\hчет, с запятой") == "раз\nдва три\xC2\xA0чет, с запятой" && ass("Default,раз\\nдва", "WrapStyle: 2") == "раз\nдва");
+    CHECK(ass("кур,кур{\\i0}нет{\\r}да") == "[i:кур]нет[i:да]" && ass("Жир,ж{\\rКур}к{\\rнету}ж") == "[b:ж][i:к][b:ж]" && ass("Чужой,как обычно") == "как обычно");
+    CHECK(ass("Default,{TL note}текст \\{скобки\\}\tтаб") == "текст {скобки} таб" && ass("Default,{\\p1}m 0 0 l 5 5{\\p0}видно") == "видно" && ass("Default,{\\p1}m 0 0") == "(0)");
+    CHECK(ass("Default,&amp; <i>буквы</i>") == "&amp; <i>буквы</i>");
+    // Без Format, старый вид, слои, стили ниже, комментарии, сотые
+    const CueFile f = readCues("[Events]\nComment: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,нет\nDialogue: 5,0:00:01.5,0:00:02.50,Default,,0,0,0,,верх, запятая\nDialogue: 0,0:00:07.00,0:00:08.123,Default,,0,0,0,,поздняя\nDialogue: -1,0:00:09.00,0:00:10.00,Ж,,0,0,0,,низ\n[V4+ Styles]\nStyle: Ж,Arial,20,&H0,&H0,&H0,&H0,-1,0,0,0\n");
+    CHECK(f.format == CueFormat::Ass && f.cues.size() == 3);
+    if (f.cues.size() == 3) CHECK(shown(f.cues[0].text) == "[b:низ]" && f.cues[1].end == 8000 + 1230 && f.cues[2].start == 1050 && f.cues[2].text.text == "верх, запятая" && f.cues[2].layer == 5);
+    const CueFile old = readCues("[Script Info]\nScriptType: v4.00\n[V4 Styles]\nStyle: Default,Arial,20,1,1,1,1,-1,0\n[Events]\nDialogue: Marked=0,0:00:01.00,0:00:02.00,*Default,,0,0,0,,да\r");
+    CHECK(old.cues.size() == 1 && shown(old.cues[0].text) == "[b:да]");
+}
+
+static void laying() {
+    const auto cue = [](std::int64_t a, std::int64_t b, int layer = 0) { FileCue c; c.start = a; c.end = b; c.layer = layer; c.text.text = "x"; return c; };
+    const Grid g(25, 1);
+    const auto l = layCues({cue(0, 1000), cue(500, 1500), cue(1000, 1001), cue(1010, 2000), cue(0, 100, 2), cue(50, 90, 2)}, g);
+    CHECK(l.size() == 6 && l[0].lane == 0 && l[1].lane == 1 && l[2].lane == 0 && l[2].end - l[2].start == g.time(1) && l[3].lane == 2 && l[4].lane == 3 && l[5].lane == 4);
+    CHECK(layCues({cue(20, 40)}, g)[0].start == g.time(1));            // ровно посередине — на более поздний
+}
+
+static void saving() {
+    const Grid g(30000, 1001);
+    const auto text = [](std::initializer_list<std::pair<const char *, WordLook>> all) { RichText r; for (const auto &[s, k] : all) r.add(s, k); return r; };
+    WordLook b, i, red;
+    b.bold = true; i.italic = i.under = true; red.color = "#ff0000"; red.size = 150;
+    const std::vector<SavedCue> cues{{g.time(1), g.time(31), text({{"Обычные ", {}}, {"жирные", b}, {" и\n \n", {}}, {"к\nу", i}, {" красные", red}})}, {g.time(40), g.time(50), text({{" \n", {}}})}, {g.time(100), g.time(200), text({{"<i> a<b &amp; & {\\i1} {\\\\ --> <3 a>b", {}}})}};
+    const S s = writeCues(cues, CueFormat::Srt, g), v = writeCues(cues, CueFormat::Vtt, g);
+    CHECK(s == "\xEF\xBB\xBF" "1\r\n00:00:00,034 --> 00:00:01,035\r\nОбычные <b>жирные</b> и\r\n<i><u>к</u></i>\r\n<i><u>у</u></i> красные\r\n\r\n2\r\n00:00:03,337 --> 00:00:06,674\r\n&lt;i> a&lt;b &amp;amp; & {\\\\i1} {\\\\\\ --&gt; &lt;3 a>b\r\n\r\n");
+    CHECK(v.starts_with("\xEF\xBB\xBFWEBVTT\r\n\r\n00:00:00.034 --> ") && v.find("&lt;i&gt; a&lt;b &amp;amp; &amp; {\\\\i1}") != S::npos && v.ends_with("\r\n\r\n"));
+    CHECK(writeCues({{0, g.time(5), text({{"  ", {}}})}}, CueFormat::Srt, g).empty() && writeCues({}, CueFormat::Vtt, g).empty());
+    // Записали и прочитали — то же самое, на тех же кадрах; на случайном тексте тоже
+    std::mt19937 r(5);
+    static const char *const bits[] = {"a", "б", " ", "<", ">", "&", ";", "{", "\\", "}", "-", "#", "1", "/", "i", "amp", "lt", "\n", "漢", "😀", ":", ","};
+    bool good = true;
+    S bad;
+    for (int n = 0; n < 4000 && good; ++n) {
+        RichText t;
+        for (int k = 0, m = int(r() % 14) + 1; k < m; ++k) { WordLook z; if (r() % 3 == 0) { z.bold = r() % 2; z.italic = r() % 2; z.strike = r() % 4 == 0; } t.add(bits[r() % std::size(bits)], z); }
+        // Как после чтения: без пустых строк и пробелов по краям
+        RichText want;
+        std::size_t from = 0;
+        while (from <= t.text.size()) {
+            std::size_t to = t.text.find('\n', from), a = from;
+            if (to == S::npos) to = t.text.size();
+            std::size_t e = to;
+            while (a < e && t.text[a] == ' ') ++a;
+            while (e > a && t.text[e - 1] == ' ') --e;
+            if (a < e) { if (!want.text.empty()) want.add("\n", {}); for (std::size_t k = a; k < e; ++k) want.add(t.text.substr(k, 1), t.at(k)); }
+            from = to + 1;
+        }
+        const std::int64_t a = std::int64_t(r() % 100000), e = a + 1 + r() % 100;
+        for (const CueFormat f : {CueFormat::Srt, CueFormat::Vtt}) {
+            const S out = writeCues({{g.time(a), g.time(e), t}}, f, g);
+            if (want.text.empty()) { good = good && out.empty(); continue; }
+            const CueFile back = readCues(out);
+            const bool same = back.cues.size() == 1 && back.cues[0].text == want && layCues(back.cues, g)[0].start == g.time(a) && layCues(back.cues, g)[0].end == g.time(e);
+            if (!same) { good = false; bad = out + "\nхотели: " + shown(want) + "\nвышло: " + (back.cues.empty() ? S("ничего") : shown(back.cues[0].text)); }
+        }
+    }
+    CHECK(good);
+    if (!good) std::printf("%s\n", bad.c_str());
+    // Оформление в проекте
+    const RichText k = cues[0].text;
+    CHECK(wordsFrom(toJson(k.words), k.text.size()) == k.words && wordsFrom(toJson(k.words), 10).empty());
+}
+
+// На дорожки проекта: «Заменить», «Добавить поверх», запертые и скрытые, сохранение
+static void placing() {
+    const auto file = [](const S &text) { return readCues(text).cues; };
+    const auto one = file("00:00:01,000 --> 00:00:03,000\nпервая <i>кур</i>\n\n00:00:02,000 --> 00:00:04,000\nвнахлёст\n\n00:00:05,000 --> 00:00:06,000\nтретья"), two = file("00:00:01,000 --> 00:00:02,000\nвторой файл");
+    Project p;
+    const auto rows = [](const Project &q) { std::vector<std::shared_ptr<const Track>> v; q.each<Track>([&](const Track &t) { v.push_back(q.get<Track>(t.id)); }); std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a->order > b->order; }); return v; };
+    const auto on = [](const Project &q, const Id &track) { S r; std::vector<std::pair<std::int64_t, S>> v; q.each<Cue>([&](const Cue &c) { if (c.track == track) v.push_back({c.start, c.text}); }); std::sort(v.begin(), v.end()); for (const auto &x : v) r += (r.empty() ? "" : "|") + x.second; return r; };
+    const Loaded a = loadCues(p, {one, two}, false);
+    auto t = rows(a.project);
+    CHECK(a.cues == 4 && a.tracks == 3 && t.size() == 3 && t[0]->main && !t[1]->main && t[0]->name == "Субтитры 1" && t[2]->name == "Субтитры 3");
+    if (t.size() != 3) return;
+    CHECK(on(a.project, t[0]->id) == "первая кур|третья" && on(a.project, t[1]->id) == "внахлёст" && on(a.project, t[2]->id) == "второй файл");
+    CHECK(hasCues(a.project) && !hasCues(p));
+    // Поверх — на новые; заменить — на опустевшие, лишние убраны
+    const Loaded over = loadCues(a.project, {two}, false);
+    CHECK(over.tracks == 1 && rows(over.project).size() == 4 && over.project.table(Kind::Cue).size() == 5 && on(over.project, rows(over.project)[3]->id) == "второй файл");
+    const Loaded instead = loadCues(a.project, {two}, true);
+    CHECK(rows(instead.project).size() == 1 && on(instead.project, t[0]->id) == "второй файл");
+    // Запертая и скрытая остаются как были
+    Project q = a.project;
+    { Track x = *t[0]; x.locked = true; q.put(x); x = *t[1]; x.visible = false; q.put(x); }
+    const Loaded part = loadCues(q, {one}, true);
+    CHECK(on(part.project, t[0]->id) == "первая кур|третья" && on(part.project, t[1]->id) == "внахлёст" && on(part.project, t[2]->id) == "первая кур|третья" && rows(part.project).size() == 4 && on(part.project, rows(part.project)[3]->id) == "внахлёст");
+    // Сохраняются видимые, запертые тоже; снизу вверх при равном начале
+    const auto s = cuesToSave(part.project);
+    CHECK(s.size() == 5 && s[0].text.text == "первая кур" && s[0].text.words.size() == 1 && s[0].text.words[0].look.italic && s[4].text.text == "третья");
+    // Сдвиг к видео встаёт на кадры
+    const Loaded late = loadCues(p, {two}, false, kFlicks * 10 + 1234567);
+    late.project.each<Cue>([&](const Cue &c) { CHECK(c.start == Grid(p).snap(c.start) && std::abs(double(c.start - kFlicks * 11)) < double(kFlicks) / 20 && c.end > c.start); });
+    CHECK(nameBefore("Серия 2.srt", "серия 10.srt") && !nameBefore("серия 10.srt", "Серия 2.srt") && nameBefore("a", "a1") && nameBefore("А.srt", "б.srt") && nameBefore("s01e02", "s1e10") && !nameBefore("x", "x"));
+}
+
+static void hard() {
+    // Мусор не роняет; 20 000 реплик — быстро
+    std::mt19937 r(9);
+    static const char *const bits[] = {"[Events]\n", "Dialogue: ", "WEBVTT\n", "\n", "\n\n", "00:00:01,000 --> 00:00:02,000", ",", "0:00:01.00", "{\\", "}", "<", ">", "&#x", ";", "\\N", "Format: ", "Style: ", "Text", "\xFF", "\xD0", "[V4+ Styles]\n", "(", ")", "p1", "b", "r"};
+    for (int i = 0; i < 20000; ++i) { S s; for (int k = 0, n = int(r() % 30); k < n; ++k) s += bits[r() % std::size(bits)]; readCues(s); }
+    CHECK(true);
+    S big;
+    for (int i = 0; i < 20000; ++i) big += std::to_string(i + 1) + "\r\n" + "00:" + std::to_string(i / 60 % 60) + ":" + std::to_string(i % 60) + ",000 --> 00:" + std::to_string(i / 60 % 60) + ":" + std::to_string(i % 60) + ",900\r\nОбычная <i>реплика</i> ролика, строка первая\r\nи строка вторая\r\n\r\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    const CueFile f = readCues(big);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("  20 000 реплик: %.0f мс\n", ms);
+    CHECK(f.cues.size() == 20000 && ms < 2000);
+}
+
+int main() {
+#ifdef _WIN32
+    std::system("chcp 65001 >nul");
+#endif
+    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); hard();
+    std::printf("Файлы субтитров: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}
