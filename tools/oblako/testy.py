@@ -56,6 +56,7 @@ with ThreadPoolExecutor(4) as pool:
     done = [show(r) for r in raw]
 if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
+    done.append(show(run('панель реплики', exe('app') + [os.path.join(shots or 'snimki', 'реплика'), '--cue'])))
     done.append(show(run('engine', exe('engine'))))
     done.append(show(run('speech', exe('speech'))))
     done.append(show(run('mix', exe('mix'))))       # считает звук вовремя: рядом с другими не успевает
