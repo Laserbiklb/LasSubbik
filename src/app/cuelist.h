@@ -67,5 +67,8 @@ private:
     int m_wide = 0, m_hover = -1;
     std::set<core::Id> m_fresh;                                // только что появились или изменились: светлеют и гаснут
     QElapsedTimer m_freshAt;
+    std::size_t m_next = 0;                                    // какую строку домеривать следующей
+    QElapsedTimer m_laid;                                      // когда раскладывали в прошлый раз
+    int guess(const Row &r) const;                             // высота на глаз, пока строка не измерена
     QTimer m_fade, m_rest;                                     // rest — домерить невидимые, пока окно свободно
 };

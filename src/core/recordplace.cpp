@@ -96,7 +96,7 @@ std::set<std::string> recordingsIn(const State &s) {
     const auto see = [&](const ObjectPtr &o) { if (o && o->kind() == Kind::Media) if (const auto &m = static_cast<const Media &>(*o); m.path.starts_with(kWhere)) r.insert(m.path); };
     s.project.table(Kind::Media).each(see);
     for (const StepPtr &x : s.steps) {
-        if (x->raw().find(kWhere) == std::string::npos) continue;
+        if (const std::string &raw = x->stored(); !raw.empty() && raw.find(kWhere) == std::string::npos) continue;
         for (const Change &c : x->changes()) { see(c.before); see(c.after); }
     }
     return r;

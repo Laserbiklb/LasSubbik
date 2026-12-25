@@ -97,8 +97,8 @@ std::set<std::string> editsIn(const State &s) {
     s.project.table(Kind::Clip).each(see);
     // Разбирать всю длинную историю незачем: в большинстве шагов ни файлов, ни разовых эффектов
     for (const StepPtr &x : s.steps) {
-        const std::string raw = x->raw();
-        if (raw.find("\"edits\"") == std::string::npos && raw.find("\"k\":\"media\"") == std::string::npos) continue;
+        const std::string &raw = x->stored();
+        if (!raw.empty() && raw.find("\"edits\"") == std::string::npos && raw.find("\"k\":\"media\"") == std::string::npos) continue;
         for (const Change &c : x->changes()) { see(c.before); see(c.after); }
     }
     std::set<std::string> r;

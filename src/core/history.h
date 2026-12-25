@@ -15,6 +15,7 @@ public:
     const std::int64_t time;                 // мс, часы компьютера
     const std::vector<Change> &changes() const;
     std::string raw() const;                 // правки текстом — для файла и журнала
+    const std::string &stored() const { return m_raw; }      // прочитанный из файла текст, без копии; у нового шага пусто: его правки уже разобраны
     bool broken() const { changes(); return m_broken; }
 
 private:

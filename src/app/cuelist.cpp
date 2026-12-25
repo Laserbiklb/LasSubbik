@@ -32,12 +32,13 @@ CueList::CueList(QWidget *parent) : QAbstractScrollArea(parent) {
         // По две миллисекунды: окно не замечает
         QElapsedTimer t;
         t.start();
-        bool left = false;
+        while (m_next < m_rows.size() && t.elapsed() < 2) measure(m_rows[m_next++]);
+        const bool left = m_next < m_rows.size();
+        if (!left) m_rest.stop();
+        if (left && m_laid.isValid() && m_laid.elapsed() < 250) return;        // раскладка всех строк — редко
         const int y = verticalScrollBar()->value(), first = rowAt(y), into = first < 0 ? 0 : y - tops(first);
-        for (Row &r : m_rows) if (!r.height) { if (t.elapsed() >= 2) { left = true; break; } measure(r); }
         place();
         if (first >= 0) verticalScrollBar()->setValue(tops(first) + into);     // то, на что смотрят, стоит на месте
-        if (!left) m_rest.stop();
     });
 }
 
@@ -83,7 +84,7 @@ void CueList::show(const core::Project &p, const Look &look, bool other) {
     if (other) { m_fresh.clear(); verticalScrollBar()->setValue(0); }
     m_hover = -1;
     place();
-    if (std::any_of(m_rows.begin(), m_rows.end(), [](const Row &r) { return !r.height; })) m_rest.start();
+    if (std::any_of(m_rows.begin(), m_rows.end(), [](const Row &r) { return !r.height; })) { m_next = 0; m_rest.start(); }
     viewport()->update();
 }
 
@@ -137,13 +138,21 @@ int CueList::measure(Row &r) const {
     return r.height;
 }
 
+int CueList::guess(const Row &r) const {
+    // Русская буква — два байта и около 7,4 точки, латинская — один и около 7
+    int wide = 0, lines = 1;
+    for (const char c : r.cue->text) { const auto k = static_cast<unsigned char>(c); if (c == '\n') { lines += 1 + wide / 10 / std::max(20, width()); wide = 0; } else if ((k & 0xC0) != 0x80) wide += 72; }
+    return 2 * kPad + (lines + wide / 10 / std::max(20, width())) * kRowLine + (under(r) ? kRowSmall : 0);
+}
+
 void CueList::place() {
+    m_laid.start();
     m_top.resize(m_rows.size() + 1);
     int y = 0;
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
         m_top[i] = y;
         const Row &r = m_rows[i];
-        y += (r.height ? r.height : 2 * kPad + kRowLine + (under(r) ? kRowSmall : 0)) + 1;
+        y += (r.height ? r.height : guess(r)) + 1;
     }
     m_top[m_rows.size()] = y;
     verticalScrollBar()->setPageStep(viewport()->height());
@@ -164,7 +173,7 @@ void CueList::resizeEvent(QResizeEvent *) {
         for (Row &r : m_rows) r.height = 0;
         place();
         if (first >= 0) verticalScrollBar()->setValue(tops(first));
-        if (!m_rows.empty()) m_rest.start();
+        if (!m_rows.empty()) { m_next = 0; m_rest.start(); }
     } else place();
 }
 
