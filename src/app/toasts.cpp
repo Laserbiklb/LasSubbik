@@ -75,6 +75,7 @@ public:
         m_close->setGeometry(kShadow + 340 - 8 - 24, kShadow + 11, 24, 28);
     }
     int id() const { return m_id; }
+    bool card() const { return m_card; }
     void update(const core::Message &m) {
         m_title->setText(m.count > 1 ? str(m.title) + QStringLiteral(" ×%1").arg(m.count) : str(m.title));
         QWidget::update();
@@ -255,10 +256,10 @@ void Messages::place() {
     // У края: 16 сбоку, 36 от низа, вверху — под строкой меню; новые ниже, между ними 10
     const QPoint o = m_window->mapToGlobal(QPoint());
     const int w = m_window->width(), h = m_window->height();
-    int all = -10;
-    for (const Toast *t : m_toasts) all += t->body().height() + 10;
+    int all = -10, low = 36;
+    for (const Toast *t : m_toasts) { all += t->body().height() + 10; if (t->card()) low = 38; }      // у карточки свой лист
     const bool top = m_spot == Spot::TopRight || m_spot == Spot::TopLeft, left = m_spot == Spot::BottomLeft || m_spot == Spot::TopLeft;
-    int y = top ? core::kTop + 16 : m_spot == Spot::Center ? qMax(core::kTop + 16, (h - all) / 2) : h - 36 - all;
+    int y = top ? core::kTop + 16 : m_spot == Spot::Center ? qMax(core::kTop + 16, (h - all) / 2) : h - low - all;
     for (Toast *t : m_toasts) {
         const QSize s = t->body().size();
         t->placeBody(o + QPoint(m_spot == Spot::Center ? (w - s.width()) / 2 : left ? 16 : w - 16 - s.width(), y));

@@ -81,7 +81,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     click(z->moreButton());
     CHECK(!z->boxBox()->isHidden() && z->moreButton()->text() == "Скрыть редкое" && z->extra().isEmpty() && z->body().height() == low + 249 && s.value("renderMore").toBool());
     CHECK(z->boxBox()->shown() == "MP4" && z->codecBox()->shown() == "H.264" && z->fpsBox()->shown() == "Как в проекте, 30" && z->soundBox()->shown() == "AAC 320 кбит/с" && z->normBox()->shown() == "Соцсети, −14");
-    CHECK(z->check(0)->isChecked() && !z->check(1)->isEnabled() && !z->check(3)->isEnabled() && !z->check(4)->isEnabled());
+    CHECK(z->check(0)->isChecked() && !z->check(1)->isEnabled() && !z->check(3)->isEnabled() && z->check(4)->isEnabled());
     CHECK(!z->makerBox()->itemEnabled(1) && z->check(1)->toolTip().startsWith("10 бит умеют"));
     shot(z, "Рендер-ещё");
 
@@ -259,7 +259,7 @@ static void goes(MainWindow &w, const QString &dir) {
         r.file = j.to;
         if (fake->mode == Bad) { r.fail = render::TakeFail::Full; r.film.encoder = "h264_nvenc"; return r; }
         QFile f(QString::fromStdWString(j.to.wstring()));
-        if (f.open(QIODevice::WriteOnly)) f.resize(84ll << 20);
+        if (f.open(QIODevice::WriteOnly)) f.resize(84000000);
         return r;
     };
     const auto task = [&] { for (const Task *t : w.tasks().list().ordered()) if (t->group == TaskGroup::Render) return t->id; return 0; };
@@ -344,7 +344,16 @@ static void goes(MainWindow &w, const QString &dir) {
     click(w.offWindow()->stayButton());
     QTest::qWait(1200);
     CHECK(!w.offWindow() && !offs);
-    for (QWidget *x : w.messages().toastWindows()) if (x->width() > 372) snap(x, "Видео-готово");
+    // Место с листа: 16 справа, 38 от низа. Выше стоит карточка настоящего рендера
+    QWidget *card = nullptr;
+    QRect at;
+    for (QWidget *x : w.messages().toastWindows()) {
+        const QRect b = static_cast<Popup *>(x)->body().translated(w.mapFromGlobal(x->mapToGlobal(QPoint())));
+        std::printf("   плашка %dx%d, справа %d, снизу %d\n", b.width(), b.height(), w.width() - b.right() - 1, w.height() - b.bottom() - 1);
+        if (!card || b.bottom() > at.bottom()) { card = x; at = b; }
+    }
+    CHECK(card && at.width() == 372 && w.width() - at.right() - 1 == 16 && w.height() - at.bottom() - 1 == 38);
+    if (card) snap(card, "Видео-готово");
     snap(&w, "Итог-окно");
 
     // Другая задача ещё идёт — выключение ждёт её, потом отсчёт до конца
