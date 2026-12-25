@@ -27,7 +27,7 @@ public:
     std::function<void(const core::Picked &, const core::Id &current)> onPick;     // щёлкнули: выделить и показать эту реплику
     std::function<QList<MenuItem>(const core::Id &)> menu;
     // Правка: раскрытая строка. Текст и время пишет окно
-    void edit(const core::Id &id);
+    void edit(const core::Id &id, bool time = false);          // time — сразу в поле «Начало»
     CueEditor *editor() const { return m_editor; }
     void finish(bool write);                                   // закрыть строку; write — записать напечатанное
     void writeText();                                          // записать, строка остаётся
@@ -39,6 +39,7 @@ public:
     // Для проверок
     QString textAt(int row) const { return QString::fromStdString(m_rows[std::size_t(row)].cue->text); }
     QString timeAt(int row) const { return time(m_rows[std::size_t(row)]); }
+    QRect timeRect(int row);                                   // время у строки, с запасом для мыши
     QRect rectAt(int row);                                     // на экране списка
     core::Id idAt(int row) const { return m_rows[std::size_t(row)].cue->id; }
 

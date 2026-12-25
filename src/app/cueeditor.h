@@ -39,6 +39,7 @@ class CueEditor : public QWidget {
 public:
     CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent);
     core::Id id() const { return m_id; }
+    void beginTime() { m_time[0]->setFocus(); m_time[0]->selectAll(); }
     void begin();                                              // фокус в поле, всё выделено
     // Время или текст изменились со стороны; открытое поле не трогается
     void setTimes(const core::Cue &c);

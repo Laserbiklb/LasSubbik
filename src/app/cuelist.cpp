@@ -289,10 +289,19 @@ void CueList::pick(int row, Qt::KeyboardModifiers m, bool keep) {
     if (onPick) onPick(s, now);
 }
 
+QRect CueList::timeRect(int row) {
+    const QRect b = rectAt(row);
+    const Row &r = m_rows[std::size_t(row)];
+    const int right = kSide + kBar + kGap + width(), h = under(r) ? kRowSmall : kRowLine;
+    return QRect(right - timeWide(r) - 4, under(r) ? b.bottom() + 1 - kPad - h : b.top() + kPad, timeWide(r) + 8, h).adjusted(0, -3, 0, 3);
+}
+
 void CueList::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return;
     const int row = rowAt(e->position().toPoint().y() + verticalScrollBar()->value());
     m_pressed = row >= 0 ? idAt(row) : core::Id{};
+    // Время уже выбранной строки — начало и конец числом
+    if (row >= 0 && !e->modifiers() && m_pressed == m_current && m_picked.size() == 1 && !m_rows[std::size_t(row)].locked && timeRect(row).contains(e->position().toPoint())) return edit(m_pressed, true);
     if (row >= 0) return pick(row, e->modifiers());
     finish(true);
     m_picked.clear();
@@ -317,8 +326,8 @@ void CueList::placeEditor() {
     m_editor->setGeometry(0, tops(row) - verticalScrollBar()->value() + 2, viewport()->width(), m_editor->wantedHeight());
 }
 
-void CueList::edit(const core::Id &id) {
-    if (m_editor && m_editor->id() == id) return m_editor->begin();
+void CueList::edit(const core::Id &id, bool time) {
+    if (m_editor && m_editor->id() == id) return time ? m_editor->beginTime() : m_editor->begin();
     finish(true);
     const int row = rowOf(id);
     if (row < 0 || m_rows[std::size_t(row)].locked) return;
@@ -340,7 +349,7 @@ void CueList::edit(const core::Id &id) {
     place();
     m_editor->show();
     bring(row);
-    m_editor->begin();
+    if (time) m_editor->beginTime(); else m_editor->begin();
     viewport()->update();
     if (onEditing) onEditing();
 }
@@ -369,6 +378,8 @@ void CueList::finish(bool write) {
 
 void CueList::mouseMoveEvent(QMouseEvent *e) {
     const int row = rowAt(e->position().toPoint().y() + verticalScrollBar()->value());
+    const bool hand = row >= 0 && m_picked.size() == 1 && idAt(row) == m_current && !m_rows[std::size_t(row)].locked && timeRect(row).contains(e->position().toPoint());
+    viewport()->setCursor(hand ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (row == m_hover) return;
     m_hover = row;
     // Подсказка — полное время и номер реплики

@@ -2829,6 +2829,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         // keyClicks кириллицу не умеет
         const auto type = [](QWidget *to, const char *what) { for (const QChar ch : QString::fromUtf8(what)) { QKeyEvent d(QEvent::KeyPress, 0, Qt::NoModifier, QString(ch)), u(QEvent::KeyRelease, 0, Qt::NoModifier, QString(ch)); QApplication::sendEvent(to, &d); QApplication::sendEvent(to, &u); } };
         w.hintBar()->flash({}, 1);      // «Загружено реплик» ещё на экране
+        QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(0).center());
         QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(0).center());
         QTest::qWait(60);
         CueEditor *e = list.editor();
@@ -2884,11 +2885,19 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(1).center());
         QTest::qWait(30);
         CHECK(text(0).text == "Два" && !list.editor() && list.current() == list.idAt(1));
+        // Щелчок по времени выбранной строки — сразу в «Начало»; у невыбранной только выбирает
+        QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, list.timeRect(0).center());
+        CHECK(!list.editor() && list.current() == list.idAt(0));
+        QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, list.timeRect(0).center());
+        CHECK(list.editor() && list.editor()->start()->hasFocus() && list.editor()->start()->selectedText() == "00:04.520");
+        list.finish(false);
         // Двойной щелчок по строке ниже открытой правки открывает именно её
         list.edit(list.idAt(0));
         QTest::qWait(30);
         const core::Id below = list.idAt(1);
-        QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, list.rectAt(1).center());
+        const QPoint there = list.rectAt(1).center();          // после первого щелчка правка свёрнута, под мышью уже не она
+        QTest::mouseClick(list.viewport(), Qt::LeftButton, {}, there);
+        QTest::mouseDClick(list.viewport(), Qt::LeftButton, {}, there);
         CHECK(list.editor() && list.editor()->id() == below);
         list.finish(false);
         // Отмена при открытой правке отменяет напечатанное
