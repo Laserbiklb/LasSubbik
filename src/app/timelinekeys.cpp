@@ -41,14 +41,14 @@ double TimelinePanel::stripTop() const { return m_curveRow < 0 ? -1 : kRuler + m
 
 int TimelinePanel::curveAt(const QPointF &p) const {
     if (m_curveRow < 0 || p.y() < kRuler || p.y() < stripTop() || p.y() >= stripTop() + core::kCurveHeight) return -2;
-    const auto c = m_project.get<core::Clip>(m_curve.clip);
-    if (!c) return -2;
     int best = -1;
     double near_ = kGem + 1;
     const core::TimeView v = shown();
-    const core::CurveStrip s = core::curveStrip(*c, m_curve.row);
+    core::CurveStrip s;
+    std::int64_t start = 0;
+    if (!owner(m_project, m_curve.clip, [&](const auto &c) { s = core::curveStrip(c, m_curve.row); start = c.start; })) return -2;
     for (std::size_t i = 0; i < s.dots.size(); ++i) {
-        const double d = std::hypot(v.x(secs(c->start + s.dots[i].at)) - p.x(), stripY(s.dots[i].y) - p.y());
+        const double d = std::hypot(v.x(secs(start + s.dots[i].at)) - p.x(), stripY(s.dots[i].y) - p.y());
         if (d < near_) { near_ = d; best = int(i); }
     }
     return best;
@@ -118,9 +118,9 @@ void TimelinePanel::keyScene(engine::TimelineScene &s) const {
     s.curve = {};
     if (m_curveRow < 0) return;
     const core::Project &p = m_livePiece ? *m_livePiece : m_project;
-    const auto c = p.get<core::Clip>(m_curve.clip);
-    if (!c) return;
-    const core::CurveStrip z = core::curveStrip(*c, m_curve.row, m_range);
+    core::CurveStrip z;
+    std::int64_t start = 0;
+    if (!owner(p, m_curve.clip, [&](const auto &c) { z = core::curveStrip(c, m_curve.row, m_range); start = c.start; })) return;
     s.curve.row = m_curveRow;
     s.curve.height = core::kCurveHeight;
     s.curve.pad = kStripPad;
@@ -128,18 +128,20 @@ void TimelinePanel::keyScene(engine::TimelineScene &s) const {
         // У «Места» две линии: вбок — голубая, вниз — зелёная. До первого ключа и после последнего — ровно
         engine::TimelineScene::Curve::Line l;
         l.color = z.lines.size() == 1 ? 0x4d94ff : i == 0 ? 0x5cc8ff : 0x3ecf8e;
-        for (const auto &q : z.lines[i].points) l.points.push_back({secs(c->start + q.first), float(q.second)});
+        for (const auto &q : z.lines[i].points) l.points.push_back({secs(start + q.first), float(q.second)});
         s.curve.lines.push_back(std::move(l));
     }
-    for (const core::CurveDot &d : z.dots) s.curve.dots.push_back({secs(c->start + d.at), float(d.y), m_key.clip == m_curve.clip && m_key.at == d.at});
+    for (const core::CurveDot &d : z.dots) s.curve.dots.push_back({secs(start + d.at), float(d.y), m_key.clip == m_curve.clip && m_key.at == d.at});
 }
 
 void TimelinePanel::openCurve(const core::Id &clip, const std::string &row) {
     if (m_curve.clip == clip && m_curve.row == row) return closeCurve();   // второй щелчок закрывает
     m_curve = {clip, row};
+    m_range.reset();
     settle();
     m_heads->set(m_rows, m_lanes, m_scroll);
     push();
+    if (onCurve) onCurve();
 }
 void TimelinePanel::closeCurve() {
     if (!m_curve.clip) return;
@@ -148,6 +150,7 @@ void TimelinePanel::closeCurve() {
     settle();
     m_heads->set(m_rows, m_lanes, m_scroll);
     push();
+    if (onCurve) onCurve();
 }
 
 // После любой правки: чего больше нет, то и не выбрано
@@ -160,7 +163,11 @@ void TimelinePanel::keysChanged() {
         owner(m_project, m_key.clip, [&](const auto &c) { all = core::keyFrames(m_project, c); });
         if (std::find(all.begin(), all.end(), m_key.at) == all.end()) m_key = {};
     }
-    if (m_curve.clip) if (const auto c = m_project.get<core::Clip>(m_curve.clip); !c || !c->keys.find(m_curve.row)) m_curve = {};
+    if (m_curve.clip) {
+        bool alive = false;
+        owner(m_project, m_curve.clip, [&](const auto &c) { alive = c.keys.find(m_curve.row); });
+        if (!alive) m_curve = {};
+    }
     m_seam = {};
     m_joins = joinsOf(m_project, *m_rows);
     if (m_join && std::none_of(m_joins.begin(), m_joins.end(), [&](const auto &j) { return j.left == m_join; })) m_join = {};
@@ -175,12 +182,14 @@ bool TimelinePanel::pressKeys(QMouseEvent *e) {
     if (const int dot = curveAt(p); dot >= -1) {           // полоска кривой: клипов в ней нет
         m_join = {};
         if (dot < 0) { m_key = {}; m_grab = Grab::None; push(); return true; }
-        const auto c = m_project.get<core::Clip>(m_curve.clip);
-        const core::CurveStrip s = core::curveStrip(*c, m_curve.row);
+        core::CurveStrip s;
+        core::Id track;
+        owner(m_project, m_curve.clip, [&](const auto &c) { s = core::curveStrip(c, m_curve.row); track = c.track; });
         m_key = {m_curve.clip, s.dots[std::size_t(dot)].at};
         m_line = s.dots[std::size_t(dot)].line;
         m_range = {s.low, s.high};
-        m_grab = m_project.get<core::Track>(c->track)->locked ? Grab::None : Grab::Dot;
+        m_lined = !s.lines.empty();
+        m_grab = m_project.get<core::Track>(track)->locked ? Grab::None : Grab::Dot;
         m_magnet = core::Magnet(m_project, {m_curve.clip}, m_cursor);
         push();
         return true;
@@ -248,9 +257,11 @@ bool TimelinePanel::pullKeys(const QPointF &p, Qt::KeyboardModifiers m, bool pul
     m_caught = n && start + place == core::Grid(m_project).snap(*n) ? secs(*n) : -1;
     if (!strip) core::shiftKeys(q, m_key.clip, m_key.at, place);
     else {
-        const core::Row row = *m_project.get<core::Clip>(m_key.clip)->keys.find(m_curve.row);
+        core::Row row;
+        owner(m_project, m_key.clip, [&](const auto &c) { if (const core::Row *r = c.keys.find(m_curve.row)) row = *r; });
+        if (row.keys.empty()) return true;
         core::Value v = row.keys[std::size_t(std::max(0, core::keyAt(row, m_key.at, core::Grid(m_project).time(1) / 2)))].value;
-        if (value && std::size_t(m_line) < v.n.size() && row.blend == core::Blend::Number) v.n[std::size_t(m_line)] -= d.y() / (core::kCurveHeight - 2 * kStripPad) * (m_range->second - m_range->first);
+        if (value && m_lined && std::size_t(m_line) < v.n.size()) v.n[std::size_t(m_line)] -= d.y() / (core::kCurveHeight - 2 * kStripPad) * (m_range->second - m_range->first);
         core::placeKey(q, m_key.clip, m_curve.row, m_key.at, place, v);
     }
     m_keyNow = place;
@@ -277,8 +288,8 @@ bool TimelinePanel::dropKeys(Grab was) {
     m_quiet = true;
     if (was == Grab::Join) edit(std::move(*q), "step.join.length");
     else {
-        const auto c = m_project.get<core::Clip>(m_key.clip);
-        const QString title = was == Grab::Dot ? tx("step.key.named").arg(keyName(*c, m_curve.row)) : tx("step.key.move");
+        QString title = tx("step.key.move");
+        if (was == Grab::Dot) owner(m_project, m_key.clip, [&](const auto &c) { title = tx("step.key.named").arg(keyName(c, m_curve.row)); });
         if (onEdit) onEdit(std::move(*q), title, {});
         m_key = moved;
     }
@@ -354,7 +365,7 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
     std::string only;
     if (const int dot = curveAt(p); dot >= 0) {
         only = m_curve.row;
-        k = {m_curve.clip, core::curveStrip(*m_project.get<core::Clip>(m_curve.clip), only).dots[std::size_t(dot)].at};
+        owner(m_project, m_curve.clip, [&](const auto &c) { k = {m_curve.clip, core::curveStrip(c, only).dots[std::size_t(dot)].at}; });
     } else k = keyAt(p);
     QList<MenuItem> l;
     if (!k.clip) return l;

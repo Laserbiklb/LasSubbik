@@ -137,11 +137,36 @@ static void joins() {
     CHECK(joinStill(p, get(p), joinSpan(p, get(p))).left > 0);
 }
 
+// То же у реплики: порядок списка, линии и пределы
+static void cues() {
+    Project p = project();
+    Track t; t.id = {2, 2}; t.type = int(TrackType::Subs); p.put(t);
+    Cue c; c.id = {4, 1}; c.track = t.id; c.start = sec(1); c.end = sec(6); c.text = "Слово"; p.put(c);
+    const auto now = [&] { return *p.get<Cue>(c.id); };
+    CHECK(keyedSettings(now()).empty());
+    for (const char *n : {"opacity", "light", "place", "gradient.dots", "outline.width", "size", "corners", "mesh", "face"}) CHECK(toggleKey(p, c.id, n, sec(2)));
+    toggleKey(p, c.id, "size", sec(4));
+    std::vector<std::string> order;
+    for (const KeyedSetting &k : keyedSettings(now())) { order.push_back(k.name); CHECK(k.count == (k.name == "size" ? 2 : 1)); }
+    CHECK(order == std::vector<std::string>{"face", "size", "gradient.dots", "outline.width", "place", "opacity", "corners", "mesh", "light"});
+    // Каждый ключ реплики есть в списке: ни одна настройка не потерялась
+    CueStyle s;
+    std::size_t count = 0;
+    eachLeaf(s, [&](const CueLeaf &l) { ++count; if (!now().keys.find(l.name)) toggleKey(p, c.id, l.name, sec(3)); });
+    CHECK(keyedSettings(now()).size() == count && count == now().keys.names().size());
+    CHECK(curveStrip(now(), "size").lines.size() == 1 && curveStrip(now(), "place").lines.size() == 2 && curveStrip(now(), "place").dots.size() == 2);
+    for (const char *n : {"corners", "mesh", "face", "color", "gradient.dots", "bold"}) CHECK(curveStrip(now(), n).lines.empty() && curveStrip(now(), n).dots.size() == 1 && close(curveStrip(now(), n).dots[0].y, .5));
+    placeKey(p, c.id, "size", sec(3), sec(99), {{9999}, {}});      // не дальше конца реплики и не больше предела
+    CHECK(now().keys.find("size")->keys.back().at == sec(5) && now().keys.find("size")->keys.back().value.n[0] == 2000);
+    placeKey(p, c.id, "place", sec(1), sec(1), {{-9999, -9999}, {}});
+    CHECK(now().keys.find("place")->keys[0].value.n == std::vector<double>{-6000, -2000});         // пределы у чисел свои
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    marks(); here(); effects(); moving(); eases(); strips(); joins();
+    marks(); here(); effects(); moving(); eases(); strips(); joins(); cues();
     std::printf("Ключи клипа: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

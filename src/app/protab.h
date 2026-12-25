@@ -88,6 +88,7 @@ private:
     std::optional<core::Speed> m_now;                          // точная скорость; пусто — у выбранных разная и её не меняли
 };
 
+QString keyName(const core::Cue &c, const std::string &row);    // «Толщина обводки», «Место»
 QString keyName(const core::Clip &c, const std::string &row);   // как называется настройка с ключами: «Размер», «Размытие: Сила»
 core::Speed speedOf(double shown);                             // «1,5» — 3/2
 
@@ -115,6 +116,8 @@ public:
     std::function<void(std::function<void(const core::Media &)> done)> onCube;    // выбрать файл цвета: done — когда он прочитан и годится
     std::function<bool(const core::Id &media)> lost;           // файла цвета нет на месте
     std::function<void(const core::Id &clip, const std::string &setting)> onCurve;     // щёлкнули по настройке с ключами
+    std::function<std::string(const core::Id &clip)> curveOf;                          // чья кривая открыта у этого клипа или реплики; пусто — ничья
+    void curveChanged();                                       // открыли или закрыли полоску: подсветить строку
 
     // Для проверок
     QList<FrameRow *> rows() const { return m_rows; }
@@ -151,6 +154,8 @@ private:
     QList<FrameRow *> m_rows, m_keyRows;
     QWidget *m_keys;
     std::vector<std::pair<QString, int>> m_seenKeys;
+    core::Id m_keysOf;                                         // чьи ключи в списке: клип или реплика
+    std::vector<std::string> m_keyNames;                       // настройки этих строк
     std::set<std::pair<core::Id, int>> m_openFx;               // раскрытые эффекты; забываются вместе с программой
     std::optional<core::EffectCopy> m_copied;
     std::vector<std::pair<core::Id, QString>> m_seen;

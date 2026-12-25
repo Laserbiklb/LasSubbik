@@ -409,6 +409,39 @@ static void cuePanel(const QDir &d) {
     CHECK(gem("Угол света")->mark() == KeyMark::Elsewhere);
     gem("Выпуклость")->click(); settle();
     CHECK(p.get<Cue>(c.id)->keys.find("bevelLight") && p.get<Cue>(c.id)->keys.find("bevelDark") && gem("Выпуклость")->mark() == KeyMark::Here);
+    // Слева — «Ключи у выбранного»
+    {
+        std::set<QString> names;
+        std::size_t count = 0;
+        CueStyle style;
+        eachLeaf(style, [&](const CueLeaf &l) { ++count; const QString n = keyName(c, l.name); CHECK(!n.isEmpty() && n != QString::fromStdString(l.name)); names.insert(n); });
+        CHECK(names.size() == count);                          // у каждой настройки имя, и все разные
+        SidePanel left(true), other(false);
+        for (SidePanel *x : {&left, &other}) { x->setAttribute(Qt::WA_DontShowOnScreen); x->resize(300, 431); x->setTab(Tab::Pro); x->show(); }
+        ProTab list(left, other, s, nullptr);
+        std::string open;
+        list.curveOf = [&](const Id &id) { return id == c.id ? open : std::string(); };
+        list.onCurve = [&](const Id &id, const std::string &n) { CHECK(id == c.id); open = open == n ? "" : n; list.curveChanged(); };
+        Project q = p;
+        for (const char *n : {"outline.width", "place"}) for (const int at : {0, 1, 2}) if (at < 2 || n[0] == 'o') toggleKey(q, c.id, n, at * kFlicks);
+        list.show(q, rowsOf(q), {c.id}, kFlicks);
+        settle();
+        QStringList rows;
+        for (FrameRow *r : list.keyRows()) rows << r->text();
+        CHECK(rows == QStringList({"Толщина обводки", "Место", "Цвет света", "Цвет тени выпуклости", "Угол света"}));
+        if (rows.size() == 5) {
+            list.keyRows()[0]->click();
+            CHECK(open == "outline.width" && list.keyRows()[0]->picked() && !list.keyRows()[1]->picked());
+            settle(); left.grab(); settle();
+            CHECK(left.grab().save(d.filePath("ProCue-ключи.png")));
+            list.keyRows()[1]->click();
+            CHECK(open == "place" && !list.keyRows()[0]->picked() && list.keyRows()[1]->picked());
+            list.keyRows()[1]->click();
+            CHECK(open.empty() && !list.keyRows()[1]->picked());
+        }
+        list.show(q, rowsOf(q), {}, kFlicks);
+        CHECK(list.keyRows().isEmpty());
+    }
     // Градиент: открытие ничего не меняет, правка включает
     only("outline");
     const Project before = p;

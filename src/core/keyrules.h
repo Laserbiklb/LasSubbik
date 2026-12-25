@@ -23,6 +23,7 @@ void dropKeysAt(Project &p, const Id &id, std::int64_t at, const std::string &on
 // «Ключи у выбранного»: по порядку панели — место, обрезка, эффекты сверху вниз
 struct KeyedSetting { std::string name; int count = 0; };
 std::vector<KeyedSetting> keyedSettings(const Clip &c);
+std::vector<KeyedSetting> keyedSettings(const Cue &c);       // тоже по порядку панели: шрифт, обводка, фон, место, эффекты
 std::vector<std::int64_t> keyFrames(const Project &p, const Clip &c);      // где рисовать ромбики: на кадрах, от начала
 std::vector<std::int64_t> keyFrames(const Project &p, const Cue &c);
 // Ромбик тянут: не дальше краёв. Двигаются все ключи этого кадра
@@ -36,7 +37,7 @@ void placeKey(Project &p, const Id &id, const std::string &name, std::int64_t fr
 // Полоска кривой: линии по числам настройки и её ключи. Время — от начала клипа, y — доля от нижнего предела до верхнего
 struct CurveLine { std::vector<std::pair<std::int64_t, double>> points; };
 struct CurveDot { std::int64_t at = 0; int line = 0; double y = .5; };
-struct CurveStrip { std::vector<CurveLine> lines; std::vector<CurveDot> dots; double low = 0, high = 1; };   // у цвета линии нет, ромбики посередине
+struct CurveStrip { std::vector<CurveLine> lines; std::vector<CurveDot> dots; double low = 0, high = 1; };   // у цвета, слов, перспективы и сетки линий нет, ромбики посередине
 // Пока ключ тянут, пределы прежние: range
 CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range = {});
 CurveStrip curveStrip(const Cue &c, const std::string &name, std::optional<std::pair<double, double>> range = {});

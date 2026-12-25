@@ -445,6 +445,27 @@ const char *fxLabel(core::EffectType t, std::size_t i) {
 }
 }  // namespace
 
+QString keyName(const core::Cue &, const std::string &row) {
+    static const std::map<std::string, const char *> own{{"face", "look.font"}, {"color", "color.text"}, {"size", "look.size"}, {"bold", "look.bold"}, {"italic", "look.italic"}, {"column", "look.column"}, {"high", "key.high"}, {"wide", "key.wide"}, {"letters", "look.between"}, {"lines", "key.lines"},
+        {"outline.on", "look.outline"}, {"outline.width", "key.outline.width"}, {"outline.color", "color.outline"}, {"second.on", "look.second"}, {"second.width", "key.second.width"}, {"second.color", "color.second"},
+        {"shadow", "look.shadow"}, {"shadowShift", "key.shadow.shift"}, {"shadowBlur", "key.shadow.blur"}, {"shadowColor", "color.shadow"},
+        {"box", "look.back"}, {"boxOpacity", "key.box.opacity"}, {"boxPad", "key.box.pad"}, {"boxRadius", "key.box.radius"}, {"boxColor", "color.back"},
+        {"glow", "look.glow"}, {"glowPower", "key.glow.power"}, {"glowWidth", "key.glow.width"}, {"glowColor", "color.glow"},
+        {"place", "look.place"}, {"turn", "pro.turn"}, {"opacity", "pro.opacity"}, {"corners", "step.form.corners"}, {"mesh", "step.form.mesh"}, {"bend", "look.bend"}, {"bendPower", "key.bend.power"}, {"bendUpright", "key.bend.upright"},
+        {"blend", "look.blend"}, {"wear", "look.wear"}, {"wearSeed", "key.wear.seed"},
+        {"innerGlow", "look.inner.glow"}, {"innerGlowPower", "key.inner.glow.power"}, {"innerGlowWidth", "key.inner.glow.width"}, {"innerGlowColor", "color.inner.glow"},
+        {"innerShadow", "look.inner.shadow"}, {"innerShadowShift", "key.inner.shadow.shift"}, {"innerShadowBlur", "key.inner.shadow.blur"}, {"innerShadowColor", "color.inner.shadow"},
+        {"bevel", "look.bevel"}, {"bevelSize", "key.bevel.size"}, {"bevelDepth", "key.bevel.depth"}, {"bevelSoft", "key.bevel.soft"}, {"bevelLight", "color.bevel.light"}, {"bevelDark", "color.bevel.dark"},
+        {"volume", "look.volume"}, {"volumeDepth", "key.volume.depth"}, {"volumeColor", "color.volume"}, {"light", "look.light"}};
+    if (const auto i = own.find(row); i != own.end()) return tx(i->second);
+    static const std::map<std::string, const char *> parts{{"on", "key.grad.on"}, {"kind", "grad.kind"}, {"angle", "grad.angle"}, {"scale", "grad.scale"}, {"reversed", "grad.back"}};
+    for (const auto &[head, name] : {std::pair("outline.gradient.", "grad.outline"), {"second.gradient.", "grad.second"}, {"gradient.", "grad.letters"}}) if (row.starts_with(head)) {
+        const auto i = parts.find(row.substr(std::string_view(head).size()));
+        return i == parts.end() ? tx(name) : tx(name) + QStringLiteral(": ") + tx(i->second);          // точки — сам градиент
+    }
+    return QString::fromStdString(row);
+}
+
 // Как называется настройка с ключами: «Размер», «Обрезка: слева», «Размытие: Сила»
 QString keyName(const core::Clip &c, const std::string &row) {
     static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
@@ -524,10 +545,14 @@ private:
 void ProTab::buildKeys() {
     std::vector<std::pair<QString, int>> seen;
     std::vector<std::string> names;
-    const auto c = m_clips.size() == 1 ? m_project.get<core::Clip>(m_clips.front()) : nullptr;
-    if (c) for (const core::KeyedSetting &k : core::keyedSettings(*c)) { seen.push_back({keyName(*c, k.name), k.count}); names.push_back(k.name); }
-    if (seen == m_seenKeys) return;
+    core::Id owner;
+    const auto read = [&](const auto &c) { owner = c.id; for (const core::KeyedSetting &k : core::keyedSettings(c)) { seen.push_back({keyName(c, k.name), k.count}); names.push_back(k.name); } };
+    if (m_clips.size() == 1) { if (const auto c = m_project.get<core::Clip>(m_clips.front())) read(*c); }
+    else if (m_clips.empty() && m_picked.size() == 1) { if (const auto c = m_project.get<core::Cue>(*m_picked.begin())) read(*c); }
+    if (seen == m_seenKeys && owner == m_keysOf) return curveChanged();
     m_seenKeys = seen;
+    m_keysOf = owner;
+    m_keyNames = names;
     m_keyRows.clear();
     auto *l = static_cast<QVBoxLayout *>(m_keys->layout());
     board::clear(l);
@@ -537,14 +562,19 @@ void ProTab::buildKeys() {
     title->setFixedHeight(24);
     l->addWidget(title);
     for (std::size_t i = 0; i < seen.size(); ++i) {
-        auto *row = new FrameRow(QStringLiteral("key"), seen[i].first, c->id, QString::number(seen[i].second));
-        connect(row, &QAbstractButton::clicked, this, [this, id = c->id, name = names[i]] { if (onCurve) onCurve(id, name); });
+        auto *row = new FrameRow(QStringLiteral("key"), seen[i].first, owner, QString::number(seen[i].second));
+        connect(row, &QAbstractButton::clicked, this, [this, id = owner, name = names[i]] { if (onCurve) onCurve(id, name); });
         auto *h = new QHBoxLayout;
         h->setContentsMargins(-4, 0, -4, 0);
         h->addWidget(row);
         l->addLayout(h);
         m_keyRows << row;
     }
+    curveChanged();
+}
+void ProTab::curveChanged() {
+    const std::string open = curveOf && m_keysOf ? curveOf(m_keysOf) : std::string();
+    for (int i = 0; i < m_keyRows.size(); ++i) m_keyRows[i]->setPicked(!open.empty() && m_keyNames[std::size_t(i)] == open);
 }
 
 void ProTab::changeFx(const char *title, const std::function<void(core::Clip &)> &f) {

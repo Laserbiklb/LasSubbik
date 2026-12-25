@@ -42,6 +42,8 @@ void MainWindow::makePro() {
     m_pro->onPace = [this](const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) { changePace(clips, f, drop, merge); };
     m_pro->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_pro->onCurve = [this](const core::Id &clip, const std::string &row) { m_timeline->openCurve(clip, row); };
+    m_pro->curveOf = [this](const core::Id &id) { return m_timeline->curveOf(id); };
+    m_timeline->onCurve = [this] { m_pro->curveChanged(); };
     m_pro->record = [this] { return m_autokey; };
     m_pro->onPickColor = [this](const core::Id &clip, int effect) { m_take = Take{clip, effect}; m_hint->setHint(tx("vfx.take.hint")); };
     m_pro->onCube = [this](std::function<void(const core::Media &)> done) { askCube(std::move(done)); };

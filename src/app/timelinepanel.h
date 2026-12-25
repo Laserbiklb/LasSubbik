@@ -158,7 +158,9 @@ public:
     struct KeySpot { core::Id clip; std::int64_t at = 0; };    // at — от начала клипа
     const KeySpot &key() const { return m_key; }       // выбранный ромбик
     core::Id join() const { return m_join; }           // выбранный переход: его левый клип
-    void openCurve(const core::Id &clip, const std::string &row);      // полоска кривой; второй раз — закрыть
+    void openCurve(const core::Id &clip, const std::string &row);      // полоска кривой клипа или реплики; второй раз — закрыть
+    std::string curveOf(const core::Id &clip) const { return m_curve.clip == clip ? m_curve.row : std::string(); }
+    std::function<void()> onCurve;             // полоску открыли или закрыли
     void closeCurve();
     void joinMenu(const core::Id &left, const QPoint &at);
     QList<MenuItem> keyMenu(const QPointF &p);
@@ -350,8 +352,9 @@ private:
     std::vector<engine::TimelineScene::Join> m_joins;
     Seam m_seam;                               // стык под мышью
     bool m_plusHot = false;
-    struct { core::Id clip; std::string row; } m_curve;        // чья полоска открыта
+    struct { core::Id clip; std::string row; } m_curve;        // чья полоска открыта: клип или реплика
     int m_curveRow = -1, m_line = 0;           // под какой дорожкой; какую из линий тянут
+    bool m_lined = false;                      // у настройки есть линия: ключ тянут и по значению
     std::optional<std::pair<double, double>> m_range;          // пока тянут, пределы полоски прежние
     std::unique_ptr<core::Project> m_livePiece;                // пока тянут ключ или край перехода
     QPointer<CurveWindow> m_curveWindow;

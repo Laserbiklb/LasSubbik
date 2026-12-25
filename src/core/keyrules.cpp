@@ -26,6 +26,12 @@ Blend blendFor(const Clip &, const std::string &n) { return blendOf(n); }
 Blend blendFor(const Cue &, const std::string &n) { return cueBlend(n); }
 Limits limitsOf(const Clip &c, const std::string &n) { return clipLimits(c, n); }
 Limits limitsOf(const Cue &, const std::string &n) { return cueLimits(n); }
+void fit(const Clip &c, const std::string &n, Value &v) { const Limits l = limitsOf(c, n); for (double &x : v.n) x = std::clamp(x, l.min, l.max); }
+void fit(const Cue &c, const std::string &n, Value &v) {
+    const Limits l = limitsOf(c, n);
+    for (double &x : v.n) x = std::clamp(x, l.min, l.max);
+    if (n == "place") { CueStyle s; setCueValue(s, n, v); v = cueValue(s, n); }        // у «вбок» и «от края» пределы разные
+}
 bool can(const Clip &c, const std::string &n) { return canKey(c, n); }
 bool can(const Cue &, const std::string &n) { return canKeyCue(n); }
 std::int64_t lastKey(const Grid &g, const Clip &c) { return std::max(c.start, g.snap(c.start + c.length) - g.time(1)); }
@@ -122,6 +128,18 @@ std::vector<KeyedSetting> keyedSettings(const Clip &c) {
     return r;
 }
 
+std::vector<KeyedSetting> keyedSettings(const Cue &c) {
+    static const std::vector<std::string> order = [] {
+        std::vector<std::string> r;
+        CueStyle s;
+        eachLeaf(s, [&](const CueLeaf &l) { if (l.name == "turn") r.push_back("place"); if (l.name != "place") r.push_back(l.name); });       // «Место» — первым в своём разделе
+        return r;
+    }();
+    std::vector<KeyedSetting> r;
+    if (!c.keys.empty()) for (const std::string &n : order) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())});
+    return r;
+}
+
 void shiftKeys(Project &p, const Id &id, std::int64_t from, std::int64_t to) { with(p, id, [&](auto &c) { moveKeys(c.keys, from, keyPlace(p, c, to), half(p)); return true; }); }
 
 void placeKey(Project &p, const Id &id, const std::string &name, std::int64_t from, std::int64_t to, const Value &v) {
@@ -134,8 +152,7 @@ void placeKey(Project &p, const Id &id, const std::string &name, std::int64_t fr
         row.keys.erase(row.keys.begin() + i);
         k.at = keyPlace(p, c, to);
         k.value = v;
-        const Limits l = limitsOf(c, name);
-        for (double &x : k.value.n) x = std::clamp(x, l.min, l.max);
+        fit(c, name, k.value);
         if (const int j = keyAt(row, k.at, half(p)); j >= 0) row.keys.erase(row.keys.begin() + j);
         row.keys.insert(std::upper_bound(row.keys.begin(), row.keys.end(), k.at, [](std::int64_t t, const AnimKey &x) { return t < x.at; }), k);
         c.keys.set(name, std::move(row));
@@ -149,7 +166,8 @@ CurveStrip strip_(const Keys &all, const Limits &limits, const std::string &name
     const Row *row = all.find(name);
     if (!row || row->keys.empty()) return r;
     const auto &keys = row->keys;
-    const std::size_t count = row->blend == Blend::Number ? keys.front().value.n.size() : 0;
+    std::size_t count = row->blend == Blend::Number ? keys.front().value.n.size() : 0;
+    if (count > 2) count = 0;                      // перспектива и сетка: десятки чисел
     if (!count) { for (const AnimKey &k : keys) r.dots.push_back({k.at, 0, .5}); return r; }
     r.lines.resize(count);
     const auto put = [&](std::int64_t at, const Value &v) { for (std::size_t n = 0; n < count && n < v.n.size(); ++n) r.lines[n].points.push_back({at, v.n[n]}); };

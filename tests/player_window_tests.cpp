@@ -3425,6 +3425,64 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             a.control<Button>("Углы")->click();
             CHECK(w.forming() == Forming::None);
             a.openSection("place", false);
+            // «Ключи у выбранного» и полоска кривой под репликой
+            {
+                TimelinePanel &t = *w.timeline();
+                auto *lanes = t.view();
+                const auto scene = [&] { return std::get<engine::TimelineScene>(lanes->scene()); };
+                const auto cue = [&] { return *now().get<core::Cue>(one); };
+                const auto keysFrom = doc.state().pos;
+                const std::int64_t first = cue().start, last = cue().end;
+                const std::int64_t mid = core::Grid(now()).snap(first + (last - first) / 2);
+                { core::Project q = now(); for (const char *n : {"outline.width", "place", "color"}) CHECK(core::toggleKey(q, one, n, first) && core::toggleKey(q, one, n, mid)); w.workspace().edit(q, "Ключи"); }
+                QTest::qWait(30);
+                QStringList names;
+                for (FrameRow *r : w.pro().keyRows()) names << r->text();
+                CHECK(names == QStringList({"Цвет текста", "Толщина обводки", "Место"}));
+                const auto row = [&](const char *n) { for (FrameRow *r : w.pro().keyRows()) if (r->text() == n) return r; return static_cast<FrameRow *>(nullptr); };
+                if (names.size() == 3) {
+                    row("Толщина обводки")->click();
+                    QTest::qWait(60);
+                    const int under = scene().curve.row;
+                    CHECK(under >= 0 && scene().curve.lines.size() == 1 && scene().curve.dots.size() == 2 && t.lanes()[std::size_t(qMax(0, under))].below == core::kCurveHeight && row("Толщина обводки")->picked());
+                    saveWhole(w, "профи_кривая_реплики");
+                    const auto dot = [&](std::size_t i) { const auto c = scene().curve; const auto &l = t.lanes()[std::size_t(under)]; return QPoint(int(std::lround(t.shown().x(c.dots[i].at))), int(std::lround(24 + l.y + l.h + c.pad + (1 - c.dots[i].y) * (c.height - 2 * c.pad)))); };
+                    const auto pull = [&](QPoint from_, QPoint to, Qt::KeyboardModifiers m) {
+                        QTest::mousePress(lanes, Qt::LeftButton, m, from_);
+                        for (const QPoint q : {(from_ + to) / 2, to}) { QMouseEvent e(QEvent::MouseMove, QPointF(q), lanes->mapToGlobal(QPointF(q)), Qt::NoButton, Qt::LeftButton, m); QApplication::sendEvent(lanes, &e); }
+                        QTest::mouseRelease(lanes, Qt::LeftButton, m, to);
+                        QTest::qWait(40);
+                    };
+                    const auto width = [&](std::size_t i) { return cue().keys.find("outline.width")->keys[i]; };
+                    if (under >= 0) {
+                        const double thick = width(1).value.n[0];
+                        pull(dot(1), dot(1) + QPoint(2, -10), Qt::ShiftModifier);      // Shift — только значение
+                        CHECK(width(1).value.n[0] > thick && width(1).at == mid - first && title() == "Ключ: Толщина обводки" && doc.state().pos == keysFrom + 2);
+                        const double kept = width(1).value.n[0];
+                        pull(dot(1), dot(1) + QPoint(30, 2), Qt::ShiftModifier);       // и только время
+                        CHECK(width(1).value.n[0] == kept && width(1).at > mid - first && cue().keys.find("place")->keys[1].at == mid - first);
+                        row("Место")->click();
+                        QTest::qWait(40);
+                        CHECK(scene().curve.lines.size() == 2 && scene().curve.dots.size() == 4 && row("Место")->picked() && !row("Толщина обводки")->picked());
+                        row("Цвет текста")->click();
+                        QTest::qWait(40);
+                        CHECK(scene().curve.lines.empty() && scene().curve.dots.size() == 2);
+                        const auto tint = cue().keys.find("color")->keys[1];
+                        pull(dot(1), dot(1) + QPoint(25, -12), {});    // линии нет: цвет цел, меняется время
+                        CHECK(cue().keys.find("color")->keys[1].value == tint.value && cue().keys.find("color")->keys[1].at > tint.at && title() == "Ключ: Цвет текста");
+                        // Ключей не стало — нет и полоски
+                        { core::Project q = now(); for (const std::int64_t when : core::keyFrames(q, cue())) core::dropKeysAt(q, one, when, "color"); w.workspace().edit(q, "Ключи"); }
+                        QTest::qWait(40);
+                        CHECK(scene().curve.row < 0 && w.pro().keyRows().size() == 2);
+                        row("Место")->click();
+                        t.closeCurve();
+                        CHECK(!row("Место")->picked() && scene().curve.row < 0);
+                    }
+                }
+                while (doc.state().pos > keysFrom) w.commands().trigger("undo");
+                CHECK(cue().keys.empty() && w.pro().keyRows().isEmpty());
+                t.setPicked({one});
+            }
             // Щелчок по видео рядом с надписью отдаёт страницу видео или пустоте, назад — снова реплика
             w.timeline()->setPicked({});
             QTest::qWait(30);

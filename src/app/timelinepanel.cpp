@@ -441,11 +441,13 @@ int TimelinePanel::room() const { return qMax(0, m_view->height() - kRuler); }
 void TimelinePanel::settle() {
     const core::Rows &rows = m_live.rows ? *m_live.rows : *m_rows;             // пока тянут высоту — уже по ней
     m_curveRow = -1;
-    const auto c = m_curve.clip ? m_project.get<core::Clip>(m_curve.clip) : nullptr;
-    if (c) for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == c->track) m_curveRow = i;
+    QString name;
+    const auto find = [&](const auto &c) { name = keyName(*c, m_curve.row); for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == c->track) m_curveRow = i; };
+    if (const auto clip = m_curve.clip ? m_project.get<core::Clip>(m_curve.clip) : nullptr) find(clip);
+    else if (const auto cue = m_curve.clip ? m_project.get<core::Cue>(m_curve.clip) : nullptr) find(cue);
     m_lanes = core::lanes(rows, room() - (m_curveRow >= 0 ? core::kCurveHeight : 0));
     core::openCurve(m_lanes, m_curveRow);
-    m_heads->setCurve(m_curveRow, m_curveRow >= 0 ? keyName(*c, m_curve.row) : QString());
+    m_heads->setCurve(m_curveRow, m_curveRow >= 0 ? name : QString());
     m_scroll = qBound(0, m_scroll, qMax(0, core::lanesHeight(m_lanes) - room()));
 }
 
