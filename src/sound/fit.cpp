@@ -9,7 +9,7 @@ namespace {
 constexpr int kPart = kRate / 10;
 
 // Весь отрезок кусками по 0,1 с. Ложь — остановлено
-template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress) {
+template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress, const std::function<void(Doing)> &doing = {}) {
     const NoDust clean;
     std::stop_callback leave(stop, [&] { m.plugs().cancel(); });
     std::vector<float> s(std::size_t(kPart) * 2);
@@ -18,7 +18,9 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
         const int n = int(std::min<std::int64_t>(b - at, kPart));
         if ((at - a) % (kRate * 5) == 0) {
             m.prepare(at, at + kRate * 10);
-            if (!m.plugs().wait(stop)) return false;
+            bool slow = false;
+            if (!m.plugs().wait(stop, [&] { slow = true; if (doing) doing(Doing::Plugin); })) return false;
+            if (slow && doing) doing(Doing::Mix);
             m.plugs().settle();
         }
         m.plugs().at(at * kSample);
@@ -35,7 +37,8 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
 Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std::function<void(const float *, int)> &use, std::stop_token stop, const Progress &progress, const Stores &have) {
     using How = Mixed::How;
     if (have.speech)
-        if (const auto w = have.speech->finish(p, stop); w != SpeechStore::Waited::Done) return {w == SpeechStore::Waited::Stopped ? How::Stopped : How::NoSpeech};
+        if (const auto w = have.speech->finish(p, stop, [&, told = false](double v) mutable { if (have.doing && !told && v < 1) { told = true; have.doing(Doing::Speech); } }); w != SpeechStore::Waited::Done) return {w == SpeechStore::Waited::Stopped ? How::Stopped : How::NoSpeech};
+    if (have.doing) have.doing(Doing::Mix);
     Mixer m(true, std::make_shared<Plugs>(true));
     m.edits = have.edits;
     m.speech = have.speech;
@@ -45,8 +48,8 @@ Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std:
     const auto take = [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); };
     // Запас 10 с до начала: компрессор и хвосты звучат как в целом ролике
     if (const std::int64_t early = std::max<std::int64_t>(0, a - kRate * 10); early < a)
-        if (!walk(m, early, a, stop, take, [](std::int64_t, const float *, int) {}, {})) return broken();
-    if (!walk(m, a, b, stop, take, [&](std::int64_t, const float *s, int n) { use(s, n); }, progress)) return broken();
+        if (!walk(m, early, a, stop, take, [](std::int64_t, const float *, int) {}, {}, have.doing)) return broken();
+    if (!walk(m, a, b, stop, take, [&](std::int64_t, const float *s, int n) { use(s, n); }, progress, have.doing)) return broken();
     return {How::Done, m.plugs().missing(), {}};
 }
 

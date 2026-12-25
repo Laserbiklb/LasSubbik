@@ -1,4 +1,5 @@
 // Окно программы: «Рендер» — открыть окно, проверить имя, папку и место, запомнить настройки, запустить.
+#include "app.h"
 #include "baker.h"
 #include "download.h"
 #include "files.h"
@@ -6,6 +7,7 @@
 #include "mainwindow.h"
 #include "report.h"
 #include "storage.h"
+#include "offwindow.h"
 #include "take.h"
 #include <QApplication>
 #include <QDir>
@@ -81,11 +83,18 @@ struct MainWindow::RenderFiles {
     }
 };
 
+struct MainWindow::RenderRun {
+    RenderOrder order;
+    render::TakeJob job;
+    std::shared_ptr<std::atomic<bool>> off;        // «Выключить компьютер в конце»: меняется и по ходу
+    std::shared_ptr<void> hold;                    // прежняя папка данных проекта
+};
+
 void MainWindow::makeRender() {
     m_renderFiles = std::make_shared<RenderFiles>();
     connect(m_render, &QAbstractButton::clicked, this, [this] { m_commands.trigger(QStringLiteral("render")); });
     connect(m_tasks, &Tasks::changed, this, [this] { showRender(); });
-    connect(m_tasks, &Tasks::ticked, this, [this] { m_renderPlayed = m_renderPlayed || m_player->playing(); });
+    connect(m_tasks, &Tasks::ticked, this, [this] { m_renderPlayed = m_renderPlayed || m_player->playing(); renderTick(); });
     connect(m_workspace, &Workspace::changed, this, [this] {
         std::vector<fs::path> l;
         m_workspace->whole().each<core::Media>([&](const core::Media &m) { if (!m.path.empty()) l.push_back(core::realPath(m.path)); });
@@ -141,7 +150,7 @@ QString MainWindow::renderBlocked() const {
 }
 
 void MainWindow::showRender() {
-    const QString why = renderBlocked();
+    const QString why = renderTask() ? QString() : renderBlocked();      // идёт рендер — кнопка открывает его ход
     m_render->setEnabled(why.isEmpty());
     m_render->setToolTip(why);
     Tooltips::setKey(m_render, why.isEmpty() ? m_commands.key(QStringLiteral("render")) : QString());
@@ -150,7 +159,7 @@ void MainWindow::showRender() {
 void MainWindow::openRender() {
     if (m_renderWindow) return m_renderWindow->raise();
     if (m_voice->refuse()) return;
-    for (const core::Task *t : m_tasks->list().ordered()) if (t->group == core::TaskGroup::Render) return m_tasks->openWindow(t->id);
+    if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
     m_player->pause();
     const core::Project &p = m_workspace->whole();
@@ -264,7 +273,11 @@ void MainWindow::startRender(const RenderOrder &o) {
     m_renderPlace = {{"id", QString::fromStdString(m_workspace->session().id().text())}, {"name", o.name}};
     if (o.setup.clear) m_renderPlace["clear"] = toQt(core::renderJson(o.setup));
 
-    auto job = std::make_shared<render::TakeJob>();
+    auto run = std::make_shared<RenderRun>();
+    run->order = o;
+    run->off = std::make_shared<std::atomic<bool>>(o.off);
+    run->hold = m_workspace->session().holdData();
+    render::TakeJob *job = &run->job;
     job->project = m_workspace->whole();
     job->setup = o.setup;
     job->span = o.span;
@@ -272,43 +285,77 @@ void MainWindow::startRender(const RenderOrder &o) {
     job->replace = o.replace;
     job->temp = renderTemp();
     job->indexes = &m_player->stage().indexes();
-    job->have = {m_player->edits(), m_player->speech()};
-    const std::optional<LUID> card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt;
-    job->device = [card](Microsoft::WRL::ComPtr<ID3D11Device> &d, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &c) { return card && player::quietDevice(*card, d, c); };
+    job->have.edits = m_player->edits();
+    job->have.speech = m_player->speech();
     job->wait = [stage = &m_player->stage()] { return stage->painting(); };
     job->used = [files = m_renderFiles](const fs::path &p) { return files->has(p); };
+    runRender(run);
+}
+
+int MainWindow::renderTask() const {
+    for (const core::Task *t : m_tasks->list().ordered()) if (t->group == core::TaskGroup::Render) return t->id;
+    return 0;
+}
+
+void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
+    m_offTimer.stop();                         // новый рендер — прежнее «выключить» уже не к месту
+    if (m_offWindow) m_offWindow->close();
+    const std::optional<LUID> card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt;
+    run->job.device = [card](Microsoft::WRL::ComPtr<ID3D11Device> &d, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &c) { return card && player::quietDevice(*card, d, c); };
     auto out = std::make_shared<render::TakeResult>();
     m_renderPlayed = false;
+    const RenderOrder &o = run->order;
 
     TaskSpec s;
     s.group = core::TaskGroup::Render;
     s.kind = "render";
     s.project = true;
-    s.text = {tx("top.render"), tx("render.note"), tx("render.stop"), tx("render.stop.text"), tx("render.busy"), tx("render.busy.text"), {}};
-    s.work = [job, out, held = m_player->stage().baker() ? m_player->stage().baker()->held() : nullptr](TaskControl &c) {
+    s.text = {tx("top.render"), tx("render.note"), tx("render.stop"), tx("render.stop.text"), tx("render.busy"), tx("render.busy.text"), QFileInfo(o.file).fileName()};
+    s.askAfter = 60000;
+    s.check = tx("render.off");
+    s.checked = run->off;
+    s.work = [run, out, with = renderWith, held = m_player->stage().baker() ? m_player->stage().baker()->held() : nullptr](TaskControl &c) {
         // Кэш собранных кадров на это время уступает видеокарту
         struct Hold {
             std::shared_ptr<std::atomic<int>> n;
             explicit Hold(std::shared_ptr<std::atomic<int>> x) : n(std::move(x)) { if (n) ++*n; }
             ~Hold() { if (n) --*n; }
         } hold(held);
-        job->progress = [&c](const render::TakeNow &n) {
-            c.doing(n.step == render::TakeStep::Sound ? tx("render.do.sound") : n.step == render::TakeStep::Film ? tx("render.do.film").arg(n.done).arg(n.all) : tx("render.do.finish"));
+        render::TakeJob job = run->job;
+        job.progress = [&c](const render::TakeNow &n) {
+            const char *sound = n.sound == sound::Doing::Plugin ? "render.do.plugin" : n.sound == sound::Doing::Speech ? "render.do.speech" : "render.do.sound";
+            c.doing(n.step == render::TakeStep::Sound ? tx(sound) : n.step == render::TakeStep::Film ? tx("render.do.film").arg(n.done).arg(n.all) : tx("render.do.finish"));
             c.part(n.step == render::TakeStep::Sound ? -1 : n.percent / 100.);
         };
-        *out = render::takeAll(*job, c.stop());
-        job->progress = {};
+        *out = with ? with(job, c.stop()) : render::takeAll(job, c.stop());
     };
-    s.done = [this, o, out, sound = job->project](bool stopped) { renderDone(o, *out, stopped, render::soundsIn(sound)); };
+    s.done = [this, run, out](bool stopped) { renderDone(run, *out, stopped); };
     core::note("render.start", {{"codec", int(o.setup.codec)}, {"cpu", int(o.setup.cpu)}, {"w", o.frame.w}, {"h", o.frame.h}, {"frames", o.clock.frames}});
+    ShutdownBlockReasonCreate(HWND(winId()), tx("render.block").toStdWString().c_str());
     m_tasks->start(std::move(s));
+    renderTick();
 }
 
-void MainWindow::renderDone(const RenderOrder &o, const render::TakeResult &r, bool stopped, bool sound) {
+// Ход — в кнопке, на значке в панели задач и у сторожа
+void MainWindow::renderTick() {
+    const int id = renderTask();
+    const double part = id ? m_tasks->part(id) : -1;
+    const QString text = id ? tx("task.percent").arg(core::percent(qMax(0., part))) : tx("top.render");
+    m_render->setPart(id ? qMax(0., part) : -1);
+    if (m_render->text() != text) { m_render->setText(text); arrange(); }
+    if (GuardBlock *b = guardBlock()) b->render = id ? core::percent(qMax(0., part)) : -1;
+    if (id) m_taskbar.set(m_tasks->question() ? Taskbar::Waits : part < 0 ? Taskbar::Unknown : Taskbar::Going, qMax(0., part));
+    else if (m_taskbar.state() != Taskbar::Failed) m_taskbar.set(Taskbar::None);
+}
+
+void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeResult &r, bool stopped) {
     using T = render::TakeFail;
+    const RenderOrder &o = run->order;
+    ShutdownBlockReasonDestroy(HWND(winId()));
+    renderTick();
     core::note("render.end", {{"fail", int(r.fail)}, {"ms", std::int64_t(r.seconds * 1000)}, {"direct", int(r.film.direct)}, {"ease", r.film.ease}, {"restarts", r.restarts}, {"cpu", int(r.cpuInstead)}});
     if (r.fail == T::Stopped || (stopped && r.fail != T::None)) return tell(core::MessageKind::Info, tx("render.stopped"), {}, {}, false, false, 0);
-    const QString file = qs(r.file.empty() ? fp(o.file) : r.file), name = QFileInfo(file).fileName();
+    const QString file = qs(r.file.empty() ? fp(o.file) : r.file);
     if (r.fail != T::None) {
         const QString disk = diskName(rootOf(fp(o.file)));
         QString why;
@@ -324,20 +371,23 @@ void MainWindow::renderDone(const RenderOrder &o, const render::TakeResult &r, b
         case T::Name: why = tx("render.bad.name").arg(QDir::toNativeSeparators(file)); break;
         default: why = tx("render.bad.disk").arg(disk); break;
         }
-        return tell(core::MessageKind::Error, tx("render.failed").arg(QFileInfo(o.file).fileName()), why, {}, true, false, std::int64_t(r.seconds * 1000));
+        static const char *const names[] = {"None", "Stopped", "Plugin", "Speech", "Device", "Encoder", "Disk", "Full", "TooBig", "Source", "Stuck", "Name"};
+        QStringList details{tx("error.kind").arg(QLatin1String(names[int(r.fail)]))};
+        if (!r.film.encoder.empty()) details << QString::fromStdString(r.film.encoder);
+        if (!r.film.detail.empty()) details << QString::fromStdString(r.film.detail);
+        return renderFailed(run, why, details.join(u'\n'));
     }
     const quint64 bytes = quint64(QFileInfo(file).size());
     // Следующая прикидка точнее: сколько вышло на самом деле
     core::RenderLessons l = core::RenderLessons::read(fromQt(m_settings.value(QStringLiteral("renderLessons")).toObject()));
-    core::RenderJob done{o.setup, o.frame, o.clock, sound};
+    core::RenderJob done{o.setup, o.frame, o.clock, r.sounded};
     if (r.cpuInstead) done.setup.cpu = true;
     core::renderLearnSize(l, done, double(bytes));
     if (!m_renderPlayed) core::renderLearnSpeed(l, done, r.filmed);
     m_settings.set(QStringLiteral("renderLessons"), toQt(l.json()));
 
     const qint64 s = qMax<qint64>(1, qRound64(r.seconds));
-    QStringList text{tx("render.done.text").arg(QStringLiteral("%1×%2").arg(o.frame.w).arg(o.frame.h), renderFps(o.clock.num, o.clock.den), sizeText(bytes, 2),
-                                                s < 60 ? tx("render.took.s").arg(s) : s < 3600 ? tx("render.took.m").arg(s / 60).arg(s % 60) : tx("render.took.h").arg(s / 3600).arg(s / 60 % 60))};
+    QStringList text{QFileInfo(file).fileName(), tx("render.done.text").arg(sizeText(bytes, 2), s < 60 ? tx("render.took.s").arg(s) : s < 3600 ? tx("render.took.m").arg(s / 60).arg(s % 60) : tx("render.took.h").arg(s / 3600).arg(s / 60 % 60))};
     if (r.renamed != render::Renamed::No) text << tx(r.renamed == render::Renamed::Busy ? "render.name.busy" : r.renamed == render::Renamed::Used ? "render.name.used" : "render.name.there").arg(QFileInfo(o.file).fileName());
     if (r.cpuInstead) text << tx("render.cpu.instead");
     if (r.noCover) text << tx("render.no.cover");
@@ -349,6 +399,70 @@ void MainWindow::renderDone(const RenderOrder &o, const render::TakeResult &r, b
         const double goal = core::renderLoudness(o.setup.norm);
         if (*r.sound.lufs < goal - 1) text << tx(r.sound.gain >= 19.99 ? "render.quiet" : "render.less.loud").arg(level(*r.sound.lufs)).arg(level(goal).section(u',', 0, 0));
     }
-    tell(core::MessageKind::Done, tx("render.done").arg(name), text.join(u'\n'),
-         {{tx("render.open"), [this, file] { openFile(file); }, {}}, {tx("render.show"), [this, file] { showFile(file); }, {}}}, true, false, std::int64_t(r.seconds * 1000));
+    m_messages->show(core::MessageKind::Done, tx("render.done"), text.join(u'\n'),
+                     {{tx("render.open"), [this, file] { openFile(file); }, {}}, {tx("render.show"), [this, file] { showFile(file); }, {}}}, true, true);
+    notify(tx("render.done"), text.mid(0, 2).join(u'\n'), false, false, std::int64_t(r.seconds * 1000));
+    if (*run->off) turnOffSoon();
+}
+
+// Снимок хранится, пока окно открыто: «Повторить» рендерит то же самое
+void MainWindow::renderFailed(std::shared_ptr<RenderRun> run, const QString &why, const QString &details) {
+    m_taskbar.set(Taskbar::Failed);
+    const QString title = tx("render.failed").arg(QFileInfo(run->order.file).fileName());
+    notify(title, why, true, false, 0);
+    // Открыт другой вопрос — это окно подождёт его
+    auto show = std::make_shared<std::function<void()>>();
+    *show = [this, run, title, why, details, weak = std::weak_ptr(show)] {
+        if (QApplication::activeModalWidget()) { QTimer::singleShot(300, this, [again = weak.lock()] { (*again)(); }); return; }
+        const auto off = [this] { if (!renderTask()) m_taskbar.set(Taskbar::None); };
+        auto *q = new Question(this, title, why, {{tx("window.close"), [off](bool) { off(); }}, {tx("retry"), [this, run, off](bool) { off(); retryRender(run); }}}, {}, {details, {tx("report.offer"), [this](bool) { openReport(); }}});
+        q->onCancel = off;
+        m_renderQuestion = q;
+        q->ask();
+    };
+    (*show)();
+}
+
+void MainWindow::retryRender(std::shared_ptr<RenderRun> run) {
+    const RenderOrder &o = run->order;
+    auto got = std::make_shared<Checked>();
+    const double seconds = double(o.clock.frames) * double(o.clock.den) / double(o.clock.num);
+    report::background(this, [got, file = fp(o.file), bytes = o.bytes, seconds, temp = renderTemp()] { *got = check(file, {}, bytes, seconds, temp); }, [this, run, got] {
+        if (renderTask() || !m_editing) return;
+        if (!got->folder) return renderFailed(run, tx("render.no.folder.now"), {});
+        if (!got->writes) return renderFailed(run, tx("render.no.write.now"), {});
+        if (!got->less.empty()) {
+            const Checked::Space &s = got->less.front();
+            return renderFailed(run, tx("render.space").arg(diskName(s.root)) + QStringLiteral(". ") + tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), {});
+        }
+        runRender(run);
+    });
+}
+
+// ---------------------------------------------------------------- выключение компьютера
+
+void MainWindow::turnOffSoon() {
+    // Идёт задача, запущенная рукой, или запись — сначала пусть закончатся
+    const auto busy = [this] { return !renderBlocked().isEmpty() || m_voice->active() || m_workspace->session().saving(); };
+    const auto ask = [this] {
+        m_offTimer.stop();
+        m_offWindow = new OffWindow(tx("render.done"), offSeconds);
+        m_offWindow->setAttribute(Qt::WA_DeleteOnClose);
+        m_offWindow->onTime = [this] { turnOff(); };
+        m_offWindow->ask();
+    };
+    if (!busy()) return ask();
+    m_offTimer.disconnect();
+    connect(&m_offTimer, &QTimer::timeout, this, [busy, ask] { if (!busy()) ask(); });
+    m_offTimer.start(500);
+    m_messages->show(core::MessageKind::Info, tx("off.later"), {}, {{tx("off.stay"), [this] { m_offTimer.stop(); }, [this] { return m_offTimer.isActive(); }}}, true);
+}
+
+void MainWindow::turnOff() {
+    // Несохранённое — в файл восстановления; не записалось — компьютер остаётся включённым
+    if (m_workspace->hasProject() && !m_workspace->session().drain(5000)) return tell(core::MessageKind::Error, tx("off.failed"), tx("off.unsaved"), {}, true, false, 0);
+    savePlaces();
+    m_settings.save();
+    core::note("render.off", {});
+    if (!powerOff || !powerOff()) tell(core::MessageKind::Error, tx("off.failed"), tx("off.refused"), {}, true, false, 0);
 }

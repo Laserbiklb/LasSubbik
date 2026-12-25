@@ -32,6 +32,7 @@ struct RenderOrder {
     QString preset, name, folder, file;            // name — без «_отрезок»; file — полный путь
     double bytes = 0;                              // прикидка размера
     bool replace = false;                          // прежний файл разрешили заменить
+    bool off = false;                              // выключить компьютер в конце
 };
 
 class RenderWindow : public Dialog {

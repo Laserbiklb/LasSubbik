@@ -15,6 +15,7 @@ struct Message {
     std::u32string title, text;
     std::vector<int> actions;  // номера кнопок, что они делают — знает окно
     bool sticky = false;       // «пока не закроют»
+    bool card = false;         // крупная карточка: «Видео готово»
     int count = 1;             // «×2»
     std::int64_t when = 0;     // мс, часы компьютера — для колокольчика
     bool read = false;

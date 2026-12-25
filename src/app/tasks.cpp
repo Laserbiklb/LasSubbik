@@ -118,7 +118,7 @@ void Tasks::stopAll() {
 void Tasks::askStop(int id) {
     const auto at = m_runs.find(id);
     if (at == m_runs.end() || at->second.stopping) return;
-    if (m_list.find(id)->waiting) return stop(id);
+    if (m_list.find(id)->waiting || now() - at->second.since < at->second.spec.askAfter) return stop(id);
     if (m_question) m_question->close();
     const TaskText &t = at->second.spec.text;
     const QString p = percentOf(part(id));
@@ -205,6 +205,7 @@ QString Tasks::name(int id) const { const auto r = m_runs.find(id); return r == 
 QString Tasks::windowTitle(int id) const { const auto r = m_runs.find(id); return r == m_runs.end() || r->second.spec.text.window.isEmpty() ? name(id) : r->second.spec.text.window; }
 QString Tasks::doing(int id) const { const auto r = m_runs.find(id); return r == m_runs.end() ? QString() : r->second.doing; }
 QString Tasks::note(int id) const { const auto r = m_runs.find(id); return r == m_runs.end() ? QString() : r->second.spec.text.note; }
+const TaskSpec *Tasks::spec(int id) const { const auto r = m_runs.find(id); return r == m_runs.end() ? nullptr : &r->second.spec; }
 double Tasks::part(int id) const { const auto *t = m_list.find(id); return t ? t->part : -1; }
 bool Tasks::waiting(int id) const { const auto *t = m_list.find(id); return t && t->waiting; }
 bool Tasks::stopping(int id) const { const auto r = m_runs.find(id); return r != m_runs.end() && r->second.stopping; }
@@ -250,6 +251,11 @@ TaskWindow::TaskWindow(QWidget *owner, Tasks &tasks, int id) : Dialog(owner, tas
     m_stop->setFill(QColor(0x3d, 0x3d, 0x3d));
     m_stop->setPadding(11, 11);
     connect(m_stop, &QAbstractButton::clicked, this, [this] { m_tasks.askStop(m_id); });
+    if (const TaskSpec *s = tasks.spec(id); s && !s->check.isEmpty()) {
+        m_check = new CheckBox(s->check, this);
+        m_check->setChecked(*s->checked);
+        connect(m_check, &QAbstractButton::clicked, this, [on = s->checked](bool v) { *on = v; });
+    }
     refresh();
     arrange();
 }
@@ -268,6 +274,10 @@ void TaskWindow::arrange() {
         const int h = m_note->heightForWidth(w);
         m_note->setGeometry(x, y + 12, w, h);
         y += 12 + h;
+    }
+    if (m_check) {
+        m_check->setGeometry(x, y + 10, m_check->sizeHint().width(), 26);
+        y += 36;
     }
     y += 18;
     const int s = m_stop->sizeHint().width();

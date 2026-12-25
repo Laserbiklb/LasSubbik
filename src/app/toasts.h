@@ -13,7 +13,7 @@ class Messages : public QObject {
 public:
     explicit Messages(QWidget *window);
     ~Messages() override;
-    int show(core::MessageKind kind, const QString &title, const QString &text = {}, const QList<MessageAction> &actions = {}, bool sticky = false);
+    int show(core::MessageKind kind, const QString &title, const QString &text = {}, const QList<MessageAction> &actions = {}, bool sticky = false, bool card = false);
     void close(int id);
     const core::MessageCenter &center() const { return m_center; }
     QList<QWidget *> toastWindows() const;

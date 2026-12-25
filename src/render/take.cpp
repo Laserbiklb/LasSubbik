@@ -168,6 +168,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
         s.norm = job.setup.norm;
         s.to = voice;
         s.have = job.have;
+        s.have.doing = [&](sound::Doing d) { now.sound = d; tell(TakeStep::Sound); };
         r.sound = makeSound(s, stop);
         if (r.sound.fail != SoundFail::None && r.sound.fail != SoundFail::Stopped && anyGone()) return done(TakeFail::Source);
         switch (r.sound.fail) {

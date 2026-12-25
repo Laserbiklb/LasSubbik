@@ -5,7 +5,12 @@
 namespace sound {
 
 // Готовое, что уже есть у проекта: звук разовых эффектов и найденная речь. Без речи «Тише под речь» не действует
-struct Stores { std::shared_ptr<const EditStore> edits; std::shared_ptr<SpeechStore> speech; };
+enum class Doing { Mix, Plugin, Speech };                             // сводит, ждёт плагин, ищет речь
+struct Stores {
+    std::shared_ptr<const EditStore> edits;
+    std::shared_ptr<SpeechStore> speech;
+    std::function<void(Doing)> doing{};                               // чем занято сведение; из его же потока
+};
 
 using Progress = std::function<void(double)>;                          // 0…1
 

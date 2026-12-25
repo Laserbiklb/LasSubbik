@@ -606,7 +606,7 @@ qt_add_library(las_app STATIC
     src/app/fxwork.cpp
     src/app/onewindow.cpp src/app/onewindow.h
     src/app/onework.cpp
-    src/app/renderwindow.cpp src/app/renderwindow.h src/app/renderwork.cpp
+    src/app/renderwindow.cpp src/app/renderwindow.h src/app/renderwork.cpp src/app/offwindow.cpp src/app/offwindow.h src/app/taskbar.cpp src/app/taskbar.h
     src/app/voiceover.cpp src/app/voiceover.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h

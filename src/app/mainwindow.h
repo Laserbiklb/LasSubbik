@@ -27,7 +27,9 @@
 #include "spellwindow.h"
 #include "subsin.h"
 #include "personwindow.h"
+#include "offwindow.h"
 #include "renderwindow.h"
+#include "taskbar.h"
 #include "looktab.h"
 #include "captiondrag.h"
 #include "startscreen.h"
@@ -54,7 +56,7 @@ enum class Forming { None, Corners, Mesh };         // тянут углы на�
 inline constexpr int kPanels = 4;
 
 // Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
-namespace render { struct TakeResult; }
+namespace render { struct TakeResult; struct TakeJob; }
 
 class PanelWindow : public FrameWindow {
     Q_OBJECT
@@ -131,6 +133,11 @@ public:
     RenderWindow *renderWindow() const { return m_renderWindow; }
     Question *renderQuestion() const { return m_renderQuestion; }
     Button *renderButton() const { return m_render; }
+    OffWindow *offWindow() const { return m_offWindow; }
+    const Taskbar &taskbar() const { return m_taskbar; }
+    std::function<bool()> powerOff = turnOffComputer;              // автотест подставляет своё: настоящий ПК не выключать
+    int offSeconds = 60;
+    std::function<render::TakeResult(const render::TakeJob &, std::stop_token)> renderWith;    // автотест: вместо настоящего рендера
     std::function<QString(const QString &now)> pickRender;         // окно Windows; автотест подставляет своё
     std::function<void(const QString &)> openFile, showFile;       // «Открыть файл», «Папка» с выделенным файлом
     Button *undoButton() const { return m_undo; }
@@ -581,7 +588,19 @@ private:
     std::filesystem::path renderTemp() const;
     void checkRender(const RenderOrder &o);
     void startRender(const RenderOrder &o);
-    void renderDone(const RenderOrder &o, const render::TakeResult &r, bool stopped, bool sound);
+    struct RenderRun;                          // снимок и настройки: живут, пока рендер можно повторить
+    void runRender(std::shared_ptr<RenderRun> run);
+    void renderDone(std::shared_ptr<RenderRun> run, const render::TakeResult &r, bool stopped);
+    void renderFailed(std::shared_ptr<RenderRun> run, const QString &why, const QString &details);
+    void retryRender(std::shared_ptr<RenderRun> run);
+    void renderTick();
+    void turnOffSoon();                        // ждёт задач, запущенных рукой
+    void turnOff();
+    void notify(const QString &title, const QString &text, bool error, bool download, qint64 ms);
+    int renderTask() const;                    // 0 — рендер не идёт
+    Taskbar m_taskbar{this};
+    QPointer<OffWindow> m_offWindow;
+    QTimer m_offTimer;
     QPointer<RenderWindow> m_renderWindow;
     QPointer<Question> m_renderQuestion;
     std::shared_ptr<RenderFiles> m_renderFiles;

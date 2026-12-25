@@ -8,6 +8,7 @@ namespace render {
 enum class TakeStep { Sound, Film, Finish };
 struct TakeNow {
     TakeStep step = TakeStep::Sound;
+    sound::Doing sound = sound::Doing::Mix;                // чем занят шаг Sound
     std::int64_t done = 0, all = 0;                        // кадры
     int percent = 0;                                       // назад не идёт; 100 — только у готового файла
     std::optional<double> left;                            // секунд до конца; пусто — ещё неизвестно

@@ -58,6 +58,8 @@ public:
     // Меню забирает мышь себе, и кнопка не узнаёт, что мышь ушла, — проверяем сами
     void setOpen(bool on) { m_open = on; checkHover(); }  // открыто меню этой кнопки
     void setPopup(bool on) { m_popup = on; update(); }         // открыто своё окошко: синяя обводка
+    void setPart(double p) { if (p != m_part) { m_part = p; update(); } }      // ход прямо в кнопке: 0…1, меньше нуля — нет
+    double part() const { return m_part; }
     void setNativeState(bool hover, bool press);      // кнопки окна: мышь ведёт Windows
 
 protected:
@@ -70,6 +72,7 @@ private:
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_iconColor, m_fill;
     bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_popup = false, m_nHover = false, m_nDown = false;
+    double m_part = -1;
 };
 
 class Switch : public Control {

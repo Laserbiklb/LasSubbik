@@ -95,7 +95,6 @@ RenderWindow::RenderWindow(QWidget *owner, RenderAsk ask) : Dialog(owner, tx("to
     m_norm->setToolTip(tx("render.norm.tip"));
     constexpr const char *checks[] = {"render.subs", "render.ten", "render.quick", "render.clear", "render.off"};
     for (std::size_t i = 0; i < m_checks.size(); ++i) m_checks[i] = new CheckBox(tx(checks[i]), this);
-    m_checks[Off]->setNotReady();                  // выключение — вместе с окном хода
     constexpr const char *heads[] = {"render.file", "render.time", "render.length"};
     for (std::size_t i = 0; i < m_heads.size(); ++i) {
         m_heads[i] = new Label(tx(heads[i]), 12, 400, kGray, this);
@@ -248,6 +247,7 @@ RenderOrder RenderWindow::order() const {
     o.frame = core::renderFrame(m_s.size, m_w, m_h);
     o.clock = core::renderClock(m_ask.project, m_s, o.span);
     o.preset = presetName();
+    o.off = m_checks[Off]->isChecked();
     const QString name = typed();
     o.name = q(core::renderPartName(name.toStdString(), false));
     o.folder = m_folder->text().trimmed();

@@ -7,6 +7,7 @@
 #include "tasklist.h"
 #include "toasts.h"
 #include <QTimer>
+#include <atomic>
 #include <list>
 #include <map>
 #include <mutex>
@@ -46,6 +47,9 @@ struct TaskSpec {
     bool window = true;                       // есть своё окно хода
     bool project = true;                      // закрытие проекта её прерывает; иначе — только закрытие программы
     bool ask = true;                          // спрашивать о ней, закрывая проект и программу
+    int askAfter = 0;                         // мс: раньше останавливается без вопроса
+    QString check{};                          // галочка в окне хода
+    std::shared_ptr<std::atomic<bool>> checked{};
     std::function<void(TaskControl &)> work;  // в своём потоке
     std::function<void(bool stopped)> done;   // в потоке окна
 };
@@ -84,6 +88,7 @@ public:
     QString windowTitle(int id) const;
     QString doing(int id) const;
     QString note(int id) const;
+    const TaskSpec *spec(int id) const;
     QString leftText(int id) const;           // «осталось около 3 мин»
     double part(int id) const;
     bool waiting(int id) const;
@@ -131,6 +136,7 @@ public:
     int id() const { return m_id; }
     Button *stopButton() const { return m_stop; }
     Button *minButton() const { return m_min; }
+    CheckBox *check() const { return m_check; }
     QString percentText() const { return m_percent->text(); }
     QString leftText() const { return m_left->text(); }
     QString doingText() const { return m_doing->text(); }
@@ -147,6 +153,7 @@ private:
     Label *m_percent, *m_left, *m_doing, *m_note;
     ProgressBar *m_bar;
     Button *m_stop, *m_min;
+    CheckBox *m_check = nullptr;
 };
 
 // Список над строкой внизу

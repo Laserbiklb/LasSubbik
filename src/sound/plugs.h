@@ -27,7 +27,7 @@ public:
     std::function<void(const PlugEvent &)> onEvent;    // из чужого потока; задать до первого want
     void want(const core::Project &p, std::int64_t place);
     // Дождаться загрузки всех; ложь — остановлено
-    bool wait(const std::stop_token &stop);
+    bool wait(const std::stop_token &stop, const std::function<void()> &slow = {});     // slow — придётся ждать
     std::vector<std::string> missing() const;          // включённые, но не загрузившиеся: имена
     std::optional<PlugFailure> failure() const;
 

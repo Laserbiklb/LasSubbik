@@ -34,6 +34,9 @@ public:
     const State &saved() const { return m_saved; }     // что лежит в .lsub
     void waitSave();                          // дождаться записи (done придёт как обычно)
     void close();                             // правки уже сохранены или не нужны
+    // Рендер читает снимок по старым путям: пока жив ключ, прежняя папка данных не стирается
+    std::shared_ptr<void> holdData() { return m_hold; }
+    bool dataHeld() const { return m_hold.use_count() > 1; }
     bool drain(int ms) { return m_journal.drain(ms); }
     std::function<void(Error)> onTrouble;     // журнал не пишется; None — снова пишется
 
@@ -52,6 +55,7 @@ private:
     std::unique_ptr<LockFile> m_lock;
     std::thread m_thread, m_sweeper;
     std::atomic<bool> m_leaving{false};
+    std::shared_ptr<int> m_hold = std::make_shared<int>(0);
     std::vector<std::pair<fs::path, std::function<void(Error)>>> m_queue;
     int m_turn = 0;                           // растёт с каждым закрытием
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

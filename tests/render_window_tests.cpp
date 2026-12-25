@@ -1,6 +1,7 @@
 // Окно «Рендер» в настоящей программе: списки, пресеты, проверки имени и папки, память, сам рендер процессором.
 #include "app.h"
 #include "mainwindow.h"
+#include "take.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -9,6 +10,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <atomic>
 #include <cstdio>
 
 extern void showCrashes();
@@ -197,12 +199,12 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     if (w.renderQuestion()) click(w.renderQuestion()->buttons().last());
     CHECK(until([&] { return !z; }) && w.tasks().list().any(TaskGroup::Render));
     CHECK(until([&] { return w.tasks().list().size() == 0; }, 60000));
-    CHECK(until([&] { return toasts().contains("Видео готово: проба_отрезок.webm"); }));
-    if (!toasts().contains("Видео готово: проба_отрезок.webm"))
+    CHECK(until([&] { return toasts().contains("Видео готово"); }));
+    if (!toasts().contains("Видео готово"))
         for (const auto &m : w.messages().center().history()) std::printf("   %s | %s\n", qPrintable(QString::fromStdU32String(m.title)), qPrintable(QString::fromStdU32String(m.text)));
     CHECK(was.size() > 1000 && QDir(dir + "/готовое").entryList(QDir::Files).size() == 1);
     for (const auto &m : w.messages().center().history())
-        if (QString::fromStdU32String(m.title).startsWith("Видео готово")) CHECK(QString::fromStdU32String(m.text).startsWith("1280×720, 30 кадр/с, ") && m.actions.size() == 2 && m.sticky);
+        if (QString::fromStdU32String(m.title) == "Видео готово") CHECK(QString::fromStdU32String(m.text).startsWith("проба_отрезок.webm\n") && QString::fromStdU32String(m.text).contains(", заняло ") && m.actions.size() == 2 && m.sticky && m.card);
     CHECK(s.value("renderLessons").toObject()["size"].toObject().size() == 1);
 
     // Помнится: настройки и папка — программе, имя — проекту
@@ -229,6 +231,155 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(until([&] { return w.renderButton()->isEnabled(); }));
 }
 
+// Ход, остановка, итог, ошибка и выключение. Сам рендер подставной: стоит на 43 % сколько нужно
+static void goes(MainWindow &w, const QString &dir) {
+    using namespace core;
+    enum Mode { Hold, Good, Bad };
+    struct Fake { std::atomic<int> mode{0}, runs{0}; std::atomic<bool> plugin{false}; };
+    auto fake = std::make_shared<Fake>();
+    int offs = 0;
+    w.powerOff = [&] { ++offs; return true; };
+    w.renderWith = [fake](const render::TakeJob &j, std::stop_token stop) {
+        ++fake->runs;
+        const auto nap = [] { std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
+        render::TakeResult r;
+        render::TakeNow n;
+        n.all = 2520;
+        n.sound = sound::Doing::Plugin;
+        j.progress(n);
+        while (fake->plugin && !stop.stop_requested()) nap();
+        n.step = render::TakeStep::Film;
+        n.done = 1084;
+        n.percent = 43;
+        j.progress(n);
+        while (fake->mode == Hold && !stop.stop_requested()) nap();
+        r.seconds = 44;
+        r.filmed = 40;
+        if (stop.stop_requested()) { r.fail = render::TakeFail::Stopped; return r; }
+        r.file = j.to;
+        if (fake->mode == Bad) { r.fail = render::TakeFail::Full; r.film.encoder = "h264_nvenc"; return r; }
+        QFile f(QString::fromStdWString(j.to.wstring()));
+        if (f.open(QIODevice::WriteOnly)) f.resize(84ll << 20);
+        return r;
+    };
+    const auto task = [&] { for (const Task *t : w.tasks().list().ordered()) if (t->group == TaskGroup::Render) return t->id; return 0; };
+    const auto start = [&](Mode m, bool off = false) {
+        fake->mode = m;
+        w.commands().trigger("render");
+        QTest::qWait(60);
+        QPointer<RenderWindow> z = w.renderWindow();
+        CHECK(z);
+        if (!z) return;
+        CHECK(z->check(4)->isEnabled() && !z->check(4)->isChecked());              // «Выключить» не помнится
+        if (off) click(z->check(4));
+        z->nameField()->setText("интервью_ru");
+        z->folderField()->setText(dir + "/готовое");
+        const int was = fake->runs;
+        click(z->startButton());
+        CHECK(until([&] { return fake->runs > was || w.renderQuestion(); }));
+        if (w.renderQuestion() && fake->runs == was) click(w.renderQuestion()->buttons().last());
+        CHECK(until([&] { return fake->runs > was; }));
+    };
+    const auto idle = [&] { return until([&] { return !task() && w.renderButton()->text() == "Рендер"; }); };
+    const auto snap = [&](QWidget *x, const char *name) { if (!shots.isEmpty()) x->grab().save(shots + "/" + QString::fromUtf8(name) + ".png"); };
+    const auto last = [&] { const auto &h = w.messages().center().history(); return h.empty() ? Message{} : h.front(); };
+    const QString file = "интервью_ru.webm";
+
+    // Пока готовится звук — процентов нет, только чем занят
+    fake->plugin = true;
+    start(Hold);
+    const int id = task();
+    CHECK(until([&] { return w.tasks().windowOf(id); }, 4000));
+    TaskWindow *t = w.tasks().windowOf(id);
+    if (!t) return;
+    CHECK(w.tasks().doing(id) == "Загружаю плагин…" && w.taskbar().state() == Taskbar::Unknown);
+    CHECK(w.workspace().session().dataHeld());
+    fake->plugin = false;
+    CHECK(until([&] { return w.renderButton()->text() == "43 %"; }));
+    CHECK(w.renderButton()->isEnabled() && qAbs(w.renderButton()->part() - .43) < .001);
+    CHECK(until([&] { return w.taskbar().state() == Taskbar::Going; }) && w.taskbar().percent() == 43);
+    CHECK(w.tasks().windowTitle(id) == file && w.tasks().doing(id) == "Кадр 1084 из 2520");
+    CHECK(t->check() && !t->check()->isChecked() && t->check()->text() == "Выключить компьютер в конце");
+    QTest::qWait(100);
+    snap(t, "Ход-окно");
+    snap(w.renderButton(), "Ход-кнопка");
+    // Свернули — ход внизу; кнопка наверху возвращает окно, галочка на месте
+    click(t->check());
+    click(t->minButton());
+    CHECK(until([&] { return !w.tasks().windowOf(id); }) && w.tasks().inStrip().contains(id));
+    snap(&w, "Ход-свёрнут");
+    click(w.renderButton());
+    CHECK(until([&] { return w.tasks().windowOf(id); }) && w.tasks().windowOf(id)->check()->isChecked());
+    // Ждёт ответа — жёлтая; «Продолжить» ничего не прерывает
+    bool left = false;
+    w.tasks().askBusy(Leaving::Close, [&] { left = true; });
+    CHECK(w.tasks().question() && w.tasks().question()->title().contains("43"));
+    CHECK(until([&] { return w.taskbar().state() == Taskbar::Waits; }));
+    if (w.tasks().question()) click(w.tasks().question()->buttons().last());
+    CHECK(until([&] { return w.taskbar().state() == Taskbar::Going; }) && task() == id && !left);
+    // Идёт меньше минуты: «Остановить» — сразу, без вопроса и без выключения
+    w.tasks().askStop(id);
+    CHECK(!w.tasks().question() && idle());
+    CHECK(QString::fromStdU32String(last().title).startsWith("Рендер остановлен") && w.taskbar().state() == Taskbar::None);
+    CHECK(!w.workspace().session().dataHeld() && !w.offWindow() && !offs && w.renderButton()->part() < 0);
+
+    // Ошибка: причина, «Повторить» с тем же снимком и той же галочкой
+    start(Bad, true);
+    CHECK(until([&] { return w.renderQuestion() && w.renderQuestion()->isVisible() && !task(); }));
+    Question *q = w.renderQuestion();
+    if (!q) return;
+    CHECK(q->title().contains(file) && q->text().contains("кончилось место") && q->buttons().size() == 2 && q->leftButton() && q->leftButton()->text() == "Отправить отчёт");
+    CHECK(w.taskbar().state() == Taskbar::Failed && w.workspace().session().dataHeld() && !w.offWindow() && !offs);
+    snap(q, "Рендер-сбой");
+    fake->mode = Good;
+    const int was = fake->runs;
+    click(q->buttons().last());
+    CHECK(until([&] { return fake->runs == was + 1; }) && idle());
+    CHECK(QString::fromStdU32String(last().title) == "Видео готово" && QString::fromStdU32String(last().text) == file + "\n84 МБ, заняло 44 с");
+    CHECK(until([&] { return w.offWindow(); }));
+    if (!w.offWindow()) return;
+    CHECK(w.offWindow()->windowTitle() == "Видео готово" && w.offWindow()->text() == "Компьютер выключится через 60 с.");
+    snap(w.offWindow(), "Выключение");
+    CHECK(until([&] { return w.offWindow() && w.offWindow()->left() < 60; }));
+    click(w.offWindow()->stayButton());
+    QTest::qWait(1200);
+    CHECK(!w.offWindow() && !offs);
+    for (QWidget *x : w.messages().toastWindows()) if (x->width() > 372) snap(x, "Видео-готово");
+    snap(&w, "Итог-окно");
+
+    // Другая задача ещё идёт — выключение ждёт её, потом отсчёт до конца
+    w.offSeconds = 1;
+    start(Hold, true);
+    TaskSpec hand;
+    hand.kind = "one";
+    hand.text.name = "Проверка";
+    hand.window = false;
+    hand.work = [](TaskControl &c) { while (!c.stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
+    const int other = w.tasks().start(hand);
+    fake->mode = Good;
+    CHECK(until([&] { return !task(); }));
+    QTest::qWait(800);
+    CHECK(!w.offWindow() && !offs && QString::fromStdU32String(last().title).startsWith("Компьютер выключится, когда"));
+    w.tasks().stop(other);
+    CHECK(until([&] { return w.offWindow(); }) && until([&] { return offs == 1; }));
+    QTest::qWait(1200);
+    CHECK(offs == 1 && !w.offWindow());
+
+    // Папку убрали, пока висела ошибка
+    QDir().mkpath(dir + "/уйдёт");
+    fake->mode = Bad;
+    w.commands().trigger("render");
+    QTest::qWait(60);
+    if (RenderWindow *z = w.renderWindow()) { z->nameField()->setText("ещё"); z->folderField()->setText(dir + "/уйдёт"); click(z->startButton()); }
+    CHECK(until([&] { return w.renderQuestion() && !task(); }));
+    QDir(dir + "/уйдёт").removeRecursively();
+    if (w.renderQuestion()) { QPointer<Question> old = w.renderQuestion(); click(old->buttons().last()); CHECK(until([&] { return w.renderQuestion() && w.renderQuestion() != old; })); }
+    if (w.renderQuestion()) { CHECK(w.renderQuestion()->text() == "Папки, куда сохранялось видео, больше нет."); click(w.renderQuestion()->buttons().first()); }
+    QTest::qWait(50);
+    CHECK(w.taskbar().state() == Taskbar::None && !w.workspace().session().dataHeld());
+    w.renderWith = {};
+}
+
 int renderPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -252,7 +403,9 @@ int renderPart(int argc, char **argv) {
         w.open();
         w.resize(1366, 768);
         QTest::qWait(150);
+        w.powerOff = [] { std::printf("[НЕТ] выключение не ждали\n"); ++failed; return false; };
         work(w, s, dir);
+        if (!w.tasks().list().size()) goes(w, dir);
         w.hide();
     }
     CHECK(engine.error().empty());

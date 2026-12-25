@@ -1074,6 +1074,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeDecor();
     makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
+        if (m_workspace->session().dataHeld()) return;             // рендер ещё читает снимок
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
             core::sweepRecordings(folder, core::recordingsIn(state), now);
@@ -1088,7 +1089,11 @@ void MainWindow::makeWorkspace(const QString &folder) {
         m_start->show(m_workspace->recent(), m_workspace->work(), m_workspace->firstTime());
     });
     // Windows выключают: не спрашиваем, работа остаётся в файле восстановления
-    connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) {
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &s) {
+        if (renderTask()) {                        // Windows покажет «Идёт рендер» и спросит, выключать ли всё равно
+            m_workspace->session().drain(1500);
+            return s.cancel();
+        }
         m_tasks->stopAll();
         m_workspace->session().drain(1500);
         savePlaces();
@@ -1202,7 +1207,11 @@ void MainWindow::setEditing(bool on) {
 
 void MainWindow::tell(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool download, qint64 ms) {
     m_messages->show(kind, title, text, actions, sticky);
-    const bool error = kind == core::MessageKind::Error, seen = !isMinimized() && QApplication::activeWindow();
+    notify(title, text, kind == core::MessageKind::Error, download, ms);
+}
+
+void MainWindow::notify(const QString &title, const QString &text, bool error, bool download, qint64 ms) {
+    const bool seen = !isMinimized() && QApplication::activeWindow();
     if (m_settings.value(QStringLiteral("windowsNotify")).toBool(true) && Notifier::worth(seen, error, download, ms)) m_notifier->show(title, text, error);
 }
 

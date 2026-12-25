@@ -32,28 +32,32 @@ void badge(QPainter &p, const QRectF &r, core::MessageKind k) {
 
 class Toast : public Popup {
 public:
-    Toast(Messages &owner, const core::Message &m) : Popup(owner.m_window, Qt::Tool), m_owner(owner), m_id(m.id), m_kind(m.kind) {
+    Toast(Messages &owner, const core::Message &m) : Popup(owner.m_window, Qt::Tool), m_owner(owner), m_id(m.id), m_kind(m.kind), m_card(m.card) {
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_Hover);
         setFocusPolicy(Qt::NoFocus);
-        m_radius = 9;
-        m_title = new Label(str(m.title), 13, 400, kText, this);
+        m_radius = m_card ? 10 : 9;
+        m_title = new Label(str(m.title), m_card ? 14 : 13, m_card ? 600 : 400, kText, this);
         m_title->setWrap(1.4);
         if (!m.text.empty()) {
-            m_text = new Label(str(m.text), 12.5, 400, kGray, this);
-            m_text->setWrap(1.4);
+            m_text = new Label(str(m.text), m_card ? 13 : 12.5, 400, kGray, this);
+            m_text->setWrap(m_card ? 1.45 : 1.4);
         }
         m_close = new Button(Button::Tool, {}, QStringLiteral("x"), this);
         m_close->setAccessibleName(tx("window.close"));
         connect(m_close, &QAbstractButton::clicked, this, [this] { m_owner.close(m_id); });
         for (const int a : m.actions) {
-            auto *b = new Button(Button::Normal, owner.m_actions.value(a).text, {}, this);
-            b->setPadding(11, 11);
-            b->setFill(QColor(kToolOn));
-            connect(b, &QAbstractButton::clicked, this, [this, a] { const int id = m_id; Messages &o = m_owner; o.run(a); o.close(id); });
+            const bool first = m_card && m_buttons.isEmpty();
+            auto *b = new Button(first ? Button::Primary : Button::Normal, owner.m_actions.value(a).text, {}, this);
+            if (first) b->setFontSize(13, 600);
+            else b->setFill(QColor(kToolOn));
+            if (!m_card) b->setPadding(11, 11);
+            // Карточка остаётся: открыли файл — папка может понадобиться следом
+            connect(b, &QAbstractButton::clicked, this, [this, a] { const int id = m_id; const bool stay = m_card; Messages &o = m_owner; o.run(a); if (!stay) o.close(id); });
             m_buttons << b;
         }
         update(m);
+        if (m_card) { layCard(); return; }
         // Место: поле 11 8 12 14, кружок 18, промежуток 10, крестик 24
         const int x = kShadow + 14 + 18 + 10, w = 340 - 14 - 18 - 10 - 10 - 24 - 8;
         int y = kShadow + 11;
@@ -81,7 +85,7 @@ protected:
         Popup::paintEvent(e);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        badge(p, {kShadow + 14., kShadow + 12., 18, 18}, m_kind);
+        badge(p, m_card ? QRectF(kShadow + 16., kShadow + 19., 18, 18) : QRectF(kShadow + 14., kShadow + 12., 18, 18), m_kind);
     }
     void enterEvent(QEnterEvent *) override { m_owner.m_center.hover(m_id, true, ticks()); m_owner.sync(); }
     void leaveEvent(QEvent *) override { m_owner.m_center.hover(m_id, false, ticks()); m_owner.sync(); }
@@ -89,7 +93,23 @@ protected:
 private:
     Messages &m_owner;
     int m_id;
+    // Лист WinRenderDone: ширина 372, поля 14 и 16, текст и кнопки — под заголовком
+    void layCard() {
+        const int x = kShadow + 16 + 27, w = 372 - 16 - 27 - 16;
+        m_title->setGeometry(x, kShadow + 14 + 4, w - 24 - 9, 20);
+        m_close->setGeometry(kShadow + 372 - 16 - 24, kShadow + 14, 24, 28);
+        int y = kShadow + 14 + 28;
+        if (m_text) { y += 5; m_text->setGeometry(x, y, w, m_text->heightForWidth(w)); y += m_text->height(); }
+        if (!m_buttons.isEmpty()) {
+            y += 12;
+            int bx = x;
+            for (Button *b : m_buttons) { b->setGeometry(QRect({bx, y}, b->sizeHint())); bx += b->width() + 8; }
+            y += 28;
+        }
+        setBodySize({372, y + 14 - kShadow});
+    }
     core::MessageKind m_kind;
+    bool m_card;
     Label *m_title, *m_text = nullptr;
     Button *m_close;
     QList<Button *> m_buttons;
@@ -187,12 +207,13 @@ Messages::Messages(QWidget *window) : QObject(window), m_window(window) {
 
 Messages::~Messages() { qDeleteAll(m_toasts); }
 
-int Messages::show(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky) {
+int Messages::show(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool card) {
     core::Message m;
     m.kind = kind;
     m.title = title.toStdU32String();
     m.text = text.toStdU32String();
     m.sticky = sticky;
+    m.card = card;
     m.when = QDateTime::currentMSecsSinceEpoch();
     for (const MessageAction &a : actions) { m_actions.insert(m_nextAction, a); m.actions.push_back(m_nextAction++); }
     const int id = m_center.add(std::move(m), ticks());

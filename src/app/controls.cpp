@@ -165,7 +165,8 @@ void Button::paintEvent(QPaintEvent *) {
         else {
             p.save();
             p.setClipRect(r);
-            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), m_radius, bg);  // у половинок кнопки скруглена одна сторона
+            round(p, r.adjusted(m_left ? 0 : -8, 0, m_right ? 0 : 8, 0), m_radius, m_part < 0 ? bg : QColor(0x2b, 0x42, 0x6d));  // у половинок кнопки скруглена одна сторона
+            if (m_part > 0) { p.setClipRect(QRectF(0, 0, r.width() * m_part, r.height())); round(p, r, m_radius, bg); }
             p.restore();
         }
     }

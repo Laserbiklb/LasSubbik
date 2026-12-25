@@ -72,12 +72,13 @@ void Plugs::want(const core::Project &p, std::int64_t place) {
     }
 }
 
-bool Plugs::wait(const std::stop_token &stop) {
-    for (;;) {
+bool Plugs::wait(const std::stop_token &stop, const std::function<void()> &slow) {
+    for (bool first = true;; first = false) {
         {
             std::lock_guard g(m_lock);
             if (std::none_of(m_all.begin(), m_all.end(), [](const auto &x) { return x.second.on && x.second.plug->state() == PlugState::Loading; })) return true;
         }
+        if (first && slow) slow();
         if (stop.stop_requested() || WaitForSingleObject(m_patience.cancel.get(), 5) == WAIT_OBJECT_0) return false;
     }
 }

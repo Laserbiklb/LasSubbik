@@ -115,6 +115,7 @@ Error Session::moveData(const fs::path &from, const fs::path &to, const Id &proj
 void Session::dropOld(const fs::path &folder) {
     if (m_sweeper.joinable()) m_sweeper.join();
     m_sweeper = std::thread([this, folder] {
+        while (dataHeld()) { if (m_leaving) return; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
         for (int i = 0; i < 100; ++i) {
             std::error_code ec;
             // Журнал уберёт он сам

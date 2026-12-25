@@ -2108,7 +2108,7 @@
 <message id="render.empty"><source></source><translation>Сначала добавьте видео.</translation></message>
 <message id="render.blocked"><source></source><translation>Рендер будет доступен, когда закончится «%1»</translation></message>
 <message id="render.video"><source></source><translation>видео</translation></message>
-<message id="render.note"><source></source><translation>Правки, сделанные после начала, в этот ролик не попадут.</translation></message>
+<message id="render.note"><source></source><translation>Можно работать дальше. Правки, сделанные после начала, в этот ролик не попадут.</translation></message>
 <message id="render.stop"><source></source><translation>Остановить рендер?</translation></message>
 <message id="render.stop.text"><source></source><translation>Сделанное удалится.</translation></message>
 <message id="render.busy"><source></source><translation>Идёт рендер, готово %1</translation></message>
@@ -2128,8 +2128,8 @@
 <message id="render.bad.name"><source></source><translation>Видео записано, но не получило своего имени. Оно лежит здесь: %1</translation></message>
 <message id="render.bad.disk"><source></source><translation>Диск %1 не принял файл.</translation></message>
 <message id="render.gone"><source></source><translation>Файл не найден: его переместили или удалили.</translation></message>
-<message id="render.done"><source></source><translation>Видео готово: %1</translation></message>
-<message id="render.done.text"><source></source><translation>%1, %2 кадр/с, %3 · заняло %4</translation></message>
+<message id="render.done"><source></source><translation>Видео готово</translation></message>
+<message id="render.done.text"><source></source><translation>%1, заняло %2</translation></message>
 <message id="render.took.s"><source></source><translation>%1 с</translation></message>
 <message id="render.took.m"><source></source><translation>%1 мин %2 с</translation></message>
 <message id="render.took.h"><source></source><translation>%1 ч %2 мин</translation></message>
@@ -2144,5 +2144,16 @@
 <message id="render.less.loud"><source></source><translation>Громкость вышла %1 LUFS вместо %2: громче звук испортился бы.</translation></message>
 <message id="render.open"><source></source><translation>Открыть файл</translation></message>
 <message id="render.show"><source></source><translation>Папка</translation></message>
+<message id="render.do.plugin"><source></source><translation>Загружаю плагин…</translation></message>
+<message id="render.do.speech"><source></source><translation>Ищу речь…</translation></message>
+<message id="render.block"><source></source><translation>Идёт рендер</translation></message>
+<message id="render.no.folder.now"><source></source><translation>Папки, куда сохранялось видео, больше нет.</translation></message>
+<message id="render.no.write.now"><source></source><translation>В папку, куда сохранялось видео, теперь нельзя писать.</translation></message>
+<message id="off.text"><source></source><translation>Компьютер выключится через %1 с.</translation></message>
+<message id="off.stay"><source></source><translation>Не выключать</translation></message>
+<message id="off.later"><source></source><translation>Компьютер выключится, когда закончатся остальные задачи</translation></message>
+<message id="off.failed"><source></source><translation>Компьютер не выключен</translation></message>
+<message id="off.unsaved"><source></source><translation>Не получилось записать несохранённые правки.</translation></message>
+<message id="off.refused"><source></source><translation>Windows не разрешила выключение.</translation></message>
 </context>
 </TS>
