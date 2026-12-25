@@ -24,6 +24,7 @@
 #include "cuelist.h"
 #include "subsin.h"
 #include "personwindow.h"
+#include "looktab.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -161,6 +162,7 @@ public:
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
     Question *subsQuestion() const { return m_subsQuestion; }
     SubsInWindow *subsInWindow() const { return m_subsIn; }
+    LookTab *look() const { return m_look; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -255,6 +257,8 @@ private:
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;
     QPointer<SubsInWindow> m_subsIn;
+    LookTab *m_look = nullptr;                // правая панель «Субтитров»
+    void makeLook();
     bool m_cuesLive = false;                  // на видео — ещё не записанный текст
     // Субтитры внутри добавленных видео: спросить, достать, вставить от начала клипа
     void offerInside(const std::vector<subsin::Source> &videos, const core::Added &a);

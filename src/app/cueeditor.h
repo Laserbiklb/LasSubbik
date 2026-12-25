@@ -18,6 +18,7 @@ public:
     bool marked(Mark m) const;                                 // всё выделенное, без выделения — буква перед курсором
     void toggle(Mark m);
     void setSize(int percent);                                 // 100 — как у строки
+    void setColor(const QString &color);                       // пусто — как у строки
     void setBack(const QString &color);                        // пусто — без маркера
     void plain();                                              // убрать оформление у выделенного, без выделения — у всей реплики
     core::WordLook look() const;                               // под курсором
@@ -46,6 +47,9 @@ public:
     void setWho(const QString &name, int color);               // пусто — имени нет
     Button *whoButton() const { return m_who; }
     std::function<QList<MenuItem>()> who;
+    // Окно цвета: set зовётся на каждую перемену
+    std::function<void(QWidget *at, const QString &now, std::function<void(const QString &)> set)> pickColor;
+    ColorButton *colorButton() const { return m_color; }
     core::RichText text() const { return m_field->rich(); }
     int wantedHeight() const;
     CueField *field() const { return m_field; }

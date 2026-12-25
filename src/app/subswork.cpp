@@ -1,6 +1,7 @@
 // Окно программы и файлы субтитров: загрузить, вместе с видео и без, сохранить. Меню «Автосубтитры ▾».
 #include "board.h"
 #include "cueplace.h"
+#include "colorpopup.h"
 #include "dialog.h"
 #include "mainwindow.h"
 #include "subs.h"
@@ -90,6 +91,13 @@ void MainWindow::makeSubs() {
         if (r == core::Retimed::Done) m_workspace->edit(std::move(p), tx("step.cue.time"));
         return QString();
     };
+    makeLook();
+    m_cues->pickColor = [this](QWidget *at, const QString &now, std::function<void(const QString &)> set) {
+        auto *c = new ColorPopup(this, m_settings, now);
+        c->onLive = c->onDone = std::move(set);
+        c->onHint = m_look->onHint;
+        c->openAt(at);
+    };
     m_cues->who = [this] { const MenuItem m = whoItem(); return m.sub ? m.sub() : QList<MenuItem>(); };
     m_timeline->whoSpeaks = [this] { return whoItem(); };
     m_cues->onEditing = [this] { showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
@@ -158,6 +166,25 @@ void MainWindow::showSubs() {
         if (auto *b = dynamic_cast<Button *>(part("translate"))) b->setKind(foreign ? Button::Primary : Button::Normal);
     }
     m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
+    if (m_look) m_look->show(p, m_timeline->picked(), m_timeline->taken());
+}
+
+void MainWindow::makeLook() {
+    m_look = new LookTab(m_right->page(Tab::Subs), m_settings, this);
+    m_look->refuse = [this] { return m_voice->refuse(); };
+    m_look->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showSubs(); } };
+    m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); };
+    m_look->onHint = [this](const QString &s) { if (s.isEmpty()) showHint(); else m_hint->setHint(s); };
+    m_look->askName = [this](std::function<void(const QString &)> then) {
+        auto *w = new NameDialog(this, tx("style.save.title"), tx("style.save.name"));
+        w->setAttribute(Qt::WA_DeleteOnClose);
+        w->field()->setMaxLength(40);
+        w->onName = std::move(then);
+        m_nameDialog = w;
+        w->ask();
+    };
+    m_look->onNewStyle = [this] { m_workspace->session().subs = LookTab::forNew(m_settings); };
+    m_look->onNewStyle();
 }
 
 QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
@@ -231,6 +258,12 @@ void MainWindow::openPeople() {
     m_people->onName = [change](const core::Id &who, const QString &name) { change("step.person.name", [&](core::Project &p) { return core::rename(p, who, name.toStdString()); }); };
     m_people->onColor = [change](const core::Id &who, int color) {
         change("step.person.color", [&](core::Project &p) { const auto x = p.get<core::Person>(who); if (!x || x->color == color) return false; core::Person n = *x; n.color = color; p.put(std::move(n)); return true; });
+    };
+    m_people->pickColor = [this](QWidget *at, const QRect &where, int now, std::function<void(int)> set) {
+        auto *c = new ColorPopup(this, m_settings, QColor::fromRgb(QRgb(now) | 0xff000000u).name());
+        c->onDone = [set](const QString &s) { set(int(QColor(s.left(7)).rgb() & 0xffffff)); };
+        c->onHint = m_look->onHint;
+        c->openAt(at, where);
     };
     // Реплики персонажа есть и внутри составных: правится весь проект
     m_people->onMerge = [this](const core::Id &from, const core::Id &into) {

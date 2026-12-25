@@ -74,46 +74,6 @@ QWidget *hintOnly(const QString &text) {
     return w;
 }
 
-// Образец стиля субтитров: «Аа»
-class StyleTile : public Control {
-public:
-    enum Kind { Plain, Yellow, Plate, Neon };
-    StyleTile(Kind k, const QString &name, bool on) : m_kind(k), m_on(on) {
-        setNotReady();
-        setAccessibleName(name);
-        setToolTip(tx("not.ready.named").arg(name));
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    }
-    QSize sizeHint() const override { return {36, 28}; }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        if (dim()) p.setOpacity(kDisabled);
-        round(p, rect(), 5, QColor(kWindow));
-        if (m_on) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
-        const QString s = tx("style.sample");
-        const QFont f = inter(13.5, 700);
-        const QRectF r = rect();
-        if (m_kind == Plate) {
-            const qreal w = textWidth(s, f) + 10;
-            round(p, {r.center().x() - w / 2, r.center().y() - 9, w, 18}, 3, QColor(kBlue));
-        } else if (m_kind == Neon) {
-            for (int i = 3; i > 0; --i)
-                for (const QPointF d : {QPointF(i, 0), QPointF(-i, 0), QPointF(0, i), QPointF(0, -i)})
-                    theme::text(p, r.translated(d), Qt::AlignCenter, s, f, QColor(0x21, 0xc8, 0xe6, 40));
-        } else
-            for (const QPointF d : {QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)})
-                theme::text(p, r.translated(d), Qt::AlignCenter, s, f, QColor(0, 0, 0));
-        theme::text(p, r, Qt::AlignCenter, s, f, m_kind == Yellow ? QColor(0xff, 0xd5, 0x4a) : m_kind == Neon ? QColor(0x9f, 0xf3, 0xff) : QColor(kWhite));
-    }
-
-private:
-    Kind m_kind;
-    bool m_on;
-};
-
 // «Водяной знак», «Обложка»: картинка, название, состояние, выключатель
 class WholeRow : public QWidget {
 public:
@@ -303,45 +263,6 @@ QWidget *rightPage(Tab t) {
     }
     QWidget *w;
     auto *v = page(w);
-    auto *title = new Label(tx("look.title"), 13, 600);
-    title->setFixedHeight(28);
-    title->setElide(true);
-    v->addWidget(title);
-    auto *h = setting(v, tx("look.style"), 6);
-    h->addWidget(new StyleTile(StyleTile::Plain, tx("style.plain"), true), 1);
-    h->addWidget(new StyleTile(StyleTile::Yellow, tx("style.yellow"), false), 1);
-    h->addWidget(new StyleTile(StyleTile::Plate, tx("style.plate"), false), 1);
-    h->addWidget(new StyleTile(StyleTile::Neon, tx("style.neon"), false), 1);
-    h->addSpacing(-2);
-    auto *more = offIcon(new Button(Button::Tool, {}, QStringLiteral("more")), tx("style.all"));
-    more->setFixedWidth(24);
-    h->addWidget(more);
-    h = setting(v, tx("look.font"));
-    h->addWidget(off(new ComboBox(tx("look.font"), {QStringLiteral("Arial")})), 1);
-    auto *bold = off(new ComboBox(tx("look.weight"), {tx("look.bold")}));
-    bold->setFixedWidth(88);
-    h->addWidget(bold);
-    auto amount = [&](const QString &name, int percent, double value, const QColor &c) {
-        auto *r = setting(v, name);
-        r->addWidget(off(new Slider(name, percent)), 1);
-        auto *n = off(new NumberField(name, value, 0, 999));
-        n->setFixedSize(46, 28);
-        r->addWidget(n);
-        auto *b = off(new ColorButton(tx("look.color"), c));
-        r->addWidget(b);
-    };
-    amount(tx("look.size"), 30, 56, Qt::white);
-    v->addWidget(new Line);
-    amount(tx("look.outline"), 12, 4, Qt::black);
-    amount(tx("look.shadow"), 10, 3, Qt::black);
-    h = setting(v, tx("look.back"));
-    h->addStretch();
-    h->addWidget(off(new Switch(tx("look.back"))));
-    v->addWidget(new Line);
-    h = setting(v, tx("look.place"));
-    h->addWidget(off(new Segmented(tx("look.place"), {tx("place.top"), tx("place.middle"), tx("place.bottom")}, 2)), 1);
-    h = setting(v, tx("look.appear"));
-    h->addWidget(off(new ComboBox(tx("look.appear"), {tx("appear.none")})), 1);
     v->addStretch();
     auto *all = new Button(Button::Link, tx("look.all"));
     all->setObjectName(QStringLiteral("all"));

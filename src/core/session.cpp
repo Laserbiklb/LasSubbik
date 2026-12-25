@@ -40,7 +40,10 @@ void Session::create() {
     m_savedId = 0;
     m_lastEdit = 0;
     m_readOnly = false;
-    doc.reset(State());
+    State fresh;
+    if (!subs.isNull()) { ProjectSettings s = *fresh.project.settings(); s.subs = subs; fresh.project.put(std::move(s)); }
+    m_saved = fresh;
+    doc.reset(std::move(fresh));
     m_journal.start({}, m_meta, doc.state(), 0, false);
 }
 

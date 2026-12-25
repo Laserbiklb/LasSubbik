@@ -351,6 +351,7 @@ void CueList::edit(const core::Id &id, bool time) {
         setFocus();
         if (step && now >= 0 && count()) pick(now + 1 < count() ? now + 1 : 0, {});      // за последней — первая
     };
+    m_editor->pickColor = pickColor;
     m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
     showWho();
     place();

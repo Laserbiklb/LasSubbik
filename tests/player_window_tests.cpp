@@ -2,6 +2,8 @@
 #include "app.h"
 #include "files.h"
 #include "recordplace.h"
+#include "colorpopup.h"
+#include "looktab.h"
 #include "richtext.h"
 #include "mainwindow.h"
 #include "psd_build.h"
@@ -3038,6 +3040,131 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         pw->close();
         while (doc.state().pos > step0) w.commands().trigger("undo");
         CHECK(!now().table(core::Kind::Person).size());
+    }
+    w.timeline()->setPicked({});
+    // Правая панель: вид меняется кнопками и сразу виден
+    {
+        LookTab &look = *w.look();
+        const auto step0 = doc.state().pos;
+        const core::Id one = list.idAt(0), two = list.idAt(1);
+        const auto styleAt = [&](const core::Id &id) { return core::styleOf(now(), *now().get<core::Cue>(id)); };
+        const auto level = [&](const core::Id &id) { return core::levelOf(now(), *now().get<core::Cue>(id)); };
+        const auto whose = [&] { return look.control<Segmented>("Чей вид меняется"); };
+        using L = core::Level;
+        QTest::qWait(30);
+        CHECK(whose() && whose()->items() == QStringList({"Все", "Реплика"}) && !whose()->itemEnabled(1) && look.level() == L::All);
+        w.player().go(5 * core::kFlicks + core::kFlicks / 5, false);
+        w.timeline()->setPicked({one});
+        QTest::qWait(60);
+        CHECK(whose()->itemEnabled(1) && look.level() == L::All && look.tiles().size() == 4 && look.tiles()[0]->on());
+        // Готовый стиль, числа, цвет
+        QTest::mouseClick(look.tiles()[1], Qt::LeftButton);
+        CHECK(title() == "Оформление: стиль" && styleAt(one).color == "#ffd54a" && styleAt(two).color == "#ffd54a" && look.tiles()[1]->on() && !look.tiles()[0]->on());
+        auto *size = look.control<NumberField>("Размер");
+        CHECK(size && size->text() == "56");
+        size->setValue(80.5);
+        CHECK(title() == "Оформление: размер" && styleAt(two).size == 80.5 && size->text() == "80,5");
+        auto *slider = look.control<Slider>("Обводка");
+        const auto steps = doc.state().pos;
+        slider->setSliderDown(true);
+        for (const int v : {200, 400, 500}) slider->setValue(v);
+        CHECK(doc.state().pos == steps && styleAt(one).outline.width == 4);          // пока тянут, шага нет
+        slider->setSliderDown(false);
+        CHECK(doc.state().pos == steps + 1 && styleAt(one).outline.width == 20 && title() == "Оформление: обводка");
+        look.control<NumberField>("Обводка")->setValue(0);
+        CHECK(!styleAt(one).outline.on && styleAt(one).outline.width == 20);         // толщина помнится
+        w.commands().trigger("undo");
+        CHECK(styleAt(one).outline.on && look.control<NumberField>("Обводка")->text() == "20");
+        look.control<ComboBox>("Начертание")->setCurrent(3);
+        CHECK(styleAt(one).bold && styleAt(one).italic);
+        look.control<Segmented>("Место")->setCurrent(0);
+        CHECK(styleAt(one).edge == core::CueStyle::Top && look.control<Segmented>("Место")->current() == 0);
+        // Фон: в строке появляются ползунок, число и цвет
+        CHECK(!look.control<NumberField>("Фон"));
+        QTest::mouseClick(look.control<Switch>("Фон"), Qt::LeftButton);
+        QTest::qWait(60);
+        CHECK(styleAt(one).box && look.control<NumberField>("Фон") && look.control<ColorButton>("Цвет фона") && look.control<Switch>("Фон")->isChecked());
+        saveWhole(w, "субтитры_панель");
+        // «Реплика»: своя копия, другие не меняются; «Вернуть общий вид»
+        whose()->setCurrent(1);
+        QTest::qWait(30);
+        CHECK(look.level() == L::Cue && level(one) == L::All);
+        look.control<NumberField>("Размер")->setValue(40);
+        CHECK(level(one) == L::Cue && styleAt(one).size == 40 && styleAt(two).size == 80.5);
+        w.timeline()->setPicked({two});
+        QTest::qWait(30);
+        CHECK(look.level() == L::All && look.style().size == 80.5);
+        w.timeline()->setPicked({one});
+        QTest::qWait(30);
+        CHECK(look.level() == L::Cue && look.style().size == 40 && look.menu().last().text == "Вернуть общий вид");
+        look.menu().last().run();
+        CHECK(level(one) == L::All && styleAt(one).size == 80.5);
+        // Персонаж
+        { core::Project q = now(); const core::Id who = core::newPerson(q); core::setSpeaker(q, {one}, who); w.workspace().edit(q, "Персонаж"); }
+        QTest::qWait(30);
+        CHECK(whose()->items() == QStringList({"Все", "Персонаж", "Реплика"}));
+        whose()->setCurrent(1);
+        QTest::qWait(30);
+        QTest::mouseClick(look.tiles()[3], Qt::LeftButton);
+        CHECK(level(one) == L::Person && styleAt(one).glow && !styleAt(two).glow);
+        CHECK(look.control<NumberField>("Размер") && look.control<NumberField>("Размер")->isVisible());      // состав сменился — панель не пустеет
+        saveWhole(w, "субтитры_панель_персонаж");
+        // Несколько выбранных
+        w.timeline()->setPicked({one, two});
+        QTest::qWait(30);
+        CHECK(look.level() == L::Cue && whose()->items().last() == "Выбранные, 2" && !whose()->itemEnabled(1));
+        // Окно цвета: живой показ, один шаг после закрытия
+        const auto pop = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *c = dynamic_cast<ColorPopup *>(x); c && c->isVisible()) return c; return static_cast<ColorPopup *>(nullptr); };
+        const auto before = doc.state().pos;
+        QTest::mouseClick(look.control<ColorButton>("Цвет текста"), Qt::LeftButton);
+        QTest::qWait(60);
+        ColorPopup *c = pop();
+        CHECK(c && c->code()->text() == QString::fromStdString(look.style().color).mid(1).toUpper() && c->cells() == 9);
+        if (!c) return;
+        save(*c, "цвет");
+        QTest::mouseClick(c, Qt::LeftButton, {}, c->cell(4).center());
+        CHECK(c->color() == "#ff3b8a" && doc.state().pos == before);
+        c->code()->setFocus();
+        c->code()->selectAll();
+        QTest::keyClicks(c->code(), "2040ff80");
+        CHECK(c->color() == "#2040ff80" && c->seen()->value() == 50);
+        QTest::mouseClick(c, Qt::LeftButton, {}, c->cell(0).center());                // «+» запоминает
+        CHECK(c->mine() == 1 && c->cells() == 10);
+        QTest::mouseClick(c, Qt::RightButton, {}, c->cell(1).center());
+        CHECK(c->mine() == 0);
+        c->take(QColor(0x10, 0x20, 0x30));                                              // пипетка: видимость прежняя
+        CHECK(c->color() == "#10203080");
+        QTest::mouseClick(c, Qt::LeftButton, {}, c->square().topRight());
+        CHECK(c->color().startsWith("#0") || c->color().startsWith("#ff") || c->seen()->value() == 50);
+        c->take(QColor(0x10, 0x20, 0x30));
+        QTest::keyClick(c, Qt::Key_Escape);
+        QTest::qWait(30);
+        CHECK(!pop() && doc.state().pos == before + 1 && title() == "Оформление: цвет текста" && styleAt(one).color == "#10203080" && styleAt(two).color == "#10203080" && level(two) == L::Cue);
+        // Шрифт: поиск и выбор
+        const auto fonts = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *f = dynamic_cast<FontPopup *>(x); f && f->isVisible()) return f; return static_cast<FontPopup *>(nullptr); };
+        QTest::mousePress(look.control<ComboBox>("Шрифт"), Qt::LeftButton);
+        QTest::mouseRelease(look.control<ComboBox>("Шрифт"), Qt::LeftButton);
+        QTest::qWait(60);
+        FontPopup *f = fonts();
+        CHECK(f && f->shown().size() > 10);
+        if (!f) return;
+        save(*f, "шрифты_список");
+        { const QImage i = f->grab().toImage(); int lit = 0; for (int y = i.height() / 3; y < i.height() * 2 / 3; ++y) for (int x = i.width() / 6; x < i.width() / 2; ++x) lit += i.pixelColor(x, y).lightness() > 180; CHECK(lit > 200); }        // названия видны
+        QTest::keyClicks(f->find(), "times new");
+        CHECK(f->shown().contains("Times New Roman"));
+        QTest::keyClick(f->find(), Qt::Key_Return);
+        QTest::qWait(30);
+        CHECK(!fonts() && styleAt(one).face.starts_with("Times New") && title() == "Оформление: шрифт");
+        // Свой стиль: сохранён, стоит первым, удаляется
+        look.askName = [](std::function<void(const QString &)> then) { then(" Мой "); };
+        look.menu()[1].run();
+        CHECK(look.tiles().size() == 4 && look.tiles()[0]->accessibleName() == "Мой" && look.tiles()[0]->on() && LookTab::own(s).size() == 1);
+        look.allStyles(look.tiles()[0]);
+        QTest::qWait(60);
+        for (QWidget *x : QApplication::topLevelWidgets()) if (auto *q = dynamic_cast<Popup *>(x); q && q->isVisible()) { save(*q, "все_стили"); q->close(); }
+        QTest::qWait(30);
+        while (doc.state().pos > step0) w.commands().trigger("undo");
+        CHECK(styleAt(one) == core::CueStyle() && engine.error().empty());
     }
     w.timeline()->setPicked({});
     // Меню «Автосубтитры ▾»

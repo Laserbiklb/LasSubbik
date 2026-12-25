@@ -11,6 +11,7 @@ public:
     Session(fs::path data, std::string app, int limit, Post post);
     ~Session();
 
+    Json subs;                                // общий вид субтитров у новых проектов; пусто — исходный
     Document doc;
     const fs::path &file() const { return m_file; }
     std::string name() const { return toUtf8(m_file.stem()); }

@@ -268,6 +268,7 @@ void ComboBox::setCurrent(int i) {
 }
 
 void ComboBox::open() {
+    if (onOpen) { setDown(false); return onOpen(); }
     auto *m = new ::Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, true, i == m_current, [this, i] { setCurrent(i); }});
@@ -318,7 +319,7 @@ QList<QRectF> Segmented::cells() const {
     // flex: 1 1 auto — лишнее место делится поровну
     QList<qreal> w;
     qreal sum = 0;
-    for (const QString &s : m_items) { w << textWidth(s, inter()) + 12; sum += w.last(); }
+    for (const QString &s : m_items) { w << textWidth(s, inter()) + 12 + (w.size() == m_dot ? 13 : 0); sum += w.last(); }
     const qreal extra = (width() - 4 - sum) / m_items.size();
     QList<QRectF> r;
     qreal x = 2;
@@ -359,7 +360,9 @@ void Segmented::paintEvent(QPaintEvent *) {
     for (int i = 0; i < c.size(); ++i) {
         p.setOpacity(m_enabled[i] ? base : base * kDisabled);
         if (i == m_current) round(p, c[i], 4, QColor(kSegment));
-        theme::text(p, c[i], Qt::AlignCenter, m_items[i], inter(), QColor(i == m_current ? kWhite : i == m_hot && isEnabled() ? kText : kGray));
+        const bool dot = i == m_dot;
+        if (dot) { p.setPen(Qt::NoPen); p.setBrush(m_dotColor); p.drawEllipse(QRectF(c[i].center().x() - (textWidth(m_items[i], inter()) + 13) / 2, c[i].center().y() - 3.5, 7, 7)); }
+        theme::text(p, dot ? c[i].translated(6.5, 0) : c[i], Qt::AlignCenter, m_items[i], inter(), QColor(i == m_current ? kWhite : i == m_hot && isEnabled() ? kText : kGray));
     }
     ringLater(this, ring(), rect(), 6);
 }

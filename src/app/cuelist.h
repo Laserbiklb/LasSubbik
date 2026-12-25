@@ -31,6 +31,7 @@ public:
     CueEditor *editor() const { return m_editor; }
     void finish(bool write);                                   // закрыть строку; write — записать напечатанное
     void writeText();                                          // записать, строка остаётся
+    std::function<void(QWidget *, const QString &, std::function<void(const QString &)>)> pickColor;
     std::function<QList<MenuItem>()> who;                      // «Кто говорит»: щелчок по имени в раскрытой строке
     std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;

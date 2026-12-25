@@ -115,8 +115,11 @@ QList<MenuItem> PersonWindow::colorMenu(const core::Id &id) {
     }
     MenuItem own;
     own.text = tx("mark.own");
-    own.enabled = false;
-    own.hint = tx("not.ready");
+    own.run = [this, id, now] {
+        int row = 0;
+        for (int i = 0; i < rows(); ++i) if (idAt(i) == id) row = i;
+        if (pickColor) pickColor(this, colorRect(row), now, [this, id](int c) { if (onColor) onColor(id, c); });
+    };
     l << MenuItem::separator() << own;
     return l;
 }

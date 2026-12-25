@@ -118,6 +118,7 @@ public:
     void setShown(const QString &text, int current, bool lit) { m_shown = text; m_current = current; m_lit = lit; update(); }
     QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
     std::function<QList<MenuItem>()> more;     // пункты после списка
+    std::function<void()> onOpen;              // открывает своё окошко вместо меню
     std::function<void(int)> onChange;
 
 protected:
@@ -143,6 +144,9 @@ public:
     void setCurrent(int i);
     void setCurrentQuiet(int i) { m_current = i; update(); }
     void setItemEnabled(int i, bool on) { m_enabled[i] = on; update(); }
+    bool itemEnabled(int i) const { return m_enabled[i]; }
+    void setDot(int i, const QColor &c) { m_dot = i; m_dotColor = c; update(); }      // точка перед словом
+    const QStringList &items() const { return m_items; }
     std::function<void(int)> onChange;
 
 protected:
@@ -155,6 +159,8 @@ protected:
 private:
     QList<QRectF> cells() const;
     int at(const QPointF &p) const;
+    int m_dot = -1;
+    QColor m_dotColor;
     QStringList m_items;
     QList<bool> m_enabled;
     int m_current, m_hot = -1;

@@ -30,6 +30,7 @@ public:
     std::function<void(const core::Id &)> onPick;  // выделить реплики
     std::function<void(const core::Id &, const QString &)> onName;
     std::function<void(const core::Id &, int)> onColor;
+    std::function<void(QWidget *at, const QRect &where, int now, std::function<void(int)> set)> pickColor;
     std::function<void(const core::Id &from, const core::Id &into)> onMerge;
     std::function<void(const core::Id &)> onDrop;
 

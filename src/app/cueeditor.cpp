@@ -4,6 +4,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QKeyEvent>
 #include <QMimeData>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QTextBlock>
@@ -159,6 +160,7 @@ void CueField::toggle(Mark m) {
     apply([m, on](core::WordLook &k) { (m == Bold ? k.bold : m == Italic ? k.italic : m == Under ? k.under : k.strike) = on; });
 }
 void CueField::setSize(int percent) { apply([percent](core::WordLook &k) { k.size = percent == 100 ? 0 : percent; }); }
+void CueField::setColor(const QString &color) { apply([s = color.toStdString()](core::WordLook &k) { k.color = s; }); }
 void CueField::setBack(const QString &color) { apply([s = color.toStdString()](core::WordLook &k) { k.back = s; }); }
 void CueField::plain() { apply([](core::WordLook &k) { k = {}; }, !textCursor().hasSelection()); }
 
@@ -252,7 +254,11 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
         m_marks << b;
     }
     m_color = new ColorButton(tx("mark.color"), Qt::white, this);
-    m_color->setNotReady();
+    m_color->setToolTip(tx("mark.color.tip"));
+    connect(m_color, &QAbstractButton::clicked, this, [this] {
+        const std::string now = m_field->look().color;
+        if (pickColor) pickColor(m_color, now.empty() ? QStringLiteral("#ffffff") : QString::fromStdString(now), [f = QPointer<CueField>(m_field)](const QString &c) { if (f) f->setColor(c); });
+    });
     m_back = new Button(Button::Tool, tx("mark.letter"), {}, this);
     m_back->setAccessibleName(tx("mark.back"));
     m_back->setToolTip(tx("mark.back.tip"));
@@ -337,8 +343,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
         l << MenuItem::separator();
         MenuItem own, none;
         own.text = tx("mark.own");
-        own.enabled = false;
-        own.hint = tx("not.ready");
+        own.run = [this, now] { if (pickColor) pickColor(m_back, now.empty() ? QStringLiteral("#ffe14d") : QString::fromStdString(now), [f = QPointer<CueField>(m_field)](const QString &c) { if (f) f->setBack(c); }); };
         none.text = tx("mark.none");
         none.enabled = !now.empty();
         none.run = [this] { m_field->setBack({}); refresh(); };
