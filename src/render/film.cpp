@@ -127,9 +127,16 @@ public:
         f->height = codec->height;
         return e;
     }
+    // Куда рисовать этот кадр
+    std::pair<ID3D11Texture2D *, UINT> sheet(const AVFrame *f) const {
+        if (m_sheet) return {m_sheet.Get(), 0};
+        return {reinterpret_cast<ID3D11Texture2D *>(f->data[0]), UINT(reinterpret_cast<std::intptr_t>(f->data[1]))};
+    }
     // Кадр видеокарты в том виде, в каком его ждёт кодировщик
-    int ready(media::FramePtr &f) {
+    int ready(media::FramePtr &f, ID3D11DeviceContext *context) {
         if (!m_own) return 0;
+        context->CopySubresourceRegion(reinterpret_cast<ID3D11Texture2D *>(f->data[0]), UINT(reinterpret_cast<std::intptr_t>(f->data[1])), 0, 0, 0, m_sheet.Get(), 0, nullptr);
+        context->Flush();
         media::FramePtr x(av_frame_alloc());
         if (!x) return AVERROR(ENOMEM);
         x->format = AV_PIX_FMT_QSV;
@@ -156,7 +163,12 @@ private:
         f->width = intel ? FFALIGN(codec->width, 16) : codec->width;
         f->height = intel ? FFALIGN(codec->height, 16) : codec->height;
         f->initial_pool_size = intel ? 24 : 0;             // Intel берёт только готовый набор
-        static_cast<AVD3D11VAFramesContext *>(f->hwctx)->BindFlags = D3D11_BIND_RENDER_TARGET;
+        // Рисовать в набор Intel не даёт (больше двух кадров не создаёт): рисуем в свой и копируем — внутри видеокарты
+        static_cast<AVD3D11VAFramesContext *>(f->hwctx)->BindFlags = intel ? D3D11_BIND_DECODER : D3D11_BIND_RENDER_TARGET;
+        if (intel) {
+            const CD3D11_TEXTURE2D_DESC d(inside == AV_PIX_FMT_P010 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12, UINT(f->width), UINT(f->height), 1, 1, D3D11_BIND_RENDER_TARGET);
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &m_sheet))) return AVERROR_EXTERNAL;
+        }
         if (const int e = av_hwframe_ctx_init(m_card.get()); e < 0) return e;
         if (!intel) {
             codec->pix_fmt = AV_PIX_FMT_D3D11;
@@ -176,6 +188,7 @@ private:
         return 0;
     }
     BufferPtr m_card, m_own;
+    ComPtr<ID3D11Texture2D> m_sheet;
 };
 
 class Writer {
@@ -420,9 +433,9 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         engine::Composer &composer = *set.stage.composer();
         if (out.coder.direct) {
             if (code = out.coder.blank(frame); code < 0) return failed(code);
-            const auto slice = UINT(reinterpret_cast<std::intptr_t>(frame->data[1]));
-            if (!composer.film(image, reinterpret_cast<ID3D11Texture2D *>(frame->data[0]), slice, out.coder.ten)) return failed(AVERROR_EXTERNAL);
-            if (code = out.coder.ready(frame); code < 0) return failed(code);
+            const auto [sheet, slice] = out.coder.sheet(frame.get());
+            if (!composer.film(image, sheet, slice, out.coder.ten)) return failed(AVERROR_EXTERNAL);
+            if (code = out.coder.ready(frame, job.context); code < 0) return failed(code);
             if (!put(n)) return failed(code);
             continue;
         }
