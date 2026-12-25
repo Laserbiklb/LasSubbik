@@ -1139,7 +1139,7 @@
    "y": 5328,
    "w": 2016,
    "h": 1040,
-   "title": "18. Все настройки сразу"
+   "title": "19. Все настройки сразу"
   },
   "SoundStates.dc.html": {
    "page": "sound",
@@ -1147,7 +1147,7 @@
    "y": 5328,
    "w": 1600,
    "h": 1020,
-   "title": "19. Состояния окон"
+   "title": "20. Состояния окон"
   },
   "SoundPro.dc.html": {
    "page": "sound",
@@ -1155,7 +1155,23 @@
    "y": 4440,
    "w": 1366,
    "h": 768,
-   "title": "17. В настройках включён «Профи»: буква S"
+   "title": "17. «Профи» включён: выбран кусок голоса"
+  },
+  "TabCleanPro.dc.html": {
+   "page": "tabs",
+   "x": 2892,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "Чистка кадра: «Профи» включён"
+  },
+  "SoundCtxPro.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "18. «Профи» включён: правая кнопка по куску"
   }
  },
  "order": [
@@ -1299,7 +1315,9 @@
   "SoundCtx.dc.html",
   "SoundAll.dc.html",
   "SoundStates.dc.html",
-  "SoundPro.dc.html"
+  "SoundPro.dc.html",
+  "TabCleanPro.dc.html",
+  "SoundCtxPro.dc.html"
  ],
  "notes": {},
  "designSystems": []

@@ -1,6 +1,6 @@
 # Макет LasSubbik 2
 
-Копия холста на claude.ai (https://claude.ai/artifact/M3qK6tQWr7fw8YWrjv3UVZ, версия 1798168145-ba7f, 25.12.2026).
+Копия холста на claude.ai (https://claude.ai/artifact/M3qK6tQWr7fw8YWrjv3UVZ, версия 1798168736-c97c, 25.12.2026).
 
 - `png/<Лист>.png` — картинка листа. По ней сверяется программа.
 - `<Лист>.dc.html` — исходник листа: точные надписи, размеры, цвета. Сам по себе в браузере не открывается, читать как текст.
@@ -27,6 +27,7 @@
 - [TabProVid](png/TabProVid.png) — Профи: выбрано видео, 1366×768
 - [TabProVidFx](png/TabProVidFx.png) — Профи: эффекты видео, 1366×768
 - [TabCleanTrack](png/TabCleanTrack.png) — Чистка кадра: маска следит за предметом, 1366×768
+- [TabCleanPro](png/TabCleanPro.png) — Чистка кадра: «Профи» включён, 1366×768
 - [TabSubsBig](png/TabSubsBig.png) — Субтитры на большом экране, 1920×1080, 1920×1080
 - [TabProSpeed](png/TabProSpeed.png) — Профи: скорость видео, 1366×768
 
@@ -50,9 +51,10 @@
 - [SoundRec](png/SoundRec.png) — 14. Идёт запись, 1366×768
 - [SoundClean](png/SoundClean.png) — 15. Идёт чистка голоса, 1366×768
 - [SoundCtx](png/SoundCtx.png) — 16. Правая кнопка по куску, 1366×768
-- [SoundPro](png/SoundPro.png) — 17. В настройках включён «Профи»: буква S, 1366×768
-- [SoundAll](png/SoundAll.png) — 18. Все настройки сразу, 2016×1040
-- [SoundStates](png/SoundStates.png) — 19. Состояния окон, 1600×1020
+- [SoundPro](png/SoundPro.png) — 17. «Профи» включён: выбран кусок голоса, 1366×768
+- [SoundCtxPro](png/SoundCtxPro.png) — 18. «Профи» включён: правая кнопка по куску, 1366×768
+- [SoundAll](png/SoundAll.png) — 19. Все настройки сразу, 2016×1040
+- [SoundStates](png/SoundStates.png) — 20. Состояния окон, 1600×1020
 
 ## Остальные окна
 
