@@ -177,7 +177,7 @@ void Button::paintEvent(QPaintEvent *) {
         // Содержимое по центру, а у ссылки — слева
         const qreal iw = m_icon.isEmpty() ? 0 : m_iconSize + m_gap;
         qreal x = m_kind == Link ? m_padL : m_padL + (width() - m_padL - m_padR - tw - iw) / 2;
-        if (iw > 0) drawIcon(p, m_icon, {m_iconRight ? x + tw + m_gap : x, (height() - m_iconSize) / 2, m_iconSize, m_iconSize}, fg);
+        if (iw > 0) drawIcon(p, m_icon, {m_iconRight ? x + tw + m_gap : x, (height() - m_iconSize) / 2, m_iconSize, m_iconSize}, m_iconColor.isValid() ? m_iconColor : fg);
         if (!m_iconRight) x += iw;
         theme::text(p, {x, 0, tw + 1, qreal(height())}, Qt::AlignLeft | Qt::AlignVCenter, text(), f, fg);
         if (m_kind == Link && h) {

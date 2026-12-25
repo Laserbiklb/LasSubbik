@@ -4,6 +4,7 @@
 #include "duck.h"
 #include "level.h"
 #include <functional>
+#include <optional>
 
 namespace core {
 
@@ -20,12 +21,24 @@ bool hasSounds(const Project &p);                  // есть хоть один
 std::vector<Id> soundsOn(const Project &p, const Id &track);       // клипы дорожки по порядку
 std::shared_ptr<const Track> mainSound(const Project &p);          // основная звуковая; пусто — звуковых нет
 
+// «Что в звуке». Не выбирали — по самому файлу: звук видео и составного — «Всё вместе», запись с микрофона — «Голос»,
+// звуковой файл — по речи в нём, а без речи короче 10 с — «Звуки», длиннее — «Музыка»
+using ShareOf = std::function<std::optional<double>(const Media &m, int stream)>;      // какая часть файла — речь; пусто — ещё не слушали
+inline constexpr double kSpeech = .3;              // столько речи — и это «Голос»
+inline constexpr std::int64_t kShort = 10 * kFlicks;
+SoundKind contentOf(const Project &p, const Clip &c, const ShareOf &share);
+std::optional<SoundKind> contentOf(const Project &p, const std::vector<Id> &clips, const ShareOf &share);      // разное — пусто
+SoundKind trackContent(const Project &p, const Id &track, const ShareOf &share);        // чего на дорожке больше по времени
+struct Unheard { std::shared_ptr<const Media> media; int stream = 0; };
+std::vector<Unheard> unheard(const Project &p);    // какие файлы для этого нужно послушать
+
 // Всем сразу. Запертые дорожки пропускаются; ложь — ничего не изменилось
 bool changeClips(Project &p, const std::vector<Id> &clips, const std::function<void(Clip &)> &f);
 void setFadeLength(Clip &c, bool out, std::int64_t length);        // не больше, чем помещается рядом с другим
 // «Только эта»: щелчок — отметить или снять; only — одна она; clear — снять все
 void setSolo(Project &p, const Id &track, bool only, bool clear);
-// «Тише под речь» одной кнопкой: под первую дорожку, под которую можно; ложь — такой нет
-bool duckUnderFirst(Project &p, const Id &track);
+// «Тише под речь» одной кнопкой: под первую дорожку, под которую можно; ложь — такой нет.
+// Сначала — под ту, где голос, потом — под ту, где хоть что-то есть
+bool duckUnderFirst(Project &p, const Id &track, const ShareOf &share = {});
 
 }  // namespace core

@@ -123,12 +123,13 @@ void Clip::fields(Fields &f) {
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
     f("effects", effects); f("joinTo", joinTo);
-    int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels);
+    int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
-    f("channels", which); f("stream", stream); f("off", off); f("fit", fit);
+    f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
     channels = Channels(std::clamp(which, 0, int(Channels::Mono)));
+    content = SoundKind(std::clamp(what, 0, int(SoundKind::Mix)));
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }

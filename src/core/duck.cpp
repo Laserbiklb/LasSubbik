@@ -37,6 +37,21 @@ Span voiceParts(const Clip &c, const Media &m) {
     return h.from < h.to ? Span{h.from / size, (h.to + size - 1) / size} : Span{};
 }
 
+Clip opening(const Media &m, int stream) {
+    Clip c;
+    c.media = m.id;
+    c.stream = stream;
+    c.length = std::min(m.duration, kListen);
+    return c;
+}
+
+double speechShare(const Voice &v, const Clip &c) {
+    const Span h = heardOf(c);
+    std::int64_t said = 0;
+    for (const Span &s : spoken(v, c, 50)) said += s.to - s.from;
+    return h.from < h.to ? double(said) / double(h.to - h.from) : 0;
+}
+
 Spans spoken(const Voice &v, const Clip &c, int sense) {
     const Span h = heardOf(c);
     const double start = 1 - std::clamp(sense, 0, 100) / 100., stop = std::max(.01, start - .15);

@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -21,6 +22,7 @@ public:
     void want(const core::Project &p);             // найти речь на всех дорожках, под которые тихнут; ненужное больше не ищется
     std::function<void()> onChange;                // нашлось ещё или не вышло; из чужого потока, задать до первого want
     std::shared_ptr<const core::Voice> find(const core::Media &m, const core::Clip &c) const;
+    std::optional<double> share(const core::Media &m, int stream) const;      // какая часть файла — речь; пусто — ещё не слушали или не вышло
     enum class State { Ready, Working, Lost };
     State state(const core::Project &p, const core::Id &lead) const;      // Lost — искали, но не вышло
     // Дождаться всего: перед готовым видео и измерением. Файла нет — речи в нём нет, его не ждут
@@ -28,7 +30,7 @@ public:
     Waited finish(const core::Project &p, std::stop_token stop = {}, const Progress &progress = {});
 
 private:
-    struct Job { std::string key; core::Media media; core::Clip clip; core::Span parts; };
+    struct Job { std::string key; core::Media media; core::Clip clip; core::Span parts; bool only = false; };      // only — лишь для «Что в звуке»
     static std::vector<Job> jobsOf(const core::Project &p, const core::Id &only = {});
     void run(std::stop_token stop);
     void load(const Job &j);
@@ -40,6 +42,7 @@ private:
     std::filesystem::path m_folder;
     std::function<void()> m_make;
     std::map<std::string, std::shared_ptr<const core::Voice>> m_voices;
+    std::set<std::string> m_given;                 // «Что в звуке»: послушать не вышло, до другого проекта больше не пробуем
     std::set<std::string> m_looked, m_failed, m_silent;    // что уже искали в кэше; не вышло; файла нет
     std::vector<Job> m_jobs, m_urgent;             // urgent — ждёт finish
     int m_turn = 0;

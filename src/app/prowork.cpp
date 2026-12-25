@@ -311,7 +311,7 @@ void MainWindow::keyHere() {
 void MainWindow::stopTake() {
     m_take.reset();
     m_preview->unsetCursor();
-    m_hint->setHint(tabHint(m_tab));
+    showHint();
 }
 
 void MainWindow::takeColor(const QPointF &px) {

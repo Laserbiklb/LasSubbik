@@ -9,7 +9,7 @@ QString tabHint(Tab t);
 QWidget *leftPage(Tab t);
 QWidget *rightPage(Tab t);
 
-// «Записать озвучку» во вкладке «Звук»: синяя, во время записи — красная «Остановить запись, 0:07»
+// «Записать озвучку» во вкладке «Звук»; во время записи — красная «Остановить, 0:07»
 class RecordButton : public Button {
 public:
     RecordButton();
@@ -22,6 +22,7 @@ public:
     explicit SidePanel(bool left, QWidget *parent = nullptr);
     void setTab(Tab t);
     QWidget *page(Tab t) const;               // содержимое вкладки
+    Button *allSettings() const { return m_all; }     // «Все настройки» — в «Профи»
     RecordButton *recordButton() const;       // пусто — «Звук» ещё не открывали
 
 protected:
@@ -31,4 +32,5 @@ protected:
 private:
     class QScrollArea *m_pages[kTabs]{};
     Tab m_tab = Tab::Subs;
+    Button *m_all = nullptr;
 };

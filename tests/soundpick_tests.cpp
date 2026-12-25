@@ -49,6 +49,31 @@ int main() {
     CHECK(duckUnderFirst(q, b) && q.get<Track>(b)->duck.under == a && duckUnderFirst(q, b));
     CHECK(!duckUnderFirst(q, a) || !(q.get<Track>(a)->duck.under == b));                                        // друг под друга нельзя
     CHECK(!duckUnderFirst(q, v));
+    // «Что в звуке»: по файлу, пока не выбрали сами
+    {
+        Project k;
+        const auto media = [&](int n, MediaType type, double length, const char *path = "a.wav") { Media m; m.id = {1, std::uint64_t(n)}; m.type = int(type); m.path = path; m.duration = sec(length); k.put(m); return m.id; };
+        const auto lane = [&](int n) { Track t; t.id = {2, std::uint64_t(n)}; t.type = int(TrackType::Audio); t.order = n; k.put(t); return t.id; };
+        const auto piece = [&](int n, const Id &on, const Id &of, double at, double length) { Clip x; x.id = {3, std::uint64_t(n)}; x.track = on; x.media = of; x.start = sec(at); x.length = sec(length); k.put(x); return x.id; };
+        const Id one = lane(1), two = lane(2), empty = lane(3);
+        const Id film_ = media(1, MediaType::Video, 60), talk = media(2, MediaType::Audio, 60), tune = media(3, MediaType::Audio, 60), step = media(4, MediaType::Audio, 9.9), mic = media(5, MediaType::Audio, 5, ":data/audio/recordings/Запись.wav"), nest = media(6, MediaType::Compound, 60);
+        const Id a1 = piece(1, one, film_, 0, 8), b1 = piece(2, one, talk, 10, 5), c1 = piece(3, two, tune, 0, 3), d1 = piece(4, two, step, 20, 9), e1 = piece(5, two, mic, 40, 5), f1 = piece(6, two, nest, 50, 1);
+        const ShareOf none, heard = [&](const Media &m, int) -> std::optional<double> { return m.id == talk ? .6 : m.id == tune ? .1 : 0; };
+        const auto of = [&](const Id &id, const ShareOf &s) { return contentOf(k, *k.get<Clip>(id), s); };
+        using K = SoundKind;
+        CHECK(of(a1, heard) == K::Mix && of(f1, heard) == K::Mix && of(b1, heard) == K::Voice && of(c1, heard) == K::Music && of(d1, heard) == K::Sounds && of(e1, none) == K::Voice);
+        CHECK(of(b1, none) == K::Music);                       // ещё не слушали — по длине файла, а не куска
+        CHECK(contentOf(k, {c1, d1}, heard) == std::nullopt && contentOf(k, {b1, e1}, heard) == K::Voice && !contentOf(k, std::vector<Id>{}, heard));
+        CHECK(trackContent(k, one, heard) == K::Mix && trackContent(k, two, heard) == K::Sounds && trackContent(k, empty, heard) == K::Sounds);
+        CHECK(unheard(k).size() == 3);                         // видео, запись и составной слушать незачем
+        CHECK(changeClips(k, {b1, c1}, [](Clip &x) { x.content = SoundKind::Sounds; }) && of(b1, heard) == K::Sounds && unheard(k).size() == 1);
+        CHECK(!changeClips(k, {b1}, [](Clip &x) { x.content = SoundKind::Sounds; }));
+        // «Тише под речь» — сначала под ту дорожку, где голос
+        changeClips(k, {b1, a1}, [](Clip &x) { x.content = SoundKind::Voice; });
+        const Id four = lane(4);
+        { Track t = *k.get<Track>(two); t.order = 0; k.put(t); }
+        CHECK(duckUnderFirst(k, four, heard) && k.get<Track>(four)->duck.under == one);
+    }
     std::printf("Вкладка «Звук»: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

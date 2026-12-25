@@ -136,6 +136,12 @@ static void general(MainWindow &w, Settings &s) {
     QContextMenuEvent e(QContextMenuEvent::Mouse, strip->counter().center(), strip->mapToGlobal(strip->counter().center()));
     QCoreApplication::sendEvent(strip, &e);
     CHECK(strip->timeText() == "00:00.000" && g->time()->current() == 0);
+    // «Профи»: вкладка появляется сразу
+    CHECK(!g->pro()->isChecked() && !w.proOn());
+    click(g->pro());
+    CHECK(w.proOn() && s.value("pro").toBool());
+    click(g->pro());
+    CHECK(!w.proOn());
     // Где сообщения
     const int id = w.messages().show(core::MessageKind::Error, "Проверка места", {}, {}, true), two = w.messages().show(core::MessageKind::Error, "Вторая", {}, {}, true);
     for (int i = 0; i < 5; ++i) {

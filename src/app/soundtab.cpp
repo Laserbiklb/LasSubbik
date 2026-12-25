@@ -1,5 +1,6 @@
 #include "soundtab.h"
 #include "compound.h"
+#include "options.h"
 #include "popup.h"
 #include "sequence.h"
 #include "timelinepanel.h"
@@ -7,14 +8,15 @@
 #include <QBoxLayout>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QPainterPath>
+#include <QScrollArea>
 #include <cmath>
 
 using namespace theme;
 using namespace board;
 
 namespace {
-constexpr int kSide = 8, kButtonW = 22;
-constexpr double kNo = std::numeric_limits<double>::quiet_NaN();
+constexpr int kSide = 8, kIn = 10, kButtonW = 24;              // kIn — поле у ползунка
 QString number(double v, int decimals) { QString s = QLocale(QLocale::Russian).toString(std::abs(v), 'f', decimals); return (v < 0 && std::round(std::abs(v) * std::pow(10, decimals)) > 0 ? QStringLiteral("−") : QString()) + s; }
 QString decibels(double db) { return tx("level.db").arg(!std::isfinite(db) ? QStringLiteral("−∞") : std::abs(db - std::round(db)) < .05 ? number(db, 0) : number(db, 1)); }
 const char *effectName(core::SoundFx t) {
@@ -22,13 +24,37 @@ const char *effectName(core::SoundFx t) {
     return names[int(t)];
 }
 QString nameOf(const core::SoundEffect &e) { return e.plugin ? QString::fromStdString(e.plugin->name) : tx(effectName(e.type)); }
+const char *const kKinds[] = {"content.voice", "content.music", "content.sounds", "content.mix"};       // по порядку SoundKind
+// «0,4», «0», «1,25»: лишние нули не видны
+QString seconds(std::int64_t t) {
+    QString s = number(double(t) / double(core::kFlicks), 2);
+    while (s.endsWith(u'0')) s.chop(1);
+    if (s.endsWith(u',')) s.chop(1);
+    return s;
+}
+
+// Кнопка во всю ширину: слева что делает, справа серым — что уже выбрано
+class WideButton : public Control {
+public:
+    explicit WideButton(const QString &name) { setText(name); setAccessibleName(name); setFixedHeight(28); setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (dim()) p.setOpacity(kDisabled);
+        round(p, rect(), 5, QColor(down() ? kButtonDown : hot() ? kButtonHover : kButton));
+        theme::text(p, rect().adjusted(10, 0, -10, 0), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
+        if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
+    }
+};
 }  // namespace
 
 // ---------------------------------------------------------------- полоса дорожки
 
 SoundStrip::SoundStrip(bool output, QWidget *parent) : QWidget(parent), m_output(output) {
     setMouseTracking(true);
-    setFixedHeight(64);
+    setFixedHeight(kHigh);
     if (output) m_name = tx("sound.output");
 }
 
@@ -46,7 +72,7 @@ void SoundStrip::setLoudness(const std::optional<double> &lufs) { if (lufs != m_
 bool SoundStrip::step(double left, double right, double seconds, bool playing) {
     m_needle[0].step(left, seconds, playing);
     m_needle[1].step(right, seconds, playing);
-    update(0, 46, width(), 10);
+    update(0, kSlide - 3, width(), kHigh - kSlide + 3);
     return m_needle[0].level() > sound::Needle::kFloor || m_needle[1].level() > sound::Needle::kFloor;
 }
 
@@ -55,13 +81,12 @@ QString SoundStrip::text() const {
     return tx("sound.lufs").arg(m_lufs ? number(*m_lufs, 1) : QStringLiteral("—"));
 }
 
-QRect SoundStrip::button(Part p) const { return {width() - kSide - kButtonW - (p == Solo ? kButtonW + 5 : 0), 7, kButtonW, 20}; }
+QRect SoundStrip::button(Part p) const { return {width() - kSide - kButtonW - (p == Solo ? kButtonW + 6 : 0), 7, kButtonW, 22}; }
 
 SoundStrip::Part SoundStrip::at(const QPoint &p) const {
     if (!rect().contains(p)) return None;
     if (!m_output) for (const Part b : {Solo, Mute}) if (button(b).contains(p)) return b;
-    if (p.y() >= 46) return Meter;
-    return p.y() >= kSlide - 3 ? Slide : Name;
+    return p.y() >= kSlide ? Slide : Name;
 }
 
 void SoundStrip::mousePressEvent(QMouseEvent *e) {
@@ -69,8 +94,12 @@ void SoundStrip::mousePressEvent(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return e->ignore();
     m_down = at(e->position().toPoint());
     m_lastX = e->position().toPoint().x();
-    if (m_down == Meter) { for (auto &n : m_needle) n.clear(); update(); }
-    if (m_down == Slide) { m_wheel = true; m_place = core::sliderPlace(core::decibels(m_volume)); }
+    if (m_down == Slide) {
+        for (auto &n : m_needle) n.clear();                    // красный конец погас
+        update();
+        m_wheel = true;
+        m_place = core::sliderPlace(core::decibels(m_volume));
+    }
     if (onPick) onPick();                                      // тронули — она и текущая
 }
 
@@ -79,7 +108,7 @@ void SoundStrip::mouseMoveEvent(QMouseEvent *e) {
     if (m_down == Slide && p.x() != m_lastX) {
         if (!m_drag && refuse && refuse()) { m_down = None; return; }
         m_drag = true;
-        m_place = qBound(0., m_place + double(p.x() - m_lastX) / qMax(1, width() - 2 * kSide) * (e->modifiers() & Qt::ControlModifier ? .1 : 1), 1.);
+        m_place = qBound(0., m_place + double(p.x() - m_lastX) / qMax(1, width() - 2 * kIn) * (e->modifiers() & Qt::ControlModifier ? .1 : 1), 1.);
         m_lastX = p.x();
         m_live = core::sliderDb(m_place);
         update();
@@ -118,46 +147,71 @@ void SoundStrip::wheelEvent(QWheelEvent *e) {
 void SoundStrip::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    if (m_picked) round(p, rect(), 5, QColor(0x1f, 0x33, 0x54));
-    const int right = (m_output ? width() - kSide : button(Solo).left() - 5) - 4;
+    const QColor back = m_picked ? QColor(0x1f, 0x33, 0x54) : QColor(kPanel);
+    if (m_picked) round(p, rect(), 5, back);
+    const int right = m_output ? width() - kSide : button(Solo).left() - 10;
     const QString value = text();
-    const qreal w = textWidth(value, inter(12));
-    theme::text(p, QRectF(kSide, 7, right - w - 6 - kSide, 20), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(13, m_output ? 600 : 400), QColor(kText), true);
-    theme::text(p, QRectF(right - w - 1, 7, w + 2, 20), Qt::AlignRight | Qt::AlignVCenter, value, inter(12), m_picked ? QColor(0xb3, 0xc6, 0xe8) : QColor(kGray));
+    const qreal w = textWidth(value, inter(12.5));
+    theme::text(p, QRectF(kSide, 5, right - w - 6 - kSide, 26), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(13, m_output ? 600 : 400), QColor(kText), true);
+    theme::text(p, QRectF(right - w - 1, 5, w + 2, 26), Qt::AlignRight | Qt::AlignVCenter, value, inter(12.5), QColor(kGray));
     if (!m_output) for (const Part b : {Solo, Mute}) {
         const QRect r = button(b);
-        round(p, r, 4, QColor(0x2d, 0x2d, 0x2d).lighter(m_over == b ? 130 : 100));
-        if (b == Solo) theme::text(p, r, Qt::AlignCenter, QStringLiteral("S"), inter(11.5, 600), m_solo ? QColor(0xf0, 0xc2, 0x4a) : QColor(kText));
-        else iconCentered(p, QStringLiteral("spk"), r, 13, m_muted ? QColor(0xff, 0x8a, 0x80) : QColor(kText));
+        const bool on = b == Solo ? m_solo : m_muted;
+        const QColor fill = !on ? QColor(kButton) : b == Solo ? QColor(0xff, 0xd1, 0x5c) : QColor(0x7a, 0x2d, 0x30), ink = !on ? QColor(kText) : b == Solo ? QColor(0x1b, 0x1b, 0x1b) : QColor(0xff, 0xc9, 0xc9);
+        round(p, r, 4, m_over == b ? fill.lighter(on ? 108 : 130) : fill);
+        if (b == Mute) iconCentered(p, QStringLiteral("spk"), r, 14, ink);
+        else if (m_letter) theme::text(p, r, Qt::AlignCenter, QStringLiteral("S"), inter(12, 600), ink);
+        else iconCentered(p, QStringLiteral("head"), r, 15, ink);
     }
-    const double wide = width() - 2 * kSide, place = core::sliderPlace(m_drag ? m_live : core::decibels(m_volume));
-    round(p, QRectF(kSide, 35, wide, 3), 1.5, QColor(kTrack));
-    round(p, QRectF(kSide, 35, wide * place, 3), 1.5, QColor(0x9a, 0x9a, 0x9a));
+    // Две полоски: зелёное до −12 дБ, жёлтое до −3, дальше красное
+    constexpr double kSpan = sound::Needle::kTop - sound::Needle::kFloor;
+    const double wide = width() - 2 * kIn;
+    const auto x = [&](double db) { return kIn + wide * qBound(0., (db - sound::Needle::kFloor) / kSpan, 1.); };
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(kKnob));
-    p.drawEllipse(QPointF(kSide + qBound(5.5, wide * place, wide - 5.5), 36.5), 5.5, 5.5);
     for (int c = 0; c < 2; ++c) {
-        const double y = 48 + c * 4, part = (m_needle[std::size_t(c)].level() - sound::Needle::kFloor) / (sound::Needle::kTop - sound::Needle::kFloor);
-        round(p, QRectF(kSide, y, wide, 3), 1, QColor(0x3b, 0x3b, 0x3b));
-        if (part > 0) round(p, QRectF(kSide, y, wide * part, 3), 1, QColor(0x3e, 0xcf, 0x8e));
-        if (m_needle[std::size_t(c)].over()) round(p, QRectF(kSide + wide - 5, y, 5, 3), 1, QColor(0xff, 0x5a, 0x5a));
+        const auto &n = m_needle[std::size_t(c)];
+        const double y = 31 + c * 4;
+        round(p, QRectF(kIn, y, wide, 3), 1.5, QColor(0x3a, 0x3a, 0x3a));
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(kIn, y, wide, 3), 1.5, 1.5);
+        p.save();
+        p.setClipPath(shape);
+        const double level = n.level(), stops[] = {sound::Needle::kFloor, -12, -3, sound::Needle::kTop};
+        const QColor colors[] = {QColor(0x3e, 0xcf, 0x8e), QColor(0xff, 0xd1, 0x5c), QColor(0xf2, 0x55, 0x5a)};
+        for (int k = 0; k < 3; ++k) if (level > stops[k]) p.fillRect(QRectF(QPointF(x(stops[k]), y), QPointF(x(std::min(level, stops[k + 1])), y + 3)), colors[k]);
+        if (n.over()) p.fillRect(QRectF(kIn + wide - 6, y, 6, 3), colors[2]);
+        p.restore();
     }
+    const double place = core::sliderPlace(m_drag ? m_live : core::decibels(m_volume));
+    const QPointF at(kIn + wide * place + .5, 34.5);
+    p.setBrush(back);
+    p.drawEllipse(at, 8.5, 8.5);
+    p.setBrush(QColor(kKnob));
+    p.drawEllipse(at, 6.5, 6.5);
 }
 
 // ---------------------------------------------------------------- строка эффекта
 
-// Выключатель, имя, шестерёнка. За имя строку переставляют, правая кнопка — меню
+// Выключатель, имя, настройки; под мышью — ещё точки, за которые строку переставляют, и крестик. Правая кнопка — меню
 class SoundTab::EffectRow : public QWidget {
 public:
     EffectRow(const core::SoundEffect &e, bool locked, const QString &trouble) : m_switch(new Switch(nameOf(e), this)), m_name(nameOf(e)), m_trouble(trouble), m_locked(locked) {
-        setFixedHeight(28);
+        setFixedHeight(trouble.isEmpty() ? 28 : 34);
+        setAttribute(Qt::WA_Hover);
         setAccessibleName(m_name);
         m_switch->setChecked(e.on);
         m_switch->setEnabled(!locked);
-        m_switch->setGeometry(0, 6, 26, 16);
         m_gear = new Button(Button::Tool, {}, QStringLiteral("sliders"), this);
         m_gear->setAccessibleName(tx("fx.window"));
         m_gear->setToolTip(tx("fx.window"));
+        m_gear->setColor(QColor(kGray));
+        m_cross = new Button(Button::Tool, {}, QStringLiteral("x"), this);
+        m_cross->setIconSize(13);
+        m_cross->setColor(QColor(kGray));
+        m_cross->setAccessibleName(tx("fx.away"));
+        m_cross->setToolTip(tx("fx.away"));
+        m_cross->hide();
+        connect(m_cross, &QAbstractButton::clicked, this, [this] { if (onDrop) onDrop(); });
         connect(m_gear, &QAbstractButton::clicked, this, [this] { if (onOpen) onOpen(); });
         if (!trouble.isEmpty()) {
             m_gear->hide();
@@ -169,19 +223,39 @@ public:
     Switch *onOff() const { return m_switch; }
     std::function<void(const QPoint &)> onMenu;
     std::function<void(int by)> onMove;                        // на сколько строк
-    std::function<void()> onOpen, onRetry;
+    std::function<void()> onOpen, onRetry, onDrop;
 
 protected:
-    void resizeEvent(QResizeEvent *) override { m_gear->setGeometry(width() - 24, 2, 24, 24); if (m_retry) m_retry->setGeometry(width() - m_retry->sizeHint().width(), 0, m_retry->sizeHint().width(), 28); }
+    static constexpr int kPad = 6;                             // подсветка строки шире её самой
+    int shift() const { return kPad + (m_hot ? 17 : 0); }
+    void place() {
+        m_switch->setGeometry(shift(), (height() - 16) / 2, 26, 16);
+        m_gear->setGeometry(width() - kPad - 20, (height() - 24) / 2, 24, 24);
+        m_cross->setGeometry(width() - kPad - 16 - 8 - 22, (height() - 26) / 2, 22, 26);
+        m_cross->setVisible(m_hot && !m_retry);
+        if (m_retry) m_retry->setGeometry(width() - kPad - m_retry->sizeHint().width(), (height() - 28) / 2, m_retry->sizeHint().width(), 28);
+        update();
+    }
+    void resizeEvent(QResizeEvent *) override { place(); }
+    void enterEvent(QEnterEvent *) override { m_hot = !m_locked; place(); }
+    void leaveEvent(QEvent *) override { m_hot = false; place(); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        if (m_by) { p.setOpacity(.6); innerLine(p, rect(), 4, 1, QColor(kAccent)); }
-        const double wide = width() - 34 - (m_retry ? m_retry->width() + 8 : 30);
-        if (m_trouble.isEmpty()) theme::text(p, QRectF(34, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(kText), true);
+        if (m_by) p.setOpacity(.6);
+        if (m_hot) {
+            round(p, rect(), 5, QColor(kButton));
+            p.setBrush(QColor(0x8a, 0x8a, 0x8a));
+            p.setPen(Qt::NoPen);
+            for (int i = 0; i < 6; ++i) p.drawEllipse(QPointF(kPad + 1 + i % 2 * 4, height() / 2. - 4 + i / 2 * 4), 1, 1);
+        }
+        if (m_by) innerLine(p, rect(), 4, 1, QColor(kAccent));
+        const double left = shift() + 26 + 8, wide = width() - left - kPad - (m_retry ? m_retry->width() + 8 : m_hot ? 16 + 8 + 22 + 4 : 16 + 8);
+        if (m_locked) p.setOpacity(kDisabled);
+        if (m_trouble.isEmpty()) theme::text(p, QRectF(left, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(kText), true);
         else {
-            theme::text(p, QRectF(34, -1, wide, 16), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(0xff, 0x8a, 0x80), true);
-            theme::text(p, QRectF(34, 14, wide, 14), Qt::AlignLeft | Qt::AlignVCenter, m_trouble, inter(11.5), QColor(kGray), true);
+            theme::text(p, QRectF(left, 1, wide, 16), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(0xff, 0x8a, 0x80), true);
+            theme::text(p, QRectF(left, 17, wide, 15), Qt::AlignLeft | Qt::AlignVCenter, m_trouble, inter(12), QColor(kGray), true);
         }
     }
     void mousePressEvent(QMouseEvent *e) override {
@@ -208,9 +282,10 @@ protected:
 
 private:
     Switch *m_switch;
-    Button *m_gear, *m_retry = nullptr;
+    Button *m_gear, *m_cross, *m_retry = nullptr;
     const QString m_name, m_trouble;
     const bool m_locked;
+    bool m_hot = false;
     int m_from = -1, m_by = 0, m_shift = 0;
 };
 
@@ -223,15 +298,30 @@ SoundTab::SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObjec
 }
 
 void SoundTab::buildLeft() {
-    // Кнопка записи уже стоит первой; под ней — либо «Звука пока нет», либо дорожки
+    // Кнопки уже стоят первыми; под ними — либо «Звука пока нет», либо дорожки и общий выход
     auto *v = static_cast<QVBoxLayout *>(m_left->layout());
+    connect(m_left->findChild<QAbstractButton *>(QStringLiteral("music")), &QAbstractButton::clicked, this, [this] { if (onMusic) onMusic(); });
     m_empty = m_left->findChild<QWidget *>(QStringLiteral("empty"));
-    for (QAbstractButton *b : m_empty->findChildren<QAbstractButton *>()) connect(b, &QAbstractButton::clicked, this, [this] { if (onMusic) onMusic(); });
     m_list = new QWidget;
     auto *l = new QVBoxLayout(m_list);
-    l->setContentsMargins(0, 2, 0, 0);
+    l->setContentsMargins(0, 8, 0, 0);
     l->setSpacing(6);
     v->addWidget(m_list, 1);
+    const auto wide = [&](QWidget *w, int stretch) { auto *h = new QHBoxLayout; h->setContentsMargins(-4, 0, -4, 0); h->addWidget(w); l->addLayout(h, stretch); };
+    // Дорожек много — прокручиваются они, «Общий выход» стоит на месте
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->setMinimumHeight(SoundStrip::kHigh * 3 / 2);       // видно, что ниже есть ещё
+    m_tracksBox = new QWidget;
+    auto *t = new QVBoxLayout(m_tracksBox);
+    t->setContentsMargins(0, 0, 0, 0);
+    t->setSpacing(0);
+    scroll->setWidget(m_tracksBox);
+    wide(scroll, 1);
+    l->addWidget(new Rule(0));
     m_output = new SoundStrip(true);
     m_output->onPick = [this] { if (onPick) onPick({core::SoundPick::Output, {}, {}}); };
     m_output->refuse = [this] { return refuse && refuse(); };
@@ -244,18 +334,48 @@ void SoundTab::buildLeft() {
         const double now = core::decibels(m_project.settings()->volume), to = std::isfinite(now) ? core::raised(now, by) : by > 0 ? -60 : now;
         edit("step.output.volume", [&](core::Project &p) { set(p, to < -60 ? 0 : core::gainOf(to)); }, QStringLiteral("output volume"));
     };
+    wide(m_output, 0);
     m_list->hide();
 }
 
+bool SoundTab::pro() const { return optionOn(m_settings, "pro"); }
+
+std::optional<core::SoundKind> SoundTab::content() const {
+    if (m_pick.what == core::SoundPick::Track) return core::trackContent(m_project, m_pick.track, speechIn);
+    return core::contentOf(m_project, m_pick.clips, speechIn);
+}
+
+bool SoundTab::openDetails() const { for (const QJsonValue &v : m_settings.value(m_key).toArray()) if (v.toString() == u"duck") return true; return false; }
+
+QString SoundTab::hint() const {
+    using P = core::SoundPick;
+    if (m_pick.what == P::None) return tx("hint.sound");
+    if (m_pick.what == P::Output) return tx("hint.sound.output");
+    if (m_pick.what == P::Clips && m_pick.clips.size() > 1) return tx("hint.sound.many");
+    if (m_pick.what == P::Track) if (const auto t = m_project.get<core::Track>(m_pick.track); t && core::leadOf(m_project, *t)) return tx("hint.sound.duck");
+    return tx("hint.sound.clip");
+}
+
+// Из чего сейчас сложена правая панель: то же — строить заново не нужно
 std::string SoundTab::signature() const {
-    std::string s = std::to_string(int(m_pick.what));
+    std::string s = std::to_string(int(m_pick.what)) + (pro() ? "p" : "-");
     const auto chain = [&](const core::SoundChain &c) { for (const auto &e : c) s += "/" + std::to_string(e.id) + ":" + std::to_string(int(e.type)) + (e.on ? "+" : "-"); };
+    const auto kind = [&] { const auto k = content(); s += "k" + std::to_string(k ? int(*k) : 0); };
     if (m_pick.what == core::SoundPick::Clips) {
         s += "|" + std::to_string(m_pick.clips.size());
-        for (const auto &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) if (const auto t = m_project.get<core::Track>(c->track)) s += t->locked ? "L" : "l";
+        bool channels = false;
+        for (const auto &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) { channels = channels || c->channels != core::Channels::Both; if (const auto t = m_project.get<core::Track>(c->track)) s += t->locked ? "L" : "l"; }
+        if (channels) s += "c";
+        kind();
         if (const auto c = m_project.get<core::Clip>(m_pick.clips.front())) { s += c->id.text() + c->media.text(); chain(c->sounds); if (const auto m = m_project.get<core::Media>(c->media)) if (const auto i = m_inside.find(m->path); i != m_inside.end()) s += "s" + std::to_string(i->second.names.size()); }
     } else if (m_pick.what == core::SoundPick::Track) {
-        if (const auto t = m_project.get<core::Track>(m_pick.track)) { s += t->id.text(); chain(t->sounds); s += core::leadOf(m_project, *t) ? "d" : "n"; for (const auto &id : core::leadsFor(m_project, t->id)) s += id.text() + m_project.get<core::Track>(id)->name; }
+        if (const auto t = m_project.get<core::Track>(m_pick.track)) {
+            s += t->id.text() + (t->locked ? "L" : "l") + (t->balance ? "b" : "-");
+            chain(t->sounds);
+            kind();
+            s += core::leadOf(m_project, *t) ? "d" : "n";
+            for (const auto &id : core::leadsFor(m_project, t->id)) s += id.text() + m_project.get<core::Track>(id)->name;
+        }
     } else if (m_pick.what == core::SoundPick::Output) { chain(m_project.settings()->sounds); s += m_measured ? "m" : "-"; }
     for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
     return s;
@@ -275,11 +395,9 @@ void SoundTab::show(const core::Project &p, const core::SoundPick &pick) {
     for (const auto &x : order) tracks.push_back(x.second);
     if (tracks != m_tracks || m_strips.isEmpty()) {
         m_tracks = tracks;
-        auto *l = static_cast<QVBoxLayout *>(m_list->layout());
-        m_output->setParent(nullptr);
+        auto *l = static_cast<QVBoxLayout *>(m_tracksBox->layout());
         clear(l);
         m_strips.clear();
-        const auto wide = [&](QWidget *w) { auto *h = new QHBoxLayout; h->setContentsMargins(-4, 0, -4, 0); h->addWidget(w); l->addLayout(h); };
         for (const core::Id &id : tracks) {
             auto *s = new SoundStrip(false);
             const auto change = [this, id](const char *title, const std::function<void(core::Track &)> &f, const QString &merge = {}) { edit(title, [&](core::Project &q) { if (const auto t = q.get<core::Track>(id)) { core::Track n = *t; f(n); q.put(n); } }, merge); };
@@ -299,72 +417,186 @@ void SoundTab::show(const core::Project &p, const core::SoundPick &pick) {
             s->onStep = [change, id](double by) {
                 change("step.track.volume", [&](core::Track &t) { const double now = core::decibels(t.volume), to = std::isfinite(now) ? core::raised(now, by) : by > 0 ? -60 : now; t.volume = to < -60 ? 0 : core::gainOf(to); }, QStringLiteral("strip %1").arg(QString::fromStdString(id.text())));
             };
-            wide(s);
+            l->addWidget(s);
             m_strips << s;
         }
-        auto *music = new Button(Button::Link, tx("sound.add.music"), QStringLiteral("plus"));
-        music->setIconSize(15);
-        music->setPadding(4, 4);
-        connect(music, &QAbstractButton::clicked, this, [this] { if (onMusic) onMusic(); });
-        l->addWidget(music, 0, Qt::AlignLeft);
         l->addStretch();
-        l->addWidget(new Rule(0));
-        wide(m_output);
-        m_output->show();
     }
-    for (int i = 0; i < m_strips.size(); ++i) if (const auto t = p.get<core::Track>(m_tracks[std::size_t(i)])) m_strips[i]->set(*t, pick.what == core::SoundPick::Track && pick.track == t->id);
+    for (int i = 0; i < m_strips.size(); ++i) if (const auto t = p.get<core::Track>(m_tracks[std::size_t(i)])) { m_strips[i]->set(*t, pick.what == core::SoundPick::Track && pick.track == t->id); m_strips[i]->setLetter(pro()); }
     m_output->setOutput(p.settings()->volume, pick.what == core::SoundPick::Output);
     // Справа: те же строки — только новые числа
     if (const std::string now = signature(); now != m_built) buildRight(); else fill();
 }
 
-void SoundTab::improve(QBoxLayout *v) {
-    v->addWidget(new Rule(4));
-    auto *l = new Label(tx("sound.improve"), 12, 400, kGray);
-    l->setFixedHeight(24);
-    v->addWidget(l);
-    auto *g = new QGridLayout;
-    g->setSpacing(6);
-    const auto off = [](Button *b) { b->setNotReady(); return b; };
-    auto *loud = flat(tx("sound.fit"), nullptr), *duck = flat(tx("sound.duck"), nullptr);
-    auto *noise = flat(tx("sound.denoise"), nullptr);
-    g->addWidget(noise, 0, 0);
-    g->addWidget(off(flat(tx("sound.voiceless"), nullptr)), 0, 1);
-    g->addWidget(loud, 1, 0);
-    g->addWidget(duck, 1, 1);
-    v->addLayout(g);
-    const auto clips = [this] { return m_pick.what == core::SoundPick::Track ? core::soundsOn(m_project, m_pick.track) : m_pick.clips; };
-    const auto track = [this] { const auto c = m_pick.clips.empty() ? nullptr : m_project.get<core::Clip>(m_pick.clips.front()); return m_pick.what == core::SoundPick::Track ? m_pick.track : c ? c->track : core::Id{}; };
-    connect(loud, &QAbstractButton::clicked, this, [this, clips] { if (onFit && !(refuse && refuse())) onFit(clips()); });
-    connect(duck, &QAbstractButton::clicked, this, [this, track] {
-        const core::Id id = track();
-        core::Project p = m_project;
-        if (!core::duckUnderFirst(p, id)) { if (say) say(tx("duck.none"), tx("duck.none.text")); return; }
-        openSection(QStringLiteral("duck"), true);
-        edit("step.duck", [&](core::Project &q) { core::duckUnderFirst(q, id); });
-        if (onPick) onPick({core::SoundPick::Track, {}, id});
-    });
-    // Уже есть шумодав — открывается его окно
-    connect(noise, &QAbstractButton::clicked, this, [this] {
-        const bool whole = m_pick.what == core::SoundPick::Track;
-        const core::Id owner = whole ? m_pick.track : m_pick.clips.empty() ? core::Id{} : m_pick.clips.front();
-        int id = 0;
-        for (const core::SoundEffect &e : core::chainOf(m_project, owner)) if (e.type == core::SoundFx::Denoise) id = e.id;
-        const QString key = whole ? QStringLiteral("trackFx") : QStringLiteral("clipFx");
-        if (!id) edit("step.fx.add", [&](core::Project &p) { auto x = core::chainOf(p, owner); id = core::addSound(x, core::SoundFx::Denoise); p = core::withChain(std::move(p), owner, std::move(x)); });
-        openSection(key, true);
-        if (onOpenFx) onOpenFx(owner, id);
-    });
-    m_fill.push_back([this, loud, noise, clips, track] {
-        const auto t = m_project.get<core::Track>(track());
-        loud->setEnabled(t && !t->locked && !clips().empty());
-        noise->setEnabled(t && (!t->locked || m_pick.what == core::SoundPick::Track));
-    });
+// Имя, «Что в звуке» и динамик; у дорожки — «вся дорожка». Заперта — справа замок
+QHBoxLayout *SoundTab::head(QBoxLayout *v, bool clip, bool locked) {
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, clip && !locked ? -6 : 0, 0);
+    h->setSpacing(0);
+    auto *title = new Label({}, 13, 600);
+    title->setFixedHeight(28);
+    title->setElide(true);
+    h->addWidget(title, 1);
+    m_fill.push_back([this, title] { title->setText(m_title); title->setToolTip(m_title); });
+    if (m_pick.what == core::SoundPick::Track) { h->addSpacing(8); h->addWidget(new Label(tx("sound.whole"), 13, 400, kGray)); }
+    // У запертой обе кнопки видны, но щелчок только напомнит про замок
+    const auto shut = [this, locked] { if (locked && say) say(tx("sound.locked.title"), tx("sound.locked")); return locked; };
+    if (clip) {
+        auto *kind = new Button(Button::Menu, {}, QStringLiteral("dn"));
+        kind->setAccessibleName(tx("sound.content"));
+        kind->setToolTip(tx("sound.content"));
+        kind->setIconRight();
+        kind->setIconSize(14);
+        kind->setGap(4);
+        kind->setPadding(6, 4);
+        kind->setFontSize(13, 400);
+        kind->setColor(QColor(kGray));
+        kind->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        connect(kind, &QAbstractButton::pressed, this, [this, kind, shut] {
+            if (shut()) return kind->setDown(false);
+            auto *m = new Menu(kind);
+            m->setAttribute(Qt::WA_DeleteOnClose);
+            const auto now = content();
+            for (int k = 0; k < 4; ++k) {
+                const auto to = core::SoundKind(k + 1);
+                MenuItem i;
+                i.text = tx(kKinds[k]);
+                i.checked = now == to;
+                i.run = [this, to] { edit("sound.content", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.content = to; }); }); };
+                m->add(i);
+            }
+            m->setChecks(true);
+            m->setMinWidth(220);
+            connect(m, &Menu::closed, kind, [kind] { kind->setDown(false); });
+            m->popupAt(kind->mapToGlobal(QPoint(kind->width() - 220, kind->height() + 4)), kind->mapToGlobal(QPoint(0, -4)).y());
+        });
+        m_fill.push_back([this, kind] { const auto k = content(); kind->setText(k ? tx(kKinds[int(*k) - 1]) : tx("sound.differs")); kind->updateGeometry(); });
+        h->addSpacing(2);
+        h->addWidget(kind);
+        h->addSpacing(4);
+        auto *speaker = new Button(Button::Tool, {}, QStringLiteral("spk"));
+        speaker->setFixedSize(28, 28);
+        speaker->setAccessibleName(tx("sound.clip.off"));
+        h->addWidget(speaker);
+        const auto off = [this] { bool all = !m_pick.clips.empty(); for (const core::Id &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) all = all && c->off; return all; };
+        connect(speaker, &QAbstractButton::clicked, this, [this, off, shut] { if (!shut()) edit("step.mute", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [on = off()](core::Clip &c) { c.off = !on; }); }); });
+        m_fill.push_back([speaker, off] {
+            const bool on = off();
+            speaker->setFill(on ? QColor(0x7a, 0x2d, 0x30) : QColor());
+            speaker->setColor(on ? QColor(0xff, 0xc9, 0xc9) : QColor());
+            speaker->setToolTip(tx(on ? "sound.clip.on" : "sound.clip.off"));
+        });
+    }
+    if (locked) {
+        h->addSpacing(clip ? 2 : 8);
+        auto *lock = new Label({}, 13);
+        lock->setFixedSize(16, 28);
+        lock->setObjectName(QStringLiteral("lock"));
+        lock->setToolTip(tx("sound.locked"));
+        h->addWidget(lock);
+        auto *pic = new Button(Button::Tool, {}, QStringLiteral("lock"), lock);
+        pic->setColor(QColor(0xff, 0xd1, 0x5c));
+        pic->setAttribute(Qt::WA_TransparentForMouseEvents);
+        pic->setFocusPolicy(Qt::NoFocus);
+        pic->setGeometry(0, 6, 16, 16);
+    }
+    v->addLayout(h);
+    return h;
 }
 
-void SoundTab::effects(QBoxLayout *v, const QString &key, const QString &name, const core::Id &owner) {
+void SoundTab::buttons(QBoxLayout *v, bool locked) {
+    using K = core::SoundKind;
+    const auto kind = content();
+    const bool track = m_pick.what == core::SoundPick::Track, one = track || m_pick.clips.size() == 1;
+    const auto later = [&](const char *name) { auto *b = new WideButton(tx(name)); b->setNotReady(); v->addWidget(b); };
+    const auto list = [&](const char *name, const char *now) { auto *h = line(v, tx(name)); auto *b = new ComboBox(tx(name), {tx(now)}); b->setNotReady(); h->addWidget(b, 1); };
+    if (kind == K::Mix) later("sound.split");
+    if (kind == K::Voice || kind == K::Mix) later("sound.better");
+    // Живут, пока нет «Улучшить голос»
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(6);
+    const auto clips = [this, track] { return track ? core::soundsOn(m_project, m_pick.track) : m_pick.clips; };
+    if (one) {
+        auto *noise = flat(tx("sound.denoise"), nullptr);
+        noise->setFontSize(13, 400);
+        noise->setEnabled(!locked || track);
+        h->addWidget(noise);
+        // Уже есть шумодав — открывается его окно
+        connect(noise, &QAbstractButton::clicked, this, [this, track] {
+            const core::Id owner = track ? m_pick.track : m_pick.clips.empty() ? core::Id{} : m_pick.clips.front();
+            int id = 0;
+            for (const core::SoundEffect &e : core::chainOf(m_project, owner)) if (e.type == core::SoundFx::Denoise) id = e.id;
+            if (!id) edit("step.fx.add", [&](core::Project &p) { auto x = core::chainOf(p, owner); id = core::addSound(x, core::SoundFx::Denoise); p = core::withChain(std::move(p), owner, std::move(x)); });
+            openSection(track ? QStringLiteral("trackFx") : QStringLiteral("clipFx"), true);
+            if (onOpenFx) onOpenFx(owner, id);
+        });
+    }
+    auto *loud = flat(tx("sound.fit"), nullptr);
+    loud->setFontSize(13, 400);
+    h->addWidget(loud);
+    connect(loud, &QAbstractButton::clicked, this, [this, clips] { if (onFit && !(refuse && refuse())) onFit(clips()); });
+    m_fill.push_back([loud, clips, locked] { loud->setEnabled(!locked && !clips().empty()); });
+    v->addLayout(h);
+    list("sound.where", "sound.where.asis");
+    if (kind == K::Voice) list("sound.who", "sound.who.own");
+}
+
+void SoundTab::ducking(QBoxLayout *v) {
+    const core::Id id = m_pick.track;
+    const auto lead = [this, id] { const auto t = m_project.get<core::Track>(id); return t ? core::leadOf(m_project, *t) : nullptr; };
+    const auto put = [this, id](const char *title, const std::function<void(core::Ducking &)> &f) { edit(title, [&](core::Project &p) { core::Track t = *p.get<core::Track>(id); f(t.duck); p.put(t); }); };
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, 0, 0);
+    auto *name = new Label(tx("sound.duck"), 13, 600);
+    name->setFixedHeight(28);
+    h->addWidget(name, 1);
+    auto *sw = new Switch(tx("sound.duck"));
+    h->addWidget(sw);
+    v->addLayout(h);
+    connect(sw, &QAbstractButton::clicked, this, [this, id, lead, put](bool on) {
+        if (!on) { if (const auto t = lead()) m_leads[id] = t->id; return put("step.duck", [](core::Ducking &d) { d.under = {}; }); }
+        // Прежняя дорожка, а её нет — та, где голос
+        const auto can = core::leadsFor(m_project, id);
+        if (const auto was = m_leads.find(id); was != m_leads.end() && std::find(can.begin(), can.end(), was->second) != can.end()) return put("step.duck", [&](core::Ducking &d) { d.under = was->second; });
+        if (can.empty()) { if (say) say(tx("duck.none"), tx("duck.none.text")); return fill(); }
+        edit("step.duck", [&](core::Project &p) { core::duckUnderFirst(p, id, speechIn); });
+    });
+    m_fill.push_back([sw, lead] { const QSignalBlocker quiet(sw); sw->setChecked(bool(lead())); sw->update(); });
+    if (!lead()) return;
+    auto *r = line(v, tx("duck.under"));
+    const std::vector<core::Id> can = core::leadsFor(m_project, id);
+    QStringList names;
+    for (const core::Id &k : can) names << QString::fromStdString(m_project.get<core::Track>(k)->name);
+    auto *box = new ComboBox(tx("duck.under"), names);
+    box->setToolTip(tx("duck.under.tip"));
+    r->addWidget(box, 1);
+    box->onChange = [put, can](int i) { put("step.duck", [&](core::Ducking &d) { d.under = can[std::size_t(i)]; }); };
+    m_fill.push_back([box, can, lead] { const auto t = lead(); int at = 0; for (std::size_t k = 0; t && k < can.size(); ++k) if (can[k] == t->id) at = int(k); box->setShown({}, at, false); });
+    const auto part = [&](const char *title, const char *tip, double max, double min, double step, int decimals, const char *unit, auto read, std::function<void(core::Ducking &, double)> write) {
+        amount(v, tx(title), {min, max, step, decimals, tx(unit), {}, {}}, "step.duck.set", [id, read](const core::Project &p) -> std::optional<double> { const auto t = p.get<core::Track>(id); return t ? std::optional(double(read(t->duck))) : std::nullopt; },
+               [id, write](core::Project &p, double x) { if (const auto t = p.get<core::Track>(id)) { core::Track n = *t; write(n.duck, x); p.put(n); } }, 58, tx(tip));
+    };
+    part("duck.by", "duck.by.tip", 40, 0, 1, 0, "unit.db", [](const core::Ducking &d) { return -d.by; }, [](core::Ducking &d, double x) { d.by = -x; });
+    const bool all = openDetails();
+    if (all) {
+        part("duck.fall", "duck.fall.tip", 2, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.fall / 1000.; }, [](core::Ducking &d, double x) { d.fall = qRound(x * 1000); });
+        part("duck.rise", "duck.rise.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.rise / 1000.; }, [](core::Ducking &d, double x) { d.rise = qRound(x * 1000); });
+        part("duck.sense", "duck.sense.tip", 90, 10, 1, 0, "unit.percent", [](const core::Ducking &d) { return d.sense; }, [](core::Ducking &d, double x) { d.sense = int(x); });
+        part("duck.pause", "duck.pause.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.pause / 1000.; }, [](core::Ducking &d, double x) { d.pause = qRound(x * 1000); });
+    }
+    auto *more = new Button(Button::Link, tx(all ? "duck.less" : "duck.more"));
+    more->setPadding(0, 0);
+    more->setFixedHeight(26);
+    connect(more, &QAbstractButton::clicked, this, [this, all] { openSection(QStringLiteral("duck"), !all); });
+    v->addWidget(more, 0, Qt::AlignLeft);
+}
+
+// Без «Профи» — только если эффект уже стоит
+void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner) {
     const core::SoundChain chain = core::chainOf(m_project, owner);
-    QBoxLayout *in = section(v, key, name, [owner](const core::Project &p) { const auto n = core::chainOf(p, owner).size(); return n ? QString::number(n) : tx("sound.no"); });
+    if (chain.empty() && !pro()) return;
+    QBoxLayout *in = section(v, key, tx("sound.fx"), [owner](const core::Project &p) { const auto n = core::chainOf(p, owner).size(); return n ? QString::number(n) : tx("sound.no"); });
     if (!in) return;
     const auto c = m_project.get<core::Clip>(owner);
     const auto t = c ? m_project.get<core::Track>(c->track) : nullptr;
@@ -378,21 +610,26 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const QString &name, c
         const auto turn = [change, id] { change("step.fx.toggle", [&](core::SoundChain &x) { if (auto *s = core::soundOf(x, id)) s->on = !s->on; }); };
         connect(row->onOff(), &QAbstractButton::clicked, this, turn);
         row->onMove = [change, id, i, n = int(chain.size())](int by) { change("step.fx.order", [&](core::SoundChain &x) { core::moveSound(x, id, qBound(0, i + by, n - 1)); }); };
+        const auto drop = [change, id] { change("step.fx.drop", [&](core::SoundChain &x) { core::dropSound(x, id); }); };
+        row->onDrop = drop;
         const auto open = [this, owner, id] { if (onOpenFx) onOpenFx(owner, id); };
         row->onOpen = open;
-        row->onMenu = [this, change, id, turn, open, on = e.on](const QPoint &at) {
+        row->onMenu = [this, change, id, turn, open, drop, on = e.on](const QPoint &at) {
             QList<MenuItem> l;
             const auto item = [&](const char *text, std::function<void()> run) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!run) m.hint = tx("not.ready"); m.run = std::move(run); l << m; };
             item("fx.open", open);
             item(on ? "fx.off" : "fx.on", turn);
             item("fx.copy", [change, id] { change("step.fx.add", [&](core::SoundChain &x) { core::copySound(x, id); }); });
-            item("fx.drop", [change, id] { change("step.fx.drop", [&](core::SoundChain &x) { core::dropSound(x, id); }); });
+            item("fx.drop", drop);
             auto *m = new Menu(m_right->window());
             m->setAttribute(Qt::WA_DeleteOnClose);
             m->set(l);
             m->popupAt(at);
         };
-        in->addWidget(row);
+        auto *h = new QHBoxLayout;
+        h->setContentsMargins(-6, 0, -6, 0);
+        h->addWidget(row);
+        in->addLayout(h);
     }
     auto *add = new Button(Button::Link, tx("fx.add"), QStringLiteral("plus"));
     add->setIconSize(15);
@@ -426,6 +663,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     const auto track = m_project.get<core::Track>(first->track);
     const bool locked = track && track->locked;
     m_title = one && media && core::isCompound(*media) ? QString::fromStdString(media->name) : one ? QString::fromStdString(media ? media->path : std::string()).section(u'/', -1).section(u'\\', -1) : tx("sound.many").arg(ids.size());
+    head(v, true, locked);
     // Одинаково ли у всех; нет — «—»
     const auto same = [this](auto get) { return [this, get](const core::Project &p) -> std::optional<double> {
         std::optional<double> r;
@@ -435,22 +673,22 @@ void SoundTab::clipPage(QBoxLayout *v) {
     const auto all = [this](std::function<void(core::Clip &, double)> f) { return [this, f](core::Project &p, double x) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { f(c, x); }); }; };
     const Range volume{-100.1, core::kLoudest, .5, 1, tx("unit.db"), [](double db) { return core::sliderPlace(db); }, [](double k) { const double db = core::sliderDb(k); return std::isfinite(db) ? db : -100.1; }};
     amount(v, tx("sound.volume"), volume, "step.volume", same([](const core::Clip &c) { const double db = core::decibels(c.volume); return std::isfinite(db) ? std::round(db * 10) / 10 : -100.1; }), all([](core::Clip &c, double db) { c.volume = core::gainOf(db); }));
-    auto *h = line(v, tx("sound.off"));
-    h->addStretch();
-    auto *sw = new Switch(tx("sound.off"));
-    h->addWidget(sw);
-    connect(sw, &QAbstractButton::clicked, this, [this](bool on) { edit("step.mute", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.off = on; }); }); });
-    m_fill.push_back([this, sw] { bool off = true; for (const core::Id &id : m_pick.clips) if (const auto c = m_project.get<core::Clip>(id)) off = off && c->off; const QSignalBlocker quiet(sw); sw->setChecked(off); sw->update(); });
-    if (one) {
-        improve(v);
-        v->addSpacing(5 - 6);
-        effects(v, QStringLiteral("clipFx"), tx("sound.clip.fx"), first->id);
-    } else {
+    v->addWidget(new Rule(4));
+    buttons(v, locked);
+    v->addSpacing(5 - 6);
+    if (one) effects(v, QStringLiteral("clipFx"), first->id);
+    else if (pro()) {
         auto *l = new Label(tx("sound.one.fx"), 12.5, 400, kGray);
         l->setWrap(1.45);
         v->addWidget(l);
     }
-    if (auto *in = section(v, QStringLiteral("fades"), tx("sound.fades"), [this](const core::Project &p) { bool any = false; for (const auto &id : m_pick.clips) if (const auto c = p.get<core::Clip>(id)) any = any || c->fadeIn > core::kFlicks / 50 || c->fadeOut > core::kFlicks / 50; return tx(any ? "sound.yes" : "sound.no"); })) {
+    const auto fades = [this](const core::Project &p) {
+        std::optional<core::Fades> all;
+        for (const auto &id : m_pick.clips) if (const auto c = p.get<core::Clip>(id)) { const core::Fades z = core::fadesOf(*c); if (all && (seconds(all->in) != seconds(z.in) || seconds(all->out) != seconds(z.out))) return tx("sound.differs"); all = z; }
+        const QString in = all ? seconds(all->in) : QStringLiteral("0"), out = all ? seconds(all->out) : QStringLiteral("0");
+        return in == u"0" && out == u"0" ? tx("sound.no") : tx("sound.fades.now").arg(in, out);
+    };
+    if (auto *in = section(v, QStringLiteral("fades"), tx("sound.fades"), fades)) {
         for (const bool out : {false, true}) {
             auto *r = line(in, tx(out ? "sound.fade.out" : "sound.fade.in"));
             auto *f = new NumberField(tx(out ? "sound.fade.out" : "sound.fade.in"), 0, 0, 3600, 2);
@@ -482,7 +720,11 @@ void SoundTab::clipPage(QBoxLayout *v) {
         else if (m_asked.insert(media->path).second && onStreams) onStreams(*media);
     }
     static const char *const words[] = {"channels.both", "channels.left", "channels.right", "channels.center", "channels.mono"};
-    if (comp) {} else if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
+    // Без «Профи» — только если уже выбрано не «оба» или в видео несколько звуковых дорожек
+    bool changed = false;
+    for (const core::Id &id : ids) if (const auto c = m_project.get<core::Clip>(id)) changed = changed || c->channels != core::Channels::Both;
+    const bool shown = !comp && (pro() || changed || (file && inside.names.size() > 1));
+    if (!shown) {} else if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
         auto *r = line(in, tx("channels.heard"));
         QList<int> kinds{0, 1, 2};
         if (inside.channels > 2 || first->channels == core::Channels::Center) kinds << 3;
@@ -504,90 +746,76 @@ void SoundTab::clipPage(QBoxLayout *v) {
         }
     }
     // Дорожка заперта — всё, что меняет клип, серое; разделы открываются
-    if (locked) m_fill.push_back([this] {
-        for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<ComboBox *>(w) || dynamic_cast<Switch *>(w)) w->setEnabled(false);
-    });
+    if (locked) {
+        auto *l = new Label(tx("sound.locked"), 12.5, 400, kGray);
+        l->setWrap(1.45);
+        v->addWidget(l);
+        m_fill.push_back([this] {
+            for (QWidget *w : m_body->findChildren<QWidget *>())
+                if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<ComboBox *>(w) || dynamic_cast<Switch *>(w)) w->setEnabled(false);
+                else if (auto *n = dynamic_cast<Label *>(w); n && n->objectName() == u"name") n->setColor(qRgb(0x5a, 0x5a, 0x5a));
+        });
+    }
 }
 
 void SoundTab::trackPage(QBoxLayout *v) {
     const core::Id id = m_pick.track;
-    m_title = QString::fromStdString(m_project.get<core::Track>(id)->name);
+    const auto track = m_project.get<core::Track>(id);
+    m_title = QString::fromStdString(track->name);
+    head(v, false, track->locked);
     m_fill.push_back([this, id] { if (const auto t = m_project.get<core::Track>(id)) m_title = QString::fromStdString(t->name); });
     const auto get = [id](auto f) { return [id, f](const core::Project &p) -> std::optional<double> { const auto t = p.get<core::Track>(id); return t ? std::optional(double(f(*t))) : std::nullopt; }; };
     const auto set = [id](std::function<void(core::Track &, double)> f) { return [id, f](core::Project &p, double x) { if (const auto t = p.get<core::Track>(id)) { core::Track n = *t; f(n, x); p.put(n); } }; };
-    amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 46, tx("sound.balance.tip"));
-    improve(v);
-    v->addSpacing(5 - 6);
-    const auto lead = [id](const core::Project &p) { const auto t = p.get<core::Track>(id); return t ? core::leadOf(p, *t) : nullptr; };
-    if (auto *in = section(v, QStringLiteral("duck"), tx("sound.duck"), [lead](const core::Project &p) { const auto t = lead(p); return t ? QString::fromStdString(t->name) : tx("sound.no"); })) {
-        auto *r = line(in, tx("duck.under"));
-        const std::vector<core::Id> can = core::leadsFor(m_project, id);
-        QStringList names{tx("duck.nobody")};
-        for (const core::Id &k : can) names << QString::fromStdString(m_project.get<core::Track>(k)->name);
-        auto *box = new ComboBox(tx("duck.under"), names);
-        box->setToolTip(tx("duck.under.tip"));
-        r->addWidget(box, 1);
-        box->onChange = [this, id, can](int i) { edit("step.duck", [&](core::Project &p) { core::Track t = *p.get<core::Track>(id); t.duck.under = i ? can[std::size_t(i - 1)] : core::Id{}; p.put(t); }); };
-        m_fill.push_back([this, box, can, lead] { const auto t = lead(m_project); int at = 0; for (std::size_t k = 0; t && k < can.size(); ++k) if (can[k] == t->id) at = int(k) + 1; box->setShown({}, at, false); });
-        if (lead(m_project)) {
-            const auto part = [&](const char *name, const char *tip, double max, double min, double step, int decimals, const char *unit, auto read, std::function<void(core::Ducking &, double)> write) {
-                amount(in, tx(name), {min, max, step, decimals, tx(unit), {}, {}}, "step.duck.set", get([read](const core::Track &t) { return read(t.duck); }), set([write](core::Track &t, double x) { write(t.duck, x); }), 58, tx(tip));
-            };
-            part("duck.by", "duck.by.tip", 40, 0, 1, 0, "unit.db", [](const core::Ducking &d) { return -d.by; }, [](core::Ducking &d, double x) { d.by = -x; });
-            part("duck.fall", "duck.fall.tip", 2, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.fall / 1000.; }, [](core::Ducking &d, double x) { d.fall = qRound(x * 1000); });
-            part("duck.rise", "duck.rise.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.rise / 1000.; }, [](core::Ducking &d, double x) { d.rise = qRound(x * 1000); });
-            part("duck.sense", "duck.sense.tip", 90, 10, 1, 0, "unit.percent", [](const core::Ducking &d) { return d.sense; }, [](core::Ducking &d, double x) { d.sense = int(x); });
-            part("duck.pause", "duck.pause.tip", 3, 0, .01, 2, "unit.s", [](const core::Ducking &d) { return d.pause / 1000.; }, [](core::Ducking &d, double x) { d.pause = qRound(x * 1000); });
-        }
-        auto *l = new Label(tx("duck.note"), 12.5, 400, kGray);
-        l->setWrap(1.45);
-        in->addWidget(l);
+    if (pro() || track->balance) amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 58, tx("sound.balance.tip"));
+    v->addWidget(new Rule(4));
+    // «Тише под речь» — у музыки; уже включено — видно у любой
+    if (content() == core::SoundKind::Music || core::leadOf(m_project, *track)) {
+        ducking(v);
+        v->addWidget(new Rule(4));
     }
-    effects(v, QStringLiteral("trackFx"), tx("sound.fx"), id);
+    buttons(v, track->locked);
+    v->addSpacing(5 - 6);
+    effects(v, QStringLiteral("trackFx"), id);
 }
 
 void SoundTab::outputPage(QBoxLayout *v) {
     m_title = tx("sound.output");
-    const Range volume{-100.1, core::kLoudest, .5, 1, tx("unit.db"), [](double db) { return core::sliderPlace(db); }, [](double k) { const double db = core::sliderDb(k); return std::isfinite(db) ? db : -100.1; }};
-    amount(v, tx("sound.volume"), volume, "step.output.volume", [](const core::Project &p) -> std::optional<double> { const double db = core::decibels(p.settings()->volume); return std::isfinite(db) ? std::round(db * 10) / 10 : -100.1; },
-           [](core::Project &p, double db) { core::ProjectSettings s = *p.settings(); s.volume = core::gainOf(db); p.put(s); });
-    if (auto *in = section(v, QStringLiteral("loudness"), tx("loudness.title"), {})) {
-        const auto row = [&](const char *name, std::function<QString()> text, bool lufs) {
-            auto *h = line(in, tx(name));
-            auto *b = new Label({}, 13);
-            b->setAlignment(Qt::AlignCenter);
-            b->setObjectName(tx(name));                        // имя строки — у надписи слева
-            auto *box = new QWidget;                           // серая плашка, как у полей
-            box->setFixedSize(lufs ? 58 : 70, 28);
-            box->setAutoFillBackground(true);
-            QPalette q = box->palette();
-            q.setColor(QPalette::Window, QColor(0x2d, 0x2d, 0x2d));
-            box->setPalette(q);
-            b->setParent(box);
-            b->setGeometry(0, 0, box->width(), 28);
-            h->addWidget(box);
-            if (lufs) h->addWidget(new Label(QStringLiteral("LUFS"), 13, 400, kGray));
-            h->addStretch();
-            const auto put = [b, text] { b->setText(text()); };
-            m_numbers.push_back(put);
-            put();
-        };
-        const auto say_ = [](const std::optional<double> &x) { return x ? number(*x, 1) : QStringLiteral("—"); };
-        const auto peak = [](double p) { return p > 0 ? tx("level.db").arg(number(core::decibels(p), 1)) : QStringLiteral("—"); };
-        if (m_measured) {
-            row(m_measured->part ? "loudness.part" : "loudness.all", [this, say_] { return m_measured ? say_(m_measured->lufs) : QString(); }, true);
-            row("loudness.peak", [this, peak] { return m_measured ? peak(m_measured->peak) : QString(); }, false);
-        } else {
-            row("loudness.now", [this, say_] { return say_(m_now); }, true);
-            row("loudness.start", [this, say_] { return say_(m_whole); }, true);
-            row("loudness.peak", [this, peak] { return peak(m_peak); }, false);
-        }
-        auto *b = flat(tx(m_measured ? "loudness.again" : "loudness.measure"), nullptr);
-        b->setFontSize(13, 400);
-        connect(b, &QAbstractButton::clicked, this, [this] { if (onMeasure) onMeasure(); });
-        in->addWidget(b);
+    head(v, false, false);
+    const auto row = [&](const char *name, std::function<QString()> text, const char *unit) {
+        auto *h = line(v, tx(name));
+        auto *b = new Label({}, 13);
+        b->setAlignment(Qt::AlignCenter);
+        b->setObjectName(tx(name));                            // имя строки — у надписи слева
+        auto *box = new QWidget;                               // серая плашка, как у полей
+        box->setFixedSize(58, 28);
+        box->setAutoFillBackground(true);
+        QPalette q = box->palette();
+        q.setColor(QPalette::Window, QColor(kButton));
+        box->setPalette(q);
+        b->setParent(box);
+        b->setGeometry(0, 0, box->width(), 28);
+        h->addWidget(box);
+        h->addWidget(new Label(tx(unit), 13, 400, kGray));
+        h->addStretch();
+        const auto put = [b, text] { b->setText(text()); };
+        m_numbers.push_back(put);
+        put();
+    };
+    const auto say_ = [](const std::optional<double> &x) { return x ? number(*x, 1) : QStringLiteral("—"); };
+    const auto peak = [](double p) { return p > 0 ? number(core::decibels(p), 1) : QStringLiteral("—"); };
+    if (m_measured) {
+        row(m_measured->part ? "loudness.part" : "loudness.all", [this, say_] { return m_measured ? say_(m_measured->lufs) : QString(); }, "unit.lufs");
+        row("loudness.peak", [this, peak] { return m_measured ? peak(m_measured->peak) : QString(); }, "unit.db");
+    } else {
+        row("loudness.start", [this, say_] { return say_(m_whole); }, "unit.lufs");
+        row("loudness.peak", [this, peak] { return peak(m_peak); }, "unit.db");
     }
-    effects(v, QStringLiteral("outputFx"), tx("sound.fx"), core::ProjectSettings::kId);
+    auto *b = flat(tx(m_measured ? "loudness.again" : "loudness.measure"), nullptr);
+    b->setFontSize(13, 400);
+    connect(b, &QAbstractButton::clicked, this, [this] { if (onMeasure) onMeasure(); });
+    v->addWidget(b);
+    v->addSpacing(5 - 6);
+    effects(v, QStringLiteral("outputFx"), core::ProjectSettings::kId);
 }
 
 void SoundTab::buildRight() {
@@ -614,12 +842,7 @@ void SoundTab::buildRight() {
         v->addLayout(h);
         v->addStretch();
     } else {
-        auto *title = new Label({}, 13, 600);
-        title->setFixedHeight(28);
-        title->setElide(true);
-        v->addWidget(title);
         if (m_pick.what == P::Clips) clipPage(v); else if (m_pick.what == P::Track) trackPage(v); else outputPage(v);
-        m_fill.push_back([this, title] { title->setText(m_title); title->setToolTip(m_title); });
         v->addStretch();
     }
     page->addWidget(m_body, 1);
@@ -636,7 +859,6 @@ void SoundTab::heard(const sound::Heard &h, double seconds, bool playing) {
     m_shownAt += seconds;
     if (m_shownAt < .1 && playing) return;                     // числа — 10 раз в секунду: чаще не прочесть
     m_shownAt = 0;
-    m_now = h.now;
     m_whole = h.whole;
     m_peak = h.peak;
     m_output->setLoudness(m_whole);

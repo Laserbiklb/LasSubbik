@@ -9,7 +9,8 @@
 class ToolStrip : public QWidget {
 public:
     ToolStrip(Commands &commands, QWidget *parent);
-    void setTab(Tab t);  // «Ставить ключи при каждой правке» — только в «Чистке кадра» и «Профи»
+    void setTab(Tab t);  // «Ставить ключи при каждой правке» — в «Чистке кадра» и «Профи», если «Профи» включён
+    void setPro(bool on) { m_pro = on; setTab(m_tab); }
     QRect gripPlace() const;  // где появляется полоска отрыва: между инструментами и временем
     Button *fullButton() const { return m_full; }
     void setPlayer(Player &p, Settings &s);
@@ -52,4 +53,5 @@ private:
     QPointer<TextField> m_field;
     bool m_frames = false, m_recording = false;
     Tab m_tab = Tab::Subs;
+    bool m_pro = false;
 };

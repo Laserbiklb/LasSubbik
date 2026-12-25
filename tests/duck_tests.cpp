@@ -40,6 +40,16 @@ static void hearing() {
     CHECK(like(spoken(voice(60, {{2, 55, .9}}), clip(1, 0, 10, 30), 50), {{10, 40}}));
 }
 
+// Для «Что в звуке»: какая часть файла — речь
+static void sharing() {
+    Media m; m.id = {1, 1}; m.duration = 1000 * kFlicks;
+    const Clip whole = opening(m, 2);
+    CHECK(whole.length == kListen && whole.stream == 2 && whole.media == m.id && voiceParts(whole, m).to == 10);
+    m.duration = 60 * kFlicks;
+    CHECK(opening(m, 0).length == m.duration);
+    CHECK(std::abs(speechShare(voice(60, {{0, 15, .9}, {30, 45, .9}}), opening(m, 0)) - .5) < .01 && speechShare(voice(60, {}), opening(m, 0)) == 0);
+}
+
 static void placing() {
     const auto v = std::make_shared<const Voice>(voice(60, {{2, 5, .9}, {5.3, 6, .9}, {10, 10.2, .9}, {20, 22, .9}}));
     const VoiceOf of = [&](const Media &, const Clip &) { return v; };
@@ -142,7 +152,7 @@ static void choosing() {
 }
 
 int main() {
-    hearing(); placing(); level(); choosing();
+    hearing(); sharing(); placing(); level(); choosing();
     std::printf("Тише под речь: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

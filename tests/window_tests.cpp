@@ -528,6 +528,7 @@ static int onScreen(int argc, char **argv) {
     engine.setFont(theme::fontFiles());
     QTemporaryDir dir;
     Settings s(dir.path());
+    s.set("pro", true);
     MainWindow w(engine, s, s.path() + "-data");
     w.open();
     QTest::qWait(500);
@@ -950,6 +951,7 @@ static int inside(int argc, char **argv) {
     QSize lastSize;
     {
         Settings s(dir.path());
+        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(300);
@@ -975,6 +977,7 @@ static int inside(int argc, char **argv) {
     }
     {
         Settings s(dir.path());
+        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(200);
@@ -994,6 +997,7 @@ static int inside(int argc, char **argv) {
         Settings s(dir2.path());
         s.set("window", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 1500}, {"h", 900}, {"max", false}});
         s.set("panels", QJsonObject{{"left", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 400}, {"h", 500}, {"floating", true}}}});
+        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(100);

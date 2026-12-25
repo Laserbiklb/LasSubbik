@@ -47,6 +47,7 @@ public:
     void setKind(Kind k) { m_kind = k; updateGeometry(); update(); }
     void setIconName(const QString &n) { m_icon = n; update(); }
     void setColor(const QColor &c) { m_color = c; update(); }  // свой цвет значка или текста
+    void setIconColor(const QColor &c) { m_iconColor = c; update(); }   // значок не того цвета, что слова
     void setFill(const QColor &c) { m_fill = c; }              // свой фон вместо обычного
     void setCorners(bool left, bool right) { m_left = left; m_right = right; }
     void setPadding(int left, int right) { m_padL = left; m_padR = right; updateGeometry(); }
@@ -66,7 +67,7 @@ private:
     QString m_icon;
     qreal m_iconSize = 16, m_px = 13;
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
-    QColor m_color, m_fill;
+    QColor m_color, m_iconColor, m_fill;
     bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_nHover = false, m_nDown = false;
 };
 

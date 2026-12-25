@@ -107,6 +107,9 @@ public:
     bool unsavedDot() const { return m_dot->isVisible(); }
     Tab tab() const { return m_tab; }
     void setTab(Tab t);
+    bool proOn() const;                         // «Настройки → Общее → Вид → Профи»
+    void openAllSettings();
+    void showHint();                          // строка внизу окна
     Button *tabButton(int i) const { return m_tabs[i]; }
     Button *menuButton(int i) const { return m_menuButtons[i]; }
     Menu *openedMenu() const { return m_menu; }

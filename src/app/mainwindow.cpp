@@ -232,6 +232,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_ghost = new Ghost(this);
     m_shade = new Shade(this);
     m_hint->setHint(tabHint(m_tab));
+    connect(m_right->allSettings(), &QAbstractButton::clicked, this, [this] { openAllSettings(); });
 
     m_watch.setInterval(50);
     connect(&m_watch, &QTimer::timeout, this, [this] { watchGrip(); });
@@ -292,6 +293,7 @@ void MainWindow::makePlayer() {
     };
     m_timeline->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_timeline->keyOf = [this](const char *id) { return m_commands.key(QString::fromLatin1(id)); };
+    m_timeline->pro = [this] { return proOn(); };
     m_timeline->beforePaste = [this](core::Project part) { return ownRecordings(std::move(part)); };
     m_timeline->onOpen = [this](core::Look l) {
         // Щелчок по клипу открывает его вкладку; «Профи» остаётся, кроме масок и звука
@@ -454,8 +456,8 @@ void MainWindow::makeCommands() {
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
-    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { m_autokey = !m_autokey; m_timeline->strip()->setKeys(m_autokey); }).enabled = editing;
-    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = editing;
+    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { m_autokey = !m_autokey; m_timeline->strip()->setKeys(m_autokey); }).enabled = [this] { return m_editing && proOn(); };
+    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing && proOn(); };
     c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
@@ -524,7 +526,8 @@ void MainWindow::arrange() {
         return;
     }
     if (m_start) m_start->setVisible(!m_editing);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3], m_tabs[4]}) w->setVisible(m_editing);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3]}) w->setVisible(m_editing);
+    m_tabs[int(Tab::Pro)]->setVisible(m_editing && proOn());
     if (!m_editing) {
         for (const Slot &s : m_panel) if (!s.floating) s.widget->hide();
         for (QWidget *w : {m_empty, static_cast<QWidget *>(m_hint), m_splitter, m_dot}) w->hide();
@@ -564,14 +567,15 @@ void MainWindow::arrange() {
     left(m_redo, 28, 0);
     left(m_undo, 28, 8);
     int tabs = 0;
-    for (Button *b : m_tabs) tabs += b->sizeHint().width();
+    const int count = proOn() ? kTabs : kTabs - 1;               // «Профи» — последняя
+    for (int i = 0; i < count; ++i) tabs += m_tabs[i]->sizeHint().width();
     int t = (width() - tabs) / 2;
     // Имени проекта может не хватить места, а точке «не сохранено» — всегда: вкладки чуть сжимаются
-    const int tight = qMax(0, (menuEnd + 8 + tabs + 10 + 14 - x + kTabs - 1) / kTabs);
-    tabs -= tight * kTabs;
+    const int tight = qMax(0, (menuEnd + 8 + tabs + 10 + 14 - x + count - 1) / count);
+    tabs -= tight * count;
     t = qMax(menuEnd + 8, qMin(t, x - 14 - tabs - 10));
     const int room = x - 14 - 10 - (t + tabs);
-    for (Button *b : m_tabs) { b->setGeometry(t, 0, b->sizeHint().width() - tight, core::kTop); t += b->width(); }
+    for (int i = 0; i < count; ++i) { Button *b = m_tabs[i]; b->setGeometry(t, 0, b->sizeHint().width() - tight, core::kTop); t += b->width(); }
     const bool dirty = m_workspace && m_workspace->session().dirty();
     const int name = qMin(m_project->sizeHint().width(), qMax(0, room));
     m_project->setGeometry(x - name, 6, name, 28);
@@ -589,7 +593,18 @@ void MainWindow::paintEvent(QPaintEvent *) {
     p.fillRect(rect(), QColor(theme::kTop));
 }
 
+bool MainWindow::proOn() const { return optionOn(m_settings, "pro"); }
+
+// «Все настройки»: «Профи» выключен — включается сам
+void MainWindow::openAllSettings() {
+    const bool first = !proOn();
+    if (first) m_settings.set(QStringLiteral("pro"), true);
+    setTab(Tab::Pro);
+    if (first) m_messages->show(core::MessageKind::Info, tx("pro.on"), tx("pro.on.text"));
+}
+
 void MainWindow::setTab(Tab t) {
+    if (t == Tab::Pro && !proOn()) t = Tab::Subs;
     for (int i = 0; i < kTabs; ++i) m_tabs[i]->setChecked(i == int(t));
     if (t == m_tab) return;
     m_tab = t;
@@ -978,6 +993,15 @@ void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key == u"timeInFrames" || key == u"paceTogether") showPro();
+    if (key.isEmpty() || key == u"pro") {
+        m_timeline->strip()->setPro(proOn());
+        if (!proOn()) {
+            if (m_autokey) { m_autokey = false; m_timeline->strip()->setKeys(false); }
+            if (m_tab == Tab::Pro) setTab(Tab::Subs);
+        }
+        if (m_sound) m_sound->refresh();
+        arrange();
+    }
     if (key.isEmpty() || key == u"messageSpot") {
         const QString s = option(m_settings, "messageSpot").toString();
         for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
@@ -1181,9 +1205,16 @@ void MainWindow::makeVoice() {
     };
 }
 
+void MainWindow::showHint() {
+    if (m_take || !m_voice) return;
+    const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
+    const bool on = m_voice->active();
+    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
+}
+
 void MainWindow::showVoice() {
     const bool on = m_voice && m_voice->active();
-    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : tabHint(m_tab));
+    showHint();
     RecordButton *b = m_left->recordButton();
     if (!b || !m_voice) return;
     if (std::exchange(m_recordButton, b) != b) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger("record"); });

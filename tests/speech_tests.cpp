@@ -1,6 +1,7 @@
 // Поиск речи: настоящий помощник на голосе Windows (в файл, без звука), кэш, правки, сбои помощника, приглушение в сведении.
 #include "files.h"
 #include "fit.h"
+#include "soundpick.h"
 #include "speech.h"
 #include <windows.h>
 #include <sapi.h>
@@ -54,7 +55,7 @@ static void put(Wave &to, double at, const Wave &w, float k = 1) { for (std::siz
 static fs::path wav(const std::string &name, const Wave &w) { const fs::path p = dir / name; WavWriter f; f.create(p, kRate, 2); f.add(w.data(), std::int64_t(w.size() / 2)); f.close(); return p; }
 static core::Media sourceOf(core::Project &p, int n, const fs::path &file, double length) { core::Media m; m.id = {1, std::uint64_t(n)}; m.type = 1; m.path = core::toUtf8(file); m.duration = std::int64_t(length * kFlicks); p.put(m); return m; }
 static core::Track track(core::Project &p, int n) { core::Track t; t.id = {2, std::uint64_t(n)}; t.type = 1; t.order = -n; p.put(t); return t; }
-static core::Clip clip(core::Project &p, int n, int on, const core::Media &m, double start, double in, double length) { core::Clip c; c.id = {3, std::uint64_t(n)}; c.track = {2, std::uint64_t(on)}; c.media = m.id; c.start = std::int64_t(start * kFlicks); c.in = std::int64_t(in * kFlicks); c.length = std::int64_t(length * kFlicks); p.put(c); return c; }
+static core::Clip clip(core::Project &p, int n, int on, const core::Media &m, double start, double in, double length) { core::Clip c; c.id = {3, std::uint64_t(n)}; c.track = {2, std::uint64_t(on)}; c.media = m.id; c.start = std::int64_t(start * kFlicks); c.in = std::int64_t(in * kFlicks); c.length = std::int64_t(length * kFlicks); c.content = core::SoundKind::Mix; p.put(c); return c; }
 static core::VoiceOf from(const SpeechStore &s) { return [&s](const core::Media &m, const core::Clip &c) { return s.find(m, c); }; }
 
 static void speaking() {
@@ -150,6 +151,45 @@ static void speaking() {
     CHECK(third.finish(q) == SpeechStore::Waited::Done && core::spokenOn(q, {2, 1}, 50, 400, from(third)).empty());
 }
 
+// «Что в звуке»: файлы слушаются сами, без приглушения; приглушение и готовое видео этого не ждут
+static void sorting() {
+    const Wave voice = say(L"This is a test of the program. We are talking about music and sound. The microphone was too far away, so there was a lot of noise.");
+    core::Project p;
+    track(p, 1);
+    Wave tune(std::size_t(kRate) * 40 * 2);
+    for (std::size_t i = 0; i < tune.size(); ++i) tune[i] = float(.2 * std::sin(double(i / 2) / kRate * 2764) + .1 * std::sin(double(i / 2) / kRate * 4146));
+    const core::Media music = sourceOf(p, 2, wav("мелодия.wav", tune), 40), lost = sourceOf(p, 3, dir / "пропал.wav", 40);
+    const auto add = [&](int n, const core::Media &m) { core::Clip c = clip(p, n, 1, m, n * 50, 0, 40); c.content = core::SoundKind::Auto; p.put(c); return c; };
+    const core::Clip b = add(2, music), c = add(3, lost);
+    SpeechStore s;
+    const auto of = [&](const core::Clip &x) { return core::contentOf(p, x, [&](const core::Media &m, int stream) { return s.share(m, stream); }); };
+    CHECK(of(b) == core::SoundKind::Music && !s.share(music, 0));
+    s.want(p);
+    CHECK(until([&] { return s.share(music, 0).has_value(); }) && of(b) == core::SoundKind::Music && of(c) == core::SoundKind::Music);
+    std::printf("  мелодия: речи %.0f %%\n", s.share(music, 0).value_or(-1) * 100);
+    if (!voice.empty()) {
+        const core::Media talk = sourceOf(p, 1, wav("рассказ.wav", voice), double(voice.size() / 2) / kRate);
+        const core::Clip a = add(1, talk);
+        s.want(p);
+        CHECK(until([&] { return s.share(talk, 0).has_value(); }) && of(a) == core::SoundKind::Voice);
+        std::printf("  рассказ: речи %.0f %%\n", s.share(talk, 0).value_or(-1) * 100);
+    }
+    CHECK(s.finish(p) == SpeechStore::Waited::Done);
+    // Помощника нет — решает длина, и на каждую правку заново не запускается
+    SpeechStore::setHelper(dir / "нет.exe");
+    SpeechStore t;
+    std::atomic<int> told{0};
+    t.onChange = [&] { ++told; };
+    t.want(p);
+    CHECK(until([&] { return told > 0; }) && !t.share(music, 0));
+    Sleep(100);
+    const int was = told;
+    for (int i = 0; i < 3; ++i) t.want(p);
+    Sleep(200);
+    CHECK(told <= was + 1);
+    SpeechStore::setHelper({});
+}
+
 static void trouble() {
     core::Project p;
     const core::Media m = sourceOf(p, 1, wav("шум.wav", Wave(std::size_t(kRate) * 600 * 2, .01f)), 600);
@@ -205,7 +245,7 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     dir = fs::temp_directory_path() / ("lassubbik-speech-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
-    speaking(); trouble();
+    speaking(); sorting(); trouble();
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("Поиск речи: проверок %d, не прошло %d\n", total, failed);

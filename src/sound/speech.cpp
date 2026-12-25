@@ -3,6 +3,7 @@
 #include "helper.h"
 #include "log.h"
 #include "sequence.h"
+#include "soundpick.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -108,6 +109,7 @@ void SpeechStore::setFolder(const fs::path &folder, std::function<void()> make) 
         if (folder == m_folder) return;
         m_folder = folder;
         m_looked.clear();
+        m_given.clear();
         ++m_turn;
     }
     m_wake.notify_all();
@@ -151,8 +153,15 @@ bool SpeechStore::ready(const Job &j) const {
 
 void SpeechStore::want(const core::Project &p) {
     auto jobs = jobsOf(p);
+    // «Что в звуке» — после приглушения: оно слышно сразу
+    std::vector<Job> more;
+    for (const core::Unheard &u : core::unheard(p)) {
+        const core::Clip c = core::opening(*u.media, u.stream);
+        more.push_back({core::voiceKey(*u.media, c), *u.media, c, core::voiceParts(c, *u.media), true});
+    }
     {
         std::lock_guard g(m_lock);
+        for (Job &j : more) if (!m_given.contains(j.key) && !ready(j)) jobs.push_back(std::move(j));
         if (jobs.empty() && m_jobs.empty()) return;
         m_jobs = std::move(jobs);
         m_failed.clear();
@@ -171,6 +180,12 @@ std::shared_ptr<const core::Voice> SpeechStore::find(const core::Media &m, const
     const core::Span need = core::voiceParts(c, m);
     for (std::int64_t k = need.from; k < need.to; ++k) if (!i->second->has(k)) return nullptr;
     return i->second;
+}
+
+std::optional<double> SpeechStore::share(const core::Media &m, int stream) const {
+    const core::Clip c = core::opening(m, stream);
+    const auto v = find(m, c);
+    return v ? std::optional(core::speechShare(*v, c)) : std::nullopt;
 }
 
 SpeechStore::State SpeechStore::state(const core::Project &p, const core::Id &lead) const {
@@ -323,6 +338,7 @@ void SpeechStore::run(std::stop_token stop) {
                 core::warn("speech.helper");
                 std::lock_guard g(m_lock);
                 m_failed.insert(job.key);
+                if (job.only) m_given.insert(job.key);
                 continue;
             }
             falls = 0;

@@ -1,5 +1,5 @@
 #pragma once
-// Вкладка «Звук»: слева дорожки и общий выход, справа — настройки выбранного. Листы TabSound, TabSoundClip, AllSound, StSoundEmpty.
+// Вкладка «Звук»: слева дорожки и общий выход, справа — настройки выбранного. Листы Sound*.
 #include "board.h"
 #include "meter.h"
 #include "popup.h"
@@ -14,7 +14,7 @@
 #include <map>
 #include <optional>
 
-// Полоса дорожки или общего выхода: имя, громкость, S, динамик, ползунок, два столбика уровня
+// Полоса дорожки или общего выхода: имя, громкость, «только эта», динамик и ползунок; уровень двух каналов — внутри ползунка
 class SoundStrip : public QWidget {
 public:
     explicit SoundStrip(bool output, QWidget *parent = nullptr);
@@ -24,8 +24,11 @@ public:
     bool step(double left, double right, double seconds, bool playing);    // ложь — погас
     QString text() const;                                      // «−2 дБ» или «−14,2 LUFS»
     double level() const { return m_needle[0].level(); }
-    QSize sizeHint() const override { return {200, 64}; }
-    static constexpr int kSlide = 32;                          // от верха до полосы ползунка, с запасом на мышь
+    void setLetter(bool on) { m_letter = on; update(); }       // «S» вместо наушников: включён «Профи»
+    QSize sizeHint() const override { return {200, kHigh}; }
+    static constexpr int kHigh = 49, kSlide = 28;              // kSlide — от верха до ползунка
+    QRect muteRect() const { return button(Mute); }
+    QRect soloRect() const { return button(Solo); }
     std::function<void()> onPick, onMute;
     std::function<void(Qt::KeyboardModifiers)> onSolo;
     std::function<void(double db, bool drop)> onVolume;
@@ -43,13 +46,13 @@ protected:
     void leaveEvent(QEvent *) override { m_over = None; m_wheel = false; update(); }
 
 private:
-    enum Part { None, Name, Solo, Mute, Slide, Meter };
+    enum Part { None, Name, Solo, Mute, Slide };
     Part at(const QPoint &p) const;
     QRect button(Part p) const;
     const bool m_output;
     QString m_name;
     double m_volume = 1, m_live = 0, m_place = 0;
-    bool m_muted = false, m_solo = false, m_picked = false, m_drag = false, m_wheel = false;
+    bool m_letter = false, m_muted = false, m_solo = false, m_picked = false, m_drag = false, m_wheel = false;
     std::optional<double> m_lufs;
     int m_lastX = 0;
     Part m_over = None, m_down = None;
@@ -67,6 +70,9 @@ public:
     void setStreams(const std::string &path, QStringList names, int channels);           // дорожки внутри файла
 
     std::function<void(const core::SoundPick &)> onPick;
+    std::function<std::optional<double>(const core::Media &, int stream)> speechIn;      // какая часть файла — речь, для «Что в звуке»
+    void refresh() { show(core::Project(m_project), core::SoundPick(m_pick)); }          // «Профи» включили, нашлась речь
+    QString hint() const;                                      // строка внизу окна
     std::function<void()> onMusic, onMeasure;
     std::function<void(const std::vector<core::Id> &clips)> onFit;                       // «Громкость −14»
     // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
@@ -82,20 +88,25 @@ public:
     QList<SoundStrip *> strips() const { return m_strips; }
     SoundStrip *output() const { return m_output; }
     QString title() const { return m_title; }
+    std::optional<core::SoundKind> content() const;            // «Что в звуке» у выбранного; пусто — разное
 
 private:
     class EffectRow;
     void buildLeft();
     void buildRight() override;
-    void improve(QBoxLayout *v);
-    void effects(QBoxLayout *v, const QString &key, const QString &name, const core::Id &owner);
+    bool pro() const;
+    QHBoxLayout *head(QBoxLayout *v, bool clip, bool locked);
+    void buttons(QBoxLayout *v, bool locked);                  // то, что нужно этому звуку
+    void ducking(QBoxLayout *v);
+    bool openDetails() const;
+    void effects(QBoxLayout *v, const QString &key, const core::Id &owner);
     void clipPage(QBoxLayout *v);
     void trackPage(QBoxLayout *v);
     void outputPage(QBoxLayout *v);
     std::string signature() const;                             // то же — строить заново не нужно
 
     core::SoundPick m_pick;
-    QWidget *m_left, *m_list, *m_empty;
+    QWidget *m_left, *m_list, *m_empty, *m_tracksBox = nullptr;
     QList<SoundStrip *> m_strips;
     std::vector<core::Id> m_tracks;
     SoundStrip *m_output;
@@ -104,11 +115,11 @@ private:
     struct Inside { QStringList names; int channels = 0; };
     std::map<std::string, Inside> m_inside;
     std::set<std::string> m_asked;
-    std::optional<double> m_now, m_whole;
+    std::optional<double> m_whole;
     double m_peak = 0;
     double m_shownAt = 0;
     struct Whole { std::optional<double> lufs; double peak; bool part; };
     std::optional<Whole> m_measured;
-    std::vector<std::function<void()>> m_numbers;              // «Сейчас», «С начала», «Пик»
-    int m_turn = 0;
+    std::vector<std::function<void()>> m_numbers;              // «С начала», «Пик»
+    std::map<core::Id, core::Id> m_leads;                      // «Тише под речь» выключили: под кого было
 };

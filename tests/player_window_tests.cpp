@@ -914,11 +914,13 @@ static void montage(MainWindow &w, Settings &s) {
     w.commands().trigger("undo");
     // Меню: звук, пустое место, щелчок вне выделения
     menu = t.menuAt(at(7, a1));
-    CHECK(t.picked() == core::Picked{core::Id({40, 6})} && find("Эффект на весь клип").sub && find("Выключить клип").run);
-    find("Выключить клип").run();
-    CHECK(now().get<core::Clip>({40, 6})->off);
+    CHECK(t.picked() == core::Picked{core::Id({40, 6})} && find("Эффект").text.isEmpty() && find("Выключить клип").text.isEmpty() && find("Отделить голос от музыки").text.isEmpty());
+    s.set("pro", true);
     menu = t.menuAt(at(7, a1));
-    CHECK(find("Выключить клип").checked);
+    CHECK(find("Эффект").sub);
+    s.remove("pro");
+    w.commands().trigger("clip.mute");
+    CHECK(now().get<core::Clip>({40, 6})->off);
     w.commands().trigger("undo");
     menu = t.menuAt(at(2, subs));
     CHECK(menu.size() == 2 && find("Вставить").run && find("Поставить маркер здесь").run);
@@ -1323,7 +1325,6 @@ static void loudness(MainWindow &w, Settings &s) {
         pull(250, 150);
         CHECK(t.segment().clip == id && std::abs(double(t.segment().from) / double(core::kFlicks) - 1.5) < .01 && std::abs(double(t.segment().to) / double(core::kFlicks) - 2.5) < .01 && doc.state().pos == before);
         saveWhole(w, "отрезок_звука");
-        CHECK(!find(t.menuAt({200, box.y + box.h - 5}), "Эффект на отрезок").text.isEmpty() && !find(t.menuAt({350, box.y + box.h - 5}), "Эффект на весь клип").text.isEmpty());
         CHECK(t.cancel() && !t.segment().clip);
         pull(300, 900);                        // дальше конца клипа не идёт
         CHECK(t.segment().to == core::pieceOf(now(), id)->end);
@@ -1349,7 +1350,7 @@ static void loudness(MainWindow &w, Settings &s) {
 }
 
 // Вкладка «Звук»: дорожки слева, настройки выбранного справа
-static void soundTab(MainWindow &w) {
+static void soundTab(MainWindow &w, Settings &set) {
     TimelinePanel &t = *w.timeline();
     SoundTab &a = w.sound();
     const auto &doc = w.workspace().session().doc;
@@ -1378,10 +1379,17 @@ static void soundTab(MainWindow &w) {
     };
     slide(s, {180, 36}, {150, 36});
     CHECK(now().get<core::Track>(track)->volume < 1 && title() == "Громкость дорожки" && doc.state().pos == steps + 1 && s->text().startsWith("−"));
-    hit(s, {s->width() - 8 - 22 - 5 - 11, 16});
+    hit(s, s->soloRect().center());
     CHECK(now().get<core::Track>(track)->solo && title() == "Только эта");
-    hit(s, {s->width() - 8 - 11, 16});
+    hit(s, s->muteRect().center());
     CHECK(now().get<core::Track>(track)->muted && title() == "Звук дорожки");
+    CHECK(!a.control<Button>("Музыка") && w.leftPanel()->page(Tab::Sound)->findChild<QAbstractButton *>("music")->isVisible());
+    saveWhole(w, "звук_только_эта");
+    // «Профи» выключен: редкого нет, пока им не пользовались
+    CHECK(!a.control<NumberField>("Баланс") && !a.control<QAbstractButton>("Эффекты") && !a.control<Switch>("Тише под речь"));
+    set.set("pro", true);
+    settle();
+    CHECK(a.control<QAbstractButton>("Эффекты") != nullptr);
     // Баланс: ползунок и поле
     auto *balance = a.control<NumberField>("Баланс");
     CHECK(balance && balance->text() == "0");
@@ -1389,10 +1397,42 @@ static void soundTab(MainWindow &w) {
     CHECK(now().get<core::Track>(track)->balance == -30 && title() == "Баланс дорожки" && a.control<NumberField>("Баланс")->text() == "−30");
     if (auto *x = a.control<Slider>("Баланс")) slide(x, {x->width() / 2, 14}, {x->width() + 5, 14});
     CHECK(now().get<core::Track>(track)->balance == 100);
-    // Приглушение под вторую дорожку; эффекты
-    a.openSection("duck", true);
+    set.remove("pro");
     settle();
-    if (auto *b = a.control<ComboBox>("Под речь")) { CHECK(b->items().size() == 2 && !a.control<NumberField>("Тише на")); b->setCurrent(1); settle(); }
+    CHECK(a.control<NumberField>("Баланс") && !a.control<QAbstractButton>("Эффекты"));      // баланс уже сдвинут — виден
+    // «Тише под речь» — у дорожки с музыкой: «Что в звуке» поменяли у куска
+    a.onPick({core::SoundPick::Clips, {id}, {}});
+    settle();
+    if (auto *k = a.control<Button>("Что в звуке")) {
+        CHECK(k->text() == "Всё вместе" && a.control<QAbstractButton>("Отделить голос от музыки") && a.control<QAbstractButton>("Улучшить голос") && !a.control<ComboBox>("Чей голос") && a.control<ComboBox>("Где звучит"));
+        const auto choose = [&](int i) {
+            QTest::mousePress(a.control<Button>("Что в звуке"), Qt::LeftButton);
+            settle();
+            Menu *m = nullptr;
+            for (QWidget *x : QApplication::topLevelWidgets()) if (auto *q = dynamic_cast<Menu *>(x); q && q->isVisible()) m = q;
+            CHECK(m && m->items().size() == 4 && m->items()[3].text == "Всё вместе");
+            if (m) { if (i == 0) { CHECK(m->items()[3].checked); save(*m, "что_в_звуке"); } m->trigger(i); }
+            settle();
+        };
+        choose(0);
+        CHECK(now().get<core::Clip>(id)->content == core::SoundKind::Voice && title() == "Что в звуке" && a.control<ComboBox>("Чей голос") && !a.control<QAbstractButton>("Отделить голос от музыки"));
+        saveWhole(w, "звук_голос");
+        choose(1);
+        CHECK(now().get<core::Clip>(id)->content == core::SoundKind::Music && !a.control<QAbstractButton>("Улучшить голос") && !a.control<ComboBox>("Чей голос"));
+        saveWhole(w, "звук_музыка");
+    } else CHECK(false);
+    a.onPick({core::SoundPick::Track, {}, track});
+    settle();
+    CHECK(w.hintBar()->shown().startsWith("Громкость — тяните"));
+    if (auto *x = a.control<Switch>("Тише под речь")) { CHECK(!x->isChecked() && !a.control<ComboBox>("Под речь")); x->click(); settle(); } else CHECK(false);
+    CHECK(now().get<core::Track>(track)->duck.under && a.control<ComboBox>("Под речь") && a.control<ComboBox>("Под речь")->items().size() == 1 && a.control<NumberField>("Тише на") && !a.control<NumberField>("Быстрота"));
+    CHECK(w.hintBar()->shown() == "Музыка сама становится тише, пока звучит голос");
+    if (auto *x = a.control<Switch>("Тише под речь")) { x->click(); settle(); CHECK(!now().get<core::Track>(track)->duck.under && !a.control<Switch>("Тише под речь")->isChecked()); a.control<Switch>("Тише под речь")->click(); settle(); }
+    saveWhole(w, "звук_дорожка_музыка");
+    if (auto *b = a.control<Button>("Подробнее")) { b->click(); settle(); }
+    CHECK(a.control<Button>("Скрыть") && !a.control<Button>("Подробнее"));
+    set.set("pro", true);
+    settle();
     CHECK(now().get<core::Track>(track)->duck.under && a.control<NumberField>("Тише на") && a.control<NumberField>("Тише на")->text() == "12 дБ" && a.control<NumberField>("Быстрота")->text() == "0,25 с");
     if (auto *f = a.control<NumberField>("Возврат")) { f->setValue(1.5); settle(); }
     CHECK(now().get<core::Track>(track)->duck.rise == 1500 && title() == "Настройки приглушения");
@@ -1410,7 +1450,25 @@ static void soundTab(MainWindow &w) {
     CHECK(now().get<core::Track>(track)->sounds.size() == 1 && now().get<core::Track>(track)->sounds[0].type == core::SoundFx::Compressor && title() == "Добавить эффект");
     if (auto *x = a.control<Switch>("Компрессор")) { x->click(); settle(); }
     CHECK(!now().get<core::Track>(track)->sounds[0].on);
-    saveWhole(w, "звук_дорожка_всё");
+    if (auto *x = a.control<Switch>("Компрессор")) {      // под мышью — точки и крестик
+        QEnterEvent in({5, 5}, {5, 5}, {5, 5});
+        QApplication::sendEvent(x->parentWidget(), &in);
+        settle();
+        saveWhole(w, "звук_дорожка_всё");
+        CHECK(a.control<Button>("Убрать эффект") != nullptr);
+        set.remove("pro");
+        settle();
+        CHECK(a.control<QAbstractButton>("Эффекты") && a.control<Button>("Добавить эффект"));     // эффект стоит — всё на месте
+    }
+    if (auto *x = a.control<Switch>("Компрессор")) {
+        QEnterEvent in({5, 5}, {5, 5}, {5, 5});
+        QApplication::sendEvent(x->parentWidget(), &in);
+        if (auto *k = a.control<Button>("Убрать эффект")) k->click();
+        settle();
+    }
+    CHECK(now().get<core::Track>(track)->sounds.empty() && title() == "Удалить эффект" && !a.control<QAbstractButton>("Эффекты"));
+    set.set("pro", true);
+    settle();
     while (doc.state().pos > steps) w.commands().trigger("undo");
     settle();
     // Клип: выбор на таймлайне, громкость, вход, каналы
@@ -1429,30 +1487,80 @@ static void soundTab(MainWindow &w) {
     CHECK(now().get<core::Clip>(id)->fadeIn == core::kFlicks / 2 && title() == "Вход клипа");
     if (auto *b = a.control<ComboBox>("Слышно")) { CHECK(b->items().size() == 4 && b->shown() == "Оба канала"); b->setCurrent(1); settle(); }
     CHECK(now().get<core::Clip>(id)->channels == core::Channels::Left && title() == "Каналы клипа");
-    if (auto *x = a.control<Switch>("Выключить")) { x->click(); settle(); }
+    if (auto *x = a.control<Button>("Выключить кусок")) { x->click(); settle(); }
     CHECK(now().get<core::Clip>(id)->off);
+    saveWhole(w, "звук_клип_выключен");
+    set.remove("pro");
+    settle();
+    CHECK(a.control<ComboBox>("Слышно") && a.control<QAbstractButton>("Плавный вход и выход"));      // выбран левый канал — видно
     while (doc.state().pos > steps) w.commands().trigger("undo");
     settle();
-    CHECK(!now().get<core::Clip>(id)->off && a.control<NumberField>("Громкость")->text() == "0 дБ");
+    CHECK(!now().get<core::Clip>(id)->off && a.control<NumberField>("Громкость")->text() == "0 дБ" && !a.control<ComboBox>("Слышно"));
+    // Дорожка заперта: всё серое, справа замок
+    {
+        core::Project q = now();
+        core::Track shut = *q.get<core::Track>(track);
+        shut.locked = true;
+        q.put(shut);
+        w.workspace().edit(q, "Замок");
+        a.onPick({core::SoundPick::Clips, {id}, {}});
+        settle();
+        CHECK(!a.control<NumberField>("Громкость")->isEnabled() && !a.control<Button>("Громкость −14")->isEnabled() && a.right()->findChild<QWidget *>("lock"));
+        a.control<Button>("Выключить кусок")->click();
+        CHECK(!now().get<core::Clip>(id)->off && toasts(w).contains("Дорожка заперта"));
+        saveWhole(w, "звук_заперта");
+        w.commands().trigger("undo");
+    }
     // «Громкость −14» — в стороне, один шаг
     if (auto *b = a.control<Button>("Громкость −14")) b->click();
     CHECK(until([&] { return title() == "Громкость к −14"; }, 30000) && doc.state().pos == steps + 1);
     w.commands().trigger("undo");
     // Общий выход: измерить ролик; правка измеренное убирает
     hit(a.output(), {20, 16});
-    a.openSection("loudness", true);
-    settle();
     const auto value = [&](const QString &name) { auto *l = dynamic_cast<Label *>(a.right()->findChild<QWidget *>(name)); return l ? l->text() : QString(); };
-    CHECK(a.title() == "Общий выход" && !value("Сейчас").isEmpty() && value("Весь ролик").isEmpty());
+    CHECK(a.title() == "Общий выход" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty() && w.hintBar()->shown() == "Для YouTube обычно берут −14 LUFS");
     if (auto *b = a.control<Button>("Измерить весь ролик")) b->click();
     CHECK(until([&] { return value("Весь ролик").startsWith("−"); }, 30000));
     saveWhole(w, "звук_выход");
-    if (auto *f = a.control<NumberField>("Громкость")) { f->setValue(-3); settle(); }
-    CHECK(std::abs(core::decibels(now().settings()->volume) + 3) < 1e-6 && title() == "Громкость выхода" && !value("Сейчас").isEmpty() && value("Весь ролик").isEmpty());
+    slide(a.output(), {180, 34}, {150, 34});
+    CHECK(now().settings()->volume < 1 && title() == "Громкость выхода" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty());
     while (doc.state().pos > steps) w.commands().trigger("undo");
-    for (const char *key : {"duck", "trackFx", "fades", "channels", "loudness"}) a.openSection(key, false);
+    for (const char *key : {"duck", "trackFx", "fades", "channels"}) a.openSection(key, false);
+    set.remove("pro");
     t.setPicked({});
     settle();
+}
+
+// «Профи» — в настройках: вкладка, буква S, клавиши ключей; «Все настройки» включают его сами
+static void proSwitch(MainWindow &w, Settings &s) {
+    const auto settle = [] { QTest::qWait(60); };
+    const auto middle = [&] { QRect r = w.tabButton(0)->geometry(); for (int i = 1; i < kTabs; ++i) if (w.tabButton(i)->isVisible()) r |= w.tabButton(i)->geometry(); return r.center().x(); };
+    w.setTab(Tab::Clean);
+    CHECK(!w.proOn() && !w.tabButton(int(Tab::Pro))->isVisible() && std::abs(middle() - w.width() / 2) <= 2);
+    CHECK(!w.commands().item("autokey").enabled && !w.commands().item("key.add").enabled);
+    w.setTab(Tab::Pro);
+    CHECK(w.tab() == Tab::Subs);                           // вкладки нет — открываются «Субтитры»
+    saveWhole(w, "профи_выключен");
+    const auto told = toasts(w).count("Включена вкладка «Профи»");
+    auto *all = dynamic_cast<SidePanel *>(w.panel(Panel::Right))->allSettings();
+    CHECK(all && all->isEnabled());
+    if (!all) return;
+    all->click();
+    settle();
+    CHECK(w.proOn() && w.tab() == Tab::Pro && w.tabButton(int(Tab::Pro))->isVisible() && toasts(w).count("Включена вкладка «Профи»") == told + 1 && std::abs(middle() - w.width() / 2) <= 2);
+    saveWhole(w, "профи_включился");
+    w.setTab(Tab::Subs);
+    all->click();
+    CHECK(w.tab() == Tab::Pro && toasts(w).count("Включена вкладка «Профи»") == told + 1);
+    CHECK(w.commands().trigger("autokey") && w.autokey() && w.commands().item("key.add").enabled);
+    w.setTab(Tab::Sound);
+    settle();
+    saveWhole(w, "профи_звук");
+    w.setTab(Tab::Pro);
+    s.set("pro", false);
+    settle();
+    CHECK(w.tab() == Tab::Subs && !w.autokey() && !w.tabButton(int(Tab::Pro))->isVisible());
+    s.remove("pro");
 }
 
 // Окна эффектов: ползунки, график, наборы, шум; одно окно на эффект, закрывается вместе с ним
@@ -1562,12 +1670,12 @@ static void oneTime(MainWindow &w) {
     if (row < 0) { CHECK(false); return; }
     t.setView({0, 100});
     const core::Lane lane = t.lanes()[std::size_t(row)];
-    const auto kinds = [&] { const MenuItem m = find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект на весь клип"); return m.sub ? m.sub() : QList<MenuItem>(); };
+    const auto kinds = [&] { const MenuItem m = find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект"); return m.sub ? m.sub() : QList<MenuItem>(); };
     QList<MenuItem> menu = kinds();
-    CHECK(menu.size() == 7 && menu[0].text == "Усилить…" && menu[2].text == "Плавное появление");
-    if (menu.size() != 7) return;
-    const char *const shots_[] = {"разовый_усилить", "разовый_нормализовать", "", "", "разовый_щелчки", "разовый_перегруз", "разовый_затвор"};
-    for (const int k : {1, 4, 5, 6}) {
+    CHECK(menu.size() == 5 && menu[0].text == "Усилить…" && menu[2].text == "Убрать щелчки…");
+    if (menu.size() != 5) return;
+    const char *const shots_[] = {"разовый_усилить", "разовый_нормализовать", "разовый_щелчки", "разовый_перегруз", "разовый_затвор"};
+    for (const int k : {1, 2, 3, 4}) {
         kinds()[k].run();
         CHECK(w.oneWindow() && w.oneWindow()->isModal() && w.oneWindow()->body().width() == 400);
         QTest::qWait(150);
@@ -1595,12 +1703,12 @@ static void oneTime(MainWindow &w) {
     CHECK(o->listenButton()->text() == "Послушать");
     o->applyButton()->click();
     CHECK(until([&] { return title() == "Эффект: Усилить"; }) && doc.state().pos == steps + 1 && now().get<core::Clip>(id)->edits.size() == 1);
-    CHECK(until([&] { return kinds().size() == 7; }));
+    CHECK(until([&] { return kinds().size() == 5; }));
     // Затухание — сразу, без окна; щелчков нет — плашка
-    kinds()[3].run();
+    t.onOne(id, core::SoundEdit::FadeOut, false);
     CHECK(until([&] { return title() == "Эффект: Плавное затухание"; }) && !w.oneWindow() && now().get<core::Clip>(id)->edits.size() == 2);
-    CHECK(until([&] { return find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект на весь клип").enabled; }));
-    kinds()[4].run();
+    CHECK(until([&] { return find(t.menuAt({200., 24. + lane.y + lane.h - 4}), "Эффект").enabled; }));
+    kinds()[2].run();
     if (w.oneWindow()) w.oneWindow()->applyButton()->click();
     CHECK(until([&] { return toasts(w).contains("Щелчков не найдено"); }) && doc.state().pos == steps + 2);
     while (doc.state().pos > steps) w.commands().trigger("undo");
@@ -1785,6 +1893,7 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set6";
     Settings s(set);
     s.set("serviceFolder", dir + "/кэш6");
+    s.set("pro", true);
     MainWindow w(engine, s, set + "-data");
     w.open();
     w.resize(1366, 768);
@@ -2159,6 +2268,7 @@ static void compounds(engine::Engine &engine, const QString &dir) {
     const QString set = dir + "/set7";
     Settings s(set);
     s.set("serviceFolder", dir + "/кэш7");
+    s.set("pro", true);
     MainWindow w(engine, s, set + "-data");
     w.open();
     w.resize(1366, 768);
@@ -2490,7 +2600,7 @@ static void recording(MainWindow &w, const QString &dir) {
     const auto count = clips();
     CHECK(w.commands().trigger("record") && v.active());
     CHECK(until([&] { return v.rolling(); }) && w.tab() == Tab::Sound && p.recording() && p.speed() == 1);
-    CHECK(until([&] { return b->text().startsWith("Остановить запись, 0:01"); }));
+    CHECK(until([&] { return b->text().startsWith("Остановить, 0:01"); }));
     CHECK(w.hintBar()->shown().startsWith("Идёт запись. ") && w.hintBar()->shown().contains("Ctrl+R") && w.hintBar()->shown().endsWith("или Esc — остановить"));
     {   // На таймлайне растёт красный клип, дорожка для него видна
         const auto take = [&] { return std::get<engine::TimelineScene>(w.timeline()->view()->scene()).take; };
@@ -2654,7 +2764,9 @@ int playerPart(int argc, char **argv) {
         w.resize(1366, 768);
         QTest::qWait(150);
         adding(w, dir);
+        s.set("pro", true);
         tabs(w);
+        s.remove("pro");
         playing(w, s);
         time(w, s);
         zoom(w, s);
@@ -2665,9 +2777,12 @@ int playerPart(int argc, char **argv) {
         manage(w, s);
         dropping(w, s, dir);
         loudness(w, s);
-        soundTab(w);
+        soundTab(w, s);
         effectWindows(w, s);
+        s.set("pro", true);
         oneTime(w);
+        s.remove("pro");
+        proSwitch(w, s);
         storing(w, dir);
         light(w);
         plugins(w, dir);

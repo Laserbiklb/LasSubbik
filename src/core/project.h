@@ -110,6 +110,8 @@ struct Track : Object {
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
+// «Что в звуке»: от этого зависит только, какие кнопки видны во вкладке «Звук». Auto — человек не выбирал
+enum class SoundKind { Auto, Voice, Music, Sounds, Mix };
 struct Clip : Object {
     static constexpr Kind kKind = Kind::Clip;
     Id inside, track, media, link;                    // link — общий номер видео и его звука
@@ -130,6 +132,7 @@ struct Clip : Object {
     Edits edits;                              // разовые эффекты, по порядку
     int stream = 0;                           // «В файле»: какая по счёту звуковая дорожка файла, с 1; 0 — главная
     bool off = false;                         // «Выключить клип»
+    SoundKind content = SoundKind::Auto;      // «Что в звуке»
     Id fit;                                   // ждёт измерения: номер импорта, см. fitmark.h
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt
     double size = 1;                          // 1 — «Целиком»

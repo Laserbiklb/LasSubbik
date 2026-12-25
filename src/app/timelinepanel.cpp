@@ -1286,27 +1286,25 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     if (sound) {
         // Щелчок внутри отрезка — эффект только на него
         const bool part = m_segment.clip == id && at >= m_segment.from && at <= m_segment.to;
-        item(part ? "clip.effect.part" : "clip.effect", [] {});
-        l.last().sub = [this, id, part] {
-            QList<MenuItem> kinds;
-            for (int k = 0; k < core::kEdits; ++k) {
-                const auto type = core::SoundEdit(k);
-                const bool window = type != core::SoundEdit::FadeIn && type != core::SoundEdit::FadeOut;
-                MenuItem z;
-                z.text = oneName(type) + (window ? QStringLiteral("…") : QString());
-                z.run = [this, id, type, part] { if (onOne) onOne(id, type, part); };
-                kinds << z;
-            }
-            return kinds;
-        };
-        if (comp) { l.last().sub = {}; l.last().enabled = false; l.last().hint = tx("comp.no.effect"); }
-        // Звук этого клипа ещё досчитывается после прошлого эффекта
-        if (const auto k = m_project.get<core::Clip>(id)) if (const auto media = m_project.get<core::Media>(k->media); media && !k->edits.empty() && m_player->edits()->state(*k, *media) == sound::EditStore::State::Working) { l.last().enabled = false; l.last().hint = tx("one.wait"); }
-        item("clip.voice", nullptr);
-        item("clip.off", [this] { muteMarked(); }, "clip.mute");
-        const auto c = m_project.get<core::Clip>(id);
-        l.last().checked = c && c->off;
-        l << MenuItem::separator();
+        if (pro && pro()) {
+            item("clip.effect", [] {});
+            l.last().sub = [this, id, part] {
+                QList<MenuItem> kinds;
+                for (int k = 0; k < core::kEdits; ++k) {
+                    const auto type = core::SoundEdit(k);
+                    if (type == core::SoundEdit::FadeIn || type == core::SoundEdit::FadeOut) continue;      // для них — уголки и «Плавный вход и выход»
+                    MenuItem z;
+                    z.text = oneName(type) + QStringLiteral("…");
+                    z.run = [this, id, type, part] { if (onOne) onOne(id, type, part); };
+                    kinds << z;
+                }
+                return kinds;
+            };
+            if (comp) { l.last().sub = {}; l.last().enabled = false; l.last().hint = tx("comp.no.effect"); }
+            // Звук этого клипа ещё досчитывается после прошлого эффекта
+            if (const auto k = m_project.get<core::Clip>(id)) if (const auto media = m_project.get<core::Media>(k->media); media && !k->edits.empty() && m_player->edits()->state(*k, *media) == sound::EditStore::State::Working) { l.last().enabled = false; l.last().hint = tx("one.wait"); }
+            l << MenuItem::separator();
+        }
         joined();
     } else {
         joined();

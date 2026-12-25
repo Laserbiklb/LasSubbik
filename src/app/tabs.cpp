@@ -166,7 +166,9 @@ QString tabHint(Tab t) {
     }
 }
 
-RecordButton::RecordButton() : Button(Primary, tx("sound.record"), QStringLiteral("mic")) { setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed); }
+// Две кнопки в одну строку: в узкой панели поля кнопок меньше
+static void pressable(Button *b) { b->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed); b->setMinimumWidth(b->sizeHint().width() - 12); }
+RecordButton::RecordButton() : Button(Normal, tx("sound.record"), QStringLiteral("mic")) { setRecording(false, 0); }
 void RecordButton::setRecording(bool on, double seconds) {
     const int s = int(seconds);
     setText(on ? tx("record.stop").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')) : tx("sound.record"));
@@ -175,8 +177,10 @@ void RecordButton::setRecording(bool on, double seconds) {
     setIconSize(on ? 10 : 15);
     setPadding(on ? 10 : 8, on ? 12 : 11);
     setGap(on ? 8 : 6);
-    setFontSize(13, 600);
-    setKind(on ? Stop : Primary);
+    setFontSize(13, on ? 600 : 400);
+    setIconColor(on ? QColor() : QColor(0xf2, 0x55, 0x5a));
+    setKind(on ? Stop : Normal);
+    pressable(this);
 }
 RecordButton *SidePanel::recordButton() const {
     for (QScrollArea *p : m_pages) if (p) for (QAbstractButton *b : p->findChildren<QAbstractButton *>()) if (auto *r = dynamic_cast<RecordButton *>(b)) return r;
@@ -251,14 +255,18 @@ QWidget *leftPage(Tab t) {
     }
     case Tab::Sound: {
         h->addWidget(new RecordButton);
+        auto *music = new Button(Button::Normal, tx("sound.add.music"), QStringLiteral("plus"));
+        music->setObjectName(QStringLiteral("music"));
+        music->setIconSize(15);
+        music->setPadding(8, 11);
+        pressable(music);
+        h->addWidget(music);
         h->addStretch();
         auto *none = new QWidget;                 // пока звука нет; дорожки поставит SoundTab
         none->setObjectName(QStringLiteral("empty"));
         auto *nv = new QVBoxLayout(none);
         nv->setContentsMargins(0, 0, 0, 0);
-        auto *m = middle(nv, tx("sound.none"), tx("sound.none.text"), 16, 30);
-        m->addWidget(new Button(Button::Normal, tx("sound.music")), 0, Qt::AlignHCenter);
-        m->addStretch();
+        middle(nv, tx("sound.none"), tx("sound.none.text"), 18, 40)->addStretch();
         v->addWidget(none, 1);
         break;
     }
@@ -323,7 +331,9 @@ QWidget *rightPage(Tab t) {
     h = setting(v, tx("look.appear"));
     h->addWidget(off(new ComboBox(tx("look.appear"), {tx("appear.none")})), 1);
     v->addStretch();
-    v->addWidget(off(new Button(Button::Link, tx("look.all"))), 0, Qt::AlignLeft);
+    auto *all = new Button(Button::Link, tx("look.all"));
+    all->setObjectName(QStringLiteral("all"));
+    v->addWidget(all, 0, Qt::AlignLeft);
     return w;
 }
 
@@ -338,6 +348,7 @@ SidePanel::SidePanel(bool left, QWidget *parent) : QWidget(parent) {
         s->setVisible(i == 0);
         m_pages[i] = s;
     }
+    if (!left) m_all = dynamic_cast<Button *>(page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("all")));
 }
 
 QWidget *SidePanel::page(Tab t) const { return m_pages[int(t)]->widget(); }

@@ -1,7 +1,10 @@
 #include "soundpick.h"
+#include "files.h"
 #include "sequence.h"
 #include "tracks.h"
 #include <algorithm>
+#include <map>
+#include <set>
 
 namespace core {
 namespace {
@@ -48,6 +51,46 @@ std::shared_ptr<const Track> mainSound(const Project &p) {
     return r;
 }
 
+namespace {
+bool recorded(const Media &m) { static const std::string records = dataName("audio/recordings/"); return m.path.rfind(records, 0) == 0; }
+}  // namespace
+
+SoundKind contentOf(const Project &p, const Clip &c, const ShareOf &share) {
+    if (c.content != SoundKind::Auto) return c.content;
+    const auto m = p.get<Media>(c.media);
+    if (!m || m->type != int(MediaType::Audio)) return SoundKind::Mix;
+    if (recorded(*m)) return SoundKind::Voice;
+    if (const auto s = share ? share(*m, c.stream) : std::nullopt; s && *s >= kSpeech) return SoundKind::Voice;
+    return (m->duration > 0 ? m->duration : c.length) < kShort ? SoundKind::Sounds : SoundKind::Music;
+}
+
+std::optional<SoundKind> contentOf(const Project &p, const std::vector<Id> &clips, const ShareOf &share) {
+    std::optional<SoundKind> r;
+    for (const Id &id : clips) if (const auto c = p.get<Clip>(id)) { const SoundKind k = contentOf(p, *c, share); if (r && *r != k) return {}; r = k; }
+    return r;
+}
+
+SoundKind trackContent(const Project &p, const Id &track, const ShareOf &share) {
+    std::int64_t length[int(SoundKind::Mix) + 1]{};
+    p.each<Clip>([&](const Clip &c) { if (c.track == track) length[int(contentOf(p, c, share))] += c.length; });
+    int best = int(SoundKind::Sounds);                     // пустая — где кнопок меньше всего
+    for (int k = int(SoundKind::Voice); k <= int(SoundKind::Mix); ++k) if (length[k] > length[best]) best = k;
+    return SoundKind(best);
+}
+
+std::vector<Unheard> unheard(const Project &p) {
+    std::vector<Unheard> r;
+    std::map<Id, std::shared_ptr<const Media>> files;
+    p.each<Media>([&](const Media &m) { if (m.type == int(MediaType::Audio) && !recorded(m) && m.duration > 0) files.emplace(m.id, nullptr); });
+    if (files.empty()) return r;
+    std::set<std::pair<Id, int>> seen;
+    p.each<Clip>([&](const Clip &c) {
+        if (c.content != SoundKind::Auto || !files.contains(c.media) || !seen.insert({c.media, c.stream}).second) return;
+        r.push_back({p.get<Media>(c.media), c.stream});
+    });
+    return r;
+}
+
 bool changeClips(Project &p, const std::vector<Id> &clips, const std::function<void(Clip &)> &f) {
     bool changed = false;
     for (const Id &id : clips) {
@@ -57,7 +100,7 @@ bool changeClips(Project &p, const std::vector<Id> &clips, const std::function<v
         Clip c = *was;
         f(c);
         if (c.volume == was->volume && c.levels == was->levels && c.sounds == was->sounds && c.fadeIn == was->fadeIn && c.fadeOut == was->fadeOut && c.fadeInShape == was->fadeInShape && c.fadeOutShape == was->fadeOutShape &&
-            c.channels == was->channels && c.stream == was->stream && c.off == was->off) continue;
+            c.channels == was->channels && c.stream == was->stream && c.off == was->off && c.content == was->content) continue;
         p.put(std::move(c));
         changed = true;
     }
@@ -81,15 +124,16 @@ void setSolo(Project &p, const Id &track, bool only, bool clear) {
     for (Track &t : all) p.put(std::move(t));
 }
 
-bool duckUnderFirst(Project &p, const Id &track) {
+bool duckUnderFirst(Project &p, const Id &track, const ShareOf &share) {
     const auto was = soundTrack(p, track);
     if (!was) return false;
     if (leadOf(p, *was)) return true;                      // уже тихнет
     const auto can = leadsFor(p, track);
     if (can.empty()) return false;
-    // Лучше та, на которой что-то есть
-    Id under = can.front();
-    for (const Id &id : can) if (!soundsOn(p, id).empty()) { under = id; break; }
+    const auto first = [&](auto good) { for (const Id &id : can) if (!soundsOn(p, id).empty() && good(id)) return id; return Id{}; };
+    Id under = first([&](const Id &id) { return trackContent(p, id, share) == SoundKind::Voice; });
+    if (!under) under = first([](const Id &) { return true; });
+    if (!under) under = can.front();
     Track t = *was;
     t.duck.under = under;
     p.put(std::move(t));

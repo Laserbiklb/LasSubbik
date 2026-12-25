@@ -101,6 +101,5 @@ void MainWindow::showCompounds() {
         for (const core::Id &id : m_compTabs) tabs.push_back({id, QString::fromStdString(all.get<core::Media>(id)->name)});
     } else m_compPlaces.clear();
     m_timeline->setTabs(std::move(tabs), m_workspace->at());
-    const auto m = m_workspace->at() ? all.get<core::Media>(m_workspace->at()) : nullptr;
-    if (!m_take && !m_voice->active()) m_hint->setHint(m ? tx("comp.hint").arg(QString::fromStdString(m->name)) : tabHint(m_tab));
+    showHint();
 }

@@ -18,6 +18,11 @@ struct Voice {
 std::string voiceKey(const Media &m, const Clip &c);       // один и тот же звук — одно имя
 Span voiceParts(const Clip &c, const Media &m);            // какие куски нужны видимой части
 
+// Начало файла, по которому видно, говорят ли в нём: для «Что в звуке». Клип с этим звуком целиком, но не дольше 5 минут
+inline constexpr std::int64_t kListen = 300 * kFlicks;
+Clip opening(const Media &m, int stream);
+double speechShare(const Voice &v, const Clip &c);         // какая часть видимого звука — речь, 0…1
+
 using Spans = std::vector<Span>;                           // отсчёты по порядку, не пересекаются
 // Речь клипа в отсчётах файла: только видимая часть. sense — «Чуткость», 10…90
 Spans spoken(const Voice &v, const Clip &c, int sense);

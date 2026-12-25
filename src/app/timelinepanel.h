@@ -178,6 +178,7 @@ public:
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
     std::function<void(const core::Id &clip, core::SoundEdit type, bool part)> onOne;      // разовый эффект
+    std::function<bool()> pro;                 // «Профи» включён: в меню звука есть «Эффект»
     std::function<void(const core::Id &clip, core::Speed)> onSpeed;                        // Ctrl и правый край видео
     std::function<core::PaceRules()> paceRules;
     std::function<void(const std::vector<core::Id> &clips, const QPoint &global)> onSpeedMenu;     // «Скорость…»

@@ -45,6 +45,8 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     flag(m_gaps, "set.gaps", "closeGaps");
     flag(m_start, "set.start", "toStart");
     flag(m_motion, "set.motion", "motion");
+    m_pro = toggle(tx("tab.pro"), false, p);
+    connect(m_pro, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("pro"), on); });
     m_touchpad = toggle(tx("set.touchpad"), false, p);
     connect(m_touchpad, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("touchpad"), on); });
     QStringList n;
@@ -82,6 +84,7 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
                                        row("set.space", "set.space.text", {m_play}),
                                        row("set.steps", nullptr, {m_steps})}},
                  {tx("set.look"), {}, {row("set.time", nullptr, {m_time}),
+                                       row("tab.pro", "set.pro.text", {m_pro}),
                                        row("set.motion", "set.motion.text", {m_motion}),
                                        row("set.spot", nullptr, {m_spot}),
                                        row("set.notify", "set.notify.text", {m_try, m_notify})}},
@@ -98,6 +101,7 @@ void GeneralPage::refresh() {
     m_start->setChecked(optionOn(s, "toStart"));
     m_motion->setChecked(optionOn(s, "motion"));
     m_touchpad->setChecked(optionOn(s, "touchpad"));
+    m_pro->setChecked(optionOn(s, "pro"));
     m_notify->setChecked(optionOn(s, "windowsNotify"));
     m_try->setEnabled(m_notify->isChecked());
     m_time->setCurrentQuiet(optionOn(s, "timeInFrames"));
