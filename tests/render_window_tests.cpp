@@ -600,6 +600,7 @@ static void coder(MainWindow &w, const QString &dir) {
     struct Offline : Http { std::atomic<int> asked{0}; Reply get(const std::string &, std::uint64_t, std::uint64_t, const std::function<bool(const Reply &)> &, const Sink &, std::stop_token) override { ++asked; return {}; } };
     const auto net = std::make_shared<Offline>();
     w.library().http = net;                        // в сеть тест не ходит
+    w.library().fetch.waits = {20, 20};
     struct Fake { std::atomic<int> runs{0}, said{0}; std::atomic<bool> ask{false}; std::mutex lock; std::filesystem::path had; bool cpu = false; };
     auto fake = std::make_shared<Fake>();
     w.renderWith = [fake](const render::TakeJob &j, std::stop_token stop) {
@@ -698,6 +699,7 @@ int renderPart(int argc, char **argv) {
     {
         Settings s(temp.path() + "/set");
         s.set("serviceFolder", temp.path() + "/кэш");
+        s.set("modelsFolder", temp.path() + "/модели");
         MainWindow w(engine, s, temp.path() + "/set-data");
         w.open();
         w.resize(1366, 768);
