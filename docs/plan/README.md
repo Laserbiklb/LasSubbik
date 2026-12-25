@@ -49,3 +49,4 @@
 - [Устройство программы](36-ustroystvo-programmy.md)
 - [Этапы работы](37-etapy-raboty.md)
 - [Решения](38-resheniya.md)
+- [«Улучшить голос» и «Где звучит голос» (решено 25.12.2026)](39-uluchshit-golos.md)
