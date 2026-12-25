@@ -1544,8 +1544,10 @@ static void soundTab(MainWindow &w, Settings &set) {
 static void proSwitch(MainWindow &w, Settings &s) {
     const auto settle = [] { QTest::qWait(60); };
     const auto middle = [&] { QRect r = w.tabButton(0)->geometry(); for (int i = 1; i < kTabs; ++i) if (w.tabButton(i)->isVisible()) r |= w.tabButton(i)->geometry(); return r.center().x(); };
+    // Посередине, а в узком окне — левее, чтобы поместилось имя проекта
+    const auto centered = [&] { return w.width() < 1200 ? middle() <= w.width() / 2 + 2 : std::abs(middle() - w.width() / 2) <= 2; };
     w.setTab(Tab::Clean);
-    CHECK(!w.proOn() && !w.tabButton(int(Tab::Pro))->isVisible() && std::abs(middle() - w.width() / 2) <= 2);
+    CHECK(!w.proOn() && !w.tabButton(int(Tab::Pro))->isVisible() && centered());
     CHECK(!w.commands().item("autokey").enabled && !w.commands().item("key.add").enabled);
     w.setTab(Tab::Pro);
     CHECK(w.tab() == Tab::Subs);                           // вкладки нет — открываются «Субтитры»
@@ -1556,7 +1558,7 @@ static void proSwitch(MainWindow &w, Settings &s) {
     if (!all) return;
     all->click();
     settle();
-    CHECK(w.proOn() && w.tab() == Tab::Pro && w.tabButton(int(Tab::Pro))->isVisible() && toasts(w).count("Включена вкладка «Профи»") == told + 1 && std::abs(middle() - w.width() / 2) <= 2);
+    CHECK(w.proOn() && w.tab() == Tab::Pro && w.tabButton(int(Tab::Pro))->isVisible() && toasts(w).count("Включена вкладка «Профи»") == told + 1 && centered());
     saveWhole(w, "профи_включился");
     w.setTab(Tab::Subs);
     all->click();
