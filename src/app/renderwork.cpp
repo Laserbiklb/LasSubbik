@@ -177,7 +177,7 @@ void MainWindow::showRender() {
 }
 
 void MainWindow::openRender() {
-    if (m_renderWindow) return m_renderWindow->raise();
+    if (m_renderWindow && m_renderWindow->isVisible()) return m_renderWindow->raise();      // закрытое удаляется чуть позже
     if (m_voice->refuse()) return;
     if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
@@ -424,7 +424,7 @@ void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
 // Скачалось — может быть, через час: всё проверяется заново, но спрашивается только новое
 void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
     if (a->turn != m_renderTurn || !m_editing || !(m_workspace->session().id() == a->project)) return;      // начали другой рендер или закрыли проект
-    if (m_renderWindow) return m_renderWindow->raise();
+    if (m_renderWindow && m_renderWindow->isVisible()) return m_renderWindow->raise();      // закрытое удаляется чуть позже
     if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (m_voice->refuse()) return;
     if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
