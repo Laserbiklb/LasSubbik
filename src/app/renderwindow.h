@@ -21,6 +21,9 @@ struct RenderAsk {
     QStringList files;                             // файлы проекта: имя готового не должно совпасть
     bool more = false;                             // открыто «Ещё»
     bool sound = true;                             // в файле будет звуковая дорожка
+    // Можно ли взять картинку из исходника без пересжатия: отвечает потом, сколько она займёт; пусто — нельзя
+    using Copied = std::function<void(std::optional<double>)>;
+    std::function<void(const core::RenderSetup &, const core::RenderSpan &, Copied)> original;
 };
 struct RenderOrder {
     core::RenderSetup setup;
@@ -85,6 +88,7 @@ protected:
 private:
     void change(const std::function<void(core::RenderSetup &)> &f);
     void fit(core::RenderSetup want);              // привести к возможному; желание «Видеокарта» помнится
+    void askOriginal();
     void refresh();                                // всё, что видно, — по нынешним настройкам
     void arrange();
     void start();
@@ -105,6 +109,8 @@ private:
     QString m_chosen;
     int m_w = 0, m_h = 0;
     std::optional<core::RenderSpan> m_range;
+    std::optional<double> m_copy;                  // картинка — из исходника: байт
+    std::optional<std::pair<core::RenderSetup, core::RenderSpan>> m_copyFor;       // о каких настройках спросили
     bool m_open = false, m_replaced = false, m_touched = false;
     QString m_why;                                 // почему не начали
     QList<Label *> m_names, m_rare;                // подписи строк: всегда и под «Ещё»

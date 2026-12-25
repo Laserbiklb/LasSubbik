@@ -66,6 +66,7 @@ bool renderSizeFits(RenderSize s, RenderCodec c, int projectW, int projectH);
 struct RenderSpan {
     std::int64_t from = 0, to = 0;
     bool part = false;
+    bool operator==(const RenderSpan &) const = default;
 };
 std::optional<RenderSpan> renderPart(const Project &p);        // отрезок I–O; не задан или короче 0,1 с — пусто
 RenderSpan renderWhole(const Project &p);

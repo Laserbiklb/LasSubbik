@@ -40,6 +40,8 @@
 #include "updates.h"
 #include "voiceover.h"
 #include "workspace.h"
+#include <atomic>
+#include <stop_token>
 #include <QBasicTimer>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -605,6 +607,8 @@ private:
     void resumeRender(RenderOrder o, AnswersPtr a);
     void startRender(const RenderOrder &o, AnswersPtr a);
     bool agreeRender(std::shared_ptr<RenderRun> run, const std::vector<std::string> &names, std::stop_token stop);
+    // Без пересжатия: сколько займёт картинка, взятая из исходника. Ответ — потом; пусто — нужен обычный рендер
+    void lookOriginal(const core::RenderSetup &s, const core::RenderSpan &span, std::function<void(std::optional<double>)> done);
     bool fetchCoder(const core::RenderSetup &s, const Library::Wanted &w);        // правда — сначала надо скачать, потом позовётся w
     core::fs::path coderPath() const;          // ffmpeg.exe; пусто — не скачан
     std::optional<core::fs::path> fetchNow(std::stop_token stop);
@@ -628,6 +632,8 @@ private:
     QPointer<Question> m_renderQuestion;
     std::shared_ptr<RenderFiles> m_renderFiles;
     core::RenderCan m_renderCan;               // что умеет видеокарта
+    std::stop_source m_originalStop;
+    std::shared_ptr<std::atomic<int>> m_originalBusy = std::make_shared<std::atomic<int>>(0);
     bool m_renderKnown = false, m_renderChecks = false, m_renderPlayed = false;
     int m_renderTries = 0;
     QJsonObject m_renderPlace;                 // имя и прозрачный фон последнего рендера этого проекта

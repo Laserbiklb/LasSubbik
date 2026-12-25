@@ -246,7 +246,8 @@ RenderOrder RenderWindow::order() const {
     o.name = q(core::renderPartName(name.toStdString(), false));
     o.folder = m_folder->text().trimmed();
     o.file = QDir::cleanPath(QDir::fromNativeSeparators(o.folder) + u'/' + name + q(core::renderSuffix(m_s.box)));
-    o.bytes = core::renderBytes({m_s, o.frame, o.clock, m_ask.sound}, m_ask.lessons);
+    const core::RenderJob job{m_s, o.frame, o.clock, m_ask.sound};
+    o.bytes = m_copy ? *m_copy + core::renderSoundBytes(job) : core::renderBytes(job, m_ask.lessons);
     return o;
 }
 
@@ -363,7 +364,22 @@ QStringList RenderWindow::differs() const {
     return r;
 }
 
+// Ответ приходит чуть позже: пока его нет, числа — обычного рендера
+void RenderWindow::askOriginal() {
+    if (!m_ask.original) return;
+    const std::pair now{m_s, span()};
+    if (m_copyFor == now) return;
+    m_copyFor = now;
+    m_copy.reset();
+    m_ask.original(now.first, now.second, [w = QPointer<RenderWindow>(this), now](std::optional<double> bytes) {
+        if (!w || w->m_copyFor != now || w->m_copy == bytes) return;
+        w->m_copy = bytes;
+        w->refresh();
+    });
+}
+
 void RenderWindow::refresh() {
+    askOriginal();
     const bool best = m_s.codec == RenderCodec::ProRes4444, only = core::renderCpuOnly(m_s.codec);
     const QString set = presetName();
     m_preset->setShown(set.isEmpty() ? tx("render.set.own") : set, -1, false);
@@ -417,10 +433,11 @@ void RenderWindow::refresh() {
     const core::RenderTime t = core::renderTime(job, m_ask.lessons);
     const core::ShownTime v = core::renderShownTime(t.seconds);
     const QString time = v.hours ? v.minutes ? tx("render.about.hm").arg(v.hours).arg(v.minutes) : tx("render.about.h").arg(v.hours) : v.minutes ? tx("render.about.m").arg(v.minutes) : tx("render.about.s").arg(v.seconds);
-    m_values[1]->setText(t.known ? time : tx("render.guess").arg(time));
+    m_values[1]->setText(m_copy ? tx("render.about.few") : t.known ? time : tx("render.guess").arg(time));
     m_values[2]->setText(renderLength(qMax(1., job.seconds())));
 
     QStringList notes;
+    if (m_copy) notes << tx("render.copy");
     if (m_replaced && m_ask.known) notes << tx("render.replaced");
     if (o.frame.bars()) notes << tx("render.bars").arg(joined(o.frame.picW, o.frame.picH));
     if (o.frame.picW > m_w || o.frame.picH > m_h) notes << tx("render.bigger");

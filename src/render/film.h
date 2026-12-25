@@ -46,6 +46,10 @@ struct FilmResult {
 // Ждёт до конца: звать из своего потока. Недописанный файл стирает сама
 FilmResult makeFilm(const FilmJob &job, std::stop_token stop = {});
 
+struct Original;                                           // см. original.h
+// «Без пересжатия»: картинка — сжатые кадры исходника как есть. Готовое проверяется; не сошлось — Encoder, нужен makeFilm
+FilmResult copyFilm(const FilmJob &job, const Original &from, std::stop_token stop = {});
+
 bool cpuCan(core::RenderCodec c);                          // процессор умеет сам; H.264 и H.265 — только с ffmpeg.exe
 core::RenderMaker makerOf(ID3D11Device *device);           // чей кодировщик у этой видеокарты; Cpu — ничей
 // Что она правда умеет: пробует открыть каждый кодировщик. Долго (до секунды), звать из своего потока

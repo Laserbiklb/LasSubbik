@@ -14,6 +14,7 @@
 #include "storage.h"
 #include "offwindow.h"
 #include "take.h"
+#include "untouched.h"
 #include <QApplication>
 #include <QDir>
 #include <QFileDialog>
@@ -232,6 +233,7 @@ void MainWindow::openRender() {
     if (a.files.contains(QDir::cleanPath(full), Qt::CaseInsensitive)) a.name += QStringLiteral("_ru");
     a.folder = QDir::toNativeSeparators(a.folder);
 
+    a.original = [this](const core::RenderSetup &s, const core::RenderSpan &span, RenderAsk::Copied done) { lookOriginal(s, span, std::move(done)); };
     m_renderWindow = new RenderWindow(this, std::move(a));
     m_renderWindow->setAttribute(Qt::WA_DeleteOnClose);
     m_renderWindow->pickFolder = [this](const QString &now) { return QDir::toNativeSeparators(pickRender(now)); };
@@ -416,9 +418,27 @@ void MainWindow::whenFree(std::function<void()> f) {
 // ---------------------------------------------------------------- скачивание и запуск после него
 
 void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
-    const Library::Wanted w{tx("render.start"), [this, o, a] { resumeRender(o, a); }};
-    if (renderFetch ? renderFetch(o, w) : fetchCoder(o.setup, w)) return rememberRender(o);
-    startRender(o, a);
+    const auto go = [this, o, a](bool copy) {
+        const Library::Wanted w{tx("render.start"), [this, o, a] { resumeRender(o, a); }};
+        if (!copy && (renderFetch ? renderFetch(o, w) : fetchCoder(o.setup, w))) return rememberRender(o);
+        startRender(o, a);
+    };
+    // Картинка возьмётся из исходника — кодировщик не понадобится, качать его незачем
+    if (renderFetch || !o.setup.cpu || render::cpuCan(o.setup.codec) || !coderPath().empty()) return go(false);
+    lookOriginal(o.setup, o.span, [this, a, go](std::optional<double> copy) {
+        if (a->turn == m_renderTurn && m_editing && !renderTask() && !m_renderWindow && m_workspace->session().id() == a->project) go(copy.has_value());
+    });
+}
+
+void MainWindow::lookOriginal(const core::RenderSetup &s, const core::RenderSpan &span, std::function<void(std::optional<double>)> done) {
+    const core::Project &p = m_workspace->whole();
+    if (!core::untouched(p, s, span)) return done({});     // видно и без чтения файла
+    auto got = std::make_shared<std::optional<double>>();
+    ++*m_originalBusy;
+    report::background(this, [got, p, s, span, indexes = &m_player->stage().indexes(), stop = m_originalStop.get_token(), busy = m_originalBusy] {
+        if (const auto o = render::originalOf(p, s, span, *indexes, stop)) *got = o->bytes;
+        --*busy;
+    }, [got, done = std::move(done)] { done(*got); });
 }
 
 // x264 и x265 — в отдельном ffmpeg.exe: он скачивается, когда понадобился впервые
@@ -632,7 +652,7 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     const RenderOrder &o = run->order;
     ShutdownBlockReasonDestroy(HWND(winId()));
     renderTick();
-    core::note("render.end", {{"fail", int(r.fail)}, {"ms", std::int64_t(r.seconds * 1000)}, {"direct", int(r.film.direct)}, {"ease", r.film.ease}, {"restarts", r.restarts}, {"cpu", int(r.cpuInstead)}});
+    core::note("render.end", {{"fail", int(r.fail)}, {"ms", std::int64_t(r.seconds * 1000)}, {"direct", int(r.film.direct)}, {"ease", r.film.ease}, {"restarts", r.restarts}, {"cpu", int(r.cpuInstead)}, {"copy", int(r.copied)}});
     if (r.fail == T::Stopped || (stopped && r.fail != T::None)) return tell(core::MessageKind::Info, tx("render.stopped"), {}, {}, false, false, 0);
     const QString file = qs(r.file.empty() ? fp(o.file) : r.file);
     if (r.fail != T::None) {
@@ -660,10 +680,12 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     // Следующая прикидка точнее: сколько вышло на самом деле
     core::RenderLessons l = core::RenderLessons::read(fromQt(m_settings.value(QStringLiteral("renderLessons")).toObject()));
     core::RenderJob done{o.setup, o.frame, o.clock, r.sounded};
-    if (r.cpuInstead) done.setup.cpu = true;
-    core::renderLearnSize(l, done, double(bytes));
-    if (!m_renderPlayed) core::renderLearnSpeed(l, done, r.filmed);
-    m_settings.set(QStringLiteral("renderLessons"), toQt(l.json()));
+    if (r.cpuInstead || r.cardInstead) done.setup.cpu = r.cpuInstead;
+    if (!r.copied) {                               // взятое из исходника о кодировщике ничего не говорит
+        core::renderLearnSize(l, done, double(bytes));
+        if (!m_renderPlayed) core::renderLearnSpeed(l, done, r.filmed);
+        m_settings.set(QStringLiteral("renderLessons"), toQt(l.json()));
+    }
 
     const qint64 s = qMax<qint64>(1, qRound64(r.seconds));
     QStringList text{QFileInfo(file).fileName(), tx("render.done.text").arg(sizeText(bytes, 2), s < 60 ? tx("render.took.s").arg(s) : s < 3600 ? tx("render.took.m").arg(s / 60).arg(s % 60) : tx("render.took.h").arg(s / 3600).arg(s / 60 % 60))};

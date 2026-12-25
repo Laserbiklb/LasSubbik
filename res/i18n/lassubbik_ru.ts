@@ -2081,6 +2081,8 @@
 <message id="render.about.mb"><source></source><translation>около %1 МБ</translation></message>
 <message id="render.about.gb"><source></source><translation>около %1 ГБ</translation></message>
 <message id="render.about.s"><source></source><translation>около %1 с</translation></message>
+<message id="render.about.few"><source></source><translation>несколько секунд</translation></message>
+<message id="render.copy"><source></source><translation>Картинка не менялась — видео возьмётся из исходника без потери качества.</translation></message>
 <message id="render.about.m"><source></source><translation>около %1 мин</translation></message>
 <message id="render.about.h"><source></source><translation>около %1 ч</translation></message>
 <message id="render.about.hm"><source></source><translation>около %1 ч %2 мин</translation></message>

@@ -197,7 +197,22 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
     tell(TakeStep::Film);
     const double t0 = engine::nowMs();
     bool lostCard = false;
-    for (;;) {
+    if (const auto o = originalOf(job.project, job.setup, job.span, *job.indexes, stop)) {
+        r.film = job.copy(film, *o, stop);
+        r.copied = r.film.fail == FilmFail::None;
+        if (r.film.fail == FilmFail::Encoder) {
+            // Не сошлось — обычный рендер. Просили процессор, а ffmpeg.exe нет — сначала пробует видеокарта
+            if (film.setup.cpu && !cpuCan(film.setup.codec) && film.coder.empty()) film.setup.cpu = false;
+            ++r.restarts;
+            pace.restart();
+            now.done = 0;
+            now.left.reset();
+            tell(TakeStep::Film);
+        }
+    }
+    const bool closed = r.copied || (r.film.fail != FilmFail::None && r.film.fail != FilmFail::Encoder);      // место кончилось или остановили: заново незачем
+    while (!closed) {
+        if (stop.stop_requested()) { r.film.fail = FilmFail::Stopped; break; }
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
         if (!job.device || !job.device(device, context) || !device) return done(TakeFail::Device);
@@ -217,7 +232,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
                 if (!got) return done(TakeFail::Stopped);
                 film.coder = *got;
             }
-            if (cpuCan(film.setup.codec) || !film.coder.empty()) again = film.setup.cpu = r.cpuInstead = true;
+            if (cpuCan(film.setup.codec) || !film.coder.empty()) { again = film.setup.cpu = true; r.cpuInstead = !job.setup.cpu; }
             else r.cpuCould = true;
         }
         if (!again || stop.stop_requested()) { r.film.fail = f; break; }
@@ -227,6 +242,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
         now.left.reset();
         tell(TakeStep::Film);
     }
+    r.cardInstead = job.setup.cpu && !film.setup.cpu;
     r.filmed = (engine::nowMs() - t0) / 1000;
     for (const auto &[id, n] : r.film.damaged) if (const auto m = whole.get<core::Media>(id)) r.damaged.emplace_back(m->path, n);
     switch (r.film.fail) {

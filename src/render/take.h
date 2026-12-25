@@ -1,6 +1,7 @@
 #pragma once
 // Рендер целиком: звук, кадры, готовый файл на своём месте. Всё по снимку проекта, правки во время рендера в него не попадают.
 #include "film.h"
+#include "original.h"
 #include "soundtrack.h"
 
 namespace render {
@@ -34,6 +35,7 @@ struct TakeJob {
     std::function<bool()> wait;                            // просмотр рисует: уступить
     std::function<bool(const std::filesystem::path &)> used;   // этот файл стоит в проекте — уже в нынешнем, а не в снимке
     std::function<FilmResult(const FilmJob &, std::stop_token)> film = makeFilm;     // автотест подставляет сбои
+    std::function<FilmResult(const FilmJob &, const Original &, std::stop_token)> copy = copyFilm;
 };
 // Source — исходник пропал посреди рендера; TooBig — диск FAT32 не хранит файлы больше 4 ГБ;
 // Name — файл записан целиком, но не получил имени: лежит в file
@@ -45,7 +47,9 @@ struct TakeResult {
     Renamed renamed = Renamed::No;
     std::string source;                                    // пропавший исходник: путь, как в проекте
     bool sounded = false;                                  // в файле есть звуковая дорожка
+    bool copied = false;                                   // картинка взята из исходника без пересжатия
     bool cpuInstead = false;                               // видеокарта не справилась, кодировал процессор
+    bool cardInstead = false;                              // просили процессор, но без ffmpeg.exe кодировала видеокарта
     bool cpuCould = false;                                 // Encoder: помог бы ffmpeg.exe
     bool noCover = false;                                  // обложка включена, но её нет или она не читается
     int restarts = 0;

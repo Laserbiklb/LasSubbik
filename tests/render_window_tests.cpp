@@ -595,6 +595,57 @@ static void before(MainWindow &w, const QString &dir) {
 }
 
 // H.264 на процессоре: ffmpeg.exe скачивается, когда понадобился, а посреди рендера — по вопросу
+// Ничего не менялось: видео берётся из исходника, и окно об этом говорит
+static void copied(MainWindow &w, const QString &dir) {
+    using namespace core;
+    struct Fake { std::atomic<int> runs{0}; std::mutex lock; bool copied = false; };
+    auto fake = std::make_shared<Fake>();
+    w.renderWith = [fake](const render::TakeJob &j, std::stop_token stop) {
+        const render::TakeResult r = render::takeAll(j, stop);
+        { std::lock_guard g(fake->lock); fake->copied = r.copied; }
+        ++fake->runs;
+        return r;
+    };
+    const Project was = w.workspace().whole();
+    Project p;
+    ProjectSettings o = *was.settings();
+    o.width = 1920; o.height = 1080; o.fpsNum = 30; o.fpsDen = 1; o.rangeIn = o.rangeOut = -1; o.mark = o.cover = {}; o.sounds = {};
+    p.put(o);
+    Track t; t.id = Id::make(); t.name = "Видео 1"; p.put(t);
+    Media m; m.id = Id::make(); m.path = (dir + "/ролик.mp4").toStdString(); m.duration = 2 * kFlicks; p.put(m);
+    Clip c; c.id = Id::make(); c.track = t.id; c.media = m.id; c.length = 2 * kFlicks; p.put(c);
+    w.workspace().editWhole(p, "Ничего не менялось");
+    w.commands().trigger("render");
+    QTest::qWait(60);
+    QPointer<RenderWindow> z = w.renderWindow();
+    CHECK(z);
+    if (!z) return;
+    const QString note = "Картинка не менялась — видео возьмётся из исходника без потери качества.";
+    const auto says = [&](bool yes) { return until([&] { return z->note().contains(note) == yes && (z->time() == "несколько секунд") == yes; }); };
+    z->boxBox()->setCurrent(0);
+    CHECK(pick(z->codecItems(), "H.264"));
+    z->qualityBox()->setCurrent(int(RenderQuality::Usual));
+    CHECK(says(true) && z->size().contains("МБ"));
+    shot(z, "Без-пересжатия");
+    z->qualityBox()->setCurrent(int(RenderQuality::Small));
+    CHECK(says(false));
+    z->qualityBox()->setCurrent(int(RenderQuality::Usual));
+    CHECK(says(true));
+    // Процессор выбран, а ffmpeg.exe нет: качать его незачем
+    z->makerBox()->setCurrent(1);
+    CHECK(z->setup().cpu && says(true));
+    z->nameField()->setText("из исходника");
+    z->folderField()->setText(dir + "/готовое");
+    click(z->startButton());
+    CHECK(until([&] { return !z || w.renderQuestion(); }));
+    if (z && w.renderQuestion()) { click(w.renderQuestion()->buttons().last()); CHECK(until([&] { return !z; })); }
+    CHECK(until([&] { return fake->runs == 1; }, 20000) && until([&] { return !w.tasks().list().any(TaskGroup::Render); }));
+    { std::lock_guard g(fake->lock); CHECK(fake->copied); }
+    CHECK(!(w.library().asking() && w.library().asking()->isVisible()) && QFileInfo(dir + "/готовое/из исходника.mp4").size() > 100000);
+    w.workspace().editWhole(was, "Как было");
+    w.renderWith = {};
+}
+
 static void coder(MainWindow &w, const QString &dir) {
     using namespace core;
     struct Offline : Http { std::atomic<int> asked{0}; Reply get(const std::string &, std::uint64_t, std::uint64_t, const std::function<bool(const Reply &)> &, const Sink &, std::stop_token) override { ++asked; return {}; } };
@@ -709,6 +760,7 @@ int renderPart(int argc, char **argv) {
         work(w, s, dir);
         if (!w.tasks().list().size()) goes(w, dir);
         if (!w.tasks().list().size()) before(w, dir);
+        if (!w.tasks().list().size()) copied(w, dir);
         if (!w.tasks().list().size()) coder(w, dir);
         w.hide();
     }

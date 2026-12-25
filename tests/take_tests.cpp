@@ -325,6 +325,156 @@ static void crash() {
     CHECK(takeAll(j).fail == TakeFail::None && see(j.to).frames == 60 && empty(temp));
 }
 
+// Без пересжатия: сжатые кадры в готовом — те же, что в исходнике
+struct Packed { std::vector<std::string> data; std::vector<std::int64_t> pts, dts; };
+static Packed packed(const fs::path &file) {
+    Packed r;
+    media::FormatPtr f;
+    if (media::openFile(file, f, nullptr) < 0) return r;
+    const int v = av_find_best_stream(f.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    for (media::PacketPtr p(av_packet_alloc()); av_read_frame(f.get(), p.get()) >= 0; av_packet_unref(p.get()))
+        if (p->stream_index == v) { r.data.emplace_back(reinterpret_cast<const char *>(p->data), std::size_t(p->size)); r.pts.push_back(p->pts); r.dts.push_back(p->dts); }
+    return r;
+}
+// Кадр готового ролика — точка в точку кадр исходника
+static bool exact(const fs::path &was, int from, const fs::path &now, int count) {
+    auto x = std::make_shared<FrameIndex>(), y = std::make_shared<FrameIndex>();
+    media::Reader a, b;
+    if (media::indexFile(was, *x) != media::Fail::None || media::indexFile(now, *y) != media::Fail::None || a.open(was) != media::Fail::None || b.open(now) != media::Fail::None || y->size() != count) return false;
+    a.setIndex(x);
+    b.setIndex(y);
+    for (int i = 0; i < count; ++i) {
+        const media::Frame p = a.read(from + i), q = b.read(i);
+        if (!p || !q || q.damaged) return false;
+        for (int l = 0; l < 360; ++l) if (std::memcmp(p.av()->data[0] + l * p.av()->linesize[0], q.av()->data[0] + l * q.av()->linesize[0], 640)) { std::printf("  кадр %d не тот\n", i); return false; }
+        if (i && std::abs(y->time(i) - y->time(0) - Grid(30, 1).time(i)) > kFlicks / 900) return false;
+    }
+    return true;
+}
+static Project plain(const char *file, int in = 0, int frames = 60) {
+    Project p = flash();
+    Media m = *p.get<Media>({2, 1}); m.path = toUtf8(dir / file); p.put(m);
+    Clip c = *p.get<Clip>({3, 1}); c.in = Grid(p).time(in); c.length = Grid(p).time(frames); p.put(c);
+    c = *p.get<Clip>({3, 2}); c.length = Grid(p).time(frames); p.put(c);
+    return p;
+}
+static TakeJob copyJob(const Project &p, const char *name, RenderCodec codec = RenderCodec::H264) {
+    TakeJob j = job(p, name);
+    j.setup = {};
+    j.setup.codec = codec;
+    j.span = renderWhole(p);
+    j.film = [](const FilmJob &, std::stop_token) { FilmResult r; r.fail = FilmFail::Stuck; return r; };        // обычный рендер здесь не нужен
+    j.device = [](ComPtr<ID3D11Device> &, ComPtr<ID3D11DeviceContext> &) { return false; };
+    return j;
+}
+
+static void original() {
+    const std::string tags = " -vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+    CHECK(ffmpeg("-i flash.mp4 -c copy -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0 plain.mp4"));
+    CHECK(ffmpeg("-i plain.mp4 -c copy plain.mkv") && ffmpeg("-i plain.mp4 -c copy plain.ts") && ffmpeg("-i flash.mp4 -c copy -bsf:v h264_metadata=colour_primaries=5:transfer_characteristics=6:matrix_coefficients=5 old.mp4"));
+    CHECK(ffmpeg("-display_rotation 90 -i plain.mp4 -c copy turned.mp4"));
+
+    // Целиком, со своим звуком: ни один байт картинки не изменился
+    for (const char *from : {"plain.mp4", "plain.mkv", "plain.ts"}) for (const RenderBox box : {RenderBox::Mp4, RenderBox::Mov, RenderBox::Mkv}) {
+        auto j = copyJob(plain(from), box == RenderBox::Mp4 ? "Копия.mp4" : box == RenderBox::Mov ? "Копия.mov" : "Копия.mkv");
+        j.setup.box = box;
+        j.replace = true;
+        const TakeResult r = takeAll(j);
+        const Seen v = see(j.to);
+        const bool good = r.fail == TakeFail::None && r.copied && !r.restarts && v.frames == 60 && v.lit == 40 && std::abs(v.click - 40) < .2 && exact(dir / from, 0, j.to, 60);
+        if (!good) std::printf("  %s -> %s: сбой %d, взято %d, %s, кадров %d, вспышка %d, щелчок %.2f\n", from, toUtf8(j.to.filename()).c_str(), int(r.fail), int(r.copied), r.film.detail.c_str(), v.frames, v.lit, v.click);
+        CHECK(good);
+        if (std::string(from) == "plain.mp4" && box == RenderBox::Mp4) CHECK(packed(j.to).data == packed(dir / from).data);
+        CHECK(!parts());
+    }
+    // Отрезок с опорного кадра (каждый 25-й) — берётся, с соседнего — нет
+    auto j = copyJob(plain("plain.mp4"), "Кусок.mp4");
+    j.span = {Grid(30, 1).time(25), Grid(30, 1).time(55), true};
+    TakeResult r = takeAll(j);
+    Seen v = see(j.to);
+    CHECK(r.copied && v.frames == 30 && v.lit == 15 && std::abs(v.click - 15) < .2 && exact(dir / "plain.mp4", 25, j.to, 30));
+    const auto can = [&](const Project &p, RenderSetup s = {}, RenderSpan span = {}) { return originalOf(p, s, span.part ? span : renderWhole(p), *indexes).has_value(); };
+    CHECK(can(plain("plain.mp4")) && can(plain("plain.mp4", 25, 20)) && !can(plain("plain.mp4", 26, 20)) && !can(plain("plain.mp4"), {}, {Grid(30, 1).time(24), Grid(30, 1).time(55), true}));
+    const auto size = originalOf(plain("plain.mp4"), {}, renderWhole(plain("plain.mp4")), *indexes);
+    double real = 0;
+    for (const auto &d : packed(dir / "plain.mp4").data) real += double(d.size());
+    std::printf("  прикидка %.0f, на деле %.0f\n", size ? size->bytes : 0, real);
+    CHECK(size && size->frames == 60 && size->bytes > real * .8 && size->bytes < real * 1.25);
+
+    // Файл не подходит: другой цвет, поворот, кодек, размер, частота
+    RenderSetup s;
+    CHECK(!can(plain("old.mp4")) && !can(plain("turned.mp4")) && !can(plain("нет такого.mp4")));
+    s.codec = RenderCodec::H265;
+    CHECK(!can(plain("plain.mp4"), s));
+    s = {}; s.fpsNum = 25;
+    CHECK(!can(plain("plain.mp4"), s));
+    s = {}; s.size = RenderSize::P720;
+    CHECK(!can(plain("plain.mp4"), s));
+    { Project p = plain("plain.mp4"); ProjectSettings o = *p.settings(); o.width = 480; p.put(o); CHECK(!can(p)); }
+
+    // Готовое не сошлось — обычный рендер, прежнего куска не остаётся
+    int copies = 0, films = 0;
+    j = copyJob(plain("plain.mp4"), "Заново.mp4");
+    const auto broken = [&](FilmFail f) { return [&, f](const FilmJob &, const Original &, std::stop_token) { ++copies; FilmResult x; x.fail = f; return x; }; };
+    j.copy = broken(FilmFail::Encoder);
+    j.device = device;
+    j.film = [&](const FilmJob &f, std::stop_token) { ++films; text(f.to, "готово"); CHECK(!f.setup.cpu); FilmResult x; x.frames = 60; return x; };
+    j.setup.cpu = true;                                    // процессор, а ffmpeg.exe нет: сначала видеокарта
+    r = takeAll(j);
+    CHECK(r.fail == TakeFail::None && !r.copied && r.cardInstead && r.restarts == 1 && copies == 1 && films == 1);
+    j.replace = true;
+    j.copy = broken(FilmFail::Full);
+    CHECK(takeAll(j).fail == TakeFail::Full && films == 1);
+    Original wrong = *size;                                // обманутый исходник ловит проверка готового
+    wrong.first = 25;
+    wrong.frames = 40;
+    FilmJob f;
+    f.setup = {}; f.frame = {640, 360, 640, 360}; f.clock = {30, 1, 0, 40}; f.to = dir / "out" / "Обман.mp4";
+    CHECK(copyFilm(f, wrong).fail == FilmFail::Encoder && !fs::exists(f.to));
+    std::stop_source stop;
+    stop.request_stop();
+    CHECK(copyFilm(f, *size, stop.get_token()).fail == FilmFail::Stopped && !fs::exists(f.to));
+
+    // Кадры с опережением (B-кадры) есть только у x264 и x265: на ПК, в облаке их нет
+    if (!fs::exists(LAS_CODER_EXE)) return;
+    const auto x264 = [&](const std::string &args, const char *to) {
+        const std::string line = std::string("\"") + LAS_CODER_EXE + "\" -hide_banner -loglevel error -y -i flash.mp4 -an" + tags + " " + args + " " + to;
+        std::wstring w(line.begin(), line.end());
+        STARTUPINFOW si{sizeof si};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, w.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) return false;
+        DWORD code = 1;
+        if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return code == 0;
+    };
+    CHECK(x264("-c:v libx264 -bf 3 -g 20 -sc_threshold 0 -x264-params open-gop=0:b-adapt=0", "b264.mp4"));
+    CHECK(x264("-c:v libx264 -bf 3 -g 20 -sc_threshold 0 -x264-params open-gop=1:b-adapt=0", "open264.mkv"));
+    CHECK(x264("-c:v libx265 -tag:v hvc1 -bf 3 -g 20 -x265-params open-gop=1:keyint=20:min-keyint=20:scenecut=0:b-adapt=0:log-level=none", "b265.mp4"));
+    CHECK(x264("-c:v libx264 -pix_fmt yuv420p10le", "ten.mp4") && !can(plain("ten.mp4")));
+    for (const auto &[file, codec] : {std::pair{"b264.mp4", RenderCodec::H264}, {"open264.mkv", RenderCodec::H264}, {"b265.mp4", RenderCodec::H265}}) {
+        int taken = 0, refused = 0;
+        for (const auto &[from, count] : {std::pair{0, 60}, {20, 40}, {20, 20}, {0, 41}, {0, 40}, {0, 38}, {0, 39}, {20, 21}}) {
+            const Project p = plain(file, from, count);
+            j = copyJob(p, "Б.mp4", codec);
+            j.replace = true;
+            if (!can(p, j.setup)) { ++refused; continue; }
+            r = takeAll(j);
+            const bool good = r.copied && exact(dir / file, from, j.to, count);
+            if (!good) std::printf("  %s с %d, %d кадров: сбой %d, %s\n", file, from, count, int(r.fail), r.film.detail.c_str());
+            CHECK(good);
+            const Packed out = packed(j.to);
+            bool order = !out.dts.empty();
+            for (std::size_t i = 0; i < out.dts.size(); ++i) order = order && out.dts[i] <= out.pts[i] && (!i || out.dts[i] > out.dts[i - 1]);
+            CHECK(order);
+            ++taken;
+        }
+        std::printf("  %s: взято %d, отказано %d\n", file, taken, refused);
+        CHECK(taken >= 3 && refused >= 1);
+    }
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     _putenv_s("SVT_LOG", "1");
@@ -339,7 +489,7 @@ int main(int argc, char **argv) {
     {
         player::Indexes shared;
         indexes = &shared;
-        const std::pair<const char *, void (*)()> all[] = {{"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
+        const std::pair<const char *, void (*)()> all[] = {{"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
         for (const auto &[name, f] : all) { const double t = engine::nowMs(); f(); std::printf("%s: %.1f с\n", name, (engine::nowMs() - t) / 1000); }
         indexes = nullptr;
     }

@@ -284,7 +284,9 @@ MainWindow::~MainWindow() {
     clearBuffer();
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
+    m_originalStop.request_stop();
     m_tasks->finish();                        // рендер читает файлы через просмотр
+    while (*m_originalBusy) QThread::msleep(2);     // и эта проверка тоже
     m_frames.reset();
     m_shots.reset();                          // читает файлы через просмотр
     delete m_player;                          // раньше просмотра и движка

@@ -6,6 +6,7 @@
 #include "join.h"
 #include "richtext.h"
 #include "render.h"
+#include "untouched.h"
 #include <cmath>
 #include <cstdio>
 
@@ -258,7 +259,86 @@ static void needs() {
     }
 }
 
+static void same() {
+    Project p;
+    ProjectSettings s; s.width = 1920; s.height = 1080; s.fpsNum = 30; s.fpsDen = 1; p.put(s);
+    Track t; t.id = {1, 1}; p.put(t);
+    for (const auto &[n, type] : {std::pair{2, TrackType::Subs}, {3, TrackType::Image}, {4, TrackType::Mask}, {5, TrackType::Drawing}, {6, TrackType::Video}, {7, TrackType::Audio}}) { Track x; x.id = {1, std::uint64_t(n)}; x.type = int(type); x.order = -n; p.put(x); }
+    Media m; m.id = {2, 1}; m.path = "a.mp4"; m.duration = sec(20); p.put(m);
+    Media pic; pic.id = {2, 2}; pic.type = int(MediaType::Image); pic.path = "a.png"; p.put(pic);
+    Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = sec(10); c.in = sec(2); p.put(c);
+    const auto ok = [](const Project &x, RenderSetup o = {}) { return untouched(x, o, renderWhole(x)).has_value(); };
+    const auto with = [&](auto o) { Project x = p; x.put(o); return ok(x); };
+    const auto clip = [&](auto f) { Clip x = c; f(x); return with(x); };
+    const auto setup = [&](auto f) { RenderSetup o; f(o); return ok(p, o); };
+    const RenderSpan part{sec(3), sec(5), true};
+    const auto u = untouched(p, {}, renderWhole(p));
+    CHECK(u && u->media.path == "a.mp4" && u->clip->id == c.id && untouched(p, {}, part));
+
+    // Настройки рендера
+    CHECK(setup([](RenderSetup &o) { o.codec = RenderCodec::H265; o.quality = RenderQuality::High; o.cpu = o.quick = true; o.norm = RenderNorm(1); }));
+    CHECK(!setup([](RenderSetup &o) { o.codec = RenderCodec::Av1; }) && !setup([](RenderSetup &o) { o.quality = RenderQuality::Small; }));
+    CHECK(!setup([](RenderSetup &o) { o.ten = true; }) && !setup([](RenderSetup &o) { o.clear = true; }));
+
+    // Сам клип
+    CHECK(!clip([](Clip &x) { x.speedNum = 2; }) && !clip([](Clip &x) { x.reversed = true; }) && !clip([](Clip &x) { x.off = true; }));
+    CHECK(!clip([](Clip &x) { x.size = 1.1; }) && !clip([](Clip &x) { x.turn = 1; }) && !clip([](Clip &x) { x.x = .1; }) && !clip([](Clip &x) { x.opacity = .9; }) && !clip([](Clip &x) { x.left = .1; }));
+    CHECK(!clip([](Clip &x) { x.joinTo = {3, 9}; }) && !clip([](Clip &x) { x.start = sec(1); }));
+    Effect e = usualEffect(EffectType(0)); e.id = 1;
+    CHECK(!clip([&](Clip &x) { x.effects = {e}; }));
+    e.on = false;
+    CHECK(clip([&](Clip &x) { x.effects = {e}; }));        // выключенный эффект ничего не меняет
+    { Clip x = c; x.media = pic.id; CHECK(!with(x)); }
+
+    // Два клипа: весь ролик — нет, отрезок внутри одного — да, через стык — нет
+    Project two = p;
+    Clip next = c; next.id = {3, 2}; next.start = sec(10); two.put(next);
+    CHECK(!ok(two) && untouched(two, {}, part) && !untouched(two, {}, {sec(9), sec(11), true}));
+    Clip into = next; into.joinTo = c.id; two.put(into);
+    CHECK(!untouched(two, {}, part));
+    // Клип короче отрезка: в конце пусто
+    CHECK(!untouched(p, {}, {sec(9), sec(11), true}));
+
+    // Поверх что-то есть: на другой дорожке, а на скрытой и вне отрезка — не мешает
+    const auto over = [&](auto o, std::uint64_t track) {
+        o.track = {1, track};
+        Project x = p, hidden, later;
+        x.put(o);
+        hidden = x;
+        Track y = *x.get<Track>(o.track); y.visible = false; hidden.put(y);
+        later = x;
+        return !untouched(x, {}, part) && untouched(hidden, {}, part) && untouched(later, {}, {sec(6), sec(8), true}) && !ok(x);
+    };
+    Clip top = c; top.id = {3, 5}; top.start = sec(4); top.length = sec(1);
+    CHECK(over(top, 6));
+    top.media = pic.id;
+    CHECK(over(top, 3));
+    Cue q; q.id = {4, 1}; q.start = sec(4); q.end = sec(5); q.text = "а";
+    CHECK(over(q, 2));
+    q.track = {1, 2};
+    { Project x = p; x.put(q); RenderSetup o; o.subs = false; CHECK(ok(x, o)); }      // надписи в картинку не идут
+    q.text.clear();
+    CHECK(with(q));
+    Mask k; k.id = {5, 1}; k.start = sec(4); k.end = sec(5);
+    CHECK(over(k, 4));
+    Drawing d; d.id = {6, 1}; d.start = sec(4); d.end = sec(5); d.track = {1, 5};
+    CHECK(with(d));                                        // пустой рисунок
+    d.strokes = std::make_shared<const Strokes>(Strokes{Stroke{}});
+    CHECK(over(d, 5));
+    Clip song = c; song.id = {3, 6}; song.track = {1, 7};
+    CHECK(with(song));
+
+    // Знак и обложка
+    Project x = p;
+    WaterMark w = markOf(x); w.on = true; w.text = "Знак"; setMark(x, w);
+    CHECK(!ok(x));
+    x = p;
+    setCover(x, {true, pic.id, true});
+    CHECK(!ok(x) && untouched(x, {}, part));
+}
+
 int main() {
+    same();
     needs();
     pairs();
     sizes();
