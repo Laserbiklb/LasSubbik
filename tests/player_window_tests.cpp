@@ -3035,10 +3035,17 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
     auto *arrow = w.leftPanel()->page(Tab::Subs)->findChild<QAbstractButton *>("source");
     CHECK(arrow && arrow->isEnabled());
     if (arrow) {
+        until([&] { return w.isActiveWindow(); }, 2000);       // окно «Персонажи» только что закрылось: фокус возвращается не сразу
+        const auto menus = [] { QList<Menu *> r; for (QWidget *x : QApplication::topLevelWidgets()) if (auto *k = dynamic_cast<Menu *>(x); k && k->isVisible()) r << k; return r; };
+        const auto before = menus().size();
         QTest::mousePress(arrow, Qt::LeftButton);
-        QTest::qWait(60);
+        until([&] { return menus().size() > before; }, 2000);
         Menu *m = nullptr;
-        for (QWidget *x : QApplication::topLevelWidgets()) if (auto *k = dynamic_cast<Menu *>(x); k && k->isVisible()) m = k;
+        for (Menu *k : menus()) if (k->parentWidget() == arrow) m = k;
+        if (!m || m->items().size() != 17) {
+            std::printf("меню: было %d, стало %d, окно впереди %d, фокус %s\n", int(before), int(menus().size()), w.isActiveWindow(), QApplication::focusWidget() ? QApplication::focusWidget()->metaObject()->className() : "нет");
+            for (Menu *k : menus()) std::printf("  меню у %s, строк %d, первая «%s»\n", k->parentWidget() ? k->parentWidget()->metaObject()->className() : "никого", int(k->items().size()), k->items().isEmpty() ? "" : qPrintable(k->items()[0].text));
+        }
         CHECK(m && m->items().size() == 17 && m->items().last().text == "Сохранить…" && m->items().last().enabled && !m->items()[1].enabled);
         if (m) { save(*m, "меню_субтитры"); m->close(); }
         QTest::qWait(60);
