@@ -164,7 +164,10 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     const Picked &except = w.copy ? none : m_all;
     out = {m_base, m_rows, t.caught, -1, {}, {}};
     m_moved = t.by != 0;
-    Project shown = m_base;
+    // Как видно, пока держат мышь: новых дорожек ещё нет. Нужно, только если они понадобились
+    struct Put { const Piece *x; Id to, as, link, group; };
+    std::vector<Put> puts;
+    puts.reserve(m_pieces.size());
     std::map<int, std::vector<Id>> fresh;          // вид — новые дорожки
     std::map<Id, std::map<std::int64_t, std::int64_t>> placed;     // куда уже встали другие из этой же правки
     bool planned = false;
@@ -228,10 +231,14 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         const Id link = m_links.contains(x.link) ? m_links[x.link] : Id{};
         const Id group = !w.copy ? x.group : m_groups.contains(x.group) ? m_groups[x.group] : Id{};
         place(out.project, x, to, t.by, as, link, group);
-        place(shown, x, m_base.get<Track>(to) ? to : x.track, t.by, as, link, group);
+        puts.push_back({&x, isNew ? x.track : to, as, link, group});
         out.pieces.insert(as);
     }
-    out.rows = shownRows(planned ? shown : out.project, m_base, m_rows, m_pieces.size());
+    if (planned) {
+        Project shown = m_base;
+        for (const Put &k : puts) place(shown, *k.x, k.to, t.by, k.as, k.link, k.group);
+        out.rows = shownRows(shown, m_base, m_rows, m_pieces.size());
+    } else out.rows = shownRows(out.project, m_base, m_rows, m_pieces.size());
     return true;
 }
 

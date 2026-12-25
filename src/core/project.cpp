@@ -214,13 +214,23 @@ bool Project::hasContent() const {
     return false;
 }
 
+namespace {
+// Точно разные — видно сразу, без перевода в текст: так меняется почти всё, что двигают и режут
+bool plainlyDiffers(Kind k, const Object &a, const Object &b) {
+    if (k == Kind::Clip) { const auto &x = static_cast<const Clip &>(a), &y = static_cast<const Clip &>(b); return x.start != y.start || x.length != y.length || x.in != y.in || !(x.track == y.track) || !(x.media == y.media); }
+    if (k == Kind::Cue) { const auto &x = static_cast<const Cue &>(a), &y = static_cast<const Cue &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track) || x.text != y.text; }
+    if (k == Kind::Mask) { const auto &x = static_cast<const Mask &>(a), &y = static_cast<const Mask &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track); }
+    return false;
+}
+// Записали то же самое — это не правка
+bool alike(Kind k, const ObjectPtr &a, const ObjectPtr &b) { return a && b && !plainlyDiffers(k, *a, *b) && a->json().dump() == b->json().dump(); }
+}  // namespace
+
 std::vector<Change> diff(const Project &from, const Project &to) {
     std::vector<Change> r;
     for (int i = 0; i < kKinds; ++i)
         Table::diff(from.table(Kind(i)), to.table(Kind(i)), [&](const ObjectPtr &a, const ObjectPtr &b) {
-            // Записали то же самое — это не правка
-            if (a && b && a->json().dump() == b->json().dump()) return;
-            r.push_back({Kind(i), a, b});
+            if (!alike(Kind(i), a, b)) r.push_back({Kind(i), a, b});
         });
     return r;
 }
@@ -275,6 +285,10 @@ Project withFps(Project p, std::int64_t num, std::int64_t den) {
     return p;
 }
 
-bool same(const Project &a, const Project &b) { return diff(a, b).empty(); }
+bool same(const Project &a, const Project &b) {
+    bool r = true;                                 // нашлось отличие — остальное не сверяется
+    for (int i = 0; i < kKinds && r; ++i) Table::diff(a.table(Kind(i)), b.table(Kind(i)), [&](const ObjectPtr &x, const ObjectPtr &y) { r = r && alike(Kind(i), x, y); });
+    return r;
+}
 
 }  // namespace core

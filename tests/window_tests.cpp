@@ -1023,11 +1023,13 @@ int tasksPart(int argc, char **argv);         // task_window_tests.cpp
 int settingsPart(int argc, char **argv);      // settings_window_tests.cpp
 int updatesPart(int argc, char **argv);       // update_window_tests.cpp
 int playerPart(int argc, char **argv);        // player_window_tests.cpp
+int longPart(int argc, char **argv);          // long_window_tests.cpp
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     Player::makeOutput = [] { return sound::silentOutput(); };   // ни звука из колонок
     if (argc > 1 && !std::strcmp(argv[1], "--player")) return playerPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--long")) return longPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--tasks")) return tasksPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--settings")) return settingsPart(argc, argv);
@@ -1038,8 +1040,8 @@ int main(int argc, char **argv) {
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player", "--large"};
-    constexpr int kParts = 8, kTogether = 5;   // последние три меряют время: идут после остальных, каждая одна
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
+    constexpr int kParts = 9, kTogether = 5;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
@@ -1054,7 +1056,7 @@ int main(int argc, char **argv) {
             if (int(busy.size()) < limit || WaitForMultipleObjects(DWORD(busy.size()), busy.data(), FALSE, 90000) == WAIT_TIMEOUT) break;
         }
         if (i >= kTogether) WaitForMultipleObjects(DWORD(i), run, TRUE, 90000);
-        if (!only.isEmpty() && only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
+        if (only.isEmpty() ? !std::strcmp(parts[i], "--long") : only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);
         desks[i] = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -1074,7 +1076,7 @@ int main(int argc, char **argv) {
     }
     int bad = 0;
     std::fflush(stdout);
-    WaitForMultipleObjects(kParts, run, TRUE, 90000);
+    WaitForMultipleObjects(kParts, run, TRUE, only == "--long" ? 600000 : 90000);
     for (int i = 0; i < kParts; ++i) {
         DWORD code = 1;
         if (!desks[i]) continue;              // эту часть не просили

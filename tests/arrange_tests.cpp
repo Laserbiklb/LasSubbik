@@ -289,6 +289,9 @@ static void chaos() {
     every.to(where(1, 0, false, .1));
     std::printf("  30 000 реплик: взять %.1f мс, движение %.2f мс; двигать все сразу %.0f мс\n", take, one, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     CHECK(take < 100 && one < 10);
+    t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 10; ++i) every.to(where(1 + .1 * i, 0, false, .1));
+    std::printf("  все 30 000 сразу: движение %.1f мс\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 10);
 }
 
 int main() {
