@@ -247,6 +247,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         if (h == quintptr(hwnd())) return R::All;
         for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return R::All;
         if (m_history && h == quintptr(m_history->internalWinId())) return R::All;
+        if (m_people && h == quintptr(m_people->internalWinId())) return R::All;
         return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
     };
     m_keys.onMenuKey = [this] { toggleMenu(); };
@@ -1153,6 +1154,7 @@ void MainWindow::setEditing(bool on) {
     if (!on) {
         if (previewFull()) setPreviewFull(false);
         if (m_history) m_history->close();
+        if (m_people) m_people->close();
         hideGrip();
         savePlaces();
     }
@@ -1275,6 +1277,7 @@ void MainWindow::projectChanged() {
     m_press.reset();                           // правка пришла со стороны: начатое мышью больше не к месту
     showSound();
     showSubs();
+    if (m_people) m_people->refresh(m_workspace->project());
     showPro();
 }
 

@@ -11,6 +11,7 @@
 namespace core {
 namespace {
 constexpr Kind kInner[] = {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask, Kind::Marker};
+constexpr Kind kShared[] = {Kind::Media, Kind::Person};    // общее у ролика и составных
 template <class F> auto as(Kind k, const Object &o, F f) {
     switch (k) {
     case Kind::Track: return f(static_cast<const Track &>(o));
@@ -37,7 +38,7 @@ void cover(Project &view, const Id &at) {
 Project taken(const Whole &w, const Id &at) {
     Project v;
     v.put(*w.project.settings());
-    w.project.each<Media>([&](const Media &m) { v.putObject(w.project.table(Kind::Media).find(m.id)); });
+    for (const Kind k : kShared) w.project.table(k).each([&](const ObjectPtr &o) { v.putObject(o); });
     for (const Kind k : kInner) w.project.table(k).each([&](const ObjectPtr &o) { if (insideOf(k, *o) == at) v.putObject(o); });
     v.at = at;
     cover(v, at);
@@ -82,7 +83,7 @@ Project wholeOf(const Project &view) {
             if (b) r.putObject(stamped(k, b, at));
             else if (insideOf(k, *a) == at) r.eraseObject(k, a->id);
         });
-    Table::diff(view.whole->project.table(Kind::Media), view.table(Kind::Media), [&](const ObjectPtr &a, const ObjectPtr &b) { if (b) r.putObject(b); else r.eraseObject(Kind::Media, a->id); });
+    for (const Kind k : kShared) Table::diff(view.whole->project.table(k), view.table(k), [&](const ObjectPtr &a, const ObjectPtr &b) { if (b) r.putObject(b); else r.eraseObject(k, a->id); });
     ProjectSettings s = *view.settings();
     if (at) { s.rangeIn = r.settings()->rangeIn; s.rangeOut = r.settings()->rangeOut; }
     r.put(s);
@@ -158,7 +159,7 @@ const Project &Viewer::look(const Project &all, const Id &at) {
             if (b && insideOf(k, *b) == at) v.putObject(b);
             else if (a && insideOf(k, *a) == at) v.eraseObject(k, a->id);
         });
-    for (const Kind k : {Kind::Media, Kind::Settings})
+    for (const Kind k : {Kind::Media, Kind::Person, Kind::Settings})
         Table::diff(m_all.table(k), plain.table(k), [&](const ObjectPtr &a, const ObjectPtr &b) { changed = true; if (b) v.putObject(b); else v.eraseObject(k, a->id); });
     m_all = plain;
     if (!changed) return m_view;

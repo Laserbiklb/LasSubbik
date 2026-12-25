@@ -50,8 +50,8 @@ private:
     const Json *m_in = nullptr;
 };
 
-enum class Kind { Settings, Media, Track, Clip, Cue, Mask, Marker };
-inline constexpr int kKinds = 7;
+enum class Kind { Settings, Media, Track, Clip, Cue, Mask, Marker, Person };
+inline constexpr int kKinds = 8;
 const char *kindName(Kind k);                 // имя таблицы в файле
 bool kindFromName(std::string_view s, Kind &k);
 
@@ -150,7 +150,9 @@ struct Cue : Object {  // реплика
     static constexpr Kind kKind = Kind::Cue;
     Id inside, track, group;
     std::int64_t start = 0, end = 0;
-    std::string text, original, speaker;
+    std::string text, original;
+    Id speaker;                               // персонаж, см. person.h
+    bool byHand = false;                      // персонажа выбрал человек: программа его не меняет
     Json words;                               // оформление слов, см. richtext.h; text — буквы как видны, без разметки
     Json style;                               // только своё, остальное — от общего вида
     Keys keys;
@@ -163,6 +165,15 @@ struct Mask : Object {
     std::int64_t start = 0, end = 0;
     Json shape, fill;
     Keys keys;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+struct Person : Object {  // персонаж: общий у ролика и всех составных клипов
+    static constexpr Kind kKind = Kind::Person;
+    std::string name;
+    int color = 0xC2410C;
+    Json style;                               // свой стиль; пусто — общий
+    Json voice;                               // отпечатки голоса
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };

@@ -1,4 +1,5 @@
 #include "cuelist.h"
+#include "personwindow.h"
 #include "richtext.h"
 #include "sequence.h"
 #include "theme.h"
@@ -70,12 +71,15 @@ void CueList::show(const core::Project &p, const Look &look, bool other) {
     m_grid = core::Grid(p);
     std::map<core::Id, std::pair<double, bool>> tracks;
     p.each<core::Track>([&](const core::Track &t) { if (t.type == int(core::TrackType::Subs)) tracks[t.id] = {t.order, t.locked}; });
+    m_people.clear();
+    p.each<core::Person>([&](const core::Person &x) { m_people[x.id] = {QString::fromStdString(x.name), x.color}; });
     std::vector<Row> rows;
     rows.reserve(p.table(core::Kind::Cue).size());
     std::set<core::Id> fresh;
     p.table(core::Kind::Cue).each([&](const core::ObjectPtr &o) {
         Row r{std::static_pointer_cast<const core::Cue>(o), false, 0};
         if (const auto t = tracks.find(r.cue->track); t != tracks.end()) { r.order = t->second.first; r.locked = t->second.second; }
+        if (r.cue->speaker) if (const auto w = m_people.find(r.cue->speaker); w != m_people.end()) r.tint = w->second.second;
         while (at < was.size() && was[at]->cue->id < r.cue->id) ++at;
         const Row *old = at < was.size() && was[at]->cue->id == r.cue->id ? was[at] : nullptr;
         const bool whole = old && old->cue == r.cue, same = whole || (old && old->cue->text == r.cue->text);
@@ -95,7 +99,7 @@ void CueList::show(const core::Project &p, const Look &look, bool other) {
     m_hover = -1;
     if (m_editor) {                                // реплику удалили — строка закрывается без записи
         const int row = other ? -1 : rowOf(m_editor->id());
-        if (row < 0 || m_rows[std::size_t(row)].locked) finish(false); else m_editor->setTimes(*m_rows[std::size_t(row)].cue);
+        if (row < 0 || m_rows[std::size_t(row)].locked) finish(false); else { m_editor->setTimes(*m_rows[std::size_t(row)].cue); showWho(); }
     }
     place();
     if (std::any_of(m_rows.begin(), m_rows.end(), [](const Row &r) { return !r.height; })) { m_next = 0; m_rest.start(); }
@@ -220,7 +224,7 @@ void CueList::paintEvent(QPaintEvent *) {
         if (on) round(p, b, 5, now || m_picked.size() == 1 ? QColor(0x1f, 0x33, 0x54) : QColor(0x21, 0x2b, 0x3c));
         else if (i == m_hover) round(p, b, 5, QColor(0x2a, 0x2a, 0x2a));
         if (glow > 0 && m_fresh.contains(r.cue->id)) { QColor c(120, 170, 255); c.setAlphaF(float(glow)); round(p, b, 5, c); }
-        round(p, QRectF(kSide, b.top() + kPad, kBar, b.height() - 2 * kPad), 1.5, QColor(0x8e, 0xa6, 0xc4));
+        round(p, QRectF(kSide, b.top() + kPad, kBar, b.height() - 2 * kPad), 1.5, r.tint < 0 ? QColor(0x8e, 0xa6, 0xc4) : people::edge(r.tint));
         const int x = kSide + kBar + kGap, wide = width();
         const QColor gray = on ? QColor(0xb3, 0xc6, 0xe8) : QColor(kGray);
         QTextLayout l;
@@ -346,12 +350,22 @@ void CueList::edit(const core::Id &id, bool time) {
         setFocus();
         if (step && now >= 0 && count()) pick(now + 1 < count() ? now + 1 : 0, {});      // за последней — первая
     };
+    m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
+    showWho();
     place();
     m_editor->show();
     bring(row);
     if (time) m_editor->beginTime(); else m_editor->begin();
     viewport()->update();
     if (onEditing) onEditing();
+}
+
+void CueList::showWho() {
+    if (!m_editor) return;
+    const int row = rowOf(m_editor->id());
+    if (m_people.empty() || row < 0) return m_editor->setWho({}, -1);      // персонажей в проекте нет — и имени нет
+    const auto w = m_people.find(m_rows[std::size_t(row)].cue->speaker);
+    if (w == m_people.end()) m_editor->setWho(tx("cue.nobody"), -1); else m_editor->setWho(w->second.first, w->second.second);
 }
 
 void CueList::writeText() {
@@ -383,7 +397,8 @@ void CueList::mouseMoveEvent(QMouseEvent *e) {
     if (row == m_hover) return;
     m_hover = row;
     // Подсказка — полное время и номер реплики
-    viewport()->setToolTip(row < 0 ? QString() : tx("cue.tip").arg(row + 1).arg(QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->start) / double(core::kFlicks))), QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->end) / double(core::kFlicks)))));
+    const auto speaks = row < 0 ? m_people.end() : m_people.find(m_rows[std::size_t(row)].cue->speaker);
+    viewport()->setToolTip(row < 0 ? QString() : (speaks == m_people.end() ? QString() : speaks->second.first + QLatin1Char('\n')) + tx("cue.tip").arg(row + 1).arg(QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->start) / double(core::kFlicks))), QString::fromStdString(core::formatTime(double(m_rows[std::size_t(row)].cue->end) / double(core::kFlicks)))));
     viewport()->update();
 }
 

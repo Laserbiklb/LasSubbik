@@ -15,6 +15,7 @@ struct Bar {
     Id id;
     Kind kind = Kind::Clip;
     Look look = Look::Video;
+    int tint = -1;                                 // цвет персонажа у реплики; −1 — нет
     bool off = false;                              // «Выключить клип»
     ObjectPtr what;                                // сам клип, реплика или маска
     std::shared_ptr<const Media> media;            // у клипа

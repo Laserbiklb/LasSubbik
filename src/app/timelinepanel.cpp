@@ -1319,6 +1319,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             });
             l << joinItem(id, at);
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
+        if (look == core::Look::Subs && whoSpeaks) l << whoSpeaks();
     }
     l << MenuItem::separator();
     item("menu.delete", [this] { m_marker = {}; eraseMarked(); }, "delete");

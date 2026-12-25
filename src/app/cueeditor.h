@@ -43,6 +43,9 @@ public:
     void begin();                                              // фокус в поле, всё выделено
     // Время или текст изменились со стороны; открытое поле не трогается
     void setTimes(const core::Cue &c);
+    void setWho(const QString &name, int color);               // пусто — имени нет
+    Button *whoButton() const { return m_who; }
+    std::function<QList<MenuItem>()> who;
     core::RichText text() const { return m_field->rich(); }
     int wantedHeight() const;
     CueField *field() const { return m_field; }
@@ -78,6 +81,8 @@ private:
     QList<Button *> m_marks;
     Button *m_back, *m_size, *m_clear;
     ColorButton *m_color;
-    Button *m_font;
+    Button *m_font, *m_who;
+    QString m_name;
+    int m_tint = -1;
     TextField *m_time[2];
 };

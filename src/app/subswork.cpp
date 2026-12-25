@@ -80,7 +80,9 @@ void MainWindow::makeSubs() {
         if (r == core::Retimed::Done) m_workspace->edit(std::move(p), tx("step.cue.time"));
         return QString();
     };
-    m_cues->onEditing = [this] { showHint(); };
+    m_cues->who = [this] { const MenuItem m = whoItem(); return m.sub ? m.sub() : QList<MenuItem>(); };
+    m_timeline->whoSpeaks = [this] { return whoItem(); };
+    m_cues->onEditing = [this] { showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
@@ -120,7 +122,7 @@ void MainWindow::showSubs() {
     const bool other = !(shown == m_cuesIn);
     bool changed = other;
     const auto differs = [&](const core::ObjectPtr &, const core::ObjectPtr &) { changed = true; };
-    for (const core::Kind k : {core::Kind::Cue, core::Kind::Track}) if (!changed) core::Table::diff(m_cuesOf.table(k), p.table(k), differs);
+    for (const core::Kind k : {core::Kind::Cue, core::Kind::Track, core::Kind::Person}) if (!changed) core::Table::diff(m_cuesOf.table(k), p.table(k), differs);
     if (changed) {
         const bool first = other && m_cuesIn && m_cuesOf.table(core::Kind::Cue).size();      // сменились настройки, а не проект
         m_cues->show(p, {optionOn(m_settings, "timeInFrames"), optionOn(m_settings, "showOriginal"), optionOn(m_settings, "motion")}, other || first);
@@ -156,7 +158,7 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     QList<MenuItem> l;
     const auto item = [&](const char *text, std::function<void()> run, bool ready = true, bool on = false) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!ready) m.hint = tx("not.ready"); m.checked = on; m.run = std::move(run); l << m; };
     item("cue.edit", open ? std::function<void()>([this, id] { m_cues->edit(id); }) : nullptr);
-    item("cue.who", {}, false);
+    l << whoItem();
     l << MenuItem::separator();
     if (foreign) item("cue.original.copy", [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
     item("cue.original.show", [this] { m_settings.set(QStringLiteral("showOriginal"), !optionOn(m_settings, "showOriginal")); }, true, optionOn(m_settings, "showOriginal"));
@@ -166,6 +168,76 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
     item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);
     return l;
+}
+
+MenuItem MainWindow::whoItem() {
+    const core::Project &p = m_workspace->project();
+    core::Picked cues;                             // незапертые реплики выделения
+    for (const core::Id &id : m_timeline->picked()) if (const auto c = p.get<core::Cue>(id)) if (const auto t = p.get<core::Track>(c->track); t && !t->locked) cues.insert(id);
+    MenuItem m;
+    m.text = tx("cue.who");
+    m.enabled = !cues.empty();
+    m.subWidth = 190;
+    if (cues.empty()) return m;
+    m.sub = [this, cues] {
+        const core::Project &now = m_workspace->project();
+        std::set<core::Id> speak;
+        for (const core::Id &id : cues) if (const auto c = now.get<core::Cue>(id)) speak.insert(core::speakerOf(now, *c) ? c->speaker : core::Id{});
+        const auto set = [this, cues](const core::Id &who) {
+            core::Project next = m_workspace->project();
+            if (core::setSpeaker(next, cues, who)) m_workspace->edit(std::move(next), tx("step.person.cue"));
+        };
+        QList<MenuItem> l;
+        const auto item = [&](const QString &text, std::function<void()> run) -> MenuItem & { MenuItem x; x.text = text; x.run = std::move(run); l << x; return l.last(); };
+        const auto one = [&](const core::Id &who, const QString &name, int color) {
+            MenuItem &x = item(name, [set, who] { set(who); });
+            x.picture = people::dot(color);
+            x.checked = speak.size() == 1 && *speak.begin() == who;
+        };
+        for (const auto &x : core::persons(now)) one(x->id, QString::fromStdString(x->name), x->color);
+        one({}, tx("cue.nobody"), -1);
+        l << MenuItem::separator();
+        item(tx("person.new"), [this, cues] {
+            core::Project next = m_workspace->project();
+            core::setSpeaker(next, cues, core::newPerson(next, tx("person.word").toStdString()));
+            m_workspace->edit(std::move(next), tx("step.person.new"));
+        });
+        item(tx("person.all"), [this] { openPeople(); });
+        return l;
+    };
+    return m;
+}
+
+void MainWindow::openPeople() {
+    if (m_people) { m_people->raise(); m_people->activateWindow(); return; }
+    m_people = new PersonWindow(this);
+    const auto change = [this](const char *step, const std::function<bool(core::Project &)> &f) { core::Project p = m_workspace->project(); if (f(p)) m_workspace->edit(std::move(p), tx(step)); };
+    m_people->onPick = [this](const core::Id &who) {
+        core::Picked cues;
+        m_workspace->project().each<core::Cue>([&](const core::Cue &c) { if (c.speaker == who) cues.insert(c.id); });
+        setTab(Tab::Subs);
+        m_timeline->setPicked(cues);
+    };
+    m_people->onName = [change](const core::Id &who, const QString &name) { change("step.person.name", [&](core::Project &p) { return core::rename(p, who, name.toStdString()); }); };
+    m_people->onColor = [change](const core::Id &who, int color) {
+        change("step.person.color", [&](core::Project &p) { const auto x = p.get<core::Person>(who); if (!x || x->color == color) return false; core::Person n = *x; n.color = color; p.put(std::move(n)); return true; });
+    };
+    // Реплики персонажа есть и внутри составных: правится весь проект
+    m_people->onMerge = [this](const core::Id &from, const core::Id &into) {
+        core::Project p = m_workspace->whole();
+        core::mergePersons(p, from, into);
+        m_workspace->editWhole(std::move(p), tx("step.person.merge"));
+        if (m_people) m_people->setCurrent(into);
+    };
+    m_people->onDrop = [this](const core::Id &who) {
+        core::Project p = m_workspace->whole();
+        core::erasePerson(p, who);
+        m_workspace->editWhole(std::move(p), tx("step.person.drop"));
+    };
+    m_people->refresh(m_workspace->project());
+    // Выбрана реплика с персонажем — он и выбран
+    if (const auto c = m_workspace->project().get<core::Cue>(m_cues->current())) if (core::speakerOf(m_workspace->project(), *c)) m_people->setCurrent(c->speaker);
+    m_people->openAt({qMin(m_left->width() + 18, qMax(8, width() - 388)), 120}, false, false);
 }
 
 QList<MenuItem> MainWindow::subsMenu() {

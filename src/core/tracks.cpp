@@ -34,6 +34,7 @@ bool barOf(const Project &p, Kind k, const ObjectPtr &o, Id &track, Bar &b) {
     } else if (k == Kind::Cue) {
         const auto &c = static_cast<const Cue &>(*o);
         track = c.track; b.start = c.start; b.end = c.end; b.look = Look::Subs;
+        if (const auto who = c.speaker ? p.get<Person>(c.speaker) : nullptr) b.tint = who->color;
     } else {
         const auto &c = static_cast<const Mask &>(*o);
         track = c.track; b.start = c.start; b.end = c.end; b.look = Look::Mask;
@@ -141,7 +142,7 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
     std::set<Id> heads;                            // менялась сама дорожка
     const auto trackOf = [](const ObjectPtr &o) { return o->kind() == Kind::Clip ? static_cast<const Clip &>(*o).track : o->kind() == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Mask &>(*o).track; };
     for (const Change &c : all) {
-        if (c.kind == Kind::Media) return rowsOf(p);
+        if (c.kind == Kind::Media || c.kind == Kind::Person) return rowsOf(p);
         if (c.kind == Kind::Track) heads.insert(c.after ? c.after->id : c.before->id);
         if (c.kind != Kind::Clip && c.kind != Kind::Cue && c.kind != Kind::Mask) continue;
         if (c.before) touched[trackOf(c.before)].out.push_back(&c);

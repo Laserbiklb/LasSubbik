@@ -1,5 +1,6 @@
 #include "timelineart.h"
 #include "levelgrip.h"
+#include "person.h"
 #include "failure.h"
 #include "timecode.h"
 #include "timeline_bar.h"
@@ -429,7 +430,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             if (end <= last) continue;
             last = end;
             if (end - x > 4 * k) end -= std::max(1., std::round(k));      // между соседями видна щель
-            const Paint c = paintOf(b.look);
+            Paint c = paintOf(b.look);
+            if (b.tint >= 0) c = {UINT(core::personFill(b.tint)), UINT(core::personEdge(b.tint))};
             const bool lost = b.media && s.lost && s.lost->contains(b.media->id);
             double alpha = (shown && !b.off ? 1. : .4) * (row.track->locked ? .7 : 1.), light = b.id == s.hover ? 1.2 : 1;
             if (s.fades) if (const auto z = s.fades->find(b.id); z != s.fades->end()) {
@@ -484,7 +486,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (end <= x || bottom <= ruler || top >= height) continue;
         Quad q{};
         q.rect[0] = float(x); q.rect[1] = float(top); q.rect[2] = float(end - x); q.rect[3] = float(bottom - top);
-        put(q.a, paintOf(z.bar.look).fill, 1.3, std::min(1., left));
+        put(q.a, z.bar.tint >= 0 ? UINT(core::personFill(z.bar.tint)) : paintOf(z.bar.look).fill, 1.3, std::min(1., left));
         q.radius = float(std::min({4 * k, (end - x) / 2, (bottom - top) / 2}));
         m_quads.push_back(q);
     }

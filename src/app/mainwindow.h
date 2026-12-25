@@ -23,6 +23,7 @@
 #include "soundtab.h"
 #include "cuelist.h"
 #include "subsin.h"
+#include "personwindow.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -77,6 +78,9 @@ public:
     StartScreen *startScreen() const { return m_start; }
     bool editing() const { return m_editing; }  // открыт проект; иначе — стартовый экран
     HistoryWindow *history() const { return m_history; }
+    PersonWindow *peopleWindow() const { return m_people; }
+    void openPeople();
+    MenuItem whoItem();                       // «Кто говорит ▸» для выделенных реплик
     SettingsWindow *settingsWindow() const { return m_settingsWindow; }
     void toggleHistory();
     void openSettings(int section = -1);      // −1 — прошлый раздел
@@ -397,6 +401,7 @@ private:
     Workspace *m_workspace = nullptr;
     StartScreen *m_start = nullptr;
     QPointer<HistoryWindow> m_history;
+    QPointer<PersonWindow> m_people;
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<TransferWindow> m_transfer;
     bool m_editing = true, m_quit = false;

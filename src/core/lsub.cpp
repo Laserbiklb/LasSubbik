@@ -66,10 +66,14 @@ private:
     int m_rc;
 };
 
+// Файл прежней версии: таблицы нового вида в нём ещё нет
+bool hasTable(Db &db, Kind k) { return db.number((std::string("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='") + kindName(k) + "'").c_str()) > 0; }
+std::string tableOf(Kind k) { return std::string("CREATE TABLE IF NOT EXISTS ") + kindName(k) + "(id TEXT PRIMARY KEY, data TEXT) WITHOUT ROWID;"; }
+
 std::string schema() {
     std::string s = "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;"
                     "CREATE TABLE history(serial INTEGER PRIMARY KEY, title TEXT, time INTEGER, changes TEXT);";
-    for (int i = 0; i < kKinds; ++i) s += std::string("CREATE TABLE ") + kindName(Kind(i)) + "(id TEXT PRIMARY KEY, data TEXT) WITHOUT ROWID;";
+    for (int i = 0; i < kKinds; ++i) s += tableOf(Kind(i));
     return s + "PRAGMA application_id=" + std::to_string(kAppId) + ";PRAGMA user_version=" + std::to_string(kFormat) + ";";
 }
 
@@ -154,6 +158,7 @@ Loaded loadProject(const fs::path &file) {
     if ((r.error = readMeta(db, r.meta, &r.state)) != Error::None) return r;
     if (const int rc = db.exec("BEGIN")) { r.error = mapError(rc); return r; }
     for (int i = 0; i < kKinds; ++i) {
+        if (!hasTable(db, Kind(i))) { if (db.rc()) { r.error = mapError(db.rc()); return r; } if (Kind(i) >= Kind::Person) continue; r.error = Error::Broken; return r; }
         Statement q(db, std::string("SELECT data FROM ") + kindName(Kind(i)));
         while (q.row()) {
             Json j;
@@ -221,7 +226,8 @@ Error updateProject(const fs::path &file, const State &before, const Id &markBef
     if (!rc && test::maxPages) rc = db.exec("PRAGMA max_page_count=" + std::to_string(test::maxPages));
     if (!rc) rc = db.exec("BEGIN IMMEDIATE");
     if (rc) return mapError(rc);
-    rc = writeDiff(db, before, s);
+    rc = db.exec(tableOf(Kind::Person));
+    if (!rc) rc = writeDiff(db, before, s);
     if (!rc) rc = writeMeta(db, s, m);
     if (!rc) rc = db.exec("COMMIT");
     if (rc) db.exec("ROLLBACK");

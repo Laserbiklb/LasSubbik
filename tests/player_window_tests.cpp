@@ -2933,6 +2933,8 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         saveWhole(w, "субтитры_время");
         QTest::keyClick(e->end(), Qt::Key_Escape);
         QTest::keyClick(e->field(), Qt::Key_Escape);
+        QTest::qWait(20);
+        CHECK(!w.hintBar()->shown().startsWith("Конец"));
         // «+ Реплика»: на курсоре, сразу в правке
         w.player().go(7 * core::kFlicks, false);
         w.addCue();
@@ -2942,6 +2944,78 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         w.commands().trigger("undo");
         CHECK(list.count() == 2 && !list.editor());
         while (pos() > step0) w.commands().trigger("undo");
+    }
+    w.timeline()->setPicked({});
+    // Персонажи: «Кто говорит», цвет в списке и на таймлайне, окно
+    {
+        const auto step0 = doc.state().pos;
+        const auto entry = [](const QList<MenuItem> &l, const QString &text) { for (const MenuItem &m : l) if (m.text == text) return m; return MenuItem(); };
+        const auto speaker = [&](int row) { return now().get<core::Cue>(list.idAt(row))->speaker; };
+        const core::Id one = list.idAt(0), two = list.idAt(1);
+        w.timeline()->setPicked({one});
+        QTest::qWait(30);
+        CHECK(list.tintAt(0) == -1);
+        QList<MenuItem> who = entry(list.menu(one), "Кто говорит").sub();
+        CHECK(who.size() == 4 && who[0].text == "Никто" && who[0].checked && who.last().text == "Персонажи…");
+        entry(who, "Новый персонаж").run();
+        CHECK(title() == "Новый персонаж" && speaker(0) && list.tintAt(0) == 0xC2410C && !speaker(1));
+        w.timeline()->setPicked({two});
+        QTest::qWait(30);
+        entry(w.whoItem().sub(), "Новый персонаж").run();
+        CHECK(list.tintAt(1) == 0x0F766E);
+        w.timeline()->setPicked({one, two});
+        QTest::qWait(30);
+        who = w.whoItem().sub();
+        CHECK(who.size() == 6 && who[0].text == "Персонаж 1" && !who[0].checked && !who[1].checked);     // у выбранных разные
+        // Имя в раскрытой строке
+        list.edit(one);
+        QTest::qWait(60);
+        CueEditor *e = list.editor();
+        CHECK(e && e->whoButton()->isVisible() && e->who().size() == 6 && e->whoButton()->geometry().right() < e->width() && e->whoButton()->x() > e->end()->geometry().right());
+        list.finish(false);
+        // Окно: щелчок выделяет реплики, двойной — имя, цвет — меню
+        w.openPeople();
+        QTest::qWait(60);
+        PersonWindow *pw = w.peopleWindow();
+        CHECK(pw && pw->rows() == 2 && pw->current() == speaker(0) && pw->merge()->isEnabled());
+        if (!pw) return;
+        QTest::mouseClick(pw, Qt::LeftButton, {}, pw->rowRect(1).center());
+        QTest::qWait(30);
+        CHECK(pw->current() == speaker(1) && w.timeline()->picked() == core::Picked{two} && list.current() == two);
+        QTest::mouseDClick(pw, Qt::LeftButton, {}, pw->rowRect(0).center());
+        CHECK(pw->field() && pw->field()->selectedText() == "Персонаж 1");
+        if (pw->field()) { pw->field()->setText("  "); QTest::keyClick(pw->field(), Qt::Key_Return); }
+        CHECK(!pw->field() && now().get<core::Person>(speaker(0))->name == "Персонаж 1");                // пустое не принято
+        pw->editName(0);
+        pw->field()->setText("Иван");
+        QTest::keyClick(pw->field(), Qt::Key_Return);
+        CHECK(title() == "Имя персонажа" && now().get<core::Person>(speaker(0))->name == "Иван");
+        pw->editName(1);
+        pw->field()->setText("не то");
+        QTest::keyClick(pw->field(), Qt::Key_Escape);
+        CHECK(!pw->field() && now().get<core::Person>(speaker(1))->name == "Персонаж 2");
+        entry(pw->colorMenu(speaker(1)), "Синий").run();
+        CHECK(title() == "Цвет персонажа" && list.tintAt(1) == 0x1D4ED8);
+        QTest::qWait(60);
+        save(*pw, "персонажи");
+        saveWhole(w, "субтитры_персонажи");
+        // Объединить и удалить: реплики остаются
+        const core::Id ivan = speaker(0), second = speaker(1);
+        pw->setCurrent(second);
+        CHECK(pw->mergeMenu().size() == 1 && pw->mergeMenu()[0].text == "Иван");
+        pw->mergeMenu()[0].run();
+        CHECK(speaker(1) == ivan && !now().get<core::Person>(second) && pw->rows() == 1 && pw->current() == ivan && !pw->merge()->isEnabled() && title() == "Объединение персонажей");
+        pw->drop()->click();
+        CHECK(pw->rows() == 0 && !speaker(0) && list.count() == 2 && !pw->drop()->isEnabled());
+        w.commands().trigger("undo");
+        CHECK(pw->rows() == 1 && speaker(0) == ivan);
+        list.edit(one);
+        QTest::qWait(60);
+        saveWhole(w, "субтитры_имя");
+        list.finish(false);
+        pw->close();
+        while (doc.state().pos > step0) w.commands().trigger("undo");
+        CHECK(!now().table(core::Kind::Person).size());
     }
     w.timeline()->setPicked({});
     // Меню «Автосубтитры ▾»

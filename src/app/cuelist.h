@@ -31,6 +31,7 @@ public:
     CueEditor *editor() const { return m_editor; }
     void finish(bool write);                                   // закрыть строку; write — записать напечатанное
     void writeText();                                          // записать, строка остаётся
+    std::function<QList<MenuItem>()> who;                      // «Кто говорит»: щелчок по имени в раскрытой строке
     std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
     std::function<void(const QString &)> onBad;                // почему время не записано
@@ -40,6 +41,7 @@ public:
     QString textAt(int row) const { return QString::fromStdString(m_rows[std::size_t(row)].cue->text); }
     QString timeAt(int row) const { return time(m_rows[std::size_t(row)]); }
     QRect timeRect(int row);                                   // время у строки, с запасом для мыши
+    int tintAt(int row) const { return m_rows[std::size_t(row)].tint; }        // цвет персонажа; −1 — нет
     QRect rectAt(int row);                                     // на экране списка
     core::Id idAt(int row) const { return m_rows[std::size_t(row)].cue->id; }
 
@@ -57,7 +59,7 @@ protected:
     void scrollContentsBy(int, int) override { placeEditor(); viewport()->update(); }
 
 private:
-    struct Row { std::shared_ptr<const core::Cue> cue; bool locked = false; int height = 0; double order = 0; bool foreign = false; };       // height 0 — ещё не измерена; foreign — есть английский, и он другой
+    struct Row { std::shared_ptr<const core::Cue> cue; bool locked = false; int height = 0; double order = 0; bool foreign = false; int tint = -1; };       // height 0 — ещё не измерена; foreign — есть английский, и он другой
     int width() const { return viewport()->width() - 2 * kSide - kBar - kGap; }
     bool under(const Row &r) const { return m_look.original && r.foreign; }        // есть вторая строка с английским
     QString time(const Row &r) const;
@@ -71,6 +73,8 @@ private:
     void bring(int row);
     int rowOf(const core::Id &id) const;
     void placeEditor();
+    void showWho();                                            // имя персонажа в раскрытой строке
+    std::map<core::Id, std::pair<QString, int>> m_people;      // имя и цвет
     QPointer<CueEditor> m_editor;
     bool m_closing = false, m_byMouse = false;
     core::Id m_pressed;                                        // строка под первым щелчком

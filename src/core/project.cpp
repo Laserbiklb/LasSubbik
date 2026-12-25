@@ -70,7 +70,7 @@ void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty())
 void Fields::operator()(const char *n, SoundChain &v) { if (m_out) { if (!v.empty()) m_out->set(n, chainJson(v)); } else v = parseChain((*m_in)[n]); }
 void Fields::operator()(const char *n, Edits &v) { if (m_out) { if (!v.empty()) m_out->set(n, editsJson(v)); } else v = parseEdits((*m_in)[n]); }
 
-namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker"}; }
+namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker", "person"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
 bool kindFromName(std::string_view s, Kind &k) {
     for (int i = 0; i < kKinds; ++i) if (s == kNames[i]) { k = Kind(i); return true; }
@@ -95,6 +95,7 @@ ObjectPtr readObject(Kind k, const Json &j) {
     case Kind::Cue: o = std::make_shared<Cue>(); break;
     case Kind::Mask: o = std::make_shared<Mask>(); break;
     case Kind::Marker: o = std::make_shared<Marker>(); break;
+    case Kind::Person: o = std::make_shared<Person>(); break;
     }
     Fields f(j);
     f("id", o->id);
@@ -133,8 +134,9 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("words", words); f("style", style); f("keys", keys); }
+void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); }
 void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
+void Person::fields(Fields &f) { f("name", name); f("color", color); f("style", style); f("voice", voice); color = std::clamp(color, 0, 0xffffff); }
 void Marker::fields(Fields &f) { f("inside", inside); f("time", time); f("name", name); f("color", color); }
 
 // ---------------------------------------------------------------- Table

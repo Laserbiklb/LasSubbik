@@ -1,4 +1,5 @@
 #include "cueeditor.h"
+#include "personwindow.h"
 #include "timecode.h"
 #include <QAbstractTextDocumentLayout>
 #include <QKeyEvent>
@@ -276,6 +277,31 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
         connect(m_time[i], &QLineEdit::returnPressed, this, [this] { writeTimes(); });
         connect(m_time[i], &QLineEdit::textEdited, this, [this, i] { m_time[i]->setError({}); });
     }
+    // Имя персонажа: точка, имя, стрелка
+    class WhoButton : public Button {
+    public:
+        explicit WhoButton(CueEditor *e) : Button(Tool, {}, {}, e), m_e(e) {}
+
+    protected:
+        void paintEvent(QPaintEvent *) override {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            if (hot() || down()) round(p, rect(), 4, QColor(0x2c, 0x43, 0x6a));
+            const double name = std::min(textWidth(m_e->m_name, inter(12.5)), width() - 6. - 13 - 4 - 13 - 2);
+            const double x = width() - 2 - 13 - 4 - name;
+            const QRectF dot(x - 13, height() / 2. - 3.5, 7, 7);
+            if (m_e->m_tint >= 0) { p.setPen(Qt::NoPen); p.setBrush(people::edge(m_e->m_tint)); p.drawEllipse(dot); }
+            else { p.setPen(QPen(QColor(0xb3, 0xc6, 0xe8), 1.2)); p.setBrush(Qt::NoBrush); p.drawEllipse(dot.adjusted(.6, .6, -.6, -.6)); }
+            theme::text(p, QRectF(x, 0, name + 1, height()), Qt::AlignLeft | Qt::AlignVCenter, m_e->m_name, inter(12.5), QColor(kText), true);
+            drawIcon(p, QStringLiteral("dn"), QRectF(width() - 2 - 13, (height() - 13) / 2., 13, 13), QColor(kText));
+        }
+
+    private:
+        CueEditor *m_e;
+    };
+    m_who = new WhoButton(this);
+    m_who->setAccessibleName(tx("cue.who"));
+    m_who->hide();
     setTimes(c);
     for (QWidget *w : findChildren<QAbstractButton *>()) w->setFocusPolicy(Qt::NoFocus);
     // Щелчок по кнопке или мимо неё — фокус в поле текста, а не в список под строкой
@@ -319,6 +345,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
         l << own << none;
         return l;
     });
+    menu(m_who, [this] { return who ? who() : QList<MenuItem>(); });
     connect(m_clear, &QAbstractButton::clicked, this, [this] { m_field->plain(); refresh(); });
     connect(m_field, &QTextEdit::currentCharFormatChanged, this, [this] { refresh(); });
     connect(m_field, &QTextEdit::selectionChanged, this, [this] { refresh(); });
@@ -337,6 +364,15 @@ void CueEditor::setTimes(const core::Cue &c) {
     m_start = c.start;
     m_end = c.end;
     for (int i = 0; i < 2; ++i) if (!m_time[i]->hasFocus() || !m_time[i]->isModified()) { m_time[i]->setText(shown(i ? m_end : m_start)); m_time[i]->setError({}); }
+}
+
+void CueEditor::setWho(const QString &name, int color) {
+    m_name = name;
+    m_tint = color;
+    m_who->setVisible(!name.isEmpty());
+    m_who->setToolTip(name.isEmpty() ? QString() : tx("cue.who") + QStringLiteral(": ") + name);
+    resizeEvent(nullptr);
+    m_who->update();
 }
 
 void CueEditor::refresh() {
@@ -402,6 +438,9 @@ void CueEditor::resizeEvent(QResizeEvent *) {
     const int top = kSide + kRow + kGap, bottom = height() - kSide;
     m_time[0]->setGeometry(kSide, bottom - kRow, 88, kRow);
     m_time[1]->setGeometry(kSide + 88 + 17, bottom - kRow, 88, kRow);
+    const int left = m_time[1]->geometry().right() + 1 + 4;
+    const int need = std::min(right - left, int(std::ceil(textWidth(m_name, inter(12.5)))) + 6 + 13 + 4 + 13 + 2);
+    m_who->setGeometry(right - need, bottom - kRow, need, kRow);
     m_field->setGeometry(kSide, top, width() - 2 * kSide, bottom - kRow - kGap - (m_original.isEmpty() ? 0 : kGap + kSmallLine) - top);
 }
 

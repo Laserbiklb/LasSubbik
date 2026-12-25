@@ -151,6 +151,7 @@ public:
     // Составные клипы
     enum class Comp { Open, Unpack, Rename };
     std::function<void(Comp what, const core::Id &clip)> onCompound;
+    std::function<MenuItem()> whoSpeaks;      // «Кто говорит ▸» для выделенных реплик
     CompTabs *tabs() const { return m_tabs; }
     void setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now);        // пусто — полоски нет
     // Ключи и переходы

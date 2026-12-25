@@ -350,6 +350,7 @@ Clipboard copyOut(const Project &p, const Picked &picked) {
         c.start = std::min(c.start, x->start);
         c.part.putObject(p.table(x->kind).find(id));
         if (const auto t = p.get<Track>(x->track)) c.part.put(*t);
+        if (const auto q = p.get<Cue>(id)) if (const auto who = p.get<Person>(q->speaker)) c.part.put(*who);
         if (const auto k = p.get<Clip>(id)) {
             if (const auto m = p.get<Media>(k->media)) c.part.put(*m);
             for (const Effect &e : k->effects) if (!e.file.empty()) if (const auto m = p.get<Media>(Id::parse(e.file))) c.part.put(*m);
@@ -360,7 +361,7 @@ Clipboard copyOut(const Project &p, const Picked &picked) {
         std::vector<Id> todo;
         c.part.each<Media>([&](const Media &m) { if (isCompound(m)) todo.push_back(m.id); });
         for (std::size_t i = 0; i < todo.size(); ++i)
-            if (const auto in = contentOf(p, todo[i])) in->each<Clip>([&](const Clip &k) {
+            if (const auto in = contentOf(p, todo[i])) in->each<Cue>([&](const Cue &q) { if (const auto who = p.get<Person>(q.speaker)) c.part.put(*who); }), in->each<Clip>([&](const Clip &k) {
                 const auto add = [&](const Id &id) { if (const auto m = p.whole->project.get<Media>(id); m && !c.part.get<Media>(id)) { c.part.put(*m); if (isCompound(*m)) todo.push_back(id); } };
                 add(k.media);
                 for (const Effect &e : k.effects) if (!e.file.empty()) add(Id::parse(e.file));
@@ -404,6 +405,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
     };
     const auto mark = [&](const Id &id) { if (!id) return Id{}; auto &m = marks[id]; if (!m) m = Id::make(); return m; };
     for (const Piece &x : all) ids[x.id] = Id::make();
+    c.part.each<Person>([&](const Person &x) { if (!p.get<Person>(x.id)) p.put(x); });      // тот же персонаж узнаётся по номеру
     Rows rows = rowsOf(p);
     // Клипы одной дорожки и дальше на одной: сначала своя, потом выше, потом ниже, потом новая
     std::map<Id, std::vector<Piece>> byTrack;
