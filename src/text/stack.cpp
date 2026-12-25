@@ -1,4 +1,5 @@
 #include "stack.h"
+#include "captionform.h"
 #include "cuekeys.h"
 #include <algorithm>
 #include <cmath>
@@ -34,7 +35,7 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
     moveTo(r, time);
     if (r.size() < 2) return r;
     const int w = p.settings()->width, h = p.settings()->height;
-    const auto plain = [](const CueStyle &s) { return std::abs(s.turn) < .05 && s.corners.isNull() && s.mesh.isNull(); };
+    const auto plain = [](const CueStyle &s) { return std::abs(s.turn) < .05 && s.corners.isNull() && (s.bend || s.mesh.isNull()); };
     // Куда дошла стопка на каждом месте; место — каким оно было до подъёма
     struct Pile { CueStyle first; double end = 0; };
     std::vector<Pile> piles;
@@ -43,17 +44,19 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
         const Laid l = lay(x.text, x.style, w, h, fonts);
         if (l.empty()) continue;
         const bool down = x.style.edge == CueStyle::Top;
-        const double tall = l.frame.bottom - l.frame.top, seen = tall * std::max(.05, x.style.high / 100);         // «Высота букв» растит от низа рамки
+        const double tall = l.frame.bottom - l.frame.top, high = std::max(.05, x.style.high / 100);         // «Высота букв» растит от низа рамки
+        const Bounds bent = bentFrame(l, x.style);               // у изогнутой верх и низ — по согнутой рамке
+        const double over = (l.frame.bottom - bent.top) * high, under = (bent.bottom - l.frame.bottom) * high;      // сколько видно выше и ниже низа рамки
         const auto pile = std::find_if(piles.begin(), piles.end(), [&](const Pile &q) { return q.first.edge == x.style.edge && std::abs(q.first.offset - x.style.offset) < .05 && std::abs(q.first.side - x.style.side) < .05; });
         double bottom = l.frame.bottom;
         // Своё место или ключи места — стоит, где поставили
         if (pile != piles.end() && levelOf(p, *x.cue) != Level::Cue && !x.cue->keys.find("place")) {
-            bottom = down ? std::max(bottom, pile->end + seen) : std::min(bottom, pile->end);
+            bottom = down ? std::max(bottom, pile->end + over) : std::min(bottom, pile->end - under);
             const double top = bottom - tall;
             x.style.offset = (down ? top : x.style.edge == CueStyle::Center ? (h - tall) / 2 - top : h - bottom) / l.scale;
-            pile->end = down ? std::max(pile->end, bottom) : std::min(pile->end, bottom - seen);
-        } else if (pile != piles.end()) pile->end = down ? std::max(pile->end, bottom) : std::min(pile->end, bottom - seen);
-        else piles.push_back({x.style, down ? bottom : bottom - seen});
+            pile->end = down ? std::max(pile->end, bottom + under) : std::min(pile->end, bottom - over);
+        } else if (pile != piles.end()) pile->end = down ? std::max(pile->end, bottom + under) : std::min(pile->end, bottom - over);
+        else piles.push_back({x.style, down ? bottom + under : bottom - over});
     }
     return r;
 }

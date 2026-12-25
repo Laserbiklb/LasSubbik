@@ -213,6 +213,72 @@ static void forms() {
     }
 }
 
+// Изгиб: рамка, перевод в сетку, выбор формы, стопка реплик
+static void bent() {
+    const auto f = std::make_shared<One>();
+    Project p;
+    { ProjectSettings n = *p.settings(); n.subs = toJson(inter()); p.put(n); }
+    const Id a = addCue(p, 0, "Проверим звук"), b = addCue(p, 0, "Второй");
+    const auto style = [&](const Project &q, const Id &id, std::int64_t t = 0) { return styleAt(q, *q.get<Cue>(id), t); };
+    const auto laid = [&](const Project &q, const Id &id, std::int64_t t = 0) { return letters::lay({q.get<Cue>(id)->text, {}}, style(q, id, t), 1920, 1080, *f); };
+    const auto form = [&](const Project &q, const Id &id, std::int64_t t = 0) { return letters::Form(laid(q, id, t), style(q, id, t)); };
+    const auto near_ = [](double u, double v, double by = .05) { return std::abs(u - v) < by; };
+    Project q = p;
+    bool replaced = true;
+    CHECK(letters::chooseBend(q, Level::Cue, {a}, {}, int(Bend::Arc), &replaced) && !replaced && style(q, a).bend == 1 && style(q, a).bendPower == 50 && !style(q, b).bend && letters::bentEver(q, a));
+    // Рамка вокруг дуги: низ на месте, верх выше, шире прежней
+    const letters::Bounds flat = laid(q, a).frame, arc = letters::bentFrame(laid(q, a), style(q, a));
+    CHECK(near_(arc.bottom, flat.bottom) && arc.top < flat.top - 50 && arc.left < flat.left - 10 && near_(form(q, a).box().h, arc.bottom - arc.top, 1.5));
+    // Другая форма силу не трогает
+    { Project z = q; restyle(z, Level::Cue, {a}, [](CueStyle &s) { s.bendPower = -30; }); CHECK(letters::chooseBend(z, Level::Cue, {a}, {}, int(Bend::Wave)) && style(z, a).bendPower == -30 && style(z, a).bend == 4 && letters::chooseBend(z, Level::Cue, {a}, {}, 0) && !letters::bentEver(z, a)); }
+    // В сетку — та же форма
+    {
+        Project z = q;
+        CHECK(letters::unbend(z, a, *f) && !style(z, a).bend && !letters::unbend(z, a, *f) && form(z, a).bent());
+        for (const auto &[u, v] : {std::pair(.1, .2), {.5, .9}, {.95, .4}}) { const Spot m = form(q, a).mesh().at(u, v), n = form(z, a).mesh().at(u, v); CHECK(near_(m.x, n.x, 1e-4) && near_(m.y, n.y, 1e-4)); }
+        CHECK(letters::chooseBend(z, Level::Cue, {a}, {}, int(Bend::Flag), &replaced) && replaced && style(z, a).mesh.isNull() && style(z, a).bend == 5);
+        Project y = q;
+        CHECK(letters::straighten(y, a, true) && !letters::bentEver(y, a) && !form(y, a).bent());
+    }
+    // Тянут сетку у изогнутой: сначала перевод, точка — за мышью
+    {
+        const auto w = form(q, a);
+        const letters::Point pin = w.pins()[3];
+        letters::CaptionDrag d(q, {a}, a, {letters::CaptionHit::Pin, 3}, false, pin.x, pin.y, 0, f);
+        const Project z = d.to({pin.x + 20, pin.y - 35});
+        CHECK(!style(z, a).bend && near_(form(z, a).pins()[3].x, pin.x + 20, .1) && near_(form(z, a).pins()[3].y, pin.y - 35, .1) && near_(form(z, a).pins()[12].y, w.pins()[12].y, .1));
+    }
+    // С ключами: сила плавно, форма — сразу; в сетке — по ключу на каждый
+    {
+        Project z = q;
+        Cue n = *z.get<Cue>(a);
+        CueStyle s;
+        core::Row power, shape;
+        for (const auto &[t, v] : {std::pair(std::int64_t(0), 0.), {kFlicks, 80.}}) { s.bendPower = v; power.keys.push_back({t, cueValue(s, "bendPower")}); }
+        shape.blend = cueBlend("bend");
+        for (const auto &[t, v] : {std::pair(std::int64_t(0), 1), {kFlicks, 2}}) { s.bend = v; shape.keys.push_back({t, cueValue(s, "bend")}); }
+        n.keys.set("bendPower", power);
+        n.keys.set("bend", shape);
+        z.put(n);
+        CHECK(near_(style(z, a, kFlicks / 2).bendPower, 40) && style(z, a, kFlicks / 2).bend == 1 && style(z, a, kFlicks).bend == 2);
+        const Spot end = form(z, a, kFlicks).mesh().at(.5, .5);
+        CHECK(letters::unbend(z, a, *f) && z.get<Cue>(a)->keys.find("mesh")->keys.size() == 2 && !z.get<Cue>(a)->keys.find("bend") && !z.get<Cue>(a)->keys.find("bendPower"));
+        CHECK(!form(z, a, 0).bent() && near_(form(z, a, kFlicks).mesh().at(.5, .5).y, end.y, 1e-4) && form(z, a, kFlicks / 2).bent());
+        CHECK(letters::chooseBend(z, Level::Cue, {a}, {}, 3, &replaced) && replaced && !z.get<Cue>(a)->keys.find("mesh"));
+    }
+    // Стопка: следующая реплика встаёт над верхом дуги, а не над прежней рамкой
+    {
+        Project z = p;
+        letters::chooseBend(z, Level::All, {}, {}, int(Bend::Arch));
+        const auto all = letters::shownAt(z, letters::cuesAt(z, 0), 0, *f);
+        CHECK(all.size() == 2);
+        if (all.size() == 2) {
+            const letters::Bounds low = letters::bentFrame(letters::lay(all[0].text, all[0].style, 1920, 1080, *f), all[0].style), high = letters::bentFrame(letters::lay(all[1].text, all[1].style, 1920, 1080, *f), all[1].style);
+            CHECK(near_(high.bottom, low.top, .5));
+        }
+    }
+}
+
 static void dragging() {
     using H = letters::CaptionHit;
     const auto f = std::make_shared<One>();
@@ -367,7 +433,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    units(); laying(); stacking(); dragging(); forms();
+    units(); laying(); stacking(); bent(); dragging(); forms();
 #ifdef _WIN32
     etalon(*letters::systemFonts());
 #endif

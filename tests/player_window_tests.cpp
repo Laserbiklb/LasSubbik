@@ -3346,9 +3346,25 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             drag(spot(c[0]) - QPoint(5, 5), spot(c[0]) - QPoint(5, 5) + QPoint(-30, 10), Qt::ControlModifier);
             CHECK(title() == "Перспектива" && (spot(form().corners()[0]) - spot(c[0]) - QPoint(-30, 10)).manhattanLength() <= 3);
             w.setForming(one, Forming::Corners);
-            send(QEvent::MouseButtonPress, QPoint(30, 200), Qt::LeftButton);
-            send(QEvent::MouseButtonRelease, QPoint(30, 200), Qt::LeftButton);
+            send(QEvent::MouseButtonPress, QPoint(6, 6), Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, QPoint(6, 6), Qt::LeftButton);
             CHECK(w.forming() == Forming::None && w.timeline()->picked().empty());
+            // Изгиб: сетку тянут — он стал сеткой той же формы, тем же шагом отмены
+            {
+                w.timeline()->setPicked({one});
+                core::Project z = now();
+                CHECK(letters::chooseBend(z, core::Level::Cue, {one}, {}, 1) && w.workspace().edit(std::move(z), "Изгиб"));
+                w.setForming(one, Forming::Mesh);
+                const auto old_ = form().pins();
+                CHECK(form().bent() && w.formBar()->flat()->isEnabled() && grips()->pins.size() == 16);
+                drag(spot(old_[3]), spot(old_[3]) + QPoint(20, -15));
+                CHECK(title() == "Деформация" && !core::styleOf(now(), *now().get<core::Cue>(one)).bend && (spot(form().pins()[3]) - spot(old_[3]) - QPoint(20, -15)).manhattanLength() <= 3 && (spot(form().pins()[12]) - spot(old_[12])).manhattanLength() <= 2);
+                w.commands().trigger("undo");
+                CHECK(core::styleOf(now(), *now().get<core::Cue>(one)).bend == 1);
+                w.formBar()->flat()->click();
+                CHECK(!letters::bentEver(now(), one) && !form().bent());
+                w.setForming({}, Forming::None);
+            }
             w.timeline()->setPicked({one});
             w.setForming(one, Forming::Mesh);
             w.timeline()->setPicked({two});

@@ -26,7 +26,7 @@ public:
 private:
     struct One { Shown shown; Laid laid; core::Level level; };
     core::CueStyle turned(const One &o, const Where &w, bool grabbed);
-    const core::Project m_base;
+    const core::Project m_base;                    // тянут сетку изогнутой — изгиб уже переведён в неё
     const CaptionHit m_hit;
     const bool m_shift;
     const double m_x, m_y;

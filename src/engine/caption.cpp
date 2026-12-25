@@ -17,6 +17,7 @@
 #include "caption_laid.h"
 #include "caption_sheet.h"
 #include "caption_blended.h"
+#include "captionform.h"
 #include "sheet.h"
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,8 @@ template <class T> letters::Bounds moved(const letters::Bounds &b, const T &t) {
     for (int i = 0; i < 4; ++i) { const auto p = t(i & 1 ? b.right : b.left, i & 2 ? b.bottom : b.top); r = {std::min(r.left, p.x), std::min(r.top, p.y), std::max(r.right, p.x), std::max(r.bottom, p.y)}; }
     return r;
 }
+// Маркер под куском строки
+letters::Bounds markOf(const letters::Piece &p, double left, double right) { const double side = (p.metrics.up + p.metrics.down) * .08; return {left - side, p.base - p.metrics.up * .92, right + side, p.base + p.metrics.down * 1.1}; }
 double even(double v) { return std::nearbyint(v); }            // к ближайшему, половины — к чётному
 }  // namespace
 
@@ -140,20 +143,55 @@ bool Captions::plate(Plate &p, int w, int h, DXGI_FORMAT f, bool mips) {
     return true;
 }
 
-// Кривые — отрезками; fine — наибольшее отклонение. k — во сколько раз крупнее
-void Captions::segments(const letters::Contours &c, double k, double fine, std::vector<Segment> &to) const {
+letters::Contours Captions::pill(const letters::Bounds &b, double rx, double ry) {
+    rx = std::clamp(rx, 0., (b.right - b.left) / 2);
+    ry = std::clamp(ry, 0., (b.bottom - b.top) / 2);
+    letters::Contours c;
+    if (rx <= 0 || ry <= 0) { c.box(b.left, b.top, b.right - b.left, b.bottom - b.top); return c; }
+    constexpr double a = 1 - .5522847498;
+    using C = letters::Contours;
+    const auto line = [&](double x, double y) { c.kinds.push_back(C::Line); c.points.push_back({x, y}); };
+    const auto arc = [&](letters::Point p, letters::Point q, letters::Point z) { c.kinds.push_back(C::Cubic); c.points.insert(c.points.end(), {p, q, z}); };
+    c.kinds.push_back(C::Move);
+    c.points.push_back({b.left + rx, b.top});
+    line(b.right - rx, b.top);
+    arc({b.right - rx * a, b.top}, {b.right, b.top + ry * a}, {b.right, b.top + ry});
+    line(b.right, b.bottom - ry);
+    arc({b.right, b.bottom - ry * a}, {b.right - rx * a, b.bottom}, {b.right - rx, b.bottom});
+    line(b.left + rx, b.bottom);
+    arc({b.left + rx * a, b.bottom}, {b.left, b.bottom - ry * a}, {b.left, b.bottom - ry});
+    line(b.left, b.top + ry);
+    arc({b.left, b.top + ry * a}, {b.left + rx * a, b.top}, {b.left + rx, b.top});
+    return c;
+}
+
+// Кривые — отрезками; fine — наибольшее отклонение. k — во сколько раз крупнее. bow гнёт готовые отрезки: длинные делятся
+void Captions::segments(const letters::Contours &c, double k, double fine, std::vector<Segment> &to, const Bow &bow) const {
     if (c.empty()) return;
     const letters::Bounds b = letters::boundsOf(c);
     const float box[4]{float(b.left * k), float(b.top * k), float(b.right * k), float(b.bottom * k)};
-    letters::Point first, last;
+    const std::size_t begin_ = to.size();
+    letters::Point first, last, bowed;
+    const auto put = [&](const letters::Point &a, const letters::Point &z) { if (a.x != z.x || a.y != z.y) to.push_back({{float(a.x), float(a.y)}, {float(z.x), float(z.y)}, {box[0], box[1], box[2], box[3]}}); };
+    const auto curved = [&](const letters::Point &p) { const letters::Point q = bow(p.x / k, p.y / k); return letters::Point{q.x * k, q.y * k}; };
     const auto line = [&](const letters::Point &p) {
-        if (p.x != last.x || p.y != last.y) to.push_back({{float(last.x), float(last.y)}, {float(p.x), float(p.y)}, {box[0], box[1], box[2], box[3]}});
+        if (!bow) { put(last, p); last = p; return; }
+        if (p.x == last.x && p.y == last.y) return;
+        const auto between = [&](double t) { return curved({last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t}); };
+        const letters::Point z = curved(p);
+        // Насколько согнутый отрезок отходит от прямого — в трёх местах: «Волна» посередине прямая
+        double off = 0;
+        for (const double t : {.25, .5, .75}) { const letters::Point q = between(t); off = std::max(off, std::hypot(q.x - bowed.x - (z.x - bowed.x) * t, q.y - bowed.y - (z.y - bowed.y) * t)); }
+        const int n = std::clamp(int(std::ceil(std::sqrt(off * 1.5 / fine))), 1, 256);
+        letters::Point a = bowed;
+        for (int j = 1; j <= n; ++j) { const letters::Point q = j == n ? z : between(double(j) / n); put(a, q); a = q; }
         last = p;
+        bowed = z;
     };
     std::size_t i = 0;
     const auto next = [&] { const letters::Point p = c.points[i++]; return letters::Point{p.x * k, p.y * k}; };
     for (const letters::Contours::Kind kind : c.kinds) {
-        if (kind == letters::Contours::Move) { line(first); first = last = next(); continue; }
+        if (kind == letters::Contours::Move) { line(first); first = last = next(); if (bow) bowed = curved(last); continue; }
         if (kind == letters::Contours::Line) { line(next()); continue; }
         const letters::Point a = last, p = next(), q = next(), z = kind == letters::Contours::Cubic ? next() : q;
         // Сколько отрезков нужно, чтобы отклонение было не больше fine
@@ -168,6 +206,10 @@ void Captions::segments(const letters::Contours &c, double k, double fine, std::
         }
     }
     line(first);
+    if (!bow || to.size() == begin_) return;
+    float at[4]{to[begin_].a[0], to[begin_].a[1], to[begin_].a[0], to[begin_].a[1]};         // где контур оказался
+    for (std::size_t j = begin_; j < to.size(); ++j) for (const float *p : {to[j].a, to[j].b}) { at[0] = std::min(at[0], p[0]); at[1] = std::min(at[1], p[1]); at[2] = std::max(at[2], p[0]); at[3] = std::max(at[3], p[1]); }
+    for (std::size_t j = begin_; j < to.size(); ++j) std::copy(at, at + 4, to[j].box);
 }
 
 bool Captions::load(const std::vector<Segment> &s) {
@@ -327,6 +369,12 @@ bool Captions::sheet(Ready &r, const std::vector<Node> &nodes, int across, int d
         n.pos[1] = w - (n.pos[1] - y0 * w) * 2 / H;
         n.pos[2] = 0;
     }
+    m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    m_context->GenerateMips(m_flat.view.Get());
+    return leaf(r.layer, m_flat, all, across, down, look, (across > 1 ? m_crisp : m_fine).Get());
+}
+
+bool Captions::leaf(const Plate &to, const Plate &from, const std::vector<Node> &all, int across, int down, const Look &look, ID3D11SamplerState *how) {
     if (UINT(all.size()) > m_nodeRoom) {
         m_nodeRoom = UINT(all.size());
         m_nodes.Reset();
@@ -338,15 +386,13 @@ bool Captions::sheet(Ready &r, const std::vector<Node> &nodes, int across, int d
     if (!ok(m_context->Map(m_nodes.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     std::memcpy(m.pData, all.data(), all.size() * sizeof(Node));
     m_context->Unmap(m_nodes.Get(), 0);
-    m_context->OMSetRenderTargets(0, nullptr, nullptr);
-    m_context->GenerateMips(m_flat.view.Get());
     Look q = look;
     q.across = across;
-    begin(r.layer, m_laidV.Get(), m_sheet.Get(), m_over.Get(), q);
+    begin(to, m_laidV.Get(), m_sheet.Get(), m_over.Get(), q);
     m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     m_context->VSSetShaderResources(0, 1, m_nodesView.GetAddressOf());
-    m_context->PSSetShaderResources(3, 1, m_flat.view.GetAddressOf());
-    m_context->PSSetSamplers(0, 1, (across > 1 ? m_crisp : m_fine).GetAddressOf());
+    m_context->PSSetShaderResources(3, 1, from.view.GetAddressOf());
+    m_context->PSSetSamplers(0, 1, &how);
     m_context->Draw(UINT(across * down * 6), 0);
     ID3D11ShaderResourceView *none = nullptr;
     m_context->VSSetShaderResources(0, 1, &none);
@@ -493,11 +539,26 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     t.y = t.y * k + frame.top;                                      // место в надписи уже в точках холста
 
     // Лист: сетка, потом перспектива. Ровная надпись рисуется во столько раз крупнее, во сколько её растянули
-    const core::Mesh mesh(s.mesh);
+    const core::Mesh mesh = s.bend ? core::Mesh() : core::Mesh(s.mesh);
     const core::Frame flatFrame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom};
     core::Plane lean;
     const bool bent = mesh.bent() && flatFrame.wide() >= 1 && flatFrame.high() >= 1, leaning = core::perspective(flatFrame, s.corners, u, lean), onSheet = bent || leaning;
     const Turn there = t;
+    // Изгиб гнёт сами контуры: края резкие, обводка всюду одной толщины. С сеткой вместе не бывает
+    const core::Mesh arch = letters::bendOf(l, s);
+    const bool arched = arch.bent();
+    const letters::Bounds spread = arched ? letters::bentFrame(l, s) : l.frame;            // где согнутая рамка
+    Bow bow;
+    double swell = 1;                              // во сколько раз изгиб самое большее растягивает
+    if (arched) {
+        bow = [&arch, f = flatFrame](double x, double y) { const core::Spot q = arch.beyond((x - f.left) / f.wide(), (y - f.top) / f.high()); return letters::Point{f.left + q.x * f.wide(), f.top + q.y * f.high()}; };
+        constexpr int n = 16;
+        for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
+            const double x = flatFrame.left + flatFrame.wide() * i / n, y = flatFrame.top + flatFrame.high() * j / n;
+            const letters::Point p = bow(x, y), a = bow(x + .01, y), z = bow(x, y + .01);
+            swell = std::max({swell, std::hypot(a.x - p.x, a.y - p.y) * 100, std::hypot(z.x - p.x, z.y - p.y) * 100});
+        }
+    }
     const auto curved = [&](double x, double y) {              // точка кадра → она же после сетки
         if (!bent) return core::Spot{x, y};
         const core::Spot q = mesh.at((x - flatFrame.left) / flatFrame.wide(), (y - flatFrame.top) / flatFrame.high());
@@ -506,7 +567,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     const bool quick = onSheet && m_hurry && r.moves;
     if (onSheet) {
         constexpr int n = 12;
-        const auto spot = [&](int i, int j) { const core::Spot q = curved(flatFrame.left + flatFrame.wide() * i / n, flatFrame.top + flatFrame.high() * j / n), w = lean(q.x, q.y); return there(w.x * shown, w.y * shown); };
+        const auto spot = [&](int i, int j) { const double x = flatFrame.left + flatFrame.wide() * i / n, y = flatFrame.top + flatFrame.high() * j / n; const letters::Point z = arched ? bow(x, y) : letters::Point{x, y}; const core::Spot q = curved(z.x, z.y), w = lean(q.x, q.y); return there(w.x * shown, w.y * shown); };
         double most = 0;
         for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
             const letters::Point p = spot(i, j);
@@ -515,7 +576,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         }
         if (!std::isfinite(most)) most = shown;
         if (quick) most = std::min(most, shown * 6);
-        const double room = 2 * l.px + 2 * (s.outline.width + s.second.width) * u, wide = flatFrame.wide() + room, high = flatFrame.high() + room;
+        const double room = 2 * l.px + 2 * (s.outline.width + s.second.width) * u, wide = spread.right - spread.left + room, high = spread.bottom - spread.top + room;
         k = std::clamp(most * (quick ? 1 : 1.5), .05, std::min(std::sqrt((quick ? 3e6 : 24e6) / (wide * high)), 15000 / std::max(wide, high)));
         t = {};
     }
@@ -535,11 +596,13 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         g.first = UINT(all.size());
         const auto add = [&](const letters::Contours &c) {
             if (c.empty()) return;
-            const letters::Bounds b = letters::boundsOf(c);
+            const std::size_t first = all.size();
+            segments(c, k, fine / swell, all, bow);
+            if (all.size() == first) return;
+            const float *at = all[first].box;
+            const letters::Bounds b = arched ? letters::Bounds{at[0] / k, at[1] / k, at[2] / k, at[3] / k} : letters::boundsOf(c);
             ink = both(ink, b);
             g.ink = both(g.ink, b);
-            const std::size_t first = all.size();
-            segments(c, k, fine, all);
             // Все контуры — в одну сторону: где буквы разных шрифтов или бока перекрываются, дыр нет
             double area = 0;
             for (std::size_t i = first; i < all.size(); ++i) area += double(all[i].a[0]) * all[i].b[1] - double(all[i].b[0]) * all[i].a[1];
@@ -550,7 +613,12 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
             letters::Contours c;
             c.add(*x.face->outline(x.glyph), x.px, x.x, x.y);
             if (one && !c.empty()) {
-                rest = both(rest, letters::boundsOf(c));
+                if (!arched) rest = both(rest, letters::boundsOf(c));
+                else {
+                    std::vector<Segment> still;
+                    segments(c, k, .5, still, bow);
+                    if (!still.empty()) { const float *at = still[0].box; rest = both(rest, {at[0] / k, at[1] / k, at[2] / k, at[3] / k}); }
+                }
                 if (!one->seen) continue;
                 if (!one->still) for (letters::Point &q : c.points) q = one->turn(q.x, q.y);
             }
@@ -596,18 +664,48 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     }
     const UINT full = UINT(all.size());
 
+    // Плашка и маркеры на изгибе — тоже контуры
+    const double pad = s.boxPad * u;
+    const letters::Bounds back = grown(l.frame, pad, pad * .45);
+    struct Card { UINT first, count; Rgba color; double alpha; };
+    std::vector<Card> cards;
+    letters::Bounds under_;                        // сколько они займут
+    if (arched) {
+        const auto card = [&](const letters::Bounds &b, double r, const Rgba &c, double alpha) {
+            const std::size_t first = all.size();
+            segments(pill(b, r, r), k, fine / swell, all, bow);
+            if (all.size() == first) return;
+            const float *at = all[first].box;
+            under_ = both(under_, {at[0] / k, at[1] / k, at[2] / k, at[3] / k});
+            cards.push_back({UINT(first), UINT(all.size() - first), c, alpha});
+        };
+        if (s.box) card(back, s.boxRadius * u, colorOf(s.boxColor), s.boxOpacity / 100);
+        for (std::size_t i = 0; i < l.pieces.size(); ++i) for (const Moved::Span &z : spell.spans[i]) if (const letters::Piece &p = l.pieces[i]; !p.look.back.empty()) {
+            const letters::Bounds b = markOf(p, z.left, z.right);
+            card(b, (b.bottom - b.top) * .12, colorOf(p.look.back), 1);
+        }
+    }
+
     // Сколько холста займёт
     letters::Bounds need = form.empty() ? form : grown(form, line, line);
     if (shadowed) { letters::Bounds q = grown(form, line + haze * 2.5 + 2, line + haze * 2.5 + 2); q = {q.left + drop, q.top + drop, q.right + drop, q.bottom + drop}; need = both(need, q); }
     if (shining) need = both(need, grown(form, line + shine * 2.2 + 2, line + shine * 2.2 + 2));
-    const double pad = s.boxPad * u;
-    const letters::Bounds back = grown(l.frame, pad, pad * .45);
-    if (s.box) need = both(need, back);
-    for (const letters::Piece &p : l.pieces) if (!p.look.back.empty()) need = both(need, grown({p.x, p.base - p.metrics.up, p.x + p.width, p.base + p.metrics.down}, p.px * .2, p.px * .2));
+    if (!cards.empty()) need = both(need, under_);
+    if (s.box && !arched) need = both(need, back);
+    if (!arched) for (const letters::Piece &p : l.pieces) if (!p.look.back.empty()) need = both(need, grown({p.x, p.base - p.metrics.up, p.x + p.width, p.base + p.metrics.down}, p.px * .2, p.px * .2));
+    letters::Bounds faces;                         // где эмодзи до изгиба
     for (const letters::Emoji &e : l.emojis) {
         const Moved::One *one = spell.of(e.at);
         const letters::Bounds b{e.x - e.px * .2, e.base - e.px * 1.3, e.x + e.width + e.px * .2, e.base + e.px * .5};
-        if (!one || one->seen) need = both(need, one ? moved(b, one->turn) : b);
+        if (one && !one->seen) continue;
+        const letters::Bounds q = one ? moved(b, one->turn) : b;
+        faces = both(faces, q);
+        if (!arched) { need = both(need, q); continue; }
+        constexpr int n = 8;
+        for (int i = 0; i < n * n; ++i) {
+            const letters::Bounds part{q.left + (q.right - q.left) * (i % n) / n, q.top + (q.bottom - q.top) * (i / n) / n, q.left + (q.right - q.left) * (i % n + 1) / n, q.top + (q.bottom - q.top) * (i / n + 1) / n};
+            need = both(need, moved(part, bow));
+        }
     }
     if (mist > 0 && !need.empty()) need = grown(need, mist * 3, mist * 3);
     if (need.empty()) { r.layer = {}; return true; }
@@ -649,10 +747,17 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         put(q.color[0], c, alpha);
         fill(paper, m_paint.Get(), m_over.Get(), q, {});
     };
-    if (s.box) rect(back, s.boxRadius * u, s.boxRadius * u, colorOf(s.boxColor), s.boxOpacity / 100);
-    for (std::size_t i = 0; i < l.pieces.size(); ++i) for (const Moved::Span &z : spell.spans[i]) if (const letters::Piece &p = l.pieces[i]; !p.look.back.empty()) {
-        const double side = (p.metrics.up + p.metrics.down) * .08;
-        const letters::Bounds b{z.left - side, p.base - p.metrics.up * .92, z.right + side, p.base + p.metrics.down * 1.1};
+    for (const Card &c : cards) {
+        if (!plate(m_group, W, H, DXGI_FORMAT_R32_FLOAT)) return false;
+        contour(m_group, false, look, c.first, c.count);
+        Look q = look;
+        q.dots = 1;
+        put(q.color[0], c.color, c.alpha);
+        fill(paper, m_paint.Get(), m_over.Get(), q, {m_group.view.Get()});
+    }
+    if (s.box && !arched) rect(back, s.boxRadius * u, s.boxRadius * u, colorOf(s.boxColor), s.boxOpacity / 100);
+    if (!arched) for (std::size_t i = 0; i < l.pieces.size(); ++i) for (const Moved::Span &z : spell.spans[i]) if (const letters::Piece &p = l.pieces[i]; !p.look.back.empty()) {
+        const letters::Bounds b = markOf(p, z.left, z.right);
         rect(b, (b.bottom - b.top) * .12, (b.bottom - b.top) * .12, colorOf(p.look.back), 1);
     }
 
@@ -806,7 +911,30 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
             m_part.reset();
         }
     }
-    if (!l.emojis.empty()) {
+    if (!faces.empty() && arched) {                // эмодзи на изгибе — листом: нарисованы ровно, потом согнуты
+        const double fk = std::min({k * std::min(swell, 3.), 8000 / (faces.right - faces.left), 8000 / (faces.bottom - faces.top)});
+        const int fx = int(std::floor(faces.left * fk)), fy = int(std::floor(faces.top * fk)), fw = int(std::ceil(faces.right * fk)) - fx + 1, fh = int(std::ceil(faces.bottom * fk)) - fy + 1;
+        if (!plate(m_colored, fw, fh, DXGI_FORMAT_B8G8R8A8_UNORM) || !plate(m_leaf, fw, fh, DXGI_FORMAT_B8G8R8A8_UNORM, true)) return false;
+        const Rgba c = colorOf(s.color);
+        const UINT rgb = UINT(std::lround(c.r * 255)) << 16 | UINT(std::lround(c.g * 255)) << 8 | UINT(std::lround(c.b * 255));
+        Look flat{};
+        put(flat.toX, flat.toY, Turn{});
+        flat.area[0] = float(fx); flat.area[1] = float(fy); flat.area[2] = float(fw); flat.area[3] = float(fh);
+        if (emojis(l, spell, flat, m_colored, rgb, float(c.a), fk)) {
+            m_context->OMSetRenderTargets(0, nullptr, nullptr);
+            m_context->CopySubresourceRegion(m_leaf.texture.Get(), 0, 0, 0, 0, m_colored.texture.Get(), 0, nullptr);
+            m_context->GenerateMips(m_leaf.view.Get());
+            const int across = std::clamp(int(fw / 8), 8, 128), down = std::clamp(int(fh / 8), 8, 128);
+            std::vector<Node> nodes;
+            nodes.reserve(std::size_t(across + 1) * (down + 1));
+            for (int j = 0; j <= down; ++j) for (int i = 0; i <= across; ++i) {
+                const float gu = float(i) / across, gv = float(j) / down;
+                const letters::Point q = bow((fx + gu * fw) / fk, (fy + gv * fh) / fk), p = t(q.x * k, q.y * k);
+                nodes.push_back({{gu, gv}, {0, 0}, {float((p.x - x0) * 2 / W - 1), float(1 - (p.y - y0) * 2 / H), 0, 1}});
+            }
+            if (!leaf(paper, m_leaf, nodes, across, down, Look{}, m_fine.Get())) return false;
+        }
+    } else if (!faces.empty()) {
         if (!plate(m_colored, W, H, DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
         const Rgba c = colorOf(s.color);
         const UINT rgb = UINT(std::lround(c.r * 255)) << 16 | UINT(std::lround(c.g * 255)) << 8 | UINT(std::lround(c.b * 255));
@@ -832,7 +960,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     const bool half = m.open < 1;
     if (half) {                                    // шторка: видна только открытая полоса, она лежит и крутится вместе с надписью
         const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift : 0)) * u, v = std::max(0., m.open);
-        const letters::Bounds whole = grown(l.frame, more, more);
+        const letters::Bounds whole = grown(spread, more, more);
         const double wide = whole.right - whole.left, high = whole.bottom - whole.top, far_ = 4 * high + wide;
         letters::Bounds b{whole.left - far_, whole.top - far_, whole.right + far_, whole.bottom + far_};
         using M = core::Enter;

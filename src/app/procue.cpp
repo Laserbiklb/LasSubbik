@@ -26,7 +26,7 @@ void ProCue::leave() {
 QString ProCue::shape() const {
     const core::CueStyle s = style();
     QString r = LookTab::shape();
-    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, closed()}) r += x ? u'1' : u'0';
+    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, s.bend != 0, closed()}) r += x ? u'1' : u'0';
     const auto z = m_project.settings();
     return r + QStringLiteral(" %1 %2 %3 ").arg(s.edge).arg(z->width).arg(z->height);
 }
@@ -224,13 +224,31 @@ void ProCue::spot(QBoxLayout *v) {
     number(b, "look.side", "place", {-wide / 2, wide / 2, {}}, "step.look.place", [](S &s) -> double & { return s.side; });
     number(b, "pro.turn", "turn", {-180, 180, QStringLiteral("°")}, "step.caption.turn", [](S &s) -> double & { return s.turn; });
     number(b, "pro.opacity", "opacity", {0, 100, tx("unit.percent")}, "step.look.opacity", [](S &s) -> double & { return s.opacity; });
-    // Изгиб ещё не рисуется
     auto *h = line(b, tx("look.bend"));
-    auto *bend = new ComboBox(tx("look.bend"), {tx("look.bend.none")});
-    bend->setEnabled(false);
-    bend->setToolTip(tx("not.ready"));
+    QStringList shapes;
+    for (const char *id : {"look.bend.none", "bend.arc", "bend.arch", "bend.bulge", "bend.wave", "bend.flag", "bend.fisheye", "bend.inflate", "bend.squeeze", "bend.twist", "bend.rise"}) shapes << tx(id);
+    auto *bend = new ComboBox(tx("look.bend"), shapes);
+    // Состав панели меняется, а список в ней — поэтому не из его же выбора
+    bend->onChange = [this](int i) {
+        QMetaObject::invokeMethod(this, [this, i] {
+            bool replaced = false;
+            edit("step.look.bend", [&](core::Project &p) { letters::chooseBend(p, m_level, m_picked, place(), i, &replaced); });
+            if (replaced && say) say(tx("bend.replaced"), {});
+        }, Qt::QueuedConnection);
+    };
+    m_fill.push_back([this, bend] { bend->setCurrentQuiet(style().bend); });
     h->addWidget(bend, 1);
     space(h);
+    if (style().bend) {
+        number(b, "look.power", "bendPower", {-100, 100, tx("unit.percent")}, "step.look.bend", [](S &s) -> double & { return s.bendPower; });
+        h = line(b, {});
+        auto *up = new CheckBox(tx("bend.upright"));
+        up->setCheckable(true);
+        connect(up, &QAbstractButton::clicked, this, [this](bool on) { set("step.look.bend", [&](S &s) { s.bendUpright = on; }); });
+        m_fill.push_back([this, up] { const QSignalBlocker quiet(up); up->setChecked(style().bendUpright); });
+        h->addWidget(up);
+        h->addStretch();
+    }
     h = line(b, tx("look.form"));
     const auto button = [&](QHBoxLayout *to, const char *text, const char *tip, std::function<void()> run) {
         auto *k = chip(tx(text));

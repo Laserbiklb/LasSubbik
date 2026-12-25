@@ -111,6 +111,15 @@ Spot Mesh::at(double u, double v) const {
     }
     return r;
 }
+Spot Mesh::beyond(double u, double v) const {
+    const double uc = std::clamp(u, 0., 1.), vc = std::clamp(v, 0., 1.);
+    Spot r = at(uc, vc);
+    const Spot p = r;
+    constexpr double e = 1e-5;
+    if (u != uc) { const double s = u < uc ? e : -e; const Spot q = at(uc + s, vc); r.x += (q.x - p.x) / s * (u - uc); r.y += (q.y - p.y) / s * (u - uc); }
+    if (v != vc) { const double s = v < vc ? e : -e; const Spot q = at(uc, vc + s); r.x += (q.x - p.x) / s * (v - vc); r.y += (q.y - p.y) / s * (v - vc); }
+    return r;
+}
 bool Mesh::inverse(const Spot &to, double &u, double &v) const {
     // Самое близкое из редких мест, потом несколько шагов Ньютона
     double best = 1e300;
@@ -192,6 +201,42 @@ bool Mesh::drop(int index) {
     off.assign(keep.size(), {});
     for (std::size_t i = 0; i < off.size(); ++i) { const Spot f = flat(int(i)); off[i] = {keep[i].x - f.x, keep[i].y - f.y}; }
     return true;
+}
+
+Mesh bendMesh(Bend shape, double power, bool upright, double ratio) {
+    const double v = std::clamp(power, -100., 100.) / 100;
+    Mesh m;
+    if (shape == Bend::None || std::abs(v) < 1e-6 || !(ratio > 0) || !std::isfinite(ratio)) return m;
+    if (shape == Bend::Twist) upright = false;     // в Photoshop «По вертикали» его не меняет
+    const double k = upright ? 1 / ratio : ratio, w = std::abs(v) * 3.14159265358979323846 / 2, side = v < 0 ? -1 : 1;
+    // Дуга одной кривой: половина угла w, хорда — ширина рамки; ручка длиной 4/3·tg(w/2) радиуса
+    const double hand = 4. / 3 * std::tan(w / 2), radius = .5 / std::sin(w), hx = hand * radius * std::cos(w), hy = hand * radius * std::sin(w) * k;
+    for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+        const double x = i / 3., y = j / 3.;
+        const bool cx = i == 1 || i == 2, cy = j == 1 || j == 2;       // средние столбцы и строки
+        const double ox = 2 * x - 1, oy = 2 * y - 1;                   // в какую сторону от середины
+        Spot q{x, y};
+        switch (shape) {
+        case Bend::Arc: {                          // внутренний край прежней ширины, внешний — на высоту рамки дальше
+            const double off = (v > 0 ? 1 - y : y) / k, r = radius + off, edge = -off * std::sin(w), in = cx ? hand * r : 0;
+            const double px = edge + in * std::cos(w), py = (off * std::cos(w) + in * std::sin(w)) * k;
+            q = {i < 2 ? px : 1 - px, v > 0 ? 1 - py : py};
+            break;
+        }
+        case Bend::Arch: if (cx) q = {i == 1 ? hx : 1 - hx, y - side * hy}; break;
+        case Bend::Bulge: if (cx) q = {i == 1 ? hx : 1 - hx, y + side * hy * oy}; break;
+        case Bend::Wave: if (cx && cy) q.y -= 4 * v * ox; break;
+        case Bend::Flag: if (cx) q.y += 6 * v * ox; break;
+        case Bend::Fisheye: if (cx && cy) q = {x + 2 * v * ox, y + 2 * v * oy}; break;
+        case Bend::Inflate: if (cy) q.x += v / 3 * ox; if (cx) q.y += v / 3 * oy; break;
+        case Bend::Squeeze: if (cy) q.x -= v / 3 * ox; if (cx) q.y += v / 3 * oy; break;
+        case Bend::Twist: if (cx && cy) { if ((i == j) == (v < 0)) q.y += 3 * -std::abs(v) * oy; else q.x += 3 * -std::abs(v) * ox; } break;       // каждая точка идёт к соседней: по часовой или против
+        case Bend::Rise: q.y += i < 2 ? 2 * v : 0; break;            // правый край стоит
+        case Bend::None: break;
+        }
+        m.off[std::size_t(upright ? i * 4 + j : j * 4 + i)] = upright ? Spot{q.y - y, q.x - x} : Spot{q.x - x, q.y - y};
+    }
+    return m;
 }
 bool sameLines(const Mesh &a, const Mesh &b) { return a.us == b.us && a.vs == b.vs; }
 

@@ -371,7 +371,17 @@ static void cuePanel(const QDir &d) {
     only("back"); shot("AllText-фон", 431);
     only("place");
     type("Снизу", 200); type("Вбок", -40); type("Поворот", 12);
-    CHECK(look().offset == 200 && look().side == -40 && look().turn == 12 && !a.control<ComboBox>("Изгиб")->isEnabled());
+    CHECK(look().offset == 200 && look().side == -40 && look().turn == 12);
+    // Изгиб: форма, сила, по вертикали; сетка им заменяется
+    CHECK(!a.control<NumberField>("Сила") && a.control<ComboBox>("Изгиб")->items().size() == 11);
+    a.control<ComboBox>("Изгиб")->setCurrent(4); settle();
+    CHECK(look().bend == 4 && look().bendPower == 50 && title == "Изгиб" && a.control<ComboBox>("Изгиб")->currentText() == "Волна");
+    type("Сила", -35);
+    CHECK(look().bendPower == -35);
+    if (auto *b = a.control<CheckBox>("По вертикали")) { b->click(); settle(); CHECK(look().bendUpright && a.control<CheckBox>("По вертикали")->isChecked()); a.control<CheckBox>("По вертикали")->click(); settle(); CHECK(!look().bendUpright); } else CHECK(!"по вертикали");
+    shot("AllText-изгиб", 480);
+    a.control<ComboBox>("Изгиб")->setCurrent(0); settle();
+    CHECK(!look().bend && !a.control<NumberField>("Сила"));
     shot("AllText-место", 480);
     only("motion");
     CHECK(!a.control<NumberField>("Длится")->isEnabled());

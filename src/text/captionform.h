@@ -8,6 +8,10 @@
 
 namespace letters {
 
+// Во что согнута рамка этой надписи; изгиба нет — ровная
+core::Mesh bendOf(const Laid &l, const core::CueStyle &s);
+Bounds bentFrame(const Laid &l, const core::CueStyle &s);       // прямоугольник вокруг согнутой рамки
+
 class Form {
 public:
     Form(const Laid &l, const core::CueStyle &s);
@@ -33,7 +37,13 @@ private:
     double m_kx, m_ky, m_cx, m_cy, m_co, m_si, m_turn;
 };
 
-// Перспектива и сетка есть хоть на каком-то кадре
+// Изгиб — в ту же форму сеткой: на всех кадрах и в каждом ключе. Ложь — изгиба нет
+bool unbend(core::Project &p, const core::Id &cue, Fonts &fonts);
+// Сетки больше нет, и в ключах тоже. Ложь — и не было
+bool dropMesh(core::Project &p, core::Level level, const core::Picked &cues);
+// Выбрать изгиб; первый — с силой 50. Правда в replaced — была сетка, её больше нет
+bool chooseBend(core::Project &p, core::Level level, const core::Picked &cues, const core::KeyPlace &at, int shape, bool *replaced = nullptr);
+// Перспектива и сетка (или изгиб) есть хоть на каком-то кадре
 bool leansEver(const core::Project &p, const core::Id &cue);
 bool bentEver(const core::Project &p, const core::Id &cue);
 // Снова ровная: на всех кадрах и во всех ключах

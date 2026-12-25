@@ -1,11 +1,30 @@
 #include "captionform.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace letters {
 using namespace core;
 
-Form::Form(const Laid &l, const CueStyle &s) : m_frame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom}, m_mesh(s.mesh) {
+Mesh bendOf(const Laid &l, const CueStyle &s) {
+    const double w = l.frame.right - l.frame.left, h = l.frame.bottom - l.frame.top;
+    return s.bend && w >= 1 && h >= 1 ? bendMesh(Bend(std::clamp(s.bend, 0, kBends - 1)), s.bendPower, s.bendUpright, w / h) : Mesh();
+}
+Bounds bentFrame(const Laid &l, const CueStyle &s) {
+    const Mesh m = bendOf(l, s);
+    const Bounds &f = l.frame;
+    if (!m.bent()) return f;
+    Bounds r{1e300, 1e300, -1e300, -1e300};
+    constexpr int n = 32;                          // внутри лист бывает дальше края: у «Рыбьего глаза» и «Волны»
+    for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
+        const Spot q = m.at(double(i) / n, double(j) / n);
+        const double x = f.left + q.x * (f.right - f.left), y = f.top + q.y * (f.bottom - f.top);
+        r = {std::min(r.left, x), std::min(r.top, y), std::max(r.right, x), std::max(r.bottom, y)};
+    }
+    return r;
+}
+
+Form::Form(const Laid &l, const CueStyle &s) : m_frame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom}, m_mesh(s.bend ? bendOf(l, s) : Mesh(s.mesh)) {
     m_kx = std::max(.05, s.wide / 100);
     m_ky = std::max(.05, s.high / 100);
     m_cx = (m_frame.left + m_frame.right) / 2;
@@ -126,7 +145,9 @@ bool ever(const Project &p, const Id &cue, const char *name) {
     const auto c = p.get<Cue>(cue);
     if (!c) return false;
     const CueStyle s = styleOf(p, *c);
-    if (std::string_view(name) == "mesh" ? !s.mesh.isNull() : !s.corners.isNull()) return true;
+    const bool mesh = std::string_view(name) == "mesh";
+    if (mesh ? !s.mesh.isNull() || s.bend : !s.corners.isNull()) return true;
+    if (mesh) if (const core::Row *r = c->keys.find("bend")) for (const AnimKey &k : r->keys) if (!k.value.n.empty() && k.value.n[0] != 0) return true;
     return c->keys.find(name) != nullptr;
 }
 Mesh meshFrom(const Value &v) {
@@ -134,6 +155,7 @@ Mesh meshFrom(const Value &v) {
     for (const double x : v.n) a.push_back(x);
     return Mesh(Json(std::move(a)));
 }
+constexpr const char *kBend[]{"bend", "bendPower", "bendUpright"};
 // Записать сетку числами: у ровной без линий — нули
 Value valueOf(const Mesh &m) {
     CueStyle s;
@@ -168,9 +190,54 @@ bool straighten(Project &p, const Id &cue, bool mesh) {
     if (!(mesh ? bentEver(p, cue) : leansEver(p, cue))) return false;
     Cue n = *p.get<Cue>(cue);
     n.keys.set(mesh ? "mesh" : "corners", {});
+    if (mesh) for (const char *name : kBend) n.keys.set(name, {});
     p.put(n);
-    restyle(p, Level::Cue, {cue}, [&](CueStyle &s) { (mesh ? s.mesh : s.corners) = Json(); });
+    restyle(p, Level::Cue, {cue}, [&](CueStyle &s) { (mesh ? s.mesh : s.corners) = Json(); if (mesh) s.bend = 0; });
     return true;
+}
+bool unbend(Project &p, const Id &cue, Fonts &fonts) {
+    const auto c = p.get<Cue>(cue);
+    if (!c) return false;
+    const CueStyle own = styleOf(p, *c);
+    std::map<std::int64_t, AnimKey> at;            // кривая — от ключа силы: она одна меняется плавно
+    for (const char *name : {"bend", "bendUpright", "bendPower"}) if (const core::Row *r = c->keys.find(name)) for (const AnimKey &k : r->keys) at[k.at] = k;
+    const auto z = p.settings();
+    bool any = false;
+    const auto mesh = [&](const CueStyle &s) {
+        any = any || s.bend;
+        return s.bend ? bendOf(lay({c->text, wordsFrom(c->words, c->text.size())}, s, z->width, z->height, fonts), s) : Mesh();
+    };
+    const Mesh base = mesh(own);
+    core::Row row;
+    row.blend = cueBlend("mesh");
+    for (auto &[t, k] : at) { k.value = valueOf(mesh(withKeys(own, *c, c->start + t))); row.keys.push_back(k); }
+    if (!any) return false;
+    Cue n = *c;
+    for (const char *name : kBend) n.keys.set(name, {});
+    n.keys.set("mesh", std::move(row));
+    p.put(n);
+    restyle(p, Level::Cue, {cue}, [&](CueStyle &s) { s.bend = 0; s.mesh = base.json(); });
+    return true;
+}
+bool dropMesh(Project &p, Level level, const Picked &cues) {
+    bool had = false;
+    for (const Id &id : cues) if (const auto c = p.get<Cue>(id); c && c->keys.find("mesh")) {
+        const auto t = p.get<Track>(c->track);
+        if (!t || t->locked) continue;
+        Cue n = *c;
+        n.keys.set("mesh", {});
+        p.put(n);
+        had = true;
+    }
+    restyle(p, level, cues, [&](CueStyle &s) { had = had || !s.mesh.isNull(); s.mesh = Json(); });
+    return had;
+}
+bool chooseBend(Project &p, Level level, const Picked &cues, const KeyPlace &at, int shape, bool *replaced) {
+    const Project was = p;
+    const bool had = shape && dropMesh(p, level, cues);
+    restyleAt(p, level, cues, at, [&](CueStyle &s) { if (shape && !s.bend) s.bendPower = 50; s.bend = shape; });
+    if (replaced) *replaced = had;
+    return !same(was, p);
 }
 bool splitMesh(Project &p, const Id &cue, std::int64_t time, double u, double v) { return rebuild(p, cue, time, [=](Mesh &m) { return m.split(u, v); }); }
 bool dropLine(Project &p, const Id &cue, std::int64_t time, int pin) { return rebuild(p, cue, time, [=](Mesh &m) { return m.drop(pin); }); }

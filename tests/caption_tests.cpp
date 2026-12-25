@@ -1,5 +1,6 @@
 // Надпись на кадре: сверка по точкам с эталонами старой программы. caption_tests <папка> — сохранить пары «старая / новая / разница».
 #include "caption.h"
+#include "captionform.h"
 #include "engine.h"
 #include "sheet.h"
 #include "files.h"
@@ -149,8 +150,10 @@ int main(int argc, char **argv) {
     CHECK(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
     const std::string shots = argc > 1 ? argv[1] : "";
     if (!shots.empty()) CreateDirectoryW(fromUtf8(shots).c_str(), nullptr);
+    // --warp — рисует процессор, как в облаке: видеокарта свободна
+    bool soft = argc > 2 && !std::strcmp(argv[2], "--warp");
     Card c;
-    for (const D3D_DRIVER_TYPE k : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) if (!c.device) D3D11CreateDevice(nullptr, k, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &c.device, nullptr, &c.context);
+    for (const D3D_DRIVER_TYPE k : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) if (!c.device && !(soft && k == D3D_DRIVER_TYPE_HARDWARE)) D3D11CreateDevice(nullptr, k, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &c.device, nullptr, &c.context), soft = k == D3D_DRIVER_TYPE_WARP;
     c.composer = std::make_unique<engine::Composer>(c.device.Get(), c.context.Get());
     const auto fonts = letters::systemFonts();
     c.captions = std::make_unique<engine::Captions>(c.device.Get(), c.context.Get(), fonts);
@@ -199,7 +202,9 @@ int main(int argc, char **argv) {
         ++seen;
         std::printf("  %-26s средняя %.2f, заметно других %.2f %%, худшая %d\n", name.c_str(), f.mean, f.share * 100, f.worst);
         // Эмодзи — другой ширины и из новой Windows; у остальных отличия — точность обводки: старая считала её приближённо
-        if (!name.starts_with("emodzi")) CHECKF((f.mean < 2.5 || name.find("wipe") != name.npos) && f.share < (anim ? .03 : .021), "%s: не похоже на эталон", name.c_str());
+        // Наклонное процессор берёт мягче, чем видеокарта: резкость листа сверяется на ней
+        const bool leaf = soft && (name == "perspektiva" || name == "setka");
+        if (!name.starts_with("emodzi")) CHECKF((f.mean < (leaf ? 4.5 : 2.5) || name.find("wipe") != name.npos) && f.share < (leaf ? .055 : anim ? .03 : .021), "%s: не похоже на эталон", name.c_str());
     }
     CHECK(seen > 120 && c.captions->error() == S_OK && c.composer->error() == S_OK);
     // Готовое берётся из запаса; прозрачность — одним слоем
@@ -318,6 +323,78 @@ int main(int argc, char **argv) {
         x.mesh = {};
         x.wear = 45;
         look("всё_потёртость", x, three);
+        // Изгиб: все формы, плашка, маркер, подчёркивание, эмодзи
+        {
+            RichText r{"Изгиб 😀 как в\nPhotoshop", {}};
+            CueStyle y;
+            y.size = 90;
+            y.edge = CueStyle::Center;
+            y.offset = 0;
+            y.outline = {true, 6, "#401000", {}};
+            y.color = "#ffb020";
+            y.box = true;
+            y.boxColor = "#2050a0";
+            y.boxOpacity = 60;
+            y.boxRadius = 30;
+            const char *names[]{"", "дуга", "арка", "выпуклость", "волна", "флаг", "рыбий_глаз", "надувание", "сжатие", "скручивание", "подъём"};
+            for (int i = 1; i < kBends; ++i) for (const bool up : {false, true}) {
+                y.bend = i;
+                y.bendPower = up ? -30 : 40;
+                y.bendUpright = up;
+                Shot z = look((std::string("изгиб_") + names[i] + (up ? "_верт" : "")).c_str(), y, r);
+                CHECKF(area(z) > 20000, "%s: пусто", names[i]);
+                // Всё нарисованное — внутри согнутой рамки с полем плашки
+                const auto l = letters::lay(r, y, z.w, z.h, *fonts);
+                letters::Bounds in = letters::bentFrame(l, y);
+                CHECKF(l.emojis.size() == 1 && in.right > in.left, "%s: рамка", names[i]);
+                double left = 1e9, right = -1e9;
+                for (int yy = 0; yy < z.h; yy += 2) for (int xx = 0; xx < z.w; ++xx) if (z.at(xx, yy)[3] > .02f) { left = std::min(left, double(xx)); right = std::max(right, double(xx)); }
+                CHECKF(left > std::max(0., in.left - 90) - 1 && right < std::min(double(z.w), in.right + 90) + 1, "%s: %.0f…%.0f при рамке %.0f…%.0f", names[i], left, right, in.left, in.right);
+            }
+            // Как сетка той же формы, только края точнее; сила 0 — ровная до точки
+            CueStyle plain;
+            plain.size = 120;
+            plain.edge = CueStyle::Center;
+            plain.offset = 0;
+            plain.shadow = plain.outline.on = false;
+            Shot flat = drawn(c, big, plain);
+            plain.bend = 4;
+            plain.bendPower = 0;
+            Shot zero = drawn(c, big, plain);
+            CHECK(diff(flat, zero) == 0);
+            for (int i = 1; i < kBends; ++i) {
+                plain.bend = i;
+                plain.bendPower = 45;
+                plain.mesh = {};
+                Shot bow = drawn(c, big, plain);
+                CueStyle g = plain;
+                g.bend = 0;
+                g.mesh = letters::bendOf(letters::lay(big, plain, bow.w, bow.h, *fonts), plain).json();
+                Shot sheet = drawn(c, big, g);
+                const double a1 = area(bow), a2 = area(sheet);
+                double off_ = 0;
+                for (std::size_t q_ = 3; q_ < bow.dots.size(); q_ += 4) off_ += std::abs(bow.dots[q_] - sheet.dots[q_]);
+                CHECKF(std::abs(a1 - a2) < a1 * .02 && off_ < a1 * .06, "%s: площадь %.0f и %.0f, разница %.0f", names[i], a1, a2, off_);
+            }
+            // Вместе со всеми эффектами, перспективой и шторкой
+            y.bend = int(Bend::Arc);
+            y.bendPower = 40;
+            y.bendUpright = false;
+            y.innerGlow = y.innerShadow = y.bevel = y.volume = y.glow = true;
+            y.volumeDepth = 14;
+            y.wear = 0;
+            look("изгиб_все_эффекты", y, r);
+            y.corners = Json::Array{Json(-60.), Json(-40.), Json(80.), Json(50.), Json(120.), Json(60.), Json(-100.), Json(20.)};
+            look("изгиб_перспектива", y, r);
+            y.corners = {};
+            y.innerGlow = y.innerShadow = y.bevel = y.volume = y.glow = false;
+            Motion one;
+            one.open = .5;
+            one.from = Enter::WipeMiddle;
+            Shot half = drawn(c, r, y, 1920, 1080, 1, one), whole = drawn(c, r, y);
+            CHECKF(area(half) > area(whole) * .3 && area(half) < area(whole) * .7, "шторка: %.0f из %.0f", area(half), area(whole));
+            CHECK(c.captions->error() == S_OK);
+        }
         // Лист почти ровный — картинка почти та же: резкость не теряется
         x = {};
         Shot straight = drawn(c, t, x);

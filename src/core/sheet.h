@@ -40,6 +40,7 @@ public:
     Spot flat(int index) const;                    // ровное место точки, доли рамки
     Spot point(int index) const { const Spot f = flat(index); return {f.x + off[std::size_t(index)].x, f.y + off[std::size_t(index)].y}; }
     Spot at(double u, double v) const;             // куда уходит место листа; за краем лист не гнётся, а продолжается ровно
+    Spot beyond(double u, double v) const;         // то же, но за краем лист уходит по касательной: контуры без излома
     bool inverse(const Spot &to, double &u, double &v) const;                  // какое место листа здесь; ложь — мимо листа
     void pull(double u, double v, const Spot &by); // потянуть лист за это место
     std::vector<int> moved(int index) const;       // узел тянет и свои ручки
@@ -48,5 +49,10 @@ public:
     bool drop(int index);                          // убрать эту линию
 };
 bool sameLines(const Mesh &a, const Mesh &b);
+
+// Изгиб — та же сетка из одного куска: формы сняты с Photoshop и совпадают с ним. ratio — ширина рамки к высоте
+enum class Bend { None, Arc, Arch, Bulge, Wave, Flag, Fisheye, Inflate, Squeeze, Twist, Rise };
+constexpr int kBends = 11;
+Mesh bendMesh(Bend shape, double power, bool upright, double ratio);       // power — −100…100
 
 }  // namespace core

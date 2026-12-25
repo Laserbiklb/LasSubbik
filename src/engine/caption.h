@@ -5,6 +5,7 @@
 #include "lay.h"
 #include <d2d1_1.h>
 #include <dwrite_3.h>
+#include <functional>
 #include <list>
 #include <optional>
 
@@ -37,7 +38,8 @@ private:
     struct Turn;                                   // место в надписи → точка холста
     struct Moved;                                  // буквы анимации: что видно и куда сдвинуто
     bool plate(Plate &p, int w, int h, DXGI_FORMAT f, bool mips = false);
-    void segments(const letters::Contours &c, double k, double fine, std::vector<Segment> &to) const;
+    using Bow = std::function<letters::Point(double, double)>;     // точка кадра → она же на изгибе
+    void segments(const letters::Contours &c, double k, double fine, std::vector<Segment> &to, const Bow &bow = {}) const;
     bool load(const std::vector<Segment> &s);
     void begin(const Plate &to, ID3D11VertexShader *vs, ID3D11PixelShader *ps, ID3D11BlendState *blend, const Look &l, const D3D11_VIEWPORT *view = nullptr);
     void contour(const Plate &to, bool distance, const Look &l, UINT first, UINT count, double less = 1);
@@ -46,8 +48,11 @@ private:
     bool melt(Plate &to, UINT count, const letters::Bounds &ink, double k, double sigma, double rise, Look &l, int slot);
     bool sheet(Ready &r, const std::vector<Node> &nodes, int across, int down, const Look &l, const D3D11_RECT &clip, int beyond);
     bool emojis(const letters::Laid &l, const Moved &moved, const Look &look, const Plate &to, UINT rgb, float alpha, double k);
+    bool leaf(const Plate &to, const Plate &from, const std::vector<Node> &nodes, int across, int down, const Look &l, ID3D11SamplerState *how);       // узлы — уже в местах картинки
     bool haze(const Plate &layer, double sigma);
     bool make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &s, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &seen, double k);
+    // Прямоугольник со скруглением, линиями: на изгибе гнётся и он
+    static letters::Contours pill(const letters::Bounds &b, double rx, double ry);
     bool ok(HRESULT hr) { if (FAILED(hr) && SUCCEEDED(m_error)) m_error = hr; return SUCCEEDED(hr); }
 
     Com<ID3D11Device> m_device;
@@ -61,7 +66,7 @@ private:
     Com<ID3D11Buffer> m_args, m_pieces, m_nodes;
     Com<ID3D11ShaderResourceView> m_piecesView, m_nodesView;
     UINT m_room = 0, m_nodeRoom = 0;               // сколько отрезков и узлов помещается
-    Plate m_cover, m_group, m_near, m_far, m_softs[2], m_smallCover, m_smallNear, m_colored, m_hazes[2], m_melts[2], m_glowed, m_shaded, m_height, m_flat, m_back;
+    Plate m_cover, m_group, m_near, m_far, m_softs[2], m_smallCover, m_smallNear, m_colored, m_hazes[2], m_melts[2], m_glowed, m_shaded, m_height, m_flat, m_back, m_leaf;
     std::optional<D3D11_RECT> m_part;              // рисовать только здесь: у каждого цвета букв своё место
     Com<ID2D1DeviceContext> m_d2d;
     Com<IDWriteFactory> m_write;

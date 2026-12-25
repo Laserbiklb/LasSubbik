@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 
 using namespace core;
 
@@ -62,11 +64,39 @@ static void bending() {
     for (const char *bad : {"[-1,0,1]", "[-1,2,1,0,0.5]", "[-1,9,1,0,1]", "[-1,2,1,0,0.9,0.5,0,1]", "{}", "[]"}) { CHECK(Json::parse(bad, j)); const Mesh a(j); CHECK(!a.bent() && a.off.size() == 16); }
 }
 
+// Изгиб — как в Photoshop: 240 его снимков, по восемь точек. Строка: форма, сила, по вертикали, ширина, высота, потом u, v, x, y
+static void shapes() {
+    std::ifstream f(LAS_ETALON "/izgib.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(f), {}};
+    Json all;
+    CHECK(Json::parse(text, all) && all.array().size() == 240);
+    double worst = 0, sum = 0;
+    int n = 0;
+    for (const Json &one : all.array()) {
+        const auto at = [&](std::size_t i) { return one.array()[i].toDouble(); };
+        const Mesh m = bendMesh(Bend(int(at(0))), at(1), at(2) > 0, at(3) / at(4));
+        double far_ = 0;
+        for (std::size_t i = 5; i + 3 < one.array().size(); i += 4) { const Spot q = m.at(at(i), at(i + 1)); const double d = std::hypot((q.x - at(i + 2)) * at(3), (q.y - at(i + 3)) * at(4)); far_ = std::max(far_, d); sum += d; ++n; }
+        worst = std::max(worst, far_);
+        ++total;
+        if (far_ > 1.5) { ++failed; std::printf("[НЕТ] форма %g, сила %g, по вертикали %g, %g x %g: мимо на %.2f точки\n", at(0), at(1), at(2), at(3), at(4), far_); }
+    }
+    std::printf("  изгиб против Photoshop: в среднем %.2f точки, самое большее %.2f\n", n ? sum / n : 0, worst);
+    CHECK(!bendMesh(Bend::None, 50, false, 3).bent() && !bendMesh(Bend::Arc, 0, false, 3).bent() && !bendMesh(Bend::Arc, 50, false, 0).bent());
+    // Слабый изгиб — почти ровно, без скачка; за краем лист идёт без излома
+    for (int i = 1; i < kBends; ++i) for (const double v : {-.01, .01}) for (const bool up : {false, true}) { const Mesh m = bendMesh(Bend(i), v, up, 4); for (const auto &[x, y] : {std::pair(.2, .3), {.9, .8}}) CHECK(close_(m.at(x, y), x, y, 2e-3)); }
+    for (int i = 1; i < kBends; ++i) {
+        const Mesh m = bendMesh(Bend(i), 60, false, 4);
+        const Spot a = m.beyond(.999, .4), b = m.beyond(1, .4), c = m.beyond(1.001, .4);
+        CHECK(close_(m.beyond(.3, .6), m.at(.3, .6).x, m.at(.3, .6).y) && close_({c.x - b.x, c.y - b.y}, b.x - a.x, b.y - a.y, 3e-5));
+    }
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    leaning(); bending();
+    leaning(); bending(); shapes();
     std::printf("Форма надписи: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

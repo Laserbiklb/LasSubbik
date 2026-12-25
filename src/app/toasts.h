@@ -47,6 +47,7 @@ class HintBar : public QWidget {
 public:
     HintBar(Messages &messages, QWidget *parent);
     void setHint(const QString &s);                   // постоянная подсказка вкладки
+    void unflash() { m_timer.stop(); m_label->setText(m_hint); }     // начался режим: его подсказка важнее
     void flash(const QString &s, int ms = 4000);      // «Скопировано клипов: 3»
     QString shown() const { return m_label->text(); }
     QWidget *bell() const { return m_bell; }

@@ -50,8 +50,12 @@ CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y,
     return {along >= 0 && along <= n && off <= reach ? CaptionHit::Body : CaptionHit::None, -1};
 }
 
-CaptionDrag::CaptionDrag(const Project &p, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record)
-    : m_base(p), m_hit(hit), m_shift(shift), m_x(x), m_y(y), m_at{time, record && (hit.what != CaptionHit::Side || shift), hit.what == CaptionHit::Side && !shift}, m_fonts(std::move(fonts)), m_w(p.settings()->width), m_h(p.settings()->height), m_now(p) {
+namespace {
+Project straightened(Project p, const Id &cue, const CaptionHit &hit, Fonts &fonts) { if (hit.what == CaptionHit::Pin || hit.what == CaptionHit::Leaf) unbend(p, cue, fonts); return p; }
+}  // namespace
+CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record)
+    : m_base(straightened(from, cue, hit, *fonts)), m_hit(hit), m_shift(shift), m_x(x), m_y(y), m_at{time, record && (hit.what != CaptionHit::Side || shift), hit.what == CaptionHit::Side && !shift}, m_fonts(std::move(fonts)), m_w(from.settings()->width), m_h(from.settings()->height), m_now(from) {
+    const Project &p = m_base;
     const auto all = shownAt(p, cuesAt(p, time), time, *m_fonts);
     int mine = 0;
     for (const Shown &s : all) mine += picked.contains(s.cue->id) || s.cue->id == cue;
@@ -175,7 +179,6 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
         if (m_hit.what == CaptionHit::Leaf) m.pull(m_hit.u, m_hit.v, by);
         else if (m_hit.corner < int(m.off.size())) for (const int i : m.moved(m_hit.corner)) { m.off[std::size_t(i)].x += by.x; m.off[std::size_t(i)].y += by.y; }
         s.mesh = m.json();
-        s.bend = 0;                                // изгиб и сетка вместе не бывают
         break;
     }
     default: break;

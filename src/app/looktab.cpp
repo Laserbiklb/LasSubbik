@@ -218,7 +218,7 @@ void LookTab::timeMoved() {
 
 void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), f); }, merge); }
 // Готовый вид ключей не ставит, а движение, что уже есть, остаётся
-void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
+void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { if (s.bend) letters::dropMesh(p, m_level, m_picked); core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
 void LookTab::setLevel(core::Level l) { if (l == m_level) return; m_level = l; m_shape = shape(); buildRight(); }
 
 std::shared_ptr<const core::Person> LookTab::person(bool *all) const {

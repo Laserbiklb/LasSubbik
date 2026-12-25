@@ -106,6 +106,7 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
     }
     showGrips(m_workspace->project());
     showHint();
+    m_hint->unflash();
 }
 void MainWindow::placeFormBar() {
     if (m_forming == Forming::None || !m_formBar) return;
@@ -303,7 +304,7 @@ bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
         const auto s = m_workspace->project().settings();
         double u = 0, v = 0;
         const bool on = form && form->at((px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h, u, v);
-        changeForm([&, cue = id](core::Project &p) { return on && letters::splitMesh(p, cue, m_player->place(), u, v); }, "step.form.mesh", "form.line.no");
+        changeForm([&, cue = id](core::Project &p) { if (on) letters::unbend(p, cue, *letters::systemFonts()); return on && letters::splitMesh(p, cue, m_player->place(), u, v); }, "step.form.mesh", "form.line.no");
         return true;
     }
     if (hit.what == H::Corner && (k & Qt::ControlModifier)) hit.what = H::Lean;         // угол перспективы без особого режима
@@ -413,6 +414,7 @@ void MainWindow::copyLook(const core::Id &id) {
 void MainWindow::pasteLook() {
     if (!m_lookCopied || m_voice->refuse()) return;
     core::Project p = m_workspace->project();
+    if (m_lookCopied->bend) letters::dropMesh(p, core::Level::Cue, m_timeline->picked());       // изгиб и сетка вместе не бывают
     if (core::restyleAt(p, core::Level::Cue, m_timeline->picked(), {m_player->place(), false, true}, [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); })) m_workspace->edit(std::move(p), tx("cue.look.paste"));
 }
 
