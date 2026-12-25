@@ -156,7 +156,7 @@ void MainWindow::checkCard() {
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> c;
         if (card && player::quietDevice(*card, d, c)) *can = render::canOf(d.Get());
     }, [this, can] {
-        m_renderCan = *can;
+        m_renderCan = renderCard ? renderCard() : *can;
         m_renderKnown = true;
         core::note("render.can", {{"maker", int(can->maker)}, {"h264", int(can->h264.on)}, {"h265", int(can->h265.on)}, {"av1", int(can->av1.on)}});
         if (m_renderWindow) m_renderWindow->setCan(m_renderCan);

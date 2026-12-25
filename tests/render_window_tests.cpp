@@ -66,7 +66,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(z->nameField()->text() == "ролик_ru" && QDir::fromNativeSeparators(z->folderField()->text()) == QDir(dir).path());
     CHECK(z->nameField()->hasFocus() && z->nameField()->selectedText() == "ролик_ru");
     CHECK(z->partCheck()->isHidden() && z->length() == "0:02" && z->size().startsWith("около ") && z->time().contains("первая прикидка"));
-    CHECK(z->boxBox()->isHidden() && z->moreButton()->text() == "Ещё" && (z->extra().isEmpty() || z->setup().cpu));     // без видеокарты там «процессор»
+    CHECK(z->boxBox()->isHidden() && z->moreButton()->text() == "Ещё" && z->extra().isEmpty());
 
     // Видеокарта как у Дмитрия: снимки — на листы макета
     RenderCan card;
@@ -701,6 +701,7 @@ int renderPart(int argc, char **argv) {
         s.set("serviceFolder", temp.path() + "/кэш");
         s.set("modelsFolder", temp.path() + "/модели");
         MainWindow w(engine, s, temp.path() + "/set-data");
+        w.renderCard = [] { core::RenderCan c; c.maker = core::RenderMaker::Nvenc; c.h264 = {true, false, 4096}; c.h265 = {true, true, 8192}; return c; };     // в облаке видеокарты нет
         w.open();
         w.resize(1366, 768);
         QTest::qWait(150);

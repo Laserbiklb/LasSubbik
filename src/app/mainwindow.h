@@ -136,6 +136,7 @@ public:
     Button *renderButton() const { return m_render; }
     OffWindow *offWindow() const { return m_offWindow; }
     BeforeWindow *beforeWindow() const { return m_before; }
+    std::function<core::RenderCan()> renderCard;           // автотест: видеокарта одна и та же на любом компьютере
     // Нужно ли что-то скачать для этого рендера: предлагает и потом зовёт run. Ложь — всё есть
     std::function<bool(const RenderOrder &o, const Library::Wanted &w)> renderFetch;
     const Taskbar &taskbar() const { return m_taskbar; }
