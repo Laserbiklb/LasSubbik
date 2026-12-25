@@ -20,6 +20,7 @@ public:
     void setSize(int percent);                                 // 100 — как у строки
     void setColor(const QString &color);                       // пусто — как у строки
     void setBack(const QString &color);                        // пусто — без маркера
+    void setFace(const QString &face);                         // пусто — как у строки
     void plain();                                              // убрать оформление у выделенного, без выделения — у всей реплики
     core::WordLook look() const;                               // под курсором
     int wantedHeight() const;                                  // от одной до пяти строк
@@ -49,6 +50,8 @@ public:
     std::function<QList<MenuItem>()> who;
     // Окно цвета: set зовётся на каждую перемену
     std::function<void(QWidget *at, const QString &now, std::function<void(const QString &)> set)> pickColor;
+    std::function<void(CueField *)> pickFont;                  // окно «Шрифты» для выделенных слов
+    Button *fontButton() const { return m_font; }
     ColorButton *colorButton() const { return m_color; }
     core::RichText text() const { return m_field->rich(); }
     int wantedHeight() const;

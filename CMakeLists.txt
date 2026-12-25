@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -193,6 +193,10 @@ add_executable(fontshelf_tests tests/fontshelf_tests.cpp)
 target_link_libraries(fontshelf_tests PRIVATE las_core)
 las_options(fontshelf_tests)
 add_test(NAME fontshelf COMMAND fontshelf_tests)
+add_executable(fontlater_tests tests/fontlater_tests.cpp)
+target_link_libraries(fontlater_tests PRIVATE las_core)
+las_options(fontlater_tests)
+add_test(NAME fontlater COMMAND fontlater_tests)
 # Составной клип: свернуть, распаковать, виды проекта
 add_executable(compound_tests tests/compound_tests.cpp)
 target_link_libraries(compound_tests PRIVATE las_core)
@@ -512,7 +516,7 @@ qt_add_library(las_app STATIC
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
     src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
-    src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp
+    src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
     src/app/comptabs.cpp src/app/comptabs.h
@@ -543,7 +547,7 @@ add_custom_command(OUTPUT "${LAS_QM}"
     COMMAND Qt6::lrelease -silent "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" -qm "${LAS_QM}"
     DEPENDS "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" VERBATIM)
 qt_add_resources(las_app las_i18n PREFIX /i18n BASE "${CMAKE_BINARY_DIR}/i18n" FILES "${LAS_QM}")
-file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/*)
+file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/* res/catalog/*)
 qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew.md res/licenses/list.txt)
 
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)

@@ -45,6 +45,7 @@ struct TaskSpec {
     TaskText text;
     bool window = true;                       // есть своё окно хода
     bool project = true;                      // закрытие проекта её прерывает; иначе — только закрытие программы
+    bool ask = true;                          // спрашивать о ней, закрывая проект и программу
     std::function<void(TaskControl &)> work;  // в своём потоке
     std::function<void(bool stopped)> done;   // в потоке окна
 };
@@ -107,7 +108,7 @@ private:
     void launch(int id);
     void over(int id);
     void tick();
-    bool stops(const Run &r, Leaving l) const { return l == Leaving::Quit || r.spec.project; }
+    bool stops(const Run &r, Leaving l) const { return r.spec.ask && (l == Leaving::Quit || r.spec.project); }
     static qint64 now();
     QWidget *m_window;
     Settings &m_settings;

@@ -61,6 +61,13 @@ private:
 // Семейство для списка. ours — из папки LasSubbik 2, files — его файлы в ней
 struct Family { std::string name; int faces = 0; bool russian = false, ours = false; std::vector<std::string> files; };
 
+// Одно начертание, как его зовут
+struct FaceName {
+    std::string family, style;
+    int weight = 400, stretch = 5, slant = 0;
+    bool alike(const FaceName &o) const;           // то же самое: семейство без учёта регистра и толщина
+};
+
 // Где искать шрифты. У каждой системы — свои; из любого потока
 class Fonts {
 public:
@@ -70,6 +77,9 @@ public:
     std::shared_ptr<const Face> emoji();
     bool known(const std::string &family);         // шрифт есть на компьютере
     virtual std::vector<Family> families() { return {}; }                  // по алфавиту; долго: читает файлы, звать в стороне
+    virtual std::vector<FaceName> faces(const std::string &) { return {}; }            // что в файле; пусто — не шрифт
+    struct Twin { std::string path; bool ours = false; };
+    virtual std::vector<Twin> twins(const FaceName &) { return {}; }       // такие же начертания в папке и в Windows
     // Папка шрифтов LasSubbik 2: они главнее установленных. Прочитать шрифты заново — звать после любой перемены
     void refresh(const std::string &folder);
     void refresh() { std::string f; { std::lock_guard g(m_lock); f = m_folder; } refresh(f); }

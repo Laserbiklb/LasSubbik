@@ -1,9 +1,11 @@
 #include "fontshop.h"
+#include "dialog.h"
 #include "files.h"
 #include "json.h"
 #include "report.h"
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -85,6 +87,7 @@ FontShop::FontShop(Settings &settings, QObject *parent) : QObject(parent), m_set
     }
     m_shelf.russian = o[u"russian"].toBool(false);
     m_shelf.video = o[u"video"].toBool(true);
+    if (QFile f(QStringLiteral(":/catalog/fonts.json")); f.open(QIODevice::ReadOnly)) readCatalog(f.readAll());
     m_calm.setSingleShot(true);
     m_calm.setInterval(700);                                   // копируют сразу несколько — прочитать один раз
     connect(&m_calm, &QTimer::timeout, this, [this] { look(); });
@@ -117,7 +120,7 @@ bool FontShop::here(const QString &name) {
     report::background(this, [name, there] { if (const auto all = letters::systemFonts()) *there = all->known(name.toStdString()); }, [this, name, there] { m_other.insert(name, *there); if (!*there) emit changed(); });
     return true;
 }
-QStringList FontShop::names() const { QStringList r; for (const auto &f : m_fonts) if (f.here) r << QString::fromStdString(f.name); return r; }
+QStringList FontShop::names() const { QStringList r; for (const auto &f : m_fonts) if (f.here) r << QString::fromStdString(f.name); std::sort(r.begin(), r.end(), [](const QString &a, const QString &b) { return core::fontBefore(a.toStdString(), b.toStdString()); }); return r; }
 QStringList FontShop::recent(int most) const {
     QStringList r;
     for (const auto &n : m_shelf.recent) if (const auto *f = find(QString::fromStdString(n)); f && f->here && r.size() < most) r << QString::fromStdString(f->name);
@@ -167,6 +170,7 @@ void FontShop::look(bool always) {
         m_mark = r->mark;
         if (r->fresh) {
             if (!m_known) m_seen = r->seen;
+            m_files.clear();
             const bool first = !m_known && !r->known;          // самый первый просмотр: новых нет
             m_known = true;
             const std::int64_t now = core::nowMs();
@@ -175,11 +179,17 @@ void FontShop::look(bool always) {
             m_other.clear();
             for (const letters::Family &f : r->list) {
                 const auto at = m_seen.find(f.name);
-                const std::int64_t added = first ? 0 : at == m_seen.end() ? now : at->second;
+                const bool fresh = m_fresh.erase(f.name) > 0;
+                const std::int64_t added = fresh ? now : first ? 0 : at == m_seen.end() ? now : at->second;
+                if (!f.files.empty()) { QStringList l; for (const auto &x : f.files) l << QString::fromStdString(x); m_files.insert(QString::fromStdString(f.name).toLower(), l); }
                 seen[f.name] = added;
                 m_fonts.push_back({f.name, f.faces, f.russian, true, -1, 0, now - added < kNew ? added : 0});
             }
             std::stable_sort(m_fonts.begin(), m_fonts.end(), [](const auto &a, const auto &b) { return core::fontBefore(a.name, b.name); });
+            merge();
+            // Пока читали, положили ещё файл — о нём скажет следующее чтение
+            const bool stale = m_again || m_force;
+            if (!stale) m_loading -= std::exchange(m_arrived, {});
             if (seen != m_seen || !r->known) {
                 core::Json::Object o;
                 for (const auto &[n, t] : seen) o.push_back({n, t});
@@ -189,6 +199,7 @@ void FontShop::look(bool always) {
             m_seen = std::move(seen);
             m_ready = true;
             emit changed();
+            if (!stale && !m_added.isEmpty()) emit added(std::exchange(m_added, {}));
         }
         watch();
         if (onRead) onRead();

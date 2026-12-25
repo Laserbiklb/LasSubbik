@@ -83,6 +83,7 @@ Level levelOf(const Project &p, const Cue &c);     // откуда она это
 // Ложь — ничего не изменилось
 using Restyle = std::function<void(CueStyle &)>;
 bool restyle(Project &p, Level level, const Picked &cues, const Restyle &f);
+bool restylePeople(Project &p, const std::set<Id> &who, const Restyle &f);      // вид самих персонажей
 // «Вернуть вид персонажа» или «Вернуть общий вид»
 bool canReturn(const Project &p, Level level, const Picked &cues);
 bool giveBack(Project &p, Level level, const Picked &cues);

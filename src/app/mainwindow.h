@@ -35,10 +35,13 @@
 #include "voiceover.h"
 #include "workspace.h"
 #include <QBasicTimer>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <array>
 #include "still.h"
+#include "fontlater.h"
 #include "fontwindow.h"
+#include "cueeditor.h"
 
 enum class Panel { Left, Right, Preview, Timeline };
 enum class Forming { None, Corners, Mesh };         // тянут углы надписи или её сетку
@@ -277,6 +280,8 @@ private:
     void makeLook();
     void makeFonts();
     void openFonts(LookTab *tab);             // окно «Шрифты» для этой панели
+    void openWordFonts(CueField *field);      // для выделенных слов: без примерки
+    void showFonts(FontWindow *w);
     bool m_cuesLive = false;                  // на видео — ещё не записанный текст
     // Субтитры внутри добавленных видео: спросить, достать, вставить от начала клипа
     void offerInside(const std::vector<subsin::Source> &videos, const core::Added &a);
@@ -470,6 +475,14 @@ private:
     QPointer<FontWindow> m_fontWindow;
     std::unique_ptr<player::Still> m_shots;                    // кадры для карточки шрифта
     std::uint64_t m_shotsOf = 0;
+    // Шрифт качается, а нажали «Применить»: ляжет на те же надписи или слова сам
+    struct Later { core::FontLater what; core::Id at; QPointer<FontWindow> window; };
+    struct LaterWords { QString font; QPointer<CueField> field; QString text; int from = 0, to = 0; QPointer<FontWindow> window; };
+    std::vector<Later> m_later;
+    std::vector<LaterWords> m_laterWords;
+    QTimer m_laterTimer;
+    void keepFonts();                          // проект изменился: кому шрифт сменили, тот больше не ждёт
+    void giveFonts();                          // что докачалось и ждёт — применить, когда ничего не открыто и не тянут
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<TransferWindow> m_transfer;
     bool m_editing = true, m_quit = false;

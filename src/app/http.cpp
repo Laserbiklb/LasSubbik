@@ -8,8 +8,8 @@
 #include <netlistmgr.h>
 #include <winhttp.h>
 
-WinHttp::WinHttp() : m_session(WinHttpOpen(L"LasSubbik2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)) {
-    if (m_session) WinHttpSetTimeouts(m_session, 10000, 10000, 30000, 30000);
+WinHttp::WinHttp(int answerMs) : m_session(WinHttpOpen(L"LasSubbik2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)) {
+    if (m_session) WinHttpSetTimeouts(m_session, std::min(10000, answerMs), std::min(10000, answerMs), answerMs, answerMs);
 }
 WinHttp::~WinHttp() { if (m_session) WinHttpCloseHandle(m_session); }
 

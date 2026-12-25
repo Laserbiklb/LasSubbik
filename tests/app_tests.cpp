@@ -8,6 +8,10 @@
 #include "soundtab.h"
 #include "tracks.h"
 #include "fontwindow.h"
+#include "fontnet.h"
+#include "tasks.h"
+#include <atomic>
+#include <thread>
 #include "fxwindow.h"
 #include <QApplication>
 #include <QDir>
@@ -343,7 +347,7 @@ static void fontsWindow(const QDir &d) {
     w->resize(940 + 2 * Dialog::kMargin, 580 + 2 * Dialog::kMargin);
     const auto drawn = [&] { return until([&] { w->grab(); return w->drawn(); }); };
     const auto shot = [&](const QString &name) { CHECK(drawn()); w->grab(); CHECK(w->grab(w->body()).save(d.filePath(name + ".png"))); };
-    CHECK(w->body().size() == QSize(940, 580) && w->current() == "Arial" && w->picked() == QStringList{"Arial"} && w->find()->hasFocus() && pictures == 1);
+    CHECK(w->body().size() == QSize(940, 580) && w->current() == "Arial" && w->picked() == QStringList{"Arial"} && w->focusWidget() == w->find() && pictures == 1);
     CHECK(w->shown().mid(0, 5) == QStringList{"#Избранные 4", "Arial", "Georgia", "Impact", "Verdana"} && w->shown()[5].startsWith("#Все шрифты "));
     CHECK(w->rowRect(1).topLeft() - w->body().topLeft() == QPoint(200, 86 + 28) && w->rowRect(1).size() == QSize(474, 42));
     CHECK(w->sectionRect(core::kCatalogFonts).topLeft() - w->body().topLeft() == QPoint(12, 86 + 92) && w->sectionRect(core::kOwnFonts).top() - w->body().top() == 86 + 60 + 32 + 120 + 32);
@@ -464,6 +468,126 @@ static void fontsWindow(const QDir &d) {
     CHECK(w->rows().isEmpty() && w->emptyText().isEmpty() && w->video()->isHidden());
     w->close();
     CHECK(fontSize(1) == "1 КБ" && fontSize(219136) == "214 КБ" && fontSize(1048576) == "1,0 МБ" && fontSize(2411725) == "2,3 МБ");
+    qApp->removeEventFilter(&hide);
+}
+
+// Каталог и свои файлы
+static void fontsLoad(const QDir &d) {
+    struct Hide : QObject {
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    QTemporaryDir dir;
+    QDir(dir.path()).mkpath("models/Fonts");
+    QDir(dir.path()).mkpath("свои");
+    const QString folder = dir.path() + "/models/Fonts/";
+    const auto until = [](const std::function<bool()> &ok, int ms = 15000) { QElapsedTimer t; t.start(); while (!ok() && t.elapsed() < ms) QTest::qWait(10); return ok(); };
+    const auto named = fontNamed;
+    CHECK(!named("Qwera").isEmpty());
+    const auto put = [&](const QString &file, const QByteArray &b) { QFile f(file); if (f.open(QIODevice::WriteOnly)) f.write(b); return file; };
+    const auto net = std::make_shared<FontNet>();
+    QStringList rows;
+    const auto offer = [&](const char *name, int group, bool works, bool honest) { rows << fontOffer(*net, name, group, works, honest); };
+    offer("Qwera", 0, true, true); offer("Qwerb", 0, true, true); offer("Qwerc", 0, false, true); offer("Qwerd", 0, true, false); offer("Qwere", 0, true, true); offer("Qwerf", 1, true, true);
+    Settings s(dir.path());
+    QWidget owner;
+    owner.setAttribute(Qt::WA_DontShowOnScreen);
+    owner.resize(1366, 768);
+    owner.show();
+    Tasks tasks(&owner, s);
+    FontShop shop(s);
+    CHECK(shop.fonts().empty());
+    shop.readCatalog(fontCatalog(rows));
+    QStringList told, lost, later;
+    shop.net.tasks = &tasks;
+    shop.net.http = [net] { return net; };
+    shop.net.options.waits = {5};
+    shop.net.tell = [&](const QString &x) { told << x; };
+    QObject::connect(&shop, &FontShop::failed, [&](const QStringList &l) { lost << l; });
+    shop.setFolder(dir.path() + "/models");
+    CHECK(until([&] { return shop.ready(); }) && shop.find("Qwera") && !shop.find("Qwera")->here && shop.loadable("Qwera") && !shop.names().contains("Qwera"));
+    CHECK(!shop.loadable("Arial") && !shop.loadable("Нет такого"));
+    CHECK(shop.sample("Arial").isNull() && until([&] { return !shop.sample("Qwera").isNull(); }) && shop.sample("Qwera").size() == QSize(520, 46));
+
+    FontWindow::Links l;
+    l.now = "Arial";
+    l.live = [](const QString &) {};
+    l.later = [&](const QString &f) { later << f; };
+    l.waits = [&](const QString &f) { return later.contains(f); };
+    auto *w = new FontWindow(&owner, shop, l);
+    QPointer<FontWindow> alive = w;
+    w->ask();
+    w->resize(940 + 2 * Dialog::kMargin, 580 + 2 * Dialog::kMargin);
+    CHECK(!w->shown().contains("Qwera"));                       // нескачанные — только в своих разделах
+    w->setSection(core::kCatalogFonts);
+    CHECK(w->shown().size() == 6 && w->shown()[1] == "Qwera" && w->loadAll()->isVisibleTo(w));
+    w->setCurrent("Qwera");
+    CHECK(until([&] { w->grab(); return w->drawn(); }) && w->applyButton()->text() == "Скачать и применить" && w->cardLines() == QStringList{"1 начертание", "Есть русские буквы"});
+    CHECK(w->grab(w->body()).save(d.filePath("WinFontsGet.png")));
+    // Ссылка в строке — только скачать; кнопка тем временем предлагает применить
+    net->slow = 5;
+    const QPoint at = w->loadRect(w->rowOf("Qwera")).center();
+    QTest::mousePress(w, Qt::LeftButton, {}, at);
+    QTest::mouseRelease(w, Qt::LeftButton, {}, at);
+    CHECK(shop.loading("Qwera") && later.isEmpty() && w->applyButton()->text() == "Качается… — применить" && w->loadRect(w->rowOf("Qwera")).isEmpty() && !tasks.blocks(Leaving::Quit));
+    CHECK(until([&] { w->grab(); return w->drawn(); }) && w->grab(w->body()).save(d.filePath("WinFontsGet-качается.png")));
+    w->applyButton()->click();
+    CHECK(later == QStringList{"Qwera"} && w->applyButton()->text() == "Качается… (применится)" && !w->applyButton()->isEnabled() && alive);
+    CHECK(until([&] { return shop.find("Qwera")->here; }) && !shop.loading("Qwera") && told.isEmpty() && QFile::exists(folder + "Qwera[wght].ttf") && shop.find("Qwera")->added);
+    CHECK(until([&] { return !QDir(folder + ".load").exists(); }) && w->applyButton()->text() == "Применить");
+    // «Остановить» — снова «Скачать», начатое осталось
+    shop.load({"Qwere"});
+    QTest::qWait(60);
+    tasks.stopAll();
+    CHECK(until([&] { return !shop.loading("Qwere"); }) && lost == QStringList{"Qwere"} && told.isEmpty() && shop.loadable("Qwere") && !shop.find("Qwere")->here);
+    lost.clear();
+    net->slow = 0;
+    // «Скачать все»: два не вышли — одна плашка, остальные на месте
+    w->loadAll()->click();
+    CHECK(shop.loading("Qwerb") && shop.loading("Qwere") && !shop.loading("Qwerf"));
+    CHECK(until([&] { return !shop.loading("Qwerb") && !shop.loading("Qwerd"); }) && shop.find("Qwerb")->here && shop.find("Qwere")->here && !shop.find("Qwerc")->here && !shop.find("Qwerd")->here);
+    CHECK(told == QStringList{"Не удалось скачать 2 шрифта. Проверьте интернет и попробуйте ещё раз."} && lost == QStringList{"Qwerc", "Qwerd"} && !QFile::exists(folder + "Qwerd[wght].ttf"));
+    told.clear();
+    shop.load({"Qwerc"});
+    CHECK(until([&] { return !told.isEmpty(); }) && told[0] == "Не удалось скачать шрифт «Qwerc». Проверьте интернет и попробуйте ещё раз.");
+    // Имя файла занято другим шрифтом — « (2)»
+    put(folder + "Qwerf[wght].ttf", named("Zzzzz"));
+    shop.load({"Qwerf"});
+    CHECK(until([&] { return shop.find("Qwerf")->here && shop.find("Zzzzz"); }) && QFile::exists(folder + "Qwerf[wght] (2).ttf"));
+
+    // Свои файлы: новый, нечитаемый, такой же, занятое имя
+    QStringList pick;
+    shop.pickFiles = [&](QWidget *) { return pick; };
+    const auto over = [&] { return until([&] { return shop.canAdd(); }); };
+    const auto files = [&] { return QDir(folder).entryList(QDir::Files); };
+    const auto before = files().size();
+    pick = {put(dir.path() + "/свои/Мой.ttf", named("Moyaa")), put(dir.path() + "/свои/Плохой.ttf", "не шрифт")};
+    w->addOwn()->click();
+    CHECK(!shop.canAdd() && over() && until([&] { return w->current() == "Moyaa"; }) && w->section() == core::kAllFonts && shop.find("Moyaa")->added);
+    CHECK(shop.question() && shop.question()->text() == "Не получилось прочитать как шрифт: Плохой.ttf." && files().size() == before + 1);
+    if (shop.question()) shop.question()->close();
+    pick = {dir.path() + "/свои/Мой.ttf"};
+    shop.addFiles(w);
+    CHECK(until([&] { return bool(shop.question()) && shop.question()->text().contains("Moyaa"); }));
+    if (shop.question()) { CHECK(shop.question()->text() == "Шрифт «Moyaa» уже есть в папке шрифтов LasSubbik 2." && !shop.question()->check()); shop.question()->buttons()[1]->click(); }
+    CHECK(over() && files().size() == before + 1 && files().filter(".old").isEmpty() && files().contains("Мой.ttf"));
+    QDir(dir.path()).mkpath("свои/2");
+    pick = {put(dir.path() + "/свои/2/Мой.ttf", named("Drugo"))};
+    shop.addFiles(w);
+    CHECK(until([&] { return bool(shop.question()) && shop.question()->text().startsWith("Файл «Мой.ttf»"); }));
+    if (shop.question()) { CHECK(shop.question()->buttons().size() == 3); shop.question()->buttons()[2]->click(); }
+    CHECK(over() && files().contains("Мой (2).ttf") && until([&] { return shop.find("Drugo") && shop.find("Moyaa"); }));
+    // Несколько: «Для всех таких файлов» — вопрос один; пропустили — ничего не изменилось
+    pick = {dir.path() + "/свои/Мой.ttf", dir.path() + "/свои/2/Мой.ttf"};
+    const auto now = files();
+    shop.addFiles(w);
+    CHECK(until([&] { return bool(shop.question()) && shop.question()->check(); }));
+    if (shop.question() && shop.question()->check()) { shop.question()->check()->setChecked(true); shop.question()->buttons()[0]->click(); }
+    CHECK(over() && files() == now);
+    if (alive) w->close();
     qApp->removeEventFilter(&hide);
 }
 
@@ -683,6 +807,7 @@ int main(int argc, char **argv) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
         fontsWindow(d);
+        fontsLoad(d);
         std::printf("Окно «Шрифты»: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
@@ -696,6 +821,7 @@ int main(int argc, char **argv) {
         soundPanels(d);
         cuePanel(d);
         fontsWindow(d);
+        fontsLoad(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {
             w->ensurePolished();
             QCoreApplication::processEvents();

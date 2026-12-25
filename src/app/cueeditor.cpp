@@ -162,6 +162,7 @@ void CueField::toggle(Mark m) {
 void CueField::setSize(int percent) { apply([percent](core::WordLook &k) { k.size = percent == 100 ? 0 : percent; }); }
 void CueField::setColor(const QString &color) { apply([s = color.toStdString()](core::WordLook &k) { k.color = s; }); }
 void CueField::setBack(const QString &color) { apply([s = color.toStdString()](core::WordLook &k) { k.back = s; }); }
+void CueField::setFace(const QString &face) { apply([s = face.toStdString()](core::WordLook &k) { k.face = s; }); }
 void CueField::plain() { apply([](core::WordLook &k) { k = {}; }, !textCursor().hasSelection()); }
 
 int CueField::wantedHeight() const {
@@ -263,7 +264,9 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
     m_back->setAccessibleName(tx("mark.back"));
     m_back->setToolTip(tx("mark.back.tip"));
     m_font = new Button(Button::Tool, tx("mark.font"), {}, this);
-    m_font->setNotReady();
+    m_font->setAccessibleName(tx("mark.font"));
+    m_font->setToolTip(tx("mark.font.tip"));
+    connect(m_font, &QAbstractButton::clicked, this, [this] { if (pickFont) pickFont(m_field); });
     m_size = new Button(Button::Tool, QStringLiteral("100 %"), {}, this);
     m_size->setAccessibleName(tx("mark.size"));
     m_size->setToolTip(tx("mark.size.tip"));

@@ -16,6 +16,7 @@ public:
     // Проект или выбор изменились; current — та реплика, по которой щёлкнули последней
     void show(const core::Project &p, const core::Picked &picked, const core::Id &current);
     core::Level level() const { return m_level; }
+    const core::Picked &picked() const { return m_picked; }
     void setLevel(core::Level l);
     core::CueStyle style() const { return styleIn(m_project); }            // что показывают поля
     QList<StyleTile *> tiles() const { return m_tiles; }

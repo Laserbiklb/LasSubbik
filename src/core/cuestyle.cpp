@@ -223,23 +223,27 @@ bool restyle(Project &p, Level level, const Picked &cues, const Restyle &f) {
         return true;
     }
     bool any = false;
-    if (level == Level::Person) {
-        for (const Id &id : speakers(p, cues)) {
-            Person n = *p.get<Person>(id);
-            CueStyle s;
-            if (!changes(f, n.style.isNull() ? generalJson(p) : n.style, s)) continue;
-            freezeOf(p, id);
-            n.style = toJson(s);
-            p.put(std::move(n));
-            any = true;
-        }
-        return any;
-    }
+    if (level == Level::Person) return restylePeople(p, speakers(p, cues), f);
     for (const Id &id : cues) {
         const auto c = p.get<Cue>(id);
         CueStyle s;
         if (!c || lockedOn(p, *c) || !changes(f, shownJson(p, *c), s)) continue;
         Cue n = *c;
+        n.style = toJson(s);
+        p.put(std::move(n));
+        any = true;
+    }
+    return any;
+}
+
+bool restylePeople(Project &p, const std::set<Id> &who, const Restyle &f) {
+    bool any = false;
+    for (const Id &id : who) {
+        const auto was = p.get<Person>(id);
+        CueStyle s;
+        if (!was || !changes(f, was->style.isNull() ? generalJson(p) : was->style, s)) continue;
+        Person n = *was;
+        freezeOf(p, id);
         n.style = toJson(s);
         p.put(std::move(n));
         any = true;

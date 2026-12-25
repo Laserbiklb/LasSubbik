@@ -28,6 +28,27 @@ std::wstring pathOf(IDWriteFontFile *file) {
     return path;
 }
 
+std::wstring valueOf(IDWriteFontSet *set, UINT32 i, DWRITE_FONT_PROPERTY_ID id) {
+    BOOL there = FALSE, english = FALSE;
+    ComPtr<IDWriteLocalizedStrings> s;
+    UINT32 at = 0, n = 0;
+    if (FAILED(set->GetPropertyValues(i, id, &there, &s)) || !there || !s || !s->GetCount()) return {};
+    if (FAILED(s->FindLocaleName(L"en-us", &at, &english)) || !english) at = 0;
+    if (FAILED(s->GetStringLength(at, &n))) return {};
+    std::wstring v(n + 1, 0);
+    if (FAILED(s->GetString(at, v.data(), n + 1))) return {};
+    v.resize(n);
+    return v;
+}
+FaceName nameOf(IDWriteFontSet *set, UINT32 i) {
+    FaceName f{narrow(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)), narrow(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME))};
+    if (f.family.empty()) f.family = narrow(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME));
+    f.weight = _wtoi(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_WEIGHT).c_str());
+    f.stretch = _wtoi(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_STRETCH).c_str());
+    f.slant = _wtoi(valueOf(set, i, DWRITE_FONT_PROPERTY_ID_STYLE).c_str());
+    return f;
+}
+
 std::optional<FontFile> fileOf(IDWriteFontFace *face, const FontWish &w, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
     UINT32 n = 1;
     ComPtr<IDWriteFontFile> file;
@@ -74,19 +95,7 @@ public:
         struct Row { Family f; std::set<std::array<int, 3>> kinds; };
         std::map<std::wstring, Row> all;           // без учёта регистра
         for (int k = 0; k < 2; ++k) for (UINT32 i = 0; sets[k] && i < sets[k]->GetFontCount(); ++i) {
-            const auto value = [&](DWRITE_FONT_PROPERTY_ID id) {
-                BOOL there = FALSE;
-                ComPtr<IDWriteLocalizedStrings> s;
-                UINT32 at = 0, n = 0;
-                BOOL english = FALSE;
-                if (FAILED(sets[k]->GetPropertyValues(i, id, &there, &s)) || !there || !s || !s->GetCount()) return std::wstring();
-                if (FAILED(s->FindLocaleName(L"en-us", &at, &english)) || !english) at = 0;
-                if (FAILED(s->GetStringLength(at, &n))) return std::wstring();
-                std::wstring v(n + 1, 0);
-                if (FAILED(s->GetString(at, v.data(), n + 1))) return std::wstring();
-                v.resize(n);
-                return v;
-            };
+            const auto value = [&](DWRITE_FONT_PROPERTY_ID id) { return valueOf(sets[k].Get(), i, id); };
             ComPtr<IDWriteFontFaceReference> ref;
             if (FAILED(sets[k]->GetFontFaceReference(i, &ref)) || ref->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) continue;
             std::wstring name = value(DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME);
@@ -114,6 +123,38 @@ public:
             out.push_back(std::move(r.f));
         }
         return out;
+    }
+
+    std::vector<FaceName> faces(const std::string &path) override {
+        ComPtr<IDWriteFactory5> five;
+        ComPtr<IDWriteFontSetBuilder1> build;
+        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontSet> set;
+        std::vector<FaceName> r;
+        if (!m_factory || FAILED(m_factory.As(&five)) || FAILED(five->CreateFontSetBuilder(&build)) || FAILED(m_factory->CreateFontFileReference(wide(path).c_str(), nullptr, &file)) || FAILED(build->AddFontFile(file.Get())) || FAILED(build->CreateFontSet(&set))) return r;
+        for (UINT32 i = 0; i < set->GetFontCount(); ++i) r.push_back(nameOf(set.Get(), i));
+        if (!Face::open({path}, true)) r.clear();              // имена есть, а буквы не читаются
+        std::erase_if(r, [](const FaceName &f) { return f.family.empty(); });
+        return r;
+    }
+    std::vector<Twin> twins(const FaceName &f) override {
+        ComPtr<IDWriteFontSet> sets[2];
+        { std::lock_guard g(m_lock); sets[0] = m_ours; sets[1] = m_set; }
+        std::vector<Twin> r;
+        const std::wstring family = wide(f.family);
+        for (int k = 0; k < 2; ++k) for (const auto by : {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME}) {
+            const DWRITE_FONT_PROPERTY p{by, family.c_str(), L""};
+            ComPtr<IDWriteFontSet> got;
+            if (!sets[k] || FAILED(sets[k]->GetMatchingFonts(&p, 1, &got))) continue;
+            for (UINT32 i = 0; i < got->GetFontCount(); ++i) {
+                ComPtr<IDWriteFontFaceReference> ref;
+                ComPtr<IDWriteFontFile> file;
+                if (!f.alike(nameOf(got.Get(), i)) || FAILED(got->GetFontFaceReference(i, &ref)) || FAILED(ref->GetFontFile(&file))) continue;
+                const std::string path = narrow(pathOf(file.Get()));
+                if (!path.empty() && std::none_of(r.begin(), r.end(), [&](const Twin &t) { return t.path == path; })) r.push_back({path, k == 0});
+            }
+        }
+        return r;
     }
 
 protected:
@@ -195,6 +236,10 @@ private:
 };
 }  // namespace
 
+bool FaceName::alike(const FaceName &o) const {
+    const std::wstring a = wide(family), b = wide(o.family);
+    return weight == o.weight && stretch == o.stretch && slant == o.slant && CompareStringOrdinal(a.data(), int(a.size()), b.data(), int(b.size()), TRUE) == CSTR_EQUAL;
+}
 std::shared_ptr<Fonts> systemFonts() { static const std::shared_ptr<Fonts> all = std::make_shared<WindowsFonts>(); return all; }
 
 }  // namespace letters

@@ -1,15 +1,22 @@
 // Главное окно и шрифты: слежение за папками, окно «Шрифты», примерка на видео, кадр для карточки.
 #include "captiondrag.h"
+#include "cueeditor.h"
+#include "cuelist.h"
 #include "fontwindow.h"
+#include "http.h"
 #include "library.h"
 #include "looktab.h"
 #include "mainwindow.h"
 #include "procue.h"
 #include "stage.h"
 #include "still.h"
+#include "tasks.h"
 #include "timelinepanel.h"
+#include "voiceover.h"
 #include "workspace.h"
-#include <QGuiApplication>
+#include <QApplication>
+#include <QFileDialog>
+#include <QFileInfo>
 
 void MainWindow::makeFonts() {
     m_fonts = new FontShop(m_settings, this);
@@ -20,13 +27,125 @@ void MainWindow::makeFonts() {
         m_player->stage().refresh();                           // надписи — новыми буквами
         showSubs();
         showPro();
+        giveFonts();
     });
+    m_fonts->net.tasks = m_tasks;
+    m_fonts->net.http = [net = std::shared_ptr<core::Http>()]() mutable { if (!net) net = std::make_shared<WinHttp>(12000); return net; };       // молчит 12 с — запасной адрес
+    m_fonts->net.tell = [this](const QString &s) { tell(core::MessageKind::Error, s, {}, {}, false, true, 0); };
+    m_fonts->pickFiles = [](QWidget *over) { return QFileDialog::getOpenFileNames(over, tx("font.add.title"), {}, tx("font.add.filter")); };
+    connect(m_fonts, &FontShop::failed, this, [this](const QStringList &names) {
+        std::erase_if(m_later, [&](const Later &l) { return names.contains(QString::fromStdString(l.what.font), Qt::CaseInsensitive); });
+        std::erase_if(m_laterWords, [&](const LaterWords &l) { return names.contains(l.font, Qt::CaseInsensitive); });
+    });
+    connect(m_workspace, &Workspace::openedProject, this, [this] { m_later.clear(); });
+    m_laterTimer.setInterval(100);
+    connect(&m_laterTimer, &QTimer::timeout, this, [this] { giveFonts(); });
+    m_cues->pickFont = [this](CueField *f) { openWordFonts(f); };
+    m_library->fontSets = [this] {
+        // Нужен проекту: шрифт надписи, персонажа, общего вида или слов — по файлу, которым программа рисует
+        const core::Project &p = m_workspace->whole();
+        std::set<std::string> faces{core::generalStyle(p).face};
+        p.each<core::Person>([&](const core::Person &x) { if (!x.style.isNull()) faces.insert(core::styleFrom(x.style).face); });
+        p.each<core::Cue>([&](const core::Cue &c) {
+            faces.insert(core::styleOf(p, c).face);
+            for (const auto &w : core::wordsFrom(c.words, c.text.size())) if (!w.look.face.empty()) faces.insert(w.look.face);
+        });
+        QSet<QString> used;
+        if (m_workspace->hasProject()) for (const std::string &f : faces) for (const bool bold : {false, true}) for (const bool italic : {false, true})
+            if (const auto face = letters::systemFonts()->face({f, bold, italic})) used << QFileInfo(QString::fromStdString(face->file().path)).fileName().toLower();
+        QList<Library::FontSet> l;
+        for (const QString &n : m_fonts->names()) {
+            Library::FontSet s{n, {}, false};
+            for (const QString &f : m_fonts->filesOf(n)) { s.files << QFileInfo(f).fileName(); s.used = s.used || used.contains(s.files.last().toLower()); }
+            if (!s.files.isEmpty()) l << s;
+        }
+        return l;
+    };
     for (LookTab *t : {m_look, static_cast<LookTab *>(m_pro->cues)}) {
         if (!t) continue;
         t->fonts = m_fonts;
         t->onFontMenu = [this] { m_player->pause(); };
         t->onFonts = [this, t] { openFonts(t); };
     }
+}
+
+void MainWindow::keepFonts() {
+    if (!m_workspace->hasProject()) m_later.clear();
+    std::erase_if(m_later, [this](Later &l) { return l.at == m_workspace->at() && !core::keepLater(m_workspace->project(), l.what); });       // открыт другой составной — подождёт
+}
+
+void MainWindow::giveFonts() {
+    if (m_later.empty() && m_laterWords.empty()) return m_laterTimer.stop();
+    const auto here = [this](const QString &f) { const auto *x = m_fonts->find(f); return x && x->here; };
+    bool wait = false;
+    const auto free = [this](const FontWindow *own) {
+        if (!m_editing || m_voice->active() || m_workspace->busy() || m_timeline->busy() || QApplication::mouseButtons() != Qt::NoButton || QApplication::activePopupWidget()) return false;
+        for (QWidget *w : QApplication::topLevelWidgets()) if (w != own && w->isVisible() && dynamic_cast<Dialog *>(w)) return false;
+        return true;
+    };
+    for (std::size_t i = 0; i < m_laterWords.size();) {
+        const LaterWords l = m_laterWords[i];
+        const auto same = [&] { const QTextCursor c = l.field ? l.field->textCursor() : QTextCursor(); return l.field && l.field->toPlainText() == l.text && c.selectionStart() == l.from && c.selectionEnd() == l.to; };
+        if (same() && !here(l.font)) { ++i; continue; }
+        if (same() && !free(l.window)) { ++i; wait = true; continue; }
+        m_laterWords.erase(m_laterWords.begin() + std::ptrdiff_t(i));
+        if (!same()) continue;
+        if (l.window) l.window->close();
+        l.field->setFace(l.font);
+        m_fonts->used(l.font);
+        m_hint->flash(tx("font.applied").arg(l.font));
+    }
+    for (std::size_t i = 0; i < m_later.size();) {
+        const Later l = m_later[i];
+        const QString font = QString::fromStdString(l.what.font);
+        if (l.at != m_workspace->at() || !here(font)) { ++i; continue; }
+        if (!free(l.window)) { ++i; wait = true; continue; }
+        m_later.erase(m_later.begin() + std::ptrdiff_t(i));
+        if (l.window) l.window->close();
+        core::Project p = m_workspace->project();
+        if (core::putLater(p, l.what)) m_workspace->edit(std::move(p), tx("step.look.font"));
+        m_fonts->used(font);
+        m_hint->flash(tx("font.applied").arg(font));
+        i = 0;                                                 // правка могла снять соседей
+    }
+    if (wait) m_laterTimer.start(); else m_laterTimer.stop();
+}
+
+void MainWindow::showFonts(FontWindow *w) {
+    m_fontWindow = w;
+    w->ask();
+}
+
+void MainWindow::openWordFonts(CueField *field) {
+    if (m_fontWindow) return;
+    m_player->pause();
+    const auto f = QPointer<CueField>(field);
+    const QTextCursor c = field->textCursor();
+    const int from = c.selectionStart(), to = c.selectionEnd();
+    const QString text = field->toPlainText();
+    const auto same = [f, from, to, text] { return f && f->toPlainText() == text && f->textCursor().selectionStart() == from && f->textCursor().selectionEnd() == to; };
+    FontWindow::Links l;
+    const std::string own = field->look().face;
+    l.now = QString::fromStdString(own.empty() ? m_look->style().face : own);
+    l.sample = (c.hasSelection() ? c.selectedText().replace(QChar(0x2029), u' ') : text.section(u'\n', 0, 0)).trimmed();
+    l.bold = m_look->style().bold;
+    l.italic = m_look->style().italic;
+    const auto w = std::make_shared<QPointer<FontWindow>>();
+    l.apply = [this, same, f](const QString &font) {
+        std::erase_if(m_laterWords, [&](const LaterWords &x) { return x.field == f; });
+        if (!same()) return;
+        f->setFace(font);
+        f->setFocus();
+        m_fonts->used(font);
+        m_hint->flash(tx("font.applied").arg(font));
+    };
+    l.later = [this, f, text, from, to, w](const QString &font) {
+        std::erase_if(m_laterWords, [&](const LaterWords &x) { return x.field == f; });
+        m_laterWords.push_back({font, f, text, from, to, *w});
+    };
+    l.waits = [this, f, from, to](const QString &font) { return std::any_of(m_laterWords.begin(), m_laterWords.end(), [&](const LaterWords &x) { return x.field == f && x.from == from && x.to == to && x.font == font; }); };
+    *w = new FontWindow(this, *m_fonts, std::move(l));
+    showFonts(*w);
 }
 
 void MainWindow::openFonts(LookTab *tab) {
@@ -44,7 +163,22 @@ void MainWindow::openFonts(LookTab *tab) {
     l.bold = tab->style().bold;
     l.italic = tab->style().italic;
     l.live = [this, tab = QPointer<LookTab>(tab)](const QString &f) { if (tab) m_player->showLive(f.isEmpty() ? m_workspace->project() : tab->withFont(f)); };
-    l.apply = [this, tab = QPointer<LookTab>(tab)](const QString &f) {
+    // Кому применить, запоминается сейчас: пока качается, выделить могут другое
+    const core::FontLater target = core::fontLater(project, tab->level(), tab->picked(), {time, m_autokey}, {});
+    const auto w = std::make_shared<QPointer<FontWindow>>();
+    const auto drop = [this, target, at = m_workspace->at()] {
+        std::vector<core::FontLater> one(1);
+        std::erase_if(m_later, [&](Later &x) { if (x.at != at) return false; one = {x.what}; core::dropLater(one, target); if (one.empty()) return true; x.what = one[0]; return false; });
+    };
+    l.later = [this, target, drop, at = m_workspace->at(), w](const QString &f) {
+        drop();
+        Later x{target, at, *w};
+        x.what.font = f.toStdString();
+        if (core::keepLater(m_workspace->project(), x.what)) m_later.push_back(std::move(x));
+    };
+    l.waits = [this, target](const QString &f) { return std::any_of(m_later.begin(), m_later.end(), [&](const Later &x) { return x.what.font == f.toStdString() && core::sameTargets(x.what, target); }); };
+    l.apply = [this, drop, tab = QPointer<LookTab>(tab)](const QString &f) {
+        drop();
         if (!tab) return;
         if (tab->setFont(f)) m_hint->flash(tx("font.applied").arg(f));
     };
@@ -67,6 +201,6 @@ void MainWindow::openFonts(LookTab *tab) {
             QMetaObject::invokeMethod(qApp, [done, i] { done(i); }, Qt::QueuedConnection);
         });
     };
-    m_fontWindow = new FontWindow(this, *m_fonts, std::move(l));
-    m_fontWindow->ask();
+    *w = new FontWindow(this, *m_fonts, std::move(l));
+    showFonts(*w);
 }

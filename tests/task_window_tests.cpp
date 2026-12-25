@@ -405,7 +405,7 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     if (l.question()) { save(*l.question(), "disk-everything"); l.question()->buttons()[1]->click(); }
     CHECK(until([&] { return l.item(lama).state == Library::State::Absent; }) && read(root + "/D2/LasSubbik 2 Модели/Fonts/Мой.ttf") == "шрифт");
     d->fontsButton()->click();
-    CHECK(l.question() && l.question()->text() == "Мой.ttf");
+    CHECK(l.question() && l.question()->text().startsWith("Мой.ttf ") && l.question()->title().startsWith("Удалить 1 шрифт ("));
     if (l.question()) l.question()->buttons()[1]->click();
     CHECK(until([&] { return l.fonts().isEmpty(); }));
 

@@ -1164,7 +1164,6 @@
 <message id="disk.everything.text"><source></source><translation>Их придётся скачать заново. Проекты и шрифты останутся.</translation></message>
 <message id="disk.today"><source></source><translation>сегодня</translation></message>
 <message id="disk.yesterday"><source></source><translation>вчера</translation></message>
-<message id="fonts.remove"><source></source><translation>Удалить шрифты?</translation></message>
 <message id="fonts.more"><source></source><translation>и ещё %1</translation></message>
 <message id="place.inside"><source></source><translation>Эта папка внутри нынешней. Выберите другую.</translation></message>
 <message id="place.program"><source></source><translation>Это папка самой программы. Выберите другую.</translation></message>
@@ -1782,5 +1781,36 @@
 <message id="font.missing"><source></source><translation>%1 — нет на компьютере</translation></message>
 <message id="font.applied"><source></source><translation>Шрифт «%1» применён.</translation></message>
 <message id="look.font.tip"><source></source><translation>Недавние шрифты и «Все шрифты…»: поиск, избранное, категории, каталог</translation></message>
+<message id="font.task"><source></source><translation>Скачиваю шрифты</translation></message>
+<message id="font.doing"><source></source><translation>%1, %2 из %3</translation></message>
+<message id="font.failed"><source></source><translation>Не удалось скачать шрифт «%1». Проверьте интернет и попробуйте ещё раз.</translation></message>
+<message id="font.failed.disk"><source></source><translation>Не удалось скачать шрифт «%1»: нет места на диске или нет доступа к папке шрифтов LasSubbik 2.</translation></message>
+<message id="font.add.title"><source></source><translation>Добавить шрифты</translation></message>
+<message id="font.add.filter"><source></source><translation>Шрифты (*.ttf *.otf *.ttc *.otc)</translation></message>
+<message id="font.more"><source></source><translation>и ещё %1</translation></message>
+<message id="font.skip"><source></source><translation>Пропустить</translation></message>
+<message id="font.replace"><source></source><translation>Заменить</translation></message>
+<message id="font.put"><source></source><translation>Добавить</translation></message>
+<message id="font.both"><source></source><translation>Оставить оба</translation></message>
+<message id="font.for.all"><source></source><translation>Для всех таких файлов</translation></message>
+<message id="font.have.title"><source></source><translation>Шрифт уже есть</translation></message>
+<message id="font.have.ours"><source></source><translation>Шрифт «%1» уже есть в папке шрифтов LasSubbik 2.</translation></message>
+<message id="font.have.windows"><source></source><translation>Шрифт «%1» уже установлен в Windows. Всё равно добавить? Тогда в LasSubbik 2 будет использоваться добавленный.</translation></message>
+<message id="font.taken.title"><source></source><translation>Файл уже есть</translation></message>
+<message id="font.taken"><source></source><translation>Файл «%1» уже есть в папке шрифтов LasSubbik 2, но в нём другой шрифт.</translation></message>
+<message id="font.unread"><source></source><translation>Не получилось прочитать как шрифт: %1.</translation></message>
+<message id="font.uncopied"><source></source><translation>Не получилось скопировать в папку шрифтов LasSubbik 2: %1. Нет места на диске или нет доступа к папке.</translation></message>
+<message id="font.failed.one"><source></source><translation>Не удалось скачать %1 шрифт. Проверьте интернет и попробуйте ещё раз.</translation></message>
+<message id="fonts.remove.one"><source></source><translation>Удалить %1 шрифт (%2)?</translation></message>
+<message id="font.failed.few"><source></source><translation>Не удалось скачать %1 шрифта. Проверьте интернет и попробуйте ещё раз.</translation></message>
+<message id="fonts.remove.few"><source></source><translation>Удалить %1 шрифта (%2)?</translation></message>
+<message id="font.failed.many"><source></source><translation>Не удалось скачать %1 шрифтов. Проверьте интернет и попробуйте ещё раз.</translation></message>
+<message id="fonts.remove.many"><source></source><translation>Удалить %1 шрифтов (%2)?</translation></message>
+<message id="font.busy"><source></source><translation>Не получилось заменить «%1»: файл занят.</translation></message>
+<message id="fonts.kept"><source></source><translation>Шрифты, которые используются в проекте, останутся.</translation></message>
+<message id="fonts.used"><source></source><translation>%1 — используется</translation></message>
+<message id="fonts.none.free"><source></source><translation>Все шрифты LasSubbik 2 используются в проекте.</translation></message>
+<message id="fonts.busy"><source></source><translation>Не удалось удалить: %1 (заняты другой программой).</translation></message>
+<message id="mark.font.tip"><source></source><translation>Шрифт выделенных слов: откроется окно «Шрифты»</translation></message>
 </context>
 </TS>

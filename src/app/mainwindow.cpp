@@ -1262,6 +1262,7 @@ void MainWindow::placeData() {
 
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
+    keepFonts();
     placeData();
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;

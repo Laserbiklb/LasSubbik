@@ -141,6 +141,7 @@ void MainWindow::editOnVideo(const core::Id &id) {
     CueEditor *e = m_videoText->editor;
     m_videoText->onPlace = [this] { placeText(); };
     e->pickColor = m_cues->pickColor;
+    e->pickFont = m_cues->pickFont;
     e->onLive = [this, id] { if (m_videoText) m_cues->onLive(id, m_videoText->editor->text()); };
     e->onDone = [this](int) { finishText(true); m_preview->setFocus(); };
     e->onCancel = [this] { finishText(false); m_preview->setFocus(); };
@@ -150,7 +151,7 @@ void MainWindow::editOnVideo(const core::Id &id) {
     e->begin();
     // Щёлкнули мимо — записано. Меню и окно цвета поле не закрывают
     m_textFocus = connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
-        if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || QApplication::activePopupWidget()) return;
+        if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || m_fontWindow || QApplication::activePopupWidget()) return;
         if (now && now->window() == this) finishText(true);
     });
     m_textPlace.start(40, this);

@@ -65,6 +65,8 @@ public:
     void clearProject(const std::string &key);
     void clearProjects();
     QStringList fonts() const { return m_fonts; }
+    struct FontSet { QString name; QStringList files; bool used = false; };
+    std::function<QList<FontSet>()> fontSets;          // какому шрифту какой файл принадлежит и нужен ли он проекту
     void askFonts();
     void askEverything();
     void projectOpened(const std::string &key, const std::string &name);
@@ -103,6 +105,7 @@ private:
     quint64 m_modelsSize = 0, m_free = 0;
     std::vector<core::CacheItem> m_projects;
     QStringList m_fonts;
+    QHash<QString, quint64> m_fontSize;
     QString m_problem[2];
     bool m_counted = false, m_gone = false, m_recovering = false, m_moving = false, m_again = false, m_counting = false;
     QPointer<Question> m_question;

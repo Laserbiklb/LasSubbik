@@ -4,7 +4,7 @@
 
 class WinHttp : public core::Http {
 public:
-    WinHttp();
+    explicit WinHttp(int answerMs = 30000);   // сколько ждать ответа
     ~WinHttp() override;
     Reply get(const std::string &url, std::uint64_t from, std::uint64_t to, const std::function<bool(const Reply &)> &head, const Sink &sink, std::stop_token stop) override;
 

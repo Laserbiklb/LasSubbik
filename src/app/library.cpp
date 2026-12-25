@@ -162,7 +162,7 @@ void Library::begin() {
 void Library::refresh() {
     if (m_counting) { m_again = true; return; }  // посчитаем ещё раз, когда закончим
     m_counting = true;
-    struct All { std::vector<Item> items; quint64 size = 0, free = 0; std::vector<core::CacheItem> projects; QStringList fonts; fs::path service, models; };
+    struct All { std::vector<Item> items; quint64 size = 0, free = 0; std::vector<core::CacheItem> projects; QStringList fonts; QHash<QString, quint64> fontSize; fs::path service, models; };
     auto a = std::make_shared<All>();
     a->service = fp(folder(Service));
     a->models = fp(folder(Models));
@@ -191,7 +191,7 @@ void Library::refresh() {
         }
         a->projects = core::Cache(a->service).list(stop);
         a->free = core::freeSpace(a->service);
-        for (const QFileInfo &f : QDir(native(a->models / "Fonts")).entryInfoList(QDir::Files, QDir::Name)) a->fonts << f.fileName();
+        for (const QFileInfo &f : QDir(native(a->models / "Fonts")).entryInfoList(QDir::Files, QDir::Name)) { a->fonts << f.fileName(); a->fontSize[f.fileName()] = quint64(f.size()); }
     }, [this, a] {
         if (folder(Service).isEmpty()) setFolder(Service, a->service);
         if (folder(Models).isEmpty()) setFolder(Models, a->models);
@@ -200,6 +200,7 @@ void Library::refresh() {
         m_free = a->free;
         m_projects = std::move(a->projects);
         m_fonts = a->fonts;
+        m_fontSize = a->fontSize;
         m_counted = true;
         m_counting = false;
         emit changed();
@@ -488,14 +489,40 @@ void Library::clearProject(const std::string &key) { after([f = fp(folder(Servic
 void Library::clearProjects() { after([f = fp(folder(Service))] { core::Cache(f).clearAll(); }, [this] { refresh(); }); }
 
 void Library::askFonts() {
-    QStringList l = m_fonts.mid(0, 12);
-    if (m_fonts.size() > l.size()) l << tx("fonts.more").arg(m_fonts.size() - l.size());
-    ask(tx("fonts.remove"), l.join(QLatin1Char('\n')), {{tx("cancel"), {}}, {tx("model.delete"), [this, all = m_fonts](bool) {
-        after([dir = fp(folder(Models)) / "Fonts", all] {
+    // По строке на шрифт; файл, который не читается как шрифт, — своим именем
+    QList<FontSet> all = fontSets ? fontSets() : QList<FontSet>();
+    QStringList rest = m_fonts;
+    for (const FontSet &s : all) for (const QString &f : s.files) rest.removeAll(f);
+    for (const QString &f : rest) if (!f.endsWith(QStringLiteral(".part"))) all << FontSet{f, {f}, false};
+    QStringList lines, files;
+    int n = 0, kept = 0;
+    quint64 size = 0;
+    for (const FontSet &s : all) {
+        quint64 its = 0;
+        for (const QString &f : s.files) its += m_fontSize.value(f);
+        lines << (s.used ? tx("fonts.used").arg(s.name) : s.name + u' ' + sizeText(its));
+        if (s.used) { ++kept; continue; }
+        ++n;
+        size += its;
+        files << s.files;
+    }
+    if (lines.size() > 12) { const auto more = lines.size() - 12; lines = lines.mid(0, 12); lines << tx("fonts.more").arg(more); }
+    if (!n) return ask(tx("disk.fonts").remove(u'…'), tx("fonts.none.free"), {{tx("ok"), {}}});
+    if (kept) lines << QString() << tx("fonts.kept");
+    for (const QString &f : rest) if (f.endsWith(QStringLiteral(".part"))) files << f;
+    const char *const title = n % 10 == 1 && n % 100 != 11 ? "fonts.remove.one" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "fonts.remove.few" : "fonts.remove.many";
+    ask(tx(title).arg(n).arg(sizeText(size)), lines.join(QLatin1Char('\n')), {{tx("cancel"), {}}, {tx("model.delete"), [this, files](bool) {
+        if (locked()) return;
+        const auto busy = std::make_shared<QStringList>();
+        after([dir = fp(folder(Models)) / "Fonts", files, busy] {
             std::error_code ec;
-            for (const QString &f : all) fs::remove(dir / fp(f), ec);
+            for (const QString &f : files) if (!fs::remove(dir / fp(f), ec) && ec) *busy << f;
+            fs::remove_all(dir / ".load", ec);                 // недокачанное
             fs::remove(dir, ec);
-        }, [this] { refresh(); });
+        }, [this, busy] {
+            if (!busy->isEmpty() && tell) tell(core::MessageKind::Error, tx("fonts.busy").arg(busy->join(QStringLiteral(", "))), {}, {}, false, false, 0);
+            refresh();
+        });
     }}});
 }
 

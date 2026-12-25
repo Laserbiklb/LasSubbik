@@ -11,6 +11,7 @@
 #include "mainwindow.h"
 #include "psd_build.h"
 #include "theme.h"
+#include "fontnet.h"
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
@@ -3182,6 +3183,64 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(styleAt(one).face != "Times New Roman" && doc.state().pos == was + 2 && w.fonts().recent().size() == 1);
         QTest::keyClick(field(), Qt::Key_Up);
         CHECK(styleAt(one).face == "Times New Roman");
+        // Нескачанный: «Скачать и применить» — окно закроется само, один шаг; кому шрифт тем временем сменили, тому не ляжет
+        {
+            QTemporaryDir fonts;
+            const auto net = std::make_shared<FontNet>();
+            FontShop &shop = w.fonts();
+            shop.net.http = [net] { return net; };
+            shop.net.options.waits = {5};
+            shop.readCatalog(fontCatalog({fontOffer(*net, "Qwera", 0), fontOffer(*net, "Qwerb", 0), fontOffer(*net, "Qwerc", 0)}));
+            shop.setFolder(fonts.path());
+            CHECK(until([&] { return shop.loadable("Qwera") && shop.find("Qwera"); }));
+            const auto take = [&](const char *name) {
+                look.onFonts();
+                f = w.fontWindow();
+                if (!f) return;
+                f->setSection(core::kCatalogFonts);
+                f->setCurrent(name);
+                f->applyButton()->click();
+            };
+            net->slow = 5;
+            auto at = doc.state().pos;
+            take("Qwera");
+            CHECK(f && f->applyButton()->text() == "Качается… (применится)" && doc.state().pos == at);
+            CHECK(until([&] { return !f; }) && styleAt(one).face == "Qwera" && doc.state().pos == at + 1 && title() == "Оформление: шрифт" && w.fonts().recent()[0] == "Qwera");
+            take("Qwerb");
+            if (f) f->close();
+            QTest::qWait(20);
+            CHECK(look.setFont("Arial", false) && shop.loading("Qwerb"));
+            at = doc.state().pos;
+            CHECK(until([&] { return shop.find("Qwerb")->here; }));
+            QTest::qWait(250);
+            CHECK(styleAt(one).face == "Arial" && doc.state().pos == at);
+            // Окно закрыли, а менять не стали — ляжет само
+            take("Qwerc");
+            if (f) f->close();
+            CHECK(until([&] { return styleAt(one).face == "Qwerc"; }) && doc.state().pos == at + 1);
+            // Слова: шрифт — выделенным, без примерки
+            list.edit(one);
+            CHECK(list.editor());
+            if (CueEditor *e = list.editor()) {
+                QTextCursor part = e->field()->textCursor();
+                part.setPosition(0);
+                part.setPosition(3, QTextCursor::KeepAnchor);
+                e->field()->setTextCursor(part);
+                QTest::mouseClick(e->fontButton(), Qt::LeftButton);
+                f = w.fontWindow();
+                CHECK(f && !f->video()->isVisible() && list.editor() == e);
+                if (f) { save(*f, "окно_шрифты_слов"); f->setCurrent("Impact"); f->applyButton()->click(); }
+                QTest::qWait(30);
+                CHECK(!f && list.editor() == e);
+                if (list.editor() == e) {
+                    const core::RichText r = e->text();
+                    CHECK(r.words.size() == 1 && r.words[0].look.face == "Impact" && r.words[0].from == 0);
+                    QTest::keyClick(e->field(), Qt::Key_Escape);
+                }
+            }
+            shop.setFolder(w.library().folder(Library::Models));
+            CHECK(until([&] { return !shop.find("Qwera")->here; }));
+        }
         // Свой стиль: сохранён, стоит первым, удаляется
         look.askName = [](std::function<void(const QString &)> then) { then(" Мой "); };
         look.menu()[1].run();
