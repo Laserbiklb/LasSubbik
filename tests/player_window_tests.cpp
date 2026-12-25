@@ -584,6 +584,7 @@ static void tracks(MainWindow &w, Settings &s) {
     saveWhole(w, "дорожки_играет");
     wheel(300, 60, 360);                                   // прокрутить рукой нельзя: держится за линию
     CHECK(near_(line(), width / 2, 6));
+    until([&] { return t.shown().start > 2; }, 8000);      // у самого начала мельче, не сдвинув линию, нельзя
     wheel(100, 60, -120, Qt::ControlModifier);             // масштаб — вокруг линии
     still();
     CHECK(near_(line(), width / 2, 6) && near_(t.shown().scale, 160, .1));
