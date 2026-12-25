@@ -227,10 +227,10 @@ float4 copied(float4 pos : SV_Position) : SV_Target {
     return finish(Image.Load(int3(clamp(p - int2(round(origin)), keepBox.xy, keepBox.zw), 0)), cover.x * cover.y, p);
 }
 // ---------- Для кодировщика: BT.709, 16–235; цвет вдвое мельче, его точка — над левой из пары
-float3 seen(int2 p) {
+float4 seen(int2 p) {
     uint w, h;
     Image.GetDimensions(w, h);
-    return Image.Load(int3(clamp(p, 0, int2(w, h) - 1), 0)).rgb;   // чуть ярче белого и темнее чёрного в видео бывает: не обрезаем
+    return Image.Load(int3(clamp(p, 0, int2(w, h) - 1), 0));       // чуть ярче белого и темнее чёрного в видео бывает: не обрезаем
 }
 static const float3 kLuma = float3(.2126, .7152, .0722);
 cbuffer Packing : register(b0) {
@@ -238,18 +238,22 @@ cbuffer Packing : register(b0) {
     float unit8;               // код → отсчёт текстуры
     float grain;               // лёгкий шум: на градиентах без него видны полосы
     float whole;               // 10 бит лежат в 16: младшие шесть должны быть нулями
+    float2 cell;               // сколько точек яркости на одну цветовую: 2×2, 2×1 или 1×1
+    float straight;            // цвет без умножения на прозрачность: так его хранят ProRes 4444 и VP9
 };
 float2 coded(float2 code, int2 p) {
     code = code * mul + noise(p) * 255 * grain;
     if (whole) code = floor(code + .5);
     return code * unit8;
 }
-float luma(float4 pos : SV_Position) : SV_Target { int2 p = int2(pos.xy); return coded((16 + 219 * dot(seen(p), kLuma)).xx, p).x; }
+float3 bare(float4 c) { return straight ? c.a > 0 ? c.rgb / c.a : 0 : c.rgb; }
+float luma(float4 pos : SV_Position) : SV_Target { int2 p = int2(pos.xy); return coded((16 + 219 * dot(bare(seen(p)), kLuma)).xx, p).x; }
 float2 paired(float4 pos : SV_Position) : SV_Target {
-    int2 p = int2(pos.xy) * 2;
-    float3 c = 0;
-    [unroll] for (int y = 0; y < 2; ++y) c += seen(p + int2(-1, y)) + 2 * seen(p + int2(0, y)) + seen(p + int2(1, y));
-    c /= 8;
+    int2 p = int2(pos.xy) * int2(cell);
+    float4 sum = 0;                // прозрачные соседи цвета не дают: иначе у краёв тёмная каёмка
+    float side = cell.x > 1 ? 1 : 0;
+    [unroll] for (int y = 0; y < 2; ++y) if (y < cell.y) sum += side * (seen(p + int2(-1, y)) + seen(p + int2(1, y))) + 2 * seen(p + int2(0, y));
+    float3 c = bare(sum / (cell.y * (2 + 2 * side)));
     float l = dot(c, kLuma);
     return coded(128 + 224 * float2((c.b - l) / 1.8556, (c.r - l) / 1.5748), int2(pos.xy));
 }

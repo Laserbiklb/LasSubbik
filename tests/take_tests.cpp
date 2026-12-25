@@ -238,6 +238,24 @@ static void trouble() {
     j.film = sick(FilmFail::NoMaker, 9);
     r = takeAll(j);
     CHECK(r.fail == TakeFail::Encoder && r.cpuCould && calls == 1 && !parts());
+    // Предложили скачать: отменили рендер, не скачалось, скачалось — сначала и процессором
+    int offers = 0;
+    std::optional<fs::path> given;
+    j.film = sick(FilmFail::NoMaker, 9);
+    j.fetch = [&](std::stop_token) { ++offers; return given; };
+    r = takeAll(j);
+    CHECK(offers == 1 && r.fail == TakeFail::Stopped && calls == 1 && !parts());
+    given = fs::path();
+    j.film = sick(FilmFail::NoMaker, 9);
+    r = takeAll(j);
+    CHECK(offers == 2 && r.fail == TakeFail::Encoder && r.cpuCould && calls == 1 && !parts());
+    if (fs::exists(LAS_CODER_EXE)) {
+        given = LAS_CODER_EXE;
+        j.film = sick(FilmFail::NoMaker, 1);
+        r = takeAll(j);
+        CHECK(offers == 3 && r.fail == TakeFail::None && r.cpuInstead && r.restarts == 1 && r.film.encoder == "libx264" && see(j.to).frames == 60);
+    }
+    j.fetch = {};
     j.film = sick(FilmFail::Full, 9);
     r = takeAll(j);
     CHECK(r.fail == TakeFail::Full && r.file == j.to && !parts() && fs::exists(j.to) && empty(j.temp));

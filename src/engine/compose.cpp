@@ -378,7 +378,10 @@ Composer::Image Composer::load(const void *data, std::size_t pitch, int w, int h
 }
 
 namespace {
-std::array<float, 4> packing(bool ten, bool grain) { return {ten ? 4.f : 1.f, ten ? 64 / 65535.f : 1 / 255.f, grain ? 1.f : 0.f, ten ? 1.f : 0.f}; }
+std::array<float, 8> packing(bool ten, bool grain, Composer::Chroma c = Composer::Chroma::Half, bool straight = false) {
+    return {ten ? 4.f : 1.f, ten ? 64 / 65535.f : 1 / 255.f, grain ? 1.f : 0.f, ten ? 1.f : 0.f,
+            c == Composer::Chroma::Full ? 1.f : 2.f, c == Composer::Chroma::Half ? 2.f : 1.f, straight ? 1.f : 0.f, 0};
+}
 }  // namespace
 
 bool Composer::film(const Image &c, ID3D11Texture2D *to, UINT slice, bool ten) {
@@ -398,11 +401,11 @@ bool Composer::film(const Image &c, ID3D11Texture2D *to, UINT slice, bool ten) {
     return true;
 }
 
-bool Composer::pack(const Image &c, bool alpha, Packed &to, bool ten, bool grain) {
+bool Composer::pack(const Image &c, bool alpha, Packed &to, bool ten, bool grain, Chroma chroma, bool straight) {
     if (!c || c.width % 2 || c.height % 2) return false;
-    const auto args = packing(ten, grain);
+    const auto args = packing(ten, grain, chroma, straight);
     for (int i = 0; i < (alpha ? 3 : 2); ++i) {
-        const int w = i == 1 ? c.width / 2 : c.width, h = i == 1 ? c.height / 2 : c.height;
+        const int w = i == 1 && chroma != Chroma::Full ? c.width / 2 : c.width, h = i == 1 && chroma == Chroma::Half ? c.height / 2 : c.height;
         const DXGI_FORMAT format = ten ? i == 1 ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R16_UNORM : i == 1 ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
         const Image flat = make(w, h, format);
         if (!flat) return false;

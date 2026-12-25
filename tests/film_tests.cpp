@@ -1,11 +1,15 @@
 // Рендер кадров: нужный кадр на своём месте, цвет, метки, опорные кадры, поля, отрезок, остановка. Номер кадра закодирован столбцами в ролике.
-//   film_tests [--soft | --card N] [--speed]   — --soft: без видеокарты, только процессор
+//   film_tests [--soft | --card N] [--speed] [--cpu]   — --soft: без видеокарты; --cpu: только ProRes, прозрачность, x264 и x265
 #include "film.h"
 #include "engine.h"
 #include "sound.h"
 #include "soundtrack.h"
 #include "ff.h"
 #include "stage.h"
+extern "C" {
+#include <libavutil/pixdesc.h>
+}
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -92,12 +96,14 @@ static std::array<double, 3> dot(const media::Frame &f, int x, int y) {
     const AVFrame *v = f.av();
     const auto at = [&](int p, int px, int py) -> double {
         const std::uint8_t *row = v->data[p] + std::ptrdiff_t(py) * v->linesize[p];
-        if (v->format == AV_PIX_FMT_YUV420P10) return reinterpret_cast<const std::uint16_t *>(row)[px] / 4.;
+        if (v->format != AV_PIX_FMT_P010 && av_pix_fmt_desc_get(AVPixelFormat(v->format))->comp[0].depth > 8) return double(reinterpret_cast<const std::uint16_t *>(row)[px]) / (1 << (av_pix_fmt_desc_get(AVPixelFormat(v->format))->comp[0].depth - 8));
         if (v->format == AV_PIX_FMT_P010) return (reinterpret_cast<const std::uint16_t *>(row)[px] >> 6) / 4.;
         return row[px];
     };
     if (v->format == AV_PIX_FMT_NV12 || v->format == AV_PIX_FMT_P010) return {at(0, x, y), at(1, x / 2 * 2, y / 2), at(1, x / 2 * 2 + 1, y / 2)};
-    return {at(0, x, y), at(1, x / 2, y / 2), at(2, x / 2, y / 2)};
+    const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(v->format));
+    const int cx = x >> d->log2_chroma_w, cy = y >> d->log2_chroma_h;
+    return {at(0, x, y), at(1, cx, cy), at(2, cx, cy)};
 }
 static int number(const media::Frame &f, const RenderFrame &r) {
     int n = 0;
@@ -109,6 +115,16 @@ static int number(const media::Frame &f, const RenderFrame &r) {
     return n;
 }
 
+// Прозрачность точки, 0–255
+static double veil(const media::Frame &f, int x, int y) {
+    const AVFrame *v = f.av();
+    if (!(av_pix_fmt_desc_get(AVPixelFormat(v->format))->flags & AV_PIX_FMT_FLAG_ALPHA)) return -1;
+    const std::uint8_t *row = v->data[3] + std::ptrdiff_t(y) * v->linesize[3];
+    const int depth = av_pix_fmt_desc_get(AVPixelFormat(v->format))->comp[3].depth;
+    return depth > 8 ? reinterpret_cast<const std::uint16_t *>(row)[x] * 255. / ((1 << depth) - 1) : row[x];
+}
+
+static fs::path coder;
 static player::Indexes *indexes = nullptr;
 static render::FilmJob job(Card &c, const Project &p, RenderSetup s, const char *name, std::optional<RenderSpan> span = {}) {
     render::FilmJob j;
@@ -121,6 +137,7 @@ static render::FilmJob job(Card &c, const Project &p, RenderSetup s, const char 
     j.indexes = indexes;
     j.device = c.device.Get();
     j.context = c.context.Get();
+    j.coder = coder;
     return j;
 }
 
@@ -135,11 +152,27 @@ static void numbers(Card &c, RenderSetup s, const char *name, const char *codec)
     CHECK(r.fail == render::FilmFail::None && r.frames == 100 && last == 100 && grows && r.ease == 0);
     const Shown v = read(j.to);
     CHECK(v.frames.size() == 100 && v.info.codec == codec && v.info.width == 640 && v.info.height == 360 && v.info.fpsNum == 30 * v.info.fpsDen);
-    CHECK(v.info.bits == (s.ten ? 10 : 8) && v.info.color == media::Color{});
+    const bool master = s.codec == RenderCodec::ProRes422 || s.codec == RenderCodec::ProRes4444;
+    CHECK(v.info.bits == (s.codec == RenderCodec::ProRes4444 ? 12 : s.ten || master ? 10 : 8) && v.info.color == media::Color{});
     int wrong = 0;
     for (int i = 0; i < int(v.frames.size()); ++i) wrong += !v.frames[std::size_t(i)] || number(v.frames[std::size_t(i)], j.frame) != expected(i / 30.);
     CHECK(!wrong);
-    CHECK(v.index.size() == 100 && v.index.keys() == 2 && v.index.keyOf(59) == 0 && v.index.keyOf(60) == 1);          // опорный — каждые две секунды
+    // Первый кадр показывается с самого начала, дальше — ровно по сетке
+    AVFormatContext *box = nullptr;
+    CHECK(avformat_open_input(&box, toUtf8(j.to).c_str(), nullptr, nullptr) >= 0);
+    if (box) {
+        std::vector<double> at;
+        for (media::PacketPtr k(av_packet_alloc()); av_read_frame(box, k.get()) >= 0; av_packet_unref(k.get())) at.push_back(double(k->pts) * av_q2d(box->streams[k->stream_index]->time_base));
+        std::sort(at.begin(), at.end());
+        double off = at.size() == 100 ? 0 : 1;
+        for (std::size_t i = 0; i < at.size(); ++i) off = std::max(off, std::abs(at[i] - double(i) / 30));
+        CHECK(off < .0011);
+        avformat_close_input(&box);
+    }
+    // Опорный — каждые две секунды; у ProRes — каждый; x264 и x265 добавляют свои на смене сцены
+    if (master) CHECK(v.index.size() == 100 && v.index.keys() == 100);
+    else if (r.encoder.starts_with("libx26")) CHECK(v.index.size() == 100 && v.index.keyOf(0) == 0 && v.index.keyOf(60) == v.index.keyOf(59) + 1);
+    else CHECK(v.index.size() == 100 && v.index.keys() == 2 && v.index.keyOf(59) == 0 && v.index.keyOf(60) == 1);
     CHECK(!v.frames.empty() && v.frames[0].av()->color_range == AVCOL_RANGE_MPEG && v.frames[0].av()->colorspace == AVCOL_SPC_BT709);
 }
 
@@ -341,18 +374,99 @@ static void speed(Card &c, bool card) {
     }
 }
 
+// Прозрачный фон: пусто — прозрачно, полупрозрачное — своего цвета, а не темнее
+static void clear(Card &c, RenderSetup s, const char *name) {
+    Project p = base();
+    clip(p, 1, "glass.png", 0, 6, 0, int(MediaType::Image));
+    s.clear = true;
+    s.quality = RenderQuality::High;
+    const auto j = job(c, p, s, name);
+    const auto r = render::makeFilm(j);
+    CHECK(r.fail == render::FilmFail::None);
+    const Shown v = read(j.to);
+    CHECK(v.frames.size() == 6 && v.info.alpha);
+    if (v.frames.size() != 6 || !v.frames[3]) return;
+    // Слева пусто, посередине красное наполовину, справа красное целиком
+    const media::Frame &f = v.frames[3];
+    const auto half = dot(f, 320, 180), full = dot(f, 560, 180), edge = dot(f, 216, 180);
+    std::printf("  %s: прозрачность %.1f / %.1f / %.1f, красный %.1f %.1f %.1f против %.1f %.1f %.1f, у края %.1f\n", r.encoder.c_str(), veil(f, 80, 180), veil(f, 320, 180), veil(f, 560, 180),
+                half[0], half[1], half[2], full[0], full[1], full[2], edge[2]);
+    CHECK(veil(f, 80, 180) <= 1 && std::abs(veil(f, 320, 180) - 128) <= 2 && veil(f, 560, 180) >= 254);
+    CHECK(std::abs(full[0] - 62.6) <= 2 && std::abs(full[2] - 240) <= 2);
+    for (std::size_t k = 0; k < 3; ++k) CHECK(std::abs(half[k] - full[k]) <= 3);
+    // То же без галочки — фон чёрный, прозрачности в файле нет
+    s.clear = false;
+    const auto k = job(c, p, s, (std::string("solid-") + name).c_str());
+    CHECK(render::makeFilm(k).fail == render::FilmFail::None);
+    const Shown w = read(k.to);
+    CHECK(w.frames.size() == 6 && !w.info.alpha && std::abs(dot(w.frames[3], 80, 180)[0] - 16) <= 1);
+}
+
+static void processor(Card &c) {
+    RenderSetup s;
+    s.cpu = true;
+    s.box = RenderBox::Mov;
+    s.codec = RenderCodec::ProRes422;
+    numbers(c, s, "prores.mov", "prores");
+    colors(c, s, "flag422.mov");
+    s.quick = true;
+    numbers(c, s, "prores-quick.mov", "prores");
+    s.quick = false;
+    s.codec = RenderCodec::ProRes4444;
+    numbers(c, s, "prores4444.mov", "prores");
+    colors(c, s, "flag4444.mov");
+    clear(c, s, "clear.mov");
+    s.box = RenderBox::WebM;
+    s.codec = RenderCodec::Vp9;
+    clear(c, s, "clear.webm");
+
+    if (coder.empty()) { std::printf("  ffmpeg.exe с x264 и x265 нет: эти проверки пропущены\n"); return; }
+    s = {};
+    s.cpu = true;
+    numbers(c, s, "x264.mp4", "h264");
+    colors(c, s, "flag264.mp4");
+    together(c, s, "x264-aac.mp4", 0);
+    together(c, s, "x264-part.mp4", .5);
+    bars(c, s);
+    parts(c, s);
+    backwards(c, s);
+    trouble(c, s);
+    s.quick = true;
+    numbers(c, s, "x264-quick.mkv", "h264");
+    s.codec = RenderCodec::H265;
+    numbers(c, s, "x265.mov", "hevc");
+    s.ten = true;
+    numbers(c, s, "x265-10.mp4", "hevc");
+    colors(c, s, "flag265.mp4");
+    s.ten = s.quick = false;
+    s.box = RenderBox::Mkv;
+    s.sound = RenderSound::Opus;
+    numbers(c, s, "x265.mkv", "hevc");
+    together(c, s, "x265-opus.mkv", 0);
+    // Программа не та или испорчена — причина, а не вечное ожидание
+    for (const fs::path &bad : {dir / "photo.png", fs::path(L"C:/Windows/System32/whoami.exe")}) {
+        auto j = job(c, two(), s, "bad.mkv");
+        j.coder = bad;
+        const double t0 = engine::nowMs();
+        const auto r = render::makeFilm(j);
+        CHECK(r.fail == render::FilmFail::NoMaker && !r.detail.empty() && !fs::exists(j.to) && engine::nowMs() - t0 < 10000);
+    }
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     _putenv_s("SVT_LOG", "1");                            // только ошибки
-    bool soft = false, fast = false;
+    bool soft = false, fast = false, cpu = false;
     int only = -1;
     for (int i = 1; i < argc; ++i) {
         soft = soft || !std::strcmp(argv[i], "--soft");
+        cpu = cpu || !std::strcmp(argv[i], "--cpu");
         fast = fast || !std::strcmp(argv[i], "--speed");
         if (!std::strcmp(argv[i], "--card") && i + 1 < argc) only = std::atoi(argv[i + 1]);
     }
     dir = fs::temp_directory_path() / ("lassubbik-film-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
+    if (fs::exists(LAS_CODER_EXE)) coder = LAS_CODER_EXE;
     const std::string draw = "-vf \"geq=lum='if(mod(floor(N/pow(2,floor(X*16/W))),2),225,20)':cb=128:cr=128\" ";
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=30 " + draw + "-frames:v 100 -c:v libopenh264 -g 25 -b:v 2M a.mp4"));
     CHECK(ffmpeg("-f lavfi -i color=s=640x360:r=25 " + draw + "-frames:v 150 -c:v libopenh264 -g 50 -b:v 2M b.mp4"));
@@ -361,6 +475,7 @@ int main(int argc, char **argv) {
     std::string flag;
     for (const char *x : {"0xFF0000", "0x00FF00", "0x0000FF", "0xFFFFFF", "0x808080", "0x000000", "0xF07828", "0x14C8DC"}) flag += std::string("-f lavfi -i color=") + x + ":s=80x360,format=rgb24 ";
     CHECK(ffmpeg(flag + "-filter_complex hstack=8 -frames:v 1 flag.png"));
+    CHECK(ffmpeg("-f lavfi -i color=red:s=640x360,format=rgba,geq=r=255:g=0:b=0:a='if(lt(X\\,214)\\,0\\,if(lt(X\\,428)\\,128\\,255))' -frames:v 1 glass.png"));
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=1280x720,format=rgb24 -frames:v 1 photo.png"));
     {
         player::Indexes shared;
@@ -369,6 +484,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < int(list.size()); ++i) {
             if (only >= 0 && only != i) continue;
             Card &c = list[std::size_t(i)];
+            if (cpu) { processor(c); continue; }
             RenderCan can = render::canOf(c.device.Get());
             std::printf("%s: H.264 %d до %d, H.265 %d (10 бит %d) до %d, AV1 %d (10 бит %d) до %d\n", c.name.c_str(), can.h264.on, can.h264.most, can.h265.on, can.h265.ten, can.h265.most, can.av1.on, can.av1.ten, can.av1.most);
             const bool card = can.maker != RenderMaker::Cpu && can.h264.on;
@@ -398,7 +514,10 @@ int main(int argc, char **argv) {
                 s.ten = false;
                 // Процессор без ffmpeg.exe H.264 не пишет — об этом говорят сразу
                 RenderSetup no; no.cpu = true;
-                CHECK(render::makeFilm(job(c, two(), no, "no.mp4")).fail == render::FilmFail::NoMaker);
+                auto j = job(c, two(), no, "no.mp4");
+                j.coder.clear();
+                CHECK(render::makeFilm(j).fail == render::FilmFail::NoMaker);
+                processor(c);
             }
             colors(c, s, "flag.mp4");
             together(c, s, "aac.mp4", 0);

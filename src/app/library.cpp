@@ -102,7 +102,7 @@ std::vector<ModelInfo> modelCatalogue() {
         {{"ffmpeg-9.1-essentials_build.zip", 119467219, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
           {"https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip", "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"}}});
     f.addon = true;
-    f.take = {"/bin/ffmpeg.exe", "/LICENSE"};
+    f.take = {"/bin/ffmpeg.exe", "/LICENSE", "/README.txt"};       // GPL: текст лицензии и ссылка на исходники — рядом
     return m;
 }
 

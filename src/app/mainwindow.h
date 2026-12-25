@@ -604,6 +604,9 @@ private:
     void resumeRender(RenderOrder o, AnswersPtr a);
     void startRender(const RenderOrder &o, AnswersPtr a);
     bool agreeRender(std::shared_ptr<RenderRun> run, const std::vector<std::string> &names, std::stop_token stop);
+    bool fetchCoder(const core::RenderSetup &s, const Library::Wanted &w);        // правда — сначала надо скачать, потом позовётся w
+    core::fs::path coderPath() const;          // ffmpeg.exe; пусто — не скачан
+    std::optional<core::fs::path> fetchNow(std::stop_token stop);
     void whenFree(std::function<void()> f);    // открыт другой вопрос — подождать его
     QPointer<BeforeWindow> m_before;
     int m_renderTurn = 0;                      // скачивания ждёт только последний «Начать рендер»

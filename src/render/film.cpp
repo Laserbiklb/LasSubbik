@@ -1,10 +1,12 @@
 #include "film.h"
 #include "ff.h"
+#include "outside.h"
 #include "picture.h"
 #include "stage.h"
 extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
+#include <libavutil/pixdesc.h>
 }
 #include <algorithm>
 #include <array>
@@ -25,8 +27,9 @@ struct OutDeleter { void operator()(AVFormatContext *f) const { if (f->pb) avio_
 // Как подаются кадры и насколько простые настройки. Не вышло первое — пробуется следующее
 struct Way { bool direct = true, simple = false; };
 
-std::string encoderName(RenderMaker m, RenderCodec c) {
-    if (m == RenderMaker::Cpu) return c == RenderCodec::Av1 ? "libsvtav1" : c == RenderCodec::Vp9 ? "libvpx-vp9" : "";
+bool prores(RenderCodec c) { return c == RenderCodec::ProRes422 || c == RenderCodec::ProRes4444; }
+std::string encoderName(RenderMaker m, RenderCodec c, bool quick = false) {
+    if (m == RenderMaker::Cpu) return c == RenderCodec::Av1 ? "libsvtav1" : c == RenderCodec::Vp9 ? "libvpx-vp9" : c == RenderCodec::ProRes422 ? quick ? "prores_aw" : "prores_ks" : c == RenderCodec::ProRes4444 ? "prores_ks" : "";
     if (core::renderCpuOnly(c)) return "";
     return std::string(c == RenderCodec::H264 ? "h264" : c == RenderCodec::H265 ? "hevc" : "av1") + (m == RenderMaker::Nvenc ? "_nvenc" : m == RenderMaker::Amf ? "_amf" : "_qsv");
 }
@@ -51,14 +54,15 @@ class Coder {
 public:
     // out пусто — только проверить, что открывается
     int open(const core::RenderSetup &s, RenderMaker maker, const Way &way, int w, int h, AVRational rate, std::int64_t simpleRate, ID3D11Device *device, bool global) {
-        const std::string name = encoderName(maker, s.codec);
+        const std::string name = encoderName(maker, s.codec, s.quick);
         const AVCodec *c = name.empty() ? nullptr : avcodec_find_encoder_by_name(name.c_str());
         if (!c) return AVERROR_ENCODER_NOT_FOUND;
         codec.reset(avcodec_alloc_context3(c));
         if (!codec) return AVERROR(ENOMEM);
         AVCodecContext *k = codec.get();
         const bool cpu = maker == RenderMaker::Cpu;
-        ten = s.ten;
+        ten = s.ten || prores(s.codec);
+        const bool clear = s.clear && core::renderCanClear(s.box, s.codec);
         direct = way.direct && !cpu;
         k->width = w;
         k->height = h;
@@ -73,7 +77,8 @@ public:
         k->color_trc = AVCOL_TRC_BT709;
         k->chroma_sample_location = AVCHROMA_LOC_LEFT;
         const AVPixelFormat plain = ten ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-        k->pix_fmt = cpu ? ten ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P : plain;
+        k->pix_fmt = s.codec == RenderCodec::ProRes422 ? AV_PIX_FMT_YUV422P10 : s.codec == RenderCodec::ProRes4444 ? clear ? AV_PIX_FMT_YUVA444P10 : AV_PIX_FMT_YUV444P10
+                     : cpu && clear ? AV_PIX_FMT_YUVA420P : cpu ? ten ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P : plain;
         if (global) k->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         if (direct) if (const int e = surfaces(maker, plain, device); e < 0) return e;
         const std::string q = std::to_string(core::renderNumber(maker, s.codec, s.quality));
@@ -105,6 +110,12 @@ public:
             k->bit_rate = 0;
             break;
         case RenderMaker::Cpu:
+            k->thread_count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
+            if (prores(s.codec)) {
+                set("profile", s.codec == RenderCodec::ProRes4444 ? "4" : s.quality == core::RenderQuality::High ? "3" : s.quality == core::RenderQuality::Usual ? "2" : "1");
+                set("vendor", "apl0");
+                break;
+            }
             set("crf", q);
             k->bit_rate = 0;
             if (s.codec == RenderCodec::Av1) set("preset", s.quick ? "9" : "6");
@@ -112,7 +123,7 @@ public:
                 set("deadline", "good");
                 set("cpu-used", s.quick ? "4" : "2");
                 set("row-mt", "1");
-                k->thread_count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
+                if (clear) set("auto-alt-ref", "0");       // иначе libvpx прозрачность не пишет
             }
             break;
         }
@@ -193,6 +204,9 @@ private:
     ComPtr<ID3D11Texture2D> m_sheet;
 };
 
+// H.264 и H.265 на процессоре — в отдельной программе
+bool outer(RenderMaker m, RenderCodec c) { return m == RenderMaker::Cpu && (c == RenderCodec::H264 || c == RenderCodec::H265); }
+
 class Writer {
 public:
     int open(const FilmJob &job, RenderMaker maker, const Way &way, const std::stop_token &stop) {
@@ -208,32 +222,40 @@ public:
         const AVRational rate{int(job.clock.num), int(job.clock.den)};
         core::RenderJob guess{job.setup, job.frame, job.clock};
         const auto simple = std::int64_t(std::max(100000., core::renderVideoBytes(guess) * 8 / guess.seconds()));
-        if (e = coder.open(job.setup, maker, way, job.frame.w, job.frame.h, rate, simple, job.device, f->oformat->flags & AVFMT_GLOBALHEADER); e < 0) return e;
-        AVCodecContext *k = coder.codec.get();
+        if (outer(maker, job.setup.codec)) {
+            away = std::make_unique<Outside>();
+            if (e = away->open(job.coder, job.setup, job.frame.w, job.frame.h, rate, stop); e < 0) return e;
+        } else if (e = coder.open(job.setup, maker, way, job.frame.w, job.frame.h, rate, simple, job.device, f->oformat->flags & AVFMT_GLOBALHEADER); e < 0) return e;
         m_stream = avformat_new_stream(f, nullptr);
         if (!m_stream) return AVERROR(ENOMEM);
-        m_stream->time_base = k->time_base;
+        m_base = m_stream->time_base = av_inv_q(rate);
         m_stream->avg_frame_rate = m_stream->r_frame_rate = rate;
         m_stream->sample_aspect_ratio = {1, 1};
-        if (e = avcodec_parameters_from_context(m_stream->codecpar, k); e < 0) return e;
+        if (!away) if (e = avcodec_parameters_from_context(m_stream->codecpar, coder.codec.get()); e < 0) return e;
         if (!job.sound.empty()) if (e = addSound(job); e < 0) return e;
-        AVDictionary *o = nullptr;
-        if (job.setup.box == core::RenderBox::Mp4 || job.setup.box == core::RenderBox::Mov) {
-            if (job.setup.codec == RenderCodec::H265) m_stream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
-            av_dict_set(&o, "movflags", "+faststart", 0);
-        }
+        m_apple = job.setup.box == core::RenderBox::Mp4 || job.setup.box == core::RenderBox::Mov;
+        m_hevc = job.setup.codec == RenderCodec::H265;
         disk = true;
-        if (e = avio_open2(&f->pb, f->url, AVIO_FLAG_WRITE, &f->interrupt_callback, nullptr); e >= 0) e = avformat_write_header(f, &o);
-        av_dict_free(&o);
-        return e < 0 ? e : 0;
+        if (e = avio_open2(&f->pb, f->url, AVIO_FLAG_WRITE, &f->interrupt_callback, nullptr); e < 0) return e;
+        if (!away) return begin();
+        disk = false;                                      // начало файла — с первым сжатым кадром: до него описания видео нет
+        return 0;
     }
+    AVPixelFormat format() const { return away ? away->format() : coder.codec->pix_fmt; }
+    int gop() const { return away ? away->gop() : coder.codec->gop_size; }
     int send(AVFrame *f) {
+        if (away) {
+            if (const int e = f ? away->send(f) : away->finish(); e < 0) return e;
+            while (const media::PacketPtr p = away->next(!f)) if (const int e = arrived(p.get()); e < 0) return e;
+            return f ? 0 : away->result();
+        }
         int e = avcodec_send_frame(coder.codec.get(), f);
         if (e < 0) return e;
         return drain(coder.codec.get(), m_stream, &written);
     }
     // Звук догоняет картинку: в файле они лежат рядом
     int soundTo(std::int64_t sample) {
+        if (away) { if (!m_begun) return 0; if (sample < m_samples) sample = core::scaled(written, m_base.num * std::int64_t(48000), m_base.den); }
         while (m_codec && m_sent < std::min(sample, m_samples)) {
             const int n = int(std::min<std::int64_t>(m_codec->frame_size > 0 ? m_codec->frame_size : 4096, m_samples - m_sent));
             m_part.resize(std::size_t(n) * 2);
@@ -271,10 +293,48 @@ public:
         return avio_closep(&m_out->pb);                    // здесь видно, что место кончилось
     }
     Coder coder;
+    std::unique_ptr<Outside> away;                         // кодирует отдельная программа
+    std::function<void(std::int64_t)> told;                // она отстаёт на десятки кадров: готово то, что вернулось
     std::int64_t written = 0;
     bool disk = false;                                     // последняя ошибка — от записи, а не от кодировщика
 
 private:
+    int begin() {
+        AVDictionary *o = nullptr;
+        if (m_apple) {
+            if (m_hevc) m_stream->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
+            av_dict_set(&o, "movflags", "+faststart", 0);
+        }
+        disk = true;
+        const int e = avformat_write_header(m_out.get(), &o);
+        av_dict_free(&o);
+        m_begun = e >= 0;
+        return e < 0 ? e : 0;
+    }
+    int arrived(AVPacket *p) {
+        if (m_stop.stop_requested()) return AVERROR_EXIT;
+        if (!m_begun) {
+            AVCodecParameters *c = m_stream->codecpar;
+            if (const int e = avcodec_parameters_copy(c, away->about()); e < 0) return e;
+            c->codec_tag = 0;
+            c->format = away->format();
+            c->sample_aspect_ratio = {1, 1};
+            c->color_range = AVCOL_RANGE_MPEG;
+            c->color_space = AVCOL_SPC_BT709;
+            c->color_primaries = AVCOL_PRI_BT709;
+            c->color_trc = AVCOL_TRC_BT709;
+            c->chroma_location = AVCHROMA_LOC_LEFT;
+            if (!m_apple) m_out->avoid_negative_ts = AVFMT_AVOID_NEG_TS_DISABLED;        // в MKV порядка записи нет, а сдвигать показ незачем
+            if (const int e = begin(); e < 0) return e;
+        }
+        av_packet_rescale_ts(p, m_base, m_stream->time_base);
+        p->stream_index = m_stream->index;
+        p->pos = -1;
+        if (const int e = av_interleaved_write_frame(m_out.get(), p); e < 0) { disk = true; return e; }
+        ++written;
+        if (told) told(written);
+        return soundTo(0);
+    }
     int drain(AVCodecContext *k, AVStream *s, std::int64_t *count) {
         for (;;) {
             int e = avcodec_receive_packet(k, m_packet.get());
@@ -321,6 +381,8 @@ private:
     std::vector<float> m_part;
     std::int64_t m_samples = 0, m_sent = 0, m_lead = 0;
     std::stop_token m_stop;
+    AVRational m_base{1, 30};
+    bool m_begun = false, m_apple = false, m_hevc = false;
     AVStream *m_voice = nullptr;
     std::unique_ptr<AVFormatContext, OutDeleter> m_out;
     AVStream *m_stream = nullptr;
@@ -328,30 +390,36 @@ private:
 };
 
 // Плоскости из памяти видеокарты — в кадр кодировщика
-int copied(const AVCodecContext *k, media::FramePtr &f, const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch) {
+int copied(AVPixelFormat format, int width, int height, media::FramePtr &f, const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch, const std::uint8_t *veil, std::size_t veilPitch) {
     f.reset(av_frame_alloc());
     if (!f) return AVERROR(ENOMEM);
-    f->format = k->pix_fmt;
-    f->width = k->width;
-    f->height = k->height;
+    f->format = format;
+    f->width = width;
+    f->height = height;
     if (const int e = av_frame_get_buffer(f.get(), 0); e < 0) return e;
     const int w = f->width, h = f->height;
     const auto row = [&](int p, int r) { return f->data[p] + std::ptrdiff_t(r) * f->linesize[p]; };
-    const bool ten = f->format == AV_PIX_FMT_YUV420P10, wide = ten || f->format == AV_PIX_FMT_P010;
+    const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(format);
+    const bool pairs = format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_P010, wide = d->comp[0].depth > 8;
+    const int cw = w >> d->log2_chroma_w, ch = h >> d->log2_chroma_h;
     const auto split = [&]<class T>(T, int shift) {        // плоскости по отдельности: так ждут кодировщики процессора
         for (int r = 0; r < h; ++r) {
             const auto *from = reinterpret_cast<const T *>(y + std::size_t(r) * yPitch);
             auto *to = reinterpret_cast<T *>(row(0, r));
             for (int x = 0; x < w; ++x) to[x] = T(from[x] >> shift);
         }
-        for (int r = 0; r < h / 2; ++r) {
+        for (int r = 0; veil && f->data[3] && r < h; ++r) {
+            const auto *from = reinterpret_cast<const T *>(veil + std::size_t(r) * veilPitch);
+            auto *to = reinterpret_cast<T *>(row(3, r));
+            for (int x = 0; x < w; ++x) to[x] = T(from[x] >> shift);
+        }
+        for (int r = 0; r < ch; ++r) {
             const auto *from = reinterpret_cast<const T *>(uv + std::size_t(r) * uvPitch);
             auto *a = reinterpret_cast<T *>(row(1, r)), *b = reinterpret_cast<T *>(row(2, r));
-            for (int x = 0; x < w / 2; ++x) { a[x] = T(from[x * 2] >> shift); b[x] = T(from[x * 2 + 1] >> shift); }
+            for (int x = 0; x < cw; ++x) { a[x] = T(from[x * 2] >> shift); b[x] = T(from[x * 2 + 1] >> shift); }
         }
     };
-    if (ten) split(std::uint16_t(), 6);
-    else if (f->format == AV_PIX_FMT_YUV420P) split(std::uint8_t(), 0);
+    if (!pairs) { if (wide) split(std::uint16_t(), 6); else split(std::uint8_t(), 0); }
     else {
         const std::size_t line = std::size_t(w) * (wide ? 2 : 1);
         for (int r = 0; r < h; ++r) std::memcpy(row(0, r), y + std::size_t(r) * yPitch, line);
@@ -423,12 +491,13 @@ engine::Composer::Image coverOf(const FilmJob &job, engine::Composer &composer) 
 
 FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &unfit, const std::stop_token &stop) {
     FilmResult r;
-    r.encoder = encoderName(maker, job.setup.codec);
+    r.encoder = outer(maker, job.setup.codec) ? job.setup.codec == RenderCodec::H264 ? "libx264" : "libx265" : encoderName(maker, job.setup.codec, job.setup.quick);
     r.direct = way.direct && maker != RenderMaker::Cpu;
     unfit = false;
     Writer out;
     const auto failed = [&](int e) {
         r.detail = media::errorText(e);
+        if (out.away) if (const std::string s = out.away->said(); !s.empty()) r.detail += ": " + s;
         if (stop.stop_requested()) { r.fail = FilmFail::Stopped; return r; }
         const bool gone = job.device->GetDeviceRemovedReason() != S_OK;
         r.fail = gone ? FilmFail::Device : e == AVERROR(ENOSPC) ? FilmFail::Full : out.disk ? FilmFail::Disk : FilmFail::Encoder;
@@ -436,6 +505,12 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         return r;
     };
     if (const int e = out.open(job, maker, way, stop); e < 0) return failed(e);
+    if (out.away) out.told = job.progress;
+    const AVPixelFormat shape = out.format();
+    const AVPixFmtDescriptor *about = out.coder.direct ? nullptr : av_pix_fmt_desc_get(shape);
+    const bool ten = about ? about->comp[0].depth > 8 : out.coder.ten, veiled = about && about->flags & AV_PIX_FMT_FLAG_ALPHA;
+    using Chroma = engine::Composer::Chroma;
+    const Chroma chroma = !about || about->log2_chroma_h ? Chroma::Half : about->log2_chroma_w ? Chroma::Wide : Chroma::Full;
     Set set(job);
     const auto over = [&](FilmFail f) { r.fail = f; r.source = set.source; return r; };
     std::array<engine::Composer::Packed, 3> ring;          // видеокарта работает, пока процессор кодирует прошлые
@@ -445,7 +520,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     const auto put = [&](std::int64_t n) {
         frame->pts = n;
         // Опорный — ровно каждые две секунды, а не «не реже»; SVT-AV1 ставит их сам
-        const int gop = out.coder.codec->gop_size;
+        const int gop = out.gop();
         frame->pict_type = n % gop || r.encoder == "libsvtav1" ? AV_PICTURE_TYPE_NONE : AV_PICTURE_TYPE_I;
         frame->color_range = AVCOL_RANGE_MPEG;
         frame->colorspace = AVCOL_SPC_BT709;
@@ -454,13 +529,13 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         frame->chroma_location = AVCHROMA_LOC_LEFT;
         code = out.send(frame.get());
         if (code >= 0) code = out.soundTo(core::scaled(n + 1, job.clock.den * 48000, job.clock.num));
-        if (code >= 0 && job.progress) job.progress(n + 1);
+        if (code >= 0 && job.progress && !out.away) job.progress(n + 1);
         return code >= 0;
     };
     const auto take = [&] {
         const auto &p = ring[std::size_t(taken % std::int64_t(ring.size()))];
-        const bool ok = set.stage.composer()->unpack(p, [&](const std::uint8_t *y, std::size_t yp, const std::uint8_t *uv, std::size_t uvp, const std::uint8_t *, std::size_t) {
-            code = copied(out.coder.codec.get(), frame, y, yp, uv, uvp);
+        const bool ok = set.stage.composer()->unpack(p, [&](const std::uint8_t *y, std::size_t yp, const std::uint8_t *uv, std::size_t uvp, const std::uint8_t *a, std::size_t ap) {
+            code = copied(shape, job.frame.w, job.frame.h, frame, y, yp, uv, uvp, a, ap);
         });
         if (!ok && code >= 0) code = AVERROR_EXTERNAL;
         return code >= 0 && put(taken++);
@@ -481,7 +556,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
             if (!put(n)) return failed(code);
             continue;
         }
-        if (!composer.pack(image, false, ring[std::size_t(sent++ % std::int64_t(ring.size()))], out.coder.ten, true)) return failed(AVERROR_EXTERNAL);
+        if (!composer.pack(image, veiled, ring[std::size_t(sent++ % std::int64_t(ring.size()))], ten, true, chroma, veiled)) return failed(AVERROR_EXTERNAL);
         if (sent - taken == std::int64_t(ring.size()) && !take()) return failed(code);
     }
     while (taken < sent) if (!take()) return failed(code);
@@ -508,7 +583,7 @@ FilmResult makeFilm(const FilmJob &asked, std::stop_token stop) {
     const RenderMaker maker = cpu ? RenderMaker::Cpu : makerOf(job.device);
     FilmResult r;
     const auto erase = [&] { std::error_code ec; fs::remove(job.to, ec); };
-    if (encoderName(maker, job.setup.codec).empty()) { r.fail = FilmFail::NoMaker; return r; }
+    if (outer(maker, job.setup.codec) ? job.coder.empty() : encoderName(maker, job.setup.codec).empty()) { r.fail = FilmFail::NoMaker; return r; }
     int ease = 0;
     for (const Way &way : {Way{true, false}, Way{false, false}, Way{false, true}}) {
         if (cpu && (way.direct || way.simple)) continue;   // процессору упрощать нечего

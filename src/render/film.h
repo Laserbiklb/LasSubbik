@@ -26,6 +26,7 @@ struct FilmJob {
     std::function<bool()> wait;                            // уступить: просмотру нужна видеокарта
     // Файл проекта перестал читаться или отдал испорченный кадр: правда — его больше нет, и рендер останавливается
     std::function<bool(const core::Id &media)> lost;
+    std::filesystem::path coder;                           // ffmpeg.exe с x264 и x265; пусто — его нет
     std::int64_t all() const { return clock.frames + (cover.empty() ? 0 : 1); }     // кадров в файле
 };
 // NoMaker — кодировщика нет или ни с какими настройками не начал; Encoder — сломался посреди
@@ -45,7 +46,7 @@ struct FilmResult {
 // Ждёт до конца: звать из своего потока. Недописанный файл стирает сама
 FilmResult makeFilm(const FilmJob &job, std::stop_token stop = {});
 
-bool cpuCan(core::RenderCodec c);                          // процессор умеет сам, без ffmpeg.exe
+bool cpuCan(core::RenderCodec c);                          // процессор умеет сам; H.264 и H.265 — только с ffmpeg.exe
 core::RenderMaker makerOf(ID3D11Device *device);           // чей кодировщик у этой видеокарты; Cpu — ничей
 // Что она правда умеет: пробует открыть каждый кодировщик. Долго (до секунды), звать из своего потока
 core::RenderCan canOf(ID3D11Device *device);

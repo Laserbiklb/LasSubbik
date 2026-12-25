@@ -1,6 +1,7 @@
 // Окно «Рендер» в настоящей программе: списки, пресеты, проверки имени и папки, память, сам рендер процессором.
 #include "app.h"
 #include "collect.h"
+#include "library.h"
 #include "decor.h"
 #include "mainwindow.h"
 #include "take.h"
@@ -65,7 +66,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(z->nameField()->text() == "ролик_ru" && QDir::fromNativeSeparators(z->folderField()->text()) == QDir(dir).path());
     CHECK(z->nameField()->hasFocus() && z->nameField()->selectedText() == "ролик_ru");
     CHECK(z->partCheck()->isHidden() && z->length() == "0:02" && z->size().startsWith("около ") && z->time().contains("первая прикидка"));
-    CHECK(z->boxBox()->isHidden() && z->moreButton()->text() == "Ещё" && z->extra().isEmpty());
+    CHECK(z->boxBox()->isHidden() && z->moreButton()->text() == "Ещё" && (z->extra().isEmpty() || z->setup().cpu));     // без видеокарты там «процессор»
 
     // Видеокарта как у Дмитрия: снимки — на листы макета
     RenderCan card;
@@ -84,7 +85,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(!z->boxBox()->isHidden() && z->moreButton()->text() == "Скрыть редкое" && z->extra().isEmpty() && z->body().height() == low + 249 && s.value("renderMore").toBool());
     CHECK(z->boxBox()->shown() == "MP4" && z->codecBox()->shown() == "H.264" && z->fpsBox()->shown() == "Как в проекте, 30" && z->soundBox()->shown() == "AAC 320 кбит/с" && z->normBox()->shown() == "Соцсети, −14");
     CHECK(z->check(0)->isChecked() && !z->check(1)->isEnabled() && !z->check(3)->isEnabled() && z->check(4)->isEnabled());
-    CHECK(!z->makerBox()->itemEnabled(1) && z->check(1)->toolTip().startsWith("10 бит умеют"));
+    CHECK(z->makerBox()->itemEnabled(0) && z->makerBox()->itemEnabled(1) && z->check(1)->toolTip().startsWith("10 бит умеют"));
     shot(z, "Рендер-ещё");
 
     // Что с чем сочетается
@@ -94,7 +95,12 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(pick(z->codecItems(), "AV1") && z->setup().cpu && z->makerBox()->current() == 1 && z->makerBox()->toolTip().contains("не записывает AV1"));
     CHECK(pick(z->codecItems(), "H.264") && !z->setup().ten && !z->setup().cpu);          // желание «Видеокарта» помнится
     z->boxBox()->setCurrent(1);
-    CHECK(gray(z->codecItems(), "ProRes 422"));
+    CHECK(pick(z->codecItems(), "ProRes 422") && z->setup().cpu && !z->makerBox()->isEnabled() && !z->check(3)->isEnabled());
+    CHECK(pick(z->codecItems(), "ProRes 4444") && z->check(3)->isEnabled() && !z->check(2)->isEnabled());
+    click(z->check(3));
+    CHECK(z->setup().clear && z->setup().ten);
+    click(z->check(3));
+    CHECK(!z->setup().clear);
     z->boxBox()->setCurrent(3);
     CHECK(z->codecBox()->shown() == "VP9" && z->soundBox()->shown() == "Opus 256 кбит/с" && !z->makerBox()->isEnabled() && z->startButton()->isEnabled());
     z->boxBox()->setCurrent(0);
@@ -588,6 +594,91 @@ static void before(MainWindow &w, const QString &dir) {
     w.renderWith = {};
 }
 
+// H.264 на процессоре: ffmpeg.exe скачивается, когда понадобился, а посреди рендера — по вопросу
+static void coder(MainWindow &w, const QString &dir) {
+    using namespace core;
+    struct Offline : Http { std::atomic<int> asked{0}; Reply get(const std::string &, std::uint64_t, std::uint64_t, const std::function<bool(const Reply &)> &, const Sink &, std::stop_token) override { ++asked; return {}; } };
+    const auto net = std::make_shared<Offline>();
+    w.library().http = net;                        // в сеть тест не ходит
+    struct Fake { std::atomic<int> runs{0}, said{0}; std::atomic<bool> ask{false}; std::mutex lock; std::filesystem::path had; bool cpu = false; };
+    auto fake = std::make_shared<Fake>();
+    w.renderWith = [fake](const render::TakeJob &j, std::stop_token stop) {
+        render::TakeResult r;
+        ++fake->runs;
+        { std::lock_guard g(fake->lock); fake->had = j.coder; fake->cpu = j.setup.cpu; }
+        if (fake->ask) {
+            const auto got = j.fetch(stop);
+            fake->said = !got ? -1 : got->empty() ? 2 : 1;
+            r.fail = !got ? render::TakeFail::Stopped : got->empty() ? render::TakeFail::Encoder : render::TakeFail::None;
+            if (r.fail != render::TakeFail::None) return r;
+        }
+        r.file = j.to;
+        QFile f(QString::fromStdWString(j.to.wstring()));
+        if (f.open(QIODevice::WriteOnly)) f.resize(1000);
+        return r;
+    };
+    const auto idle = [&] { return until([&] { return !w.tasks().list().any(TaskGroup::Render); }); };
+    const auto press = [&](bool cpu) {
+        w.commands().trigger("render");
+        QTest::qWait(60);
+        QPointer<RenderWindow> z = w.renderWindow();
+        CHECK(z);
+        if (!z) return;
+        z->boxBox()->setCurrent(0);
+        CHECK(pick(z->codecItems(), "H.264"));
+        z->makerBox()->setCurrent(cpu);
+        CHECK(z->setup().cpu == cpu);
+        z->nameField()->setText("процессор");
+        z->folderField()->setText(dir + "/готовое");
+        click(z->startButton());
+        CHECK(until([&] { return !z || w.renderQuestion(); }));
+        if (z && w.renderQuestion()) { click(w.renderQuestion()->buttons().last()); CHECK(until([&] { return !z; })); }
+    };
+    const int i = w.library().find("ffmpeg");
+    CHECK(i >= 0);
+    press(true);
+    CHECK(until([&] { return w.library().asking() && w.library().asking()->isVisible(); }) && !fake->runs);
+    if (!w.library().asking()) return;
+    CHECK(w.library().asking()->title() == "Для кодирования процессором нужен FFmpeg" && w.library().asking()->yes()->text() == "Скачать 119 МБ");
+    QTest::qWait(60);
+    if (!shots.isEmpty()) w.library().asking()->grab(w.library().asking()->body()).save(shots + "/Нужен-FFmpeg.png");
+    click(w.library().asking()->no());
+    QTest::qWait(200);
+    CHECK(!fake->runs && !net->asked && !w.tasks().list().any(TaskGroup::Render));
+
+    // Видеокарта не смогла посреди рендера: отменить, не скачалось
+    fake->ask = true;
+    const auto asked = [&] { return until([&] { return w.renderQuestion() && w.renderQuestion()->isVisible(); }) && w.renderQuestion()->title() == "Видеокарта не смогла записать видео"; };
+    press(false);
+    CHECK(asked() && until([&] { return w.taskbar().state() == Taskbar::Waits; }) && fake->said == 0);
+    if (!w.renderQuestion()) return;
+    click(w.renderQuestion()->buttons().last());
+    CHECK(until([&] { return fake->said == -1; }) && idle());
+    fake->said = 0;
+    press(false);
+    CHECK(asked());
+    if (!w.renderQuestion()) return;
+    click(w.renderQuestion()->buttons().first());
+    CHECK(until([&] { return fake->said == 2; }, 20000) && idle() && net->asked > 0);
+    CHECK(until([&] { return w.renderQuestion() && w.renderQuestion()->isVisible(); }));       // «Не получилось записать», «Повторить»
+    if (w.renderQuestion()) click(w.renderQuestion()->buttons().first());
+
+    // Скачан: ничего не спрашивается, рендер знает, где он лежит
+    fake->ask = false;
+    CHECK(!w.library().folder(Library::Models).isEmpty());
+    const auto exe = w.library().file(i, "ffmpeg.exe");
+    std::filesystem::create_directories(exe.parent_path());
+    CHECK(writeFile(exe, "это не программа") == Error::None);
+    CHECK(writeFile(exe.parent_path() / "package.json", Json(Json::Object{{"version", w.library().models()[size_t(i)].version()}, {"files", Json::Array{Json::Object{{"name", "ffmpeg.exe"}, {"size", std::int64_t(std::filesystem::file_size(exe))}}}}}).dump()) == Error::None);
+    w.library().refresh();
+    CHECK(until([&] { return w.library().item(i).state == Library::State::Ready; }));
+    const int was = fake->runs;
+    press(true);
+    CHECK(until([&] { return fake->runs == was + 1; }) && !w.library().asking() && idle());
+    { std::lock_guard g(fake->lock); CHECK(fake->had == exe && fake->cpu); }
+    w.renderWith = {};
+}
+
 int renderPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -615,6 +706,7 @@ int renderPart(int argc, char **argv) {
         work(w, s, dir);
         if (!w.tasks().list().size()) goes(w, dir);
         if (!w.tasks().list().size()) before(w, dir);
+        if (!w.tasks().list().size()) coder(w, dir);
         w.hide();
     }
     CHECK(engine.error().empty());

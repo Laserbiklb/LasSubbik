@@ -18,6 +18,7 @@ struct Handle {
 };
 std::wstring hex(HANDLE h);
 // Помощнику достаются только названные ручки; их номера он узнаёт из args. Не запустился — пусто
-Handle launch(const std::wstring &exe, const std::wstring &args, std::vector<HANDLE> give, DWORD *pid = nullptr, DWORD flags = 0);
+// io — первые три ручки: откуда читать, куда писать и куда жаловаться
+Handle launch(const std::wstring &exe, const std::wstring &args, std::vector<HANDLE> give, DWORD *pid = nullptr, DWORD flags = 0, bool io = false);
 
 }  // namespace sound

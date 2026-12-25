@@ -2088,7 +2088,6 @@
 <message id="render.bars"><source></source><translation>Картинка %1, по краям чёрные поля.</translation></message>
 <message id="render.bigger"><source></source><translation>Больше, чем проект: резче картинка не станет.</translation></message>
 <message id="render.replaced"><source></source><translation>Прошлые настройки здесь не подходят — взяты ближайшие.</translation></message>
-<message id="render.no.codec"><source></source><translation>%1 на этом компьютере записать пока нечем. Выберите другой формат.</translation></message>
 <message id="render.more"><source></source><translation>Ещё</translation></message>
 <message id="render.less"><source></source><translation>Скрыть редкое</translation></message>
 <message id="render.start"><source></source><translation>Начать рендер</translation></message>
@@ -2198,5 +2197,10 @@
 <message id="before.cover.none.toast"><source></source><translation>Обложка включена, но картинка не выбрана — ролик будет без обложки.</translation></message>
 <message id="render.without.files"><source></source><translation>Не нашлись файлы: %1</translation></message>
 <message id="render.without.plugs"><source></source><translation>Без плагинов: %1</translation></message>
+<message id="render.need"><source></source><translation>Для кодирования процессором нужен FFmpeg</translation></message>
+<message id="render.need.note"><source></source><translation>Скачивается один раз.</translation></message>
+<message id="render.card.no"><source></source><translation>Видеокарта не смогла записать видео</translation></message>
+<message id="render.card.no.text"><source></source><translation>Скачать FFmpeg (%1) и кодировать процессором?</translation></message>
+<message id="render.cancel"><source></source><translation>Отменить рендер</translation></message>
 </context>
 </TS>

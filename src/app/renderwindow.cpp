@@ -193,18 +193,11 @@ void RenderWindow::setCan(const core::RenderCan &can) {
 
 void RenderWindow::fit(RenderSetup want) {
     m_s = core::renderFit(want, m_ask.can, m_w, m_h);
-    if (!m_ask.clearReady) m_s.clear = false;
 }
 
 bool RenderWindow::gpuCan(RenderSetup s) const {
     const core::RenderFrame f = core::renderFrame(s.size, m_w, m_h);
     return !core::renderCpuOnly(s.codec) && core::renderGpu(s, m_ask.can, f.w, f.h) == core::GpuNo::Fine;
-}
-
-bool RenderWindow::makes(RenderCodec c) const {
-    if (m_ask.cpuCan && m_ask.cpuCan(c)) return true;
-    const core::RenderCan::One *o = m_ask.can.maker == core::RenderMaker::Cpu ? nullptr : m_ask.can.of(c);
-    return o && o->on;
 }
 
 void RenderWindow::change(const std::function<void(RenderSetup &)> &f) {
@@ -305,9 +298,7 @@ QList<MenuItem> RenderWindow::sizeItems() {
 QList<MenuItem> RenderWindow::codecItems() {
     QList<MenuItem> r;
     for (const RenderCodec c : core::renderCodecs(m_s.box)) {
-        MenuItem m{codecName(c), {}, makes(c), c == m_s.codec, [this, c] { change([c](RenderSetup &s) { s.codec = c; }); }};
-        if (!m.enabled) m.hint = tx("not.ready");
-        r << m;
+        r << MenuItem{codecName(c), {}, true, c == m_s.codec, [this, c] { change([c](RenderSetup &s) { s.codec = c; }); }};
     }
     return r;
 }
@@ -396,16 +387,15 @@ void RenderWindow::refresh() {
 
     // «Кодирует»: чего нельзя — серое, почему — в подсказке
     const core::RenderFrame f = core::renderFrame(m_s.size, m_w, m_h);
-    const bool gpu = gpuCan(m_s), cpu = m_ask.cpuCan && m_ask.cpuCan(m_s.codec);
+    const bool gpu = gpuCan(m_s);
     m_maker->setEnabled(!only);
     m_maker->setCurrentQuiet(m_s.cpu || only);
     m_maker->setItemEnabled(0, gpu);
-    m_maker->setItemEnabled(1, cpu);
     const core::GpuNo no = core::renderGpu(m_s, m_ask.can, f.w, f.h);
     const core::RenderCan::One *one = m_ask.can.of(m_s.codec);
     m_maker->setToolTip(only ? tx("render.maker.only").arg(codecName(m_s.codec))
                         : !gpu ? no == core::GpuNo::Size && one ? tx("render.gpu.size").arg(codecName(m_s.codec)).arg(one->most) : tx(no == core::GpuNo::Ten ? "render.gpu.ten" : "render.gpu.codec").arg(codecName(m_s.codec))
-                        : !cpu ? tx("not.ready.named").arg(tx("render.cpu")) : QString());
+                        : QString());
 
     const core::TenBits ten = core::renderTen(m_s);
     m_checks[Subs]->setChecked(m_s.subs);
@@ -416,8 +406,8 @@ void RenderWindow::refresh() {
     m_checks[Quick]->setEnabled(!best);
     const bool clear = core::renderCanClear(m_s.box, m_s.codec);
     m_checks[Clear]->setChecked(m_s.clear);
-    m_checks[Clear]->setEnabled(clear && m_ask.clearReady);
-    m_checks[Clear]->setToolTip(!clear ? tx("render.clear.no") : m_ask.clearReady ? QString() : tx("not.ready"));
+    m_checks[Clear]->setEnabled(clear);
+    m_checks[Clear]->setToolTip(clear ? QString() : tx("render.clear.no"));
 
     // Числа
     const RenderOrder o = order();
@@ -430,16 +420,14 @@ void RenderWindow::refresh() {
     m_values[1]->setText(t.known ? time : tx("render.guess").arg(time));
     m_values[2]->setText(renderLength(qMax(1., job.seconds())));
 
-    m_possible = m_s.cpu || only ? cpu : gpu;
     QStringList notes;
-    if (!m_possible && m_ask.known) notes << tx("render.no.codec").arg(codecName(m_s.codec));
     if (m_replaced && m_ask.known) notes << tx("render.replaced");
     if (o.frame.bars()) notes << tx("render.bars").arg(joined(o.frame.picW, o.frame.picH));
     if (o.frame.picW > m_w || o.frame.picH > m_h) notes << tx("render.bigger");
     if (!m_s.subs) notes << tx("render.nosubs");
     m_note->setText(m_why.isEmpty() ? notes.join(u' ') : m_why);
     m_note->setColor(m_why.isEmpty() ? kGray : kError);
-    m_start->setEnabled(m_possible && m_ask.known && !m_busy);
+    m_start->setEnabled(m_ask.known && !m_busy);
     m_more->setText(tx(m_open ? "render.less" : "render.more"));
     m_more->setIconName(m_open ? QStringLiteral("up") : QStringLiteral("dn"));
     m_extra->setText(m_open ? QString() : differs().join(QStringLiteral(" · ")));
@@ -563,7 +551,7 @@ void RenderWindow::keyPressEvent(QKeyEvent *e) {
 
 void RenderWindow::setBusy(bool on) {
     m_busy = on;
-    m_start->setEnabled(m_possible && m_ask.known && !m_busy);
+    m_start->setEnabled(m_ask.known && !m_busy);
 }
 
 void RenderWindow::refuse(const QString &why, Field field) {

@@ -119,6 +119,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
     film.clock = core::renderClock(job.project, job.setup, job.span);
     film.indexes = job.indexes;
     film.wait = job.wait;
+    film.coder = job.coder;
     if (const core::Cover c = core::coverOf(job.project); c.on && !job.span.part) {
         const auto m = job.project.get<core::Media>(c.media);
         if (m && lies(*m)) film.cover = core::realPath(m->path);
@@ -211,7 +212,12 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
         if (f == FilmFail::Device && !lostCard) again = lostCard = true;       // видеодрайвер перезапустился: один раз сначала
         const bool coder = f == FilmFail::NoMaker || f == FilmFail::Encoder;
         if (coder && !film.setup.cpu && !core::renderCpuOnly(film.setup.codec)) {
-            if (cpuCan(film.setup.codec)) again = film.setup.cpu = r.cpuInstead = true;
+            if (!cpuCan(film.setup.codec) && film.coder.empty() && job.fetch) {
+                const auto got = job.fetch(stop);
+                if (!got) return done(TakeFail::Stopped);
+                film.coder = *got;
+            }
+            if (cpuCan(film.setup.codec) || !film.coder.empty()) again = film.setup.cpu = r.cpuInstead = true;
             else r.cpuCould = true;
         }
         if (!again || stop.stop_requested()) { r.film.fail = f; break; }

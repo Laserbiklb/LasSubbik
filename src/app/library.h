@@ -51,6 +51,7 @@ public:
     int download(const QList<int> &which, const QString &note = {}, const Wanted &w = {});
     void askRemove(int i);
 
+    core::fs::path file(int i, const char *name) const { return modelDir(m_models[size_t(i)].id) / name; }
     QString folder(Place p) const;            // пусто — ещё не выбрана
     bool gone() const { return m_gone; }      // диска с моделями нет
     bool locked() const { return m_recovering || m_tasks.busy(); }  // «Дождитесь конца задачи»

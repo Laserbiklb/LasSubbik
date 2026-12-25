@@ -13,8 +13,6 @@ struct RenderAsk {
     core::Project project;                         // весь ролик
     core::RenderCan can;
     bool known = true;                             // видеокарту уже проверили
-    bool clearReady = false;                       // прозрачный фон уже умеем записывать
-    std::function<bool(core::RenderCodec)> cpuCan; // процессор уже умеет этот кодек
     core::RenderLessons lessons;
     core::RenderSetup setup;                       // с чем открыть
     QString preset;                                // какой набор выбирали: одинаковых может быть два
@@ -91,7 +89,6 @@ private:
     void arrange();
     void start();
     void usePreset(const QString &name, const core::RenderSetup &s);
-    bool makes(core::RenderCodec c) const;         // записать этот кодек есть чем
     bool gpuCan(core::RenderSetup s) const;
     QString presetName() const;                    // пусто — «Свои настройки»
     int ownAt(const QString &name) const;          // −1 — нет такого
@@ -108,7 +105,7 @@ private:
     QString m_chosen;
     int m_w = 0, m_h = 0;
     std::optional<core::RenderSpan> m_range;
-    bool m_open = false, m_possible = true, m_replaced = false, m_touched = false;
+    bool m_open = false, m_replaced = false, m_touched = false;
     QString m_why;                                 // почему не начали
     QList<Label *> m_names, m_rare;                // подписи строк: всегда и под «Ещё»
     ComboBox *m_preset, *m_size, *m_box, *m_codec, *m_fps, *m_sound, *m_norm;

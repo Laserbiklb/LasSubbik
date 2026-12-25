@@ -27,6 +27,10 @@ struct TakeJob {
     std::function<void(const TakeNow &)> progress;         // из потока рендера
     // Эти плагины не загрузились: ложь — рендер отменяется. Ждать ответа здесь же, но не дольше остановки
     std::function<bool(const std::vector<std::string> &names, std::stop_token)> agree;
+    std::filesystem::path coder;                           // ffmpeg.exe; пусто — ещё не скачан
+    // Видеокарта не смогла, а ffmpeg.exe нет: предложить скачать и дождаться.
+    // Пусто — отменили рендер, пустой путь — не скачалось
+    std::function<std::optional<std::filesystem::path>(std::stop_token)> fetch;
     std::function<bool()> wait;                            // просмотр рисует: уступить
     std::function<bool(const std::filesystem::path &)> used;   // этот файл стоит в проекте — уже в нынешнем, а не в снимке
     std::function<FilmResult(const FilmJob &, std::stop_token)> film = makeFilm;     // автотест подставляет сбои

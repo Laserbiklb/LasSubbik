@@ -87,7 +87,9 @@ public:
     // Для кодировщика: яркость, цвет парами и прозрачность, по 8 бит. pack не ждёт, unpack ждёт этот кадр
     // ten — 10 бит, отсчёты по два байта; grain — шум против полос на градиентах
     struct Packed { std::array<Texture, 3> plane; int width = 0, height = 0; bool ten = false; };
-    bool pack(const Image &canvas, bool alpha, Packed &to, bool ten = false, bool grain = false);
+    // chroma — во сколько раз цвет мельче; straight — цвет без умножения на прозрачность
+    enum class Chroma { Half, Wide, Full };                // 4:2:0, 4:2:2, 4:4:4
+    bool pack(const Image &canvas, bool alpha, Packed &to, bool ten = false, bool grain = false, Chroma chroma = Chroma::Half, bool straight = false);
     // То же, но сразу в кадр кодировщика (NV12 или P010): из видеокарты не выходит. Кадр шире холста — край повторяется
     bool film(const Image &canvas, ID3D11Texture2D *to, UINT slice, bool ten);
     bool unpack(const Packed &p, const std::function<void(const std::uint8_t *y, std::size_t yPitch, const std::uint8_t *uv, std::size_t uvPitch, const std::uint8_t *a, std::size_t aPitch)> &to);

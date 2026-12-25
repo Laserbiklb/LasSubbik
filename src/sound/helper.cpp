@@ -18,13 +18,19 @@ HANDLE family() {
 
 std::wstring hex(HANDLE h) { wchar_t s[24]; swprintf_s(s, L"%llx", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(h))); return s; }
 
-Handle launch(const std::wstring &exe, const std::wstring &args, std::vector<HANDLE> give, DWORD *pid, DWORD flags) {
+Handle launch(const std::wstring &exe, const std::wstring &args, std::vector<HANDLE> give, DWORD *pid, DWORD flags, bool io) {
     SIZE_T size = 0;
     InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
     std::vector<char> room(size);
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
     si.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
+    if (io && give.size() >= 3) {
+        si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = give[0];
+        si.StartupInfo.hStdOutput = give[1];
+        si.StartupInfo.hStdError = give[2];
+    }
     si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
     if (!InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &size)) return {};
     HANDLE job = family();

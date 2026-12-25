@@ -196,7 +196,6 @@ void MainWindow::openRender() {
         a.can.h265 = a.can.av1 = {true, true, 8192};
         checkCard();
     }
-    a.cpuCan = render::cpuCan;
     a.sound = render::soundsIn(p);
     a.lessons = core::RenderLessons::read(fromQt(m_settings.value(QStringLiteral("renderLessons")).toObject()));
     a.setup = core::renderSetup(fromQt(m_settings.value(QStringLiteral("render")).toObject()));
@@ -417,8 +416,60 @@ void MainWindow::whenFree(std::function<void()> f) {
 // ---------------------------------------------------------------- скачивание и запуск после него
 
 void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
-    if (renderFetch && renderFetch(o, {tx("render.start"), [this, o, a] { resumeRender(o, a); }})) return rememberRender(o);
+    const Library::Wanted w{tx("render.start"), [this, o, a] { resumeRender(o, a); }};
+    if (renderFetch ? renderFetch(o, w) : fetchCoder(o.setup, w)) return rememberRender(o);
     startRender(o, a);
+}
+
+// x264 и x265 — в отдельном ffmpeg.exe: он скачивается, когда понадобился впервые
+bool MainWindow::fetchCoder(const core::RenderSetup &s, const Library::Wanted &w) {
+    if (!s.cpu || render::cpuCan(s.codec) || !coderPath().empty()) return false;
+    m_library->need(tx("render.need"), tx("render.need.note"), {m_library->find("ffmpeg")}, w);
+    return true;
+}
+
+fs::path MainWindow::coderPath() const {
+    const int i = m_library->find("ffmpeg");
+    return i >= 0 && m_library->item(i).state == Library::State::Ready ? m_library->file(i, "ffmpeg.exe") : fs::path();
+}
+
+// Видеокарта не смогла, а ffmpeg.exe нет: рендер стоит, пока он скачивается, и сам начинается сначала. Из потока рендера
+std::optional<fs::path> MainWindow::fetchNow(std::stop_token stop) {
+    struct Wait { std::atomic<int> answer{0}; fs::path path; bool begun = false; };      // 1 — есть, 2 — не скачалось, −1 — отмена
+    auto x = std::make_shared<Wait>();
+    QMetaObject::invokeMethod(this, [this, x, stop] {
+        if (x->path = coderPath(); !x->path.empty()) { x->answer = 1; return; }
+        m_renderWaits = true;
+        const int i = m_library->find("ffmpeg");
+        const QString title = tx("render.card.no"), text = tx("render.card.no.text").arg(sizeText(m_library->models()[size_t(i)].size()));
+        notify(title, text, true, false, 0);
+        whenFree([this, x, i, title, text, stop] {
+            if (stop.stop_requested()) return;
+            const auto say = [this, x](int v) { if (x->answer) return; m_renderWaits = false; x->answer = v; };
+            auto *q = new Question(this, title, text, {{tx("model.download"), [this, x, i, say](bool) {
+                auto *watch = new QObject(this);
+                const auto look = [this, x, i, say, watch] {
+                    if (x->answer) return watch->deleteLater();
+                    if (x->path = coderPath(); !x->path.empty()) { say(1); return watch->deleteLater(); }
+                    if (m_library->taskOf(i)) { x->begun = true; return; }
+                    if (x->begun || m_library->gone()) { say(2); watch->deleteLater(); }      // почему не скачалось, сказала плашка
+                };
+                connect(m_library, &Library::changed, watch, look);
+                m_library->download({i}, tx("render.need.note"));
+                look();
+            }}, {tx("render.cancel"), [say](bool) { say(-1); }}});
+            q->onCancel = [say] { say(-1); };
+            m_renderQuestion = q;
+            q->ask();
+        });
+    }, Qt::QueuedConnection);
+    while (!x->answer && !stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (x->answer > 0) return x->answer == 1 ? x->path : fs::path();
+    QMetaObject::invokeMethod(this, [this, x] {
+        if (!x->answer) x->answer = -1;
+        if (std::exchange(m_renderWaits, false) && m_renderQuestion) m_renderQuestion->close();
+    }, Qt::QueuedConnection);
+    return std::nullopt;
 }
 
 // Скачалось — может быть, через час: всё проверяется заново, но спрашивается только новое
@@ -502,6 +553,7 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
     if (m_offWindow) m_offWindow->close();
     const std::optional<LUID> card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt;
     run->job.device = [card](Microsoft::WRL::ComPtr<ID3D11Device> &d, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &c) { return card && player::quietDevice(*card, d, c); };
+    run->job.coder = coderPath();
     auto out = std::make_shared<render::TakeResult>();
     m_renderPlayed = false;
     const RenderOrder &o = run->order;
@@ -523,6 +575,7 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
         } hold(held);
         render::TakeJob job = run->job;
         job.agree = [this, run](const std::vector<std::string> &names, std::stop_token stop) { return agreeRender(run, names, stop); };
+        job.fetch = [this](std::stop_token stop) { return fetchNow(stop); };
         job.progress = [&c](const render::TakeNow &n) {
             const char *sound = n.sound == sound::Doing::Plugin ? "render.do.plugin" : n.sound == sound::Doing::Speech ? "render.do.speech" : "render.do.sound";
             c.doing(n.step == render::TakeStep::Sound ? tx(sound) : n.step == render::TakeStep::Film ? tx("render.do.film").arg(n.done).arg(n.all) : tx("render.do.finish"));
@@ -679,7 +732,10 @@ void MainWindow::retryRender(std::shared_ptr<RenderRun> run) {
             return renderFailed(run, tx("render.space").arg(diskName(s.root)) + QStringLiteral(". ") + tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), {});
         }
         run->answers->project = m_workspace->session().id();
-        askLacks([this, run] { return run->job.project = found(run->job.project, m_workspace->whole()); }, run->order, run->answers, [this, run] { if (!renderTask()) runRender(run); });
+        askLacks([this, run] { return run->job.project = found(run->job.project, m_workspace->whole()); }, run->order, run->answers, [this, run] {
+            if (renderTask() || fetchCoder(run->order.setup, {tx("render.start"), [this, run] { retryRender(run); }})) return;
+            runRender(run);
+        });
     });
 }
 
