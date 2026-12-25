@@ -8,12 +8,16 @@
  "title": "LasSubbik 2 — концепции главного окна",
  "launch": {
   "view": "canvas",
-  "page": "tabs"
+  "page": "sound"
  },
  "pages": [
   {
    "id": "tabs",
    "name": "Главный экран"
+  },
+  {
+   "id": "sound",
+   "name": "Звук"
   },
   {
    "id": "windows",
@@ -49,17 +53,9 @@
    "h": 768,
    "title": "Вкладка 3. Оформление"
   },
-  "TabSound.dc.html": {
-   "page": "tabs",
-   "x": 0,
-   "y": 888,
-   "w": 1366,
-   "h": 768,
-   "title": "Вкладка 4. Звук: выбрана дорожка"
-  },
   "TabPro.dc.html": {
    "page": "tabs",
-   "x": 1446,
+   "x": 0,
    "y": 888,
    "w": 1366,
    "h": 768,
@@ -75,7 +71,7 @@
   },
   "TabCleanTrack.dc.html": {
    "page": "tabs",
-   "x": 2892,
+   "x": 1446,
    "y": 888,
    "w": 1366,
    "h": 768,
@@ -641,17 +637,9 @@
    "h": 768,
    "title": "Правая кнопка: видео"
   },
-  "WinCtxSound.dc.html": {
-   "page": "windows",
-   "x": 1446,
-   "y": 15984,
-   "w": 1366,
-   "h": 768,
-   "title": "Правая кнопка: звук"
-  },
   "WinCtxText.dc.html": {
    "page": "windows",
-   "x": 2892,
+   "x": 1446,
    "y": 15984,
    "w": 1366,
    "h": 768,
@@ -659,7 +647,7 @@
   },
   "WinCtxMask.dc.html": {
    "page": "windows",
-   "x": 4338,
+   "x": 2892,
    "y": 15984,
    "w": 1366,
    "h": 768,
@@ -705,17 +693,9 @@
    "h": 768,
    "title": "Собрать проект"
   },
-  "WinRec.dc.html": {
-   "page": "windows",
-   "x": 1446,
-   "y": 17760,
-   "w": 1366,
-   "h": 768,
-   "title": "Запись озвучки"
-  },
   "WinRecMic.dc.html": {
    "page": "windows",
-   "x": 2892,
+   "x": 1446,
    "y": 17760,
    "w": 1366,
    "h": 768,
@@ -817,14 +797,6 @@
    "h": 950,
    "title": "Все настройки маски"
   },
-  "AllSound.dc.html": {
-   "page": "states",
-   "x": 2080,
-   "y": 910,
-   "w": 2000,
-   "h": 770,
-   "title": "Все настройки звука"
-  },
   "AllVideo.dc.html": {
    "page": "states",
    "x": 0,
@@ -897,17 +869,9 @@
    "h": 768,
    "title": "Слежение идёт"
   },
-  "StSoundEmpty.dc.html": {
-   "page": "states",
-   "x": 0,
-   "y": 4766,
-   "w": 1366,
-   "h": 768,
-   "title": "Звук: начало работы"
-  },
   "StProEmpty.dc.html": {
    "page": "states",
-   "x": 1446,
+   "x": 0,
    "y": 4766,
    "w": 1366,
    "h": 768,
@@ -915,7 +879,7 @@
   },
   "StAhead.dc.html": {
    "page": "states",
-   "x": 2892,
+   "x": 1446,
    "y": 4766,
    "w": 1366,
    "h": 768,
@@ -923,7 +887,7 @@
   },
   "WinSetRender.dc.html": {
    "page": "states",
-   "x": 4338,
+   "x": 2892,
    "y": 4766,
    "w": 1366,
    "h": 768,
@@ -931,7 +895,7 @@
   },
   "WinCoverGPT.dc.html": {
    "page": "states",
-   "x": 5784,
+   "x": 4338,
    "y": 4766,
    "w": 1366,
    "h": 768,
@@ -952,14 +916,6 @@
    "w": 1640,
    "h": 690,
    "title": "Кнопки и поля: все состояния"
-  },
-  "TabSoundClip.dc.html": {
-   "page": "tabs",
-   "x": 4338,
-   "y": 888,
-   "w": 1366,
-   "h": 768,
-   "title": "Звук: выбран кусок"
   },
   "StClips.dc.html": {
    "page": "states",
@@ -1048,6 +1004,158 @@
    "w": 1366,
    "h": 768,
    "title": "Вшитые субтитры: реплики уже есть"
+  },
+  "SoundVoice.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "1. Выбран кусок голоса"
+  },
+  "SoundWhere.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "2. «Где звучит»"
+  },
+  "SoundWho.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 0,
+   "w": 1366,
+   "h": 768,
+   "title": "3. «Чей голос»"
+  },
+  "SoundImprove.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "4. «Улучшить голос»"
+  },
+  "SoundImproveMany.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "5. «Улучшить голос»: несколько голосов"
+  },
+  "SoundImproveMore.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 888,
+   "w": 1366,
+   "h": 768,
+   "title": "6. «Подробнее» и другие наборы"
+  },
+  "SoundMusic.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "7. Дорожка с музыкой, «Тише под речь»"
+  },
+  "SoundMix.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "8. Звук из видео: голос и музыка вместе"
+  },
+  "SoundPlace.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 1776,
+   "w": 1366,
+   "h": 768,
+   "title": "9. Переход из одного места в другое"
+  },
+  "SoundFit.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 2664,
+   "w": 1366,
+   "h": 768,
+   "title": "10. «Подогнать под сцену»"
+  },
+  "SoundOut.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 2664,
+   "w": 1366,
+   "h": 768,
+   "title": "11. «Общий выход»"
+  },
+  "SoundMany.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 2664,
+   "w": 1366,
+   "h": 768,
+   "title": "12. Выбрано несколько кусков"
+  },
+  "SoundNone.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "13. Звука нет"
+  },
+  "SoundRec.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "14. Идёт запись"
+  },
+  "SoundClean.dc.html": {
+   "page": "sound",
+   "x": 2892,
+   "y": 3552,
+   "w": 1366,
+   "h": 768,
+   "title": "15. Идёт чистка голоса"
+  },
+  "SoundCtx.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "16. Правая кнопка по куску"
+  },
+  "SoundAll.dc.html": {
+   "page": "sound",
+   "x": 0,
+   "y": 5328,
+   "w": 2016,
+   "h": 1040,
+   "title": "18. Все настройки сразу"
+  },
+  "SoundStates.dc.html": {
+   "page": "sound",
+   "x": 2096,
+   "y": 5328,
+   "w": 1600,
+   "h": 1020,
+   "title": "19. Состояния окон"
+  },
+  "SoundPro.dc.html": {
+   "page": "sound",
+   "x": 1446,
+   "y": 4440,
+   "w": 1366,
+   "h": 768,
+   "title": "17. В настройках включён «Профи»: буква S"
   }
  },
  "order": [
@@ -1061,7 +1169,6 @@
   "TabDecorDraw.dc.html",
   "TabDecorEmpty.dc.html",
   "TabDecor.dc.html",
-  "TabSound.dc.html",
   "TabPro.dc.html",
   "TabProPic.dc.html",
   "TabProVid.dc.html",
@@ -1130,7 +1237,6 @@
   "WinMenuView.dc.html",
   "WinMenuHelp.dc.html",
   "WinCtxVideo.dc.html",
-  "WinCtxSound.dc.html",
   "WinCtxText.dc.html",
   "WinCtxMask.dc.html",
   "WinCtxTrans.dc.html",
@@ -1138,7 +1244,6 @@
   "WinDrop.dc.html",
   "WinSubsIn.dc.html",
   "WinCollect.dc.html",
-  "WinRec.dc.html",
   "WinRecMic.dc.html",
   "WinOne.dc.html",
   "WinOneAll.dc.html",
@@ -1150,7 +1255,6 @@
   "AllText.dc.html",
   "AllPic.dc.html",
   "AllMask.dc.html",
-  "AllSound.dc.html",
   "AllVideo.dc.html",
   "StSmall.dc.html",
   "StFull.dc.html",
@@ -1160,7 +1264,6 @@
   "StCleanEmpty.dc.html",
   "StCleanDraw.dc.html",
   "StTrackGo.dc.html",
-  "StSoundEmpty.dc.html",
   "StProEmpty.dc.html",
   "StAhead.dc.html",
   "WinSetRender.dc.html",
@@ -1174,11 +1277,29 @@
   "WinPort.dc.html",
   "StLists.dc.html",
   "WinKit2.dc.html",
-  "TabSoundClip.dc.html",
   "StGrip.dc.html",
   "StDrag.dc.html",
   "StPanel.dc.html",
-  "WinBurnMask.dc.html"
+  "WinBurnMask.dc.html",
+  "SoundVoice.dc.html",
+  "SoundWhere.dc.html",
+  "SoundWho.dc.html",
+  "SoundImprove.dc.html",
+  "SoundImproveMany.dc.html",
+  "SoundImproveMore.dc.html",
+  "SoundMusic.dc.html",
+  "SoundMix.dc.html",
+  "SoundPlace.dc.html",
+  "SoundFit.dc.html",
+  "SoundOut.dc.html",
+  "SoundMany.dc.html",
+  "SoundNone.dc.html",
+  "SoundRec.dc.html",
+  "SoundClean.dc.html",
+  "SoundCtx.dc.html",
+  "SoundAll.dc.html",
+  "SoundStates.dc.html",
+  "SoundPro.dc.html"
  ],
  "notes": {},
  "designSystems": []
