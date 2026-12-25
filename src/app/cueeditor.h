@@ -53,6 +53,7 @@ public:
     TextField *end() const { return m_time[1]; }
     QList<Button *> buttons() const { return m_marks; }
 
+    std::function<void()> onLive;                              // текст или оформление меняются прямо сейчас
     std::function<void()> onResize;                            // текст стал выше или ниже
     std::function<void(int step)> onDone;                      // записать и закрыть: 0 — остаться на строке, 1 — к следующей
     std::function<void()> onCancel;

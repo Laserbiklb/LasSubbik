@@ -342,6 +342,7 @@ void CueList::edit(const core::Id &id, bool time) {
     m_editor->onResize = [this] { place(); viewport()->update(); };
     m_editor->onCancel = [this] { finish(false); setFocus(); };
     m_editor->onText = [this] { writeText(); };
+    m_editor->onLive = [this] { if (onLive && m_editor && !m_closing) onLive(m_editor->id(), m_editor->text()); };
     m_editor->onBad = [this](const QString &s) { if (onBad) onBad(s); };
     m_editor->onTime = [this](std::int64_t a, std::int64_t b) { return onTime && m_editor ? onTime(m_editor->id(), a, b) : QString(); };
     m_editor->onDone = [this](int step) {
@@ -381,6 +382,7 @@ void CueList::finish(bool write) {
     CueEditor *old = m_editor;
     const int row = rowOf(old->id());
     m_editor = nullptr;
+    if (onLive) onLive({}, {});
     old->hide();
     old->deleteLater();
     if (row >= 0) m_rows[std::size_t(row)].height = 0;

@@ -255,6 +255,7 @@ private:
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;
     QPointer<SubsInWindow> m_subsIn;
+    bool m_cuesLive = false;                  // на видео — ещё не записанный текст
     // Субтитры внутри добавленных видео: спросить, достать, вставить от начала клипа
     void offerInside(const std::vector<subsin::Source> &videos, const core::Added &a);
     void takeInside(const subsin::Track &t, const core::Id &clip, std::int64_t at);

@@ -96,7 +96,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "dve_stroki": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -142,7 +143,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "perenos": {
    "text": "Эта длинная реплика не помещается в одну строку и сама переносится на вторую, а может быть, и на третью",
@@ -188,7 +190,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "golye_bukvy": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -234,7 +237,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "ne_zhirny": {
    "text": "Сначала проверим звук",
@@ -277,7 +284,10 @@
    "thick": 4.0938,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "bold": false
+   }
   },
   "kursiv": {
    "text": "Сначала проверим звук",
@@ -320,7 +330,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "italic": true
+   }
   },
   "zhirny_kursiv": {
    "text": "Сначала проверим звук",
@@ -363,7 +376,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "bold": true,
+    "italic": true
+   }
   },
   "odno_nachertanie_zhirny": {
    "text": "Impact жирный",
@@ -406,7 +423,10 @@
    "thick": 2.7812,
    "family": "Impact",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Impact"
+   }
   },
   "odno_nachertanie_kursiv": {
    "text": "Impact курсив",
@@ -449,7 +469,12 @@
    "thick": 2.7812,
    "family": "Impact",
    "pixel": 56,
-   "exact": false
+   "exact": false,
+   "own": {
+    "font": "Impact",
+    "bold": false,
+    "italic": true
+   }
   },
   "komiks": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -495,7 +520,10 @@
    "thick": 4.7812,
    "family": "Comic Sans MS",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Comic Sans MS"
+   }
   },
   "georgia": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -541,7 +569,10 @@
    "thick": 3.3281,
    "family": "Georgia",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Georgia"
+   }
   },
   "times": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -587,7 +618,11 @@
    "thick": 2.7344,
    "family": "Times New Roman",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Times New Roman",
+    "bold": false
+   }
   },
   "verdana": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -633,7 +668,10 @@
    "thick": 5.7656,
    "family": "Verdana",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Verdana"
+   }
   },
   "consolas": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -679,7 +717,10 @@
    "thick": 5.2969,
    "family": "Consolas",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Consolas"
+   }
   },
   "melkiy": {
    "text": "Сначала проверим звук",
@@ -722,7 +763,10 @@
    "thick": 2.0938,
    "family": "Arial",
    "pixel": 20,
-   "exact": true
+   "exact": true,
+   "own": {
+    "size": 20
+   }
   },
   "krupny": {
    "text": "Звук",
@@ -765,7 +809,10 @@
    "thick": 20.9844,
    "family": "Arial",
    "pixel": 200,
-   "exact": true
+   "exact": true,
+   "own": {
+    "size": 200
+   }
   },
   "promezhutki_shire": {
    "text": "Сначала проверим звук",
@@ -808,7 +855,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "letter_spacing": 8
+   }
   },
   "promezhutki_uzhe": {
    "text": "Сначала проверим звук",
@@ -851,7 +901,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "letter_spacing": -4
+   }
   },
   "stroki_rezhe": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -897,7 +950,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "line_spacing": 150
+   }
   },
   "stroki_plotnee": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -943,7 +999,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "line_spacing": 70
+   }
   },
   "vyshe": {
    "text": "Сначала проверим звук",
@@ -986,7 +1045,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "scale_y": 160
+   }
   },
   "shire": {
    "text": "Сначала проверим звук",
@@ -1029,7 +1091,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "scale_x": 140
+   }
   },
   "stolbik": {
    "text": "Звук и\nголос",
@@ -1105,7 +1170,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "vertical": true
+   }
   },
   "obvodka_tolstaya": {
    "text": "Сначала проверим звук",
@@ -1148,7 +1216,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline": 16
+   }
   },
   "obvodka_tonkaya": {
    "text": "Сначала проверим звук",
@@ -1191,7 +1262,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline": 1
+   }
   },
   "obvodka_ostrye_ugly": {
    "text": "МАЛМ ЖК 4714",
@@ -1234,7 +1308,11 @@
    "thick": 2.7812,
    "family": "Impact",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline": 20,
+    "font": "Impact"
+   }
   },
   "ten_daleko": {
    "text": "Сначала проверим звук",
@@ -1277,7 +1355,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "shadow_offset": 14,
+    "shadow_color": "#3050ff"
+   }
   },
   "ten_myagkaya": {
    "text": "Сначала проверим звук",
@@ -1320,7 +1402,12 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "shadow_offset": 8,
+    "shadow_blur": 12,
+    "shadow_color": "#000000"
+   }
   },
   "ten_povorot": {
    "text": "Сначала проверим звук",
@@ -1363,7 +1450,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "shadow_offset": 14,
+    "rotation": 25
+   }
   },
   "povorot": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -1409,7 +1500,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "rotation": -17
+   }
   },
   "sdvig": {
    "text": "Сначала проверим звук",
@@ -1452,7 +1546,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "offset_x": -300,
+    "margin": 500
+   }
   },
   "ramka": {
    "text": "Эта длинная реплика не помещается в одну строку и сама переносится на вторую, а может быть, и на третью",
@@ -1510,7 +1608,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "box_w": 700
+   }
   },
   "ramka_nizkaya": {
    "text": "Эта длинная реплика не помещается в одну строку и сама переносится на вторую, а может быть, и на третью",
@@ -1559,7 +1660,11 @@
    "thick": 2.7188,
    "family": "Arial",
    "pixel": 26,
-   "exact": true
+   "exact": true,
+   "own": {
+    "box_w": 700,
+    "box_h": 90
+   }
   },
   "fon": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -1605,7 +1710,10 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "box": true
+   }
   },
   "fon_cvet": {
    "text": "Сначала проверим звук",
@@ -1648,7 +1756,16 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "box": true,
+    "box_color": "#2b6fe8",
+    "box_opacity": 100,
+    "box_pad": 30,
+    "box_radius": 24,
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "siyanie": {
    "text": "Сначала проверим звук",
@@ -1691,7 +1808,16 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "glow": true,
+    "glow_color": "#21c8e6",
+    "glow_strength": 100,
+    "glow_size": 24,
+    "color": "#9ff3ff",
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "siyanie_s_obvodkoy": {
    "text": "Сначала проверим звук",
@@ -1734,7 +1860,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "glow": true,
+    "glow_color": "#ff4080"
+   }
   },
   "fon_i_siyanie": {
    "text": "Сначала проверим звук",
@@ -1777,7 +1907,12 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "box": true,
+    "glow": true,
+    "glow_color": "#ffcc00"
+   }
   },
   "gradient": {
    "text": "Сначала проверим звук",
@@ -1820,7 +1955,13 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "grad_on": true,
+    "color": "#ff3b8a",
+    "grad_color": "#ffd400",
+    "grad_angle": 90
+   }
   },
   "gradient_vbok": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -1866,7 +2007,13 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "grad_on": true,
+    "color": "#ff3b8a",
+    "grad_color": "#ffd400",
+    "grad_angle": 0
+   }
   },
   "gradient_obvodki": {
    "text": "Сначала проверим звук",
@@ -1909,7 +2056,13 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline": 12,
+    "outline_grad_on": true,
+    "outline_color": "#2040ff",
+    "outline_grad_angle": 45
+   }
   },
   "poluprozrachny": {
    "text": "Сначала проверим звук",
@@ -1952,7 +2105,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "opacity": 50,
+    "outline": 8
+   }
   },
   "bukvy_poluprozrachny": {
    "text": "Сначала проверим звук",
@@ -1995,7 +2152,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "color": "#ffffff80",
+    "outline": 8
+   }
   },
   "potertost": {
    "text": "Сначала проверим звук",
@@ -2038,7 +2199,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "wear": 45,
+    "wear_seed": 7
+   }
   },
   "potertost_silnaya": {
    "text": "Звук",
@@ -2081,7 +2246,12 @@
    "thick": 16.7969,
    "family": "Arial",
    "pixel": 160,
-   "exact": true
+   "exact": true,
+   "own": {
+    "size": 160,
+    "wear": 80,
+    "wear_seed": 3
+   }
   },
   "perspektiva": {
    "text": "Сначала проверим звук",
@@ -2124,7 +2294,19 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "warp": [
+     -30,
+     -20,
+     40,
+     25,
+     60,
+     30,
+     -50,
+     10
+    ]
+   }
   },
   "setka": {
    "text": "Сначала проверим звук,\nа потом запишем голос",
@@ -2170,7 +2352,43 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "mesh": [
+     -40.0,
+     30.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     50.0,
+     -20.0,
+     0.0,
+     0.0,
+     10.0,
+     -35.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     -15.0,
+     40.0,
+     0.0,
+     0.0,
+     30.0,
+     10.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     -20.0,
+     25.0
+    ]
+   }
   },
   "slovo_cvet": {
    "text": "Сначала <font color=\"#ffd54a\">проверим</font> звук",
@@ -2213,7 +2431,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "slovo_kursiv": {
    "text": "Сначала <i>проверим</i> <b>звук</b>",
@@ -2256,7 +2475,10 @@
    "thick": 4.0938,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "bold": false
+   }
   },
   "podcherknuto": {
    "text": "Сначала <u>проверим</u> звук",
@@ -2299,7 +2521,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "zacherknuto": {
    "text": "Сначала <s>проверим</s> звук",
@@ -2342,7 +2565,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "podcherknuto_20": {
    "text": "Сначала <u>проверим</u> <s>звук</s>",
@@ -2385,7 +2609,12 @@
    "thick": 2.0938,
    "family": "Arial",
    "pixel": 20,
-   "exact": true
+   "exact": true,
+   "own": {
+    "size": 20,
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "podcherknuto_komiks": {
    "text": "Сначала <u>проверим</u> <s>звук</s>",
@@ -2428,7 +2657,12 @@
    "thick": 4.7812,
    "family": "Comic Sans MS",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "font": "Comic Sans MS",
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "marker": {
    "text": "Сначала <font bg=\"#ffd54a\" color=\"#000000\">проверим</font> звук",
@@ -2471,7 +2705,11 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {
+    "outline_on": false,
+    "shadow": false
+   }
   },
   "slovo_shrift": {
    "text": "Сначала <font face=\"Comic Sans MS\">проверим</font> звук",
@@ -2514,7 +2752,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "slovo_krupno": {
    "text": "Сначала <font size=\"160%\">проверим</font> звук,\nа потом <font size=\"60%\">запишем</font> голос",
@@ -2560,7 +2799,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "emodzi": {
    "text": "Звук ❤️ 👍 😀 готов",
@@ -2603,7 +2843,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "emodzi_cvet_kozhi": {
    "text": "👍🏽 👩‍🚀 🇺🇦",
@@ -2646,7 +2887,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "znaki": {
    "text": "★ ♥ ✓ № € → «»",
@@ -2689,7 +2931,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "chuzhie_bukvy": {
    "text": "音声 テスト звук",
@@ -2732,7 +2975,8 @@
    "thick": 5.875,
    "family": "Arial",
    "pixel": 56,
-   "exact": true
+   "exact": true,
+   "own": {}
   },
   "tochechny": {
    "text": "Fixedsys 123",
@@ -2775,7 +3019,11 @@
    "thick": 1.0,
    "family": "Fixedsys",
    "pixel": 20,
-   "exact": false
+   "exact": false,
+   "own": {
+    "font": "Fixedsys",
+    "bold": false
+   }
   },
   "tochechny_terminal": {
    "text": "Terminal 123",
@@ -2818,7 +3066,11 @@
    "thick": 1.0,
    "family": "Terminal",
    "pixel": 20,
-   "exact": false
+   "exact": false,
+   "own": {
+    "font": "Terminal",
+    "bold": false
+   }
   },
   "anim_in_fade_25": {
    "text": "Сначала проверим звук",

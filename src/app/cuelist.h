@@ -35,6 +35,7 @@ public:
     std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
     std::function<void(const QString &)> onBad;                // почему время не записано
+    std::function<void(const core::Id &, const core::RichText &)> onLive;      // печатают: показать на видео, шага нет. Без номера — вернуть как было
     std::function<void()> onEditing;                           // открыли или закрыли
 
     // Для проверок

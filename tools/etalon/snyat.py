@@ -139,7 +139,7 @@ for name, (text, own) in CASES.items():
     style = {**DEFAULT_STYLE, **own}
     try:
         image, bounds = picture([(text, style)])
-        result["cases"][name] = {"text": text, "style": own, "place": save(name, image), "drawn": [round(x, 4) for x in (bounds.x(), bounds.y(), bounds.width(), bounds.height())], **about(text, style)}
+        result["cases"][name] = {"text": text, "own": own, "place": save(name, image), "drawn": [round(x, 4) for x in (bounds.x(), bounds.y(), bounds.width(), bounds.height())], **about(text, style)}
     except Exception as e:                                  # одна неудача остальным не мешает
         troubles.append(f"{name}: {type(e).__name__}: {e}")
 # Анимации: старая программа сама готовит стиль и текст на заданный миг

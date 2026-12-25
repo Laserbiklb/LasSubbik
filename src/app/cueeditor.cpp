@@ -349,7 +349,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
     connect(m_clear, &QAbstractButton::clicked, this, [this] { m_field->plain(); refresh(); });
     connect(m_field, &QTextEdit::currentCharFormatChanged, this, [this] { refresh(); });
     connect(m_field, &QTextEdit::selectionChanged, this, [this] { refresh(); });
-    connect(m_field, &QTextEdit::textChanged, this, [this, last = 0]() mutable { if (const int h = wantedHeight(); h != last) { last = h; if (onResize) onResize(); } });
+    connect(m_field, &QTextEdit::textChanged, this, [this, last = 0]() mutable { if (onLive) onLive(); if (const int h = wantedHeight(); h != last) { last = h; if (onResize) onResize(); } });
     m_field->onEnter = [this] { if (onDone) onDone(0); };
     m_field->onEscape = [this] { if (onCancel) onCancel(); };
     m_field->onTab = [this](bool back) { if (onDone) onDone(back ? 0 : 1); };

@@ -72,6 +72,16 @@ void MainWindow::makeSubs() {
         p.put(std::move(c));
         return m_workspace->edit(std::move(p), tx("step.cue.text"));
     };
+    // Надпись на видео меняется, пока печатают. Всё стёрли — остаётся прежняя
+    m_cues->onLive = [this](const core::Id &id, const core::RichText &t) {
+        core::Project p = m_workspace->project();
+        const auto was = id ? p.get<core::Cue>(id) : nullptr;
+        if (!id) { if (m_cuesLive) m_player->showLive(p); m_cuesLive = false; return; }
+        if (!was) return;
+        if (!t.text.empty()) { core::Cue c = *was; c.text = t.text; c.words = t.words.empty() ? core::Json() : core::toJson(t.words); p.put(std::move(c)); }
+        m_player->showLive(p, m_player->cursor());
+        m_cuesLive = true;
+    };
     m_cues->onTime = [this](const core::Id &id, std::int64_t a, std::int64_t b) {
         core::Project p = m_workspace->project();
         const core::Retimed r = core::retime(p, id, a, b);

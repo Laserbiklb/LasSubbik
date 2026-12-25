@@ -61,7 +61,7 @@ void Stage::show(std::int64_t t, bool moving) {
     std::lock_guard g(m_lock); m_time = t; m_moving = moving;
     m_now = {};
 }
-void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) m_composer->show(m_canvas, target, rect); }
+void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) { m_composer->show(m_canvas, target, rect); write(target, rect); } }
 void Stage::run(std::function<std::int64_t()> now, double rate) { std::lock_guard g(m_lock); m_now = std::move(now); m_rate = rate; }
 
 void Stage::lost() { std::lock_guard g(m_painting); reset(); }
@@ -72,6 +72,10 @@ void Stage::reset() {
     m_pictures.reset();
     m_luts.reset();
     m_composer.reset();
+    m_captions.reset();
+    m_cues.clear();
+    m_shown.clear();
+    m_cuesOf = 0;
     m_device = nullptr;
     m_drawn.clear();
     m_frame = -1;
@@ -115,6 +119,7 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
         n.reset();
         n.m_device = m_device;
         n.m_composer = m_composer;
+        n.m_captions = m_captions;
         n.m_pictures = m_pictures;
     }
     n.m_luts = m_luts;
@@ -458,7 +463,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
-    if (m_canvas && now == m_drawn && m_canvas.width == w && m_canvas.height == h) return;
+    if (!m_outer.chain.empty()) captions(p, grid.time(frame));
+    if (m_canvas && now == m_drawn && m_cues == m_cuesDrawn && m_canvas.width == w && m_canvas.height == h) return;
     auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty());
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
@@ -472,7 +478,31 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             ++k;
         } else m_composer->add(m_canvas, ready[k]->ready, place(k));
     }
+    if (!m_outer.chain.empty()) write(m_canvas.target.Get(), {0, 0, w, h});
+    m_cuesDrawn = m_outer.chain.empty() ? std::vector<std::shared_ptr<const core::Cue>>() : m_cues;
     m_drawn = std::move(now);
+}
+
+void Stage::captions(const core::Project &p, std::int64_t time) {
+    if (m_cuesOf != m_seen) m_times = letters::CueTimes(p);
+    auto now = m_times.at(time);
+    if (now == m_cues && m_cuesOf == m_seen) return;
+    m_shown = letters::shownAt(p, now, m_captions->fonts());
+    m_cues = std::move(now);
+    m_cuesOf = m_seen;
+    m_wide = p.settings()->width;
+    m_tall = p.settings()->height;
+}
+
+void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
+    if (m_shown.empty() || !m_captions) return;
+    Microsoft::WRL::ComPtr<ID3D11Resource> r;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+    target->GetResource(&r);
+    if (FAILED(r.As(&t))) return;
+    D3D11_TEXTURE2D_DESC d;
+    t->GetDesc(&d);
+    for (const letters::Shown &x : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall);
 }
 
 void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
@@ -482,6 +512,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         reset();
         m_device = device;
         m_composer = std::make_shared<engine::Composer>(device, context);
+        m_captions = std::make_shared<engine::Captions>(device, context, letters::systemFonts());
         m_pictures = std::make_shared<media::Pictures>(device, context);
         if (m_baker) m_baker->setCard(device);
         // Под ход назад — четверть памяти видеокарты; у встроенной память общая с компьютером
@@ -530,6 +561,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (count) m_composer->begin();
     if (!stored) compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
+    if (!m_plain) { captions(p, grid.time(frame)); write(target, rect); }
     if (count) m_composer->end();
     if (running && !stored && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
         m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());

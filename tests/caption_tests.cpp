@@ -1,0 +1,188 @@
+// Надпись на кадре: сверка по точкам с эталонами старой программы. caption_tests <папка> — сохранить пары «старая / новая / разница».
+#include "caption.h"
+#include "engine.h"
+#include "files.h"
+#include <wincodec.h>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+using namespace core;
+using Microsoft::WRL::ComPtr;
+
+static int total = 0, failed = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECKF(x, ...) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+struct Shot { int w = 0, h = 0; std::vector<float> dots; float *at(int x, int y) { return &dots[(std::size_t(y) * w + x) * 4]; } };      // умножены на прозрачность
+static ComPtr<IWICImagingFactory> wic;
+static bool readPng(const std::string &file, Shot &s) {
+    ComPtr<IWICBitmapDecoder> d;
+    ComPtr<IWICBitmapFrameDecode> f;
+    ComPtr<IWICFormatConverter> c;
+    if (FAILED(wic->CreateDecoderFromFilename(fromUtf8(file).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &d)) || FAILED(d->GetFrame(0, &f)) || FAILED(wic->CreateFormatConverter(&c)) ||
+        FAILED(c->Initialize(f.Get(), GUID_WICPixelFormat32bppPRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return false;
+    UINT w, h;
+    c->GetSize(&w, &h);
+    std::vector<BYTE> b(std::size_t(w) * h * 4);
+    c->CopyPixels(nullptr, w * 4, UINT(b.size()), b.data());
+    s.w = int(w); s.h = int(h);
+    s.dots.resize(b.size());
+    for (std::size_t i = 0; i < b.size(); ++i) s.dots[i] = b[i] / 255.f;
+    return true;
+}
+static void writePng(const std::string &file, int w, int h, const std::vector<BYTE> &bgr) {
+    ComPtr<IWICStream> s;
+    ComPtr<IWICBitmapEncoder> e;
+    ComPtr<IWICBitmapFrameEncode> f;
+    WICPixelFormatGUID p = GUID_WICPixelFormat24bppBGR;
+    if (FAILED(wic->CreateStream(&s)) || FAILED(s->InitializeFromFilename(fromUtf8(file).c_str(), GENERIC_WRITE)) || FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &e))) return;
+    e->Initialize(s.Get(), WICBitmapEncoderNoCache);
+    e->CreateNewFrame(&f, nullptr);
+    f->Initialize(nullptr);
+    f->SetSize(UINT(w), UINT(h));
+    f->SetPixelFormat(&p);
+    f->WritePixels(UINT(h), UINT(w * 3), UINT(bgr.size()), const_cast<BYTE *>(bgr.data()));
+    f->Commit();
+    e->Commit();
+}
+
+struct Card { ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context; std::unique_ptr<engine::Composer> composer; std::unique_ptr<engine::Captions> captions; };
+static Shot drawn(Card &c, const RichText &t, const CueStyle &s, int w = 1920, int h = 1080, int less = 1) {
+    const auto canvas = c.composer->canvas(w / less, h / less, true);
+    CHECK(c.captions->draw(canvas, t, s, w, h));
+    return {canvas.width, canvas.height, c.composer->read(canvas)};
+}
+
+static WordLook word(const char *what, const char *value = "") {
+    WordLook k;
+    const std::string w = what;
+    if (w == "color") k.color = value; else if (w == "under") k.under = true; else if (w == "strike") k.strike = true; else if (w == "italic") k.italic = true; else if (w == "bold") k.bold = true;
+    else if (w == "face") k.face = value; else if (w == "back") { k.back = value; k.color = "#000000"; }
+    return k;
+}
+static RichText textFor(const std::string &name, const std::string &s) {
+    RichText t;
+    const auto three = [&](const WordLook &a, const WordLook &b = {}) { t.add("Сначала ", {}); t.add("проверим", a); t.add(" ", {}); t.add("звук", b); return t; };
+    if (name == "slovo_cvet") return three(word("color", "#ffd54a"));
+    if (name == "slovo_kursiv") return three(word("italic"), word("bold"));
+    if (name == "podcherknuto") return three(word("under"));
+    if (name == "zacherknuto") return three(word("strike"));
+    if (name.starts_with("podcherknuto_")) return three(word("under"), word("strike"));
+    if (name == "marker") return three(word("back", "#ffd54a"));
+    if (name == "slovo_shrift") return three(word("face", "Comic Sans MS"));
+    t.text = s;
+    return t;
+}
+static CueStyle styleFor(const Json &o) {
+    CueStyle s;
+    const auto num = [&](const char *n, double &v) { v = o[n].toDouble(v); };
+    const auto yes = [&](const char *n, bool &v) { v = o[n].toBool(v); };
+    const auto str = [&](const char *n, std::string &v) { if (!o[n].isNull()) v = o[n].toString(); };
+    str("font", s.face); num("size", s.size); yes("bold", s.bold); yes("italic", s.italic); str("color", s.color); yes("vertical", s.column);
+    num("letter_spacing", s.letters); num("line_spacing", s.lines); num("scale_y", s.high); num("scale_x", s.wide);
+    yes("outline_on", s.outline.on); num("outline", s.outline.width); str("outline_color", s.outline.color);
+    yes("shadow", s.shadow); num("shadow_offset", s.shadowShift); num("shadow_blur", s.shadowBlur);
+    str("shadow_color", s.shadowColor);
+    if (s.shadowColor.size() == 7) s.shadowColor += "bf";
+    yes("box", s.box); str("box_color", s.boxColor); num("box_opacity", s.boxOpacity); num("box_pad", s.boxPad); num("box_radius", s.boxRadius);
+    yes("glow", s.glow); str("glow_color", s.glowColor); num("glow_strength", s.glowPower); num("glow_size", s.glowWidth);
+    num("rotation", s.turn); num("offset_x", s.side); num("margin", s.offset); num("box_w", s.frameWide); num("box_h", s.frameHigh); num("opacity", s.opacity);
+    const auto two = [&](const char *on, const char *to, const char *angle, Gradient &g, const std::string &first, const char *usual) {
+        if (!o[on].toBool(false)) return;
+        std::string second = usual;
+        str(to, second);
+        turnOn(g, first, second);
+        num(angle, g.angle);
+    };
+    two("grad_on", "grad_color", "grad_angle", s.gradient, s.color, "#ffd400");
+    two("outline_grad_on", "outline_grad_color", "outline_grad_angle", s.outline.gradient, s.outline.color, "#ff3b8a");
+    return s;
+}
+
+// Разница на сером фоне, в шагах из 255: средняя по краскам и доля заметно других точек
+struct Far { double mean = 0, share = 0; int worst = 0; };
+static Far compare(Shot &now, Shot &was, int x0, int y0, const std::string &to) {
+    const int pad = 6, l = std::max(0, x0 - pad), t = std::max(0, y0 - pad), r = std::min(now.w, x0 + was.w + pad), b = std::min(now.h, y0 + was.h + pad);
+    Far f;
+    double sum = 0;
+    long long touched = 0, bad = 0;
+    std::vector<BYTE> out(std::size_t(r - l) * (b - t) * 3 * 3);
+    for (int y = t; y < b; ++y) for (int x = l; x < r; ++x) {
+        const float none[4]{};
+        const bool in = x >= x0 && y >= y0 && x < x0 + was.w && y < y0 + was.h;
+        const float *p = now.at(x, y), *q = in ? was.at(x - x0, y - y0) : none;
+        int most = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double back = .5, a = p[i] + back * (1 - p[3]), z = q[i] + back * (1 - q[3]);
+            const int d = int(std::lround(std::abs(a - z) * 255));
+            most = std::max(most, d);
+            sum += d;
+            const std::size_t w = std::size_t(r - l);
+            const auto put = [&](int row, double v) { out[((std::size_t(y - t) + std::size_t(row) * (b - t)) * w + (x - l)) * 3 + std::size_t(2 - i)] = BYTE(std::clamp(v, 0., 255.)); };
+            put(0, z * 255); put(1, a * 255); put(2, d * 4.);
+        }
+        if (p[3] > 0 || q[3] > 0) ++touched;
+        bad += most > 24;
+        f.worst = std::max(f.worst, most);
+    }
+    f.mean = sum / 3 / double(std::max(1ll, touched));
+    f.share = double(bad) / double(std::max(1ll, touched));
+    if (!to.empty()) writePng(to, r - l, (b - t) * 3, out);
+    return f;
+}
+
+int main(int argc, char **argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    CHECK(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
+    const std::string shots = argc > 1 ? argv[1] : "";
+    if (!shots.empty()) CreateDirectoryW(fromUtf8(shots).c_str(), nullptr);
+    Card c;
+    for (const D3D_DRIVER_TYPE k : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) if (!c.device) D3D11CreateDevice(nullptr, k, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &c.device, nullptr, &c.context);
+    c.composer = std::make_unique<engine::Composer>(c.device.Get(), c.context.Get());
+    const auto fonts = letters::systemFonts();
+    c.captions = std::make_unique<engine::Captions>(c.device.Get(), c.context.Get(), fonts);
+    std::string bytes;
+    Json all;
+    CHECK(readFile(fromUtf8(LAS_ETALON "/etalon.json"), bytes) == Error::None && Json::parse(bytes, all));
+    int seen = 0;
+    for (const auto &[name, k] : all["cases"].object()) {
+        const Json &own = k["own"];
+        // Чего ещё нет или что решено делать иначе: анимации, перспектива, сетка, потёртость, точечные шрифты, чужие размеры
+        if (name.starts_with("anim") || !own["warp"].isNull() || !own["mesh"].isNull() || !own["wear"].isNull() || name.starts_with("tochechny") || name == "slovo_krupno" || name == "ramka_nizkaya" || name == "znaki" || name == "chuzhie_bukvy" || name == "stolbik") continue;
+        CueStyle s = styleFor(own);
+        if (!fonts->known(s.face)) continue;
+        if (s.letters) s.side -= s.letters / 2;                  // старая ставила строку левее на пол-интервала
+        Shot was, now = drawn(c, textFor(name, k["text"].toString()), s);
+        if (!readPng(std::string(LAS_ETALON) + "/" + name + ".png", was)) { CHECKF(false, "%s: нет картинки", name.c_str()); continue; }
+        const Far f = compare(now, was, int(k["place"].array()[0].toInt()), int(k["place"].array()[1].toInt()), shots.empty() ? "" : shots + "/" + name + ".png");
+        ++seen;
+        std::printf("  %-26s средняя %.2f, заметно других %.2f %%, худшая %d\n", name.c_str(), f.mean, f.share * 100, f.worst);
+        // Эмодзи — другой ширины и из новой Windows; у остальных отличия — точность обводки: старая считала её приближённо
+        if (!name.starts_with("emodzi")) CHECKF(f.mean < 2.5 && f.share < .021, "%s: не похоже на эталон", name.c_str());
+    }
+    CHECK(seen > 30 && c.captions->error() == S_OK && c.composer->error() == S_OK);
+    // Готовое берётся из запаса; прозрачность — одним слоем
+    const int made = c.captions->made();
+    CueStyle s;
+    RichText t{"Звук", {}};
+    Shot a = drawn(c, t, s);
+    s.opacity = 50;
+    Shot b = drawn(c, t, s);
+    CHECK(c.captions->made() == made + 1);
+    double off = 0;
+    for (std::size_t i = 0; i < a.dots.size(); ++i) off = std::max(off, double(std::abs(a.dots[i] / 2 - b.dots[i])));
+    CHECK(off < .002);
+    // Скорость
+    s = {};
+    for (const int h : {1080, 2160}) {
+        c.composer->finish();
+        const double t0 = engine::nowMs();
+        for (int i = 0; i < 20; ++i) { s.size = 56 + i * .01; c.captions->draw(c.composer->canvas(h * 16 / 9, h, true), {"Сначала проверим звук,\nа потом запишем голос", {}}, s, h * 16 / 9, h); }
+        c.composer->finish();
+        std::printf("  новая надпись, %d: %.2f мс\n", h, (engine::nowMs() - t0) / 20);
+    }
+    std::printf("Надписи: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

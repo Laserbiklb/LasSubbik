@@ -491,6 +491,20 @@ static void nests(Card &c) {
     const core::Project less = core::viewOf(core::wholeOf(in));
     CHECK(apart(shot(x.project, 30), shot(less, 30)) > .1);
     CHECK(!core::pictureCode(less, 30, g, stamp).empty() && core::pictureCode(less, 30, g, stamp) != core::pictureCode(x.project, 30, g, stamp) && core::pictureCode(x.project, 30, g, stamp) == core::pictureCode(x.project, 30, g, stamp));
+    // Надпись внутри составного — на его холсте и меняет код кадра; у самого ролика — только на экране
+    {
+        core::Project sub = *core::contentOf(x.project, x.project.get<core::Clip>(x.clip)->media);
+        core::Track lane; lane.id = {1, 9}; lane.type = int(core::TrackType::Subs); lane.order = -9; sub.put(lane);
+        core::Cue q; q.id = {5, 1}; q.track = lane.id; q.start = 0; q.end = g.time(60); q.text = "Внутри"; sub.put(q);
+        const core::Project with = core::viewOf(core::wholeOf(sub));
+        CHECK(apart(shot(x.project, 30), shot(with, 30)) > .5);
+        CHECK(core::pictureCode(with, 30, g, stamp) != core::pictureCode(x.project, 30, g, stamp));
+        core::Project top = p;
+        top.put(lane);
+        q.start = g.time(10);
+        top.put(q);
+        CHECK(apart(shot(p, 30), shot(top, 30)) < 1e-6 && core::pictureCode(top, 30, g, stamp) == core::pictureCode(p, 30, g, stamp));
+    }
     // На ходу
     s.setProject(x.project);
     const double from = nowMs();

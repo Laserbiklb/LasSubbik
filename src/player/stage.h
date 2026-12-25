@@ -2,7 +2,9 @@
 // Просмотр: кадр проекта на этот миг. Рисует поток видеокарты, время даёт звук.
 #include "baker.h"
 #include "engine.h"
+#include "caption.h"
 #include "compose.h"
+#include "stack.h"
 #include "compound.h"
 #include "feed.h"
 #include "join.h"
@@ -146,10 +148,19 @@ private:
     // Только для потока видеокарты и того, кто взял m_painting
     ID3D11Device *m_device = nullptr;
     std::shared_ptr<engine::Composer> m_composer;          // у сцен внутри — тот же
+    std::shared_ptr<engine::Captions> m_captions;          // и надписи — общие с внутренними
     std::shared_ptr<media::Pictures> m_pictures;
     std::shared_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
+    // Надписи ролика ложатся поверх холста прямо на экран, в его точках; внутри составного — на его холст
+    void captions(const core::Project &p, std::int64_t time);   // какие видны сейчас
+    void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame);
+    std::vector<std::shared_ptr<const core::Cue>> m_cues, m_cuesDrawn;
+    std::vector<letters::Shown> m_shown;
+    letters::CueTimes m_times;
+    std::uint64_t m_cuesOf = 0;
+    int m_wide = 0, m_tall = 0;                            // кадр проекта
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     std::size_t m_room = 0, m_most = 0;                    // память под кадры у курсора и клипов, идущих назад: сейчас и в обычное время

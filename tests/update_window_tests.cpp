@@ -270,7 +270,7 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
         QTest::keyClick(w.licensesWindow(), Qt::Key_Return);
         CHECK(until([&] { return !w.licensesWindow(); }));
     }
-    CHECK(licenses().size() == 15);
+    CHECK(licenses().size() == 17);
     for (const LicenseEntry &e : licenses()) CHECK(!e.name.isEmpty() && !e.site.isEmpty() && QFile::exists(QStringLiteral(LAS_SOURCE "/res/licenses/") + e.file));
 
     // «Что нового» до обновления — из самой программы; Escape закрывает

@@ -1,0 +1,145 @@
+// Надпись на кадре. Контуры букв приходят отрезками; считается точная закраска точки и точное расстояние до края.
+struct Piece { float2 a, b; float4 box; };           // отрезок и рамка своей буквы: правее неё он ничего не меняет
+StructuredBuffer<Piece> Pieces : register(t0);
+cbuffer Look : register(b0) {
+    float4 toX, toY;           // место в надписи → точка картинки
+    float4 inX, inY;           // и обратно
+    float4 area;               // левый верх картинки в точках кадра; ширина и высота
+    float reach, less, uneven, part;   // до какого расстояния считать; во сколько раз мельче картинка расстояний; буквы растянуты; доля
+    float2 shift, softAt;      // сдвиг тени; левый верх мягкой картинки
+    float2 softSize, softDots; // её размер в надписи и в точках
+    int mode, kind, dots, reversed_;
+    float4 shape;              // рамка градиента или прямоугольник плашки
+    float2 round_, turn;       // скругление; направление градиента
+    float power, plus_, half_, scale;
+    float2 lean; float2 unused;     // наименьшее и наибольшее растяжение
+    float4 color[10];          // умножены на прозрачность
+    float4 at[3];
+};
+struct Out { float4 pos : SV_Position; nointerpolation float2 a : A, b : B; float2 p : P; };
+float2 place(float2 p) { return float2(dot(toX.xyz, float3(p, 1)), dot(toY.xyz, float3(p, 1))) - area.xy; }
+float4 screen(float2 p) { return float4(p / area.zw * float2(2, -2) + float2(-1, 1), 0, 1); }
+
+// ---------- Закраска: сколько площади точки правее отрезка. Сумма по контуру — сколько раз точка обойдена
+Out cover(uint v : SV_VertexID, uint i : SV_InstanceID) {
+    Piece s = Pieces[i];
+    Out o;
+    o.a = place(s.a); o.b = place(s.b);
+    float2 c0 = place(s.box.xy), c1 = place(s.box.zy), c2 = place(s.box.xw), c3 = place(s.box.zw);
+    float right = ceil(max(max(c0.x, c1.x), max(c2.x, c3.x))) + 1;
+    float2 lo = floor(min(o.a, o.b)), hi = float2(right, ceil(max(o.a.y, o.b.y)));
+    o.p = float2(v & 1 ? hi.x : lo.x, v & 2 ? hi.y : lo.y);
+    o.pos = screen(o.p);
+    return o;
+}
+float under(float u) { return u <= 0 ? 0 : u >= 1 ? u - .5 : .5 * u * u; }
+float covered(Out i) : SV_Target {
+    float2 p = floor(i.pos.xy);
+    float ya = clamp(i.a.y, p.y, p.y + 1), yb = clamp(i.b.y, p.y, p.y + 1), dy = yb - ya;
+    if (dy == 0) return 0;
+    float k = (i.b.x - i.a.x) / (i.b.y - i.a.y);
+    float u0 = p.x + 1 - (i.a.x + (ya - i.a.y) * k), u1 = p.x + 1 - (i.a.x + (yb - i.a.y) * k);
+    if (min(u0, u1) >= 1) return dy;
+    if (max(u0, u1) <= 0) return 0;
+    return dy * (abs(u1 - u0) < 1e-3 ? saturate((u0 + u1) / 2) : (under(u1) - under(u0)) / (u1 - u0));
+}
+
+// ---------- Расстояние до ближайшего отрезка: остаётся наименьшее
+Out near_(uint v : SV_VertexID, uint i : SV_InstanceID) {
+    Piece s = Pieces[i];
+    Out o;
+    o.a = s.a; o.b = s.b;
+    float2 e = s.b - s.a;
+    float n = length(e);
+    e = n > 1e-6 ? e / n : float2(1, 0);
+    o.p = (v & 1 ? s.b + e * reach : s.a - e * reach) + float2(-e.y, e.x) * (v & 2 ? reach : -reach);
+    o.pos = screen(place(o.p));
+    return o;
+}
+float nearest(Out i) : SV_Target {
+    float2 e = i.b - i.a, q = i.p - i.a;
+    return length(q - e * saturate(dot(q, e) / max(dot(e, e), 1e-12)));
+}
+
+// ---------- Краски
+Texture2D<float> Cover : register(t0);
+Texture2D<float> Near : register(t1);
+Texture2D<float> Soft : register(t2);
+Texture2D<float4> Layer : register(t3);
+
+struct Full { float4 pos : SV_Position; };
+Full whole(uint v : SV_VertexID) { Full o; o.pos = float4(v & 1 ? 1 : -1, v & 2 ? -1 : 1, 0, 1); return o; }
+
+float smooth_(Texture2D<float> t, float2 p, float2 size, float outside) {      // между точками; за краем — outside, меньше нуля — крайняя
+    p -= .5;
+    float2 b = floor(p), f = p - b;
+    float r = 0;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        int2 q = int2(b) + int2(i & 1, i >> 1);
+        float v = outside >= 0 && (any(q < 0) || any(q >= int2(size))) ? outside : t.Load(int3(clamp(q, 0, int2(size) - 1), 0));
+        r += v * (i & 1 ? f.x : 1 - f.x) * (i >> 1 ? f.y : 1 - f.y);
+    }
+    return r;
+}
+float covering(float2 p) { return saturate(abs(smooth_(Cover, p, area.zw, 0))); }
+float far(float2 p) { return less == 1 && all(frac(p) == .5) ? Near.Load(int3(clamp(int2(floor(p)), 0, int2(area.zw) - 1), 0)) : smooth_(Near, p / less, ceil(area.zw / less), -1); }
+float with(float2 p, float width) {                 // буква вместе с обводкой
+    float c = covering(p);
+    if (width <= 0) return c;
+    float d = far(p), g = 1;
+    if (uneven > 0) g = clamp(length(float2(far(p + float2(.5, 0)) - far(p - float2(.5, 0)), far(p + float2(0, .5)) - far(p - float2(0, .5)))), 1 / lean.y, 1 / lean.x);
+    return max(c, saturate((width - d) / g + .5));
+}
+float4 paintAt(float2 q) {                           // сплошной цвет или градиент; q — место в надписи
+    if (dots < 2) return color[0];
+    float2 v = q - (shape.xy + shape.zw) / 2;
+    float u = dot(v, turn) / (half_ * scale), w = dot(v, float2(-turn.y, turn.x)) / (half_ * scale), t;
+    if (kind == 0) t = (u + 1) / 2;
+    else if (kind == 1) t = length(v) / (max(shape.z - shape.x, shape.w - shape.y) / 2 * scale);
+    else if (kind == 2) t = abs(u);
+    else if (kind == 3) t = abs(u) + abs(w);
+    else t = frac(atan2(w, u) / 6.28318530718 + 1);
+    t = saturate(t);
+    if (reversed_) t = 1 - t;
+    float4 r = color[0];
+    [unroll] for (int i = 1; i < 10; ++i) if (i < dots) {
+        float a = at[(i - 1) >> 2][(i - 1) & 3], b = at[i >> 2][i & 3];
+        if (t >= a) r = b > a ? lerp(color[i - 1], color[i], saturate((t - a) / (b - a))) : color[i];
+    }
+    return r;
+}
+float4 paint(Full i) : SV_Target {
+    float2 p = i.pos.xy, d = p + area.xy;
+    float2 q = float2(dot(inX.xyz, float3(d, 1)), dot(inY.xyz, float3(d, 1)));
+    [branch] if (mode == 0) return paintAt(q) * covering(p);                       // буквы
+    [branch] if (mode == 1) return paintAt(q) * with(p, power) * (part > 0 ? 1 - covering(p) : 1);     // обводка
+    [branch] if (mode == 2) return color[0] * with(p - shift, power);              // чёткая тень
+    [branch] if (mode == 3) return color[0] * smooth_(Soft, (q - softAt) / softSize * softDots, softDots, 0);        // сияние и мягкая тень
+    // Плашка: у скругления свои радиусы по сторонам
+    float2 c = (shape.xy + shape.zw) / 2, h = (shape.zw - shape.xy) / 2, e = abs(q - c) - (h - round_);
+    float2 gx = float2(inX.x, inY.x), gy = float2(inX.y, inY.y), s = sign(q - c);
+    float dist, len;
+    if (min(round_.x, round_.y) > 0 && all(e > 0)) {
+        float2 n = e / round_;
+        float k = length(n);
+        float2 g = n / max(k, 1e-6) / round_ * s;
+        dist = k - 1;
+        len = length(float2(dot(g, gx), dot(g, gy)));
+        return color[0] * saturate(.5 - dist / max(len, 1e-9));
+    }
+    float2 o = abs(q - c) - h;
+    return color[0] * saturate(.5 - o.x / length(float2(inX.x, inX.y))) * saturate(.5 - o.y / length(float2(inY.x, inY.y)));
+}
+
+// ---------- Мягкая картинка: силуэт с обводкой, потом три размытия
+float silhouette(Full i) : SV_Target {
+    float c = saturate(abs(Cover.Load(int3(i.pos.xy, 0))));
+    return power > 0 ? max(c, saturate(power + .5 - Near.Load(int3(i.pos.xy, 0)) * scale)) : c;
+}
+float blurred(Full i) : SV_Target {                  // простое окно 2r + 1, за краем пусто
+    int r = kind;
+    float s = 0;
+    for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x) s += Soft.Load(int3(i.pos.xy + float2(x, y), 0));
+    return min(s / ((2 * r + 1) * (2 * r + 1)) * power, 1) * plus_;
+}
+float4 stamp(Full i) : SV_Target { return Layer.Load(int3(i.pos.xy - area.xy, 0)) * power; }

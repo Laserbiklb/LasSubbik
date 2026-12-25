@@ -1,5 +1,6 @@
 #include "picturecode.h"
 #include "compound.h"
+#include "cuestyle.h"
 #include "files.h"
 #include "join.h"
 #include <algorithm>
@@ -39,6 +40,17 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
             if (code.empty() && !layersAt(*in, g.time(f)).empty()) return {};      // файла нет
             k(std::string("составной"));
             k(code);
+            // Надписи внутри попадают на его холст
+            in->each<Cue>([&](const Cue &q) {
+                const std::int64_t t = g.time(f);
+                const auto lane = in->get<Track>(q.track);
+                if (q.start > t || q.end <= t || !lane || !lane->visible) return;
+                k(q.text);
+                k(q.words.dump());
+                k(toJson(styleOf(*in, q)).dump());
+                k(int(levelOf(*in, q)));
+                k(lane->order);
+            });
         } else {
             const std::string file = stamp(l.media->path);
             if (file.empty()) return {};

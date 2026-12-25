@@ -2862,6 +2862,15 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         e->field()->setSize(150);
         QTest::qWait(30);
         saveWhole(w, "субтитры_правка");
+        // На видео — то, что печатают; Esc возвращает прежнее
+        const auto white = [&] { QTest::qWait(120); const QImage i = engineShot(*w.preview()); int n = 0; for (int y = i.height() / 2; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) { const QColor c = i.pixelColor(x, y); n += c.red() > 250 && c.green() > 250 && c.blue() > 250; } return n; };
+        const int shown = white();
+        CHECK(shown > 300);
+        QTest::keyClick(e->field(), Qt::Key_End);
+        type(e->field(), " и ещё слова");
+        CHECK(white() > shown * 1.3 && pos() == step0);
+        for (int i = 0; i < 12; ++i) QTest::keyClick(e->field(), Qt::Key_Backspace);
+        CHECK(std::abs(white() - shown) < 20);
         QTest::keyClick(e->field(), Qt::Key_End);
         type(e->field(), " <b>");
         QTest::keyClick(e->field(), Qt::Key_Return, Qt::ShiftModifier);
