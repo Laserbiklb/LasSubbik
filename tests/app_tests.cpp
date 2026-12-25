@@ -4,12 +4,15 @@
 #include "popup.h"
 #include <QElapsedTimer>
 #include "sheets.h"
+#include "procue.h"
 #include "soundtab.h"
 #include "tracks.h"
 #include <QApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
@@ -291,6 +294,160 @@ static void soundPanels(const QDir &d) {
     shot("SoundRec", {});
 }
 
+// «Профи», выбрана реплика: снимки для сверки с листами TabPro, AllText и WinGrad
+static void cuePanel(const QDir &d) {
+    using namespace core;
+    struct Hide : QObject {                        // окошки — тоже без показа
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel right(false);
+    right.setAttribute(Qt::WA_DontShowOnScreen);
+    right.resize(300, 431);
+    right.setTab(Tab::Pro);
+    right.show();
+    board::clear(right.page(Tab::Pro)->layout());
+    Project p;
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Subs); p.put(t);
+    Cue c; c.id = {3, 1}; c.track = t.id; c.end = 3 * kFlicks; c.text = "Сначала проверим звук"; p.put(c);
+    ProCue a(right.page(Tab::Pro), s, nullptr);
+    QString title;
+    std::int64_t time = kFlicks;
+    const auto again = [&] { a.show(p, {c.id}, c.id); };
+    const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
+    const auto look = [&] { return styleAt(p, *p.get<Cue>(c.id), time); };
+    a.where = [&] { return KeyPlace{time, false}; };
+    a.bent = [] { return false; };
+    a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+    const auto shot = [&](const QString &name, int high) {
+        right.resize(300, high);
+        settle();
+        right.grab();
+        settle();
+        CHECK(right.grab().save(d.filePath(name + ".png")));
+    };
+    again();
+    shot("ProCue", 431);
+    CHECK(a.control<Segmented>("Чей вид меняется") && !a.control<Switch>("Обводка"));
+    const char *const all[] = {"font", "outline", "back", "place", "motion", "effects", "stick"};
+    // Все выключатели: включён — строки под ним; число уходит в вид
+    a.openSection("outline", true);
+    a.openSection("back", true);
+    a.openSection("effects", true);
+    const auto flip = [&](const char *name, const char *step, auto on) {
+        auto *w = a.control<Switch>(name);
+        CHECK(w != nullptr);
+        if (!w) return;
+        const bool was = on(look());
+        w->click();
+        settle();
+        CHECK(on(look()) != was && title == step);
+        if (was) { a.control<Switch>(name)->click(); settle(); }
+        CHECK(on(look()) && a.control<Switch>(name)->isChecked());
+    };
+    flip("Обводка", "Оформление: обводка", [](const CueStyle &x) { return x.outline.on; });
+    flip("Вторая обводка", "Вторая обводка", [](const CueStyle &x) { return x.second.on; });
+    flip("Тень", "Оформление: тень", [](const CueStyle &x) { return x.shadow; });
+    flip("Фон", "Оформление: фон", [](const CueStyle &x) { return x.box; });
+    flip("Сияние", "Оформление: сияние", [](const CueStyle &x) { return x.glow; });
+    flip("Свечение внутри", "Свечение внутри", [](const CueStyle &x) { return x.innerGlow; });
+    flip("Внутренняя тень", "Внутренняя тень", [](const CueStyle &x) { return x.innerShadow; });
+    flip("Выпуклость", "Выпуклость", [](const CueStyle &x) { return x.bevel; });
+    flip("Объём", "Объём", [](const CueStyle &x) { return x.volume; });
+    // По одному разделу: числа, списки, ромбы
+    const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
+    const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
+    only("font");
+    type("Высота", 150); type("Между букв", 7); type("Строки", 120);
+    CHECK(look().high == 150 && look().letters == 7 && look().lines == 120);
+    if (auto *b = a.control<Button>("Столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Button>("Столбиком")->click(); settle(); } else CHECK(!"столбиком");
+    shot("AllText-шрифт", 431);
+    only("outline"); shot("AllText-обводка", 480);
+    only("back"); shot("AllText-фон", 431);
+    only("place");
+    type("Снизу", 200); type("Вбок", -40); type("Поворот", 12);
+    CHECK(look().offset == 200 && look().side == -40 && look().turn == 12 && !a.control<ComboBox>("Изгиб")->isEnabled());
+    shot("AllText-место", 480);
+    only("motion");
+    CHECK(!a.control<NumberField>("Длится")->isEnabled());
+    { Project q = p; restyle(q, Level::All, {}, [](CueStyle &x) { x.in = int(Enter::Up); }); p = q; again(); settle(); }
+    type("Длится", .6);
+    CHECK(std::abs(look().inMs - 600) < 1e-6);
+    shot("AllText-анимация", 431);
+    only("effects");
+    if (auto *b = a.control<ComboBox>("Наложение")) { b->setCurrent(2); settle(); CHECK(look().blend == 2 && title == "Наложение"); a.control<ComboBox>("Наложение")->setCurrent(0); settle(); }
+    CHECK(!a.control<Button>("Другой узор")->isEnabled());
+    type("Потёртость", 35); type("Угол света", 90); type("Мягкость", 9);
+    CHECK(look().wear == 35 && look().light == 90 && look().bevelSoft == 9 && a.control<Button>("Другой узор")->isEnabled());
+    const int seed = look().wearSeed;
+    a.control<Button>("Другой узор")->click(); settle();
+    CHECK(look().wearSeed != seed && look().wear == 35);
+    shot("AllText-эффекты", 700);
+    // Ромб: ключ реплики, а не общего вида; правка дальше идёт в него
+    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Ключ: ") + name); };
+    CHECK(gem("Угол света") && gem("Угол света")->mark() == KeyMark::None);
+    gem("Угол света")->click(); settle();
+    CHECK(gem("Угол света")->mark() == KeyMark::Here && p.get<Cue>(c.id)->keys.find("light"));
+    type("Угол света", 180);
+    CHECK(look().light == 180 && generalStyle(p).light == 90);
+    time = 2 * kFlicks; a.timeMoved(); settle();
+    CHECK(gem("Угол света")->mark() == KeyMark::Elsewhere);
+    gem("Выпуклость")->click(); settle();
+    CHECK(p.get<Cue>(c.id)->keys.find("bevelLight") && p.get<Cue>(c.id)->keys.find("bevelDark") && gem("Выпуклость")->mark() == KeyMark::Here);
+    // Градиент: открытие ничего не меняет, правка включает
+    only("outline");
+    const Project before = p;
+    a.control<Button>("Градиент обводки")->click(); settle();
+    GradientPopup *g = a.gradients();
+    CHECK(g && same(before, p) && !look().outline.gradient.on && g->gradient().dots.size() == 2 && g->gradient().dots[1].color == "#ff3b8a" && !g->on()->isChecked());
+    if (g) {
+        const auto mouse = [&](QEvent::Type k, QPoint at) { QMouseEvent e(k, QPointF(at), QPointF(g->mapToGlobal(at)), k == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, k == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(g, &e); };
+        const auto grad = [&] { return look().outline.gradient; };
+        const QRect z = g->strip();
+        const auto on = [&](double x, int down = 5) { return QPoint(z.left() + qRound(x * z.width()), z.top() + down); };
+        mouse(QEvent::MouseButtonPress, on(.5)); mouse(QEvent::MouseButtonRelease, on(.5));
+        CHECK(grad().on && grad().dots.size() == 3 && std::abs(grad().dots[1].at - .5) < .01 && title == "Градиент" && g->picked() == 1 && g->on()->isChecked());
+        mouse(QEvent::MouseButtonPress, g->dot(1).center()); mouse(QEvent::MouseMove, on(.3, 32)); mouse(QEvent::MouseMove, on(.25, 32));
+        CHECK(std::abs(grad().dots[1].at - .5) < .01);         // пока тянут, шага нет
+        mouse(QEvent::MouseButtonRelease, on(.25, 32));
+        CHECK(std::abs(grad().dots[1].at - .25) < .01);
+        g->place()->setValue(45);
+        g->angle()->setValue(0);
+        g->scale()->setValue(150);
+        CHECK(std::abs(grad().dots[1].at - .45) < 1e-9 && grad().angle == 0 && grad().scale == 150);
+        settle(); g->grab(); settle();
+        CHECK(g->grab().save(d.filePath("WinGrad.png")));
+        g->kind()->setCurrent(Gradient::Radial);
+        CHECK(grad().kind == Gradient::Radial && !g->angle()->isEnabled());
+        g->reversed()->click();
+        CHECK(grad().reversed);
+        mouse(QEvent::MouseButtonPress, g->dot(1).center()); mouse(QEvent::MouseMove, on(.45, 90)); mouse(QEvent::MouseButtonRelease, on(.45, 90));
+        CHECK(grad().dots.size() == 2);
+        mouse(QEvent::MouseButtonPress, g->dot(1).center()); mouse(QEvent::MouseMove, on(1, 90)); mouse(QEvent::MouseButtonRelease, on(1, 90));
+        CHECK(grad().dots.size() == 2);                        // меньше двух не бывает
+        for (int i = 1; i < 12; ++i) { mouse(QEvent::MouseButtonPress, on(i / 13.)); mouse(QEvent::MouseButtonRelease, on(i / 13.)); }
+        CHECK(grad().dots.size() == 10);
+        QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        QApplication::sendEvent(g, &del);
+        CHECK(grad().dots.size() == 9);
+        g->on()->click();
+        CHECK(!grad().on && grad().dots.size() == 9);
+        g->close();
+        settle();
+    }
+    // Запертая: разделы открываются, вид не меняется
+    { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
+    again(); settle();
+    a.setLevel(Level::Cue); settle();
+    CHECK(a.level() == Level::Cue && !a.control<Switch>("Обводка")->isEnabled() && !a.control<NumberField>("Толщина")->isEnabled());
+    shot("ProCue-заперта", 431);
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     QApplication app(argc, argv);
@@ -299,6 +456,14 @@ int main(int argc, char **argv) {
     app.installTranslator(&tr);
     theme::apply();
     CHECK(QFontInfo(theme::inter(13, 600)).family() == "Inter");
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 2 && !std::strcmp(argv[2], "--cue")) {         // только панель реплики
+        const QDir d(QString::fromLocal8Bit(argv[1]));
+        d.mkpath(".");
+        cuePanel(d);
+        std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
     strings();
     shadows();
     controls();
@@ -307,6 +472,7 @@ int main(int argc, char **argv) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
         soundPanels(d);
+        cuePanel(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {
             w->ensurePolished();
             QCoreApplication::processEvents();

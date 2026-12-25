@@ -99,4 +99,87 @@ bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, 
     return restyle(p, level, cues, rest(keep)) || any;
 }
 
+Gradient &gradientOf(CueStyle &s, Paint what) { return what == Paint::Letters ? s.gradient : what == Paint::Outline ? s.outline.gradient : s.second.gradient; }
+
+namespace {
+constexpr std::size_t kDot = 5;                    // точка в ключе: четыре числа цвета и место
+bool sameDot(const std::vector<double> &a, std::size_t i, const std::vector<double> &b, std::size_t j) {
+    for (std::size_t k = 0; k < kDot; ++k) if (std::abs(a[i * kDot + k] - b[j * kDot + k]) > (k == 4 ? 1e-6 : .5)) return false;
+    return true;
+}
+// Ключ с другим числом точек: лишние убраны, новые — на той же доле промежутка и цвета своего градиента
+std::vector<double> refit(std::vector<double> k, const std::vector<double> &now, const std::vector<double> &to) {
+    const std::size_t was = now.size() / kDot, will = to.size() / kDot;
+    if (k.size() != now.size() || !was) return to;
+    std::size_t head = 0;                          // сколько точек с начала прежние; одна правка меняет число на одну
+    while (head < std::min(was, will) && sameDot(now, head, to, head)) ++head;
+    const auto at = [&k](std::size_t i) { return k.begin() + std::ptrdiff_t(i * kDot); };
+    if (will + 1 == was) { k.erase(at(head), at(head + 1)); return k; }
+    if (will != was + 1) return to;
+    const auto place = [](const std::vector<double> &v, std::size_t i) { return v[i * kDot + 4]; };
+    const double a = head ? place(to, head - 1) : 0, b = head < was ? place(to, head + 1) : 1;
+    const double part = b > a ? std::clamp((place(to, head) - a) / (b - a), 0., 1.) : .5;
+    const std::size_t l = head ? head - 1 : 0, r = head < was ? head : was - 1;
+    const double from = head ? place(k, l) : 0, till = head < was ? place(k, r) : 1;
+    std::vector<double> dot(kDot);
+    for (std::size_t c = 0; c < 4; ++c) dot[c] = k[l * kDot + c] + (k[r * kDot + c] - k[l * kDot + c]) * part;
+    dot[4] = from + (till - from) * part;
+    k.insert(at(head), dot.begin(), dot.end());
+    return k;
+}
+}  // namespace
+
+bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Paint what, const Gradient &to) {
+    const std::string name = what == Paint::Letters ? "gradient." : what == Paint::Outline ? "outline.gradient." : "second.gradient.";
+    CueStyle s;
+    gradientOf(s, what) = to;
+    const std::vector<double> dots = cueValue(s, name + "dots").n;
+    bool any = false;
+    std::size_t open = 0;
+    for (const Id &id : cues) if (const auto c = p.get<Cue>(id)) open += open_(p, *c);
+    std::set<Id> settled;                          // точки в ключах уже встали: правка на этом кадре их не сдвинет
+    for (const Id &id : cues) {
+        const auto c = p.get<Cue>(id);
+        if (!c || !open_(p, *c)) continue;
+        Cue n = *c;
+        bool other = false;
+        for (const char *leaf : {"on", "kind", "reversed"}) if (has(n, name + leaf)) {
+            Row r = *n.keys.find(name + leaf);
+            for (AnimKey &k : r.keys) k.value = cueValue(s, name + leaf);
+            n.keys.set(name + leaf, std::move(r));
+            other = true;
+        }
+        if (has(n, name + "dots")) {
+            const std::vector<double> now = cueValue(styleAt(p, *c, at.time), name + "dots").n;
+            if (open > 1 || now.size() != dots.size()) {
+                Row r = *n.keys.find(name + "dots");
+                bool here = false;
+                const Edit e = editAt(p, *c, at.time);
+                for (AnimKey &k : r.keys) {
+                    here = here || std::abs(k.at - e.at) <= e.half;
+                    k.value.n = open > 1 ? dots : refit(k.value.n, now, dots);
+                    k.value.word.clear();
+                }
+                n.keys.set(name + "dots", std::move(r));
+                other = true;
+                if (!here || open > 1) settled.insert(id);
+            }
+        }
+        if (other && !(n.keys == c->keys)) { p.put(std::move(n)); any = true; }
+    }
+    const auto put = [&](const Picked &who, bool keep) {
+        if (who.empty() && level != Level::All) return;
+        // Сначала точки: без них градиент не включается. Выключатель, вид и «Обратный» ключей сами не заводят
+        KeyPlace quiet = at;
+        quiet.record = false;
+        any = restyleAt(p, level, who, at, [&](CueStyle &x) { Gradient &g = gradientOf(x, what); g.angle = to.angle; g.scale = to.scale; if (!keep) g.dots = to.dots; }) || any;
+        any = restyleAt(p, level, who, quiet, [&](CueStyle &x) { Gradient &g = gradientOf(x, what); g.on = to.on; g.kind = to.kind; g.reversed = to.reversed; }) || any;
+    };
+    Picked rest = cues;
+    for (const Id &id : settled) rest.erase(id);
+    if (!settled.empty()) put(settled, true);
+    if (settled.empty() || !rest.empty()) put(rest, false);
+    return any;
+}
+
 }  // namespace core

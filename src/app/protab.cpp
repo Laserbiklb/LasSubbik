@@ -1,4 +1,5 @@
 #include "protab.h"
+#include "procue.h"
 #include "compound.h"
 #include "options.h"
 #include "placing.h"
@@ -193,14 +194,23 @@ void ProTab::show(const core::Project &p, const core::Rows &rows, const core::Pi
     for (const auto &x : order) m_clips.push_back(x.second);
     buildLeft(rows);
     buildKeys();
-    if (signature() != m_built) buildRight(); else fill();
+    const bool on = cues && m_clips.empty() && std::any_of(picked.begin(), picked.end(), [&p](const core::Id &id) { return bool(p.get<core::Cue>(id)); });
+    if (on != m_onCues) {                                      // страница одна на двоих
+        m_onCues = on;
+        m_built.clear();
+        if (on) { m_fill.clear(); board::clear(m_right->layout()); m_body = nullptr; m_title.clear(); }
+        else cues->leave();
+    }
+    if (on) cues->show(p, picked, taken);
+    else if (signature() != m_built) buildRight();
+    else fill();
 }
 
 void ProTab::setTime(std::int64_t time, const core::Rows &rows) {
     if (time == m_at) return;
     m_at = time;
     buildLeft(rows);
-    fill();
+    if (m_onCues) cues->timeMoved(); else fill();
 }
 
 void ProTab::buildLeft(const core::Rows &rows) {

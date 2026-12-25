@@ -179,7 +179,7 @@ public:
 
 // ---------------------------------------------------------------- панель
 
-LookTab::LookTab(QWidget *page, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("lookSections"), page, parent), m_page(page) { buildRight(); }
+LookTab::LookTab(QWidget *page, Settings &settings, QObject *parent, const QString &key) : Board(settings, key, page, parent), m_page(page) {}
 
 std::vector<core::NamedStyle> LookTab::own(const Settings &s) { return core::stylesFrom(core_(s.value(QStringLiteral("cueStyles")))); }
 void LookTab::keep(const std::vector<core::NamedStyle> &all) { m_settings.set(QStringLiteral("cueStyles"), plain(core::toJson(all))); }
@@ -276,17 +276,9 @@ void LookTab::color(QHBoxLayout *h, const char *name, const char *title, std::fu
     m_fill.push_back([this, b, at] { core::CueStyle s = style(); b->setColor(colorOf(at(s))); });
 }
 
-void LookTab::buildRight() {
-    m_fill.clear();
-    m_tiles.clear();
-    if (m_body) { m_body->hide(); m_body->deleteLater(); }
-    m_body = new QWidget;
-    auto *v = new QVBoxLayout(m_body);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(6);
+void LookTab::whose(QBoxLayout *v) {
     bool same = false;
     const auto who = person(&same);
-    // ---- чей вид
     if (!m_project.table(core::Kind::Cue).size()) {
         auto *title = new Label(tx("look.title"), 13, 600);
         title->setFixedHeight(28);
@@ -306,6 +298,38 @@ void LookTab::buildRight() {
         s->onChange = [this, levels](int i) { QMetaObject::invokeMethod(this, [this, l = levels[i]] { setLevel(l); }, Qt::QueuedConnection); };
         v->addWidget(s);
     }
+}
+
+void LookTab::pickFont(ComboBox *font) {
+    const auto pick = [this](const QString &f) {
+        QJsonArray n{f};
+        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) if (x.toString() != f && n.size() < 5) n << x;
+        m_settings.set(QStringLiteral("fontsRecent"), n);
+        set("step.look.font", [&](core::CueStyle &s) { s.face = f.toStdString(); });
+    };
+    font->onOpen = [this, font, pick] {
+        QStringList recent;
+        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) recent << x.toString();
+        (new FontPopup(font->window(), recent, QString::fromStdString(style().face), pick))->openAt(font);
+    };
+    m_fill.push_back([this, font] { font->setShown(QString::fromStdString(style().face), 0, false); });
+}
+
+void LookTab::settle() {
+    static_cast<QVBoxLayout *>(m_page->layout())->insertWidget(0, m_body);
+    m_body->show();                                            // сразу, а не через миг: панель не мигает
+    m_page->layout()->activate();
+}
+
+void LookTab::buildRight() {
+    m_fill.clear();
+    m_tiles.clear();
+    if (m_body) { m_body->hide(); m_body->deleteLater(); }
+    m_body = new QWidget;
+    auto *v = new QVBoxLayout(m_body);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(6);
+    whose(v);
     v->addSpacing(4);
     // ---- стиль
     auto *h = line(v, tx("look.style"));
@@ -329,18 +353,7 @@ void LookTab::buildRight() {
     h = line(v, tx("look.font"));
     auto *font = new ComboBox(tx("look.font"), {});
     font->setMinimumWidth(40);
-    const auto pickFont = [this](const QString &f) {
-        QJsonArray n{f};
-        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) if (x.toString() != f && n.size() < 5) n << x;
-        m_settings.set(QStringLiteral("fontsRecent"), n);
-        set("step.look.font", [&](core::CueStyle &s) { s.face = f.toStdString(); });
-    };
-    font->onOpen = [this, font, pickFont] {
-        QStringList recent;
-        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) recent << x.toString();
-        (new FontPopup(font->window(), recent, QString::fromStdString(style().face), pickFont))->openAt(font);
-    };
-    m_fill.push_back([this, font] { font->setShown(QString::fromStdString(style().face), 0, false); });
+    pickFont(font);
     h->addWidget(font, 1);
     auto *weight = new ComboBox(tx("look.weight"), {tx("look.plain"), tx("look.bold"), tx("look.italic"), tx("look.bold.italic")});
     weight->setFixedWidth(88);
@@ -398,17 +411,15 @@ void LookTab::buildRight() {
         appear->setShown(name, 0, false);
     });
     h->addWidget(appear, 1);
-    static_cast<QVBoxLayout *>(m_page->layout())->insertWidget(0, m_body);
-    m_body->show();                                            // сразу, а не через миг: панель не мигает
-    m_page->layout()->activate();
-    // Запертая реплика: её вид не меняется
-    if (m_all && m_picked.empty() && m_level != core::Level::All) m_body->setEnabled(false);
+    settle();
+    if (closed()) m_body->setEnabled(false);                   // запертая реплика: её вид не меняется
     fill();
 }
 
-void LookTab::openAnims(ComboBox *box) {
+void LookTab::openAnims(ComboBox *box, core::AnimPart part_) {
     if (refuse && refuse()) return;
     auto *w = new AnimPopup(box->window(), style());
+    w->parts()->setCurrent(int(part_));
     m_anims = w;
     const auto demoOf = [](core::AnimPart part) {              // появление и ещё чуть; исчезание — сначала стоит; кругом — 2,5 с
         return part == core::AnimPart::In ? letters::Demo{core::kIn, 0, 600} : part == core::AnimPart::Out ? letters::Demo{core::kOut, 0, 500} : letters::Demo{core::kLoop, 0, 2500};

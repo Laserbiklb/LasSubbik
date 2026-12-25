@@ -31,5 +31,10 @@ bool toKeys(const Project &p, const Cue &c, const std::string &name, const KeyPl
 // Правка вида. У выбранных реплик настройка с ключами меняется в ключах, остальное — на уровне level.
 // Уровень не меняется настройками, которые у всех выбранных ушли в ключи
 bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, const Restyle &f);
+// Градиент букв, обводки или второй обводки. Цвета, места, угол и масштаб — как любые настройки; новая или убранная точка,
+// вид, «Обратный» и выключатель — сразу во всех ключах
+enum class Paint { Letters, Outline, Second };
+Gradient &gradientOf(CueStyle &s, Paint what);
+bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Paint what, const Gradient &to);
 
 }  // namespace core

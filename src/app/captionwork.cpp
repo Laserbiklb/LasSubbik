@@ -69,6 +69,16 @@ QPointF MainWindow::toView(const letters::Point &q) const {
     return {f.x + q.x * f.w / s->width, f.y + q.y * f.h / s->height};
 }
 
+bool MainWindow::captionTab() const { return m_tab == Tab::Subs || (m_tab == Tab::Pro && m_pro); }
+LookTab *MainWindow::lookNow() const { return m_tab == Tab::Pro && m_pro && m_pro->onCues() ? m_pro->cues : m_look; }
+// В «Профи» под мышью и видео, и надписи: надпись сверху, а ручки выбранного видео главнее
+bool MainWindow::captionFirst(const QPointF &px) {
+    if (m_take || !captionTab()) return false;
+    if (m_tab == Tab::Subs) return true;
+    if (const auto b = gripBox(m_workspace->project())) if (const auto h = gripAt(*b, px); h.what && h.what != core::GripHit::Body) return false;
+    return captionAt(px).second.what;
+}
+
 void MainWindow::setForming(const core::Id &id, Forming f) {
     if (f != Forming::None) {
         if (m_voice->refuse()) return;
@@ -104,7 +114,7 @@ void MainWindow::placeFormBar() {
 }
 void MainWindow::checkForming(const core::Project &p) {
     if (m_forming == Forming::None) return;
-    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !m_timeline->picked().contains(m_formed) || !captionShown(p, m_formed)) return setForming({}, Forming::None);
+    if (!captionTab() || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !m_timeline->picked().contains(m_formed) || !captionShown(p, m_formed)) return setForming({}, Forming::None);
     m_formBar->flat()->setEnabled(m_forming == Forming::Mesh ? letters::bentEver(p, m_formed) : letters::leansEver(p, m_formed));
 }
 bool MainWindow::changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused) {
@@ -199,7 +209,7 @@ core::FrameBox MainWindow::captionBox(const core::Project &p, const letters::Sho
 // Выбрана другая — эту можно взять только целиком. Запертых мышь не замечает
 std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px) {
     using H = letters::CaptionHit;
-    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording()) return {};
+    if (!captionTab() || previewFull() || m_player->empty() || m_player->recording()) return {};
     const core::Project &p = m_workspace->project();
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     const double k = m_preview->devicePixelRatioF();
@@ -242,8 +252,9 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
 
 void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grips &g) {
     g.handles = false;
-    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
-    const core::Id shown = m_caption ? m_caption->id : m_captionOver;
+    if (!captionTab() || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
+    core::Id shown = m_caption ? m_caption->id : m_captionOver;
+    if (m_tab == Tab::Pro && !shown && m_timeline->picked().size() == 1) shown = *m_timeline->picked().begin();      // в «Профи» рамка выбранного видна всегда
     int picked = 0;
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);
@@ -273,7 +284,7 @@ core::FrameBox MainWindow::leanBox(const core::Project &p, const letters::Form &
 }
 
 bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
-    if (m_tab != Tab::Subs || previewFull()) return false;
+    if (!captionTab() || previewFull()) return false;
     using H = letters::CaptionHit;
     finishText(true);
     auto [id, hit] = captionAt(px);
@@ -315,7 +326,8 @@ void MainWindow::pullCaption(const QPointF &px, Qt::KeyboardModifiers k) {
     const QPointF q = inFrame(px);
     const core::Project &now = m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier)});
     m_player->showLive(now, m_player->cursor());
-    m_look->show(now, m_timeline->picked(), m_timeline->taken());
+    if (m_tab == Tab::Pro) { m_pro->taken = m_timeline->taken(); m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place()); }
+    else m_look->show(now, m_timeline->picked(), m_timeline->taken());
     showGrips(now);
 }
 
@@ -326,11 +338,11 @@ void MainWindow::dropCaption() {
     if (press->drag) {
         const char *title = press->hit.what == H::Lean ? "step.form.corners" : press->hit.shape() ? "step.form.mesh" : press->hit.what == H::Turn ? "step.caption.turn" : press->hit.what == H::Body ? "step.caption.move" : press->shift ? "step.caption.stretch" : press->hit.what == H::Side ? "step.caption.frame" : "step.caption.size";
         const bool changed = !core::same(press->drag->now(), m_workspace->project());
-        if (!changed || !m_workspace->edit(press->drag->now(), tx(title))) { m_player->showLive(m_workspace->project(), m_player->cursor()); showSubs(); }
+        if (!changed || !m_workspace->edit(press->drag->now(), tx(title))) { m_player->showLive(m_workspace->project(), m_player->cursor()); showSubs(); showPro(); }
         else {
             if (press->drag->parted()) m_messages->show(core::MessageKind::Info, tx("caption.parted"), tx("caption.parted.text"));
             // Панель встаёт на тот вид, который двигали
-            if (const auto c = m_workspace->project().get<core::Cue>(press->id); c && m_look->level() != core::Level::Cue) m_look->setLevel(core::levelOf(m_workspace->project(), *c));
+            if (const auto c = m_workspace->project().get<core::Cue>(press->id); c && lookNow()->level() != core::Level::Cue) lookNow()->setLevel(core::levelOf(m_workspace->project(), *c));
         }
     }
     showGrips(m_workspace->project());
@@ -341,6 +353,7 @@ bool MainWindow::cancelCaption() {
     if (!press || !press->drag) return false;
     m_player->showLive(m_workspace->project(), m_player->cursor());
     showSubs();
+    showPro();
     showGrips(m_workspace->project());
     return true;
 }
@@ -378,7 +391,7 @@ bool MainWindow::twiceCaption(const QPointF &px) {
 
 // Alt + стрелки: на единицу кадра, с Shift — на десять. Зажатая клавиша — один шаг отмены
 bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
-    if (m_tab != Tab::Subs || m_timeline->picked().empty() || m_player->empty() || m_voice->refuse()) return false;
+    if (!captionTab() || m_timeline->picked().empty() || m_player->empty() || m_voice->refuse()) return false;
     core::Id cue = m_timeline->taken();
     core::Project p = m_workspace->project();
     const auto all = letters::cuesAt(p, m_player->place());

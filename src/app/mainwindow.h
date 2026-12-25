@@ -16,6 +16,7 @@
 #include "catalog.h"
 #include "player.h"
 #include "protab.h"
+#include "procue.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingsfile.h"
@@ -310,6 +311,10 @@ private:
     std::optional<letters::Shown> captionShown(const core::Project &p, const core::Id &id);
     core::FrameBox captionBox(const core::Project &p, const letters::Shown &s) const;
     std::pair<core::Id, letters::CaptionHit> captionAt(const QPointF &px);
+    bool captionTab() const;                                   // вкладка, где надпись берут мышью
+    bool captionFirst(const QPointF &px);
+    LookTab *lookNow() const;                                  // панель, в которой меняют вид надписи
+    void makeCues();
     void captionGrips(const core::Project &p, engine::PreviewScene::Grips &g);
     bool pressCaption(const QPointF &px, Qt::KeyboardModifiers k);
     void pullCaption(const QPointF &px, Qt::KeyboardModifiers k);

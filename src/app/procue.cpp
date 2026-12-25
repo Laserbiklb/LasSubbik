@@ -1,0 +1,374 @@
+#include "procue.h"
+#include "captiondrag.h"
+#include <QJsonArray>
+#include <cmath>
+#include <random>
+
+using namespace theme;
+
+namespace {
+Button *chip(const QString &text) {
+    auto *b = new Button(Button::Normal, text);
+    b->setFill(QColor(0x2d, 0x2d, 0x2d));
+    b->setProperty("edits", true);
+    return b;
+}
+// Нажатая — светлее, буквы белые
+void press(Button *b, bool on) { b->setFill(on ? QColor(0x43, 0x43, 0x43) : QColor(0x2d, 0x2d, 0x2d)); b->setColor(on ? QColor(kWhite) : QColor()); b->setProperty("on", on); }
+QString yes(bool on) { return tx(on ? "sound.yes" : "sound.no"); }
+}  // namespace
+
+void ProCue::leave() {
+    m_fill.clear();
+    m_body = nullptr;                                          // саму панель убирает страница
+}
+
+QString ProCue::shape() const {
+    const core::CueStyle s = style();
+    QString r = LookTab::shape();
+    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, closed()}) r += x ? u'1' : u'0';
+    const auto z = m_project.settings();
+    return r + QStringLiteral(" %1 %2 %3 ").arg(s.edge).arg(z->width).arg(z->height);
+}
+
+// ---------------------------------------------------------------- строки
+
+// У открытого раздела справа ничего нет: всё и так видно
+QBoxLayout *ProCue::part(QBoxLayout *v, const QString &key_, const QString &name, std::function<QString(const core::Project &)> right) {
+    const QJsonArray open = m_settings.value(m_key).toArray();
+    return section(v, key_, name, open.contains(key_) ? nullptr : std::move(right));
+}
+
+void ProCue::space(QHBoxLayout *h) { h->addSpacing(14); }
+
+void ProCue::key(QHBoxLayout *h, const QString &name, std::function<Names(const core::CueStyle &)> rows) {
+    auto *b = new KeyButton(name);
+    const auto mark = [this, rows] {
+        const Names all = rows(style());
+        std::size_t here = 0, none = 0, n = 0;
+        const std::int64_t at = core::Grid(m_project).snap(place().time);
+        for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) for (const std::string &x : all) { const auto m = core::keyMark(m_project, *c, x, at); ++n; here += m == core::KeyMark::Here; none += m == core::KeyMark::None; }
+        return !n || none == n ? core::KeyMark::None : here == n ? core::KeyMark::Here : core::KeyMark::Elsewhere;
+    };
+    connect(b, &QAbstractButton::clicked, this, [this, b, rows] {
+        const bool put = b->mark() != core::KeyMark::Here;
+        const std::int64_t at = core::Grid(m_project).snap(place().time);
+        const Names all = rows(style());
+        bool on = false;
+        for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) on = on || core::editAt(m_project, *c, at).inside;
+        if (!on) { if (say) say(tx("pro.key.away"), tx("pro.key.away.cue")); return; }
+        edit(put ? "step.key" : "step.key.drop", [&](core::Project &p) {
+            for (const core::Id &id : m_picked) for (const std::string &x : all) if (const auto c = p.get<core::Cue>(id); c && (core::keyMark(p, *c, x, at) != core::KeyMark::Here) == put) core::toggleKey(p, id, x, at);
+        });
+    });
+    m_fill.push_back([this, b, mark] { b->setMark(mark()); b->setEnabled(!m_picked.empty()); });       // ключи — у реплик, а не у общего вида
+    h->addWidget(b);
+}
+
+QHBoxLayout *ProCue::number(QBoxLayout *v, const char *name, const std::string &row, const Num &n, const char *title, std::function<double &(core::CueStyle &)> at, const char *tip) {
+    const core::Limits l = core::cueLimits(row == "place" ? "offset" : row);
+    double min = l.min, max = l.max;
+    if (!core::canKeyCue(row) && row != "place") { min = 0; max = 60000; }       // длительность анимации, мс
+    if (row == "place") { core::CueStyle s; const bool side = &at(s) == &s.side; min = side ? -6000 : -2000; max = side ? 6000 : 4000; }
+    Range r{min * n.k, max * n.k, n.decimals > 1 ? .1 : 1, n.decimals, n.unit, {}, {}};
+    r.place = [n](double x) { const double k = qBound(0., (x - n.low) / (n.high - n.low), 1.); return n.curved ? std::sqrt(k) : k; };
+    r.value = [n](double k) { const double x = n.low + (n.curved ? k * k : k) * (n.high - n.low); return n.decimals > 1 ? std::round(x * 20) / 20 : std::round(x); };
+    auto *h = amount(v, tx(name), r, title, [this, at, n](const core::Project &p) -> std::optional<double> { core::CueStyle s = in(p); return at(s) * n.k; },
+                     [this, at, n](core::Project &p, double x) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { at(s) = x / n.k; }); }, 50, tip ? tx(tip) : QString());
+    if (row == "place" || core::canKeyCue(row)) key(h, tx(name), [row](const core::CueStyle &) { return Names{row}; }); else space(h);
+    return h;
+}
+
+QHBoxLayout *ProCue::toggle(QBoxLayout *v, const char *name, const char *title, std::function<bool &(core::CueStyle &)> at) {
+    auto *h = new QHBoxLayout;
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(8);
+    core::CueStyle now = style();
+    const bool on = at(now);
+    auto *s = new Switch(tx(name));
+    s->setCheckable(true);
+    s->setChecked(on);
+    // Состав панели меняется, а выключатель в ней — поэтому не из его же нажатия
+    const auto flip = [this, title, at, on] { QMetaObject::invokeMethod(this, [this, title, at, on] { set(title, [&](core::CueStyle &x) { at(x) = !on; }); }, Qt::QueuedConnection); };
+    connect(s, &QAbstractButton::clicked, this, flip);
+    h->addWidget(s);
+    auto *l = new Label(tx(name), 13, 400, kText);
+    l->setFixedHeight(28);
+    h->addWidget(l, 1);
+    v->addLayout(h);
+    return h;
+}
+
+// «Цвет» и «Градиент». Ромб — у того, чем красится сейчас
+void ProCue::paint(QBoxLayout *v, const char *name, const char *title, core::Paint what, std::function<std::string &(core::CueStyle &)> at) {
+    auto *h = line(v, tx("pro.color"));
+    color(h, name, title, at);
+    auto *b = chip(tx("grad"));
+    b->setAccessibleName(tx(what == core::Paint::Letters ? "grad.letters" : what == core::Paint::Outline ? "grad.outline" : "grad.second"));
+    h->addWidget(b);
+    h->addStretch();
+    m_fill.push_back([this, b, what] { core::CueStyle s = style(); press(b, core::gradientOf(s, what).on); });
+    connect(b, &QAbstractButton::clicked, this, [this, b, what, at] {
+        if (refuse && refuse()) return;
+        core::CueStyle s = style();
+        core::Gradient g = core::gradientOf(s, what);
+        const bool on = g.on;
+        core::turnOn(g, at(s), what == core::Paint::Letters ? "#ffd400" : "#ff3b8a");          // точки есть, а включит его первая правка
+        g.on = on;
+        auto *w = new GradientPopup(b->window(), m_settings, b->accessibleName(), g);
+        m_gradient = w;
+        w->onLive = [this, what](const core::Gradient &x) { live([&](core::Project &p) { core::repaint(p, m_level, m_picked, place(), what, x); }); };
+        w->onDone = [this, what](const core::Gradient &x) { edit("step.look.gradient", [&](core::Project &p) { core::repaint(p, m_level, m_picked, place(), what, x); }); };
+        w->onHint = onHint;
+        b->setPopup(true);
+        connect(w, &Popup::closed, this, [b = QPointer<Button>(b)] { if (b) b->setPopup(false); });
+        w->openAt(b, m_page);
+    });
+    const std::string base = what == core::Paint::Letters ? "" : what == core::Paint::Outline ? "outline." : "second.";
+    key(h, tx(name), [base, what](const core::CueStyle &s) { core::CueStyle c = s; return core::gradientOf(c, what).on ? Names{base + "gradient.dots", base + "gradient.angle", base + "gradient.scale"} : Names{base + "color"}; });
+}
+
+// ---------------------------------------------------------------- разделы
+
+void ProCue::letters(QBoxLayout *v) {
+    QBoxLayout *b = part(v, QStringLiteral("font"), tx("look.font"), [this](const core::Project &p) { const auto s = in(p); return QString::fromStdString(s.face) + QStringLiteral(", ") + QLocale(QLocale::Russian).toString(std::round(s.size * 10) / 10); });
+    if (!b) return;
+    auto *h = line(b, tx("look.font"));
+    auto *font = new ComboBox(tx("look.font"), {});
+    font->setMinimumWidth(40);
+    pickFont(font);
+    h->addWidget(font, 1);
+    space(h);
+    h = line(b, tx("look.weight"));
+    const auto kind = [&](const char *text, const char *name, int weight, bool lean, bool core::CueStyle::*what) {
+        auto *k = chip(tx(text));
+        k->setAccessibleName(tx(name));
+        k->setToolTip(tx(name));
+        if (weight) { k->setFixedWidth(34); k->setPadding(0, 0); k->setFontSize(13, weight); QFont f = k->font(); f.setItalic(lean); k->setFont(f); }
+        connect(k, &QAbstractButton::clicked, this, [this, what] { const bool on = style().*what; set("step.look.weight", [&](core::CueStyle &s) { s.*what = !on; }); });
+        m_fill.push_back([this, k, what] { press(k, style().*what); });
+        h->addWidget(k);
+    };
+    kind("look.b", "look.bold", 700, false, &core::CueStyle::bold);
+    kind("look.i", "look.italic", 400, true, &core::CueStyle::italic);
+    kind("look.column", "look.column", 0, false, &core::CueStyle::column);
+    h->addStretch();
+    number(b, "look.size", "size", {8, 500, {}, true}, "step.look.size", [](core::CueStyle &s) -> double & { return s.size; });
+    paint(b, "color.text", "step.look.color", core::Paint::Letters, [](core::CueStyle &s) -> std::string & { return s.color; });
+    const QString percent = tx("unit.percent");
+    number(b, "look.high", "high", {20, 300, percent}, "step.caption.stretch", [](core::CueStyle &s) -> double & { return s.high; });
+    number(b, "look.wide", "wide", {20, 300, percent}, "step.caption.stretch", [](core::CueStyle &s) -> double & { return s.wide; });
+    number(b, "look.between", "letters", {-20, 100, {}}, "step.look.between", [](core::CueStyle &s) -> double & { return s.letters; }, "look.between.tip");
+    number(b, "look.lines", "lines", {50, 300, percent}, "step.look.lines", [](core::CueStyle &s) -> double & { return s.lines; }, "look.lines.tip");
+}
+
+void ProCue::outlines(QBoxLayout *v) {
+    QBoxLayout *b = part(v, QStringLiteral("outline"), tx("look.outline"), [this](const core::Project &p) { const auto s = in(p); return s.outline.on && s.outline.width > 0 ? QString::number(std::round(s.outline.width * 10) / 10).replace(u'.', u',') : yes(s.second.on); });
+    if (!b) return;
+    const core::CueStyle now = style();
+    toggle(b, "look.outline", "step.look.outline", [](core::CueStyle &s) -> bool & { return s.outline.on; });
+    if (now.outline.on) {
+        number(b, "look.thick", "outline.width", {0, 40, {}}, "step.look.outline", [](core::CueStyle &s) -> double & { return s.outline.width; });
+        paint(b, "color.outline", "step.look.outline.color", core::Paint::Outline, [](core::CueStyle &s) -> std::string & { return s.outline.color; });
+    }
+    toggle(b, "look.second", "step.look.second", [](core::CueStyle &s) -> bool & { return s.second.on; });
+    if (now.second.on) {
+        number(b, "look.thick", "second.width", {0, 40, {}}, "step.look.second", [](core::CueStyle &s) -> double & { return s.second.width; });
+        paint(b, "color.second", "step.look.second", core::Paint::Second, [](core::CueStyle &s) -> std::string & { return s.second.color; });
+    }
+    toggle(b, "look.shadow", "step.look.shadow", [](core::CueStyle &s) -> bool & { return s.shadow; });
+    if (now.shadow) {
+        number(b, "look.shift", "shadowShift", {0, 40, {}}, "step.look.shadow", [](core::CueStyle &s) -> double & { return s.shadowShift; });
+        number(b, "look.blur", "shadowBlur", {0, 60, {}}, "step.look.shadow", [](core::CueStyle &s) -> double & { return s.shadowBlur; });
+        auto *h = line(b, tx("pro.color"));
+        color(h, "color.shadow", "step.look.shadow.color", [](core::CueStyle &s) -> std::string & { return s.shadowColor; });
+        h->addStretch();
+        key(h, tx("color.shadow"), [](const core::CueStyle &) { return Names{"shadowColor"}; });
+    }
+}
+
+void ProCue::back(QBoxLayout *v) {
+    QBoxLayout *b = part(v, QStringLiteral("back"), tx("look.back"), [this](const core::Project &p) { const auto s = in(p); return s.box ? yes(true) : s.glow ? tx("look.glow").toLower() : yes(false); });
+    if (!b) return;
+    const core::CueStyle now = style();
+    const QString percent = tx("unit.percent");
+    const auto shade = [&](const char *name, const char *title, const char *row, std::function<std::string &(core::CueStyle &)> at) {
+        auto *h = line(b, tx("pro.color"));
+        color(h, name, title, std::move(at));
+        h->addStretch();
+        key(h, tx(name), [row](const core::CueStyle &) { return Names{row}; });
+    };
+    toggle(b, "look.back", "step.look.back", [](core::CueStyle &s) -> bool & { return s.box; });
+    if (now.box) {
+        number(b, "pro.opacity", "boxOpacity", {0, 100, percent}, "step.look.back", [](core::CueStyle &s) -> double & { return s.boxOpacity; });
+        shade("color.back", "step.look.back.color", "boxColor", [](core::CueStyle &s) -> std::string & { return s.boxColor; });
+        number(b, "look.pad", "boxPad", {0, 120, {}}, "step.look.back", [](core::CueStyle &s) -> double & { return s.boxPad; });
+        number(b, "look.radius", "boxRadius", {0, 80, {}}, "step.look.back", [](core::CueStyle &s) -> double & { return s.boxRadius; });
+    }
+    toggle(b, "look.glow", "step.look.glow", [](core::CueStyle &s) -> bool & { return s.glow; });
+    if (now.glow) {
+        number(b, "look.power", "glowPower", {0, 100, percent}, "step.look.glow", [](core::CueStyle &s) -> double & { return s.glowPower; });
+        number(b, "look.wide", "glowWidth", {0, 80, {}}, "step.look.glow", [](core::CueStyle &s) -> double & { return s.glowWidth; });
+        shade("color.glow", "step.look.glow", "glowColor", [](core::CueStyle &s) -> std::string & { return s.glowColor; });
+    }
+}
+
+void ProCue::spot(QBoxLayout *v) {
+    using S = core::CueStyle;
+    QBoxLayout *b = part(v, QStringLiteral("place"), tx("look.place"), [this](const core::Project &p) { const auto s = in(p); return tx(s.edge == S::Top ? "place.at.top" : s.edge == S::Center ? "place.at.middle" : "place.at.bottom"); });
+    if (!b) return;
+    const auto z = m_project.settings();
+    const double unit = 1080. / std::min(z->width, z->height), wide = z->width * unit, high = z->height * unit;
+    const int edge = style().edge;
+    number(b, edge == S::Top ? "look.from.top" : edge == S::Center ? "look.from.middle" : "look.from.bottom", "place", edge == S::Center ? Num{-high / 2, high / 2, {}} : Num{-100, high, {}}, "step.look.place", [](S &s) -> double & { return s.offset; });
+    number(b, "look.side", "place", {-wide / 2, wide / 2, {}}, "step.look.place", [](S &s) -> double & { return s.side; });
+    number(b, "pro.turn", "turn", {-180, 180, QStringLiteral("°")}, "step.caption.turn", [](S &s) -> double & { return s.turn; });
+    number(b, "pro.opacity", "opacity", {0, 100, tx("unit.percent")}, "step.look.opacity", [](S &s) -> double & { return s.opacity; });
+    // Изгиб ещё не рисуется
+    auto *h = line(b, tx("look.bend"));
+    auto *bend = new ComboBox(tx("look.bend"), {tx("look.bend.none")});
+    bend->setEnabled(false);
+    bend->setToolTip(tx("not.ready"));
+    h->addWidget(bend, 1);
+    space(h);
+    h = line(b, tx("look.form"));
+    const auto button = [&](QHBoxLayout *to, const char *text, const char *tip, std::function<void()> run) {
+        auto *k = chip(tx(text));
+        k->setToolTip(tx(tip));
+        connect(k, &QAbstractButton::clicked, this, std::move(run));
+        to->addWidget(k);
+        return k;
+    };
+    const bool one = m_picked.size() == 1;
+    button(h, "look.corners", "form.corners.pull", [this] { if (onShape) onShape(false); })->setEnabled(one);
+    button(h, "look.mesh", "form.mesh.pull", [this] { if (onShape) onShape(true); })->setEnabled(one);
+    h->addStretch();
+    h = line(b, {});
+    auto *flat = button(h, "look.flat", "look.flat.tip", [this] { if (onFlat) onFlat(); });
+    h->addStretch();
+    m_fill.push_back([this, flat, one] { flat->setEnabled(one && bent && bent()); });
+}
+
+void ProCue::motion(QBoxLayout *v) {
+    using P = core::AnimPart;
+    QBoxLayout *b = part(v, QStringLiteral("motion"), tx("pro.motion"), [this](const core::Project &p) {
+        core::CueStyle s = in(p);
+        for (const P part : {P::In, P::Out, P::Loop}) if (const int k = core::animOf(s, part)) return animName(part, k);
+        return yes(false);
+    });
+    if (!b) return;
+    const auto list = [&](const char *name, P part) {
+        auto *h = line(b, tx(name));
+        auto *box = new ComboBox(tx(name), {});
+        box->onOpen = [this, box, part] { openAnims(box, part); };
+        m_fill.push_back([this, box, part] { core::CueStyle s = style(); box->setShown(animName(part, core::animOf(s, part)), 0, false); });
+        h->addWidget(box, 1);
+        space(h);
+    };
+    const auto lasts = [&](P part, const char *key_, std::function<double &(core::CueStyle &)> at) {
+        auto *h = number(b, "pro.lasts", key_, {.05, 2, tx("unit.s"), false, 2, .001}, "step.appear.lasts", std::move(at));
+        m_fill.push_back([this, h, part] { core::CueStyle s = style(); const bool on = core::animOf(s, part) && !closed(); for (int i = 0; i < h->count(); ++i) if (QWidget *w = h->itemAt(i)->widget()) w->setEnabled(on); });
+    };
+    list("look.appear", P::In);
+    lasts(P::In, "inMs", [](core::CueStyle &s) -> double & { return s.inMs; });
+    list("vanish.title", P::Out);
+    lasts(P::Out, "outMs", [](core::CueStyle &s) -> double & { return s.outMs; });
+    list("around.title", P::Loop);
+}
+
+void ProCue::effects(QBoxLayout *v) {
+    using S = core::CueStyle;
+    QBoxLayout *b = part(v, QStringLiteral("effects"), tx("pro.effects"), [this](const core::Project &p) {
+        const S s = in(p);
+        const int n = (s.blend != 0) + (s.wear > 0) + s.innerGlow + s.innerShadow + s.bevel + s.volume;
+        return n ? QString::number(n) : yes(false);
+    });
+    if (!b) return;
+    const S now = style();
+    const QString percent = tx("unit.percent");
+    auto *h = line(b, tx("look.blend"));
+    auto *blend = new ComboBox(tx("look.blend"), {tx("blend.plain"), tx("blend.multiply"), tx("blend.overlay"), tx("blend.soft"), tx("blend.screen")});
+    blend->setToolTip(tx("look.blend.tip"));
+    blend->onChange = [this](int i) { set("step.look.blend", [&](S &s) { s.blend = i; }); };
+    m_fill.push_back([this, blend] { blend->setCurrentQuiet(style().blend); });
+    h->addWidget(blend, 1);
+    space(h);
+    number(b, "look.wear", "wear", {0, 100, percent}, "step.look.wear", [](S &s) -> double & { return s.wear; }, "look.wear.tip");
+    h = line(b, {});
+    auto *other = chip(tx("look.wear.other"));
+    other->setToolTip(tx("look.wear.other.tip"));
+    connect(other, &QAbstractButton::clicked, this, [this] { const int seed = int(std::random_device{}() % 100000) + 1; set("step.look.wear", [&](S &s) { s.wearSeed = seed; }); });
+    m_fill.push_back([this, other] { other->setEnabled(style().wear > 0 && !closed()); });
+    h->addWidget(other);
+    h->addStretch();
+    number(b, "look.light", "light", {0, 360, QStringLiteral("°")}, "step.look.light", [](S &s) -> double & { return s.light; }, "look.light.tip");
+    toggle(b, "look.inner.glow", "step.look.inner.glow", [](S &s) -> bool & { return s.innerGlow; });
+    const auto shade = [&](const char *name, const char *title, std::function<std::string &(S &)> at) { color(static_cast<QHBoxLayout *>(b->itemAt(b->count() - 1)->layout()), name, title, std::move(at)); };
+    const auto keys = [&](const char *name, Names rows) { key(static_cast<QHBoxLayout *>(b->itemAt(b->count() - 1)->layout()), tx(name), [rows](const S &) { return rows; }); };
+    if (now.innerGlow) {
+        shade("color.inner.glow", "step.look.inner.glow", [](S &s) -> std::string & { return s.innerGlowColor; });
+        keys("color.inner.glow", {"innerGlowColor"});
+        number(b, "look.power", "innerGlowPower", {0, 100, percent}, "step.look.inner.glow", [](S &s) -> double & { return s.innerGlowPower; });
+        number(b, "look.wide", "innerGlowWidth", {0, 80, {}}, "step.look.inner.glow", [](S &s) -> double & { return s.innerGlowWidth; });
+    }
+    toggle(b, "look.inner.shadow", "step.look.inner.shadow", [](S &s) -> bool & { return s.innerShadow; });
+    if (now.innerShadow) {
+        shade("color.inner.shadow", "step.look.inner.shadow", [](S &s) -> std::string & { return s.innerShadowColor; });
+        keys("color.inner.shadow", {"innerShadowColor"});
+        number(b, "look.shift", "innerShadowShift", {0, 40, {}}, "step.look.inner.shadow", [](S &s) -> double & { return s.innerShadowShift; });
+        number(b, "look.blur", "innerShadowBlur", {0, 60, {}}, "step.look.inner.shadow", [](S &s) -> double & { return s.innerShadowBlur; });
+    }
+    toggle(b, "look.bevel", "step.look.bevel", [](S &s) -> bool & { return s.bevel; });
+    if (now.bevel) {
+        shade("color.bevel.light", "step.look.bevel", [](S &s) -> std::string & { return s.bevelLight; });
+        shade("color.bevel.dark", "step.look.bevel", [](S &s) -> std::string & { return s.bevelDark; });
+        keys("look.bevel", {"bevelLight", "bevelDark"});
+        number(b, "look.size", "bevelSize", {0, 60, {}}, "step.look.bevel", [](S &s) -> double & { return s.bevelSize; });
+        number(b, "look.deep", "bevelDepth", {1, 500, percent}, "step.look.bevel", [](S &s) -> double & { return s.bevelDepth; });
+        number(b, "look.softness", "bevelSoft", {0, 50, {}}, "step.look.bevel", [](S &s) -> double & { return s.bevelSoft; });
+    }
+    toggle(b, "look.volume", "step.look.volume", [](S &s) -> bool & { return s.volume; });
+    if (now.volume) {
+        shade("color.volume", "step.look.volume", [](S &s) -> std::string & { return s.volumeColor; });
+        keys("color.volume", {"volumeColor"});
+        number(b, "look.deep", "volumeDepth", {0, 100, {}}, "step.look.volume", [](S &s) -> double & { return s.volumeDepth; });
+    }
+}
+
+// Масок ещё нет
+void ProCue::stick(QBoxLayout *v) {
+    QBoxLayout *b = part(v, QStringLiteral("stick"), tx("pro.stick"), [](const core::Project &) { return yes(false); });
+    if (!b) return;
+    auto *h = line(b, tx("pro.stick.to"));
+    auto *box = new ComboBox(tx("pro.stick.to"), {tx("look.bend.none")});
+    box->setEnabled(false);
+    box->setToolTip(tx("not.ready"));
+    h->addWidget(box, 1);
+}
+
+void ProCue::buildRight() {
+    m_fill.clear();
+    if (m_body) { m_body->hide(); m_body->deleteLater(); }
+    m_body = new QWidget;
+    auto *v = new QVBoxLayout(m_body);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(6);
+    whose(v);
+    v->addSpacing(4);
+    auto *all = new QVBoxLayout;                               // разделы идут вплотную, между ними только черта
+    all->setSpacing(0);
+    v->addLayout(all);
+    letters(all);
+    outlines(all);
+    back(all);
+    spot(all);
+    motion(all);
+    effects(all);
+    stick(all);
+    v->addStretch();
+    if (closed()) m_fill.push_back([this] {                    // запертая: разделы открываются, вид не меняется
+        for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<KeyButton *>(w) || dynamic_cast<Switch *>(w) || dynamic_cast<ColorButton *>(w) || dynamic_cast<ComboBox *>(w) || w->property("edits").toBool()) w->setEnabled(false);
+    });
+    settle();
+    fill();
+}

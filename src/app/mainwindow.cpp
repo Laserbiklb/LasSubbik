@@ -257,7 +257,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         const int by = k.shift ? 10 : 1;
         return nudgeCaption(k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0, repeat);
     };
-    m_keys.onModifier = [this] { if (m_tab == Tab::Subs) m_player->keysChanged(); };
+    m_keys.onModifier = [this] { if (captionTab()) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
@@ -1059,6 +1059,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeSound();
     makePro();
     makeSubs();
+    makeCues();
     makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {

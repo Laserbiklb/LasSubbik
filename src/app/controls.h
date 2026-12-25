@@ -57,6 +57,7 @@ public:
     void setRadius(int r) { m_radius = r; }
     // Меню забирает мышь себе, и кнопка не узнаёт, что мышь ушла, — проверяем сами
     void setOpen(bool on) { m_open = on; checkHover(); }  // открыто меню этой кнопки
+    void setPopup(bool on) { m_popup = on; update(); }         // открыто своё окошко: синяя обводка
     void setNativeState(bool hover, bool press);      // кнопки окна: мышь ведёт Windows
 
 protected:
@@ -68,7 +69,7 @@ private:
     qreal m_iconSize = 16, m_px = 13;
     int m_weight = 400, m_padL = 10, m_padR = 10, m_gap = 6, m_radius = 5;
     QColor m_color, m_iconColor, m_fill;
-    bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_nHover = false, m_nDown = false;
+    bool m_left = true, m_right = true, m_iconRight = false, m_open = false, m_popup = false, m_nHover = false, m_nDown = false;
 };
 
 class Switch : public Control {
@@ -206,6 +207,7 @@ public:
     void setError(const QString &why);  // красная обводка, причина — в подсказке
     bool hasError() const { return m_error; }
     void setNotReady();
+    void setFill(const QColor &c) { m_fill = c; update(); }    // свой фон вместо обычного
 
 protected:
     void initPainter(QPainter *p) const override { QLineEdit::initPainter(p); p->setOpacity(theme::kGrayText); }
@@ -215,6 +217,7 @@ protected:
 
 private:
     Look m_look = Look::Auto;
+    QColor m_fill;
     bool m_hover = false, m_error = false;
 };
 

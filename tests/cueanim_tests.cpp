@@ -135,11 +135,55 @@ static void placing() {
     CHECK(c().keys.empty() && styleOf(p, c()).size == 99 && generalStyle(p).size == 56);
 }
 
+// Градиент: состав точек один у всех ключей, вид и «Обратный» — сразу во всех
+static void paints() {
+    Project p;
+    const Id t = lane(p), a = cue(p, t, 1, 3), b = cue(p, t, 4, 6);
+    const auto at = [&](const Id &id, double s) { return styleAt(p, *p.get<Cue>(id), sec(s)); };
+    const auto keys = [&](const char *n) { const Row *r = p.get<Cue>(a)->keys.find(n); return r ? r->keys.size() : 0; };
+    Gradient g;
+    turnOn(g, "#000000", "#ffffff");
+    CHECK(repaint(p, Level::All, {a}, {sec(1), false}, Paint::Letters, g) && generalStyle(p).gradient == g && at(b, 5).gradient == g);
+    CHECK(!repaint(p, Level::All, {a}, {sec(1), false}, Paint::Letters, g));
+    CHECK(repaint(p, Level::All, {}, {sec(1), false}, Paint::Second, g) && generalStyle(p).second.gradient == g && !generalStyle(p).outline.gradient.on);
+    // Два ключа: чёрный — белый и красный — белый с сужением
+    CHECK(toggleKey(p, a, "gradient.dots", sec(1)));
+    Gradient h = g;
+    h.dots = {{"#ff0000", .2}, {"#ffffff", .6}};
+    CHECK(repaint(p, Level::All, {a}, {sec(3), true}, Paint::Letters, h) && keys("gradient.dots") == 2 && !keys("gradient.kind") && generalStyle(p).gradient == g);
+    CHECK(at(a, 1).gradient.dots == g.dots && at(a, 3).gradient.dots == h.dots);
+    // Новая точка посередине промежутка на втором ключе — и на первом посередине, цветом его полоски
+    Gradient m = h;
+    m.dots.insert(m.dots.begin() + 1, {"#00ff00", .4});
+    CHECK(repaint(p, Level::All, {a}, {sec(3), false}, Paint::Letters, m));
+    CHECK(at(a, 3).gradient.dots == m.dots && at(a, 1).gradient.dots.size() == 3 && close(at(a, 1).gradient.dots[1].at, .5) && at(a, 1).gradient.dots[1].color == "#808080" && at(a, 2).gradient.dots.size() == 3 && keys("gradient.dots") == 2);
+    // Между ключами: точка появляется в обоих, а цвета и места ключей прежние
+    m = at(a, 2).gradient;
+    m.dots.push_back({"#ffffff", 1});
+    const auto first = at(a, 1).gradient.dots;
+    CHECK(repaint(p, Level::All, {a}, {sec(2), false}, Paint::Letters, m) && at(a, 1).gradient.dots.size() == 4 && at(a, 3).gradient.dots.size() == 4 && keys("gradient.dots") == 2);
+    CHECK(at(a, 1).gradient.dots[0] == first[0] && at(a, 1).gradient.dots[1] == first[1] && close(at(a, 3).gradient.dots[3].at, 1));
+    // Убрана первая — убрана первая у каждого
+    m = at(a, 2).gradient;
+    m.dots.erase(m.dots.begin());
+    CHECK(repaint(p, Level::All, {a}, {sec(2), false}, Paint::Letters, m) && at(a, 1).gradient.dots.size() == 3 && at(a, 1).gradient.dots[0] == first[1] && at(a, 3).gradient.dots[0].color == "#00ff00");
+    // Вид — во всех ключах, своих ключей не заводит, даже когда они пишутся
+    m = at(a, 3).gradient;
+    m.kind = Gradient::Diamond;
+    m.reversed = true;
+    CHECK(repaint(p, Level::All, {a}, {sec(3), true}, Paint::Letters, m) && !keys("gradient.kind") && at(a, 1).gradient.kind == Gradient::Diamond && at(b, 5).gradient.reversed);
+    CHECK(toggleKey(p, a, "gradient.kind", sec(1)) && toggleKey(p, a, "gradient.kind", sec(3)));
+    m.kind = Gradient::Radial;
+    CHECK(repaint(p, Level::All, {a}, {sec(3), false}, Paint::Letters, m) && at(a, 1).gradient.kind == Gradient::Radial && at(a, 3).gradient.kind == Gradient::Radial);
+    // Несколько выбранных — всем целиком, и во все ключи
+    CHECK(repaint(p, Level::Cue, {a, b}, {sec(3), false}, Paint::Letters, h) && at(a, 1).gradient.dots == h.dots && at(a, 3).gradient.dots == h.dots && at(b, 5).gradient.dots == h.dots);
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    moving(); letters(); leaves(); rules(); placing();
+    moving(); letters(); leaves(); rules(); placing(); paints();
     std::printf("Анимации и ключи надписи: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

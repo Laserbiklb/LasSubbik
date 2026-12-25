@@ -3356,6 +3356,70 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             CHECK(w.forming() == Forming::None && fr.w == pl.frameRect().w && engine.error().empty());
             while (doc.state().pos > from) w.commands().trigger("undo");
         }
+        // «Профи»: та же надпись, все настройки справа, рамка видна всегда, мышь работает так же
+        {
+            const auto from = doc.state().pos;
+            const bool pro = s.value("pro").toBool();
+            s.set("pro", true);
+            w.timeline()->setPicked({one});
+            w.setTab(Tab::Pro);
+            slide(w.preview(), QPoint(20, 20));
+            QTest::qWait(60);
+            ProCue &a = *w.pro().cues;
+            CHECK(w.tab() == Tab::Pro && w.pro().onCues() && w.pro().clips().empty() && grips() && grips()->handles && a.control<Segmented>("Чей вид меняется"));
+            const QPoint in = middle(one);
+            slide(w.preview(), in);
+            CHECK(w.preview()->cursor().shape() == Qt::SizeAllCursor);
+            drag(in, in + QPoint(30, -40));
+            CHECK(title() == "Перенос надписи" && doc.state().pos == from + 1 && (middle(one) - in - QPoint(30, -40)).manhattanLength() <= 3);
+            // Включили эффект — кадр другой, число дошло до надписи
+            a.openSection("effects", true);
+            QTest::qWait(300);
+            const QImage plain = engineShot(*w.preview());
+            if (auto *x = a.control<Switch>("Выпуклость")) x->click(); else CHECK(!"выпуклость");
+            CHECK(until([&] { return title() == "Выпуклость" && engineShot(*w.preview()) != plain; }, 3000));
+            saveWhole(w, "профи_эффекты");
+            a.openSection("effects", false);
+            a.openSection("outline", true);
+            CHECK(a.control<Button>("Градиент обводки") && !a.control<Button>("Градиент букв"));
+            a.control<Button>("Градиент обводки")->click();
+            QTest::qWait(60);
+            CHECK(a.gradients() && a.gradients()->isVisible());
+            if (GradientPopup *g = a.gradients()) {
+                g->on()->click();
+                CHECK(title() == "Градиент" && look(one).outline.gradient.on);
+                saveWhole(w, "профи_градиент");
+                save(*g, "профи_градиент_окно");
+                g->close();
+            }
+            a.openSection("outline", false);
+            // «Углы» и «Вернуть ровную»
+            a.openSection("place", true);
+            CHECK(!a.control<Button>("Вернуть ровную")->isEnabled());
+            a.control<Button>("Углы")->click();
+            QTest::qWait(60);
+            CHECK(w.forming() == Forming::Corners && w.formBar()->isVisible() && grips() && grips()->corners);
+            const auto shape = [&] { const auto c = now().get<core::Cue>(one); const core::CueStyle x = core::styleAt(now(), *c, pl.place()); return letters::Form(letters::lay({c->text, core::wordsFrom(c->words, c->text.size())}, x, now().settings()->width, now().settings()->height, *letters::systemFonts()), x); };
+            const auto corner = [&] { const auto q = shape().corners()[1]; return toView(q.x, q.y) + QPoint(4, -4); };
+            const QPoint tip = corner();
+            drag(tip, tip + QPoint(20, -30));
+            CHECK(title() == "Перспектива" && letters::leansEver(now(), one) && a.control<Button>("Вернуть ровную")->isEnabled());
+            a.control<Button>("Вернуть ровную")->click();
+            CHECK(title() == "Ровная форма" && !letters::leansEver(now(), one));
+            a.control<Button>("Углы")->click();
+            CHECK(w.forming() == Forming::None);
+            a.openSection("place", false);
+            // Щелчок по видео рядом с надписью отдаёт страницу видео или пустоте, назад — снова реплика
+            w.timeline()->setPicked({});
+            QTest::qWait(30);
+            CHECK(!w.pro().onCues() && !a.control<Segmented>("Чей вид меняется"));
+            w.timeline()->setPicked({one});
+            QTest::qWait(30);
+            CHECK(w.pro().onCues() && a.control<Segmented>("Чей вид меняется") && engine.error().empty());
+            w.setTab(Tab::Subs);
+            while (doc.state().pos > from) w.commands().trigger("undo");
+            s.set("pro", pro);
+        }
         // Две вместе: взятая получает свой вид и едет одна
         pl.go(5 * core::kFlicks + core::kFlicks / 5, false);
         w.timeline()->setPicked({});

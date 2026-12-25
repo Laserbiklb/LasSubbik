@@ -10,7 +10,8 @@ class StyleTile;
 
 class LookTab : public Board {
 public:
-    LookTab(QWidget *page, Settings &settings, QObject *parent);
+    // key — под каким именем помнятся открытые разделы
+    LookTab(QWidget *page, Settings &settings, QObject *parent, const QString &key = QStringLiteral("lookSections"));
     // Проект или выбор изменились; current — та реплика, по которой щёлкнули последней
     void show(const core::Project &p, const core::Picked &picked, const core::Id &current);
     core::Level level() const { return m_level; }
@@ -35,24 +36,28 @@ public:
 
 protected:
     void buildRight() override;
-
-private:
+    virtual QString shape() const;                             // от чего зависит состав панели
+    void whose(QBoxLayout *v);                                 // «Все», «Персонаж», «Реплика»
+    void settle();                                             // готовую панель — на страницу
+    void pickFont(ComboBox *box);
+    bool closed() const { return m_all && m_picked.empty() && m_level != core::Level::All; }      // выбранное заперто
     core::CueStyle styleIn(const core::Project &p) const;
     core::KeyPlace place() const { return where ? where() : core::KeyPlace{}; }
-    void openAnims(ComboBox *box);
+    void openAnims(ComboBox *box, core::AnimPart part = core::AnimPart::In);
     void set(const char *title, const core::Restyle &f, const QString &merge = {});
     void color(QHBoxLayout *h, const char *name, const char *title, std::function<std::string &(core::CueStyle &)> at);
     std::vector<core::NamedStyle> row() const;                 // четыре в ряду: последние свои, потом готовые
     void keep(const std::vector<core::NamedStyle> &all);
     void remember(const QString &name);
     std::shared_ptr<const core::Person> person(bool *all = nullptr) const;     // чей персонаж показать; all — все выбранные его
-    QString shape() const;                                     // от чего зависит состав панели
     QWidget *m_page;
     core::Picked m_picked;                                     // незапертые
     core::Id m_current;
     core::Level m_level = core::Level::All;
     QString m_shape;
     int m_all = 0;                                             // выбрано всего
+
+private:
     QList<StyleTile *> m_tiles;
     QPointer<AnimPopup> m_anims;
 };

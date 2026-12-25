@@ -197,6 +197,7 @@ void MainWindow::makeLook() {
     };
     m_look->onNewStyle = [this] { m_workspace->session().subs = LookTab::forNew(m_settings); };
     m_look->onNewStyle();
+    m_look->show({}, {}, {});
 }
 
 QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {

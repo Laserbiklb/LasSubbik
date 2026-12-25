@@ -1,4 +1,5 @@
 // Окно программы и вкладка «Профи»: место видео мышью на кадре, скорость, «Заменить».
+#include "captionform.h"
 #include "mainwindow.h"
 #include "mixer.h"
 #include "options.h"
@@ -77,14 +78,43 @@ void MainWindow::makePro() {
         m_speedPopup = p;
     };
     Player::FrameMouse &m = m_player->frameMouse;
-    m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_take && m_tab == Tab::Subs ? pressCaption(px, k) : pressFrame(px); };
+    m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_tab == Tab::Pro) finishText(true); return captionFirst(px) ? pressCaption(px, k) : pressFrame(px); };
     m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_caption) pullCaption(px, k); else pullFrame(px, k); };
     m.drop = [this](const QPointF &px) { if (m_caption) dropCaption(); else dropFrame(px); };
-    m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_take && m_tab == Tab::Subs ? overCaption(px, k) : overFrame(px); };
-    m.twice = [this](const QPointF &px) { return !m_take && m_tab == Tab::Subs && twiceCaption(px); };
-    m.menu = [this](const QPointF &px, const QPoint &global) { return !m_take && m_tab == Tab::Subs && menuCaption(px, global); };
+    m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) { 
+        if (captionFirst(px)) return overCaption(px, k);
+        if (m_captionOver) { m_captionOver = {}; showGrips(m_workspace->project()); }
+        return overFrame(px);
+    };
+    m.twice = [this](const QPointF &px) { return captionFirst(px) && twiceCaption(px); };
+    m.menu = [this](const QPointF &px, const QPoint &global) { return captionFirst(px) && menuCaption(px, global); };
     m.leave = [this] { if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
     showPro();
+}
+
+// Панель реплики: те же связи, что у панели «Субтитров»
+void MainWindow::makeCues() {
+    auto *c = new ProCue(m_right->page(Tab::Pro), m_settings, this);
+    c->refuse = m_pro->refuse;
+    c->say = m_pro->say;
+    c->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showPro(); } };
+    c->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };
+    c->where = m_look->where;
+    c->onDemo = m_look->onDemo;
+    c->onDemoEnd = m_look->onDemoEnd;
+    c->onHint = m_look->onHint;
+    const auto one = [this] { return m_timeline->picked().size() == 1 ? *m_timeline->picked().begin() : core::Id(); };
+    c->onShape = [this, one](bool mesh) {
+        const Forming f = mesh ? Forming::Mesh : Forming::Corners;
+        const core::Id id = one();
+        const bool on = m_forming == f && m_formed == id;      // второе нажатие заканчивает
+        setForming(on ? core::Id() : id, on ? Forming::None : f);
+    };
+    c->bent = [this, one] { const core::Id id = one(); return m_workspace->project().get<core::Cue>(id) && (letters::leansEver(m_workspace->project(), id) || letters::bentEver(m_workspace->project(), id)); };
+    c->onFlat = [this, one] {
+        changeForm([id = one()](core::Project &p) { const bool lean = letters::straighten(p, id, false); return letters::straighten(p, id, true) || lean; }, "step.form.flat");
+    };
+    m_pro->cues = c;
 }
 
 double MainWindow::shapeOf(const core::Id &media) {
@@ -109,6 +139,7 @@ double MainWindow::shapeOf(const core::Id &media) {
 
 void MainWindow::showPro() {
     if (!m_pro) return;
+    m_pro->taken = m_timeline->taken();
     if (m_tab == Tab::Pro) m_pro->show(m_workspace->project(), m_timeline->rows(), m_timeline->picked(), m_player->place());
     showGrips(m_workspace->project());
 }
@@ -131,7 +162,7 @@ void MainWindow::showGrips(const core::Project &p) {
         g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
         if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
     }
-    if (!g && m_tab == Tab::Subs && m_look) {
+    if (!g && captionTab() && m_look) {
         engine::PreviewScene::Grips c{{}, *p.settings(), {}, {}};
         captionGrips(p, c);
         if (c.handles || !c.more.empty() || !c.pins.empty()) g = c;

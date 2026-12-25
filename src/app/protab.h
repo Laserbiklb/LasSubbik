@@ -100,6 +100,9 @@ public:
     const std::vector<core::Id> &clips() const { return m_clips; }      // выбранные видео
     std::function<double(const core::Id &media)> shape;        // ширина на высоту; 0 — ещё не известно
     void shapesChanged() { fill(); }
+    class ProCue *cues = nullptr;                              // панель реплики: та же страница, когда выбраны реплики
+    bool onCues() const { return m_onCues; }
+    core::Id taken;                                            // по какой реплике щёлкнули последней
     std::function<bool()> record;                              // «Запись ключей» включена
 
     std::function<void(const core::Id &)> onPick;
@@ -140,6 +143,7 @@ private:
     void setting(QBoxLayout *v, const QString &name, const Range &r, const char *title, const Part &part);
     bool frames() const;
 
+    bool m_onCues = false;
     core::Picked m_picked;
     std::vector<core::Id> m_clips;
     std::int64_t m_at = 0;

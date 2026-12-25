@@ -169,7 +169,9 @@ void Button::paintEvent(QPaintEvent *) {
             p.restore();
         }
     }
-    const QFont f = inter(m_px, weight);
+    if (m_popup) innerLine(p, r, m_radius, 2, QColor(kAccent));
+    QFont f = inter(m_px, weight);
+    f.setItalic(font().italic());                              // «К» — курсив
     const qreal tw = text().isEmpty() ? 0 : textWidth(text(), f);
     if (m_kind == Tab && isChecked()) p.fillRect(QRectF(0, height() - 2, width(), 2), QColor(kAccent));
     if (tw == 0) iconCentered(p, m_icon, r, m_iconSize, fg);
@@ -464,7 +466,7 @@ void TextField::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (off) p.setOpacity(kDisabled);
-    round(p, rect(), 5, QColor(!m_number || (on && !m_error) ? kTop : h ? kButtonHover : kButton));
+    round(p, rect(), 5, !m_number || (on && !m_error) ? QColor(kTop) : h ? QColor(kButtonHover) : m_fill.isValid() ? m_fill : QColor(kButton));
     if (m_error) innerLine(p, rect(), 5, 1.5, QColor(kError));
     else if (on) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
     if (off || (m_number && !hasFocus()))  // текст рисуем сами: по центру на целом пикселе
