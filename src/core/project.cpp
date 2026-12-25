@@ -104,7 +104,7 @@ ObjectPtr readObject(Kind k, const Json &j) {
     return o;
 }
 
-void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("subs", subs); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); f("name", name); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("given", given); f("order", order); f("volume", volume); f("height", height);

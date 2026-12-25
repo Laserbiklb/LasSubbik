@@ -1,0 +1,251 @@
+#include "cuestyle.h"
+#include "compound.h"
+#include "richtext.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <set>
+#include <cmath>
+#include <map>
+
+namespace core {
+namespace {
+bool isColor(const std::string &s) { return (s.size() == 7 || s.size() == 9) && s[0] == '#' && std::all_of(s.begin() + 1, s.end(), [](unsigned char c) { return std::isxdigit(c); }); }
+
+// Одно описание полей: для записи и для чтения
+struct Out {
+    Json j;
+    void operator()(const char *n, bool &v) { j.set(n, v); }
+    void operator()(const char *n, int &v, int, int) { j.set(n, v); }
+    void operator()(const char *n, double &v, double, double) { j.set(n, v); }
+    void operator()(const char *n, std::string &v, bool) { j.set(n, v); }
+    void operator()(const char *n, Json &v) { if (!v.isNull()) j.set(n, v); }
+    void operator()(const char *n, Gradient &g);
+    void operator()(const char *n, Outline &o);
+};
+struct In {
+    const Json &j;
+    void operator()(const char *n, bool &v) { v = j[n].toBool(v); }
+    void operator()(const char *n, int &v, int a, int b) { v = int(std::clamp<std::int64_t>(j[n].toInt(v), a, b)); }
+    void operator()(const char *n, double &v, double a, double b) { const double x = j[n].toDouble(v); v = std::isfinite(x) ? std::clamp(x, a, b) : v; }
+    void operator()(const char *n, std::string &v, bool color) { if (const std::string &s = j[n].toString(); !s.empty() && (!color || isColor(s))) v = s; }
+    void operator()(const char *n, Json &v) { v = j[n]; }
+    void operator()(const char *n, Gradient &g);
+    void operator()(const char *n, Outline &o);
+};
+
+template <class F> void fields(F &f, Gradient &g) { f("on", g.on); f("reversed", g.reversed); f("kind", g.kind, 0, 4); f("angle", g.angle, 0, 360); f("scale", g.scale, 10, 200); }
+template <class F> void fields(F &f, Outline &o) { f("on", o.on); f("width", o.width, 0, 300); f("color", o.color, true); f("gradient", o.gradient); }
+template <class F> void fields(F &f, CueStyle &s) {
+    f("face", s.face, false); f("color", s.color, true); f("size", s.size, .1, 2000); f("bold", s.bold); f("italic", s.italic); f("column", s.column);
+    f("high", s.high, 5, 1000); f("wide", s.wide, 5, 1000); f("letters", s.letters, -50, 500); f("lines", s.lines, 10, 500); f("gradient", s.gradient);
+    f("outline", s.outline); f("second", s.second);
+    f("shadow", s.shadow); f("shadowShift", s.shadowShift, 0, 300); f("shadowBlur", s.shadowBlur, 0, 300); f("shadowColor", s.shadowColor, true);
+    f("box", s.box); f("boxOpacity", s.boxOpacity, 0, 100); f("boxPad", s.boxPad, 0, 600); f("boxRadius", s.boxRadius, 0, 600); f("boxColor", s.boxColor, true);
+    f("glow", s.glow); f("glowPower", s.glowPower, 0, 100); f("glowWidth", s.glowWidth, 0, 500); f("glowColor", s.glowColor, true);
+    f("edge", s.edge, 0, 2); f("offset", s.offset, -2000, 4000); f("side", s.side, -6000, 6000); f("turn", s.turn, -180, 180); f("opacity", s.opacity, 0, 100);
+    f("frameWide", s.frameWide, 0, 12000); f("frameHigh", s.frameHigh, 0, 12000); f("corners", s.corners); f("mesh", s.mesh);
+    f("bend", s.bend, 0, 10); f("bendPower", s.bendPower, -100, 100); f("bendUpright", s.bendUpright);
+    f("blend", s.blend, 0, 4); f("wear", s.wear, 0, 100); f("wearSeed", s.wearSeed, 0, INT32_MAX);
+    f("innerGlow", s.innerGlow); f("innerGlowPower", s.innerGlowPower, 0, 100); f("innerGlowWidth", s.innerGlowWidth, 0, 500); f("innerGlowColor", s.innerGlowColor, true);
+    f("innerShadow", s.innerShadow); f("innerShadowShift", s.innerShadowShift, 0, 300); f("innerShadowBlur", s.innerShadowBlur, 0, 300); f("innerShadowColor", s.innerShadowColor, true);
+    f("bevel", s.bevel); f("bevelSize", s.bevelSize, 0, 250); f("bevelDepth", s.bevelDepth, 1, 1000); f("bevelSoft", s.bevelSoft, 0, 50); f("bevelLight", s.bevelLight, true); f("bevelDark", s.bevelDark, true);
+    f("volume", s.volume); f("volumeDepth", s.volumeDepth, 0, 300); f("volumeColor", s.volumeColor, true); f("light", s.light, 0, 360);
+    f("in", s.in, 0, 1000); f("out", s.out, 0, 1000); f("loop", s.loop, 0, 1000); f("inMs", s.inMs, 0, 60000); f("outMs", s.outMs, 0, 60000); f("loopSpeed", s.loopSpeed, 1, 1000);
+}
+
+void Out::operator()(const char *n, Gradient &g) {
+    if (g == Gradient()) return;
+    Out o;
+    fields(o, g);
+    Json::Array dots;
+    for (const GradientDot &d : g.dots) { Json x; x.set("color", d.color); x.set("at", d.at); dots.push_back(std::move(x)); }
+    o.j.set("dots", std::move(dots));
+    j.set(n, std::move(o.j));
+}
+void Out::operator()(const char *n, Outline &v) { Out o; fields(o, v); j.set(n, std::move(o.j)); }
+void In::operator()(const char *n, Gradient &g) {
+    In i{j[n]};
+    fields(i, g);
+    g.dots.clear();
+    for (const Json &d : i.j["dots"].array()) if (isColor(d["color"].toString()) && g.dots.size() < 10) g.dots.push_back({d["color"].toString(), std::clamp(d["at"].toDouble(), 0., 1.)});
+    std::stable_sort(g.dots.begin(), g.dots.end(), [](const GradientDot &a, const GradientDot &b) { return a.at < b.at; });
+    if (g.dots.size() < 2) { g.dots.clear(); g.on = false; }
+}
+void In::operator()(const char *n, Outline &o) { In i{j[n]}; fields(i, o); }
+
+Json generalJson(const Project &p) { return p.settings()->subs; }
+Json shownJson(const Project &p, const Cue &c) {
+    if (!c.style.isNull()) return c.style;
+    if (const auto who = speakerOf(p, c); who && !who->style.isNull()) return who->style;
+    return generalJson(p);
+}
+bool lockedOn(const Project &p, const Cue &c) { const auto t = p.get<Track>(c.track); return t && t->locked; }
+
+// Уровень меняется — запертые реплики, что на нём держались, получают копию прежнего вида. Реплики есть и внутри составных
+template <class Uses> void freeze(Project &p, const Uses &uses) {
+    std::vector<Cue> keep;
+    p.each<Cue>([&](const Cue &c) { if (c.style.isNull() && uses(c) && lockedOn(p, c)) keep.push_back(c); });
+    for (Cue &c : keep) { c.style = toJson(styleFrom(shownJson(p, c))); p.put(std::move(c)); }
+}
+std::set<Id> speakers(const Project &p, const Picked &cues) {
+    std::set<Id> r;
+    for (const Id &id : cues) if (const auto c = p.get<Cue>(id)) if (speakerOf(p, *c)) r.insert(c->speaker);
+    return r;
+}
+}  // namespace
+
+bool CueStyle::operator==(const CueStyle &o) const { return toJson(*this).dump() == toJson(o).dump(); }
+Json toJson(const CueStyle &s) { Out o; CueStyle c = s; fields(o, c); return std::move(o.j); }
+CueStyle styleFrom(const Json &j) { CueStyle s; if (j.isObject()) { In i{j}; fields(i, s); } return s; }
+
+void turnOn(Gradient &g, const std::string &from, const std::string &to) {
+    if (g.dots.size() < 2) g.dots = {{from, 0}, {to, 1}};
+    g.on = true;
+}
+
+void placeAt(CueStyle &s, CueStyle::Edge e) { s.edge = e; s.side = 0; s.offset = e == CueStyle::Center ? 0 : 60; }
+bool placedAt(const CueStyle &s, CueStyle::Edge e) { CueStyle x; placeAt(x, e); return s.edge == e && std::abs(s.side) < .05 && std::abs(s.offset - x.offset) < .05; }
+
+CueStyle dressed(const CueStyle &was, const CueStyle &look) {
+    CueStyle r = look;
+    r.edge = was.edge; r.offset = was.offset; r.side = was.side; r.turn = was.turn; r.frameWide = was.frameWide; r.frameHigh = was.frameHigh;
+    r.corners = was.corners;
+    r.mesh = look.bend ? Json() : was.mesh;        // изгиб и сетка вместе не бывают
+    // Размер другой — углы перспективы растут вместе с буквами
+    if (r.corners.isArray() && was.size > 0 && look.size != was.size) {
+        Json::Array a;
+        for (const Json &x : r.corners.array()) a.push_back(x.toDouble() * look.size / was.size);
+        r.corners = std::move(a);
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------- уровни
+
+CueStyle generalStyle(const Project &p) { return styleFrom(generalJson(p)); }
+CueStyle styleOf(const Project &p, const Cue &c) { return styleFrom(shownJson(p, c)); }
+Level levelOf(const Project &p, const Cue &c) {
+    if (!c.style.isNull()) return Level::Cue;
+    const auto who = speakerOf(p, c);
+    return who && !who->style.isNull() ? Level::Person : Level::All;
+}
+
+namespace {
+bool changes(const Restyle &f, const Json &was, CueStyle &s) {
+    const CueStyle before = styleFrom(was);
+    s = before;
+    f(s);
+    return !(s == before);
+}
+void freezeAll(Project &p) { freeze(p, [&p](const Cue &c) { return levelOf(p, c) == Level::All; }); }
+void freezeOf(Project &p, const Id &who) { freeze(p, [who](const Cue &c) { return c.speaker == who; }); }
+}  // namespace
+
+bool restyle(Project &p, Level level, const Picked &cues, const Restyle &f) {
+    if (level == Level::All) {
+        CueStyle s;
+        if (!changes(f, generalJson(p), s)) return false;
+        freezeAll(p);
+        ProjectSettings n = *p.settings();
+        n.subs = toJson(s);
+        p.put(std::move(n));
+        return true;
+    }
+    bool any = false;
+    if (level == Level::Person) {
+        for (const Id &id : speakers(p, cues)) {
+            Person n = *p.get<Person>(id);
+            CueStyle s;
+            if (!changes(f, n.style.isNull() ? generalJson(p) : n.style, s)) continue;
+            freezeOf(p, id);
+            n.style = toJson(s);
+            p.put(std::move(n));
+            any = true;
+        }
+        return any;
+    }
+    for (const Id &id : cues) {
+        const auto c = p.get<Cue>(id);
+        CueStyle s;
+        if (!c || lockedOn(p, *c) || !changes(f, shownJson(p, *c), s)) continue;
+        Cue n = *c;
+        n.style = toJson(s);
+        p.put(std::move(n));
+        any = true;
+    }
+    return any;
+}
+
+bool canReturn(const Project &p, Level level, const Picked &cues) {
+    if (level == Level::Cue) return std::any_of(cues.begin(), cues.end(), [&](const Id &id) { const auto c = p.get<Cue>(id); return c && !c->style.isNull() && !lockedOn(p, *c); });
+    if (level == Level::Person) for (const Id &id : speakers(p, cues)) if (!p.get<Person>(id)->style.isNull()) return true;
+    return false;
+}
+
+bool giveBack(Project &p, Level level, const Picked &cues) {
+    if (!canReturn(p, level, cues)) return false;
+    if (level == Level::Cue) {
+        for (const Id &id : cues) if (const auto c = p.get<Cue>(id); c && !c->style.isNull() && !lockedOn(p, *c)) { Cue n = *c; n.style = {}; p.put(std::move(n)); }
+        return true;
+    }
+    for (const Id &id : speakers(p, cues)) {
+        Person n = *p.get<Person>(id);
+        if (n.style.isNull()) continue;
+        freezeOf(p, id);
+        n.style = {};
+        p.put(std::move(n));
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- готовые и свои
+
+namespace {
+std::vector<NamedStyle> madeReady() {
+    std::vector<NamedStyle> r(4);
+    r[0].name = "plain"; r[1].name = "yellow"; r[2].name = "plate"; r[3].name = "neon";
+    r[1].style.color = "#ffd54a";
+    CueStyle &plate = r[2].style, &neon = r[3].style;
+    plate.outline.on = false;
+    plate.shadow = false;
+    neon.outline.on = false;
+    neon.shadow = false;
+    plate.box = true;
+    plate.boxColor = "#2b6fe8";
+    plate.boxOpacity = 100;
+    neon.color = "#9ff3ff";
+    neon.glow = true;
+    neon.glowColor = "#21c8e6";
+    neon.glowPower = 100;
+    neon.glowWidth = 24;
+    return r;
+}
+}  // namespace
+
+const std::vector<NamedStyle> &readyStyles() { static const std::vector<NamedStyle> all = madeReady(); return all; }
+
+std::vector<NamedStyle> stylesFrom(const Json &j) {
+    std::vector<NamedStyle> r;
+    for (const Json &x : j.array()) keepStyle(r, x["name"].toString(), styleFrom(x["style"]));
+    return r;
+}
+Json toJson(const std::vector<NamedStyle> &own) {
+    Json::Array a;
+    for (const NamedStyle &s : own) { Json x; x.set("name", s.name); x.set("style", toJson(s.style)); a.push_back(std::move(x)); }
+    return a;
+}
+bool keepStyle(std::vector<NamedStyle> &own, const std::string &name, const CueStyle &s) {
+    std::u32string u = decode(name);
+    while (!u.empty() && isSpace(u.back())) u.pop_back();
+    while (!u.empty() && isSpace(u.front())) u.erase(u.begin());
+    if (u.empty()) return false;
+    std::string n;
+    for (const char32_t c : u) append(n, c);
+    const auto at = std::lower_bound(own.begin(), own.end(), n, [](const NamedStyle &a, const std::string &b) { return a.name < b; });
+    if (at != own.end() && at->name == n) at->style = s; else own.insert(at, {n, s});
+    return true;
+}
+int indexOf(const std::vector<NamedStyle> &all, const CueStyle &s) { for (std::size_t i = 0; i < all.size(); ++i) if (all[i].style == s) return int(i); return -1; }
+
+}  // namespace core

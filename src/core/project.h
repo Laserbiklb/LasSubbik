@@ -73,6 +73,7 @@ struct ProjectSettings : Object {
     std::int64_t fpsNum = 30, fpsDen = 1;
     double volume = 1;                        // громкость общего выхода
     SoundChain sounds;                        // эффекты общего выхода
+    Json subs;                                // общий вид субтитров, см. cuestyle.h; пусто — исходный
     std::int64_t rangeIn = -1, rangeOut = -1; // отрезок для рендера; −1 — край не задан
     ProjectSettings() { id = kId; }
     Kind kind() const override { return kKind; }
