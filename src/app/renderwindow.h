@@ -31,6 +31,7 @@ struct RenderOrder {
     core::RenderClock clock;
     QString preset, name, folder, file;            // name — без «_отрезок»; file — полный путь
     double bytes = 0;                              // прикидка размера
+    bool part = false;                             // «Только отрезок»
     bool replace = false;                          // прежний файл разрешили заменить
     bool off = false;                              // выключить компьютер в конце
 };

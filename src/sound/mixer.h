@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 namespace sound {
@@ -39,6 +40,7 @@ public:
     void prepare(std::int64_t from, std::int64_t to);                  // открыть в стороне файлы этого отрезка
     int opened() const;
     Plugs &plugs() { return *m_plugs; }
+    void lost(std::set<std::string> &names);                           // чьих плагинов сейчас нет, и внутри составных тоже
     void forget();                                                     // пуск или переход: плагинам — с чистого листа
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
     std::function<void(const core::Id &media)> onBad;

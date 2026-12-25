@@ -244,6 +244,7 @@ RenderOrder RenderWindow::order() const {
     RenderOrder o;
     o.setup = m_s;
     o.span = span();
+    o.part = m_part && !m_part->isHidden() && m_part->isChecked();
     o.frame = core::renderFrame(m_s.size, m_w, m_h);
     o.clock = core::renderClock(m_ask.project, m_s, o.span);
     o.preset = presetName();

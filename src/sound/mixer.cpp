@@ -34,6 +34,10 @@ struct Mixer::Source {
 Mixer::Mixer(bool film, std::shared_ptr<Plugs> plugs, bool nested) : m_film(film), m_nested(nested), m_plugs(plugs ? std::move(plugs) : std::make_shared<Plugs>()), m_opener([this](std::stop_token s) { opener(s); }) {}
 Mixer::~Mixer() { m_opener.request_stop(); m_wake.notify_all(); }
 int Mixer::opened() const { return m_count; }
+void Mixer::lost(std::set<std::string> &names) {
+    for (std::string &n : m_plugs->missing()) names.insert(std::move(n));
+    for (auto &x : m_open) if (x.second->inner) x.second->inner->lost(names);
+}
 
 void Mixer::setProject(core::Project p) {
     m_project = std::move(p);

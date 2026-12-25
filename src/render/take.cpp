@@ -179,6 +179,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
         case SoundFail::Disk: r.file = voice; return done(TakeFail::Disk);
         case SoundFail::Full: r.file = voice; return done(TakeFail::Full);
         }
+        if (!r.sound.without.empty() && job.agree && !job.agree(r.sound.without, stop)) return done(TakeFail::Stopped);
         if (anyGone()) return done(TakeFail::Source);      // вместо пропавшего файла в звук легла тишина
         film.sound = voice;
         film.samples = s.samples;

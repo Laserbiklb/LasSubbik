@@ -3,13 +3,14 @@
 #include "meter.h"
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace sound {
 namespace {
 constexpr int kPart = kRate / 10;
 
 // Весь отрезок кусками по 0,1 с. Ложь — остановлено
-template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress, const std::function<void(Doing)> &doing = {}) {
+template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress, const std::function<void(Doing)> &doing = {}, std::set<std::string> *lost = nullptr) {
     const NoDust clean;
     std::stop_callback leave(stop, [&] { m.plugs().cancel(); });
     std::vector<float> s(std::size_t(kPart) * 2);
@@ -28,6 +29,8 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
         if (m.plugs().failure()) return false;
         use(at, s.data(), n);
         at += n;
+        // Дальше ненужные плагины закрываются: кого не было, записать пора сейчас
+        if (lost && ((at - a) % (kRate * 5) == 0 || at >= b)) m.lost(*lost);
         if (progress) progress(double(at - a) / double(b - a));
     }
     return true;
@@ -45,12 +48,13 @@ Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std:
     m.setProject(p);
     const auto broken = [&] { const auto f = m.plugs().failure(); return Mixed{f ? How::Plugin : How::Stopped, {}, f}; };
     if (a >= b) return {};
+    std::set<std::string> lost;
     const auto take = [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); };
     // Запас 10 с до начала: компрессор и хвосты звучат как в целом ролике
     if (const std::int64_t early = std::max<std::int64_t>(0, a - kRate * 10); early < a)
         if (!walk(m, early, a, stop, take, [](std::int64_t, const float *, int) {}, {}, have.doing)) return broken();
-    if (!walk(m, a, b, stop, take, [&](std::int64_t, const float *s, int n) { use(s, n); }, progress, have.doing)) return broken();
-    return {How::Done, m.plugs().missing(), {}};
+    if (!walk(m, a, b, stop, take, [&](std::int64_t, const float *s, int n) { use(s, n); }, progress, have.doing, &lost)) return broken();
+    return {How::Done, {lost.begin(), lost.end()}, {}};
 }
 
 Measured measure(const core::Project &p, std::int64_t from, std::int64_t to, std::stop_token stop, const Progress &progress, const Stores &have) {

@@ -27,6 +27,7 @@
 #include "spellwindow.h"
 #include "subsin.h"
 #include "personwindow.h"
+#include "beforewindow.h"
 #include "offwindow.h"
 #include "renderwindow.h"
 #include "taskbar.h"
@@ -134,6 +135,9 @@ public:
     Question *renderQuestion() const { return m_renderQuestion; }
     Button *renderButton() const { return m_render; }
     OffWindow *offWindow() const { return m_offWindow; }
+    BeforeWindow *beforeWindow() const { return m_before; }
+    // Нужно ли что-то скачать для этого рендера: предлагает и потом зовёт run. Ложь — всё есть
+    std::function<bool(const RenderOrder &o, const Library::Wanted &w)> renderFetch;
     const Taskbar &taskbar() const { return m_taskbar; }
     std::function<bool()> powerOff = turnOffComputer;              // автотест подставляет своё: настоящий ПК не выключать
     int offSeconds = 60;
@@ -188,7 +192,7 @@ public:
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
     void openArchive(const QString &zip);
-    void lookForLost(bool opening);            // нет всех на месте — окно со списком
+    void lookForLost(bool opening, std::function<void()> after = {});            // нет всех на месте — окно со списком
     CollectWindow *collectWindow() const { return m_collect; }
     MissingWindow *missingWindow() const { return m_missing; }
     std::function<QString(const QString &now)> pickCollect;    // окна Windows; автотест подставляет свои
@@ -587,8 +591,23 @@ private:
     QString renderBlocked() const;
     std::filesystem::path renderTemp() const;
     void checkRender(const RenderOrder &o);
-    void startRender(const RenderOrder &o);
+    struct RenderAnswers;                      // на что уже согласились: второй раз не спрашивается
+    struct RenderLacks;
     struct RenderRun;                          // снимок и настройки: живут, пока рендер можно повторить
+    using AnswersPtr = std::shared_ptr<RenderAnswers>;
+    void rememberRender(const RenderOrder &o);
+    // Вопросы о файле и месте по одному, потом go. Уже отвеченные пропускаются
+    void askPlace(QWidget *over, const struct RenderChecked &got, RenderOrder o, AnswersPtr a, std::function<void(const RenderOrder &)> go);
+    // «Перед рендером»; спрашивать не о чем — сразу go. project зовётся заново после «Найти файлы…»
+    void askLacks(std::function<core::Project()> project, const RenderOrder &o, AnswersPtr a, std::function<void()> go);
+    void fetchThenRender(const RenderOrder &o, AnswersPtr a);
+    void resumeRender(RenderOrder o, AnswersPtr a);
+    void startRender(const RenderOrder &o, AnswersPtr a);
+    bool agreeRender(std::shared_ptr<RenderRun> run, const std::vector<std::string> &names, std::stop_token stop);
+    void whenFree(std::function<void()> f);    // открыт другой вопрос — подождать его
+    QPointer<BeforeWindow> m_before;
+    int m_renderTurn = 0;                      // скачивания ждёт только последний «Начать рендер»
+    bool m_renderWaits = false;                // рендер ждёт ответа
     void runRender(std::shared_ptr<RenderRun> run);
     void renderDone(std::shared_ptr<RenderRun> run, const render::TakeResult &r, bool stopped);
     void renderFailed(std::shared_ptr<RenderRun> run, const QString &why, const QString &details);

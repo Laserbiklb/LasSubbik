@@ -242,6 +242,25 @@ static void trouble() {
     r = takeAll(j);
     CHECK(r.fail == TakeFail::Full && r.file == j.to && !parts() && fs::exists(j.to) && empty(j.temp));
 
+    // Плагин не загрузился: спрашиваем один раз, до кадров; отказ — остановка
+    {
+        Project g = flash();
+        std::vector<Track> sounding;
+        g.each<Track>([&](const Track &t) { if (t.type == int(TrackType::Audio)) sounding.push_back(t); });
+        CHECK(!sounding.empty());
+        for (Track &t : sounding) { PluginUse u; u.cid = "00000000000000000000000000000001"; u.name = "Нет такого"; addPlugin(t.sounds, u); g.put(t); }
+        for (const bool yes : {true, false}) {
+            int asks = 0, films = 0;
+            j = job(g, yes ? "Согласны.mp4" : "Отказ.mp4");
+            j.agree = [&](const std::vector<std::string> &n, std::stop_token) { ++asks; CHECK(n == std::vector<std::string>{"Нет такого"} && !films); return yes; };
+            const auto real = j.film;
+            j.film = [&](const FilmJob &f, std::stop_token st) { ++films; return real(f, st); };
+            r = takeAll(j);
+            CHECK(asks == 1 && films == int(yes) && r.fail == (yes ? TakeFail::None : TakeFail::Stopped) && fs::exists(j.to) == yes && !parts());
+            CHECK(!yes || r.sound.without == std::vector<std::string>{"Нет такого"});
+        }
+    }
+
     // Диска или папки нет
     j = job(flash(), "Нет.mp4");
     j.to = dir / "nowhere" / "x.mp4";

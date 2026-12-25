@@ -5,7 +5,7 @@
 Taskbar::~Taskbar() { if (m_list) m_list->Release(); }
 
 void Taskbar::set(State s, double part) {
-    const int percent = s == Going || s == Waits ? qBound(0, int(part * 100), 100) : s == Failed ? 100 : 0;
+    const int percent = s == Waits && part <= 0 ? 100 : s == Going || s == Waits ? qBound(0, int(part * 100), 100) : s == Failed ? 100 : 0;
     if (s == m_state && percent == m_percent) return;
     m_state = s;
     m_percent = percent;

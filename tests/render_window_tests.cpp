@@ -1,5 +1,7 @@
 // Окно «Рендер» в настоящей программе: списки, пресеты, проверки имени и папки, память, сам рендер процессором.
 #include "app.h"
+#include "collect.h"
+#include "decor.h"
 #include "mainwindow.h"
 #include "take.h"
 #include "theme.h"
@@ -389,6 +391,203 @@ static void goes(MainWindow &w, const QString &dir) {
     w.renderWith = {};
 }
 
+// «Перед рендером»: всё в одном окне, «Найти файлы…», согласие один раз, запуск после скачивания
+static void before(MainWindow &w, const QString &dir) {
+    using namespace core;
+    struct Fake { std::atomic<int> runs{0}, said{0}; std::string late; std::mutex lock; };
+    auto fake = std::make_shared<Fake>();
+    w.renderWith = [fake](const render::TakeJob &j, std::stop_token stop) {
+        render::TakeResult r;
+        std::string late;
+        { std::lock_guard g(fake->lock); late = fake->late; }
+        ++fake->runs;
+        r.sounded = true;
+        r.seconds = 3;
+        if (!late.empty()) {
+            const bool yes = j.agree && j.agree({late}, stop);
+            fake->said = yes ? 1 : -1;
+            if (!yes) { r.fail = render::TakeFail::Stopped; return r; }
+            r.sound.without = {late};
+        }
+        r.file = j.to;
+        QFile f(QString::fromStdWString(j.to.wstring()));
+        if (f.open(QIODevice::WriteOnly)) f.resize(1000000);
+        return r;
+    };
+    const auto last = [&] { const auto &h = w.messages().center().history(); return h.empty() ? Message{} : h.front(); };
+    const auto idle = [&] { return until([&] { return !w.tasks().list().any(TaskGroup::Render); }); };
+    const auto press = [&](const QString &name) {
+        w.commands().trigger("render");
+        QTest::qWait(60);
+        QPointer<RenderWindow> z = w.renderWindow();
+        CHECK(z);
+        if (!z) return;
+        z->nameField()->setText(name);
+        z->folderField()->setText(dir + "/готовое");
+        click(z->startButton());
+        CHECK(until([&] { return !z || w.renderQuestion(); }));
+        if (z && w.renderQuestion()) { click(w.renderQuestion()->buttons().last()); CHECK(until([&] { return !z; })); }
+    };
+    const auto shown = [&] { return until([&] { return w.beforeWindow() && w.beforeWindow()->isVisible(); }); };
+    const auto edit = [&](const char *title, const std::function<void(Project &)> &f) { Project p = w.workspace().whole(); f(p); w.workspace().editWhole(p, title); };
+
+    // Нет видео, плагина и шрифта
+    QDir().mkpath(dir + "/другое");
+    CHECK(QFile::copy(dir + "/ролик.mp4", dir + "/другое/интервью-2.mp4"));
+    edit("Не хватает", [&](Project &p) {
+        ProjectSettings s = *p.settings();
+        s.rangeIn = s.rangeOut = 0;
+        p.put(s);
+        Media m;
+        m.id = Id::make();
+        m.path = (dir + "/нет/интервью-2.mp4").toStdString();
+        m.duration = 2 * kFlicks;
+        p.put(m);
+        std::shared_ptr<const Clip> first;
+        p.each<Clip>([&](const Clip &c) { if (const auto t = p.get<Track>(c.track); t && t->type == int(TrackType::Video) && !first) first = p.get<Clip>(c.id); });
+        CHECK(first);
+        if (!first) return;
+        Clip c = *first;
+        c.id = Id::make();
+        c.link = c.group = {};
+        c.media = m.id;
+        c.track = addTrack(p, TrackType::Video, "Видео 3");
+        p.put(c);
+        bool done = false;
+        p.each<Clip>([&](const Clip &x) {
+            const auto t = p.get<Track>(x.track);
+            if (done || !t || t->type != int(TrackType::Audio)) return;
+            done = true;
+            Track v = *t;
+            v.name = "Голос";
+            PluginUse u;
+            u.cid = "00000000000000000000000000000001";
+            u.name = "Reverb Pro";
+            addPlugin(v.sounds, u);
+            p.put(v);
+        });
+        CHECK(done);
+        Cue q;
+        q.id = Id::make();
+        q.track = addTrack(p, TrackType::Subs, "Субтитры");
+        q.end = kFlicks;
+        q.text = "раз";
+        CueStyle st;
+        st.face = "Нет такого шрифта";
+        q.style = toJson(st);
+        p.put(q);
+    });
+    press("перед");
+    CHECK(shown());
+    BeforeWindow *b = w.beforeWindow();
+    if (!b) return;
+    CHECK(b->rows().size() == 3 && fake->runs == 0);
+    for (const auto &r : b->rows()) std::printf("   %s | %s\n", qPrintable(r.title), qPrintable(r.text));
+    if (b->rows().size() == 3) {
+        CHECK(b->rows()[0].title == "Не нашлось видео: интервью-2.mp4" && b->rows()[0].text == "На его месте будут чёрный кадр и тишина" && b->findButton());
+        CHECK(b->rows()[1].title == "Нет плагина: Reverb Pro" && b->rows()[1].text == "Голос будет без этого эффекта");
+        CHECK(b->rows()[2].title == "Нет шрифта: Нет такого шрифта" && b->rows()[2].text == "Вместо него будет Arial");
+    }
+    QTest::qWait(60);
+    if (!shots.isEmpty()) b->grab(b->body()).save(shots + "/Перед-рендером.png");
+    QTest::keyClick(b, Qt::Key_Return);            // Enter — «Отмена»
+    QTest::qWait(150);
+    CHECK(!w.beforeWindow() && fake->runs == 0 && !w.tasks().list().any(TaskGroup::Render));
+
+    // Нашли файл — в списке его больше нет
+    w.pickLostFolder = [&] { return dir + "/другое"; };
+    press("перед");
+    CHECK(shown());
+    if (w.beforeWindow() && w.beforeWindow()->findButton()) click(w.beforeWindow()->findButton());
+    CHECK(until([&] { return w.missingWindow() && w.missingWindow()->isVisible(); }));
+    if (!w.missingWindow()) return;
+    click(w.missingWindow()->searchButton());
+    CHECK(until([&] { return w.missingWindow() && !w.missingWindow()->rows()[0].found.isEmpty(); }));
+    if (w.missingWindow()) click(w.missingWindow()->restButton());
+    CHECK(shown() && w.beforeWindow()->rows().size() == 2 && !w.beforeWindow()->findButton());
+    if (!w.beforeWindow()) return;
+    // Плагин, на который согласились, посреди рендера второй раз не спрашивается
+    fake->late = "Reverb Pro";
+    click(w.beforeWindow()->goButton());
+    CHECK(until([&] { return fake->said == 1; }) && idle());
+    CHECK(QString::fromStdU32String(last().title) == "Видео готово" && QString::fromStdU32String(last().text).contains("Без плагинов: Reverb Pro"));
+
+    // Другой не загрузился уже в рендере: он ждёт ответа
+    const auto late = [&](bool yes) {
+        { std::lock_guard g(fake->lock); fake->late = "Поздний"; }
+        fake->said = 0;
+        press("перед");
+        CHECK(shown());
+        if (w.beforeWindow()) click(w.beforeWindow()->goButton());
+        CHECK(until([&] { return w.renderQuestion() && w.renderQuestion()->isVisible(); }));
+        CHECK(until([&] { return w.taskbar().state() == Taskbar::Waits; }) && fake->said == 0);
+        if (!w.renderQuestion()) return;
+        CHECK(w.renderQuestion()->title() == "Не загрузился плагин: Поздний");
+        click(yes ? w.renderQuestion()->buttons().first() : w.renderQuestion()->buttons().last());
+        CHECK(until([&] { return fake->said == (yes ? 1 : -1); }) && idle());
+        CHECK(QString::fromStdU32String(last().title).startsWith(yes ? "Видео готово" : "Рендер остановлен"));
+    };
+    late(true);
+    late(false);
+    { std::lock_guard g(fake->lock); fake->late.clear(); }
+
+    // Сначала надо скачать: рендер ждёт, потом идёт без прежних вопросов
+    std::vector<Library::Wanted> wants;
+    w.renderFetch = [&](const RenderOrder &, const Library::Wanted &x) { wants.push_back(x); return true; };
+    int was = fake->runs;
+    press("после");
+    CHECK(shown());
+    if (w.beforeWindow()) click(w.beforeWindow()->goButton());
+    CHECK(until([&] { return wants.size() == 1; }) && fake->runs == was);
+    if (wants.empty()) return;
+    CHECK(wants[0].button == "Начать рендер");
+    wants[0].run();
+    CHECK(until([&] { return fake->runs == was + 1; }) && !w.beforeWindow() && idle());
+    // Пока качалось, появилось новое: спрашивается только оно, а длина — нынешняя
+    press("после");
+    CHECK(shown());
+    if (w.beforeWindow()) click(w.beforeWindow()->goButton());
+    CHECK(until([&] { return wants.size() == 2; }));
+    edit("Ещё шрифт", [&](Project &p) { std::shared_ptr<const Cue> q; p.each<Cue>([&](const Cue &c) { q = p.get<Cue>(c.id); }); Cue c = *q; c.id = Id::make(); c.start = c.end; c.end += kFlicks / 2; CueStyle st; st.face = "И этого нет"; c.style = toJson(st); p.put(c); });
+    was = fake->runs;
+    if (wants.size() == 2) wants[1].run();
+    CHECK(shown() && w.beforeWindow()->rows().size() == 1 && w.beforeWindow()->rows()[0].title == "Нет шрифта: И этого нет" && fake->runs == was);
+    if (w.beforeWindow()) click(w.beforeWindow()->cancelButton());
+    // Новый «Начать рендер» заменяет прежний
+    for (int i = 0; i < 2; ++i) { press("после"); CHECK(shown()); if (w.beforeWindow()) click(w.beforeWindow()->goButton()); CHECK(until([&] { return int(wants.size()) == 3 + i; })); }
+    if (wants.size() < 4) return;
+    wants[2].run();
+    QTest::qWait(300);
+    CHECK(fake->runs == was);
+    // Папки больше нет — окно «Рендер» с причиной
+    QDir(dir).rename("готовое", "унесли");
+    wants[3].run();
+    CHECK(until([&] { return w.renderWindow() && w.renderWindow()->note().startsWith("Такой папки нет"); }) && fake->runs == was);
+    if (w.renderWindow()) { CHECK(w.renderWindow()->nameField()->text() == "после"); w.renderWindow()->close(); }
+    QDir(dir).rename("унесли", "готовое");
+    w.renderFetch = {};
+
+    // Всё на месте: окна нет, предупреждения — плашками
+    edit("Всё на месте", [&](Project &p) {
+        std::vector<Id> cues;
+        p.each<Cue>([&](const Cue &c) { cues.push_back(c.id); });
+        for (const Id &id : cues) p.eraseObject(Kind::Cue, id);
+        std::vector<Track> all;
+        p.each<Track>([&](const Track &t) { if (!t.sounds.empty()) all.push_back(t); });
+        for (Track &t : all) { t.sounds.clear(); t.solo = true; p.put(t); }
+        Cover c;
+        c.on = true;
+        setCover(p, c);
+    });
+    was = fake->runs;
+    press("чисто");
+    CHECK(until([&] { return fake->runs == was + 1; }) && !w.beforeWindow() && idle());
+    QStringList said;
+    for (const auto &m : w.messages().center().history()) said << QString::fromStdU32String(m.title);
+    CHECK(said.contains("Включено «только эта» — в ролик всё равно идут все дорожки со звуком.") && said.contains("Обложка включена, но картинка не выбрана — ролик будет без обложки."));
+    w.renderWith = {};
+}
+
 int renderPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -415,6 +614,7 @@ int renderPart(int argc, char **argv) {
         w.powerOff = [] { std::printf("[НЕТ] выключение не ждали\n"); ++failed; return false; };
         work(w, s, dir);
         if (!w.tasks().list().size()) goes(w, dir);
+        if (!w.tasks().list().size()) before(w, dir);
         w.hide();
     }
     CHECK(engine.error().empty());

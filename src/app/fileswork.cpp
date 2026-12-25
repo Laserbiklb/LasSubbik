@@ -96,14 +96,15 @@ void MainWindow::openArchive(const QString &zip) {
 
 // ---------------------------------------------------------------- пропавшие файлы
 
-void MainWindow::lookForLost(bool opening) {
+void MainWindow::lookForLost(bool opening, std::function<void()> after) {
     if (opening) checkCuts();
     auto lost = std::make_shared<std::vector<core::Media>>();
-    report::background(this, [lost, p = m_workspace->whole()] { *lost = core::missingFiles(p); }, [this, lost, opening, id = m_workspace->session().id()] {
+    report::background(this, [lost, p = m_workspace->whole()] { *lost = core::missingFiles(p); }, [this, lost, opening, after, id = m_workspace->session().id()] {
         if (m_workspace->session().id() != id || !m_editing) return;
         std::set<core::Id> ids;
         for (const core::Media &m : *lost) ids.insert(m.id);
         m_timeline->setLost(ids);
+        if (lost->empty() && after) return after();
         if (lost->empty() || m_missing || QApplication::activeModalWidget()) return;
         QList<MissingWindow::Row> rows;
         QSet<QString> seen;
@@ -112,6 +113,7 @@ void MainWindow::lookForLost(bool opening) {
             if (!seen.contains(path)) { seen.insert(path); rows << MissingWindow::Row{path, m.type, {}}; }
         }
         m_missing = new MissingWindow(this, rows, opening);
+        if (after) connect(m_missing, &Dialog::closed, this, [this, after] { QTimer::singleShot(0, this, after); });
         const auto still = [this] {
             std::vector<core::Media> r;
             m_workspace->project().each<core::Media>([&](const core::Media &m) { for (const auto &x : m_missing->rows()) if (x.found.isEmpty() && x.path.toStdString() == m.path) { r.push_back(m); break; } });

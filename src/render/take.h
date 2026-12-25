@@ -25,6 +25,8 @@ struct TakeJob {
     std::function<bool(Microsoft::WRL::ComPtr<ID3D11Device> &, Microsoft::WRL::ComPtr<ID3D11DeviceContext> &)> device;
     sound::Stores have;
     std::function<void(const TakeNow &)> progress;         // из потока рендера
+    // Эти плагины не загрузились: ложь — рендер отменяется. Ждать ответа здесь же, но не дольше остановки
+    std::function<bool(const std::vector<std::string> &names, std::stop_token)> agree;
     std::function<bool()> wait;                            // просмотр рисует: уступить
     std::function<bool(const std::filesystem::path &)> used;   // этот файл стоит в проекте — уже в нынешнем, а не в снимке
     std::function<FilmResult(const FilmJob &, std::stop_token)> film = makeFilm;     // автотест подставляет сбои

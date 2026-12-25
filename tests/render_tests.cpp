@@ -1,4 +1,10 @@
 // Правила рендера: сочетания, размер и число кадров, пресеты, имя файла, прикидки
+#include "beforerender.h"
+#include "compound.h"
+#include "decor.h"
+#include "effect.h"
+#include "join.h"
+#include "richtext.h"
 #include "render.h"
 #include <cmath>
 #include <cstdio>
@@ -174,7 +180,86 @@ static void pace() {
     CHECK(p.percent() == 99);                                  // сто — только у готового файла
 }
 
+// Что нужно ролику: только видимое и слышимое в его отрезке, на любой глубине составных
+static void needs() {
+    Project p;
+    ProjectSettings s; s.width = 1920; s.height = 1080; s.fpsNum = 30; s.fpsDen = 1;
+    const auto track = [&](std::uint64_t n, TrackType t, const char *name, double order) { Track x; x.id = {1, n}; x.type = int(t); x.name = name; x.order = order; p.put(x); return x.id; };
+    const Id subs = track(1, TrackType::Subs, "Субтитры", 0), pics = track(2, TrackType::Image, "Картинки", 1), film = track(3, TrackType::Video, "Видео", 2),
+             voice = track(4, TrackType::Audio, "Голос", 3), music = track(5, TrackType::Audio, "Музыка", 4);
+    const auto media = [&](std::uint64_t n, MediaType t, const char *path) { Media m; m.id = {2, n}; m.type = int(t); m.path = path; m.duration = sec(100); p.put(m); return m.id; };
+    const Id one = media(1, MediaType::Video, "one.mp4"), two = media(2, MediaType::Video, "two.mp4"), pic = media(3, MediaType::Image, "a.png"), song = media(4, MediaType::Audio, "song.mp3"),
+             cube = media(5, MediaType::Cube, "look.cube"), face = media(6, MediaType::Image, "cover.png");
+    const auto clip = [&](std::uint64_t n, Id t, Id m, double from, double to) { Clip c; c.id = {3, n}; c.track = t; c.media = m; c.start = sec(from); c.length = sec(to - from); p.put(c); return c; };
+    clip(1, film, one, 0, 4);
+    Clip second = clip(2, film, two, 4, 8);
+    Clip said = clip(3, voice, one, 0, 4);
+    clip(4, voice, two, 4, 8);
+    clip(5, music, song, 0, 8);
+    clip(6, pics, pic, 6, 8);
+    Effect look = usualEffect(EffectType::Cube); look.id = 1; look.file = cube.text(); second.effects = {look}; p.put(second);
+    const auto plug = [](const char *cid, bool on = true) { SoundEffect e; e.id = 1; e.type = SoundFx::Plugin; e.on = on; PluginUse u; u.cid = cid; u.name = cid; e.plugin = std::make_shared<PluginUse>(u); return e; };
+    said.sounds = {plug("reverb")}; p.put(said);
+    Track m = *p.get<Track>(music); m.sounds = {plug("echo", false), plug("wide")}; SoundEffect quiet = usualSound(SoundFx::Denoise); quiet.id = 3; m.sounds.push_back(quiet); p.put(m);
+    s.sounds = {plug("master")}; p.put(s);
+    CueStyle st; st.face = "Montserrat";
+    Cue c; c.id = {4, 1}; c.track = subs; c.start = 0; c.end = sec(1); c.text = "раз"; c.style = toJson(st); p.put(c);
+    st.face = "Lobster"; c.id = {4, 2}; c.start = sec(5); c.end = sec(6); c.style = toJson(st);
+    WordLook w; w.face = "Comfortaa"; c.words = toJson(std::vector<WordSpan>{{0, 2, w}}); p.put(c);
+    const auto paths = [](const RenderNeeds &n) { std::set<std::string> r; for (const Media &x : n.files) r.insert(x.path); return r; };
+    const auto plugs = [](const RenderNeeds &n) { std::string r; for (const auto &x : n.plugins) r += x.name + "@" + x.track + " "; return r; };
+    using Set = std::set<std::string>;
+
+    RenderNeeds n = renderNeeds(p, 0, sec(8), true, true);
+    CHECK(paths(n) == Set{"one.mp4", "two.mp4", "a.png", "song.mp3", "look.cube"} && n.files.size() == 5);      // видео и его звук — один файл
+    CHECK(n.fonts == Set{"Montserrat", "Lobster", "Comfortaa"});
+    CHECK(plugs(n) == "reverb@Голос wide@Музыка master@ " || plugs(n) == "wide@Музыка reverb@Голос master@ ");    // выключенный не нужен
+    CHECK(n.deaf == std::vector<std::string>{"Музыка"} && !n.solo && !n.cover);
+    // Отрезок
+    n = renderNeeds(p, 0, sec(2), true, false);
+    CHECK(paths(n) == Set{"one.mp4", "song.mp3"} && n.fonts == Set{"Montserrat"});
+    CHECK(renderNeeds(p, 0, sec(2), false, false).fonts.empty());              // субтитры в картинку не идут
+    n = renderNeeds(p, sec(4), sec(5), true, false);
+    CHECK(paths(n) == Set{"two.mp4", "song.mp3", "look.cube"} && plugs(n).find("reverb") == std::string::npos && n.fonts.empty());
+    // Скрытое и выключенное
+    Project q = p;
+    for (const Id &id : {pics, film, subs}) { Track t = *q.get<Track>(id); t.visible = false; q.put(t); }
+    for (const Id &id : {voice, music}) { Track t = *q.get<Track>(id); t.muted = true; q.put(t); }
+    n = renderNeeds(q, 0, sec(8), true, false);
+    CHECK(n.files.empty() && n.fonts.empty() && n.plugins.empty() && n.deaf.empty());
+    q = p;
+    { Clip x = *q.get<Clip>({3, 5}); x.off = true; q.put(x); Track t = *q.get<Track>(voice); t.solo = true; q.put(t); }
+    n = renderNeeds(q, 0, sec(8), true, false);
+    CHECK(!paths(n).contains("song.mp3") && n.solo && plugs(n).find("wide") == std::string::npos);
+    // Переход показывает соседа раньше его начала
+    q = p;
+    { Clip x = *q.get<Clip>({3, 2}); x.in = sec(10); q.put(x); }
+    CHECK(setJoin(q, {3, 1}, JoinType{}, sec(1)));
+    n = renderNeeds(q, sec(3.6), sec(3.9), true, false);
+    CHECK(paths(n).contains("two.mp4") && paths(n).contains("look.cube"));
+    CHECK(!paths(renderNeeds(p, sec(3.6), sec(3.9), true, false)).contains("two.mp4"));
+    // Обложка и знак
+    q = p;
+    Cover k; k.on = true; setCover(q, k);
+    CHECK(renderNeeds(q, 0, sec(8), true, true).cover && renderNeeds(q, 0, sec(8), true, true).coverPath.empty() && !renderNeeds(q, 0, sec(8), true, false).cover);
+    k.media = face; setCover(q, k);
+    CHECK(renderNeeds(q, 0, sec(8), true, true).coverPath == "cover.png" && !paths(renderNeeds(q, 0, sec(8), true, true)).contains("cover.png"));
+    WaterMark mark = markOf(q); mark.on = true; mark.text = "я"; mark.style.face = "Pacifico"; setMark(q, mark);
+    CHECK(renderNeeds(q, 0, sec(1), false, false).fonts == Set{"Pacifico"});
+    // Внутри составного — только та часть, что видна снаружи
+    const Compounded in = compound(viewOf(p), {{3, 1}, {3, 2}, {3, 3}, {3, 4}, {3, 6}, {4, 1}, {4, 2}}, "Составной");
+    CHECK(in.clip);
+    if (in.clip) {
+        n = renderNeeds(in.project, 0, sec(8), true, false);
+        CHECK(paths(n) == Set{"one.mp4", "two.mp4", "a.png", "song.mp3", "look.cube"} && n.fonts == Set{"Montserrat", "Lobster", "Comfortaa"});
+        CHECK(plugs(n).find("reverb@") != std::string::npos && plugs(n).find("master@ ") != std::string::npos);
+        n = renderNeeds(in.project, 0, sec(2), true, false);
+        CHECK(paths(n) == Set{"one.mp4", "song.mp3"} && n.fonts == Set{"Montserrat"});
+    }
+}
+
 int main() {
+    needs();
     pairs();
     sizes();
     clocks();

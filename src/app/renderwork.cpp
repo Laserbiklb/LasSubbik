@@ -1,8 +1,13 @@
 // Окно программы: «Рендер» — открыть окно, проверить имя, папку и место, запомнить настройки, запустить.
 #include "app.h"
 #include "baker.h"
+#include "beforerender.h"
+#include "catalog.h"
+#include "compound.h"
 #include "download.h"
+#include "face.h"
 #include "files.h"
+#include "fontshop.h"
 #include "log.h"
 #include "mainwindow.h"
 #include "report.h"
@@ -38,11 +43,16 @@ fs::path rootOf(const fs::path &p) {
 }
 QString diskName(const fs::path &root) { QString s = QString::fromStdWString(root.wstring()); while (s.endsWith(u'\\')) s.chop(1); return s; }
 
-struct Checked {
+}  // namespace
+
+struct RenderChecked {
     bool folder = false, writes = false, tooLong = false, used = false, exists = false, fat = false;
     struct Space { fs::path root; double need = 0; std::uint64_t free = 0; };
     std::vector<Space> less;                       // где может не хватить
 };
+
+namespace {
+using Checked = RenderChecked;
 
 Checked check(const fs::path &file, const std::vector<fs::path> &project, double bytes, double seconds, const fs::path &temp) {
     Checked r;
@@ -83,8 +93,18 @@ struct MainWindow::RenderFiles {
     }
 };
 
+struct MainWindow::RenderAnswers {
+    std::set<std::string> agreed;                  // «file:путь», «plugin:имя», «font:имя», «cube:путь»
+    QStringList files;                             // без каких файлов
+    bool replace = false, fat = false;
+    std::map<fs::path, std::uint64_t> space;       // на каком диске и сколько было свободно, когда согласились
+    core::Id project;
+    int turn = 0;
+};
+
 struct MainWindow::RenderRun {
     RenderOrder order;
+    AnswersPtr answers;
     render::TakeJob job;
     std::shared_ptr<std::atomic<bool>> off;        // «Выключить компьютер в конце»: меняется и по ходу
     std::shared_ptr<void> hold;                    // прежняя папка данных проекта
@@ -243,27 +263,203 @@ void MainWindow::checkRender(const RenderOrder &order) {
         if (got->tooLong) return w->refuse(tx("render.long"), F::Name);
         if (!got->writes) return w->refuse(tx("render.no.write"), F::Folder);
         if (got->used) return w->refuse(tx("render.used"), F::Name);
-        struct Ask { QString title, text, yes; };
-        QList<Ask> asks;
-        if (got->exists) asks << Ask{tx("render.there").arg(QFileInfo(order.file).fileName()), tx("render.there.text"), tx("render.replace")};
-        for (const Checked::Space &s : got->less) asks << Ask{tx("render.space").arg(diskName(s.root)), tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), tx("render.anyway")};
-        if (got->fat) asks << Ask{tx("render.fat"), tx("render.fat.text"), tx("render.anyway")};
-        RenderOrder o = order;
-        o.replace = got->exists;
-        // Вопросы — по одному, «Отмена» возвращает в окно
-        auto next = std::make_shared<std::function<void(int)>>();
-        *next = [this, w, asks, o, weak = std::weak_ptr(next)](int i) {
-            if (!w) return;
-            if (i == asks.size()) { w->close(); return startRender(o); }
-            auto *q = new Question(w, asks[i].title, asks[i].text, {{tx("cancel"), {}}, {asks[i].yes, [again = weak.lock(), i](bool) { (*again)(i + 1); }}});
-            m_renderQuestion = q;
-            q->ask();
-        };
-        (*next)(0);
+        auto ans = std::make_shared<RenderAnswers>();
+        ans->project = m_workspace->session().id();
+        ans->turn = ++m_renderTurn;
+        // «Отмена» в любом из вопросов возвращает в окно
+        askPlace(w, *got, order, ans, [this, w, ans](const RenderOrder &o) {
+            if (w) w->close();
+            askLacks([this] { return m_workspace->whole(); }, o, ans, [this, o, ans] { fetchThenRender(o, ans); });
+        });
     });
 }
 
-void MainWindow::startRender(const RenderOrder &o) {
+void MainWindow::askPlace(QWidget *over, const RenderChecked &got, RenderOrder o, AnswersPtr a, std::function<void(const RenderOrder &)> go) {
+    struct Ask { QString title, text, yes; };
+    QList<Ask> asks;
+    if (got.exists && !a->replace) asks << Ask{tx("render.there").arg(QFileInfo(o.file).fileName()), tx("render.there.text"), tx("render.replace")};
+    for (const Checked::Space &s : got.less) {
+        // Согласились, когда было столько же: мелкие колебания не в счёт
+        if (const auto i = a->space.find(s.root); i != a->space.end() && double(s.free) > double(i->second) * .95) continue;
+        asks << Ask{tx("render.space").arg(diskName(s.root)), tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), tx("render.anyway")};
+    }
+    if (got.fat && !a->fat) asks << Ask{tx("render.fat"), tx("render.fat.text"), tx("render.anyway")};
+    o.replace = got.exists;
+    auto next = std::make_shared<std::function<void(int)>>();
+    *next = [this, over = QPointer<QWidget>(over), asks, o, a, got, go, weak = std::weak_ptr(next)](int i) {
+        if (!over) return;
+        if (i == asks.size()) {
+            a->replace = a->replace || got.exists;
+            a->fat = a->fat || got.fat;
+            for (const Checked::Space &s : got.less) a->space[s.root] = s.free;
+            return go(o);
+        }
+        auto *q = new Question(over, asks[i].title, asks[i].text, {{tx("cancel"), {}}, {asks[i].yes, [again = weak.lock(), i](bool) { (*again)(i + 1); }}});
+        m_renderQuestion = q;
+        q->ask();
+    };
+    (*next)(0);
+}
+
+// ---------------------------------------------------------------- «Перед рендером»
+
+struct MainWindow::RenderLacks {
+    std::vector<core::Media> files;
+    struct Plugin { QString name; QStringList tracks; bool broken = false; };      // broken — есть, но не загрузился
+    QList<Plugin> plugins;
+    QStringList fonts;
+};
+
+namespace {
+QString listed(const QStringList &l) { return l.size() <= 4 ? l.join(QStringLiteral(", ")) : tx("before.more").arg(l.mid(0, 3).join(QStringLiteral(", "))).arg(l.size() - 3); }
+}  // namespace
+
+void MainWindow::askLacks(std::function<core::Project()> project, const RenderOrder &o, AnswersPtr a, std::function<void()> go) {
+    struct Got { core::RenderNeeds needs; RenderLacks lacks; bool noCover = false; };
+    auto got = std::make_shared<Got>();
+    // Какие плагины уже пробовали загрузить для просмотра и не вышло, знает только он
+    std::set<std::string> broken;
+    const core::Project p = project();
+    const auto from = o.span.from, to = o.span.to;
+    {
+        sound::Plugs &plugs = m_player->transport().mixer().plugs();
+        for (const auto &x : core::renderNeeds(p, from, to, o.setup.subs, !o.part).plugins)
+            if (const auto i = x.inner ? std::nullopt : plugs.info(x.owner, x.id); i && i->state == sound::PlugState::Failed) broken.insert(x.name);
+    }
+    report::background(this, [got, p, from, to, subs = o.setup.subs, whole = !o.part, broken, list = m_plugins->list()] {
+        got->needs = core::renderNeeds(p, from, to, subs, whole);
+        const auto there = [](const std::string &path) { std::error_code ec; return fs::exists(core::realPath(path), ec); };
+        for (const core::Media &m : got->needs.files) if (!there(m.path)) got->lacks.files.push_back(m);
+        for (const auto &x : got->needs.plugins) {
+            std::error_code ec;
+            const std::string other = list.pathOf(x.cid);
+            const bool have = (!x.path.empty() && fs::exists(core::fromUtf8(x.path), ec)) || (!other.empty() && fs::exists(core::fromUtf8(other), ec));
+            if (have && !broken.contains(x.name)) continue;
+            const QString name = QString::fromStdString(x.name), track = x.track.empty() ? tx("before.film") : QString::fromStdString(x.track);
+            auto i = std::find_if(got->lacks.plugins.begin(), got->lacks.plugins.end(), [&](const RenderLacks::Plugin &y) { return y.name == name; });
+            if (i == got->lacks.plugins.end()) i = got->lacks.plugins.insert(i, {name, {}, have});
+            if (!i->tracks.contains(track)) i->tracks << track;
+        }
+        if (const auto all = letters::systemFonts()) for (const std::string &f : got->needs.fonts) if (!all->known(f)) got->lacks.fonts << QString::fromStdString(f);
+        got->noCover = got->needs.cover && (got->needs.coverPath.empty() || !there(got->needs.coverPath));
+    }, [this, got, project, o, a, go] {
+        if (!m_editing || !(m_workspace->session().id() == a->project)) return;
+        const auto is = [&](const char *kind, const QString &what) { return a->agreed.contains(kind + what.toStdString()); };
+        QList<BeforeWindow::Row> rows;
+        std::vector<std::string> keys;
+        QStringList files, cubes;
+        const auto named = [&](const char *kind, const std::vector<core::Media> &l, bool cube) {
+            QList<core::Media> r;
+            for (const core::Media &m : l) if ((m.type == int(core::MediaType::Cube)) == cube && !is(kind, QString::fromStdString(m.path))) { r << m; keys.push_back(kind + m.path); }
+            return r;
+        };
+        const auto names = [](const QList<core::Media> &l) { QStringList r; for (const core::Media &m : l) r << QFileInfo(QString::fromStdString(m.path)).fileName(); return r; };
+        if (const auto l = named("file:", got->lacks.files, false); !l.isEmpty()) {
+            files = names(l);
+            const auto all = [&](core::MediaType t) { return std::all_of(l.begin(), l.end(), [t](const core::Media &m) { return m.type == int(t); }); };
+            const bool one = l.size() == 1, song = all(core::MediaType::Audio), pic = all(core::MediaType::Image);
+            rows << BeforeWindow::Row{QStringLiteral("film"), tx(!one ? "before.files" : song ? "before.sound" : pic ? "before.picture" : "before.video").arg(listed(files)),
+                                      tx(song ? (one ? "before.sound.text" : "before.sounds.text") : pic ? (one ? "before.picture.text" : "before.pictures.text") : one ? "before.video.text" : "before.files.text"), true};
+        }
+        if (const auto l = named("cube:", got->lacks.files, true); !l.isEmpty()) {
+            cubes = names(l);
+            rows << BeforeWindow::Row{QStringLiteral("fx"), tx(l.size() == 1 ? "before.cube" : "before.cubes").arg(listed(cubes)), tx("before.cube.text"), rows.isEmpty()};
+        }
+        for (const bool broken : {false, true}) {
+            QStringList l, tracks;
+            for (const auto &x : got->lacks.plugins) if (x.broken == broken && !is("plugin:", x.name)) {
+                l << x.name;
+                keys.push_back("plugin:" + x.name.toStdString());
+                for (const QString &t : x.tracks) if (!tracks.contains(t)) tracks << t;
+            }
+            if (l.isEmpty()) continue;
+            const bool one = l.size() == 1;
+            rows << BeforeWindow::Row{QStringLiteral("spk"), tx(broken ? (one ? "before.plug.bad" : "before.plugs.bad") : one ? "before.plug" : "before.plugs").arg(listed(l)),
+                                      tracks.size() == 1 ? tx(one ? "before.plug.text" : "before.plugs.text").arg(tracks[0]) : tx("before.plug.many").arg(listed(tracks))};
+        }
+        QStringList fonts;
+        for (const QString &f : got->lacks.fonts) if (!is("font:", f) && !(m_fonts->find(f) && m_fonts->find(f)->here)) { fonts << f; keys.push_back("font:" + f.toStdString()); }
+        if (!fonts.isEmpty()) rows << BeforeWindow::Row{QStringLiteral("sub"), tx(fonts.size() == 1 ? "before.font" : "before.fonts").arg(listed(fonts)), tx(fonts.size() == 1 ? "before.font.text" : "before.fonts.text")};
+
+        // Предупреждения: в этом же окне, а без него — плашками. По одному разу на рендер
+        const bool window = !rows.isEmpty();
+        const auto warn = [&](const char *key, const QString &icon, const QString &title, const QString &text, const QString &toast) {
+            if (is("warn:", QLatin1String(key))) return;
+            if (window) { rows << BeforeWindow::Row{icon, title, text}; keys.push_back(std::string("warn:") + key); }
+            else { a->agreed.insert(std::string("warn:") + key); m_messages->show(core::MessageKind::Info, toast); }
+        };
+        if (got->needs.solo) warn("solo", QStringLiteral("spk"), tx("before.solo"), tx("before.solo.text"), tx("before.solo.toast"));
+        if (!got->needs.deaf.empty()) {
+            QStringList l;
+            for (const std::string &t : got->needs.deaf) l << (t.empty() ? tx("before.film") : QString::fromStdString(t));
+            warn("noise", QStringLiteral("spk"), tx("before.noise").arg(listed(l)), tx("before.noise.text"), tx("before.noise.toast").arg(listed(l)));
+        }
+        if (got->noCover) {
+            const bool none = got->needs.coverPath.empty();
+            warn("cover", QStringLiteral("frm"), tx(none ? "before.cover.none" : "before.cover"), tx("before.cover.text"), tx(none ? "before.cover.none.toast" : "before.cover.toast"));
+        }
+        if (!window) return go();
+        whenFree([this, rows, keys, files = files + cubes, project, o, a, go] {
+            if (!(m_workspace->session().id() == a->project)) return;
+            m_before = new BeforeWindow(this, rows);
+            m_before->onGo = [a, keys, files, go] { a->agreed.insert(keys.begin(), keys.end()); a->files += files; go(); };
+            m_before->onFind = [this, project, o, a, go] { lookForLost(false, [this, project, o, a, go] { askLacks(project, o, a, go); }); };
+            m_before->ask();
+        });
+    });
+}
+
+void MainWindow::whenFree(std::function<void()> f) {
+    if (!QApplication::activeModalWidget()) return f();
+    QTimer::singleShot(300, this, [this, f = std::move(f)] { whenFree(f); });
+}
+
+// ---------------------------------------------------------------- скачивание и запуск после него
+
+void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
+    if (renderFetch && renderFetch(o, {tx("render.start"), [this, o, a] { resumeRender(o, a); }})) return rememberRender(o);
+    startRender(o, a);
+}
+
+// Скачалось — может быть, через час: всё проверяется заново, но спрашивается только новое
+void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
+    if (a->turn != m_renderTurn || !m_editing || !(m_workspace->session().id() == a->project)) return;      // начали другой рендер или закрыли проект
+    if (m_renderWindow) return m_renderWindow->raise();
+    if (const int id = renderTask()) return m_tasks->openWindow(id);
+    if (m_voice->refuse()) return;
+    if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
+    const core::Project &p = m_workspace->whole();
+    if (core::projectEnd(p) <= 0) { m_messages->show(core::MessageKind::Info, tx("render.empty")); return; }
+    // Проект могли изменить: длина и кадры — нынешние
+    const auto part = o.part ? core::renderPart(p) : std::nullopt;
+    const double was = double(std::max<std::int64_t>(1, o.clock.frames));
+    o.part = part.has_value();
+    o.span = part ? *part : core::renderWhole(p);
+    o.frame = core::renderFrame(o.setup.size, p.settings()->width, p.settings()->height);
+    o.clock = core::renderClock(p, o.setup, o.span);
+    o.bytes *= double(o.clock.frames) / was;
+    auto got = std::make_shared<Checked>();
+    std::vector<fs::path> files;
+    { std::lock_guard g(m_renderFiles->lock); files = m_renderFiles->list; }
+    const double seconds = double(o.clock.frames) * double(o.clock.den) / double(o.clock.num);
+    report::background(this, [got, file = fp(o.file), files, bytes = o.bytes, seconds, temp = renderTemp()] { *got = check(file, files, bytes, seconds, temp); }, [this, got, o, a] {
+        using F = RenderWindow::Field;
+        if (a->turn != m_renderTurn || !m_editing || renderTask() || m_renderWindow) return;
+        const char *why = !got->folder ? "render.no.folder" : got->tooLong ? "render.long" : !got->writes ? "render.no.write" : got->used ? "render.used" : nullptr;
+        if (why) {
+            openRender();
+            if (!m_renderWindow) return;
+            m_renderWindow->nameField()->setText(o.name);
+            m_renderWindow->folderField()->setText(o.folder);
+            return m_renderWindow->refuse(tx(why), got->tooLong || got->used ? F::Name : F::Folder);
+        }
+        askPlace(this, *got, o, a, [this, a](const RenderOrder &now) {
+            askLacks([this] { return m_workspace->whole(); }, now, a, [this, now, a] { startRender(now, a); });
+        });
+    });
+}
+
+void MainWindow::rememberRender(const RenderOrder &o) {
     // Что помнится: общее — программе, имя и прозрачный фон — проекту
     core::RenderSetup keep = o.setup;
     keep.clear = false;
@@ -272,9 +468,13 @@ void MainWindow::startRender(const RenderOrder &o) {
     m_settings.set(QStringLiteral("renderFolder"), QDir::fromNativeSeparators(o.folder));
     m_renderPlace = {{"id", QString::fromStdString(m_workspace->session().id().text())}, {"name", o.name}};
     if (o.setup.clear) m_renderPlace["clear"] = toQt(core::renderJson(o.setup));
+}
 
+void MainWindow::startRender(const RenderOrder &o, AnswersPtr a) {
+    rememberRender(o);
     auto run = std::make_shared<RenderRun>();
     run->order = o;
+    run->answers = std::move(a);
     run->off = std::make_shared<std::atomic<bool>>(o.off);
     run->hold = m_workspace->session().holdData();
     render::TakeJob *job = &run->job;
@@ -314,7 +514,7 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
     s.askAfter = 60000;
     s.check = tx("render.off");
     s.checked = run->off;
-    s.work = [run, out, with = renderWith, held = m_player->stage().baker() ? m_player->stage().baker()->held() : nullptr](TaskControl &c) {
+    s.work = [this, run, out, with = renderWith, held = m_player->stage().baker() ? m_player->stage().baker()->held() : nullptr](TaskControl &c) {
         // Кэш собранных кадров на это время уступает видеокарту
         struct Hold {
             std::shared_ptr<std::atomic<int>> n;
@@ -322,6 +522,7 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
             ~Hold() { if (n) --*n; }
         } hold(held);
         render::TakeJob job = run->job;
+        job.agree = [this, run](const std::vector<std::string> &names, std::stop_token stop) { return agreeRender(run, names, stop); };
         job.progress = [&c](const render::TakeNow &n) {
             const char *sound = n.sound == sound::Doing::Plugin ? "render.do.plugin" : n.sound == sound::Doing::Speech ? "render.do.speech" : "render.do.sound";
             c.doing(n.step == render::TakeStep::Sound ? tx(sound) : n.step == render::TakeStep::Film ? tx("render.do.film").arg(n.done).arg(n.all) : tx("render.do.finish"));
@@ -336,6 +537,31 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
     renderTick();
 }
 
+// Плагин есть, а загрузиться для ролика не смог: рендер стоит и ждёт ответа. Зовётся из его потока
+bool MainWindow::agreeRender(std::shared_ptr<RenderRun> run, const std::vector<std::string> &names, std::stop_token stop) {
+    auto answer = std::make_shared<std::atomic<int>>(0);       // 1 — продолжать, −1 — нет
+    QMetaObject::invokeMethod(this, [this, run, names, answer, stop] {
+        QStringList l;
+        for (const std::string &n : names) if (!run->answers->agreed.contains("plugin:" + n)) l << QString::fromStdString(n);
+        if (l.isEmpty()) { *answer = 1; return; }
+        m_renderWaits = true;
+        const QString title = tx(l.size() == 1 ? "before.plug.bad" : "before.plugs.bad").arg(listed(l)), text = tx("before.late.text");
+        notify(title, text, true, false, 0);
+        whenFree([this, run, l, title, text, answer, stop] {
+            if (stop.stop_requested()) return;
+            const auto say = [this, answer](int v) { m_renderWaits = false; *answer = v; };
+            auto *q = new Question(this, title, text, {{tx("before.go"), [run, l, say](bool) { for (const QString &n : l) run->answers->agreed.insert("plugin:" + n.toStdString()); say(1); }}, {tx("cancel"), [say](bool) { say(-1); }}});
+            q->onCancel = [say] { say(-1); };
+            m_renderQuestion = q;
+            q->ask();
+        });
+    }, Qt::QueuedConnection);
+    while (!*answer && !stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (*answer) return *answer > 0;
+    QMetaObject::invokeMethod(this, [this] { if (std::exchange(m_renderWaits, false) && m_renderQuestion) m_renderQuestion->close(); }, Qt::QueuedConnection);
+    return false;
+}
+
 // Ход — в кнопке, на значке в панели задач и у сторожа
 void MainWindow::renderTick() {
     const int id = renderTask();
@@ -344,7 +570,7 @@ void MainWindow::renderTick() {
     m_render->setPart(id ? qMax(0., part) : -1);
     if (m_render->text() != text) { m_render->setText(text); arrange(); }
     if (GuardBlock *b = guardBlock()) b->render = id ? core::percent(qMax(0., part)) : -1;
-    if (id) m_taskbar.set(m_tasks->question() ? Taskbar::Waits : part < 0 ? Taskbar::Unknown : Taskbar::Going, qMax(0., part));
+    if (id) m_taskbar.set(m_tasks->question() || m_renderWaits ? Taskbar::Waits : part < 0 ? Taskbar::Unknown : Taskbar::Going, qMax(0., part));
     else if (m_taskbar.state() != Taskbar::Failed) m_taskbar.set(Taskbar::None);
 }
 
@@ -389,6 +615,8 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     const qint64 s = qMax<qint64>(1, qRound64(r.seconds));
     QStringList text{QFileInfo(file).fileName(), tx("render.done.text").arg(sizeText(bytes, 2), s < 60 ? tx("render.took.s").arg(s) : s < 3600 ? tx("render.took.m").arg(s / 60).arg(s % 60) : tx("render.took.h").arg(s / 3600).arg(s / 60 % 60))};
     if (r.renamed != render::Renamed::No) text << tx(r.renamed == render::Renamed::Busy ? "render.name.busy" : r.renamed == render::Renamed::Used ? "render.name.used" : "render.name.there").arg(QFileInfo(o.file).fileName());
+    if (!run->answers->files.isEmpty()) text << tx("render.without.files").arg(listed(run->answers->files));
+    if (!r.sound.without.empty()) { QStringList plugs; for (const std::string &n : r.sound.without) plugs << QString::fromStdString(n); text << tx("render.without.plugs").arg(listed(plugs)); }
     if (r.cpuInstead) text << tx("render.cpu.instead");
     if (r.noCover) text << tx("render.no.cover");
     for (const auto &[f, n] : r.damaged) text << tx("render.damaged").arg(QFileInfo(QString::fromStdString(f)).fileName(), QString::number(n));
@@ -410,17 +638,32 @@ void MainWindow::renderFailed(std::shared_ptr<RenderRun> run, const QString &why
     m_taskbar.set(Taskbar::Failed);
     const QString title = tx("render.failed").arg(QFileInfo(run->order.file).fileName());
     notify(title, why, true, false, 0);
-    // Открыт другой вопрос — это окно подождёт его
-    auto show = std::make_shared<std::function<void()>>();
-    *show = [this, run, title, why, details, weak = std::weak_ptr(show)] {
-        if (QApplication::activeModalWidget()) { QTimer::singleShot(300, this, [again = weak.lock()] { (*again)(); }); return; }
+    whenFree([this, run, title, why, details] {
         const auto off = [this] { if (!renderTask()) m_taskbar.set(Taskbar::None); };
         auto *q = new Question(this, title, why, {{tx("window.close"), [off](bool) { off(); }}, {tx("retry"), [this, run, off](bool) { off(); retryRender(run); }}}, {}, {details, {tx("report.offer"), [this](bool) { openReport(); }}});
         q->onCancel = off;
         m_renderQuestion = q;
         q->ask();
-    };
-    (*show)();
+    });
+}
+
+// В снимке меняются только пути нашедшихся файлов
+static core::Project found(const core::Project &snapshot, const core::Project &now) {
+    core::Project all = core::everythingOf(snapshot);
+    const core::Project live = core::everythingOf(now);
+    bool any = false;
+    core::everythingOf(snapshot).each<core::Media>([&](const core::Media &m) {
+        const auto n = live.get<core::Media>(m.id);
+        std::error_code ec;
+        if (!n || n->path == m.path || m.path.empty() || fs::exists(core::realPath(m.path), ec)) return;
+        core::Media x = m;
+        x.path = n->path;
+        x.size = n->size;
+        x.print = n->print;
+        all.put(x);
+        any = true;
+    });
+    return any ? core::viewOf(all) : snapshot;
 }
 
 void MainWindow::retryRender(std::shared_ptr<RenderRun> run) {
@@ -435,7 +678,8 @@ void MainWindow::retryRender(std::shared_ptr<RenderRun> run) {
             const Checked::Space &s = got->less.front();
             return renderFailed(run, tx("render.space").arg(diskName(s.root)) + QStringLiteral(". ") + tx("render.space.text").arg(sizeText(quint64(s.need), 2), sizeText(s.free, 2)), {});
         }
-        runRender(run);
+        run->answers->project = m_workspace->session().id();
+        askLacks([this, run] { return run->job.project = found(run->job.project, m_workspace->whole()); }, run->order, run->answers, [this, run] { if (!renderTask()) runRender(run); });
     });
 }
 
