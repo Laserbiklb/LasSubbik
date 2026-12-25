@@ -334,7 +334,7 @@ target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
 las_options(las_sound)
 # Просмотр: кадры проекта по часам звука
-add_library(las_player STATIC src/player/feed.cpp src/player/stage.cpp src/player/luts.cpp src/player/baker.cpp src/player/pick.cpp)
+add_library(las_player STATIC src/player/feed.cpp src/player/stage.cpp src/player/luts.cpp src/player/baker.cpp src/player/still.cpp src/player/pick.cpp)
 target_include_directories(las_player PUBLIC src/player)
 target_link_libraries(las_player PUBLIC las_core las_media las_sound las_engine)
 las_options(las_player)
@@ -512,7 +512,7 @@ qt_add_library(las_app STATIC
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
     src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
-    src/app/prowork.cpp
+    src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
     src/app/comptabs.cpp src/app/comptabs.h

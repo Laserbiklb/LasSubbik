@@ -3143,21 +3143,45 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::keyClick(c, Qt::Key_Escape);
         QTest::qWait(30);
         CHECK(!pop() && doc.state().pos == before + 1 && title() == "Оформление: цвет текста" && styleAt(one).color == "#10203080" && styleAt(two).color == "#10203080" && level(two) == L::Cue);
-        // Шрифт: поиск и выбор
-        const auto fonts = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *f = dynamic_cast<FontPopup *>(x); f && f->isVisible()) return f; return static_cast<FontPopup *>(nullptr); };
-        QTest::mousePress(look.control<ComboBox>("Шрифт"), Qt::LeftButton);
-        QTest::mouseRelease(look.control<ComboBox>("Шрифт"), Qt::LeftButton);
-        QTest::qWait(60);
-        FontPopup *f = fonts();
-        CHECK(f && f->shown().size() > 10);
+        // Шрифт: недавних нет — сразу окно; примерка на видео без шага отмены, «Применить» — один шаг
+        CHECK(until([&] { return w.fonts().ready(); }));
+        const auto field = [&] { return look.control<ComboBox>("Шрифт"); };
+        const auto openField = [&] { QTest::mousePress(field(), Qt::LeftButton); QTest::mouseRelease(field(), Qt::LeftButton); QTest::qWait(60); };
+        openField();
+        QPointer<FontWindow> f = w.fontWindow();
+        CHECK(f && f->isVisible() && f->rows().size() > 10 && f->current() == QString::fromStdString(styleAt(one).face));
         if (!f) return;
-        save(*f, "шрифты_список");
-        { const QImage i = f->grab().toImage(); int lit = 0; for (int y = i.height() / 3; y < i.height() * 2 / 3; ++y) for (int x = i.width() / 6; x < i.width() / 2; ++x) lit += i.pixelColor(x, y).lightness() > 180; CHECK(lit > 200); }        // названия видны
+        CHECK(until([&] { f->grab(); return f->drawn(); }));
+        save(*f, "окно_шрифты");
+        const auto was = doc.state().pos;
+        const auto plainShot = engineShot(*w.preview());
+        QTest::keyClicks(f->find(), "impact");
+        QTest::keyClick(f->find(), Qt::Key_Down);
+        CHECK(f->current() == "Impact" && doc.state().pos == was && styleAt(one).face != "Impact");
+        QTest::qWait(150);
+        CHECK(engineShot(*w.preview()) != plainShot);           // на видео — уже новый
+        QTest::keyClick(f->find(), Qt::Key_Escape);
+        QTest::qWait(150);
+        CHECK(!f && doc.state().pos == was && engineShot(*w.preview()) == plainShot);
+        openField();
+        f = w.fontWindow();
+        CHECK(f);
+        if (!f) return;
         QTest::keyClicks(f->find(), "times new");
-        CHECK(f->shown().contains("Times New Roman"));
+        QTest::keyClick(f->find(), Qt::Key_Down);
         QTest::keyClick(f->find(), Qt::Key_Return);
         QTest::qWait(30);
-        CHECK(!fonts() && styleAt(one).face.starts_with("Times New") && title() == "Оформление: шрифт");
+        CHECK(!f && styleAt(one).face == "Times New Roman" && title() == "Оформление: шрифт" && doc.state().pos == was + 1 && w.fonts().recent() == QStringList{"Times New Roman"});
+        // Теперь — меню недавних; стрелки листают шрифты прямо в поле
+        openField();
+        const auto menu = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *q = dynamic_cast<Menu *>(x); q && q->isVisible()) return q; return static_cast<Menu *>(nullptr); };
+        CHECK(menu() && menu()->items().size() == 4 && menu()->items()[1].text == "Times New Roman" && menu()->items()[1].checked && menu()->items()[3].text == "Все шрифты…");
+        if (menu()) { save(*menu(), "меню_шрифтов"); QTest::keyClick(menu(), Qt::Key_Escape); }
+        QTest::qWait(30);
+        QTest::keyClick(field(), Qt::Key_Down);
+        CHECK(styleAt(one).face != "Times New Roman" && doc.state().pos == was + 2 && w.fonts().recent().size() == 1);
+        QTest::keyClick(field(), Qt::Key_Up);
+        CHECK(styleAt(one).face == "Times New Roman");
         // Свой стиль: сохранён, стоит первым, удаляется
         look.askName = [](std::function<void(const QString &)> then) { then(" Мой "); };
         look.menu()[1].run();

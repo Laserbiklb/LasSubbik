@@ -42,6 +42,8 @@ public:
     using Bad = std::function<void(const core::Id &media, bool missing)>;
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
+    void refresh() { ready(); }                            // нарисовать заново: сменились шрифты
+
     // Лёгкие копии: путь файла → путь копии. Работают и на ходу, и на паузе, но на паузе следом встаёт кадр оригинала.
     // Новые берутся, когда просмотр стоит
     using Lights = std::map<std::string, std::filesystem::path>;
@@ -165,6 +167,7 @@ private:
     std::vector<letters::Shown> m_shown;
     letters::CueTimes m_times;
     std::uint64_t m_cuesOf = 0;
+    int m_fontsSeen = -1;                                  // какими шрифтами нарисовано
     std::int64_t m_cuesAt = -1, m_cuesDrawnAt = -1;        // время, на которое посчитаны надписи и с которым лежат на холсте
     bool m_cuesMove = false;                               // среди видимых есть меняющиеся со временем
     std::shared_ptr<const Demo> m_demoNow;

@@ -24,6 +24,7 @@ signals:
     void closed();
 
 protected:
+    bool grabbed() const { return m_dragging; }
     void paintEvent(QPaintEvent *) override;
     void closeEvent(QCloseEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;

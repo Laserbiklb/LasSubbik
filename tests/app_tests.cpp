@@ -7,12 +7,16 @@
 #include "procue.h"
 #include "soundtab.h"
 #include "tracks.h"
+#include "fontwindow.h"
+#include "fxwindow.h"
 #include <QApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QRegularExpression>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
@@ -22,7 +26,7 @@
 #include <windows.h>
 
 static int failed = 0, total = 0;
-#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
 
 // Каждая надпись из кода есть в файле перевода, лишних и пустых нет
 static void strings() {
@@ -295,6 +299,174 @@ static void soundPanels(const QDir &d) {
 }
 
 // «Профи», выбрана реплика: снимки для сверки с листами TabPro, AllText и WinGrad
+// Окно «Шрифты»: разделы, поиск, выделение, категории, примерка, применение. Окошки не показываются
+static void fontsWindow(const QDir &d) {
+    struct Hide : QObject {
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    QTemporaryDir dir;
+    QDir(dir.path()).mkpath("models/Fonts");
+    Settings s(dir.path());
+    s.set("fontsRecent", QJsonArray{"Georgia"});              // прежняя настройка
+    FontShop shop(s);
+    const auto until = [](const std::function<bool()> &ok, int ms = 15000) { QElapsedTimer t; t.start(); while (!ok() && t.elapsed() < ms) QTest::qWait(10); return ok(); };
+    CHECK(!shop.ready() && shop.here("Что угодно"));
+    int reads = 0;
+    shop.onRead = [&] { ++reads; };
+    shop.setFolder(dir.path() + "/models");
+    CHECK(until([&] { return shop.ready() && reads == 1; }));
+    CHECK(shop.fonts().size() > 20 && shop.names().contains("Arial") && shop.recent() == QStringList{"Georgia"} && !shop.find("Arial")->added);
+    shop.here("Segoe UI Semibold"); shop.here("Нет такого шрифта");
+    CHECK(until([&] { return !shop.here("Нет такого шрифта"); }) && shop.here("Segoe UI Semibold") && shop.here("arial"));
+
+    QWidget owner;
+    owner.setAttribute(Qt::WA_DontShowOnScreen);
+    owner.resize(1366, 768);
+    owner.show();
+    QStringList live, applied;
+    int pictures = 0;
+    FontWindow::Links l;
+    l.now = "Arial";
+    l.sample = "Сначала проверим звук";
+    l.bold = true;
+    l.live = [&](const QString &f) { live << f; };
+    l.apply = [&](const QString &f) { applied << f; };
+    l.picture = [&](const QString &, const QString &, const QSize &px, std::function<void(const QImage &)> done) { ++pictures; QImage i(px, QImage::Format_RGB32); i.fill(QColor(0x2b, 0x3a, 0x42)); done(i); };
+    shop.change([](core::FontShelf &x) { x.setFavorite({"Arial", "Verdana", "Georgia", "Impact"}, true); x.put(x.add("Титры"), {"Arial", "Verdana"}, true); x.put(x.add("Обложки"), {"Impact"}, true); x.recent.clear(); });
+    auto *w = new FontWindow(&owner, shop, l);
+    QPointer<FontWindow> alive = w;
+    w->ask();
+    w->resize(940 + 2 * Dialog::kMargin, 580 + 2 * Dialog::kMargin);
+    const auto drawn = [&] { return until([&] { w->grab(); return w->drawn(); }); };
+    const auto shot = [&](const QString &name) { CHECK(drawn()); w->grab(); CHECK(w->grab(w->body()).save(d.filePath(name + ".png"))); };
+    CHECK(w->body().size() == QSize(940, 580) && w->current() == "Arial" && w->picked() == QStringList{"Arial"} && w->find()->hasFocus() && pictures == 1);
+    CHECK(w->shown().mid(0, 5) == QStringList{"#Избранные 4", "Arial", "Georgia", "Impact", "Verdana"} && w->shown()[5].startsWith("#Все шрифты "));
+    CHECK(w->rowRect(1).topLeft() - w->body().topLeft() == QPoint(200, 86 + 28) && w->rowRect(1).size() == QSize(474, 42));
+    CHECK(w->sectionRect(core::kCatalogFonts).topLeft() - w->body().topLeft() == QPoint(12, 86 + 92) && w->sectionRect(core::kOwnFonts).top() - w->body().top() == 86 + 60 + 32 + 120 + 32);
+    CHECK(w->cardLines().value(1) == "Есть русские буквы" && w->cardLines().value(0).contains(" начертани") && w->chips().size() == 1);
+    shot("WinFonts");
+    // Примерка: выбрали — на видео, вернулись к своему — прежний; шагов не пишет
+    const auto press = [&](const QPoint &p, Qt::KeyboardModifiers k = {}, Qt::MouseButton b = Qt::LeftButton) { QTest::mousePress(w, b, k, p); QTest::mouseRelease(w, b, k, p); };
+    const auto at = [&](const QString &f) { return QRect(w->rowRect(w->rowOf(f))).center(); };
+    CHECK(live.isEmpty());
+    press(at("Impact"));
+    CHECK(live == QStringList{"Impact"} && w->current() == "Impact" && pictures == 2);
+    // Настоящую мышь не трогаем: событие — прямо окну
+    const auto over = [&](const QPoint &p) { QMouseEvent m(QEvent::MouseMove, p, w->mapToGlobal(p), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(w, &m); };
+    over(at("Verdana"));
+    CHECK(until([&] { return live.last() == "Verdana"; }, 2000));
+    over(w->sectionRect(0).center());
+    CHECK(until([&] { return live.last() == "Impact"; }, 2000));
+    w->video()->click();
+    CHECK(live.last().isEmpty() && !shop.shelf().video);
+    w->video()->click();
+    CHECK(live.last() == "Impact");
+    press(at("Arial"));
+    CHECK(live.last().isEmpty());
+    // Клавиши: стрелки перескакивают подзаголовок, выделение одно
+    for (int i = 0; i < 4; ++i) QTest::keyClick(w->find(), Qt::Key_Down);
+    CHECK(w->current() == w->shown()[6] && w->picked().size() == 1);
+    for (int i = 0; i < 6; ++i) QTest::keyClick(w->find(), Qt::Key_Up);
+    CHECK(w->current() == "Arial");
+    QTest::keyClick(w->find(), Qt::Key_PageDown);
+    CHECK(w->rowOf(w->current()) == 10);
+    // Поиск и «Русские буквы»
+    QTest::keyClicks(w->find(), "times new");
+    CHECK(w->shown() == QStringList{"#Все шрифты 1", "Times New Roman"} && w->current().isEmpty() && !w->applyButton()->isEnabled() && live.last().isEmpty());
+    QTest::keyClick(w->find(), Qt::Key_Return);
+    CHECK(alive && applied.isEmpty());
+    w->find()->setText("webdings");
+    CHECK(w->shown().size() == 2);
+    w->russian()->click();
+    CHECK(w->shown().isEmpty() && w->emptyText() == "Под поиск и фильтры ничего не подошло." && shop.shelf().russian);
+    w->russian()->click();
+    w->find()->clear();
+    // Выделение нескольких, избранное, категории
+    press(at("Arial"));
+    press(at("Impact"), Qt::ShiftModifier);
+    CHECK(w->picked() == QStringList{"Arial", "Georgia", "Impact"} && w->current() == "Impact" && w->cardLines().last() == "Выбрано: 3");
+    press(at("Georgia"), Qt::ControlModifier);
+    CHECK(w->picked() == QStringList{"Arial", "Impact"} && w->current() == "Impact");
+    press(at("Impact"), Qt::ControlModifier);
+    CHECK(w->picked() == QStringList{"Arial"} && w->current() == "Arial");
+    press(at("Impact"), Qt::ControlModifier);
+    const auto drag = [&](const QPoint &a, const QPoint &b) { QTest::mousePress(w, Qt::LeftButton, {}, a); QMouseEvent m(QEvent::MouseMove, b, w->mapToGlobal(b), Qt::NoButton, Qt::LeftButton, {}); QApplication::sendEvent(w, &m); w->grab(); QTest::mouseRelease(w, Qt::LeftButton, {}, b); };
+    drag(at("Arial"), w->sectionRect(core::kOwnFonts + 1).center());
+    CHECK(shop.shelf().own[1].fonts == std::vector<std::string>{"Impact", "Arial"} && w->picked().size() == 2);
+    drag(at("Verdana"), w->sectionRect(core::kCatalogFonts).center());                      // туда нельзя
+    CHECK(shop.shelf().own[1].fonts.size() == 2 && w->section() == core::kAllFonts);
+    press(w->starRect(w->rowOf("Verdana")).center());
+    CHECK(!shop.shelf().favorite("Verdana") && w->shown()[0] == "#Избранные 3");
+    w->setSection(core::kFavoriteFonts);
+    CHECK(w->shown() == QStringList{"#Избранное 3", "Arial", "Georgia", "Impact"});
+    w->setSection(core::kOwnFonts + 1);
+    CHECK(w->shown() == QStringList{"#Обложки 2", "Impact", "Arial"});
+    QList<MenuItem> m = w->rowMenu("Impact");
+    CHECK(m.size() == 3 && m[0].text == "Убрать из избранного" && m[1].sub().size() == 4 && m[1].sub()[1].checked && m[2].text == "Убрать из этой категории");
+    w->setCurrent("Impact");
+    w->rowMenu("Impact")[2].run();
+    CHECK(w->shown() == QStringList{"#Обложки 1", "Arial"} && w->current().isEmpty());
+    shot("WinFonts-категория");
+    // Новая категория, переименование, удаление
+    w->setCurrent("Arial");
+    w->categories("Arial").last().run();
+    CHECK(w->naming() && w->naming()->title() == "Новая категория");
+    w->naming()->field()->setText("титры ");
+    w->naming()->okButton()->click();
+    CHECK(w->question() && w->question()->text() == "Категория «титры» уже есть." && shop.shelf().own.size() == 2);
+    w->question()->close();
+    w->categories("Arial").last().run();
+    w->naming()->field()->setText("Мемы");
+    w->naming()->okButton()->click();
+    CHECK(shop.shelf().own.size() == 3 && shop.shelf().own[2].fonts == std::vector<std::string>{"Arial"} && w->section() == core::kOwnFonts + 1);
+    w->sectionMenu(core::kOwnFonts + 2)[0].run();
+    w->naming()->field()->setText("Приколы");
+    w->naming()->okButton()->click();
+    w->sectionMenu(core::kOwnFonts + 2)[1].sub()[5].run();
+    CHECK(shop.shelf().own[2].name == "Приколы" && shop.shelf().own[2].color == core::kFontColors[5]);
+    w->sectionMenu(core::kOwnFonts)[3].run();
+    CHECK(w->question() && w->question()->text().contains("Титры"));
+    w->question()->buttons().last()->click();
+    QTest::qWait(20);
+    CHECK(shop.shelf().own.size() == 2 && w->section() == core::kOwnFonts && w->shown()[0] == "#Обложки 1");
+    // Шрифт появился в папке, пока окно открыто: список пересобрался, новый — первым; удалили — пропал
+    w->setSection(core::kAllFonts);
+    const bool had = shop.find("Inter");
+    CHECK(QFile::copy(QStringLiteral(LAS_SOURCE) + "/res/fonts/Inter-Regular.ttf", dir.path() + "/models/Fonts/Inter-Regular.ttf"));
+    CHECK(until([&] { const auto *f = shop.find("Inter"); return f && (had || f->added); }));
+    if (!had) CHECK(w->shown()[w->shown().indexOf(QRegularExpression("#Все.*")) + 1] == "Inter" && w->current() == "Arial");
+    CHECK(QFile::remove(dir.path() + "/models/Fonts/Inter-Regular.ttf"));
+    CHECK(until([&] { return bool(shop.find("Inter")) == had; }));
+    // «Применить»: окно закрывается само, прежний вид не мелькает
+    w->setCurrent("Georgia");
+    live.clear();
+    QTest::keyClick(w->find(), Qt::Key_Return);
+    CHECK(applied == QStringList{"Georgia"} && live.isEmpty());
+    QTest::qWait(20);
+    CHECK(!alive);
+    // Закрыли — примерка убрана; всё запомнено
+    w = new FontWindow(&owner, shop, l);
+    w->ask();
+    w->setCurrent("Impact");
+    CHECK(live == QStringList{"Impact"});
+    w->close();
+    CHECK(live.last().isEmpty() && applied.size() == 1);
+    FontShop same(s);
+    CHECK(same.shelf() == shop.shelf());
+    // Не прочитан список — окно всё равно открывается, а пустым раздел не называет
+    l.live = {};
+    w = new FontWindow(&owner, same, l);
+    w->ask();
+    CHECK(w->rows().isEmpty() && w->emptyText().isEmpty() && w->video()->isHidden());
+    w->close();
+    CHECK(fontSize(1) == "1 КБ" && fontSize(219136) == "214 КБ" && fontSize(1048576) == "1,0 МБ" && fontSize(2411725) == "2,3 МБ");
+    qApp->removeEventFilter(&hide);
+}
+
 static void cuePanel(const QDir &d) {
     using namespace core;
     struct Hide : QObject {                        // окошки — тоже без показа
@@ -507,6 +679,13 @@ int main(int argc, char **argv) {
         std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
+    if (argc > 2 && !std::strcmp(argv[2], "--fonts")) {       // только окно «Шрифты»
+        const QDir d(QString::fromLocal8Bit(argv[1]));
+        d.mkpath(".");
+        fontsWindow(d);
+        std::printf("Окно «Шрифты»: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
     strings();
     shadows();
     controls();
@@ -516,6 +695,7 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         soundPanels(d);
         cuePanel(d);
+        fontsWindow(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {
             w->ensurePolished();
             QCoreApplication::processEvents();

@@ -113,7 +113,7 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
     for (const MenuItem &m : m_items) {
         h += m.line ? kLineRow : kRow;
         const qreal right = m.sub ? 12 : m.right.isEmpty() ? 0 : textWidth(m.right, inter(12));
-        w = qMax(w, 24 + 2 * kPad + textWidth(m.text, inter()) + 10 + right + (m_checks ? 20 : 0) + (m.picture ? 30 : 0));
+        w = qMax(w, 24 + 2 * kPad + (m.words ? 0 : textWidth(m.text, inter())) + 10 + right + (m_checks ? 20 : 0) + (m.picture ? 30 : 0));
     }
     setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
     QPoint at = pos;
@@ -152,7 +152,7 @@ void Menu::paintEvent(QPaintEvent *e) {
             t.adjust(20, 0, 0, 0);
         }
         if (m.picture) { m.picture(p, QRectF(t.x(), r.center().y() - 8.5, 18, 18), fg); t.adjust(30, 0, 0, 0); }
-        theme::text(p, t, Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg);
+        if (m.words) m.words(p, t, fg); else theme::text(p, t, Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg);
         if (m.sub) {
             const QPointF c(t.right() - 3, r.center().y());
             p.setPen(Qt::NoPen);
@@ -167,6 +167,7 @@ void Menu::setCurrent(int i, bool sub) {
     if (i != m_current) {
         m_current = i;
         update();
+        if (i >= 0 && m_items[i].over) m_items[i].over();
     }
     if (m_sub && m_subOf != i) closeSub();
     if (sub && i >= 0 && m_items[i].sub && m_items[i].enabled && !m_sub) openSub(i, false);
@@ -233,6 +234,7 @@ void Menu::mouseMoveEvent(QMouseEvent *e) {
         }
         const int i = deep->at(deep->mapFromGlobal(g));
         if (i < 0) return;
+        if (i != deep->m_current && deep->m_items[i].over) deep->m_items[i].over();
         deep->m_current = i;
         deep->update();
         Tooltips::hideNow();

@@ -282,6 +282,8 @@ void ComboBox::open() {
 }
 
 void ComboBox::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_F4 || (e->key() == Qt::Key_Down && e->modifiers() & Qt::AltModifier)) return open();
+    if (onStep && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) return onStep(e->key() == Qt::Key_Up ? -1 : 1);
     switch (e->key()) {
     case Qt::Key_Up: setCurrent(m_current - 1); break;
     case Qt::Key_Down: setCurrent(m_current + 1); break;

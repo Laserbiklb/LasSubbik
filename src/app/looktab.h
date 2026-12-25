@@ -7,6 +7,7 @@
 #include <QPointer>
 
 class StyleTile;
+class FontShop;
 
 class LookTab : public Board {
 public:
@@ -23,6 +24,13 @@ public:
     void allStyles(QWidget *at);
     void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
     AnimPopup *anims() const { return m_anims; }
+    core::Id current() const { return m_current; }
+    core::Project withFont(const QString &name) const;         // проект, каким он станет с этим шрифтом
+    bool setFont(const QString &name, bool recent = true);     // шаг отмены; ложь — сейчас нельзя
+    QList<MenuItem> fontMenu();                                // недавние и «Все шрифты…»; пусто — недавних нет
+    FontShop *fonts = nullptr;
+    std::function<void()> onFontMenu;                          // открылось меню недавних: пауза
+    std::function<void()> onFonts;                             // окно «Шрифты»
     std::function<core::KeyPlace()> where;                     // курсор времени и запись ключей
     std::function<void(const core::Project &, const letters::Demo &)> onDemo;  // сыграть анимации на видео, время стоит
     std::function<void()> onDemoEnd;
@@ -78,34 +86,4 @@ protected:
 private:
     core::CueStyle m_style;
     bool m_on = false;
-};
-
-// Выбор шрифта: недавние, поиск, список; каждое имя — своим шрифтом
-class FontPopup : public Popup {
-public:
-    FontPopup(QWidget *parent, const QStringList &recent, const QString &now, std::function<void(const QString &)> pick);
-    void openAt(QWidget *box);
-    TextField *find() const { return m_find; }
-    QStringList shown() const { return m_shown; }
-    static QStringList all();                                  // шрифты компьютера, по алфавиту
-
-protected:
-    void paintEvent(QPaintEvent *e) override;
-    void mousePressEvent(QMouseEvent *e) override;
-    void mouseMoveEvent(QMouseEvent *e) override;
-    void wheelEvent(QWheelEvent *e) override;
-    bool eventFilter(QObject *o, QEvent *e) override;
-
-private:
-    void filter();
-    void step(int by);
-    void take(int row);
-    QRect list() const;
-    int rowAt(const QPoint &p) const;
-    const QStringList m_recent;
-    const QString m_now;
-    std::function<void(const QString &)> m_pick;
-    QStringList m_shown;                                       // пустая строка — черта после недавних
-    TextField *m_find;
-    int m_scroll = 0, m_hot = -1;
 };

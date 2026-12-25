@@ -277,6 +277,7 @@ MainWindow::~MainWindow() {
     clearBuffer();
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
+    m_shots.reset();                          // читает файлы через просмотр
     delete m_player;                          // раньше просмотра и движка
 }
 
@@ -1121,6 +1122,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     };
     m_fit->failed = [this](const QString &name) { m_messages->show(core::MessageKind::Error, tx("loud.failed").arg(name)); };
     connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->whole(), m_workspace->session().id()); });
+    makeFonts();
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };

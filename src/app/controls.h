@@ -121,6 +121,7 @@ public:
     QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
     std::function<QList<MenuItem>()> more;     // пункты после списка
     std::function<void()> onOpen;              // открывает своё окошко вместо меню
+    std::function<void(int)> onStep;           // стрелки, если список не свой
     std::function<void(int)> onChange;
 
 protected:

@@ -2,9 +2,9 @@
 #include "animpopup.h"
 #include "captiondrag.h"
 #include "colorpopup.h"
+#include "fontshop.h"
 #include "personwindow.h"
 #include "settings.h"
-#include <QFontDatabase>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
@@ -57,97 +57,6 @@ void StyleTile::paintEvent(QPaintEvent *) {
         for (const QPointF d : {QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)}) theme::text(p, r.translated(d), Qt::AlignCenter, s, f, colorOf(m_style.outline.color));
     theme::text(p, r, Qt::AlignCenter, s, f, colorOf(m_style.color));
     if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kWhite));
-}
-
-// ---------------------------------------------------------------- шрифты
-
-namespace { constexpr int kFontRow = 30, kFontWide = 260, kFontRows = 10; }
-
-QStringList FontPopup::all() {
-    QStringList r;
-    for (const QString &f : QFontDatabase::families()) if (!f.startsWith(u'@') && QFontDatabase::isScalable(f) && !QFontDatabase::isPrivateFamily(f)) r << f;
-    return r;
-}
-
-FontPopup::FontPopup(QWidget *parent, const QStringList &recent, const QString &now, std::function<void(const QString &)> pick) : Popup(parent), m_recent(recent), m_now(now), m_pick(std::move(pick)) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setBodySize({kFontWide, 8 + 28 + 8 + kFontRows * kFontRow + 6});
-    m_find = new TextField(tx("font.find"), this);
-    m_find->setPlaceholderText(tx("font.find"));
-    m_find->setGeometry(body().left() + 8, body().top() + 8, kFontWide - 16, 28);
-    m_find->installEventFilter(this);
-    connect(m_find, &QLineEdit::textChanged, this, [this] { filter(); });
-    filter();
-}
-void FontPopup::filter() {
-    static const QStringList fonts = all();
-    const QString t = m_find->text().trimmed();
-    m_shown.clear();
-    if (t.isEmpty()) { for (const QString &f : m_recent) if (fonts.contains(f)) m_shown << f; if (!m_shown.isEmpty()) m_shown << QString(); }
-    for (const QString &f : fonts) if (t.isEmpty() || f.contains(t, Qt::CaseInsensitive)) m_shown << f;
-    m_scroll = 0;
-    m_hot = t.isEmpty() ? -1 : m_shown.isEmpty() ? -1 : 0;
-    update();
-}
-QRect FontPopup::list() const { return {body().left(), body().top() + 44, body().width(), kFontRows * kFontRow}; }
-int FontPopup::rowAt(const QPoint &p) const { const int r = list().contains(p) ? (p.y() - list().top() + m_scroll) / kFontRow : -1; return r < m_shown.size() && (r < 0 || !m_shown[r].isEmpty()) ? r : -1; }
-void FontPopup::openAt(QWidget *b) {
-    const QRect area = b->screen()->availableGeometry();
-    const QPoint low = b->mapToGlobal(QPoint(0, b->height() + 4)), high = b->mapToGlobal(QPoint(0, -4));
-    const int w = body().width(), h = body().height();
-    placeBody({qBound(area.left(), low.x(), area.right() + 1 - w), low.y() + h <= area.bottom() + 1 ? low.y() : std::max(area.top(), high.y() - h)});
-    show();
-    m_find->setFocus();
-}
-void FontPopup::step(int by) {
-    int to = m_hot;
-    do to += by; while (to >= 0 && to < m_shown.size() && m_shown[to].isEmpty());
-    if (to < 0 || to >= m_shown.size()) return;
-    m_hot = to;
-    m_scroll = qBound(qMax(0, (to + 1) * kFontRow - list().height()), m_scroll, to * kFontRow);
-    update();
-}
-void FontPopup::take(int row) { if (row < 0 || row >= m_shown.size() || m_shown[row].isEmpty()) return; const QString f = m_shown[row]; const auto run = std::exchange(m_pick, {}); close(); if (run) run(f); }
-bool FontPopup::eventFilter(QObject *o, QEvent *e) {
-    if (e->type() == QEvent::KeyPress) switch (static_cast<QKeyEvent *>(e)->key()) {
-    case Qt::Key_Down: step(1); return true;
-    case Qt::Key_Up: step(-1); return true;
-    case Qt::Key_Return: case Qt::Key_Enter: take(m_hot); return true;
-    case Qt::Key_Escape: close(); return true;
-    default: break;
-    }
-    return Popup::eventFilter(o, e);
-}
-void FontPopup::mousePressEvent(QMouseEvent *e) { if (!body().contains(e->position().toPoint())) return Popup::mousePressEvent(e); if (e->button() == Qt::LeftButton) take(rowAt(e->position().toPoint())); }
-void FontPopup::mouseMoveEvent(QMouseEvent *e) { if (const int r = rowAt(e->position().toPoint()); r != m_hot && r >= 0) { m_hot = r; update(); } }
-void FontPopup::wheelEvent(QWheelEvent *e) { m_scroll = qBound(0, m_scroll - e->angleDelta().y() * kFontRow * 3 / 120, qMax(0, int(m_shown.size()) * kFontRow - list().height())); m_hot = rowAt(e->position().toPoint()); update(); e->accept(); }
-void FontPopup::paintEvent(QPaintEvent *e) {
-    Popup::paintEvent(e);
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QRect l = list();
-    if (m_shown.isEmpty()) return theme::text(p, l.adjusted(14, 8, -14, 0), Qt::AlignLeft | Qt::AlignTop, tx("font.none"), inter(), QColor(kGray));
-    p.setClipRect(l);
-    for (int i = m_scroll / kFontRow; i < m_shown.size(); ++i) {
-        const QRectF b(l.left() + 6, l.top() + i * kFontRow - m_scroll, l.width() - 12, kFontRow);
-        if (b.top() >= l.bottom()) break;
-        if (m_shown[i].isEmpty()) { p.fillRect(QRectF(b.left() + 6, b.center().y(), b.width() - 12, 1), QColor(kLine)); continue; }
-        if (i == m_hot) round(p, b, 4, QColor(kBlue));
-        // Знаковые шрифты своё имя не напишут — его рисует обычный
-        QFont f(m_shown[i]);
-        f.setPixelSize(16);
-        if (!QFontDatabase::writingSystems(m_shown[i]).contains(QFontDatabase::Latin)) f = inter();
-        p.setFont(f);
-        p.setPen(QColor(kText));
-        const QRectF at = b.adjusted(10, 0, -26, 0);
-        p.drawText(at, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, QFontMetricsF(f).elidedText(m_shown[i], Qt::ElideRight, at.width()));
-        if (m_shown[i] == m_now) theme::text(p, b.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("✓"), inter(), QColor(kText));
-    }
-    if (const int all = int(m_shown.size()) * kFontRow; all > l.height()) {
-        p.setClipping(false);
-        const qreal h = qMax(24., double(l.height()) * l.height() / all);
-        round(p, QRectF(l.right() - 5, l.top() + (l.height() - h) * m_scroll / (all - l.height()), 4, h), 2, QColor(kOff));
-    }
 }
 
 // ---------------------------------------------------------------- «Все стили»
@@ -300,19 +209,88 @@ void LookTab::whose(QBoxLayout *v) {
     }
 }
 
+core::Project LookTab::withFont(const QString &name) const {
+    core::Project p = m_project;
+    core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { s.face = name.toStdString(); });
+    return p;
+}
+bool LookTab::setFont(const QString &name, bool recent) {
+    if (refuse && refuse()) return false;
+    // Тот же шрифт у всех — шага отмены нет
+    bool other = name.toStdString() != style().face;
+    if (m_level == core::Level::Cue) for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) other = other || core::styleOf(m_project, *c).face != name.toStdString();
+    if (other) set("step.look.font", [&](core::CueStyle &s) { s.face = name.toStdString(); });
+    if (recent && fonts) fonts->used(name);
+    return true;
+}
+QList<MenuItem> LookTab::fontMenu() {
+    QList<MenuItem> l;
+    if (!fonts) return l;
+    const QString now = QString::fromStdString(style().face);
+    for (const QString &f : fonts->recent()) {
+        MenuItem m;
+        m.text = f;
+        m.checked = f.compare(now, Qt::CaseInsensitive) == 0;
+        m.words = [f](QPainter &p, const QRectF &r, const QColor &c) {
+            // Знаковые шрифты своё имя не напишут — его рисует обычный
+            const auto all = letters::systemFonts();
+            const auto face = all ? all->face({f.toStdString()}) : nullptr;
+            const std::u32string s = f.toStdU32String();
+            if (!face || !std::all_of(s.begin(), s.end(), [&](char32_t x) { return x == U' ' || face->has(x); })) return theme::text(p, r, Qt::AlignLeft | Qt::AlignVCenter, f, inter(), c, true);
+            const FontPicture pic = fontPicture(*all, f, f, 17, r.width());
+            const QRectF ink = pic.path.boundingRect();
+            p.save();
+            p.setRenderHint(QPainter::Antialiasing);
+            p.translate(r.left(), std::round(r.center().y() - ink.center().y()));
+            p.fillPath(pic.path, c);
+            p.restore();
+        };
+        m.over = [this, f] { if (onLive) onLive(withFont(f)); };
+        m.run = [this, f] { setFont(f); };
+        l << m;
+    }
+    if (l.isEmpty()) return l;
+    MenuItem head, all;
+    head.text = tx("font.recent");
+    head.enabled = false;
+    head.words = [](QPainter &p, const QRectF &r, const QColor &) { theme::text(p, r.adjusted(-20, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, tx("font.recent"), inter(12), QColor(kGray)); };
+    head.over = [this] { if (onLive) onLive(m_project); };
+    all.text = tx("font.window");
+    all.over = head.over;
+    all.run = [this] { if (onFonts) onFonts(); };
+    l.prepend(head);
+    return l << MenuItem::separator() << all;
+}
+
 void LookTab::pickFont(ComboBox *font) {
-    const auto pick = [this](const QString &f) {
-        QJsonArray n{f};
-        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) if (x.toString() != f && n.size() < 5) n << x;
-        m_settings.set(QStringLiteral("fontsRecent"), n);
-        set("step.look.font", [&](core::CueStyle &s) { s.face = f.toStdString(); });
+    font->setToolTip(tx("look.font.tip"));
+    font->onOpen = [this, font] {
+        if (!fonts || (refuse && refuse())) return;
+        const QList<MenuItem> l = fontMenu();
+        if (l.isEmpty()) { if (onFonts) onFonts(); return; }
+        if (onFontMenu) onFontMenu();
+        auto *m = new Menu(font);
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        m->set(l);
+        m->setChecks(true);
+        m->setMinWidth(qMax(font->width(), 260));
+        // Ушли без выбора — на видео прежний; выбранное запишется следом
+        connect(m, &Popup::closed, this, [this] { if (onLive) onLive(m_project); });
+        m->popupAt(font->mapToGlobal(QPoint(0, font->height() + 4)), font->mapToGlobal(QPoint(0, -4)).y());
     };
-    font->onOpen = [this, font, pick] {
-        QStringList recent;
-        for (const QJsonValue &x : m_settings.value(QStringLiteral("fontsRecent")).toArray()) recent << x.toString();
-        (new FontPopup(font->window(), recent, QString::fromStdString(style().face), pick))->openAt(font);
+    // Стрелки листают шрифты прямо в поле; в недавние такой не попадает
+    font->onStep = [this](int by) {
+        if (!fonts) return;
+        const QStringList all = fonts->names();
+        if (all.isEmpty()) return;
+        const QString now = QString::fromStdString(style().face);
+        qsizetype i = 0;
+        while (i < all.size() && core::fontBefore(all[i].toStdString(), now.toStdString())) ++i;
+        const bool on = i < all.size() && core::sameFont(all[i].toStdString(), now.toStdString());
+        i = by > 0 ? (on ? i + 1 : i) : i - 1;
+        if (i >= 0 && i < all.size()) setFont(all[i], false);
     };
-    m_fill.push_back([this, font] { font->setShown(QString::fromStdString(style().face), 0, false); });
+    m_fill.push_back([this, font] { const QString f = QString::fromStdString(style().face); font->setShown(!fonts || fonts->here(f) ? f : tx("font.missing").arg(f), 0, false); });
 }
 
 void LookTab::settle() {

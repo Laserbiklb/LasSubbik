@@ -37,6 +37,8 @@
 #include <QBasicTimer>
 #include <QElapsedTimer>
 #include <array>
+#include "still.h"
+#include "fontwindow.h"
 
 enum class Panel { Left, Right, Preview, Timeline };
 enum class Forming { None, Corners, Mesh };         // тянут углы надписи или её сетку
@@ -97,6 +99,8 @@ public:
     std::function<void(const QString &)> openUrl;
     Tasks &tasks() { return *m_tasks; }
     Library &library() { return *m_library; }
+    FontShop &fonts() { return *m_fonts; }
+    FontWindow *fontWindow() const { return m_fontWindow; }
     LightCopies &lights() { return *m_lights; }
     PluginCatalog &plugins() { return *m_plugins; }
     VoiceOver &voice() { return *m_voice; }
@@ -271,6 +275,8 @@ private:
     QPointer<SubsInWindow> m_subsIn;
     LookTab *m_look = nullptr;                // правая панель «Субтитров»
     void makeLook();
+    void makeFonts();
+    void openFonts(LookTab *tab);             // окно «Шрифты» для этой панели
     bool m_cuesLive = false;                  // на видео — ещё не записанный текст
     // Субтитры внутри добавленных видео: спросить, достать, вставить от начала клипа
     void offerInside(const std::vector<subsin::Source> &videos, const core::Added &a);
@@ -460,6 +466,10 @@ private:
     StartScreen *m_start = nullptr;
     QPointer<HistoryWindow> m_history;
     QPointer<PersonWindow> m_people;
+    FontShop *m_fonts = nullptr;
+    QPointer<FontWindow> m_fontWindow;
+    std::unique_ptr<player::Still> m_shots;                    // кадры для карточки шрифта
+    std::uint64_t m_shotsOf = 0;
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<TransferWindow> m_transfer;
     bool m_editing = true, m_quit = false;

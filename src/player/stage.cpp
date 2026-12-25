@@ -556,6 +556,10 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_drawn.clear();
         if (m_seen) m_drawn.emplace_back();                // холст устарел
     }
+    if (const int f = m_captions->fonts().version(); f != m_fontsSeen) {
+        if (m_fontsSeen >= 0) { m_drawn.clear(); m_drawn.emplace_back(); m_cues.clear(); }
+        m_fontsSeen = f;
+    }
     m_seen = version;
     const core::Grid grid(p);
     // В самом конце виден последний кадр, а не пустота
