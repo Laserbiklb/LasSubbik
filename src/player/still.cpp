@@ -23,6 +23,7 @@ void Still::run(std::stop_token stop) {
     std::unique_ptr<engine::Captions> captions;
     std::optional<std::uint64_t> version;
     std::int64_t time = -1;
+    std::pair<bool, bool> over;
     while (!stop.stop_requested()) {
         std::pair<Shot, Done> now;
         {
@@ -61,11 +62,13 @@ void Still::run(std::stop_token stop) {
         ComPtr<ID3D11Texture2D> texture, copy;
         ComPtr<ID3D11RenderTargetView> target;
         if (FAILED(device->CreateTexture2D(&d, nullptr, &texture)) || FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, &target)) || FAILED(device->CreateTexture2D(&back, nullptr, &copy))) { fail(); continue; }
-        if (version != s.version || time != s.time) {
+        if (version != s.version || time != s.time || over != std::pair(s.captions, s.mark)) {
             if (version != s.version) stage->setProject(s.project);
             stage->show(s.time);
+            stage->setOver({s.captions, s.mark});
             version = s.version;
             time = s.time;
+            over = {s.captions, s.mark};
         }
         const float black[4]{0, 0, 0, 1};
         bool newer = false;

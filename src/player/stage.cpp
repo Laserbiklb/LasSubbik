@@ -530,6 +530,19 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
     for (const letters::Shown &x : m_demoNow ? demo : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
 }
 
+void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
+    if (!m_mark.seen() || !m_captions) return;
+    const auto shown = letters::markAt(p, m_mark, time, m_end, m_captions->fonts());
+    Microsoft::WRL::ComPtr<ID3D11Resource> r;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+    target->GetResource(&r);
+    if (!shown || FAILED(r.As(&t))) return;
+    D3D11_TEXTURE2D_DESC d;
+    t->GetDesc(&d);
+    const auto s = p.settings();
+    m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves);
+}
+
 void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &rect, double at) {
     std::lock_guard painting(m_painting);
     drop();
@@ -560,7 +573,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     bool moving;
     double rate;
     Quality quality;
-    { std::lock_guard g(m_lock); m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
+    Over over;
+    { std::lock_guard g(m_lock); over = m_over; m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
     const bool running = bool(now);
     m_running = running;
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
@@ -568,6 +582,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (edited) {
         m_layersAt = -1;
         m_end = core::projectEnd(p);
+        m_mark = core::markOf(p);
         std::erase_if(m_open, [&](auto &x) { if (p.get<core::Clip>(x.first)) return false; close(x.second); return true; });
         m_drawn.clear();
         if (m_seen) m_drawn.emplace_back();                // холст устарел
@@ -591,7 +606,9 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (count) m_composer->begin();
     if (!stored) compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
-    if (!m_plain) { captions(p, grid.time(frame)); if (m_captions) m_captions->hurry(running || moving || m_demoNow); write(target, rect); }
+    if (m_captions) m_captions->hurry(running || moving || m_demoNow);
+    if (over.captions) { captions(p, grid.time(frame)); write(target, rect); }
+    if (over.mark) writeMark(p, grid.time(frame), target, rect);
     if (count) m_composer->end();
     if (running && !stored && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
         m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());

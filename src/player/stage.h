@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "caption.h"
 #include "ink.h"
+#include "markplace.h"
 #include "compose.h"
 #include "stack.h"
 #include "compound.h"
@@ -43,6 +44,9 @@ public:
     using Bad = std::function<void(const core::Id &media, bool missing)>;
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
+    // Что ложится поверх холста: надписи и водяной знак. У сборщика в стороне сначала — ничего
+    struct Over { bool captions = true, mark = true; bool operator==(const Over &) const = default; };
+    void setOver(Over o) { { std::lock_guard g(m_lock); m_over = o; } ready(); }
     void refresh() { ready(); }                            // нарисовать заново: сменились шрифты
 
     // Лёгкие копии: путь файла → путь копии. Работают и на ходу, и на паузе, но на паузе следом встаёт кадр оригинала.
@@ -148,6 +152,7 @@ private:
     Stats m_stats;
     Quality m_quality = Quality::Auto;
     std::shared_ptr<const Demo> m_demo;
+    Over m_over{!m_plain, !m_plain};
     std::shared_ptr<const Lights> m_lights = std::make_shared<const Lights>();
 
     std::mutex m_painting;                                 // рисование и закрытие всех файлов — по очереди; окно его не берёт
@@ -165,9 +170,11 @@ private:
     // Надписи ролика ложатся поверх холста прямо на экран, в его точках; внутри составного — на его холст
     void captions(const core::Project &p, std::int64_t time);   // какие видны сейчас
     void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame);
+    void writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame);
     std::vector<std::shared_ptr<const core::Cue>> m_cues, m_cuesDrawn;
     std::vector<letters::Shown> m_shown;
     letters::CueTimes m_times;
+    core::WaterMark m_mark;                                // водяной знак — поверх всего, внутри составных его нет
     std::uint64_t m_cuesOf = 0;
     int m_fontsSeen = -1;                                  // какими шрифтами нарисовано
     std::int64_t m_cuesAt = -1, m_cuesDrawnAt = -1;        // время, на которое посчитаны надписи и с которым лежат на холсте

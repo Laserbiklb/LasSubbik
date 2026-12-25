@@ -24,6 +24,7 @@ public:
         std::int64_t time = 0;
         int width = 0, height = 0;                         // место в точках; кадр ложится в него целиком
         std::optional<std::pair<core::RichText, core::CueStyle>> caption;
+        bool captions = false, mark = false;               // свои надписи ролика и водяной знак: обложка
     };
     using Done = std::function<void(int width, int height, std::vector<std::uint32_t> bgra)>;      // пусто — не вышло; зовётся из своего потока
     Still(Indexes &indexes, std::function<std::optional<LUID>()> card) : m_indexes(indexes), m_card(std::move(card)) {}

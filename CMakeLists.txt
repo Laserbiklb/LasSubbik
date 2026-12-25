@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -144,7 +144,7 @@ if(MSVC)
     target_compile_options(las_harfbuzz PRIVATE /bigobj /utf-8 /W0)
     target_compile_options(las_freetype PRIVATE /W0)
 endif()
-add_library(las_text STATIC src/text/unicode.cpp src/text/face.cpp src/text/lay.cpp src/text/stack.cpp src/text/captionform.cpp src/text/captiondrag.cpp)
+add_library(las_text STATIC src/text/unicode.cpp src/text/face.cpp src/text/lay.cpp src/text/stack.cpp src/text/markplace.cpp src/text/captionform.cpp src/text/captiondrag.cpp)
 if(WIN32)
     target_sources(las_text PRIVATE src/text/winfonts.cpp)
     target_link_libraries(las_text PRIVATE dwrite)
@@ -189,6 +189,11 @@ target_link_libraries(drawing_tests PRIVATE las_core las_sqlite)
 las_options(drawing_tests)
 add_test(NAME drawing COMMAND drawing_tests)
 
+add_executable(decor_tests tests/decor_tests.cpp)
+target_link_libraries(decor_tests PRIVATE las_text)
+target_compile_definitions(decor_tests PRIVATE LAS_FONTS="${CMAKE_SOURCE_DIR}/res/fonts")
+las_options(decor_tests)
+add_test(NAME decor COMMAND decor_tests)
 add_executable(keyrules_tests tests/keyrules_tests.cpp)
 target_link_libraries(keyrules_tests PRIVATE las_core)
 las_options(keyrules_tests)

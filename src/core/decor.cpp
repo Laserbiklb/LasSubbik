@@ -1,0 +1,120 @@
+#include "decor.h"
+#include "sequence.h"
+#include <algorithm>
+#include <cmath>
+
+namespace core {
+
+bool WaterMark::seen() const { return on && text.find_first_not_of(" \t\r\n") != std::string::npos; }
+
+CueStyle markStyle() {
+    CueStyle s;
+    s.size = 34;
+    s.bold = false;
+    s.outline.width = 2;
+    s.shadow = false;
+    s.opacity = 55;
+    s.offset = 30;
+    return s;
+}
+
+WaterMark markOf(const Project &p) {
+    WaterMark m;
+    const Json &j = p.settings()->mark;
+    m.style = markStyle();
+    if (!j.isObject()) return m;
+    m.on = j["on"].toBool();
+    m.text = j["text"].toString();
+    if (j["style"].isObject()) m.style = styleFrom(j["style"]);
+    m.corners = j["corners"].toBool();
+    m.seconds = int(std::clamp<std::int64_t>(j["seconds"].toInt(10), 1, 3600));
+    return m;
+}
+
+void setMark(Project &p, const WaterMark &m) {
+    if (markOf(p) == m) return;
+    Json j{Json::Object()};
+    j.set("on", m.on);
+    j.set("text", m.text);
+    j.set("style", toJson(m.style));
+    j.set("corners", m.corners);
+    j.set("seconds", m.seconds);
+    ProjectSettings s = *p.settings();
+    s.mark = std::move(j);
+    p.put(std::move(s));
+}
+
+void turnMark(Project &p, bool on) {
+    WaterMark m = markOf(p);
+    if (on && !m.on && m.style.side == 0 && m.style.offset == 30) {
+        const auto s = p.settings();
+        m.style.side = std::max(0., std::floor(s->width * 1080. / std::min(s->width, s->height) / 2 - 240));
+    }
+    m.on = on;
+    setMark(p, m);
+}
+
+Project markStage(const Project &p, const WaterMark &m) {
+    Project r;
+    ProjectSettings s = *p.settings();
+    s.mark = {};
+    s.subs = {};
+    r.put(std::move(s));
+    Track t;
+    t.id = {kMark.a, 2};
+    t.type = int(TrackType::Subs);
+    r.put(t);
+    Cue c;
+    c.id = kMark;
+    c.track = t.id;
+    c.end = std::max<std::int64_t>(projectEnd(p), kFlicks);
+    c.text = m.text;
+    c.style = toJson(m.style);
+    r.put(std::move(c));
+    return r;
+}
+WaterMark markFrom(const Project &stage, WaterMark m) {
+    if (const auto c = stage.get<Cue>(kMark)) m.style = styleOf(stage, *c);
+    return m;
+}
+
+MarkSlot markSlot(const WaterMark &m, std::int64_t time, std::int64_t end) {
+    const auto ms = [](std::int64_t t) { return double(t) * 1000 / double(kFlicks); };
+    time = std::max<std::int64_t>(0, time);
+    if (!m.corners) return {-1, ms(time), ms(std::max(end, kFlicks / 25))};
+    const std::int64_t one = std::int64_t(m.seconds) * kFlicks, n = time / one;
+    const std::int64_t last = end > n * one ? std::min(one, end - n * one) : one;       // ролик кончился раньше смены
+    return {int(n % 4), ms(time - n * one), ms(last)};
+}
+
+Cover coverOf(const Project &p) {
+    const Json &j = p.settings()->cover;
+    if (!j.isObject()) return {};
+    return {j["on"].toBool(), Id::parse(j["media"].toString()), j["own"].toBool()};
+}
+void setCover(Project &p, const Cover &c) {
+    if (coverOf(p) == c) return;
+    Json j{Json::Object()};
+    j.set("on", c.on);
+    if (c.media) j.set("media", c.media.text());
+    j.set("own", c.own);
+    ProjectSettings s = *p.settings();
+    s.cover = std::move(j);
+    p.put(std::move(s));
+}
+void putCover(Project &p, const Media &file, bool own) {
+    const Id was = coverOf(p).media;
+    Media m = file;
+    m.id = {};
+    m.type = int(MediaType::Image);
+    p.each<Media>([&](const Media &x) { if (x.type == m.type && x.path == m.path && x.size == m.size && x.print == m.print) m.id = x.id; });
+    if (!m.id) { m.id = Id::make(); p.put(m); }
+    setCover(p, {true, m.id, own});
+    if (!was || was == m.id) return;
+    bool used = false;
+    p.each<Clip>([&](const Clip &c) { used = used || c.media == was; });
+    if (p.whole) used = true;                      // внутри составных он тоже может лежать
+    if (!used) p.erase<Media>(was);
+}
+
+}  // namespace core
