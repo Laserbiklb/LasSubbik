@@ -3,6 +3,7 @@
 #include "cueplace.h"
 #include "dialog.h"
 #include "mainwindow.h"
+#include "subs.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
@@ -261,6 +262,57 @@ void MainWindow::loadSubs(const QStringList &files, std::function<core::Added()>
         if (with) m_subsQuestion->onCancel = [put] { put(false, false); };        // видео добавляется и без субтитров
         m_subsQuestion->ask();
     });
+}
+
+void MainWindow::offerInside(const std::vector<subsin::Source> &videos, const core::Added &a) {
+    const auto tracks = subsin::tracks(videos);
+    const int pictures = subsin::pictures(videos);
+    if (tracks.empty()) { if (pictures) m_messages->show(core::MessageKind::Info, tx("subs.in.only.pictures"), tx("subs.in.only.pictures.text")); return; }
+    if (m_subsIn) m_subsIn->close();
+    QStringList names;
+    for (const auto &t : tracks) names << t.name;
+    m_subsIn = new SubsInWindow(this, names, pictures, [this, tracks, a](int i) {
+        const auto &t = tracks[std::size_t(i)];
+        for (const core::Id &c : a.clips) {
+            const auto clip = a.project.get<core::Clip>(c);
+            const auto m = clip ? a.project.get<core::Media>(clip->media) : nullptr;
+            if (m && m->path == core::toUtf8(core::fs::path(t.path.toStdWString()))) return takeInside(t, c, clip->start);
+        }
+    });
+    m_subsIn->ask();
+}
+
+void MainWindow::takeInside(const subsin::Track &t, const core::Id &clip, std::int64_t at) {
+    struct Out { media::Fail fail = media::Fail::None; core::CueFile file; };
+    auto out = std::make_shared<Out>();
+    TaskSpec s;
+    s.kind = "subs.in";
+    s.text = {tx("subs.in.task"), tx("subs.in.note"), tx("subs.in.stop"), tx("subs.in.stop.text"), tx("subs.in.busy"), tx("subs.in.busy.text"), {}};
+    s.work = [t, out](TaskControl &c) {
+        media::RawTrack raw;
+        out->fail = media::readSubs(t.path.toStdWString(), t.stream, raw, c.stop(), [&c](double p) { c.part(p); });
+        if (out->fail == media::Fail::None) out->file = core::readTrack(raw.cues, raw.kind, raw.header);
+    };
+    s.done = [this, out, clip, at, name = nameOf(t.path), id = m_workspace->session().id()](bool stopped) {
+        if (stopped || m_workspace->session().id() != id) return;
+        if (out->fail != media::Fail::None) { m_messages->show(core::MessageKind::Error, tx("subs.in.failed"), name); return; }
+        if (out->file.state != core::CueFile::Good) { m_messages->show(core::MessageKind::Info, tx("subs.in.empty"), name); return; }
+        const int count = int(out->file.cues.size());
+        const auto put = [this, out, clip, at, count](bool replace) {
+            m_voice->later([this, out, clip, at, count, replace] {
+                const core::Project &p = m_workspace->project();
+                const auto now = p.get<core::Clip>(clip);          // пока доставали, клип могли передвинуть
+                const core::LaidCues r = core::loadCues(p, {{out->file.cues, now ? now->start : at}}, replace);
+                m_workspace->edit(r.project, tx("step.subs.in").arg(count));
+                m_hint->flash(r.tracks > 1 ? tx("subs.loaded.tracks").arg(r.cues).arg(r.tracks) : tx("subs.loaded").arg(r.cues), 5000);
+            });
+        };
+        if (!core::hasCues(m_workspace->project())) return put(false);
+        m_subsQuestion = new Question(this, tx("subs.in.count").arg(count), tx("subs.ask.text"),
+                                      {{tx("cancel"), {}}, {tx("subs.ask.over"), [put](bool) { put(false); }}, {tx("subs.ask.replace"), [put](bool) { put(true); }}});
+        m_subsQuestion->ask();
+    };
+    m_tasks->start(std::move(s));
 }
 
 void MainWindow::saveSubs() {

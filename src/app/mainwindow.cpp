@@ -1623,13 +1623,16 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
         if (!subs.isEmpty()) loadSubs(subs, good.empty() ? std::function<core::Added()>() : added);
         else if (!good.empty()) {
             const bool first = m_player->empty();
-            m_voice->later([this, added, first] {
+            std::vector<subsin::Source> inside;
+            for (const auto &p : *got) if (p.fail == media::Fail::None && !p.subs.empty()) inside.push_back({p.path, p.subs});
+            m_voice->later([this, added, first, inside] {
                 const core::Added a = added();
                 m_workspace->edit(a.project, tx("step.add"));
                 core::Picked pictures;                     // картинка после импорта выделена
                 for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
                 if (!pictures.empty()) m_timeline->setPicked(pictures);
                 if (first) setTab(Tab::Subs);
+                if (!inside.empty()) offerInside(inside, a);
             });
         }
         if (bad.empty()) return;

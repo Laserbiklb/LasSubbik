@@ -192,6 +192,7 @@ Probed probe(const QString &path) {
         r.file.width = i.showWidth;
         r.file.height = i.showHeight;
         r.file.sound = !i.still && !i.audio.empty();
+        if (!i.still) r.subs = i.subs;
         if (!i.still && m.duration <= 0) {         // длина в файле не записана: считаем кадры
             core::FrameIndex x;
             f = media::indexFile(p, x);

@@ -231,6 +231,12 @@ void Reader::Impl::describe() {
     for (unsigned i = 0; i < format->nb_streams; ++i) {
         const AVStream *s = format->streams[i];
         const AVCodecParameters *p = s->codecpar;
+        if (p->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            const AVCodecID c = p->codec_id;
+            const bool text = c == AV_CODEC_ID_SUBRIP || c == AV_CODEC_ID_SRT || c == AV_CODEC_ID_TEXT || c == AV_CODEC_ID_MOV_TEXT || c == AV_CODEC_ID_WEBVTT || c == AV_CODEC_ID_ASS;
+            if (text || c == AV_CODEC_ID_HDMV_PGS_SUBTITLE || c == AV_CODEC_ID_DVD_SUBTITLE || c == AV_CODEC_ID_DVB_SUBTITLE || c == AV_CODEC_ID_XSUB)
+                info.subs.push_back({int(i), text, c == AV_CODEC_ID_ASS, tag(s->metadata, "language"), tag(s->metadata, "title")});
+        }
         if (p->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         AudioTrack a;
         a.stream = int(i);

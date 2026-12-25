@@ -21,6 +21,10 @@ struct CueFile {
 std::optional<std::string> textOf(std::string_view bytes);     // в UTF-8; пусто — не текст
 CueFormat formatOf(std::string_view utf8);
 CueFile readCues(std::string_view bytes);
+// Дорожка субтитров внутри видео: одна запись — одна реплика. Время — мс от начала картинки, length ≤ 0 — длина не записана
+struct RawCue { std::int64_t start = 0, length = 0; std::string bytes; };
+enum class RawKind { Srt, Vtt, Mov, Ass };         // Mov — текст .mp4 и .mov
+CueFile readTrack(const std::vector<RawCue> &raw, RawKind kind, std::string_view header = {});    // header — начало .ass со стилями
 
 // Место в проекте: время на кадрах, дорожка снизу вверх с нуля
 struct LaidCue { std::int64_t start = 0, end = 0; int lane = 0; std::size_t cue = 0; };

@@ -40,6 +40,12 @@ struct AudioTrack {
     std::int64_t duration = 0;
 };
 
+struct SubTrack {
+    int stream = -1;
+    bool text = false, ass = false;    // text — ложь: субтитры картинками (PGS, VobSub)
+    std::string language, title;
+};
+
 struct Info {
     bool video = false, still = false; // still — картинка
     std::string container, codec;
@@ -53,6 +59,7 @@ struct Info {
     std::int64_t duration = 0;         // флики, примерно: точное — у указателя
     Color color;
     std::vector<AudioTrack> audio;
+    std::vector<SubTrack> subs;        // текстом и картинками; незнакомых нет
     std::string comment;               // примечание в файле: по нему узнаются свои лёгкие копии
 };
 

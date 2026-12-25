@@ -187,6 +187,29 @@ static void timing() {
     CHECK(retime(p, c, sec(4) + 12345, sec(5)) == Retimed::Done && get(c).start == sec(4));       // на кадр
 }
 
+// Дорожка внутри видео: записи с готовым временем
+static void inside() {
+    const auto mov = [](S s) { return S{char(s.size() >> 8), char(s.size() & 255)} + s; };
+    // Нет длины — до следующей, но 300 мс … 7 с, последняя — 3 с; пустые пропущены; порядок по времени
+    CueFile f = readTrack({{20000, 0, "третья"}, {1000, 0, "<i>первая</i>\n\nстрока"}, {1100, 0, "вторая"}, {5000, 100, " \n"}, {40000, 0, "x"}}, RawKind::Srt);
+    CHECK(f.state == CueFile::Good && f.cues.size() == 4 && f.cues[0].text.text == "первая\nстрока" && f.cues[0].text.at(0).italic && !f.cues[0].text.at(14).italic);
+    CHECK(f.cues[0].end == 1300 && f.cues[1].end == 8100 && f.cues[2].end == 27000 && f.cues[3].end == 43000);
+    // Началась раньше картинки — сдвинута вся
+    f = readTrack({{-500, 400, "а"}, {1000, 400, "б"}}, RawKind::Vtt);
+    CHECK(f.cues.size() == 2 && f.cues[0].start == 0 && f.cues[0].end == 400 && f.cues[1].start == 1500);
+    // .mp4: длина впереди, оформление после текста отброшено; UTF-16 — только у своей записи
+    f = readTrack({{0, 500, mov("раз") + S("\0\0\0\x0Cstyl\0\0\0\0", 12)}, {600, 500, mov(S("\xFE\xFF\x04\x14\x04\x30", 6))}, {1200, 500, mov("")}, {1300, 1, "x"}}, RawKind::Mov);
+    CHECK(f.cues.size() == 2 && f.cues[0].text.text == "раз" && f.cues[1].text.text == "Да");
+    // Старая кодировка — одна на дорожку
+    f = readTrack({{0, 500, "\xCF\xF0\xE8\xE2\xE5\xF2"}, {600, 500, "ok"}}, RawKind::Srt);
+    CHECK(f.cues.size() == 2 && f.cues[0].text.text == "Привет");
+    // .ass: стиль из начала файла, слой, порядок записи, точные миллисекунды, запятые в тексте
+    const S head = "[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Bold, Italic\nStyle: Default,Arial,20,0,0\nStyle: Sign,Arial,20,-1,0\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    f = readTrack({{1001, 1233, "1,0,Default,,0,0,0,,Да, {\\i1}конечно{\\i0}\\Nвот"}, {1001, 500, "0,0,Sign,,0,0,0,,вывеска"}, {0, 500, "2,3,Default,,0,0,0,,слой"}, {0, 500, "битая"}}, RawKind::Ass, head);
+    CHECK(f.format == CueFormat::Ass && f.cues.size() == 3 && f.cues[0].text.text == "вывеска" && f.cues[0].text.at(0).bold && f.cues[1].text.text == "Да, конечно\nвот" && f.cues[1].start == 1001 && f.cues[1].end == 2234 && f.cues[2].layer == 3);
+    CHECK(readTrack({}, RawKind::Ass).state == CueFile::Empty && readTrack({{0, 1, "\0\0"}}, RawKind::Srt).state == CueFile::Empty);
+}
+
 static void hard() {
     // Мусор не роняет; 20 000 реплик — быстро
     std::mt19937 r(9);
@@ -206,7 +229,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); hard();
+    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); inside(); hard();
     std::printf("Файлы субтитров: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

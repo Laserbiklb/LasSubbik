@@ -3,6 +3,7 @@
 #include "engine.h"
 #include "files.h"
 #include "reader.h"
+#include "subs.h"
 extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/pixdesc.h>
@@ -12,6 +13,7 @@ extern "C" {
 #include <thread>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <random>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -208,6 +210,35 @@ static void looks() {
         const Frame f = a.read(0);
         CHECKF(a.info().alpha && light(f, .25, .5, 3) > 250 && light(f, .75, .5, 3) < 5, name[k]);
     });
+}
+
+// Субтитры внутри видео: какие дорожки есть и что в них. Ноль — первая картинка, а не начало файла
+static void subs() {
+    { std::ofstream(dir / "in.srt", std::ios::binary) << "1\n00:00:00,500 --> 00:00:01,250\n<i>Первая</i>\nстрока\n\n2\n00:00:01,500 --> 00:00:01,900\nВторая\n"; }
+    { std::ofstream(dir / "in.ass", std::ios::binary) << "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.50,0:00:01.25,Default,,0,0,0,,Да, {\\b0}вот\n"; }
+    CHECK(ffmpeg("-i h264.mp4 -i in.srt -i in.ass -i in.srt -map 0:v -map 1 -map 2 -map 3 -c:v copy -c:s:0 srt -c:s:1 ass -c:s:2 webvtt -metadata:s:s:0 language=rus -metadata:s:s:1 language=eng -metadata:s:s:1 title=Signs -output_ts_offset 5 subs.mkv"));
+    CHECK(ffmpeg("-i h264.mp4 -i in.srt -map 0:v -map 1 -c:v copy -c:s mov_text subs.mp4"));
+    Reader r;
+    CHECK(opened(r, dir / "subs.mkv") && r.info().subs.size() == 3);
+    if (r.info().subs.size() != 3) return;
+    const auto s = r.info().subs;
+    CHECK(s[0].text && !s[0].ass && s[0].language == "rus" && s[1].ass && s[1].title == "Signs" && s[2].text);
+    const auto track = [&](const char *file, int stream) { RawTrack t; double part = 0; CHECKF(readSubs(dir / file, stream, t, {}, [&](double p) { part = p; }) == Fail::None && part > 0.5, file); return core::readTrack(t.cues, t.kind, t.header); };
+    const auto almost = [](std::int64_t a, std::int64_t b) { return std::abs(a - b) <= 2; };
+    for (const int k : {0, 2}) {
+        const auto f = track("subs.mkv", s[std::size_t(k)].stream);
+        CHECK(f.cues.size() == 2 && f.cues[0].text.text == "Первая\nстрока" && f.cues[0].text.at(0).italic && almost(f.cues[0].start, 500) && almost(f.cues[0].end, 1250) && almost(f.cues[1].start, 1500));
+    }
+    const auto a = track("subs.mkv", s[1].stream);
+    CHECK(a.cues.size() == 1 && a.cues[0].text.text == "Да, вот" && a.cues[0].text.at(0).bold && !a.cues[0].text.at(a.cues[0].text.text.size() - 1).bold && almost(a.cues[0].start, 500) && almost(a.cues[0].end, 1250));
+    Reader m;
+    CHECK(opened(m, dir / "subs.mp4") && m.info().subs.size() == 1);
+    if (m.info().subs.size() == 1) { const auto f = track("subs.mp4", m.info().subs[0].stream); CHECK(f.cues.size() == 2 && f.cues[0].text.text == "Первая\nстрока" && almost(f.cues[0].start, 500) && almost(f.cues[1].end, 1900)); }
+    // Остановили; не та дорожка
+    std::stop_source stop;
+    stop.request_stop();
+    RawTrack t;
+    CHECK(readSubs(dir / "subs.mkv", s[0].stream, t, stop.get_token()) == Fail::Stopped && readSubs(dir / "subs.mkv", 0, t, {}) == Fail::NotMedia && readSubs(dir / "нет.mkv", 0, t, {}) == Fail::NotFound);
 }
 
 static void times() {
@@ -433,6 +464,7 @@ int main(int argc, char **argv) {
     turned();
     looks();
     times();
+    subs();
     broken(gpu.Get());
     for (const Card &c : cards) onCard(c.device.Get());
     std::printf("  за %.0f мс\n", engine::nowMs() - t);

@@ -22,6 +22,7 @@
 #include "settingswindow.h"
 #include "soundtab.h"
 #include "cuelist.h"
+#include "subsin.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -155,6 +156,7 @@ public:
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
     Question *subsQuestion() const { return m_subsQuestion; }
+    SubsInWindow *subsInWindow() const { return m_subsIn; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -248,6 +250,10 @@ private:
     QString subsFolder() const;
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;
+    QPointer<SubsInWindow> m_subsIn;
+    // Субтитры внутри добавленных видео: спросить, достать, вставить от начала клипа
+    void offerInside(const std::vector<subsin::Source> &videos, const core::Added &a);
+    void takeInside(const subsin::Track &t, const core::Id &clip, std::int64_t at);
     DropCover *m_drop = nullptr;
     LoudFit *m_fit = nullptr;
     // Вкладка «Звук»

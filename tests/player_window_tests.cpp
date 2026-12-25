@@ -2982,6 +2982,36 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
     while (cues()) w.commands().trigger("undo");
     w.commands().trigger("subs.save");
     CHECK(toasts(w).contains("Нет субтитров для сохранения") && engine.error().empty());
+    // Субтитры внутри видео: список дорожек, «Не нужно», вставка от начала этого клипа
+    { QFile f(dir + "/внутри.srt"); CHECK(f.open(QIODevice::WriteOnly)); f.write("1\n00:00:00,400 --> 00:00:00,800\n<b>Внутри</b> видео\n"); }
+    CHECK(make(dir, "-f lavfi -i testsrc2=s=320x180:r=25 -i внутри.srt -i внутри.srt -t 1 -map 0 -map 1 -map 2 -c:v libopenh264 -c:s:0 ass -c:s:1 srt -metadata:s:s:0 language=eng \"свои субтитры.mkv\""));
+    const auto offer = [&] {
+        w.importFiles({dir + "/свои субтитры.mkv"});
+        CHECK(until([&] { return w.subsInWindow() && w.subsInWindow()->isVisible(); }));
+        return w.subsInWindow();
+    };
+    const auto at0 = doc.state().pos;
+    if (SubsInWindow *q = offer()) {
+        CHECK(q->list()->items() == QStringList({"Английский, с оформлением", "Дорожка 2, текст"}) && q->list()->current() == 0 && q->note().isEmpty());
+        save(*q, "свои_субтитры");
+        q->no()->click();
+        QTest::qWait(60);
+    }
+    CHECK(!w.subsInWindow() && cues() == 0 && doc.state().pos == at0 + 1);
+    if (SubsInWindow *q = offer()) {
+        q->list()->setCurrent(1);
+        QTest::keyClick(q, Qt::Key_Return);
+        CHECK(until([&] { return cues() == 1; }) && title() == "Вшитые субтитры: 1");
+        now().each<core::Cue>([&](const core::Cue &c) { CHECK(c.text == "Внутри видео" && !core::wordsFrom(c.words, c.text.size()).empty());
+            std::int64_t last = 0;                             // начало только что добавленного клипа
+            now().each<core::Clip>([&](const core::Clip &x) { if (now().get<core::Media>(x.media)->path.ends_with("свои субтитры.mkv")) last = std::max(last, x.start); });
+            CHECK(last > 0 && c.start == last + core::kFlicks * 2 / 5); });
+    }
+    // Брошены вместе с файлом субтитров — про внутренние не спрашивает
+    w.importFiles({dir + "/свои субтитры.mkv", dir + "/внутри.srt"});
+    CHECK(until([&] { return w.subsQuestion() && w.subsQuestion()->isVisible(); }));
+    if (w.subsQuestion()) w.subsQuestion()->buttons()[1]->click();
+    CHECK(until([&] { return cues() == 2; }) && !w.subsInWindow());
     w.hide();
 }
 

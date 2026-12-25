@@ -21,6 +21,7 @@ struct Probed {
     QString path;
     core::NewFile file;
     media::Fail fail = media::Fail::None;
+    std::vector<media::SubTrack> subs;         // дорожки субтитров внутри видео
     // Файл Photoshop: каждый слой — картинка в папке данных проекта. Пути уже известны, файлы пишет saveLayers
     std::shared_ptr<const core::Psd> psd;
     struct Cut { core::NewFile file; int layer = 0, left = 0, top = 0; };      // left, top — откуда начинается в самом слое; бывает меньше нуля

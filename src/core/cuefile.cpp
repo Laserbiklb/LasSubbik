@@ -385,7 +385,8 @@ RichText drawnText(UV s, const Marks &base, const Styles &styles, bool breaks) {
     return pen.text();
 }
 
-void readAss(CueFile &f, const std::vector<U> &lines) {
+struct Line_ { std::int64_t start = 0, end = 0; long long order = 0; U text; };          // запись .ass из видео
+void readAss(CueFile &f, const std::vector<U> &lines, const std::vector<Line_> &inside = {}) {
     enum Part { Other, Info, StylesPart, Events } part = Other;
     Styles styles;
     std::string firstStyle;
@@ -441,6 +442,8 @@ void readAss(CueFile &f, const std::vector<U> &lines) {
             all.push_back(std::move(r));
         }
     }
+    // В видео у записи свой порядок полей: номер, слой, стиль, имя, отступы, эффект, текст
+    for (const Line_ &l : inside) if (const auto v = fields(l.text, 9); v.size() == 9) all.push_back({l.start, l.end, whole(v[1]), key(v[2]), v[8]});
     for (const Raw &r : all) {                     // стили бывают и ниже реплик
         auto k = styles.find(r.style);
         if (k == styles.end()) k = styles.find("default");
@@ -539,6 +542,68 @@ CueFormat formatOf(std::string_view utf8) {
     return ass ? CueFormat::Ass : CueFormat::Srt;
 }
 
+namespace {
+void finish(CueFile &f) {
+    std::stable_sort(f.cues.begin(), f.cues.end(), [](const FileCue &a, const FileCue &b) { return a.layer != b.layer ? a.layer < b.layer : a.start < b.start; });
+    f.state = f.cues.empty() ? CueFile::Empty : CueFile::Good;
+}
+}  // namespace
+
+CueFile readTrack(const std::vector<RawCue> &raw, RawKind kind, std::string_view header) {
+    CueFile f;
+    f.format = kind == RawKind::Ass ? CueFormat::Ass : kind == RawKind::Vtt ? CueFormat::Vtt : CueFormat::Srt;
+    struct One { std::int64_t start, length; std::string_view bytes; bool wide16; };
+    std::vector<One> all;
+    std::string joined;                            // кодировка у дорожки одна
+    for (const RawCue &r : raw) {
+        One o{r.start, r.length, r.bytes, false};
+        if (kind == RawKind::Mov) {                // два байта длины, текст, дальше — оформление
+            if (o.bytes.size() < 2) continue;
+            const std::size_t n = std::size_t(static_cast<unsigned char>(o.bytes[0])) << 8 | static_cast<unsigned char>(o.bytes[1]);
+            o.bytes = o.bytes.substr(2, n);
+            o.wide16 = o.bytes.starts_with("\xFE\xFF");
+        }
+        while (!o.bytes.empty() && !o.bytes.back()) o.bytes.remove_suffix(1);
+        if (o.bytes.find_first_not_of(" \t\r\n") == std::string_view::npos) continue;
+        if (!o.wide16) { joined += o.bytes; joined += '\n'; }
+        all.push_back(o);
+    }
+    std::stable_sort(all.begin(), all.end(), [](const One &a, const One &b) { return a.start < b.start; });
+    const bool utf = isUtf8(joined), west = !utf && western(joined);
+    const auto text = [&](const One &o) {
+        if (o.wide16) return wide(o.bytes.substr(2), true);
+        if (utf) return std::string(o.bytes);
+        std::string s;
+        for (const char c : o.bytes) append(s, west ? of1252(static_cast<unsigned char>(c)) : of1251(static_cast<unsigned char>(c)));
+        return s;
+    };
+    const std::int64_t by = all.empty() ? 0 : std::max<std::int64_t>(0, -all.front().start);       // началась раньше картинки — сдвигается вся
+    std::vector<Line_> inside;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const One &o = all[i];
+        const std::int64_t length = o.length > 0 ? o.length : i + 1 < all.size() ? std::clamp<std::int64_t>(all[i + 1].start - o.start, 300, 7000) : 3000;
+        const Times t{o.start + by, o.start + by + length};
+        const std::string s = text(o);
+        if (kind == RawKind::Ass) {
+            Line_ l{t.start, t.end, 0, decode(s)};
+            l.order = whole(UV(l.text).substr(0, l.text.find(U',')));
+            inside.push_back(std::move(l));
+            continue;
+        }
+        const auto lines = linesOf(s);
+        std::vector<UV> full;
+        for (const U &l : lines) if (!trimmed(l).empty()) full.push_back(l);
+        take(f, t, full, kind == RawKind::Vtt);
+    }
+    if (kind == RawKind::Ass) {
+        std::stable_sort(inside.begin(), inside.end(), [](const Line_ &a, const Line_ &b) { return a.order < b.order; });
+        const auto h = textOf(header);
+        readAss(f, linesOf(h ? *h : std::string()), inside);
+    }
+    finish(f);
+    return f;
+}
+
 CueFile readCues(std::string_view bytes) {
     CueFile f;
     const auto text = textOf(bytes);
@@ -546,8 +611,7 @@ CueFile readCues(std::string_view bytes) {
     f.format = formatOf(*text);
     const auto lines = linesOf(*text);
     if (f.format == CueFormat::Vtt) readVtt(f, lines); else if (f.format == CueFormat::Ass) readAss(f, lines); else readSrt(f, lines);
-    std::stable_sort(f.cues.begin(), f.cues.end(), [](const FileCue &a, const FileCue &b) { return a.layer != b.layer ? a.layer < b.layer : a.start < b.start; });
-    f.state = f.cues.empty() ? CueFile::Empty : CueFile::Good;
+    finish(f);
     return f;
 }
 

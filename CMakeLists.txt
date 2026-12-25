@@ -236,7 +236,7 @@ file(TO_CMAKE_PATH "${LAS_FFMPEG}" LAS_FFMPEG)
 if(NOT EXISTS "${LAS_FFMPEG}/include/libavformat/avformat.h")
     message(FATAL_ERROR "Нет FFmpeg в ${LAS_FFMPEG}: укажите папку в переменной LASSUBBIK_FFMPEG")
 endif()
-add_library(las_media STATIC src/media/reader.cpp src/media/picture.cpp src/media/sound.cpp src/media/lightcopy.cpp)
+add_library(las_media STATIC src/media/reader.cpp src/media/picture.cpp src/media/sound.cpp src/media/lightcopy.cpp src/media/subs.cpp)
 target_include_directories(las_media PUBLIC src/media)
 target_include_directories(las_media SYSTEM PRIVATE ${LAS_FFMPEG}/include)
 target_link_libraries(las_media PUBLIC las_core las_engine ${LAS_FFMPEG}/lib/avformat.lib ${LAS_FFMPEG}/lib/avcodec.lib ${LAS_FFMPEG}/lib/avutil.lib ${LAS_FFMPEG}/lib/swresample.lib d3d11 dxguid)
@@ -441,7 +441,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/subsin.cpp src/app/subsin.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
