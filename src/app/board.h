@@ -11,6 +11,8 @@
 namespace board {
 Button *flat(const QString &text, QWidget *parent);        // серая кнопка во всю ширину
 void clear(QLayout *l);
+// Шире остального в столбце на by с каждой стороны: подсветка строки выходит за её слова
+void addWide(QBoxLayout *to, QWidget *w, int by, int stretch = 0);
 class Rule : public QWidget {                              // черта, around — поле сверху и снизу
 public:
     explicit Rule(int around) { setFixedHeight(around * 2 + 1); }

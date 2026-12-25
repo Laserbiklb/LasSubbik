@@ -4,11 +4,14 @@
 #include "popup.h"
 #include <QElapsedTimer>
 #include "sheets.h"
+#include "soundtab.h"
+#include "tracks.h"
 #include <QApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTranslator>
 #include <QXmlStreamReader>
@@ -221,6 +224,73 @@ static void controls() {
     CHECK(l.heightForWidth(248) == 57);
 }
 
+// Вкладка «Звук» без окна: снимки для сверки с листами Sound*
+static void soundPanels(const QDir &d) {
+    using namespace core;
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel left(true), right(false);
+    for (SidePanel *p : {&left, &right}) { p->setAttribute(Qt::WA_DontShowOnScreen); p->resize(300, 431); p->setTab(Tab::Sound); p->show(); }
+    SoundTab a(left, right, s, nullptr);
+    a.speechIn = [](const Media &m, int) { return std::optional(m.path == "Озвучка 2" ? .8 : 0.); };
+    Project p;
+    const auto media = [&](int n, MediaType type, const char *path, double length) { Media m; m.id = {1, std::uint64_t(n)}; m.type = int(type); m.path = path; m.duration = std::int64_t(length * kFlicks); p.put(m); return m.id; };
+    const auto lane = [&](int n, const char *name, double db) { Track t; t.id = {2, std::uint64_t(n)}; t.type = int(TrackType::Audio); t.name = name; t.order = n; t.volume = gainOf(db); p.put(t); return t.id; };
+    const auto piece = [&](int n, const Id &on, const Id &of) { Clip c; c.id = {3, std::uint64_t(n)}; c.track = on; c.media = of; c.length = 5 * kFlicks; p.put(c); return c.id; };
+    const Id voice = lane(1, "Голос", -2), music = lane(2, "Музыка", -9), own = lane(3, "Озвучка", -3);
+    const Id film = piece(1, voice, media(1, MediaType::Video, "интервью.mp4", 60)), song = piece(2, music, media(2, MediaType::Audio, "фон.mp3", 60)), said = piece(3, own, media(3, MediaType::Audio, "Озвучка 2", 20));
+    { Clip c = *p.get<Clip>(said); c.fadeIn = kFlicks * 4 / 10; p.put(c); }
+    using P = SoundPick;
+    const auto shot = [&](const char *name, const P &pick, int high = 431) {
+        a.onEdit = [&](Project q, const QString &, const QString &) { p = q; a.show(p, a.pick()); };
+        a.show(p, pick);
+        sound::Heard h;
+        h.tracks = {{voice, float(gainOf(-20)), float(gainOf(-23))}, {music, float(gainOf(-32)), float(gainOf(-36))}, {own, float(gainOf(-1)), float(gainOf(-14))}};
+        h.left = float(gainOf(-11)); h.right = float(gainOf(-15)); h.whole = -14.2; h.peak = gainOf(-.9);
+        a.heard(h, 1, true);
+        QImage img(600, high, QImage::Format_ARGB32);
+        for (SidePanel *x : {&left, &right}) x->resize(300, high);
+        QCoreApplication::processEvents();
+        QPainter q(&img);
+        left.grab(); right.grab();
+        QCoreApplication::processEvents();
+        q.drawPixmap(0, 0, left.grab());
+        q.drawPixmap(300, 0, right.grab());
+        q.end();
+        CHECK(img.save(d.filePath(QString(name) + ".png")));
+    };
+    const P clip{P::Clips, {said}, {}}, track{P::Track, {}, music};
+    shot("SoundVoice", clip);
+    shot("SoundMix", {P::Clips, {film}, {}});
+    shot("SoundMany", {P::Clips, {said, song}, {}});
+    a.onEdit = [&](Project q, const QString &, const QString &) { p = q; a.show(p, a.pick()); };
+    a.show(p, track);
+    QCoreApplication::processEvents();
+    { auto *w = a.control<Switch>("Тише под речь"); CHECK(w && w->isEnabled()); if (w) w->click(); }
+    CHECK(bool(p.get<Track>(music)->duck.under));
+    shot("SoundMusic", track);
+    shot("SoundOut", {P::Output, {}, {}});
+    s.set("pro", true);
+    shot("SoundPro", clip);
+    for (const char *k : {"clipFx", "fades", "channels", "duck"}) a.openSection(k, true);
+    { SoundChain c; addSound(c, SoundFx::Equalizer); addSound(c, SoundFx::Compressor); p = withChain(p, said, c); }
+    shot("SoundAll-кусок", clip, 700);
+    shot("SoundAll-дорожка", track, 700);
+    { Track t = *p.get<Track>(own); t.locked = true; t.solo = true; p.put(t); t = *p.get<Track>(voice); t.muted = true; p.put(t); }
+    s.remove("pro");
+    for (const char *k : {"clipFx", "fades", "channels", "duck"}) a.openSection(k, false);
+    shot("SoundAll-заперта", clip);
+    for (int i = 4; i < 12; ++i) lane(i, "Ещё дорожка", 0);
+    shot("Sound-много-дорожек", clip);
+    for (SidePanel *x : {&left, &right}) x->setFixedWidth(240);
+    shot("Sound-узко", clip);
+    for (SidePanel *x : {&left, &right}) x->setFixedWidth(300);
+    p = {};
+    shot("SoundNone", {});
+    left.recordButton()->setRecording(true, 7);
+    shot("SoundRec", {});
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     QApplication app(argc, argv);
@@ -236,6 +306,7 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
+        soundPanels(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {
             w->ensurePolished();
             QCoreApplication::processEvents();

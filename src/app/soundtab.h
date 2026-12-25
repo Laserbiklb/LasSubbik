@@ -98,6 +98,7 @@ private:
     QHBoxLayout *head(QBoxLayout *v, bool clip, bool locked);
     void buttons(QBoxLayout *v, bool locked);                  // то, что нужно этому звуку
     void ducking(QBoxLayout *v);
+    QBoxLayout *sections(QBoxLayout *v);
     bool openDetails() const;
     void effects(QBoxLayout *v, const QString &key, const core::Id &owner);
     void clipPage(QBoxLayout *v);

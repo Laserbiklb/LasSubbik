@@ -220,13 +220,13 @@ public:
             connect(m_retry, &QAbstractButton::clicked, this, [this] { if (onRetry) onRetry(); });
         }
     }
+    static constexpr int kPad = 6;                             // подсветка строки шире её самой
     Switch *onOff() const { return m_switch; }
     std::function<void(const QPoint &)> onMenu;
     std::function<void(int by)> onMove;                        // на сколько строк
     std::function<void()> onOpen, onRetry, onDrop;
 
 protected:
-    static constexpr int kPad = 6;                             // подсветка строки шире её самой
     int shift() const { return kPad + (m_hot ? 17 : 0); }
     void place() {
         m_switch->setGeometry(shift(), (height() - 16) / 2, 26, 16);
@@ -306,8 +306,7 @@ void SoundTab::buildLeft() {
     auto *l = new QVBoxLayout(m_list);
     l->setContentsMargins(0, 8, 0, 0);
     l->setSpacing(6);
-    v->addWidget(m_list, 1);
-    const auto wide = [&](QWidget *w, int stretch) { auto *h = new QHBoxLayout; h->setContentsMargins(-4, 0, -4, 0); h->addWidget(w); l->addLayout(h, stretch); };
+    addWide(v, m_list, 4, 1);
     // Дорожек много — прокручиваются они, «Общий выход» стоит на месте
     auto *scroll = new QScrollArea;
     scroll->setFrameShape(QFrame::NoFrame);
@@ -320,8 +319,11 @@ void SoundTab::buildLeft() {
     t->setContentsMargins(0, 0, 0, 0);
     t->setSpacing(0);
     scroll->setWidget(m_tracksBox);
-    wide(scroll, 1);
-    l->addWidget(new Rule(0));
+    l->addWidget(scroll, 1);
+    auto *line = new QHBoxLayout;
+    line->setContentsMargins(4, 0, 4, 0);
+    line->addWidget(new Rule(0));
+    l->addLayout(line);
     m_output = new SoundStrip(true);
     m_output->onPick = [this] { if (onPick) onPick({core::SoundPick::Output, {}, {}}); };
     m_output->refuse = [this] { return refuse && refuse(); };
@@ -334,7 +336,7 @@ void SoundTab::buildLeft() {
         const double now = core::decibels(m_project.settings()->volume), to = std::isfinite(now) ? core::raised(now, by) : by > 0 ? -60 : now;
         edit("step.output.volume", [&](core::Project &p) { set(p, to < -60 ? 0 : core::gainOf(to)); }, QStringLiteral("output volume"));
     };
-    wide(m_output, 0);
+    l->addWidget(m_output);
     m_list->hide();
 }
 
@@ -592,6 +594,15 @@ void SoundTab::ducking(QBoxLayout *v) {
     v->addWidget(more, 0, Qt::AlignLeft);
 }
 
+// Разделы стоят вплотную: между ними только черта
+QBoxLayout *SoundTab::sections(QBoxLayout *v) {
+    auto *in = new QVBoxLayout;
+    in->setContentsMargins(0, 5, 0, 0);
+    in->setSpacing(0);
+    v->addLayout(in);
+    return in;
+}
+
 // Без «Профи» — только если эффект уже стоит
 void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner) {
     const core::SoundChain chain = core::chainOf(m_project, owner);
@@ -626,10 +637,7 @@ void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner)
             m->set(l);
             m->popupAt(at);
         };
-        auto *h = new QHBoxLayout;
-        h->setContentsMargins(-6, 0, -6, 0);
-        h->addWidget(row);
-        in->addLayout(h);
+        addWide(in, row, EffectRow::kPad);
     }
     auto *add = new Button(Button::Link, tx("fx.add"), QStringLiteral("plus"));
     add->setIconSize(15);
@@ -675,7 +683,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     amount(v, tx("sound.volume"), volume, "step.volume", same([](const core::Clip &c) { const double db = core::decibels(c.volume); return std::isfinite(db) ? std::round(db * 10) / 10 : -100.1; }), all([](core::Clip &c, double db) { c.volume = core::gainOf(db); }));
     v->addWidget(new Rule(4));
     buttons(v, locked);
-    v->addSpacing(5 - 6);
+    v = sections(v);
     if (one) effects(v, QStringLiteral("clipFx"), first->id);
     else if (pro()) {
         auto *l = new Label(tx("sound.one.fx"), 12.5, 400, kGray);
@@ -749,6 +757,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     if (locked) {
         auto *l = new Label(tx("sound.locked"), 12.5, 400, kGray);
         l->setWrap(1.45);
+        v->addSpacing(6);
         v->addWidget(l);
         m_fill.push_back([this] {
             for (QWidget *w : m_body->findChildren<QWidget *>())
@@ -774,7 +783,7 @@ void SoundTab::trackPage(QBoxLayout *v) {
         v->addWidget(new Rule(4));
     }
     buttons(v, track->locked);
-    v->addSpacing(5 - 6);
+    v = sections(v);
     effects(v, QStringLiteral("trackFx"), id);
 }
 
@@ -814,7 +823,7 @@ void SoundTab::outputPage(QBoxLayout *v) {
     b->setFontSize(13, 400);
     connect(b, &QAbstractButton::clicked, this, [this] { if (onMeasure) onMeasure(); });
     v->addWidget(b);
-    v->addSpacing(5 - 6);
+    v = sections(v);
     effects(v, QStringLiteral("outputFx"), core::ProjectSettings::kId);
 }
 
@@ -829,7 +838,7 @@ void SoundTab::buildRight() {
     if (!there) m_pick = {};
     m_body = new QWidget;
     auto *v = new QVBoxLayout(m_body);
-    v->setContentsMargins(0, 0, 0, 0);
+    v->setContentsMargins(EffectRow::kPad, 0, EffectRow::kPad, 0);
     v->setSpacing(page->spacing());
     if (m_pick.what == P::None) {
         auto *l = new Label(tx("sound.right"), 13, 400, kGray);
@@ -837,7 +846,7 @@ void SoundTab::buildRight() {
         l->setWrap(1.45);
         v->addStretch();
         auto *h = new QHBoxLayout;
-        h->setContentsMargins(30, 0, 30, 0);
+        h->setContentsMargins(18, 0, 18, 40);
         h->addWidget(l);
         v->addLayout(h);
         v->addStretch();
@@ -845,7 +854,7 @@ void SoundTab::buildRight() {
         if (m_pick.what == P::Clips) clipPage(v); else if (m_pick.what == P::Track) trackPage(v); else outputPage(v);
         v->addStretch();
     }
-    page->addWidget(m_body, 1);
+    addWide(page, m_body, EffectRow::kPad, 1);
     m_built = signature();
     fill();
 }

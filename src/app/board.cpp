@@ -15,6 +15,29 @@ Button *flat(const QString &text, QWidget *parent) {
     return b;
 }
 
+namespace {
+class WideItem : public QWidgetItem {
+public:
+    WideItem(QWidget *w, int by) : QWidgetItem(w), m_by(by) {}
+    void setGeometry(const QRect &r) override { QWidgetItem::setGeometry(r.adjusted(-m_by, 0, m_by, 0)); }
+    QSize sizeHint() const override { return QWidgetItem::sizeHint() - QSize(2 * m_by, 0); }
+    QSize minimumSize() const override { return (QWidgetItem::minimumSize() - QSize(2 * m_by, 0)).expandedTo({0, 0}); }
+    int heightForWidth(int w) const override { return QWidgetItem::heightForWidth(w + 2 * m_by); }
+
+private:
+    const int m_by;
+};
+}  // namespace
+
+void addWide(QBoxLayout *to, QWidget *w, int by, int stretch) {
+    // Раскладка без окна родителя ещё не знает: его поставит addLayout или setLayout
+    to->addWidget(w, stretch);
+    const int at = to->indexOf(w);
+    delete to->takeAt(at);
+    to->insertItem(at, new WideItem(w, by));
+    to->setStretch(at, stretch);
+}
+
 void clear(QLayout *l) {
     while (QLayoutItem *i = l->takeAt(0)) {
         if (QWidget *w = i->widget()) { w->hide(); w->setParent(nullptr); w->deleteLater(); }      // нажатая кнопка ещё может быть в деле
