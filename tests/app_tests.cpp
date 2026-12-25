@@ -1239,9 +1239,14 @@ static void spelling(const QDir &d) {
     settle();
     CHECK(w->rows().empty() && w->headline() == "Всё исправлено" && w->under() == "Проверены все 14 реплик" && live.count() == 0);
     snap("WinSpellDone.png");
+    went = {};
+    { Cue k = *p.get<Cue>(last); k.text = "Ещё одна зпись"; p.put(k); list.show(p, {false, true, false}, false); net->all.push_back({"зпись", "запись", "misspelling", "TYPOS", ""}); live.setLines(list.lines()); }
+    CHECK(until([&] { return w->rows().size() == 1; }) && went == Id{});      // нашлось само — просмотр на месте
+    live.skip(last, "зпись", Flaw::Spelling);
+    settle();
     w->againButton()->click();
     settle();
-    CHECK(again == 1 && w->rows().size() == 1);
+    CHECK(again == 1 && w->rows().size() == 2 && went == six);
     w->setDoing("LanguageTool · часть 1 из 2");
     CHECK(!w->againButton()->isEnabled());
     w->setDoing({});

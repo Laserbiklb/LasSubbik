@@ -1181,6 +1181,7 @@ void MainWindow::setEditing(bool on) {
         if (previewFull()) setPreviewFull(false);
         if (m_history) m_history->close();
         if (m_people) m_people->close();
+        if (m_spell) m_spell->close();
         hideGrip();
         savePlaces();
     }

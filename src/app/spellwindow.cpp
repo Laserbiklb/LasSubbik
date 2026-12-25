@@ -111,9 +111,9 @@ SpellWindow::SpellWindow(QWidget *owner, TextCheck &check) : Dialog(owner, tx("s
     m_remember = new Button(Button::Link, tx("spell.remember"), {}, this);
     m_remember->setPadding(0, 0);
     connect(m_skip, &QAbstractButton::clicked, this, [this] { skip(); });
-    connect(m_again, &QAbstractButton::clicked, this, [this] { m_worked = m_stopped = false; m_check.clearSkipped(); if (onAgain) onAgain(); });
+    connect(m_again, &QAbstractButton::clicked, this, [this] { m_worked = m_stopped = false; m_mine = true; m_check.clearSkipped(); if (onAgain) onAgain(); });
     connect(m_ready, &QAbstractButton::clicked, this, &QWidget::close);
-    connect(m_remember, &QAbstractButton::clicked, this, [this] { if (m_now >= 0) { const QString w = pieceOf(m_rows[std::size_t(m_now)]); m_worked = true; if (onRemember) onRemember(w); } });
+    connect(m_remember, &QAbstractButton::clicked, this, [this] { if (m_now >= 0) { const QString w = pieceOf(m_rows[std::size_t(m_now)]); m_worked = m_mine = true; if (onRemember) onRemember(w); m_mine = false; } });
     connect(&check, &TextCheck::changed, this, [this] { refresh(); });
 }
 
@@ -122,10 +122,11 @@ void SpellWindow::open() {
     const QSize o = parentWidget()->size(), b = body().size();
     openAt({qBound(0, qRound(o.width() * 318 / 1366.), qMax(0, o.width() - b.width())), qBound(0, qRound(o.height() * 110 / 768.), qMax(0, o.height() - b.height()))}, false, false);
     m_opened = true;
+    m_mine = m_now < 0;                                    // ошибки ещё ищутся
     if (m_now >= 0) pick(m_now, true);
 }
 
-void SpellWindow::setDoing(const QString &s) { if (m_doing != s) { m_doing = s; lay(); } }
+void SpellWindow::setDoing(const QString &s) { if (s.isEmpty()) m_mine = false; if (m_doing != s) { m_doing = s; lay(); } }
 
 void SpellWindow::refresh() {
     const SpellRow was = m_now >= 0 ? m_rows[std::size_t(m_now)] : SpellRow();
@@ -170,7 +171,8 @@ void SpellWindow::refresh() {
     if (!same && !m_rows.empty()) m_now = std::clamp(place, 0, int(m_rows.size()) - 1);
     m_list->set(&m_rows, m_now);
     lay();
-    if (!same && m_opened && m_now >= 0 && !(m_rows[std::size_t(m_now)].cue == was.cue)) pick(m_now, true);
+    // Нашлось само, пока человек занят другим, — просмотр не трогается
+    if (!same && m_opened && m_mine && m_now >= 0 && !(m_rows[std::size_t(m_now)].cue == was.cue)) { m_mine = false; pick(m_now, true); }
 }
 
 void SpellWindow::pick(int i, bool go) {
@@ -183,13 +185,16 @@ void SpellWindow::pick(int i, bool go) {
 void SpellWindow::fix(const std::string &with) {
     if (m_now < 0) return;
     const SpellRow r = m_rows[std::size_t(m_now)];
-    m_worked = true;
+    m_worked = m_mine = true;
     if (onFix && !onFix(r, with)) refresh();               // реплику правили — список по тому, что есть
+    m_mine = false;
 }
 void SpellWindow::skip() {
     if (m_now < 0) return;
     const SpellRow r = m_rows[std::size_t(m_now)];
+    m_mine = true;
     m_check.skip(r.cue, r.text.substr(r.slip.from, r.slip.to - r.slip.from), r.slip.kind);
+    m_mine = false;
 }
 
 namespace {

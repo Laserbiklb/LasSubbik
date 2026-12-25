@@ -69,7 +69,7 @@ private:
     TextCheck &m_check;
     std::vector<SpellRow> m_rows;
     int m_now = -1;
-    bool m_opened = false, m_worked = false, m_stopped = false;          // worked — что-то исправлено или запомнено
+    bool m_opened = false, m_mine = false, m_worked = false, m_stopped = false;          // worked — что-то исправлено или запомнено; mine — нажали здесь: перейти к следующей ошибке
     QString m_doing;
     int m_listHigh = 0, m_midHigh = 0;                     // только растут: кнопки не прыгают под мышью
     QRect m_phraseAt;
