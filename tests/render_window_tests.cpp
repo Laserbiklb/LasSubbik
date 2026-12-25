@@ -76,7 +76,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(until([&] { return !z->startButton()->isEnabled() || z->time().size(); }));
     QTest::qWait(1500);                            // настоящая проверка видеокарты успела ответить
     z->setCan(card);
-    CHECK(z->startButton()->isEnabled() && z->makerBox()->current() == 0 && z->note().isEmpty());
+    CHECK(z->startButton()->isEnabled() && z->makerBox()->current() == 0 && until([&] { return z->note() == "Картинка не менялась — видео возьмётся из исходника без потери качества."; }));
     CHECK(pick(z->presetItems(), "YouTube 1080p") && z->presetBox()->shown() == "YouTube 1080p");
     CHECK(z->setup().quality == RenderQuality::High && z->setup().norm == RenderNorm::Net && z->sizeBox()->shown() == "1920×1080" && z->extra() == "−14 LUFS");
     shot(z, "Рендер");
@@ -205,7 +205,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     click(z->startButton());
     CHECK(until([&] { return w.renderQuestion(); }));
     if (w.renderQuestion()) click(w.renderQuestion()->buttons().last());
-    CHECK(until([&] { return !z; }) && w.tasks().list().any(TaskGroup::Render));
+    CHECK(until([&] { return !z; }) && until([&] { return w.tasks().list().any(TaskGroup::Render); }));     // сначала в стороне смотрятся файлы
     CHECK(until([&] { return w.tasks().list().size() == 0; }, 60000));
     CHECK(until([&] { return toasts().contains("Видео готово"); }));
     if (!toasts().contains("Видео готово"))
@@ -624,6 +624,7 @@ static void copied(MainWindow &w, const QString &dir) {
     const auto says = [&](bool yes) { return until([&] { return z->note().contains(note) == yes && (z->time() == "несколько секунд") == yes; }); };
     z->boxBox()->setCurrent(0);
     CHECK(pick(z->codecItems(), "H.264"));
+    CHECK(pick(z->sizeItems(), "Как в проекте (1920×1080)"));
     z->qualityBox()->setCurrent(int(RenderQuality::Usual));
     CHECK(says(true) && z->size().contains("МБ"));
     shot(z, "Без-пересжатия");
