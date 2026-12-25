@@ -55,6 +55,7 @@ public:
     std::function<void(const core::Key &k, bool win)> capture;
     std::function<void()> onMenuKey;          // F10
     std::function<bool(const core::Key &k, bool repeat)> first;     // раньше команд, но после поля ввода; true — клавиша взята
+    std::function<void()> onModifier;         // нажали или отпустили Ctrl, Shift, Alt
     std::function<bool()> onEscape;           // true — Esc использован
     bool nativeEventFilter(const QByteArray &type, void *message, qintptr *result) override;
     bool handle(const core::Key &k, bool repeat, Reach reach = Reach::All);  // true — клавиша наша

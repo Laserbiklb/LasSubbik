@@ -1,22 +1,21 @@
 #pragma once
 // Надпись мышью прямо на видео: рамка, ручки, перенос, размер, поворот, ширина и высота. Глава «Субтитры», «Правка на видео».
-#include "cuekeys.h"
-#include "placing.h"
-#include "stack.h"
+#include "captionform.h"
 
 namespace letters {
 
 // Рамка надписи в точках кадра проекта: растянутая и повёрнутая; pad — поле вокруг. cx, cy — вокруг чего она крутится
 core::FrameBox captionBox(const Shown &s, int width, int height, Fonts &fonts, double pad = 0);
 // Side: corner — сторона: 0 верх, 1 право, 2 низ, 3 лево
-struct CaptionHit { enum What { None, Turn, Corner, Side, Body } what = None; int corner = -1; };
+// Lean — угол перспективы (corner), Pin — точка сетки (corner — её номер), Leaf — сам лист за место (u, v)
+struct CaptionHit { enum What { None, Turn, Corner, Side, Body, Lean, Pin, Leaf } what = None; int corner = -1; double u = 0, v = 0; bool shape() const { return what >= Lean; } };
 CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, double y, double reach, double far_);
 
 class CaptionDrag {
 public:
     // shift — в миг нажатия: угол и сторона тянут сами буквы. picked — выбранные; взятая всегда среди них
     CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record = false);       // record — запись ключей
-    struct Where { double x = 0, y = 0; bool straight = false, magnet = true; };       // straight — Shift сейчас: одна ось, поворот по 15°
+    struct Where { double x = 0, y = 0; bool straight = false, magnet = true, even = false; };       // straight — Shift сейчас: одна ось, поворот по 15°; even — ровная перспектива
     const core::Project &to(const Where &w);
     const core::Project &now() const { return m_now; }
     std::optional<double> lineX() const { return m_lineX; }                // за что зацепилось, точки кадра

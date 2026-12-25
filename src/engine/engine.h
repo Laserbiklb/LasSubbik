@@ -3,6 +3,7 @@
 // Окно только ставит задания и никогда не ждёт. Кадр рисуется, когда он изменился.
 #include "layout.h"
 #include "placing.h"
+#include "sheet.h"
 #include "timelineart.h"
 #include <windows.h>
 #include <d2d1_1.h>
@@ -42,7 +43,7 @@ struct PreviewScene {
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
     // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
-    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; };      // handles — есть сама рамка; more — рамки без ручек
+    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота
 };

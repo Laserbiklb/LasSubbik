@@ -38,6 +38,7 @@
 #include <array>
 
 enum class Panel { Left, Right, Preview, Timeline };
+enum class Forming { None, Corners, Mesh };         // тянут углы надписи или её сетку
 inline constexpr int kPanels = 4;
 
 // Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
@@ -169,6 +170,9 @@ public:
     CueEditor *videoText() const;             // открытая правка на видео
     void editOnVideo(const core::Id &id);
     QList<MenuItem> captionMenu(const core::Id &id);
+    void setForming(const core::Id &id, Forming f);
+    Forming forming() const { return m_forming; }
+    class FormBar *formBar() const { return m_formBar; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -287,6 +291,16 @@ private:
     // Надпись на видео, captionwork.cpp
     struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; };
     std::optional<CaptionPress> m_caption;
+    // «Тянуть углы» и «Тянуть сетку»
+    Forming m_forming = Forming::None;
+    core::Id m_formed;
+    class FormBar *m_formBar = nullptr;
+    void checkForming(const core::Project &p);                                 // надпись пропала или выбрали другую — готово
+    void placeFormBar();
+    std::optional<letters::Form> formOf(const core::Project &p, const core::Id &id);
+    core::FrameBox leanBox(const core::Project &p, const letters::Form &form) const;
+    QPointF toView(const letters::Point &q) const;                             // точка кадра — на экране
+    bool changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused = nullptr);
     core::Id m_captionOver;                   // над какой надписью мышь
     std::optional<core::CueStyle> m_lookCopied;
     class VideoText *m_videoText = nullptr;
@@ -301,7 +315,7 @@ private:
     void pullCaption(const QPointF &px, Qt::KeyboardModifiers k);
     void dropCaption();
     bool cancelCaption();
-    std::optional<QCursor> overCaption(const QPointF &px);
+    std::optional<QCursor> overCaption(const QPointF &px, Qt::KeyboardModifiers k);
     bool twiceCaption(const QPointF &px);
     bool menuCaption(const QPointF &px, const QPoint &global);
     bool nudgeCaption(int dx, int dy, bool repeat);

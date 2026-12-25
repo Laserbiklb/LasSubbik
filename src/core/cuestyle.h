@@ -71,6 +71,7 @@ void placeAt(CueStyle &s, CueStyle::Edge e);       // «Верх», «Центр
 bool placedAt(const CueStyle &s, CueStyle::Edge e);            // кнопка нажата
 // «Вставить оформление»: место, рамка, перспектива и сетка — прежние
 CueStyle dressed(const CueStyle &was, const CueStyle &look);
+Json grownCorners(const Json &corners, double from, double to);        // размер букв другой — углы растут вместе с ними
 
 // ---- уровни
 

@@ -122,6 +122,97 @@ static void stacking() {
 }
 
 // Правка мышью: рамка, захват, перенос с магнитом, размер, растяжение, своя рамка, поворот, несколько сразу
+// Углы и сетка мышью: лист под мышью, ровная перспектива, линии во всех ключах
+static void forms() {
+    using H = letters::CaptionHit;
+    const auto f = std::make_shared<One>();
+    const auto near_ = [](double u, double v, double by = .05) { return std::abs(u - v) < by; };
+    for (const double turn : {0., 25.}) for (const double wide : {100., 140.}) {
+        Project p;
+        CueStyle s = inter();
+        s.turn = turn;
+        s.wide = wide;
+        s.offset = 400;
+        { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
+        const Id a = addCue(p, 0, "Проверим звук"), far = addCue(p, 10 * kFlicks, "Потом");
+        const auto form = [&](const Project &q) { const auto c = q.get<Cue>(a); const CueStyle x = styleAt(q, *c, 0); return letters::Form(letters::lay({c->text, {}}, x, 1920, 1080, *f), x); };
+        const auto drag = [&](const Project &q, const H &h, double x, double y) { return letters::CaptionDrag(q, {a}, a, h, false, x, y, 0, f); };
+        const letters::Form was = form(p);
+        const auto c0 = was.corners();
+        const FrameBox b0 = was.straight(), pad = was.straight(10);
+        for (int i = 0; i < 4; ++i) CHECK(near_(c0[std::size_t(i)].x, b0.x[i]) && near_(c0[std::size_t(i)].y, b0.y[i]) && near_(was.corners(10)[std::size_t(i)].x, pad.x[i]) && near_(was.corners(10)[std::size_t(i)].y, pad.y[i]));
+        // Угол идёт за мышью с того места, где взяли; остальные стоят; вид — только у этой реплики
+        auto lean = drag(p, {H::Lean, 1}, c0[1].x + 4, c0[1].y - 3);
+        const Project q = lean.to({c0[1].x + 64, c0[1].y - 43});
+        const auto c1 = form(q).corners();
+        CHECK(near_(c1[1].x, c0[1].x + 60) && near_(c1[1].y, c0[1].y - 40) && near_(c1[0].x, c0[0].x) && near_(c1[2].y, c0[2].y) && near_(c1[3].x, c0[3].x));
+        CHECK(levelOf(q, *q.get<Cue>(a)) == Level::Cue && styleOf(q, *q.get<Cue>(far)).corners.isNull() && letters::leansEver(q, a) && !letters::leansEver(q, far));
+        // Рамка перспективы — углы текста с полем
+        CHECK(near_(form(q).box(0).x[1], c1[1].x) && form(q).box(8).x[1] != c1[1].x);
+        // Точка кадра — в лист и обратно
+        { const letters::Point m = form(q).on({.3, .6}); const Spot u = form(q).under(m.x, m.y); CHECK(near_(u.x, .3, 1e-6) && near_(u.y, .6, 1e-6)); }
+        // Ровная: вбок — сосед по верхней стороне навстречу; вниз — сосед по боковой
+        if (!turn) {
+            const auto even = form(lean.to({c0[1].x - 46, c0[1].y + 7, false, true, true})).corners();
+            CHECK(near_(even[1].x, c0[1].x - 50) && near_(even[0].x, c0[0].x + 50) && near_(even[1].y, c0[1].y) && near_(even[0].y, c0[0].y));
+            const auto up = form(lean.to({c0[1].x + 5, c0[1].y - 23, false, true, true})).corners();
+            CHECK(near_(up[1].y, c0[1].y - 20) && near_(up[2].y, c0[2].y + 20) && near_(up[1].x, c0[1].x));
+        }
+        // Лист не выворачивается, сколько ни тяни
+        for (const auto &[x, y] : {std::pair(-3000., 0.), {0., 3000.}, {-3000., 3000.}}) { const Project z = lean.to({c0[1].x + x, c0[1].y + y}); CHECK(form(z).leans()); }
+        CHECK(same(lean.to({c0[1].x + 4, c0[1].y - 3}), p));
+        // Сетка: узел и лист — ровно за мышью, и под перспективой
+        for (const Project *base : {static_cast<const Project *>(&p), &q}) {
+            const letters::Form w = form(*base);
+            const letters::Point pin = w.pins()[3];
+            const Project z = drag(*base, {H::Pin, 3}, pin.x, pin.y).to({pin.x + 20, pin.y - 35});
+            CHECK(near_(form(z).pins()[3].x, pin.x + 20) && near_(form(z).pins()[3].y, pin.y - 35) && letters::bentEver(z, a) && near_(form(z).pins()[12].x, w.pins()[12].x));
+            const letters::Point one = w.pins()[5];
+            const Project y = drag(*base, {H::Pin, 5}, one.x, one.y).to({one.x, one.y + 30});
+            CHECK(near_(form(y).pins()[5].y, one.y + 30) && near_(form(y).pins()[6].y, w.pins()[6].y));
+            const letters::Point leaf = w.on({.62, .4});
+            double u = 0, v = 0;
+            CHECK(w.at(leaf.x, leaf.y, u, v) && near_(u, .62, 1e-4) && near_(v, .4, 1e-4) && !w.at(leaf.x, leaf.y - 900, u, v));
+            const Project x = drag(*base, {H::Leaf, -1, .62, .4}, leaf.x, leaf.y).to({leaf.x - 15, leaf.y - 50});
+            const letters::Point now = form(x).on(form(x).mesh().at(.62, .4));
+            CHECK(near_(now.x, leaf.x - 15) && near_(now.y, leaf.y - 50));
+            CHECK(form(x).lines().size() == 8 && form(x).lines()[0].size() == 49);
+            // Изогнутая: рамка — вокруг всей формы, растёт от её середины
+            const FrameBox g = form(x).box();
+            auto grow = drag(x, {H::Corner, 2}, g.x[2], g.y[2]);
+            const Project big = grow.to({g.cx + 1.5 * (g.x[2] - g.cx), g.cy + 1.5 * (g.y[2] - g.cy)});
+            const FrameBox h = form(big).box();
+            CHECK(near_(h.cx, g.cx, .5) && near_(h.cy, g.cy, .5) && near_(styleOf(big, *big.get<Cue>(a)).size, 84, .1));
+        }
+        // Линии: сразу во всех ключах, форма прежняя; ключ с другим устройством — ровный лист
+        Project k = drag(p, {H::Leaf, -1, .5, .5}, 0, 0).to({10, -40});
+        {
+            Cue n = *k.get<Cue>(a);
+            const Value flat = cueValue(CueStyle(), "mesh"), here = cueValue(styleOf(k, n), "mesh");
+            Mesh other;
+            other.split(.5, .5);
+            CueStyle o;
+            o.mesh = other.json();
+            core::Row r;
+            r.keys = {{0, here}, {kFlicks, flat}, {2 * kFlicks, cueValue(o, "mesh")}};
+            n.keys.set("mesh", r);
+            k.put(n);
+            const auto bow = [&](const Project &z, std::int64_t at, double u, double v) { return Mesh(styleAt(z, *z.get<Cue>(a), at).mesh).at(u, v); };
+            const Spot old = bow(k, 0, .5, .5), half = bow(k, kFlicks / 2, .3, .5);
+            Project z = k;
+            CHECK(letters::splitMesh(z, a, 0, .3, .7) && near_(bow(z, 0, .5, .5).y, old.y, 1e-4) && near_(bow(z, kFlicks / 2, .3, .5).y, half.y, 1e-4));
+            const Mesh one(styleAt(z, *z.get<Cue>(a), 0).mesh);
+            for (const std::int64_t t : {kFlicks / 2, kFlicks, 2 * kFlicks}) CHECK(sameLines(Mesh(styleAt(z, *z.get<Cue>(a), t).mesh), one));
+            CHECK(!Mesh(styleAt(z, *z.get<Cue>(a), 2 * kFlicks).mesh).bent() && sameLines(Mesh(styleOf(z, *z.get<Cue>(a)).mesh), one));
+            const Project held = z;
+            CHECK(!letters::splitMesh(z, a, 0, .31, .69) && !letters::dropLine(z, a, 0, 0) && same(z, held));
+            CHECK(letters::dropLine(z, a, 0, 3 * 7 + 3) && sameLines(Mesh(styleAt(z, *z.get<Cue>(a), kFlicks).mesh), Mesh()));
+            CHECK(letters::straighten(z, a, true) && !letters::bentEver(z, a) && !z.get<Cue>(a)->keys.find("mesh") && !letters::straighten(z, a, true));
+        }
+        { Project z = q; CHECK(letters::straighten(z, a, false) && !letters::leansEver(z, a)); }
+    }
+}
+
 static void dragging() {
     using H = letters::CaptionHit;
     const auto f = std::make_shared<One>();
@@ -276,7 +367,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    units(); laying(); stacking(); dragging();
+    units(); laying(); stacking(); dragging(); forms();
 #ifdef _WIN32
     etalon(*letters::systemFonts());
 #endif

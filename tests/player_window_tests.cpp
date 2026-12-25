@@ -1,4 +1,5 @@
 // Просмотр в окне: добавить файлы, пуск, шаг, приближение, «перейти ко времени». Без звука и без экрана.
+#include "captionwork.h"
 #include "app.h"
 #include "files.h"
 #include "recordplace.h"
@@ -3262,6 +3263,99 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         entry("Дублировать").run();
         CHECK(list.count() == 3 && toasts(w).contains("Копия создана на отдельной дорожке над оригиналом."));
         w.commands().trigger("undo");
+        // Углы и сетка: режимы из меню «Форма», полоска над видео, Enter и Esc
+        {
+            const auto from = doc.state().pos;
+            const core::Rect fr = pl.frameRect();
+            const auto form = [&] { const auto c = now().get<core::Cue>(one); const core::CueStyle x = core::styleAt(now(), *c, pl.place()); return letters::Form(letters::lay({c->text, core::wordsFrom(c->words, c->text.size())}, x, now().settings()->width, now().settings()->height, *letters::systemFonts()), x); };
+            const auto spot = [&](const letters::Point &q) { return toView(q.x, q.y); };
+            const auto sub = [&](const QString &text) { for (const MenuItem &m : entry("Форма").sub()) if (m.text == text) return m; return MenuItem(); };
+            const auto key = [&](int vk) { core::Key k; k.vk = vk; return w.keyFilter().handle(k, false); };
+            CHECK(entry("Форма").sub().size() == 5 && !sub("Убрать перспективу").enabled && !sub("Убрать деформацию").enabled && !sub("Тянуть углы").checked);
+            { core::Project q = now(); core::restyle(q, core::Level::Cue, {one}, [](core::CueStyle &x) { x.size = 110; x.offset = 300; }); w.workspace().edit(q, "Крупнее"); }
+            w.timeline()->setPicked({one});
+            sub("Тянуть углы").run();
+            QTest::qWait(60);
+            CHECK(w.forming() == Forming::Corners && w.formBar()->isVisible() && w.formBar()->text() == "Тяните углы" && !w.formBar()->flat()->isEnabled() && w.hintBar()->shown().startsWith("Тяните углы, чтобы") && sub("Тянуть углы").checked);
+            CHECK(QRect(w.preview()->mapToGlobal(QPoint(0, 0)), w.preview()->size()).contains(w.formBar()->mapToGlobal(w.formBar()->body().center())) && w.formBar()->body().height() == 40);
+            slide(w.preview(), QPoint(20, 20));
+            CHECK(grips() && grips()->handles && grips()->corners);          // рамка видна и без мыши
+            auto c = form().corners();
+            const auto grabbed = spot(c[1]) + QPoint(4, -4);
+            slide(w.preview(), grabbed);
+            CHECK(w.preview()->cursor().shape() == Qt::CrossCursor);
+            drag(grabbed, grabbed + QPoint(40, -50));
+            const auto c1 = form().corners();
+            CHECK(title() == "Перспектива" && doc.state().pos == from + 2 && (spot(c1[1]) - spot(c[1]) - QPoint(40, -50)).manhattanLength() <= 3 && (spot(c1[3]) - spot(c[3])).manhattanLength() <= 1 && level(one) == core::Level::Cue && w.formBar()->flat()->isEnabled());
+            QTest::qWait(40);
+            saveWhole(w, "надпись_углы");
+            save(*w.formBar(), "надпись_углы_полоска");
+            // Тело — перенос, режим остаётся
+            at = spot(form().on({.5, .5}));
+            drag(at, at + QPoint(20, -10));
+            CHECK(title() == "Перенос надписи" && w.forming() == Forming::Corners);
+            // Сетка: включилась — углы выключились
+            sub("Тянуть сетку").run();
+            QTest::qWait(60);
+            CHECK(w.forming() == Forming::Mesh && w.formBar()->text() == "Тяните сетку" && grips() && grips()->pins.size() == 16 && grips()->lines.size() == 8 && !grips()->handles && sub("Тянуть сетку").checked && !sub("Тянуть углы").checked);
+            auto pins = form().pins();
+            slide(w.preview(), spot(pins[3]));
+            CHECK(w.preview()->cursor().shape() == Qt::CrossCursor);
+            drag(spot(pins[3]), spot(pins[3]) + QPoint(10, -30));
+            CHECK(title() == "Деформация" && (spot(form().pins()[3]) - spot(pins[3]) - QPoint(10, -30)).manhattanLength() <= 3);
+            at = spot(form().on(form().mesh().at(.5, .5)));
+            slide(w.preview(), at);
+            CHECK(w.preview()->cursor().shape() == Qt::SizeAllCursor);
+            drag(at, at + QPoint(0, 35));
+            CHECK((spot(form().on(form().mesh().at(.5, .5))) - at - QPoint(0, 35)).manhattanLength() <= 3);
+            // Alt + щелчок — линии; правый щелчок по точке — убрать; нельзя — сказано почему
+            at = spot(form().on(form().mesh().at(.42, .45)));
+            const auto steps = doc.state().pos;
+            send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::AltModifier);
+            send(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::AltModifier);
+            CHECK(doc.state().pos == steps + 1 && form().mesh().cols() == 7 && form().mesh().rows() == 7);
+            send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::AltModifier);
+            send(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::AltModifier);
+            CHECK(doc.state().pos == steps + 1 && w.hintBar()->shown().startsWith("Здесь линию сетки не добавить"));
+            QTest::qWait(40);
+            saveWhole(w, "надпись_сетка");
+            send(QEvent::MouseButtonPress, spot(form().pins()[0]), Qt::RightButton);
+            CHECK(doc.state().pos == steps + 1 && w.hintBar()->shown().startsWith("Эту точку не убрать"));
+            send(QEvent::MouseButtonPress, spot(form().pins()[3 * 7 + 3]), Qt::RightButton);
+            CHECK(doc.state().pos == steps + 2 && form().mesh().cols() == 4 && form().mesh().rows() == 4);
+            // Esc сначала отменяет начатое, потом закрывает режим; Enter — тоже закрывает
+            at = spot(form().on(form().mesh().at(.5, .5)));
+            send(QEvent::MouseButtonPress, at, Qt::LeftButton);
+            send(QEvent::MouseMove, at + QPoint(30, 30), Qt::LeftButton);
+            CHECK(key(VK_ESCAPE) && w.forming() == Forming::Mesh && doc.state().pos == steps + 2);
+            send(QEvent::MouseButtonRelease, at + QPoint(30, 30), Qt::LeftButton);
+            CHECK(key(VK_ESCAPE) && w.forming() == Forming::None && !w.formBar()->isVisible() && doc.state().pos == steps + 2);
+            w.setForming(one, Forming::Mesh);
+            CHECK(w.forming() == Forming::Mesh);
+            w.formBar()->flat()->click();
+            CHECK(title() == "Убрать деформацию" && !letters::bentEver(now(), one) && letters::leansEver(now(), one) && w.forming() == Forming::Mesh && !w.formBar()->flat()->isEnabled());
+            CHECK(key(VK_RETURN) && w.forming() == Forming::None);
+            w.setForming(one, Forming::Corners);
+            w.formBar()->done()->click();
+            CHECK(w.forming() == Forming::None);
+            sub("Убрать перспективу").run();
+            CHECK(title() == "Убрать перспективу" && !letters::leansEver(now(), one));
+            // Без режима: Ctrl и угол. Мимо надписи — режим закрыт
+            c = form().corners();
+            slide(w.preview(), spot(form().on({.5, .5})));
+            drag(spot(c[0]) - QPoint(5, 5), spot(c[0]) - QPoint(5, 5) + QPoint(-30, 10), Qt::ControlModifier);
+            CHECK(title() == "Перспектива" && (spot(form().corners()[0]) - spot(c[0]) - QPoint(-30, 10)).manhattanLength() <= 3);
+            w.setForming(one, Forming::Corners);
+            send(QEvent::MouseButtonPress, QPoint(30, 200), Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, QPoint(30, 200), Qt::LeftButton);
+            CHECK(w.forming() == Forming::None && w.timeline()->picked().empty());
+            w.timeline()->setPicked({one});
+            w.setForming(one, Forming::Mesh);
+            w.timeline()->setPicked({two});
+            QTest::qWait(20);
+            CHECK(w.forming() == Forming::None && fr.w == pl.frameRect().w && engine.error().empty());
+            while (doc.state().pos > from) w.commands().trigger("undo");
+        }
         // Две вместе: взятая получает свой вид и едет одна
         pl.go(5 * core::kFlicks + core::kFlicks / 5, false);
         w.timeline()->setPicked({});

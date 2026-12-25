@@ -92,7 +92,21 @@ struct Leaves {
         if (color) leaf(n, Blend::Color, {0, 255}, [&v] { return Value{numbers(v), {}}; }, [&v](const Value &x) { if (x.n.size() == 4) v = colorFrom(x.n, 0); });
         else leaf(n, Blend::Step, {}, [&v] { return Value{{}, v}; }, [&v](const Value &x) { if (!x.word.empty()) v = x.word; });
     }
-    void operator()(const char *, Json &) {}
+    // Перспектива и сетка: числа едут плавно. Ровной формы как бы нет, но значение у неё есть — нули
+    void operator()(const char *n, Json &v) {
+        const bool mesh = std::string_view(n) == "mesh";
+        leaf(n, Blend::Number, mesh ? Limits{-1000, 1000} : Limits{-20000, 20000}, [&v, mesh] {
+            Value r;
+            for (const Json &x : v.array()) r.n.push_back(x.toDouble());
+            if (r.n.empty()) r.n.assign(mesh ? 32 : 8, 0);
+            return r;
+        }, [&v](const Value &x) {
+            Json::Array a;
+            bool any = false;
+            for (const double d : x.n) { a.push_back(d); any = any || std::abs(d) > 1e-9; }
+            v = any ? Json(std::move(a)) : Json();
+        });
+    }
     void operator()(const char *n, Gradient &g) {
         Leaves in{f, at + n + "."};
         fields(in, g);
@@ -166,15 +180,15 @@ bool placedAt(const CueStyle &s, CueStyle::Edge e) { CueStyle x; placeAt(x, e); 
 CueStyle dressed(const CueStyle &was, const CueStyle &look) {
     CueStyle r = look;
     r.edge = was.edge; r.offset = was.offset; r.side = was.side; r.turn = was.turn; r.frameWide = was.frameWide; r.frameHigh = was.frameHigh;
-    r.corners = was.corners;
     r.mesh = look.bend ? Json() : was.mesh;        // изгиб и сетка вместе не бывают
-    // Размер другой — углы перспективы растут вместе с буквами
-    if (r.corners.isArray() && was.size > 0 && look.size != was.size) {
-        Json::Array a;
-        for (const Json &x : r.corners.array()) a.push_back(x.toDouble() * look.size / was.size);
-        r.corners = std::move(a);
-    }
+    r.corners = grownCorners(was.corners, was.size, look.size);
     return r;
+}
+Json grownCorners(const Json &c, double from, double to) {
+    if (!c.isArray() || from <= 0 || from == to) return c;
+    Json::Array a;
+    for (const Json &x : c.array()) a.push_back(x.toDouble() * to / from);
+    return a;
 }
 
 // ---------------------------------------------------------------- уровни

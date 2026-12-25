@@ -1,6 +1,7 @@
 // Надпись на кадре: сверка по точкам с эталонами старой программы. caption_tests <папка> — сохранить пары «старая / новая / разница».
 #include "caption.h"
 #include "engine.h"
+#include "sheet.h"
 #include "files.h"
 #include <wincodec.h>
 #include <cmath>
@@ -159,8 +160,8 @@ int main(int argc, char **argv) {
     int seen = 0;
     for (const auto &[name, k] : all["cases"].object()) {
         const Json &own = k["own"];
-        // Чего ещё нет или что решено делать иначе: перспектива, сетка, потёртость, точечные шрифты, чужие размеры
-        if (!own["warp"].isNull() || !own["mesh"].isNull() || !own["wear"].isNull() || name.starts_with("tochechny") || name == "slovo_krupno" || name == "ramka_nizkaya" || name == "znaki" || name == "chuzhie_bukvy" || name == "stolbik") continue;
+        // Чего ещё нет или что решено делать иначе: точечные шрифты, чужие размеры
+        if (name.starts_with("tochechny") || name == "slovo_krupno" || name == "ramka_nizkaya" || name == "znaki" || name == "chuzhie_bukvy" || name == "stolbik") continue;
         CueStyle s = styleFor(own);
         Motion m;
         const bool anim = name.starts_with("anim");
@@ -182,6 +183,15 @@ int main(int argc, char **argv) {
             }
         }
         if (!fonts->known(s.face)) continue;
+        s.wear = own["wear"].toDouble();
+        s.wearSeed = int(own["wear_seed"].toInt());
+        s.corners = own["warp"];
+        if (own["mesh"].isArray()) {                             // этот эталон записан ещё в точках кадра, у нас — доли рамки
+            const auto f = letters::lay(textFor(name, k["text"].toString()), s, 1920, 1080, *fonts).frame;
+            Json::Array a;
+            for (std::size_t i = 0; i < 32; ++i) a.push_back(own["mesh"].array()[i].toDouble() / (i % 2 ? f.bottom - f.top : f.right - f.left));
+            s.mesh = a;
+        }
         if (s.letters) s.side -= s.letters / 2;                  // старая ставила строку левее на пол-интервала
         Shot was, now = drawn(c, textFor(name, k["text"].toString()), s, 1920, 1080, 1, m);
         if (!readPng(std::string(LAS_ETALON) + "/" + name + ".png", was)) { CHECKF(false, "%s: нет картинки", name.c_str()); continue; }
@@ -203,6 +213,163 @@ int main(int argc, char **argv) {
     double off = 0;
     for (std::size_t i = 0; i < a.dots.size(); ++i) off = std::max(off, double(std::abs(a.dots[i] / 2 - b.dots[i])));
     CHECK(off < .002);
+    // ---- эффекты букв
+    {
+        const RichText big{"НО", {}};
+        CueStyle o;
+        o.size = 300;
+        o.shadow = false;
+        o.outline.on = false;
+        o.color = "#808080";
+        const auto look = [&](const char *name, const CueStyle &x, const RichText &r) {
+            Shot q = drawn(c, r, x);
+            if (!shots.empty()) {
+                std::vector<BYTE> b(std::size_t(q.w) * q.h * 3);
+                for (int y = 0; y < q.h; ++y) for (int i = 0; i < q.w; ++i) for (int j = 0; j < 3; ++j) { const float *p = q.at(i, y); b[(std::size_t(y) * q.w + i) * 3 + std::size_t(2 - j)] = BYTE(std::clamp((p[j] + .35f * (1 - p[3])) * 255, 0.f, 255.f)); }
+                writePng(shots + "/эффект_" + name + ".png", q.w, q.h, b);
+            }
+            return q;
+        };
+        const auto diff = [](Shot &x, Shot &y) { double most = 0; for (std::size_t i = 0; i < x.dots.size(); ++i) most = std::max(most, double(std::abs(x.dots[i] - y.dots[i]))); return most; };
+        const auto area = [](Shot &x) { double n = 0; for (std::size_t i = 3; i < x.dots.size(); i += 4) n += x.dots[i]; return n; };
+        Shot bare = look("ничего", o, big);
+        // Точка в левой ножке «Н»: её края и середина
+        int row = -1, from = 0, to = 0;
+        for (int y = 0; y < bare.h && row < 0; ++y) for (int x = 0; x < bare.w; ++x) if (bare.at(x, y)[3] > .99f) { row = y + 60; break; }
+        while (bare.at(from, row)[3] < .99f) ++from;
+        for (to = from; bare.at(to + 1, row)[3] > .99f;) ++to;
+        const int mid = (from + to) / 2;
+        CHECKF(row > 0 && to - from > 30, "ножка %d…%d, строка %d", from, to, row);
+        // Не рисуются при нулях
+        for (const auto &off_ : std::vector<std::function<void(CueStyle &)>>{[](CueStyle &x) { x.innerGlow = true; x.innerGlowPower = 0; }, [](CueStyle &x) { x.innerGlow = true; x.innerGlowWidth = 0; }, [](CueStyle &x) { x.innerShadow = true; x.innerShadowShift = x.innerShadowBlur = 0; },
+                [](CueStyle &x) { x.bevel = true; x.bevelSize = 0; }, [](CueStyle &x) { x.volume = true; x.volumeDepth = 0; }, [](CueStyle &x) { x.second.on = true; x.second.width = 0; }}) { CueStyle x = o; off_(x); Shot q = drawn(c, big, x); CHECK(diff(q, bare) < 1e-6); }
+        // Свечение внутри: край светлее, середина прежняя; форма букв та же
+        CueStyle x = o;
+        x.innerGlow = true;
+        Shot q = look("свечение", x, big);
+        CHECKF(q.at(from, row)[0] > .6f && std::abs(q.at(mid, row)[0] - bare.at(mid, row)[0]) < .01f, "свечение: %.3f %.3f", q.at(from, row)[0], q.at(mid, row)[0]);
+        CHECK(std::abs(area(q) - area(bare)) < 1);
+        // Внутренняя тень — у края, который ближе к свету: слева и сверху; свет справа — справа
+        for (const double blur : {0., 5.}) {
+            x = o;
+            x.innerShadow = true;
+            x.innerShadowShift = 10;
+            x.innerShadowBlur = blur;
+            q = look(blur > 0 ? "тень_внутрь" : "тень_внутрь_чёткая", x, big);
+            CHECKF(q.at(from + 2, row)[0] < .3f && q.at(to - 2, row)[0] > .45f, "тень внутрь %.0f: %.3f %.3f", blur, q.at(from + 2, row)[0], q.at(to - 2, row)[0]);
+            x.light = 0;
+            q = drawn(c, big, x);
+            CHECK(q.at(from + 2, row)[0] > .45f && q.at(to - 2, row)[0] < .3f);
+        }
+        // Выпуклость: к свету светлее, от света темнее, середина ровная
+        x = o;
+        x.bevel = true;
+        x.bevelSize = 12;
+        q = look("выпуклость", x, big);
+        CHECKF(q.at(from + 5, row)[0] > .55f && q.at(to - 5, row)[0] < .45f && std::abs(q.at(mid, row)[0] - bare.at(mid, row)[0]) < .01f, "выпуклость: %.3f %.3f %.3f", q.at(from + 5, row)[0], q.at(mid, row)[0], q.at(to - 5, row)[0]);
+        // Объём: уходит вправо вниз ровно на глубину, буквы сверху целы
+        x = o;
+        x.volume = true;
+        x.volumeDepth = 40;
+        x.light = 180;
+        q = look("объём_вбок", x, big);
+        CHECKF(q.at(to + 30, row)[3] > .99f && q.at(to + 45, row)[3] < .01f && std::abs(q.at(mid, row)[0] - bare.at(mid, row)[0]) < .01f && std::abs(q.at(to + 30, row)[0] - .2f) < .01f, "бок: %.3f %.3f", q.at(to + 30, row)[3], q.at(to + 45, row)[3]);
+        // Площадь боков у «Н» от отрезка к отрезку без дыр: край точный
+        x.color = "#80808080";                     // сквозь полупрозрачные буквы бока не видны
+        q = drawn(c, big, x);
+        CHECKF(std::abs(q.at(mid, row)[3] - 128 / 255.f) < .01f, "сквозь буквы: %.3f", q.at(mid, row)[3]);
+        // Две обводки: вторая — снаружи первой; без первой — вокруг букв; под полупрозрачной первой её нет
+        x = o;
+        x.outline = {true, 10, "#ff0000", {}};
+        x.second = {true, 10, "#00ff00", {}};
+        q = look("две_обводки", x, big);
+        CHECK(q.at(from - 5, row)[0] > .99f && q.at(from - 5, row)[1] < .01f && q.at(from - 15, row)[1] > .99f && q.at(from - 15, row)[0] < .01f && q.at(from - 24, row)[3] < .01f);
+        x.outline.color = "#ff000080";
+        q = drawn(c, big, x);
+        CHECKF(q.at(from - 5, row)[1] < .01f && std::abs(q.at(from - 5, row)[3] - 128 / 255.f) < .01f, "под первой: %.3f %.3f", q.at(from - 5, row)[1], q.at(from - 5, row)[3]);
+        x.outline.on = false;
+        q = drawn(c, big, x);
+        CHECK(q.at(from - 5, row)[1] > .99f && q.at(from - 14, row)[3] < .01f);
+        // Всё вместе, со словом своего цвета, поворотом и перспективой
+        x = o;
+        x.size = 150;
+        x.color = "#ffb020";
+        x.outline = {true, 6, "#401000", {}};
+        x.second = {true, 5, "#ffffff", {}};
+        x.innerGlow = x.innerShadow = x.bevel = x.volume = x.shadow = x.glow = true;
+        x.shadowBlur = 20;
+        x.volumeDepth = 24;
+        x.glowColor = "#21c8e6";
+        x.edge = CueStyle::Center;
+        x.offset = 0;
+        const RichText three = textFor("slovo_cvet", "");
+        q = look("всё", x, three);
+        x.turn = 12;
+        look("всё_поворот", x, three);
+        x.turn = 0;
+        x.corners = Json::Array{Json(-60.), Json(-40.), Json(80.), Json(50.), Json(120.), Json(60.), Json(-100.), Json(20.)};
+        look("всё_перспектива", x, three);
+        x.corners = {};
+        Mesh bend;
+        bend.pull(.5, .5, {0, -.8});
+        bend.pull(0, 1, {0, .4});
+        x.mesh = bend.json();
+        look("всё_сетка", x, three);
+        x.mesh = {};
+        x.wear = 45;
+        look("всё_потёртость", x, three);
+        // Лист почти ровный — картинка почти та же: резкость не теряется
+        x = {};
+        Shot straight = drawn(c, t, x);
+        for (const bool mesh : {false, true}) {
+            CueStyle y = x;
+            Mesh one;
+            one.off[5] = {1e-5, 0};
+            if (mesh) y.mesh = one.json(); else y.corners = Json::Array{Json(.01), Json(0.), Json(0.), Json(0.), Json(0.), Json(0.), Json(0.), Json(0.)};
+            Shot z = drawn(c, t, y);
+            double sum = 0, n = 0, worst = 0;
+            for (std::size_t i = 0; i < z.dots.size(); i += 4) if (straight.dots[i + 3] > 0 || z.dots[i + 3] > 0) { const double d = std::abs(z.dots[i] - straight.dots[i]); sum += d; ++n; worst = std::max(worst, d); }
+            std::printf("  почти ровный лист (%s): средняя %.2f, худшая %.0f из 255\n", mesh ? "сетка" : "перспектива", sum / n * 255, worst * 255);
+            CHECK(sum / n * 255 < 3);
+        }
+        // Шторка и анимации на листе; за спину не заглядывает
+        x.corners = Json::Array{Json(-200.), Json(0.), Json(200.), Json(0.), Json(0.), Json(0.), Json(0.), Json(0.)};
+        Motion w;
+        w.open = .5;
+        w.from = int(Enter::Wipe) ? Enter::Wipe : w.from;
+        Shot full_ = drawn(c, t, x), some = drawn(c, t, x, 1920, 1080, 1, w);
+        CHECKF(area(some) > area(full_) * .3 && area(some) < area(full_) * .7, "шторка: %.0f из %.0f", area(some), area(full_));
+        // Наложения: на сером кадре — по формулам W3C
+        const float back = .3f;
+        for (int kind = 0; kind < 5; ++kind) {
+            CueStyle y = o;
+            y.color = "#cc3366";
+            y.blend = kind;
+            const auto canvas = c.composer->canvas(1920, 1080, true);
+            const float grey[4]{back, back, back, 1};
+            c.context->ClearRenderTargetView(canvas.target.Get(), grey);
+            CHECK(c.captions->draw(canvas, big, y, 1920, 1080));
+            Shot z{canvas.width, canvas.height, c.composer->read(canvas)};
+            for (int j = 0; j < 3; ++j) {
+                const double cs = std::array{204, 51, 102}[std::size_t(j)] / 255., cb = back, d = cb <= .25 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
+                const double want = kind == 0 ? cs : kind == 1 ? cs * cb : kind == 2 ? 2 * cb * cs : kind == 3 ? (cs <= .5 ? cb - (1 - 2 * cs) * cb * (1 - cb) : cb + (2 * cs - 1) * (d - cb)) : cb + cs - cb * cs;
+                CHECKF(std::abs(z.at(mid, row)[j] - want) < .004 && std::abs(z.at(5, 5)[j] - back) < .004, "наложение %d, краска %d: %.3f вместо %.3f", kind, j, z.at(mid, row)[j], want);
+            }
+        }
+        // Скорость со всем сразу
+        x = {};
+        x.innerGlow = x.innerShadow = x.bevel = x.volume = x.second.on = true;
+        for (const bool mesh : {false, true}) for (const int h : {1080, 2160}) {
+            if (mesh) x.mesh = bend.json();
+            c.captions->hurry(true);
+            c.composer->finish();
+            const double t0 = engine::nowMs();
+            for (int i = 0; i < 20; ++i) { x.size = 56 + i * .01; c.captions->draw(c.composer->canvas(h * 16 / 9, h, true), {"Сначала проверим звук,\nа потом запишем голос", {}}, x, h * 16 / 9, h, {}, true); }
+            c.composer->finish();
+            c.captions->hurry(false);
+            std::printf("  все эффекты%s, %d: %.2f мс\n", mesh ? " и сетка" : "", h, (engine::nowMs() - t0) / 20);
+        }
+    }
     // Скорость
     s = {};
     for (const int h : {1080, 2160}) {

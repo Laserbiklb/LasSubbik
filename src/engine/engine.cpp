@@ -271,8 +271,22 @@ void Engine::draw(View &v, const PreviewScene &s) {
             const core::FrameBox q = core::boxInView(z, g.frame, f, int(v.w), int(v.h), PreviewScene::kGripInset * s.scale);
             for (int i = 0; i < 4; ++i) m_d2d->DrawLine(D2D1::Point2F(float(q.x[i]), float(q.y[i])), D2D1::Point2F(float(q.x[(i + 1) % 4]), float(q.y[(i + 1) % 4])), m_brush.Get(), 1.5f * k);
         }
-        if (g.handles) {
-            for (int i = 0; i < 4; ++i) m_d2d->DrawLine(at(i), at((i + 1) % 4), m_brush.Get(), 1.5f * k);
+        const auto there = [&](const core::Spot &q) { return D2D1::Point2F(float(f.x + std::clamp(q.x, -1e5, 1e5) * f.w / g.frame.width), float(f.y + std::clamp(q.y, -1e5, 1e5) * f.h / g.frame.height)); };
+        for (const auto &l : g.lines) for (std::size_t i = 1; i < l.size(); ++i) m_d2d->DrawLine(there(l[i - 1]), there(l[i]), m_brush.Get(), 1.3f * k);
+        if (!g.pins.empty()) {
+            m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+            for (const core::Spot &q : g.pins) m_d2d->FillEllipse(D2D1::Ellipse(there(q), 3.5f * k, 3.5f * k), m_brush.Get());
+            m_brush->SetColor(color(0x4d94ff));
+        }
+        if (g.handles) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(at(i), at((i + 1) % 4), m_brush.Get(), 1.5f * k);
+        if (g.handles && g.corners) for (int i = 0; i < 4; ++i) {
+            const D2D1_RECT_F spot = D2D1::RectF(at(i).x - 5 * k, at(i).y - 5 * k, at(i).x + 5 * k, at(i).y + 5 * k);
+            m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+            m_d2d->FillRectangle(spot, m_brush.Get());
+            m_brush->SetColor(color(0x4d94ff));
+            m_d2d->DrawRectangle(spot, m_brush.Get(), 1.5f * k);
+        }
+        if (g.handles && !g.corners) {
             const D2D1_POINT_2F turn = D2D1::Point2F(float(tx), float(ty));
             m_d2d->DrawLine(D2D1::Point2F(float((b.x[0] + b.x[1]) / 2), float((b.y[0] + b.y[1]) / 2)), turn, m_brush.Get(), 1.5f * k);
             m_brush->SetColor(D2D1::ColorF(1, 1, 1));

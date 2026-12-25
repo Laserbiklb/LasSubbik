@@ -11,19 +11,7 @@ Point turned_(const Point &p, double cx, double cy, double angle) {
     return {cx + (p.x - cx) * co - (p.y - cy) * si, cy + (p.x - cx) * si + (p.y - cy) * co};
 }
 FrameBox boxOf(const Laid &l, const CueStyle &s, double pad) {
-    const double kx = std::max(.05, s.wide / 100), ky = std::max(.05, s.high / 100);
-    const double cx = (l.frame.left + l.frame.right) / 2, cy = (l.frame.top + l.frame.bottom) / 2;
-    const double w = (l.frame.right - l.frame.left) * kx, h = (l.frame.bottom - l.frame.top) * ky;
-    const Bounds b{cx - w / 2 - pad, l.frame.bottom - h - pad, cx + w / 2 + pad, l.frame.bottom + pad};
-    FrameBox r;
-    const Point at[]{{b.left, b.top}, {b.right, b.top}, {b.right, b.bottom}, {b.left, b.bottom}};
-    for (int i = 0; i < 4; ++i) { const Point p = turned_(at[i], cx, cy, s.turn); r.x[i] = p.x; r.y[i] = p.y; }
-    r.cx = (r.x[0] + r.x[2]) / 2;
-    r.cy = (r.y[0] + r.y[2]) / 2;
-    r.w = w + 2 * pad;
-    r.h = h + 2 * pad;
-    r.turn = s.turn;
-    return r;
+    return Form(l, s).straight(pad);
 }
 Point middle(const FrameBox &b, int side) { const int k = (side + 1) % 4; return {(b.x[side] + b.x[k]) / 2, (b.y[side] + b.y[k]) / 2}; }
 // Сдвиг в точках кадра: у каждого края отступ считается в свою сторону
@@ -34,7 +22,7 @@ void move(CueStyle &s, double dx, double dy, double unit) {
 bool sameLook(const Project &p, const Cue &a, const Cue &b) { return levelOf(p, a) == levelOf(p, b) && (levelOf(p, a) == Level::All || a.speaker == b.speaker); }
 }  // namespace
 
-FrameBox captionBox(const Shown &s, int w, int h, Fonts &fonts, double pad) { return boxOf(lay(s.text, s.style, w, h, fonts), s.style, pad); }
+FrameBox captionBox(const Shown &s, int w, int h, Fonts &fonts, double pad) { return Form(lay(s.text, s.style, w, h, fonts), s.style).box(pad); }
 
 CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_) {
     double tx, ty;
@@ -68,12 +56,12 @@ CaptionDrag::CaptionDrag(const Project &p, const Picked &picked, const Id &cue, 
     int mine = 0;
     for (const Shown &s : all) mine += picked.contains(s.cue->id) || s.cue->id == cue;
     // Стороны и Shift + угол — только взятая
-    const bool lone = mine < 2 || hit.what == CaptionHit::Side || (hit.what == CaptionHit::Corner && shift);
+    const bool lone = mine < 2 || hit.shape() || hit.what == CaptionHit::Side || (hit.what == CaptionHit::Corner && shift);
     for (const Shown &s : all) {
         const auto t = p.get<Track>(s.cue->track);
         const bool grabbed = s.cue->id == cue;
         if (!t || t->locked || (!grabbed && (lone || !picked.contains(s.cue->id)))) continue;
-        One o{s, lay(s.text, s.style, m_w, m_h, *m_fonts), lone && mine < 2 ? levelOf(p, *s.cue) : Level::Cue};
+        One o{s, lay(s.text, s.style, m_w, m_h, *m_fonts), lone && mine < 2 && !hit.shape() ? levelOf(p, *s.cue) : Level::Cue};       // форма листа — всегда своя, не общая
         // Стояла вместе с другими на том же виде — дальше двигается одна
         if (grabbed && o.level != Level::Cue && !toKeys(p, *s.cue, "place", m_at)) for (const Shown &z : all) if (!(z.cue->id == cue) && sameLook(p, *z.cue, *s.cue)) { o.level = Level::Cue; m_parted = true; }
         if (o.laid.empty()) continue;
@@ -110,7 +98,9 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
     }
     case CaptionHit::Corner: {
         if (!m_shift) {
-            const double was = std::hypot(m_x - first.cx, m_y - first.cy), k = was > 1 ? std::hypot(w.x - first.cx, w.y - first.cy) / was : 1;
+            const Form taken(m_all.front().laid, m_all.front().shown.style);
+            const FrameBox mid = taken.bent() ? taken.box() : first;
+            const double was = std::hypot(m_x - mid.cx, m_y - mid.cy), k = was > 1 ? std::hypot(w.x - mid.cx, w.y - mid.cy) / was : 1;
             CueStyle n = s;
             n.size = std::clamp(s.size * k, .1, 2000.);
             const double real = n.size / s.size;   // своя рамка растёт вместе с буквами: переносы те же
@@ -119,6 +109,10 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
             const CueStyle d = dressed(s, n);
             s = n;
             s.corners = d.corners;
+            if (const Form was_(o.laid, o.shown.style); was_.bent()) {       // изогнутая растёт от середины своей рамки
+                const FrameBox a = was_.box(), b = Form(lay(o.shown.text, s, m_w, m_h, *m_fonts), s).box();
+                move(s, a.cx - b.cx, a.cy - b.cy, unit);
+            }
             break;
         }
         // От середины противоположной стороны: вбок — в обе стороны, вверх — от низа, вниз — от верха
@@ -148,6 +142,40 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
         if (w.straight) v = std::nearbyint(v / 15) * 15;
         else if (std::abs(v) < 3) v = 0;
         s.turn = grabbed ? v : std::fmod(std::fmod(s.turn + v - f.turn + 180, 360) + 360, 360) - 180;
+        break;
+    }
+    case CaptionHit::Lean: {
+        const Form f(o.laid, s);
+        const Spot a = f.plain(m_x, m_y), b = f.plain(w.x, w.y);
+        const double by[]{(b.x - a.x) / unit, (b.y - a.y) / unit};
+        const auto was = cornersOf(s.corners);
+        const std::size_t i = std::size_t(m_hit.corner);
+        const auto put = [&](double k) {
+            auto c = was;
+            if (!w.even) { c[i].x += by[0] * k; c[i].y += by[1] * k; }
+            else if (std::abs(by[0]) >= std::abs(by[1])) { c[i].x += by[0] * k; c[i ^ 1].x -= by[0] * k; }       // сосед по верхней или нижней стороне — навстречу
+            else { c[i].y += by[1] * k; c[3 - i].y -= by[1] * k; }
+            return cornersJson(c);
+        };
+        const Frame flat{o.laid.frame.left, o.laid.frame.top, o.laid.frame.right, o.laid.frame.bottom};
+        const auto good = [&](const Json &c) { Plane q; return c.isNull() || perspective(flat, c, unit, q); };
+        Json to_ = put(1);
+        if (!good(to_)) {                          // лист не выворачивается: угол доходит до края и стоит
+            double lo = 0, hi = 1;
+            for (int n = 0; n < 24; ++n) { const double k = (lo + hi) / 2; (good(put(k)) ? lo : hi) = k; }
+            to_ = lo > 0 ? put(lo * .98) : s.corners;
+        }
+        s.corners = to_;
+        break;
+    }
+    case CaptionHit::Pin: case CaptionHit::Leaf: {
+        const Form f(o.laid, s);
+        const Spot a = f.under(m_x, m_y), b = f.under(w.x, w.y), by{b.x - a.x, b.y - a.y};
+        Mesh m = f.mesh();
+        if (m_hit.what == CaptionHit::Leaf) m.pull(m_hit.u, m_hit.v, by);
+        else if (m_hit.corner < int(m.off.size())) for (const int i : m.moved(m_hit.corner)) { m.off[std::size_t(i)].x += by.x; m.off[std::size_t(i)].y += by.y; }
+        s.mesh = m.json();
+        s.bend = 0;                                // изгиб и сетка вместе не бывают
         break;
     }
     default: break;

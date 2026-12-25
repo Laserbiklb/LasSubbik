@@ -571,7 +571,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (count) m_composer->begin();
     if (!stored) compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
-    if (!m_plain) { captions(p, grid.time(frame)); write(target, rect); }
+    if (!m_plain) { captions(p, grid.time(frame)); if (m_captions) m_captions->hurry(running || moving || m_demoNow); write(target, rect); }
     if (count) m_composer->end();
     if (running && !stored && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
         m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());

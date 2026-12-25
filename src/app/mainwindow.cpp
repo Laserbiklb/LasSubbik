@@ -252,14 +252,17 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
     };
     m_keys.first = [this](const core::Key &k, bool repeat) {
+        if (k.vk == VK_RETURN && !k.alt && !k.ctrl && !k.shift && forming() != Forming::None) { setForming({}, Forming::None); return true; }
         if (!k.alt || k.ctrl || k.vk < VK_LEFT || k.vk > VK_DOWN) return false;
         const int by = k.shift ? 10 : 1;
         return nudgeCaption(k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0, repeat);
     };
+    m_keys.onModifier = [this] { if (m_tab == Tab::Subs) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
         if (cancelMouse()) return true;
+        if (forming() != Forming::None) { setForming({}, Forming::None); return true; }
         if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
         if (previewFull()) { setPreviewFull(false); return true; }
         return false;
@@ -871,7 +874,7 @@ void MainWindow::windowDropped(Panel p) {
     QTimer::singleShot(0, this, [this, p] { dock(p); });
 }
 
-void MainWindow::timerEvent(QTimerEvent *e) { if (e->timerId() == m_textPlace.timerId()) placeText(); else FrameWindow::timerEvent(e); }
+void MainWindow::timerEvent(QTimerEvent *e) { if (e->timerId() == m_textPlace.timerId()) { placeText(); placeFormBar(); } else FrameWindow::timerEvent(e); }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     if (o == m_grip) {
@@ -1227,7 +1230,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
+    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {

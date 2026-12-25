@@ -326,6 +326,17 @@ core::Rect Player::frameRect() const {
     return core::zoomedFrame(s.width(), s.height(), size->width, size->height, m_zoom);
 }
 
+void Player::overAt(const QPointF &px, Qt::KeyboardModifiers k) {
+    const core::Rect m = map();
+    const bool onMap = m.w > 0 && px.x() >= m.x && px.x() < m.x + m.w && px.y() >= m.y && px.y() < m.y + m.h;
+    if (const auto c = !onMap && frameMouse.over ? frameMouse.over(px, k) : std::nullopt) m_view->setCursor(*c);
+    else m_view->setCursor(onMap ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+void Player::keysChanged() {
+    if (m_mapDrag || m_frameDrag || m_drag || !m_view->isVisible() || !m_view->underMouse()) return;
+    overAt(m_view->mapFromGlobal(QPointF(QCursor::pos())) * m_view->devicePixelRatioF(), QGuiApplication::queryKeyboardModifiers());
+}
+
 void Player::setGrips(const std::optional<engine::PreviewScene::Grips> &g) {
     auto s = std::get<engine::PreviewScene>(m_view->scene());
     if (!g && !s.grips) return;
@@ -416,8 +427,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         if (m_mapDrag) { mapTo(px); return true; }
         if (m_frameDrag) { frameMouse.pull(px, static_cast<QMouseEvent *>(e)->modifiers()); return true; }
         if (m_drag) { const QPointF d = px - *m_drag; m_drag = px; shift(d.x(), d.y()); return true; }
-        if (const auto c = !onMap(px) && frameMouse.over ? frameMouse.over(px) : std::nullopt) m_view->setCursor(*c);
-        else m_view->setCursor(onMap(px) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        overAt(px, static_cast<QMouseEvent *>(e)->modifiers());
         break;
     }
     case QEvent::MouseButtonRelease: {

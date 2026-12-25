@@ -1,4 +1,5 @@
 // Окно программы и надпись на видео: рамка под мышью, тяга, меню, текст на месте. Лист WinCtxText.
+#include "captionwork.h"
 #include "captiondrag.h"
 #include "cueplace.h"
 #include "mainwindow.h"
@@ -25,6 +26,95 @@ public:
     CueEditor *editor;
     std::function<void()> onPlace;
 };
+
+// ---------------------------------------------------------------- углы и сетка: листы StCorners, StGrid
+
+FormBar::FormBar(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus) {
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    m_flat = new Button(Button::Normal, tx("form.flat"), {}, this);
+    m_flat->setFill(QColor(theme::kToolOn));
+    m_done = new Button(Button::Primary, tx("form.done"), {}, this);
+    for (Button *b : {m_flat, m_done}) b->setFocusPolicy(Qt::NoFocus);
+    connect(m_flat, &QAbstractButton::clicked, this, [this] { if (onFlat) onFlat(); });
+    connect(m_done, &QAbstractButton::clicked, this, [this] { if (onDone) onDone(); });
+}
+void FormBar::setText(const QString &s) {
+    m_text = s;
+    const int w = int(std::ceil(theme::textWidth(s, theme::inter(13)))), a = m_flat->sizeHint().width(), b = m_done->sizeHint().width();
+    resize(QSize(14 + w + 10 + a + 10 + b + 6, 40) + QSize(2 * kShadow, 2 * kShadow));
+    m_flat->setGeometry(kShadow + 24 + w, kShadow + 6, a, 28);
+    m_done->setGeometry(kShadow + 34 + w + a, kShadow + 6, b, 28);
+    m_shadow = {};
+    update();
+}
+void FormBar::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (m_shadow.isNull() || m_shadow.devicePixelRatio() != devicePixelRatioF()) m_shadow = softShadow(size(), devicePixelRatioF(), 8, kShadow, 6, 128, kShadow / 4.);
+    p.drawPixmap(0, 0, m_shadow);
+    const QRectF b = body();
+    theme::round(p, b, 8, QColor(0x2a, 0x2a, 0x2a));
+    theme::innerLine(p, b, 8, 1, QColor(theme::kPopupEdge));
+    theme::text(p, QRectF(b.left() + 14, b.top(), b.width(), b.height()), Qt::AlignLeft | Qt::AlignVCenter, m_text, theme::inter(13), QColor(theme::kText));
+}
+
+std::optional<letters::Form> MainWindow::formOf(const core::Project &p, const core::Id &id) {
+    const auto s = captionShown(p, id);
+    return s ? std::optional(letters::Form(letters::lay(s->text, s->style, p.settings()->width, p.settings()->height, *letters::systemFonts()), s->style)) : std::nullopt;
+}
+QPointF MainWindow::toView(const letters::Point &q) const {
+    const core::Rect f = m_player->frameRect();
+    const auto s = m_workspace->project().settings();
+    return {f.x + q.x * f.w / s->width, f.y + q.y * f.h / s->height};
+}
+
+void MainWindow::setForming(const core::Id &id, Forming f) {
+    if (f != Forming::None) {
+        if (m_voice->refuse()) return;
+        finishText(true);
+        if (m_player->playing()) m_player->pause();
+        if (!captionShown(m_workspace->project(), id)) return;
+        if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+    }
+    if (f == m_forming && (f == Forming::None || id == m_formed)) return;
+    m_forming = f;
+    m_formed = f == Forming::None ? core::Id() : id;
+    if (f == Forming::None) {
+        if (m_formBar) m_formBar->hide();
+        if (!m_videoText) m_textPlace.stop();
+    } else {
+        if (!m_formBar) {
+            m_formBar = new FormBar(this);
+            m_formBar->onDone = [this] { setForming({}, Forming::None); };
+            m_formBar->onFlat = [this] { const bool mesh = m_forming == Forming::Mesh; const core::Id c = m_formed; changeForm([c, mesh](core::Project &p) { return letters::straighten(p, c, mesh); }, mesh ? "step.form.mesh.off" : "step.form.corners.off"); };
+        }
+        m_formBar->setText(tx(f == Forming::Mesh ? "form.mesh" : "form.corners"));
+        placeFormBar();
+        m_formBar->show();
+        m_textPlace.start(40, this);
+    }
+    showGrips(m_workspace->project());
+    showHint();
+}
+void MainWindow::placeFormBar() {
+    if (m_forming == Forming::None || !m_formBar) return;
+    const QRect at(m_preview->mapToGlobal(QPoint((m_preview->width() - m_formBar->width()) / 2, 12 - FormBar::kShadow)), m_formBar->size());
+    if (m_formBar->geometry() != at) m_formBar->setGeometry(at);
+}
+void MainWindow::checkForming(const core::Project &p) {
+    if (m_forming == Forming::None) return;
+    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !m_timeline->picked().contains(m_formed) || !captionShown(p, m_formed)) return setForming({}, Forming::None);
+    m_formBar->flat()->setEnabled(m_forming == Forming::Mesh ? letters::bentEver(p, m_formed) : letters::leansEver(p, m_formed));
+}
+bool MainWindow::changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused) {
+    if (m_voice->refuse()) return false;
+    core::Project p = m_workspace->project();
+    if (!f(p)) { if (refused) m_hint->flash(tx(refused), 5000); return false; }
+    m_workspace->edit(std::move(p), tx(title));
+    showGrips(m_workspace->project());
+    return true;
+}
 
 CueEditor *MainWindow::videoText() const { return m_videoText ? m_videoText->editor : nullptr; }
 
@@ -83,7 +173,7 @@ void MainWindow::finishText(bool write) {
     if (!m_videoText) return;
     VideoText *old = std::exchange(m_videoText, nullptr);
     disconnect(m_textFocus);
-    m_textPlace.stop();
+    if (m_forming == Forming::None) m_textPlace.stop();
     const core::RichText t = old->editor->text();
     const core::Id id = old->editor->id();
     if (write && !t.text.empty()) m_cues->onText(id, t);
@@ -115,11 +205,29 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
     const double k = m_preview->devicePixelRatioF();
     const QSize s = m_player->pixels();
     const core::Picked &picked = m_timeline->picked();
+    if (m_forming != Forming::None) if (const auto form = formOf(p, m_formed)) {       // сначала — та, чей лист тянут
+        int near_ = -1;
+        double least = 1e9;
+        const auto pin = [&](const QPointF &q, int i) { const double dx = std::abs(q.x() - px.x()), dy = std::abs(q.y() - px.y()); if (std::max(dx, dy) <= kReach * k && dx + dy < least) { least = dx + dy; near_ = i; } };
+        if (m_forming == Forming::Mesh) {
+            const auto pins = form->pins();
+            for (std::size_t i = 0; i < pins.size(); ++i) pin(toView(pins[i]), int(i));
+            if (near_ >= 0) return {m_formed, {H::Pin, near_}};
+            const core::Rect f = m_player->frameRect();
+            double u = 0, v = 0;
+            if (form->at((px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h, u, v)) return {m_formed, {H::Leaf, -1, u, v}};
+        } else {
+            const auto b = core::boxInView(leanBox(p, *form), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
+            for (int i = 0; i < 4; ++i) pin({b.x[i], b.y[i]}, i);
+            if (near_ >= 0) return {m_formed, {H::Lean, near_}};
+            if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0).what == H::Body) return {m_formed, {H::Body, -1}};
+        }
+    }
     const bool any = std::any_of(all.begin(), all.end(), [&](const auto &x) { return picked.contains(x.cue->id); });
     std::pair<core::Id, H> best, held;
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->cue->track);
-        if (!t || t->locked) continue;
+        if (!t || t->locked || (m_forming != Forming::None && i->cue->id == m_formed)) continue;
         const auto b = core::boxInView(captionBox(p, *i), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
         H h = letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
         if (!h.what) continue;
@@ -140,16 +248,35 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);
     for (const auto &s : all) {
-        if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = true; }
+        if (m_forming != Forming::None && s.cue->id == m_formed) {                     // лист виден всё время
+            const auto form = formOf(p, m_formed);
+            if (m_forming == Forming::Corners) { g.box = leanBox(p, *form); g.handles = g.corners = true; }
+            else {
+                for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back({q.x, q.y}); }
+                for (const auto &q : form->pins()) g.pins.push_back({q.x, q.y});
+            }
+        }
+        else if (m_forming != Forming::None && s.cue->id == shown) g.more.push_back(captionBox(p, s));
+        else if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = true; }
         else if (picked > 1 && m_timeline->picked().contains(s.cue->id)) g.more.push_back(captionBox(p, s));       // у нескольких рамки видны всегда
     }
     if (m_caption && m_caption->drag) { g.lineX = m_caption->drag->lineX(); g.lineY = m_caption->drag->lineY(); }
 }
 
+// Углы перспективы с полем: сетка, если она есть, их не сдвигает
+core::FrameBox MainWindow::leanBox(const core::Project &p, const letters::Form &form) const {
+    const core::Rect f = m_player->frameRect();
+    core::FrameBox b = form.straight();
+    const auto q = form.corners(f.w > 0 ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
+    for (std::size_t i = 0; i < 4; ++i) { b.x[i] = q[i].x; b.y[i] = q[i].y; }
+    return b;
+}
+
 bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_tab != Tab::Subs || previewFull()) return false;
+    using H = letters::CaptionHit;
     finishText(true);
-    const auto [id, hit] = captionAt(px);
+    auto [id, hit] = captionAt(px);
     if (!hit.what) {                               // мимо — выделение снято
         if (!m_timeline->picked().empty()) m_timeline->setPicked({});
         m_captionOver = {};
@@ -159,6 +286,16 @@ bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_player->playing()) m_player->pause();
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
     m_captionOver = id;
+    if (m_forming == Forming::Mesh && hit.shape() && (k & Qt::AltModifier)) {          // новые линии через это место
+        const auto form = formOf(m_workspace->project(), id);
+        const core::Rect f = m_player->frameRect();
+        const auto s = m_workspace->project().settings();
+        double u = 0, v = 0;
+        const bool on = form && form->at((px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h, u, v);
+        changeForm([&, cue = id](core::Project &p) { return on && letters::splitMesh(p, cue, m_player->place(), u, v); }, "step.form.mesh", "form.line.no");
+        return true;
+    }
+    if (hit.what == H::Corner && (k & Qt::ControlModifier)) hit.what = H::Lean;         // угол перспективы без особого режима
     m_caption.emplace(CaptionPress{px, id, hit, bool(k & Qt::ShiftModifier), nullptr});
     showGrips(m_workspace->project());
     return true;
@@ -176,7 +313,7 @@ void MainWindow::pullCaption(const QPointF &px, Qt::KeyboardModifiers k) {
         m_caption->drag = std::make_unique<letters::CaptionDrag>(p, m_timeline->picked(), m_caption->id, m_caption->hit, m_caption->shift, q.x(), q.y(), m_player->place(), letters::systemFonts(), m_autokey);
     }
     const QPointF q = inFrame(px);
-    const core::Project &now = m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
+    const core::Project &now = m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier)});
     m_player->showLive(now, m_player->cursor());
     m_look->show(now, m_timeline->picked(), m_timeline->taken());
     showGrips(now);
@@ -187,7 +324,7 @@ void MainWindow::dropCaption() {
     if (!press) return;
     using H = letters::CaptionHit;
     if (press->drag) {
-        const char *title = press->hit.what == H::Turn ? "step.caption.turn" : press->hit.what == H::Body ? "step.caption.move" : press->shift ? "step.caption.stretch" : press->hit.what == H::Side ? "step.caption.frame" : "step.caption.size";
+        const char *title = press->hit.what == H::Lean ? "step.form.corners" : press->hit.shape() ? "step.form.mesh" : press->hit.what == H::Turn ? "step.caption.turn" : press->hit.what == H::Body ? "step.caption.move" : press->shift ? "step.caption.stretch" : press->hit.what == H::Side ? "step.caption.frame" : "step.caption.size";
         const bool changed = !core::same(press->drag->now(), m_workspace->project());
         if (!changed || !m_workspace->edit(press->drag->now(), tx(title))) { m_player->showLive(m_workspace->project(), m_player->cursor()); showSubs(); }
         else {
@@ -208,13 +345,14 @@ bool MainWindow::cancelCaption() {
     return true;
 }
 
-std::optional<QCursor> MainWindow::overCaption(const QPointF &px) {
+std::optional<QCursor> MainWindow::overCaption(const QPointF &px, Qt::KeyboardModifiers mods) {
     using H = letters::CaptionHit;
     const auto [id, hit] = captionAt(px);
     if (!(id == m_captionOver)) { m_captionOver = id; showGrips(m_workspace->project()); }
     if (hit.what == H::None) return {};
     if (hit.what == H::Turn) return turnCursor();
-    if (hit.what == H::Body) return QCursor(Qt::SizeAllCursor);
+    if (hit.what == H::Lean || hit.what == H::Pin || (hit.what == H::Corner && (mods & Qt::ControlModifier))) return QCursor(Qt::CrossCursor);
+    if (hit.what == H::Body || hit.what == H::Leaf) return QCursor(Qt::SizeAllCursor);
     const auto s = captionShown(m_workspace->project(), id);
     if (!s) return {};
     const core::FrameBox b = captionBox(m_workspace->project(), *s);
@@ -228,6 +366,7 @@ bool MainWindow::twiceCaption(const QPointF &px) {
     using H = letters::CaptionHit;
     const auto [id, hit] = captionAt(px);
     m_caption.reset();
+    if (hit.shape()) return false;                 // второе нажатие по листу — обычное
     if (!hit.what || hit.what == H::Turn) return hit.what;
     if (hit.what == H::Side && !m_voice->refuse()) {
         core::Project p = m_workspace->project();
@@ -283,7 +422,22 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
     item("cue.look.copy", [this, id] { copyLook(id); });
     item("cue.look.paste", m_lookCopied ? std::function<void()>([this] { pasteLook(); }) : nullptr);
     l << MenuItem::separator();
-    item("cue.shape", {}, "not.ready");
+    {
+        MenuItem form;
+        form.text = tx("cue.shape");
+        form.sub = [this, id] {
+            QList<MenuItem> f;
+            const auto add = [&](const char *text, bool on, bool can, std::function<void()> run) { MenuItem m; m.text = tx(text); m.checked = on; m.enabled = can; m.run = std::move(run); f << m; };
+            const auto mode = [&](const char *text, Forming what) { const bool on = m_forming == what && m_formed == id; add(text, on, true, [this, id, what, on] { setForming(on ? core::Id() : id, on ? Forming::None : what); }); };
+            mode("form.corners.pull", Forming::Corners);
+            mode("form.mesh.pull", Forming::Mesh);
+            f << MenuItem::separator();
+            add("step.form.corners.off", false, letters::leansEver(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return letters::straighten(p, id, false); }, "step.form.corners.off"); });
+            add("step.form.mesh.off", false, letters::bentEver(m_workspace->project(), id), [this, id] { changeForm([id](core::Project &p) { return letters::straighten(p, id, true); }, "step.form.mesh.off"); });
+            return f;
+        };
+        l << form;
+    }
     item("cue.stick", {}, "not.ready");
     l << MenuItem::separator();
     if (const QString s = QString::fromStdString(c->original).trimmed(); !s.isEmpty()) item("cue.original.copy", [this, s] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
@@ -294,8 +448,12 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
 }
 
 bool MainWindow::menuCaption(const QPointF &px, const QPoint &global) {
-    const core::Id id = captionAt(px).first;
+    const auto [id, hit] = captionAt(px);
     if (!id) return false;
+    if (hit.what == letters::CaptionHit::Pin) {    // точка на добавленной линии — убрать линию
+        changeForm([this, cue = id, pin = hit.corner](core::Project &p) { return letters::dropLine(p, cue, m_player->place(), pin); }, "step.form.mesh", "form.point.no");
+        return true;
+    }
     if (m_player->playing()) m_player->pause();
     finishText(true);
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));      // внутри выделения оно остаётся

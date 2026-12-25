@@ -110,6 +110,11 @@ bool KeyFilter::handle(const core::Key &k, bool repeat, Reach reach) {
 
 bool KeyFilter::nativeEventFilter(const QByteArray &, void *message, qintptr *result) {
     const MSG *m = static_cast<MSG *>(message);
+    if ((m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN || m->message == WM_KEYUP || m->message == WM_SYSKEYUP) && onModifier) {
+        const int vk = core::plainVk(int(m->wParam));
+        const bool again = (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && (m->lParam & (1 << 30));
+        if (!again && (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU)) onModifier();
+    }
     if (m->message != WM_KEYDOWN && m->message != WM_SYSKEYDOWN) return false;
     // Открыто меню или окно с вопросом — клавиши его
     if (!capture && (QApplication::activePopupWidget() || QApplication::activeModalWidget())) return false;

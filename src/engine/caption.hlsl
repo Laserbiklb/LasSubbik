@@ -15,6 +15,11 @@ cbuffer Look : register(b0) {
     float2 lean; float2 unused;     // наименьшее и наибольшее растяжение
     float4 color[10];          // умножены на прозрачность
     float4 at[3];
+    // Эффекты на самих буквах: свечение, тень внутрь, выпуклость
+    float4 innerAt[3], innerDots[2];                 // место мягких картинок в надписи и их размер в точках
+    float4 glowed, shaded, lighted, darkened;        // цвет и сила
+    float4 sun;                                      // куда светит; высота света; крутизна
+    int glowOn, shadeOn, bevelOn, across;            // shadeOn 2 — тень без размытия, в точках картинки
 };
 struct Out { float4 pos : SV_Position; nointerpolation float2 a : A, b : B; float2 p : P; };
 float2 place(float2 p) { return float2(dot(toX.xyz, float3(p, 1)), dot(toY.xyz, float3(p, 1))) - area.xy; }
@@ -66,6 +71,10 @@ Texture2D<float> Cover : register(t0);
 Texture2D<float> Near : register(t1);
 Texture2D<float> Soft : register(t2);
 Texture2D<float4> Layer : register(t3);
+Texture2D<float> Letters : register(t4);             // сами буквы: под полупрозрачными ничего не видно
+Texture2D<float> Glow : register(t5);
+Texture2D<float> Shade : register(t6);
+Texture2D<float> Height : register(t7);
 
 struct Full { float4 pos : SV_Position; };
 Full whole(uint v : SV_VertexID) { Full o; o.pos = float4(v & 1 ? 1 : -1, v & 2 ? -1 : 1, 0, 1); return o; }
@@ -108,11 +117,35 @@ float4 paintAt(float2 q) {                           // сплошной цве�
     }
     return r;
 }
+// Краска поверх букв: осветление или умножение, где под ней что-то есть; где буквы прозрачные — цвет как есть
+void lay(inout float3 base, inout float have, float4 c, float k, bool lighter) {
+    k = saturate(k) * c.a;
+    float3 mode_ = lighter ? base + c.rgb - base * c.rgb : base * c.rgb, top = lerp(c.rgb, mode_, have);
+    float all_ = k + have * (1 - k);
+    if (all_ > 0) base = (top * k + base * have * (1 - k)) / all_;
+    have = all_;
+}
+float melted_(Texture2D<float> t, int i, float2 q) { float2 n = i == 0 ? innerDots[0].xy : i == 1 ? innerDots[0].zw : innerDots[1].xy; return smooth_(t, (q - innerAt[i].xy) / innerAt[i].zw * n, n, 0); }
+float4 dressed(float4 c, float2 q, float2 p) {
+    float have = c.a;
+    float3 base = have > 0 ? c.rgb / have : 0;
+    [branch] if (glowOn) lay(base, have, glowed, 1 - melted_(Glow, 0, q), true);
+    [branch] if (shadeOn) lay(base, have, shaded, 1 - (shadeOn == 2 ? saturate(abs(Shade.Load(int3(p, 0)))) : melted_(Shade, 1, q)), false);
+    [branch] if (bevelOn) {
+        float2 one = innerAt[2].zw / innerDots[1].xy;    // точка картинки высот в надписи
+        float gx = (melted_(Height, 2, q + float2(one.x, 0)) - melted_(Height, 2, q - float2(one.x, 0))) / (2 * one.x) * sun.w;
+        float gy = (melted_(Height, 2, q + float2(0, one.y)) - melted_(Height, 2, q - float2(0, one.y))) / (2 * one.y) * sun.w;
+        float d = (sun.z - gx * sun.x - gy * sun.y) / sqrt(gx * gx + gy * gy + 1) - sun.z;       // светлее или темнее ровного места
+        lay(base, have, darkened, -d / sun.z, false);
+        lay(base, have, lighted, d / (1 - sun.z), true);
+    }
+    return float4(base * have, have);
+}
 float4 paint(Full i) : SV_Target {
     float2 p = i.pos.xy, d = p + area.xy;
     float2 q = float2(dot(inX.xyz, float3(d, 1)), dot(inY.xyz, float3(d, 1)));
-    [branch] if (mode == 0) return paintAt(q) * covering(p);                       // буквы
-    [branch] if (mode == 1) return paintAt(q) * with(p, power) * (part > 0 ? 1 - covering(p) : 1);     // обводка
+    [branch] if (mode == 0) return dressed(paintAt(q), q, p) * covering(p);        // буквы
+    [branch] if (mode == 1) return paintAt(q) * (plus_ > 0 ? max(0, with(p, power) - with(p, plus_)) : with(p, power)) * (part > 0 ? 1 - saturate(abs(Letters.Load(int3(p, 0)))) : 1);     // обводка и бока
     [branch] if (mode == 2) return color[0] * with(p - shift, power);              // чёткая тень
     [branch] if (mode == 3) return color[0] * smooth_(Soft, (q - softAt) / softSize * softDots, softDots, 0);        // сияние и мягкая тень
     // Плашка: у скругления свои радиусы по сторонам
@@ -141,6 +174,72 @@ float blurred(Full i) : SV_Target {                  // простое окно 
     float s = 0;
     for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x) s += Soft.Load(int3(i.pos.xy + float2(x, y), 0));
     return min(s / ((2 * r + 1) * (2 * r + 1)) * power, 1) * plus_;
+}
+// Высота букв для выпуклости: растёт от края внутрь
+float risen(Full i) : SV_Target { return abs(Cover.Load(int3(i.pos.xy, 0))) >= .5 ? saturate(Near.Load(int3(i.pos.xy, 0)) * scale) : 0; }
+float melted(Full i) : SV_Target {                   // Гаусс, один проход; за краем пусто
+    float s = 0, all_ = 0;
+    for (int k = -kind; k <= kind; ++k) {
+        float w = exp(-.5 * k * k / (power * power));
+        s += w * Soft.Load(int3(int2(i.pos.xy) + int2(shift) * k, 0));
+        all_ += w;
+    }
+    return s / all_;
+}
+// Потёртость: три слоя плавного шума, узор лежит на надписи
+float knot(int2 c, int seed) {
+    uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u + uint(seed) * 2147483647u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.;
+}
+float noise(float2 p, float cell, int seed) {
+    p /= cell;
+    float2 b = floor(p), f = p - b;
+    f = f * f * (3 - 2 * f);
+    int2 c = int2(b);
+    return lerp(lerp(knot(c, seed), knot(c + int2(1, 0), seed), f.x), lerp(knot(c + int2(0, 1), seed), knot(c + int2(1, 1), seed), f.x), f.y);
+}
+float4 worn(Full i) : SV_Target {
+    float2 d = i.pos.xy + area.xy, q = float2(dot(inX.xyz, float3(d, 1)), dot(inY.xyz, float3(d, 1))) * scale - shape.xy - .5;
+    float n = noise(q, max(2, half_ * .55), kind) * .5 + noise(q, max(1.5, half_ * .16), kind + 7) * .3 + noise(q, max(1, half_ * .045), kind + 13) * .2;
+    return float4(0, 0, 0, saturate((n - power) / .12));
+}
+
+// ---------- Готовая ровная надпись на листе: сетка и перспектива
+struct Node { float2 uv, q; float4 pos; };
+StructuredBuffer<Node> Nodes : register(t0);
+SamplerState Fine : register(s0);
+struct Sheet { float4 pos : SV_Position; float2 uv : U; float2 q : Q; };
+Sheet laid(uint v : SV_VertexID) {
+    static const uint2 k[6] = {uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(0, 1), uint2(1, 0), uint2(1, 1)};
+    uint cell = v / 6, n = uint(across);
+    uint2 c = uint2(cell % n, cell / n) + k[v % 6];
+    Node a = Nodes[c.y * (n + 1) + c.x];
+    Sheet o;
+    o.pos = a.pos; o.uv = a.uv; o.q = a.q;
+    return o;
+}
+float4 sheet(Sheet i) : SV_Target {
+    float4 c = Layer.Sample(Fine, i.uv);
+    [branch] if (mode) {                             // шторка: сеткой не гнётся
+        float2 o = abs(i.q - (shape.xy + shape.zw) / 2) - (shape.zw - shape.xy) / 2, gx = ddx(i.q), gy = ddy(i.q);
+        c *= saturate(.5 - o.x / length(float2(gx.x, gy.x))) * saturate(.5 - o.y / length(float2(gx.y, gy.y)));
+    }
+    return c;
+}
+
+// ---------- Наложение на видео
+Texture2D<float4> Back : register(t2);
+float4 blended(Full i) : SV_Target {
+    float4 s = Layer.Load(int3(i.pos.xy - area.xy, 0)) * power, b = Back.Load(int3(i.pos.xy - shift, 0));
+    float3 cs = s.a > 0 ? saturate(s.rgb / s.a) : 0, cb = b.a > 0 ? saturate(b.rgb / b.a) : 0, r;
+    if (kind == 1) r = cb * cs;
+    else if (kind == 2) r = cb <= .5 ? 2 * cb * cs : 1 - 2 * (1 - cb) * (1 - cs);
+    else if (kind == 3) {
+        float3 d = cb <= .25 ? ((16 * cb - 12) * cb + 4) * cb : sqrt(cb);
+        r = cs <= .5 ? cb - (1 - 2 * cs) * cb * (1 - cb) : cb + (2 * cs - 1) * (d - cb);
+    } else r = cb + cs - cb * cs;
+    return float4(s.rgb * (1 - b.a) + b.rgb * (1 - s.a) + s.a * b.a * r, s.a + b.a - s.a * b.a);
 }
 // Размытие всей надписи: мельче в kind раз, два прохода, обратно
 float4 smaller(Full i) : SV_Target {

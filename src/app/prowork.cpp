@@ -80,7 +80,7 @@ void MainWindow::makePro() {
     m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_take && m_tab == Tab::Subs ? pressCaption(px, k) : pressFrame(px); };
     m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_caption) pullCaption(px, k); else pullFrame(px, k); };
     m.drop = [this](const QPointF &px) { if (m_caption) dropCaption(); else dropFrame(px); };
-    m.over = [this](const QPointF &px) { return !m_take && m_tab == Tab::Subs ? overCaption(px) : overFrame(px); };
+    m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_take && m_tab == Tab::Subs ? overCaption(px, k) : overFrame(px); };
     m.twice = [this](const QPointF &px) { return !m_take && m_tab == Tab::Subs && twiceCaption(px); };
     m.menu = [this](const QPointF &px, const QPoint &global) { return !m_take && m_tab == Tab::Subs && menuCaption(px, global); };
     m.leave = [this] { if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
@@ -125,6 +125,7 @@ std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
 }
 
 void MainWindow::showGrips(const core::Project &p) {
+    checkForming(p);
     std::optional<engine::PreviewScene::Grips> g;
     if (const auto b = m_pro ? gripBox(p) : std::nullopt) {
         g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
@@ -133,7 +134,7 @@ void MainWindow::showGrips(const core::Project &p) {
     if (!g && m_tab == Tab::Subs && m_look) {
         engine::PreviewScene::Grips c{{}, *p.settings(), {}, {}};
         captionGrips(p, c);
-        if (c.handles || !c.more.empty()) g = c;
+        if (c.handles || !c.more.empty() || !c.pins.empty()) g = c;
     }
     m_player->setGrips(g);
 }

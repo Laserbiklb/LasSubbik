@@ -76,9 +76,10 @@ public:
         std::function<void()> leave;
         std::function<void(const QPointF &, Qt::KeyboardModifiers)> pull;
         std::function<void(const QPointF &)> drop;
-        std::function<std::optional<QCursor>(const QPointF &)> over;
+        std::function<std::optional<QCursor>(const QPointF &, Qt::KeyboardModifiers)> over;
     } frameMouse;
 
+    void keysChanged();                                        // нажали или отпустили Ctrl, Shift, Alt: курсор другой сразу, без движения мыши
     player::Stage &stage() { return *m_stage; }
     std::vector<player::Span> stored() const { return m_stage->baker()->spans(); }
     // Где лежат собранные кадры; make создаёт папку проекта
@@ -125,6 +126,7 @@ private:
     void updateScene();
     core::Rect map() const;
     void mapTo(const QPointF &px);
+    void overAt(const QPointF &px, Qt::KeyboardModifiers k);
     void bad(const core::Id &media, bool missing);
 
     EngineView *m_view;
