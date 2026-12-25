@@ -708,6 +708,78 @@ static void frame(MainWindow &w, Settings &s, const QString &dir) {
     w.pickFrame = pick;
 }
 
+// Громкость добавленного файла: в ролике уже −14, а на таймлайне шаг ждёт — есть что повторить
+static void fitted(MainWindow &w, const QString &dir) {
+    using namespace core;
+    const Id import = Id::make();
+    auto shared = std::make_shared<std::atomic<bool>>(false);          // рендер знает о тех же измерениях, что и окно
+    auto view = std::make_shared<std::atomic<bool>>(false);            // составные клипы разобраны
+    w.renderWith = [import, shared, view](const render::TakeJob &j, std::stop_token) {
+        *shared = j.fits != nullptr;
+        *view = j.project.whole && !j.project.at;
+        render::TakeResult r;
+        r.sounded = true;
+        r.fitted = {import};
+        r.unfit = {"C:/звук/тихий.wav"};
+        r.file = j.to;
+        QFile f(QString::fromStdWString(j.to.wstring()));
+        if (f.open(QIODevice::WriteOnly)) f.resize(1000);
+        return r;
+    };
+    const Project was = w.workspace().whole();
+    const auto &doc = w.workspace().session().doc;
+    const auto press = [&](const QString &name) {
+        w.commands().trigger("render");
+        QTest::qWait(60);
+        QPointer<RenderWindow> z = w.renderWindow();
+        CHECK(z);
+        if (!z) return QString();
+        z->nameField()->setText(name);
+        z->folderField()->setText(dir + "/готовое");
+        z->makerBox()->setCurrent(0);
+        click(z->startButton());
+        CHECK(until([&] { return !z || w.renderQuestion(); }));
+        if (z && w.renderQuestion()) { click(w.renderQuestion()->buttons().last()); CHECK(until([&] { return !z; })); }
+        const auto text = [&]() -> QString {
+            for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.text).startsWith(name)) return QString::fromStdU32String(m.text);
+            return {};
+        };
+        CHECK(until([&] { return !text().isEmpty(); }, 15000));
+        return text();
+    };
+    Project p;
+    ProjectSettings o = *was.settings();
+    o.rangeIn = o.rangeOut = -1; o.mark = o.cover = {}; o.sounds = {};
+    p.put(o);
+    Track t; t.id = Id::make(); t.type = int(TrackType::Audio); t.name = "Аудио 1"; p.put(t);
+    Media m; m.id = Id::make(); m.type = int(MediaType::Audio); m.path = (dir + "/ролик.mp4").toStdString(); m.duration = 2 * kFlicks; p.put(m);
+    Clip c; c.id = Id::make(); c.track = t.id; c.media = m.id; c.length = 2 * kFlicks; c.fit = import; p.put(c);
+    w.workspace().editWhole(p, "Ждёт громкости");
+    Project q = p;
+    t.name = "Другое имя"; q.put(t);
+    w.workspace().editWhole(q, "Имя дорожки");
+    w.commands().trigger("undo");
+    CHECK(doc.canRedo());
+    const QString waits = "Громкость приведена к −14; на таймлайне она изменится после следующей правки.";
+    QString text = press("ждёт");
+    CHECK(*shared && text.contains(waits) && text.contains("Не удалось измерить громкость файла «тихий.wav»."));
+    // Правка сделана — шаг встал сам, и говорить о нём нечего
+    w.commands().trigger("redo");
+    CHECK(until([&] { return doc.state().pos && doc.state().steps[doc.state().pos - 1]->title == "Громкость к −14"; }, 20000));
+    text = press("встал");
+    CHECK(!text.contains(waits) && text.contains("тихий.wav") && !*view);
+    // Составной клип: рендер получает ролик, а не содержимое вперемешку, даже когда открыт сам составной
+    const Compounded in = compound(w.workspace().project(), {c.id}, "Составной");
+    CHECK(in.clip);
+    w.workspace().editWhole(wholeOf(in.project), "Составной");
+    w.workspace().openAt(w.workspace().project().get<Clip>(in.clip)->media);
+    press("составной");
+    CHECK(*view);
+    w.workspace().openAt({});
+    w.workspace().editWhole(was, "Как было");
+    w.renderWith = {};
+}
+
 static void coder(MainWindow &w, const QString &dir) {
     using namespace core;
     struct Offline : Http { std::atomic<int> asked{0}; Reply get(const std::string &, std::uint64_t, std::uint64_t, const std::function<bool(const Reply &)> &, const Sink &, std::stop_token) override { ++asked; return {}; } };
@@ -824,6 +896,7 @@ int renderPart(int argc, char **argv) {
         if (!w.tasks().list().size()) before(w, dir);
         if (!w.tasks().list().size()) copied(w, dir);
         if (!w.tasks().list().size()) frame(w, s, dir);
+        if (!w.tasks().list().size()) fitted(w, dir);
         if (!w.tasks().list().size()) coder(w, dir);
         w.hide();
     }

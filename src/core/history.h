@@ -49,7 +49,8 @@ public:
     void preview(Project p) { m_live = std::make_unique<Project>(std::move(p)); }  // жест идёт
     void cancelPreview() { m_live.reset(); }
     // Записать шаг; ничего не изменилось — шага нет. Тот же ключ, что у прошлого шага подряд, — шаг дополняется.
-    bool commit(Project p, std::string title, std::int64_t time, const std::string &mergeKey = {});
+    // back — что вернёт отмена у изменённого, если это не совсем то, что было
+    bool commit(Project p, std::string title, std::int64_t time, const std::string &mergeKey = {}, const Project *back = nullptr);
     bool canUndo() const { return m_state.pos > 0; }
     bool canRedo() const { return m_state.pos < m_state.steps.size(); }
     bool undo() { return canUndo() && goTo(m_state.pos - 1); }

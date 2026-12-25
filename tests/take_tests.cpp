@@ -6,8 +6,11 @@
 #include "engine.h"
 #include "ff.h"
 #include "files.h"
+#include "meter.h"
 #include "sound.h"
 #include "stage.h"
+#include "fitmark.h"
+#include "compound.h"
 #include "still.h"
 #include "cuestyle.h"
 #include <cmath>
@@ -540,6 +543,62 @@ static void frames() {
     CHECK(none.w == 640 && none.at(320, 180) == 0xff000000u);
 }
 
+// Добавленный файл ещё ждёт громкости: в ролик она попадает, проект рендер не меняет
+static double loudness(const fs::path &file) {
+    media::Sound s;
+    if (s.open(file) != media::Fail::None) return 0;
+    sound::Loudness l(true);
+    std::vector<float> v(96000);
+    for (int i = 0; i < 2; ++i) { s.read(i * 48000, v.data(), 48000); l.add(v.data(), 48000); }
+    return l.whole().value_or(-70);
+}
+static void fits() {
+    const auto put = [](const char *file, bool wait) {
+        Project p = flash();
+        Media m = *p.get<Media>({2, 2}); m.path = toUtf8(dir / file); m.duration = 2 * kFlicks; p.put(m);
+        Clip c = *p.get<Clip>({3, 2}); if (wait) c.fit = {9, 1}; p.put(c);
+        return p;
+    };
+    const auto store = std::make_shared<sound::FitStore>();
+    const auto take = [&](const Project &p, const char *name, bool replace = true) { auto j = job(p, name); j.replace = replace; j.fits = store; const TakeResult r = takeAll(j); return std::pair{r, loudness(j.to)}; };
+    const auto [a, plain_] = take(put("quiet.wav", false), "Как было.mp4");
+    int doing = 0;
+    auto j = job(put("quiet.wav", true), "К норме.mp4");
+    j.fits = store;
+    j.progress = [&](const TakeNow &n) { doing += n.step == TakeStep::Sound && n.sound == sound::Doing::Fit; };
+    const TakeResult b = takeAll(j);
+    const double now = loudness(j.to);
+    std::printf("  было %.1f, стало %.1f LUFS\n", plain_, now);
+    CHECK(a.fail == TakeFail::None && a.fitted.empty() && plain_ < -25 && b.fail == TakeFail::None && b.fitted == std::set<Id>{{9, 1}} && b.unfit.empty() && std::abs(now + 14) < .4 && doing == 1);
+    // Измеренное помнится; запертая дорожка не меняется
+    CHECK(std::abs(take(put("quiet.wav", true), "К норме.mp4").second + 14) < .4 && store->measured() == 1);
+    Project locked = put("quiet.wav", true);
+    Track t = *locked.get<Track>({1, 2}); t.locked = true; locked.put(t);
+    const auto [c, same_] = take(locked, "Заперта.mp4");
+    CHECK(c.fitted.empty() && std::abs(same_ - plain_) < .2);
+    // Внутри составного — так же, и сам составной в ролике виден и слышен
+    {
+        const Compounded in = compound(viewOf(put("quiet.wav", true)), {{3, 1}, {3, 2}}, "Составной");
+        CHECK(in.clip && in.project.whole && soundsIn(in.project));
+        const auto [e, loud] = take(in.project, "Составной.mp4");
+        const Seen v = see(e.file);
+        CHECK(e.fail == TakeFail::None && e.sounded && e.fitted == std::set<Id>{{9, 1}} && std::abs(loud + 14) < .4 && v.frames == 60 && v.lit == 40);
+    }
+    // Тишина — ничего не меняется и не жалуется
+    const auto [d, none] = take(put("silent.wav", true), "Тишина.mp4");
+    CHECK(d.fail == TakeFail::None && d.fitted.empty() && d.unfit.empty() && none <= -69);
+    // Остановка посреди измерения; ждущий второй уходит сразу
+    std::stop_source stop;
+    auto k = job(put("click.wav", true), "Стоп.mp4");
+    k.progress = [&](const TakeNow &n) { if (n.sound == sound::Doing::Fit) stop.request_stop(); };
+    CHECK(takeAll(k, stop.get_token()).fail == TakeFail::Stopped && !fs::exists(k.to));
+    // Двое просят один файл — меряет один
+    sound::FitStore both;
+    const Media m = *put("quiet.wav", true).get<Media>({2, 2});
+    { std::jthread one([&] { both.of(m); }), two([&] { both.of(m); }); }
+    CHECK(both.measured() == 1 && std::abs(both.of(m).lufs + 14) < .2);
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     _putenv_s("SVT_LOG", "1");
@@ -550,11 +609,12 @@ int main(int argc, char **argv) {
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=640x360:r=30 -vf noise=alls=60:allf=t -frames:v 60 -c:v libopenh264 -g 15 -b:v 8M noise.mp4"));
     CHECK(ffmpeg("-f lavfi -i aevalsrc=\"between(n\\,64000\\,64003)*0.9|between(n\\,64000\\,64003)*0.9:s=48000:d=2\" -c:a pcm_f32le click.wav"));
     CHECK(ffmpeg("-f lavfi -i color=white:s=300x300 -frames:v 1 cover.png"));
+    CHECK(ffmpeg("-f lavfi -i sine=f=700:r=48000:d=2,volume=-12dB -ac 2 -c:a pcm_f32le quiet.wav") && ffmpeg("-f lavfi -i anullsrc=r=48000:cl=stereo -t 2 -c:a pcm_f32le silent.wav"));
     text(dir / "broken.png", "не картинка");
     {
         player::Indexes shared;
         indexes = &shared;
-        const std::pair<const char *, void (*)()> all[] = {{"кадр", frames}, {"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
+        const std::pair<const char *, void (*)()> all[] = {{"громкость", fits}, {"кадр", frames}, {"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
         for (const auto &[name, f] : all) { const double t = engine::nowMs(); f(); std::printf("%s: %.1f с\n", name, (engine::nowMs() - t) / 1000); }
         indexes = nullptr;
     }

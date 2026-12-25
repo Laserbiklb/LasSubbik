@@ -3,6 +3,7 @@
 #include "decor.h"
 #include "engine.h"
 #include "files.h"
+#include "fitmark.h"
 #include <algorithm>
 #include <atomic>
 
@@ -59,7 +60,7 @@ bool oldDisk(const fs::path &file) {                       // FAT32 не хра�
 
 bool soundsIn(const core::Project &p) {
     bool any = false;
-    p.each<core::Clip>([&](const core::Clip &c) { const auto t = p.get<core::Track>(c.track); any = any || (t && t->type == int(core::TrackType::Audio)); });
+    p.each<core::Clip>([&](const core::Clip &c) { const auto t = p.get<core::Track>(c.track); any = any || (t && t->type == int(core::TrackType::Audio)) || (core::isCompound(p, c) && core::soundInside(p, c.media)); });
     return any;
 }
 
@@ -164,6 +165,28 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
     if (r.sounded = soundsIn(job.project); r.sounded) {
         SoundJob s;
         s.project = job.project;
+        // Добавленные файлы, которым ещё не поставлена громкость: в ролик она попадает сейчас
+        const auto fits = job.fits ? job.fits : std::make_shared<sound::FitStore>();
+        // и внутри составных тоже
+        core::Project all = core::everythingOf(job.project);
+        const core::FitWait wait = core::fitWaiting(all);
+        for (const auto &[import, files] : wait.media) {
+            std::map<core::Id, std::optional<core::FitSound>> ready;
+            for (const core::Id &id : files) {
+                const auto m = all.get<core::Media>(id);
+                if (!m || !lies(*m)) continue;             // пропавший молчит
+                now.sound = sound::Doing::Fit;
+                tell(TakeStep::Sound);
+                const sound::Fitted f = fits->of(*m, stop);
+                using F = sound::Fitted::Result;
+                if (f.result == F::Stopped) return done(TakeFail::Stopped);
+                if (f.result == F::Broken) r.unfit.push_back(m->path);
+                if (f.result == F::Done) { ready[id] = core::FitSound{f.clip.volume, f.clip.sounds}; r.fitted.insert(import); }
+            }
+            all = core::withFit(std::move(all), import, ready);
+        }
+        if (!r.fitted.empty()) s.project = core::viewOf(all, job.project.at);
+        now.sound = sound::Doing::Mix;
         s.from = film.clock.from;
         s.samples = samplesOf(film.clock);
         s.norm = job.setup.norm;

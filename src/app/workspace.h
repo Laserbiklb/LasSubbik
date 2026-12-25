@@ -22,9 +22,10 @@ public:
     // То, что открыто на таймлайне: весь ролик или содержимое составного клипа. Правят это же: edit сам вернёт на место
     const core::Project &project() const;
     const core::Project &whole() const { return m_session->doc.project(); }     // всё целиком: для файла, сборки, проверок
+    const core::Project &film() const { return m_filmer.look(whole(), {}); }    // весь ролик, что бы ни было открыто: для рендера
     core::Id at() const;                      // какой составной открыт; пусто — весь ролик
     void openAt(const core::Id &media);
-    bool editWhole(core::Project p, const QString &title, const QString &mergeKey = {});       // правка не только открытого: размер, частота, громкость к −14
+    bool editWhole(core::Project p, const QString &title, const QString &mergeKey = {}, const core::Project *back = nullptr);       // правка не только открытого: размер, частота, громкость к −14
     bool hasProject() const { return !m_session->empty(); }
     QString name() const;                     // «интервью» или «Новый проект»
     bool busy() const { return m_busy; }      // проект читается
@@ -76,7 +77,7 @@ signals:
     void startChanged();
 
 private:
-    mutable core::Viewer m_viewer;
+    mutable core::Viewer m_viewer, m_filmer;
     mutable core::Id m_at;
     struct Opening;
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a, const QString &check = {}, std::function<void()> cancel = {}, const Question::Extra &extra = {});

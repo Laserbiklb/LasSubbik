@@ -3,6 +3,7 @@
 #include "film.h"
 #include "original.h"
 #include "soundtrack.h"
+#include <set>
 
 namespace render {
 
@@ -35,6 +36,7 @@ struct TakeJob {
     std::function<bool()> wait;                            // просмотр рисует: уступить
     std::function<bool(const std::filesystem::path &)> used;   // этот файл стоит в проекте — уже в нынешнем, а не в снимке
     std::function<FilmResult(const FilmJob &, std::stop_token)> film = makeFilm;     // автотест подставляет сбои
+    std::shared_ptr<sound::FitStore> fits;                 // измеренные файлы; пусто — рендер меряет сам
     std::function<FilmResult(const FilmJob &, const Original &, std::stop_token)> copy = copyFilm;
 };
 // Source — исходник пропал посреди рендера; TooBig — диск FAT32 не хранит файлы больше 4 ГБ;
@@ -52,6 +54,8 @@ struct TakeResult {
     bool cardInstead = false;                              // просили процессор, но без ffmpeg.exe кодировала видеокарта
     bool cpuCould = false;                                 // Encoder: помог бы ffmpeg.exe
     bool noCover = false;                                  // обложка включена, но её нет или она не читается
+    std::set<core::Id> fitted;                             // импорты, которым громкость к −14 поставлена в самом ролике
+    std::vector<std::string> unfit;                        // файлы, чью громкость измерить не удалось
     int restarts = 0;
     std::vector<std::pair<std::string, int>> damaged;      // файл и сколько в нём испорченных кадров
     SoundResult sound;

@@ -124,7 +124,7 @@ void MainWindow::makeRender() {
         std::vector<fs::path> l;
         m_workspace->whole().each<core::Media>([&](const core::Media &m) { if (!m.path.empty()) l.push_back(core::realPath(m.path)); });
         m_renderFiles->set(std::move(l));
-        if (!m_renderKnown && core::projectEnd(m_workspace->whole()) > 0) checkCard();
+        if (!m_renderKnown && core::projectEnd(m_workspace->film()) > 0) checkCard();
     });
     pickRender = [this](const QString &now) {
         return QFileDialog::getExistingDirectory(m_renderWindow ? static_cast<QWidget *>(m_renderWindow) : this, tx("render.pick"), QDir(now).exists() ? now : QString());
@@ -188,7 +188,7 @@ void MainWindow::openRender() {
     if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
     m_player->pause();
-    const core::Project &p = m_workspace->whole();
+    const core::Project &p = m_workspace->film();
     if (core::projectEnd(p) <= 0) { m_messages->show(core::MessageKind::Info, tx("render.empty")); return; }
 
     RenderAsk a;
@@ -341,7 +341,7 @@ void MainWindow::checkRender(const RenderOrder &order) {
         // «Отмена» в любом из вопросов возвращает в окно
         askPlace(w, *got, order, ans, [this, w, ans](const RenderOrder &o) {
             if (w) w->close();
-            askLacks([this] { return m_workspace->whole(); }, o, ans, [this, o, ans] { fetchThenRender(o, ans); });
+            askLacks([this] { return m_workspace->film(); }, o, ans, [this, o, ans] { fetchThenRender(o, ans); });
         });
     });
 }
@@ -502,7 +502,7 @@ void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
 }
 
 void MainWindow::lookOriginal(const core::RenderSetup &s, const core::RenderSpan &span, std::function<void(std::optional<double>)> done) {
-    const core::Project &p = m_workspace->whole();
+    const core::Project &p = m_workspace->film();
     if (!core::untouched(p, s, span)) return done({});     // видно и без чтения файла
     auto got = std::make_shared<std::optional<double>>();
     ++*m_originalBusy;
@@ -570,7 +570,7 @@ void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
     if (const int id = renderTask()) return m_tasks->openWindow(id);
     if (m_voice->refuse()) return;
     if (const QString why = renderBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why); return; }
-    const core::Project &p = m_workspace->whole();
+    const core::Project &p = m_workspace->film();
     if (core::projectEnd(p) <= 0) { m_messages->show(core::MessageKind::Info, tx("render.empty")); return; }
     // Проект могли изменить: длина и кадры — нынешние
     const auto part = o.part ? core::renderPart(p) : std::nullopt;
@@ -596,7 +596,7 @@ void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
             return m_renderWindow->refuse(tx(why), got->tooLong || got->used ? F::Name : F::Folder);
         }
         askPlace(this, *got, o, a, [this, a](const RenderOrder &now) {
-            askLacks([this] { return m_workspace->whole(); }, now, a, [this, now, a] { startRender(now, a); });
+            askLacks([this] { return m_workspace->film(); }, now, a, [this, now, a] { startRender(now, a); });
         });
     });
 }
@@ -620,7 +620,7 @@ void MainWindow::startRender(const RenderOrder &o, AnswersPtr a) {
     run->off = std::make_shared<std::atomic<bool>>(o.off);
     run->hold = m_workspace->session().holdData();
     render::TakeJob *job = &run->job;
-    job->project = m_workspace->whole();
+    job->project = m_workspace->film();
     job->setup = o.setup;
     job->span = o.span;
     job->to = fp(o.file);
@@ -629,6 +629,7 @@ void MainWindow::startRender(const RenderOrder &o, AnswersPtr a) {
     job->indexes = &m_player->stage().indexes();
     job->have.edits = m_player->edits();
     job->have.speech = m_player->speech();
+    job->fits = m_fit->store();
     job->wait = [stage = &m_player->stage()] { return stage->painting(); };
     job->used = [files = m_renderFiles](const fs::path &p) { return files->has(p); };
     runRender(run);
@@ -668,7 +669,7 @@ void MainWindow::runRender(std::shared_ptr<RenderRun> run) {
         job.agree = [this, run](const std::vector<std::string> &names, std::stop_token stop) { return agreeRender(run, names, stop); };
         job.fetch = [this](std::stop_token stop) { return fetchNow(stop); };
         job.progress = [&c](const render::TakeNow &n) {
-            const char *sound = n.sound == sound::Doing::Plugin ? "render.do.plugin" : n.sound == sound::Doing::Speech ? "render.do.speech" : "render.do.sound";
+            const char *sound = n.sound == sound::Doing::Plugin ? "render.do.plugin" : n.sound == sound::Doing::Speech ? "render.do.speech" : n.sound == sound::Doing::Fit ? "render.do.fit" : "render.do.sound";
             c.doing(n.step == render::TakeStep::Sound ? tx(sound) : n.step == render::TakeStep::Film ? tx("render.do.film").arg(n.done).arg(n.all) : tx("render.do.finish"));
             c.part(n.step == render::TakeStep::Sound ? -1 : n.percent / 100.);
         };
@@ -763,6 +764,11 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     if (r.renamed != render::Renamed::No) text << tx(r.renamed == render::Renamed::Busy ? "render.name.busy" : r.renamed == render::Renamed::Used ? "render.name.used" : "render.name.there").arg(QFileInfo(o.file).fileName());
     if (!run->answers->files.isEmpty()) text << tx("render.without.files").arg(listed(run->answers->files));
     if (!r.sound.without.empty()) { QStringList plugs; for (const std::string &n : r.sound.without) plugs << QString::fromStdString(n); text << tx("render.without.plugs").arg(listed(plugs)); }
+    if (!r.fitted.empty() && m_workspace->session().id() == run->answers->project) {
+        const std::set<core::Id> wait = core::fitWaiting(m_workspace->whole()).imports;       // на таймлайне шаг ещё ждёт
+        if (std::any_of(r.fitted.begin(), r.fitted.end(), [&](const core::Id &i) { return wait.contains(i); })) text << tx("render.fit.waits");
+    }
+    for (const std::string &f : r.unfit) text << tx("loud.failed").arg(QFileInfo(QString::fromStdString(f)).fileName()) + u'.';
     if (r.cpuInstead) text << tx("render.cpu.instead");
     if (r.noCover) text << tx("render.no.cover");
     for (const auto &[f, n] : r.damaged) text << tx("render.damaged").arg(QFileInfo(QString::fromStdString(f)).fileName(), QString::number(n));

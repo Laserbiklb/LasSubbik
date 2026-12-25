@@ -1,6 +1,7 @@
 // Громкость мышью на клипе: где линия, точки и уголки, что ловит мышь и что меняет тяга.
 #include "levelgrip.h"
 #include "fitmark.h"
+#include "history.h"
 #include "montage.h"
 #include "sequence.h"
 #include <cmath>
@@ -180,7 +181,17 @@ static void marks() {
     r = withFit(p, one, {{song.media, z}});                // второй файл пропал: ждёт дальше
     CHECK(scan(r) == 1);
     Track t = *p.get<Track>(song.track); t.locked = true; q = p; q.put(t);
-    CHECK(withFit(q, one, {{song.media, z}}).get<Clip>(song.id)->volume == 1);
+    r = withFit(q, one, {{song.media, z}});                // заперта: громкость прежняя, и больше не ждёт
+    CHECK(r.get<Clip>(song.id)->volume == 1 && !r.get<Clip>(song.id)->fit);
+
+    // Отмена возвращает прежнюю громкость, но не пометку; «Повторить» — шаг как был
+    Document doc;
+    State s; s.project = p; doc.reset(s);
+    r = withFit(p, one, {{song.media, z}});
+    const Project back = withoutFit(p, one);
+    CHECK(scan(back) == 0 && doc.commit(r, "Громкость к −14", 1, {}, &back) && doc.undo());
+    CHECK(doc.project().get<Clip>(song.id)->volume == 1 && !doc.project().get<Clip>(song.id)->fit && scan(doc.project()) == 1);
+    CHECK(doc.redo() && same(doc.project(), r));
 }
 
 static void anything() {

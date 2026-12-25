@@ -1,4 +1,5 @@
 #include "fit.h"
+#include "files.h"
 #include "frameindex.h"
 #include "meter.h"
 #include <algorithm>
@@ -126,6 +127,38 @@ Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop,
         g = std::clamp(g + short_ / k, range.min, range.max);
     }
     if (progress) progress(1);
+    return f;
+}
+
+Fitted fitFile(const core::Media &m, std::stop_token stop) {
+    core::Project p;
+    core::Track t;
+    t.id = {1, 1};
+    t.type = int(core::TrackType::Audio);
+    p.put(t);
+    p.put(m);
+    core::Clip c;
+    c.id = {1, 2};
+    c.track = t.id;
+    c.media = m.id;
+    c.length = m.duration;
+    p.put(c);
+    return fitClip(p, c.id, stop);
+}
+
+Fitted FitStore::of(const core::Media &m, std::stop_token stop) {
+    std::shared_ptr<Slot> s;
+    { std::lock_guard g(m_lock); auto &x = m_slots[m.path + '|' + std::to_string(m.duration)]; if (!x) x = std::make_shared<Slot>(); s = x; }
+    std::unique_lock g(s->lock, std::defer_lock);
+    while (!g.try_lock_for(std::chrono::milliseconds(20))) if (stop.stop_requested()) { Fitted f; f.result = Fitted::Result::Stopped; return f; }
+    std::error_code ec;
+    const auto file = core::realPath(m.path);
+    const auto size = std::filesystem::file_size(file, ec);
+    const auto time = std::filesystem::last_write_time(file, ec);
+    if (s->got && s->size == size && s->time == time) return *s->got;
+    Fitted f = fitFile(m, stop);
+    ++m_count;
+    if (f.result != Fitted::Result::Stopped) { s->got = f; s->size = size; s->time = time; }
     return f;
 }
 

@@ -2155,6 +2155,8 @@
 <message id="render.open"><source></source><translation>Открыть файл</translation></message>
 <message id="render.show"><source></source><translation>Папка</translation></message>
 <message id="render.do.plugin"><source></source><translation>Загружаю плагин…</translation></message>
+<message id="render.do.fit"><source></source><translation>Измеряю громкость…</translation></message>
+<message id="render.fit.waits"><source></source><translation>Громкость приведена к −14; на таймлайне она изменится после следующей правки.</translation></message>
 <message id="render.do.speech"><source></source><translation>Ищу речь…</translation></message>
 <message id="render.block"><source></source><translation>Идёт рендер</translation></message>
 <message id="render.no.folder.now"><source></source><translation>Папки, куда сохранялось видео, больше нет.</translation></message>

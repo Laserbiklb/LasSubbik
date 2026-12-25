@@ -1131,7 +1131,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); else m_lights->look(); });
     m_fit = new LoudFit(this);
     m_fit->free = [this] { return m_editing && !m_voice->active() && !m_timeline->busy() && !m_workspace->session().doc.canRedo() && !m_workspace->busy(); };
-    m_fit->apply = [this](core::Project p) { m_workspace->editWhole(std::move(p), tx("step.loud")); };
+    m_fit->apply = [this](core::Project p, const core::Project &back) { m_workspace->editWhole(std::move(p), tx("step.loud"), {}, &back); };
     m_fit->told = [this](const QList<LoudFit::File> &files) {
         QStringList quiet, helped;
         for (const LoudFit::File &f : files) {

@@ -39,21 +39,9 @@ void LoudFit::next() {
             // Меряется файл целиком: стерео, первая дорожка
             m_busy = true;
             auto got = std::make_shared<Got>();
-            report::background(this, [got, m = *media, stop = m_stop.get_token()] {
+            report::background(this, [got, m = *media, store = m_store, stop = m_stop.get_token()] {
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-                core::Project p;
-                core::Track t;
-                t.id = {1, 1};
-                t.type = int(core::TrackType::Audio);
-                p.put(t);
-                p.put(m);
-                core::Clip c;
-                c.id = {1, 2};
-                c.track = t.id;
-                c.media = m.id;
-                c.length = m.duration;
-                p.put(c);
-                const sound::Fitted f = sound::fitClip(p, c.id, stop);
+                const sound::Fitted f = store->of(m, stop);
                 using R = sound::Fitted::Result;
                 got->file = {QFileInfo(QString::fromStdString(m.path)).fileName(), f.lufs, f.effects};
                 got->bad = f.result == R::Broken;
@@ -74,7 +62,7 @@ void LoudFit::next() {
         if (std::none_of(files.begin(), files.end(), [&](const core::Id &id) { return m_lost.contains(id); })) m_done.insert(import);
         core::Project p = core::withFit(m_project, import, ready);
         if (names.isEmpty()) continue;                     // ставить нечего: шага не будет
-        if (apply) apply(std::move(p));                    // look придёт отсюда же
+        if (apply) apply(std::move(p), core::withoutFit(m_project, import));      // look придёт отсюда же
         if (told) told(names);
         m_timer.start();
         return;

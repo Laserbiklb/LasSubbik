@@ -1918,7 +1918,7 @@ static void louder(engine::Engine &engine, const QString &dir) {
     w.commands().trigger("undo");
     QTest::qWait(1000);
     count();
-    CHECK(changed == 0 && title() == "Добавление файлов" && w.workspace().session().doc.canRedo());
+    CHECK(changed == 0 && waits == 0 && title() == "Добавление файлов" && w.workspace().session().doc.canRedo());      // и пометки нет: рендер громкость тоже не тронет
     w.hide();
 }
 

@@ -36,15 +36,22 @@ FitWait fitWaiting(const Project &p) {
     return r;
 }
 
+Project withoutFit(Project p, const Id &import) {
+    std::vector<Clip> all;
+    p.each<Clip>([&](const Clip &c) { if (c.fit == import) all.push_back(c); });
+    for (Clip &c : all) { c.fit = {}; p.put(std::move(c)); }
+    return p;
+}
+
 Project withFit(Project p, const Id &import, const std::map<Id, std::optional<FitSound>> &files) {
     std::vector<Clip> all;
     p.each<Clip>([&](const Clip &c) {
         const auto t = c.fit == import ? soundTrack(p, c) : nullptr;
-        if (t && !t->locked && files.contains(c.media)) all.push_back(c);
+        if (t && files.contains(c.media)) all.push_back(c);
     });
     for (Clip &c : all) {
         c.fit = {};
-        if (const auto &f = files.at(c.media)) { c.volume = f->volume; c.sounds = f->sounds; }
+        if (const auto &f = files.at(c.media); f && !p.get<Track>(c.track)->locked) { c.volume = f->volume; c.sounds = f->sounds; }
         p.put(std::move(c));
     }
     return p;

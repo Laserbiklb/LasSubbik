@@ -84,14 +84,16 @@ void Document::trim() {
     s.pos -= cut;
 }
 
-bool Document::commit(Project p, std::string title, std::int64_t time, const std::string &key) {
+bool Document::commit(Project p, std::string title, std::int64_t time, const std::string &key, const Project *back) {
     m_live.reset();
     const bool amend = !key.empty() && key == m_mergeKey && m_state.pos && m_state.pos == m_state.steps.size();
     Project from = m_state.project;
     if (amend) apply(from, m_state.steps.back()->changes(), true);
     if (!amend && same(from, p)) return false;
     if (amend && same(m_state.project, p)) return false;
-    auto step = std::make_shared<const Step>(m_state.next, std::move(title), time, diff(from, p));
+    std::vector<Change> changes = diff(from, p);
+    if (back) for (Change &c : changes) if (c.before) if (auto o = back->table(c.kind).find(c.before->id)) c.before = std::move(o);
+    auto step = std::make_shared<const Step>(m_state.next, std::move(title), time, std::move(changes));
     addStep(m_state, step, amend, m_limit);
     m_mergeKey = key;
     if (onStep) onStep(step, amend);
