@@ -17,7 +17,7 @@ const std::vector<Section> &sections() {
         {"keys.timeline", {{"cursor", nullptr}, {"cut.tool", nullptr}, {"pencil", nullptr}, {"split", nullptr}, {"delete", nullptr}, {"marker", nullptr}, {"range.in", nullptr}, {"range.out", nullptr},
                            {"range.clear", nullptr}, {"magnet", nullptr}, {"autokey", nullptr}, {"key.add", nullptr}, {"timeline.fit", nullptr}, {"compound", nullptr}, {"unpack", nullptr}, {"clip.mute", nullptr}}},
         {"menu.edit", {{"copy", nullptr}, {"cut", nullptr}, {"paste", nullptr}, {"duplicate", nullptr}, {"select.all", nullptr}, {"undo", nullptr}, {"redo", nullptr}, {"history", nullptr}}},
-        {"menu.file", {{"import", nullptr}, {"subs.load", nullptr}, {"open", nullptr}, {"new", nullptr}, {"save", nullptr}, {"save.as", nullptr}, {"collect", nullptr}, {"render", nullptr},
+        {"menu.file", {{"import", nullptr}, {"subs.load", nullptr}, {"subs.save", "keys.subs.save"}, {"open", nullptr}, {"new", nullptr}, {"save", nullptr}, {"save.as", nullptr}, {"collect", nullptr}, {"render", nullptr},
                        {"save.frame", nullptr}, {"project.settings", nullptr}, {"settings", nullptr}, {"keys", "keys.list"}, {"quit", nullptr}}},
         {"keys.panels", {{"panel.left", nullptr}, {"panel.right", nullptr}, {"panel.timeline", nullptr}, {"panel.preview", nullptr}, {"panels.back", nullptr}}},
         {"menu.help", {{"guide", nullptr}, {"news", nullptr}, {"update", nullptr}, {"gpu.check", nullptr}, {"computer", nullptr}, {"report", nullptr}, {"about", nullptr}}}};

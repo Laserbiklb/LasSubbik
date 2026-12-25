@@ -625,6 +625,7 @@
 <message id="subs.who.later"><source></source><translation>Определить в готовых субтитрах</translation></message>
 <message id="subs.file"><source></source><translation>Файл субтитров</translation></message>
 <message id="subs.file.load"><source></source><translation>Загрузить…</translation></message>
+<message id="keys.subs.save"><source></source><translation>Сохранить субтитры…</translation></message>
 <message id="subs.file.save"><source></source><translation>Сохранить…</translation></message>
 <message id="subs.no.cues"><source></source><translation>В этом файле не нашлось реплик с таймингами.</translation></message>
 <message id="subs.unread"><source></source><translation>Не удалось прочитать файл.</translation></message>
