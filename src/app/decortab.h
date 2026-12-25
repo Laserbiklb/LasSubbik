@@ -90,6 +90,8 @@ public:
     std::function<void(const core::Id &)> onPick;              // пусто — снять выделение
     std::function<void()> onPicture, onPencil, onAll;          // «Картинка», «Рисунок», «Все настройки»
     std::function<void(const core::Id &)> onReplace;
+    std::function<void()> onCut;                               // «Убрать фон» или «Вернуть фон» у выделенных
+    std::function<bool()> cutting;                             // фон как раз убирается
     std::function<void(bool)> onMarkTurn, onCoverTurn;
     std::function<void()> onFrame, onOwn, onChat;              // обложка: «Текущий кадр», «Своя картинка», «Нарисовать в ChatGPT»
     std::function<void(const core::Id &, const QPoint &)> onMenu;

@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -188,6 +188,11 @@ add_executable(drawing_tests tests/drawing_tests.cpp)
 target_link_libraries(drawing_tests PRIVATE las_core las_sqlite)
 las_options(drawing_tests)
 add_test(NAME drawing COMMAND drawing_tests)
+
+add_executable(cutout_tests tests/cutout_tests.cpp)
+target_link_libraries(cutout_tests PRIVATE las_core)
+las_options(cutout_tests)
+add_test(NAME cutout COMMAND cutout_tests)
 
 add_executable(decor_tests tests/decor_tests.cpp)
 target_link_libraries(decor_tests PRIVATE las_text)
@@ -538,7 +543,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp

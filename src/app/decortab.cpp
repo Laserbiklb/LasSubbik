@@ -1,4 +1,5 @@
 #include "decortab.h"
+#include "cutout.h"
 #include "keyrules.h"
 #include "options.h"
 #include "timecode.h"
@@ -464,7 +465,15 @@ void DecorTab::picture(QBoxLayout *v) {
     auto *h = new QHBoxLayout;
     h->setSpacing(6);
     auto *cut = plain(tx("decor.cut"));
-    cut->setNotReady();
+    connect(cut, &QAbstractButton::clicked, this, [this] { if (onCut) onCut(); });
+    m_fill.push_back([this, cut] {
+        bool can = false, back = false;
+        for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) { can = can || core::canCut(m_project, *c); back = back || core::canUncut(m_project, *c); }
+        const bool busy = can && cutting && cutting();
+        cut->setText(tx(!can && back ? "decor.uncut" : "decor.cut"));
+        cut->setEnabled((can || back) && !busy);
+        cut->setToolTip(busy ? tx("cut.busy") : QString());
+    });
     auto *swap = plain(tx("pro.replace"));
     swap->setEnabled(one && !closed);
     connect(swap, &QAbstractButton::clicked, this, [this] { if (onReplace && !(refuse && refuse())) onReplace(m_clips.front()); });

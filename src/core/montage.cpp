@@ -355,7 +355,10 @@ Clipboard copyOut(const Project &p, const Picked &picked) {
         if (const auto t = p.get<Track>(x->track)) c.part.put(*t);
         if (const auto q = p.get<Cue>(id)) if (const auto who = p.get<Person>(q->speaker)) c.part.put(*who);
         if (const auto k = p.get<Clip>(id)) {
-            if (const auto m = p.get<Media>(k->media)) c.part.put(*m);
+            if (const auto m = p.get<Media>(k->media)) {
+                c.part.put(*m);
+                if (m->source) if (const auto from = p.get<Media>(m->source)) c.part.put(*from);      // фон можно вернуть и у копии
+            }
             for (const Effect &e : k->effects) if (!e.file.empty()) if (const auto m = p.get<Media>(Id::parse(e.file))) c.part.put(*m);
         }
     }
@@ -395,7 +398,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
     const bool exact = all.size() == 1 && c.part.get<Track>(all[0].track) && c.part.get<Track>(all[0].track)->type == int(TrackType::Audio);
     const std::int64_t by = (exact ? at : g.snap(at)) - c.start;
     std::map<Id, Id> media, ids, marks, tracks;
-    const auto fileOf = [&](const Id &id) {
+    const auto fileOf = [&](const Id &id, const auto &self) -> Id {
         if (!id) return id;
         if (const auto i = media.find(id); i != media.end()) return i->second;
         const auto m = c.part.get<Media>(id);
@@ -403,7 +406,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         Id there;
         if (const auto same_ = p.get<Media>(id); same_ && same_->path == m->path && same_->type == m->type) there = id;
         else if (!m->path.empty()) p.each<Media>([&](const Media &x) { if (x.path == m->path && x.type == m->type) there = x.id; });
-        if (!there) { Media n = *m; if (p.get<Media>(id)) n.id = Id::make(); p.put(n); there = n.id; }
+        if (!there) { Media n = *m; if (p.get<Media>(id)) n.id = Id::make(); if (n.source) n.source = self(n.source, self); p.put(n); there = n.id; }
         return media[id] = there;
     };
     const auto mark = [&](const Id &id) { if (!id) return Id{}; auto &m = marks[id]; if (!m) m = Id::make(); return m; };
@@ -450,10 +453,10 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         if (x.kind == Kind::Clip) {
             Clip n = common(*c.part.get<Clip>(x.id));
             n.length = b - a;
-            n.media = fileOf(n.media);
+            n.media = fileOf(n.media, fileOf);
             n.link = mark(n.link);
             n.joinTo = n.joinTo ? ids[n.joinTo] : Id{};
-            for (Effect &e : n.effects) if (!e.file.empty()) e.file = fileOf(Id::parse(e.file)).text();
+            for (Effect &e : n.effects) if (!e.file.empty()) e.file = fileOf(Id::parse(e.file), fileOf).text();
             p.put(n);
         } else if (x.kind == Kind::Cue) { Cue n = common(*c.part.get<Cue>(x.id)); n.end = b; p.put(n); }
         else if (x.kind == Kind::Drawing) { Drawing n = common(*c.part.get<Drawing>(x.id)); n.end = b; p.put(n); }

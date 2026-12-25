@@ -66,7 +66,7 @@ std::vector<std::string> Baker::codes(std::int64_t frame, int count) const {
 std::string Baker::stamp(const std::string &path) {
     const auto [i, fresh] = m_stamps.try_emplace(path);
     if (fresh) {
-        if (const auto there = core::stampOf(core::fromUtf8(path))) i->second = there->text();
+        if (const auto there = core::stampOf(core::realPath(path))) i->second = there->text();
     }
     return i->second;
 }

@@ -97,6 +97,7 @@ void MainWindow::openArchive(const QString &zip) {
 // ---------------------------------------------------------------- пропавшие файлы
 
 void MainWindow::lookForLost(bool opening) {
+    if (opening) checkCuts();
     auto lost = std::make_shared<std::vector<core::Media>>();
     report::background(this, [lost, p = m_workspace->whole()] { *lost = core::missingFiles(p); }, [this, lost, opening, id = m_workspace->session().id()] {
         if (m_workspace->session().id() != id || !m_editing) return;

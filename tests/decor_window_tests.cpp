@@ -215,6 +215,47 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     QTest::qWait(200);
     saveWhole(w, "Оформление-картинка");
 
+    // «Убрать фон»: у пёстрой картинки не выходит, у ровной — выходит, и её можно вернуть
+    tab.onCut();
+    CHECK(until([&] { return toasts().contains("Фон не одноцветный"); }) && title() == "Место картинки");
+    {
+        QImage i(300, 200, QImage::Format_RGB32);
+        i.fill(Qt::white);
+        QPainter q(&i);
+        q.fillRect(100, 50, 100, 100, QColor(200, 30, 40));
+        q.end();
+        CHECK(i.save(dir + "/знак.png"));
+        w.importFiles({dir + "/знак.png"});
+        CHECK(until([&] { return !w.importing() && tab.rows().size() == 3; }));
+        Id sign;
+        now().each<Clip>([&](const Clip &c) { if (now().get<Media>(c.media)->path.ends_with("знак.png")) sign = c.id; });
+        w.timeline()->setPicked({sign});
+        pl.go(now().get<Clip>(sign)->start + kFlicks / 5, false);
+        const auto button = [&](const char *text) { for (QAbstractButton *b : w.findChildren<QAbstractButton *>()) if (b->isVisible() && b->text() == text) return b; return static_cast<QAbstractButton *>(nullptr); };
+        CHECK(button("Убрать фон") && button("Убрать фон")->isEnabled());
+        if (button("Убрать фон")) button("Убрать фон")->click();
+        CHECK(until([&] { return title() == "Убрать фон"; }) && button("Вернуть фон"));
+        const auto cut = now().get<Media>(now().get<Clip>(sign)->media);
+        CHECK(cut && cut->source && cut->path == dataName("cut/1/знак.png"));
+        if (cut) { const QImage r(QString::fromStdWString(realPath(cut->path).wstring())); CHECK(r.size() == QSize(300, 200) && qAlpha(r.pixel(5, 5)) == 0 && r.pixelColor(150, 100) == QColor(200, 30, 40)); }
+        QTest::qWait(300);
+        CHECK(pl.missing().empty());
+        saveWhole(w, "Оформление-без-фона");
+        // Файл переписали снаружи — фон вернулся сам, с объяснением
+        i.fill(Qt::black);
+        CHECK(i.save(dir + "/знак.png"));
+        w.checkCuts();
+        CHECK(until([&] { return title() == "Картинка изменилась"; }) && !now().get<Media>(now().get<Clip>(sign)->media)->source && toasts().contains("Картинка изменилась — уберите фон заново."));
+        fire("undo");
+        if (button("Вернуть фон")) button("Вернуть фон")->click();
+        CHECK(title() == "Вернуть фон" && button("Убрать фон"));
+        fire("undo");
+        fire("undo");
+        fire("undo");
+        CHECK(tab.rows().size() == 2);
+        w.timeline()->setPicked({pic});
+    }
+
     // Обложка: кадр под курсором — файлом в папку данных
     tab.coverRow()->click();
     CHECK(tab.what() == DecorTab::What::Cover);

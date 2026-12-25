@@ -133,6 +133,7 @@ public:
     void showHint();                          // строка внизу окна
     Button *tabButton(int i) const { return m_tabs[i]; }
     Button *menuButton(int i) const { return m_menuButtons[i]; }
+    void checkCuts();                          // картинку без фона переписали снаружи — фон вернуть
     Menu *openedMenu() const { return m_menu; }
     Menu *buildMenu(int i);  // 0 — «Файл» … 3 — «Справка»
     void openMenu(int i, bool select = false);
@@ -389,6 +390,11 @@ private:
     std::optional<QCursor> overDecor(const QPointF &px);
     bool menuDecor(const QPointF &px, const QPoint &global);
     void inkMenu(const QPoint &global);
+    enum class CutCan { No, Cut, Return, Busy, Locked };
+    CutCan cutCan() const;                     // «Убрать фон» у выделенных картинок
+    MenuItem cutItem();
+    void cutBack();
+    bool m_cutting = false, m_checkingCuts = false;
     bool nudgeInk(int dx, int dy, bool repeat);
     void coverFrame(bool chat);
     void openChat(const QImage &frame);

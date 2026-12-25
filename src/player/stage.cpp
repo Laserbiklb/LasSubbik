@@ -103,10 +103,12 @@ Stage::Open &Stage::open(const core::Layer &l) {
     }
     std::filesystem::path light;
     if (m_use) if (const auto i = m_use->find(l.media->path); i != m_use->end()) light = i->second;
-    if (!o.feed || o.path != l.media->path || (!m_running && o.light != light)) {
+    const std::filesystem::path file = core::realPath(l.media->path);      // папка данных переезжает вместе с проектом
+    const std::string path = core::toUtf8(file);
+    if (!o.feed || o.path != path || (!m_running && o.light != light)) {
         close(o);
         o = {};
-        o.path = l.media->path;
+        o.path = path;
         o.light = light;
         o.feed = std::make_unique<Feed>(core::fromUtf8(o.path), m_indexes, m_device, [this] { ready(); }, light);
     }
@@ -397,7 +399,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             if (std::find(m_bad.begin(), m_bad.end(), l.media->id) == m_bad.end()) {
                 m_bad.push_back(l.media->id);
                 std::error_code ec;
-                const bool missing = !std::filesystem::exists(core::fromUtf8(l.media->path), ec);
+                const bool missing = !std::filesystem::exists(core::realPath(l.media->path), ec);
                 std::lock_guard g(m_readyLock);
                 if (m_onBad) m_onBad(l.media->id, missing);
             }

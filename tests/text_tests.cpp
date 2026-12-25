@@ -294,6 +294,7 @@ static void dragging() {
     CHECK(near_(b.cx, 960) && near_(b.y[2], 1020) && b.w > 200 && b.x[0] < b.x[1]);
     // Захват: ручка поворота, угол, сторона, тело, полоса к ручке, мимо
     const auto hit = [&](double x, double y) { return letters::captionHit(b, 1920, 1080, x, y, 9, 22); };
+    CHECK(!letters::captionHit(b, 1920, 1080, 6, 1074, 0, 0).what && !letters::captionHit(b, 1920, 1080, 6, 6, 0, 0).what);      // без ручек: мимо — это мимо
     CHECK(hit(960, b.y[0] - 22).what == H::Turn && hit(b.x[2] + 8, b.y[2] + 8).corner == 2 && hit(b.x[1] + 3, b.cy).what == H::Side && hit(b.x[1] + 3, b.cy).corner == 1 && hit(960, b.cy).what == H::Body && hit(960, b.y[0] - 10).what == H::Body && hit(960, b.y[0] - 60).what == H::None && hit(b.x[1] + 12, b.cy).what == H::None);
     // Перенос меняет общий вид; магнит по середине; Shift — одна ось
     { auto d = drag(p, {a}, H::Body, -1, false, 900, 1000); const Project q = d.to({1000, 800}); CHECK(near_(box(q, a).cx, 1060) && near_(box(q, a).cy, b.cy - 200) && levelOf(q, *q.get<Cue>(a)) == Level::All && style(q, far).side == 100 && !d.lineX());

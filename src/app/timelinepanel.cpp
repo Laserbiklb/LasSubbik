@@ -1321,6 +1321,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             });
             l << joinItem(id, at);
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
+        if (look == core::Look::Image && cutBack) l << cutBack();
         if (look == core::Look::Subs && whoSpeaks) l << whoSpeaks();
     }
     l << MenuItem::separator();

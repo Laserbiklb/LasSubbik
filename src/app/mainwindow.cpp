@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "cutout.h"
 #include "options.h"
 #include "app.h"
 #include <QApplication>
@@ -1075,6 +1076,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
             store->sweep(core::editsIn(state));
             core::sweepRecordings(folder, core::recordingsIn(state), now);
             core::sweepCovers(folder, core::coversIn(state), now);
+            core::sweepCuts(folder, core::cutsIn(state), now);
         }, [] {});
     });
     connect(m_workspace, &Workspace::startChanged, this, [this] {

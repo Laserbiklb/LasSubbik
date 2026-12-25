@@ -88,6 +88,8 @@ struct Media : Object {  // файл: видео, звук, картинка
     std::string name;                         // у составного; у файла имя — в пути
     std::string path, relative, print;        // print — короткий отпечаток
     std::int64_t size = 0, duration = 0;
+    Id source;                                // картинка без фона: с какой вырезана, см. cutout.h
+    std::string taken;                        // отпечаток той картинки, когда вырезали
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };

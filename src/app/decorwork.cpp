@@ -41,6 +41,10 @@ void MainWindow::makeDecor() {
     m_decor->onPencil = [this] { m_commands.trigger(QStringLiteral("pencil")); };
     m_decor->onAll = [this] { openAllSettings(); };
     m_decor->onReplace = [this](const core::Id &id) { replaceClip(id); };
+    m_decor->onCut = [this] { cutBack(); };
+    m_decor->cutting = [this] { return m_cutting; };
+    m_timeline->cutBack = [this] { return cutItem(); };
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) { if (s == Qt::ApplicationActive) checkCuts(); });
     m_decor->onWhat = [this] { showGrips(m_workspace->project()); showHint(); };
     m_decor->onMenu = [this](const core::Id &id, const QPoint &at) {
         if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
@@ -451,7 +455,9 @@ void MainWindow::inkMenu(const QPoint &global) {
     drop.text = tx("menu.delete");
     drop.right = m_commands.key(QStringLiteral("delete"));
     drop.run = [this] { m_timeline->eraseMarked(); };
-    m->set({twice, MenuItem::separator(), drop});
+    QList<MenuItem> l{twice};
+    if (cutCan() != CutCan::No) l << cutItem();
+    m->set(l << MenuItem::separator() << drop);
     m->popupAt(global);
 }
 

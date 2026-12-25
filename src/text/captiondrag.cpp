@@ -44,6 +44,7 @@ CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y,
     }
     if (best >= 0) return {CaptionHit::Side, best};
     if (in) return {CaptionHit::Body, -1};
+    if (far_ <= 0) return {CaptionHit::None, -1};          // ручки поворота нет — нет и полосы к ней
     // Полоса от верха рамки до ручки поворота — тоже надпись: рамка не гаснет, пока мышь идёт к ручке
     const Point m = middle(b, 0);
     const double ex = tx - m.x, ey = ty - m.y, n = std::max(1e-6, std::hypot(ex, ey)), along = ((x - m.x) * ex + (y - m.y) * ey) / n, off = std::abs((ex * (y - m.y) - ey * (x - m.x)) / n);

@@ -787,6 +787,15 @@
 <message id="decor.list"><source></source><translation>Картинки и рисунки</translation></message>
 <message id="decor.many"><source></source><translation>Картинки: %1</translation></message>
 <message id="decor.cut"><source></source><translation>Убрать фон</translation></message>
+<message id="decor.uncut"><source></source><translation>Вернуть фон</translation></message>
+<message id="cut.busy"><source></source><translation>Фон убирается…</translation></message>
+<message id="cut.locked"><source></source><translation>Дорожка заперта</translation></message>
+<message id="cut.motley"><source></source><translation>Фон не одноцветный</translation></message>
+<message id="cut.motley.text"><source></source><translation>Программа пока убирает только ровный фон. Вырезать предмет с пёстрого можно будет вместе с маской «По объекту».</translation></message>
+<message id="cut.motley.many"><source></source><translation>Фон не одноцветный у картинок</translation></message>
+<message id="cut.failed"><source></source><translation>Фон убрать не вышло</translation></message>
+<message id="cut.changed"><source></source><translation>Картинка изменилась — уберите фон заново.</translation></message>
+<message id="cut.changed.step"><source></source><translation>Картинка изменилась</translation></message>
 <message id="mark.text"><source></source><translation>Текст</translation></message>
 <message id="mark.text.hint"><source></source><translation>Текст, например ссылка на канал</translation></message>
 <message id="mark.text.none"><source></source><translation>нет текста</translation></message>

@@ -317,7 +317,9 @@ void MainWindow::replaceClip(const core::Id &clip) {
     const auto c = m_workspace->project().get<core::Clip>(clip);
     const auto old = c ? m_workspace->project().get<core::Media>(c->media) : nullptr;
     if (!old) return;
-    const QString file = pickReplace(QString::fromStdString(old->path));
+    const auto whole = old->source ? m_workspace->project().get<core::Media>(old->source) : nullptr;       // фон убран — папка исходной картинки
+    const auto from = whole ? whole : old;
+    const QString file = pickReplace(QString::fromStdString(core::toUtf8(core::realPath(from->path))));
     if (file.isEmpty()) return;
     auto got = std::make_shared<fileimport::Probed>();
     report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, clip, type = old->type, id = m_workspace->session().id()] {

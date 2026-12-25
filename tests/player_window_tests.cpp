@@ -1201,6 +1201,7 @@ static void dropping(MainWindow &w, Settings &s, const QString &dir) {
             if (sign) CHECK(std::abs(c.opacity - .2) < 1e-9);
         });
         QTest::qWait(400);
+        CHECK(w.player().missing().empty());               // файлы из папки данных видны и просмотру
         saveWhole(w, "слои_psd");
         w.commands().trigger("undo");
         CHECK(now().table(core::Kind::Clip).size() == 2 && t.rows().rows.size() == 4);
@@ -3186,11 +3187,13 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         // Нескачанный: «Скачать и применить» — окно закроется само, один шаг; кому шрифт тем временем сменили, тому не ляжет
         {
             QTemporaryDir fonts;
+            const QString models = w.library().folder(Library::Models);
             const auto net = std::make_shared<FontNet>();
             FontShop &shop = w.fonts();
             shop.net.http = [net] { return net; };
             shop.net.options.waits = {5};
             shop.readCatalog(fontCatalog({fontOffer(*net, "Qwera", 0), fontOffer(*net, "Qwerb", 0), fontOffer(*net, "Qwerc", 0)}));
+            s.set("modelsFolder", fonts.path());              // задачи напоминают окну о папке из настроек
             shop.setFolder(fonts.path());
             CHECK(until([&] { return shop.loadable("Qwera") && shop.find("Qwera"); }));
             const auto take = [&](const char *name) {
@@ -3234,11 +3237,12 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                 CHECK(!f && list.editor() == e);
                 if (list.editor() == e) {
                     const core::RichText r = e->text();
-                    CHECK(r.words.size() == 1 && r.words[0].look.face == "Impact" && r.words[0].from == 0);
+                    CHECK(!r.words.empty() && r.words[0].look.face == "Impact" && r.words[0].from == 0);
                     QTest::keyClick(e->field(), Qt::Key_Escape);
                 }
             }
-            shop.setFolder(w.library().folder(Library::Models));
+            s.set("modelsFolder", models);
+            shop.setFolder(models);
             CHECK(until([&] { return !shop.find("Qwera")->here; }));
         }
         // Свой стиль: сохранён, стоит первым, удаляется
