@@ -52,9 +52,9 @@ static void words() {
     CHECK(dropText({"a.png", "b.wav", "c.xyz"}) == "Картинка, звук и файл встанут на линию времени");
     QStringList many;
     for (int i = 0; i < 11; ++i) many << "x.png";
-    CHECK(dropText(many) == "11 картинок встанут на линию времени" && dropText({"a.srt"}).isEmpty());
+    CHECK(dropText(many) == "11 картинок встанут на линию времени" && dropText({"a.srt"}) == "Субтитры встанут на линию времени" && dropText({"a.mp4", "a.srt"}) == "Видео встанет в конец, субтитры — на линию времени");
     CHECK(fileimport::kindOf("С:/папка.mp4/файл") == fileimport::Kind::Other && fileimport::kindOf("x.LSUB") == fileimport::Kind::Project);
-    CHECK(!fileimport::filter().contains("srt") && fileimport::filter().startsWith("Видео, звук и картинки (*.mp4 "));
+    CHECK(fileimport::filter().contains("*.srt") && fileimport::filter().startsWith("Видео, звук и картинки (*.mp4 "));
 }
 
 // Проект только что открыт, каждая вкладка открывается впервые — это самый долгий случай
@@ -100,8 +100,8 @@ static void adding(MainWindow &w, const QString &dir) {
     CHECK(p.cursor() == core::kFlicks);
     w.importFiles({dir + "/нет.mp4", dir + "/мусор.mp4"});
     CHECK(until([&] { return toasts(w).contains("Не удалось добавить файлов: 2"); }) && project.table(core::Kind::Clip).size() == 6);
-    w.importFiles({dir + "/речь.srt"});
-    CHECK(toasts(w).contains("Загрузка субтитров ещё не готова") && !w.importing());
+    w.importFiles({dir + "/речь.srt"});                    // внутри не субтитры
+    CHECK(until([&] { return !w.importing(); }) && toasts(w).contains("В этом файле не нашлось реплик с таймингами.") && project.table(core::Kind::Clip).size() == 6);
     w.commands().trigger("undo");
     CHECK(p.end() == 4 * core::kFlicks);
     w.commands().trigger("redo");
@@ -2751,6 +2751,82 @@ static void crashed(engine::Engine &engine, const QString &dir) {
     w.hide();
 }
 
+// Файлы субтитров: кнопка, меню, вопрос, вместе с видео, сохранение
+static void subtitles(engine::Engine &engine, const QString &dir) {
+    const QString set = dir + "/set7";
+    Settings s(set);
+    s.set("serviceFolder", dir + "/кэш7");
+    MainWindow w(engine, s, set + "-data");
+    w.open();
+    w.resize(1366, 768);
+    const auto write = [&](const char *name, const char *text) { QFile f(dir + "/" + QString::fromUtf8(name)); if (f.open(QIODevice::WriteOnly)) f.write(text); };
+    write("видео.srt", "1\n00:00:00,500 --> 00:00:01,500\nПервая <i>реплика</i>\n\n2\n00:00:01,000 --> 00:00:02,000\nвнахлёст\n");
+    write("серия 2.srt", "00:00:01,000 --> 00:00:02,000\nиз второй");
+    write("серия 10.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nиз десятой");
+    const auto now = [&]() -> const core::Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto cues = [&] { return int(now().table(core::Kind::Cue).size()); };
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    // Вместе с видео: имена совпали — от начала этого видео, один шаг
+    w.importFiles({dir + "/видео.mp4"});
+    CHECK(until([&] { return !w.importing() && now().table(core::Kind::Clip).size() == 2; }));
+    w.importFiles({dir + "/видео.mp4", dir + "/видео.srt"});
+    CHECK(until([&] { return !w.importing() && cues() == 2; }) && title() == "Добавление файлов" && doc.state().pos == 2 && now().table(core::Kind::Clip).size() == 4);
+    now().each<core::Cue>([&](const core::Cue &c) { CHECK(c.start == 4 * core::kFlicks + (c.text == "внахлёст" ? core::kFlicks : core::kFlicks * 13 / 25)); if (c.text != "внахлёст") CHECK(c.text == "Первая реплика" && c.words.array().size() == 1); });
+    CHECK(w.hintBar()->shown() == "Загружено реплик: 2, дорожек: 2");
+    QTest::qWait(300);
+    saveWhole(w, "субтитры_загружены");
+    // Меню «Автосубтитры ▾»
+    w.setTab(Tab::Subs);
+    auto *arrow = w.leftPanel()->page(Tab::Subs)->findChild<QAbstractButton *>("source");
+    CHECK(arrow && arrow->isEnabled());
+    if (arrow) {
+        QTest::mousePress(arrow, Qt::LeftButton);
+        QTest::qWait(60);
+        Menu *m = nullptr;
+        for (QWidget *x : QApplication::topLevelWidgets()) if (auto *k = dynamic_cast<Menu *>(x); k && k->isVisible()) m = k;
+        CHECK(m && m->items().size() == 17 && m->items().last().text == "Сохранить…" && m->items().last().enabled && !m->items()[1].enabled);
+        if (m) { save(*m, "меню_субтитры"); m->close(); }
+        QTest::qWait(60);
+    }
+    // Вопрос: отмена ничего не меняет, «Поверх» — на новые дорожки, «Заменить» — вместо прежних; серия 2 раньше серии 10
+    w.pickSubs = [&] { return QStringList{dir + "/серия 10.vtt", dir + "/серия 2.srt", dir + "/речь.srt", dir + "/нет такого.srt"}; };
+    const auto ask = [&](int button) {
+        w.commands().trigger("subs.load");
+        CHECK(until([&] { return w.subsQuestion() && w.subsQuestion()->isVisible(); }));
+        if (!w.subsQuestion()) return;
+        CHECK(w.subsQuestion()->buttons().size() == 3);
+        if (button == 0) save(*w.subsQuestion(), "вопрос_субтитры");
+        w.subsQuestion()->buttons()[button]->click();
+        QTest::qWait(100);
+    };
+    ask(0);
+    CHECK(cues() == 2 && doc.state().pos == 2 && toasts(w).contains("Не загружены"));
+    ask(1);
+    CHECK(cues() == 4 && title() == "Загрузка субтитров" && w.hintBar()->shown() == "Загружено реплик: 2 из файлов: 2");
+    w.commands().trigger("undo");
+    ask(2);
+    CHECK(cues() == 2 && now().table(core::Kind::Track).size() >= 4);
+    std::vector<std::pair<double, std::string>> up;
+    now().each<core::Cue>([&](const core::Cue &c) { up.push_back({-now().get<core::Track>(c.track)->order, c.text}); });
+    std::sort(up.begin(), up.end());
+    CHECK(up.size() == 2 && up[0].second == "из второй" && up[1].second == "из десятой");
+    // Сохранить: вид — как выбрали, прочитали обратно — то же
+    w.commands().trigger("undo");
+    QString offered;
+    w.pickSubsSave = [&](const QString &name) { offered = name; return std::pair{dir + "/вышло.srt", true}; };
+    w.commands().trigger("subs.save");
+    CHECK(until([&] { return QFile::exists(dir + "/вышло.vtt"); }) && offered.endsWith("/видео.srt"));
+    QTest::qWait(100);
+    std::string bytes;
+    CHECK(core::readFile((dir + "/вышло.vtt").toStdWString(), bytes) == core::Error::None && bytes.starts_with("\xEF\xBB\xBFWEBVTT") && bytes.find("Первая <i>реплика</i>") != std::string::npos && bytes.find("00:00:04.520 --> ") != std::string::npos);
+    CHECK(w.hintBar()->shown() == "Субтитры сохранены");
+    while (cues()) w.commands().trigger("undo");
+    w.commands().trigger("subs.save");
+    CHECK(toasts(w).contains("Нет субтитров для сохранения") && engine.error().empty());
+    w.hide();
+}
+
 int playerPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2807,6 +2883,7 @@ int playerPart(int argc, char **argv) {
     missing(engine, dir);
     collecting(engine, dir);
     louder(engine, dir);
+    subtitles(engine, dir);
     proTab(engine, dir);
     compounds(engine, dir);
     CHECK(engine.error().empty());

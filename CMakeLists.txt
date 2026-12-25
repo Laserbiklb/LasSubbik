@@ -441,7 +441,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp
+    src/app/soundwork.cpp src/app/subswork.cpp
     src/app/prowork.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp

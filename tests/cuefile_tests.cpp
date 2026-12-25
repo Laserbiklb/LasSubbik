@@ -14,7 +14,7 @@ using S = std::string;
 static S shown(const RichText &t) {
     S r;
     std::size_t at = 0;
-    for (const Word &w : t.words) {
+    for (const WordSpan &w : t.words) {
         r += t.text.substr(at, w.from - at) + "[" + (w.look.bold ? "b" : "") + (w.look.italic ? "i" : "") + (w.look.under ? "u" : "") + (w.look.strike ? "s" : "") + ":" + t.text.substr(w.from, w.to - w.from) + "]";
         at = w.to;
     }
@@ -144,27 +144,27 @@ static void placing() {
     Project p;
     const auto rows = [](const Project &q) { std::vector<std::shared_ptr<const Track>> v; q.each<Track>([&](const Track &t) { v.push_back(q.get<Track>(t.id)); }); std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a->order > b->order; }); return v; };
     const auto on = [](const Project &q, const Id &track) { S r; std::vector<std::pair<std::int64_t, S>> v; q.each<Cue>([&](const Cue &c) { if (c.track == track) v.push_back({c.start, c.text}); }); std::sort(v.begin(), v.end()); for (const auto &x : v) r += (r.empty() ? "" : "|") + x.second; return r; };
-    const Loaded a = loadCues(p, {one, two}, false);
+    const LaidCues a = loadCues(p, {{one}, {two}}, false);
     auto t = rows(a.project);
     CHECK(a.cues == 4 && a.tracks == 3 && t.size() == 3 && t[0]->main && !t[1]->main && t[0]->name == "Субтитры 1" && t[2]->name == "Субтитры 3");
     if (t.size() != 3) return;
     CHECK(on(a.project, t[0]->id) == "первая кур|третья" && on(a.project, t[1]->id) == "внахлёст" && on(a.project, t[2]->id) == "второй файл");
     CHECK(hasCues(a.project) && !hasCues(p));
     // Поверх — на новые; заменить — на опустевшие, лишние убраны
-    const Loaded over = loadCues(a.project, {two}, false);
+    const LaidCues over = loadCues(a.project, {{two}}, false);
     CHECK(over.tracks == 1 && rows(over.project).size() == 4 && over.project.table(Kind::Cue).size() == 5 && on(over.project, rows(over.project)[3]->id) == "второй файл");
-    const Loaded instead = loadCues(a.project, {two}, true);
+    const LaidCues instead = loadCues(a.project, {{two}}, true);
     CHECK(rows(instead.project).size() == 1 && on(instead.project, t[0]->id) == "второй файл");
     // Запертая и скрытая остаются как были
     Project q = a.project;
     { Track x = *t[0]; x.locked = true; q.put(x); x = *t[1]; x.visible = false; q.put(x); }
-    const Loaded part = loadCues(q, {one}, true);
+    const LaidCues part = loadCues(q, {{one}}, true);
     CHECK(on(part.project, t[0]->id) == "первая кур|третья" && on(part.project, t[1]->id) == "внахлёст" && on(part.project, t[2]->id) == "первая кур|третья" && rows(part.project).size() == 4 && on(part.project, rows(part.project)[3]->id) == "внахлёст");
     // Сохраняются видимые, запертые тоже; снизу вверх при равном начале
     const auto s = cuesToSave(part.project);
     CHECK(s.size() == 5 && s[0].text.text == "первая кур" && s[0].text.words.size() == 1 && s[0].text.words[0].look.italic && s[4].text.text == "третья");
     // Сдвиг к видео встаёт на кадры
-    const Loaded late = loadCues(p, {two}, false, kFlicks * 10 + 1234567);
+    const LaidCues late = loadCues(p, {{two, kFlicks * 10 + 1234567}}, false);
     late.project.each<Cue>([&](const Cue &c) { CHECK(c.start == Grid(p).snap(c.start) && std::abs(double(c.start - kFlicks * 11)) < double(kFlicks) / 20 && c.end > c.start); });
     CHECK(nameBefore("Серия 2.srt", "серия 10.srt") && !nameBefore("серия 10.srt", "Серия 2.srt") && nameBefore("a", "a1") && nameBefore("А.srt", "б.srt") && nameBefore("s01e02", "s1e10") && !nameBefore("x", "x"));
 }

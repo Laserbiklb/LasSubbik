@@ -15,8 +15,8 @@ char32_t folded(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= 0x410 && c 
 
 bool hasCues(const Project &p) { bool r = false; p.each<Cue>([&](const Cue &) { r = true; }); return r; }
 
-Loaded loadCues(const Project &p, const std::vector<std::vector<FileCue>> &files, bool replace, std::int64_t at, const Names &names) {
-    Loaded r{p};
+LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool replace, const Names &names) {
+    LaidCues r{p};
     Project &q = r.project;
     const Grid grid(p);
     const bool empty = !hasCues(p);
@@ -32,7 +32,7 @@ Loaded loadCues(const Project &p, const std::vector<std::vector<FileCue>> &files
         if (std::size_t(r.tracks) <= free.size()) return free[std::size_t(r.tracks - 1)];
         return addTrack(q, TrackType::Subs, names.of(TrackType::Subs), lanesUp(q).empty());
     };
-    for (const auto &file : files) {
+    for (const auto &[file, at] : files) {
         std::vector<Id> lanes;
         for (const LaidCue &l : layCues(file, grid)) {
             while (int(lanes.size()) <= l.lane) lanes.push_back(next());

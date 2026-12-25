@@ -379,7 +379,8 @@ void MainWindow::makeCommands() {
     recent.enabled = [this] { return !m_workspace->recent().isEmpty(); };
     recent.subWidth = 260;
     c.add("import", tx("menu.import"), {"Ctrl+I"}, [this] { importFiles(pickFiles()); });
-    c.add("subs.load", tx("menu.subs.load"));
+    c.add("subs.load", tx("menu.subs.load"), {}, [this] { loadSubs(pickSubs()); });
+    c.add("subs.save", tx("subs.file.save"), {}, [this] { saveSubs(); }).enabled = editing;
     c.add("save", tx("menu.save"), {"Ctrl+S"}, [this] { m_workspace->save(); }).enabled = editing;
     c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
     c.add("collect", tx("menu.collect"), {}, [this] { collect(); }).enabled = editing;
@@ -1043,6 +1044,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeVoice();
     makeSound();
     makePro();
+    makeSubs();
     makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
@@ -1577,15 +1579,13 @@ std::shared_ptr<MainWindow::Reading> MainWindow::read(const QStringList &files) 
 void MainWindow::importFiles(const QStringList &files, std::optional<core::DropAt> at) {
     if (m_voice->refuse()) return;
     using fileimport::Kind;
-    QStringList list;
-    bool subs = false;
+    QStringList list, subs;
     for (const QString &f : files) {
         const Kind k = fileimport::kindOf(f);
         if (k == Kind::Project) return m_workspace->open(f);     // проект и другие файлы вместе — только проект
-        if (k == Kind::Subs) subs = true; else list << f;
+        if (k == Kind::Subs) subs << f; else list << f;
     }
-    if (subs) m_messages->show(core::MessageKind::Info, tx("import.subs"));
-    if (list.isEmpty()) return;
+    if (list.isEmpty()) return loadSubs(subs);
     ++m_importing;
     auto got = std::make_shared<std::vector<fileimport::Probed>>();
     auto reading = std::exchange(m_reading, {});
@@ -1598,7 +1598,7 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
             if (!fileimport::saveLayers(p, place)) p.fail = media::Fail::Broken;
             else if (saved) core::markDataFolder(place, id);
         }
-    }, [this, got, at, id, files, place] {
+    }, [this, got, at, id, files, place, subs] {
         --m_importing;
         if (m_workspace->session().id() != id) return;           // пока читали, открыли другой проект
         if (m_workspace->session().dataFolder() != place && std::any_of(got->begin(), got->end(), [](const auto &p) { return !p.layers.empty(); })) return importFiles(files, at);   // сохранили, и папка переехала
@@ -1608,11 +1608,18 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
             for (auto &f : p.files()) good.push_back(std::move(f));
             if (p.blends) m_messages->show(core::MessageKind::Info, tx("psd.blend").arg(QFileInfo(p.path).fileName()), tx("psd.blend.text"));
         } else bad.push_back(&p);
-        if (!good.empty()) {
+        // Субтитры, брошенные с видео, встают тем же шагом
+        const auto added = [this, good, at] {
+            core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at) : core::addFiles(m_workspace->project(), good, m_player->cursor());
+            if (optionOn(m_settings, "fitLoud")) a.project = core::withFitMark(a.project, m_workspace->project(), core::Id::make());
+            return a;
+        };
+        if (!subs.isEmpty()) loadSubs(subs, good.empty() ? std::function<core::Added()>() : added);
+        else if (!good.empty()) {
             const bool first = m_player->empty();
-            m_voice->later([this, good, first, at] {
-                const core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at) : core::addFiles(m_workspace->project(), good, m_player->cursor());
-                m_workspace->edit(optionOn(m_settings, "fitLoud") ? core::withFitMark(a.project, m_workspace->project(), core::Id::make()) : a.project, tx("step.add"));
+            m_voice->later([this, added, first] {
+                const core::Added a = added();
+                m_workspace->edit(a.project, tx("step.add"));
                 core::Picked pictures;                     // картинка после импорта выделена
                 for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
                 if (!pictures.empty()) m_timeline->setPicked(pictures);

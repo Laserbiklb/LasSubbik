@@ -49,8 +49,8 @@ QString filter() {
         for (const Kind k : kinds) for (const QString &e : extensions(k)) l << QStringLiteral("*.") + e;
         return u'(' + l.join(u' ') + u')';
     };
-    return tx("import.filter.all") + u' ' + masks({Kind::Video, Kind::Audio, Kind::Image}) + QStringLiteral(";;") + tx("import.filter.video") + u' ' + masks({Kind::Video}) + QStringLiteral(";;")
-         + tx("import.filter.audio") + u' ' + masks({Kind::Audio}) + QStringLiteral(";;") + tx("import.filter.image") + u' ' + masks({Kind::Image}) + QStringLiteral(";;") + tx("import.filter.any") + QStringLiteral(" (*)");
+    return tx("import.filter.all") + u' ' + masks({Kind::Video, Kind::Audio, Kind::Image, Kind::Subs}) + QStringLiteral(";;") + tx("import.filter.video") + u' ' + masks({Kind::Video}) + QStringLiteral(";;")
+         + tx("import.filter.audio") + u' ' + masks({Kind::Audio}) + QStringLiteral(";;") + tx("import.filter.image") + u' ' + masks({Kind::Image}) + QStringLiteral(";;") + tx("subs.filter.short") + u' ' + masks({Kind::Subs}) + QStringLiteral(";;") + tx("import.filter.any") + QStringLiteral(" (*)");
 }
 
 QString videoFilter() {
@@ -68,10 +68,11 @@ QString soundFilter() {
 QString dropText(const QStringList &files) {
     int n[6]{};
     for (const QString &f : files) ++n[int(kindOf(f))];
-    const int video = n[0], audio = n[1], image = n[2], other = n[5];
+    const int video = n[0], audio = n[1], image = n[2], subs = n[int(Kind::Subs)], other = n[5];
     QStringList line;                              // что встанет на линию времени
     if (image) line << (image == 1 ? tx("drop.image") : count(image, "drop.image", "drop.image.few", "drop.image.many"));
     if (audio) line << (audio == 1 ? tx("drop.sound") : count(audio, "drop.sound", "drop.sound.few", "drop.sound.many"));
+    if (subs) line << tx("drop.subs");
     if (other) line << (other == 1 ? tx("drop.file") : count(other, "drop.file", "drop.file.few", "drop.file.many"));
     QString what = line.join(QStringLiteral(", "));
     if (const auto at = what.lastIndexOf(QStringLiteral(", ")); at >= 0) what.replace(at, 2, tx("drop.and"));
@@ -79,7 +80,7 @@ QString dropText(const QStringList &files) {
         const QString v = video == 1 ? tx("drop.video.one") : tx("drop.video.many").arg(video);
         return what.isEmpty() ? v : v + tx("drop.rest").arg(what);
     }
-    return what.isEmpty() ? QString() : upper(what) + tx(image + audio + other == 1 ? "drop.line.one" : "drop.line.many");
+    return what.isEmpty() ? QString() : upper(what) + tx(image + audio + other == 1 && !subs ? "drop.line.one" : "drop.line.many");
 }
 
 namespace {

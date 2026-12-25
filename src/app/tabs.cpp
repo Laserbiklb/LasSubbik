@@ -197,7 +197,11 @@ QWidget *leftPage(Tab t) {
         split->setSpacing(1);
         auto *a = off(new Button(Button::Primary, tx("subs.auto")));
         a->setCorners(true, false);
-        auto *b = offIcon(new Button(Button::Primary, {}, QStringLiteral("dn")), tx("subs.source"));
+        a->setObjectName(QStringLiteral("auto"));
+        auto *b = new Button(Button::Primary, {}, QStringLiteral("dn"));
+        b->setObjectName(QStringLiteral("source"));
+        b->setAccessibleName(tx("subs.source"));
+        b->setToolTip(tx("subs.source"));
         b->setCorners(false, true);
         b->setIconSize(13);
         b->setFixedWidth(22);
@@ -214,7 +218,9 @@ QWidget *leftPage(Tab t) {
         auto *q = new Label(tx("subs.have"), 13, 400, kGray);
         q->setAlignment(Qt::AlignCenter);
         m->addWidget(q);
-        m->addWidget(off(new Button(Button::Normal, tx("subs.load"))), 0, Qt::AlignHCenter);
+        auto *load = new Button(Button::Normal, tx("subs.load"));
+        load->setObjectName(QStringLiteral("load"));
+        m->addWidget(load, 0, Qt::AlignHCenter);
         m->addStretch();
         break;
     }

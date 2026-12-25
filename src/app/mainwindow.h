@@ -145,6 +145,12 @@ public:
     std::function<QString(const QString &now)> pickCollect;    // окна Windows; автотест подставляет свои
     std::function<QString()> pickLostFolder;
     std::function<QString(const QString &was)> pickLost;
+    std::function<QStringList()> pickSubs;       // окно «Загрузить субтитры»
+    std::function<std::pair<QString, bool>(const QString &name)> pickSubsSave;     // «Сохранить субтитры»; правда — .vtt
+    void loadSubs(const QStringList &files, std::function<core::Added()> with = {});
+    void saveSubs();
+    QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
+    Question *subsQuestion() const { return m_subsQuestion; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -230,6 +236,10 @@ private:
     engine::Engine &m_engine;
     Settings &m_settings;
     Player *m_player = nullptr;
+    void makeSubs();
+    QString subsFolder() const;
+    QString firstVideo() const;
+    QPointer<Question> m_subsQuestion;
     DropCover *m_drop = nullptr;
     LoudFit *m_fit = nullptr;
     // Вкладка «Звук»

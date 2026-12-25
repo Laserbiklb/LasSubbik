@@ -13,13 +13,13 @@ void RichText::add(std::string_view s, const WordLook &look) {
 }
 
 WordLook RichText::at(std::size_t byte) const {
-    for (const Word &w : words) if (byte >= w.from && byte < w.to) return w.look;
+    for (const WordSpan &w : words) if (byte >= w.from && byte < w.to) return w.look;
     return {};
 }
 
-Json toJson(const std::vector<Word> &words) {
+Json toJson(const std::vector<WordSpan> &words) {
     Json::Array all;
-    for (const Word &w : words) {
+    for (const WordSpan &w : words) {
         Json j(Json::Object{{"from", std::int64_t(w.from)}, {"to", std::int64_t(w.to)}});
         const WordLook &k = w.look;
         if (k.bold) j.set("b", true);
@@ -35,12 +35,12 @@ Json toJson(const std::vector<Word> &words) {
     return Json(std::move(all));
 }
 
-std::vector<Word> wordsFrom(const Json &j, std::size_t length) {
-    std::vector<Word> r;
+std::vector<WordSpan> wordsFrom(const Json &j, std::size_t length) {
+    std::vector<WordSpan> r;
     for (const Json &x : j.array()) {
         const std::int64_t from = x["from"].toInt(-1), to = x["to"].toInt(-1);
         if (from < 0 || to <= from || std::size_t(to) > length || (!r.empty() && std::size_t(from) < r.back().to)) continue;
-        Word w{std::size_t(from), std::size_t(to), {x["b"].toBool(), x["i"].toBool(), x["u"].toBool(), x["s"].toBool(), x["color"].toString(), x["back"].toString(), x["face"].toString(), int(std::clamp<std::int64_t>(x["size"].toInt(), 0, 1000))}};
+        WordSpan w{std::size_t(from), std::size_t(to), {x["b"].toBool(), x["i"].toBool(), x["u"].toBool(), x["s"].toBool(), x["color"].toString(), x["back"].toString(), x["face"].toString(), int(std::clamp<std::int64_t>(x["size"].toInt(), 0, 1000))}};
         if (!w.look.plain()) r.push_back(std::move(w));
     }
     return r;
