@@ -27,6 +27,7 @@
 #include "spellwindow.h"
 #include "subsin.h"
 #include "personwindow.h"
+#include "renderwindow.h"
 #include "looktab.h"
 #include "captiondrag.h"
 #include "startscreen.h"
@@ -53,6 +54,8 @@ enum class Forming { None, Corners, Mesh };         // тянут углы на�
 inline constexpr int kPanels = 4;
 
 // Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
+namespace render { struct TakeResult; }
+
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -123,6 +126,13 @@ public:
     ComputerWindow *computerWindow() const { return m_computerWindow; }
     ReportSender &reports() { return m_reports; }
     std::function<void(const QString &)> showFolder;  // папка журнала в проводнике
+    // «Рендер», renderwork.cpp
+    void openRender();
+    RenderWindow *renderWindow() const { return m_renderWindow; }
+    Question *renderQuestion() const { return m_renderQuestion; }
+    Button *renderButton() const { return m_render; }
+    std::function<QString(const QString &now)> pickRender;         // окно Windows; автотест подставляет своё
+    std::function<void(const QString &)> openFile, showFile;       // «Открыть файл», «Папка» с выделенным файлом
     Button *undoButton() const { return m_undo; }
     Button *redoButton() const { return m_redo; }
     QString projectText() const { return m_project->text(); }
@@ -562,6 +572,23 @@ private:
     QTimer m_laterTimer;
     void keepFonts();                          // проект изменился: кому шрифт сменили, тот больше не ждёт
     void giveFonts();                          // что докачалось и ждёт — применить, когда ничего не открыто и не тянут
+    // «Рендер»
+    struct RenderFiles;
+    void makeRender();
+    void showRender();
+    void checkCard();
+    QString renderBlocked() const;
+    std::filesystem::path renderTemp() const;
+    void checkRender(const RenderOrder &o);
+    void startRender(const RenderOrder &o);
+    void renderDone(const RenderOrder &o, const render::TakeResult &r, bool stopped, bool sound);
+    QPointer<RenderWindow> m_renderWindow;
+    QPointer<Question> m_renderQuestion;
+    std::shared_ptr<RenderFiles> m_renderFiles;
+    core::RenderCan m_renderCan;               // что умеет видеокарта
+    bool m_renderKnown = false, m_renderChecks = false, m_renderPlayed = false;
+    int m_renderTries = 0;
+    QJsonObject m_renderPlace;                 // имя и прозрачный фон последнего рендера этого проекта
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<TransferWindow> m_transfer;
     bool m_editing = true, m_quit = false;

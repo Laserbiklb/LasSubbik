@@ -27,7 +27,9 @@ Tasks::Tasks(QWidget *window, Settings &settings) : QObject(window), m_window(wi
     connect(&m_timer, &QTimer::timeout, this, [this] { tick(); });
 }
 
-Tasks::~Tasks() {
+Tasks::~Tasks() { finish(); }
+
+void Tasks::finish() {
     stopAll();
     for (auto &[id, r] : m_runs) if (r.thread.joinable()) r.thread.join();
 }

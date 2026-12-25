@@ -606,6 +606,7 @@ qt_add_library(las_app STATIC
     src/app/fxwork.cpp
     src/app/onewindow.cpp src/app/onewindow.h
     src/app/onework.cpp
+    src/app/renderwindow.cpp src/app/renderwindow.h src/app/renderwork.cpp
     src/app/voiceover.cpp src/app/voiceover.h
     src/app/cards.cpp src/app/cards.h
     src/app/diskpages.cpp src/app/diskpages.h
@@ -617,7 +618,7 @@ qt_add_library(las_app STATIC
     src/app/app.cpp src/app/app.h
     src/app/sheets.cpp src/app/sheets.h)
 target_include_directories(las_app PUBLIC src/app src/guard src/start ${CMAKE_BINARY_DIR}/gen)
-target_link_libraries(las_app PUBLIC las_core las_engine las_player las_strips las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 las_spell PRIVATE crashpad_zlib)
+target_link_libraries(las_app PUBLIC las_core las_engine las_player las_render las_strips las_media Qt6::Widgets Qt6::Svg dwmapi shell32 shcore winhttp ole32 las_spell PRIVATE crashpad_zlib)
 target_include_directories(las_app SYSTEM PRIVATE third_party/crashpad)
 target_compile_definitions(las_app PRIVATE LAS_VERSION="${PROJECT_VERSION}")
 las_options(las_app)
@@ -646,7 +647,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/spell_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/spell_window_tests.cpp tests/render_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
 # Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
 add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
 target_include_directories(unzip_tests PRIVATE src/app)

@@ -64,6 +64,7 @@ public:
     int start(TaskSpec spec);
     void askStop(int id);                     // с вопросом; ждущая очереди снимается сразу
     void stop(int id);
+    void finish();                            // остановить и дождаться: программа закрывается
     void stopAll();                           // Windows завершает работу
     // Мешает ли что-то закрыть; go зовётся, когда всё прервано
     bool blocks(Leaving l) const;

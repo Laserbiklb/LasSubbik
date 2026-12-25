@@ -284,6 +284,7 @@ MainWindow::~MainWindow() {
     clearBuffer();
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
+    m_tasks->finish();                        // рендер читает файлы через просмотр
     m_frames.reset();
     m_shots.reset();                          // читает файлы через просмотр
     delete m_player;                          // раньше просмотра и движка
@@ -403,7 +404,7 @@ void MainWindow::makeCommands() {
     c.add("save", tx("menu.save"), {"Ctrl+S"}, [this] { m_workspace->save(); }).enabled = editing;
     c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
     c.add("collect", tx("menu.collect"), {}, [this] { collect(); }).enabled = editing;
-    c.add("render", tx("menu.render"), {"Ctrl+M"});
+    c.add("render", tx("menu.render"), {"Ctrl+M"}, [this] { openRender(); }).enabled = editing;
     c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
     c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(SettingsWindow::Frame); });
     c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); });
@@ -521,7 +522,6 @@ void MainWindow::makeTop() {
     m_redo = tool("redo", tx("menu.redo"));
     m_dot = new Dot(m_top);
     m_render = new Button(Button::Primary, tx("top.render"), {}, m_top);
-    m_render->setNotReady();
     m_top->lower();
 }
 
@@ -1045,8 +1045,9 @@ void MainWindow::settingChanged(const QString &key) {
 
 void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace = new Workspace(this, m_settings, *m_messages, folder);
-    m_workspace->placeNow = [this] { const core::TimeView v = m_timeline->shown(); return QJsonObject{{"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}, {"start", v.start}, {"scale", v.scale}}; };
+    m_workspace->placeNow = [this] { const core::TimeView v = m_timeline->shown(); const bool mine = m_renderPlace["id"].toString() == QString::fromStdString(m_workspace->session().id().text()); return QJsonObject{{"render", mine ? m_renderPlace : QJsonObject()}, {"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}, {"start", v.start}, {"scale", v.scale}}; };
     m_workspace->placeBack = [this](const QJsonObject &o) {
+        m_renderPlace = o["render"].toObject();
         setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1)));
         m_placeBack = std::int64_t(qBound(0., o["cursor"].toDouble(), 9e15));
         if (o["scale"].toDouble() > 0) m_viewBack = core::TimeView{qMax(0., o["start"].toDouble()), o["scale"].toDouble()};
@@ -1136,6 +1137,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_fit->failed = [this](const QString &name) { m_messages->show(core::MessageKind::Error, tx("loud.failed").arg(name)); };
     connect(m_workspace, &Workspace::changed, m_fit, [this] { m_fit->look(m_workspace->whole(), m_workspace->session().id()); });
     makeFonts();
+    makeRender();
     m_library->begin();
     makeUpdates();
     m_workspace->onReport = [this](Dialog *) { openReport(); };
