@@ -42,6 +42,9 @@
 #include "fontlater.h"
 #include "fontwindow.h"
 #include "cueeditor.h"
+#include "coverwindow.h"
+#include "decortab.h"
+#include "penbar.h"
 
 enum class Panel { Left, Right, Preview, Timeline };
 enum class Forming { None, Corners, Mesh };         // тянут углы надписи или её сетку
@@ -151,6 +154,13 @@ public:
     bool autokey() const { return m_autokey; }
     std::function<QString()> pickCube;         // файл готового цвета; автотест подставляет своё
     std::function<QString(const QString &was)> pickReplace;    // «Заменить»; автотест подставляет своё
+    DecorTab &decor() { return *m_decor; }
+    PenBar *penBar() const { return m_penBar; }
+    void setPencil(bool on);
+    bool pencil() const { return m_pencil; }
+    CoverWindow *coverWindow() const { return m_chat; }
+    std::function<QStringList()> pickPictures;                 // «Картинка»; автотест подставляет свои
+    std::function<QString()> pickCover;                        // «Своя картинка»
     OneWindow *oneWindow() const { return m_one; }
     FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
     std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
@@ -341,9 +351,54 @@ private:
     void copyLook(const core::Id &id);
     void pasteLook();
     void copyAbove();
+    // Вкладка «Оформление», decorwork.cpp
+    DecorTab *m_decor = nullptr;
+    PenBar *m_penBar = nullptr;
+    bool m_pencil = false;                                     // включён карандаш или ластик
+    struct InkPress { core::Project now; core::Dot from, last; core::Stroke stroke; core::Inked put; bool changed = false; };
+    std::optional<InkPress> m_ink;                             // ведут штрих, фигуру или ластик
+    std::optional<QPointF> m_ring;                             // круг ластика, доли кадра
+    struct InkShift { QPointF px; core::InkHit hit; core::Project now; bool on = false; };
+    std::optional<InkShift> m_shift;                           // рисунок без карандаша: перенос и размер
+    struct MarkPress { QPointF px; letters::CaptionHit hit; std::unique_ptr<letters::CaptionDrag> drag; double far_ = 1; QPointF middle; core::Project now; bool on = false; };
+    std::optional<MarkPress> m_markPress;
+    bool m_markOver = false;
+    bool m_coverBusy = false;
+    std::unique_ptr<player::Still> m_frames;                   // кадр целиком: обложка
+    std::uint64_t m_framesOf = 0;
+    QPointer<CoverWindow> m_chat;
+    void makeDecor();
+    void showDecor();
+    void showBin();
+    QString penHint() const;
+    core::Dot dotAt(const QPointF &px) const;
+    QPointF inFrame(const QPointF &px) const;                  // точка кадра проекта
+    bool pressInk(const QPointF &px, Qt::KeyboardModifiers k);
+    void pullInk(const QPointF &px, Qt::KeyboardModifiers k);
+    void dropInk(const QPointF &px);
+    void overInk(const QPointF &px);
+    bool inkTab() const;
+    core::InkHit inkAt(const QPointF &px);
+    std::optional<letters::Shown> markShown(const core::Project &p);
+    letters::CaptionHit markHit(const QPointF &px);
+    void decorGrips(const core::Project &p, std::optional<engine::PreviewScene::Grips> &g);
+    bool pressDecor(const QPointF &px);
+    bool pullDecor(const QPointF &px, Qt::KeyboardModifiers k);
+    bool dropDecor();
+    bool cancelDecor();
+    std::optional<QCursor> overDecor(const QPointF &px);
+    bool menuDecor(const QPointF &px, const QPoint &global);
+    void inkMenu(const QPoint &global);
+    bool nudgeInk(int dx, int dy, bool repeat);
+    void coverFrame(bool chat);
+    void openChat(const QImage &frame);
+    void saveCover(const QImage &image, const std::string &name, bool own, std::function<void(bool)> done);
+    void coverOwn();
+    core::Project fontStage(const core::FontLater &l) const;   // шрифт знака меняют в его маленьком проекте
     void makePro();
     void showPro();
     double shapeOf(const core::Id &media);
+    core::Id gripClip() const;
     std::optional<core::FrameBox> gripBox(const core::Project &p);
     void showGrips(const core::Project &p);
     core::GripHit gripAt(const core::FrameBox &b, const QPointF &px) const;

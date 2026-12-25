@@ -80,7 +80,7 @@ std::optional<std::int64_t> LengthField::read() const {
     if (!t) return {};
     const std::int64_t by = t->frame >= 0 ? m_grid.time(t->frame) : std::int64_t(std::llround(std::min(t->seconds, 1e6) * double(core::kFlicks)));
     const std::int64_t r = t->relative ? m_length + t->relative * by : by;
-    return r > 0 ? std::optional(r) : std::nullopt;
+    return r > 0 || (m_zero && !r) ? std::optional(r) : std::nullopt;
 }
 void LengthField::commit() {
     if (!isModified()) return;

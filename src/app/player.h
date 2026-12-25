@@ -79,6 +79,7 @@ public:
         std::function<std::optional<QCursor>(const QPointF &, Qt::KeyboardModifiers)> over;
     } frameMouse;
 
+    double pressure() const { return m_pressure; }              // нажим пера планшета; у мыши — 1
     void keysChanged();                                        // нажали или отпустили Ctrl, Shift, Alt: курсор другой сразу, без движения мыши
     player::Stage &stage() { return *m_stage; }
     std::vector<player::Span> stored() const { return m_stage->baker()->spans(); }
@@ -130,6 +131,7 @@ private:
     void bad(const core::Id &media, bool missing);
 
     EngineView *m_view;
+    double m_pressure = 1;
     Settings &m_settings;
     std::shared_ptr<player::Stage> m_stage;
     std::shared_ptr<sound::Transport> m_transport;

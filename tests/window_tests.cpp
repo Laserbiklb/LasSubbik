@@ -1023,12 +1023,14 @@ int tasksPart(int argc, char **argv);         // task_window_tests.cpp
 int settingsPart(int argc, char **argv);      // settings_window_tests.cpp
 int updatesPart(int argc, char **argv);       // update_window_tests.cpp
 int playerPart(int argc, char **argv);        // player_window_tests.cpp
+int decorPart(int argc, char **argv);         // decor_window_tests.cpp
 int longPart(int argc, char **argv);          // long_window_tests.cpp
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     Player::makeOutput = [] { return sound::silentOutput(); };   // ни звука из колонок
     if (argc > 1 && !std::strcmp(argv[1], "--player")) return playerPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--decor")) return decorPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--long")) return longPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--tasks")) return tasksPart(argc, argv);
@@ -1040,8 +1042,8 @@ int main(int argc, char **argv) {
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
-    constexpr int kParts = 9, kTogether = 5;   // последние три меряют время: идут после остальных, каждая одна
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
+    constexpr int kParts = 10, kTogether = 6;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);

@@ -11,6 +11,8 @@ public:
     ToolStrip(Commands &commands, QWidget *parent);
     void setTab(Tab t);  // «Ставить ключи при каждой правке» — в «Чистке кадра» и «Профи», если «Профи» включён
     void setPro(bool on) { m_pro = on; setTab(m_tab); }
+    void setPenBar(QWidget *bar) { m_penBar = bar; bar->hide(); }
+    void setPencil(bool on);                  // карандаш: вместо остального — его полоска
     QRect gripPlace() const;  // где появляется полоска отрыва: между инструментами и временем
     Button *fullButton() const { return m_full; }
     void setPlayer(Player &p, Settings &s);
@@ -46,6 +48,8 @@ private:
     Label *m_time, *m_length;
     ComboBox *m_zoom, *m_speed;
     Slider *m_volume;
+    QWidget *m_penBar = nullptr;
+    bool m_pencil = false;
     int m_lineX = 0, m_spkX = -1;
     void refreshTime();
     void closeTime();

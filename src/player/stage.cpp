@@ -526,19 +526,27 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
     D3D11_TEXTURE2D_DESC d;
     t->GetDesc(&d);
     std::vector<letters::Shown> demo;
-    if (m_demoNow) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
-    for (const letters::Shown &x : m_demoNow ? demo : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
+    const bool acts = m_demoNow && !m_demoNow->what.mark;
+    if (acts) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
+    for (const letters::Shown &x : acts ? demo : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
 }
 
 void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
     if (!m_mark.seen() || !m_captions) return;
-    const auto shown = letters::markAt(p, m_mark, time, m_end, m_captions->fonts());
+    auto shown = letters::markAt(p, m_mark, time, m_end, m_captions->fonts());
     Microsoft::WRL::ComPtr<ID3D11Resource> r;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
     target->GetResource(&r);
     if (!shown || FAILED(r.As(&t))) return;
     D3D11_TEXTURE2D_DESC d;
     t->GetDesc(&d);
+    if (m_demoNow && m_demoNow->what.mark) {
+        std::vector<letters::Shown> one{*shown};
+        letters::Demo now = m_demoNow->what;
+        now.ms = m_demoNow->ms();
+        letters::moveTo(one, now);
+        shown = one[0];
+    }
     const auto s = p.settings();
     m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves);
 }

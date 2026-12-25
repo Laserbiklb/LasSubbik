@@ -1355,13 +1355,9 @@ void TimelinePanel::popup(const QList<MenuItem> &items, const QPoint &global, in
 
 QList<MenuItem> TimelinePanel::kindsMenu() {
     QList<MenuItem> l;
-    const std::pair<const char *, core::TrackType> kinds[] = {{"track.video", core::TrackType::Video}, {"track.audio", core::TrackType::Audio}, {"track.subs", core::TrackType::Subs}, {"track.masks", core::TrackType::Mask}, {"track.images", core::TrackType::Image}};
+    const std::pair<const char *, core::TrackType> kinds[] = {{"track.video", core::TrackType::Video}, {"track.audio", core::TrackType::Audio}, {"track.subs", core::TrackType::Subs}, {"track.masks", core::TrackType::Mask}, {"track.images", core::TrackType::Image}, {"track.drawings", core::TrackType::Drawing}};
     for (const auto &[name, type] : kinds) { MenuItem m; m.text = tx(name); m.run = [this, type = type] { addTrack(type); }; l << m; }
-    MenuItem later;                            // рисунков пока нет
-    later.text = tx("track.drawings");
-    later.enabled = false;
-    later.hint = tx("not.ready");
-    return l << later;
+    return l;
 }
 
 QList<MenuItem> TimelinePanel::trackMenu(const core::Id &id) {
@@ -1385,7 +1381,7 @@ void TimelinePanel::addTrack(core::TrackType t) {
     core::Project p = m_project;
     bool first = true;
     p.each<core::Track>([&](const core::Track &x) { if (x.type == int(t)) first = false; });
-    core::addTrack(p, t, core::Names().of(t), first && t != core::TrackType::Image);
+    core::addTrack(p, t, core::Names().of(t), first && t != core::TrackType::Image && t != core::TrackType::Drawing);
     edit(std::move(p), "step.track.new");
 }
 

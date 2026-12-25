@@ -4,6 +4,7 @@
 #include "sequence.h"
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <cstdlib>
 #include <memory>
 
@@ -135,8 +136,26 @@ static void cover() {
     CHECK(!coverOf(q).on && coverOf(q) == off);
 }
 
+static void files() {
+    const fs::path d = fs::temp_directory_path() / ("las-cover-" + Id::make().text());
+    fs::create_directories(d);
+    const auto file = [&](const char *n) { std::ofstream(d / n) << "x"; };
+    CHECK(freeCover(d, "cover_frame") == "cover_frame_1.png");
+    for (const char *n : {"cover_frame_1.png", "cover_frame_2.png", "cover_gpt_1.png", "own.png", "cover_frame_9.jpg"}) file(n);
+    CHECK(freeCover(d, "cover_frame") == "cover_frame_3.png");
+    State s;
+    Media m; m.path = dataName("cover_frame_2.png");
+    putCover(s.project, m, false);
+    CHECK(coversIn(s) == std::set<std::string>{dataName("cover_frame_2.png")});
+    sweepCovers(d, coversIn(s), 0);                        // снимок раньше файлов: их ещё не трогают
+    CHECK(fs::exists(d / "cover_frame_1.png"));
+    sweepCovers(d, coversIn(s), nowMs() + 60000);
+    CHECK(!fs::exists(d / "cover_frame_1.png") && !fs::exists(d / "cover_gpt_1.png") && fs::exists(d / "cover_frame_2.png") && fs::exists(d / "own.png") && fs::exists(d / "cover_frame_9.jpg"));
+    fs::remove_all(d);
+}
+
 int main() {
-    keeping(); corners(); moves(); mouse(); cover();
+    files(); keeping(); corners(); moves(); mouse(); cover();
     std::printf("Проверок: %d, не прошло: %d\n", total, failed);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

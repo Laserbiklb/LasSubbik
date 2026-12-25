@@ -1,6 +1,9 @@
 #pragma once
 // На весь ролик: водяной знак и обложка. Глава «Рисунки, картинки, оформление» и «Вкладка «Оформление»».
 #include "cuestyle.h"
+#include "files.h"
+#include "history.h"
+#include <set>
 
 namespace core {
 
@@ -36,6 +39,10 @@ struct Cover {
 };
 Cover coverOf(const Project &p);
 void setCover(Project &p, const Cover &c);
+// Файлы обложек в папке данных: какие нужны проекту или его истории, и уборка остальных
+std::set<std::string> coversIn(const State &s);
+void sweepCovers(const fs::path &data, const std::set<std::string> &keep, std::int64_t snapshot);
+std::string freeCover(const fs::path &data, const std::string &name);        // cover_frame, cover_gpt → «cover_frame_3.png»
 void putCover(Project &p, const Media &file, bool own);     // поставить картинку и включить; прежний файл больше не нужен — уходит
 
 }  // namespace core

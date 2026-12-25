@@ -52,6 +52,7 @@ public:
     void set(const core::Grid &g, bool frames);
     void setLength(std::int64_t from, std::int64_t length);    // откуда клип — от этого зависит число кадров
     void setMixed();
+    void setZero(bool on) { m_zero = on; }                     // ноль годится: поле с началом, а не с длиной
     std::optional<std::int64_t> read() const;                  // пусто — не разобрано
     void commit();                                             // записать напечатанное
     std::function<void(std::int64_t)> onChange;
@@ -64,7 +65,7 @@ private:
     QString m_shown;
     core::Grid m_grid;
     std::int64_t m_from = 0, m_length = 0;
-    bool m_frames = false;
+    bool m_frames = false, m_zero = false;
 };
 
 // «Скорость…» из меню правой кнопки: Enter записывает, Esc закрывает

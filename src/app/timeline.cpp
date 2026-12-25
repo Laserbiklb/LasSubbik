@@ -33,7 +33,10 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     auto *magnet = tool("mag", tx("tool.magnet"), "magnet");
     magnet->setColor(QColor(kAccent));
     m_keys = tool("krec", tx("tool.autokey"), "autokey");
-    m_tools = {cursor, cutter, tool("pen", tx("tool.pen"), "pencil"), magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
+    auto *pen = tool("pen", tx("tool.pen"), "pencil");
+    pen->setCheckable(true);
+    pen->setToolTip(tx("tool.pen.tip"));
+    m_tools = {cursor, cutter, pen, magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
     m_keys->hide();
     m_prev = tool("prev", tx("play.prev"), "frame.prev");
     m_next = tool("next", tx("play.next"), "frame.next");
@@ -55,7 +58,17 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
 
-void ToolStrip::setTool(int tool) { for (int i = 0; i < 2; ++i) m_tools[i]->setChecked(i == tool); }
+void ToolStrip::setTool(int tool) { for (int i = 0; i < 2; ++i) m_tools[i]->setChecked(i == tool && !m_pencil); }
+
+void ToolStrip::setPencil(bool on) {
+    m_pencil = on;
+    m_tools[0]->setChecked(!on);
+    m_tools[1]->setChecked(false);
+    m_tools[2]->setChecked(on);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_tools[3], m_tools[4], m_prev, m_next, m_full, m_zoom}) w->setVisible(!on);
+    m_penBar->setVisible(on);
+    setTab(m_tab);
+}
 
 void ToolStrip::setKeys(bool on) {
     m_recording = on;
@@ -167,7 +180,7 @@ bool ToolStrip::eventFilter(QObject *o, QEvent *e) {
 
 void ToolStrip::mousePressEvent(QMouseEvent *e) {
     QRect seen = m_time->geometry();           // только сами цифры, а не пустое место слева
-    seen.setLeft(seen.right() - 80);
+    if (!m_pencil) seen.setLeft(seen.right() - 80);
     if (e->button() == Qt::LeftButton && (seen.contains(e->pos()) || (m_length->isVisible() && m_length->geometry().contains(e->pos())))) return openTime();
     QWidget::mousePressEvent(e);
 }
@@ -178,7 +191,7 @@ void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
 
 void ToolStrip::setTab(Tab t) {
     m_tab = t;
-    m_keys->setVisible((m_pro && (t == Tab::Clean || t == Tab::Pro)) || m_recording);
+    m_keys->setVisible(!m_pencil && ((m_pro && (t == Tab::Clean || t == Tab::Pro)) || m_recording));
     arrange();
 }
 
@@ -191,6 +204,22 @@ QRect ToolStrip::gripPlace() const {
 void ToolStrip::arrange() {
     const int w = width(), mid = 1 + (height() - 2) / 2;
     auto put = [&](QWidget *b, int x, int bw, int bh) { b->setGeometry(x, mid - bh / 2, bw, bh); };
+    if (m_pencil) {                            // лист TabDecorDraw: время — справа от пуска
+        for (int i = 0; i < 3; ++i) put(m_tools[i], 10 + 30 * i, 30, 28);
+        put(m_penBar, 100, 463, 40);
+        const int speed = qMax(52, 10 + int(std::ceil(textWidth(m_speed->shown(), inter()))) + 2 + 20), play = qMax(100 + 463 + 6, w / 2 - 16);
+        m_volume->hide();
+        m_length->hide();
+        m_spkX = -1;
+        put(m_play, play, 32, 32);
+        m_time->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        m_time->setGeometry(play + 46, mid - 14, 90, 28);
+        m_speed->setVisible(w - 10 - speed > play + 46 + 72);
+        put(m_speed, w - 10 - speed, speed, 28);
+        return update();
+    }
+    m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_speed->show();
     int x = 10;
     for (int i = 0; i < 6; ++i) {
         if (i == 3) { m_lineX = x + 6; x += 13; }
@@ -240,7 +269,7 @@ void ToolStrip::paintEvent(QPaintEvent *) {
     p.fillRect(rect(), QColor(kPanel));
     p.fillRect(0, 0, width(), 1, QColor(kTop));
     p.fillRect(0, height() - 1, width(), 1, QColor(kTop));
-    p.fillRect(m_lineX, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
+    if (!m_pencil) p.fillRect(m_lineX, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
     if (m_spkX >= 0) {
         drawIcon(p, QStringLiteral("spk"), QRectF(m_spkX, height() / 2 - 8, 16, 16), QColor(kGray));
     }

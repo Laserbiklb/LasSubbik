@@ -182,6 +182,26 @@ void changeStrokes(Project &p, const Id &id, const std::function<void(Strokes &)
     p.put(std::move(d));
 }
 
+bool timeDrawing(Project &p, const Id &id, std::int64_t start, std::int64_t length, const Names &names) {
+    const auto was = p.get<Drawing>(id);
+    if (!was) return false;
+    const Grid g(p);
+    Drawing d = *was;
+    d.start = g.time(g.nearest(std::max<std::int64_t>(0, start)));
+    d.end = std::max(g.snap(d.start + length), g.time(g.nearest(d.start) + 1));
+    if (d.start == was->start && d.end == was->end) return false;
+    std::set<Id> busy;
+    p.each<Drawing>([&](const Drawing &x) { if (!(x.id == id) && x.start < d.end && x.end > d.start) busy.insert(x.track); });
+    if (busy.contains(d.track)) {
+        std::vector<std::shared_ptr<const Track>> tracks;
+        p.each<Track>([&](const Track &t) { if (t.type == int(TrackType::Drawing) && !t.locked && t.visible && !busy.contains(t.id)) tracks.push_back(p.get<Track>(t.id)); });
+        std::sort(tracks.begin(), tracks.end(), [](const auto &a, const auto &b) { return a->order > b->order; });
+        d.track = tracks.empty() ? addTrack(p, TrackType::Drawing, names.of(TrackType::Drawing), false) : tracks.front()->id;
+    }
+    p.put(std::move(d));
+    return true;
+}
+
 Inked addStrokes(Project &p, const Strokes &s, const Id &main, std::int64_t time, const Names &names, const std::string &name) {
     if (s.empty()) return {};
     if (const Id to = currentDrawing(p, main, time)) {

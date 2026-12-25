@@ -61,6 +61,7 @@ void MainWindow::makeSound() {
         } else if (m_pick.what == core::SoundPick::Clips) m_pick = {core::SoundPick::Track, {}, m_soundTrack};
         showSound();
         showSubs();
+        showDecor();
         showPro();
     };
     m_timeline->onOne = [this](const core::Id &clip, core::SoundEdit type, bool part) { openOne(clip, type, part); };

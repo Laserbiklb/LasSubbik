@@ -252,16 +252,21 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
     };
     m_keys.first = [this](const core::Key &k, bool repeat) {
+        if (m_pencil && k.vk == VK_RETURN) return true;
+        // Кнопка мыши ещё зажата: отмена, удаление и пробел подождут
+        if ((m_ink || (m_shift && m_shift->on) || (m_markPress && m_markPress->on)) && (k.vk == VK_SPACE || k.vk == VK_DELETE || (k.ctrl && (k.vk == 'Z' || k.vk == 'Y')))) return true;
         if (k.vk == VK_RETURN && !k.alt && !k.ctrl && !k.shift && forming() != Forming::None) { setForming({}, Forming::None); return true; }
         if (!k.alt || k.ctrl || k.vk < VK_LEFT || k.vk > VK_DOWN) return false;
         const int by = k.shift ? 10 : 1;
-        return nudgeCaption(k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0, repeat);
+        const int dx = k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, dy = k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0;
+        return nudgeInk(dx, dy, repeat) || nudgeCaption(dx, dy, repeat);
     };
     m_keys.onModifier = [this] { if (captionTab()) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
         if (cancelMouse()) return true;
+        if (m_pencil) { setPencil(false); return true; }
         if (forming() != Forming::None) { setForming({}, Forming::None); return true; }
         if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
         if (previewFull()) { setPreviewFull(false); return true; }
@@ -277,6 +282,7 @@ MainWindow::~MainWindow() {
     clearBuffer();
     qApp->removeNativeEventFilter(&m_keys);
     m_loading = true;
+    m_frames.reset();
     m_shots.reset();                          // читает файлы через просмотр
     delete m_player;                          // раньше просмотра и движка
 }
@@ -461,9 +467,9 @@ void MainWindow::makeCommands() {
     c.add("go.start", tx("play.start"), {"Home"}, [this] { m_player->go(0, false); }).enabled = watch;
     c.add("go.end", tx("play.end"), {"End"}, [this] { m_player->go(m_player->end(), true); }).enabled = watch;
     c.add("record", tx("sound.record"), {"Ctrl+R"}, [this] { m_voice->toggle(); }).enabled = [this] { return m_editing && m_voice && (m_voice->active() || m_voice->canStart()); };
-    c.add("cursor", tx("tool.cursor"), {"V"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cursor); }).enabled = editing;
-    c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
-    c.add("pencil", tx("tool.pen"), {"P"});
+    c.add("cursor", tx("tool.cursor"), {"V"}, [this] { setPencil(false); m_timeline->setTool(TimelinePanel::Tool::Cursor); }).enabled = editing;
+    c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { setPencil(false); m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
+    c.add("pencil", tx("tool.pen"), {"P"}, [this] { setPencil(!m_pencil); }).enabled = editing;
     c.add("marker", tx("tool.marker"), {"M"}, [this] { m_timeline->markHere(); }).enabled = watch;
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
@@ -627,6 +633,7 @@ void MainWindow::setTab(Tab t) {
     m_timeline->heads()->setPlain(t == Tab::Sound);
     showVoice();
     if (m_take) stopTake();
+    showDecor();
     showPro();
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
@@ -1061,11 +1068,13 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makePro();
     makeSubs();
     makeCues();
+    makeDecor();
     makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
             core::sweepRecordings(folder, core::recordingsIn(state), now);
+            core::sweepCovers(folder, core::coversIn(state), now);
         }, [] {});
     });
     connect(m_workspace, &Workspace::startChanged, this, [this] {
@@ -1233,7 +1242,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : tabHint(m_tab));
+    m_hint->setHint(m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {
@@ -1294,6 +1303,9 @@ void MainWindow::projectChanged() {
     showSound();
     showSubs();
     if (m_people) m_people->refresh(m_workspace->project());
+    m_shift.reset();
+    m_markPress.reset();
+    showDecor();
     showPro();
 }
 

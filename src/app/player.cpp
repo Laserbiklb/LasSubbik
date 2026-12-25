@@ -411,6 +411,10 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         }
         return true;
     }
+    case QEvent::TabletPress: case QEvent::TabletMove:         // за каждым таким Qt шлёт обычное событие мыши
+        m_pressure = std::clamp(static_cast<QTabletEvent *>(e)->pressure(), 0., 1.);
+        e->ignore();
+        return false;
     case QEvent::MouseButtonPress: case QEvent::MouseButtonDblClick: {
         auto *m = static_cast<QMouseEvent *>(e);
         const QPointF px = m->position() * ratio;
@@ -433,7 +437,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
     case QEvent::MouseButtonRelease: {
         auto *m = static_cast<QMouseEvent *>(e);
         if (m->button() == Qt::LeftButton && m_mapDrag) { m_mapDrag = false; return true; }
-        if (m->button() == Qt::LeftButton && m_frameDrag) { m_frameDrag = false; frameMouse.drop(m->position() * ratio); return true; }
+        if (m->button() == Qt::LeftButton && m_frameDrag) { m_frameDrag = false; frameMouse.drop(m->position() * ratio); m_pressure = 1; return true; }
         if (m->button() == Qt::MiddleButton && m_drag) { m_drag.reset(); m_view->unsetCursor(); return true; }
         break;
     }

@@ -1,0 +1,290 @@
+// «Оформление» в окне: карандаш, фигуры, ластик, рисунок, картинка и водяной знак мышью на видео, обложка.
+#include "app.h"
+#include "captiondrag.h"
+#include "files.h"
+#include "mainwindow.h"
+#include "markplace.h"
+#include "theme.h"
+#include <QDir>
+#include <QElapsedTimer>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+#include <cmath>
+#include <cstdio>
+
+extern void showCrashes();
+static int failed = 0, total = 0;
+#define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static QString shots;
+template <class F> static bool until(F f, int ms = 15000) { QElapsedTimer t; t.start(); while (!f()) { if (t.elapsed() > ms) return false; QTest::qWait(5); } return true; }
+static bool make(const QString &dir, const QString &args) {
+    QProcess p;
+    p.setWorkingDirectory(dir);
+    p.setProgram(QStringLiteral(LAS_FFMPEG_EXE));
+    p.setNativeArguments("-hide_banner -loglevel error -y " + args);
+    p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+    p.start();
+    return p.waitForFinished(60000) && p.exitCode() == 0;
+}
+static QImage engineShot(EngineView &v) {
+    auto got = std::make_shared<QImage>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    v.engine().capture(v.hwnd(), [=](int width, int height, std::vector<UINT> dots) { *got = QImage(reinterpret_cast<const uchar *>(dots.data()), width, height, width * 4, QImage::Format_RGB32).copy(); *done = true; });
+    CHECK(until([&] { return done->load(); }));
+    return *got;
+}
+static void saveWhole(MainWindow &w, const char *name) {
+    if (shots.isEmpty()) return;
+    QImage all = w.grab().toImage();
+    QPainter p(&all);
+    for (EngineView *v : {w.preview(), w.timeline()->view()}) {
+        QImage i = engineShot(*v);
+        i.setDevicePixelRatio(v->devicePixelRatioF());
+        p.drawImage(v->mapTo(&w, QPoint()), i);
+    }
+    p.end();
+    all.save(shots + "/" + name + ".png");
+}
+
+static void work(MainWindow &w, Settings &s, const QString &dir) {
+    using namespace core;
+    Player &pl = w.player();
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto drawings = [&] { std::vector<std::shared_ptr<const Drawing>> r; now().each<Drawing>([&](const Drawing &d) { r.push_back(now().get<Drawing>(d.id)); }); return r; };
+    const auto strokes = [&] { std::size_t n = 0; for (const auto &d : drawings()) n += d->strokes->size(); return n; };
+    const auto toasts = [&] { QStringList r; for (const auto &m : w.messages().center().history()) r << QString::fromStdU32String(m.title); return r; };
+    // Точка кадра в долях — в окне просмотра
+    const auto spot = [&](double x, double y) { const Rect f = pl.frameRect(); const double k = w.preview()->devicePixelRatioF(); return QPoint(qRound((f.x + x * f.w) / k), qRound((f.y + y * f.h) / k)); };
+    const auto send = [&](QEvent::Type t, QPoint at, Qt::MouseButton b = Qt::LeftButton, Qt::KeyboardModifiers k = {}) {
+        QMouseEvent e(t, QPointF(at), w.preview()->mapToGlobal(QPointF(at)), t == QEvent::MouseMove ? Qt::NoButton : b, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(b), k);
+        QApplication::sendEvent(w.preview(), &e);
+    };
+    const auto over = [&](QPoint at) { QMouseEvent e(QEvent::MouseMove, QPointF(at), w.preview()->mapToGlobal(QPointF(at)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(w.preview(), &e); };
+    const auto drag = [&](QPoint a, QPoint b, Qt::KeyboardModifiers k = {}) { send(QEvent::MouseButtonPress, a, Qt::LeftButton, k); for (int i = 1; i <= 10; ++i) send(QEvent::MouseMove, a + (b - a) * i / 10, Qt::LeftButton, k); send(QEvent::MouseButtonRelease, b, Qt::LeftButton, k); QTest::qWait(20); };
+    const auto grips = [&] { return std::get<engine::PreviewScene>(w.preview()->scene()).grips; };
+    const auto fire = [&](const char *id) { w.commands().trigger(QString::fromLatin1(id)); QTest::qWait(20); };
+
+    // Пустой проект карандаш не пускает
+    fire("pencil");
+    CHECK(!w.pencil());
+    w.importFiles({dir + "/видео.mp4"});
+    CHECK(until([&] { return !w.importing() && now().table(Kind::Clip).size() == 2; }));
+    w.setTab(Tab::Decor);
+    pl.go(kFlicks, false);
+    QTest::qWait(150);
+    DecorTab &tab = w.decor();
+    CHECK(tab.rows().isEmpty() && tab.drawButton()->isEnabled());
+    // Ластик без рисунков не включается
+    tab.drawButton()->click();
+    CHECK(w.pencil() && w.penBar()->isVisible() && w.hintBar()->shown().startsWith("Ctrl+Z") && !w.penBar()->binButton()->isEnabled());
+    w.penBar()->eraserButton()->click();
+    CHECK(!w.penBar()->eraser() && toasts().contains("Стирать пока нечего: рисунков нет."));
+    saveWhole(w, "Оформление-карандаш");
+
+    // Штрих: видно сразу, шаг один, рисунок выбран
+    const auto step0 = doc.state().pos;
+    send(QEvent::MouseButtonPress, spot(.2, .3));
+    for (int i = 1; i <= 20; ++i) send(QEvent::MouseMove, spot(.2 + .01 * i, .3 + .05 * std::sin(i / 3.)));
+    CHECK(doc.state().pos == step0 && drawings().empty());
+    send(QEvent::MouseButtonRelease, spot(.4, .3));
+    QTest::qWait(30);
+    CHECK(doc.state().pos == step0 + 1 && title() == "Штрих" && drawings().size() == 1 && drawings()[0]->name == "Рисунок 1" && drawings()[0]->start == kFlicks);
+    CHECK(w.timeline()->picked().contains(drawings()[0]->id) && tab.what() == DecorTab::What::Drawing && tab.rows().size() == 1 && w.penBar()->binButton()->isEnabled());
+    CHECK(w.hintBar()->shown().startsWith("Рисунок создан"));
+    CHECK((*drawings()[0]->strokes)[0].dots.size() > 10 && std::abs((*drawings()[0]->strokes)[0].dots[0].x - .2) < .003);
+    // Фигуры — в тот же рисунок; Shift — квадрат; щелчок ничего не рисует
+    w.penBar()->shape(Pen::Rect)->click();
+    drag(spot(.5, .2), spot(.7, .3), Qt::ShiftModifier);
+    CHECK(title() == "Фигура" && drawings().size() == 1 && strokes() == 2);
+    if (strokes() == 2) {
+        const Canvas c(now());
+        const InkBox b = inkBox({(*drawings()[0]->strokes)[1]}, c);
+        CHECK(std::abs((b.right - b.left) - (b.bottom - b.top)) < 2);
+    }
+    const auto step1 = doc.state().pos;
+    drag(spot(.5, .5), spot(.5, .5));
+    CHECK(doc.state().pos == step1);
+    w.penBar()->shape(Pen::Arrow)->click();
+    drag(spot(.2, .8), spot(.4, .6));
+    CHECK(strokes() == 4);
+    QTest::qWait(100);
+    saveWhole(w, "Оформление-рисунок");
+    fire("undo");
+    CHECK(strokes() == 2 && w.pencil());
+    // Начатое снимает Esc, карандаш остаётся; следующий Esc его выключает
+    send(QEvent::MouseButtonPress, spot(.2, .8));
+    send(QEvent::MouseMove, spot(.4, .7));
+    CHECK(w.cancelMouse() && strokes() == 2 && w.pencil());
+    send(QEvent::MouseButtonRelease, spot(.4, .7));
+    CHECK(strokes() == 2);
+    // Ластик: круг у мыши, стирает только под собой
+    w.penBar()->eraserButton()->click();
+    CHECK(w.penBar()->eraser() && w.hintBar()->shown().startsWith("Водите по рисунку"));
+    over(spot(.3, .5));
+    CHECK(grips() && grips()->ring);
+    saveWhole(w, "Оформление-ластик");
+    drag(spot(.3, .1), spot(.3, .5));
+    CHECK(title() == "Ластик" && strokes() == 3);
+    over(spot(.9, .9));
+    // Запустили — карандаш выключился, видео идёт
+    pl.toggle(false);
+    CHECK(until([&] { return pl.playing(); }) && !w.pencil() && !w.penBar()->isVisible());
+    pl.pause();
+    pl.go(kFlicks, false);
+    QTest::qWait(60);
+
+    // Без карандаша: рисунок берётся, переносится, растёт за угол
+    w.timeline()->setPicked({});
+    const Id ink = drawings()[0]->id;
+    const auto box = [&] { return inkBox(*now().get<Drawing>(ink)->strokes, Canvas(now())); };
+    const auto at = [&](double x, double y) { const auto z = now().settings(); return spot(x / z->width, y / z->height); };
+    InkBox b = box();
+    const QPoint mid = at((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+    over(mid);
+    CHECK(w.preview()->cursor().shape() == Qt::SizeAllCursor);
+    drag(mid, mid + QPoint(40, 30));
+    const InkBox moved = box();
+    CHECK(title() == "Перенос рисунка" && moved.left > b.left + 10 && std::abs((moved.right - moved.left) - (b.right - b.left)) < 1 && w.timeline()->picked() == Picked{ink});
+    CHECK(grips() && grips()->squares.size() == 1);
+    drag(at(moved.right, moved.bottom), at(moved.right, moved.bottom) + QPoint(60, 45));
+    const InkBox big = box();
+    CHECK(title() == "Размер рисунка" && big.right - big.left > moved.right - moved.left + 5 && std::abs(big.left - moved.left) < 6);
+    // Запертую дорожку мышь не замечает
+    {
+        Project p = now();
+        Track t = *p.get<Track>(p.get<Drawing>(ink)->track);
+        t.locked = true;
+        p.put(t);
+        w.workspace().edit(p, "Замок");
+        w.timeline()->setPicked({});
+        const InkBox was = box();
+        drag(at((was.left + was.right) / 2, (was.top + was.bottom) / 2), mid + QPoint(5, 5));
+        CHECK(box().left == was.left);
+        fire("undo");
+    }
+
+    // Водяной знак: включили — фокус в тексте; берётся мышью
+    tab.markRow()->toggle()->click();
+    CHECK(tab.what() == DecorTab::What::Mark && markOf(now()).on && title() == "Водяной знак вкл.");
+    CHECK(tab.mark()->text() && tab.mark()->text()->hasFocus());
+    tab.mark()->text()->clear();
+    QTest::keyClicks(tab.mark()->text(), "@laserbik");
+    emit tab.mark()->text()->editingFinished();
+    CHECK(markOf(now()).text == "@laserbik" && title() == "Водяной знак: текст" && w.hintBar()->shown().startsWith("Тяните знак"));
+    QTest::qWait(60);
+    const auto markBox = [&] { const auto m = letters::markAt(now(), markOf(now()), pl.place(), pl.end(), *letters::systemFonts()); return m ? letters::captionBox(*m, now().settings()->width, now().settings()->height, *letters::systemFonts()) : FrameBox(); };
+    FrameBox m = markBox();
+    CHECK(m.w > 0 && grips() && grips()->handles);
+    saveWhole(w, "Оформление-знак");
+    const CueStyle was = markOf(now()).style;
+    drag(at(m.cx, m.cy), at(m.cx, m.cy) + QPoint(-60, -50));
+    CHECK(title() == "Водяной знак: место" && markOf(now()).style.side < was.side && markOf(now()).style.offset > was.offset);
+    m = markBox();
+    drag(at(m.x[2], m.y[2]) + QPoint(3, 3), at(m.x[2], m.y[2]) + QPoint(43, 20));
+    CHECK(title() == "Водяной знак: размер" && markOf(now()).style.size > was.size + 2);
+    // «Из угла в угол»: место не двигается
+    {
+        Project p = now();
+        WaterMark x = markOf(p);
+        x.corners = true;
+        setMark(p, x);
+        w.workspace().edit(p, "Углы");
+        m = markBox();
+        const auto pos = doc.state().pos;
+        drag(at(m.cx, m.cy), at(m.cx, m.cy) + QPoint(-60, -50));
+        CHECK(doc.state().pos == pos);
+        fire("undo");
+    }
+
+    // Картинка: добавлена, выбрана, двигается; видео в «Оформлении» мышь не берёт
+    w.importFiles({dir + "/картинка.png"});
+    CHECK(until([&] { return !w.importing() && tab.rows().size() == 2; }));
+    Id pic;
+    now().each<Clip>([&](const Clip &c) { if (now().get<Media>(c.media)->type == int(MediaType::Image)) pic = c.id; });
+    pl.go(kFlicks + kFlicks / 5, false);
+    for (DecorRow *r : tab.rows()) if (r->id() == pic) { r->click(); break; }
+    CHECK(tab.what() == DecorTab::What::Clips && until([&] { return grips() && grips()->handles; }));
+    const auto place = [&] { return placementAt(*now().get<Clip>(pic), pl.place()); };
+    const Placement p0 = place();
+    if (grips()) drag(at(grips()->box.cx, grips()->box.cy), at(grips()->box.cx, grips()->box.cy) + QPoint(50, -20));
+    CHECK(title() == "Место картинки" && !(place() == p0));
+    QTest::qWait(200);
+    saveWhole(w, "Оформление-картинка");
+
+    // Обложка: кадр под курсором — файлом в папку данных
+    tab.coverRow()->click();
+    CHECK(tab.what() == DecorTab::What::Cover);
+    tab.onFrame();
+    CHECK(until([&] { return title() == "Обложка"; }, 30000));
+    const auto file = now().get<Media>(coverOf(now()).media);
+    CHECK(coverOf(now()).on && !coverOf(now()).own && file && file->path == dataName("cover_frame_1.png"));
+    if (file) { const QImage i(QString::fromStdWString(realPath(file->path).wstring())); const auto z = now().settings(); CHECK(i.size() == QSize(z->width, z->height)); }
+    CHECK(until([&] { return file && !tab.pictures().get(*file, 48).isNull(); }) && tab.coverRow()->state() == "кадр из ролика");
+    QTest::qWait(300);
+    saveWhole(w, "Оформление-обложка");
+    w.pickCover = [&] { return dir + "/картинка.png"; };
+    tab.onOwn();
+    CHECK(until([&] { return coverOf(now()).own; }) && tab.coverRow()->state() == "своя картинка");
+    // ChatGPT: кадр без надписей, картинка из буфера ложится обложкой
+    QString site;
+    w.openUrl = [&](const QString &u) { site = u; };
+    tab.onChat();
+    CHECK(until([&] { return w.coverWindow() != nullptr; }, 30000));
+    if (CoverWindow *c = w.coverWindow()) {
+        QString text;
+        c->putImage = [](const QImage &) { return true; };
+        c->putText = [&](const QString &t) { text = t; };
+        QImage drawn(320, 180, QImage::Format_RGB32);
+        drawn.fill(Qt::red);
+        c->takeImage = [drawn] { return drawn; };
+        c->button(0)->click();
+        c->button(1)->click();
+        CHECK(site == "https://chatgpt.com/" && text.contains("Соотношение сторон как у кадра: 16:9 ("));
+        c->button(2)->click();
+        CHECK(until([&] { return !w.coverWindow(); }) && title() == "Обложка");
+        const auto g = now().get<Media>(coverOf(now()).media);
+        CHECK(g && g->path == dataName("cover_gpt_1.png"));
+    }
+    // Нет видео под курсором
+    pl.go(pl.end() - 1, false);
+    const auto pos = doc.state().pos;
+    if (pl.place() > 4 * kFlicks) { tab.onFrame(); CHECK(toasts().contains("В этом месте таймлайна нет видео") && doc.state().pos == pos); }
+    // Всё снимается отменой
+    while (doc.canUndo()) w.commands().trigger("undo");
+    CHECK(drawings().empty() && !markOf(now()).on && !coverOf(now()).on && !now().table(Kind::Media).size());
+    (void)s;
+}
+
+int decorPart(int argc, char **argv) {
+    showCrashes();
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &m) { std::printf("Qt: %s\n", qPrintable(m)); });
+    App app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    if (argc > 2) { shots = QString::fromLocal8Bit(argv[2]); QDir().mkpath(shots); }
+    QTranslator tr;
+    prepareApp(app, tr);
+    QTemporaryDir temp;
+    const QString dir = temp.path();
+    CHECK(make(dir, "-f lavfi -i testsrc2=s=640x360:r=25 -f lavfi -i sine=440:r=48000 -t 4 -c:v libopenh264 -g 25 -b:v 2M -c:a aac видео.mp4"));
+    CHECK(make(dir, "-f lavfi -i testsrc2=s=400x250 -frames:v 1 картинка.png"));
+    engine::Engine engine;
+    engine.setFont(theme::fontFiles());
+    {
+        Settings s(dir + "/set");
+        s.set("serviceFolder", dir + "/кэш");
+        MainWindow w(engine, s, dir + "/set-data");
+        w.open();
+        w.resize(1366, 768);
+        QTest::qWait(150);
+        work(w, s, dir);
+        w.hide();
+    }
+    CHECK(engine.error().empty());
+    std::printf("«Оформление» в окне: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

@@ -43,6 +43,8 @@ struct Inked { Id drawing; bool made = false; };
 Inked addStrokes(Project &p, const Strokes &s, const Id &main, std::int64_t time, const Names &names = {}, const std::string &name = "Рисунок");
 bool eraseAt(Project &p, double x, double y, double radius, std::int64_t time);            // у всех видимых и незапертых; пустые рисунки убираются
 bool anyDrawing(const Project &p);
+// Начало и длина числом. Место занято — рисунок уходит на другую дорожку. Ложь — ничего не изменилось
+bool timeDrawing(Project &p, const Id &id, std::int64_t start, std::int64_t length, const Names &names = {});
 void changeStrokes(Project &p, const Id &id, const std::function<void(Strokes &)> &f);
 // Кого взяла мышь: главный выделенный, другие выделенные, потом верхний. x, y — точки кадра
 struct InkHit { Id drawing; int corner = -1; };    // угол выделенного: 0 левый верхний, 1 правый верхний, 2 левый нижний, 3 правый нижний

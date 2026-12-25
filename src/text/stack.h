@@ -25,7 +25,7 @@ std::vector<Shown> shownAt(const core::Project &p, const std::vector<std::shared
 // Анимации на другой миг: ключи и место прежние
 void moveTo(std::vector<Shown> &all, std::int64_t time);
 // Примерка анимаций на паузе: part — что играет, ms — сколько прошло, still — сколько надпись стоит между появлением и исчезанием
-struct Demo { int parts = core::kAllParts; double ms = 0, still = 600; };
+struct Demo { int parts = core::kAllParts; double ms = 0, still = 600; bool mark = false; };       // mark — показывает водяной знак, а не надписи
 void moveTo(std::vector<Shown> &all, const Demo &demo);
 double demoLength(const Shown &s, const Demo &demo);      // мс
 

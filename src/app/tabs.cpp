@@ -1,4 +1,5 @@
 #include "tabs.h"
+#include "board.h"
 #include "controls.h"
 #include <QBoxLayout>
 #include <QScrollArea>
@@ -74,36 +75,6 @@ QWidget *hintOnly(const QString &text) {
     return w;
 }
 
-// «Водяной знак», «Обложка»: картинка, название, состояние, выключатель
-class WholeRow : public QWidget {
-public:
-    WholeRow(const QString &name, const QString &state) {
-        setFixedHeight(41);
-        auto *h = new QHBoxLayout(this);
-        h->setContentsMargins(4 + 48 + 10, 3, 4, 3);
-        h->setSpacing(10);
-        auto *v = new QVBoxLayout;
-        v->setSpacing(0);
-        v->addWidget(new Label(name));
-        v->addWidget(new Label(state, 12, 400, kGray));
-        h->addLayout(v, 1);
-        h->addWidget(off(new Switch(name)));
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const QRectF r(4, 7, 48, 27);
-        round(p, r, 3, QColor(0x2c, 0x3a, 0x43));
-        QPen pen(QColor(0x5a, 0x5a, 0x5a), 1);
-        pen.setDashPattern({3, 2.5});
-        pen.setCapStyle(Qt::FlatCap);
-        p.setPen(pen);
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(r.adjusted(.7, .7, -.7, -.7), 2.5, 2.5);
-    }
-};
 }  // namespace
 
 QString tabName(Tab t) {
@@ -206,10 +177,19 @@ QWidget *leftPage(Tab t) {
         break;
     }
     case Tab::Decor: {
-        h->addWidget(off(new Button(Button::Primary, tx("decor.picture"), QStringLiteral("plus"))));
-        h->addWidget(off(new Button(Button::Normal, tx("decor.drawing"), QStringLiteral("pen"))));
+        for (const auto &[kind, text, icon, name] : {std::tuple(Button::Primary, "decor.picture", "plus", "picture"), std::tuple(Button::Normal, "decor.drawing", "pen", "draw")}) {
+            auto *b = new Button(kind, tx(text), QString::fromLatin1(icon));
+            b->setObjectName(QString::fromLatin1(name));
+            b->setIconSize(15);
+            b->setPadding(8, 11);
+            h->addWidget(b);
+        }
         h->addStretch();
+        auto *list = new QWidget;                 // картинок пока нет; строки поставит DecorTab
+        list->setObjectName(QStringLiteral("list"));
+        board::addWide(v, list, 4);
         auto *box = new QWidget;
+        box->setObjectName(QStringLiteral("empty"));
         box->setFixedHeight(176);
         auto *bv = new QVBoxLayout(box);
         bv->setContentsMargins(0, 0, 0, 0);
@@ -217,11 +197,18 @@ QWidget *leftPage(Tab t) {
         m->setSpacing(6);
         m->addStretch();
         v->addWidget(box);
-        auto *whole = new Label(tx("decor.whole"), 12, 400, kGray);
-        whole->setFixedHeight(24);
-        v->addWidget(whole);
-        v->addWidget(new WholeRow(tx("decor.mark"), tx("decor.mark.off")));
-        v->addWidget(new WholeRow(tx("decor.cover"), tx("decor.cover.off")));
+        auto *whole = new QWidget;
+        whole->setObjectName(QStringLiteral("whole"));
+        auto *wv = new QVBoxLayout(whole);
+        wv->setContentsMargins(0, 0, 0, 0);
+        wv->setSpacing(6);
+        auto *title = new Label(tx("decor.whole"), 12, 400, kGray);
+        title->setFixedHeight(24);
+        auto *head = new QHBoxLayout;
+        head->setContentsMargins(4, 0, 4, 0);
+        head->addWidget(title);
+        wv->addLayout(head);
+        board::addWide(v, whole, 4);
         v->addStretch();
         break;
     }
@@ -256,7 +243,13 @@ QWidget *leftPage(Tab t) {
 QWidget *rightPage(Tab t) {
     switch (t) {
     case Tab::Clean: return hintOnly(tx("clean.right"));
-    case Tab::Decor: return hintOnly(tx("decor.right"));
+    case Tab::Decor: {
+        QWidget *w;
+        auto *hint = hintOnly(tx("decor.right"));
+        hint->setObjectName(QStringLiteral("hint"));
+        page(w)->addWidget(hint, 1);
+        return w;
+    }
     case Tab::Sound: return hintOnly(tx("sound.right"));
     case Tab::Pro: return hintOnly(tx("pro.right"));
     default: break;

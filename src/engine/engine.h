@@ -43,7 +43,7 @@ struct PreviewScene {
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
     // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
-    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра
+    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; std::vector<core::FrameBox> squares; std::optional<std::array<double, 3>> ring; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра; squares — рамки рисунков с квадратами по углам; ring — круг ластика: место и радиус
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота
 };

@@ -538,7 +538,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/captionwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
@@ -588,7 +588,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
 # Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
 add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
 target_include_directories(unzip_tests PRIVATE src/app)

@@ -1,5 +1,8 @@
 // Проверка кнопок, полей и окон без показа на экране.
 //   app_tests [папка] — ещё и сохранить снимки листов
+#include "coverwindow.h"
+#include "decortab.h"
+#include "penbar.h"
 #include "controls.h"
 #include "popup.h"
 #include <QJsonDocument>
@@ -807,6 +810,238 @@ static void cuePanel(const QDir &d) {
     shot("ProCue-заперта", 431);
 }
 
+static void decorPanel(const QDir &d) {
+    using namespace core;
+    struct Hide : QObject {
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel left(true), right(false);
+    for (SidePanel *x : {&left, &right}) { x->setAttribute(Qt::WA_DontShowOnScreen); x->resize(300, 431); x->setTab(Tab::Decor); x->show(); }
+    // Стрелка с макета и картинка обложки
+    QImage arrow(480, 300, QImage::Format_ARGB32_Premultiplied), film(1280, 720, QImage::Format_RGB32);
+    arrow.fill(Qt::transparent);
+    { QPainter q(&arrow); q.setBrush(QColor("#ffd54a")); q.setPen(QPen(Qt::white, 16)); q.drawPolygon(QPolygonF{{20, 90}, {260, 90}, {260, 20}, {460, 150}, {260, 280}, {260, 210}, {20, 210}}); }
+    film.fill(QColor("#2c3a43"));
+    { QPainter q(&film); q.fillRect(130, 80, 300, 340, QColor("#e2b778")); q.setBrush(QColor("#dba582")); q.drawEllipse(540, 220, 200, 260); }
+    const QString png = dir.filePath("стрелка.png"), cov = dir.filePath("обложка.png");
+    CHECK(arrow.save(png) && film.save(cov));
+    // Чтение картинок: вписана, пропавшей нет
+    CHECK(SmallPictures::read(fs::path(png.toStdWString()), 48).size() == QSize(48, 30));
+    CHECK(SmallPictures::read(fs::path(dir.filePath("нет.png").toStdWString()), 48).isNull());
+
+    Project p;
+    const auto media = [&](Id id, const QString &file) { Media m; m.id = id; m.type = int(MediaType::Image); m.path = toUtf8(fs::path(file.toStdWString())); return m; };
+    DecorTab a(left, right, s, nullptr);
+    Picked picked;
+    Id taken;
+    QString title;
+    std::int64_t at = 32 * kFlicks;
+    int pencils = 0, menus = 0, pictures = 0;
+    const auto again = [&] { a.show(p, picked, taken, at); };
+    const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
+    const auto shot = [&](SidePanel &w, const QString &name) { settle(); w.grab(); settle(); CHECK(w.grab().save(d.filePath(name + ".png"))); };
+    a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+    a.onPick = [&](const Id &id) { picked = id ? Picked{id} : Picked{}; taken = id; again(); };
+    a.pictureShape = [](const Id &) { return 1.6; };
+    a.onPencil = [&] { ++pencils; };
+    a.onPicture = [&] { ++pictures; };
+    a.onMenu = [&](const Id &, const QPoint &) { ++menus; };
+    a.onMarkTurn = [&](bool on) { turnMark(p, on); again(); };
+    a.onCoverTurn = [&](bool on) { Cover c = coverOf(p); c.on = on; setCover(p, c); again(); };
+    a.mark()->onMark = [&](WaterMark m, const QString &x, const QString &) { setMark(p, m); title = x; again(); };
+    WaterMark lately;
+    a.mark()->onMarkLive = [&](const WaterMark &m) { lately = m; };
+    // Пусто
+    again();
+    shot(left, "TabDecorEmpty-слева");
+    shot(right, "TabDecorEmpty-справа");
+    CHECK(a.rows().isEmpty() && a.what() == DecorTab::What::None && !a.markRow()->toggle()->isChecked() && a.markRow()->state() == "выключен" && a.coverRow()->state() == "выключена");
+    a.pictureButton()->click();
+    a.drawButton()->click();
+    CHECK(pencils == 1 && pictures == 1);
+
+    // Картинка и два рисунка: по времени начала
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Image); t.order = -2; p.put(t);
+    Track w; w.id = {2, 2}; w.type = int(TrackType::Drawing); w.order = -1; p.put(w);
+    p.put(media({4, 1}, png));
+    Clip c; c.id = {3, 1}; c.track = t.id; c.media = {4, 1}; c.start = 30 * kFlicks; c.length = 13 * kFlicks; p.put(c);
+    PenStyle pen; pen.color = "#e5484d"; pen.width = 12;
+    const auto drawing = [&](Id id, const char *name, double from, double to, Strokes st) { Drawing x; x.id = id; x.track = w.id; x.name = name; x.start = std::int64_t(from * double(kFlicks)); x.end = std::int64_t(to * double(kFlicks)); x.strokes = std::make_shared<const Strokes>(std::move(st)); p.put(x); };
+    drawing({5, 2}, "Рисунок 2", 30.4, 37.4, figure(core::Pen::Oval, {.6, .1, 1}, {.8, .4, 1}, false, pen, Canvas(p)));
+    Stroke wave = strokeOf({"#ffd54a", 14, false}, {.2, .6, 1});
+    for (int i = 1; i <= 40; ++i) addDot(wave, {.2 + .01 * i, .6 - .15 * std::sin(i / 40. * 6.283), 1});
+    drawing({5, 1}, "Рисунок 1", 47, 54, {wave});
+    WaterMark m = markOf(p); m.on = true; m.text = "@laserbik"; setMark(p, m);
+    again();
+    QStringList names;
+    for (const DecorRow *r : a.rows()) names << r->name();
+    CHECK(names == QStringList({"стрелка.png", "Рисунок 2", "Рисунок 1"}));
+    CHECK(a.markRow()->toggle()->isChecked() && a.markRow()->state() == "@laserbik");
+    a.pictures().get(*p.get<Media>({4, 1}), 48);
+    for (int i = 0; i < 200 && a.pictures().get(*p.get<Media>({4, 1}), 48).isNull(); ++i) { QThread::msleep(5); QCoreApplication::processEvents(); }
+
+    // Картинка: размер в единицах, поворот, видимость
+    a.rows()[0]->click();
+    CHECK(a.what() == DecorTab::What::Clips && a.clips() == std::vector<Id>{c.id} && a.rows()[0]->picked());
+    shot(left, "TabDecor-слева");
+    shot(right, "TabDecor-справа");
+    const auto number = [&](const char *name) { return a.control<NumberField>(name); };
+    CHECK(number("Размер") && number("Размер")->value() == 1080);
+    number("Размер")->setValue(420);
+    CHECK(title == "Размер картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).size - 420. / 1080) < 1e-6);
+    number("Поворот")->setValue(-15);
+    CHECK(title == "Поворот картинки" && placementAt(*p.get<Clip>(c.id), at).turn == -15);
+    number("Видимость")->setValue(40);
+    CHECK(title == "Видимость картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).opacity - .4) < 1e-9);
+
+    // Рисунок: начало и длина
+    a.rows()[1]->click();
+    CHECK(a.what() == DecorTab::What::Drawing);
+    shot(left, "TabDecorDraw-слева");
+    shot(right, "TabDecorDraw-справа");
+    CHECK(number("Длина") && number("Длина")->value() == 7);
+    number("Длина")->setValue(4);
+    CHECK(title == "Время рисунка" && std::abs(double(p.get<Drawing>({5, 2})->end - p.get<Drawing>({5, 2})->start) / double(kFlicks) - 4) < .02);
+    auto *start = a.control<LengthField>("Начало");
+    CHECK(start && start->text() == "00:30.400");
+    if (start) { start->selectAll(); QTest::keyClicks(start, "0"); QTest::keyClick(start, Qt::Key_Return); }
+    CHECK(p.get<Drawing>({5, 2})->start == 0);
+    // Заперта дорожка — поля серые
+    w.locked = true; p.put(w); again();
+    CHECK(!number("Длина")->isEnabled());
+    w.locked = false; p.put(w); again();
+    a.setPencil(true);
+    CHECK(a.what() == DecorTab::What::Drawing);
+    a.setPencil(false);
+
+    // Водяной знак
+    a.markRow()->click();
+    CHECK(a.what() == DecorTab::What::Mark && picked.empty() && a.markRow()->picked());
+    shot(left, "TabDecorMark-слева");
+    shot(right, "TabDecorMark-справа");
+    MarkTab &k = *a.mark();
+    k.text()->setText("");
+    QTest::keyClicks(k.text(), "abc");
+    CHECK(lately.text == "abc" && markOf(p).text == "@laserbik");
+    emit k.text()->editingFinished();
+    CHECK(markOf(p).text == "abc" && title == "Водяной знак: текст");
+    k.control<NumberField>("Размер")->setValue(48);
+    CHECK(markOf(p).style.size == 48 && title == "Водяной знак: размер");
+    k.control<NumberField>("Видимость")->setValue(70);
+    CHECK(markOf(p).style.opacity == 70 && title == "Водяной знак: видимость");
+    k.control<ComboBox>("Где")->setCurrent(1); settle();
+    CHECK(markOf(p).corners && title == "Водяной знак: где" && k.control<NumberField>("Каждые"));
+    if (auto *n = k.control<NumberField>("Каждые")) n->setValue(25);
+    CHECK(markOf(p).seconds == 25);
+    k.setFont("Verdana");
+    CHECK(markOf(p).style.face == "Verdana" && title == "Водяной знак: шрифт");
+    for (const char *x : {"outline", "shadow", "back", "turn"}) k.openSection(x, true);
+    settle();
+    k.control<NumberField>("Толщина")->setValue(6);
+    CHECK(markOf(p).style.outline.on && markOf(p).style.outline.width == 6);
+    k.control<Switch>("Фон")->click(); settle();
+    CHECK(markOf(p).style.box && k.control<NumberField>("Скругление"));
+    k.control<Switch>("Сияние")->click(); settle();
+    CHECK(markOf(p).style.glow);
+    k.control<NumberField>("Поворот")->setValue(12);
+    CHECK(markOf(p).style.turn == 12 && !p.get<Cue>(kMark));
+    right.resize(300, 1000);
+    shot(right, "TabDecorMark-всё");
+    right.resize(300, 431);
+    a.markRow()->toggle()->click();
+    CHECK(!markOf(p).on && a.markRow()->state() == "выключен" && a.what() == DecorTab::What::Mark);
+
+    // Обложка
+    a.coverRow()->toggle()->click();
+    CHECK(coverOf(p).on && a.what() == DecorTab::What::Cover && a.coverRow()->state() == "Картинка не выбрана");
+    putCover(p, media({4, 9}, cov), false); again();
+    for (int i = 0; i < 200 && a.pictures().get(*p.get<Media>(coverOf(p).media), 276).isNull(); ++i) { QThread::msleep(5); QCoreApplication::processEvents(); }
+    settle(); QThread::msleep(100); settle();
+    CHECK(a.coverRow()->state() == "кадр из ролика");
+    shot(left, "TabDecorCover-слева");
+    shot(right, "TabDecorCover-справа");
+    putCover(p, media({4, 10}, dir.filePath("нет.png")), true); again();
+    for (int i = 0; i < 200 && a.coverRow()->state() != "Файл картинки не найден"; ++i) { right.grab(); left.grab(); QThread::msleep(5); QCoreApplication::processEvents(); again(); }
+    CHECK(a.coverRow()->state() == "Файл картинки не найден");
+    // Щелчок по картинке уводит от обложки; внутри составного знака и обложки нет
+    a.rows()[1]->click();                          // рисунок теперь с нуля, картинка — вторая
+    CHECK(a.what() == DecorTab::What::Clips);
+
+    // Окно «Обложка через ChatGPT»
+    CHECK(CoverWindow::prompt("Нарисуй", 1920, 1080).endsWith("- Соотношение сторон как у кадра: 16:9 (1920×1080)."));
+    CHECK(CoverWindow::prompt("Нарисуй", 1366, 768).endsWith("1366×768 (1366×768)."));
+    QWidget owner;
+    owner.resize(1366, 768);
+    owner.setAttribute(Qt::WA_DontShowOnScreen);
+    owner.show();
+    auto *g = new CoverWindow(&owner, film, "промт");
+    int put = 0, site = 0;
+    QString text;
+    QImage clip, got;
+    g->putImage = [&](const QImage &) { ++put; return true; };
+    g->putText = [&](const QString &x) { text = x; };
+    g->takeImage = [&] { return clip; };
+    g->onSite = [&] { ++site; };
+    bool good = false;
+    g->onPaste = [&](const QImage &i, std::function<void(bool)> done) { got = i; done(good); };
+    g->ask();
+    settle();
+    CHECK(put == 1 && g->status() == "Кадр в буфере обмена — вставьте его в чат ChatGPT.");
+    g->grab(); settle();
+    CHECK(g->grab(g->body()).save(d.filePath("WinCoverGPT.png")));
+    g->button(0)->click(); g->button(1)->click();
+    CHECK(put == 2 && site == 1 && text == "промт" && g->status().startsWith("Промт в буфере"));
+    g->button(2)->click();
+    CHECK(g->status().startsWith("В буфере нет картинки") && got.isNull());
+    g->grab(); settle();
+    CHECK(g->grab(g->body()).save(d.filePath("WinCoverGPT-пусто.png")));
+    clip = film;
+    g->button(2)->click();
+    CHECK(g->status().startsWith("Не получилось сохранить") && g->isVisible());
+    good = true;
+    g->button(2)->click();
+    CHECK(!got.isNull() && !g->isVisible());
+    delete g;
+
+    // Полоска карандаша
+    QWidget strip;
+    strip.setAttribute(Qt::WA_DontShowOnScreen);
+    strip.resize(PenBar::kWidth, 40);
+    PenBar bar(s, &strip);
+    bar.resize(PenBar::kWidth, 40);
+    strip.show();
+    int changes = 0;
+    bool erasable = false;
+    bar.onChange = [&] { ++changes; };
+    bar.canErase = [&] { return erasable; };
+    settle(); strip.grab(); settle();
+    CHECK(strip.grab().save(d.filePath("PenBar.png")));
+    CHECK(bar.pen() == core::Pen::Free && bar.style().width == 10 && !bar.fillBox()->isEnabled());
+    bar.shape(core::Pen::Rect)->click();
+    CHECK(bar.pen() == core::Pen::Rect && bar.fillBox()->isEnabled() && changes == 1);
+    bar.fillBox()->click();
+    bar.width_()->setValue(120);
+    CHECK(bar.style().fill && bar.style().width == 120 && bar.slider()->value() == 60);
+    bar.slider()->setValue(25);
+    CHECK(bar.style().width == 25 && bar.width_()->value() == 25);
+    bar.eraserButton()->click();
+    CHECK(!bar.eraser());
+    erasable = true;
+    bar.eraserButton()->click();
+    CHECK(bar.eraser() && !bar.fillBox()->isEnabled());
+    bar.shape(core::Pen::Rect)->click();
+    CHECK(!bar.eraser() && bar.pen() == core::Pen::Rect);
+    const PenBar next(s, &strip);                  // настройки пера помнятся
+    CHECK(next.pen() == core::Pen::Rect && next.style().fill && next.style().width == 25);
+    qApp->removeEventFilter(&hide);
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     QApplication app(argc, argv);
@@ -821,6 +1056,13 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         cuePanel(d);
         std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
+        return failed ? 1 : 0;
+    }
+    if (argc > 2 && !std::strcmp(argv[2], "--decor")) {       // только вкладка «Оформление»
+        const QDir d(QString::fromLocal8Bit(argv[1]));
+        d.mkpath(".");
+        decorPanel(d);
+        std::printf("Вкладка «Оформление»: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
     if (argc > 2 && !std::strcmp(argv[2], "--katalog")) {     // образцы каталога из скачанных шрифтов: tools/katalog
@@ -867,6 +1109,7 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         soundPanels(d);
         cuePanel(d);
+        decorPanel(d);
         fontsWindow(d);
         fontsLoad(d);
         for (auto [name, w] : {std::pair{"WinKit", kitSheet()}, std::pair{"WinKit2", kitSheet2()}}) {

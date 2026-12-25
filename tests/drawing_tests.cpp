@@ -201,8 +201,22 @@ static void saved() {
     CHECK(!q.table(Kind::Drawing).size());
 }
 
+static void times() {
+    Project p = project();
+    const Id a = addStrokes(p, figure(Pen::Line, {.2, .2}, {.5, .5}, false, {}, kWide), {}, sec(1)).drawing;
+    const Id track = p.get<Drawing>(a)->track;
+    CHECK(timeDrawing(p, a, sec(2), sec(1)) && p.get<Drawing>(a)->start == sec(2) && p.get<Drawing>(a)->end == sec(3) && p.get<Drawing>(a)->track == track);
+    CHECK(!timeDrawing(p, a, sec(2), sec(1)) && !timeDrawing(p, Id::make(), 0, sec(1)));
+    CHECK(timeDrawing(p, a, -5, 0) && p.get<Drawing>(a)->start == 0 && p.get<Drawing>(a)->end > 0);       // не короче кадра
+    timeDrawing(p, a, 0, sec(1));
+    Drawing b = *p.get<Drawing>(a);
+    b.id = Id::make(); b.start = sec(2); b.end = sec(4);
+    p.put(b);
+    CHECK(timeDrawing(p, a, sec(3), sec(2)) && !(p.get<Drawing>(a)->track == track) && p.get<Drawing>(b.id)->track == track);      // место занято — другая дорожка
+}
+
 int main() {
-    shapes(); eraser(); places(); lands(); mouse(); timeline(); saved();
+    times(); shapes(); eraser(); places(); lands(); mouse(); timeline(); saved();
     std::printf("Проверок: %d, не прошло: %d\n", total, failed);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

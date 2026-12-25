@@ -28,12 +28,13 @@ ObjectPtr stamped(Kind k, const ObjectPtr &o, const Id &at) {
     return as(k, *o, [&](auto x) -> ObjectPtr { x.inside = at; return std::make_shared<const std::decay_t<decltype(x)>>(std::move(x)); });
 }
 bool any(const Project &all) { bool r = false; all.each<Media>([&](const Media &m) { r = r || isCompound(m); }); return r; }
-// Отрезок для рендера — только у всего ролика
+// Отрезок для рендера, водяной знак и обложка — только у всего ролика
 void cover(Project &view, const Id &at) {
     if (!at) return;
     ProjectSettings s = *view.settings();
-    if (s.rangeIn < 0 && s.rangeOut < 0) return;
+    if (s.rangeIn < 0 && s.rangeOut < 0 && s.mark.isNull() && s.cover.isNull()) return;
     s.rangeIn = s.rangeOut = -1;
+    s.mark = s.cover = {};
     view.put(s);
 }
 Project taken(const Whole &w, const Id &at) {
@@ -86,7 +87,7 @@ Project wholeOf(const Project &view) {
         });
     for (const Kind k : kShared) Table::diff(view.whole->project.table(k), view.table(k), [&](const ObjectPtr &a, const ObjectPtr &b) { if (b) r.putObject(b); else r.eraseObject(k, a->id); });
     ProjectSettings s = *view.settings();
-    if (at) { s.rangeIn = r.settings()->rangeIn; s.rangeOut = r.settings()->rangeOut; }
+    if (at) { const auto &w = *r.settings(); s.rangeIn = w.rangeIn; s.rangeOut = w.rangeOut; s.mark = w.mark; s.cover = w.cover; }
     r.put(s);
     // Содержимое стало длиннее или короче: столько можно вытянуть снаружи
     if (at) if (const auto m = r.get<Media>(at)) if (const std::int64_t end = projectEnd(view); end != m->duration) { Media n = *m; n.duration = end; r.put(n); }

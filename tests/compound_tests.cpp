@@ -45,6 +45,15 @@ static void views() {
     const auto in = contentOf(c.project, k.media);
     CHECK(in && count(*in) == 3 && get(*in, X).start == 0 && get(*in, B).start == sec(3) && get(*in, Ba).start == sec(3) && in->settings()->rangeIn == -1 && projectEnd(*in) == sec(6));
     CHECK(get(*in, B).link == get(*in, Ba).link && get(*in, B).link);
+    {   // Водяной знак и обложка — у всего ролика: внутри их нет, правка внутри их не теряет
+        Project marked = all;
+        ProjectSettings q = *marked.settings();
+        q.mark = Json(Json::Object());
+        q.mark.set("text", "@laserbik");
+        marked.put(q);
+        const Project inside = viewOf(marked, k.media);
+        CHECK(inside.at && inside.settings()->mark.isNull() && wholeOf(inside).settings()->mark.dump() == q.mark.dump() && !viewOf(marked).settings()->mark.isNull());
+    }
     // Правка внутри: снаружи цела, длина составного выросла
     Project e = *in;
     Clip z = get(e, B); z.start = sec(4); e.put(z);

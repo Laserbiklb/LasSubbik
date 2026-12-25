@@ -3,6 +3,7 @@
 #include "cueeditor.h"
 #include "cuelist.h"
 #include "fontwindow.h"
+#include "decortab.h"
 #include "http.h"
 #include "library.h"
 #include "looktab.h"
@@ -44,7 +45,7 @@ void MainWindow::makeFonts() {
     m_library->fontSets = [this] {
         // Нужен проекту: шрифт надписи, персонажа, общего вида или слов — по файлу, которым программа рисует
         const core::Project &p = m_workspace->whole();
-        std::set<std::string> faces{core::generalStyle(p).face};
+        std::set<std::string> faces{core::generalStyle(p).face, core::markOf(p).style.face};
         p.each<core::Person>([&](const core::Person &x) { if (!x.style.isNull()) faces.insert(core::styleFrom(x.style).face); });
         p.each<core::Cue>([&](const core::Cue &c) {
             faces.insert(core::styleOf(p, c).face);
@@ -69,9 +70,14 @@ void MainWindow::makeFonts() {
     }
 }
 
+core::Project MainWindow::fontStage(const core::FontLater &l) const {
+    const core::Project &p = m_workspace->project();
+    return l.was.contains(core::kMark) ? core::markStage(p, core::markOf(p)) : p;
+}
+
 void MainWindow::keepFonts() {
     if (!m_workspace->hasProject()) m_later.clear();
-    std::erase_if(m_later, [this](Later &l) { return l.at == m_workspace->at() && !core::keepLater(m_workspace->project(), l.what); });       // открыт другой составной — подождёт
+    std::erase_if(m_later, [this](Later &l) { return l.at == m_workspace->at() && !core::keepLater(fontStage(l.what), l.what); });       // открыт другой составной — подождёт
 }
 
 void MainWindow::giveFonts() {
@@ -103,7 +109,10 @@ void MainWindow::giveFonts() {
         m_later.erase(m_later.begin() + std::ptrdiff_t(i));
         if (l.window) l.window->close();
         core::Project p = m_workspace->project();
-        if (core::putLater(p, l.what)) m_workspace->edit(std::move(p), tx("step.look.font"));
+        if (l.what.was.contains(core::kMark)) {                // водяной знак
+            core::Project stage = fontStage(l.what);
+            if (core::putLater(stage, l.what)) { core::setMark(p, core::markFrom(stage, core::markOf(p))); m_workspace->edit(std::move(p), tx("step.mark.font")); }
+        } else if (core::putLater(p, l.what)) m_workspace->edit(std::move(p), tx("step.look.font"));
         m_fonts->used(font);
         m_hint->flash(tx("font.applied").arg(font));
         i = 0;                                                 // правка могла снять соседей
@@ -154,17 +163,24 @@ void MainWindow::openFonts(LookTab *tab) {
     const core::Project project = m_workspace->project();
     const std::int64_t time = m_player->place();
     // Чью надпись показать в карточке: выбранную, иначе видимую под курсором, иначе — слова из «Образца»
-    core::Id shown = tab->current();
+    const bool mark = m_decor && tab == m_decor->mark();
+    core::Id shown = mark ? core::Id() : tab->current();
     if (!shown) if (const auto all = letters::cuesAt(project, time); !all.empty()) shown = all.back()->id;
     const auto cue = shown ? project.get<core::Cue>(shown) : nullptr;
     FontWindow::Links l;
     l.now = QString::fromStdString(tab->style().face);
+    if (mark) l.sample = QString::fromStdString(core::markOf(project).text);
     if (cue) l.sample = QString::fromStdString(cue->text).section(u'\n', 0, 0).trimmed();
     l.bold = tab->style().bold;
     l.italic = tab->style().italic;
-    l.live = [this, tab = QPointer<LookTab>(tab)](const QString &f) { if (tab) m_player->showLive(f.isEmpty() ? m_workspace->project() : tab->withFont(f)); };
+    l.live = [this, tab = QPointer<LookTab>(tab)](const QString &f) {
+        if (!tab) return;
+        core::Project p = m_workspace->project();
+        if (!f.isEmpty()) { if (m_decor && tab == m_decor->mark()) core::setMark(p, core::markFrom(tab->withFont(f), core::markOf(p))); else p = tab->withFont(f); }
+        m_player->showLive(p);
+    };
     // Кому применить, запоминается сейчас: пока качается, выделить могут другое
-    const core::FontLater target = core::fontLater(project, tab->level(), tab->picked(), {time, m_autokey}, {});
+    const core::FontLater target = core::fontLater(mark ? core::markStage(project, core::markOf(project)) : project, tab->level(), tab->picked(), {time, m_autokey}, {});
     const auto w = std::make_shared<QPointer<FontWindow>>();
     const auto drop = [this, target, at = m_workspace->at()] {
         std::vector<core::FontLater> one(1);
@@ -174,7 +190,7 @@ void MainWindow::openFonts(LookTab *tab) {
         drop();
         Later x{target, at, *w};
         x.what.font = f.toStdString();
-        if (core::keepLater(m_workspace->project(), x.what)) m_later.push_back(std::move(x));
+        if (core::keepLater(fontStage(x.what), x.what)) m_later.push_back(std::move(x));
     };
     l.waits = [this, target](const QString &f) { return std::any_of(m_later.begin(), m_later.end(), [&](const Later &x) { return x.what.font == f.toStdString() && core::sameTargets(x.what, target); }); };
     l.apply = [this, drop, tab = QPointer<LookTab>(tab)](const QString &f) {

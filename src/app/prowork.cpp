@@ -3,6 +3,8 @@
 #include "mainwindow.h"
 #include "mixer.h"
 #include "options.h"
+#include "decortab.h"
+#include "penbar.h"
 #include "compound.h"
 #include "keyrules.h"
 #include "pick.h"
@@ -59,7 +61,7 @@ void MainWindow::makePro() {
     };
     pickCube = [this] { return QFileDialog::getOpenFileName(this, tx("vfx.cube.pick"), m_settings.value(QStringLiteral("cubeFolder")).toString(), tx("vfx.cube.filter") + QStringLiteral(" (*.cube);;") + tx("import.filter.any") + QStringLiteral(" (*)")); };
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
-    pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::videoFilter()); };
+    pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::kindOf(was) == fileimport::Kind::Image ? fileimport::imageFilter() : fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
         if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
         if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
@@ -80,17 +82,26 @@ void MainWindow::makePro() {
         m_speedPopup = p;
     };
     Player::FrameMouse &m = m_player->frameMouse;
-    m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_tab == Tab::Pro) finishText(true); return captionFirst(px) ? pressCaption(px, k) : pressFrame(px); };
-    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_caption) pullCaption(px, k); else pullFrame(px, k); };
-    m.drop = [this](const QPointF &px) { if (m_caption) dropCaption(); else dropFrame(px); };
-    m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) { 
+    m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) {
+        if (m_pencil) return pressInk(px, k);
+        if (m_tab == Tab::Pro) finishText(true);
+        return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px) ? true : pressFrame(px);
+    };
+    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_pencil) pullInk(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
+    m.drop = [this](const QPointF &px) { if (m_pencil) dropInk(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
+    m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) -> std::optional<QCursor> {
+        if (m_pencil) { overInk(px); return QCursor(m_penBar->eraser() ? Qt::BlankCursor : Qt::CrossCursor); }
         if (captionFirst(px)) return overCaption(px, k);
         if (m_captionOver) { m_captionOver = {}; showGrips(m_workspace->project()); }
+        if (!m_take) if (const auto c = overDecor(px)) return c;
         return overFrame(px);
     };
-    m.twice = [this](const QPointF &px) { return captionFirst(px) && twiceCaption(px); };
-    m.menu = [this](const QPointF &px, const QPoint &global) { return captionFirst(px) && menuCaption(px, global); };
-    m.leave = [this] { if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
+    m.twice = [this](const QPointF &px) { return !m_pencil && captionFirst(px) && twiceCaption(px); };
+    m.menu = [this](const QPointF &px, const QPoint &global) {
+        if (m_pencil) { setPencil(false); return true; }
+        return captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global);
+    };
+    m.leave = [this] { if (m_ring || m_markOver) { m_ring.reset(); m_markOver = false; showGrips(m_workspace->project()); } if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
     showPro();
 }
 
@@ -134,6 +145,7 @@ double MainWindow::shapeOf(const core::Id &media) {
         if (*shape <= 0) return;
         m_shapes[path] = *shape;
         m_pro->shapesChanged();
+        showDecor();
         showGrips(m_workspace->project());
     });
     return 0;
@@ -146,10 +158,19 @@ void MainWindow::showPro() {
     showGrips(m_workspace->project());
 }
 
-// Рамка — только у одного выбранного видео, на вкладке «Профи» и пока его видно
+// Чья рамка: одно выбранное видео в «Профи», одна картинка в «Оформлении»
+core::Id MainWindow::gripClip() const {
+    if (m_pencil) return {};
+    if (m_tab == Tab::Pro && m_pro->clips().size() == 1) return m_pro->clips().front();
+    if (m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Clips && m_decor->clips().size() == 1) return m_decor->clips().front();
+    return {};
+}
+
+// Рамка — пока клип видно
 std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
-    if (m_tab != Tab::Pro || previewFull() || m_pro->clips().size() != 1 || m_player->recording()) return {};
-    const auto c = p.get<core::Clip>(m_pro->clips().front());
+    const core::Id id = gripClip();
+    if (!id || previewFull() || m_player->recording()) return {};
+    const auto c = p.get<core::Clip>(id);
     const auto t = c ? p.get<core::Track>(c->track) : nullptr;
     const std::int64_t at = m_player->place();
     if (!t || !t->visible || t->locked || at < c->start || at >= c->start + c->length) return {};
@@ -169,6 +190,7 @@ void MainWindow::showGrips(const core::Project &p) {
         captionGrips(p, c);
         if (c.handles || !c.more.empty() || !c.pins.empty()) g = c;
     }
+    decorGrips(p, g);
     m_player->setGrips(g);
 }
 
@@ -186,15 +208,18 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->clip->track);
         const double shape = shapeOf(i->clip->media);
-        if (!t || t->locked || shape <= 0) continue;
-        if (gripAt(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), px).what) return i->clip->id;
+        if (!t || shape <= 0 || (t->locked && m_tab != Tab::Decor)) continue;
+        if (!gripAt(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), px).what) continue;
+        // В «Оформлении» берут только картинки: видео над ней её закрывает
+        if (m_tab == Tab::Decor && t->type != int(core::TrackType::Image)) return {};
+        if (!t->locked) return i->clip->id;
     }
     return {};
 }
 
 bool MainWindow::pressFrame(const QPointF &px) {
     if (m_take) { takeColor(px); return true; }
-    if (m_tab != Tab::Pro || previewFull() || m_player->empty() || m_player->recording()) return false;
+    if ((m_tab != Tab::Pro && m_tab != Tab::Decor) || previewFull() || m_player->empty() || m_player->recording()) return false;
     core::GripHit hit;
     if (const auto b = gripBox(m_workspace->project())) hit = gripAt(*b, px);
     const bool mine = hit.what;
@@ -220,13 +245,14 @@ void MainWindow::pullFrame(const QPointF &px, Qt::KeyboardModifiers k) {
         const auto b = gripBox(p);
         if (!b) { m_press.reset(); return; }
         const QPointF q = inFrame(m_press->px);
-        const core::Id id = m_pro->clips().front();
+        const core::Id id = gripClip();
         m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place(), m_autokey);
     }
     const QPointF q = inFrame(px);
     const core::Project &now = m_press->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
     m_player->showLive(now, m_player->cursor());
-    m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place());
+    if (m_tab == Tab::Pro) m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place());
+    else m_decor->show(now, m_timeline->picked(), m_timeline->taken(), m_player->place());
     showGrips(now);
 }
 
@@ -237,21 +263,23 @@ void MainWindow::dropFrame(const QPointF &px) {
         if (press->click) if (const core::Id id = clipUnder(px); id && !m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
         return;
     }
-    const core::Id id = m_pro->clips().front();
+    const core::Id id = gripClip();
     const auto was = m_workspace->project().get<core::Clip>(id), now = press->drag->now().get<core::Clip>(id);
     const std::int64_t at = m_player->place();
-    if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); return showPro(); }
+    if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showDecor(); return showPro(); }
     using H = core::GripHit;
-    if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? "step.video.size" : press->hit.what == H::Turn ? "step.video.turn" : "step.video.place"))) showPro();
+    const bool picture = m_tab == Tab::Decor;
+    if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? (picture ? "step.picture.size" : "step.video.size") : press->hit.what == H::Turn ? (picture ? "step.picture.turn" : "step.video.turn") : picture ? "step.picture.place" : "step.video.place"))) { showPro(); showDecor(); }
 }
 
 bool MainWindow::cancelFrame() {
     if (m_take) { stopTake(); return true; }
-    if (cancelCaption()) return true;
+    if (cancelCaption() || cancelDecor()) return true;
     auto press = std::exchange(m_press, {});
     if (!press || !press->drag) return false;
     m_player->showLive(m_workspace->project(), m_player->cursor());
     showPro();
+    showDecor();
     return true;
 }
 

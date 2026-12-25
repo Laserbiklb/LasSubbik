@@ -187,6 +187,7 @@ public:
     std::function<void(const std::vector<core::Id> &clips, const QPoint &global)> onSpeedMenu;     // «Скорость…»
     std::function<void()> onPicked;            // выделение изменилось
     core::Id taken() const { return m_taken; } // по какому клипу щёлкнули последним
+    void take(const core::Id &id) { if (m_picked.contains(id)) { m_taken = id; push(); } }   // главный из уже выбранных
     std::function<void(const sound::Heard &, double seconds, bool playing)> onHeard;       // уровни: спрашивает их только таймлайн
     void undone() { m_undone = true; }         // следующая версия — после отмены: вернувшиеся клипы подсветить
     QList<MenuItem> menuAt(const QPointF &p);  // правая кнопка

@@ -1,0 +1,564 @@
+// Окно программы и вкладка «Оформление»: карандаш и ластик на видео, рисунки и водяной знак мышью, обложка.
+#include "captiondrag.h"
+#include "coverwindow.h"
+#include "decortab.h"
+#include "mainwindow.h"
+#include "markplace.h"
+#include "penbar.h"
+#include "pick.h"
+#include "settingspages.h"
+#include "still.h"
+#include <QFileDialog>
+#include <QStandardPaths>
+#include <cmath>
+
+namespace {
+constexpr double kReach = 9, kPad = 5;
+core::FrameBox boxOf(const core::InkBox &b) {
+    core::FrameBox r;
+    const double x[4] = {b.left, b.right, b.right, b.left}, y[4] = {b.top, b.top, b.bottom, b.bottom};
+    for (int i = 0; i < 4; ++i) { r.x[i] = x[i]; r.y[i] = y[i]; }
+    r.cx = (b.left + b.right) / 2;
+    r.cy = (b.top + b.bottom) / 2;
+    r.w = b.right - b.left;
+    r.h = b.bottom - b.top;
+    return r;
+}
+}  // namespace
+
+void MainWindow::makeDecor() {
+    m_decor = new DecorTab(*m_left, *m_right, m_settings, this);
+    const auto refuse = [this] { return m_voice->refuse(); };
+    const auto edit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showDecor(); } };
+    m_decor->refuse = refuse;
+    m_decor->onEdit = edit;
+    m_decor->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
+    m_decor->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
+    m_decor->record = [this] { return m_autokey; };
+    m_decor->pictureShape = [this](const core::Id &media) { return shapeOf(media); };
+    m_decor->onPick = [this](const core::Id &id) { m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{}); };
+    m_decor->onPicture = [this] { importFiles(pickPictures()); };
+    m_decor->onPencil = [this] { m_commands.trigger(QStringLiteral("pencil")); };
+    m_decor->onAll = [this] { openAllSettings(); };
+    m_decor->onReplace = [this](const core::Id &id) { replaceClip(id); };
+    m_decor->onWhat = [this] { showGrips(m_workspace->project()); showHint(); };
+    m_decor->onMenu = [this](const core::Id &id, const QPoint &at) {
+        if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+        inkMenu(at);
+    };
+    // ---- водяной знак
+    m_decor->onMarkTurn = [this, edit](bool on) {
+        if (m_voice->refuse()) return showDecor();
+        core::Project p = m_workspace->project();
+        core::turnMark(p, on);
+        edit(std::move(p), tx(on ? "step.mark.on" : "step.mark.off"), {});
+        if (on && core::markOf(m_workspace->project()).text.empty()) m_decor->mark()->focusText();
+    };
+    MarkTab *k = m_decor->mark();
+    k->onMark = [this, edit](core::WaterMark m, const QString &title, const QString &merge) {
+        core::Project p = m_workspace->project();
+        core::setMark(p, m);
+        edit(std::move(p), title, merge);
+    };
+    k->onMarkLive = [this](const core::WaterMark &m) {
+        core::Project p = m_workspace->project();
+        core::setMark(p, m);
+        m_player->showLive(p, m_player->cursor());
+        showGrips(p);
+    };
+    k->where = [this] { return core::KeyPlace{m_player->place(), false}; };
+    k->onHint = m_look->onHint;
+    k->onDemo = [this](const core::Project &stage, letters::Demo d) {
+        if (m_player->playing()) return;
+        core::WaterMark m = core::markFrom(stage, core::markOf(m_workspace->project()));
+        const auto s = m.seen() ? letters::markAt(m_workspace->project(), m, m_player->place(), m_player->end(), *letters::systemFonts()) : std::nullopt;
+        if (!s) return m_hint->flash(tx("appear.no.mark"));
+        d.mark = true;
+        m_player->playDemo(d, letters::demoLength(*s, d));
+    };
+    k->onDemoEnd = m_look->onDemoEnd;
+    k->fonts = m_fonts;
+    k->onFontMenu = [this] { m_player->pause(); };
+    k->onFonts = [this, k] { openFonts(k); };
+    // ---- обложка
+    m_decor->onCoverTurn = [this, edit](bool on) {
+        if (m_voice->refuse()) return showDecor();
+        core::Project p = m_workspace->project();
+        core::Cover c = core::coverOf(p);
+        c.on = on;
+        core::setCover(p, c);
+        edit(std::move(p), tx(on ? "step.cover.on" : "step.cover.off"), {});
+    };
+    m_decor->onFrame = [this] { coverFrame(false); };
+    m_decor->onChat = [this] { coverFrame(true); };
+    m_decor->onOwn = [this] { coverOwn(); };
+    pickPictures = [this] {
+        QString folder = m_settings.value(QStringLiteral("importFolder")).toString();
+        if (folder.isEmpty() || !QFileInfo(folder).isDir()) folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        const QStringList r = QFileDialog::getOpenFileNames(this, tx("import.title"), folder, fileimport::imageFilter());
+        if (!r.isEmpty()) m_settings.set(QStringLiteral("importFolder"), QFileInfo(r[0]).path());
+        return r;
+    };
+    pickCover = [this] {
+        const auto m = m_workspace->project().get<core::Media>(core::coverOf(m_workspace->project()).media);
+        const QString from = m ? QFileInfo(QString::fromStdWString(core::realPath(m->path).wstring())).path() : m_workspace->session().file().empty() ? QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) : QString::fromStdWString(m_workspace->session().file().parent_path().wstring());
+        return QFileDialog::getOpenFileName(this, tx("cover.pick.title"), from, tx("import.filter.image") + QStringLiteral(" (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff);;") + tx("import.filter.any") + QStringLiteral(" (*)"));
+    };
+    // ---- карандаш
+    m_penBar = new PenBar(m_settings, m_timeline->strip());
+    m_timeline->strip()->setPenBar(m_penBar);
+    m_penBar->canErase = [this] {
+        if (core::anyDrawing(m_workspace->project())) return true;
+        m_messages->show(core::MessageKind::Info, tx("pen.nothing"));
+        return false;
+    };
+    m_penBar->onChange = [this] { m_ink.reset(); m_ring.reset(); m_player->showLive(m_workspace->project(), m_player->cursor()); showGrips(m_workspace->project()); showHint(); };
+    m_penBar->onHint = m_look->onHint;
+    m_penBar->onBin = [this, edit] {
+        if (m_voice->refuse()) return;
+        core::Project p = m_workspace->project();
+        if (const core::Id id = core::currentDrawing(p, m_timeline->taken(), m_player->place())) { p.erase<core::Drawing>(id); edit(std::move(p), tx("step.draw.drop"), {}); }
+    };
+    connect(m_player, &Player::stateChanged, this, [this] { if (m_player->playing()) setPencil(false); });      // рисуют на паузе
+    connect(m_player, &Player::moved, this, [this] {
+        if (m_pencil) { showBin(); showHint(); }
+        if (m_tab == Tab::Decor && !m_press && !m_ink && !m_shift && !m_markPress) { m_decor->setTime(m_player->place()); showGrips(m_workspace->project()); }
+    });
+    showDecor();
+}
+
+void MainWindow::showDecor() {
+    if (!m_decor) return;
+    if (m_tab == Tab::Decor) m_decor->show(m_workspace->project(), m_timeline->picked(), m_timeline->taken(), m_player->place());
+    if (m_pencil) {
+        if (m_player->empty() || m_player->recording()) setPencil(false);
+        showBin();
+        if (m_penBar->eraser() && !core::anyDrawing(m_workspace->project())) m_penBar->setEraser(false);
+    }
+}
+
+// ---------------------------------------------------------------- карандаш
+
+void MainWindow::showBin() { m_penBar->setBin(bool(core::currentDrawing(m_workspace->project(), m_timeline->taken(), m_player->place()))); }
+
+void MainWindow::setPencil(bool on) {
+    if (on == m_pencil || !m_penBar) return;
+    if (on) {
+        if (m_voice->refuse()) return;
+        if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
+        m_player->pause();
+        finishText(true);
+        setForming({}, Forming::None);
+        if (m_take) stopTake();
+        cancelFrame();
+        m_captionOver = {};
+        m_timeline->setTool(TimelinePanel::Tool::Cursor);
+    }
+    m_pencil = on;
+    if (m_ink) { m_ink.reset(); m_player->showLive(m_workspace->project(), m_player->cursor()); }
+    m_ring.reset();
+    if (!on) m_penBar->setEraser(false);
+    m_timeline->strip()->setPencil(on);
+    m_decor->setPencil(on);
+    if (on) { showBin(); m_preview->setFocus(); m_preview->setCursor(Qt::CrossCursor); } else m_preview->unsetCursor();
+    showGrips(m_workspace->project());
+    showHint();
+}
+
+QString MainWindow::penHint() const {
+    static constexpr const char *hints[] = {"pen.hint.free", "pen.hint.rect", "pen.hint.oval", "pen.hint.line", "pen.hint.arrow"};
+    if (m_penBar->eraser()) return tx("pen.hint.eraser");
+    return tx(hints[int(m_penBar->pen())]);
+}
+
+// Точка кадра в долях, как хранятся штрихи; нажим — у пера планшета
+core::Dot MainWindow::dotAt(const QPointF &px) const {
+    const core::Rect f = m_player->frameRect();
+    return {(px.x() - f.x) / std::max(1, f.w), (px.y() - f.y) / std::max(1, f.h), m_player->pressure()};
+}
+
+bool MainWindow::pressInk(const QPointF &px, Qt::KeyboardModifiers k) {
+    const core::Dot d = dotAt(px);
+    const QSize s = m_player->pixels();
+    if (d.x < 0 || d.x > 1 || d.y < 0 || d.y > 1 || px.x() < 0 || px.y() < 0 || px.x() >= s.width() || px.y() >= s.height()) { setPencil(false); return true; }
+    if (m_voice->refuse()) return true;
+    InkPress i;
+    i.now = m_workspace->project();
+    i.from = i.last = d;
+    i.stroke = core::strokeOf(m_penBar->style(), d);
+    m_ink = std::move(i);
+    pullInk(px, k);
+    return true;
+}
+
+void MainWindow::pullInk(const QPointF &px, Qt::KeyboardModifiers k) {
+    if (!m_ink) return;
+    InkPress &i = *m_ink;
+    const core::Dot d = dotAt(px);
+    const core::Project &base = m_workspace->project();
+    const std::int64_t at = m_player->place();
+    if (m_penBar->eraser()) {
+        // Мышь скачет через десятки точек: стирается весь путь, а не только места, где её заметили
+        const core::Canvas c(base);
+        const double radius = core::eraserRadius(m_penBar->style().width), dx = (d.x - i.last.x) * c.aspect(), dy = d.y - i.last.y;
+        const int n = std::clamp(int(std::ceil(std::hypot(dx, dy) / std::max(1e-4, c.high(radius) / 2))), 1, 400);
+        for (int j = 1; j <= n; ++j) i.changed = core::eraseAt(i.now, i.last.x + (d.x - i.last.x) * j / n, i.last.y + (d.y - i.last.y) * j / n, radius, at) || i.changed;
+        i.last = d;
+        m_ring = QPointF(d.x, d.y);
+        if (i.changed) m_player->showLive(i.now, m_player->cursor());
+        return showGrips(i.now);
+    }
+    core::Strokes add;
+    if (m_penBar->pen() == core::Pen::Free) {
+        core::addDot(i.stroke, d);
+        add = {i.stroke};
+    } else add = core::figure(m_penBar->pen(), i.from, d, k & Qt::ShiftModifier, m_penBar->style(), core::Canvas(base));
+    i.now = base;
+    i.put = core::addStrokes(i.now, add, m_timeline->taken(), at, core::Names{.drawings = tx("track.drawings").toStdString()}, tx("decor.drawing").toStdString());
+    i.changed = !add.empty();
+    m_player->showLive(i.now, m_player->cursor());
+}
+
+void MainWindow::dropInk(const QPointF &) {
+    auto i = std::exchange(m_ink, {});
+    if (!i) return;
+    if (!i->changed) { m_player->showLive(m_workspace->project(), m_player->cursor()); return; }
+    const bool eraser = m_penBar->eraser();
+    if (!m_workspace->edit(std::move(i->now), tx(eraser ? "step.eraser" : m_penBar->pen() == core::Pen::Free ? "step.stroke" : "step.figure"))) { m_player->showLive(m_workspace->project(), m_player->cursor()); return; }
+    if (eraser) return;
+    m_timeline->setPicked({i->put.drawing});
+    if (i->put.made) m_hint->flash(tx("pen.made"), 6000);
+}
+
+void MainWindow::overInk(const QPointF &px) {
+    if (!m_penBar->eraser()) { if (m_ring) { m_ring.reset(); showGrips(m_workspace->project()); } return; }
+    const core::Dot d = dotAt(px);
+    m_ring = QPointF(d.x, d.y);
+    showGrips(m_workspace->project());
+}
+
+// ---------------------------------------------------------------- рисунок и знак без карандаша
+
+// Где берут рисунки: «Оформление» и «Профи»
+bool MainWindow::inkTab() const { return (m_tab == Tab::Decor || m_tab == Tab::Pro) && !previewFull() && !m_player->empty() && !m_player->recording(); }
+
+QPointF MainWindow::inFrame(const QPointF &px) const {
+    const core::Rect f = m_player->frameRect();
+    const auto s = m_workspace->project().settings();
+    return {(px.x() - f.x) * s->width / std::max(1, f.w), (px.y() - f.y) * s->height / std::max(1, f.h)};
+}
+
+// Рисунок под мышью. Клип, что выше него, забирает мышь себе, если рисунок не выделен
+core::InkHit MainWindow::inkAt(const QPointF &px) {
+    if (!inkTab()) return {};
+    const core::Project &p = m_workspace->project();
+    const core::Rect f = m_player->frameRect();
+    const double dot = double(p.settings()->width) / std::max(1, f.w);       // точек кадра в точке экрана
+    const QPointF q = inFrame(px);
+    const core::InkHit h = core::hitDrawing(p, m_timeline->picked(), m_timeline->taken(), m_player->place(), q.x(), q.y(), std::max(core::Canvas(p).dots(12), 8 * m_preview->devicePixelRatioF() * dot));
+    if (!h.drawing || m_timeline->picked().contains(h.drawing)) return h;
+    const core::Id clip = clipUnder(px);
+    const auto c = clip ? p.get<core::Clip>(clip) : nullptr;
+    if (!c) return h;
+    return p.get<core::Track>(c->track)->order < p.get<core::Track>(p.get<core::Drawing>(h.drawing)->track)->order ? core::InkHit{} : h;
+}
+
+std::optional<letters::Shown> MainWindow::markShown(const core::Project &p) {
+    if (!m_decor || m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return {};
+    const core::WaterMark m = core::markOf(p);
+    return m.seen() ? letters::markAt(p, m, m_player->place(), m_player->end(), *letters::systemFonts()) : std::nullopt;
+}
+
+letters::CaptionHit MainWindow::markHit(const QPointF &px) {
+    using H = letters::CaptionHit;
+    const core::Project &p = m_workspace->project();
+    const auto s = markShown(p);
+    if (!s) return {};
+    const double k = m_preview->devicePixelRatioF();
+    const QSize z = m_player->pixels();
+    const auto b = core::boxInView(captionBox(p, *s), *p.settings(), m_player->frameRect(), z.width(), z.height(), engine::PreviewScene::kGripInset * k);
+    H h = letters::captionHit(b, z.width(), z.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
+    if (h.what == H::Side) h = {H::Body, -1};                  // стороны у знака не тянут
+    if (core::markOf(p).corners && h.what == H::Turn) h = {};
+    if (m_decor->what() != DecorTab::What::Mark && !m_markOver && h.what != H::Body) h = {};   // рамки ещё не видно
+    return h;
+}
+
+void MainWindow::decorGrips(const core::Project &p, std::optional<engine::PreviewScene::Grips> &g) {
+    if (!m_decor) return;
+    engine::PreviewScene::Grips own{{}, *p.settings(), {}, {}};
+    own.handles = false;
+    bool any = false;
+    if (inkTab() && !m_pencil) for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked && d->strokes && !d->strokes->empty()) {
+        own.squares.push_back(boxOf(core::inkBox(*d->strokes, core::Canvas(p))));
+        any = true;
+    }
+    if (!m_pencil && (m_decor->what() == DecorTab::What::Mark || m_markOver || m_markPress)) if (const auto s = markShown(p)) {
+        if (!g || m_markPress) {
+            own.box = captionBox(p, *s);
+            own.handles = any = true;
+            if (m_markPress && m_markPress->drag) { own.lineX = m_markPress->drag->lineX(); own.lineY = m_markPress->drag->lineY(); }
+        }
+    }
+    if (m_pencil && m_penBar->eraser() && m_ring) {
+        const core::Canvas c(p);
+        own.ring = std::array{m_ring->x() * c.w, m_ring->y() * c.h, c.dots(core::eraserRadius(m_penBar->style().width))};
+        any = true;
+    }
+    if (!any) return;
+    if (!g) g = own;
+    else { g->squares = own.squares; g->ring = own.ring; }
+}
+
+bool MainWindow::pressDecor(const QPointF &px) {
+    using H = letters::CaptionHit;
+    if (const H h = markHit(px); h.what) {
+        if (m_player->playing()) m_player->pause();
+        m_decor->choose(DecorTab::What::Mark);
+        m_markPress.emplace(MarkPress{px, h, nullptr, 1, {}});
+        showGrips(m_workspace->project());
+        return true;
+    }
+    if (const auto b = gripBox(m_workspace->project()); b && gripAt(*b, px).what) if (const auto h = gripAt(*b, px); h.what != core::GripHit::Body) return false;      // ручки картинки главнее
+    const core::InkHit h = inkAt(px);
+    if (!h.drawing) return false;
+    if (m_player->playing()) m_player->pause();
+    if (!m_timeline->picked().contains(h.drawing)) m_timeline->setPicked({h.drawing}); else m_timeline->take(h.drawing);
+    m_shift.emplace(InkShift{px, h, {}, false});
+    showGrips(m_workspace->project());
+    return true;
+}
+
+bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
+    const core::Project &p = m_workspace->project();
+    const QPointF q = inFrame(px);
+    if (m_shift) {
+        const QPointF from = inFrame(m_shift->px);
+        if (!m_shift->on) {
+            if (std::abs(q.x() - from.x()) + std::abs(q.y() - from.y()) < 2) return true;
+            if (m_voice->refuse()) { m_shift.reset(); return true; }
+            m_shift->on = true;
+        }
+        const core::Canvas c(p);
+        m_shift->now = p;
+        if (m_shift->hit.corner < 0) {                         // переносятся все выделенные рисунки, что видны
+            for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked)
+                core::changeStrokes(m_shift->now, d->id, [&](core::Strokes &s) { core::shift(s, (q.x() - from.x()) / c.w, (q.y() - from.y()) / c.h); core::settle(s); });
+        } else if (const auto d = p.get<core::Drawing>(m_shift->hit.drawing)) {
+            const core::InkBox b = core::inkBox(*d->strokes, c);
+            const core::Dot stay = core::cornerOf(b, 3 - m_shift->hit.corner), held = core::cornerOf(b, m_shift->hit.corner);
+            // Насколько мышь ушла вдоль диагонали рамки
+            const double vx = held.x - stay.x, vy = held.y - stay.y, len = vx * vx + vy * vy;
+            const double by = len > 0 ? 1 + ((q.x() - from.x()) * vx + (q.y() - from.y()) * vy) / len : 1;
+            core::changeStrokes(m_shift->now, d->id, [&](core::Strokes &s) { core::grow(s, stay.x / c.w, stay.y / c.h, std::clamp(by, .05, 50.)); core::settle(s); });
+        }
+        m_player->showLive(m_shift->now, m_player->cursor());
+        showGrips(m_shift->now);
+        return true;
+    }
+    if (!m_markPress) return false;
+    MarkPress &m = *m_markPress;
+    using H = letters::CaptionHit;
+    const core::WaterMark was = core::markOf(p);
+    if (!m.on) {
+        if ((px - m.px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return true;
+        if (was.corners && m.hit.what != H::Corner) return true;       // место выбирает программа
+        if (m_voice->refuse()) { m_markPress.reset(); return true; }
+        const QPointF from = inFrame(m.px);
+        if (was.corners) {
+            const auto s = markShown(p);
+            if (!s) { m_markPress.reset(); return true; }
+            const core::FrameBox b = captionBox(p, *s);
+            m.middle = {b.cx, b.cy};
+            m.far_ = std::max(1., std::hypot(from.x() - b.cx, from.y() - b.cy));
+        } else m.drag = std::make_unique<letters::CaptionDrag>(core::markStage(p, was), core::Picked{core::kMark}, core::kMark, m.hit, false, from.x(), from.y(), 0, letters::systemFonts());
+        m.on = true;
+    }
+    core::WaterMark now = was;
+    if (m.drag) now = core::markFrom(m.drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier) && m.hit.what != H::Corner, optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), false}), was);
+    else {
+        core::CueStyle n = was.style;
+        n.size = std::clamp(std::round(was.style.size * std::hypot(q.x() - m.middle.x(), q.y() - m.middle.y()) / m.far_ * 10) / 10, .1, 2000.);
+        now.style = core::dressed(was.style, n);
+    }
+    m.now = p;
+    core::setMark(m.now, now);
+    m_player->showLive(m.now, m_player->cursor());
+    m_decor->mark()->showMark(m.now);
+    showGrips(m.now);
+    return true;
+}
+
+bool MainWindow::dropDecor() {
+    if (auto s = std::exchange(m_shift, {})) {
+        if (s->on && !core::same(s->now, m_workspace->project())) {
+            if (!m_workspace->edit(std::move(s->now), tx(s->hit.corner < 0 ? "step.draw.move" : "step.draw.size"))) m_player->showLive(m_workspace->project(), m_player->cursor());
+        } else if (s->on) m_player->showLive(m_workspace->project(), m_player->cursor());
+        showGrips(m_workspace->project());
+        return true;
+    }
+    auto m = std::exchange(m_markPress, {});
+    if (!m) return false;
+    using H = letters::CaptionHit;
+    if (m->on && !(core::markOf(m->now) == core::markOf(m_workspace->project()))) {
+        if (!m_workspace->edit(std::move(m->now), tx(m->hit.what == H::Corner ? "step.mark.size" : m->hit.what == H::Turn ? "step.mark.turn" : "step.mark.place"))) m_player->showLive(m_workspace->project(), m_player->cursor());
+    }
+    showDecor();
+    showGrips(m_workspace->project());
+    return true;
+}
+
+bool MainWindow::cancelDecor() {
+    const bool on = m_ink || (m_shift && m_shift->on) || (m_markPress && m_markPress->on);
+    m_ink.reset();
+    m_shift.reset();
+    m_markPress.reset();
+    if (!on) return false;
+    m_player->showLive(m_workspace->project(), m_player->cursor());
+    showDecor();
+    showGrips(m_workspace->project());
+    return true;
+}
+
+std::optional<QCursor> MainWindow::overDecor(const QPointF &px) {
+    using H = letters::CaptionHit;
+    const H h = markHit(px);
+    if (bool(h.what) != m_markOver) { m_markOver = h.what; showGrips(m_workspace->project()); }
+    if (h.what == H::Turn) return turnCursor();
+    if (h.what == H::Body) return core::markOf(m_workspace->project()).corners ? QCursor(Qt::ArrowCursor) : QCursor(Qt::SizeAllCursor);
+    if (h.what == H::Corner) return QCursor(h.corner % 2 ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
+    const core::InkHit i = inkAt(px);
+    if (!i.drawing) return {};
+    return i.corner < 0 ? QCursor(Qt::SizeAllCursor) : QCursor(i.corner == 0 || i.corner == 3 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+}
+
+bool MainWindow::menuDecor(const QPointF &px, const QPoint &global) {
+    if (!inkTab()) return false;
+    core::Id id = inkAt(px).drawing;
+    if (!id && m_tab == Tab::Decor) id = clipUnder(px);
+    if (!id) return false;
+    if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+    inkMenu(global);
+    return true;
+}
+
+void MainWindow::inkMenu(const QPoint &global) {
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    MenuItem twice, drop;
+    twice.text = tx("menu.duplicate");
+    twice.run = [this] { copyAbove(); };
+    drop.text = tx("menu.delete");
+    drop.right = m_commands.key(QStringLiteral("delete"));
+    drop.run = [this] { m_timeline->eraseMarked(); };
+    m->set({twice, MenuItem::separator(), drop});
+    m->popupAt(global);
+}
+
+// Alt + стрелки
+bool MainWindow::nudgeInk(int dx, int dy, bool repeat) {
+    if (!inkTab() || m_pencil) return false;
+    core::Project p = m_workspace->project();
+    const core::Canvas c(p);
+    bool any = false;
+    for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked) {
+        core::changeStrokes(p, d->id, [&](core::Strokes &s) { core::shift(s, c.dots(dx) / c.w, c.dots(dy) / c.h); core::settle(s); });
+        any = true;
+    }
+    if (!any || m_voice->refuse()) return any;
+    if (m_player->playing()) m_player->pause();
+    if (!repeat) ++m_nudge;
+    m_workspace->edit(std::move(p), tx("step.draw.move"), QStringLiteral("nudge ink %1").arg(m_nudge));
+    return true;
+}
+
+// ---------------------------------------------------------------- обложка
+
+void MainWindow::coverFrame(bool chat) {
+    if (m_coverBusy || m_voice->refuse()) return;
+    const core::Project project = m_workspace->project();
+    m_player->pause();
+    const std::int64_t at = m_player->place();
+    const auto layers = core::layersAt(project, at);
+    if (std::none_of(layers.begin(), layers.end(), [&](const auto &l) { const auto t = project.get<core::Track>(l.clip->track); return t && t->type == int(core::TrackType::Video); })) {
+        m_messages->show(core::MessageKind::Info, tx("cover.no.video"), tx("cover.no.video.text"));
+        return;
+    }
+    m_coverBusy = true;
+    if (!m_frames) m_frames = std::make_unique<player::Still>(m_player->stage().indexes(), [this]() -> std::optional<LUID> { const auto *b = m_player->stage().baker(); return b ? b->card() : std::nullopt; });
+    player::Still::Shot s;
+    s.project = project;
+    s.version = ++m_framesOf;
+    s.time = at;
+    s.width = project.settings()->width;
+    s.height = project.settings()->height;
+    s.captions = s.mark = !chat;
+    m_frames->ask(std::move(s), [this, chat, id = m_workspace->session().id()](int w, int h, std::vector<std::uint32_t> dots) {
+        QImage i;
+        if (w > 0) i = QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, QImage::Format_RGB32).copy();
+        QMetaObject::invokeMethod(this, [this, chat, id, i] {
+            m_coverBusy = false;
+            if (!(m_workspace->session().id() == id)) return;
+            if (i.isNull()) { m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); return; }
+            if (chat) return openChat(i);
+            saveCover(i, "cover_frame", false, [this](bool good) { if (good) m_hint->flash(tx("cover.taken")); else m_messages->show(core::MessageKind::Error, tx("cover.failed"), tx("cover.failed.text")); });
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::openChat(const QImage &frame) {
+    if (m_chat) return;
+    const auto s = m_workspace->project().settings();
+    m_chat = new CoverWindow(this, frame, CoverWindow::prompt(PromptsPage::prompt(m_settings, 1), s->width, s->height));
+    m_chat->setAttribute(Qt::WA_DeleteOnClose);
+    m_chat->onSite = [this] { if (openUrl) openUrl(QStringLiteral("https://chatgpt.com/")); };
+    m_chat->onPaste = [this](const QImage &i, std::function<void(bool)> done) {
+        saveCover(i, "cover_gpt", true, [this, done = std::move(done)](bool good) { if (good) m_hint->flash(tx("cover.drawn")); done(good); });
+    };
+    m_chat->ask();
+}
+
+// Картинка — файлом в папку данных проекта, оттуда — в обложку
+void MainWindow::saveCover(const QImage &image, const std::string &name, bool own, std::function<void(bool)> done) {
+    core::Session &s = m_workspace->session();
+    if (s.saving()) { m_workspace->whenIdle([this, image, name, own, done] { saveCover(image, name, own, done); }); return; }      // папка как раз может переезжать
+    struct Got { std::string name; core::Media media; bool good = false; };
+    auto got = std::make_shared<Got>();
+    report::background(this, [got, image, name, data = s.dataFolder(), id = s.id(), saved = !s.file().empty()] {
+        std::error_code ec;
+        core::fs::create_directories(data, ec);
+        if (saved) core::markDataFolder(data, id);
+        got->name = core::freeCover(data, name);
+        const core::fs::path file = data / core::fromUtf8(got->name);
+        if (!image.convertToFormat(QImage::Format_RGB32).save(QString::fromStdWString(file.wstring()), "PNG")) { core::fs::remove(file, ec); return; }
+        const fileimport::Probed p = fileimport::probe(QString::fromStdWString(file.wstring()));
+        got->media = p.file.media;
+        got->media.path = core::dataName(got->name);
+        got->good = p.fail == media::Fail::None && got->media.type == int(core::MediaType::Image);
+    }, [this, got, own, done, id = s.id(), data = s.dataFolder()] {
+        if (!(m_workspace->session().id() == id) || !got->good || m_workspace->session().dataFolder() != data) return done(false);
+        m_voice->later([this, got, own, done] {
+            core::Project p = m_workspace->project();
+            core::putCover(p, got->media, own);
+            done(m_workspace->edit(std::move(p), tx("step.cover")));
+        });
+    });
+}
+
+void MainWindow::coverOwn() {
+    const QString file = pickCover();
+    if (file.isEmpty()) return;
+    auto got = std::make_shared<fileimport::Probed>();
+    report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, id = m_workspace->session().id()] {
+        if (!(m_workspace->session().id() == id)) return;
+        if (got->fail != media::Fail::None || got->file.media.type != int(core::MediaType::Image)) {
+            m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx("cover.wrong"));
+            return;
+        }
+        m_voice->later([this, got] {
+            core::Project p = m_workspace->project();
+            core::putCover(p, got->file.media, true);
+            m_workspace->edit(std::move(p), tx("step.cover"));
+        });
+    });
+}

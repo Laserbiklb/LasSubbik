@@ -1,6 +1,7 @@
 #include "decor.h"
 #include "sequence.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace core {
@@ -115,6 +116,37 @@ void putCover(Project &p, const Media &file, bool own) {
     p.each<Clip>([&](const Clip &c) { used = used || c.media == was; });
     if (p.whole) used = true;                      // внутри составных он тоже может лежать
     if (!used) p.erase<Media>(was);
+}
+
+std::set<std::string> coversIn(const State &s) {
+    static const std::string kWhere = dataName("cover_");
+    std::set<std::string> r;
+    const auto see = [&](const ObjectPtr &o) { if (o && o->kind() == Kind::Media) if (const auto &m = static_cast<const Media &>(*o); m.path.starts_with(kWhere)) r.insert(m.path); };
+    s.project.table(Kind::Media).each(see);
+    for (const StepPtr &x : s.steps) {
+        if (const std::string &raw = x->stored(); !raw.empty() && raw.find(kWhere) == std::string::npos) continue;
+        for (const Change &c : x->changes()) { see(c.before); see(c.after); }
+    }
+    return r;
+}
+
+void sweepCovers(const fs::path &data, const std::set<std::string> &keep, std::int64_t snapshot) {
+    std::error_code ec;
+    std::vector<fs::path> old;
+    for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path &f = it->path();
+        const std::string name = toUtf8(f.filename());
+        std::error_code no;
+        const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(fs::file_time_type::clock::now() - fs::last_write_time(f, no)).count();
+        if (no || nowMs() - age > snapshot || f.extension() != ".png") continue;      // только что записанный ещё не встал в проект
+        if ((name.starts_with("cover_frame_") || name.starts_with("cover_gpt_") || name == "gpt_frame.png") && !keep.contains(dataName(name))) old.push_back(f);
+    }
+    for (const fs::path &f : old) fs::remove(f, ec);
+}
+
+std::string freeCover(const fs::path &data, const std::string &name) {
+    std::error_code ec;
+    for (int n = 1;; ++n) if (const std::string s = name + "_" + std::to_string(n) + ".png"; !fs::exists(data / fromUtf8(s), ec)) return s;
 }
 
 }  // namespace core

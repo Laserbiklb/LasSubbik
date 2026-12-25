@@ -58,6 +58,11 @@ QString videoFilter() {
     for (const QString &e : extensions(Kind::Video)) l << QStringLiteral("*.") + e;
     return tx("import.filter.video") + QStringLiteral(" (") + l.join(u' ') + QStringLiteral(");;") + tx("import.filter.any") + QStringLiteral(" (*)");
 }
+QString imageFilter() {
+    QStringList l;
+    for (const QString &e : extensions(Kind::Image)) l << QStringLiteral("*.") + e;
+    return tx("import.filter.image") + QStringLiteral(" (") + l.join(u' ') + QStringLiteral(");;") + tx("import.filter.any") + QStringLiteral(" (*)");
+}
 
 QString soundFilter() {
     QStringList l;
