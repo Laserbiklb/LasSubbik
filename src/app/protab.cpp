@@ -712,7 +712,9 @@ void ProTab::buildRight() {
         v->addLayout(h);
         v->addStretch();
     };
-    if (m_clips.empty()) words(tx(m_picked.empty() ? "pro.right" : "pro.later"));
+    // Звук настраивается в своей вкладке
+    const bool sound = !m_picked.empty() && std::all_of(m_picked.begin(), m_picked.end(), [this](const core::Id &id) { const auto c = m_project.get<core::Clip>(id); const auto t = c ? m_project.get<core::Track>(c->track) : nullptr; return t && t->type == int(core::TrackType::Audio); });
+    if (m_clips.empty()) words(tx(m_picked.empty() ? "pro.right" : sound ? "pro.sound" : "pro.later"));
     else {
         const auto first = m_project.get<core::Clip>(m_clips.front());
         const auto media = m_project.get<core::Media>(first->media);

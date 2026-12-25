@@ -1440,7 +1440,10 @@ void TimelinePanel::click(const QPointF &p, Qt::KeyboardModifiers m) {
         for (const core::Id &id : unit(m_taken)) if (out) s.erase(id); else s.insert(id);
         return setPicked(std::move(s));
     }
+    // Выделен и так — но во вкладке «Звук» могли выбрать дорожку: щелчок возвращает к куску
+    const core::Picked was = m_picked;
     setPicked(unit(m_taken));
+    if (was == m_picked && onPicked) onPicked();
     const Hit h = hitAt(p);
     // Составной на звуковой дорожке — звуковой клип
     if (h.bar && onOpen) onOpen(h.bar->look == core::Look::Compound && m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio) ? core::Look::Music : h.bar->look);

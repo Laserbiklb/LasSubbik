@@ -1138,6 +1138,7 @@
 <message id="trouble.ready"><source></source><translation>Версия %1 уже скачана: возможно, в ней это исправлено.</translation></message>
 <message id="trouble.loading"><source></source><translation>Скачиваю версию %1…</translation></message>
 <message id="trouble.latest"><source></source><translation>Версии новее пока нет.</translation></message>
+<message id="pro.sound"><source></source><translation>Звук настраивается во вкладке «Звук»</translation></message>
 <message id="pro.later"><source></source><translation>Настройки этого клипа ещё не готовы</translation></message>
 <message id="pro.many"><source></source><translation>Видео: %1</translation></message>
 <message id="pro.replace"><source></source><translation>Заменить</translation></message>

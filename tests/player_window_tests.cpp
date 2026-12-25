@@ -1475,6 +1475,12 @@ static void soundTab(MainWindow &w, Settings &set) {
     t.setPicked(t.unit(id));
     settle();
     CHECK(a.pick().what == core::SoundPick::Clips && a.pick().clips == std::vector<core::Id>{id} && a.title() == "видео.mp4");
+    // Выбрали дорожку слева и щёлкнули по тому же куску — снова его настройки
+    hit(s, {20, 16});
+    CHECK(a.pick().what == core::SoundPick::Track && !t.picked().empty());
+    for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) { const core::Lane z = t.lanes()[std::size_t(i)]; QTest::mouseClick(t.view(), Qt::LeftButton, {}, QPoint(200, 24 + z.y + z.h - 4)); }
+    settle();
+    CHECK(a.pick().what == core::SoundPick::Clips && a.title() == "видео.mp4");
     a.openSection("fades", true);
     a.openSection("channels", true);
     settle();
