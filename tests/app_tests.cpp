@@ -2,6 +2,7 @@
 //   app_tests [папка] — ещё и сохранить снимки листов
 #include "coverwindow.h"
 #include "decortab.h"
+#include "picturelook.h"
 #include "penbar.h"
 #include "controls.h"
 #include "popup.h"
@@ -899,6 +900,36 @@ static void decorPanel(const QDir &d) {
     CHECK(title == "Поворот картинки" && placementAt(*p.get<Clip>(c.id), at).turn == -15);
     number("Видимость")->setValue(40);
     CHECK(title == "Видимость картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).opacity - .4) < 1e-9);
+
+    // Обводка, тень и появление: сначала ничего нет
+    const auto toggle = [&](const char *name) { return a.control<Switch>(name); };
+    const auto look = [&] { return lookOf(*p.get<Clip>(c.id)); };
+    CHECK(p.get<Clip>(c.id)->look.isNull() && toggle("Обводка") && toggle("Обводка")->isEnabled() && !toggle("Обводка")->isChecked() && toggle("Тень") && !toggle("Тень")->isChecked());
+    toggle("Обводка")->click();
+    CHECK(title == "Обводка картинки" && look().outline.on && look().outline.width > 0 && !look().shadow && toggle("Обводка")->isChecked());
+    toggle("Тень")->click();
+    CHECK(title == "Тень картинки" && look().shadow && look().outline.on && toggle("Тень")->isChecked());
+    std::vector<letters::Demo> demos;
+    a.onDemo = [&](const Project &, const letters::Demo &x) { demos.push_back(x); };
+    auto *appear = a.control<ComboBox>("Появление");
+    CHECK(appear && appear->isEnabled() && appear->shown() == "Нет");
+    if (appear) appear->onOpen();
+    CHECK(a.anims() && a.anims()->tiles().size() == int(pictureAnims(AnimPart::In).size()));
+    if (a.anims()) {
+        for (AnimTile *x : a.anims()->tiles()) if (x->kind() == int(Enter::Fade)) x->click();
+        CHECK(title == "Появление картинки" && look().in == int(Enter::Fade) && demos.size() == 1 && demos[0].clips == std::vector<Id>{c.id} && !demos[0].mark);
+        settle();
+        CHECK(a.anims()->grab().save(d.filePath("Появление-картинки.png")));
+        a.anims()->close();
+    }
+    if (auto *x = a.control<ComboBox>("Появление")) CHECK(x->shown() == animName(AnimPart::In, int(Enter::Fade)));
+    shot(right, "TabDecor-обводка-справа");
+    t.locked = true; p.put(t); again();
+    CHECK(!toggle("Обводка")->isEnabled() && !a.control<ComboBox>("Появление")->isEnabled());
+    t.locked = false; p.put(t); again();
+    toggle("Обводка")->click();
+    toggle("Тень")->click();
+    CHECK(!look().outline.on && !look().shadow);
 
     // Рисунок: начало и длина
     a.rows()[1]->click();

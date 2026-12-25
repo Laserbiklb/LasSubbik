@@ -1,7 +1,10 @@
 // «Убрать фон»: ровный и пёстрый фон, край, пятна внутри, прозрачность; клипы, копии, файлы.
 #include "cutout.h"
 #include "montage.h"
+#include "picturelook.h"
 #include "sequence.h"
+#include "trace.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -126,6 +129,58 @@ static void clips() {
     (void)before;
 }
 
+static void outlines() {
+    const double all[4]{0, 0, 0, 0};
+    // Сплошная картинка — ровно по краю; круг — той же площади; кольцо — с просветом в обратную сторону
+    const auto area = [](const Loop &l, double w, double h) { double a = 0; for (std::size_t i = 0; i < l.size(); ++i) { const auto &p = l[i], &q = l[(i + 1) % l.size()]; a += p.first * q.second - q.first * p.second; } return a * w * h / 2; };
+    std::vector<float> a(200 * 100, 1);
+    Traced t = traceShape(a, 200, 100, all);
+    CHECK(t.loops.size() == 1 && std::abs(std::abs(area(t.loops[0], 200, 100)) - 20000) < 2 && !t.glass && t.loops[0].size() <= 10);
+    const auto disc = [&](double r, double hole, double full) { for (int y = 0; y < 100; ++y) for (int x = 0; x < 200; ++x) { const double d = std::hypot(x + .5 - 100, y + .5 - 50); a[std::size_t(y) * 200 + std::size_t(x)] = float(full * std::clamp(r + .5 - d, 0., 1.) * (hole > 0 ? std::clamp(d - hole + .5, 0., 1.) : 1)); } };
+    disc(40, 0, 1);
+    t = traceShape(a, 200, 100, all);
+    CHECK(t.loops.size() == 1 && std::abs(std::abs(area(t.loops[0], 200, 100)) - 3.14159 * 1600) < 15 && t.loops[0].size() < 120);
+    disc(40, 15, 1);
+    t = traceShape(a, 200, 100, all);
+    CHECK(t.loops.size() == 2 && area(t.loops[0], 200, 100) * area(t.loops[1], 200, 100) < 0 && !t.glass);
+    disc(40, 0, .7);
+    t = traceShape(a, 200, 100, all);
+    CHECK(t.loops.size() == 1 && t.glass);
+    disc(40, 0, .3);                                       // непрозрачность меньше половины — формы нет
+    CHECK(traceShape(a, 200, 100, all).loops.empty());
+    disc(40, 0, 1);
+    const double half[4]{.5, 0, 0, 0};
+    t = traceShape(a, 200, 100, half);
+    CHECK(t.loops.size() == 1 && std::abs(std::abs(area(t.loops[0], 200, 100)) - 3.14159 * 800) < 60);
+    // Две точки наискосок и шум: линии замкнуты, ничего не зависло
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] = float((i * 7919 % 101) / 100.);
+    t = traceShape(a, 200, 100, all);
+    CHECK(!t.loops.empty());
+    CHECK(plainShape(half).loops[0][0].first == .5 && plainShape({.6, 0, .6, 0}).loops.empty());
+}
+
+static void looks() {
+    CHECK(!dressed(pictureStyle()) && !animated(pictureStyle()));
+    Clip c; c.id = {5, 5}; c.length = 4 * kFlicks; c.start = kFlicks;
+    CueStyle s = lookOf(c);
+    CHECK(s == pictureStyle());
+    s.outline.on = true; s.outline.width = 6; s.in = int(Enter::Fade);
+    setLook(c, s);
+    CHECK(lookOf(c) == s && dressed(lookOf(c)) && !lookOf(c).shadow);
+    const ObjectPtr back = readObject(Kind::Clip, c.json());
+    CHECK(back && lookOf(static_cast<const Clip &>(*back)) == s);
+    CHECK(pictureMotion(c, s, kFlicks).alpha < .1 && pictureMotion(c, s, 3 * kFlicks).still());
+    setLook(c, pictureStyle());
+    CHECK(c.look.isNull());
+    for (const AnimPart a : {AnimPart::In, AnimPart::Out, AnimPart::Loop}) {
+        const auto &k = pictureAnims(a);
+        CHECK(k.size() > 3 && k[0] == 0 && std::find(k.begin(), k.end(), int(a == AnimPart::Loop ? int(Around::Wave) : int(Enter::Type))) == k.end());
+    }
+    Motion m; m.scale = 2; m.dx = 5; m.turn = 10;
+    const Placement p = movedBy({}, m);
+    CHECK(p.size == 2 && p.x == 5 && p.turn == 10);
+}
+
 static void files() {
     const fs::path d = fs::temp_directory_path() / ("las-cut-" + Id::make().text());
     CHECK(freeCut(d, "a") == "cut/1/a.png");
@@ -153,7 +208,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    flat(); motley(); holes(); clips(); files(); fast();
+    flat(); motley(); holes(); clips(); outlines(); looks(); files(); fast();
     std::printf("«Убрать фон»: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

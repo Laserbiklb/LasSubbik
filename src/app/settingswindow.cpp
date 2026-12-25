@@ -1,4 +1,5 @@
 #include "settingswindow.h"
+#include "reframe.h"
 
 using namespace theme;
 
@@ -121,12 +122,8 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
 }
 
 void SettingsWindow::setFrame(int w, int h) {
-    core::ProjectSettings s = *m_workspace.whole().settings();
-    s.width = w;
-    s.height = h;
-    core::Project p = m_workspace.whole();
-    p.put(s);
-    m_workspace.editWhole(std::move(p), tx("step.size"));
+    if (onFrame) return onFrame(w, h);
+    m_workspace.editWhole(core::withFrame(m_workspace.whole(), w, h), tx("step.size"));
 }
 
 void SettingsWindow::refresh() {

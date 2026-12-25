@@ -5,6 +5,7 @@
 #include "drawing.h"
 #include "files.h"
 #include "join.h"
+#include "picturelook.h"
 #include <algorithm>
 #include <type_traits>
 
@@ -82,6 +83,10 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         k(l.part);
         const Placement a = placementAt(c, time);
         for (const double v : {a.size, a.turn, a.x, a.y, a.opacity, a.left, a.right, a.top, a.bottom}) k(v);
+        if (!c.look.isNull() && l.media->type == int(MediaType::Image)) {
+            k(c.look.dump());
+            if (animated(lookOf(c))) { k(time - c.start); k(c.length); }
+        }
         const auto effects = effectsAt(c, time, g);
         k(std::int64_t(effects.size()));
         for (const EffectNow &x : effects) {

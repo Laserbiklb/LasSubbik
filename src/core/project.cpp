@@ -162,7 +162,7 @@ void Clip::fields(Fields &f) {
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
-    f("effects", effects); f("joinTo", joinTo);
+    f("effects", effects); f("joinTo", joinTo); f("look", look);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);

@@ -1,4 +1,5 @@
 #pragma once
+#include "reframe.h"
 #include "about.h"
 #include "collect.h"
 #include "commands.h"
@@ -134,6 +135,7 @@ public:
     Button *tabButton(int i) const { return m_tabs[i]; }
     Button *menuButton(int i) const { return m_menuButtons[i]; }
     void checkCuts();                          // картинку без фона переписали снаружи — фон вернуть
+    void resizeFrame(int w, int h);                            // размер кадра проекта: всё остаётся на местах
     Menu *openedMenu() const { return m_menu; }
     Menu *buildMenu(int i);  // 0 — «Файл» … 3 — «Справка»
     void openMenu(int i, bool select = false);
@@ -404,6 +406,8 @@ private:
     void makePro();
     void showPro();
     double shapeOf(const core::Id &media);
+    void knowShapes(std::function<void()> then);               // пропорции всех картинок и видео проекта
+    core::FrameTools frameTools();
     core::Id gripClip() const;
     std::optional<core::FrameBox> gripBox(const core::Project &p);
     void showGrips(const core::Project &p);

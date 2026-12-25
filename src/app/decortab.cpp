@@ -1,4 +1,5 @@
 #include "decortab.h"
+#include "picturelook.h"
 #include "cutout.h"
 #include "keyrules.h"
 #include "options.h"
@@ -498,22 +499,88 @@ void DecorTab::picture(QBoxLayout *v) {
     row("pro.turn", {-180, 180, 1, 1, QStringLiteral("°"), {}, [](double k) { return std::round(-180 + k * 360); }}, "step.picture.turn", "turn", [](const core::Clip &) { return 1.; });
     row("pro.opacity", {0, 100, 1, 0, tx("unit.percent"), {}, [](double k) { return std::round(k * 100); }}, "step.picture.opacity", "opacity", [](const core::Clip &) { return 100.; });
     v->addWidget(new board::Rule(4));
-    for (const char *text : {"look.outline", "look.shadow"}) {
-        h = line(v, tx(text));
+    // Обводка и тень: включаются с исходными числами, остальное — во «Всех настройках»
+    struct Toggle { const char *text, *step; bool (*on)(const core::CueStyle &); void (*set)(core::CueStyle &, bool); };
+    static const Toggle toggles[] = {
+        {"look.outline", "step.picture.outline", [](const core::CueStyle &s) { return s.outline.on && s.outline.width > 0; }, [](core::CueStyle &s, bool x) { s.outline.on = x; if (x && s.outline.width <= 0) s.outline.width = core::pictureStyle().outline.width; }},
+        {"look.shadow", "step.picture.shadow", [](const core::CueStyle &s) { return s.shadow && (s.shadowShift > 0 || s.shadowBlur > 0); }, [](core::CueStyle &s, bool x) { s.shadow = x; if (x && s.shadowShift <= 0 && s.shadowBlur <= 0) s.shadowShift = core::pictureStyle().shadowShift; }}};
+    const auto first = [this] { const auto c = m_project.get<core::Clip>(m_clips.front()); return c ? core::lookOf(*c) : core::pictureStyle(); };
+    for (const Toggle &t : toggles) {
+        h = line(v, tx(t.text));
         h->addStretch();
-        auto *s = new Switch(tx(text));
-        s->setNotReady();
+        auto *s = new Switch(tx(t.text));
+        s->setCheckable(true);
+        s->setEnabled(!closed);
+        connect(s, &QAbstractButton::clicked, this, [this, t](bool on) { edit(t.step, [&](core::Project &p) { dress(p, [&](core::CueStyle &x) { t.set(x, on); }); }); });
+        m_fill.push_back([this, s, t] {                        // включена, если есть у всех выделенных
+            bool on = !m_clips.empty();
+            for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) on = on && t.on(core::lookOf(*c));
+            const QSignalBlocker quiet(s);
+            s->setChecked(on);
+        });
         h->addWidget(s);
     }
     h = line(v, tx("look.appear"));
-    auto *appear = new ComboBox(tx("look.appear"), {animName(core::AnimPart::In, 0)});
-    appear->setNotReady();
+    auto *appear = new ComboBox(tx("look.appear"), {});
+    appear->setEnabled(!closed);
+    appear->onOpen = [this, appear] { openAnims(appear); };
+    m_fill.push_back([appear, first] {
+        core::CueStyle s = first();
+        QString shown = animName(core::AnimPart::In, 0);
+        for (const auto part : {core::AnimPart::Loop, core::AnimPart::Out, core::AnimPart::In}) if (const int k = core::animOf(s, part); k) shown = animName(part, k);
+        appear->setShown(shown, 0, false);
+    });
     h->addWidget(appear, 1);
     v->addStretch();
     auto *all = new Button(Button::Link, tx("look.all"));
     connect(all, &QAbstractButton::clicked, this, [this] { if (onAll) onAll(); });
     v->addWidget(all, 0, Qt::AlignLeft);
     if (closed) m_fill.push_back([this] { for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w)) w->setEnabled(false); });
+}
+
+void DecorTab::dress(core::Project &p, const Restyle &f) const {
+    for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id); c && !lockedOn(p, c->track)) {
+        core::CueStyle s = core::lookOf(*c);
+        f(s);
+        core::Clip n = *c;
+        core::setLook(n, s);
+        p.put(std::move(n));
+    }
+}
+
+void DecorTab::openAnims(ComboBox *box) {
+    if ((refuse && refuse()) || m_clips.empty()) return;
+    const auto c = m_project.get<core::Clip>(m_clips.front());
+    if (!c) return;
+    using Part = core::AnimPart;
+    auto *w = new AnimPopup(box->window(), core::lookOf(*c), true);
+    m_anims = w;
+    const auto demoOf = [](Part part) { return part == Part::In ? letters::Demo{core::kIn, 0, 600, false, {}} : part == Part::Out ? letters::Demo{core::kOut, 0, 500, false, {}} : letters::Demo{core::kLoop, 0, 2500, false, {}}; };
+    const auto play = [this](const core::Project &p, letters::Demo d) { d.clips = m_clips; if (onDemo) onDemo(p, d); };
+    const auto stop = [this] { if (onDemoEnd) onDemoEnd(); if (onLive) onLive(m_project); };
+    w->onTry = [this, demoOf, play, stop](Part part, int kind) {
+        if (kind < 0) return stop();
+        core::Project p = m_project;
+        dress(p, [&](core::CueStyle &s) { core::animOf(s, part) = kind; });
+        if (onLive) onLive(p);
+        play(p, demoOf(part));
+    };
+    w->onPick = [this, demoOf, play](Part part, int kind) {
+        edit(part == Part::In ? "step.picture.appear" : part == Part::Out ? "step.picture.vanish" : "step.picture.around", [&](core::Project &p) { dress(p, [&](core::CueStyle &s) { core::animOf(s, part) = kind; }); });
+        play(m_project, demoOf(part));
+    };
+    w->onAmount = [this](Part part, double x, bool on) {
+        const auto f = [&](core::Project &p) { dress(p, [&](core::CueStyle &s) { (part == Part::In ? s.inMs : part == Part::Out ? s.outMs : s.loopSpeed) = x; }); };
+        if (on) live(f);
+        else edit(part == Part::Loop ? "step.around.speed" : "step.appear.lasts", f, QStringLiteral("anim picture %1").arg(int(part)));
+    };
+    w->onPlay = [this, play] {
+        const auto now = m_clips.empty() ? nullptr : m_project.get<core::Clip>(m_clips.front());
+        play(m_project, {core::kAllParts, 0, now && core::lookOf(*now).loop ? 2000. : 600., false, {}});
+    };
+    box->setOpen(true);
+    connect(w, &Popup::closed, this, [stop, b = QPointer<ComboBox>(box)] { stop(); if (b) b->setOpen(false); });
+    w->openAt(box);
 }
 
 void DecorTab::drawing(QBoxLayout *v) {

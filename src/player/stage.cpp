@@ -1,6 +1,8 @@
 #include "stage.h"
 #include "drawing.h"
 #include "files.h"
+#include "picturelook.h"
+#include "trace.h"
 #include <algorithm>
 #include <cmath>
 
@@ -357,6 +359,34 @@ bool Stage::baked(std::int64_t frame, bool running, const core::Project &p, cons
     return true;
 }
 
+// Контур картинки для обводки и тени
+const engine::Captions::Figure &Stage::figure(Open &o, const core::Placement &at) {
+    const double crop[4]{at.left, at.top, at.right, at.bottom};
+    std::string key = o.path;
+    for (const double v : crop) key += ' ' + std::to_string(v);
+    if (o.figure.key == key) return o.figure;
+    const bool clear = o.feed && o.feed->info().alpha;
+    if (clear && o.alpha.empty()) {                        // хватает мельче: край между точками считается точно
+        const double k = std::min(1., 1600. / std::max(o.image.showWidth, o.image.showHeight));
+        o.wide = std::max(1, int(std::lround(o.image.showWidth * k)));
+        o.high = std::max(1, int(std::lround(o.image.showHeight * k)));
+        if (const auto small_ = m_composer->canvas(o.wide, o.high, true)) {
+            m_composer->add(small_, o.image);
+            const std::vector<float> dots = m_composer->read(small_);
+            o.alpha.resize(dots.size() / 4);
+            for (std::size_t i = 0; i < o.alpha.size(); ++i) o.alpha[i] = dots[i * 4 + 3];
+        }
+    }
+    const core::Traced t = clear && !o.alpha.empty() ? core::traceShape(o.alpha, o.wide, o.high, crop) : core::plainShape(crop);
+    auto shape = std::make_shared<letters::Contours>();
+    for (const core::Loop &l : t.loops) for (std::size_t i = 0; i < l.size(); ++i) {
+        shape->kinds.push_back(i ? letters::Contours::Line : letters::Contours::Move);
+        shape->points.push_back({l[i].first, l[i].second});
+    }
+    o.figure = {std::move(key), std::move(shape), {at.left, at.top, 1 - at.right, 1 - at.bottom}, t.glass};
+    return o.figure;
+}
+
 void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
     const auto s = p.settings();
     if (m_layersAt != frame) {
@@ -390,7 +420,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             // Содержимое стоит на крайнем кадре — и эффекты с ним
             const bool whole = effects(o, p, core::effectsAt(*l.clip, grid.time(frame), grid));
             all = all && whole;
-            now.push_back({l.clip->id, o.index, o.less, false, core::placementAt(*l.clip, grid.time(frame)), o.effects, whole, l.join, l.part});
+            now.push_back({l.clip->id, o.index, o.less, false, core::placementAt(*l.clip, grid.time(frame)), {}, {}, o.effects, whole, l.join, l.part});
             ready.push_back(&o);
             continue;
         }
@@ -463,7 +493,14 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         m_light += o.rough;
         const bool whole = effects(o, p, core::effectsAt(*l.clip, time, grid));
         all = all && whole;
-        now.push_back({l.clip->id, o.index, o.less, o.rough, at, o.effects, whole, l.join, l.part});
+        Drawn d{l.clip->id, o.index, o.less, o.rough, at, {}, {}, o.effects, whole, l.join, l.part};
+        if (l.media->type == int(core::MediaType::Image) && !l.clip->look.isNull()) {
+            d.look = l.clip->look.dump();
+            const core::CueStyle look = core::lookOf(*l.clip);
+            if (m_demoNow && std::count(m_demoNow->what.clips.begin(), m_demoNow->what.clips.end(), l.clip->id)) d.motion = core::demoMotion(*l.clip, look, m_demoNow->what.parts, m_demoNow->ms(), m_demoNow->what.still);
+            else d.motion = core::pictureMotion(*l.clip, look, time);
+        }
+        now.push_back(std::move(d));
         ready.push_back(&o);
     }
     m_exact = all && fine;
@@ -483,14 +520,24 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     ++m_made;
     std::size_t ink = 0;
     const auto draw = [&](std::size_t upTo) { for (; ink < inked.size() && inked[ink].after <= upTo; ++ink) if (m_inks) m_inks->draw(m_canvas, inked[ink].strokes); };
+    const auto dressed = [&](std::size_t i, const core::Clip &c, const engine::Composer::Image &to) {
+        const core::Placement at = core::movedBy(now[i].place, now[i].motion);
+        return m_captions && m_captions->dress(*m_composer, to, ready[i]->ready, {at.size, at.turn, at.x, at.y, at.opacity, at.left, at.right, at.top, at.bottom}, figure(*ready[i], now[i].place), core::lookOf(c), now[i].motion);
+    };
     for (std::size_t k = 0; k < ready.size(); ++k) {
         draw(k);
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
         const auto mate = std::find_if(m_layers.begin(), m_layers.end(), [&](const core::Layer &l) { return l.clip->id == now[k].clip; });
         if (now[k].join >= 0 && k + 1 < ready.size() && mate + 1 != m_layers.end() && (mate + 1)->clip->id == now[k + 1].clip) {
-            m_composer->join(m_canvas, ready[k]->ready, place(k), ready[k + 1]->ready, place(k + 1), engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
+            // Оформленная картинка сначала ложится на свой прозрачный холст — переход идёт вместе с обводкой и тенью
+            engine::Composer::Image side[2]{ready[k]->ready, ready[k + 1]->ready};
+            engine::Place at[2]{place(k), place(k + 1)};
+            for (std::size_t i = 0; i < 2; ++i) if (!now[k + i].look.empty()) if (const auto own = m_composer->canvas(w, h, true); own && dressed(k + i, *(mate + std::ptrdiff_t(i))->clip, own)) { side[i] = own; at[i] = {}; }
+            m_composer->join(m_canvas, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
             ++k;
+        } else if (!now[k].look.empty() && mate != m_layers.end()) {
+            if (!dressed(k, *mate->clip, m_canvas)) m_exact = false;
         } else m_composer->add(m_canvas, ready[k]->ready, place(k));
     }
     draw(ready.size());
@@ -528,7 +575,7 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
     D3D11_TEXTURE2D_DESC d;
     t->GetDesc(&d);
     std::vector<letters::Shown> demo;
-    const bool acts = m_demoNow && !m_demoNow->what.mark;
+    const bool acts = m_demoNow && !m_demoNow->what.mark && m_demoNow->what.clips.empty();
     if (acts) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
     for (const letters::Shown &x : acts ? demo : m_shown) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
 }

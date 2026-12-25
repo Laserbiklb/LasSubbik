@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -328,6 +328,11 @@ target_link_libraries(caption_tests PRIVATE las_engine windowscodecs ole32)
 target_compile_definitions(caption_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/tests/etalon")
 las_options(caption_tests)
 add_test(NAME caption COMMAND caption_tests)
+
+add_executable(picture_tests tests/picture_tests.cpp)
+target_link_libraries(picture_tests PRIVATE las_engine windowscodecs ole32)
+las_options(picture_tests)
+add_test(NAME picture COMMAND picture_tests)
 
 # Чтение видео: FFmpeg 9.1 (LGPL, отдельные библиотеки рядом с программой). Без Qt.
 set(LAS_FFMPEG "$ENV{LASSUBBIK_FFMPEG}" CACHE PATH "Папка FFmpeg: bin, include, lib")

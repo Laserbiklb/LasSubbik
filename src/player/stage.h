@@ -107,7 +107,12 @@ private:
         std::vector<core::EffectNow> effects;
         bool whole = false;                                // все таблицы цвета были на месте
         double used = 0;
+        // Оформление картинки: прозрачность — один раз на файл, контур — пока обрезка та же
+        std::vector<float> alpha;
+        int wide = 0, high = 0;
+        engine::Captions::Figure figure;
     };
+    const engine::Captions::Figure &figure(Open &o, const core::Placement &at);
     bool baked(std::int64_t frame, bool running, const core::Project &p, const core::Grid &grid);   // показан кадр из кэша
     void compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less);
     int level(Quality q, bool running, double budget);     // во сколько раз мельче собирать
@@ -181,7 +186,7 @@ private:
     bool m_cuesMove = false;                               // среди видимых есть меняющиеся со временем
     std::shared_ptr<const Demo> m_demoNow;
     int m_wide = 0, m_tall = 0;                            // кадр проекта
-    struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
+    struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::string look; core::Motion motion; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;

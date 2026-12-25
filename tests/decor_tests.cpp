@@ -1,6 +1,8 @@
 // Водяной знак и обложка: хранение, первое включение, углы, анимация, перенос мышью, файл обложки.
 #include "captiondrag.h"
 #include "markplace.h"
+#include "drawing.h"
+#include "reframe.h"
 #include "sequence.h"
 #include <cmath>
 #include <cstdio>
@@ -154,8 +156,62 @@ static void files() {
     fs::remove_all(d);
 }
 
+// Другой размер кадра
+static void framed() {
+    CHECK(keptSide(-700, 1920, 1080) == -280 && keptSide(700, 1920, 1080) == 280 && keptSide(100, 1920, 1080) == 100);
+    CHECK(keptSide(-700, 1920, 1080, 400, 300) == -330);   // до левого края — столько же
+    Project p = project();
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Video); p.put(t);
+    Media video; video.id = {3, 1}; video.type = int(MediaType::Video); p.put(video);
+    Media image; image.id = {3, 2}; image.type = int(MediaType::Image); p.put(image);
+    Clip v; v.id = {4, 1}; v.track = t.id; v.media = video.id; v.length = sec(5); v.x = 30; v.y = 40;
+    v.keys.set("size", {Blend::Number, {{0, {{1}, {}}}, {sec(1), {{2}, {}}}}});
+    p.put(v);
+    Clip i = v; i.id = {4, 2}; i.media = image.id; i.keys = {}; i.size = .2; i.x = -800; i.y = 400; p.put(i);
+    Drawing d; d.id = {6, 1}; d.end = sec(1);
+    Stroke line; line.dots = {{.5, .5, 1}, {.75, .5, 1}};
+    d.strokes = std::make_shared<const Strokes>(Strokes{line});
+    p.put(d);
+    Cue own = *p.get<Cue>({1, 1});
+    CueStyle s; s.side = 700; s.offset = 90; s.edge = CueStyle::Top;
+    own.style = toJson(s);
+    own.keys.set("place", {Blend::Number, {{0, {{-700, 60}, {}}}, {sec(1), {{0, 60}, {}}}}});
+    p.put(own);
+    WaterMark m = markOf(p); m.on = true; m.text = "знак"; m.style.side = 720; setMark(p, m);
+    FrameTools tools;
+    tools.shape = [](const Id &) { return 16. / 9; };
+    const Project q = withFrame(p, 1080, 1920, tools);
+    CHECK(q.settings()->width == 1080 && q.settings()->height == 1920);
+    const auto a = q.get<Clip>(v.id), b = q.get<Clip>(i.id);
+    CHECK(std::abs(a->size - 16. / 9) < 1e-9 && a->x == 30 && a->y == 40);               // пример из «Уточнений»: 177,8 %
+    CHECK(std::abs(a->keys.find("size")->keys[1].value.n[0] - 32. / 9) < 1e-9);
+    CHECK(std::abs(b->size - .2 * 16 / 9) < 1e-9 && b->x == -380 && b->y == 820);        // у левого нижнего угла
+    const auto w = q.get<Drawing>(d.id);
+    CHECK(std::abs((*w->strokes)[0].dots[1].x - (.5 + 480. / 1080)) < 1e-9);
+    const auto c = q.get<Cue>({1, 1});
+    const CueStyle r = styleFrom(c->style);
+    CHECK(r.side == 280 && r.offset == 90 && r.edge == CueStyle::Top);
+    CHECK(c->keys.find("place")->keys[0].value.n[0] == -280 && c->keys.find("place")->keys[1].value.n[0] == 0);
+    CHECK(markOf(q).style.side == 300 && markOf(q).text == "знак");
+    // Тот же размер — ничего; вдвое крупнее той же формы — места прежние
+    CHECK(same(withFrame(p, 1920, 1080, tools), p));
+    const Project big = withFrame(p, 3840, 2160, tools);
+    CHECK(std::abs(big.get<Clip>(v.id)->size - 1) < 1e-9 && big.get<Clip>(i.id)->x == -800 && markOf(big).style.side == 720);
+    // Настоящая ширина букв: надпись у левого края остаётся на том же отступе
+    One fonts;
+    tools.wide = [&](const RichText &x, const CueStyle &y, int W, int H) { const auto f = letters::lay(x, y, W, H, fonts).frame; return f.right - f.left; };
+    Project l = project();
+    Cue one = *l.get<Cue>({1, 1});
+    one.text = "Длинная строка, которая в узком кадре перенесётся на вторую строчку";
+    CueStyle left; left.side = -330; left.size = 40;
+    one.style = toJson(left);
+    l.put(one);
+    const auto gap = [&](const Project &x) { const auto z = x.get<Cue>({1, 1}); return letters::lay({z->text, {}}, styleFrom(z->style), x.settings()->width, x.settings()->height, fonts).frame.left; };
+    CHECK(std::abs(gap(l) - gap(withFrame(l, 1080, 1920, tools))) < .5);
+}
+
 int main() {
-    files(); keeping(); corners(); moves(); mouse(); cover();
+    files(); framed(); keeping(); corners(); moves(); mouse(); cover();
     std::printf("Проверок: %d, не прошло: %d\n", total, failed);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

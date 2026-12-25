@@ -96,6 +96,8 @@ public:
     std::function<void()> onFrame, onOwn, onChat;              // обложка: «Текущий кадр», «Своя картинка», «Нарисовать в ChatGPT»
     std::function<void(const core::Id &, const QPoint &)> onMenu;
     std::function<double(const core::Id &media)> pictureShape;
+    std::function<void(const core::Project &, const letters::Demo &)> onDemo;  // сыграть появление выделенных картинок
+    std::function<void()> onDemoEnd;
     std::function<bool()> record;
     std::function<void()> onWhat;                              // выбрали другое: рамка на видео
 
@@ -104,6 +106,7 @@ public:
     WholeRow *markRow() const { return m_markRow; }
     WholeRow *coverRow() const { return m_coverRow; }
     MarkTab *mark() const { return m_mark; }
+    AnimPopup *anims() const { return m_anims; }
     SmallPictures &pictures() { return m_small; }
     Button *pictureButton() const { return m_picture; }
     Button *drawButton() const { return m_draw; }
@@ -113,6 +116,9 @@ private:
     void buildRight() override;
     void fillWhole();
     void picture(QBoxLayout *v);
+    using Restyle = std::function<void(core::CueStyle &)>;
+    void dress(core::Project &p, const Restyle &f) const;      // оформление выделенных незапертых картинок
+    void openAnims(ComboBox *box);
     void drawing(QBoxLayout *v);
     void cover(QBoxLayout *v);
     std::string signature() const;
@@ -133,6 +139,7 @@ private:
     QList<DecorRow *> m_rows;
     WholeRow *m_markRow, *m_coverRow;
     MarkTab *m_mark;
+    QPointer<AnimPopup> m_anims;
 };
 
 void paintStrokes(QPainter &p, const QRectF &r, const core::Strokes &s, double aspect);      // рисунок в маленьком кадре, целиком и по середине

@@ -22,6 +22,11 @@ public:
     // m — анимация в этот миг; moves — вид меняется каждый кадр: запас готовых надписей им не занимается
     // Сразу на экран, в его точках: ровно при любом масштабе. frame — где в окне весь кадр, бывает больше окна
     bool draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m = {}, bool moves = false);
+    // Картинка с оформлением. Контур — в долях картинки; key — чем этот контур отличается от других
+    struct Figure { std::string key; std::shared_ptr<const letters::Contours> shape; letters::Bounds seen{0, 0, 1, 1}; bool glass = false; };
+    // Обводка, тень, сияние, плашка и сама картинка: вместе прозрачные, вместе размытые, под одной шторкой.
+    // place — уже с движением; его видимость действует на всё
+    bool dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m);
     // Проигрывают или тянут мышью: у надписей на листе, что меняются каждый кадр, промежуточная картинка мельче
     void hurry(bool on) { m_hurry = on; }
     letters::Fonts &fonts() { return *m_fonts; }
@@ -72,6 +77,7 @@ private:
     Com<IDWriteFactory> m_write;
     std::list<Ready> m_ready;                      // готовые, свежие впереди
     bool m_hurry = false;
+    const Figure *m_figure = nullptr;              // рисуется картинка: вместо букв — её контур
     int m_made = 0;
     HRESULT m_error = S_OK;
 };

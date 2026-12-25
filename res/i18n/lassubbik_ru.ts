@@ -829,6 +829,12 @@
 <message id="step.picture.size"><source></source><translation>Размер картинки</translation></message>
 <message id="step.picture.turn"><source></source><translation>Поворот картинки</translation></message>
 <message id="step.picture.opacity"><source></source><translation>Видимость картинки</translation></message>
+<message id="step.picture.outline"><source></source><translation>Обводка картинки</translation></message>
+<message id="step.picture.shadow"><source></source><translation>Тень картинки</translation></message>
+<message id="step.picture.appear"><source></source><translation>Появление картинки</translation></message>
+<message id="step.picture.vanish"><source></source><translation>Исчезание картинки</translation></message>
+<message id="step.picture.around"><source></source><translation>Движение картинки</translation></message>
+<message id="appear.no.picture"><source></source><translation>Чтобы увидеть анимацию, поставьте курсор времени на картинку.</translation></message>
 <message id="step.picture.place"><source></source><translation>Место картинки</translation></message>
 <message id="draw.new"><source></source><translation>Новый рисунок</translation></message>
 <message id="draw.tip"><source></source><translation>Пишите прямо по видео, зажав левую кнопку мыши. С графическим планшетом толщина зависит от нажима пера.</translation></message>

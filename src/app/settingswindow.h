@@ -11,6 +11,7 @@ class SettingsWindow : public Dialog {
 public:
     enum Section { Frame, Help, Models, Disk, General, Sound, Keys, Translate, Prompts, Words };
     static constexpr int kSections = 10;
+    std::function<void(int w, int h)> onFrame;                 // новый размер кадра: пересчитывает главное окно
     SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter, const SettingsLinks &links);
     void refresh();
     ComboBox *sizeBox() const { return m_size; }
@@ -42,7 +43,7 @@ protected:
     void paintEvent(QPaintEvent *e) override;
 
 private:
-    void setFrame(int w, int h);
+    void setFrame(int w, int h);                               // через onFrame
     void arrange();
     Workspace &m_workspace;
     Label *m_file, *m_note;

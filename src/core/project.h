@@ -145,6 +145,7 @@ struct Clip : Object {
     double turn = 0, x = 0, y = 0, opacity = 1;
     double left = 0, right = 0, top = 0, bottom = 0;   // обрезка, доли сторон
     std::vector<Effect> effects;              // сверху вниз
+    Json look;                                // оформление картинки, см. picturelook.h; пусто — нет
     Id joinTo;                                // переход к клипу справа, см. join.h
     int joinType = 0;
     std::int64_t joinLength = 0;

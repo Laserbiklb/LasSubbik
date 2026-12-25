@@ -4,6 +4,7 @@
 #include "files.h"
 #include "mainwindow.h"
 #include "markplace.h"
+#include "picturelook.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -214,6 +215,43 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(title() == "Место картинки" && !(place() == p0));
     QTest::qWait(200);
     saveWhole(w, "Оформление-картинка");
+
+    // Обводка картинки — на видео: слева от неё цвет меняется; «Появление» играет на паузе
+    if (grips()) {
+        const auto edge = grips()->box;
+        Project q = now();
+        Clip c = *q.get<Clip>(pic);
+        CueStyle l = pictureStyle();
+        l.outline.on = true; l.outline.width = 40; l.outline.color = "#ff00ff"; l.in = int(Enter::Fade); l.inMs = 1500;
+        setLook(c, l);
+        q.put(c);
+        const auto dot = [&] { const QImage i = engineShot(*w.preview()); const QPointF z = QPointF(at((edge.x[0] + edge.x[3]) / 2, (edge.y[0] + edge.y[3]) / 2)) * w.preview()->devicePixelRatioF(); return i.pixelColor(int(z.x()) - 4, int(z.y())); };
+        const auto pink = [](const QColor &x) { return x.red() > 180 && x.green() < 90 && x.blue() > 180; };
+        CHECK(!pink(dot()));
+        const bool early = pl.place() - c.start < 2 * kFlicks;
+        if (early) pl.go(std::min(c.start + 2 * kFlicks, c.start + c.length - kFlicks / 5), false);
+        w.workspace().edit(q, "Обводка");
+        CHECK(until([&] { return pink(dot()); }));
+        saveWhole(w, "Оформление-обводка");
+        letters::Demo d{kIn, 0, 600, false, {pic}};
+        tab.onDemo(now(), d);
+        CHECK(!pink(dot()));                               // начало появления: ещё не видно
+        CHECK(until([&] { return pink(dot()); }, 8000));
+        fire("undo");
+        CHECK(until([&] { return !pink(dot()); }));
+        pl.go(kFlicks + kFlicks / 5, false);
+    }
+    // Размер кадра проекта: картинка той же величины, одним шагом отмены
+    {
+        const auto before = *now().get<Clip>(pic);
+        w.resizeFrame(1080, 1920);
+        CHECK(until([&] { return now().settings()->width == 1080; }) && title() == "Размер кадра проекта");
+        const auto c = now().get<Clip>(pic);
+        // 640×360, картинка 400×250: ширина во весь кадр была 576 из 360 → 1728 единиц
+        CHECK(std::abs(c->size - before.size * 1.6) < .001);
+        fire("undo");
+        CHECK(now().settings()->width == 640 && now().get<Clip>(pic)->size == before.size);
+    }
 
     // «Убрать фон»: у пёстрой картинки не выходит, у ровной — выходит, и её можно вернуть
     tab.onCut();

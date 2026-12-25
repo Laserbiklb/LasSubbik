@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "reframe.h"
 #include "cutout.h"
 #include "options.h"
 #include "app.h"
@@ -1348,6 +1349,7 @@ void MainWindow::openSettings(int section) {
     const SettingsLinks links{m_settings, m_commands, m_keys, [this] { m_notifier->show(tx("set.notify.sample"), tx("set.notify.sample.text"), false); },
                               [this](core::MessageKind k, const QString &t, const QString &x) { m_messages->show(k, t, x); }, [this](const QString &u) { openUrl(u); }};
     m_settingsWindow = new SettingsWindow(this, *m_workspace, *m_library, *m_tasks, QString::fromStdWString(m_engine.adapterName()), links);
+    m_settingsWindow->onFrame = [this](int w, int h) { resizeFrame(w, h); };
     m_settingsWindow->help()->onReport = [this] { openReport(); };
     m_settingsWindow->help()->onComputer = [this] { openComputer(); };
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
@@ -1649,7 +1651,9 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
         } else bad.push_back(&p);
         // Субтитры, брошенные с видео, встают тем же шагом
         const auto added = [this, good, at] {
-            core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at) : core::addFiles(m_workspace->project(), good, m_player->cursor());
+            core::Names names;
+            names.frame = [this](core::Project p, int w, int h) { return core::withFrame(std::move(p), w, h, frameTools()); };
+            core::Added a = at ? core::addFilesAt(m_workspace->project(), good, *at, names) : core::addFiles(m_workspace->project(), good, m_player->cursor(), names);
             if (optionOn(m_settings, "fitLoud")) a.project = core::withFitMark(a.project, m_workspace->project(), core::Id::make());
             return a;
         };

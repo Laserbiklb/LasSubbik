@@ -130,6 +130,43 @@ void MainWindow::makeCues() {
     m_pro->cues = c;
 }
 
+void MainWindow::knowShapes(std::function<void()> then) {
+    auto all = std::make_shared<std::map<std::string, double>>();
+    const core::Project &p = m_workspace->whole();
+    p.each<core::Clip>([&](const core::Clip &c) {
+        const auto m = p.get<core::Media>(c.media);
+        if (!m || core::isCompound(*m) || (m->type != int(core::MediaType::Video) && m->type != int(core::MediaType::Image))) return;
+        if (const auto i = m_shapes.find(m->path); i == m_shapes.end() || i->second <= 0) (*all)[m->path] = 0;
+    });
+    if (all->empty()) return then();
+    report::background(this, [all] {
+        for (auto &[path, shape] : *all) {
+            media::Reader r;
+            if (r.open(core::realPath(path)) == media::Fail::None && r.info().showHeight > 0) shape = double(r.info().showWidth) / r.info().showHeight;
+        }
+    }, [this, all, then] {
+        for (const auto &[path, shape] : *all) if (shape > 0) m_shapes[path] = shape;
+        then();
+    });
+}
+
+core::FrameTools MainWindow::frameTools() {
+    core::FrameTools t;
+    t.shape = [this](const core::Id &media) {
+        const auto m = m_workspace->whole().get<core::Media>(media);
+        const auto i = m ? m_shapes.find(m->path) : m_shapes.end();
+        return i == m_shapes.end() ? 0. : double(i->second);
+    };
+    t.wide = [fonts = letters::systemFonts()](const core::RichText &text, const core::CueStyle &s, int w, int h) { const auto f = letters::lay(text, s, w, h, *fonts).frame; return f.right - f.left; };
+    return t;
+}
+
+void MainWindow::resizeFrame(int w, int h) {
+    knowShapes([this, w, h, id = m_workspace->session().id()] {
+        if (m_workspace->session().id() == id) m_workspace->editWhole(core::withFrame(m_workspace->whole(), w, h, frameTools()), tx("step.size"));
+    });
+}
+
 double MainWindow::shapeOf(const core::Id &media) {
     const auto m = m_workspace->project().get<core::Media>(media);
     if (!m) return 0;

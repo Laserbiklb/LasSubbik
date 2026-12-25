@@ -1,4 +1,5 @@
 #include "animpopup.h"
+#include "picturelook.h"
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QScreen>
@@ -211,7 +212,7 @@ void AnimTile::paintEvent(QPaintEvent *) {
 
 // ---------------------------------------------------------------- окно
 
-AnimPopup::AnimPopup(QWidget *parent, const core::CueStyle &now) : Popup(parent), m_style(now) {
+AnimPopup::AnimPopup(QWidget *parent, const core::CueStyle &now, bool picture) : Popup(parent), m_style(now), m_picture(picture) {
     setAttribute(Qt::WA_DeleteOnClose);
     setMouseTracking(true);
     m_back = QColor(0x2a, 0x2a, 0x2a);
@@ -249,7 +250,7 @@ void AnimPopup::build() {
     qDeleteAll(m_tiles);
     m_tiles.clear();
     m_scroll = 0;
-    for (const int kind : core::animKinds(part())) {
+    for (const int kind : m_picture ? core::pictureAnims(part()) : core::animKinds(part())) {
         auto *t = new AnimTile(part(), kind, m_clip);
         t->installEventFilter(this);
         connect(t, &QAbstractButton::clicked, this, [this, kind] { core::animOf(m_style, part()) = kind; show_(); if (onPick) onPick(part(), kind); });

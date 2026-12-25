@@ -321,9 +321,14 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
                 std::int64_t num, den;
                 standardFps(f.fpsNum, f.fpsDen, num, den);
                 p = withFps(std::move(p), num, den);
-                ProjectSettings s = *p.settings();
-                if (f.width > 0 && f.height > 0) { s.width = (f.width + 1) / 2 * 2; s.height = (f.height + 1) / 2 * 2; }
-                p.put(s);
+                if (f.width > 0 && f.height > 0) {
+                    const int w = (f.width + 1) / 2 * 2, h = (f.height + 1) / 2 * 2;
+                    if (names.frame) p = names.frame(std::move(p), w, h);
+                    ProjectSettings s = *p.settings();
+                    s.width = w;
+                    s.height = h;
+                    p.put(s);
+                }
                 break;
             }
     const Grid grid(p);

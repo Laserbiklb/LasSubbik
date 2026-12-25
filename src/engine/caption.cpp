@@ -1,4 +1,5 @@
 #include "caption.h"
+#include "picturelook.h"
 #include "caption_whole.h"
 #include "caption_blurred.h"
 #include "caption_hazed.h"
@@ -78,6 +79,19 @@ void put(float (&to)[4], const Rgba &c, double k = 1) { const double a = c.a * k
 template <class T> void put(float (&x)[4], float (&y)[4], const T &t) { x[0] = float(t.a); x[1] = float(t.c); x[2] = float(t.x); x[3] = 0; y[0] = float(t.b); y[1] = float(t.d); y[2] = float(t.y); y[3] = 0; }
 letters::Bounds grown(letters::Bounds b, double x, double y) { return {b.left - x, b.top - y, b.right + x, b.bottom + y}; }
 letters::Bounds both(const letters::Bounds &a, const letters::Bounds &b) { return a.empty() ? b : b.empty() ? a : letters::Bounds{std::min(a.left, b.left), std::min(a.top, b.top), std::max(a.right, b.right), std::max(a.bottom, b.bottom)}; }
+// Шторка: какая часть открыта
+letters::Bounds opened(const letters::Bounds &whole, const core::Motion &m) {
+    const double v = std::max(0., m.open);
+    const double wide = whole.right - whole.left, high = whole.bottom - whole.top, far_ = 4 * high + wide;
+    letters::Bounds b{whole.left - far_, whole.top - far_, whole.right + far_, whole.bottom + far_};
+    using M = core::Enter;
+    if (m.from == M::WipeLeft) b.left = whole.right - wide * v;
+    else if (m.from == M::WipeUp) b.top = whole.bottom - high * v;
+    else if (m.from == M::WipeDown) b.bottom = whole.top + high * v;
+    else if (m.from == M::WipeMiddle) { b.left = whole.left + wide * (1 - v) / 2; b.right = whole.right - wide * (1 - v) / 2; }
+    else b.right = whole.left + wide * v;
+    return b;
+}
 template <class T> letters::Bounds moved(const letters::Bounds &b, const T &t) {
     letters::Bounds r{1e300, 1e300, -1e300, -1e300};
     for (int i = 0; i < 4; ++i) { const auto p = t(i & 1 ? b.right : b.left, i & 2 ? b.bottom : b.top); r = {std::min(r.left, p.x), std::min(r.top, p.y), std::max(r.right, p.x), std::max(r.bottom, p.y)}; }
@@ -588,6 +602,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     const double fine = .04 / std::max({1., sx, sy});
     const auto colorFor = [&](const letters::Letter &x) -> const std::string & { const auto *one = spell.of(x.at); return one && !one->tint.empty() ? one->tint : l.pieces[std::size_t(x.piece)].look.color; };
     const auto group = [&](const std::string &c) { if (std::none_of(groups.begin(), groups.end(), [&](const Group &g) { return g.color == c; })) groups.push_back({c}); };
+    if (m_figure) groups.push_back({});
     for (const auto &p : l.pieces) group(p.look.color);
     for (const letters::Letter &x : l.letters) group(colorFor(x));
     std::stable_sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.color.empty() > b.color.empty(); });    // слова своего цвета — поверх
@@ -608,6 +623,11 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
             for (std::size_t i = first; i < all.size(); ++i) area += double(all[i].a[0]) * all[i].b[1] - double(all[i].b[0]) * all[i].a[1];
             if (area < 0) for (std::size_t i = first; i < all.size(); ++i) for (int j = 0; j < 2; ++j) std::swap(all[i].a[j], all[i].b[j]);
         };
+        if (m_figure && m_figure->shape) {
+            letters::Contours c = *m_figure->shape;
+            for (letters::Point &q : c.points) q = {l.frame.left + q.x * (l.frame.right - l.frame.left), l.frame.top + q.y * (l.frame.bottom - l.frame.top)};
+            add(c);
+        }
         for (const letters::Letter &x : l.letters) if (colorFor(x) == g.color) {
             const Moved::One *one = spell.of(x.at);
             letters::Contours c;
@@ -666,7 +686,8 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
 
     // Плашка и маркеры на изгибе — тоже контуры
     const double pad = s.boxPad * u;
-    const letters::Bounds back = grown(l.frame, pad, pad * .45);
+    const letters::Bounds cut = m_figure ? m_figure->seen : letters::Bounds{0, 0, 1, 1};            // плашка — по видимой части картинки
+    const letters::Bounds back = grown({l.frame.left + cut.left * flatFrame.wide(), l.frame.top + cut.top * flatFrame.high(), l.frame.left + cut.right * flatFrame.wide(), l.frame.top + cut.bottom * flatFrame.high()}, pad, pad * .45);
     struct Card { UINT first, count; Rgba color; double alpha; };
     std::vector<Card> cards;
     letters::Bounds under_;                        // сколько они займут
@@ -831,7 +852,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
             return thin;
         };
         Look inkLook = look;
-        const double thin = paint(inkLook, s.gradient, s.color, rest);
+        const double inked = paint(inkLook, s.gradient, s.color, rest), thin = m_figure ? (m_figure->glass ? 0 : 1) : inked;
         // ---- бока, вторая обводка, первая. Под полупрозрачными буквами их не видно
         if (deep) {
             Look q = wide;
@@ -896,7 +917,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         }
         for (const Group &g : groups) {
             const Plate *from = &m_cover;
-            if (!g.count) continue;
+            if (!g.count || m_figure) continue;                // сама картинка ложится сверху
             if (groups.size() > 1) {
                 const letters::Bounds z = moved({g.ink.left * k, g.ink.top * k, g.ink.right * k, g.ink.bottom * k}, t);
                 m_part = D3D11_RECT{std::max(0L, LONG(std::floor(z.left)) - x0 - 2), std::max(0L, LONG(std::floor(z.top)) - y0 - 2), LONG(std::clamp(std::ceil(z.right) - x0 + 2, 0., 16384.)), LONG(std::clamp(std::ceil(z.bottom) - y0 + 2, 0., 16384.))};
@@ -959,16 +980,9 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     Look curtain = look;
     const bool half = m.open < 1;
     if (half) {                                    // шторка: видна только открытая полоса, она лежит и крутится вместе с надписью
-        const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift : 0)) * u, v = std::max(0., m.open);
+        const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift : 0)) * u;
         const letters::Bounds whole = grown(spread, more, more);
-        const double wide = whole.right - whole.left, high = whole.bottom - whole.top, far_ = 4 * high + wide;
-        letters::Bounds b{whole.left - far_, whole.top - far_, whole.right + far_, whole.bottom + far_};
-        using M = core::Enter;
-        if (m.from == M::WipeLeft) b.left = whole.right - wide * v;
-        else if (m.from == M::WipeUp) b.top = whole.bottom - high * v;
-        else if (m.from == M::WipeDown) b.bottom = whole.top + high * v;
-        else if (m.from == M::WipeMiddle) { b.left = whole.left + wide * (1 - v) / 2; b.right = whole.right - wide * (1 - v) / 2; }
-        else b.right = whole.left + wide * v;
+        const letters::Bounds b = opened(whole, m);
         curtain.mode = 4;
         curtain.shape[0] = float(b.left * shown); curtain.shape[1] = float(b.top * shown); curtain.shape[2] = float(b.right * shown); curtain.shape[3] = float(b.bottom * shown);
         curtain.color[0][0] = curtain.color[0][1] = curtain.color[0][2] = curtain.color[0][3] = 1;
@@ -1077,6 +1091,108 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
     ID3D11RenderTargetView *off = nullptr;
     m_context->OMSetRenderTargets(1, &off, nullptr);
     return true;
+}
+
+bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m) {
+    const double part = std::clamp(place.opacity, 0., 1.) * std::clamp(m.alpha, 0., 1.);
+    if (!canvas || !picture || part <= 0 || place.size <= 0) return true;
+    const bool half = m.open < 1, under = f.shape && !f.shape->empty() && core::dressed(s);
+    Place at = place;
+    if (!under && !half && m.blur <= 0) { at.opacity = part; composer.add(canvas, picture, at); return true; }
+    at.opacity = 1;
+    Composer::Image all = composer.canvas(canvas.width, canvas.height, true);
+    if (!all) return false;
+    // Место картинки — как у Composer::add
+    const double fit = std::min(double(canvas.width) / picture.showWidth, double(canvas.height) / picture.showHeight), u = std::min(canvas.width, canvas.height) / 1080.;
+    double w = picture.showWidth * fit, h = picture.showHeight * fit;
+    if (canvas.width - w < 2) w = canvas.width;
+    if (canvas.height - h < 2) h = canvas.height;
+    w *= at.size;
+    h *= at.size;
+    const double cx = canvas.width / 2. + at.x * u, cy = canvas.height / 2. + at.y * u;
+    letters::Laid l;
+    l.frame = {cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
+    l.scale = u;
+    if (under) {
+        core::CueStyle own = s;
+        own.turn = at.turn;
+        own.high = own.wide = 100;
+        own.opacity = 100;
+        own.blend = own.bend = 0;
+        own.corners = own.mesh = core::Json();
+        own.wear = 0;
+        own.innerGlow = own.innerShadow = own.bevel = false;
+        core::Motion glow;
+        glow.glow = m.glow;
+        std::string key = "картинка " + f.key;
+        for (const double v : {double(canvas.width), double(canvas.height), l.frame.left, l.frame.top, l.frame.right, l.frame.bottom, m.glow}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
+        core::toJson(own).dump(key);
+        auto r = std::find_if(m_ready.begin(), m_ready.end(), [&](const Ready &x) { return x.key == key; });
+        if (r == m_ready.end()) {
+            const bool moves = core::animated(s);
+            Ready n;
+            auto old = m_ready.end();
+            if (moves && std::count_if(m_ready.begin(), m_ready.end(), [](const Ready &x) { return x.moves; }) >= kLoose) for (auto i = m_ready.begin(); i != m_ready.end(); ++i) if (i->moves) old = i;
+            if (old == m_ready.end() && m_ready.size() >= kKeep) old = std::prev(m_ready.end());
+            if (old != m_ready.end()) { n = std::move(*old); m_ready.erase(old); }
+            n.moves = moves;
+            ++m_made;
+            const D3D11_RECT whole{0, 0, canvas.width, canvas.height};
+            m_figure = &f;
+            const bool good = make(n, {}, l, own, glow, whole, whole, 1);
+            m_figure = nullptr;
+            if (!good) return false;
+            n.key = std::move(key);
+            m_ready.push_front(std::move(n));
+        } else m_ready.splice(m_ready.begin(), m_ready, r);
+        if (const Ready &now = m_ready.front(); now.layer.texture) {
+            const D3D11_RECT to{std::max(0L, LONG(now.x)), std::max(0L, LONG(now.y)), std::min(LONG(canvas.width), LONG(now.x + now.layer.w)), std::min(LONG(canvas.height), LONG(now.y + now.layer.h))};
+            if (to.left < to.right && to.top < to.bottom) {
+                Look q{};
+                q.area[0] = float(now.x);
+                q.area[1] = float(now.y);
+                q.power = 1;
+                Plate p;
+                p.target = all.target;
+                const D3D11_VIEWPORT v{float(to.left), float(to.top), float(to.right - to.left), float(to.bottom - to.top), 0, 1};
+                begin(p, m_allV.Get(), m_stamp.Get(), m_over.Get(), q, &v);
+                m_context->PSSetShaderResources(3, 1, now.layer.view.GetAddressOf());
+                m_context->Draw(4, 0);
+                ID3D11ShaderResourceView *none = nullptr;
+                m_context->PSSetShaderResources(3, 1, &none);
+            }
+        }
+    }
+    ID3D11RenderTargetView *off = nullptr;
+    m_context->OMSetRenderTargets(1, &off, nullptr);
+    composer.add(all, picture, at);
+    if (half) {                                            // лежит и крутится вместе с картинкой
+        const double line = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0)) * u;
+        const letters::Bounds b = opened(grown(l.frame, line, line), m);
+        const double a = at.turn * kPi / 180, co = std::cos(a), si = std::sin(a);
+        const Turn t{co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy};
+        Look q{};
+        put(q.toX, q.toY, t);
+        put(q.inX, q.inY, t.back());
+        q.area[2] = float(canvas.width);
+        q.area[3] = float(canvas.height);
+        q.less = q.lean[0] = q.lean[1] = q.scale = q.half = 1;
+        q.mode = 4;
+        q.shape[0] = float(b.left); q.shape[1] = float(b.top); q.shape[2] = float(b.right); q.shape[3] = float(b.bottom);
+        q.color[0][0] = q.color[0][1] = q.color[0][2] = q.color[0][3] = 1;
+        Plate p;
+        p.target = all.target;
+        p.w = canvas.width;
+        p.h = canvas.height;
+        fill(p, m_paint.Get(), m_keep.Get(), q, {});
+        m_context->OMSetRenderTargets(1, &off, nullptr);
+    }
+    if (m.blur > 0) all = composer.blur(all, m.blur);
+    if (!all) return false;
+    Place whole;
+    whole.opacity = part;
+    composer.add(canvas, all, whole);
+    return SUCCEEDED(m_error);
 }
 
 }  // namespace engine

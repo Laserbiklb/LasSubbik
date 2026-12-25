@@ -2,6 +2,7 @@
 #include "captiondrag.h"
 #include "coverwindow.h"
 #include "decortab.h"
+#include "picturelook.h"
 #include "mainwindow.h"
 #include "markplace.h"
 #include "penbar.h"
@@ -40,6 +41,14 @@ void MainWindow::makeDecor() {
     m_decor->onPicture = [this] { importFiles(pickPictures()); };
     m_decor->onPencil = [this] { m_commands.trigger(QStringLiteral("pencil")); };
     m_decor->onAll = [this] { openAllSettings(); };
+    m_decor->onDemo = [this](const core::Project &p, letters::Demo d) {
+        if (m_player->playing()) return;
+        double length = 0;
+        for (const core::Id &id : d.clips) if (const auto c = p.get<core::Clip>(id); c && m_player->place() >= c->start && m_player->place() < c->start + c->length) length = std::max(length, core::demoLength(*c, core::lookOf(*c), d.parts, d.still));
+        if (length <= 0) return m_hint->flash(tx("appear.no.picture"));
+        m_player->playDemo(d, length);
+    };
+    m_decor->onDemoEnd = m_look->onDemoEnd;
     m_decor->onReplace = [this](const core::Id &id) { replaceClip(id); };
     m_decor->onCut = [this] { cutBack(); };
     m_decor->cutting = [this] { return m_cutting; };

@@ -10,7 +10,7 @@ QString animName(core::AnimPart part, int kind);
 
 class AnimPopup : public Popup {
 public:
-    AnimPopup(QWidget *parent, const core::CueStyle &now);
+    AnimPopup(QWidget *parent, const core::CueStyle &now, bool picture = false);     // picture — без тех, что по буквам
     void openAt(QWidget *box);                                 // слева от панели, в которой этот список
     void setStyle(const core::CueStyle &s);                    // вид после правки
     std::function<void(core::AnimPart, int kind)> onPick;
@@ -41,6 +41,7 @@ private:
     QRectF bar() const;                                        // ползунок прокрутки
     core::AnimPart part() const { return core::AnimPart(m_parts->current()); }
     core::CueStyle m_style;
+    const bool m_picture;
     QPoint m_box;                                              // левый верхний угол списка на экране
     int m_scroll = 0, m_grab = -1;
     Segmented *m_parts;

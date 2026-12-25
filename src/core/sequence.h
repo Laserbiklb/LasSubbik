@@ -83,7 +83,9 @@ struct NewFile {
     Sheet sheet;
     bool frames = false;                           // папка кадров: своей частоты нет, встаёт кадр в кадр проекта
 };
-struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски", drawings = "Рисунки"; const std::string &of(TrackType t) const; };
+struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски", drawings = "Рисунки"; const std::string &of(TrackType t) const;
+    std::function<Project(Project, int width, int height)> frame;      // первое видео меняет размер кадра: что уже стоит, встаёт на место, см. reframe.h
+};
 // Новая дорожка: наверх своей группы, звуковая — вниз
 Id addTrack(Project &p, TrackType type, const std::string &name, bool main = false);
 struct Added {
