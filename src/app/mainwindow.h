@@ -25,6 +25,7 @@
 #include "subsin.h"
 #include "personwindow.h"
 #include "looktab.h"
+#include "captiondrag.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -32,6 +33,7 @@
 #include "updates.h"
 #include "voiceover.h"
 #include "workspace.h"
+#include <QBasicTimer>
 #include <QElapsedTimer>
 #include <array>
 
@@ -163,6 +165,10 @@ public:
     Question *subsQuestion() const { return m_subsQuestion; }
     SubsInWindow *subsInWindow() const { return m_subsIn; }
     LookTab *look() const { return m_look; }
+    KeyFilter &keyFilter() { return m_keys; }
+    CueEditor *videoText() const;             // открытая правка на видео
+    void editOnVideo(const core::Id &id);
+    QList<MenuItem> captionMenu(const core::Id &id);
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
     DropCover *dropCover() const { return m_drop; }
     TimelinePanel *timeline() const { return m_timeline; }
@@ -202,6 +208,7 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
     bool event(QEvent *e) override;
+    void timerEvent(QTimerEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
     QSize minimumPoints() const override { return {core::kMinWidth, core::kMinHeight}; }
 
@@ -277,6 +284,33 @@ private:
     std::map<std::string, double> m_shapes;   // ширина на высоту картинки файла; 0 — ещё читается
     struct FramePress { QPointF px; core::GripHit hit; bool click = false; std::unique_ptr<core::PlaceDrag> drag; };   // click — нажали внутри уже выбранного
     std::optional<FramePress> m_press;
+    // Надпись на видео, captionwork.cpp
+    struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; };
+    std::optional<CaptionPress> m_caption;
+    core::Id m_captionOver;                   // над какой надписью мышь
+    std::optional<core::CueStyle> m_lookCopied;
+    class VideoText *m_videoText = nullptr;
+    QMetaObject::Connection m_textFocus;
+    QBasicTimer m_textPlace;
+    int m_nudge = 0;
+    std::optional<letters::Shown> captionShown(const core::Project &p, const core::Id &id);
+    core::FrameBox captionBox(const core::Project &p, const letters::Shown &s) const;
+    std::pair<core::Id, letters::CaptionHit> captionAt(const QPointF &px);
+    void captionGrips(const core::Project &p, engine::PreviewScene::Grips &g);
+    bool pressCaption(const QPointF &px, Qt::KeyboardModifiers k);
+    void pullCaption(const QPointF &px, Qt::KeyboardModifiers k);
+    void dropCaption();
+    bool cancelCaption();
+    std::optional<QCursor> overCaption(const QPointF &px);
+    bool twiceCaption(const QPointF &px);
+    bool menuCaption(const QPointF &px, const QPoint &global);
+    bool nudgeCaption(int dx, int dy, bool repeat);
+    static QCursor turnCursor();
+    void placeText();
+    void finishText(bool write);
+    void copyLook(const core::Id &id);
+    void pasteLook();
+    void copyAbove();
     void makePro();
     void showPro();
     double shapeOf(const core::Id &media);

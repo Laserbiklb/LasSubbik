@@ -42,7 +42,7 @@ struct PreviewScene {
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
     // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
-    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; };
+    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; };      // handles — есть сама рамка; more — рамки без ручек
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота
 };

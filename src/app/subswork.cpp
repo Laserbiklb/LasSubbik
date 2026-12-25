@@ -167,6 +167,8 @@ void MainWindow::showSubs() {
     }
     m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
     if (m_look) m_look->show(p, m_timeline->picked(), m_timeline->taken());
+    if (videoText() && !p.get<core::Cue>(videoText()->id())) finishText(false);      // реплику удалили
+    if (m_look) showGrips(p);
 }
 
 void MainWindow::makeLook() {
@@ -199,8 +201,8 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     l << MenuItem::separator();
     if (foreign) item("cue.original.copy", [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
     item("cue.original.show", [this] { m_settings.set(QStringLiteral("showOriginal"), !optionOn(m_settings, "showOriginal")); }, true, optionOn(m_settings, "showOriginal"));
-    item("cue.look.copy", {}, false);
-    item("cue.look.paste", {}, false);
+    item("cue.look.copy", [this, id] { copyLook(id); });
+    item("cue.look.paste", open && m_lookCopied ? std::function<void()>([this] { pasteLook(); }) : nullptr);
     l << MenuItem::separator();
     item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
     item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);

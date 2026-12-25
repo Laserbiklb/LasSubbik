@@ -96,6 +96,7 @@ bool KeyFilter::handle(const core::Key &k, bool repeat, Reach reach) {
     else if (qobject_cast<QLineEdit *>(f) || qobject_cast<QTextEdit *>(f)) where = core::Focus::Text;
     else if (qobject_cast<QAbstractButton *>(f) || qobject_cast<QAbstractSlider *>(f)) where = core::Focus::Control;
     if (core::keyBelongsToField(k, where)) return false;
+    if (!few && first && first(k, repeat)) return true;
     if (k.vk == VK_ESCAPE && plain && !few && onEscape && onEscape()) return true;
     const Command *c = m_commands.byKey(k);
     if (!c) return false;

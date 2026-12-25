@@ -4,6 +4,7 @@
 #include "recordplace.h"
 #include "colorpopup.h"
 #include "looktab.h"
+#include "captiondrag.h"
 #include "richtext.h"
 #include "mainwindow.h"
 #include "psd_build.h"
@@ -3165,6 +3166,122 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::qWait(30);
         while (doc.state().pos > step0) w.commands().trigger("undo");
         CHECK(styleAt(one) == core::CueStyle() && engine.error().empty());
+    }
+    w.timeline()->setPicked({});
+    // Надпись мышью прямо на видео
+    {
+        const auto step0 = doc.state().pos;
+        const core::Id one = list.idAt(0), two = list.idAt(1);
+        Player &pl = w.player();
+        const auto look = [&](const core::Id &id) { return core::styleOf(now(), *now().get<core::Cue>(id)); };
+        const auto level = [&](const core::Id &id) { return core::levelOf(now(), *now().get<core::Cue>(id)); };
+        const double ratio = w.preview()->devicePixelRatioF();
+        const auto toView = [&](double x, double y) { const core::Rect f = pl.frameRect(); const auto s = now().settings(); return QPoint(qRound((f.x + x * f.w / s->width) / ratio), qRound((f.y + y * f.h / s->height) / ratio)); };
+        const auto box = [&](const core::Id &id) { for (const auto &x : letters::shownAt(now(), letters::cuesAt(now(), pl.place()), *letters::systemFonts())) if (x.cue->id == id) return letters::captionBox(x, now().settings()->width, now().settings()->height, *letters::systemFonts()); return core::FrameBox{}; };
+        const auto middle = [&](const core::Id &id) { const auto b = box(id); return toView(b.cx, b.cy); };
+        const auto grips = [&] { return std::get<engine::PreviewScene>(w.preview()->scene()).grips; };
+        const auto send = [&](QEvent::Type t, QPoint at, Qt::MouseButton b, Qt::KeyboardModifiers k = {}) { QMouseEvent e(t, QPointF(at), w.preview()->mapToGlobal(QPointF(at)), t == QEvent::MouseMove ? Qt::NoButton : b, t == QEvent::MouseButtonRelease ? Qt::NoButton : b, k); QApplication::sendEvent(w.preview(), &e); };
+        const auto drag = [&](QPoint a, QPoint b, Qt::KeyboardModifiers k = {}) { send(QEvent::MouseButtonPress, a, Qt::LeftButton, k); send(QEvent::MouseMove, (a + b) / 2, Qt::LeftButton, k); send(QEvent::MouseMove, b, Qt::LeftButton, k); send(QEvent::MouseButtonRelease, b, Qt::LeftButton, k); QTest::qWait(20); };
+        pl.go(4 * core::kFlicks + core::kFlicks * 3 / 5, false);                      // видна одна
+        QTest::qWait(60);
+        // Рамка — только пока мышь над надписью
+        CHECK(!grips());
+        slide(w.preview(), middle(one));
+        CHECK(grips() && grips()->handles && w.preview()->cursor().shape() == Qt::SizeAllCursor);
+        saveWhole(w, "надпись_рамка");
+        slide(w.preview(), QPoint(20, 20));
+        CHECK(!grips());
+        // Тянуть можно сразу, без щелчка; один шаг; меняется общий вид
+        QPoint at = middle(one);
+        drag(at, at + QPoint(90, -120));
+        CHECK(doc.state().pos == step0 + 1 && title() == "Перенос надписи" && w.timeline()->picked() == core::Picked{one} && level(one) == core::Level::All && (middle(one) - at - QPoint(90, -120)).manhattanLength() <= 3);
+        // Щелчок без сдвига шага не делает; Esc возвращает
+        at = middle(one);
+        send(QEvent::MouseButtonPress, at, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, at, Qt::LeftButton);
+        CHECK(doc.state().pos == step0 + 1);
+        send(QEvent::MouseButtonPress, at, Qt::LeftButton);
+        send(QEvent::MouseMove, at + QPoint(50, 50), Qt::LeftButton);
+        CHECK(w.cancelMouse() && doc.state().pos == step0 + 1);
+        send(QEvent::MouseButtonRelease, at + QPoint(50, 50), Qt::LeftButton);
+        CHECK(doc.state().pos == step0 + 1 && (middle(one) - at).manhattanLength() <= 1);
+        // Угол — размер, круглая ручка — поворот
+        auto b = box(one);
+        drag(toView(b.x[2], b.y[2]) + QPoint(5, 5), toView(b.cx + 1.6 * (b.x[2] - b.cx), b.cy + 1.6 * (b.y[2] - b.cy)) + QPoint(5, 5));
+        CHECK(title() == "Размер надписи" && look(one).size > 75 && look(one).size < 100);
+        QTest::qWait(20);
+        b = box(one);
+        const QPoint top = toView((b.x[0] + b.x[1]) / 2, b.y[0]) - QPoint(0, 27);
+        slide(w.preview(), top);
+        drag(top, top + QPoint(60, 25));
+        CHECK(title() == "Поворот надписи" && look(one).turn > 20 && look(one).turn < 85);
+        slide(w.preview(), middle(one));
+        saveWhole(w, "надпись_повёрнута");
+        w.commands().trigger("undo");
+        // Бок — своя ширина, двойной щелчок по нему возвращает
+        b = box(one);
+        const QPoint right = toView(b.x[1], b.cy) + QPoint(5, 0);
+        drag(right, right - QPoint(120, 0));
+        CHECK(title() == "Рамка надписи" && look(one).frameWide > 0);
+        b = box(one);
+        send(QEvent::MouseButtonDblClick, toView(b.x[1], b.cy) + QPoint(5, 0), Qt::LeftButton);
+        CHECK(look(one).frameWide == 0 && !w.videoText());
+        // Alt + стрелки
+        const double was = look(one).side;
+        CHECK(w.commands().refuse("нет такой") == false);
+        { core::Key k; k.vk = VK_RIGHT; k.alt = true; CHECK(w.keyFilter().handle(k, false) && std::abs(look(one).side - was - 1) < 1e-6 && title() == "Перенос надписи"); const auto n = doc.state().pos; w.keyFilter().handle(k, true); w.keyFilter().handle(k, true); CHECK(doc.state().pos == n && std::abs(look(one).side - was - 3) < 1e-6); k.shift = true; w.keyFilter().handle(k, false); CHECK(doc.state().pos == n + 1 && std::abs(look(one).side - was - 13) < 1e-6); }
+        // Правка текста на месте: двойной щелчок
+        send(QEvent::MouseButtonDblClick, middle(one), Qt::LeftButton);
+        QTest::qWait(80);
+        CueEditor *e = w.videoText();
+        CHECK(e && e->field()->textCursor().selectedText() == "Первая реплика" && w.hintBar()->shown().startsWith("Enter — готово, Shift") && !e->start()->isVisible());
+        if (!e) return;
+        save(*e->window(), "надпись_поле");
+        CHECK(QRect(w.preview()->mapToGlobal(QPoint(0, 0)), w.preview()->size()).contains(e->window()->geometry()));
+        e->field()->insertPlainText("Новый текст");
+        QTest::keyClick(e->field(), Qt::Key_Return);
+        QTest::qWait(30);
+        CHECK(!w.videoText() && list.textAt(0) == "Новый текст" && title() == "Текст реплики");
+        w.editOnVideo(one);
+        w.videoText()->field()->insertPlainText("не то");
+        QTest::keyClick(w.videoText()->field(), Qt::Key_Escape);
+        CHECK(!w.videoText() && list.textAt(0) == "Новый текст");
+        // Меню: копия над оригиналом, оформление
+        { core::Project q = now(); core::restyle(q, core::Level::Cue, {one}, [](core::CueStyle &x) { x.size = 90; x.color = "#ffd54a"; }); w.workspace().edit(q, "Свой вид"); }
+        const auto entry = [&](const QString &text) { for (const MenuItem &m : w.captionMenu(one)) if (m.text == text) return m; return MenuItem(); };
+        CHECK(w.captionMenu(one).size() >= 11 && !entry("Вставить оформление").enabled);
+        entry("Скопировать оформление").run();
+        w.timeline()->setPicked({two});
+        QTest::qWait(20);
+        entry("Вставить оформление").run();
+        CHECK(level(two) == core::Level::Cue && look(two).size == look(one).size && title() == "Вставить оформление");
+        w.commands().trigger("undo");
+        w.commands().trigger("undo");
+        w.timeline()->setPicked({one});
+        entry("Дублировать").run();
+        CHECK(list.count() == 3 && toasts(w).contains("Копия создана на отдельной дорожке над оригиналом."));
+        w.commands().trigger("undo");
+        // Две вместе: взятая получает свой вид и едет одна
+        pl.go(5 * core::kFlicks + core::kFlicks / 5, false);
+        w.timeline()->setPicked({});
+        QTest::qWait(60);
+        const auto low = middle(one);
+        at = middle(two);
+        slide(w.preview(), QPoint(20, 20));
+        slide(w.preview(), at);
+        drag(at, at + QPoint(-80, -60));
+        CHECK(level(two) == core::Level::Cue && level(one) == core::Level::All && toasts(w).contains("Тексты стояли друг на друге.") && (middle(one) - low).manhattanLength() <= 1);
+        // Обе выбраны: у второй рамка без ручек
+        w.timeline()->setPicked({one, two});
+        slide(w.preview(), middle(one));
+        CHECK(grips() && grips()->handles && grips()->more.size() == 1);
+        saveWhole(w, "надписи_две");
+        // Щелчок мимо снимает выделение
+        send(QEvent::MouseButtonPress, QPoint(30, 200), Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, QPoint(30, 200), Qt::LeftButton);
+        CHECK(w.timeline()->picked().empty());
+        while (doc.state().pos > step0) w.commands().trigger("undo");
+        CHECK(look(one) == core::CueStyle() && engine.error().empty());
     }
     w.timeline()->setPicked({});
     // Меню «Автосубтитры ▾»

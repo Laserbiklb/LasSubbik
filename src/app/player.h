@@ -65,7 +65,10 @@ public:
     void setGrips(const std::optional<engine::PreviewScene::Grips> &g);     // рамка выбранного видео
     // Мышь по кадру, точки экрана: вкладка «Профи» двигает ею видео. press: ложь — не её дело
     struct FrameMouse {
-        std::function<bool(const QPointF &)> press;
+        std::function<bool(const QPointF &, Qt::KeyboardModifiers)> press;
+        std::function<bool(const QPointF &)> twice;                                 // двойной щелчок; ложь — обычное нажатие
+        std::function<bool(const QPointF &, const QPoint &global)> menu;            // правая кнопка
+        std::function<void()> leave;
         std::function<void(const QPointF &, Qt::KeyboardModifiers)> pull;
         std::function<void(const QPointF &)> drop;
         std::function<std::optional<QCursor>(const QPointF &)> over;

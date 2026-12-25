@@ -24,7 +24,7 @@ const std::vector<Section> &sections() {
     return all;
 }
 constexpr Row kMouse[] = {{"mouse.f2", "mouse.f2.what"}, {"mouse.esc", "mouse.esc.what"}, {"mouse.range", "mouse.range.what"}, {"mouse.zoom", "mouse.zoom.what"}, {"mouse.scroll", "mouse.scroll.what"},
-                          {"mouse.height", "mouse.height.what"}, {"mouse.copy", "mouse.copy.what"}, {"mouse.move", "mouse.move.what"}, {"mouse.erase", "mouse.erase.what"}, {"mouse.line", "mouse.line.what"}};
+                          {"mouse.height", "mouse.height.what"}, {"mouse.copy", "mouse.copy.what"}, {"mouse.move", "mouse.move.what"}, {"mouse.erase", "mouse.erase.what"}, {"mouse.line", "mouse.line.what"}, {"mouse.nudge", "mouse.nudge.what"}};
 
 class FindField : public TextField {
 public:

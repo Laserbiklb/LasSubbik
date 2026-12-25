@@ -38,7 +38,7 @@ private:
 
 class CueEditor : public QWidget {
 public:
-    CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent);
+    CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent, bool video = false);     // video — на видео: без времени и персонажа
     core::Id id() const { return m_id; }
     void beginTime() { m_time[0]->setFocus(); m_time[0]->selectAll(); }
     void begin();                                              // фокус в поле, всё выделено
@@ -79,7 +79,7 @@ private:
     QString shown(std::int64_t t) const;
     const core::Id m_id;
     const core::Grid m_grid;
-    const bool m_frames;
+    const bool m_frames, m_video;
     QString m_original;
     std::int64_t m_start, m_end;
     CueField *m_field;

@@ -1,6 +1,7 @@
 #pragma once
 // Субтитры из файлов в проекте: на какие дорожки встают, что убирает «Заменить», что идёт в сохранённый файл.
 #include "cuefile.h"
+#include <set>
 
 namespace core {
 
@@ -14,6 +15,8 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
 std::vector<SavedCue> cuesToSave(const Project &p);
 // «+ Реплика»: две секунды от этого места на первой свободной дорожке снизу; занято — на новой
 Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names = {});
+// Копия на то же время на новой дорожке прямо над своей; запертые не трогаются. Номера копий
+std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names = {});
 // Новые начало и конец числом. Оба сдвинуты одинаково — реплика переезжает целиком; иначе край встаёт не дальше соседа
 enum class Retimed { Same, Done, NoRoom, Short };          // NoRoom — мешает соседняя; Short — конец не позже начала
 Retimed retime(Project &p, const Id &cue, std::int64_t start, std::int64_t end);

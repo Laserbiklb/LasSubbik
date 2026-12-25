@@ -210,6 +210,17 @@ static void inside() {
     CHECK(readTrack({}, RawKind::Ass).state == CueFile::Empty && readTrack({{0, 1, "\0\0"}}, RawKind::Srt).state == CueFile::Empty);
 }
 
+static void copying() {
+    Project p;
+    const Id a = addCue(p, 0, "низ"), b = addCue(p, 0, "верх"), c = addCue(p, 0, "третья");
+    const auto lane = [&](const Id &id) { return *p.get<Track>(p.get<Cue>(id)->track); };
+    const auto r = copyAbove(p, {a, b});
+    CHECK(r.size() == 2 && p.table(Kind::Track).size() == 5 && p.table(Kind::Cue).size() == 5);
+    for (const Id &id : r) { const bool low = p.get<Cue>(id)->text == "низ"; CHECK(lane(id).order < lane(low ? a : b).order && lane(id).order > lane(low ? b : c).order && p.get<Cue>(id)->start == 0); }
+    { Track t = lane(c); t.locked = true; p.put(t); }
+    CHECK(copyAbove(p, {c}).empty());
+}
+
 static void hard() {
     // Мусор не роняет; 20 000 реплик — быстро
     std::mt19937 r(9);
@@ -229,7 +240,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); inside(); hard();
+    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); inside(); copying(); hard();
     std::printf("Файлы субтитров: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

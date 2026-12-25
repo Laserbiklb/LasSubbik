@@ -2,7 +2,7 @@
 #include "cuefile.h"
 #include "cueplace.h"
 #include "files.h"
-#include "stack.h"
+#include "captiondrag.h"
 #include "unicode.h"
 #include <cmath>
 #include <cstdio>
@@ -121,6 +121,88 @@ static void stacking() {
     CHECK(shown().size() == 2 && !letters::codeOf(p, letters::cuesAt(p, 0)).empty());
 }
 
+// Правка мышью: рамка, захват, перенос с магнитом, размер, растяжение, своя рамка, поворот, несколько сразу
+static void dragging() {
+    using H = letters::CaptionHit;
+    const auto f = std::make_shared<One>();
+    Project p;
+    CueStyle s = inter();
+    { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
+    const Id a = addCue(p, 0, "Проверим звук"), far = addCue(p, 10 * kFlicks, "Потом");
+    const auto style = [&](const Project &q, const Id &id) { return styleOf(q, *q.get<Cue>(id)); };
+    const auto box = [&](const Project &q, const Id &id) { const auto all = letters::shownAt(q, letters::cuesAt(q, q.get<Cue>(id)->start), *f); for (const auto &x : all) if (x.cue->id == id) return letters::captionBox(x, 1920, 1080, *f); return FrameBox{}; };
+    const auto drag = [&](const Project &q, const Picked &who, H::What what, int corner, bool shift, double x, double y) { return letters::CaptionDrag(q, who, a, {what, corner}, shift, x, y, 0, f); };
+    const auto near_ = [](double u, double v, double by = .01) { return std::abs(u - v) < by; };
+    const FrameBox b = box(p, a);
+    CHECK(near_(b.cx, 960) && near_(b.y[2], 1020) && b.w > 200 && b.x[0] < b.x[1]);
+    // Захват: ручка поворота, угол, сторона, тело, полоса к ручке, мимо
+    const auto hit = [&](double x, double y) { return letters::captionHit(b, 1920, 1080, x, y, 9, 22); };
+    CHECK(hit(960, b.y[0] - 22).what == H::Turn && hit(b.x[2] + 8, b.y[2] + 8).corner == 2 && hit(b.x[1] + 3, b.cy).what == H::Side && hit(b.x[1] + 3, b.cy).corner == 1 && hit(960, b.cy).what == H::Body && hit(960, b.y[0] - 10).what == H::Body && hit(960, b.y[0] - 60).what == H::None && hit(b.x[1] + 12, b.cy).what == H::None);
+    // Перенос меняет общий вид; магнит по середине; Shift — одна ось
+    { auto d = drag(p, {a}, H::Body, -1, false, 900, 1000); const Project q = d.to({1000, 800}); CHECK(near_(box(q, a).cx, 1060) && near_(box(q, a).cy, b.cy - 200) && levelOf(q, *q.get<Cue>(a)) == Level::All && style(q, far).side == 100 && !d.lineX());
+      d.to({905, 700}); CHECK(d.lineX() && near_(box(d.now(), a).cx, 960)); d.to({905, 700, false, false}); CHECK(!d.lineX() && near_(box(d.now(), a).cx, 965));
+      d.to({1000, 1040, true}); CHECK(near_(box(d.now(), a).cy, b.cy) && near_(box(d.now(), a).cx, 1060)); d.to({1300, 1000 - (b.cy - 540) + 6}); CHECK(d.lineY() && near_(box(d.now(), a).cy, 540));
+      d.to({900, 1000}); CHECK(same(d.now(), p)); }
+    // «Верх» и «Центр»: сдвиг в ту же сторону, куда мышь
+    for (const auto e : {CueStyle::Top, CueStyle::Center}) { Project q = p; restyle(q, Level::All, {}, [&](CueStyle &x) { placeAt(x, e); }); const double was = box(q, a).cy; auto d = drag(q, {a}, H::Body, -1, false, 0, 0); CHECK(near_(box(d.to({60, 70, false, false}), a).cy, was + 70)); }
+    // Размер — от середины, низ стоит
+    { auto d = drag(p, {a}, H::Corner, 1, false, b.x[1], b.y[1]); const Project q = d.to({b.cx + 2 * (b.x[1] - b.cx), b.cy + 2 * (b.y[1] - b.cy)}); CHECK(near_(style(q, a).size, 112) && near_(box(q, a).y[2], b.y[2])); d.to({b.cx, b.cy}); CHECK(near_(style(d.now(), a).size, .1)); }
+    // Shift + угол: ширина и высота букв; верхний держит низ, нижний — верх, и у повёрнутой
+    for (const double turn : {0., 30.}) {
+        Project q = p;
+        restyle(q, Level::All, {}, [&](CueStyle &x) { x.turn = turn; x.offset = 400; });
+        const FrameBox w = box(q, a);
+        const auto side = [](const FrameBox &x, int i) { const int k = (i + 1) % 4; return std::pair((x.x[i] + x.x[k]) / 2, (x.y[i] + x.y[k]) / 2); };
+        auto top = drag(q, {a}, H::Corner, 1, true, w.x[1], w.y[1]);
+        const auto [mx, my] = side(w, 2);
+        const FrameBox n = box(top.to({mx + 2 * (w.x[1] - mx), my + 2 * (w.y[1] - my)}), a);
+        CHECK(near_(style(top.now(), a).wide, 200, .1) && near_(style(top.now(), a).high, 200, .1) && near_(side(n, 2).first, mx, .1) && near_(side(n, 2).second, my, .1));
+        auto low = drag(q, {a}, H::Corner, 2, true, w.x[2], w.y[2]);
+        const auto [tx, ty] = side(w, 0);
+        const FrameBox z = box(low.to({tx + 1.5 * (w.x[2] - tx), ty + 1.5 * (w.y[2] - ty)}), a);
+        CHECK(near_(style(low.now(), a).high, 150, .1) && near_(side(z, 0).first, tx, .1) && near_(side(z, 0).second, ty, .1));
+        // Сторона: своя ширина, противоположная стоит; с Shift — ширина букв
+        const auto [rx, ry] = side(w, 1);
+        const double ux = (w.x[1] - w.x[0]) / w.w, uy = (w.y[1] - w.y[0]) / w.w;
+        auto right = drag(q, {a}, H::Side, 1, false, rx, ry);
+        const FrameBox r = box(right.to({rx + 100 * ux, ry + 100 * uy}), a);
+        CHECK(near_(r.w, w.w + 100, .1) && near_(style(right.now(), a).frameWide, w.w + 100, .1) && near_(side(r, 3).first, side(w, 3).first, .1) && near_(side(r, 3).second, side(w, 3).second, .1));
+        right.to({rx - 5000 * ux, ry - 5000 * uy});
+        CHECK(near_(style(right.now(), a).frameWide, 30));
+        auto wide = drag(q, {a}, H::Side, 1, true, rx, ry);
+        CHECK(near_(box(wide.to({rx + w.w * ux, ry + w.w * uy}), a).w, 2 * w.w, .5) && near_(style(wide.now(), a).wide, 200, .1) && style(wide.now(), a).frameWide == 0);
+        auto up = drag(q, {a}, H::Side, 0, false, tx, ty);
+        const FrameBox u = box(up.to({tx + 80 * uy, ty - 80 * ux}), a);
+        CHECK(near_(u.h, w.h + 80, .1) && near_(side(u, 2).second, side(w, 2).second, .1));
+        Project back = up.now();
+        CHECK(!letters::resetSide(back, a, true) && letters::resetSide(back, a, false) && style(back, a).frameHigh == 0);
+    }
+    // Поворот: прилипает к ровному, Shift — по 15°
+    { auto d = drag(p, {a}, H::Turn, -1, false, b.cx, b.cy - 100); const auto at = [&](double deg, bool step) { const double r = (deg - 90) * 3.14159265358979 / 180; return style(d.to({b.cx + 100 * std::cos(r), b.cy + 100 * std::sin(r), step}), a).turn; }; CHECK(near_(at(40, false), 40) && at(2, false) == 0 && near_(at(40, true), 45) && near_(at(-170, false), -170)); }
+    // Две на одном месте: взятая получает свой вид и едет одна
+    {
+        Project q = p;
+        const Id over = addCue(q, 0, "Верхняя");
+        const FrameBox w = box(q, over);
+        letters::CaptionDrag d(q, {over}, over, {H::Body, -1}, false, 0, 0, 0, f);
+        CHECK(d.parted() && near_(box(d.to({50, -90, false, false}), over).cy, w.cy - 90) && levelOf(d.now(), *d.now().get<Cue>(over)) == Level::Cue && near_(box(d.now(), a).cy, b.cy));
+        // Обе выбраны: едут вместе, каждая со своей копией, общий вид прежний
+        letters::CaptionDrag both(q, {a, over}, a, {H::Body, -1}, false, 0, 0, 0, f);
+        const Project z = both.to({40, -200, false, false});
+        CHECK(!both.parted() && near_(box(z, a).cx, 1000));
+        CHECK(near_(box(z, over).cy, w.cy - 200) && near_(box(z, a).cy, b.cy - 200) && style(z, far).side == 0);
+        letters::CaptionDrag grow(q, {a, over}, a, {H::Corner, 1}, false, b.x[1], b.y[1], 0, f);
+        grow.to({b.cx + 1.5 * (b.x[1] - b.cx), b.cy + 1.5 * (b.y[1] - b.cy)});
+        CHECK(near_(style(grow.now(), over).size, 84, .1));
+        // Запертая не двигается
+        { Track t = *q.get<Track>(q.get<Cue>(over)->track); t.locked = true; q.put(t); }
+        letters::CaptionDrag shut(q, {over}, over, {H::Body, -1}, false, 0, 0, 0, f);
+        CHECK(same(shut.to({50, 50}), q));
+    }
+    Project q = p;
+    CHECK(letters::nudge(q, {a}, a, 0, 0, -10, f) && style(q, a).offset == 70 && !letters::nudge(q, {a}, a, 5 * kFlicks, 1, 0, f));
+}
+
 [[maybe_unused]] static RichText marked(const std::string &s) { const CueFile f = readCues("1\n00:00:01,000 --> 00:00:02,000\n" + s + "\n"); return f.cues.empty() ? RichText{s, {}} : f.cues[0].text; }
 
 // Свой шрифт и размер слов из файлов не читаются, поэтому задаются здесь
@@ -194,7 +276,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    units(); laying(); stacking();
+    units(); laying(); stacking(); dragging();
 #ifdef _WIN32
     etalon(*letters::systemFonts());
 #endif

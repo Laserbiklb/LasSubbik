@@ -1,5 +1,6 @@
 #include "cueplace.h"
 #include <algorithm>
+#include <map>
 
 namespace core {
 namespace {
@@ -69,6 +70,32 @@ Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &nam
     if (!c.track) c.track = addTrack(p, TrackType::Subs, names.of(TrackType::Subs), lanesUp(p).empty());
     p.put(c);
     return c.id;
+}
+
+std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names) {
+    std::set<Id> r;
+    std::map<Id, Id> lanes;                        // дорожка → новая над ней
+    for (const Id &id : cues) {
+        const auto c = p.get<Cue>(id);
+        const auto t = c ? p.get<Track>(c->track) : nullptr;
+        if (!t || t->locked) continue;
+        Id &over = lanes[t->id];
+        if (!over) {
+            double next = -1e6;                    // ближайшая дорожка выше: порядок меньше
+            p.each<Track>([&](const Track &x) { if (x.order < t->order) next = std::max(next, x.order); });
+            over = addTrack(p, TrackType::Subs, names.of(TrackType::Subs));
+            Track n = *p.get<Track>(over);
+            n.order = next <= -1e6 ? t->order - 1 : (next + t->order) / 2;
+            p.put(std::move(n));
+        }
+        Cue n = *c;
+        n.id = Id::make();
+        n.track = over;
+        n.group = {};
+        r.insert(n.id);
+        p.put(std::move(n));
+    }
+    return r;
 }
 
 Retimed retime(Project &p, const Id &id, std::int64_t start, std::int64_t end) {

@@ -1,0 +1,307 @@
+// Окно программы и надпись на видео: рамка под мышью, тяга, меню, текст на месте. Лист WinCtxText.
+#include "captiondrag.h"
+#include "cueplace.h"
+#include "mainwindow.h"
+#include <QApplication>
+#include <QClipboard>
+
+namespace {
+constexpr double kReach = 9, kPad = 5;             // ручка ловится с 9 точек экрана; поле рамки вокруг текста
+QCursor sized(double dx, double dy) {              // двусторонняя стрелка вдоль этого направления
+    const double a = std::remainder(std::atan2(dy, dx) * 180 / 3.14159265358979, 180);
+    return QCursor(std::abs(a) < 22.5 ? Qt::SizeHorCursor : std::abs(a) > 67.5 ? Qt::SizeVerCursor : a > 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+}
+}  // namespace
+
+// ---------------------------------------------------------------- поле правки поверх видео
+
+class VideoText : public QWidget {
+public:
+    VideoText(QWidget *owner, const core::Cue &c, const core::Grid &g, bool original) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        editor = new CueEditor(c, g, false, original, this, true);
+        editor->onResize = [this] { if (onPlace) onPlace(); };
+    }
+    CueEditor *editor;
+    std::function<void()> onPlace;
+};
+
+CueEditor *MainWindow::videoText() const { return m_videoText ? m_videoText->editor : nullptr; }
+
+void MainWindow::editOnVideo(const core::Id &id) {
+    if (m_voice->refuse()) return;
+    finishText(true);
+    const auto c = m_workspace->project().get<core::Cue>(id);
+    const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
+    if (!t || t->locked || !t->visible || !captionShown(m_workspace->project(), id)) return;       // надписи на кадре нет
+    m_player->pause();
+    if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+    m_videoText = new VideoText(this, *c, core::Grid(m_workspace->project()), optionOn(m_settings, "showOriginal"));
+    CueEditor *e = m_videoText->editor;
+    m_videoText->onPlace = [this] { placeText(); };
+    e->pickColor = m_cues->pickColor;
+    e->onLive = [this, id] { if (m_videoText) m_cues->onLive(id, m_videoText->editor->text()); };
+    e->onDone = [this](int) { finishText(true); m_preview->setFocus(); };
+    e->onCancel = [this] { finishText(false); m_preview->setFocus(); };
+    placeText();
+    m_videoText->show();
+    m_videoText->activateWindow();
+    e->begin();
+    // Щёлкнули мимо — записано. Меню и окно цвета поле не закрывают
+    m_textFocus = connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || QApplication::activePopupWidget()) return;
+        if (now && now->window() == this) finishText(true);
+    });
+    m_textPlace.start(40, this);
+    showGrips(m_workspace->project());
+    showHint();
+}
+
+// Поле едет за надписью: сдвинули окно, приблизили кадр
+void MainWindow::placeText() {
+    if (!m_videoText) return;
+    CueEditor *e = m_videoText->editor;
+    const core::Project &p = m_workspace->project();
+    const auto s = captionShown(p, e->id());
+    if (!s) return;
+    const double k = m_preview->devicePixelRatioF();
+    const core::Rect f = m_player->frameRect();
+    const core::FrameBox b = letters::captionBox(*s, p.settings()->width, p.settings()->height, *letters::systemFonts());
+    double l = 1e9, t = 1e9, r = -1e9, d = -1e9;
+    for (int i = 0; i < 4; ++i) { const double x = (f.x + b.x[i] * f.w / p.settings()->width) / k, y = (f.y + b.y[i] * f.h / p.settings()->height) / k; l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); d = std::max(d, y); }
+    const int w = qBound(200, qMax(320, qRound(r - l) + 48), qMax(200, m_preview->width() - 8));
+    e->resize(w, 100);                             // высота зависит от ширины
+    const int h = e->wantedHeight();
+    // Поле — на месте текста, кнопки над ним; за край окна не выходит
+    const int x = qBound(4, qRound((l + r) / 2) - w / 2, qMax(4, m_preview->width() - w - 4)), y = qBound(4, qRound((t + d) / 2) - 40 - e->field()->wantedHeight() / 2, qMax(4, m_preview->height() - h - 4));
+    e->resize(w, h);
+    const QRect at(m_preview->mapToGlobal(QPoint(x, y)), QSize(w, h));
+    if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
+}
+
+void MainWindow::finishText(bool write) {
+    if (!m_videoText) return;
+    VideoText *old = std::exchange(m_videoText, nullptr);
+    disconnect(m_textFocus);
+    m_textPlace.stop();
+    const core::RichText t = old->editor->text();
+    const core::Id id = old->editor->id();
+    if (write && !t.text.empty()) m_cues->onText(id, t);
+    m_cues->onLive({}, {});
+    old->hide();
+    old->deleteLater();
+    showGrips(m_workspace->project());
+    showHint();
+}
+
+// ---------------------------------------------------------------- рамка и мышь
+
+std::optional<letters::Shown> MainWindow::captionShown(const core::Project &p, const core::Id &id) {
+    for (auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts())) if (s.cue->id == id) return s;
+    return {};
+}
+core::FrameBox MainWindow::captionBox(const core::Project &p, const letters::Shown &s) const {
+    const core::Rect f = m_player->frameRect();
+    return letters::captionBox(s, p.settings()->width, p.settings()->height, *letters::systemFonts(), f.w > 0 ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
+}
+
+// Что под мышью. Ручки выбранной и той, над которой мышь уже стоит, главнее всего; дальше — верхняя надпись.
+// Выбрана другая — эту можно взять только целиком. Запертых мышь не замечает
+std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px) {
+    using H = letters::CaptionHit;
+    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording()) return {};
+    const core::Project &p = m_workspace->project();
+    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts());
+    const double k = m_preview->devicePixelRatioF();
+    const QSize s = m_player->pixels();
+    const core::Picked &picked = m_timeline->picked();
+    const bool any = std::any_of(all.begin(), all.end(), [&](const auto &x) { return picked.contains(x.cue->id); });
+    std::pair<core::Id, H> best, held;
+    for (auto i = all.rbegin(); i != all.rend(); ++i) {
+        const auto t = p.get<core::Track>(i->cue->track);
+        if (!t || t->locked) continue;
+        const auto b = core::boxInView(captionBox(p, *i), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
+        H h = letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
+        if (!h.what) continue;
+        const bool mine = picked.contains(i->cue->id), over = i->cue->id == m_captionOver;
+        if (h.what != H::Body && mine) return {i->cue->id, h};
+        if (h.what != H::Body && over && !any && !held.second.what) held = {i->cue->id, h};
+        if (any && !mine) h = {H::Body, -1};
+        if (!best.second.what) best = {i->cue->id, h};
+    }
+    return held.second.what ? held : best;
+}
+
+void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grips &g) {
+    g.handles = false;
+    if (m_tab != Tab::Subs || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
+    const core::Id shown = m_caption ? m_caption->id : m_captionOver;
+    int picked = 0;
+    const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), *letters::systemFonts());
+    for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);
+    for (const auto &s : all) {
+        if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = true; }
+        else if (picked > 1 && m_timeline->picked().contains(s.cue->id)) g.more.push_back(captionBox(p, s));       // у нескольких рамки видны всегда
+    }
+    if (m_caption && m_caption->drag) { g.lineX = m_caption->drag->lineX(); g.lineY = m_caption->drag->lineY(); }
+}
+
+bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
+    if (m_tab != Tab::Subs || previewFull()) return false;
+    finishText(true);
+    const auto [id, hit] = captionAt(px);
+    if (!hit.what) {                               // мимо — выделение снято
+        if (!m_timeline->picked().empty()) m_timeline->setPicked({});
+        m_captionOver = {};
+        showGrips(m_workspace->project());
+        return false;
+    }
+    if (m_player->playing()) m_player->pause();
+    if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+    m_captionOver = id;
+    m_caption.emplace(CaptionPress{px, id, hit, bool(k & Qt::ShiftModifier), nullptr});
+    showGrips(m_workspace->project());
+    return true;
+}
+
+void MainWindow::pullCaption(const QPointF &px, Qt::KeyboardModifiers k) {
+    if (!m_caption) return;
+    const core::Rect f = m_player->frameRect();
+    const core::Project &p = m_workspace->project();
+    const auto inFrame = [&](const QPointF &q) { return QPointF((q.x() - f.x) * p.settings()->width / f.w, (q.y() - f.y) * p.settings()->height / f.h); };
+    if (!m_caption->drag) {
+        if ((px - m_caption->px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return;
+        if (m_voice->refuse()) { m_caption.reset(); return; }
+        const QPointF q = inFrame(m_caption->px);
+        m_caption->drag = std::make_unique<letters::CaptionDrag>(p, m_timeline->picked(), m_caption->id, m_caption->hit, m_caption->shift, q.x(), q.y(), m_player->place(), letters::systemFonts());
+    }
+    const QPointF q = inFrame(px);
+    const core::Project &now = m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
+    m_player->showLive(now, m_player->cursor());
+    m_look->show(now, m_timeline->picked(), m_timeline->taken());
+    showGrips(now);
+}
+
+void MainWindow::dropCaption() {
+    const auto press = std::exchange(m_caption, {});
+    if (!press) return;
+    using H = letters::CaptionHit;
+    if (press->drag) {
+        const char *title = press->hit.what == H::Turn ? "step.caption.turn" : press->hit.what == H::Body ? "step.caption.move" : press->shift ? "step.caption.stretch" : press->hit.what == H::Side ? "step.caption.frame" : "step.caption.size";
+        const bool changed = !core::same(press->drag->now(), m_workspace->project());
+        if (!changed || !m_workspace->edit(press->drag->now(), tx(title))) { m_player->showLive(m_workspace->project(), m_player->cursor()); showSubs(); }
+        else {
+            if (press->drag->parted()) m_messages->show(core::MessageKind::Info, tx("caption.parted"), tx("caption.parted.text"));
+            // Панель встаёт на тот вид, который двигали
+            if (const auto c = m_workspace->project().get<core::Cue>(press->id); c && m_look->level() != core::Level::Cue) m_look->setLevel(core::levelOf(m_workspace->project(), *c));
+        }
+    }
+    showGrips(m_workspace->project());
+}
+
+bool MainWindow::cancelCaption() {
+    const auto press = std::exchange(m_caption, {});
+    if (!press || !press->drag) return false;
+    m_player->showLive(m_workspace->project(), m_player->cursor());
+    showSubs();
+    showGrips(m_workspace->project());
+    return true;
+}
+
+std::optional<QCursor> MainWindow::overCaption(const QPointF &px) {
+    using H = letters::CaptionHit;
+    const auto [id, hit] = captionAt(px);
+    if (!(id == m_captionOver)) { m_captionOver = id; showGrips(m_workspace->project()); }
+    if (hit.what == H::None) return {};
+    if (hit.what == H::Turn) return turnCursor();
+    if (hit.what == H::Body) return QCursor(Qt::SizeAllCursor);
+    const auto s = captionShown(m_workspace->project(), id);
+    if (!s) return {};
+    const core::FrameBox b = captionBox(m_workspace->project(), *s);
+    if (hit.what == H::Corner) return sized(b.x[hit.corner] - b.cx, b.y[hit.corner] - b.cy);
+    const int k = (hit.corner + 1) % 4;            // поперёк стороны
+    return sized(b.y[k] - b.y[hit.corner], b.x[hit.corner] - b.x[k]);
+}
+
+// Двойной щелчок: по стороне со своим размером — вернуть по тексту, иначе — правка текста
+bool MainWindow::twiceCaption(const QPointF &px) {
+    using H = letters::CaptionHit;
+    const auto [id, hit] = captionAt(px);
+    m_caption.reset();
+    if (!hit.what || hit.what == H::Turn) return hit.what;
+    if (hit.what == H::Side && !m_voice->refuse()) {
+        core::Project p = m_workspace->project();
+        if (letters::resetSide(p, id, hit.corner % 2)) { m_workspace->edit(std::move(p), tx("step.caption.frame")); showGrips(m_workspace->project()); return true; }
+    }
+    editOnVideo(id);
+    return true;
+}
+
+// Alt + стрелки: на единицу кадра, с Shift — на десять. Зажатая клавиша — один шаг отмены
+bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
+    if (m_tab != Tab::Subs || m_timeline->picked().empty() || m_player->empty() || m_voice->refuse()) return false;
+    core::Id cue = m_timeline->taken();
+    core::Project p = m_workspace->project();
+    const auto all = letters::cuesAt(p, m_player->place());
+    const auto here = [&](const core::Id &id) { return std::any_of(all.begin(), all.end(), [&](const auto &c) { return c->id == id; }); };
+    if (!here(cue) || !m_timeline->picked().contains(cue)) { cue = {}; for (const auto &c : all) if (m_timeline->picked().contains(c->id)) cue = c->id; }
+    if (!cue) return false;
+    if (m_player->playing()) m_player->pause();
+    if (!repeat) ++m_nudge;
+    if (letters::nudge(p, m_timeline->picked(), cue, m_player->place(), dx, dy, letters::systemFonts())) m_workspace->edit(std::move(p), tx("step.caption.move"), QStringLiteral("nudge %1").arg(m_nudge));
+    showGrips(m_workspace->project());
+    return true;
+}
+
+// ---------------------------------------------------------------- меню
+
+void MainWindow::copyLook(const core::Id &id) {
+    if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleOf(m_workspace->project(), *c); m_hint->flash(tx("cue.look.copied")); }
+}
+void MainWindow::pasteLook() {
+    if (!m_lookCopied || m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    if (core::restyle(p, core::Level::Cue, m_timeline->picked(), [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); })) m_workspace->edit(std::move(p), tx("cue.look.paste"));
+}
+
+void MainWindow::copyAbove() {
+    if (m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    const core::Picked fresh = core::copyAbove(p, m_timeline->picked(), {.subs = tx("track.subs").toStdString()});
+    if (fresh.empty() || !m_workspace->edit(std::move(p), tx("step.duplicate"))) return;
+    m_timeline->setPicked(fresh);
+    m_messages->show(core::MessageKind::Info, tx(fresh.size() > 1 ? "caption.copies" : "caption.copy"));
+}
+
+QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
+    const auto c = m_workspace->project().get<core::Cue>(id);
+    QList<MenuItem> l;
+    if (!c) return l;
+    const auto item = [&](const char *text, std::function<void()> run, const char *hint = nullptr) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (hint) m.hint = tx(hint); m.run = std::move(run); l << m; };
+    item("cue.edit", [this, id] { editOnVideo(id); });
+    l << whoItem() << MenuItem::separator();
+    item("cue.look.copy", [this, id] { copyLook(id); });
+    item("cue.look.paste", m_lookCopied ? std::function<void()>([this] { pasteLook(); }) : nullptr);
+    l << MenuItem::separator();
+    item("cue.shape", {}, "not.ready");
+    item("cue.stick", {}, "not.ready");
+    l << MenuItem::separator();
+    if (const QString s = QString::fromStdString(c->original).trimmed(); !s.isEmpty()) item("cue.original.copy", [this, s] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
+    item("menu.duplicate", [this] { copyAbove(); });
+    item("menu.delete", [this] { m_timeline->eraseMarked(); });
+    l.last().right = m_commands.key(QStringLiteral("delete"));
+    return l;
+}
+
+bool MainWindow::menuCaption(const QPointF &px, const QPoint &global) {
+    const core::Id id = captionAt(px).first;
+    if (!id) return false;
+    if (m_player->playing()) m_player->pause();
+    finishText(true);
+    if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));      // внутри выделения оно остаётся
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->set(captionMenu(id));
+    m->popupAt(global);
+    return true;
+}

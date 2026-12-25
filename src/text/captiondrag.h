@@ -1,0 +1,46 @@
+#pragma once
+// Надпись мышью прямо на видео: рамка, ручки, перенос, размер, поворот, ширина и высота. Глава «Субтитры», «Правка на видео».
+#include "placing.h"
+#include "stack.h"
+
+namespace letters {
+
+// Рамка надписи в точках кадра проекта: растянутая и повёрнутая; pad — поле вокруг. cx, cy — вокруг чего она крутится
+core::FrameBox captionBox(const Shown &s, int width, int height, Fonts &fonts, double pad = 0);
+// Side: corner — сторона: 0 верх, 1 право, 2 низ, 3 лево
+struct CaptionHit { enum What { None, Turn, Corner, Side, Body } what = None; int corner = -1; };
+CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, double y, double reach, double far_);
+
+class CaptionDrag {
+public:
+    // shift — в миг нажатия: угол и сторона тянут сами буквы. picked — выбранные; взятая всегда среди них
+    CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts);
+    struct Where { double x = 0, y = 0; bool straight = false, magnet = true; };       // straight — Shift сейчас: одна ось, поворот по 15°
+    const core::Project &to(const Where &w);
+    const core::Project &now() const { return m_now; }
+    std::optional<double> lineX() const { return m_lineX; }                // за что зацепилось, точки кадра
+    std::optional<double> lineY() const { return m_lineY; }
+    CaptionHit::What what() const { return m_hit.what; }
+    bool parted() const { return m_parted; }       // стояла поверх других и получила свой вид
+
+private:
+    struct One { Shown shown; Laid laid; core::Level level; };
+    core::CueStyle turned(const One &o, const Where &w, bool grabbed);
+    const core::Project m_base;
+    const CaptionHit m_hit;
+    const bool m_shift;
+    const double m_x, m_y;
+    std::shared_ptr<Fonts> m_fonts;
+    int m_w, m_h;
+    std::vector<One> m_all;                        // взятая — первой
+    bool m_parted = false;
+    core::Project m_now;
+    std::optional<double> m_lineX, m_lineY;
+};
+
+// Alt + стрелки: сдвиг в единицах кадра. Правда — что-то сдвинулось
+bool nudge(core::Project &p, const core::Picked &picked, const core::Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts);
+// Двойной щелчок по стороне: размер рамки снова по тексту. Ложь — своего размера и не было
+bool resetSide(core::Project &p, const core::Id &cue, bool sideways);
+
+}  // namespace letters

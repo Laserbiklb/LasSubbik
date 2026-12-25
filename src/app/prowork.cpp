@@ -13,7 +13,9 @@
 namespace {
 constexpr double kReach = 9;                                   // ручка ловится с 9 точек
 // Круговая стрелка: белая с тёмным краем, видна на любом кадре
-QCursor turnCursor() {
+}  // namespace
+
+QCursor MainWindow::turnCursor() {
     static const QCursor c = [] {
         QPixmap m(24, 24);
         m.fill(Qt::transparent);
@@ -28,7 +30,6 @@ QCursor turnCursor() {
     }();
     return c;
 }
-}  // namespace
 
 void MainWindow::makePro() {
     m_pro = new ProTab(*m_left, *m_right, m_settings, this);
@@ -57,6 +58,7 @@ void MainWindow::makePro() {
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
     pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
+        if (m_tab == Tab::Subs && !m_caption) return showGrips(m_workspace->project());
         if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
         m_pro->setTime(m_player->place(), m_timeline->rows());
         showGrips(m_workspace->project());
@@ -75,10 +77,13 @@ void MainWindow::makePro() {
         m_speedPopup = p;
     };
     Player::FrameMouse &m = m_player->frameMouse;
-    m.press = [this](const QPointF &px) { return pressFrame(px); };
-    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { pullFrame(px, k); };
-    m.drop = [this](const QPointF &px) { dropFrame(px); };
-    m.over = [this](const QPointF &px) { return overFrame(px); };
+    m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_take && m_tab == Tab::Subs ? pressCaption(px, k) : pressFrame(px); };
+    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_caption) pullCaption(px, k); else pullFrame(px, k); };
+    m.drop = [this](const QPointF &px) { if (m_caption) dropCaption(); else dropFrame(px); };
+    m.over = [this](const QPointF &px) { return !m_take && m_tab == Tab::Subs ? overCaption(px) : overFrame(px); };
+    m.twice = [this](const QPointF &px) { return !m_take && m_tab == Tab::Subs && twiceCaption(px); };
+    m.menu = [this](const QPointF &px, const QPoint &global) { return !m_take && m_tab == Tab::Subs && menuCaption(px, global); };
+    m.leave = [this] { if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
     showPro();
 }
 
@@ -124,6 +129,11 @@ void MainWindow::showGrips(const core::Project &p) {
     if (const auto b = m_pro ? gripBox(p) : std::nullopt) {
         g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
         if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
+    }
+    if (!g && m_tab == Tab::Subs && m_look) {
+        engine::PreviewScene::Grips c{{}, *p.settings(), {}, {}};
+        captionGrips(p, c);
+        if (c.handles || !c.more.empty()) g = c;
     }
     m_player->setGrips(g);
 }
@@ -203,6 +213,7 @@ void MainWindow::dropFrame(const QPointF &px) {
 
 bool MainWindow::cancelFrame() {
     if (m_take) { stopTake(); return true; }
+    if (cancelCaption()) return true;
     auto press = std::exchange(m_press, {});
     if (!press || !press->drag) return false;
     m_player->showLive(m_workspace->project(), m_player->cursor());

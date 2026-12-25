@@ -219,8 +219,8 @@ void CueField::contextMenuEvent(QContextMenuEvent *e) {
 
 // ---------------------------------------------------------------- строка
 
-CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent)
-    : QWidget(parent), m_id(c.id), m_grid(grid), m_frames(frames), m_start(c.start), m_end(c.end) {
+CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bool original, QWidget *parent, bool video)
+    : QWidget(parent), m_id(c.id), m_grid(grid), m_frames(frames), m_video(video), m_start(c.start), m_end(c.end) {
     if (original) m_original = QString::fromStdString(c.original).trimmed().replace(u'\n', u' ');
     if (m_original == QString::fromStdString(c.text).trimmed().replace(u'\n', u' ')) m_original.clear();
     static const char *const letters[] = {"mark.b", "mark.i", "mark.u", "mark.s"}, *const tips[] = {"mark.bold.tip", "mark.italic.tip", "mark.under.tip", "mark.strike.tip"}, *const names[] = {"mark.bold", "mark.italic", "mark.under", "mark.strike"};
@@ -358,6 +358,7 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
     m_field->onEnter = [this] { if (onDone) onDone(0); };
     m_field->onEscape = [this] { if (onCancel) onCancel(); };
     m_field->onTab = [this](bool back) { if (onDone) onDone(back ? 0 : 1); };
+    if (m_video) for (TextField *f : m_time) f->hide();
     refresh();
 }
 
@@ -374,7 +375,7 @@ void CueEditor::setTimes(const core::Cue &c) {
 void CueEditor::setWho(const QString &name, int color) {
     m_name = name;
     m_tint = color;
-    m_who->setVisible(!name.isEmpty());
+    m_who->setVisible(!name.isEmpty() && !m_video);
     m_who->setToolTip(name.isEmpty() ? QString() : tx("cue.who") + QStringLiteral(": ") + name);
     resizeEvent(nullptr);
     m_who->update();
@@ -424,7 +425,7 @@ bool CueEditor::eventFilter(QObject *o, QEvent *e) {
     return QWidget::eventFilter(o, e);
 }
 
-int CueEditor::wantedHeight() const { return kSide + kRow + kGap + m_field->wantedHeight() + (m_original.isEmpty() ? 0 : kGap + kSmallLine) + kGap + kRow + kSide; }
+int CueEditor::wantedHeight() const { return kSide + kRow + kGap + m_field->wantedHeight() + (m_original.isEmpty() ? 0 : kGap + kSmallLine) + (m_video ? 0 : kGap + kRow) + kSide; }
 
 void CueEditor::resizeEvent(QResizeEvent *) {
     int x = kSide;
@@ -446,7 +447,7 @@ void CueEditor::resizeEvent(QResizeEvent *) {
     const int left = m_time[1]->geometry().right() + 1 + 4;
     const int need = std::min(right - left, int(std::ceil(textWidth(m_name, inter(12.5)))) + 6 + 13 + 4 + 13 + 2);
     m_who->setGeometry(right - need, bottom - kRow, need, kRow);
-    m_field->setGeometry(kSide, top, width() - 2 * kSide, bottom - kRow - kGap - (m_original.isEmpty() ? 0 : kGap + kSmallLine) - top);
+    m_field->setGeometry(kSide, top, width() - 2 * kSide, bottom - (m_video ? 0 : kRow + kGap) - (m_original.isEmpty() ? 0 : kGap + kSmallLine) - top);
 }
 
 void CueEditor::paintEvent(QPaintEvent *) {
@@ -458,5 +459,6 @@ void CueEditor::paintEvent(QPaintEvent *) {
     if (m_field->look().back.empty()) innerLine(p, QRectF(m_back->geometry()), 4, 1, QColor(0x6f, 0x88, 0xb3));
     const QColor gray(0xb3, 0xc6, 0xe8);
     if (!m_original.isEmpty()) theme::text(p, QRectF(kSide + 2, m_field->geometry().bottom() + 1 + kGap, width() - 2 * kSide - 4, kSmallLine), Qt::AlignLeft | Qt::AlignVCenter, m_original, inter(12), gray, true);
+    if (m_video) { innerLine(p, rect(), 6, 1, QColor(0x2f, 0x4d, 0x7d)); return; }
     theme::text(p, QRectF(kSide + 88, height() - kSide - kRow, 17, kRow), Qt::AlignCenter, QStringLiteral("–"), inter(12.5), gray);
 }
