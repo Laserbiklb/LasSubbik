@@ -21,6 +21,7 @@
 #include "settingsfile.h"
 #include "settingswindow.h"
 #include "soundtab.h"
+#include "cuelist.h"
 #include "startscreen.h"
 #include "tabs.h"
 #include "timelinepanel.h"
@@ -149,6 +150,8 @@ public:
     std::function<std::pair<QString, bool>(const QString &name)> pickSubsSave;     // «Сохранить субтитры»; правда — .vtt
     void loadSubs(const QStringList &files, std::function<core::Added()> with = {});
     void saveSubs();
+    CueList *cueList() const { return m_cues; }
+    QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
     Question *subsQuestion() const { return m_subsQuestion; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
@@ -237,6 +240,10 @@ private:
     Settings &m_settings;
     Player *m_player = nullptr;
     void makeSubs();
+    void showSubs();                          // список реплик слева
+    CueList *m_cues = nullptr;
+    core::Project m_cuesOf;                   // что в нём уже показано
+    core::Id m_cuesIn;
     QString subsFolder() const;
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;

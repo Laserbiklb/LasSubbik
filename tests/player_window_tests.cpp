@@ -2776,8 +2776,52 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
     CHECK(w.hintBar()->shown() == "Загружено реплик: 2, дорожек: 2");
     QTest::qWait(300);
     saveWhole(w, "субтитры_загружены");
-    // Меню «Автосубтитры ▾»
     w.setTab(Tab::Subs);
+    // Список: по времени, выбор общий с таймлайном, курсор — на начало реплики
+    CueList &list = *w.cueList();
+    QTest::qWait(100);
+    CHECK(list.isVisible() && list.count() == 2 && list.textAt(0) == "Первая реплика" && list.timeAt(0) == "00:04" && list.timeAt(1) == "00:05" && list.rectAt(0).height() == 25);
+    const auto hit = [&](int row, Qt::KeyboardModifiers m = {}) { QTest::mouseClick(list.viewport(), Qt::LeftButton, m, list.rectAt(row).center()); QTest::qWait(30); };
+    hit(1);
+    CHECK(w.timeline()->picked() == core::Picked{list.idAt(1)} && list.current() == list.idAt(1) && w.player().cursor() == 5 * core::kFlicks);
+    hit(0, Qt::ShiftModifier);
+    CHECK(w.timeline()->picked().size() == 2);
+    saveWhole(w, "субтитры_список");
+    hit(0, Qt::ControlModifier);
+    CHECK(w.timeline()->picked() == core::Picked{list.idAt(1)});
+    w.timeline()->setPicked({list.idAt(0)});
+    CHECK(list.current() == list.idAt(0));
+    QTest::keyClick(&list, Qt::Key_Down);
+    CHECK(list.current() == list.idAt(1) && w.timeline()->picked() == core::Picked{list.idAt(1)});
+    {
+        const auto m = w.cueMenu(list.idAt(1));
+        CHECK(m.size() == 9 && m[8].text == "Удалить" && m[8].enabled);
+        m[7].run();
+        QTest::qWait(30);
+        CHECK(list.count() == 3);
+        w.commands().trigger("undo");
+        CHECK(list.count() == 2);
+    }
+    // Английский под переводом и длинный текст: строка выше
+    {
+        core::Project q = now();
+        core::Cue c = *q.get<core::Cue>(list.idAt(0));
+        c.original = "The first line";
+        c.text = "Очень длинная реплика, которая в узкой панели слева обязательно займёт несколько строк";
+        c.words = {};
+        q.put(c);
+        w.workspace().edit(q, "Перевод");
+        QTest::qWait(100);
+        CHECK(list.rectAt(0).height() == 8 + 51 + 16);
+        saveWhole(w, "субтитры_перевод");
+        s.set("showOriginal", false);
+        QTest::qWait(60);
+        CHECK(list.rectAt(0).height() == 8 + 51);
+        s.remove("showOriginal");
+        w.commands().trigger("undo");
+    }
+    w.timeline()->setPicked({});
+    // Меню «Автосубтитры ▾»
     auto *arrow = w.leftPanel()->page(Tab::Subs)->findChild<QAbstractButton *>("source");
     CHECK(arrow && arrow->isEnabled());
     if (arrow) {

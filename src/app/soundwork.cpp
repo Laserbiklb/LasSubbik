@@ -60,6 +60,7 @@ void MainWindow::makeSound() {
             if (const auto c = m_workspace->project().get<core::Clip>(clips.front())) m_soundTrack = c->track;
         } else if (m_pick.what == core::SoundPick::Clips) m_pick = {core::SoundPick::Track, {}, m_soundTrack};
         showSound();
+        showSubs();
         showPro();
     };
     m_timeline->onOne = [this](const core::Id &clip, core::SoundEdit type, bool part) { openOne(clip, type, part); };

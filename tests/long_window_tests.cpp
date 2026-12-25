@@ -4,6 +4,7 @@
 #include "mainwindow.h"
 #include "theme.h"
 #include <QElapsedTimer>
+#include <QScrollBar>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
@@ -207,6 +208,15 @@ int longPart(int argc, char **argv) {
     once("Удалить кусок в начале, всё подъезжает", [&] { w.commands().trigger("delete"); }, 250);
     CHECK(w.workspace().session().doc.state().pos == pos + 1);
     once("Отменить", [&] { w.commands().trigger("undo"); }, 250);
+    // Список реплик: прокрутка и правка одной
+    w.setTab(Tab::Subs);
+    QTest::qWait(500);
+    auto *bar = w.cueList()->verticalScrollBar();
+    CHECK(w.cueList()->count() == 2400 && bar->maximum() > 50000);
+    measure(w, "Список реплик: прокрутка", 150, [&](int i) { bar->setValue(i * 400); });
+    core::Id line = w.cueList()->idAt(1200);
+    once("Правка одной реплики", [&] { core::Project z = now(); core::Cue c = *z.get<core::Cue>(line); c.text = "Другой текст"; z.put(c); w.workspace().edit(z, "Текст"); }, 33);
+    w.commands().trigger("undo");
     // Вкладка «Звук»: выбор куска, громкость ползунком
     w.setTab(Tab::Sound);
     std::vector<core::Id> voices;

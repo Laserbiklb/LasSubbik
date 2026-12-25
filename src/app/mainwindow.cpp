@@ -994,6 +994,7 @@ void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key == u"timeInFrames" || key == u"paceTogether") showPro();
+    if (key.isEmpty() || key == u"timeInFrames" || key == u"showOriginal" || key == u"motion") { m_cuesIn = {}; showSubs(); }
     if (key.isEmpty() || key == u"pro") {
         m_timeline->strip()->setPro(proOn());
         if (!proOn()) {
@@ -1269,6 +1270,7 @@ void MainWindow::projectChanged() {
     if (m_editing) arrange();
     m_press.reset();                           // правка пришла со стороны: начатое мышью больше не к месту
     showSound();
+    showSubs();
     showPro();
 }
 

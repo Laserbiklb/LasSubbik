@@ -1,7 +1,10 @@
 // Окно программы и файлы субтитров: загрузить, вместе с видео и без, сохранить. Меню «Автосубтитры ▾».
+#include "board.h"
 #include "cueplace.h"
 #include "dialog.h"
 #include "mainwindow.h"
+#include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -11,6 +14,7 @@ namespace {
 struct Read_ { QString path; core::CueFile file; bool lost = false; };       // lost — не открылся
 using Reads = std::vector<Read_>;
 QString nameOf(const QString &path) { return QFileInfo(path).fileName(); }
+QString counted(int n, const char *one, const char *few, const char *many) { const int a = n % 10, b = n % 100; return tx(a == 1 && b != 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many).arg(n); }
 }  // namespace
 
 QString MainWindow::subsFolder() const {
@@ -29,6 +33,40 @@ QString MainWindow::firstVideo() const {
 }
 
 void MainWindow::makeSubs() {
+    // Под кнопками — счётчик и список; пока реплик нет, на их месте «Субтитров пока нет»
+    auto *v = static_cast<QVBoxLayout *>(m_left->page(Tab::Subs)->layout());
+    auto *all = new QWidget;
+    all->setObjectName(QStringLiteral("cues"));
+    auto *in = new QVBoxLayout(all);
+    in->setContentsMargins(0, 0, 0, 0);
+    in->setSpacing(6);
+    auto *head = new QHBoxLayout;
+    head->setContentsMargins(4, 0, 4, 0);
+    auto *count = new Label({}, 12.5, 400, theme::kGray);
+    count->setObjectName(QStringLiteral("count"));
+    count->setFixedHeight(26);
+    head->addWidget(count, 1);
+    auto *add = new Button(Button::Link, tx("cue.add"), QStringLiteral("plus"));
+    add->setIconSize(13);
+    add->setGap(4);
+    add->setPadding(0, 0);
+    add->setFontSize(12.5, 400);
+    add->setNotReady();
+    head->addWidget(add);
+    in->addLayout(head);
+    m_cues = new CueList;
+    m_cues->setMinimumHeight(120);
+    in->addWidget(m_cues, 1);
+    board::addWide(v, all, 4, 1);
+    all->hide();
+    m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
+    m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
+        core::Picked units;                                    // вместе с соединёнными, как щелчок по таймлайну
+        for (const core::Id &x : s) for (const core::Id &u : m_timeline->unit(x)) units.insert(u);
+        m_timeline->setPicked(units);
+        const auto c = id ? m_workspace->project().get<core::Cue>(id) : nullptr;
+        if (c && !m_player->playing()) m_player->go(c->start, false);
+    };
     pickSubs = [this] {
         const QStringList f = QFileDialog::getOpenFileNames(this, tx("subs.pick"), subsFolder(), tx("subs.filter"));
         return f;
@@ -50,6 +88,61 @@ void MainWindow::makeSubs() {
         const QPoint at = (first ? first : b)->mapToGlobal(QPoint(0, 0));
         m->popupAt(at + QPoint(0, b->height() + 4), at.y() - 4);
     });
+}
+
+void MainWindow::showSubs() {
+    if (!m_cues) return;
+    const core::Project &p = m_workspace->project();
+    const core::Id shown = m_workspace->at() ? m_workspace->at() : m_workspace->session().id();
+    const bool other = !(shown == m_cuesIn);
+    bool changed = other;
+    const auto differs = [&](const core::ObjectPtr &, const core::ObjectPtr &) { changed = true; };
+    for (const core::Kind k : {core::Kind::Cue, core::Kind::Track}) if (!changed) core::Table::diff(m_cuesOf.table(k), p.table(k), differs);
+    if (changed) {
+        const bool first = other && m_cuesIn && m_cuesOf.table(core::Kind::Cue).size();      // сменились настройки, а не проект
+        m_cues->show(p, {optionOn(m_settings, "timeInFrames"), optionOn(m_settings, "showOriginal"), optionOn(m_settings, "motion")}, other || first);
+        m_cuesOf = p;
+        m_cuesIn = shown;
+        const int n = m_cues->count();
+        QWidget *page = m_left->page(Tab::Subs);
+        const auto part = [&](const char *name) { return page->findChild<QWidget *>(QLatin1String(name)); };
+        part("empty")->setVisible(!n);
+        part("cues")->setVisible(n);
+        if (auto *l = dynamic_cast<Label *>(part("count"))) l->setText(counted(n, "cue.one", "cue.few", "cue.many"));
+        // Синим — следующий шаг: распознать, потом перевести
+        bool foreign = false;
+        p.each<core::Cue>([&](const core::Cue &c) {
+            if (foreign || !c.original.empty()) return;
+            int latin = 0, russian = 0;
+            for (const char x : c.text) { const auto k = static_cast<unsigned char>(x); latin += (k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z'); russian += k >= 0xD0 && k <= 0xD3; }     // первый байт русской буквы
+            if (latin <= russian) return;
+            const auto t = p.get<core::Track>(c.track);
+            foreign = t && !t->locked;
+        });
+        for (const char *name : {"auto", "source"}) if (auto *b = dynamic_cast<Button *>(part(name))) b->setKind(n ? Button::Normal : Button::Primary);
+        if (auto *b = dynamic_cast<Button *>(part("translate"))) b->setKind(foreign ? Button::Primary : Button::Normal);
+    }
+    m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
+}
+
+QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
+    const core::Project &p = m_workspace->project();
+    const auto c = p.get<core::Cue>(id);
+    const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+    const bool open = t && !t->locked, foreign = c && !QString::fromStdString(c->original).trimmed().isEmpty();
+    QList<MenuItem> l;
+    const auto item = [&](const char *text, std::function<void()> run, bool ready = true, bool on = false) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (!ready) m.hint = tx("not.ready"); m.checked = on; m.run = std::move(run); l << m; };
+    item("cue.edit", {}, false);
+    item("cue.who", {}, false);
+    l << MenuItem::separator();
+    if (foreign) item("cue.original.copy", [this, s = QString::fromStdString(c->original).trimmed()] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
+    item("cue.original.show", [this] { m_settings.set(QStringLiteral("showOriginal"), !optionOn(m_settings, "showOriginal")); }, true, optionOn(m_settings, "showOriginal"));
+    item("cue.look.copy", {}, false);
+    item("cue.look.paste", {}, false);
+    l << MenuItem::separator();
+    item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
+    item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);
+    return l;
 }
 
 QList<MenuItem> MainWindow::subsMenu() {

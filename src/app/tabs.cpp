@@ -211,9 +211,15 @@ QWidget *leftPage(Tab t) {
         auto *tr = off(new Button(Button::Normal, tx("subs.translate")));
         tr->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         tr->setMinimumWidth(tr->sizeHint().width() - 12);  // в узкой панели поля кнопки меньше
+        tr->setObjectName(QStringLiteral("translate"));
         h->addWidget(tr);
         h->addStretch();
-        auto *m = middle(v, tx("subs.none"), tx("subs.none.text"), 14, 40);
+        auto *none = new QWidget;                 // пока реплик нет; список поставит окно
+        none->setObjectName(QStringLiteral("empty"));
+        auto *nv = new QVBoxLayout(none);
+        nv->setContentsMargins(0, 0, 0, 0);
+        v->addWidget(none, 1);
+        auto *m = middle(nv, tx("subs.none"), tx("subs.none.text"), 14, 40);
         m->addSpacing(8);
         auto *q = new Label(tx("subs.have"), 13, 400, kGray);
         q->setAlignment(Qt::AlignCenter);

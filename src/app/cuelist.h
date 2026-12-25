@@ -1,0 +1,71 @@
+#pragma once
+// Список реплик во вкладке «Субтитры»: все реплики по времени, выбор общий с таймлайном. Лист TabSubs.
+// Рисуются только видимые строки, поэтому десятки тысяч реплик не тормозят.
+#include "arrange.h"
+#include "popup.h"
+#include "project.h"
+#include "sequence.h"
+#include <QAbstractScrollArea>
+#include <QElapsedTimer>
+#include <QTextLayout>
+#include <QTimer>
+#include <functional>
+#include <map>
+#include <set>
+
+class CueList : public QAbstractScrollArea {
+public:
+    explicit CueList(QWidget *parent = nullptr);
+    struct Look { bool frames = false, original = true, motion = true; };     // время кадрами; английский под переводом; плавно
+    // other — открыт другой проект: ничего не подсвечивается
+    void show(const core::Project &p, const Look &look, bool other);
+    void setPicked(const core::Picked &picked, const core::Id &current);
+    int count() const { return int(m_rows.size()); }
+    core::Id current() const { return m_current; }
+
+    std::function<void(const core::Picked &, const core::Id &current)> onPick;     // щёлкнули: выделить и показать эту реплику
+    std::function<QList<MenuItem>(const core::Id &)> menu;
+    std::function<void(const core::Id &)> onEdit;              // двойной щелчок, F2
+
+    // Для проверок
+    QString textAt(int row) const { return QString::fromStdString(m_rows[std::size_t(row)].cue->text); }
+    QString timeAt(int row) const { return time(m_rows[std::size_t(row)]); }
+    QRect rectAt(int row);                                     // на экране списка
+    core::Id idAt(int row) const { return m_rows[std::size_t(row)].cue->id; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
+    bool viewportEvent(QEvent *e) override;
+    void scrollContentsBy(int, int) override { viewport()->update(); }
+
+private:
+    struct Row { std::shared_ptr<const core::Cue> cue; bool locked = false; int height = 0; double order = 0; bool foreign = false; };       // height 0 — ещё не измерена; foreign — есть английский, и он другой
+    int width() const { return viewport()->width() - 2 * kSide - kBar - kGap; }
+    bool under(const Row &r) const { return m_look.original && r.foreign; }        // есть вторая строка с английским
+    QString time(const Row &r) const;
+    int timeWide(const Row &r) const;
+    void lay(QTextLayout &l, const Row &r, int wide, bool draw) const;
+    int measure(Row &r) const;                                 // высота; считается один раз
+    void place();                                              // верх каждой строки и длина прокрутки
+    int rowAt(int y) const;
+    int tops(int row) const { return m_top[std::size_t(row)]; }
+    void pick(int row, Qt::KeyboardModifiers m, bool keep = false);
+    void bring(int row);
+    static constexpr int kSide = 8, kBar = 3, kGap = 9, kPad = 4;
+    std::vector<Row> m_rows;
+    std::vector<int> m_top;
+    Look m_look;
+    core::Grid m_grid{30, 1};
+    core::Picked m_picked;
+    core::Id m_current, m_from;                                // from — откуда выделяют подряд
+    int m_wide = 0, m_hover = -1;
+    std::set<core::Id> m_fresh;                                // только что появились или изменились: светлеют и гаснут
+    QElapsedTimer m_freshAt;
+    QTimer m_fade, m_rest;                                     // rest — домерить невидимые, пока окно свободно
+};
