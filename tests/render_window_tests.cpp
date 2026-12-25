@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QImage>
 #include <QTest>
 #include <atomic>
 #include <cstdio>
@@ -647,6 +648,66 @@ static void copied(MainWindow &w, const QString &dir) {
     w.renderWith = {};
 }
 
+// «Сохранить кадр…»
+static void frame(MainWindow &w, Settings &s, const QString &dir) {
+    using namespace core;
+    const auto last = [&] { const auto &h = w.messages().center().history(); return h.empty() ? Message{} : h.front(); };
+    const auto said = [&](const QString &title) { return until([&] { return QString::fromStdU32String(last().title) == title; }, 15000); };
+    const auto pick = w.pickFrame;
+    QString offered, answer;
+    w.pickFrame = [&](const QString &now) { offered = now; return answer; };
+    s.set("frameFolder", QString());
+    w.player().go(kFlicks, false);
+    QTest::qWait(50);
+    w.commands().trigger("save.frame");
+    std::printf("   предложено: %s\n", qPrintable(offered));
+    CHECK(offered.endsWith("/проект 00-01-000.png") && s.value("frameFolder").toString().isEmpty());        // отменили
+
+    // Имя без «.png»; размер — проекта; папка помнится
+    answer = dir + "/готовое/мой кадр";
+    w.commands().trigger("save.frame");
+    CHECK(said("Кадр сохранён: мой кадр.png"));
+    const auto set = w.workspace().project().settings();
+    const QImage i(dir + "/готовое/мой кадр.png");
+    CHECK(i.width() == set->width && i.height() == set->height && !i.hasAlphaChannel() && s.value("frameFolder").toString() == dir + "/готовое");
+    CHECK(last().actions.size() == 1);
+    QTest::qWait(150);
+    if (!shots.isEmpty()) w.grab().save(shots + "/Кадр-сохранён.png");
+    w.commands().trigger("save.frame");            // такой уже есть
+    CHECK(until([&] { return question(); }) && question()->title() == "Файл мой кадр.png уже есть. Заменить?");
+    if (question()) click(question()->buttons().first());
+
+    // Не вышло: папки нет, файл проекта
+    answer = dir + "/нет такой/кадр.png";
+    w.commands().trigger("save.frame");
+    CHECK(said("Не получилось сохранить кадр") && QString::fromStdU32String(last().text) == "Такой папки больше нет.");
+    answer = dir + "/готовое/второй.png";
+    w.commands().trigger("save.frame");
+    CHECK(said("Кадр сохранён: второй.png"));
+
+    // Идёт задача, запущенная рукой
+    TaskSpec hand;
+    hand.kind = "one";
+    hand.text.name = "Проверка";
+    hand.window = false;
+    hand.work = [](TaskControl &c) { while (!c.stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
+    const int id = w.tasks().start(hand);
+    offered.clear();
+    w.commands().trigger("save.frame");
+    CHECK(said("Идёт «Проверка»") && QString::fromStdU32String(last().text) == "Кадр можно взять, когда она закончится." && offered.isEmpty());
+    w.tasks().stop(id);
+    CHECK(until([&] { return !w.tasks().list().any(TaskGroup::Hand); }));
+
+    // Правая кнопка по видео
+    CHECK(w.player().frameMouse.menu(QPointF(5, 5), w.mapToGlobal(QPoint(500, 200))));
+    QTest::qWait(80);
+    Menu *m = nullptr;
+    for (QWidget *x : QApplication::topLevelWidgets()) if (auto *y = dynamic_cast<Menu *>(x); y && y->isVisible()) m = y;
+    CHECK(m);
+    if (m) { if (!shots.isEmpty()) m->grab().save(shots + "/Меню-видео.png"); m->close(); }
+    w.pickFrame = pick;
+}
+
 static void coder(MainWindow &w, const QString &dir) {
     using namespace core;
     struct Offline : Http { std::atomic<int> asked{0}; Reply get(const std::string &, std::uint64_t, std::uint64_t, const std::function<bool(const Reply &)> &, const Sink &, std::stop_token) override { ++asked; return {}; } };
@@ -762,6 +823,7 @@ int renderPart(int argc, char **argv) {
         if (!w.tasks().list().size()) goes(w, dir);
         if (!w.tasks().list().size()) before(w, dir);
         if (!w.tasks().list().size()) copied(w, dir);
+        if (!w.tasks().list().size()) frame(w, s, dir);
         if (!w.tasks().list().size()) coder(w, dir);
         w.hide();
     }

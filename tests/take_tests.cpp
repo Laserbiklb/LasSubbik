@@ -8,6 +8,8 @@
 #include "files.h"
 #include "sound.h"
 #include "stage.h"
+#include "still.h"
+#include "cuestyle.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -475,6 +477,69 @@ static void original() {
     }
 }
 
+// «Сохранить кадр…»: то же, что попадёт в ролик, в размере проекта
+struct Taken { int w = 0, h = 0; std::vector<std::uint32_t> dots; std::uint32_t at(int x, int y) const { return dots[std::size_t(y) * std::size_t(w) + std::size_t(x)]; } };
+static Taken taken(const Project &p, std::int64_t frame, bool clear = false) {
+    player::Still still(*indexes, []() -> std::optional<LUID> {
+        ComPtr<ID3D11Device> d;
+        ComPtr<ID3D11DeviceContext> c;
+        ComPtr<IDXGIDevice> x;
+        ComPtr<IDXGIAdapter> a;
+        DXGI_ADAPTER_DESC about{};
+        if (!device(d, c) || FAILED(d.As(&x)) || FAILED(x->GetAdapter(&a)) || FAILED(a->GetDesc(&about))) return {};
+        return about.AdapterLuid;
+    });
+    player::Still::Shot s;
+    s.project = p;
+    s.time = Grid(p).time(frame);
+    s.captions = s.mark = s.film = true;
+    s.clear = clear;
+    std::mutex lock;
+    std::condition_variable wake;
+    bool ready = false;
+    Taken r;
+    still.ask(std::move(s), [&](int w, int h, std::vector<std::uint32_t> dots) { std::lock_guard g(lock); r = {w, h, std::move(dots)}; ready = true; wake.notify_all(); });
+    std::unique_lock g(lock);
+    if (!wake.wait_for(g, std::chrono::seconds(40), [&] { return ready; })) std::printf("  кадр не пришёл\n");
+    if (r.w <= 0) std::printf("  кадр не вышел: %d\n", r.h);
+    return r;
+}
+static void frames() {
+    const Project p = flash();
+    const Taken dark = taken(p, 39), lit = taken(p, 40), end = taken(p, 500);
+    CHECK(dark.w == 640 && dark.h == 360 && lit.w == 640 && end.w == 640);
+    if (dark.w != 640 || lit.w != 640 || end.w != 640) return;
+    const auto light = [](std::uint32_t v) { return int(v >> 8 & 255); };
+    std::printf("  до вспышки %d, вспышка %d, конец %d\n", light(dark.at(320, 180)), light(lit.at(320, 180)), light(end.at(320, 180)));
+    CHECK(light(lit.at(320, 180)) > 230 && light(dark.at(320, 180)) < 20 && light(end.at(320, 180)) < 20 && lit.at(5, 5) >> 24 == 255);
+
+    // Уменьшенный клип: вокруг пусто. Полупрозрачный — цвет прежний, меняется только прозрачность
+    Project q = p;
+    Clip c = *q.get<Clip>({3, 1}); c.size = .5; c.opacity = .5; q.put(c);
+    const Taken solid = taken(q, 40), clear = taken(q, 40, true);
+    CHECK(solid.w == 640 && clear.w == 640);
+    if (solid.w != 640 || clear.w != 640) return;
+    std::printf("  пусто %08x и %08x, полупрозрачный %08x и %08x\n", solid.at(5, 5), clear.at(5, 5), solid.at(320, 180), clear.at(320, 180));
+    CHECK(solid.at(5, 5) == 0xff000000u && clear.at(5, 5) == 0);
+    CHECK(solid.at(320, 180) >> 24 == 255 && light(solid.at(320, 180)) < 160);
+    CHECK(std::abs(int(clear.at(320, 180) >> 24) - 128) <= 1 && std::abs(light(clear.at(320, 180)) - light(lit.at(320, 180))) <= 2);
+
+    // Надпись и водяной знак — на кадре
+    const auto differ = [](const Taken &a, const Taken &b) { int n = 0; for (std::size_t i = 0; i < a.dots.size() && i < b.dots.size(); ++i) n += a.dots[i] != b.dots[i]; return n; };
+    q = p;
+    Track t; t.id = {1, 3}; t.type = int(TrackType::Subs); t.order = -1; q.put(t);
+    Cue u; u.id = {4, 1}; u.track = t.id; u.start = 0; u.end = Grid(q).time(60); u.text = "Привет"; q.put(u);
+    CHECK(differ(taken(q, 39), dark) > 200);
+    q = p;
+    WaterMark m = markOf(q); m.on = true; m.text = "Знак"; setMark(q, m);
+    CHECK(differ(taken(q, 39), dark) > 50);
+    // Файла нет — чёрное место, как в просмотре, а не ошибка
+    q = p;
+    Media lost = *q.get<Media>({2, 1}); lost.path = toUtf8(dir / "пропал.mp4"); q.put(lost);
+    const Taken none = taken(q, 40);
+    CHECK(none.w == 640 && none.at(320, 180) == 0xff000000u);
+}
+
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     _putenv_s("SVT_LOG", "1");
@@ -489,7 +554,7 @@ int main(int argc, char **argv) {
     {
         player::Indexes shared;
         indexes = &shared;
-        const std::pair<const char *, void (*)()> all[] = {{"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
+        const std::pair<const char *, void (*)()> all[] = {{"кадр", frames}, {"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
         for (const auto &[name, f] : all) { const double t = engine::nowMs(); f(); std::printf("%s: %.1f с\n", name, (engine::nowMs() - t) / 1000); }
         indexes = nullptr;
     }

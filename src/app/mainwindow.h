@@ -144,6 +144,7 @@ public:
     const Taskbar &taskbar() const { return m_taskbar; }
     std::function<bool()> powerOff = turnOffComputer;              // автотест подставляет своё: настоящий ПК не выключать
     int offSeconds = 60;
+    std::function<QString(const QString &now)> pickFrame;       // автотест: вместо окна сохранения
     std::function<render::TakeResult(const render::TakeJob &, std::stop_token)> renderWith;    // автотест: вместо настоящего рендера
     std::function<QString(const QString &now)> pickRender;         // окно Windows; автотест подставляет своё
     std::function<void(const QString &)> openFile, showFile;       // «Открыть файл», «Папка» с выделенным файлом
@@ -402,6 +403,11 @@ private:
     std::optional<MarkPress> m_markPress;
     bool m_markOver = false;
     bool m_coverBusy = false;
+    QString takeBlocked() const;                               // почему кадр сейчас не взять; пусто — можно
+    // «Сохранить кадр…»: пауза, имя и папка, потом кадр собирается и пишется в стороне
+    void saveFrame();
+    void writeFrame(const core::Project &p, std::int64_t at, const QString &file);
+    std::vector<std::shared_ptr<player::Still>> m_savers;
     void cardFrame();                                          // кадр для карточки проекта на стартовом экране
     std::unique_ptr<player::Still> m_cardShot;
     std::uint64_t m_cardOf = 0;

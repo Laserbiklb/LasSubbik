@@ -19,6 +19,12 @@ std::string text(long long ms, bool fraction) {
 
 std::string formatTime(double seconds) { return text(std::llround(seconds * 1000), true); }
 
+std::string fileTime(double seconds) {
+    std::string s = formatTime(seconds);
+    std::replace_if(s.begin(), s.end(), [](char c) { return c == ':' || c == '.'; }, '-');
+    return s;
+}
+
 std::string formatMark(double seconds, double step) { return text(std::llround(seconds * 1000), step < 1); }
 
 std::optional<TimeInput> parseTime(std::string_view in) {

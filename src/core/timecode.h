@@ -9,6 +9,7 @@ namespace core {
 
 // «00:32.480», от часа — «1:02:03.480»
 std::string formatTime(double seconds);
+std::string fileTime(double seconds);              // для имени файла: «01-23-400», от часа — «1-01-23-400»
 // Подпись деления: «00:12», при мелком шаге «00:12.500»
 std::string formatMark(double seconds, double step);
 

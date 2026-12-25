@@ -13,11 +13,15 @@
 #include "report.h"
 #include "storage.h"
 #include "offwindow.h"
+#include "still.h"
 #include "take.h"
+#include "timecode.h"
 #include "untouched.h"
 #include <QApplication>
 #include <QDir>
+#include <QBuffer>
 #include <QFileDialog>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -125,6 +129,7 @@ void MainWindow::makeRender() {
     pickRender = [this](const QString &now) {
         return QFileDialog::getExistingDirectory(m_renderWindow ? static_cast<QWidget *>(m_renderWindow) : this, tx("render.pick"), QDir(now).exists() ? now : QString());
     };
+    pickFrame = [this](const QString &now) { return QFileDialog::getSaveFileName(this, tx("frame.title"), now, tx("frame.filter")); };
     openFile = [this](const QString &f) {
         if (!QFileInfo::exists(f)) return tell(core::MessageKind::Error, tx("render.gone"), {}, {}, false, false, 0);
         ShellExecuteW(nullptr, L"open", QDir::toNativeSeparators(f).toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -245,6 +250,72 @@ void MainWindow::openRender() {
     };
     m_renderWindow->onStart = [this](const RenderOrder &o) { checkRender(o); };
     m_renderWindow->open();
+}
+
+// ---------------------------------------------------------------- «Сохранить кадр…»
+
+QString MainWindow::takeBlocked() const {
+    for (const core::Task *t : m_tasks->list().ordered()) if (t->group == core::TaskGroup::Hand) return tx("frame.blocked").arg(m_tasks->name(t->id));
+    return {};
+}
+
+void MainWindow::saveFrame() {
+    if (const QString why = takeBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why, tx("frame.blocked.text")); return; }
+    m_player->pause();
+    const core::Project p = m_workspace->project();        // открытая вкладка: ролик или составной
+    if (core::projectEnd(p) <= 0) { m_messages->show(core::MessageKind::Info, tx("render.empty")); return; }
+    const core::Grid grid(p);
+    const std::int64_t at = grid.time(grid.frame(m_player->place()));
+    const fs::path project = m_workspace->session().file();
+    QString folder = m_settings.value(QStringLiteral("frameFolder")).toString();
+    if (folder.isEmpty() || !QDir(folder).exists()) folder = project.empty() ? QString() : qs(project.parent_path());
+    if (folder.isEmpty() || !QDir(folder).exists()) folder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QString name = (project.empty() ? tx("frame.project") : m_workspace->name()) + u' ' + QString::fromStdString(core::fileTime(double(at) / double(core::kFlicks))) + QStringLiteral(".png");
+    QString file = pickFrame(folder + u'/' + name);
+    if (file.isEmpty()) return;
+    m_settings.set(QStringLiteral("frameFolder"), QFileInfo(file).path());
+    if (file.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) return writeFrame(p, at, file);
+    // Окно Windows спрашивало про имя без «.png»
+    file += QStringLiteral(".png");
+    if (!QFileInfo::exists(file)) return writeFrame(p, at, file);
+    (new Question(this, tx("render.there").arg(QFileInfo(file).fileName()), {}, {{tx("cancel"), {}}, {tx("render.replace"), [this, p, at, file](bool) { writeFrame(p, at, file); }}}))->ask();
+}
+
+void MainWindow::writeFrame(const core::Project &p, std::int64_t at, const QString &file) {
+    const auto failed = [this](const QString &why) { tell(core::MessageKind::Error, tx("frame.failed"), why, {}, false, false, 0); };
+    if (m_renderFiles->has(fp(file))) return failed(tx("render.used"));
+    player::Still::Shot s;
+    s.project = p;
+    s.time = at;
+    s.captions = s.mark = s.film = true;
+    s.clear = m_renderPlace["id"].toString() == QString::fromStdString(m_workspace->session().id().text()) && !m_renderPlace["clear"].toObject().isEmpty();
+    auto still = std::make_shared<player::Still>(m_player->stage().indexes(), [card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt] { return card; });
+    m_savers.push_back(still);
+    still->ask(std::move(s), [this, file, failed, key = still.get()](int w, int h, std::vector<std::uint32_t> dots) {
+        QString why;
+        if (w <= 0) why = tx(h ? "render.bad.stuck" : "render.bad.device");
+        else {
+            // Сначала целиком в памяти: прежний файл заменяется готовым
+            QByteArray png;
+            QBuffer to(&png);
+            to.open(QIODevice::WriteOnly);
+            const bool clear = std::any_of(dots.begin(), dots.end(), [](std::uint32_t v) { return v >> 24 != 255; });
+            QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, clear ? QImage::Format_ARGB32 : QImage::Format_RGB32).save(&to, "PNG");
+            const QString folder = QFileInfo(file).path();
+            QSaveFile f(file);
+            if (!QDir(folder).exists()) why = tx("frame.no.folder");
+            else if (!f.open(QIODevice::WriteOnly)) why = tx("frame.no.write");
+            else if (png.isEmpty() || f.write(png) != png.size() || !f.commit()) {
+                const std::uint64_t left = core::freeSpace(fp(folder));
+                why = tx(left && left < std::uint64_t(png.size()) ? "render.bad.full" : "render.bad.disk").arg(diskName(rootOf(fp(folder))));
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, file, failed, why, key] {
+            std::erase_if(m_savers, [&](const auto &x) { return x.get() == key; });       // видеопамять — тем, кто работает
+            if (!why.isEmpty()) return failed(why);
+            m_messages->show(core::MessageKind::Done, tx("frame.done").arg(QFileInfo(file).fileName()), {}, {{tx("render.show"), [this, file] { showFile(file); }, {}}});
+        }, Qt::QueuedConnection);
+    });
 }
 
 // Папка может быть на спящем или сетевом диске: смотрим в стороне, окно не ждёт

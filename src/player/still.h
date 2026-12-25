@@ -12,6 +12,9 @@
 #include <vector>
 #include <windows.h>
 
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+
 namespace player {
 
 class Indexes;
@@ -25,14 +28,17 @@ public:
         int width = 0, height = 0;                         // место в точках; кадр ложится в него целиком
         std::optional<std::pair<core::RichText, core::CueStyle>> caption;
         bool captions = false, mark = false;               // свои надписи ролика и водяной знак: обложка
+        bool film = false, clear = false;                  // «Сохранить кадр»: как в готовом ролике, в размере проекта; clear — пустое прозрачное
     };
-    using Done = std::function<void(int width, int height, std::vector<std::uint32_t> bgra)>;      // пусто — не вышло; зовётся из своего потока
+    // width = 0 — не вышло; height тогда 1 — кадр не собрался вовремя, 0 — видеокарта. Зовётся из своего потока
+    using Done = std::function<void(int width, int height, std::vector<std::uint32_t> bgra)>;
     Still(Indexes &indexes, std::function<std::optional<LUID>()> card) : m_indexes(indexes), m_card(std::move(card)) {}
     ~Still();
     void ask(Shot s, Done done);                           // прежняя просьба, до которой не дошло, снимается
 
 private:
     void run(std::stop_token stop);
+    void film(const Shot &s, const Done &done, ID3D11Device *device, ID3D11DeviceContext *context, const std::stop_token &stop);
     Indexes &m_indexes;
     const std::function<std::optional<LUID>()> m_card;
     std::mutex m_lock;

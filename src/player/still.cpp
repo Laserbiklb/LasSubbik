@@ -50,6 +50,7 @@ void Still::run(std::stop_token stop) {
             stage->setHooks([this] { { std::lock_guard g(m_lock); m_ready = true; } m_wake.notify_all(); }, {});
             version.reset();
         }
+        if (s.film) { film(s, now.second, device.Get(), context.Get(), stop); continue; }
         const auto set = s.project.settings();
         if (!set || set->width <= 0 || set->height <= 0 || s.width <= 0 || s.height <= 0) { fail(); continue; }
         const double k = std::min(double(s.width) / set->width, double(s.height) / set->height);
@@ -92,6 +93,43 @@ void Still::run(std::stop_token stop) {
         context->Unmap(copy.Get(), 0);
         now.second(w, h, std::move(out));
     }
+}
+
+// Тот же путь, что у рендера: кадр ждёт свои файлы и надписи, черновым не бывает
+void Still::film(const Shot &s, const Done &done, ID3D11Device *device, ID3D11DeviceContext *context, const std::stop_token &stop) {
+    const auto set = s.project.settings();
+    const int w = set->width, h = set->height;
+    const core::Grid grid(s.project);
+    Stage stage(m_indexes);
+    stage.setFilm({{w, h, 0, 0, w, h}, grid, s.clear}, s.captions);
+    stage.setHooks([this] { { std::lock_guard g(m_lock); m_ready = true; } m_wake.notify_all(); }, {});
+    stage.setProject(s.project);
+    // В самом конце виден последний кадр, как в просмотре
+    const std::int64_t last = std::max<std::int64_t>(0, grid.frame(std::max<std::int64_t>(1, core::projectEnd(s.project)) - 1));
+    const std::int64_t frame = std::clamp<std::int64_t>(grid.frame(s.time), 0, last);
+    engine::Composer::Image image;
+    for (const double end = engine::nowMs() + 30000;;) {
+        { std::lock_guard g(m_lock); m_ready = false; }
+        if (stage.film(device, context, frame, image)) break;
+        if (stop.stop_requested()) return stage.setHooks({}, {});
+        const bool lost = device->GetDeviceRemovedReason() != S_OK;
+        if (lost || engine::nowMs() > end) { stage.setHooks({}, {}); return done(0, lost ? 0 : 1, {}); }
+        context->Flush();
+        std::unique_lock g(m_lock);
+        m_wake.wait_for(g, stop, std::chrono::milliseconds(20), [&] { return m_ready; });
+    }
+    stage.setHooks({}, {});
+    const std::vector<float> dots = stage.composer()->read(image);
+    if (dots.size() != std::size_t(w) * std::size_t(h) * 4) return done(0, 0, {});
+    std::vector<std::uint32_t> out(std::size_t(w) * std::size_t(h));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const float *c = &dots[i * 4];
+        const float a = s.clear ? std::clamp(c[3], 0.f, 1.f) : 1;
+        const std::uint32_t top = std::uint32_t(std::lround(a * 255));
+        const auto one = [&](int n) { return top ? std::uint32_t(std::lround(std::clamp(c[n] / a, 0.f, 1.f) * 255)) : 0u; };     // в файле цвет не умножен на прозрачность
+        out[i] = top << 24 | one(0) << 16 | one(1) << 8 | one(2);
+    }
+    done(w, h, std::move(out));
 }
 
 }  // namespace player

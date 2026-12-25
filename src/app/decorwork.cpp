@@ -493,6 +493,7 @@ bool MainWindow::nudgeInk(int dx, int dy, bool repeat) {
 
 void MainWindow::coverFrame(bool chat) {
     if (m_coverBusy || m_voice->refuse()) return;
+    if (const QString why = takeBlocked(); !why.isEmpty()) { m_messages->show(core::MessageKind::Info, why, tx("frame.blocked.text")); return; }
     const core::Project project = m_workspace->project();
     m_player->pause();
     const std::int64_t at = m_player->place();

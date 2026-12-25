@@ -17,6 +17,7 @@ using namespace core;
 static void time() {
     CHECK(formatTime(32.48) == "00:32.480");
     CHECK(formatTime(0) == "00:00.000");
+    CHECK(fileTime(83.4) == "01-23-400" && fileTime(3683.4) == "1-01-23-400" && fileTime(0) == "00-00-000");
     CHECK(formatTime(59.9996) == "01:00.000");
     CHECK(formatTime(3723.5) == "1:02:03.500");
     CHECK(formatTime(-2.5) == "-00:02.500");

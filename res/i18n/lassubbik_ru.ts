@@ -2081,6 +2081,15 @@
 <message id="render.about.mb"><source></source><translation>около %1 МБ</translation></message>
 <message id="render.about.gb"><source></source><translation>около %1 ГБ</translation></message>
 <message id="render.about.s"><source></source><translation>около %1 с</translation></message>
+<message id="frame.title"><source></source><translation>Сохранить кадр</translation></message>
+<message id="frame.filter"><source></source><translation>Картинка PNG (*.png)</translation></message>
+<message id="frame.project"><source></source><translation>проект</translation></message>
+<message id="frame.done"><source></source><translation>Кадр сохранён: %1</translation></message>
+<message id="frame.failed"><source></source><translation>Не получилось сохранить кадр</translation></message>
+<message id="frame.no.folder"><source></source><translation>Такой папки больше нет.</translation></message>
+<message id="frame.no.write"><source></source><translation>В эту папку или вместо этого файла записать нельзя.</translation></message>
+<message id="frame.blocked"><source></source><translation>Идёт «%1»</translation></message>
+<message id="frame.blocked.text"><source></source><translation>Кадр можно взять, когда она закончится.</translation></message>
 <message id="render.about.few"><source></source><translation>несколько секунд</translation></message>
 <message id="render.copy"><source></source><translation>Картинка не менялась — видео возьмётся из исходника без потери качества.</translation></message>
 <message id="render.about.m"><source></source><translation>около %1 мин</translation></message>

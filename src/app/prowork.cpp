@@ -99,7 +99,13 @@ void MainWindow::makePro() {
     m.twice = [this](const QPointF &px) { return !m_pencil && captionFirst(px) && twiceCaption(px); };
     m.menu = [this](const QPointF &px, const QPoint &global) {
         if (m_pencil) { setPencil(false); return true; }
-        return captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global);
+        if (captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global)) return true;
+        if (m_player->empty()) return false;
+        auto *menu = new Menu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->set({m_commands.item(QStringLiteral("save.frame"))});
+        menu->popupAt(global);
+        return true;
     };
     m.leave = [this] { if (m_ring || m_markOver) { m_ring.reset(); m_markOver = false; showGrips(m_workspace->project()); } if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
     showPro();

@@ -288,6 +288,7 @@ MainWindow::~MainWindow() {
     m_tasks->finish();                        // рендер читает файлы через просмотр
     while (*m_originalBusy) QThread::msleep(2);     // и эта проверка тоже
     m_frames.reset();
+    m_savers.clear();                         // недописанный кадр дописывается
     m_shots.reset();                          // читает файлы через просмотр
     delete m_player;                          // раньше просмотра и движка
 }
@@ -407,7 +408,7 @@ void MainWindow::makeCommands() {
     c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
     c.add("collect", tx("menu.collect"), {}, [this] { collect(); }).enabled = editing;
     c.add("render", tx("menu.render"), {"Ctrl+M"}, [this] { openRender(); }).enabled = editing;
-    c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"});
+    c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"}, [this] { saveFrame(); }).enabled = editing;
     c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(SettingsWindow::Frame); });
     c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); });
     c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
