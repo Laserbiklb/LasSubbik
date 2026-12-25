@@ -10,7 +10,7 @@
 
 namespace core {
 namespace {
-constexpr Kind kInner[] = {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask, Kind::Marker};
+constexpr Kind kInner[] = {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask, Kind::Marker, Kind::Drawing};
 constexpr Kind kShared[] = {Kind::Media, Kind::Person};    // общее у ролика и составных
 template <class F> auto as(Kind k, const Object &o, F f) {
     switch (k) {
@@ -18,6 +18,7 @@ template <class F> auto as(Kind k, const Object &o, F f) {
     case Kind::Clip: return f(static_cast<const Clip &>(o));
     case Kind::Cue: return f(static_cast<const Cue &>(o));
     case Kind::Mask: return f(static_cast<const Mask &>(o));
+    case Kind::Drawing: return f(static_cast<const Drawing &>(o));
     default: return f(static_cast<const Marker &>(o));
     }
 }
@@ -258,6 +259,7 @@ Compounded compound(const Project &view, const Picked &picked, const std::string
     for (const Piece &x : pieces) {
         if (x.kind == Kind::Clip) move(*view.get<Clip>(x.id));
         else if (x.kind == Kind::Cue) move(*view.get<Cue>(x.id));
+        else if (x.kind == Kind::Drawing) move(*view.get<Drawing>(x.id));
         else move(*view.get<Mask>(x.id));
     }
     {                                                      // половина перехода или пары осталась снаружи
@@ -404,6 +406,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
     };
     in->each<Cue>([&](const Cue &c) { span(Kind::Cue, c); });
     in->each<Mask>([&](const Mask &c) { span(Kind::Mask, c); });
+    in->each<Drawing>([&](const Drawing &c) { span(Kind::Drawing, c); });
 
     // На прежние дорожки; нет её или занята — новая
     std::vector<std::shared_ptr<const Track>> list;
@@ -462,6 +465,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
                 last = c.start + c.length;
                 p.put(c);
             } else if (z.kind == Kind::Cue) { Cue c = static_cast<const Cue &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
+            else if (z.kind == Kind::Drawing) { Drawing c = static_cast<const Drawing &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
             else { Mask c = static_cast<const Mask &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
             r.pieces.insert(z.id);
         }

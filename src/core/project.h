@@ -28,6 +28,7 @@ struct Id {
 
 // Поля объекта: одно описание и для записи, и для чтения. Нет поля в файле — остаётся обычное значение,
 // поэтому новые поля добавляются без переделки старых проектов.
+struct Stroke;
 class Fields {
 public:
     explicit Fields(Json &out) : m_out(&out) {}
@@ -44,14 +45,15 @@ public:
     void operator()(const char *name, Levels &v);
     void operator()(const char *name, SoundChain &v);
     void operator()(const char *name, Edits &v);
+    void operator()(const char *name, std::shared_ptr<const std::vector<Stroke>> &v);
 
 private:
     Json *m_out = nullptr;
     const Json *m_in = nullptr;
 };
 
-enum class Kind { Settings, Media, Track, Clip, Cue, Mask, Marker, Person };
-inline constexpr int kKinds = 8;
+enum class Kind { Settings, Media, Track, Clip, Cue, Mask, Marker, Person, Drawing };
+inline constexpr int kKinds = 9;
 const char *kindName(Kind k);                 // имя таблицы в файле
 bool kindFromName(std::string_view s, Kind &k);
 
@@ -74,6 +76,7 @@ struct ProjectSettings : Object {
     double volume = 1;                        // громкость общего выхода
     SoundChain sounds;                        // эффекты общего выхода
     Json subs;                                // общий вид субтитров, см. cuestyle.h; пусто — исходный
+    Json mark, cover;                         // водяной знак и обложка, см. decor.h; пусто — ещё не трогали
     std::int64_t rangeIn = -1, rangeOut = -1; // отрезок для рендера; −1 — край не задан
     ProjectSettings() { id = kId; }
     Kind kind() const override { return kKind; }
@@ -98,7 +101,7 @@ struct Track : Object {
     static constexpr Kind kKind = Kind::Track;
     Id inside;                                // лежит внутри этого составного; пусто — в самом ролике, см. compound.h
     Id origin;                                // внутри составного: с какой дорожки ушли клипы
-    int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски
+    int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски, 5 рисунки
     std::string name, given;                  // given — имя от программы, если человек дал своё
     double order = 0, volume = 1;
     int height = 0;                           // 0 — обычная
@@ -160,12 +163,32 @@ struct Cue : Object {  // реплика
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };
-struct Mask : Object {
-    static constexpr Kind kKind = Kind::Mask;
+struct Block : Object {                      // общее у масок и рисунков: место на таймлайне
     Id inside, track, group;
     std::int64_t start = 0, end = 0;
-    Json shape, fill;
     Keys keys;
+};
+struct Mask : Block {
+    static constexpr Kind kKind = Kind::Mask;
+    Json shape, fill;
+    Kind kind() const override { return kKind; }
+    void fields(Fields &f) override;
+};
+// Штрих карандаша, см. drawing.h. Место — в долях кадра, толщина — для кадра с меньшей стороной 1080
+struct Dot { double x = 0, y = 0, press = 1; bool operator==(const Dot &) const = default; };
+struct Stroke {
+    std::string color = "#101010";            // #RRGGBB или #RRGGBBAA
+    double width = 10;
+    bool fill = false, sharp = false;         // залита; острые углы
+    int mark = 0;                             // части одной фигуры или одного штриха ложатся одним слоем; 0 — сам по себе
+    std::vector<Dot> dots;
+    bool operator==(const Stroke &) const = default;
+};
+using Strokes = std::vector<Stroke>;
+struct Drawing : Block {                     // рисунок; ключей у него не бывает
+    static constexpr Kind kKind = Kind::Drawing;
+    std::string name;
+    std::shared_ptr<const Strokes> strokes = std::make_shared<const Strokes>();
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
 };

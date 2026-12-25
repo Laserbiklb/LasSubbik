@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -184,6 +184,11 @@ target_link_libraries(placing_tests PRIVATE las_core)
 las_options(placing_tests)
 add_test(NAME placing COMMAND placing_tests)
 # Ключи клипа: ромб у числа, ромбики на таймлайне, плавность
+add_executable(drawing_tests tests/drawing_tests.cpp)
+target_link_libraries(drawing_tests PRIVATE las_core las_sqlite)
+las_options(drawing_tests)
+add_test(NAME drawing COMMAND drawing_tests)
+
 add_executable(keyrules_tests tests/keyrules_tests.cpp)
 target_link_libraries(keyrules_tests PRIVATE las_core)
 las_options(keyrules_tests)
@@ -285,7 +290,16 @@ foreach(s cover:vs covered:ps near_:vs nearest:ps whole:vs paint:ps silhouette:p
         DEPENDS src/engine/caption.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/caption_${name}.h)
 endforeach()
-add_library(las_engine STATIC src/engine/timelineart.cpp src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp src/engine/caption.cpp ${shaders})
+foreach(s line_:vs lined:ps whole:vs tinted:ps stamp:ps)
+    string(REPLACE ":" ";" s ${s})
+    list(GET s 0 name)
+    list(GET s 1 kind)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/ink_${name}.h
+        COMMAND ${LAS_FXC} /nologo /O3 /WX /T ${kind}_5_0 /E ${name} /Vn g_${name} /Fh ${CMAKE_BINARY_DIR}/gen/ink_${name}.h ${CMAKE_SOURCE_DIR}/src/engine/ink.hlsl
+        DEPENDS src/engine/ink.hlsl VERBATIM)
+    list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/ink_${name}.h)
+endforeach()
+add_library(las_engine STATIC src/engine/timelineart.cpp src/engine/ink.cpp src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp src/engine/caption.cpp ${shaders})
 target_include_directories(las_engine PRIVATE ${CMAKE_BINARY_DIR}/gen)
 target_include_directories(las_engine PUBLIC src/engine)
 target_link_libraries(las_engine PUBLIC las_core las_text d3d11 d2d1 dwrite dxgi dxguid user32 dwmapi)
@@ -295,6 +309,10 @@ target_link_libraries(engine_tests PRIVATE las_engine d3dcompiler)
 target_compile_definitions(engine_tests PRIVATE LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-")
 las_options(engine_tests)
 add_test(NAME engine COMMAND engine_tests)
+add_executable(ink_tests tests/ink_tests.cpp)
+target_link_libraries(ink_tests PRIVATE las_engine windowscodecs ole32)
+las_options(ink_tests)
+add_test(NAME ink COMMAND ink_tests)
 add_executable(caption_tests tests/caption_tests.cpp)
 target_link_libraries(caption_tests PRIVATE las_engine windowscodecs ole32)
 target_compile_definitions(caption_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/tests/etalon")

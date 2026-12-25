@@ -70,7 +70,45 @@ void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty())
 void Fields::operator()(const char *n, SoundChain &v) { if (m_out) { if (!v.empty()) m_out->set(n, chainJson(v)); } else v = parseChain((*m_in)[n]); }
 void Fields::operator()(const char *n, Edits &v) { if (m_out) { if (!v.empty()) m_out->set(n, editsJson(v)); } else v = parseEdits((*m_in)[n]); }
 
-namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker", "person"}; }
+namespace {
+Json strokesJson(const Strokes &v) {
+    Json::Array all;
+    for (const Stroke &s : v) {
+        Json j{Json::Object()};
+        j.set("color", s.color);
+        j.set("width", s.width);
+        if (s.fill) j.set("fill", true);
+        if (s.sharp) j.set("sharp", true);
+        if (s.mark) j.set("mark", s.mark);
+        Json::Array dots;                      // подряд: x, y, нажим
+        dots.reserve(s.dots.size() * 3);
+        for (const Dot &d : s.dots) { dots.push_back(d.x); dots.push_back(d.y); dots.push_back(d.press); }
+        j.set("dots", std::move(dots));
+        all.push_back(std::move(j));
+    }
+    return all;
+}
+Strokes parseStrokes(const Json &j) {
+    Strokes r;
+    for (const Json &x : j.array()) {
+        Stroke s;
+        if (const std::string &c = x["color"].toString(); (c.size() == 7 || c.size() == 9) && c[0] == '#' && c.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos) s.color = c;
+        s.width = std::clamp(x["width"].toDouble(s.width), .5, 100000.);
+        s.fill = x["fill"].toBool();
+        s.sharp = x["sharp"].toBool();
+        s.mark = int(std::clamp<std::int64_t>(x["mark"].toInt(), 0, INT32_MAX));
+        const auto &d = x["dots"].array();
+        // Испорченное число не должно ронять просмотр
+        const auto at = [&](std::size_t i, double low, double high, double def) { const double v = d[i].toDouble(def); return std::isfinite(v) ? std::clamp(v, low, high) : def; };
+        for (std::size_t i = 0; i + 2 < d.size(); i += 3) s.dots.push_back({at(i, -1000, 1000, 0), at(i + 1, -1000, 1000, 0), at(i + 2, 0, 1, 1)});
+        if (!s.dots.empty()) r.push_back(std::move(s));
+    }
+    return r;
+}
+}  // namespace
+void Fields::operator()(const char *n, std::shared_ptr<const Strokes> &v) { if (m_out) m_out->set(n, strokesJson(*v)); else v = std::make_shared<const Strokes>(parseStrokes((*m_in)[n])); }
+
+namespace { constexpr const char *kNames[kKinds] = {"settings", "media", "track", "clip", "cue", "mask", "marker", "person", "drawing"}; }
 const char *kindName(Kind k) { return kNames[int(k)]; }
 bool kindFromName(std::string_view s, Kind &k) {
     for (int i = 0; i < kKinds; ++i) if (s == kNames[i]) { k = Kind(i); return true; }
@@ -96,6 +134,7 @@ ObjectPtr readObject(Kind k, const Json &j) {
     case Kind::Mask: o = std::make_shared<Mask>(); break;
     case Kind::Marker: o = std::make_shared<Marker>(); break;
     case Kind::Person: o = std::make_shared<Person>(); break;
+    case Kind::Drawing: o = std::make_shared<Drawing>(); break;
     }
     Fields f(j);
     f("id", o->id);
@@ -104,7 +143,7 @@ ObjectPtr readObject(Kind k, const Json &j) {
     return o;
 }
 
-void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("subs", subs); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
+void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height); f("fpsNum", fpsNum); f("fpsDen", fpsDen); f("volume", volume); f("sounds", sounds); f("subs", subs); f("mark", mark); f("cover", cover); f("rangeIn", rangeIn); f("rangeOut", rangeOut); }
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); f("name", name); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("given", given); f("order", order); f("volume", volume); f("height", height);
@@ -136,6 +175,7 @@ void Clip::fields(Fields &f) {
 }
 void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); }
 void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
+void Drawing::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("name", name); f("strokes", strokes); }
 void Person::fields(Fields &f) { f("name", name); f("color", color); f("style", style); f("voice", voice); color = std::clamp(color, 0, 0xffffff); }
 void Marker::fields(Fields &f) { f("inside", inside); f("time", time); f("name", name); f("color", color); }
 
@@ -222,6 +262,10 @@ bool plainlyDiffers(Kind k, const Object &a, const Object &b) {
     if (k == Kind::Clip) { const auto &x = static_cast<const Clip &>(a), &y = static_cast<const Clip &>(b); return x.start != y.start || x.length != y.length || x.in != y.in || !(x.track == y.track) || !(x.media == y.media); }
     if (k == Kind::Cue) { const auto &x = static_cast<const Cue &>(a), &y = static_cast<const Cue &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track) || x.text != y.text; }
     if (k == Kind::Mask) { const auto &x = static_cast<const Mask &>(a), &y = static_cast<const Mask &>(b); return x.start != y.start || x.end != y.end || !(x.track == y.track); }
+    if (k == Kind::Drawing) {
+        const auto &x = static_cast<const Drawing &>(a), &y = static_cast<const Drawing &>(b);
+        return x.start != y.start || x.end != y.end || !(x.track == y.track) || (x.strokes != y.strokes && *x.strokes != *y.strokes);
+    }
     return false;
 }
 // Записали то же самое — это не правка
@@ -283,6 +327,7 @@ Project withFps(Project p, std::int64_t num, std::int64_t den) {
     });
     was.each<Cue>([&](const Cue &c) { Cue n = c; span(n.start, n.end); keys(n.keys, c.start, n.start); p.put(n); });
     was.each<Mask>([&](const Mask &c) { Mask n = c; span(n.start, n.end); keys(n.keys, c.start, n.start); p.put(n); });
+    was.each<Drawing>([&](const Drawing &c) { Drawing n = c; span(n.start, n.end); p.put(n); });
     was.each<Marker>([&](const Marker &c) { Marker n = c; n.time = snap(c.time); p.put(n); });
     return p;
 }

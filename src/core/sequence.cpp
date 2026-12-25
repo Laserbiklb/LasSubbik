@@ -33,6 +33,7 @@ std::int64_t projectEnd(const Project &p) {
     p.each<Clip>([&](const Clip &c) { end = std::max(end, c.start + c.length); });
     p.each<Cue>([&](const Cue &c) { end = std::max(end, c.end); });
     p.each<Mask>([&](const Mask &m) { end = std::max(end, m.end); });
+    p.each<Drawing>([&](const Drawing &m) { end = std::max(end, m.end); });
     return end;
 }
 
@@ -266,15 +267,14 @@ std::vector<TrackPtr> tracks(const Project &p, TrackType type) {  // сверх�
 
 }  // namespace
 
-const std::string &Names::of(TrackType t) const { return t == TrackType::Video ? video : t == TrackType::Audio ? audio : t == TrackType::Subs ? subs : t == TrackType::Image ? image : masks; }
+const std::string &Names::of(TrackType t) const { return t == TrackType::Video ? video : t == TrackType::Audio ? audio : t == TrackType::Subs ? subs : t == TrackType::Image ? image : t == TrackType::Drawing ? drawings : masks; }
 
-// Группы сверху вниз: субтитры, картинки, маски, видео, звук
+int rankOf(int type) { static constexpr int rank[] = {4, 5, 0, 1, 3, 2}; return rank[std::clamp(type, 0, 5)]; }
 Id addTrack(Project &p, TrackType type, const std::string &name, bool main) {
-    static constexpr int rank[] = {3, 4, 0, 1, 2};
     double above = -1e6, below = 1e6;              // между чем встать
     int number = 1;
     p.each<Track>([&](const Track &t) {
-        const int a = rank[std::clamp(t.type, 0, 4)], b = rank[int(type)];
+        const int a = rankOf(t.type), b = rankOf(int(type));
         if (a < b || (a == b && type == TrackType::Audio)) above = std::max(above, t.order);
         else below = std::min(below, t.order);
         if (t.type == int(type)) ++number;

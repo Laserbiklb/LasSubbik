@@ -28,6 +28,7 @@ Paint paintOf(core::Look l) {
     case core::Look::Subs: return {0x3b4450, 0x8ea6c4};
     case core::Look::Image: return {0x2c4260};
     case core::Look::Mask: return {0x413a59};
+    case core::Look::Drawing: return {0x5b3350};
     case core::Look::Compound: return {0x5a4a2c, 0, 0xc4a66a};
     }
     return {0x364250};
@@ -41,7 +42,7 @@ std::wstring wide(const std::string &s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
     return w;
 }
-core::Id groupOf(const core::Bar &b) { return b.kind == core::Kind::Clip ? static_cast<const core::Clip &>(*b.what).group : b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).group : static_cast<const core::Mask &>(*b.what).group; }
+core::Id groupOf(const core::Bar &b) { return b.kind == core::Kind::Clip ? static_cast<const core::Clip &>(*b.what).group : b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).group : static_cast<const core::Block &>(*b.what).group; }
 // Подпись длинной реплики всё равно не видна дальше края
 std::string shortened(std::string s) {
     std::size_t n = 300;

@@ -77,6 +77,7 @@ struct Settler {
         p.each<Clip>([&](const Clip &c) { add(Kind::Clip, c, c.track, c.start, c.start + c.length); });
         p.each<Cue>([&](const Cue &c) { add(Kind::Cue, c, c.track, c.start, c.end); });
         p.each<Mask>([&](const Mask &c) { add(Kind::Mask, c, c.track, c.start, c.end); });
+        p.each<Drawing>([&](const Drawing &c) { add(Kind::Drawing, c, c.track, c.start, c.end); });
         p.each<Track>([&](const Track &t) { all.push_back(t.id); });
         const auto before = [](const Item &x, const Item &y) { return x.from != y.from ? x.from < y.from : x.rank < y.rank; };
         for (const Id &track : all) {
@@ -113,6 +114,7 @@ struct Settler {
         std::sort(list.begin(), list.end(), [](const Item &a, const Item &b) { return a.from < b.from; });
         if (x.kind == Kind::Clip) { Clip c = *p.get<Clip>(x.id); c.track = to; p.put(c); }
         else if (x.kind == Kind::Cue) { Cue c = *p.get<Cue>(x.id); c.track = to; p.put(c); }
+        else if (x.kind == Kind::Drawing) { Drawing c = *p.get<Drawing>(x.id); c.track = to; p.put(c); }
         else { Mask c = *p.get<Mask>(x.id); c.track = to; p.put(c); }
     }
 };
@@ -282,6 +284,7 @@ Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const Pace
             };
             was.each<Cue>([&](const Cue &c) { if (locked(was, c.track)) return; Cue n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
             was.each<Mask>([&](const Mask &c) { if (locked(was, c.track)) return; Mask n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
+            was.each<Drawing>([&](const Drawing &c) { if (locked(was, c.track)) return; Drawing n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
             was.each<Marker>([&](const Marker &m) {
                 const std::int64_t t = f.together || m.time >= f.b ? g.snap(f.at(m.time)) : m.time;
                 if (t != m.time) { Marker n = m; n.time = t; p.put(n); }

@@ -3,6 +3,7 @@
 #include "baker.h"
 #include "engine.h"
 #include "caption.h"
+#include "ink.h"
 #include "compose.h"
 #include "stack.h"
 #include "compound.h"
@@ -156,6 +157,7 @@ private:
     ID3D11Device *m_device = nullptr;
     std::shared_ptr<engine::Composer> m_composer;          // у сцен внутри — тот же
     std::shared_ptr<engine::Captions> m_captions;          // и надписи — общие с внутренними
+    std::shared_ptr<engine::Inks> m_inks;                  // и рисунки
     std::shared_ptr<media::Pictures> m_pictures;
     std::shared_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
@@ -174,6 +176,9 @@ private:
     int m_wide = 0, m_tall = 0;                            // кадр проекта
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
+    struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
+    std::vector<Inked> m_inkedDrawn;
+    std::vector<std::shared_ptr<const core::Drawing>> m_drawings;  // рисунки этого кадра, снизу вверх
     std::size_t m_room = 0, m_most = 0;                    // память под кадры у курсора и клипов, идущих назад: сейчас и в обычное время
     static constexpr std::size_t kLeast = std::size_t(64) << 20;
     double m_asked = 0, m_squeezed = 0, m_easy = 0;        // когда спрашивали о памяти, сжимались, стало свободно

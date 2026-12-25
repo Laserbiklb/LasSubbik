@@ -22,8 +22,9 @@ template <class F> void change(Project &p, const Id &id, F f) {
     if (const auto c = p.get<Clip>(id)) { Clip n = *c; f(n); p.put(n); }
     else if (const auto q = p.get<Cue>(id)) { Cue n = *q; f(n); p.put(n); }
     else if (const auto m = p.get<Mask>(id)) { Mask n = *m; f(n); p.put(n); }
+    else if (const auto d = p.get<Drawing>(id)) { Drawing n = *d; f(n); p.put(n); }
 }
-void drop(Project &p, const Id &id) { p.erase<Clip>(id); p.erase<Cue>(id); p.erase<Mask>(id); }
+void drop(Project &p, const Id &id) { p.erase<Clip>(id); p.erase<Cue>(id); p.erase<Mask>(id); p.erase<Drawing>(id); }
 void shift(Project &p, const Id &id, std::int64_t by) {
     if (!by) return;
     change(p, id, [&](auto &x) { x.start += by; if constexpr (requires { x.end; }) x.end += by; });
@@ -33,6 +34,7 @@ Id twin(Project &p, const Id &id) {                // ещё один такой
     if (const auto c = p.get<Clip>(id)) { Clip n = *c; n.id = fresh; p.put(n); }
     else if (const auto q = p.get<Cue>(id)) { Cue n = *q; n.id = fresh; p.put(n); }
     else if (const auto m = p.get<Mask>(id)) { Mask n = *m; n.id = fresh; p.put(n); }
+    else if (const auto d = p.get<Drawing>(id)) { Drawing n = *d; n.id = fresh; p.put(n); }
     return fresh;
 }
 
@@ -122,6 +124,7 @@ void loners(Project &p, bool links) {
     p.each<Clip>(add);
     p.each<Cue>(add);
     p.each<Mask>(add);
+    p.each<Drawing>(add);
     for (const auto &[id, ids] : groups) {
         if (ids.size() != 1 || !open(p, pieceOf(p, ids[0])->track)) continue;
         change(p, ids[0], [&](auto &x) { if (x.group == id) x.group = {}; if constexpr (requires { x.link; }) if (x.link == id) x.link = {}; });
@@ -339,7 +342,7 @@ Project Ripple::drop() const { Project p = m_now.project; tidy(p, m_base); retur
 
 // ---------------------------------------------------------------- буфер обмена
 
-bool Clipboard::empty() const { return !part.table(Kind::Clip).size() && !part.table(Kind::Cue).size() && !part.table(Kind::Mask).size(); }
+bool Clipboard::empty() const { return !part.table(Kind::Clip).size() && !part.table(Kind::Cue).size() && !part.table(Kind::Mask).size() && !part.table(Kind::Drawing).size(); }
 
 Clipboard copyOut(const Project &p, const Picked &picked) {
     Clipboard c;
@@ -383,7 +386,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
     Project &p = r.project;
     const Grid g(p);
     std::vector<Piece> all;
-    for (const Kind k : {Kind::Clip, Kind::Cue, Kind::Mask}) c.part.table(k).each([&](const ObjectPtr &o) { all.push_back(*pieceOf(c.part, o->id)); });
+    for (const Kind k : {Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing}) c.part.table(k).each([&](const ObjectPtr &o) { all.push_back(*pieceOf(c.part, o->id)); });
     // Составной нельзя положить внутрь него самого
     if (was.at) std::erase_if(all, [&](const Piece &x) { const auto k = c.part.get<Clip>(x.id); return k && isCompound(c.part, *k) && holds(was.get<Media>(k->media) ? was : c.part, k->media, was.at); });
     if (all.empty()) return r;
@@ -453,6 +456,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
             for (Effect &e : n.effects) if (!e.file.empty()) e.file = fileOf(Id::parse(e.file)).text();
             p.put(n);
         } else if (x.kind == Kind::Cue) { Cue n = common(*c.part.get<Cue>(x.id)); n.end = b; p.put(n); }
+        else if (x.kind == Kind::Drawing) { Drawing n = common(*c.part.get<Drawing>(x.id)); n.end = b; p.put(n); }
         else { Mask n = common(*c.part.get<Mask>(x.id)); n.end = b; p.put(n); }
         r.pieces.insert(fresh);
     }
@@ -464,9 +468,9 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         for (std::size_t n = 0; n < todo.size(); ++n) {
             any = true;
             const Project &there = c.part.whole->project;
-            for (const Kind k : {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask})
+            for (const Kind k : {Kind::Track, Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing})
                 there.table(k).each([&](const ObjectPtr &o) {
-                    const Id in = k == Kind::Track ? static_cast<const Track &>(*o).inside : k == Kind::Clip ? static_cast<const Clip &>(*o).inside : k == Kind::Cue ? static_cast<const Cue &>(*o).inside : static_cast<const Mask &>(*o).inside;
+                    const Id in = k == Kind::Track ? static_cast<const Track &>(*o).inside : k == Kind::Clip ? static_cast<const Clip &>(*o).inside : k == Kind::Cue ? static_cast<const Cue &>(*o).inside : static_cast<const Block &>(*o).inside;
                     if (!(in == todo[n])) return;
                     w.putObject(o);
                     if (k != Kind::Clip) return;

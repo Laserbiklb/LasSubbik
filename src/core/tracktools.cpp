@@ -50,13 +50,15 @@ Removal canRemove(const Project &p, const Id &id) {
 bool removeTrack(Project &p, const Id &id) {
     if (canRemove(p, id) != Removal::Yes) return false;
     const Track t = *p.get<Track>(id);
-    std::vector<Id> clips, cues, masks;
+    std::vector<Id> clips, cues, masks, drawings;
     p.each<Clip>([&](const Clip &c) { if (c.track == id) clips.push_back(c.id); });
     p.each<Cue>([&](const Cue &c) { if (c.track == id) cues.push_back(c.id); });
     p.each<Mask>([&](const Mask &c) { if (c.track == id) masks.push_back(c.id); });
+    p.each<Drawing>([&](const Drawing &c) { if (c.track == id) drawings.push_back(c.id); });
     for (const Id &x : clips) p.erase<Clip>(x);
     for (const Id &x : cues) p.erase<Cue>(x);
     for (const Id &x : masks) p.erase<Mask>(x);
+    for (const Id &x : drawings) p.erase<Drawing>(x);
     p.erase<Track>(id);
     // Кто тих под эту дорожку — больше не под кого
     std::vector<Track> under;

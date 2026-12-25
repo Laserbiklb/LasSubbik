@@ -2,6 +2,7 @@
 #include "compound.h"
 #include "cueanim.h"
 #include "cuekeys.h"
+#include "drawing.h"
 #include "files.h"
 #include "join.h"
 #include <algorithm>
@@ -19,12 +20,27 @@ struct Pack {
     }
     void operator()(const std::string &t) { (*this)(std::int64_t(t.size())); s += t; }
 };
+// Рисунок стоит много кадров подряд, а точек в нём тысячи: короткий код считается один раз
+const std::string &inkCode(const std::shared_ptr<const Strokes> &s) {
+    thread_local std::vector<std::pair<std::shared_ptr<const Strokes>, std::string>> known;
+    for (const auto &x : known) if (x.first == s) return x.second;
+    Pack k;
+    for (const Stroke &x : *s) {
+        k(x.color);
+        for (const double v : {x.width, double(x.fill), double(x.sharp), double(x.mark), double(x.dots.size())}) k(v);
+        for (const Dot &d : x.dots) for (const double v : {d.x, d.y, d.press}) k(v);
+    }
+    if (known.size() >= 8) known.erase(known.begin());
+    known.push_back({s, quickHash(k.s)});
+    return known.back().second;
+}
 }  // namespace
 
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp) {
     const std::int64_t time = g.time(frame);
     const std::vector<Layer> layers = layersAt(p, time);
-    if (layers.empty()) return {};
+    const auto drawings = drawingsAt(p, time);
+    if (layers.empty() && drawings.empty()) return {};
     const auto set = p.settings();
     Pack k;
     k(kPictureVersion);
@@ -86,6 +102,12 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         const bool ends = l.media->duration <= 0 || l.at < kFlicks || l.at > l.media->duration - kFlicks;
         if (pair || l.join >= 0 || out || (ends && !c.keys.empty())) { k(c.json().dump()); k(time); }
         pair = l.join >= 0;
+    }
+    for (const auto &d : drawings) {
+        const double order = p.get<Track>(d->track)->order;
+        k(std::string("рисунок"));
+        k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > order; }));      // между какими клипами
+        k(inkCode(d->strokes));
     }
     return quickHash(k.s);
 }

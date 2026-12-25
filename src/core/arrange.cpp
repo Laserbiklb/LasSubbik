@@ -8,12 +8,12 @@
 namespace core {
 namespace {
 constexpr std::int64_t kSample = kFlicks / 48000;
-constexpr Kind kKindsHere[] = {Kind::Clip, Kind::Cue, Kind::Mask};
+constexpr Kind kKindsHere[] = {Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing};
 
 Piece pieceFrom(Kind k, const Object &o) {
     if (k == Kind::Clip) { const auto &c = static_cast<const Clip &>(o); return {k, c.id, c.track, c.link, c.group, c.start, c.start + c.length}; }
     if (k == Kind::Cue) { const auto &c = static_cast<const Cue &>(o); return {k, c.id, c.track, {}, c.group, c.start, c.end}; }
-    const auto &c = static_cast<const Mask &>(o);
+    const auto &c = static_cast<const Block &>(o);
     return {k, c.id, c.track, {}, c.group, c.start, c.end};
 }
 template <class F> void eachPiece(const Project &p, F f) { for (const Kind k : kKindsHere) p.table(k).each([&](const ObjectPtr &o) { f(pieceFrom(k, *o)); }); }
@@ -25,6 +25,7 @@ void place(Project &p, const Piece &x, const Id &track, std::int64_t by, const I
     const auto set = [&](auto c) { c.id = as; c.track = track; c.start += by; c.group = group; return c; };
     if (x.kind == Kind::Clip) { Clip c = set(*p.get<Clip>(x.id)); if (!(as == x.id)) { c.link = link; c.joinTo = {}; c.joinLength = 0; } p.put(c); }
     else if (x.kind == Kind::Cue) { Cue c = set(*p.get<Cue>(x.id)); c.end += by; p.put(c); }
+    else if (x.kind == Kind::Drawing) { Drawing c = set(*p.get<Drawing>(x.id)); c.end += by; p.put(c); }
     else { Mask c = set(*p.get<Mask>(x.id)); c.end += by; p.put(c); }
 }
 
@@ -47,8 +48,6 @@ Id insertTrack(Project &p, const Rows &rows, TrackType type, int line, const Nam
     return t.id;
 }
 
-// Группы сверху вниз: субтитры, картинки, маски, видео, звук
-int rankOf(int type) { static constexpr int rank[] = {3, 4, 0, 1, 2}; return rank[std::clamp(type, 0, 4)]; }
 int groupTop(const Rows &r, int type) {
     int i = 0;
     while (i < int(r.rows.size()) && rankOf(r.rows[std::size_t(i)]->track->type) < rankOf(type) && r.rows[std::size_t(i)]->track->type != type) ++i;
@@ -301,6 +300,10 @@ void shiftEdge(Project &p, const Id &id, bool left, std::int64_t by) {
         Cue c = *p.get<Cue>(id);
         (left ? c.start : c.end) += by;
         keys(c.keys);
+        p.put(c);
+    } else if (x->kind == Kind::Drawing) {
+        Drawing c = *p.get<Drawing>(id);
+        (left ? c.start : c.end) += by;
         p.put(c);
     } else {
         Mask c = *p.get<Mask>(id);

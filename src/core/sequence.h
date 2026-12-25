@@ -8,7 +8,8 @@
 namespace core {
 
 enum class MediaType { Video, Audio, Image, Cube, Compound };
-enum class TrackType { Video, Audio, Subs, Image, Mask };
+enum class TrackType { Video, Audio, Subs, Image, Mask, Drawing };
+int rankOf(int type);                              // место группы сверху вниз: субтитры, картинки, рисунки, маски, видео, звук
 
 // Сетка кадров проекта всегда начинается с нуля. Время кадра считается от его номера: ошибка не копится.
 struct Grid {
@@ -82,7 +83,7 @@ struct NewFile {
     Sheet sheet;
     bool frames = false;                           // папка кадров: своей частоты нет, встаёт кадр в кадр проекта
 };
-struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски"; const std::string &of(TrackType t) const; };
+struct Names { std::string video = "Видео", audio = "Аудио", image = "Картинки", subs = "Субтитры", masks = "Маски", drawings = "Рисунки"; const std::string &of(TrackType t) const; };
 // Новая дорожка: наверх своей группы, звуковая — вниз
 Id addTrack(Project &p, TrackType type, const std::string &name, bool main = false);
 struct Added {

@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "drawing.h"
 #include "files.h"
 #include <algorithm>
 #include <cmath>
@@ -73,6 +74,7 @@ void Stage::reset() {
     m_luts.reset();
     m_composer.reset();
     m_captions.reset();
+    m_inks.reset();
     m_cues.clear();
     m_shown.clear();
     m_cuesOf = 0;
@@ -120,6 +122,7 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
         n.m_device = m_device;
         n.m_composer = m_composer;
         n.m_captions = m_captions;
+        n.m_inks = m_inks;
         n.m_pictures = m_pictures;
     }
     n.m_luts = m_luts;
@@ -356,6 +359,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     const auto s = p.settings();
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
+        m_drawings = core::drawingsAt(p, grid.time(frame));
+        std::reverse(m_drawings.begin(), m_drawings.end());
         m_layersAt = frame;
         for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && engine::nowMs() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
@@ -464,12 +469,20 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = (s->width + less - 1) / less, h = (s->height + less - 1) / less;
     if (!m_outer.chain.empty()) captions(p, grid.time(frame));
-    if (m_canvas && now == m_drawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) return;
+    std::vector<Inked> inked;
+    for (const auto &d : m_drawings) {
+        const double order = p.get<core::Track>(d->track)->order;
+        inked.push_back({d->strokes, std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; }))});
+    }
+    if (m_canvas && now == m_drawn && inked == m_inkedDrawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) return;
     auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty());
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
     ++m_made;
+    std::size_t ink = 0;
+    const auto draw = [&](std::size_t upTo) { for (; ink < inked.size() && inked[ink].after <= upTo; ++ink) if (m_inks) m_inks->draw(m_canvas, inked[ink].strokes); };
     for (std::size_t k = 0; k < ready.size(); ++k) {
+        draw(k);
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
         const auto mate = std::find_if(m_layers.begin(), m_layers.end(), [&](const core::Layer &l) { return l.clip->id == now[k].clip; });
@@ -478,6 +491,8 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             ++k;
         } else m_composer->add(m_canvas, ready[k]->ready, place(k));
     }
+    draw(ready.size());
+    m_inkedDrawn = std::move(inked);
     if (!m_outer.chain.empty()) write(m_canvas.target.Get(), {0, 0, w, h});
     m_cuesDrawn = m_outer.chain.empty() ? std::vector<std::shared_ptr<const core::Cue>>() : m_cues;
     m_cuesDrawnAt = m_cuesAt;
@@ -523,6 +538,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
         m_device = device;
         m_composer = std::make_shared<engine::Composer>(device, context);
         m_captions = std::make_shared<engine::Captions>(device, context, letters::systemFonts());
+        m_inks = std::make_shared<engine::Inks>(device, context);
         m_pictures = std::make_shared<media::Pictures>(device, context);
         if (m_baker) m_baker->setCard(device);
         // Под ход назад — четверть памяти видеокарты; у встроенной память общая с компьютером

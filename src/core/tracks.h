@@ -8,7 +8,7 @@
 namespace core {
 
 // Вид клипа на таймлайне: от него цвет
-enum class Look { Video, Voice, Music, Record, Subs, Image, Mask, Compound };   // Voice — звук из видео, Record — запись озвучки
+enum class Look { Video, Voice, Music, Record, Subs, Image, Mask, Compound, Drawing };   // Voice — звук из видео, Record — запись озвучки
 
 struct Bar {
     std::int64_t start = 0, end = 0;               // флики

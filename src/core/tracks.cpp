@@ -36,8 +36,8 @@ bool barOf(const Project &p, Kind k, const ObjectPtr &o, Id &track, Bar &b) {
         track = c.track; b.start = c.start; b.end = c.end; b.look = Look::Subs;
         if (const auto who = c.speaker ? p.get<Person>(c.speaker) : nullptr) b.tint = who->color;
     } else {
-        const auto &c = static_cast<const Mask &>(*o);
-        track = c.track; b.start = c.start; b.end = c.end; b.look = Look::Mask;
+        const auto &c = static_cast<const Block &>(*o);
+        track = c.track; b.start = c.start; b.end = c.end; b.look = k == Kind::Drawing ? Look::Drawing : Look::Mask;
     }
     return true;
 }
@@ -49,7 +49,7 @@ void close(TrackRow &r) {
     for (const Bar &b : r.bars) r.end = std::max(r.end, b.end);
 }
 
-constexpr Kind kBarKinds[] = {Kind::Clip, Kind::Cue, Kind::Mask};
+constexpr Kind kBarKinds[] = {Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing};
 
 // Строки этих дорожек заново; only пусто — все
 std::map<Id, std::shared_ptr<TrackRow>> build(const Project &p, const std::set<Id> *only) {
@@ -67,7 +67,7 @@ std::map<Id, std::shared_ptr<TrackRow>> build(const Project &p, const std::set<I
         p.table(k).each([&](const ObjectPtr &o) {
             Bar b;
             Id track;
-            const Id &own = k == Kind::Clip ? static_cast<const Clip &>(*o).track : k == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Mask &>(*o).track;
+            const Id &own = k == Kind::Clip ? static_cast<const Clip &>(*o).track : k == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Block &>(*o).track;
             if (!into || !(last == own)) {
                 const auto i = r.find(own);
                 into = i == r.end() ? nullptr : i->second.get();
@@ -93,6 +93,7 @@ double lengthOf(double end, double width, double scale) { return std::max(0., en
 std::string barName(const Bar &b) {
     std::string s;
     if (b.kind == Kind::Cue) s = static_cast<const Cue &>(*b.what).text;
+    else if (b.kind == Kind::Drawing) s = static_cast<const Drawing &>(*b.what).name;
     else if (b.media && b.media->type == int(MediaType::Compound)) s = b.media->name;
     else if (b.media) {
         s = b.media->path;
@@ -114,7 +115,7 @@ std::string barSpeed(const Bar &b) {
 }
 
 int barKeys(const Bar &b) {
-    const Keys &k = b.kind == Kind::Clip ? static_cast<const Clip &>(*b.what).keys : b.kind == Kind::Cue ? static_cast<const Cue &>(*b.what).keys : static_cast<const Mask &>(*b.what).keys;
+    const Keys &k = b.kind == Kind::Clip ? static_cast<const Clip &>(*b.what).keys : b.kind == Kind::Cue ? static_cast<const Cue &>(*b.what).keys : static_cast<const Block &>(*b.what).keys;
     return int(k.frames().size());
 }
 
@@ -140,11 +141,11 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
     const std::vector<Change> all = diff(was, p);
     std::map<Id, Patch> touched;
     std::set<Id> heads;                            // менялась сама дорожка
-    const auto trackOf = [](const ObjectPtr &o) { return o->kind() == Kind::Clip ? static_cast<const Clip &>(*o).track : o->kind() == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Mask &>(*o).track; };
+    const auto trackOf = [](const ObjectPtr &o) { return o->kind() == Kind::Clip ? static_cast<const Clip &>(*o).track : o->kind() == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Block &>(*o).track; };
     for (const Change &c : all) {
         if (c.kind == Kind::Media || c.kind == Kind::Person) return rowsOf(p);
         if (c.kind == Kind::Track) heads.insert(c.after ? c.after->id : c.before->id);
-        if (c.kind != Kind::Clip && c.kind != Kind::Cue && c.kind != Kind::Mask) continue;
+        if (c.kind != Kind::Clip && c.kind != Kind::Cue && c.kind != Kind::Mask && c.kind != Kind::Drawing) continue;
         if (c.before) touched[trackOf(c.before)].out.push_back(&c);
         if (c.after) touched[trackOf(c.after)].in.push_back(&c);
     }
@@ -170,7 +171,7 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
             Bar b;
             Id track;
             b.id = x->before->id;
-            b.start = x->kind == Kind::Clip ? static_cast<const Clip &>(*x->before).start : x->kind == Kind::Cue ? static_cast<const Cue &>(*x->before).start : static_cast<const Mask &>(*x->before).start;
+            b.start = x->kind == Kind::Clip ? static_cast<const Clip &>(*x->before).start : x->kind == Kind::Cue ? static_cast<const Cue &>(*x->before).start : static_cast<const Block &>(*x->before).start;
             const auto at = std::lower_bound(r->bars.begin(), r->bars.end(), b, earlier);
             if (at != r->bars.end() && at->id == b.id) r->bars.erase(at);
         }
