@@ -1009,7 +1009,7 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
     if (!target || !m_fonts) return false;
     const double part = std::clamp(s.opacity / 100, 0., 1.) * std::clamp(m.alpha, 0., 1.);
     if (part <= 0 || seen.left >= seen.right || seen.top >= seen.bottom || frameW <= 0) return true;
-    std::string key;
+    std::string key = std::to_string(m_fonts->version()) + ' ';
     for (const long long v : {(long long)frame.left, (long long)frame.top, (long long)frame.right, (long long)frame.bottom, (long long)targetW, (long long)targetH, (long long)frameW, (long long)frameH}) key += std::to_string(v) + ' ';
     key += t.text;
     key += '\n';

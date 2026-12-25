@@ -1,6 +1,7 @@
 #pragma once
 // Шрифт из файла: мерки, расстановка букв, контуры. Числа — в точках при размере px.
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -41,7 +42,8 @@ struct Placed { std::uint32_t glyph = 0; std::size_t at = 0; double advance = 0,
 class Face {
 public:
     ~Face();
-    static std::shared_ptr<const Face> open(const FontFile &f);            // пусто — не читается
+    // Пусто — не читается. copy — файл в память и отпустить: его можно заменить и удалить
+    static std::shared_ptr<const Face> open(const FontFile &f, bool copy = false);
     Metrics metrics(double px) const;
     // Кусок одного вида слева направо. ligatures — слитные буквы: при своём интервале их нет. Нет буквы — glyph 0
     std::vector<Placed> shape(std::u32string_view s, double px, bool ligatures = true) const;
@@ -56,6 +58,9 @@ private:
     FontFile m_file;
 };
 
+// Семейство для списка. ours — из папки LasSubbik 2, files — его файлы в ней
+struct Family { std::string name; int faces = 0; bool russian = false, ours = false; std::vector<std::string> files; };
+
 // Где искать шрифты. У каждой системы — свои; из любого потока
 class Fonts {
 public:
@@ -64,14 +69,23 @@ public:
     std::shared_ptr<const Face> other(std::u32string_view s, const FontWish &w);       // в чём есть эти буквы
     std::shared_ptr<const Face> emoji();
     bool known(const std::string &family);         // шрифт есть на компьютере
+    virtual std::vector<Family> families() { return {}; }                  // по алфавиту; долго: читает файлы, звать в стороне
+    // Папка шрифтов LasSubbik 2: они главнее установленных. Прочитать шрифты заново — звать после любой перемены
+    void refresh(const std::string &folder);
+    void refresh() { std::string f; { std::lock_guard g(m_lock); f = m_folder; } refresh(f); }
+    int version() const { return m_version; }      // растёт с каждой переменой: готовые надписи устарели
 
 protected:
     virtual std::optional<FontFile> find(const FontWish &w) = 0;
     virtual std::optional<FontFile> fallback(std::u32string_view s, const FontWish &w) = 0;
+    virtual void reload(const std::string &) {}    // под замком
+    virtual bool mine(const std::string &) const { return false; }         // файл из папки программы: в память, чтобы его можно было удалить
     std::shared_ptr<const Face> opened(const FontFile &f);
+    std::mutex m_lock;
+    std::string m_folder;
 
 private:
-    std::mutex m_lock;
+    std::atomic<int> m_version{0};
     std::map<FontFile, std::shared_ptr<const Face>> m_faces;
     std::map<FontWish, std::shared_ptr<const Face>> m_found;
     std::map<std::pair<std::u32string, FontWish>, std::shared_ptr<const Face>> m_other;

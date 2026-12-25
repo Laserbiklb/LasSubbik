@@ -82,12 +82,13 @@ struct Face::Impl {
 };
 Face::~Face() = default;
 
-std::shared_ptr<const Face> Face::open(const FontFile &f) {
+std::shared_ptr<const Face> Face::open(const FontFile &f, bool copy) {
     std::shared_ptr<Face> r(new Face);
     r->m_file = f;
     r->m = std::make_unique<Impl>();
     Impl &m = *r->m;
     m.blob = hb_blob_create_from_file_or_fail(f.path.c_str());
+    if (m.blob && copy) { hb_blob_t *own = hb_blob_copy_writable_or_fail(m.blob); hb_blob_destroy(m.blob); m.blob = own; }
     if (!m.blob) return {};
     unsigned size = 0;
     const char *data = hb_blob_get_data(m.blob, &size);
@@ -202,7 +203,16 @@ std::shared_ptr<const Contours> Face::outline(std::uint32_t glyph) const {
 
 std::shared_ptr<const Face> Fonts::opened(const FontFile &f) {
     const auto i = m_faces.find(f);
-    return i != m_faces.end() ? i->second : m_faces[f] = Face::open(f);
+    return i != m_faces.end() ? i->second : m_faces[f] = Face::open(f, mine(f.path));
+}
+void Fonts::refresh(const std::string &folder) {
+    std::lock_guard g(m_lock);
+    m_folder = folder;
+    m_faces.clear();                               // начертания, что ещё рисуют, живут у того, кто рисует
+    m_found.clear();
+    m_other.clear();
+    reload(folder);
+    ++m_version;
 }
 std::shared_ptr<const Face> Fonts::face(const FontWish &w) {
     std::lock_guard g(m_lock);

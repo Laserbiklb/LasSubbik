@@ -4,7 +4,11 @@
 #include <dwrite_3.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <map>
+#include <set>
 
 namespace letters {
 namespace {
@@ -12,10 +16,7 @@ using Microsoft::WRL::ComPtr;
 std::wstring wide(std::string_view s) { std::wstring w(std::size_t(MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0)), 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size())); return w; }
 std::string narrow(const std::wstring &w) { std::string s(std::size_t(WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr)), 0); WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), int(s.size()), nullptr, nullptr); return s; }
 
-std::optional<FontFile> fileOf(IDWriteFontFace *face, const FontWish &w, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
-    UINT32 n = 1;
-    ComPtr<IDWriteFontFile> file;
-    if (UINT32 count = 0; FAILED(face->GetFiles(&count, nullptr)) || count != 1 || FAILED(face->GetFiles(&n, &file))) return {};
+std::wstring pathOf(IDWriteFontFile *file) {
     const void *key = nullptr;
     UINT32 size = 0, length = 0;
     ComPtr<IDWriteFontFileLoader> loader;
@@ -24,6 +25,15 @@ std::optional<FontFile> fileOf(IDWriteFontFace *face, const FontWish &w, DWRITE_
     std::wstring path(length + 1, 0);
     if (FAILED(local->GetFilePathFromKey(key, size, path.data(), length + 1))) return {};
     path.resize(length);
+    return path;
+}
+
+std::optional<FontFile> fileOf(IDWriteFontFace *face, const FontWish &w, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style) {
+    UINT32 n = 1;
+    ComPtr<IDWriteFontFile> file;
+    if (UINT32 count = 0; FAILED(face->GetFiles(&count, nullptr)) || count != 1 || FAILED(face->GetFiles(&n, &file))) return {};
+    const std::wstring path = pathOf(file.Get());
+    if (path.empty()) return {};
     FontFile r;
     r.path = narrow(path);
     r.index = int(face->GetIndex());
@@ -54,28 +64,109 @@ class WindowsFonts : public Fonts {
 public:
     WindowsFonts() {
         if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), &m_factory))) return;
-        m_factory->GetSystemFontSet(&m_set);
-        m_factory->GetSystemFontCollection(&m_all, FALSE);
         m_factory->GetSystemFontFallback(&m_other);
+        reload({});
+    }
+    std::vector<Family> families() override {
+        ComPtr<IDWriteFontSet> sets[2];
+        std::string folder;
+        { std::lock_guard g(m_lock); sets[0] = m_ours; sets[1] = m_set; folder = m_folder; }
+        struct Row { Family f; std::set<std::array<int, 3>> kinds; };
+        std::map<std::wstring, Row> all;           // без учёта регистра
+        for (int k = 0; k < 2; ++k) for (UINT32 i = 0; sets[k] && i < sets[k]->GetFontCount(); ++i) {
+            const auto value = [&](DWRITE_FONT_PROPERTY_ID id) {
+                BOOL there = FALSE;
+                ComPtr<IDWriteLocalizedStrings> s;
+                UINT32 at = 0, n = 0;
+                BOOL english = FALSE;
+                if (FAILED(sets[k]->GetPropertyValues(i, id, &there, &s)) || !there || !s || !s->GetCount()) return std::wstring();
+                if (FAILED(s->FindLocaleName(L"en-us", &at, &english)) || !english) at = 0;
+                if (FAILED(s->GetStringLength(at, &n))) return std::wstring();
+                std::wstring v(n + 1, 0);
+                if (FAILED(s->GetString(at, v.data(), n + 1))) return std::wstring();
+                v.resize(n);
+                return v;
+            };
+            ComPtr<IDWriteFontFaceReference> ref;
+            if (FAILED(sets[k]->GetFontFaceReference(i, &ref)) || ref->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) continue;
+            std::wstring name = value(DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME);
+            if (name.empty()) name = value(DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME);
+            if (name.empty() || name[0] == L'@' || name[0] == L'.') continue;
+            std::wstring low = name;
+            CharLowerBuffW(low.data(), DWORD(low.size()));
+            Row &r = all[low];
+            if (r.f.name.empty()) r.f.name = narrow(name);
+            r.kinds.insert({_wtoi(value(DWRITE_FONT_PROPERTY_ID_WEIGHT).c_str()), _wtoi(value(DWRITE_FONT_PROPERTY_ID_STRETCH).c_str()), _wtoi(value(DWRITE_FONT_PROPERTY_ID_STYLE).c_str())});
+            if (k) continue;
+            r.f.ours = true;
+            ComPtr<IDWriteFontFile> file;
+            if (SUCCEEDED(ref->GetFontFile(&file))) if (const std::string path = narrow(pathOf(file.Get())); !path.empty() && std::find(r.f.files.begin(), r.f.files.end(), path) == r.f.files.end()) r.f.files.push_back(path);
+        }
+        std::vector<Family> out;
+        for (auto &[low, r] : all) {
+            std::optional<FontFile> f;
+            { std::lock_guard g(m_lock); f = find({r.f.name}); }
+            const auto face = f ? Face::open(*f, r.f.ours) : nullptr;
+            if (!face) continue;                   // такой не нарисовать
+            r.f.faces = int(r.kinds.size());
+            r.f.russian = face->has(U'Ё') && face->has(U'ё');
+            for (char32_t c = U'А'; c <= U'я' && r.f.russian; ++c) r.f.russian = face->has(c);
+            out.push_back(std::move(r.f));
+        }
+        return out;
     }
 
 protected:
+    // Windows отдаёт путь своими буквами: большие и маленькие — одно и то же
+    bool mine(const std::string &path) const override {
+        const std::wstring a = wide(path), b = std::filesystem::path(wide(m_folder)).make_preferred().wstring();
+        return !b.empty() && a.size() > b.size() && CompareStringOrdinal(a.data(), int(b.size()), b.data(), int(b.size()), TRUE) == CSTR_EQUAL;
+    }
+    void reload(const std::string &folder) override {
+        if (!m_factory) return;
+        ComPtr<IDWriteFontCollection1> now;
+        m_ours.Reset();
+        m_set.Reset();
+        m_all.Reset();
+        if (SUCCEEDED(m_factory->GetSystemFontCollection(FALSE, &now, TRUE)) && now) { now.As(&m_all); now->GetFontSet(&m_set); }
+        if (!m_set) m_factory->GetSystemFontSet(&m_set);
+        ComPtr<IDWriteFactory5> five;
+        ComPtr<IDWriteFontSetBuilder1> build;
+        std::error_code ec;
+        const std::filesystem::path dir(wide(folder));
+        if (folder.empty() || !std::filesystem::is_directory(dir, ec) || FAILED(m_factory.As(&five)) || FAILED(five->CreateFontSetBuilder(&build))) return;
+        // Два файла с одним шрифтом — главнее положенный позже
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+        for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
+            std::wstring x = e.path().extension().wstring();
+            CharLowerBuffW(x.data(), DWORD(x.size()));
+            if (x == L".ttf" || x == L".otf" || x == L".ttc" || x == L".otc") files.push_back({e.last_write_time(ec), e.path()});
+        }
+        std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        for (const auto &f : files) {
+            ComPtr<IDWriteFontFile> file;
+            if (SUCCEEDED(m_factory->CreateFontFileReference(f.second.c_str(), nullptr, &file))) build->AddFontFile(file.Get());        // битый просто не добавится
+        }
+        ComPtr<IDWriteFontSet> ours;
+        if (SUCCEEDED(build->CreateFontSet(&ours)) && ours->GetFontCount()) m_ours = ours;
+    }
     std::optional<FontFile> find(const FontWish &w) override {
-        if (!m_set) return {};
         const std::wstring name = wide(w.family);
-        // Сначала — имена, как их видят обычные программы, потом — имена семейств
-        for (const DWRITE_FONT_PROPERTY_ID by : {DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME}) {
+        // Сначала — имя семейства, как в списке, потом старые имена вроде «Segoe UI Semibold». Папка программы главнее, но для каждого начертания отдельно
+        for (const DWRITE_FONT_PROPERTY_ID by : {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME}) {
             const DWRITE_FONT_PROPERTY p{by, name.c_str(), nullptr};
-            ComPtr<IDWriteFontSet> got;
-            if (FAILED(m_set->GetMatchingFonts(&p, 1, &got)) || !got->GetFontCount()) continue;
             ComPtr<IDWriteFontFace3> best;
             int least = INT_MAX;
+            for (IDWriteFontSet *set : {m_ours.Get(), m_set.Get()}) {
+            ComPtr<IDWriteFontSet> got;
+            if (!set || FAILED(set->GetMatchingFonts(&p, 1, &got))) continue;
             for (UINT32 i = 0; i < got->GetFontCount(); ++i) {
                 ComPtr<IDWriteFontFaceReference> ref;
                 ComPtr<IDWriteFontFace3> face;
                 if (FAILED(got->GetFontFaceReference(i, &ref)) || ref->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE || FAILED(ref->CreateFontFace(&face))) continue;
                 const int off = std::abs(int(face->GetWeight()) - (w.bold ? 700 : 400)) + (w.italic != (face->GetStyle() != DWRITE_FONT_STYLE_NORMAL) ? 1000 : 0) + std::abs(int(face->GetStretch()) - 5) * 2000;
                 if (off < least) { least = off; best = face; }
+            }
             }
             if (best) return fileOf(best.Get(), w, best->GetWeight(), best->GetStyle());
         }
@@ -98,7 +189,7 @@ protected:
 
 private:
     ComPtr<IDWriteFactory3> m_factory;
-    ComPtr<IDWriteFontSet> m_set;
+    ComPtr<IDWriteFontSet> m_set, m_ours;          // Windows и папка программы
     ComPtr<IDWriteFontCollection> m_all;
     ComPtr<IDWriteFontFallback> m_other;
 };

@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -157,6 +157,14 @@ target_link_libraries(text_tests PRIVATE las_text)
 target_compile_definitions(text_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/tests/etalon" LAS_FONTS="${CMAKE_SOURCE_DIR}/res/fonts")
 las_options(text_tests)
 add_test(NAME text COMMAND text_tests)
+# Какие шрифты есть у Windows и в папке программы
+if(WIN32)
+    add_executable(fonts_tests tests/fonts_tests.cpp)
+    target_link_libraries(fonts_tests PRIVATE las_text)
+    target_compile_definitions(fonts_tests PRIVATE LAS_FONTS="${CMAKE_SOURCE_DIR}/res/fonts")
+    las_options(fonts_tests)
+    add_test(NAME fonts COMMAND fonts_tests)
+endif()
 add_executable(sheet_tests tests/sheet_tests.cpp)
 target_link_libraries(sheet_tests PRIVATE las_core)
 target_compile_definitions(sheet_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/tests/etalon")
@@ -180,6 +188,11 @@ add_executable(keyrules_tests tests/keyrules_tests.cpp)
 target_link_libraries(keyrules_tests PRIVATE las_core)
 las_options(keyrules_tests)
 add_test(NAME keyrules COMMAND keyrules_tests)
+# Окно «Шрифты»: разделы, порядок, избранное, свои категории
+add_executable(fontshelf_tests tests/fontshelf_tests.cpp)
+target_link_libraries(fontshelf_tests PRIVATE las_core)
+las_options(fontshelf_tests)
+add_test(NAME fontshelf COMMAND fontshelf_tests)
 # Составной клип: свернуть, распаковать, виды проекта
 add_executable(compound_tests tests/compound_tests.cpp)
 target_link_libraries(compound_tests PRIVATE las_core)
