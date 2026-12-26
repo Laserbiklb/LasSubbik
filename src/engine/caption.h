@@ -3,6 +3,7 @@
 #include "compose.h"
 #include "cueanim.h"
 #include "lay.h"
+#include "lead.h"
 #include <d2d1_1.h>
 #include <dwrite_3.h>
 #include <functional>
@@ -16,17 +17,20 @@ public:
     // Все вызовы — из потока, который владеет контекстом
     Captions(ID3D11Device *device, ID3D11DeviceContext *context, std::shared_ptr<letters::Fonts> fonts);
     // frameW × frameH — кадр проекта; холст бывает мельче (черновое качество). Ложь — не вышло
-    bool draw(const Composer::Image &canvas, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m = {}, bool moves = false) {
-        return draw(canvas.target.Get(), {0, 0, canvas.width, canvas.height}, canvas.width, canvas.height, t, s, frameW, frameH, m, moves);
+    bool draw(const Composer::Image &canvas, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m = {}, bool moves = false, const core::Ride *ride = nullptr) {
+        return draw(canvas.target.Get(), {0, 0, canvas.width, canvas.height}, canvas.width, canvas.height, t, s, frameW, frameH, m, moves, ride);
     }
+    // ride — куда привела маска, за которой надпись едет, точки кадра проекта
     // m — анимация в этот миг; moves — вид меняется каждый кадр: запас готовых надписей им не занимается
     // Сразу на экран, в его точках: ровно при любом масштабе. frame — где в окне весь кадр, бывает больше окна
-    bool draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m = {}, bool moves = false);
+    bool draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m = {}, bool moves = false, const core::Ride *ride = nullptr);
     // Картинка с оформлением. Контур — в долях картинки; key — чем этот контур отличается от других
     struct Figure { std::string key; std::shared_ptr<const letters::Contours> shape; letters::Bounds seen{0, 0, 1, 1}; bool glass = false; };
     // Обводка, тень, сияние, плашка и сама картинка: вместе прозрачные, вместе размытые, под одной шторкой.
     // place — уже с движением; его видимость действует на всё
     bool dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m);
+    // Холст с полями — на холст кадра, в перспективе; plane — в точках холста кадра
+    bool tilt(const Composer::Image &canvas, const Composer::Image &layer, const core::Plane &plane);
     // Проигрывают или тянут мышью: у надписей на листе, что меняются каждый кадр, промежуточная картинка мельче
     void hurry(bool on) { m_hurry = on; }
     letters::Fonts &fonts() { return *m_fonts; }
@@ -55,7 +59,7 @@ private:
     bool emojis(const letters::Laid &l, const Moved &moved, const Look &look, const Plate &to, UINT rgb, float alpha, double k);
     bool leaf(const Plate &to, const Plate &from, const std::vector<Node> &nodes, int across, int down, const Look &l, ID3D11SamplerState *how);       // узлы — уже в местах картинки
     bool haze(const Plate &layer, double sigma);
-    bool make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &s, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &seen, double k);
+    bool make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &s, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &seen, double k, const core::Ride *ride = nullptr);
     // Прямоугольник со скруглением, линиями: на изгибе гнётся и он
     static letters::Contours pill(const letters::Bounds &b, double rx, double ry);
     bool ok(HRESULT hr) { if (FAILED(hr) && SUCCEEDED(m_error)) m_error = hr; return SUCCEEDED(hr); }

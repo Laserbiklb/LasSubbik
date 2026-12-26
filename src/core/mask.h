@@ -46,6 +46,7 @@ Edit editAt(const Project &p, const Mask &m, std::int64_t time, bool record = fa
 // ---- место на этом кадре, точки кадра размером w × h
 struct MaskBox { Corners at; double cx = 0, cy = 0, w = 0, h = 0, turn = 0; bool free = false; bool operator==(const MaskBox &) const = default; };    // free — отдельные углы; w и h у них — средние стороны
 MaskBox maskBox(const Mask &m, const MaskLook &l, std::int64_t time, double w, double h);
+bool planeOf(const Corners &c, Plane &r);                  // доли рамки → точки кадра; ложь — рамка вырождена
 FrameBox frameOf(const MaskBox &b);
 Spot onMask(const MaskBox &b, const Mesh &mesh, double u, double v);
 bool inMask(const MaskBox &b, const Mesh &mesh, const Spot &at, double &u, double &v);       // ложь — мимо сетки или рамка вырождена

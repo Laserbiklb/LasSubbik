@@ -27,6 +27,7 @@ WaterMark markOf(const Project &p) {
     m.on = j["on"].toBool();
     m.text = j["text"].toString();
     if (j["style"].isObject()) m.style = styleFrom(j["style"]);
+    m.bind = j["bind"];
     m.corners = j["corners"].toBool();
     m.seconds = int(std::clamp<std::int64_t>(j["seconds"].toInt(10), 1, 3600));
     return m;
@@ -40,6 +41,7 @@ void setMark(Project &p, const WaterMark &m) {
     j.set("style", toJson(m.style));
     j.set("corners", m.corners);
     j.set("seconds", m.seconds);
+    if (!m.bind.isNull()) j.set("bind", m.bind);
     ProjectSettings s = *p.settings();
     s.mark = std::move(j);
     p.put(std::move(s));

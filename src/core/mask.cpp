@@ -154,6 +154,7 @@ MaskBox boxOf(const MaskLook &l, double w, double h) {
     for (std::size_t i = 0; i < 4; ++i) { const Spot s = turned(half[i], b.turn); b.at[i] = {b.cx + s.x, b.cy + s.y}; }
     return b;
 }
+}  // namespace
 bool planeOf(const Corners &c, Plane &r) {                 // доли рамки → точки кадра. Сторона единичной рамки мала для planeTo — считаем от тысячи
     Plane big, unit;
     if (!planeTo({0, 0, 1000, 1000}, c, big)) {
@@ -164,6 +165,7 @@ bool planeOf(const Corners &c, Plane &r) {                 // доли рамк�
     r = unit.then(big);
     return true;
 }
+namespace {
 // Вогнутые углы плоскостью не описать: место внутри — по двум сторонам
 struct Bend4 {
     Corners c;

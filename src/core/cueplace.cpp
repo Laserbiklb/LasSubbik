@@ -1,4 +1,5 @@
 #include "cueplace.h"
+#include "lead.h"
 #include <algorithm>
 #include <map>
 
@@ -74,6 +75,7 @@ Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &nam
 
 std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names) {
     std::set<Id> r;
+    std::map<Id, Id> copies;                       // маска скопирована вместе с привязанными — копии едут за копией
     std::map<Id, Id> lanes;                        // дорожка → новая над ней
     const auto copy = [&](const auto &c) {
         const auto t = p.get<Track>(c.track);
@@ -94,6 +96,7 @@ std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names)
         n.group = {};
         if constexpr (requires { n.joinTo; }) { n.joinTo = {}; n.joinLength = 0; }
         r.insert(n.id);
+        copies[c.id] = n.id;
         p.put(std::move(n));
     };
     for (const Id &id : cues) {
@@ -102,6 +105,7 @@ std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names)
         else if (const auto d = p.get<Drawing>(id)) copy(*d);
         else if (const auto k = p.get<Clip>(id)) if (const auto t = p.get<Track>(k->track); t && t->type == int(TrackType::Image)) copy(*k);
     }
+    rebind(p, copies);
     return r;
 }
 

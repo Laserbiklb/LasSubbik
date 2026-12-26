@@ -408,6 +408,25 @@ const engine::Captions::Figure &Stage::figure(Open &o, const core::Placement &at
     return o.figure;
 }
 
+std::int64_t Stage::held(const core::Project &p, const core::Grid &grid, std::int64_t time, double order) const {
+    for (std::size_t i = m_layers.size(); i-- > 0;) {
+        const core::Clip &c = *m_layers[i].clip;
+        const auto lane = p.get<core::Track>(c.track);
+        if (!lane || lane->type != int(core::TrackType::Video) || lane->order <= order) continue;
+        if (time < c.start || time >= c.start + c.length) return time;
+        const auto o = m_open.find(c.id);
+        return o != m_open.end() && o->second.feed ? o->second.feed->first(c, grid, time) : time;
+    }
+    return time;
+}
+std::optional<core::Ride> Stage::ride(const core::Project &p, const core::Json &bind, std::int64_t time) const {
+    if (bind.isNull()) return {};
+    const core::Grid grid(p);
+    auto d = core::rideOf(p, core::bindFrom(bind), time, p.settings()->width, p.settings()->height, [&](std::int64_t t, double order) { return held(p, grid, t, order); });
+    if (d && d->still()) d.reset();
+    return d;
+}
+
 void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
     const auto s = p.settings();
     if (m_layersAt != frame) {
@@ -470,7 +489,9 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             time = t;
             for (const auto &c : m_outer.chain) time = core::insideFile(*c, time);
         }
-        const core::Placement at = core::placementAt(*l.clip, time);
+        // Картинка едет за маской: место — с ней вместе, а перспектива ложится потом
+        const auto drive = ride(p, l.clip->bind, grid.time(frame));
+        const core::Placement at = drive ? core::carried(core::placementAt(*l.clip, time), *drive, core::Canvas(p)) : core::placementAt(*l.clip, time);
         const auto coarse = [&](const Feed &f) {
             const media::Info x = f.info();
             if (less <= 1 || x.showWidth <= 0 || x.showHeight <= 0) return 1;
@@ -525,6 +546,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             if (m_demoNow && std::count(m_demoNow->what.clips.begin(), m_demoNow->what.clips.end(), l.clip->id)) d.motion = core::demoMotion(*l.clip, look, m_demoNow->what.parts, m_demoNow->ms(), m_demoNow->what.still);
             else d.motion = core::pictureMotion(*l.clip, look, time);
         }
+        if (drive && !drive->level) d.lean = drive;
         now.push_back(std::move(d));
         ready.push_back(&o);
     }
@@ -541,20 +563,26 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     std::vector<Laid> laid;
     // Замедленное видео повторяет кадры: пока стоит кадр, стоит и маска. Время берётся у верхнего видео под ней
     for (const core::MaskNow &m : m_masks) {
-        std::int64_t time = grid.time(frame);
-        if (!m.mask->keys.empty()) for (std::size_t i = m_layers.size(); i-- > 0;) {
-            const core::Layer &l = m_layers[i];
-            const auto lane = p.get<core::Track>(l.clip->track);
-            if (!lane || lane->type != int(core::TrackType::Video) || lane->order <= m.order) continue;
-            if (const auto o = m_open.find(l.clip->id); o != m_open.end() && o->second.feed) time = o->second.feed->first(*l.clip, grid, time);
-            break;
+        const std::int64_t time = m.mask->keys.empty() ? grid.time(frame) : held(p, grid, grid.time(frame), m.order);
+        core::MaskBox box = core::maskBox(*m.mask, m.look, time, w, h);
+        if (auto d = ride(p, m.mask->bind, grid.time(frame))) {
+            const double k = double(w) / s->width;         // черновой холст мельче
+            d->plane = d->plane.zoomed(k, 0, 0);
+            box = core::carried(box, *d);
         }
-        laid.push_back({{m.look, core::maskBox(*m.mask, m.look, time, w, h)}, below(m.order), m.order});
+        laid.push_back({{m.look, box}, below(m.order), m.order});
     }
     std::vector<Inked> inked;
     for (const auto &d : m_drawings) {
         const double order = p.get<core::Track>(d->track)->order;
-        inked.push_back({d->strokes, below(order), order});
+        auto strokes = d->strokes;
+        if (const auto drive = ride(p, d->bind, grid.time(frame))) {
+            if (m_rode.size() > 64) m_rode.clear();
+            Rode &r = m_rode[d->id];
+            if (r.own != d->strokes || !(r.drive == *drive)) r = {d->strokes, std::make_shared<const core::Strokes>(core::carried(*d->strokes, *drive, core::Canvas(p))), *drive};
+            strokes = r.seen;
+        }
+        inked.push_back({std::move(strokes), below(order), order});
     }
     if (m_canvas && now == m_drawn && inked == m_inkedDrawn && laid == m_laidDrawn && written == m_cuesDrawn && !(!written.empty() && ((m_cuesMove && m_cuesAt != m_cuesDrawnAt) || m_demoNow)) && m_canvas.width == w && m_canvas.height == h) { if (!m_spent) return; }
     else m_fresh = true;                                   // кадр и так сменился
@@ -562,7 +590,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     // Рендер, один клип ровно во весь кадр, без эффектов и оформления: его картинка и есть холст, второй проход не нужен
     const auto full = [&](const engine::Composer::Image &x) { return x.solid && x.width == w && x.height == h && x.showWidth == w && x.showHeight == h; };
     const bool whole = m_film && m_outer.chain.empty() && inked.empty() && laid.empty() && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
-                       && now[0].join < 0 && now[0].look.empty() && now[0].place == core::Placement{};
+                       && now[0].join < 0 && now[0].look.empty() && !now[0].lean && now[0].place == core::Placement{};
     m_sole = whole;
     auto canvas = whole ? ready[0]->image : m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
@@ -600,20 +628,34 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         const core::Placement at = core::movedBy(now[i].place, now[i].motion);
         return m_captions && m_captions->dress(*m_composer, to, ready[i]->ready, {at.size, at.turn, at.x, at.y, at.opacity, at.left, at.right, at.top, at.bottom}, figure(*ready[i], now[i].place), core::lookOf(c), now[i].motion);
     };
+    const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
+    // В перспективе: сначала картинка со всем оформлением на своём холсте с полями, потом он наклоняется
+    const auto tilted = [&](std::size_t i, const core::Clip &c, const engine::Composer::Image &to) {
+        const int px = std::min(w / 4, (16384 - w) / 2), py = std::min(h / 4, (16384 - h) / 2);
+        auto own = m_composer->canvas(w + 2 * px, h + 2 * py, true);
+        if (!own || !m_captions) return false;
+        own.padX = px;
+        own.padY = py;
+        if (now[i].look.empty()) m_composer->add(own, ready[i]->ready, place(i));
+        else if (!dressed(i, c, own)) return false;
+        return m_captions->tilt(to, own, now[i].lean->rest().zoomed(double(w) / s->width, 0, 0));
+    };
     for (std::size_t k = 0; k < ready.size() && !whole; ++k) {
         draw(k);
-        const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
         const auto mate = std::find_if(m_layers.begin(), m_layers.end(), [&](const core::Layer &l) { return l.clip->id == now[k].clip; });
         if (now[k].join >= 0 && k + 1 < ready.size() && mate + 1 != m_layers.end() && (mate + 1)->clip->id == now[k + 1].clip) {
             // Оформленная картинка сначала ложится на свой прозрачный холст — переход идёт вместе с обводкой и тенью
             engine::Composer::Image side[2]{ready[k]->ready, ready[k + 1]->ready};
             engine::Place at[2]{place(k), place(k + 1)};
-            for (std::size_t i = 0; i < 2; ++i) if (!now[k + i].look.empty()) if (const auto own = m_composer->canvas(w, h, true); own && dressed(k + i, *(mate + std::ptrdiff_t(i))->clip, own)) { side[i] = own; at[i] = {}; }
+            for (std::size_t i = 0; i < 2; ++i) if (!now[k + i].look.empty() || now[k + i].lean) if (const auto own = m_composer->canvas(w, h, true); own && (now[k + i].lean ? tilted(k + i, *(mate + std::ptrdiff_t(i))->clip, own) : dressed(k + i, *(mate + std::ptrdiff_t(i))->clip, own))) { side[i] = own; at[i] = {}; }
             if (!videoLane(k)) aside();
             m_composer->join(m_canvas, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
             if (video && videoLane(k)) m_composer->join(video, side[0], at[0], side[1], at[1], engine::Join(std::clamp(now[k].join, 0, 3)), now[k].part);
             ++k;
+        } else if (now[k].lean && mate != m_layers.end()) {
+            aside();
+            if (!tilted(k, *mate->clip, m_canvas)) m_exact = false;
         } else if (!now[k].look.empty() && mate != m_layers.end()) {
             if (!videoLane(k)) aside();
             if (!dressed(k, *mate->clip, m_canvas) || (video && videoLane(k) && !dressed(k, *mate->clip, video))) m_exact = false;
@@ -640,6 +682,10 @@ void Stage::captions(const core::Project &p, std::int64_t time) {
         // Без ключей меняются только анимации: раскладывать заново нечего
         if (!same || std::any_of(now.begin(), now.end(), [](const auto &c) { return !c->keys.empty(); })) m_shown = letters::shownAt(p, now, time, m_captions->fonts());
         else letters::moveTo(m_shown, time);
+        if (std::any_of(m_shown.begin(), m_shown.end(), [](const letters::Shown &x) { return !x.cue->bind.isNull(); })) {
+            const core::Grid grid(p);
+            letters::rideTo(m_shown, p, time, [&](std::int64_t t, double order) { return held(p, grid, t, order); });
+        }
         m_cuesMove = std::any_of(m_shown.begin(), m_shown.end(), [](const letters::Shown &x) { return x.moves; });
     }
     m_cuesAt = time;
@@ -664,7 +710,7 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame, doubl
     const bool acts = m_demoNow && !m_demoNow->what.mark && m_demoNow->what.clips.empty();
     if (acts) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
     const std::vector<letters::Shown> &all = acts ? demo : m_shown;
-    for (std::size_t i = 0; i < all.size() && i < m_lanes.size(); ++i) if (const letters::Shown &x = all[i]; m_lanes[i] > from && m_lanes[i] <= to) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves);
+    for (std::size_t i = 0; i < all.size() && i < m_lanes.size(); ++i) if (const letters::Shown &x = all[i]; m_lanes[i] > from && m_lanes[i] <= to) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves, x.ride ? &*x.ride : nullptr);
 }
 
 void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
@@ -684,7 +730,8 @@ void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTar
         shown = one[0];
     }
     const auto s = p.settings();
-    m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves);
+    const auto drive = m_mark.corners ? std::nullopt : ride(p, m_mark.bind, time);        // «Из угла в угол» за маской не едет
+    m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves || (drive && !p.get<core::Mask>(core::bindFrom(m_mark.bind).mask)->keys.empty()), drive ? &*drive : nullptr);
 }
 
 void Stage::begin(ID3D11Device *device, ID3D11DeviceContext *context) {

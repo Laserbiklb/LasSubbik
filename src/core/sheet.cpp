@@ -17,6 +17,13 @@ Plane Plane::back() const {
     return r;
 }
 
+Plane Plane::zoomed(double k, double x, double y) const {
+    Plane in, out;
+    in.m = {1 / k, 0, -x / k, 0, 1 / k, -y / k, 0, 0, 1};
+    out.m = {k, 0, x, 0, k, y, 0, 0, 1};
+    return in.then(*this).then(out);
+}
+
 bool planeTo(const Frame &f, const std::array<Spot, 4> &q, Plane &r) {
     if (f.wide() < 1 || f.high() < 1) return false;
     // Обходит углы в одну сторону и нигде не складывается

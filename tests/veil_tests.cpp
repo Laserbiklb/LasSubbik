@@ -1,9 +1,12 @@
 // Маски на кадре: размытие, цвет, мягкий край, порядок с рисунками, картинками и надписями. Сверяется с простым расчётом на процессоре.
 // veil_tests [--warp] — только программная видеокарта
+#include "captiondrag.h"
 #include "drawing.h"
+#include "lead.h"
 #include "mask.h"
 #include "masks.h"
 #include "picturecode.h"
+#include "picturelook.h"
 #include "stage.h"
 #include <d3d11_4.h>
 #include <windows.h>
@@ -251,6 +254,157 @@ static void scene(Card &card) {
     }
 }
 
+// ---------------------------------------------------------------- за маской
+// Привязанное должно выглядеть так же, как поставленное туда, куда маска его привела
+static void riders(Card &card) {
+    const auto lead = [](Project &p, const std::function<void(MaskLook &)> &to) {      // к кадру 20 маска стала такой
+        MaskLook l = look(MaskWay::Lead, .5, .5, .25, .25);
+        l.hides = false;
+        const Id id = mask(p, 9, lane(p, 9, TrackType::Mask, -5), l);
+        return [id, to](Project &q, const std::vector<Id> &ids, const std::function<void(Bind &)> &how = {}) {
+            CHECK(bindTo(q, ids, id, 0));
+            if (how) changeBind(q, ids, how);
+            changeMask(q, id, to);
+        };
+    };
+    const auto aside = [](MaskLook &l) { l.middle = {.6, .45}; l.size = {.375, .375}; l.turn = 25; };
+    const auto leaned = [](MaskLook &l) { l.corners = Corners{{{.45, .35}, {.75, .45}, {.7, .75}, {.4, .6}}}; };
+    const auto dot = [](const Dots &d, double x, double y, int c) { return d[(std::size_t(y) * 640 + std::size_t(x)) * 4 + std::size_t(c)]; };
+    const auto photo = [](Project &p, const Placement &at) {
+        const Id t = lane(p, 3, TrackType::Image, 6);
+        Clip c; c.id = {3, 2}; c.track = t; c.media = {2, 1}; c.length = Grid(p).time(30); c.size = at.size; c.turn = at.turn; c.x = at.x; c.y = at.y; p.put(c);
+        return c.id;
+    };
+    const Canvas canvas(640, 360);
+    const Dots clean = shot(card, base());
+    // Картинка, рисунок и маска: сдвиг, поворот и размер
+    {
+        Project p = base();
+        const auto to = lead(p, aside);
+        const Id pic = photo(p, {.3, 10, -200, 100});
+        Drawing d; d.id = {6, 1}; d.track = lane(p, 4, TrackType::Drawing, 5); d.end = Grid(p).time(30);
+        d.strokes = std::make_shared<const Strokes>(Strokes{{"#00ff00", 40, false, false, 0, {{.4, .6, 1}, {.55, .7, 1}}}});
+        p.put(d);
+        const MaskLook tint = [] { MaskLook l = look(MaskWay::Color, .3, .3, .2, .2); l.color = "#ff00ff"; l.soft = 20; return l; }();
+        const Id veil = mask(p, 1, lane(p, 2, TrackType::Mask, 2), tint);
+        const Dots before = shot(card, p);
+        Project tied = p;
+        to(tied, {pic, d.id, veil});
+        const Ride r = *rideOf(tied, bindOf(tied, pic), 0, 640, 360);
+        CHECK(r.level && !r.still());
+        Project set = base();
+        photo(set, carried(Placement{.3, 10, -200, 100}, r, canvas));
+        Drawing e = d; e.strokes = std::make_shared<const Strokes>(carried(*d.strokes, r, canvas)); lane(set, 4, TrackType::Drawing, 5); set.put(e);
+        const MaskBox b = carried(maskBox(*p.get<Mask>(veil), tint, 0, 640, 360), r);
+        MaskLook moved = tint; moved.middle = {b.cx / 640, b.cy / 360}; moved.size = {b.w / 640, b.h / 360}; moved.turn = b.turn;
+        mask(set, 1, lane(set, 2, TrackType::Mask, 2), moved);
+        const Dots a = shot(card, tied), z = shot(card, set);
+        CHECK(worst(a, z) < .01 && worst(a, before) > .5);
+        // Отцепили — на прежнем месте; ведущая удалена — тоже
+        Project off = tied; unbind(off, {pic, d.id, veil});
+        Project gone = tied; gone.erase<Mask>({5, 9});
+        CHECK(worst(shot(card, off), before) < .003 && worst(shot(card, gone), before) < .003);
+    }
+    // Картинка в перспективе: середина и углы — там, куда их увела маска; что было за краем кадра, видно целиком
+    for (const bool dressed : {false, true}) {
+        Project p = base();
+        const auto to = lead(p, leaned);
+        const Id pic = photo(p, {.4, 0, -700, 0});         // левый край — за кадром
+        if (dressed) { Clip c = *p.get<Clip>(pic); CueStyle s = lookOf(c); s.outline.on = true; s.outline.width = 30; s.outline.color = "#ffffff"; c.look = toJson(s); p.put(c); }
+        to(p, {pic});
+        const Ride r = *rideOf(p, bindOf(p, pic), 0, 640, 360);
+        CHECK(!r.level);
+        const Dots a = shot(card, p);
+        const double cx = 320 - 700 / 3., w = 256, h = 144;
+        int wrong = 0, seen = 0;
+        for (int y = 2; y < 358; y += 3) for (int x = 2; x < 638; x += 3) {
+            const Spot q = r.back({x + .5, y + .5});
+            const double u = (q.x - cx) / w + .5, v = (q.y - 180) / h + .5, far_ = dressed ? .12 : .02;
+            if (u > .02 && u < .98 && v > .02 && v < .98) {
+                ++seen;
+                // Крашеная картинка: синий растёт вправо, красный — вниз (у BMP строки снизу)
+                wrong += std::abs(dot(a, x, y, 2) - u) > .03 || std::abs(dot(a, x, y, 0) - (1 - v)) > .03;
+            } else if (u < -far_ || u > 1 + far_ || v < -far_ || v > 1 + far_) wrong += std::abs(dot(a, x, y, 0) - dot(clean, x, y, 0)) > .02;
+        }
+        std::printf("    картинка в перспективе%s: точек %d, не сошлось %d\n", dressed ? " с обводкой" : "", seen, wrong);
+        CHECK(seen > 1500 && wrong < seen / 100);
+    }
+    // Надпись: сдвиг и поворот — как у поставленной туда же, перспектива — как у растянутой за углы
+    {
+        Project p = base();
+        const auto to = lead(p, [](MaskLook &l) { l.middle = {.55, .4}; });
+        Cue q; q.id = {7, 1}; q.track = lane(p, 5, TrackType::Subs, 1); q.end = Grid(p).time(30); q.text = "Привет";
+        CueStyle s = styleOf(p, q); s.offset = 400; s.size = 120; q.style = toJson(s); p.put(q);
+        Project tied = p;
+        to(tied, {q.id});
+        Project set = p;
+        s.side += .05 * 640 * 3; s.offset += .1 * 360 * 3; q.style = toJson(s); set.put(q);
+        const Dots a = shot(card, tied), z = shot(card, set), was = shot(card, p);
+        CHECK(worst(a, z) < .02 && worst(a, was) > .5);
+        // Без «Места» — стоит
+        Project stay = p;
+        to(stay, {q.id}, [](Bind &b) { b.place = false; });
+        CHECK(worst(shot(card, stay), was) < .003);
+    }
+    {
+        letters::Fonts &fonts = *letters::systemFonts();
+        Project p = base();
+        Cue q; q.id = {7, 1}; q.track = lane(p, 5, TrackType::Subs, 1); q.end = Grid(p).time(30); q.text = "Привет";
+        CueStyle s = styleOf(p, q); s.offset = 400; s.size = 120; q.style = toJson(s); p.put(q);
+        const FrameBox f = letters::captionBox(letters::shownAt(p, {p.get<Cue>(q.id)}, 0, fonts)[0], 640, 360, fonts);
+        // Ведущая маска — ровно рамка надписи; её углы ушли
+        const double by[]{-20, 10, 30, -10, 10, 25, -5, 5};
+        MaskLook l = look(MaskWay::Lead, f.cx / 640, f.cy / 360, f.w / 640, f.h / 360);
+        l.hides = false;
+        const Id id = mask(p, 9, lane(p, 9, TrackType::Mask, -5), l);
+        Project tied = p, set = p;
+        CHECK(bindTo(tied, {q.id}, id, 0));
+        Corners now;
+        std::array<Spot, 4> off;
+        for (std::size_t i = 0; i < 4; ++i) { now[i] = {(f.x[i] + by[i * 2]) / 640, (f.y[i] + by[i * 2 + 1]) / 360}; off[i] = {by[i * 2] * 3, by[i * 2 + 1] * 3}; }
+        changeMask(tied, id, [&](MaskLook &x) { x.corners = now; });
+        s.corners = cornersJson(off); q.style = toJson(s); set.put(q);
+        const Dots a = shot(card, tied), z = shot(card, set);
+        double sum = 0;
+        for (std::size_t i = 0; i < std::min(a.size(), z.size()); ++i) sum += std::abs(a[i] - z[i]);
+        std::printf("    надпись в перспективе: разница наибольшая %.3f, средняя %.5f\n", worst(a, z), sum / double(a.size()));
+        CHECK(sum / double(a.size()) < .0008 && worst(a, shot(card, p)) > .5);
+    }
+    // Водяной знак; «Из угла в угол» за маской не едет
+    {
+        Project p = base();
+        const auto to = lead(p, aside);
+        WaterMark m = markOf(p); m.on = true; m.text = "Знак"; m.style.side = 0; m.style.offset = 500; setMark(p, m);
+        const auto seen = [&](const Project &x) {
+            player::Stage s(dir / "cache");
+            s.setFilm({renderFrame(RenderSize::Project, 640, 360), Grid(x), false}, true);
+            s.setProject(x);
+            return shot(card, s, 5);
+        };
+        const Dots was = seen(p);
+        Project tied = p;
+        to(tied, {kMark});
+        CHECK(worst(seen(tied), was) > .3);
+        WaterMark c = markOf(tied); c.corners = true; setMark(tied, c);
+        Project plain = p; WaterMark e = markOf(plain); e.corners = true; setMark(plain, e);
+        CHECK(worst(seen(tied), seen(plain)) < .003);
+    }
+    // Едет по ключам: кадр за кадром та же сцена, что и с самого начала
+    {
+        Project p = base();
+        const auto to = lead(p, [](MaskLook &) {});
+        const Id pic = photo(p, {.3, 0, -200, 0});
+        to(p, {pic});
+        placeMask(p, {5, 9}, "place", {{.5, .5}, {}}, 0, true);
+        placeMask(p, {5, 9}, "place", {{.7, .5}, {}}, Grid(p).time(20), true);
+        player::Stage s(dir / "cache");
+        s.setFilm({renderFrame(RenderSize::Project, 640, 360), Grid(p), false}, true);
+        s.setProject(p);
+        for (const int f : {0, 7, 20}) CHECK(worst(shot(card, s, f), shot(card, p, f)) < .003);
+        CHECK(worst(shot(card, s, 0), shot(card, s, 20)) > .3);
+    }
+}
+
 // ---------------------------------------------------------------- код кадра и скорость
 static void codes() {
     const Stamp stamp = [](const std::string &) { return std::string("1"); };
@@ -323,6 +477,7 @@ int main(int argc, char **argv) {
         c.name = type == D3D_DRIVER_TYPE_WARP ? "программная" : "видеокарта";
         parts(c);
         scene(c);
+        riders(c);
         speed(c);
     }
     std::error_code ec;

@@ -1,4 +1,5 @@
 #include "montage.h"
+#include "lead.h"
 #include "frameindex.h"
 #include "compound.h"
 #include "join.h"
@@ -54,8 +55,18 @@ private:
     std::map<Id, std::vector<Id>> m_right;
 };
 
+// Разрезанные маски: когда всё встало на места, каждый едет за той половиной, где больше его времени
+class Leads {
+public:
+    void add(const Project &p, const Id &left, const Id &right) { if (p.get<Mask>(left)) m_all.push_back({left, right}); }
+    void settle(Project &p) const { for (const auto &[a, b] : m_all) shareRiders(p, a, b); }
+
+private:
+    std::vector<std::pair<Id, Id>> m_all;
+};
+
 // Разрезать один кусок; место строго внутри. Номер правой половины
-Id halve(Project &p, const Piece &x, std::int64_t at) {
+Id halve(Project &p, const Piece &x, std::int64_t at, Leads &leads) {
     // Переход, внутри которого режут, пропадает; переход к соседу справа уходит правой половине
     if (const auto c = p.get<Clip>(x.id)) {
         const Grid g(p);
@@ -66,6 +77,7 @@ Id halve(Project &p, const Piece &x, std::int64_t at) {
         if (before) dropJoin(p, before);
     }
     const Id right = twin(p, x.id);
+    leads.add(p, x.id, right);
     shiftEdge(p, x.id, false, at - x.end);
     shiftEdge(p, right, true, at - x.start);
     if (p.get<Clip>(x.id)) {
@@ -83,11 +95,11 @@ void trimRight(Project &p, const Piece &x, std::int64_t to) { shiftEdge(p, x.id,
 void trimLeft(Project &p, const Id &id, std::int64_t by) { shiftEdge(p, id, true, by); change(p, id, [](auto &c) { if constexpr (requires { c.fadeIn; }) newFades(c, true, false); }); }
 
 // Вырезать кусок времени из одного клипа: его правая часть подъезжает вплотную
-void cutOut(Project &p, const Piece &x, std::int64_t from, std::int64_t to, Links &links) {
+void cutOut(Project &p, const Piece &x, std::int64_t from, std::int64_t to, Links &links, Leads &leads) {
     const std::int64_t len = to - from;
     if (x.start >= from && x.end <= to) return drop(p, x.id);
     if (x.start < from && x.end > to) {
-        const Id right = halve(p, x, from);
+        const Id right = halve(p, x, from, leads);
         trimLeft(p, right, len);
         shift(p, right, -len);
         links.add(p, right);
@@ -134,7 +146,8 @@ void loners(Project &p, bool links) {
 
 // ---------------------------------------------------------------- разрез
 
-Cut cutPiece(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right) {
+namespace {
+Cut cutOne(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right, Leads &leads) {
     const auto x = pieceOf(p, id);
     if (!x || !open(p, x->track)) return Cut::Nothing;
     std::vector<Piece> all{*x};
@@ -151,13 +164,20 @@ Cut cutPiece(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right) 
             if (y.start >= at - least) links.add(p, y.id);
             continue;
         }
-        const Id r = halve(p, y, at);
+        const Id r = halve(p, y, at, leads);
         links.add(p, r);
         if (right) right->push_back(r);
     }
     links.settle(p);
     loners(p, true);
     return Cut::Done;
+}
+}  // namespace
+Cut cutPiece(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right) {
+    Leads leads;
+    const Cut r = cutOne(p, id, at, right, leads);
+    leads.settle(p);
+    return r;
 }
 
 Cut cutAt(Project &p, const Picked &picked, std::int64_t at) {
@@ -175,13 +195,15 @@ Cut cutAt(Project &p, const Picked &picked, std::int64_t at) {
     } else
         for (const Id &id : prune(p, picked)) if (const auto x = pieceOf(p, id); x->start <= at && at < x->end) todo.push_back(id);
     Cut r = Cut::Nothing;
+    Leads leads;
     std::set<Id> links;                            // видео и его звук выделены оба — режутся один раз
     for (const Id &id : todo) {
         const auto x = pieceOf(p, id);
         if (x->link && !links.insert(x->link).second) continue;
-        const Cut c = cutPiece(p, id, at);
+        const Cut c = cutOne(p, id, at, nullptr, leads);
         if (r != Cut::Done && c != Cut::Nothing) r = c;
     }
+    leads.settle(p);
     return r;
 }
 
@@ -190,12 +212,14 @@ Cut cutAt(Project &p, const Picked &picked, std::int64_t at) {
 void removeTime(Project &p, std::int64_t from, std::int64_t to) {
     if (from >= to) return;
     Links links;
+    Leads leads;
     for (const Piece &x : pieces(p)) {
         if (x.end <= from) continue;
         if (x.start >= to) shift(p, x.id, from - to);
-        else cutOut(p, x, from, to, links);
+        else cutOut(p, x, from, to, links, leads);
     }
     links.settle(p);
+    leads.settle(p);
     markers(p, [&](std::int64_t t) { return t < from ? t : t < to ? -1 : t - (to - from); });
     range(p, [&](std::int64_t t) { return t < from ? t : std::max(from, t - (to - from)); });
 }
@@ -309,16 +333,18 @@ const Arranged &Ripple::to(std::int64_t by, std::int64_t reach) {
     for (const Piece &x : m_pieces) own.insert(x.id);
     if (m_by) {
         Links links;
+        Leads leads;
         for (const Piece &x : pieces(m_base)) {
             if (own.contains(x.id)) continue;
             if (x.start >= m_edge) shift(p, x.id, s);
             else if (x.end > m_edge) {
-                if (s > 0) { const Id r = halve(p, x, m_edge); shift(p, r, s); links.add(p, r); }
-                else if (m_left) cutOut(p, x, m_edge, m_edge + len, links);
-                else cutOut(p, x, m_edge - len, m_edge, links);
+                if (s > 0) { const Id r = halve(p, x, m_edge, leads); shift(p, r, s); links.add(p, r); }
+                else if (m_left) cutOut(p, x, m_edge, m_edge + len, links, leads);
+                else cutOut(p, x, m_edge - len, m_edge, links, leads);
             }
         }
         links.settle(p);
+        leads.settle(p);
         for (const Piece &x : m_pieces) { shiftEdge(p, x.id, m_left, m_by); if (m_left) shift(p, x.id, -m_by); }
         markers(p, [&](std::int64_t t) { return moved(t); });
         range(p, [&](std::int64_t t) { return moved(t); });
@@ -449,7 +475,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         if (const auto l = last.find(track); l != last.end()) a = std::max(a, l->second);
         if (b <= a) b = a + (exact ? x.end - x.start : g.time(g.nearest(a) + 1) - a);
         last[track] = b;
-        const auto common = [&](auto n) { n.id = fresh; n.track = track; n.start = a; n.group = mark(n.group); return n; };
+        const auto common = [&](auto n) { n.id = fresh; n.track = track; n.start = a; n.group = mark(n.group); rebind(n.bind, ids); return n; };
         if (x.kind == Kind::Clip) {
             Clip n = common(*c.part.get<Clip>(x.id));
             n.length = b - a;

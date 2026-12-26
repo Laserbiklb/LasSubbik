@@ -1,12 +1,13 @@
 #pragma once
 // Какие надписи видны в этот миг и где стоят: одновременные на одном месте не ложатся друг на друга.
 #include "cueanim.h"
+#include "lead.h"
 #include "lay.h"
 
 namespace letters {
 
-// style — с ключами на этот миг, без анимаций; motion — они. moves — вид меняется со временем
-struct Shown { std::shared_ptr<const core::Cue> cue; core::RichText text; core::CueStyle style; core::Motion motion; bool moves = false; };
+// ride — куда привела маска, за которой надпись едет: действует последним. style — с ключами на этот миг, без анимаций; motion — они. moves — вид меняется со временем
+struct Shown { std::shared_ptr<const core::Cue> cue; core::RichText text; core::CueStyle style; core::Motion motion; bool moves = false; std::optional<core::Ride> ride{}; };
 // То же для просмотра: список готовится раз на правку, а спрашивают его каждый кадр
 class CueTimes {
 public:
@@ -22,6 +23,8 @@ private:
 std::vector<std::shared_ptr<const core::Cue>> cuesAt(const core::Project &p, std::int64_t time);
 // С местом: прижатые к верху отодвигаются вниз, остальные — вверх. Реплика со своим видом стоит, где поставили
 std::vector<Shown> shownAt(const core::Project &p, const std::vector<std::shared_ptr<const core::Cue>> &cues, std::int64_t time, Fonts &fonts);
+// За своими масками: заново на другой миг
+void rideTo(std::vector<Shown> &all, const core::Project &p, std::int64_t time, const core::Hold &hold = {});
 // Анимации на другой миг: ключи и место прежние
 void moveTo(std::vector<Shown> &all, std::int64_t time);
 // Примерка анимаций на паузе: part — что играет, ms — сколько прошло, still — сколько надпись стоит между появлением и исчезанием

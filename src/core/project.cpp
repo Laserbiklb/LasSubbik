@@ -162,7 +162,7 @@ void Clip::fields(Fields &f) {
     f("speedNum", speedNum); f("speedDen", speedDen); f("reversed", reversed); f("volume", volume); f("size", size);
     f("out", out); f("keepPitch", keepPitch); f("turn", turn); f("x", x); f("y", y); f("opacity", opacity);
     f("left", left); f("right", right); f("top", top); f("bottom", bottom); f("keys", keys);
-    f("effects", effects); f("joinTo", joinTo); f("look", look);
+    f("effects", effects); f("joinTo", joinTo); f("look", look); f("bind", bind);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);
@@ -173,9 +173,9 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("originalWords", originalWords); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); }
-void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
-void Drawing::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("name", name); f("strokes", strokes); }
+void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("originalWords", originalWords); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); f("bind", bind); }
+void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); f("bind", bind); }
+void Drawing::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("name", name); f("strokes", strokes); f("bind", bind); }
 void Person::fields(Fields &f) { f("name", name); f("color", color); f("style", style); f("voice", voice); color = std::clamp(color, 0, 0xffffff); }
 void Marker::fields(Fields &f) { f("inside", inside); f("time", time); f("name", name); f("color", color); }
 

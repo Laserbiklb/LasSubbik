@@ -7,6 +7,7 @@
 #include "drawing.h"
 #include "files.h"
 #include "join.h"
+#include "lead.h"
 #include "mask.h"
 #include "picturelook.h"
 #include <algorithm>
@@ -38,6 +39,19 @@ const std::string &inkCode(const std::shared_ptr<const Strokes> &s) {
     known.push_back({s, quickHash(k.s)});
     return known.back().second;
 }
+// За маской: важно, куда она привела в этот миг. Над замедленным видео она стоит, пока стоит кадр, — тогда важны все её ключи
+void ride(Pack &k, const Project &p, const Json &bind, std::int64_t t) {
+    const Bind b = bindFrom(bind);
+    const auto d = rideOf(p, b, t, 1000, 1000);
+    if (!d) return;
+    k(std::string("за маской"));
+    for (const double v : d->plane.m) k(v);
+    const auto m = p.get<Mask>(b.mask);
+    if (m->keys.empty()) return;
+    bool slow = false;
+    for (const Layer &l : layersAt(p, t)) slow = slow || l.clip->speedNum < l.clip->speedDen;
+    if (slow) { k(m->json().dump()); k(t); }
+}
 // Надписи, которые видны в этот миг: на дорожках ниже этой
 void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
     p.each<Cue>([&](const Cue &q) {
@@ -50,6 +64,7 @@ void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
         if (animated(s)) { k(t - q.start); k(q.end - q.start); }
         k(int(levelOf(p, q)));
         k(lane->order);
+        ride(k, p, q.bind, t);
     });
 }
 }  // namespace
@@ -94,6 +109,7 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
             k(c.look.dump());
             if (animated(lookOf(c))) { k(time - c.start); k(c.length); }
         }
+        ride(k, p, c.bind, time);
         const auto effects = effectsAt(c, time, g);
         k(std::int64_t(effects.size()));
         for (const EffectNow &x : effects) {
@@ -120,6 +136,7 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         k(std::string("рисунок"));
         k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > order; }));      // между какими клипами
         k(inkCode(d->strokes));
+        ride(k, p, d->bind, time);
     }
     for (const MaskNow &m : masks) {
         k(std::string("маска"));
@@ -132,6 +149,7 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         else k(m.look.strength);
         const MaskBox b = maskBox(*m.mask, m.look, time, 1, 1);
         for (const Spot &s : b.at) { k(s.x); k(s.y); }
+        ride(k, p, m.mask->bind, time);
         // На замедленном видео маска стоит, пока стоит кадр: место зависит от всех её ключей
         if (!m.mask->keys.empty()) for (auto l = layers.rbegin(); l != layers.rend(); ++l) {
             const auto lane = p.get<Track>(l->clip->track);
@@ -183,6 +201,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
         const MarkSlot slot = markSlot(mark, time, end);
         k(slot.corner);
         if (animated(mark.style)) { k(slot.at); k(slot.length); }
+        if (!mark.corners) ride(k, p, mark.bind, time);        // «Из угла в угол» от масок не зависит
     }
     return quickHash(k.s);
 }

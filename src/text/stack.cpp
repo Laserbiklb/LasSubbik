@@ -33,6 +33,7 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
         r.back().moves = !c->keys.empty() || animated(r.back().style);
     }
     moveTo(r, time);
+    rideTo(r, p, time);
     if (r.size() < 2) return r;
     const int w = p.settings()->width, h = p.settings()->height;
     const auto plain = [](const CueStyle &s) { return std::abs(s.turn) < .05 && s.corners.isNull() && (s.bend || s.mesh.isNull()); };
@@ -40,7 +41,7 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
     struct Pile { CueStyle first; double end = 0; };
     std::vector<Pile> piles;
     for (Shown &x : r) {
-        if (!plain(x.style)) continue;
+        if (!plain(x.style) || !x.cue->bind.isNull()) continue;      // кто едет за маской, в стопку не встаёт
         const Laid l = lay(x.text, x.style, w, h, fonts);
         if (l.empty()) continue;
         const bool down = x.style.edge == CueStyle::Top;
@@ -61,6 +62,14 @@ std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<c
     return r;
 }
 
+void rideTo(std::vector<Shown> &all, const Project &p, std::int64_t time, const Hold &hold) {
+    for (Shown &x : all) {
+        if (x.cue->bind.isNull()) continue;
+        const Bind b = bindFrom(x.cue->bind);
+        x.ride = rideOf(p, b, time, p.settings()->width, p.settings()->height, hold);
+        if (x.ride && !p.get<Mask>(b.mask)->keys.empty()) x.moves = true;
+    }
+}
 void moveTo(std::vector<Shown> &all, std::int64_t time) {
     const auto ms = [](std::int64_t t) { return double(t) * 1000 / double(kFlicks); };
     for (Shown &x : all) if (animated(x.style)) x.motion = motionAt(x.style, timingOf(x.style, ms(x.cue->end - x.cue->start)), ms(time - x.cue->start));

@@ -219,10 +219,16 @@ private:
     bool m_cuesMove = false;                               // среди видимых есть меняющиеся со временем
     std::shared_ptr<const Demo> m_demoNow;
     int m_wide = 0, m_tall = 0;                            // кадр проекта
-    struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::string look; core::Motion motion; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
+    struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::string look; core::Motion motion; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; std::optional<core::Ride> lean{}; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; double order = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;
+    // Рисунок, который едет за маской, переведённый: пока она стоит — тот же самый
+    struct Rode { std::shared_ptr<const core::Strokes> own, seen; core::Ride drive; };
+    std::map<core::Id, Rode> m_rode;
+    // Замедленное видео повторяет кадры: пока стоит кадр, стоит и маска над ним
+    std::int64_t held(const core::Project &p, const core::Grid &grid, std::int64_t time, double order) const;
+    std::optional<core::Ride> ride(const core::Project &p, const core::Json &bind, std::int64_t time) const;
     std::vector<std::shared_ptr<const core::Drawing>> m_drawings;  // рисунки этого кадра, снизу вверх
     std::size_t m_room = 0, m_most = 0;                    // память под кадры у курсора и клипов, идущих назад: сейчас и в обычное время
     static constexpr std::size_t kLeast = std::size_t(64) << 20;

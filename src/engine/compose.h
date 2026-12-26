@@ -66,6 +66,7 @@ public:
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> write;   // только у холстов для размытия
         int width = 0, height = 0;
         int showWidth = 0, showHeight = 0;
+        int padX = 0, padY = 0;            // поля холста за краем кадра: место считается от самого кадра
         bool solid = false;                // прозрачного нет нигде: под ней ничего не видно
         explicit operator bool() const { return bool(texture); }
     };

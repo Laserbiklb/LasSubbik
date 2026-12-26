@@ -12,8 +12,9 @@ struct WaterMark {
     std::string text;
     CueStyle style;                                // исходный — markStyle
     bool corners = false;                          // «Из угла в угол»
+    Json bind;                                     // привязка к маске, см. lead.h
     int seconds = 10;                              // сколько стоит в одном углу
-    bool operator==(const WaterMark &) const = default;
+    bool operator==(const WaterMark &m) const { return on == m.on && text == m.text && style == m.style && bind.dump() == m.bind.dump() && corners == m.corners && seconds == m.seconds; }
     bool seen() const;                             // включён, и текст не пустой
 };
 CueStyle markStyle();

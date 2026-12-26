@@ -290,14 +290,15 @@ void Composer::add(const Image &c, const Image &p, const Place &at) {
     const double left = std::clamp(at.left, 0., 1.), top = std::clamp(at.top, 0., 1.);
     const double crop[4]{left * p.width, top * p.height, (1 - std::clamp(at.right, 0., 1.)) * p.width, (1 - std::clamp(at.bottom, 0., 1.)) * p.height};
     if (crop[0] >= crop[2] || crop[1] >= crop[3]) return;
-    const double fit = std::min(double(c.width) / p.showWidth, double(c.height) / p.showHeight);
+    const int W = c.width - 2 * c.padX, H = c.height - 2 * c.padY;
+    const double fit = std::min(double(W) / p.showWidth, double(H) / p.showHeight);
     double w = p.showWidth * fit, h = p.showHeight * fit;
     // Пропорции почти те же (854×480 в 1920×1080): без тонкой щели по краю
-    if (c.width - w < 2) w = c.width;
-    if (c.height - h < 2) h = c.height;
+    if (W - w < 2) w = W;
+    if (H - h < 2) h = H;
     w *= at.size;
     h *= at.size;
-    const double k = std::min(c.width, c.height) / 1080., cx = c.width / 2. + at.x * k, cy = c.height / 2. + at.y * k;
+    const double k = std::min(W, H) / 1080., cx = c.width / 2. + at.x * k, cy = c.height / 2. + at.y * k;
     const double sx = w / p.width, sy = h / p.height, opacity = std::min(at.opacity, 1.);
     const D3D11_RECT all{0, 0, c.width, c.height};
     const double turn = std::remainder(at.turn, 360);

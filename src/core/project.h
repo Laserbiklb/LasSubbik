@@ -139,6 +139,7 @@ struct Clip : Object {
     int stream = 0;                           // «В файле»: какая по счёту звуковая дорожка файла, с 1; 0 — главная
     bool off = false;                         // «Выключить клип»
     SoundKind content = SoundKind::Auto;      // «Что в звуке»
+    Json bind;                                // у картинки: привязка к маске, см. lead.h
     Id fit;                                   // ждёт измерения: номер импорта, см. fitmark.h
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt
     double size = 1;                          // 1 — «Целиком»
@@ -163,6 +164,7 @@ struct Cue : Object {  // реплика
     Json words;                               // оформление слов, см. richtext.h; text — буквы как видны, без разметки
     Json originalWords;                       // то же у оригинала: повторный перевод начинается с него
     Json style;                               // только своё, остальное — от общего вида
+    Json bind;                                // привязка к маске, см. lead.h
     Keys keys;
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -171,6 +173,7 @@ struct Block : Object {                      // общее у масок и ри
     Id inside, track, group;
     std::int64_t start = 0, end = 0;
     Keys keys;
+    Json bind;                                // привязка к маске, см. lead.h
 };
 struct Mask : Block {
     static constexpr Kind kKind = Kind::Mask;

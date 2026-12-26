@@ -494,7 +494,7 @@ struct WordCount {
 };
 }  // namespace
 
-bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &style, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &clip, double k) {
+bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, const core::CueStyle &style, const core::Motion &m, const D3D11_RECT &frame, const D3D11_RECT &clip, double k, const core::Ride *ride) {
     const double shown = k;                        // точек холста на точку кадра; ровная надпись для листа рисуется крупнее
     const double u = l.scale;                      // единица стиля в точках кадра
     core::CueStyle s = style;
@@ -543,12 +543,16 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     } else for (const letters::Piece &p : l.pieces) spell.spans.push_back({{p.x, p.x + p.width}});
     const double sx = std::max(.05, s.wide / 100), sy = std::max(.05, s.high / 100);
     // Место: растяжение букв от нижней середины рамки, потом поворот вокруг её середины
-    const double cx = (l.frame.left + l.frame.right) / 2, cy = (l.frame.top + l.frame.bottom) / 2, angle = (s.turn + m.turn) * kPi / 180, mist = m.blur * u;
+    const double cx = (l.frame.left + l.frame.right) / 2, cy = (l.frame.top + l.frame.bottom) / 2, angle = (s.turn + m.turn) * kPi / 180;
+    // Едет за маской: без перспективы — ещё один сдвиг, поворот и размер, с ней надпись ложится на лист
+    const bool riding = ride && !ride->still(), tilted = riding && !ride->level;
+    const double grown_ = riding && !tilted ? ride->size : 1, mist = m.blur * u * grown_;
     Turn t{sx, 0, 0, sy, cx - sx * cx, l.frame.bottom - sy * l.frame.bottom};
     t = t.then({std::cos(angle), std::sin(angle), -std::sin(angle), std::cos(angle), cx - std::cos(angle) * cx + std::sin(angle) * cy, cy - std::sin(angle) * cx - std::cos(angle) * cy});
     if (m.scale != 1) t = t.then({m.scale, 0, 0, m.scale, cx * (1 - m.scale), cy * (1 - m.scale)});
     t.x += m.dx * u;
     t.y += m.dy * u;
+    if (riding && !tilted) { const auto &a = ride->plane.m; t = t.then({a[0], a[3], a[1], a[4], a[2], a[5]}); }
     t.x = t.x * k + frame.left;
     t.y = t.y * k + frame.top;                                      // место в надписи уже в точках холста
 
@@ -556,7 +560,8 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     const core::Mesh mesh = s.bend ? core::Mesh() : core::Mesh(s.mesh);
     const core::Frame flatFrame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom};
     core::Plane lean;
-    const bool bent = mesh.bent() && flatFrame.wide() >= 1 && flatFrame.high() >= 1, leaning = core::perspective(flatFrame, s.corners, u, lean), onSheet = bent || leaning;
+    const bool bent = mesh.bent() && flatFrame.wide() >= 1 && flatFrame.high() >= 1, leaning = core::perspective(flatFrame, s.corners, u, lean), onSheet = bent || leaning || tilted;
+    const core::Plane after = tilted ? ride->plane.zoomed(k, frame.left, frame.top) : core::Plane();          // точка холста → куда её увела маска
     const Turn there = t;
     // Изгиб гнёт сами контуры: края резкие, обводка всюду одной толщины. С сеткой вместе не бывает
     const core::Mesh arch = letters::bendOf(l, s);
@@ -581,7 +586,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     const bool quick = onSheet && m_hurry && r.moves;
     if (onSheet) {
         constexpr int n = 12;
-        const auto spot = [&](int i, int j) { const double x = flatFrame.left + flatFrame.wide() * i / n, y = flatFrame.top + flatFrame.high() * j / n; const letters::Point z = arched ? bow(x, y) : letters::Point{x, y}; const core::Spot q = curved(z.x, z.y), w = lean(q.x, q.y); return there(w.x * shown, w.y * shown); };
+        const auto spot = [&](int i, int j) { const double x = flatFrame.left + flatFrame.wide() * i / n, y = flatFrame.top + flatFrame.high() * j / n; const letters::Point z = arched ? bow(x, y) : letters::Point{x, y}; const core::Spot q = curved(z.x, z.y), w = lean(q.x, q.y); const letters::Point to = there(w.x * shown, w.y * shown); const core::Spot e = after(to.x, to.y); return letters::Point{e.x, e.y}; };
         double most = 0;
         for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
             const letters::Point p = spot(i, j);
@@ -732,7 +737,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     if (need.empty()) { r.layer = {}; return true; }
     const letters::Bounds seen = moved({need.left * k, need.top * k, need.right * k, need.bottom * k}, t);
     // За краем кадра — столько, сколько нужно тени, которая оттуда падает
-    const int beyond = (shadowed ? int(std::ceil(drop * k * 1.5 * std::max({1., sx * m.scale, sy * m.scale}))) + 2 : 0) + int(std::ceil(mist * shown * 3));
+    const int beyond = (shadowed ? int(std::ceil(drop * k * 1.5 * std::max({1., sx * m.scale * grown_, sy * m.scale * grown_}))) + 2 : 0) + int(std::ceil(mist * shown * 3));
     const D3D11_RECT open = onSheet ? D3D11_RECT{-20000, -20000, 20000, 20000} : clip;        // лист нужен целиком
     const int x0 = std::max(int(open.left) - beyond, int(std::floor(std::max(seen.left, -1e6))) - 1), y0 = std::max(int(open.top) - beyond, int(std::floor(std::max(seen.top, -1e6))) - 1);
     const int x1 = std::min(int(open.right) + beyond, int(std::ceil(std::min(seen.right, 1e6))) + 1), y1 = std::min(int(open.bottom) + beyond, int(std::ceil(std::min(seen.bottom, 1e6))) + 1);
@@ -976,7 +981,8 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         fill(paper, m_worn.Get(), m_keep.Get(), q, {});
     }
     const auto foggy = [&](const Plate &p, double by) { return mist <= 0 || this->haze(p, std::max(.3, mist * by)); };
-    if (!onSheet || bent) if (!foggy(paper, k)) return false;     // у надписи с сеткой размытие — до сетки
+    const bool before = !onSheet || bent || tilted;
+    if (before && !foggy(paper, k)) return false;     // у надписи с сеткой размытие — до сетки, а у той, что едет за маской, — до её перспективы
     Look curtain = look;
     const bool half = m.open < 1;
     if (half) {                                    // шторка: видна только открытая полоса, она лежит и крутится вместе с надписью
@@ -1012,13 +1018,15 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         const core::Spot q = curved(x, y);
         const auto &a = lean.m;
         const double px = (a[0] * q.x + a[1] * q.y + a[2]) * shown, py = (a[3] * q.x + a[4] * q.y + a[5]) * shown, w = lean.depth(q.x, q.y);
+        const double X = there.a * px + there.c * py + there.x * w, Y = there.b * px + there.d * py + there.y * w;
+        const auto &z = after.m;
         nodes.push_back({{float((x * k - x0) / W), float((y * k - y0) / H)}, {float(q.x * shown), float(q.y * shown)},
-                         {float(there.a * px + there.c * py + there.x * w), float(there.b * px + there.d * py + there.y * w), 0, float(w)}});
+                         {float(z[0] * X + z[1] * Y + z[2] * w), float(z[3] * X + z[4] * Y + z[5] * w), 0, float(z[6] * X + z[7] * Y + z[8] * w)}});
     }
-    return sheet(r, nodes, int(xs.size()) - 1, int(ys.size()) - 1, curtain, clip, int(std::ceil(mist * shown * 3))) && (bent || !r.layer.texture || foggy(r.layer, shown));
+    return sheet(r, nodes, int(xs.size()) - 1, int(ys.size()) - 1, curtain, clip, int(std::ceil(mist * shown * 3))) && (before || !r.layer.texture || foggy(r.layer, shown));
 }
 
-bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m, bool moves) {
+bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m, bool moves, const core::Ride *ride) {
     const D3D11_RECT seen{std::max(0L, frame.left), std::max(0L, frame.top), std::min(LONG(targetW), frame.right), std::min(LONG(targetH), frame.bottom)};
     if (!target || !m_fonts) return false;
     const double part = std::clamp(s.opacity / 100, 0., 1.) * std::clamp(m.alpha, 0., 1.);
@@ -1038,7 +1046,9 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
         moves = true;
         for (const double v : {m.scale, m.dx, m.dy, m.turn, m.blur, m.open, m.value, m.glow, double(m.from), double(m.spell)}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
     }
-    if (moves && m_hurry && (!s.corners.isNull() || !s.mesh.isNull())) key += " быстро";
+    if (ride && ride->still()) ride = nullptr;
+    if (ride) { key += ride->level ? " за маской" : " за маской в перспективе"; for (const double v : ride->plane.m) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; } }
+    if (moves && m_hurry && (!s.corners.isNull() || !s.mesh.isNull() || (ride && !ride->level))) key += " быстро";
     auto r = std::find_if(m_ready.begin(), m_ready.end(), [&](const Ready &x) { return x.key == key; });
     if (r == m_ready.end()) {
         Ready n;
@@ -1051,7 +1061,7 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
         const letters::Laid l = letters::lay(t, s, frameW, frameH, *m_fonts);
         ++m_made;
         if (l.empty()) n.layer = {};
-        else if (!make(n, t.text, l, s, m, frame, seen, double(frame.right - frame.left) / frameW)) return false;
+        else if (!make(n, t.text, l, s, m, frame, seen, double(frame.right - frame.left) / frameW, ride)) return false;
         n.key = std::move(key);
         m_ready.push_front(std::move(n));
     } else m_ready.splice(m_ready.begin(), m_ready, r);
@@ -1100,13 +1110,17 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     Place at = place;
     if (!under && !half && m.blur <= 0) { at.opacity = part; composer.add(canvas, picture, at); return true; }
     at.opacity = 1;
-    Composer::Image all = composer.canvas(canvas.width, canvas.height, true);
+    Composer::Image all = composer.canvas(canvas.width, canvas.height, true), bare = canvas;
     if (!all) return false;
+    all.padX = canvas.padX;
+    all.padY = canvas.padY;
+    bare.padX = bare.padY = 0;
+    const int W = canvas.width - 2 * canvas.padX, H = canvas.height - 2 * canvas.padY;
     // Место картинки — как у Composer::add
-    const double fit = std::min(double(canvas.width) / picture.showWidth, double(canvas.height) / picture.showHeight), u = std::min(canvas.width, canvas.height) / 1080.;
+    const double fit = std::min(double(W) / picture.showWidth, double(H) / picture.showHeight), u = std::min(W, H) / 1080.;
     double w = picture.showWidth * fit, h = picture.showHeight * fit;
-    if (canvas.width - w < 2) w = canvas.width;
-    if (canvas.height - h < 2) h = canvas.height;
+    if (W - w < 2) w = W;
+    if (H - h < 2) h = H;
     w *= at.size;
     h *= at.size;
     const double cx = canvas.width / 2. + at.x * u, cy = canvas.height / 2. + at.y * u;
@@ -1125,7 +1139,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         core::Motion glow;
         glow.glow = m.glow;
         std::string key = "картинка " + f.key;
-        for (const double v : {double(canvas.width), double(canvas.height), l.frame.left, l.frame.top, l.frame.right, l.frame.bottom, m.glow}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
+        for (const double v : {double(canvas.width), double(canvas.height), u, l.frame.left, l.frame.top, l.frame.right, l.frame.bottom, m.glow}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
         core::toJson(own).dump(key);
         auto r = std::find_if(m_ready.begin(), m_ready.end(), [&](const Ready &x) { return x.key == key; });
         if (r == m_ready.end()) {
@@ -1187,12 +1201,33 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         fill(p, m_paint.Get(), m_keep.Get(), q, {});
         m_context->OMSetRenderTargets(1, &off, nullptr);
     }
-    if (m.blur > 0) all = composer.blur(all, m.blur);
+    if (m.blur > 0) all = composer.blur(all, m.blur * std::min(W, H) / std::min(canvas.width, canvas.height));
     if (!all) return false;
     Place whole;
     whole.opacity = part;
-    composer.add(canvas, all, whole);
+    composer.add(bare, all, whole);
     return SUCCEEDED(m_error);
+}
+
+bool Captions::tilt(const Composer::Image &canvas, const Composer::Image &layer, const core::Plane &plane) {
+    if (!canvas || !layer) return false;
+    std::vector<Node> nodes;
+    const auto &a = plane.m;
+    for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
+        const double x = double(i) * layer.width - layer.padX, y = double(j) * layer.height - layer.padY;
+        const double X = a[0] * x + a[1] * y + a[2], Y = a[3] * x + a[4] * y + a[5], w = plane.depth(x, y);
+        nodes.push_back({{float(i), float(j)}, {0, 0}, {float(X * 2 / canvas.width - w), float(w - Y * 2 / canvas.height), 0, float(w)}});
+    }
+    Plate to, from;
+    to.target = canvas.target;
+    to.w = canvas.width;
+    to.h = canvas.height;
+    from.view = layer.view;
+    ID3D11RenderTargetView *off = nullptr;
+    m_context->OMSetRenderTargets(1, &off, nullptr);
+    const bool r = leaf(to, from, nodes, 1, 1, Look{}, m_fine.Get());
+    m_context->OMSetRenderTargets(1, &off, nullptr);
+    return r;
 }
 
 }  // namespace engine

@@ -14,10 +14,12 @@ struct Frame { double left = 0, top = 0, right = 0, bottom = 0; double wide() co
 // Преобразование плоскости с перспективой: X = (a·x + b·y + c) / w и так далее, по строкам
 struct Plane {
     std::array<double, 9> m{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    bool operator==(const Plane &) const = default;
     double depth(double x, double y) const { return m[6] * x + m[7] * y + m[8]; }      // не больше нуля — за спиной
     Spot operator()(double x, double y) const { const double w = depth(x, y); return {(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w}; }
     Plane then(const Plane &next) const;           // сначала это, потом next
     Plane back() const;
+    Plane zoomed(double k, double x, double y) const;      // та же, но для холста крупнее в k раз, сдвинутого на (x, y)
 };
 // Рамка → четырёхугольник. Ложь — сторона рамки меньше точки или углы не образуют выпуклую фигуру
 bool planeTo(const Frame &from, const std::array<Spot, 4> &to, Plane &r);

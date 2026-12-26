@@ -3,6 +3,7 @@
 #include "cuekeys.h"
 #include "decor.h"
 #include "drawing.h"
+#include "lead.h"
 #include "mask.h"
 #include <algorithm>
 #include <cmath>
@@ -29,9 +30,12 @@ Project withFrame(Project p, int width, int height, const FrameTools &tools) {
 
     // ---- надписи: край и отступ прежние, по ширине — по третям
     const auto styled = [&](const Json &j, const RichText &t) { CueStyle s = styleFrom(j); s.side = side(t, s); return toJson(s); };
+    // Кто едет за маской, по третям не двигается: пересчитывается, где маска была при привязке
+    const Canvas before(was.width, was.height), after(width, height);
     p.each<Cue>([&](const Cue &c) {
         const bool own = !c.style.isNull();
         const Row *r = c.keys.find("place");
+        if (!c.bind.isNull()) { Cue n = c; n.bind = reframedBind(c.bind, before, after); p.put(std::move(n)); return; }
         if (!own && !r) return;
         Cue n = c;
         const RichText text{c.text, wordsFrom(c.words, c.text.size())};
@@ -60,8 +64,9 @@ Project withFrame(Project p, int width, int height, const FrameTools &tools) {
         const double k = next / least * std::min(was.width / shape, double(was.height)) / std::min(width / shape, double(height));
         const Limits l = clipLimits("size");
         const auto size = [&](double x) { return std::clamp(x * k, l.min, l.max); };
-        const auto place = [&](double &x, double &y) { if (picture) { x = keptSide(x, W, W2); y = keptSide(y, H, H2); } };
+        const auto place = [&](double &x, double &y) { if (picture && c.bind.isNull()) { x = keptSide(x, W, W2); y = keptSide(y, H, H2); } };
         Clip n = c;
+        n.bind = reframedBind(c.bind, before, after);
         n.size = size(c.size);
         place(n.x, n.y);
         for (const char *name : {"size", "place"}) if (const Row *r = c.keys.find(name)) {
@@ -75,12 +80,13 @@ Project withFrame(Project p, int width, int height, const FrameTools &tools) {
     // ---- рисунки: от середины
     p.each<Drawing>([&](const Drawing &d) {
         Drawing n = d;
-        n.strokes = std::make_shared<const Strokes>(reframed(*d.strokes, Canvas(was.width, was.height), Canvas(width, height)));
+        n.strokes = std::make_shared<const Strokes>(reframed(*d.strokes, before, after));
+        n.bind = reframedBind(d.bind, before, after);
         p.put(std::move(n));
     });
 
     // ---- маски: вместе с видео, от середины
-    p.each<Mask>([&](const Mask &m) { p.put(reframed(m, Canvas(was.width, was.height), Canvas(width, height))); });
+    p.each<Mask>([&](const Mask &m) { Mask n = reframed(m, before, after); n.bind = reframedBind(m.bind, before, after); p.put(std::move(n)); });
 
     ProjectSettings s = *p.settings();
     s.width = width;
@@ -89,7 +95,8 @@ Project withFrame(Project p, int width, int height, const FrameTools &tools) {
     p.put(std::move(s));
     if (!was.mark.isNull()) {                              // водяной знак — как надпись
         WaterMark m = markOf(p);
-        m.style.side = side({m.text, {}}, m.style);
+        if (m.bind.isNull()) m.style.side = side({m.text, {}}, m.style);
+        m.bind = reframedBind(m.bind, before, after);
         setMark(p, m);
     }
     return p;

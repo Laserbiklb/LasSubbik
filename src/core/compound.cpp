@@ -1,4 +1,5 @@
 #include "compound.h"
+#include "lead.h"
 #include "frameindex.h"
 #include "join.h"
 #include "level.h"
@@ -461,13 +462,14 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
                 Clip c = static_cast<const Clip &>(*made[z.id]);
                 c.track = tracks[from];
                 if (c.start < last && c.start + c.length > last) { Project one; one.put(c); shiftEdge(one, c.id, true, last - c.start); c = *one.get<Clip>(c.id); }     // округление до кадра не должно дать нахлёст
+                rebind(c.bind, ids);
                 c.joinTo = c.joinTo && ids.contains(c.joinTo) && !o->reversed ? ids[c.joinTo] : Id{};
                 if (c.joinTo) c.joinLength = scaled(c.joinLength, o->speedDen, o->speedNum); else { c.joinType = 0; c.joinLength = 0; }
                 last = c.start + c.length;
                 p.put(c);
-            } else if (z.kind == Kind::Cue) { Cue c = static_cast<const Cue &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
-            else if (z.kind == Kind::Drawing) { Drawing c = static_cast<const Drawing &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
-            else { Mask c = static_cast<const Mask &>(*made[z.id]); c.track = tracks[from]; p.put(c); }
+            } else if (z.kind == Kind::Cue) { Cue c = static_cast<const Cue &>(*made[z.id]); c.track = tracks[from]; rebind(c.bind, ids); p.put(c); }
+            else if (z.kind == Kind::Drawing) { Drawing c = static_cast<const Drawing &>(*made[z.id]); c.track = tracks[from]; rebind(c.bind, ids); p.put(c); }
+            else { Mask c = static_cast<const Mask &>(*made[z.id]); c.track = tracks[from]; rebind(c.bind, ids); p.put(c); }
             r.pieces.insert(z.id);
         }
     }
