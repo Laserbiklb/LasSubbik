@@ -490,6 +490,7 @@ static void translating(MainWindow &w, Settings &s) {
     CHECK(deepl(nullptr) && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
     w.commands().trigger("undo");
     s.set("translateWay", "chatgpt");
+    fill(0);
 }
 
 // Настоящий запрос по сети: сервер на этом же компьютере

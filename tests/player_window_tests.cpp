@@ -3762,7 +3762,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             std::printf("меню: было %d, стало %d, окно впереди %d, фокус %s\n", int(before), int(menus().size()), w.isActiveWindow(), QApplication::focusWidget() ? QApplication::focusWidget()->metaObject()->className() : "нет");
             for (Menu *k : menus()) std::printf("  меню у %s, строк %d, первая «%s»\n", k->parentWidget() ? k->parentWidget()->metaObject()->className() : "никого", int(k->items().size()), k->items().isEmpty() ? "" : qPrintable(k->items()[0].text));
         }
-        CHECK(m && m->items().size() == 17 && m->items().last().text == "Сохранить…" && m->items().last().enabled && !m->items()[1].enabled);
+        CHECK(m && m->items().size() == 17 && m->items().last().text == "Сохранить…" && m->items().last().enabled && m->items()[1].enabled && m->items()[1].checked);
         if (m) { save(*m, "меню_субтитры"); m->close(); }
         QTest::qWait(60);
     }
