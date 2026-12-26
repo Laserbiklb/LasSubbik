@@ -408,7 +408,7 @@ static void translating(MainWindow &w, Settings &s) {
     CHECK(until([&] { return button->isEnabled(); }));
     QTest::mouseClick(button, Qt::LeftButton);
     QPointer<TranslateWindow> t = w.translateWindow();
-    CHECK(t && t->title() == "Перевести 102 реплики на русский" && t->way() == TranslateWindow::ChatGpt && !t->field()->isVisible() && !t->card(TranslateWindow::Here)->isEnabled());
+    CHECK(t && t->title() == "Перевести 102 реплики на русский" && t->way() == TranslateWindow::ChatGpt && !t->field()->isVisible() && t->card(TranslateWindow::Here)->isEnabled());
     if (!t) return;
     QTest::qWait(60);
     if (!shots.isEmpty()) t->grab(t->body()).save(shots + "/Перевести.png");
@@ -501,6 +501,39 @@ static void translating(MainWindow &w, Settings &s) {
     code = 456;
     CHECK(deepl(nullptr) && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
     w.commands().trigger("undo");
+    // Без интернета: модели нет — вопрос с размером
+    s.set("offlineModel", "hy-mt3-1.8b");
+    fill(6);
+    const auto here = [&] {
+        QTest::mouseClick(button, Qt::LeftButton);
+        QPointer<TranslateWindow> v = w.translateWindow();
+        if (!v) return false;
+        QTest::mouseClick(v->card(TranslateWindow::Here), Qt::LeftButton);
+        QTest::mouseClick(v->okButton(), Qt::LeftButton);
+        return until([&] { return !v; });
+    };
+    CHECK(here() && until([&] { return w.library().asking() != nullptr; }));
+    if (auto *a = w.library().asking()) { CHECK(a->title() == "Для перевода нужно скачать нейросеть" && a->yes()->text() == "Скачать 1,35 ГБ"); a->no()->click(); }
+    QTest::qWait(60);
+    CHECK(w.tasks().list().size() == 0 && text(0) == "Line 1");
+    {   // Модель «есть», переводит подставная
+        const QString d = w.library().folder(Library::Models) + "/hy-mt3-1.8b";
+        QDir().mkpath(d);
+        QFile x(d + "/x");
+        CHECK(x.open(QIODevice::WriteOnly) && x.write("1") == 1);
+        CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("hy-mt3-1.8b"))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
+        w.library().refresh();
+        CHECK(until([&] { return w.library().item(w.library().find("hy-mt3-1.8b")).state == Library::State::Ready; }));
+        bool broken = false;
+        w.tongue = [&broken] { neuro::Tongue v; v.say = [&broken](neuro::Room &, const std::string &q, int) { if (broken) throw std::runtime_error("нет"); return "Перевод: RU " + q.substr(q.rfind('\n') + 1); }; return v; };
+        const_cast<MessageCenter &>(w.messages().center()).clear();
+        CHECK(here() && until([&] { return told("Переведено реплик: 6"); }) && idle() && text(1) == "RU Line 2" && now().get<Cue>(ids[1])->original == "Line 2" && s.value("translateWay").toString() == "here");
+        w.commands().trigger("undo");
+        CHECK(text(5) == "Line 6");
+        broken = true;
+        CHECK(here() && until([&] { return told("Нейросеть не запустилась."); }) && idle() && text(0) == "Line 1");
+        w.tongue = {};
+    }
     s.set("translateWay", "chatgpt");
     fill(0);
 }

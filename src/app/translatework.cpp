@@ -5,6 +5,7 @@
 #include "settingswindow.h"
 #include "translatewindow.h"
 #include "voiceover.h"
+#include "tongue.h"
 
 namespace {
 QString ending(int n, const char *one, const char *few, const char *many) { const int a = n % 10, b = n % 100; return tx(a == 1 && b != 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many).arg(n); }
@@ -17,6 +18,7 @@ struct MainWindow::Translating {
     core::ToTranslate what;
     std::vector<core::Translated> got;
     std::optional<hear::ServiceTrouble> trouble;
+    std::optional<neuro::Interpreted> here;        // переводила нейросеть на этом компьютере
     qint64 began = 0;
 };
 
@@ -39,9 +41,10 @@ void MainWindow::translate() {
     if (!n) return void(m_messages->show(core::MessageKind::Info, tx("trans.nothing")));
     int now = 0;
     for (int i = 0; i < 4; ++i) if (option(m_settings, "translateWay").toString() == QLatin1String(kWays[i])) now = i;
-    const int model = m_library->find("hy-mt3-1.8b");
+    const int model = m_library->find(kOffline[offlineModel(m_settings)]);
+    const bool have = model >= 0 && m_library->item(model).state == Library::State::Ready;
     auto *w = new TranslateWindow(this, tx("trans.title").arg(ending(n, "trans.cue.one", "trans.cue.few", "trans.cue.many")), TranslateWindow::Way(now), m_settings.secret(QStringLiteral("deepl")),
-                                  tx("trans.here.text").arg(sizeText(model < 0 ? 0 : m_library->models()[std::size_t(model)].size())));
+                                  have ? tx("trans.here.ready") : tx("trans.here.text").arg(sizeText(model < 0 ? 0 : m_library->models()[std::size_t(model)].size())));
     w->setAttribute(Qt::WA_DeleteOnClose);
     w->onWhere = [this] { if (openUrl) openUrl(QStringLiteral("https://www.deepl.com/pro-api")); };
     w->onRun = [this](TranslateWindow::Way way, const QString &key) {
@@ -49,7 +52,7 @@ void MainWindow::translate() {
         m_settings.set(QStringLiteral("translateWay"), QLatin1String(kWays[way]));
         m_settings.saveSoon();
         // Сначала закроется окно выбора
-        QTimer::singleShot(0, this, [this, way] { if (way == TranslateWindow::DeepL) translateDeepl(); else if (way != TranslateWindow::Here) translateChat(way == TranslateWindow::Gemini); });
+        QTimer::singleShot(0, this, [this, way] { if (way == TranslateWindow::DeepL) translateDeepl(); else if (way == TranslateWindow::Here) translateHere(); else translateChat(way == TranslateWindow::Gemini); });
         return true;
     };
     m_translateWindow = w;
@@ -79,22 +82,61 @@ void MainWindow::translateChat(bool gemini) {
     w->ask();
 }
 
-void MainWindow::translateDeepl() {
-    if (!m_editing || m_translating.lock()) return;
+std::shared_ptr<MainWindow::Translating> MainWindow::beginTranslate() {
+    if (!m_editing || m_translating.lock()) return nullptr;
     auto l = std::make_shared<Translating>();
     l->project = m_workspace->session().id();
     l->at = m_workspace->at();
     l->what = core::toTranslate(m_workspace->project());
-    if (l->what.cues.empty()) return;
+    if (l->what.cues.empty()) return nullptr;
     m_translating = l;
+    return l;
+}
+
+void MainWindow::runTranslate(const std::shared_ptr<Translating> &l, bool gpu, std::function<void(TaskControl &)> work) {
     TaskSpec t;
+    t.lane = gpu ? core::TaskLane::Gpu : core::TaskLane::Free;
     t.kind = "translate";
     t.text = {tx("trans.task"), tx("trans.task.note"), tx("trans.task.stop"), tx("trans.task.stop.text"), tx("trans.task.busy"), tx("trans.task.busy.text"), tx("trans.task.name")};
+    t.work = std::move(work);
+    t.done = [this, l](bool stopped) {
+        m_translating.reset();
+        if (!(m_workspace->session().id() == l->project)) return;
+        m_voice->later([this, l, stopped] { if (m_workspace->session().id() == l->project) translatedBy(*l, stopped); });
+    };
+    m_tasks->start(std::move(t));
+}
+
+void MainWindow::translateHere() {
+    const int size = offlineModel(m_settings), model = m_library->find(kOffline[size]);
+    if (model < 0) return;
+    // Пока модель скачивалась, проект мог измениться: что переводить, смотрится заново
+    m_library->need(tx("trans.need"), tx("trans.need.note"), {model}, {tx("subs.translate"), [this, size, model] {
+        if (m_voice->refuse()) return;
+        const auto l = beginTranslate();
+        if (!l) return;
+        const neuro::Tongue say = tongue ? tongue() : neuro::realTongue(m_library->file(model, m_library->models()[std::size_t(model)].files[0].name.c_str()), neuro::Hunyuan(size));
+        runTranslate(l, true, [l, say, bench = m_bench](TaskControl &c) {
+            l->began = core::nowMs();
+            l->here = neuro::interpret(*bench, say, l->what, c.stop(), [&](const neuro::Interpreting &i) {
+                c.part(double(i.now - 1) / i.of);
+                if (i.loading) return c.doing(tx(i.gpu ? "trans.do.load.gpu" : "trans.do.load.cpu"));
+                c.doing(tx("trans.do.here").arg(i.now).arg(i.of) + (i.left < 0 ? QString() : i.left < 60 ? tx("trans.do.left.s").arg(qMax(1, i.left)) : tx("trans.do.left.m").arg(i.left / 60)));
+            });
+            l->got = l->here->got;
+            l->began = core::nowMs() - l->began;   // дальше — сколько заняло
+        });
+    }});
+}
+
+void MainWindow::translateDeepl() {
+    const auto l = beginTranslate();
+    if (!l) return;
     hear::Call call;
     call.wire = wire;
     call.key = m_settings.secret(QStringLiteral("deepl")).toStdString();
     call.secondMs = serviceSecond;
-    t.work = [l, call](TaskControl &c) mutable {
+    runTranslate(l, false, [l, call](TaskControl &c) mutable {
         l->began = core::nowMs();
         call.stop = c.stop();
         const auto &cues = l->what.cues;
@@ -117,13 +159,7 @@ void MainWindow::translateDeepl() {
             }
         } catch (const hear::ServiceTrouble &e) { l->trouble = e; } catch (const hear::ServiceStopped &) {}
         l->began = core::nowMs() - l->began;       // дальше — сколько заняло
-    };
-    t.done = [this, l](bool stopped) {
-        m_translating.reset();
-        if (!(m_workspace->session().id() == l->project)) return;
-        m_voice->later([this, l, stopped] { if (m_workspace->session().id() == l->project) translatedBy(*l, stopped); });
-    };
-    m_tasks->start(std::move(t));
+    });
 }
 
 void MainWindow::translatedBy(const Translating &l, bool stopped) {
@@ -132,9 +168,14 @@ void MainWindow::translatedBy(const Translating &l, bool stopped) {
     core::PlacedTranslation r = core::placeTranslated(viewAt(l.at), l.got);
     if (r.done && !editAt(l.at, std::move(r.project), tx("step.translate").arg(ending(r.done, "trans.of.one", "trans.of.many", "trans.of.many")))) return;
     const QString part = (r.done ? tx("trans.part.ready").arg(r.done).arg(l.what.cues.size()) : QString()) + (r.done ? skipped(r.skipped) : QString());
+    if (l.here && l.here->fellBack) { core::warn("translate.card"); if (!stopped) m_messages->show(K::Info, tx("trans.card.failed")); }
+    if (l.here && !l.here->trouble.empty()) {
+        core::warn("translate.here");
+        return void(tell(K::Error, tx(l.here->kind == neuro::Trouble::NoHelper ? "subs.fail.helper" : l.here->kind == neuro::Trouble::Memory ? "trans.fail.memory" : "trans.fail"), part, {}, false, false, l.began));
+    }
     if (!l.trouble) {
         if (stopped) tell(K::Info, tx("trans.stopped"), part, {}, false, false, l.began);
-        else tell(r.done ? K::Done : K::Info, tx("trans.done").arg(r.done) + skipped(r.skipped), r.done ? tx("trans.done.text") : QString(), {}, false, false, l.began);
+        else tell(r.done ? K::Done : K::Info, tx("trans.done").arg(r.done) + skipped(r.skipped), r.done ? (l.here ? tx("trans.here.on").arg(tx(l.here->gpu && l.here->cpu ? "subs.on.both" : l.here->gpu ? "subs.on.gpu" : "subs.on.cpu")) + QStringLiteral(" ") : QString()) + tx("trans.done.text") : QString(), {}, false, false, l.began);
         return;
     }
     core::warn("translate.online");

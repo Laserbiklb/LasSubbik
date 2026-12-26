@@ -58,3 +58,18 @@ QString computerText(const QString &display, const QString &data) {
         l << tx("computer.disk").arg(data.left(2), gb(free.QuadPart), gb(total.QuadPart));
     return l.join(u'\n') + u'\n';
 }
+
+quint64 videoMemory() {
+    static const quint64 most = [] {
+        using Microsoft::WRL::ComPtr;
+        quint64 r = 0;
+        ComPtr<IDXGIFactory1> f;
+        ComPtr<IDXGIAdapter1> a;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) for (UINT i = 0; SUCCEEDED(f->EnumAdapters1(i, &a)); ++i) {
+            DXGI_ADAPTER_DESC1 d{};
+            if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) r = qMax(r, quint64(d.DedicatedVideoMemory));
+        }
+        return r;
+    }();
+    return most;
+}

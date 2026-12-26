@@ -15,7 +15,7 @@ constexpr int kBatch = 512;                        // меток за раз: м
     X(ggml_backend_load) X(ggml_backend_load_all_from_path) X(ggml_backend_dev_count) X(ggml_backend_dev_get) X(ggml_backend_dev_type) \
     X(ggml_backend_dev_description) X(ggml_backend_dev_memory) \
     X(llama_backend_init) X(llama_log_set) X(llama_model_default_params) X(llama_context_default_params) X(llama_model_load_from_file) X(llama_model_free) \
-    X(llama_init_from_model) X(llama_free) X(llama_get_memory) X(llama_memory_clear) X(llama_model_get_vocab) X(llama_vocab_is_eog) X(llama_token_to_piece) \
+    X(llama_init_from_model) X(llama_free) X(llama_get_memory) X(llama_memory_clear) X(llama_model_get_vocab) X(llama_vocab_is_eog) X(llama_vocab_bos) X(llama_token_to_piece) \
     X(llama_batch_ext_init) X(llama_batch_ext_free) X(llama_batch_ext_clear) X(llama_batch_ext_add_token) X(llama_batch_ext_set_pos) \
     X(llama_batch_ext_set_output_logits) X(llama_process) X(llama_sampler_init_greedy) X(llama_sampler_sample) X(llama_sampler_free) X(llama_tokenize) \
     X(mtmd_helper_log_set) X(mtmd_context_params_default) X(mtmd_init_from_file) X(mtmd_free) X(mtmd_support_audio) X(mtmd_get_audio_sample_rate) \
@@ -198,6 +198,8 @@ std::uint32_t Talk::ask(const std::string &text, const std::vector<float> &sound
         const int n = a.llama_tokenize(a.llama_model_get_vocab(m->model), text.data(), std::int32_t(text.size()), m->words.data(), std::int32_t(m->words.size()), true, true);
         if (n < 0) fail("вопрос не разобран");
         m->words.resize(std::size_t(n));
+        // Знак начала есть и в вопросе, и добавлен по правилам модели: нужен один
+        if (n > 1 && m->words[0] == m->words[1] && m->words[0] == a.llama_vocab_bos(a.llama_model_get_vocab(m->model))) m->words.erase(m->words.begin());
         tokens = m->words.size();
         parts = (tokens + kBatch - 1) / kBatch;
     }

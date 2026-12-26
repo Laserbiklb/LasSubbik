@@ -687,6 +687,18 @@
 <message id="trans.deepl.text"><source></source><translation>Сам, через интернет. Быстро и хорошо. Нужен бесплатный ключ, 500 000 знаков в месяц.</translation></message>
 <message id="trans.here.text"><source></source><translation>Сам, без интернета. Нейросеть скачивается один раз, %1.</translation></message>
 <message id="trans.deepl.note"><source></source><translation>На сайте DeepL выберите бесплатный тариф «DeepL API Free». Ключ потом будет в личном кабинете DeepL.</translation></message>
+<message id="trans.here.ready"><source></source><translation>Сам, без интернета. Нейросеть уже скачана.</translation></message>
+<message id="trans.here.on"><source></source><translation>Нейросеть работала на %1.</translation></message>
+<message id="trans.need"><source></source><translation>Для перевода нужно скачать нейросеть</translation></message>
+<message id="trans.need.note"><source></source><translation>Один раз. Можно работать дальше: перевод начнётся сам, когда всё скачается.</translation></message>
+<message id="trans.do.load.gpu"><source></source><translation>Загружаю нейросеть на видеокарту</translation></message>
+<message id="trans.do.load.cpu"><source></source><translation>Загружаю нейросеть, считать будет процессор</translation></message>
+<message id="trans.do.here"><source></source><translation>Перевод %1 из %2</translation></message>
+<message id="trans.do.left.m"><source></source><translation>, осталось ~%1 мин</translation></message>
+<message id="trans.do.left.s"><source></source><translation>, осталось ~%1 с</translation></message>
+<message id="trans.fail"><source></source><translation>Нейросеть не запустилась. Подробности — в отчёте для разработчика.</translation></message>
+<message id="trans.fail.memory"><source></source><translation>Не хватило памяти, чтобы перевести. Закройте тяжёлые программы или выберите в настройках модель поменьше.</translation></message>
+<message id="trans.card.failed"><source></source><translation>Видеокарта не справилась с переводом — посчитал процессором.</translation></message>
 <message id="trans.busy"><source></source><translation>Перевод уже идёт.</translation></message>
 <message id="trans.nothing"><source></source><translation>Переводить нечего: реплики пустые или их дорожки заперты.</translation></message>
 <message id="trans.chat"><source></source><translation>Перевод через %1</translation></message>
@@ -1691,7 +1703,6 @@
 <message id="set.translation"><source></source><translation>Перевод</translation></message>
 <message id="set.offline"><source></source><translation>Без интернета</translation></message>
 <message id="set.offline.text"><source></source><translation>★ — подходит этому компьютеру. Скачается при первом переводе</translation></message>
-<message id="set.offline.model"><source></source><translation>Hy-MT3 7B</translation></message>
 <message id="set.prompts.text"><source></source><translation>Эти тексты программа копирует для чата. Меняйте как удобно, сохраняется сразу.</translation></message>
 <message id="set.prompt.translate"><source></source><translation>Перевод субтитров</translation></message>
 <message id="set.prompt.translate.text"><source></source><translation>Для ChatGPT и Gemini. Правила про номера реплик программа добавляет сама.</translation></message>

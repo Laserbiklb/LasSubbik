@@ -210,7 +210,9 @@ TranslatePage::TranslatePage(const SettingsLinks &l, QWidget *parent) : ScrollPa
     }
     m_asr = combo(tx("set.asr"), {tx("set.asr.here"), tx("set.asr.groq"), tx("set.asr.assembly")}, 236, m_page);
     m_words = sized(new Segmented(tx("set.words"), {tx("set.words.service"), tx("set.words.here")}, 0, m_page), 236);
-    auto *model = combo(tx("set.offline"), {tx("set.offline.model")}, 236, m_page);
+    QStringList sizes{QStringLiteral("Hy-MT3 1.8B"), QStringLiteral("Hy-MT3 7B"), QStringLiteral("Hy-MT3 30B-A3B")};
+    sizes[offlineBest()] += QStringLiteral(" ★");
+    m_offline = combo(tx("set.offline"), sizes, 236, m_page);
     m_asr->onChange = [this](int i) {
         // Без ключа сервис не выбрать: список возвращается, а курсор встаёт в поле ключа
         if (i > 0 && m_l.settings.secret(QLatin1String(kAsr[i])).isEmpty()) {
@@ -222,11 +224,11 @@ TranslatePage::TranslatePage(const SettingsLinks &l, QWidget *parent) : ScrollPa
         m_l.settings.set(QStringLiteral("asrWhere"), QLatin1String(kAsr[i]));
     };
     m_words->onChange = [this](int i) { m_l.settings.set(QStringLiteral("asrWords"), i == 1); };
-    model->setNotReady();
+    m_offline->onChange = [this](int i) { m_l.settings.set(QStringLiteral("offlineModel"), QLatin1String(kOffline[i])); };
     m_page->set({{tx("set.subs"), {}, {row("set.asr", "set.asr.text", {m_asr}), row("set.words", "set.words.text", {m_words}), rows[0], rows[1]}},
-                 {tx("set.translation"), {}, {rows[2], row("set.offline", "set.offline.text", {model})}},
+                 {tx("set.translation"), {}, {rows[2], row("set.offline", "set.offline.text", {m_offline})}},
                  {{}, tx("set.key.note"), {}}});
-    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key.isEmpty() || key == QLatin1String("serviceKeys") || key.startsWith(QLatin1String("asrW"))) refresh(); });
+    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key.isEmpty() || key == QLatin1String("serviceKeys") || key == QLatin1String("offlineModel") || key.startsWith(QLatin1String("asrW"))) refresh(); });
     refresh();
 }
 
@@ -238,6 +240,7 @@ void TranslatePage::refresh() {
     for (int i = 0; i < 3; ++i) if (where == QLatin1String(kAsr[i])) at = i;
     m_asr->setCurrentQuiet(at);
     m_words->setCurrentQuiet(optionOn(m_l.settings, "asrWords"));
+    m_offline->setCurrentQuiet(offlineModel(m_l.settings));
 }
 
 // ---------------------------------------------------------------- «Промты для чатов»

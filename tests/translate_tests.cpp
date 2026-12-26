@@ -88,7 +88,29 @@ static void placing() {
     CHECK(!r.done && !r.skipped);                  // пустой перевод не вставляется
 }
 
+static void here() {
+    ToTranslate t;
+    t.all = {"One", "Two", " ", "Three", "Four", "Five", "Six"};
+    const CueToTranslate c{{1, 1}, 5, {"Four", {}}, {}};
+    CHECK(questionFor(t, c) == "[Background Information]\nTwo\nThree\nFour\nFive\n\nPlease translate the following text into Russian, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nFour");
+    CHECK(questionFor(t, c, false) == "Translate the following text into Russian. Note that you should only output the translated result without any additional explanation.\n\nFour");
+    ToTranslate alone;
+    alone.all = {"A < B\nC"};
+    CHECK(questionFor(alone, {{1, 1}, 1, {alone.all[0], {}}, {}}).ends_with("explanation.\n\nA < B\nC"));
+    const RichText bold = rich({{"One", look(true, false)}, {"\ntwo", {}}});
+    CHECK(questionFor(alone, {{1, 1}, 1, bold, {}}).ends_with(" Keep the HTML tags around the same words.\n\n<b>One</b>\ntwo"));
+
+    const auto read = [](const char *a, const char *from) { return readAnswer(a, {from, {}}).text; };
+    CHECK(read("  [Translation]\nПеревод: «Привет»\n", "Hi") == "Привет" && read("“Привет”", "Hi") == "Привет");
+    CHECK(read("«Привет»", "\"Hi\"") == "«Привет»" && read("«Да», — сказал он", "Yes") == "«Да», — сказал он" && read("\"", "Hi") == "\"");
+    CHECK(read("Раз\n\n два ", "One two") == "Раз два" && read("Раз\n\n два ", "One\ntwo") == "Раз\nдва");
+    CHECK(read("A < B & <b>C</b> &lt;", "x") == "A < B & <b>C</b> &lt;" && read(" \n ", "x").empty());
+    const RichText r = readAnswer("<b>Раз</b>\nдва", bold);
+    CHECK(r.text == "Раз\nдва" && r.at(0).bold && !r.at(r.text.size() - 1).bold);
+}
+
 int main() {
+    here();
     markup();
     chat();
     placing();

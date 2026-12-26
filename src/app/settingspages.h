@@ -92,13 +92,14 @@ public:
     void refresh();
     KeyField *field(int i) const { return m_field[i]; }  // Groq, AssemblyAI, DeepL
     ComboBox *asr() const { return m_asr; }
+    ComboBox *offline() const { return m_offline; }
     Segmented *words() const { return m_words; }
     Button *where(int i) const { return m_where[i]; }
 
 private:
     SettingsLinks m_l;
     KeyField *m_field[3];
-    ComboBox *m_asr;
+    ComboBox *m_asr, *m_offline;
     Segmented *m_words;
     Button *m_where[3];
 };

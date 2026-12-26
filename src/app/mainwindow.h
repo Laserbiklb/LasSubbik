@@ -67,6 +67,7 @@ namespace render { struct TakeResult; struct TakeJob; }
 namespace neuro { class Bench; struct Ears; }
 #include "keywindow.h"
 #include "translatewindow.h"
+#include "tongue.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -219,6 +220,7 @@ public:
     void saveSubs();
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
+    std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
     hear::Wire wire;                          // сеть сервисов
     double serviceSecond = 1000;              // автотест ждёт сервис быстрее
     QString asrWhere() const;                 // «here», «groq», «assemblyai»
@@ -354,6 +356,9 @@ private:
     core::Id m_chatProject;
     void translateChat(bool gemini);
     void translateDeepl();
+    void translateHere();
+    std::shared_ptr<Translating> beginTranslate();
+    void runTranslate(const std::shared_ptr<Translating> &l, bool gpu, std::function<void(TaskControl &)> work);
     void translatedBy(const Translating &l, bool stopped);
     bool keepChat(std::function<void()> again);
     core::Project viewAt(const core::Id &at) const;       // открытое на таймлайне тогда, даже если сейчас открыто другое

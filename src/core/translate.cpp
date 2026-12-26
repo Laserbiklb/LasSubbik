@@ -245,6 +245,55 @@ ChatAnswer readChat(std::string_view answer, const std::vector<CueToTranslate> &
     return r;
 }
 
+namespace {
+void swapAll(std::string &s, std::string_view from, std::string_view to) { for (std::size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) s.replace(i, from.size(), to); }
+std::string_view trimmed(std::string_view s) {
+    while (!s.empty() && std::string_view(" \t\r\n").find(s.front()) != s.npos) s.remove_prefix(1);
+    while (!s.empty() && std::string_view(" \t\r\n").find(s.back()) != s.npos) s.remove_suffix(1);
+    return s;
+}
+constexpr std::string_view kOpen[] = {"\"", "«", "“"}, kClose[] = {"\"", "»", "”"};
+template <std::size_t N> std::size_t quoteAt(std::string_view s, const std::string_view (&all)[N], bool end) { for (const auto q : all) if (end ? s.ends_with(q) : s.starts_with(q)) return q.size(); return 0; }
+}  // namespace
+
+std::string questionFor(const ToTranslate &t, const CueToTranslate &c, bool around) {
+    // Без оформления буквы уходят как есть; с оформлением — с тегами вокруг слов
+    std::string text = c.from.text;
+    const bool tags = !c.from.words.empty();
+    if (tags) { text = markupOf(c.from, true); swapAll(text, "<br>", "\n"); }
+    text = trimmed(text);
+    const std::string keep = tags ? " Keep the HTML tags around the same words." : "";
+    std::string near_;
+    int count = 0;
+    if (around) for (int i = std::max(0, c.number - 4); i <= c.number && i < int(t.all.size()); ++i) {
+        const std::string_view s = trimmed(t.all[std::size_t(i)]);
+        if (s.empty()) continue;
+        ++count;
+        near_ += (near_.empty() ? "" : "\n") + std::string(s);
+    }
+    if (count < 2) return "Translate the following text into Russian. Note that you should only output the translated result without any additional explanation." + keep + "\n\n" + text;
+    return "[Background Information]\n" + near_ + "\n\nPlease translate the following text into Russian, taking the provided background information into consideration. Only output the translated result without any additional explanation." + keep + "\n\n[Source Text]\n" + text;
+}
+
+RichText readAnswer(std::string_view s, const RichText &from) {
+    s = trimmed(s);
+    for (const std::string_view word : {"[Source Text]", "[Translation]", "Перевод:", "Translation:"}) if (s.starts_with(word)) s = trimmed(s.substr(word.size()));
+    if (!quoteAt(trimmed(from.text), kOpen, false)) if (const std::size_t a = quoteAt(s, kOpen, false), b = quoteAt(s, kClose, true); a && b && s.size() >= a + b) s = trimmed(s.substr(a, s.size() - a - b));
+    const bool one = trimmed(from.text).find('\n') == std::string_view::npos;
+    std::string text;
+    for (std::size_t i = 0; i <= s.size();) {
+        const std::size_t end = std::min(s.find('\n', i), s.size());
+        if (const auto l = trimmed(s.substr(i, end - i)); !l.empty()) text += (text.empty() ? "" : one ? " " : "<br>") + std::string(l);
+        i = end + 1;
+    }
+    if (from.words.empty()) {                      // тегов не просили: всё, что похоже на них, — буквы
+        swapAll(text, "&", "&amp;");
+        swapAll(text, "<", "&lt;");
+        swapAll(text, "&lt;br>", "<br>");
+    }
+    return fromMarkup(text, from);
+}
+
 PlacedTranslation placeTranslated(const Project &view, const std::vector<Translated> &all) {
     PlacedTranslation r{view};
     for (const Translated &t : all) {

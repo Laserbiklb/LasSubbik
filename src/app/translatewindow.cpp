@@ -48,7 +48,6 @@ TranslateWindow::TranslateWindow(QWidget *owner, const QString &title, Way now, 
         m_cards[i] = new WayCard(names[i], texts[i], this);
         connect(m_cards[i], &QAbstractButton::toggled, this, [this](bool on) { if (on) { place(); check(); } });
     }
-    m_cards[Here]->setNotReady();
     m_field = new TextField(tx("set.key.deepl"), this);
     m_field->setFill(QColor(kTop));
     m_field->setPlaceholderText(tx("set.key.hint"));
