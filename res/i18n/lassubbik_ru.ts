@@ -597,7 +597,7 @@
 <message id="subs.task"><source></source><translation>Распознаю речь</translation></message>
 <message id="subs.task.note"><source></source><translation>Можно работать дальше: реплики появятся сами, когда всё будет готово.</translation></message>
 <message id="subs.task.stop"><source></source><translation>Остановить распознавание?</translation></message>
-<message id="subs.task.stop.text"><source></source><translation>Готово %1. Реплики, которые уже распознаны, останутся в проекте.</translation></message>
+<message id="subs.task.stop.text"><source></source><translation>Готово %1. Реплики, которые уже распознаны, останутся в проекте. Запустите ещё раз — распознавание продолжит с последнего законченного отрывка.</translation></message>
 <message id="subs.task.busy"><source></source><translation>Идёт распознавание речи, готово %1</translation></message>
 <message id="subs.task.busy.text"><source></source><translation>Если %1 сейчас, готовые реплики останутся в нём, а остальные придётся распознавать снова.</translation></message>
 <message id="subs.do.read"><source></source><translation>Читаю звук</translation></message>
@@ -956,7 +956,6 @@
 <message id="cue.look.paste"><source></source><translation>Вставить оформление</translation></message>
 <message id="cue.look.copied"><source></source><translation>Оформление скопировано</translation></message>
 <message id="cue.shape"><source></source><translation>Форма</translation></message>
-<message id="cue.stick"><source></source><translation>Привязать к маске</translation></message>
 <message id="caption.hint"><source></source><translation>Enter — готово, Shift+Enter — новая строка, Esc — отмена</translation></message>
 <message id="caption.parted"><source></source><translation>Тексты стояли друг на друге.</translation></message>
 <message id="caption.parted.text"><source></source><translation>У этого теперь свой вид — он двигается отдельно.</translation></message>

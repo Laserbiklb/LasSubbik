@@ -202,7 +202,6 @@ void MainWindow::setMaskPull(CleanTab::Pull pull) {
         m_formBar->setText(tx(pull == P::Mesh ? "form.mesh" : "form.corners"));
         m_formBar->show();
         m_textPlace.start(40, this);
-        if (pull == P::Mesh) m_hint->flash(tx("mask.mesh.hint"), 8000);
     }
     m_maskPull = pull;
     m_clean->setPull(pull);
