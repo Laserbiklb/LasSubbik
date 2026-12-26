@@ -122,12 +122,13 @@ GivenVoices giveVoices(Project &p, const std::vector<ReadyCue> &was, const std::
     }
     const auto cast = castFor(p, order, sameVoices(p, prints), prints, word);
     std::set<Id> people;
+    int changed = 0;
     for (const auto &[id, who] : found) {
         const Id &person = cast.at(who);
         people.insert(person);
-        if (Cue c = *p.get<Cue>(id); !(c.speaker == person)) { c.speaker = person; p.put(std::move(c)); }
+        if (Cue c = *p.get<Cue>(id); !(c.speaker == person)) { c.speaker = person; p.put(std::move(c)); ++changed; }
     }
-    return {int(found.size()), int(people.size())};
+    return {int(found.size()), int(people.size()), changed};
 }
 
 }  // namespace core

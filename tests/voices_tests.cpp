@@ -101,6 +101,14 @@ static void ready() {
     const GivenVoices again = giveVoices(p, readyCues(p), {{ms(0), ms(900), 0}, {ms(900), ms(2000), 1}}, {{0, {.98f, .05f}}, {1, {.05f, .98f}}});
     CHECK(again.cues == 2 && name(one) == "Персонаж 2" && name(two) == "Персонаж 3" && persons(p).size() == 3);
     CHECK(giveVoices(p, readyCues(p), {}, {}).cues == 0 && name(one) == "Персонаж 2");
+    CHECK(g.changed == g.cues && g.changed > 0);
+    {
+        const std::vector<Turn> same{{ms(0), ms(900), 0}, {ms(900), ms(2000), 1}};
+        const std::map<int, Print> prints{{0, {.98f, .05f}}, {1, {.05f, .98f}}};
+        giveVoices(p, readyCues(p), same, prints);
+        const GivenVoices still = giveVoices(p, readyCues(p), same, prints);
+        CHECK(still.cues > 0 && still.changed == 0);       // те же говорящие — менять нечего
+    }
 }
 
 int main() {

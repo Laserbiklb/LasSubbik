@@ -323,8 +323,9 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
     shot(w, "Кто-говорит-готово");
     // Второй раз — те же люди, шага нет
     const int was = calls;
+    forget();
     item("Определить в готовых субтитрах").run();
-    QTest::qWait(100);
+    CHECK(until([&] { return told(qPrintable(QStringLiteral("Персонажей: 2, реплик: %1.").arg(all.size()))); }));      // ничего не изменилось, но итог сказан
     CHECK(idle() && persons(now()).size() == 2 && calls == was);           // тот же звук уже слушали
     w.commands().trigger("undo");
     CHECK(until([&] { return persons(now()).empty(); }));

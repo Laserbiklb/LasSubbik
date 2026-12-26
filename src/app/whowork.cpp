@@ -83,7 +83,7 @@ void MainWindow::voicesNamed(const Naming &l) {
     core::learnVoices(p, h.known);
     const core::GivenVoices n = core::giveVoices(p, l.cues, turns, h.prints);
     if (n.cues) {
-        if (!editAt(l.at, std::move(p), tx("who.step"))) return;
+        if (!editAt(l.at, std::move(p), tx("who.step")) && n.changed) return;       // всё уже стояло так же — шага нет, а итог сказать надо
         tell(K::Done, tx("who.done").arg(n.people).arg(n.cues), {}, {}, false, false, l.began);
     } else if (!moved) tell(K::Info, tx("who.none"), {}, {}, false, false, l.began);
     if (h.fellBack) m_messages->show(K::Info, tx("subs.card.failed"));
