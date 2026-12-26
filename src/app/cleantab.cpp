@@ -209,10 +209,11 @@ std::string CleanTab::signature() const {
     if (m_draw) return "draw" + std::to_string(m_object ? 3 : int(*m_draw));
     if (m_masks.empty()) return "empty";
     std::string s = m_pro ? "p" : "-";
+    s += std::to_string(int(trackWay()));
     s += m_pen == Pen::None ? "" : "pen";
     s += busy() ? "go" : "";
     s += m_asked == m_main ? "ask" : "";
-    for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) s += id.text() + std::to_string(int(core::wayOf(*m))) + (lockedOn(m_project, m->track) ? "l" : "u") + (m->keys.empty() ? "" : "k") + (core::formed(*m) ? "f" : "");
+    for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) s += id.text() + std::to_string(int(core::wayOf(*m))) + (lockedOn(m_project, m->track) ? "l" : "u") + (m->keys.empty() ? "" : "k") + (core::formed(*m) ? "f" : "") + (core::tracked(*m) ? "t" : "");
     return s + m_main.text();
 }
 
@@ -318,7 +319,7 @@ void CleanTab::settings(QBoxLayout *v) {
         amount(v, tx("clean.soft"), {0, 200, 1, 1, {}, [](double x) { return x / 60; }, [](double k) { return std::round(k * 60); }}, "step.mask.soft",
                [this](const core::Project &p) { return same<double>(p, [](const core::MaskLook &l) { return l.soft; }); },
                [this](core::Project &p, double x) { every(p, [x](core::MaskLook &l) { l.soft = x; }); }, 46, tx("clean.soft.tip"));
-    const bool followed = one && (busy() || core::formed(*main_()));
+    const bool followed = one && (busy() || core::tracked(*main_()));
     if (busy()) {                                              // лист StTrackGo: карандаш и «Движение» не нужны
         v->addSpacing(2);
         auto *box = new QVBoxLayout;
@@ -385,39 +386,52 @@ void CleanTab::settings(QBoxLayout *v) {
     });
 }
 
-// Раздел «Слежение». Листы TabCleanTrack и StTrackGo; пока готово только «По форме»
+CleanTab::Track CleanTab::trackWay() const {
+    const QString s = option(m_settings, "trackWay").toString();
+    return s == QStringLiteral("form") ? Track::Form : s == QStringLiteral("plane") ? Track::Plane : Track::Object;
+}
+
+// Раздел «Слежение». Листы TabCleanTrack и StTrackGo. Точки подсказывают форму, поэтому они только у «По форме»
 void CleanTab::tracking(QBoxLayout *v) {
     QBoxLayout *b = section(v, QStringLiteral("follow"), tx("track"), [this](const core::Project &p) {
         const auto m = p.get<core::Mask>(m_main);
-        return busy() ? tx("track.percent").arg(int(m_following->part * 100)) : m && core::formed(*m) ? tx("track.ready") : QString();
+        return busy() ? tx("track.percent").arg(int(m_following->part * 100)) : m && core::tracked(*m) ? tx("track.ready") : QString();
     });
     if (!b) return;
     if (busy()) return followGo(b);
     auto *h = line(b, tx("track.how"));
-    auto *how = new ComboBox(tx("track.how"), {tx("track.object"), tx("track.plane"), tx("track.form")}, 2);
-    how->can = [](int i) { return i == 2; };                   // остальные ждут своей нейросети
-    how->onChange = [how](int) { how->setCurrentQuiet(2); };
+    const Track way = trackWay();
+    auto *how = new ComboBox(tx("track.how"), {tx("track.object"), tx("track.plane"), tx("track.form")}, int(way));
+    how->onChange = [this](int i) {
+        if (m_dots && onDots) onDots(false);
+        m_settings.set(QStringLiteral("trackWay"), QStringLiteral("object plane form").section(QLatin1Char(' '), i, i));
+        QTimer::singleShot(0, this, [this] { if (signature() != m_built) buildRight(); });    // список ещё закрывается
+    };
     h->addWidget(how, 1);
-    auto *note = new Label(tx("track.form.note"), 12.5, 400, kGray);
+    auto *note = new Label(tx(way == Track::Form ? "track.form.note" : way == Track::Plane ? "track.plane.note" : "track.object.note"), 12.5, 400, kGray);
     note->setWrap(1.45);
     b->addWidget(note);
-    h = line(b, tx("track.wrong"));
-    auto *dots = plain(tx("track.dots"));
-    dots->setToolTip(tx("track.dots.tip"));
-    connect(dots, &QAbstractButton::clicked, this, [this] { if (onDots) onDots(!m_dots); });
-    auto *none = plain(tx("track.dots.drop"));
-    connect(none, &QAbstractButton::clicked, this, [this] { edit("step.track.dots.drop", [this](core::Project &p) { core::dropHints(p, m_main); }); });
-    h->addWidget(dots);
-    h->addWidget(none);
-    h->addStretch();
-    h = line(b, {});
-    auto *test = plain(tx("track.try"));
-    test->setToolTip(tx("track.try.tip"));
-    connect(test, &QAbstractButton::clicked, this, [this] { if (onTry) onTry(); });
-    h->addWidget(test);
-    h->addStretch();
-    auto *count = new Label({}, 12.5, 400, kGray);
-    b->addWidget(count);
+    Button *dots = nullptr, *none = nullptr, *test = nullptr;
+    Label *count = nullptr;
+    if (way == Track::Form) {
+        h = line(b, tx("track.wrong"));
+        dots = plain(tx("track.dots"));
+        dots->setToolTip(tx("track.dots.tip"));
+        connect(dots, &QAbstractButton::clicked, this, [this] { if (onDots) onDots(!m_dots); });
+        none = plain(tx("track.dots.drop"));
+        connect(none, &QAbstractButton::clicked, this, [this] { edit("step.track.dots.drop", [this](core::Project &p) { core::dropHints(p, m_main); }); });
+        h->addWidget(dots);
+        h->addWidget(none);
+        h->addStretch();
+        h = line(b, {});
+        test = plain(tx("track.try"));
+        test->setToolTip(tx("track.try.tip"));
+        connect(test, &QAbstractButton::clicked, this, [this] { if (onTry) onTry(); });
+        h->addWidget(test);
+        h->addStretch();
+        count = new Label({}, 12.5, 400, kGray);
+        b->addWidget(count);
+    }
     h = new QHBoxLayout;
     h->setSpacing(6);
     h->setContentsMargins(0, 3, 0, 0);
@@ -429,7 +443,7 @@ void CleanTab::tracking(QBoxLayout *v) {
     h->addWidget(back, 1);
     h->addWidget(go, 1);
     b->addLayout(h);
-    if (const auto m = main_(); m && core::formed(*m)) {
+    if (const auto m = main_(); m && core::tracked(*m)) {
         h = new QHBoxLayout;
         auto *drop = plain(tx("track.drop"));
         connect(drop, &QAbstractButton::clicked, this, [this] { edit("step.track.drop", [this](core::Project &p) { core::dropMaskKeys(p, m_main, at()); }); });
@@ -440,15 +454,17 @@ void CleanTab::tracking(QBoxLayout *v) {
     m_fill.push_back([=, this] {
         const auto m = main_();
         if (!m) return;
-        const core::MaskLook l = core::lookOf(*m);
-        int yes = 0, no = 0;
-        if (l.hints) for (const core::HintDot &d : l.hints->dots) ++(d.yes ? yes : no);
-        const bool any = yes + no;
-        press(dots, m_dots);
-        none->setEnabled(any);
-        test->setEnabled(any);
-        count->setVisible(any || m_dots);
-        count->setText(any ? tx("track.count").arg(yes).arg(no) : tx("track.count.none"));
+        if (dots) {
+            const core::MaskLook l = core::lookOf(*m);
+            int yes = 0, no = 0;
+            if (l.hints) for (const core::HintDot &d : l.hints->dots) ++(d.yes ? yes : no);
+            const bool any = yes + no;
+            press(dots, m_dots);
+            none->setEnabled(any);
+            test->setEnabled(any);
+            count->setVisible(any || m_dots);
+            count->setText(any ? tx("track.count").arg(yes).arg(no) : tx("track.count.none"));
+        }
         const std::int64_t least = core::kFlicks / 25;
         const bool inside = at() >= m->start && at() < m->end, all = !(m_following && !busy());
         go->setEnabled(all && inside && m->end - at() > least);

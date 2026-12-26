@@ -90,6 +90,9 @@ public:
     // Кадр ролика w × h: ложь — сейчас нельзя, спросят потом. Зовёт done всегда, пустая — не вышло
     std::function<bool(const core::Project &, std::int64_t at, int w, int h, std::function<void(const QImage &)> done)> shoot;
 
+    enum class Track { Object, Plane, Form };
+    Track trackWay() const;                                    // «Как следить»: один на все маски
+
     // Для проверок
     MaskList *list() const { return m_list; }
     Button *shapeButton(core::MaskForm f) const { return m_shapes[int(f)]; }

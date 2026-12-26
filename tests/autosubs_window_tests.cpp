@@ -235,8 +235,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
         f.texts = 0;
         f.let = 1;
         press();
-        CHECK(until([&] { return f.texts == 1; }));
-        QTest::qWait(50);
+        CHECK(until([&] { const auto l = w.tasks().list().ordered(); return f.texts == 1 && l.size() == 1 && w.tasks().doing(l[0]->id).contains("отрывок 2"); }));
         w.close();
         Question *q = w.tasks().question();
         CHECK(q && q->title().startsWith("Идёт распознавание речи, готово "));

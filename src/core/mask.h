@@ -36,11 +36,13 @@ struct MaskLook {
     std::string text;                                      // какую надпись закрывает: она же имя
     int number = 0;                                        // у одинаковых имён; 0 — без номера
     std::optional<Hints> hints;
+    bool tracked = false;                                  // ключи поставило слежение
     bool operator==(const MaskLook &) const = default;
 };
 MaskLook lookOf(const Mask &m);
 void setLook(Mask &m, const MaskLook &l);
 // Форма от нейросети — ряд ключей form: на каждом кадре свой контур. Между ключами — форма ближайшего
+bool tracked(const Mask &m);                               // ведёт слежение: ключи его или контур от нейросети
 bool formed(const Mask &m);
 MaskLook lookAt(const Mask &m, std::int64_t time);         // с формой этого кадра
 void formAt(const Mask &m, MaskLook &l, std::int64_t time);

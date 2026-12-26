@@ -73,6 +73,7 @@ namespace neuro { class Bench; struct Ears; }
 #include "tongue.h"
 #include "eyes.h"
 #include "follower.h"
+#include "holder.h"
 #include "frametext.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
@@ -232,6 +233,7 @@ public:
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
     std::function<player::Fills::Net()> fillNet;               // чем стирать; автотест подставляет своё
     std::function<neuro::FormNet()> formNet;  // чем искать форму предмета; автотест подставляет своё
+    std::function<neuro::DotNet()> dotNet;    // чем вести точки; автотест подставляет своё
     std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
     void readFrame();                         // «Прочитать текст в рамке…»: дальше ждём рамку на видео
     bool framing() const { return m_frameBox.has_value(); }

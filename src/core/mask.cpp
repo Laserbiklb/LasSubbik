@@ -50,6 +50,7 @@ MaskLook lookOf(const Mask &m) {
     l.hides = f["hides"].isNull() || f["hides"].toBool();
     l.text = f["text"].toString();
     l.number = int(real(f["number"], 0, 0, 1e6));
+    l.tracked = f["tracked"].toBool();
     if (const Json &h = f["hints"]; h.isObject()) {
         Hints x;
         x.at = h["at"].toInt();
@@ -92,6 +93,7 @@ void setLook(Mask &m, const MaskLook &l) {
     if (!l.hides) f.set("hides", false);
     if (!l.text.empty()) f.set("text", l.text);
     if (l.number) f.set("number", l.number);
+    if (l.tracked) f.set("tracked", true);
     if (l.hints && !l.hints->dots.empty()) {
         Json h{Json::Object{}};
         h.set("at", l.hints->at);
@@ -147,6 +149,7 @@ Edit editAt(const Project &p, const Mask &m, std::int64_t time, bool record) {
     return {at - m.start, g.time(1) / 2, at >= m.start && at <= m.end, record};
 }
 
+bool tracked(const Mask &m) { return formed(m) || (!m.keys.empty() && m.fill["tracked"].toBool()); }
 bool formed(const Mask &m) { const Row *r = m.keys.find("form"); return r && !r->keys.empty(); }
 void formAt(const Mask &m, MaskLook &l, std::int64_t time) {
     const Row *r = m.keys.find("form");
@@ -553,7 +556,9 @@ void dropMaskKeys(Project &p, const Id &id, std::int64_t time) {
     const auto was = p.get<Mask>(id);
     if (!was || !open(p, *was) || was->keys.empty()) return;
     Mask m = *was;
-    setLook(m, keyed(m, lookOf(m), std::clamp(time, m.start, m.end)));
+    MaskLook l = keyed(m, lookOf(m), std::clamp(time, m.start, m.end));
+    l.tracked = false;
+    setLook(m, l);
     m.keys = {};
     p.put(std::move(m));
 }

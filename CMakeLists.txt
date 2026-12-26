@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -257,6 +257,10 @@ add_executable(follow_tests tests/follow_tests.cpp)
 target_link_libraries(follow_tests PRIVATE las_core las_sqlite)
 las_options(follow_tests)
 add_test(NAME follow COMMAND follow_tests)
+add_executable(surface_tests tests/surface_tests.cpp)
+target_link_libraries(surface_tests PRIVATE las_core las_sqlite)
+las_options(surface_tests)
+add_test(NAME surface COMMAND surface_tests)
 add_executable(mask_tests tests/mask_tests.cpp)
 target_link_libraries(mask_tests PRIVATE las_core las_sqlite)
 las_options(mask_tests)
@@ -650,7 +654,7 @@ las_options(speech_tests)
 add_dependencies(speech_tests LasSubbik2Neuro)
 add_test(NAME speech COMMAND speech_tests)
 # Со стороны программы: очередь, выгрузка, повтор на процессоре
-add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp src/neuro/whospeaks.cpp src/neuro/follower.cpp)
+add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp src/neuro/whospeaks.cpp src/neuro/follower.cpp src/neuro/holder.cpp)
 target_include_directories(las_neuro PUBLIC src/neuro)
 target_link_libraries(las_neuro PUBLIC las_core las_sound las_hear)
 las_options(las_neuro)
@@ -698,6 +702,11 @@ target_link_libraries(follower_tests PRIVATE las_neuro)
 las_options(follower_tests)
 add_dependencies(follower_tests LasSubbik2Neuro)
 add_test(NAME follower COMMAND follower_tests)
+add_executable(holder_tests tests/holder_tests.cpp)
+target_link_libraries(holder_tests PRIVATE las_neuro)
+las_options(holder_tests)
+add_dependencies(holder_tests LasSubbik2Neuro)
+add_test(NAME holder COMMAND holder_tests)
 # Настоящая LaMa: только вручную, модель 208 МБ
 add_executable(eraser_tests tests/eraser_tests.cpp)
 target_link_libraries(eraser_tests PRIVATE las_neuro)

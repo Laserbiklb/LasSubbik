@@ -64,6 +64,7 @@ public:
     Kept(const Kept &) = delete;
     Kept &operator=(const Kept &) = delete;
     std::uint64_t id() const { return m_id; }
+    bool from(const std::shared_ptr<Link> &l) const { return m_link == l; }
     const Type type;
     const std::vector<std::int64_t> dims;
 
@@ -125,6 +126,7 @@ public:
     std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
     bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
     void unload(const std::filesystem::path &file);
+    bool holds(const KeptPtr &k) const { return k && k->from(m_link); }        // оставлена этим помощником, не прежним
     // Выгрузить всё: место нужно другой нейросети. Помощник запускается заново: иначе DirectML оставляет видеопамять за собой
     void clear();
     void check() const;                            // остановили — бросает Stopped

@@ -18,7 +18,7 @@ std::shared_ptr<const Clip> clipUnder(const Project &p, std::int64_t time, doubl
 // Куда идти от линии: до конца маски или клипа. Кадры, оба входят; одинаковые — некуда
 struct FollowWay { std::int64_t from = 0, to = 0; };
 FollowWay followWay(const Project &p, const Mask &m, const Clip &under, std::int64_t time, bool back);
-Project followStage(const Project &p, double order);       // что видит нейросеть: только видео под маской, длинная сторона 1024
+Project followStage(const Project &p, double order, int most = 1024);          // что видит нейросеть: только видео под маской, длинная сторона most
 
 struct FormAt { std::int64_t frame = 0; std::vector<Spot> line; };         // кадр таймлайна и контур на экране, доли кадра
 // Найденное за один проход; begin — кадр, с которого следили. Прежние ключи меняются только на этом отрезке. Сколько вышло ключей

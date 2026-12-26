@@ -1,10 +1,11 @@
 // «По объекту», «Точки» и слежение «По форме» в настоящем окне. Нейросеть подставная: предмет — всё красное;
-// LAS_EDGETAM=…/edgetam — искать настоящей
+// LAS_EDGETAM=…/edgetam — искать настоящей. «За предметом» и «За поверхностью» — пёстрая карточка, LAS_TAPNEXT=…/tapnext
 #include "app.h"
 #include "follower.h"
 #include "formline.h"
 #include "keyrules.h"
 #include "mainwindow.h"
+#include "surface.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -262,6 +263,150 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     CHECK(now().get<Mask>(id)->keys.empty() && title() == "Убрать слежение" && lookOf(*now().get<Mask>(id)).points.size() >= 4 && !button("Убрать слежение"));
 }
 
+// Карточка 160 × 120 едет вправо и поворачивается, на третьей секунде пропадает
+static void hold(MainWindow &w, const QString &dir, const QString &real) {
+    Player &pl = w.player();
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto told = [&](const char *text) { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title).startsWith(QString::fromUtf8(text))) return true; return false; };
+    const auto forget = [&] { const_cast<MessageCenter &>(w.messages().center()).clear(); };
+    const auto button = [&](const char *text) -> QAbstractButton * { for (auto *b : w.findChildren<QAbstractButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(text)) return b; return nullptr; };
+    const auto push = [&](const char *text) { auto *b = button(text); CHECK(b && b->isEnabled()); if (b) b->click(); QTest::qWait(20); };
+    const auto way = [&]() -> ComboBox * { for (auto *c : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ComboBox *>(c); b && b->isVisible() && b->items().contains(QStringLiteral("За поверхностью"))) return b; return nullptr; };
+    const auto pick = [&](int i) { if (auto *b = way()) b->setCurrent(i); QTest::qWait(60); CHECK(way() && way()->current() == i); };
+    // Углы карточки на самом деле, точки кадра
+    const auto truth = [](double t) { Corners r; const double a = .3 * t, c = std::cos(a), d = std::sin(a); const Spot v[]{{-80, -60}, {80, -60}, {80, 60}, {-80, 60}}; for (std::size_t i = 0; i < 4; ++i) r[i] = {150 + 70 * t + v[i].x * c - v[i].y * d, 180 + v[i].x * d + v[i].y * c}; return r; };
+    const auto wrong = [&](const Id &id, double t) {
+        const auto m = now().get<Mask>(id);
+        const std::int64_t at = Grid(now()).snap(std::int64_t(t * kFlicks));
+        const MaskBox b = trackBox(now(), *m, at);
+        const auto z = now().settings();
+        const Corners c = truth(double(at) / double(kFlicks));
+        double r = 0;
+        for (std::size_t i = 0; i < 4; ++i) r = std::max(r, std::hypot(b.at[i].x * 640 / z->width - c[i].x, b.at[i].y * 360 / z->height - c[i].y));
+        return r;
+    };
+    const auto snap = [&](const char *name) {
+        if (shots.isEmpty()) return;
+        QTest::qWait(150);
+        QImage all = w.grab().toImage();
+        QPainter p(&all);
+        for (EngineView *v : {w.preview(), w.timeline()->view()}) {
+            auto got = std::make_shared<QImage>();
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            v->engine().capture(v->hwnd(), [=](int width, int height, std::vector<UINT> dots) { *got = QImage(reinterpret_cast<const uchar *>(dots.data()), width, height, width * 4, QImage::Format_RGB32).copy(); *done = true; });
+            CHECK(until([&] { return done->load(); }));
+            got->setDevicePixelRatio(v->devicePixelRatioF());
+            p.drawImage(v->mapTo(&w, QPoint()), *got);
+        }
+        p.end();
+        all.save(shots + "/" + QString::fromUtf8(name) + ".png");
+    };
+
+    w.importFiles({dir + "/карточка.mp4"});
+    CHECK(until([&] { return !w.importing() && !pl.empty() && now().table(Kind::Clip).size() >= 1; }));
+    w.setTab(Tab::Clean);
+    pl.go(0, false);
+    Id id;
+    {
+        Project p = now();
+        NewMask n;
+        n.form = MaskForm::Rect;
+        n.from = {70. / 640, 120. / 360};
+        n.to = {230. / 640, 240. / 360};
+        id = addMask(p, n, 0, {.masks = "Маски"});
+        Mask m = *p.get<Mask>(id);
+        m.end = 4 * kFlicks;
+        p.put(m);
+        CHECK(w.workspace().edit(std::move(p), "Маска"));
+        w.timeline()->setPicked(w.timeline()->unit(id));
+        QTest::qWait(60);
+    }
+    push("Следить за предметом");
+    CHECK(way() && way()->currentText() == "За предметом" && !button("Точки") && !button("Проверить на кадре") && button("Вперёд от линии"));
+    snap("Слежение-за-предметом");
+    pick(2);
+    CHECK(button("Точки") && button("Проверить на кадре"));
+    pick(0);
+    CHECK(!button("Точки"));
+
+    // Модели нет — спрашивает
+    push("Вперёд от линии");
+    CHECK(until([&] { const auto *q = w.library().asking(); return q && q->isVisible(); }));
+    if (auto *q = w.library().asking()) { if (!shots.isEmpty()) q->grab(q->body()).save(shots + "/Слежение-скачать-точки.png"); q->close(); }
+    QTest::qWait(50);
+
+    std::atomic<int> calls = 0, wait = 0;
+    std::atomic<bool> blind = false, broken = false;
+    auto bench = std::make_shared<neuro::Bench>();
+    // Подставная считает, что предмет стоит посреди участка; точное место находит подгонка по картинке
+    w.dotNet = [&]() -> neuro::DotNet {
+        if (!real.isEmpty()) return [m = std::make_shared<neuro::DotMemory>(bench, std::filesystem::path(real.toStdWString()))](const std::vector<float> &x, const std::vector<Spot> &p, std::stop_token s) { return m->step(x, p, s); };
+        return [&, at = std::make_shared<std::vector<Spot>>()](const std::vector<float> &x, const std::vector<Spot> &p, std::stop_token stop) {
+            ++calls;
+            CHECK(x.size() == 3 * 256 * 256);
+            for (int i = 0; i < wait && !stop.stop_requested(); ++i) Sleep(1);
+            if (stop.stop_requested()) throw neuro::Stopped{};
+            if (broken) throw neuro::Trouble(neuro::Trouble::Failed, "нарочно");
+            if (!p.empty()) *at = p;
+            return neuro::DotSeen{*at, std::vector<bool>(at->size(), !blind)};
+        };
+    };
+    for (const int i : {0, 1}) {
+        forget();
+        pick(i);
+        pl.go(0, false);
+        push("Вперёд от линии");
+        if (!i && real.isEmpty()) {
+            wait = 20;
+            CHECK(until([&] { return calls > 10 && button("Остановить"); }));
+            snap("Слежение-за-предметом-идёт");
+        }
+        CHECK(until([&] { return title() == "Слежение маски"; }, 120000));
+        wait = 0;
+        const auto m = now().get<Mask>(id);
+        double worst = 0;
+        CHECK(keyFrames(now(), *m).size() >= 2);
+        for (double t = 0; t < 2.95; t += .13) worst = std::max(worst, wrong(id, t));
+        std::printf("  %s: ключей %zu, вызовов %d, угол ушёл не больше чем на %.2f точки из 640\n", i ? "за поверхностью" : "за предметом", keyFrames(now(), *m).size(), int(calls), worst);
+        CHECK(worst < 1.5 && !formed(*m) && tracked(*m) && (lookOf(*m).corners.has_value() == (i == 1)));
+        CHECK(keyFrames(now(), *m).size() >= 2 && keyFrames(now(), *m).size() < 40);
+        CHECK(told("Предмет потерян на") && std::abs(double(pl.place()) / double(kFlicks) - 2.96) < .05);
+        CHECK(w.hintBar()->shown().startsWith("Слежение готово, ключей: ") && !w.hintBar()->shown().contains("Считал") && button("Убрать слежение"));
+        pl.go(kFlicks * 2, false);
+        snap(i ? "Слежение-за-поверхностью-готово" : "Слежение-за-предметом-готово");
+        // Назад с середины: уже стоит верно
+        push("Назад от линии");
+        CHECK(until([&] { return !button("Остановить") && w.hintBar()->shown().startsWith("Слежение готово"); }, 60000) && wrong(id, .5) < 1.5 && wrong(id, 1.4) < 1.5);
+        while (title() == "Слежение маски") { w.commands().trigger("undo"); QTest::qWait(20); }
+    }
+    if (!real.isEmpty()) return;
+
+    // Под маской однородно
+    forget();
+    pick(0);
+    pl.go(0, false);
+    { Project p = now(); placeMask(p, id, "place", {{.85, .2}, {}}, 0); CHECK(w.workspace().edit(std::move(p), "Перенос")); }
+    push("Вперёд от линии");
+    CHECK(until([&] { return told("Не получилось зацепиться за предмет"); }) && title() == "Перенос");
+    w.commands().trigger("undo");
+    // Нейросеть сломалась; остановили рукой
+    forget();
+    broken = true;
+    push("Вперёд от линии");
+    CHECK(until([&] { return told("Слежение не получилось."); }) && title() == "Маска");
+    broken = false;
+    wait = 40;
+    calls = 0;
+    push("Вперёд от линии");
+    CHECK(until([&] { return calls > 12; }));
+    push("Остановить");
+    CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, ключей: "); }) && wrong(id, .2) < 1.5);
+    w.commands().trigger("undo");
+    w.commands().trigger("undo");
+}
+
 int followPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -281,19 +426,26 @@ int followPart(int argc, char **argv) {
         p.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
         p.start();
         CHECK(p.waitForFinished(60000) && p.exitCode() == 0);
+        p.setNativeArguments("-hide_banner -loglevel error -y -f lavfi -i color=c=0x305070:s=1280x720:r=25:d=4 -f lavfi -i color=c=gray:s=320x240:r=25:d=0.04 -filter_complex \"[1]geq=lum='128+55*sin(X/9+Y/17)+45*sin(X/23-Y/13)':cb='128+50*sin(X/20)':cr='128+50*sin(Y/15)',loop=loop=-1:size=1,trim=end_frame=100,setpts=N/25/TB,format=rgba,pad=440:440:60:100:color=black@0,rotate=a='0.3*t':c=black@0[c];[0][c]overlay=x='80+140*t':y=140:eval=frame:enable='lt(t,2.99)'\" -c:v libopenh264 -b:v 6M карточка.mp4");
+        p.start();
+        CHECK(p.waitForFinished(60000) && p.exitCode() == 0);
     }
     engine::Engine engine;
     engine.setFont(theme::fontFiles());
-    {
-        Settings s(temp.path() + "/set");
+    const QString form = qEnvironmentVariable("LAS_EDGETAM"), dots = qEnvironmentVariable("LAS_TAPNEXT");
+    for (const bool first : {true, false}) {
+        if (first ? form.isEmpty() && !dots.isEmpty() : !form.isEmpty() && dots.isEmpty()) continue;       // настоящей — только своя часть
+        const QString set = temp.path() + (first ? "/set" : "/set2");
+        Settings s(set);
         s.set("serviceFolder", temp.path() + "/кэш");
         s.set("modelsFolder", temp.path() + "/модели");
         s.set("windowsNotify", false);
-        MainWindow w(engine, s, temp.path() + "/set-data");
+        if (first) s.set("trackWay", "form");
+        MainWindow w(engine, s, set + "-data");
         w.open();
         w.resize(1366, 768);
         QTest::qWait(150);
-        work(w, temp.path(), qEnvironmentVariable("LAS_EDGETAM"));
+        if (first) work(w, temp.path(), form); else hold(w, temp.path(), dots);
         w.hide();
     }
     CHECK(engine.error().empty());

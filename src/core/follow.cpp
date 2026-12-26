@@ -126,10 +126,10 @@ FollowWay followWay(const Project &p, const Mask &m, const Clip &under, std::int
     return {here, std::max(here, g.nearest(b) - 1)};
 }
 
-Project followStage(const Project &p, double order) {
+Project followStage(const Project &p, double order, int most) {
     Project r = videoUnder(p, order);
     ProjectSettings s = *p.settings();
-    const double k = 1024. / std::max(s.width, s.height);
+    const double k = double(most) / std::max(s.width, s.height);
     s.width = std::max(2, int(std::lround(s.width * k)));
     s.height = std::max(2, int(std::lround(s.height * k)));
     r.put(std::move(s));
@@ -172,6 +172,7 @@ int putForms(Project &p, const Id &mask, const std::vector<FormAt> &found, std::
     }
     MaskLook base = now.front().second;
     base.hints = old.hints;
+    base.tracked = true;
     setLook(m, base);
     p.put(std::move(m));
     return int(all.size());

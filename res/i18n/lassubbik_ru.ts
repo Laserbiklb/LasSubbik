@@ -849,6 +849,8 @@
 <message id="track.plane"><source></source><translation>За поверхностью</translation></message>
 <message id="track.form"><source></source><translation>По форме</translation></message>
 <message id="track.form.note"><source></source><translation>Нейросеть повторяет точную форму предмета. Медленнее; один раз скачивается модель.</translation></message>
+<message id="track.object.note"><source></source><translation>Едет, растёт и поворачивается вместе с предметом: люди, машины, вещи.</translation></message>
+<message id="track.plane.note"><source></source><translation>Держит перспективу: вывески, экраны, листы. Поставьте углы маски точно по краям.</translation></message>
 <message id="track.wrong"><source></source><translation>Ошиблось?</translation></message>
 <message id="track.dots"><source></source><translation>Точки</translation></message>
 <message id="track.dots.tip"><source></source><translation>Подсказать нейросети: щелчок по видео — «это он», Ctrl+щелчок — «это не он»</translation></message>
@@ -881,12 +883,15 @@
 <message id="track.no.video"><source></source><translation>Под маской в этом месте нет видео.</translation></message>
 <message id="track.need"><source></source><translation>Скачать нейросеть для слежения?</translation></message>
 <message id="track.need.note"><source></source><translation>Она находит точную форму предмета и ведёт её по кадрам. Скачивается один раз и работает без интернета.</translation></message>
+<message id="track.need.dots"><source></source><translation>Она держится за точки на предмете и ведёт маску по кадрам. Скачивается один раз и работает без интернета.</translation></message>
 <message id="track.run"><source></source><translation>Следить</translation></message>
 <message id="track.again"><source></source><translation>Следить заново</translation></message>
 <message id="track.changed"><source></source><translation>Маску или видео под ней изменили, пока шло слежение, — найденное не вставлено.</translation></message>
 <message id="track.failed"><source></source><translation>Слежение не получилось.</translation></message>
 <message id="track.empty"><source></source><translation>Нейросеть не нашла предмет в рамке.</translation></message>
 <message id="track.empty.text"><source></source><translation>Обведите его рамкой поплотнее.</translation></message>
+<message id="track.blank"><source></source><translation>Не получилось зацепиться за предмет: под маской слишком однородная картинка.</translation></message>
+<message id="track.blank.text"><source></source><translation>Попробуйте обвести участок с заметными деталями.</translation></message>
 <message id="track.done"><source></source><translation>Слежение готово, ключей: %1.</translation></message>
 <message id="track.stopped"><source></source><translation>Слежение остановлено, ключей: %1.</translation></message>
 <message id="track.missed"><source></source><translation>Кадров, где предмет не нашёлся: %1 — там маска идёт между соседними ключами.</translation></message>

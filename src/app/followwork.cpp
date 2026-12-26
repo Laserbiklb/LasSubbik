@@ -1,4 +1,4 @@
-// Слежение «По форме» и новая маска «По объекту» в окне. Правила — в core/follow, нейросеть — в neuro/follower. Листы TabCleanTrack, StTrackGo.
+// Слежение за маской всеми тремя способами и новая маска «По объекту» в окне. Правила — в core/follow и core/surface, нейросети — в neuro/follower и neuro/holder. Листы TabCleanTrack, StTrackGo.
 #include "compound.h"
 #include "follow.h"
 #include "formline.h"
@@ -6,6 +6,7 @@
 #include "log.h"
 #include "mainwindow.h"
 #include "reel.h"
+#include "surface.h"
 #include "timecode.h"
 #include "voiceover.h"
 #include <cmath>
@@ -22,11 +23,17 @@ struct MainWindow::Follow {
     std::string code;
     double order = 0;
     enum { Way, Test, Object } what = Way;
+    CleanTab::Track how = CleanTab::Track::Form;
     bool back = false;
     core::FollowStart start;
     core::FollowWay way;                           // у «Проверить на кадре» и «По объекту» — один кадр
     std::vector<core::Spot> line;                  // их ответ
-    neuro::FollowEnd end;
+    std::vector<core::FormAt> forms;               // найденное «По форме»
+    std::vector<core::PathAt> path;                // и остальными способами
+    std::size_t found = 0;
+    int missed = 0, looked = 0;
+    std::int64_t lost = -1;
+    bool halted = false;
     bool gpu = false, broken = false;
     std::int64_t ms = 0;
     int task = 0;
@@ -130,11 +137,12 @@ void MainWindow::startFollow(bool back, bool test) {
     l->mask = m->id;
     l->order = order;
     l->what = test ? Follow::Test : Follow::Way;
+    l->how = test ? CleanTab::Track::Form : m_clean->trackWay();
     l->back = back;
     l->start = *start;
     l->way = test ? core::FollowWay{core::Grid(p).frame(time), core::Grid(p).frame(time)} : core::followWay(p, *m, *under, time, back);
     if (!test && l->way.from == l->way.to) return;
-    if (!test && look.hints && !here) m_messages->show(core::MessageKind::Info, tx("track.dots.away").arg(mark(m->start + look.hints->at)));
+    if (!test && l->how == CleanTab::Track::Form && look.hints && !here) m_messages->show(core::MessageKind::Info, tx("track.dots.away").arg(mark(m->start + look.hints->at)));
     needFollow(l, tx(test ? "track.try" : "track.run"));
 }
 
@@ -168,18 +176,19 @@ void MainWindow::needFollow(std::shared_ptr<Follow> l, const QString &button) {
     l->project = m_workspace->session().id();
     l->at = m_workspace->at();
     l->code = l->mask ? core::followCode(l->was, l->mask) : std::string("new");
-    if (formNet) return runFollow(l);
+    const bool form = l->how == CleanTab::Track::Form;
+    if (form ? bool(formNet) : bool(dotNet)) return runFollow(l);
     Library::Wanted w{button, [this, l] {
         // Пока нейросеть скачивалась, всё могло измениться
         if (!m_editing || !(m_workspace->session().id() == l->project) || !(m_workspace->at() == l->at) || (l->mask && core::followCode(m_workspace->project(), l->mask) != l->code) || (l->what != Follow::Object && m_follow)) return;
         runFollow(l);
     }};
     if (l->what == Follow::Object && l->mask) w.refused = [this] { m_messages->show(core::MessageKind::Info, tx("object.no.net")); };
-    m_library->need(tx("track.need"), tx("track.need.note"), {m_library->find("edgetam")}, w);
+    m_library->need(tx("track.need"), tx(form ? "track.need.note" : "track.need.dots"), {m_library->find(form ? "edgetam" : "tapnext")}, w);
 }
 
 void MainWindow::runFollow(std::shared_ptr<Follow> l) {
-    const bool way = l->what == Follow::Way;
+    const bool way = l->what == Follow::Way, form = l->how == CleanTab::Track::Form;
     if (l->what == Follow::Object) stopObject();
     TaskSpec t;
     t.lane = way ? core::TaskLane::Gpu : core::TaskLane::Free;          // один кадр очереди за видеокартой не ждёт
@@ -188,22 +197,59 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
     t.ask = way;
     t.text = {tx(way ? "track.task" : "object.task"), {}, tx("track.task.stop"), tx("track.task.stop.text"), tx("track.task.busy"), tx("track.task.busy.text")};
     const std::function<neuro::FormNet()> make = formNet;
-    t.work = [l, make, way, bench = m_bench, folder = m_library->file(m_library->find("edgetam"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
+    t.work = [l, make, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
         const std::int64_t began = core::nowMs();
         try {
-            const core::Project stage = core::followStage(l->was, l->order);
+            // Точкам нужна вся чёткость, но больше 1920 она уже ничего не даёт
+            const auto whole = l->was.settings();
+            const core::Project stage = form ? core::followStage(l->was, l->order) : core::followStage(l->was, l->order, std::min(1920, std::max(whole->width, whole->height)));
             const auto s = stage.settings();
             player::Reel reel(*indexes, card, stage);
+            const core::Grid g(l->was);
+            const auto ready = [&](std::int64_t frame) { std::lock_guard k(l->lock); l->keys.push_back(g.time(frame) - l->was.get<core::Mask>(l->mask)->start); };
+            if (!form) {
+                const auto m = l->was.get<core::Mask>(l->mask);
+                const std::int64_t time = g.time(l->way.from);
+                neuro::HoldJob job;
+                job.look = core::lookAt(*m, time);
+                job.box = core::trackBox(l->was, *m, time);
+                job.from = l->way.from;
+                job.to = l->way.to;
+                job.w = whole->width;
+                job.h = whole->height;
+                job.fps = double(whole->fpsNum) / whole->fpsDen;
+                job.surface = l->how == CleanTab::Track::Plane;
+                job.picture = [&reel, stop = c.stop()](std::int64_t n) { return reel.frame(n, stop); };
+                auto dots = std::make_shared<neuro::DotMemory>(bench, folder);
+                const neuro::DotNet net = points ? points() : [dots](const std::vector<float> &x, const std::vector<core::Spot> &p, std::stop_token stop) { return dots->step(x, p, stop); };
+                neuro::HoldEnd e = neuro::holdOn(job, net, c.stop(), [&](int done, int of, bool good) {
+                    c.part(double(done) / of);
+                    if (good) ready(l->way.from + (l->way.to < l->way.from ? 1 - done : done - 1));
+                });
+                l->path = std::move(e.found);
+                l->found = e.blank ? 0 : l->path.size();
+                l->missed = e.missed;
+                l->lost = e.lost;
+                l->halted = e.stopped;
+                l->looked = int(l->found) + e.missed;
+                l->gpu = dots->how().gpu;
+                l->ms = core::nowMs() - began;
+                return;
+            }
             auto memory = std::make_shared<neuro::FormMemory>(bench, folder);
             const neuro::FormNet net = make ? make() : [memory](const std::vector<float> &x, const std::vector<neuro::FormPoint> &p, std::stop_token stop) { return memory->step(x, p, stop); };
             if (way) {
                 neuro::FollowJob job{l->start, l->way.from, l->way.to, double(s->width) / s->height, [&reel, stop = c.stop()](std::int64_t n) { return reel.frame(n, stop); }};
-                const core::Grid g(l->was);
-                const std::int64_t begin = l->was.get<core::Mask>(l->mask)->start;
-                l->end = neuro::followForm(job, net, c.stop(), [&](int done, int of, const core::FormAt *f) {
+                neuro::FollowEnd e = neuro::followForm(job, net, c.stop(), [&](int done, int of, const core::FormAt *f) {
                     c.part(double(done) / of);
-                    if (f) { std::lock_guard k(l->lock); l->keys.push_back(g.time(f->frame) - begin); }
+                    if (f) ready(f->frame);
                 });
+                l->forms = std::move(e.found);
+                l->found = l->forms.size();
+                l->missed = e.missed;
+                l->lost = e.lost;
+                l->looked = e.looked;
+                l->halted = e.stopped;
             } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), net, c.stop());
             else if (!c.stopped()) throw std::runtime_error("no frame");
             l->gpu = memory->how().gpu;
@@ -250,8 +296,8 @@ bool MainWindow::putFollowed(const Follow &l, const core::Id &mask, core::Projec
 
 void MainWindow::followEnded(const Follow &l, bool stopped) {
     using K = core::MessageKind;
-    const neuro::FollowEnd &e = l.end;
-    core::note("follow", {{"ms", l.ms}, {"gpu", l.gpu}, {"found", std::int64_t(e.found.size())}, {"looked", std::int64_t(e.looked)}, {"lost", e.lost >= 0}});
+    const bool form = l.how == CleanTab::Track::Form;
+    core::note("follow", {{"ms", l.ms}, {"gpu", l.gpu}, {"way", int(l.how)}, {"found", std::int64_t(l.found)}, {"looked", l.looked}, {"lost", l.lost >= 0}});
     core::Project p;
     bool gone = false;
     const bool stale = followStale(l, p, gone);
@@ -261,21 +307,22 @@ void MainWindow::followEnded(const Follow &l, bool stopped) {
         return MessageAction{tx("track.again"), [this, mask, back] { setTab(Tab::Clean); m_maskMain = mask; m_timeline->setPicked(m_timeline->unit(mask)); startFollow(back, false); },
                              [this, at, mask, id] { return m_editing && !m_follow && m_workspace->hasProject() && m_workspace->session().id() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
     };
-    if (stale) return void(e.found.empty() ? 0 : m_messages->show(K::Info, tx("track.changed"), {}, {again()}));
-    if (l.broken && e.found.size() < 2) return void(m_messages->show(K::Error, tx("track.failed"), tx("read.no.net.text"), {again()}));
-    if (e.found.size() < 2) { if (!stopped) m_messages->show(K::Info, tx("track.empty"), tx("track.empty.text")); return; }
-    const int n = core::putForms(p, mask, e.found, l.way.from);
-    if (n < 2 || !putFollowed(l, mask, std::move(p), tx("step.track"))) return;
+    if (stale) return void(!l.found ? 0 : m_messages->show(K::Info, tx("track.changed"), {}, {again()}));
+    if (l.broken && l.found < 2) return void(m_messages->show(K::Error, tx("track.failed"), tx("read.no.net.text"), {again()}));
+    const auto nothing = [&] { if (!stopped) m_messages->show(K::Info, tx(form ? "track.empty" : "track.blank"), tx(form ? "track.empty.text" : "track.blank.text")); };
+    if (l.found < 2) return nothing();
+    const int n = form ? core::putForms(p, mask, l.forms, l.way.from) : core::putPath(p, mask, l.path, l.way.from, l.how == CleanTab::Track::Plane);
+    if (n < 1 || !putFollowed(l, mask, std::move(p), tx("step.track"))) return;
     m_maskMain = mask;
     m_timeline->setPicked(m_timeline->unit(mask));
-    if (stopped || e.stopped) return m_hint->flash(tx("track.stopped").arg(n), 6000);
+    if (stopped || l.halted) return m_hint->flash(tx("track.stopped").arg(n), 6000);
     QString said = tx("track.done").arg(n);
-    if (e.missed > 0) said += QStringLiteral(" ") + tx("track.missed").arg(e.missed);
-    if (!formNet) said += QStringLiteral(" ") + tx(l.gpu ? "track.gpu" : "track.cpu");
+    if (l.missed > 0) said += QStringLiteral(" ") + tx("track.missed").arg(l.missed);
+    if (form && !formNet) said += QStringLiteral(" ") + tx(l.gpu ? "track.gpu" : "track.cpu");
     m_hint->flash(said, 6000);
     if (l.broken) m_messages->show(K::Error, tx("track.failed"), tx("read.no.net.text"));
-    if (e.lost < 0) return;
-    const std::int64_t where = core::Grid(m_workspace->project()).time(e.lost);
+    if (l.lost < 0) return;
+    const std::int64_t where = core::Grid(m_workspace->project()).time(l.lost);
     m_player->go(where, false);
     m_messages->show(K::Info, tx("track.lost").arg(mark(where)), tx("track.lost.text"));
 }

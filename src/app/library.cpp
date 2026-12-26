@@ -116,7 +116,8 @@ std::vector<ModelInfo> modelCatalogue() {
         {tam("vision_encoder.onnx", 19826101, "57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1"), tam("mask_decoder.onnx", 17800677, "ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d"),
          tam("memory_attention.onnx", 20914958, "6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c"), tam("memory_encoder.onnx", 6692568, "035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec")});
     add("sam3", "models.clean", "model.mask.best", "SAM 3", {}, 3400000000);
-    add("tapnext", "models.clean", "model.track", "TAPNext++", {});
+    add("tapnext", "models.clean", "model.track", "TAPNext++",
+        {{"tapnext.onnx", 388864514, "d1d0f10ada85788a3a4a32901c976259696a69ad9d2ac6bb6f7df37b7c447d37", {"https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/tapnext.onnx"}}});
     add("bandit-v2", "models.sound", "model.voice", "BandIt v2", {}, 80000000);
     add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
     ModelInfo &f = add("ffmpeg", "models.addons", "model.ffmpeg", "FFmpeg",
