@@ -51,6 +51,7 @@ public:
     int show(const View &v);
     void idle();                               // клипа на экране нет: память отдать, файл оставить открытым
     struct Set { media::Frame frame, before, after; explicit operator bool() const { return bool(frame); } };
+    std::int64_t first(const core::Clip &c, const core::Grid &g, std::int64_t time) const { std::lock_guard l(m_lock); return m_index ? core::firstShown(c, *m_index, g, time) : time; }
     std::int64_t live(const core::Clip &c, std::int64_t time) const { std::lock_guard g(m_lock); return m_index ? core::liveTime(c, *m_index, time) : time; }
     // Exact — только этот кадр; Late — если не успел, последний из показанных раньше; Near — ближайший с любой стороны
     enum Pick { Exact, Late, Near };

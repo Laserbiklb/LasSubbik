@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -231,6 +231,10 @@ add_executable(drawing_tests tests/drawing_tests.cpp)
 target_link_libraries(drawing_tests PRIVATE las_core las_sqlite)
 las_options(drawing_tests)
 add_test(NAME drawing COMMAND drawing_tests)
+add_executable(mask_tests tests/mask_tests.cpp)
+target_link_libraries(mask_tests PRIVATE las_core las_sqlite)
+las_options(mask_tests)
+add_test(NAME mask COMMAND mask_tests)
 
 add_executable(cutout_tests tests/cutout_tests.cpp)
 target_link_libraries(cutout_tests PRIVATE las_core)
@@ -357,7 +361,16 @@ foreach(s line_:vs lined:ps whole:vs tinted:ps stamp:ps)
         DEPENDS src/engine/ink.hlsl VERBATIM)
     list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/ink_${name}.h)
 endforeach()
-add_library(las_engine STATIC src/engine/timelineart.cpp src/engine/ink.cpp src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp src/engine/caption.cpp ${shaders})
+foreach(s whole:vs tinted:ps hazed:ps bared:ps cleaned:ps)
+    string(REPLACE ":" ";" s ${s})
+    list(GET s 0 name)
+    list(GET s 1 kind)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/mask_${name}.h
+        COMMAND ${LAS_FXC} /nologo /O3 /WX /T ${kind}_5_0 /E ${name} /Vn g_${name} /Fh ${CMAKE_BINARY_DIR}/gen/mask_${name}.h ${CMAKE_SOURCE_DIR}/src/engine/mask.hlsl
+        DEPENDS src/engine/mask.hlsl VERBATIM)
+    list(APPEND shaders ${CMAKE_BINARY_DIR}/gen/mask_${name}.h)
+endforeach()
+add_library(las_engine STATIC src/engine/timelineart.cpp src/engine/masks.cpp src/engine/ink.cpp src/engine/engine.cpp src/engine/compose.cpp src/engine/effects.cpp src/engine/caption.cpp ${shaders})
 target_include_directories(las_engine PRIVATE ${CMAKE_BINARY_DIR}/gen)
 target_include_directories(las_engine PUBLIC src/engine)
 target_link_libraries(las_engine PUBLIC las_core las_text d3d11 d2d1 dwrite dxgi dxguid user32 dwmapi)
@@ -438,6 +451,10 @@ target_link_libraries(player_tests PRIVATE las_player)
 target_compile_definitions(player_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe" LAS_FONT="${CMAKE_SOURCE_DIR}/res/fonts/Inter-Regular.ttf")
 las_options(player_tests)
 add_test(NAME player COMMAND player_tests)
+add_executable(veil_tests tests/veil_tests.cpp)
+target_link_libraries(veil_tests PRIVATE las_player)
+las_options(veil_tests)
+add_test(NAME veil COMMAND veil_tests)
 # Рендер: кадры и звук в файл
 add_library(las_render STATIC src/render/film.cpp src/render/outside.cpp src/render/outside.h src/render/original.cpp src/render/original.h src/render/tape.h src/render/soundtrack.cpp src/render/take.cpp)
 target_include_directories(las_render PUBLIC src/render)

@@ -66,7 +66,7 @@ void Still::run(std::stop_token stop) {
         if (version != s.version || time != s.time || over != std::pair(s.captions, s.mark)) {
             if (version != s.version) stage->setProject(s.project);
             stage->show(s.time);
-            stage->setOver({s.captions, s.mark});
+            stage->setOver({s.captions, s.mark, s.captions});
             version = s.version;
             time = s.time;
             over = {s.captions, s.mark};

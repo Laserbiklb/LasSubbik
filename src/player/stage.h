@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "caption.h"
 #include "ink.h"
+#include "masks.h"
 #include "markplace.h"
 #include "compose.h"
 #include "stack.h"
@@ -47,7 +48,7 @@ public:
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
     // Что ложится поверх холста: надписи и водяной знак. У сборщика в стороне сначала — ничего
-    struct Over { bool captions = true, mark = true; bool operator==(const Over &) const = default; };
+    struct Over { bool captions = true, mark = true, below = true; bool operator==(const Over &) const = default; };
     void setOver(Over o) { { std::lock_guard g(m_lock); m_over = o; } ready(); }
     void refresh() { ready(); }                            // нарисовать заново: сменились шрифты
 
@@ -82,7 +83,7 @@ public:
 
     // Рендер: каждый кадр полный и точный, холст — сразу в размере ролика. Один раз, до первого кадра; только у сцены в стороне
     struct Film { core::RenderFrame frame; core::Grid grid{30, 1}; bool clear = false; };      // clear — прозрачный фон
-    void setFilm(Film f, bool captions) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true}; }
+    void setFilm(Film f, bool captions) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true, captions}; }
     // Кадр сетки ролика вместе с надписями и полями. Ложь — что-то ещё читается: ждать ready и звать снова
     bool film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out);
     // Испорченные кадры исходников, попавшие в ролик: файл и номер кадра в нём; вместо каждого показан соседний
@@ -190,16 +191,26 @@ private:
     std::shared_ptr<engine::Composer> m_composer;          // у сцен внутри — тот же
     std::shared_ptr<engine::Captions> m_captions;          // и надписи — общие с внутренними
     std::shared_ptr<engine::Inks> m_inks;                  // и рисунки
+    std::shared_ptr<engine::Masks> m_veils;                // и маски
     std::shared_ptr<media::Pictures> m_pictures;
     std::shared_ptr<Luts> m_luts;
     std::map<core::Id, Open> m_open;
     engine::Composer::Image m_canvas;
     // Надписи ролика ложатся поверх холста прямо на экран, в его точках; внутри составного — на его холст
     void captions(const core::Project &p, std::int64_t time);   // какие видны сейчас
-    void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame);
+    // Какие надписи: их дорожка между from (не входит) и to, счёт сверху вниз. По умолчанию — те, что не ушли под маску
+    void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame, double from, double to);
+    void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) { write(target, frame, -1e300, m_seam); }
     void writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame);
     std::vector<std::shared_ptr<const core::Cue>> m_cues, m_cuesDrawn;
     std::vector<letters::Shown> m_shown;
+    std::vector<double> m_lanes;                           // дорожки этих надписей
+    // Маска, поднятая над надписями: они ложатся на холст под неё. m_seam — дорожка самой верхней из таких масок
+    struct Laid { engine::Masks::Cut cut; std::size_t after = 0; double order = 0; bool operator==(const Laid &) const = default; };
+    std::vector<Laid> m_laidDrawn;
+    std::vector<core::MaskNow> m_masks;                    // маски этого кадра, снизу вверх
+    double m_seam = 1e300;
+    bool m_below = true;                                   // «Без субтитров» — и под масками их нет
     letters::CueTimes m_times;
     core::WaterMark m_mark;                                // водяной знак — поверх всего, внутри составных его нет
     std::uint64_t m_cuesOf = 0;
@@ -210,7 +221,7 @@ private:
     int m_wide = 0, m_tall = 0;                            // кадр проекта
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::string look; core::Motion motion; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; bool operator==(const Drawn &) const = default; };
     std::vector<Drawn> m_drawn;                            // из чего собран холст
-    struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
+    struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; double order = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;
     std::vector<std::shared_ptr<const core::Drawing>> m_drawings;  // рисунки этого кадра, снизу вверх
     std::size_t m_room = 0, m_most = 0;                    // память под кадры у курсора и клипов, идущих назад: сейчас и в обычное время

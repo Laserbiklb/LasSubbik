@@ -7,6 +7,7 @@
 #include "drawing.h"
 #include "files.h"
 #include "join.h"
+#include "mask.h"
 #include "picturelook.h"
 #include <algorithm>
 #include <type_traits>
@@ -37,11 +38,11 @@ const std::string &inkCode(const std::shared_ptr<const Strokes> &s) {
     known.push_back({s, quickHash(k.s)});
     return known.back().second;
 }
-// Надписи, которые видны в этот миг
-void cues(Pack &k, const Project &p, std::int64_t t) {
+// Надписи, которые видны в этот миг: на дорожках ниже этой
+void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
     p.each<Cue>([&](const Cue &q) {
         const auto lane = p.get<Track>(q.track);
-        if (q.start > t || q.end <= t || !lane || !lane->visible) return;
+        if (q.start > t || q.end <= t || !lane || !lane->visible || lane->order <= under) return;
         k(q.text);
         k(q.words.dump());
         const CueStyle s = styleAt(p, q, t);
@@ -57,7 +58,8 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
     const std::int64_t time = g.time(frame);
     const std::vector<Layer> layers = layersAt(p, time);
     const auto drawings = drawingsAt(p, time);
-    if (layers.empty() && drawings.empty()) return {};
+    const auto masks = masksAt(p, time);
+    if (layers.empty() && drawings.empty() && masks.empty()) return {};
     const auto set = p.settings();
     Pack k;
     k(kPictureVersion);
@@ -119,6 +121,27 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > order; }));      // между какими клипами
         k(inkCode(d->strokes));
     }
+    for (const MaskNow &m : masks) {
+        k(std::string("маска"));
+        k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > m.order; }));
+        k(std::count_if(drawings.begin(), drawings.end(), [&](const auto &d) { return p.get<Track>(d->track)->order > m.order; }));
+        k(m.mask->shape.dump());
+        k(int(m.look.way));
+        k(m.look.soft);
+        if (m.look.way == MaskWay::Color) k(m.look.color);
+        else k(m.look.strength);
+        const MaskBox b = maskBox(*m.mask, m.look, time, 1, 1);
+        for (const Spot &s : b.at) { k(s.x); k(s.y); }
+        // На замедленном видео маска стоит, пока стоит кадр: место зависит от всех её ключей
+        if (!m.mask->keys.empty()) for (auto l = layers.rbegin(); l != layers.rend(); ++l) {
+            const auto lane = p.get<Track>(l->clip->track);
+            if (lane->type != int(TrackType::Video) || lane->order <= m.order) continue;
+            if (l->clip->speedNum < l->clip->speedDen) { k(m.mask->json().dump()); k(l->clip->json().dump()); k(time); }
+            break;
+        }
+    }
+    // Надписи под маской лежат уже на кадре, остальные — поверх него
+    if (!masks.empty()) cues(k, p, time, masks.back().order);
     return quickHash(k.s);
 }
 
@@ -150,7 +173,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
         const std::int64_t time = grid.time(n);
         std::string code = pictureCode(p, n, grid, stamp);
         if (code.empty()) {
-            if (!layersAt(p, time).empty() || !drawingsAt(p, time).empty()) return {};
+            if (!layersAt(p, time).empty() || !drawingsAt(p, time).empty() || !masksAt(p, time).empty()) return {};
             code = "пусто";
         }
         k(code);

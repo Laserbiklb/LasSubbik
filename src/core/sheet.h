@@ -30,6 +30,7 @@ public:
     static constexpr int kMost = 8;                // кусков по стороне
     static constexpr double kGap = .04;            // линии не ближе этой доли
     Mesh() : off(16) {}
+    bool operator==(const Mesh &) const = default;
     explicit Mesh(const Json &j);
     std::vector<double> us{0, 1}, vs{0, 1};        // границы кусков в долях рамки
     std::vector<Spot> off;                         // сдвиги точек от ровного места, по строкам

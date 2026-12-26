@@ -20,12 +20,17 @@ namespace {
 // Чем клип и реплика отличаются для ключей
 Value baseOf(const Project &, const Clip &c, const std::string &n) { return clipValue(c, n); }
 Value baseOf(const Project &p, const Cue &c, const std::string &n) { return cueValue(styleOf(p, c), n); }
+Value baseOf(const Project &, const Mask &c, const std::string &n) { return maskValue(lookOf(c), n); }
+void setBase(const Project &, Mask &c, const std::string &n, const Value &v) { MaskLook l = lookOf(c); setMaskValue(l, n, v); setLook(c, l); }
 void setBase(const Project &, Clip &c, const std::string &n, const Value &v) { setClipValue(c, n, v); }
 void setBase(const Project &p, Cue &c, const std::string &n, const Value &v) { CueStyle s = styleOf(p, c); if (cueValue(s, n) == v) return; setCueValue(s, n, v); c.style = toJson(s); }      // то же значение своего вида не заводит
 Blend blendFor(const Clip &, const std::string &n) { return blendOf(n); }
 Blend blendFor(const Cue &, const std::string &n) { return cueBlend(n); }
+Blend blendFor(const Mask &, const std::string &) { return Blend::Number; }
+Limits limitsOf(const Mask &, const std::string &n) { return maskLimits(n); }
 Limits limitsOf(const Clip &c, const std::string &n) { return clipLimits(c, n); }
 Limits limitsOf(const Cue &, const std::string &n) { return cueLimits(n); }
+void fit(const Mask &c, const std::string &n, Value &v) { const Limits l = limitsOf(c, n); for (double &x : v.n) x = std::clamp(x, l.min, l.max); }
 void fit(const Clip &c, const std::string &n, Value &v) { const Limits l = limitsOf(c, n); for (double &x : v.n) x = std::clamp(x, l.min, l.max); }
 void fit(const Cue &c, const std::string &n, Value &v) {
     const Limits l = limitsOf(c, n);
@@ -35,12 +40,18 @@ void fit(const Cue &c, const std::string &n, Value &v) {
 bool can(const Clip &c, const std::string &n) { return canKey(c, n); }
 bool can(const Cue &, const std::string &n) { return canKeyCue(n); }
 std::int64_t lastKey(const Grid &g, const Clip &c) { return std::max(c.start, g.snap(c.start + c.length) - g.time(1)); }
+bool can(const Mask &c, const std::string &n) { return !maskValue(lookOf(c), n).n.empty() && (n == "corners") == bool(lookOf(c).corners); }
+std::vector<std::string> usual(const Clip &) { return {"place", "size", "turn", "opacity"}; }
+std::vector<std::string> usual(const Cue &) { return {"place", "size", "turn", "opacity"}; }
+std::vector<std::string> usual(const Mask &c) { if (lookOf(c).corners) return {"corners"}; return {"place", "size", "turn"}; }
+std::int64_t lastKey(const Grid &, const Mask &c) { return c.end; }
 std::int64_t lastKey(const Grid &, const Cue &c) { return c.end; }         // у реплики кадр конца входит
 
-// Правка того, что за этим номером: клип или реплика. f — ложь: ничего не менять
+// Правка того, что за этим номером: клип, реплика или маска. f — ложь: ничего не менять
 template <class F> bool with(Project &p, const Id &id, const F &f) {
     if (const auto was = p.get<Clip>(id)) { Clip c = *was; if (!f(c)) return false; p.put(std::move(c)); return true; }
     if (const auto was = p.get<Cue>(id)) { Cue c = *was; if (!f(c)) return false; p.put(std::move(c)); return true; }
+    if (const auto was = p.get<Mask>(id)) { Mask c = *was; if (!f(c)) return false; p.put(std::move(c)); return true; }
     return false;
 }
 
@@ -72,14 +83,19 @@ template <class T> std::int64_t place_(const Project &p, const T &c, std::int64_
 
 Value valueNow(const Clip &c, const std::string &name, std::int64_t time) { return now_({}, c, name, time); }
 Value valueNow(const Project &p, const Cue &c, const std::string &name, std::int64_t time) { return now_(p, c, name, time); }
+Value valueNow(const Project &p, const Mask &c, const std::string &name, std::int64_t time) { return now_(p, c, name, time); }
 KeyMark keyMark(const Project &p, const Clip &c, const std::string &name, std::int64_t time) { return mark_(p, c, name, time); }
 KeyMark keyMark(const Project &p, const Cue &c, const std::string &name, std::int64_t time) { return mark_(p, c, name, time); }
+KeyMark keyMark(const Project &p, const Mask &c, const std::string &name, std::int64_t time) { return mark_(p, c, name, time); }
 bool keyedHere(const Project &p, const Clip &c, std::int64_t time) { return here_(p, c, time); }
 bool keyedHere(const Project &p, const Cue &c, std::int64_t time) { return here_(p, c, time); }
+bool keyedHere(const Project &p, const Mask &c, std::int64_t time) { return here_(p, c, time); }
 std::vector<std::int64_t> keyFrames(const Project &p, const Clip &c) { return frames_(p, c); }
 std::vector<std::int64_t> keyFrames(const Project &p, const Cue &c) { return frames_(p, c); }
+std::vector<std::int64_t> keyFrames(const Project &p, const Mask &c) { return frames_(p, c); }
 std::int64_t keyPlace(const Project &p, const Clip &c, std::int64_t at) { return place_(p, c, at); }
 std::int64_t keyPlace(const Project &p, const Cue &c, std::int64_t at) { return place_(p, c, at); }
+std::int64_t keyPlace(const Project &p, const Mask &c, std::int64_t at) { return place_(p, c, at); }
 
 bool toggleKey(Project &p, const Id &id, const std::string &name, std::int64_t time) {
     return with(p, id, [&](auto &c) {
@@ -96,7 +112,7 @@ bool keyHere(Project &p, const Id &id, std::int64_t time) {
     return with(p, id, [&](auto &c) {
         const Edit e = editAt(p, c, time);
         std::vector<std::string> names = c.keys.names();
-        if (names.empty()) names = {"place", "size", "turn", "opacity"};
+        if (names.empty()) names = usual(c);
         bool any = false;
         for (const std::string &n : names) any = putKey(c.keys, n, blendFor(c, n), baseOf(p, c, n), e) || any;
         return any;
@@ -137,6 +153,12 @@ std::vector<KeyedSetting> keyedSettings(const Cue &c) {
     }();
     std::vector<KeyedSetting> r;
     if (!c.keys.empty()) for (const std::string &n : order) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())});
+    return r;
+}
+
+std::vector<KeyedSetting> keyedSettings(const Mask &c) {
+    std::vector<KeyedSetting> r;
+    for (const char *n : {"place", "size", "turn", "corners"}) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())});
     return r;
 }
 
@@ -197,6 +219,7 @@ CurveStrip strip_(const Keys &all, const Limits &limits, const std::string &name
 }  // namespace
 CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, clipLimits(c, name), name, range); }
 CurveStrip curveStrip(const Cue &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, cueLimits(name), name, range); }
+CurveStrip curveStrip(const Mask &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, maskLimits(name), name, range); }
 
 namespace {
 EaseNow ease_(const Project &p, const Keys &keys, std::int64_t at, const std::string &name) {
@@ -218,6 +241,7 @@ EaseNow ease_(const Project &p, const Keys &keys, std::int64_t at, const std::st
 }  // namespace
 EaseNow easeAt(const Project &p, const Clip &c, std::int64_t at, const std::string &name) { return ease_(p, c.keys, at, name); }
 EaseNow easeAt(const Project &p, const Cue &c, std::int64_t at, const std::string &name) { return ease_(p, c.keys, at, name); }
+EaseNow easeAt(const Project &p, const Mask &c, std::int64_t at, const std::string &name) { return ease_(p, c.keys, at, name); }
 
 void setEase(Project &p, const Id &id, std::int64_t at, Ease e, const Curve &curve, bool every, const std::string &name) {
     with(p, id, [&](auto &c) {

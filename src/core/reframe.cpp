@@ -3,6 +3,7 @@
 #include "cuekeys.h"
 #include "decor.h"
 #include "drawing.h"
+#include "mask.h"
 #include <algorithm>
 #include <cmath>
 
@@ -77,6 +78,9 @@ Project withFrame(Project p, int width, int height, const FrameTools &tools) {
         n.strokes = std::make_shared<const Strokes>(reframed(*d.strokes, Canvas(was.width, was.height), Canvas(width, height)));
         p.put(std::move(n));
     });
+
+    // ---- маски: вместе с видео, от середины
+    p.each<Mask>([&](const Mask &m) { p.put(reframed(m, Canvas(was.width, was.height), Canvas(width, height))); });
 
     ProjectSettings s = *p.settings();
     s.width = width;
