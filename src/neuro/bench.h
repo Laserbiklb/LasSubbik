@@ -1,0 +1,145 @@
+#pragma once
+// Счёт нейросетей со стороны программы. Помощник один на все модели: упал или кончилась память — пострадает только он.
+//   bench.work(stop, [&](neuro::Room &r) { auto m = r.load(файл); auto y = m->run({{"x", x}}, {"y"}); });
+#include "link.h"
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stop_token>
+#include <thread>
+
+namespace neuro {
+
+struct Tensor {
+    Type type = Type::Float;
+    std::vector<std::int64_t> dims;
+    std::vector<char> data;
+    Tensor() = default;
+    template <class T> Tensor(Type t, std::vector<std::int64_t> d, const T *from) : type(t), dims(std::move(d)) {
+        const std::size_t n = std::size_t(bytesOf(type, dims));
+        data.resize(n);
+        if (n) std::memcpy(data.data(), from, n);
+    }
+    Tensor(std::vector<std::int64_t> d, const std::vector<float> &v) : Tensor(Type::Float, check(std::move(d), v.size()), v.data()) {}
+    Tensor(std::vector<std::int64_t> d, const std::vector<std::int64_t> &v) : Tensor(Type::Int64, check(std::move(d), v.size()), v.data()) {}
+    template <class T> const T *as() const { return reinterpret_cast<const T *>(data.data()); }
+    std::size_t count() const { return data.size() / sizeOf(type); }
+
+private:
+    static std::vector<std::int64_t> check(std::vector<std::int64_t> d, std::size_t n) {
+        if (bytesOf(Type::Byte, d) != n) throw std::runtime_error("размер таблицы не совпал с числом чисел");
+        return d;
+    }
+};
+std::uint16_t toHalf(float x);
+float fromHalf(std::uint16_t x);
+
+struct Card {
+    std::string name;
+    std::uint32_t vendor = 0;                      // 0x10DE — NVIDIA, 0x8086 — Intel, 0x1002 — AMD
+    std::uint64_t own = 0;                         // собственная память, байт
+    int index = 0;
+};
+enum class Level { None, Weak, Middle, Strong };   // None — видеокарты нет, считает процессор
+Level levelOf(const Card &c);
+const Card *bestCard(const std::vector<Card> &all);        // с наибольшей собственной памятью
+
+struct Stopped {};                                 // остановил человек
+struct Trouble : std::runtime_error {              // не вышло; what() — для отчёта
+    enum Kind { Failed, Memory, Lost, Crashed, NoHelper } kind;
+    Trouble(Kind k, const std::string &text) : std::runtime_error(text), kind(k) {}
+};
+
+class Room;
+class Link;
+// Таблица, оставленная там, где считалась. Живёт, пока жив помощник, и освобождается сама
+class Kept {
+public:
+    Kept(std::shared_ptr<Link> l, std::uint64_t id, Type t, std::vector<std::int64_t> d);
+    ~Kept();
+    Kept(const Kept &) = delete;
+    Kept &operator=(const Kept &) = delete;
+    std::uint64_t id() const { return m_id; }
+    const Type type;
+    const std::vector<std::int64_t> dims;
+
+private:
+    std::shared_ptr<Link> m_link;
+    std::uint64_t m_id;
+};
+using KeptPtr = std::shared_ptr<const Kept>;
+
+struct Input {
+    std::string name;
+    const Tensor *value = nullptr;                 // либо это, либо отложенное
+    KeptPtr kept;
+    Input(std::string n, const Tensor &v) : name(std::move(n)), value(&v) {}
+    Input(std::string n, Tensor &&) = delete;
+    Input(std::string n, KeptPtr k) : name(std::move(n)), kept(std::move(k)) {}
+};
+struct Want { std::string name; bool keep = false; };
+struct Got { Tensor value; KeptPtr kept; };
+
+class Model {
+public:
+    struct Slot { std::string name; Type type; std::vector<std::int64_t> dims; };      // −1 — сторона любая
+    Model(std::shared_ptr<Link> l, std::uint32_t id) : m_link(std::move(l)), m_id(id) {}
+    std::vector<Slot> ins, outs;
+    std::vector<Got> run(const std::vector<Input> &in, const std::vector<Want> &out);
+
+private:
+    friend class Room;
+    std::shared_ptr<Link> m_link;
+    std::uint32_t m_id;
+};
+
+// Один помощник и всё, что в нём загружено. Дают только на время работы
+class Room {
+public:
+    Room(std::filesystem::path helper, std::stop_token stop);
+    ~Room();
+    const std::vector<Card> &cards() const { return m_cards; }
+    int card() const { return m_card; }            // на чём считать сейчас; −1 — процессор
+    // Загруженная раньше берётся готовой. cpu — считать процессором, даже если есть видеокарта
+    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false);
+    void unload(const std::filesystem::path &file);
+    void check() const;                            // остановили — бросает Stopped
+
+private:
+    friend class Bench;
+    std::shared_ptr<Link> m_link;
+    std::vector<Card> m_cards;
+    int m_card = -1;
+    std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Model>> m_models;
+};
+
+class Bench {
+public:
+    explicit Bench(std::chrono::milliseconds idle = std::chrono::minutes(5));
+    ~Bench();
+    static void setHelper(std::filesystem::path exe);      // автотест подставляет своего; пусто — рядом с программой
+    void setCpuOnly(bool on);                      // «Видеокарта: не использовать»
+    struct Done { bool gpu = false, fellBack = false; std::string why; };      // fellBack — видеокарта не справилась
+    // Работы идут по одной. Видеокарта не справилась — job зовётся ещё раз, уже на процессоре: сделанное пусть помнит сама.
+    // Бросает Stopped и Trouble.
+    Done work(std::stop_token stop, const std::function<void(Room &)> &job);
+    void release();                                // память нужна просмотру: выгрузить, если сейчас не считает
+    bool loaded() const;
+    std::vector<Card> cards(std::stop_token stop = {});
+
+private:
+    void open(std::stop_token stop, bool gpu);
+    const std::chrono::milliseconds m_idle;
+    mutable std::mutex m_lock;                     // над m_room, m_busy, m_used
+    std::condition_variable_any m_wake;
+    std::unique_ptr<Room> m_room;
+    bool m_busy = false, m_cpuOnly = false;
+    std::chrono::steady_clock::time_point m_used;
+    std::jthread m_watch;
+};
+
+}  // namespace neuro

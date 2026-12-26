@@ -1,0 +1,278 @@
+#include "bench.h"
+#include "helper.h"
+#include "log.h"
+#include <algorithm>
+#include <bit>
+#include <atomic>
+
+namespace neuro {
+namespace fs = std::filesystem;
+namespace {
+constexpr std::uint64_t kPatience = 900;           // столько после остановки ждём помощника добром, мс
+
+std::mutex g_lock;
+fs::path g_helper;
+fs::path helperPath() {
+    std::lock_guard g(g_lock);
+    if (!g_helper.empty()) return g_helper;
+    wchar_t s[32768];
+    GetModuleFileNameW(nullptr, s, DWORD(std::size(s)));
+    return fs::path(s).parent_path() / L"LasSubbik2Neuro.exe";
+}
+std::string utf8(const fs::path &p) { const auto s = p.u8string(); return {s.begin(), s.end()}; }
+}  // namespace
+
+std::uint16_t toHalf(float x) {
+    const std::uint32_t b = std::bit_cast<std::uint32_t>(x), sign = b >> 16 & 0x8000;
+    const std::uint32_t mag = b & 0x7fffffff;
+    if (mag > 0x7f800000) return std::uint16_t(sign | 0x7e00);
+    if (mag >= 0x477ff000) return std::uint16_t(sign | 0x7c00);         // больше 65504 после округления
+    if (mag < 0x33000001) return std::uint16_t(sign);
+    if (mag < 0x38800000) {                                            // очень малое: без старшей единицы
+        const std::uint32_t shift = 126 - (mag >> 23), m = (mag & 0x7fffff) | 0x800000;
+        const std::uint32_t r = m >> shift, rest = m & ((1u << shift) - 1), half = 1u << (shift - 1);
+        return std::uint16_t(sign | (r + (rest > half || (rest == half && r & 1))));
+    }
+    const std::uint32_t r = (mag - 0x38000000) >> 13, rest = mag & 0x1fff;
+    return std::uint16_t(sign | (r + (rest > 0x1000 || (rest == 0x1000 && r & 1))));
+}
+float fromHalf(std::uint16_t x) {
+    const std::uint32_t sign = std::uint32_t(x & 0x8000) << 16, e = x >> 10 & 31, m = x & 0x3ff;
+    if (e == 31) return std::bit_cast<float>(sign | 0x7f800000 | m << 13);
+    if (e) return std::bit_cast<float>(sign | (e + 112) << 23 | m << 13);
+    const float v = float(m) / 16777216.f;
+    return sign ? -v : v;
+}
+
+Level levelOf(const Card &c) {
+    const std::uint64_t mb = c.own >> 20;
+    return mb < 3600 ? Level::Weak : mb < 7600 ? Level::Middle : Level::Strong;
+}
+const Card *bestCard(const std::vector<Card> &all) {
+    const auto i = std::max_element(all.begin(), all.end(), [](const Card &a, const Card &b) { return a.own < b.own; });
+    return i == all.end() ? nullptr : &*i;
+}
+
+// Разговор с одним помощником
+class Link {
+public:
+    Link(const fs::path &exe) {
+        sound::Handle hisIn, hisOut;
+        m_stop = sound::Handle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (!m_stop.h || !CreatePipe(&hisIn.h, &m_to.h, nullptr, 1 << 20) || !CreatePipe(&m_from.h, &hisOut.h, nullptr, 1 << 20)) throw Trouble(Trouble::NoHelper, "нет труб");
+        m_process = sound::launch(exe.wstring(), L"--net " + sound::hex(hisIn.h) + L" " + sound::hex(hisOut.h) + L" " + sound::hex(m_stop.h), {hisIn.h, hisOut.h, m_stop.h}, nullptr, BELOW_NORMAL_PRIORITY_CLASS);
+        if (!m_process.h) throw Trouble(Trouble::NoHelper, "помощник не запустился");
+    }
+    ~Link() { kill(); }
+    void kill() { m_dead = true; if (m_process.h) TerminateProcess(m_process.h, 0); }
+    bool dead() const { return m_dead; }
+    void setStop(std::stop_token s) { std::lock_guard g(m_talk); m_token = std::move(s); }
+    const std::stop_token &token() const { return m_token; }
+    void drop(std::uint64_t id) { std::lock_guard g(m_spare); m_drop.push_back(id); }
+
+    std::vector<char> ask(Order order, const Writer &body) {
+        std::lock_guard g(m_talk);
+        if (m_token.stop_requested()) throw Stopped{};
+        std::vector<std::uint64_t> drop;
+        { std::lock_guard d(m_spare); drop.swap(m_drop); }
+        if (!drop.empty()) {
+            Writer w;
+            w.num(std::uint32_t(drop.size()));
+            w.raw(drop.data(), drop.size() * 8);
+            exchange(Order::Drop, w);
+        }
+        return exchange(order, body);
+    }
+
+private:
+    [[noreturn]] void crashed() {
+        kill();
+        if (m_token.stop_requested()) throw Stopped{};
+        throw Trouble(Trouble::Crashed, "помощник закрылся посреди работы");
+    }
+    std::vector<char> exchange(Order order, const Writer &body) {
+        if (m_dead) throw Trouble(Trouble::Crashed, "помощник уже закрыт");
+        ResetEvent(m_stop.h);
+        const struct { Order order; std::uint32_t none; std::uint64_t size; } head{order, 0, body.data.size()};
+        send(&head, sizeof head);
+        send(body.data.data(), body.data.size());
+        struct { Answer a; std::uint32_t none; std::uint64_t size; } back;
+        take(&back, sizeof back);
+        if (back.size > (8ull << 30)) crashed();
+        std::vector<char> r(std::size_t(back.size));
+        take(r.data(), r.size());
+        if (back.a == Answer::Ok) return r;
+        if (back.a == Answer::Stopped || m_token.stop_requested()) throw Stopped{};
+        throw Trouble(back.a == Answer::Memory ? Trouble::Memory : back.a == Answer::Lost ? Trouble::Lost : Trouble::Failed, std::string(r.begin(), r.end()));
+    }
+    void send(const void *data, std::size_t size) {
+        for (const char *p = static_cast<const char *>(data); size;) {
+            DWORD n = 0;
+            if (!WriteFile(m_to.h, p, DWORD(std::min<std::size_t>(size, 1 << 20)), &n, nullptr) || !n) crashed();
+            p += n;
+            size -= n;
+        }
+    }
+    void take(void *data, std::size_t size) {
+        std::uint64_t until = 0;
+        int spins = 0;
+        for (char *p = static_cast<char *>(data); size;) {
+            DWORD there = 0, n = 0;
+            if (!PeekNamedPipe(m_from.h, nullptr, 0, nullptr, &there, nullptr)) crashed();
+            if (!there) {
+                if (m_token.stop_requested()) {
+                    if (!until) { until = GetTickCount64() + kPatience; SetEvent(m_stop.h); }
+                    else if (GetTickCount64() > until) crashed();
+                }
+                // Слова считаются по одному, по десятку миллисекунд: первое время ждём без сна
+                if (++spins < 200) SwitchToThread(); else Sleep(1);
+                continue;
+            }
+            spins = 0;
+            if (!ReadFile(m_from.h, p, DWORD(std::min<std::size_t>(size, there)), &n, nullptr) || !n) crashed();
+            p += n;
+            size -= n;
+        }
+    }
+
+    sound::Handle m_to, m_from, m_stop, m_process;
+    std::mutex m_talk, m_spare;
+    std::stop_token m_token;
+    std::vector<std::uint64_t> m_drop;
+    std::atomic<bool> m_dead = false;
+};
+
+Kept::Kept(std::shared_ptr<Link> l, std::uint64_t id, Type t, std::vector<std::int64_t> d) : type(t), dims(std::move(d)), m_link(std::move(l)), m_id(id) {}
+Kept::~Kept() { m_link->drop(m_id); }
+
+std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want> &out) {
+    Writer w;
+    std::size_t size = 256;
+    for (const Input &i : in) size += 64 + (i.value ? i.value->data.size() : 0);
+    w.data.reserve(size);
+    w.num(m_id);
+    w.num(std::uint32_t(in.size()));
+    for (const Input &i : in) {
+        w.text(i.name);
+        w.num(i.kept ? i.kept->id() : std::uint64_t(0));
+        if (i.kept) continue;
+        w.num(i.value->type);
+        w.dims(i.value->dims);
+        w.raw(i.value->data.data(), i.value->data.size());
+    }
+    w.num(std::uint32_t(out.size()));
+    for (const Want &o : out) { w.text(o.name); w.num(std::uint8_t(o.keep)); }
+    const auto back = m_link->ask(Order::Run, w);
+    Reader r(back.data(), back.size());
+    std::vector<Got> got;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        Got g;
+        const auto id = r.num<std::uint64_t>();
+        const Type t = r.num<Type>();
+        auto dims = r.dims();
+        if (id) g.kept = std::make_shared<const Kept>(m_link, id, t, std::move(dims));
+        else { const char *p = r.raw(bytesOf(t, dims)); g.value = Tensor(t, std::move(dims), p); }
+        got.push_back(std::move(g));
+    }
+    return got;
+}
+
+Room::Room(fs::path helper, std::stop_token stop) : m_link(std::make_shared<Link>(helper)) {
+    m_link->setStop(std::move(stop));
+    const auto back = m_link->ask(Order::Cards, {});
+    Reader r(back.data(), back.size());
+    for (auto n = r.num<std::uint32_t>(); n; --n) {
+        Card c;
+        c.name = r.text();
+        c.vendor = r.num<std::uint32_t>();
+        c.own = r.num<std::uint64_t>();
+        c.index = r.num<std::int32_t>();
+        m_cards.push_back(std::move(c));
+    }
+}
+Room::~Room() { m_link->kill(); }
+void Room::check() const { if (m_link->token().stop_requested()) throw Stopped{}; }
+
+std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu) {
+    const int card = cpu ? -1 : m_card;
+    auto &m = m_models[{file, card}];
+    if (m) return m;
+    Writer w;
+    w.text(utf8(file));
+    w.num(std::int32_t(card));
+    // Половина потоков остаётся просмотру
+    w.num(std::int32_t(std::max(1u, std::thread::hardware_concurrency() / 2)));
+    const auto back = m_link->ask(Order::Load, w);
+    Reader r(back.data(), back.size());
+    auto x = std::make_shared<Model>(m_link, r.num<std::uint32_t>());
+    for (auto *to : {&x->ins, &x->outs})
+        for (auto n = r.num<std::uint32_t>(); n; --n) { Model::Slot s; s.name = r.text(); s.type = r.num<Type>(); s.dims = r.dims(); to->push_back(std::move(s)); }
+    return m = x;
+}
+void Room::unload(const fs::path &file) {
+    for (auto i = m_models.begin(); i != m_models.end();) {
+        if (i->first.first != file) { ++i; continue; }
+        if (i->second) { Writer w; w.num(i->second->m_id); m_link->ask(Order::Unload, w); }
+        i = m_models.erase(i);
+    }
+}
+
+void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }
+Bench::Bench(std::chrono::milliseconds idle) : m_idle(idle), m_watch([this](std::stop_token stop) {
+    std::unique_lock l(m_lock);
+    while (!stop.stop_requested()) {
+        const bool lies = m_room && !m_busy;
+        if (lies && std::chrono::steady_clock::now() >= m_used + m_idle) { m_room.reset(); continue; }
+        if (lies) m_wake.wait_until(l, stop, m_used + m_idle, [&] { return m_busy || !m_room; });
+        else m_wake.wait(l, stop, [&] { return m_room && !m_busy; });
+    }
+}) {}
+Bench::~Bench() { m_watch.request_stop(); m_wake.notify_all(); }
+void Bench::setCpuOnly(bool on) { std::lock_guard g(m_lock); m_cpuOnly = on; }
+bool Bench::loaded() const { std::lock_guard g(m_lock); return m_room != nullptr; }
+void Bench::release() { { std::lock_guard g(m_lock); if (!m_busy) m_room.reset(); } m_wake.notify_all(); }
+
+void Bench::open(std::stop_token stop, bool gpu) {
+    std::unique_ptr<Room> room;
+    bool cpuOnly;
+    { std::lock_guard g(m_lock); if (m_room && m_room->m_link->dead()) m_room.reset(); cpuOnly = m_cpuOnly; }
+    if (!m_room) { room = std::make_unique<Room>(helperPath(), stop); std::lock_guard g(m_lock); m_room = std::move(room); }
+    m_room->m_link->setStop(std::move(stop));
+    const Card *c = bestCard(m_room->m_cards);
+    m_room->m_card = gpu && !cpuOnly && c ? c->index : -1;
+}
+
+Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job) {
+    {
+        std::unique_lock l(m_lock);
+        if (!m_wake.wait(l, stop, [&] { return !m_busy; })) throw Stopped{};
+        m_busy = true;
+    }
+    struct Free { Bench &b; ~Free() { { std::lock_guard g(b.m_lock); b.m_busy = false; b.m_used = std::chrono::steady_clock::now(); } b.m_wake.notify_all(); } } free{*this};
+    Done done;
+    for (bool gpu = true;; gpu = false) {
+        try {
+            open(stop, gpu);
+            done.gpu = m_room->card() >= 0;
+            job(*m_room);
+            return done;
+        } catch (const Stopped &) {
+            throw;
+        } catch (const Trouble &t) {
+            // После сбоя видеокарты внутри помощника ничему верить нельзя: начинаем с нового
+            { std::lock_guard g(m_lock); m_room.reset(); }
+            if (stop.stop_requested()) throw Stopped{};
+            if (!done.gpu || t.kind == Trouble::NoHelper) throw;
+            core::warn("neuro.fallback", {{"kind", int(t.kind)}});
+            done = {false, true, t.what()};
+        }
+    }
+}
+
+std::vector<Card> Bench::cards(std::stop_token stop) {
+    std::vector<Card> r;
+    work(stop, [&](Room &room) { r = room.cards(); });
+    return r;
+}
+
+}  // namespace neuro

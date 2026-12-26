@@ -1,6 +1,7 @@
-// Помощник для нейросетей. Пока умеет одно: искать речь (Silero VAD).
+// Помощник для нейросетей: ищет речь (Silero VAD) и считает любые модели (net.cpp).
 // Отдельный процесс: упадёт — программа и проект целы. Экрана, сети и файлов, кроме модели, не касается.
 //   LasSubbik2Neuro.exe --speech откуда куда
+//   LasSubbik2Neuro.exe --net откуда куда стоп
 // Вопрос: int32 n и n·512 отсчётов 16 кГц моно подряд; ответ — n чисел, вероятность речи в каждом куске.
 // С каждым вопросом поиск начинается с чистого листа.
 #include <windows.h>
@@ -11,6 +12,8 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+int serveNet(HANDLE in, HANDLE out, HANDLE stop);
 
 namespace {
 constexpr int kPart = 512, kBefore = 64;               // кусок 32 мс и хвост прошлого
@@ -71,6 +74,7 @@ int speech(HANDLE in, HANDLE out) {
 int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    if (__argc == 5 && !std::wcscmp(__wargv[1], L"--net")) try { return serveNet(handleOf(__wargv[2]), handleOf(__wargv[3]), handleOf(__wargv[4])); } catch (...) { return 2; }
     if (__argc != 4 || std::wcscmp(__wargv[1], L"--speech")) return 1;
     try { return speech(handleOf(__wargv[2]), handleOf(__wargv[3])); } catch (...) { return 2; }
 }

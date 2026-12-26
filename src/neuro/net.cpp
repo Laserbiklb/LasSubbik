@@ -1,0 +1,205 @@
+// Помощник нейросетей: загрузить модель, посчитать, промежуточное оставить на видеокарте. Что это за модели, он не знает.
+#include "link.h"
+#include <windows.h>
+#include <dxgi1_4.h>
+#include <onnxruntime_cxx_api.h>
+#include <dml_provider_factory.h>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <thread>
+
+using namespace neuro;
+namespace {
+
+bool pour(HANDLE h, void *data, std::size_t size, bool write) {
+    for (char *p = static_cast<char *>(data); size;) {
+        DWORD n = 0;
+        const DWORD want = DWORD(size > (1u << 20) ? 1u << 20 : size);
+        if (!(write ? WriteFile(h, p, want, &n, nullptr) : ReadFile(h, p, want, &n, nullptr)) || !n) return false;
+        p += n;
+        size -= n;
+    }
+    return true;
+}
+
+struct Card { std::string name; std::uint32_t vendor = 0; std::uint64_t own = 0; int index = 0; };
+std::vector<Card> cards() {
+    std::vector<Card> r;
+    IDXGIFactory1 *f = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) return r;
+    IDXGIAdapter1 *a = nullptr;
+    for (UINT i = 0; f->EnumAdapters1(i, &a) == S_OK; ++i) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            char name[512] = {};
+            WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name - 1, nullptr, nullptr);
+            r.push_back({name, d.VendorId, d.DedicatedVideoMemory, int(i)});
+        }
+        a->Release();
+    }
+    f->Release();
+    return r;
+}
+
+ONNXTensorElementDataType kindOf(Type t) { return ONNXTensorElementDataType(std::uint32_t(t)); }
+
+struct Model {
+    Ort::Session session{nullptr};
+    std::vector<std::string> ins, outs;
+    int card = -1;                                 // −1 — процессор
+};
+
+class Net {
+public:
+    explicit Net(HANDLE stop) : m_env(ORT_LOGGING_LEVEL_FATAL, "neuro"), m_cpu(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)), m_stop(stop) { m_env.DisableTelemetryEvents(); }
+
+    void answer(Order order, Reader &in, Writer &out) {
+        switch (order) {
+        case Order::Cards: {
+            const auto all = cards();
+            out.num(std::uint32_t(all.size()));
+            for (const Card &c : all) { out.text(c.name); out.num(c.vendor); out.num(c.own); out.num(std::int32_t(c.index)); }
+            return;
+        }
+        case Order::Load: return load(in, out);
+        case Order::Run: return run(in, out);
+        case Order::Drop: for (auto n = in.num<std::uint32_t>(); n; --n) m_kept.erase(in.num<std::uint64_t>()); return;
+        case Order::Unload: m_models.erase(in.num<std::uint32_t>()); return;
+        }
+        throw std::runtime_error("незнакомая команда");
+    }
+
+private:
+    void load(Reader &in, Writer &out) {
+        const std::string path = in.text();
+        const int card = in.num<std::int32_t>(), threads = in.num<std::int32_t>();
+        Ort::SessionOptions o;
+        o.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        if (card >= 0) {
+            o.DisableMemPattern();
+            o.SetExecutionMode(ORT_SEQUENTIAL);
+            const OrtDmlApi *dml = nullptr;
+            Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void **>(&dml)));
+            Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(o, card));
+        } else if (threads > 0) o.SetIntraOpNumThreads(threads);
+        Model m;
+        m.card = card;
+        m.session = Ort::Session(m_env, std::filesystem::path(std::u8string(path.begin(), path.end())).c_str(), o);
+        Ort::AllocatorWithDefaultOptions a;
+        const auto tell = [&](std::size_t n, bool input) {
+            out.num(std::uint32_t(n));
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::string name = (input ? m.session.GetInputNameAllocated(i, a) : m.session.GetOutputNameAllocated(i, a)).get();
+                const auto info = input ? m.session.GetInputTypeInfo(i) : m.session.GetOutputTypeInfo(i);
+                const auto t = info.GetTensorTypeAndShapeInfo();
+                out.text(name);
+                out.num(std::uint32_t(t.GetElementType()));
+                out.dims(t.GetShape());
+                (input ? m.ins : m.outs).push_back(name);
+            }
+        };
+        const std::uint32_t id = ++m_model;
+        out.num(id);
+        tell(m.session.GetInputCount(), true);
+        tell(m.session.GetOutputCount(), false);
+        m_models.emplace(id, std::move(m));
+    }
+
+    void run(Reader &in, Writer &out) {
+        const auto it = m_models.find(in.num<std::uint32_t>());
+        if (it == m_models.end()) throw std::runtime_error("нет такой модели");
+        Model &m = it->second;
+        Ort::IoBinding io(m.session);
+        std::vector<Ort::Value> held;              // живут, пока идёт счёт
+        for (auto n = in.num<std::uint32_t>(); n; --n) {
+            const std::string name = in.text();
+            if (const auto id = in.num<std::uint64_t>()) {
+                const auto k = m_kept.find(id);
+                if (k == m_kept.end()) throw std::runtime_error("нет отложенного: " + name);
+                io.BindInput(name.c_str(), k->second);
+                continue;
+            }
+            const Type t = in.num<Type>();
+            const auto dims = in.dims();
+            const std::uint64_t bytes = bytesOf(t, dims);
+            const char *data = in.raw(bytes);
+            // Своя память с нужным выравниванием: из сообщения числа могут начинаться с любого байта
+            Ort::AllocatorWithDefaultOptions a;
+            held.push_back(Ort::Value::CreateTensor(a, dims.data(), dims.size(), kindOf(t)));
+            if (bytes) std::memcpy(held.back().GetTensorMutableRawData(), data, std::size_t(bytes));
+            io.BindInput(name.c_str(), held.back());
+        }
+        const Ort::MemoryInfo here = m.card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, m.card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<bool> keep;
+        for (auto n = in.num<std::uint32_t>(); n; --n) {
+            const std::string name = in.text();
+            keep.push_back(in.num<std::uint8_t>() != 0);
+            io.BindOutput(name.c_str(), keep.back() ? here : m_cpu);
+        }
+
+        Ort::RunOptions o;
+        // Сторож остановки: будится сразу, как счёт кончился, — иначе каждый вопрос стоил бы лишние миллисекунды
+        ResetEvent(m_over);
+        std::jthread guard([&] { const HANDLE both[] = {m_over, m_stop}; if (WaitForMultipleObjects(2, both, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) o.SetTerminate(); });
+        struct Off { HANDLE h; ~Off() { SetEvent(h); } } off{m_over};
+        m.session.Run(o, io);
+        auto r = io.GetOutputValues();
+        SetEvent(m_over);
+        for (std::size_t i = 0; i < r.size(); ++i) {
+            const auto t = r[i].GetTensorTypeAndShapeInfo();
+            const Type type = Type(std::uint32_t(t.GetElementType()));
+            const auto dims = t.GetShape();
+            const std::uint64_t bytes = bytesOf(type, dims);
+            const std::uint64_t id = keep[i] ? ++m_next : 0;
+            out.num(id);
+            out.num(type);
+            out.dims(dims);
+            if (id) m_kept.emplace(id, std::move(r[i]));
+            else out.raw(r[i].GetTensorRawData(), std::size_t(bytes));
+        }
+    }
+
+    Ort::Env m_env;
+    Ort::MemoryInfo m_cpu;
+    HANDLE m_stop, m_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::map<std::uint32_t, Model> m_models;
+    std::map<std::uint64_t, Ort::Value> m_kept;    // отложенное освобождается раньше моделей
+    std::uint32_t m_model = 0;
+    std::uint64_t m_next = 0;
+};
+
+Answer whatWrong(const std::string &text) {
+    const auto has = [&](const char *s) { return text.find(s) != std::string::npos; };
+    if (has("887A0005") || has("887A0006") || has("887A0007") || has("887A0020")) return Answer::Lost;
+    if (has("8007000E") || has("bad allocation") || has("Failed to allocate") || has("Not enough memory") || has("BFCArena")) return Answer::Memory;
+    return Answer::Failed;
+}
+}  // namespace
+
+int serveNet(HANDLE in, HANDLE out, HANDLE stop) {
+    std::optional<Net> net;
+    std::vector<char> body;
+    for (;;) {
+        struct { Order order; std::uint32_t none; std::uint64_t size; } head;
+        if (!pour(in, &head, sizeof head, false)) return 0;
+        if (head.size > (8ull << 30)) return 3;
+        body.resize(std::size_t(head.size));
+        if (!pour(in, body.data(), body.size(), false)) return 0;
+        Writer r;
+        Answer a = Answer::Ok;
+        try {
+            if (!net) net.emplace(stop);
+            Reader read(body.data(), body.size());
+            net->answer(head.order, read, r);
+        } catch (const std::exception &e) {
+            const std::string text = e.what();
+            r.data.assign(text.begin(), text.end());
+            a = WaitForSingleObject(stop, 0) == WAIT_OBJECT_0 ? Answer::Stopped : whatWrong(text);
+        }
+        struct { Answer a; std::uint32_t none; std::uint64_t size; } back{a, 0, r.data.size()};
+        if (!pour(out, &back, sizeof back, true) || !pour(out, r.data.data(), r.data.size(), true)) return 0;
+    }
+}

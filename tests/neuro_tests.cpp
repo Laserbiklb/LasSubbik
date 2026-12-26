@@ -1,0 +1,252 @@
+// Счёт нейросетей: очередь, выгрузка, остановка, сбои видеокарты — на подставном помощнике; сам счёт — на настоящем.
+// Без ключа видеокарта не трогается; --card — считать и на ней.
+#include "bench.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <random>
+
+static int failed = 0, total = 0;
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
+namespace fs = std::filesystem;
+using namespace neuro;
+using namespace std::chrono_literals;
+static double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static fs::path dir;
+
+// ---------------------------------------------------------------- подставной помощник: этот же файл
+
+static bool pour(HANDLE h, void *data, std::size_t size, bool write) {
+    for (char *p = static_cast<char *>(data); size;) {
+        DWORD n = 0;
+        if (!(write ? WriteFile(h, p, DWORD(size), &n, nullptr) : ReadFile(h, p, DWORD(size), &n, nullptr)) || !n) return false;
+        p += n;
+        size -= n;
+    }
+    return true;
+}
+// Имя модели говорит, что с ней случится на видеокарте; на процессоре всё хорошо
+static int fake(HANDLE in, HANDLE out, HANDLE stop) {
+    bool gpu = false;
+    std::string name;
+    for (;;) {
+        struct { Order order; std::uint32_t none; std::uint64_t size; } head;
+        if (!pour(in, &head, sizeof head, false)) return 0;
+        std::vector<char> body(std::size_t(head.size));
+        if (!pour(in, body.data(), body.size(), false)) return 0;
+        Reader r(body.data(), body.size());
+        Writer w;
+        Answer a = Answer::Ok;
+        const auto fail = [&](Answer x, const char *text) { a = x; w.data.assign(text, text + std::strlen(text)); };
+        if (head.order == Order::Cards) {
+            w.num(std::uint32_t(2));
+            w.text("Встроенная"); w.num(std::uint32_t(0x8086)); w.num(std::uint64_t(128) << 20); w.num(std::int32_t(0));
+            w.text("Отдельная"); w.num(std::uint32_t(0x10DE)); w.num(std::uint64_t(4096) << 20); w.num(std::int32_t(1));
+        } else if (head.order == Order::Load) {
+            name = r.text();
+            name = name.substr(name.find_last_of("/\\") + 1);
+            gpu = r.num<std::int32_t>() == 1;
+            if (gpu && name == "crash") return 7;
+            if (gpu && name == "memory") fail(Answer::Memory, "8007000E");
+            else if (gpu && name == "lost") fail(Answer::Lost, "887A0005");
+            else if (name == "bad") fail(Answer::Failed, "не модель");
+            else { w.num(std::uint32_t(1)); w.num(std::uint32_t(0)); w.num(std::uint32_t(0)); }
+        } else if (head.order == Order::Run) {
+            if (name == "hang") Sleep(INFINITE);
+            if (name == "slow") for (int i = 0; i < 1000 && a == Answer::Ok; ++i) if (WaitForSingleObject(stop, 10) == WAIT_OBJECT_0) fail(Answer::Stopped, "");
+        }
+        struct { Answer a; std::uint32_t none; std::uint64_t size; } back{a, 0, w.data.size()};
+        if (!pour(out, &back, sizeof back, true) || !pour(out, w.data.data(), w.data.size(), true)) return 0;
+    }
+}
+
+static void troubles() {
+    wchar_t self[32768];
+    GetModuleFileNameW(nullptr, self, DWORD(std::size(self)));
+    Bench::setHelper(self);
+    Bench b(300ms);
+    const auto cards = b.cards();
+    CHECK(cards.size() == 2 && bestCard(cards) && bestCard(cards)->name == "Отдельная" && levelOf(cards[1]) == Level::Middle && levelOf(cards[0]) == Level::Weak);
+    CHECK(levelOf({"", 0, std::uint64_t(8188) << 20, 0}) == Level::Strong && levelOf({"", 0, std::uint64_t(3599) << 20, 0}) == Level::Weak);
+
+    for (const char *name : {"crash", "memory", "lost"}) {
+        int times = 0;
+        std::vector<int> on;
+        const auto d = b.work({}, [&](Room &r) { ++times; on.push_back(r.card()); r.load(name)->run({}, {}); });
+        CHECK(times == 2 && on == std::vector{1, -1} && !d.gpu && d.fellBack && !d.why.empty());
+        const auto e = b.work({}, [&](Room &r) { r.load("good")->run({}, {}); });
+        CHECK(e.gpu && !e.fellBack);               // следующая работа снова пробует видеокарту
+    }
+    // Плохой файл — не вина видеокарты, но и процессор его не прочтёт
+    bool caught = false;
+    try { b.work({}, [&](Room &r) { r.load("bad"); }); } catch (const Trouble &t) { caught = t.kind == Trouble::Failed && std::string(t.what()) == "не модель"; }
+    CHECK(caught);
+    b.setCpuOnly(true);
+    CHECK(!b.work({}, [&](Room &r) { r.load("crash")->run({}, {}); }).gpu);
+    b.setCpuOnly(false);
+
+    // Остановка: послушный прекращает сам и остаётся жить, зависшего закрываем
+    for (const bool hang : {false, true}) {
+        std::stop_source s;
+        std::jthread later([&] { std::this_thread::sleep_for(150ms); s.request_stop(); });
+        const double t = seconds();
+        bool stopped = false;
+        try { b.work(s.get_token(), [&](Room &r) { r.load(hang ? "hang" : "slow")->run({}, {}); }); } catch (const Stopped &) { stopped = true; }
+        CHECK(stopped && seconds() - t < 1.3);
+        CHECK(b.work({}, [&](Room &r) { r.load("good")->run({}, {}); }).gpu);
+    }
+
+    // По одной; ждущую можно остановить
+    std::atomic<int> now = 0, most = 0;
+    {
+        std::vector<std::jthread> all;
+        for (int i = 0; i < 4; ++i) all.emplace_back([&] { b.work({}, [&](Room &) { most = std::max(most.load(), ++now); std::this_thread::sleep_for(20ms); --now; }); });
+    }
+    CHECK(most == 1);
+    {
+        std::atomic<bool> in = false, let = false, stopped = false;
+        std::jthread first([&] { b.work({}, [&](Room &) { in = true; while (!let) std::this_thread::sleep_for(1ms); }); });
+        while (!in) std::this_thread::sleep_for(1ms);
+        std::stop_source s;
+        std::jthread second([&] { try { b.work(s.get_token(), [](Room &) {}); } catch (const Stopped &) { stopped = true; } });
+        std::this_thread::sleep_for(30ms);
+        s.request_stop();
+        second.join();
+        CHECK(stopped);
+        b.release();                               // считает — не трогаем
+        CHECK(b.loaded());
+        let = true;
+    }
+
+    // Загруженное берётся готовым, после простоя уходит само
+    std::shared_ptr<Model> one, two;
+    b.work({}, [&](Room &r) { one = r.load("good"); });
+    b.work({}, [&](Room &r) { two = r.load("good"); });
+    CHECK(one && one == two && b.loaded());
+    for (int i = 0; i < 200 && b.loaded(); ++i) std::this_thread::sleep_for(10ms);
+    CHECK(!b.loaded());
+    b.work({}, [&](Room &) {});
+    b.release();
+    CHECK(!b.loaded());
+
+    Bench::setHelper(dir / L"нет такого.exe");
+    Bench none;
+    caught = false;
+    try { none.work({}, [](Room &) {}); } catch (const Trouble &t) { caught = t.kind == Trouble::NoHelper; }
+    CHECK(caught);
+    Bench::setHelper({});
+}
+
+// ---------------------------------------------------------------- настоящий счёт
+
+// Модель ONNX — это protobuf; крошечную проще записать самим
+static std::string varint(std::uint64_t v) { std::string s; for (; v > 127; v >>= 7) s += char((v & 127) | 128); return s + char(v); }
+static std::string num(int f, std::uint64_t v) { return varint(std::uint64_t(f) << 3) + varint(v); }
+static std::string msg(int f, const std::string &s) { return varint(std::uint64_t(f) << 3 | 2) + varint(s.size()) + s; }
+static fs::path multiply(const char *file, int side, int steps) {
+    const auto value = [&](const char *name) { const std::string d = msg(1, num(1, std::uint64_t(side))); return msg(1, name) + msg(2, msg(1, num(1, 1) + msg(2, d + d))); };
+    std::string g;
+    for (int i = 0; i < steps; ++i) g += msg(1, msg(1, i ? "t" + std::to_string(i) : "A") + msg(1, "B") + msg(2, i + 1 < steps ? "t" + std::to_string(i + 1) : "Y") + msg(4, "MatMul"));
+    g += msg(2, "proba") + msg(11, value("A")) + msg(11, value("B")) + msg(12, value("Y"));
+    const std::string all = num(1, 8) + msg(7, g) + msg(8, num(2, 13));
+    const fs::path p = dir / fs::path(std::u8string(reinterpret_cast<const char8_t *>(file)));
+    std::ofstream(p, std::ios::binary) << all;
+    return p;
+}
+
+static void real(bool gpu) {
+    Bench b;
+    b.setCpuOnly(!gpu);
+    constexpr int n = 64;
+    const fs::path file = multiply("умножение.onnx", n, 1);
+    std::mt19937 rnd(1);
+    std::normal_distribution<float> d(0, .1f);
+    std::vector<float> a(n * n), m(n * n), want(n * n), want2(n * n);
+    for (float &x : a) x = d(rnd);
+    for (float &x : m) x = d(rnd);
+    const auto mul = [&](const std::vector<float> &x, std::vector<float> &to) { for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) { float s = 0; for (int k = 0; k < n; ++k) s += x[std::size_t(i * n + k)] * m[std::size_t(k * n + j)]; to[std::size_t(i * n + j)] = s; } };
+    mul(a, want);
+    mul(want, want2);
+    const auto apart = [&](const Tensor &t, const std::vector<float> &w) { double e = 0; for (std::size_t i = 0; i < w.size(); ++i) e = std::max(e, double(std::abs(t.as<float>()[i] - w[i]))); return e; };
+    const Tensor ta({n, n}, a), tb({n, n}, m);
+    const auto done = b.work({}, [&](Room &r) {
+        const auto x = r.load(file);
+        CHECK(x->ins.size() == 2 && x->ins[0].name == "A" && x->ins[0].dims == std::vector<std::int64_t>{n, n} && x->outs.size() == 1 && x->outs[0].type == Type::Float);
+        const auto y = x->run({{"A", ta}, {"B", tb}}, {{"Y"}});
+        CHECK(y.size() == 1 && y[0].value.dims == std::vector<std::int64_t>{n, n} && apart(y[0].value, want) < 1e-5);
+        // Отложенное остаётся в помощнике и идёт в следующий счёт, как память у распознавания
+        auto k = x->run({{"A", ta}, {"B", tb}}, {{"Y", true}});
+        CHECK(k[0].kept && k[0].value.data.empty() && k[0].kept->dims == std::vector<std::int64_t>{n, n});
+        const auto z = x->run({{"A", k[0].kept}, {"B", tb}}, {{"Y"}});
+        CHECK(apart(z[0].value, want2) < 1e-5);
+        k.clear();
+        k = x->run({{"A", ta}, {"B", tb}}, {{"Y", true}});
+        for (int i = 0; i < 300; ++i) k = x->run({{"A", k[0].kept}, {"B", tb}}, {{"Y", true}});
+    });
+    CHECK(done.gpu == gpu && !done.fellBack);
+    if (gpu) std::printf("Видеокарта: %s\n", bestCard(b.cards())->name.c_str());
+
+    bool caught = false;
+    std::ofstream(dir / "мусор.onnx", std::ios::binary) << "это не модель";
+    try { b.work({}, [&](Room &r) { r.load(dir / "мусор.onnx"); }); } catch (const Trouble &t) { caught = t.kind == Trouble::Failed && *t.what(); }
+    CHECK(caught);
+    caught = false;
+    const Tensor small({1, 1}, std::vector<float>{1});
+    try { b.work({}, [&](Room &r) { r.load(file)->run({{"A", small}, {"B", tb}}, {{"Y"}}); }); } catch (const Trouble &t) { caught = t.kind == Trouble::Failed; }
+    CHECK(caught);
+
+    // Долгий счёт останавливается за секунду, помощник остаётся жив
+    constexpr int big = 1500;
+    const fs::path slow = multiply("долго.onnx", big, 200);
+    const Tensor ones({big, big}, std::vector<float>(big * big, .0001f));
+    std::stop_source s;
+    std::jthread later([&] { std::this_thread::sleep_for(700ms); s.request_stop(); });
+    double t = seconds();
+    bool stopped = false;
+    try { b.work(s.get_token(), [&](Room &r) { r.load(slow)->run({{"A", ones}, {"B", ones}}, {{"Y"}}); }); } catch (const Stopped &) { stopped = true; }
+    CHECK(stopped && seconds() - t < 1.9);
+
+    // Сколько стоит дорога до помощника и обратно
+    b.work({}, [&](Room &r) {
+        const auto x = r.load(file);
+        x->run({{"A", ta}, {"B", tb}}, {{"Y"}});
+        t = seconds();
+        for (int i = 0; i < 500; ++i) x->run({{"A", ta}, {"B", tb}}, {{"Y"}});
+        const double one = (seconds() - t) / 500;
+        std::printf("Вопрос с ответом: %.3f мс\n", one * 1000);
+        CHECK(one < .01);
+    });
+}
+
+static void halves() {
+    int bad = 0;
+    for (int i = 0; i < 65536; ++i) { const float f = fromHalf(std::uint16_t(i)); if (!std::isnan(f) && toHalf(f) != i) ++bad; }
+    CHECK(bad == 0);
+    CHECK(toHalf(1) == 0x3c00 && toHalf(-2) == 0xc000 && toHalf(65504) == 0x7bff && toHalf(1e6f) == 0x7c00 && toHalf(1e-9f) == 0 && fromHalf(0x3555) > .3332f && fromHalf(0x3555) < .3334f);
+    CHECK(std::isnan(fromHalf(toHalf(NAN))));
+    bool caught = false;
+    try { bytesOf(Type::Float, {1 << 20, 1 << 20, 4}); } catch (const std::exception &) { caught = true; }
+    CHECK(caught);
+}
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8);
+    const auto handle = [](const wchar_t *s) { return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(std::wcstoull(s, nullptr, 16))); };
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argc == 5 && !std::wcscmp(argv[1], L"--net")) return fake(handle(argv[2]), handle(argv[3]), handle(argv[4]));
+    dir = fs::temp_directory_path() / ("las_neuro_" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir);
+    halves();
+    troubles();
+    real(false);
+    if (argc > 1 && !std::wcscmp(argv[1], L"--card")) real(true);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::printf("Нейросети: проверок %d, не прошло %d\n", total, failed);
+    return failed != 0;
+}

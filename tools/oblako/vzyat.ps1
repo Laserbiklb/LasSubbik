@@ -39,13 +39,13 @@ if (-not (Test-Path "$To\ffmpeg\bin\avcodec-63.dll")) {
     if (Test-Path "$To\ffmpeg") { Remove-Item -Recurse -Force "$To\ffmpeg" }
     Rename-Item "$To\$name" ffmpeg
 }
-if (-not (Test-Path "$To\winml\bin\onnxruntime.dll")) {
-    # Из пакета Microsoft нужна одна библиотека и её заголовки
+if (-not (Test-Path "$To\winml\bin\DirectML.dll")) {
+    # Из пакета Microsoft нужны две библиотеки и заголовки
     Get-Checked 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.6.93/microsoft.windows.ai.machinelearning.2.6.93.nupkg' "$To\winml.zip" '219bd7862a617f63f95e598c1c7e3b7c21c1e0fa28bf54ff9e6484d72ff6eba6'
     & 7z e -y "-o$To\winml\include" "$To\winml.zip" 'include\winml\*.h' | Out-Null
     & 7z e -y "-o$To\winml\lib" "$To\winml.zip" 'lib\native\x64\onnxruntime.lib' | Out-Null
-    & 7z e -y "-o$To\winml\bin" "$To\winml.zip" 'runtimes\win-x64\native\onnxruntime.dll' | Out-Null
-    if (-not (Test-Path "$To\winml\bin\onnxruntime.dll")) { throw 'Не распаковался Windows ML' }
+    & 7z e -y "-o$To\winml\bin" "$To\winml.zip" 'runtimes\win-x64\native\onnxruntime.dll' 'runtimes\win-x64\native\DirectML.dll' | Out-Null
+    if (-not (Test-Path "$To\winml\bin\DirectML.dll")) { throw 'Не распаковался Windows ML' }
     Remove-Item "$To\winml.zip"
 }
 if ($Vpk -and -not (Test-Path "$To\vpk\vpk.nuspec")) {
