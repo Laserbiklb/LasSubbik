@@ -173,6 +173,28 @@ RenderClock renderClock(const Project &p, const RenderSetup &s, const RenderSpan
     return c;
 }
 
+Grid renderGrid(const RenderClock &c, std::int64_t &first) {
+    // До нулевого кадра ролика сетка тянется к началу проекта, и время внутри клипов считается как в целом ролике
+    Grid grid(c.num, c.den);
+    first = grid.frame(c.from);
+    grid.shift = c.from - grid.time(first);
+    return grid;
+}
+
+std::vector<RenderPiece> renderPieces(const RenderClock &c, bool part) {
+    std::int64_t first = 0;
+    const Grid grid = renderGrid(c, first);
+    if (grid.shift) return {{0, c.frames, false}};             // кадры стоят мимо общей сетки: целые участки взять негде
+    const auto edge = [&](std::int64_t k) { const std::int64_t t = k * 5 * kFlicks, f = grid.frame(t); return grid.time(f) < t ? f + 1 : f; };
+    std::vector<RenderPiece> r;
+    const std::int64_t last = first + c.frames;
+    for (std::int64_t k = c.from / (5 * kFlicks); edge(k) < last; ++k) {
+        const std::int64_t a = std::max(first, edge(k)), b = std::min(last, edge(k + 1));
+        if (a < b) r.push_back({a - first, b - a, a == edge(k) && (b == edge(k + 1) || !part)});
+    }
+    return r;
+}
+
 int renderNumber(RenderMaker m, RenderCodec c, RenderQuality q) {
     const auto pick = [&](int high, int usual, int small) { return q == RenderQuality::High ? high : q == RenderQuality::Usual ? usual : small; };
     if (prores(c)) return 0;

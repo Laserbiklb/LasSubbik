@@ -1,7 +1,9 @@
 #include "picturecode.h"
+#include "beforerender.h"
 #include "compound.h"
 #include "cueanim.h"
 #include "cuekeys.h"
+#include "decor.h"
 #include "drawing.h"
 #include "files.h"
 #include "join.h"
@@ -35,6 +37,20 @@ const std::string &inkCode(const std::shared_ptr<const Strokes> &s) {
     known.push_back({s, quickHash(k.s)});
     return known.back().second;
 }
+// Надписи, которые видны в этот миг
+void cues(Pack &k, const Project &p, std::int64_t t) {
+    p.each<Cue>([&](const Cue &q) {
+        const auto lane = p.get<Track>(q.track);
+        if (q.start > t || q.end <= t || !lane || !lane->visible) return;
+        k(q.text);
+        k(q.words.dump());
+        const CueStyle s = styleAt(p, q, t);
+        k(toJson(s).dump());
+        if (animated(s)) { k(t - q.start); k(q.end - q.start); }
+        k(int(levelOf(p, q)));
+        k(lane->order);
+    });
+}
 }  // namespace
 
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp) {
@@ -59,18 +75,7 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
             k(std::string("составной"));
             k(code);
             // Надписи внутри попадают на его холст
-            in->each<Cue>([&](const Cue &q) {
-                const std::int64_t t = g.time(f);
-                const auto lane = in->get<Track>(q.track);
-                if (q.start > t || q.end <= t || !lane || !lane->visible) return;
-                k(q.text);
-                k(q.words.dump());
-                const CueStyle s = styleAt(*in, q, t);
-                k(toJson(s).dump());
-                if (animated(s)) { k(t - q.start); k(q.end - q.start); }
-                k(int(levelOf(*in, q)));
-                k(lane->order);
-            });
+            cues(k, *in, g.time(f));
         } else {
             const std::string file = stamp(l.media->path);
             if (file.empty()) return {};
@@ -113,6 +118,48 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         k(std::string("рисунок"));
         k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > order; }));      // между какими клипами
         k(inkCode(d->strokes));
+    }
+    return quickHash(k.s);
+}
+
+std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock &c, std::int64_t from, std::int64_t count, const Stamp &stamp, const Stamp &face) {
+    std::int64_t first = 0;
+    const Grid grid = renderGrid(c, first);
+    const auto set = p.settings();
+    const RenderFrame frame = renderFrame(s.size, set->width, set->height);
+    Pack k;
+    k(kPictureVersion);
+    for (const int v : {frame.w, frame.h, frame.x, frame.y, frame.picW, frame.picH}) k(v);
+    k(c.num);
+    k(c.den);
+    k(count);
+    k(s.clear);
+    // Другой файл шрифта — другие буквы. Чего на компьютере нет, рисуется заменой; поставят — код сменится
+    const std::int64_t a = grid.time(first + from), b = grid.time(first + from + count);
+    for (const std::string &f : renderNeeds(p, a, b, s.subs, false).fonts) { k(f); k(face(f)); }
+    const WaterMark mark = markOf(p);
+    const std::int64_t end = projectEnd(p);
+    if (mark.seen()) {
+        k(std::string("знак"));
+        k(mark.text);
+        k(toJson(mark.style).dump());
+        k(mark.corners);
+        k(mark.seconds);
+    }
+    for (std::int64_t n = first + from; n < first + from + count; ++n) {
+        const std::int64_t time = grid.time(n);
+        std::string code = pictureCode(p, n, grid, stamp);
+        if (code.empty()) {
+            if (!layersAt(p, time).empty() || !drawingsAt(p, time).empty()) return {};
+            code = "пусто";
+        }
+        k(code);
+        if (s.subs) cues(k, p, time);
+        if (!mark.seen()) continue;
+        // Стоит на месте — от времени не зависит, и чужая правка в конце ролика участок не портит
+        const MarkSlot slot = markSlot(mark, time, end);
+        k(slot.corner);
+        if (animated(mark.style)) { k(slot.at); k(slot.length); }
     }
     return quickHash(k.s);
 }

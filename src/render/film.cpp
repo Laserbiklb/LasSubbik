@@ -8,6 +8,7 @@
 extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_d3d11va.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 }
 #include <algorithm>
@@ -438,11 +439,7 @@ int copied(AVPixelFormat format, int width, int height, media::FramePtr &f, cons
 // Сцена, которая ждёт свои кадры
 struct Set {
     Set(const FilmJob &job) : stage(*job.indexes) {
-        const core::RenderClock &c = job.clock;
-        // Нулевой кадр ролика — кадр first этой сетки: до него сетка тянется к началу проекта, и время внутри клипов считается как в просмотре
-        core::Grid grid(c.num, c.den);
-        first = grid.frame(c.from);
-        grid.shift = c.from - grid.time(first);
+        const core::Grid grid = core::renderGrid(job.clock, first);
         stage.setFilm({job.frame, grid, job.setup.clear}, job.setup.subs);
         stage.setHooks([this] { { std::lock_guard g(lock); fresh = true; } wake.notify_all(); }, [this](const core::Id &media, bool) { suspects.push_back(media); });
         stage.setProject(job.project);
@@ -534,6 +531,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         frame->color_primaries = AVCOL_PRI_BT709;
         frame->color_trc = AVCOL_TRC_BT709;
         frame->chroma_location = AVCHROMA_LOC_LEFT;
+        if (job.peek && !out.coder.direct) job.peek(*frame);
         code = out.send(frame.get());
         if (code >= 0) code = out.soundTo(core::scaled(n + 1, job.clock.den * 48000, job.clock.num));
         if (code >= 0 && job.progress && !out.away) job.progress(n + 1);
@@ -552,7 +550,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         while (job.wait && job.wait() && !stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         if (stop.stop_requested()) return over(FilmFail::Stopped);
         engine::Composer::Image image;
-        if (const FilmFail f = set.frame(job, std::max<std::int64_t>(0, n - lead), image, stop); f != FilmFail::None) return over(f);
+        if (const FilmFail f = set.frame(job, job.from + std::max<std::int64_t>(0, n - lead), image, stop); f != FilmFail::None) return over(f);
         engine::Composer &composer = *set.stage.composer();
         if (n < lead && !(image = coverOf(job, composer))) { r.noCover = true; r.fail = FilmFail::Encoder; return r; }
         if (out.coder.direct) {
@@ -615,26 +613,42 @@ FilmResult makeFilm(const FilmJob &asked, std::stop_token stop) {
     return r;
 }
 
-static FilmResult copyOnce(const FilmJob &job, const Original &from, std::stop_token stop) {
+// Точка в точку, во всех плоскостях
+static bool alike(const media::Frame &a, const media::Frame &b) {
+    if (!a || !b || a.damaged || b.damaged) return false;
+    const AVFrame *x = a.av(), *y = b.av();
+    if (x->format != y->format || x->width != y->width || x->height != y->height) return false;
+    const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(x->format));
+    for (int k = 0; k < av_pix_fmt_count_planes(AVPixelFormat(x->format)); ++k) {
+        const int line = av_image_get_linesize(AVPixelFormat(x->format), x->width, k), h = k == 1 || k == 2 ? AV_CEIL_RSHIFT(x->height, d->log2_chroma_h) : x->height;
+        for (int r = 0; r < h; ++r) if (std::memcmp(x->data[k] + std::ptrdiff_t(r) * x->linesize[k], y->data[k] + std::ptrdiff_t(r) * y->linesize[k], std::size_t(line))) return false;
+    }
+    return true;
+}
+
+// Сжатые кадры одного или нескольких файлов подряд — в один
+static FilmResult copyOnce(const FilmJob &job, const std::vector<Original> &parts, std::stop_token stop) {
     FilmResult r;
     r.encoder = "copy";
-    Tape tape(from.file, stop);
     const auto over = [&](FilmFail f, std::string why) {
         r.fail = stop.stop_requested() ? FilmFail::Stopped : f;
         r.detail = std::move(why);
         return r;
     };
-    if (!tape || !tape.seek(from.index->key(from.index->keyOf(from.first)))) return over(FilmFail::Encoder, "опорный кадр не нашёлся");
+    std::int64_t all = 0;
+    for (const Original &x : parts) all += x.frames;
+    if (parts.empty()) return over(FilmFail::Encoder, "нечего писать");
     {
+        Tape head(parts[0].file, stop);                    // описание видео берётся из первого
+        if (!head) return over(FilmFail::Encoder, "файл не открылся");
+        const AVCodecParameters *given = head.stream()->codecpar;
         Writer out;
         const auto bad = [&](int e) { return over(e == AVERROR(ENOSPC) ? FilmFail::Full : out.disk ? FilmFail::Disk : FilmFail::Encoder, media::errorText(e)); };
-        if (const int e = out.open(job, RenderMaker::Cpu, {}, stop, tape.stream()->codecpar); e < 0) return bad(e);
+        if (const int e = out.open(job, RenderMaker::Cpu, {}, stop, given); e < 0) return bad(e);
         out.told = job.progress;
         // Время чтения идёт подряд и начинается раньше показа ровно настолько, чтобы кадр был прочитан до него.
         // Насколько — видно по первым кадрам; понадобится больше — обычный рендер
-        const std::int64_t begins = from.index->pts(from.first);
-        std::int64_t early = std::max(0, tape.stream()->codecpar->video_delay), count = 0;
-        std::vector<bool> have(std::size_t(from.frames), false);
+        std::int64_t early = std::max(0, given->video_delay), count = 0, before = 0;
         std::vector<media::PacketPtr> first;
         const auto put = [&](AVPacket *p) { p->dts -= early; return p->dts > p->pts ? AVERROR_INVALIDDATA : out.arrived(p); };
         const auto flush = [&] {
@@ -643,21 +657,32 @@ static FilmResult copyOnce(const FilmJob &job, const Original &from, std::stop_t
             first.clear();
             return 0;
         };
-        while (count < from.frames) {
-            media::PacketPtr p = tape.next();
-            if (!p) return over(FilmFail::Encoder, "исходник кончился раньше");
-            if (stop.stop_requested()) return over(FilmFail::Stopped, {});
-            if (p->pts < begins) continue;                 // показывались до начала ролика
-            const std::int64_t n = std::int64_t(from.index->find(p->pts)) - from.first;
-            if (n < 0 || n >= from.frames || have[std::size_t(n)] || p->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT) || av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, nullptr))
-                return over(FilmFail::Encoder, "кадры исходника идут не так");
-            have[std::size_t(n)] = true;
-            p->pts = n;
-            p->dts = count++;
-            p->duration = 1;
-            p->flags &= AV_PKT_FLAG_KEY;
-            if (count <= 250) { first.push_back(std::move(p)); if (count == 250) if (const int e = flush(); e < 0) return bad(e); }
-            else if (const int e = put(p.get()); e < 0) return bad(e);
+        for (const Original &from : parts) {
+            Tape tape(from.file, stop);
+            if (!tape || !tape.seek(from.index->key(from.index->keyOf(from.first)))) return over(FilmFail::Encoder, "опорный кадр не нашёлся");
+            const AVCodecParameters *c = tape.stream()->codecpar;
+            // Настройки кодировщика лежат в описании: другие — и кадры дальше не прочитать
+            if (c->codec_id != given->codec_id || c->width != given->width || c->height != given->height || c->format != given->format || c->extradata_size != given->extradata_size ||
+                (c->extradata_size && std::memcmp(c->extradata, given->extradata, std::size_t(c->extradata_size)))) return over(FilmFail::Encoder, "участки сжаты по-разному");
+            const std::int64_t begins = from.index->pts(from.first);
+            std::vector<bool> have(std::size_t(from.frames), false);
+            for (std::int64_t done = 0; done < from.frames; ++done) {
+                media::PacketPtr p = tape.next();
+                while (p && p->pts < begins) p = tape.next();      // показывались до начала ролика
+                if (!p) return over(FilmFail::Encoder, "исходник кончился раньше");
+                if (stop.stop_requested()) return over(FilmFail::Stopped, {});
+                const std::int64_t n = std::int64_t(from.index->find(p->pts)) - from.first;
+                if (n < 0 || n >= from.frames || have[std::size_t(n)] || p->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT) || av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, nullptr))
+                    return over(FilmFail::Encoder, "кадры исходника идут не так");
+                have[std::size_t(n)] = true;
+                p->pts = before + n;
+                p->dts = count++;
+                p->duration = 1;
+                p->flags &= AV_PKT_FLAG_KEY;
+                if (count <= 250) { first.push_back(std::move(p)); if (count == 250) if (const int e = flush(); e < 0) return bad(e); }
+                else if (const int e = put(p.get()); e < 0) return bad(e);
+            }
+            before += from.frames;
         }
         if (const int e = flush(); e < 0) return bad(e);
         if (const int e = out.close(); e < 0) return bad(e);
@@ -665,31 +690,52 @@ static FilmResult copyOnce(const FilmJob &job, const Original &from, std::stop_t
     }
     std::error_code ec;
     r.bytes = fs::file_size(job.to, ec);
-    // Столько же кадров, и первый — тот самый, точка в точку
+    // Столько же кадров, и первый у каждого — тот самый, точка в точку. У склеенных — и последний: кадр перед стыком
     auto index = std::make_shared<core::FrameIndex>();
-    if (media::indexFile(job.to, *index, stop) != media::Fail::None || index->size() != from.frames) return over(FilmFail::Encoder, "кадров не столько");
-    media::Reader was, now;
-    if (was.open(from.file) != media::Fail::None || now.open(job.to) != media::Fail::None) return over(FilmFail::Encoder, "готовое не читается");
-    was.setIndex(from.index);
+    if (media::indexFile(job.to, *index, stop) != media::Fail::None || index->size() != all) return over(FilmFail::Encoder, "кадров не столько");
+    media::Reader now;
+    if (now.open(job.to) != media::Fail::None) return over(FilmFail::Encoder, "готовое не читается");
     now.setIndex(index);
-    const media::Frame a = was.read(from.first, stop), b = now.read(0, stop);
-    if (!a || !b || a.damaged || b.damaged || a.av()->format != b.av()->format || a.av()->width != b.av()->width || a.av()->height != b.av()->height) return over(FilmFail::Encoder, "первый кадр не читается");
-    for (int k = 0; k < 3; ++k) {
-        const int w = k ? (a.av()->width + 1) / 2 : a.av()->width, h = k ? (a.av()->height + 1) / 2 : a.av()->height;
-        for (int y = 0; y < h; ++y) if (std::memcmp(a.av()->data[k] + std::ptrdiff_t(y) * a.av()->linesize[k], b.av()->data[k] + std::ptrdiff_t(y) * b.av()->linesize[k], std::size_t(w))) return over(FilmFail::Encoder, "первый кадр не тот");
+    std::int64_t at = 0;
+    for (const Original &x : parts) {
+        media::Reader was;
+        if (was.open(x.file) != media::Fail::None) return over(FilmFail::Encoder, "исходник не читается");
+        was.setIndex(x.index);
+        if (!alike(was.read(x.first, stop), now.read(int(at), stop))) return over(FilmFail::Encoder, "первый кадр другой");
+        if (parts.size() > 1 && x.frames > 1 && !alike(was.read(int(x.first + x.frames - 1), stop), now.read(int(at + x.frames - 1), stop))) return over(FilmFail::Encoder, "кадр перед стыком другой");
+        at += x.frames;
     }
     return r;
 }
 
-FilmResult copyFilm(const FilmJob &job, const Original &from, std::stop_token stop) {
-    av_log_set_level(AV_LOG_QUIET);
-    FilmResult r = copyOnce(job, from, stop);
+static FilmResult copyAll(const FilmJob &job, const std::vector<Original> &parts, std::stop_token stop) {
+    FilmResult r = copyOnce(job, parts, stop);
     if (r.fail == FilmFail::None) return r;
     std::error_code ec;                                    // здесь файл уже закрыт
     const auto size = fs::file_size(job.to, ec);
     r.bytes = ec ? 0 : size;
     fs::remove(job.to, ec);
     return r;
+}
+
+FilmResult copyFilm(const FilmJob &job, const Original &from, std::stop_token stop) {
+    av_log_set_level(AV_LOG_QUIET);
+    return copyAll(job, {from}, stop);
+}
+
+FilmResult glueFilm(const FilmJob &job, const std::vector<fs::path> &pieces, std::stop_token stop) {
+    av_log_set_level(AV_LOG_QUIET);
+    std::vector<Original> parts;
+    std::int64_t all = 0;
+    for (const fs::path &p : pieces) {
+        auto index = std::make_shared<core::FrameIndex>();
+        FilmResult r;
+        if (media::indexFile(p, *index, stop) != media::Fail::None || !index->size()) { r.fail = stop.stop_requested() ? FilmFail::Stopped : FilmFail::Encoder; r.detail = "участок не читается"; return r; }
+        all += index->size();
+        parts.push_back({p, index, 0, index->size(), 0});
+    }
+    if (all != job.all()) { FilmResult r; r.fail = FilmFail::Encoder; r.detail = "в участках кадров не столько"; return r; }
+    return copyAll(job, parts, stop);
 }
 
 bool cpuCan(RenderCodec c) { return !encoderName(RenderMaker::Cpu, c).empty(); }

@@ -1,6 +1,7 @@
 #pragma once
 // Короткий код всего, от чего зависит картинка кадра. Один и тот же код — та же картинка.
 // По нему находят готовый кадр: правка сама обесценивает только то, что затронула, а сдвинутый целиком кусок остаётся готовым.
+#include "render.h"
 #include "sequence.h"
 #include <functional>
 
@@ -13,6 +14,11 @@ inline constexpr int kPictureVersion = 1;
 using Stamp = std::function<std::string(const std::string &path)>;
 // Пусто — готового кадра быть не может: пустое место или файл пропал
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp);
+
+// То же для участка готового ролика: ещё надписи, водяной знак, поля и кадры в секунду. count кадров начиная с кадра ролика from.
+// Настроек кодировщика здесь нет: их сравнивает тот, кто хранит участок. face — какой файл у шрифта с этим именем.
+// Пусто — файл пропал, и участок хранить нельзя
+std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock &c, std::int64_t from, std::int64_t count, const Stamp &stamp, const Stamp &face);
 
 // Куски таймлайна между стыками клипов: внутри куска на экране одни и те же клипы
 struct Stretch {

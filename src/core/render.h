@@ -75,6 +75,15 @@ struct RenderClock {
     std::int64_t time(std::int64_t frame) const { return from + Grid(num, den).time(frame); }      // какой миг проекта показан
 };
 RenderClock renderClock(const Project &p, const RenderSetup &s, const RenderSpan &span);
+// Сетка ролика от начала проекта; first — какой её кадр стоит в ролике нулевым
+Grid renderGrid(const RenderClock &c, std::int64_t &first);
+// Участки по пять секунд от начала проекта, чтобы сделанный раньше подошёл и в другой раз. from — кадр ролика
+struct RenderPiece {
+    std::int64_t from = 0, count = 0;
+    bool fits = true;                                          // ложь — край отрезка обрезал участок: в другой раз не пригодится
+    bool operator==(const RenderPiece &) const = default;
+};
+std::vector<RenderPiece> renderPieces(const RenderClock &c, bool part);
 
 int renderNumber(RenderMaker m, RenderCodec c, RenderQuality q);   // CRF, cq, qp или global_quality; у ProRes — 0
 int renderSoundRate(RenderSound s);                            // бит в секунду

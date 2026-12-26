@@ -1,6 +1,9 @@
 // Рендер кадров: нужный кадр на своём месте, цвет, метки, опорные кадры, поля, отрезок, остановка. Номер кадра закодирован столбцами в ролике.
-//   film_tests [--soft | --card N] [--speed] [--cpu]   — --soft: без видеокарты; --cpu: только ProRes, прозрачность, x264 и x265
+//   film_tests [--soft | --card N] [--speed] [--cpu] [--pieces]   — --pieces: только участки и их склейка; --soft: без видеокарты; --cpu: только ProRes, прозрачность, x264 и x265
 #include "film.h"
+#include "cuestyle.h"
+#include "decor.h"
+#include "effect.h"
 #include "engine.h"
 #include "sound.h"
 #include "soundtrack.h"
@@ -13,6 +16,7 @@ extern "C" {
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <dxgi1_6.h>
 
 static int failed = 0, total = 0;
@@ -402,6 +406,126 @@ static void clear(Card &c, RenderSetup s, const char *name) {
     CHECK(w.frames.size() == 6 && !w.info.alpha && std::abs(dot(w.frames[3], 80, 180)[0] - 16) <= 1);
 }
 
+// Ролик по участкам: каждый сжат отдельно, склеено без пересжатия. То же, что ролик целиком
+static double noise(const std::vector<std::uint8_t> &was, const media::Frame &f, int w, int h) {
+    double sum = 0;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        const double d = f.av()->data[0][std::ptrdiff_t(y) * f.av()->linesize[0] + x] - double(was[std::size_t(y * w + x)]);
+        sum += d * d;
+    }
+    return 10 * std::log10(255. * 255 / std::max(1e-6, sum / (w * h)));
+}
+static void pieces(Card &c, RenderSetup s, const std::string &tail) {
+    Project p = base(320, 180);
+    Clip k = clip(p, 1, "long.mp4", 0, 330, 0);
+    Effect grain = usualEffect(EffectType::Grain); grain.id = 1; k.effects = {grain}; p.put(k);
+    CueStyle st; st.in = 1; st.inMs = 900;
+    Cue q; q.id = {4, 1}; q.track = {1, 2}; q.start = kFlicks * 47 / 10; q.end = 7 * kFlicks; q.text = "Через стык"; q.style = toJson(st); p.put(q);      // появляется прямо на стыке
+    WaterMark mark = markOf(p); mark.on = mark.corners = true; mark.seconds = 3; mark.text = "знак"; setMark(p, mark);
+    const auto list = renderPieces(renderClock(p, s, renderWhole(p)), false);
+    CHECK(list.size() == 3 && list[1] == (RenderPiece{150, 150, true}) && list[2].count == 30);
+    struct Seen { std::vector<std::vector<std::uint8_t>> light; std::vector<std::size_t> codes; };
+    const auto watch = [](Seen &to) { return [&to](const AVFrame &f) {
+        std::vector<std::uint8_t> v;
+        for (int y = 0; y < f.height; ++y) v.insert(v.end(), f.data[0] + std::ptrdiff_t(y) * f.linesize[0], f.data[0] + std::ptrdiff_t(y) * f.linesize[0] + f.width);
+        std::string all(v.begin(), v.end());
+        for (int n = 1; n < 3 && f.data[n]; ++n) for (int y = 0; y < f.height / 2; ++y) all.append(reinterpret_cast<const char *>(f.data[n]) + std::ptrdiff_t(y) * f.linesize[n], std::size_t(f.format == AV_PIX_FMT_NV12 ? f.width : f.width / 2));
+        to.codes.push_back(std::hash<std::string>()(all));
+        to.light.push_back(std::move(v));
+    }; };
+    // Звук: тон, чтобы было что сличить
+    const fs::path tone = dir / "tone.f32";
+    { std::vector<float> v(11 * 48000 * 2); for (std::size_t i = 0; i < v.size(); ++i) v[i] = float(.3 * std::sin(double(i / 2) * 440 * 6.283185307 / 48000)); std::ofstream(tone, std::ios::binary).write(reinterpret_cast<const char *>(v.data()), std::streamsize(v.size() * 4)); }
+    const auto full = [&](const std::string &name) { auto j = job(c, p, s, name.c_str()); j.sound = tone; j.samples = 11 * 48000; return j; };
+    Seen one, many;
+    auto whole = full("whole" + tail);
+    whole.peek = watch(one);
+    const auto a = render::makeFilm(whole);
+    CHECK(a.fail == render::FilmFail::None && a.frames == 330);
+    std::vector<fs::path> files;
+    // В обратном порядке: участок ничего не знает о соседях
+    for (auto x = list.rbegin(); x != list.rend(); ++x) {
+        auto j = job(c, p, s, ("piece" + std::to_string(x->from) + tail).c_str());
+        j.from = x->from; j.count = x->count;
+        Seen own;
+        j.peek = watch(own);
+        const auto r = render::makeFilm(j);
+        CHECK(r.fail == render::FilmFail::None && r.frames == x->count && r.ease == a.ease);
+        many.codes.insert(many.codes.begin(), own.codes.begin(), own.codes.end());
+        files.insert(files.begin(), j.to);
+    }
+    CHECK(many.codes == one.codes);                        // до сжатия — точка в точку
+    auto g = full("glued" + tail);
+    std::int64_t last = 0;
+    g.progress = [&](std::int64_t n) { last = n; };
+    const double t0 = engine::nowMs();
+    const auto r = render::glueFilm(g, files);
+    const double took = engine::nowMs() - t0;
+    CHECK(r.fail == render::FilmFail::None && r.frames == 330 && last == 330);
+    if (r.fail != render::FilmFail::None) { std::printf("  %s: %s\n", tail.c_str(), r.detail.c_str()); return; }
+    const Shown v = read(whole.to), w = read(g.to);
+    CHECK(w.frames.size() == 330 && w.info.codec == v.info.codec && w.info.width == 320 && w.info.fpsNum * v.info.fpsDen == v.info.fpsNum * w.info.fpsDen);
+    if (w.frames.size() != 330 || v.frames.size() != 330) return;
+    bool times = true, whole_ = true;
+    for (int i = 0; i < 330; ++i) { times = times && v.index.pts(i) == w.index.pts(i); whole_ = whole_ && w.frames[std::size_t(i)] && !w.frames[std::size_t(i)].damaged; }
+    CHECK(times && whole_);
+    CHECK(w.index.keyOf(150) == w.index.keyOf(149) + 1 && w.index.keyOf(300) == w.index.keyOf(299) + 1);
+    // Скачка качества нет: кадры у стыков не хуже самого слабого кадра целого ролика. Кадр с кадром не сравнить:
+    // кодировщик время от времени делает кадр получше, и после стыка этот ритм сдвигается
+    if (!one.light.empty() && !s.ten) {
+        double low = 1e9, seam = 1e9, mean = 0;
+        for (int i = 0; i < 330; ++i) {
+            const double was = noise(one.light[std::size_t(i)], v.frames[std::size_t(i)], 320, 180), now = noise(one.light[std::size_t(i)], w.frames[std::size_t(i)], 320, 180);
+            low = std::min(low, was);
+            if (std::abs(i - 150) <= 3 || std::abs(i - 300) <= 3) seam = std::min(seam, now);
+            mean += (was - now) / 330;
+        }
+        std::printf("  %s: склейка %.0f мс, самый слабый кадр %.2f дБ, у стыков %.2f, в среднем хуже на %.2f, файл %+.1f %%\n", tail.c_str(), took, low, seam, mean, 100. * (double(r.bytes) / double(a.bytes) - 1));
+        CHECK(seam > low - .5 && std::abs(mean) < .3);
+    } else std::printf("  %s: склейка %.0f мс, файл %+.1f %%\n", tail.c_str(), took, 100. * (double(r.bytes) / double(a.bytes) - 1));
+    // Звук — как в целом ролике
+    media::Sound x, y;
+    std::vector<float> n1(48000 * 2), n2(48000 * 2);
+    CHECK(x.open(whole.to) == media::Fail::None && y.open(g.to) == media::Fail::None);
+    x.read(5 * 48000 - 24000, n1.data(), 48000); y.read(5 * 48000 - 24000, n2.data(), 48000);
+    CHECK(n1 == n2 && std::any_of(n1.begin(), n1.end(), [](float f) { return f > .2f; }));
+
+    // Обложка — отдельным участком
+    auto cover = job(c, p, s, ("cover" + tail).c_str());
+    cover.cover = dir / "photo.png"; cover.count = 0;
+    CHECK(render::makeFilm(cover).frames == 1);
+    auto with = files; with.insert(with.begin(), cover.to);
+    g = full("covered" + tail); g.cover = cover.cover;
+    CHECK(render::glueFilm(g, with).fail == render::FilmFail::None && read(g.to).frames.size() == 331);
+    // Не то — не склеивается, и файла не остаётся
+    const auto wrong = [&](const std::vector<fs::path> &l) { g = full("wrong" + tail); return render::glueFilm(g, l).fail == render::FilmFail::Encoder && !fs::exists(g.to); };
+    CHECK(wrong({files[0], files[1]}) && wrong({}) && wrong({files[0], files[1], dir / "photo.png"}) && wrong({files[0], files[1], files[2], files[2]}));
+    RenderSetup t = s; t.size = RenderSize::P720;
+    auto big = job(c, p, t, ("big" + tail).c_str()); big.from = 300; big.count = 30;
+    CHECK(render::makeFilm(big).fail == render::FilmFail::None && wrong({files[0], files[1], big.to}));
+    std::stop_source stop;
+    stop.request_stop();
+    g = full("stopped" + tail);
+    CHECK(render::glueFilm(g, files, stop.get_token()).fail == render::FilmFail::Stopped && !fs::exists(g.to));
+}
+static void allPieces(Card &c, const RenderCan &can) {
+    RenderSetup s;
+    if (can.maker != RenderMaker::Cpu && can.h264.on) {
+        pieces(c, s, "-card264.mp4");
+        s.codec = RenderCodec::H265;
+        if (can.h265.on) pieces(c, s, "-card265.mkv");
+        return;
+    }
+    s.cpu = s.quick = true;
+    s.box = RenderBox::WebM; s.codec = RenderCodec::Vp9; s.sound = RenderSound::Opus;
+    pieces(c, s, "-vp9.webm");
+    if (coder.empty()) return;
+    s.box = RenderBox::Mp4; s.codec = RenderCodec::H264; s.sound = RenderSound::Aac;
+    pieces(c, s, "-x264.mp4");
+    s.box = RenderBox::Mkv; s.codec = RenderCodec::H265; s.ten = true;
+    pieces(c, s, "-x265.mkv");
+}
+
 static void processor(Card &c) {
     RenderSetup s;
     s.cpu = true;
@@ -456,12 +580,13 @@ static void processor(Card &c) {
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     _putenv_s("SVT_LOG", "1");                            // только ошибки
-    bool soft = false, fast = false, cpu = false;
+    bool soft = false, fast = false, cpu = false, split = false;
     int only = -1;
     for (int i = 1; i < argc; ++i) {
         soft = soft || !std::strcmp(argv[i], "--soft");
         cpu = cpu || !std::strcmp(argv[i], "--cpu");
         fast = fast || !std::strcmp(argv[i], "--speed");
+        split = split || !std::strcmp(argv[i], "--pieces");
         if (!std::strcmp(argv[i], "--card") && i + 1 < argc) only = std::atoi(argv[i + 1]);
     }
     dir = fs::temp_directory_path() / ("lassubbik-film-" + std::to_string(GetCurrentProcessId()));
@@ -477,6 +602,7 @@ int main(int argc, char **argv) {
     CHECK(ffmpeg(flag + "-filter_complex hstack=8 -frames:v 1 flag.png"));
     CHECK(ffmpeg("-f lavfi -i color=red:s=640x360,format=rgba,geq=r=255:g=0:b=0:a='if(lt(X\\,214)\\,0\\,if(lt(X\\,428)\\,128\\,255))' -frames:v 1 glass.png"));
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=1280x720,format=rgb24 -frames:v 1 photo.png"));
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=320x180:r=30 -frames:v 330 -c:v libopenh264 -g 30 -b:v 3M long.mp4"));
     {
         player::Indexes shared;
         indexes = &shared;
@@ -488,6 +614,7 @@ int main(int argc, char **argv) {
             RenderCan can = render::canOf(c.device.Get());
             std::printf("%s: H.264 %d до %d, H.265 %d (10 бит %d) до %d, AV1 %d (10 бит %d) до %d\n", c.name.c_str(), can.h264.on, can.h264.most, can.h265.on, can.h265.ten, can.h265.most, can.av1.on, can.av1.ten, can.av1.most);
             const bool card = can.maker != RenderMaker::Cpu && can.h264.on;
+            if (split) { allPieces(c, can); continue; }
             if (fast) { if (card) speed(c, i == 0); continue; }
             RenderSetup s;
             if (card) {
@@ -519,6 +646,7 @@ int main(int argc, char **argv) {
                 CHECK(render::makeFilm(j).fail == render::FilmFail::NoMaker);
                 processor(c);
             }
+            allPieces(c, can);
             colors(c, s, "flag.mp4");
             together(c, s, "aac.mp4", 0);
             together(c, s, "aac-part.mp4", .5);

@@ -7,6 +7,9 @@
 #include <map>
 #include <stop_token>
 #include <string>
+#include <vector>
+
+struct AVFrame;
 
 namespace render {
 
@@ -27,7 +30,12 @@ struct FilmJob {
     // Файл проекта перестал читаться или отдал испорченный кадр: правда — его больше нет, и рендер останавливается
     std::function<bool(const core::Id &media)> lost;
     std::filesystem::path coder;                           // ffmpeg.exe с x264 и x265; пусто — его нет
-    std::int64_t all() const { return clock.frames + (cover.empty() ? 0 : 1); }     // кадров в файле
+    // Только эти кадры ролика: файл начинается с опорного, на соседей не ссылается, звука в нём нет. Меньше нуля — ролик целиком.
+    // Ноль кадров с обложкой — одна обложка
+    std::int64_t from = 0, count = -1;
+    std::function<void(const AVFrame &)> peek;             // для проверок: кадр перед сжатием; из памяти видеокарты не виден
+    std::int64_t frames() const { return count < 0 ? clock.frames : count; }
+    std::int64_t all() const { return frames() + (cover.empty() ? 0 : 1); }     // кадров в файле
 };
 // NoMaker — кодировщика нет или ни с какими настройками не начал; Encoder — сломался посреди
 // Source — исходник пропал посреди рендера; Stuck — кадр не дождались
@@ -49,6 +57,10 @@ FilmResult makeFilm(const FilmJob &job, std::stop_token stop = {});
 struct Original;                                           // см. original.h
 // «Без пересжатия»: картинка — сжатые кадры исходника как есть. Готовое проверяется; не сошлось — Encoder, нужен makeFilm
 FilmResult copyFilm(const FilmJob &job, const Original &from, std::stop_token stop = {});
+
+// Готовые участки — в один ролик без пересжатия, со звуком. По порядку: обложка, если она есть, и все кадры.
+// Число кадров и картинка по обе стороны каждого стыка проверяются; не сошлось — Encoder, нужен makeFilm
+FilmResult glueFilm(const FilmJob &job, const std::vector<std::filesystem::path> &pieces, std::stop_token stop = {});
 
 bool cpuCan(core::RenderCodec c);                          // процессор умеет сам; H.264 и H.265 — только с ffmpeg.exe
 core::RenderMaker makerOf(ID3D11Device *device);           // чей кодировщик у этой видеокарты; Cpu — ничей

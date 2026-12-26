@@ -4,6 +4,7 @@
 #include "decor.h"
 #include "effect.h"
 #include "join.h"
+#include "picturecode.h"
 #include "richtext.h"
 #include "render.h"
 #include "untouched.h"
@@ -337,7 +338,87 @@ static void same() {
     CHECK(!ok(x) && untouched(x, {}, part));
 }
 
+// Участки и их коды: код меняется только у того, что задела правка
+static void pieces() {
+    Project p;
+    ProjectSettings o; o.width = 640; o.height = 360; o.fpsNum = 30000; o.fpsDen = 1001; p.put(o);
+    const Grid g(p);
+    RenderSetup s;
+    const auto cut = [&](RenderSpan x, RenderSetup q = {}) { return renderPieces(renderClock(p, q, x), x.part); };
+    // Подряд, без дыр, и граница — первый кадр после пяти секунд
+    auto l = cut({0, g.time(700), false});
+    std::int64_t at = 0;
+    for (const auto &x : l) { CHECK(x.from == at && x.count > 0 && x.fits && (!at || (g.time(at) >= std::int64_t(&x - l.data()) * sec(5) && g.time(at - 1) < std::int64_t(&x - l.data()) * sec(5)))); at += x.count; }
+    CHECK(at == 700 && l.size() == 5);
+    // Отрезок: середина — те же участки, края свои
+    const auto m = cut({g.time(100), g.time(400), true});
+    CHECK(m.size() == 3 && !m[0].fits && m[1].fits && !m[2].fits && m[1].from + 100 == l[1].from && m[1].count == l[1].count);
+    RenderSetup slow; slow.fpsNum = 24;
+    CHECK(cut({g.time(101), g.time(400), true}, slow) == (std::vector<RenderPiece>{{0, renderClock(p, slow, {g.time(101), g.time(400), true}).frames, false}}));
+
+    const auto track = [&](std::uint64_t n, TrackType t) { Track x; x.id = {1, n}; x.type = int(t); x.order = double(n); p.put(x); return x.id; };
+    const Id film = track(1, TrackType::Video), subs = track(2, TrackType::Subs), voice = track(3, TrackType::Audio);
+    for (std::uint64_t n : {1, 2}) { Media x; x.id = {2, n}; x.path = n == 1 ? "a.mp4" : "b.mp4"; x.duration = sec(100); p.put(x); }
+    const auto clip = [&](std::uint64_t n, Id t, std::uint64_t f, std::int64_t a, std::int64_t b) { Clip c; c.id = {3, n}; c.track = t; c.media = {2, f}; c.start = g.time(a); c.length = g.time(b) - g.time(a); p.put(c); };
+    clip(1, film, 1, 0, 290); clip(2, film, 2, 290, 620); clip(3, voice, 1, 0, 620);      // четыре участка и кусочек, стык внутри второго
+    Cue q; q.id = {4, 1}; q.track = subs; q.start = g.time(320); q.end = g.time(400); q.text = "раз"; p.put(q);
+    std::string b = "2", font = "1";
+    const Stamp files = [&](const std::string &f) { return f == "a.mp4" ? std::string("1") : b; }, faces = [&](const std::string &) { return font; };
+    const auto codes = [&](const Project &x, RenderSetup y = {}) {
+        const RenderClock c = renderClock(x, y, renderWhole(x));
+        std::vector<std::string> r;
+        for (const auto &z : renderPieces(c, false)) r.push_back(pieceCode(x, y, c, z.from, z.count, files, faces));
+        return r;
+    };
+    const auto was = codes(p);
+    CHECK(was.size() == 5 && was == codes(p) && std::none_of(was.begin(), was.end(), [](const auto &x) { return x.empty(); }));
+    // Какие участки изменились: «01000»
+    const auto diff = [&](const std::vector<std::string> &now) { std::string r; for (std::size_t i = 0; i < std::max(now.size(), was.size()); ++i) r += i < now.size() && i < was.size() && now[i] == was[i] ? '0' : '1'; return r; };
+    const auto with = [&](auto x) { Project y = p; y.put(x); return diff(codes(y)); };
+    Cue c = q; c.text = "два"; CHECK(with(c) == "00100");
+    c = q; c.words = toJson(std::vector<WordSpan>{{0, 1, [] { WordLook w; w.face = "Lobster"; return w; }()}}); CHECK(with(c) == "00100");
+    c = q; c.start = g.time(290); CHECK(with(c) == "01100");
+    c = q; c.original = "one"; c.byHand = true; CHECK(with(c) == "00000");     // на картинку не влияет
+    Clip k = *p.get<Clip>({3, 2}); k.opacity = .5; CHECK(with(k) == "01111");
+    k = *p.get<Clip>({3, 1}); k.effects = {usualEffect(EffectType::Grain)}; CHECK(with(k) == "11000");
+    k = *p.get<Clip>({3, 3}); k.volume = .1; CHECK(with(k) == "00000");
+    k = *p.get<Clip>({3, 2}); k.length -= g.time(1); CHECK(with(k) == "00001");      // ролик короче на кадр
+    Track t = *p.get<Track>(subs); t.visible = false; CHECK(with(t) == "00100");
+    t = *p.get<Track>(film); t.visible = false; CHECK(with(t) == "11111");
+    t = *p.get<Track>(film); t.name = "Другое"; CHECK(with(t) == "00000");
+    font = "2"; CHECK(diff(codes(p)) == "00100"); font = "1";                  // шрифт поменяли
+    b = "3"; CHECK(diff(codes(p)) == "01111");
+    b = ""; { const auto n = codes(p); CHECK(!n[0].empty() && n[1].empty() && n[4].empty()); } b = "2";      // файл пропал
+    RenderSetup y; y.subs = false; CHECK(diff(codes(p, y)) == "00100");
+    y = {}; y.clear = true; CHECK(diff(codes(p, y)) == "11111");
+    y = {}; y.size = RenderSize::P1080; CHECK(diff(codes(p, y)) == "11111");
+    y = {}; y.sound = RenderSound::Opus; y.norm = RenderNorm::Net; CHECK(diff(codes(p, y)) == "00000");
+    // Знак на месте от длины ролика не зависит, а ходящий из угла в угол — зависит
+    const auto marked = [&](bool corners, bool shorter) { Project z = p; WaterMark w = markOf(z); w.on = true; w.text = "я"; w.corners = corners; setMark(z, w); if (shorter) { Clip e = *z.get<Clip>({3, 2}); e.length -= g.time(1); z.put(e); e = *z.get<Clip>({3, 3}); e.length -= g.time(1); z.put(e); } return codes(z); };
+    CHECK(diff(marked(false, false)) == "11111");
+    { const auto x = marked(false, false), z = marked(false, true); CHECK(std::equal(x.begin(), x.begin() + 4, z.begin()) && x[4] != z[4]); }
+    CHECK(marked(true, false)[2] != marked(false, false)[2]);
+    // Отрезок берёт те же участки
+    const RenderClock part = renderClock(p, {}, {g.time(100), g.time(500), true}), full = renderClock(p, {}, renderWhole(p));
+    const auto in = renderPieces(part, true), all = renderPieces(full, false);
+    CHECK(in[1].fits && pieceCode(p, {}, part, in[1].from, in[1].count, files, faces) == was[1] && all[1].count == in[1].count);
+    // Пустое место — чёрное, а не пропажа
+    Project z = p; z.erase<Clip>({3, 1}); CHECK(diff(codes(z)) == "11000" && !codes(z)[0].empty());
+    // Внутри составного: правка надписи внутри меняет только свой участок
+    const Compounded boxed = compound(viewOf(p), {{3, 1}, {3, 2}, {4, 1}}, "Составной");
+    CHECK(boxed.clip);
+    if (boxed.clip) {
+        const auto one = codes(boxed.project);
+        Project w = wholeOf(boxed.project);
+        Cue inner = *w.get<Cue>({4, 1}); inner.text = "три"; w.put(inner);
+        const auto two = codes(viewOf(w));
+        std::string d; for (std::size_t i = 0; i < one.size(); ++i) d += one[i] == two[i] && !one[i].empty() ? '0' : '1';
+        CHECK(d == "00100");
+    }
+}
+
 int main() {
+    pieces();
     same();
     needs();
     pairs();
