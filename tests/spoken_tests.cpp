@@ -1,8 +1,9 @@
 // Речь в текст и время слов. Без ключей — только то, чему не нужны модели.
 // spoken_tests --text <папка модели> <звук.wav 16 кГц моно> [секунд]   — распознать
 // spoken_tests --times <папка модели> <звук.wav> <текст.txt> [секунд]  — время слов
+// spoken_tests --both <папка распознавания> <папка времени слов> <звук.wav> [секунд] — одно за другим, как в программе
 // spoken_tests --same <модель для видеокарты> <та же для процессора> — совпадают ли ответы на придуманных числах; любая сторона — 12
-// --stop=секунд у --text — сначала остановить на полпути, можно несколько раз
+// --stop=секунд у --text — остановить на полпути до распознавания и после, можно несколько раз
 // --card — считать на видеокарте; без него — процессором. --half — процессором, но сборкой для видеокарты: та же точность, медленно.
 #include "spoken.h"
 #include <chrono>
@@ -96,6 +97,31 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (!a.empty() && a[0] == "--both") {
+        const auto sound = wav(a.at(3), a.size() > 4 ? std::stod(a[4]) : 170);
+        const fs::path m = a.at(1);
+        const Listener l(m / "Qwen3-ASR-1.7B-Q8_0.gguf", m / "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf");
+        const Timer t(timer(a.at(2)));
+        Bench bench;
+        bench.setCpuOnly(!card);
+        for (int k = 0; k < 2; ++k) {              // второй круг: распознаванию снова нужно место
+            std::string text;
+            std::vector<std::string> words;
+            std::vector<hear::Times> r;
+            const double start = seconds();
+            double middle = 0;
+            const auto d = bench.work({}, [&](Room &room) {
+                text = l.text(room, sound);
+                middle = seconds();
+                std::istringstream in(text);
+                words = {std::istream_iterator<std::string>(in), {}};
+                r = t.times(room, t.hear(room, sound), sound, words);
+            });
+            if (!k) for (std::size_t i = 0; i < r.size(); ++i) std::printf("%.1f %.1f %s\n", r[i].from, r[i].to, words[i].c_str());
+            std::printf("слов %zu, текст %.1f с, время %.1f с, видеокарта: %d, не справилась: %d %s\n", words.size(), middle - start, seconds() - middle, d.gpu, d.fellBack, d.why.c_str());
+        }
+        return 0;
+    }
     if (!a.empty()) {
         Bench bench;
         bench.setCpuOnly(!card);
@@ -109,7 +135,7 @@ int main(int argc, char **argv) {
             if (text) {
                 const fs::path m = a[1];
                 const Listener l(m / "Qwen3-ASR-1.7B-Q8_0.gguf", m / "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf");
-                for (const double after : stops) {
+                const auto halt = [&] { for (const double after : stops) {
                     std::stop_source stop;
                     double asked = 0;
                     std::jthread later([&] { std::this_thread::sleep_for(std::chrono::duration<double>(after)); asked = seconds(); stop.request_stop(); });
@@ -117,7 +143,8 @@ int main(int argc, char **argv) {
                     try { bench.work(stop.get_token(), [&](Room &r) { l.text(r, sound); }); } catch (const Stopped &) { stopped = true; }
                     later.join();
                     std::printf("Остановка через %.1f с: %d, прошло %.2f с, помощник жив: %d\n", after, stopped, seconds() - asked, bench.loaded());
-                }
+                } };
+                halt();
                 for (int k = 0; k < 2; ++k) {      // второй раз модель уже загружена
                     start = seconds();
                     std::string s;
@@ -127,6 +154,7 @@ int main(int argc, char **argv) {
                     if (back || was != 1) std::printf("ХОД СКАЧЕТ\n");
                     std::printf("%s\n%.1f с, видеокарта: %d, не справилась: %d %s\n", s.c_str(), seconds() - start, d.gpu, d.fellBack, d.why.c_str());
                 }
+                halt();                            // модель уже загружена
             } else {
                 SpokenFiles f = timer(a[1]);
                 if (half) f.cpu = f.card;

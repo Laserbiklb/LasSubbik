@@ -65,6 +65,7 @@ public:
     }
     ~Link() { kill(); }
     void kill() { m_dead = true; if (m_process.h) TerminateProcess(m_process.h, 0); }
+    void finish() { kill(); if (m_process.h) WaitForSingleObject(m_process.h, 2000); }       // память свободна, только когда процесса нет
     bool dead() const { return m_dead; }
     void setStop(std::stop_token s) { std::lock_guard g(m_talk); m_token = std::move(s); }
     const std::stop_token &token() const { return m_token; }
@@ -207,7 +208,7 @@ std::string Talk::answer(const std::string &question, const std::vector<float> &
     }
 }
 
-Room::Room(fs::path helper, std::stop_token stop) : m_link(std::make_shared<Link>(helper)) {
+Room::Room(fs::path helper, std::stop_token stop) : m_helper(std::move(helper)), m_link(std::make_shared<Link>(m_helper)) {
     m_link->setStop(std::move(stop));
     const auto back = m_link->ask(Order::Cards, {});
     Reader r(back.data(), back.size());
@@ -269,8 +270,14 @@ bool Room::has(const fs::path &file) const {
     return (m != m_models.end() && m->second) || (t != m_talks.end() && t->second);
 }
 void Room::clear() {
-    while (!m_models.empty()) { const auto f = m_models.begin()->first.first; unload(f); }
-    while (!m_talks.empty()) { const auto f = m_talks.begin()->first.first; unload(f); }
+    if (m_models.empty() && m_talks.empty()) return;
+    check();
+    const auto stop = m_link->token();
+    m_link->finish();
+    m_models.clear();
+    m_talks.clear();
+    m_link = std::make_shared<Link>(m_helper);
+    m_link->setStop(stop);
 }
 
 void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }
@@ -285,7 +292,7 @@ Bench::Bench(std::chrono::milliseconds idle) : m_idle(idle), m_watch([this](std:
 }) {}
 Bench::~Bench() { m_watch.request_stop(); m_wake.notify_all(); }
 void Bench::setCpuOnly(bool on) { std::lock_guard g(m_lock); m_cpuOnly = on; }
-bool Bench::loaded() const { std::lock_guard g(m_lock); return m_room != nullptr; }
+bool Bench::loaded() const { std::lock_guard g(m_lock); return m_room && !m_room->m_link->dead(); }
 void Bench::release() { { std::lock_guard g(m_lock); if (!m_busy) m_room.reset(); } m_wake.notify_all(); }
 
 void Bench::open(std::stop_token stop, bool gpu) {

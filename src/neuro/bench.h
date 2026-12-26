@@ -125,11 +125,13 @@ public:
     std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
     bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
     void unload(const std::filesystem::path &file);
-    void clear();                                  // выгрузить всё: место нужно другой нейросети
+    // Выгрузить всё: место нужно другой нейросети. Помощник запускается заново: иначе DirectML оставляет видеопамять за собой
+    void clear();
     void check() const;                            // остановили — бросает Stopped
 
 private:
     friend class Bench;
+    const std::filesystem::path m_helper;
     std::shared_ptr<Link> m_link;
     std::vector<Card> m_cards;
     int m_card = -1;

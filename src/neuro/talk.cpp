@@ -2,6 +2,7 @@
 #include <llama.h>
 #include <mtmd-helper.h>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
 #include <stdexcept>
@@ -69,6 +70,8 @@ struct Api {
     // Видеокарта с этим именем. Имена у Windows и у драйвера бывают разной длины
     ggml_backend_dev_t card(const std::string &name) {
         if (!cards) {
+            // Веса — только в памяти, которую процессор не видит: на RTX 3050 Ti распознавание на четверть быстрее
+            _putenv_s("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
             if (!ggml_backend_load(utf8(dir / L"vulkan" / L"ggml-vulkan.dll").c_str())) fail("Vulkan не загрузился");
             cards = true;
         }

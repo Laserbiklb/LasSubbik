@@ -116,6 +116,7 @@ static void troubles() {
             s = t->answer(lost ? "потеря" : "вопрос", {1, 2, 4}, 9, [&](double p, int n) { steps.emplace_back(p, n); });
             r.clear();
             CHECK(!r.has("text"));
+            CHECK(r.talk("text", "sound", 100)->answer("ещё", {}, 1) == "ещё=0/1");       // помощник новый и отвечает
         });
         CHECK(s == (lost ? "потеря=7/9" : "вопрос=7/9") && d.gpu != lost && d.fellBack == lost);
         CHECK(steps.size() == 6 && steps[2] == std::pair(1., 0) && steps.back() == std::pair(1., 24) && std::is_sorted(steps.begin(), steps.end()));
