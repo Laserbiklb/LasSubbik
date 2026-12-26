@@ -81,7 +81,7 @@ struct Input {
     Input(std::string n, Tensor &&) = delete;
     Input(std::string n, KeptPtr k) : name(std::move(n)), kept(std::move(k)) {}
 };
-struct Want { std::string name; bool keep = false; };
+struct Want { std::string name; bool keep = false; KeptPtr into = {}; };           // into — ответ ляжет в эту таблицу, новой не будет
 struct Got { Tensor value; KeptPtr kept; };
 
 class Model {
@@ -90,6 +90,7 @@ public:
     Model(std::shared_ptr<Link> l, std::uint32_t id) : m_link(std::move(l)), m_id(id) {}
     std::vector<Slot> ins, outs;
     std::vector<Got> run(const std::vector<Input> &in, const std::vector<Want> &out);
+    KeptPtr make(Type t, std::vector<std::int64_t> dims);      // пустая таблица там, где считает модель; внутри нули
 
 private:
     friend class Room;

@@ -161,12 +161,13 @@ std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want
         w.raw(i.value->data.data(), i.value->data.size());
     }
     w.num(std::uint32_t(out.size()));
-    for (const Want &o : out) { w.text(o.name); w.num(std::uint8_t(o.keep)); }
+    for (const Want &o : out) { w.text(o.name); w.num(o.into ? Out::Into : o.keep ? Out::Keep : Out::Give); if (o.into) w.num(o.into->id()); }
     const auto back = m_link->ask(Order::Run, w);
     Reader r(back.data(), back.size());
     std::vector<Got> got;
     for (std::size_t i = 0; i < out.size(); ++i) {
         Got g;
+        if (out[i].into) { g.kept = out[i].into; got.push_back(std::move(g)); continue; }
         const auto id = r.num<std::uint64_t>();
         const Type t = r.num<Type>();
         auto dims = r.dims();
@@ -175,6 +176,16 @@ std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want
         got.push_back(std::move(g));
     }
     return got;
+}
+
+KeptPtr Model::make(Type t, std::vector<std::int64_t> dims) {
+    Writer w;
+    w.num(m_id);
+    w.num(t);
+    w.dims(dims);
+    const auto back = m_link->ask(Order::Make, w);
+    Reader r(back.data(), back.size());
+    return std::make_shared<const Kept>(m_link, r.num<std::uint64_t>(), t, std::move(dims));
 }
 
 Room::Room(fs::path helper, std::stop_token stop) : m_link(std::make_shared<Link>(helper)) {

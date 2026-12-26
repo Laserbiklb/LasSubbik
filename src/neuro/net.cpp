@@ -67,6 +67,7 @@ public:
         case Order::Load: return load(in, out);
         case Order::Run: return run(in, out);
         case Order::Drop: for (auto n = in.num<std::uint32_t>(); n; --n) m_kept.erase(in.num<std::uint64_t>()); return;
+        case Order::Make: return make(in, out);
         case Order::Unload: m_models.erase(in.num<std::uint32_t>()); return;
         }
         throw std::runtime_error("незнакомая команда");
@@ -108,6 +109,22 @@ private:
         m_models.emplace(id, std::move(m));
     }
 
+    static Ort::MemoryInfo place(int card) {
+        return card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    }
+    void make(Reader &in, Writer &out) {
+        const auto it = m_models.find(in.num<std::uint32_t>());
+        if (it == m_models.end()) throw std::runtime_error("нет такой модели");
+        const Type t = in.num<Type>();
+        const auto dims = in.dims();
+        const std::uint64_t bytes = bytesOf(t, dims);
+        const auto a = std::make_shared<Ort::Allocator>(it->second.session, place(it->second.card));
+        auto v = Ort::Value::CreateTensor(*a, dims.data(), dims.size(), kindOf(t));
+        if (it->second.card < 0 && bytes) std::memset(v.GetTensorMutableRawData(), 0, std::size_t(bytes));      // у видеокарты новая память и так из нулей
+        out.num(++m_next);
+        m_kept.emplace(m_next, Left{a, std::move(v)});
+    }
+
     void run(Reader &in, Writer &out) {
         const auto it = m_models.find(in.num<std::uint32_t>());
         if (it == m_models.end()) throw std::runtime_error("нет такой модели");
@@ -119,7 +136,7 @@ private:
             if (const auto id = in.num<std::uint64_t>()) {
                 const auto k = m_kept.find(id);
                 if (k == m_kept.end()) throw std::runtime_error("нет отложенного: " + name);
-                io.BindInput(name.c_str(), k->second);
+                io.BindInput(name.c_str(), k->second.value);
                 continue;
             }
             const Type t = in.num<Type>();
@@ -132,12 +149,16 @@ private:
             if (bytes) std::memcpy(held.back().GetTensorMutableRawData(), data, std::size_t(bytes));
             io.BindInput(name.c_str(), held.back());
         }
-        const Ort::MemoryInfo here = m.card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, m.card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-        std::vector<bool> keep;
+        const Ort::MemoryInfo here = place(m.card);
+        std::vector<Out> how;
         for (auto n = in.num<std::uint32_t>(); n; --n) {
             const std::string name = in.text();
-            keep.push_back(in.num<std::uint8_t>() != 0);
-            io.BindOutput(name.c_str(), keep.back() ? here : m_cpu);
+            how.push_back(in.num<Out>());
+            if (how.back() == Out::Into) {
+                const auto k = m_kept.find(in.num<std::uint64_t>());
+                if (k == m_kept.end()) throw std::runtime_error("нет отложенного: " + name);
+                io.BindOutput(name.c_str(), k->second.value);
+            } else io.BindOutput(name.c_str(), how.back() == Out::Keep ? here : m_cpu);
         }
 
         Ort::RunOptions o;
@@ -149,15 +170,16 @@ private:
         auto r = io.GetOutputValues();
         SetEvent(m_over);
         for (std::size_t i = 0; i < r.size(); ++i) {
+            if (how[i] == Out::Into) continue;
             const auto t = r[i].GetTensorTypeAndShapeInfo();
             const Type type = Type(std::uint32_t(t.GetElementType()));
             const auto dims = t.GetShape();
             const std::uint64_t bytes = bytesOf(type, dims);
-            const std::uint64_t id = keep[i] ? ++m_next : 0;
+            const std::uint64_t id = how[i] == Out::Keep ? ++m_next : 0;
             out.num(id);
             out.num(type);
             out.dims(dims);
-            if (id) m_kept.emplace(id, std::move(r[i]));
+            if (id) m_kept.emplace(id, Left{{}, std::move(r[i])});
             else out.raw(r[i].GetTensorRawData(), std::size_t(bytes));
         }
     }
@@ -166,7 +188,8 @@ private:
     Ort::MemoryInfo m_cpu;
     HANDLE m_stop, m_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::map<std::uint32_t, Model> m_models;
-    std::map<std::uint64_t, Ort::Value> m_kept;    // отложенное освобождается раньше моделей
+    struct Left { std::shared_ptr<Ort::Allocator> from; Ort::Value value; };       // память живёт не дольше того, кто её выдал
+    std::map<std::uint64_t, Left> m_kept;    // отложенное освобождается раньше моделей
     std::uint32_t m_model = 0;
     std::uint64_t m_next = 0;
 };

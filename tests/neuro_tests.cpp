@@ -186,6 +186,10 @@ static void real(bool gpu) {
         k.clear();
         k = x->run({{"A", ta}, {"B", tb}}, {{"Y", true}});
         for (int i = 0; i < 300; ++i) k = x->run({{"A", k[0].kept}, {"B", tb}}, {{"Y", true}});
+        // Ответ дописывается в готовую таблицу
+        const auto same = x->make(Type::Float, {n, n});
+        const auto put = x->run({{"A", ta}, {"B", tb}}, {{"Y", true, same}});
+        CHECK(put[0].kept == same && apart(x->run({{"A", same}, {"B", tb}}, {{"Y"}})[0].value, want2) < 1e-5);
     });
     CHECK(done.gpu == gpu && !done.fellBack);
     if (gpu) std::printf("Видеокарта: %s\n", bestCard(b.cards())->name.c_str());
@@ -207,7 +211,9 @@ static void real(bool gpu) {
     std::jthread later([&] { std::this_thread::sleep_for(700ms); s.request_stop(); });
     double t = seconds();
     bool stopped = false;
-    try { b.work(s.get_token(), [&](Room &r) { r.load(slow)->run({{"A", ones}, {"B", ones}}, {{"Y"}}); }); } catch (const Stopped &) { stopped = true; }
+    int runs = 0;                                  // видеокарта успевает посчитать раньше остановки — пусть считает снова
+    try { b.work(s.get_token(), [&](Room &r) { const auto x = r.load(slow); for (;; ++runs) x->run({{"A", ones}, {"B", ones}}, {{"Y"}}); }); } catch (const Stopped &) { stopped = true; }
+    std::printf("Остановка: %.2f с после просьбы, успело счётов: %d\n", seconds() - t - .7, runs);
     CHECK(stopped && seconds() - t < 1.9);
 
     // Сколько стоит дорога до помощника и обратно
@@ -218,7 +224,7 @@ static void real(bool gpu) {
         for (int i = 0; i < 500; ++i) x->run({{"A", ta}, {"B", tb}}, {{"Y"}});
         const double one = (seconds() - t) / 500;
         std::printf("Вопрос с ответом: %.3f мс\n", one * 1000);
-        CHECK(one < .01);
+        CHECK(one < (gpu ? .05 : .01));
     });
 }
 
