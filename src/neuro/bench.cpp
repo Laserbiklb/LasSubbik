@@ -224,15 +224,18 @@ Room::Room(fs::path helper, std::stop_token stop) : m_helper(std::move(helper)),
 Room::~Room() { m_link->kill(); }
 void Room::check() const { if (m_link->token().stop_requested()) throw Stopped{}; }
 
-std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu) {
+std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &sizes, bool apart) {
     const int card = cpu ? -1 : m_card;
-    auto &m = m_models[{file, card}];
+    auto &m = m_models[{file, {card, sizes}}];
     if (m) return m;
     Writer w;
     w.text(utf8(file));
     w.num(std::int32_t(card));
     // Половина потоков остаётся просмотру
     w.num(std::int32_t(std::max(1u, std::thread::hardware_concurrency() / 2)));
+    w.num(std::uint32_t(sizes.size()));
+    for (const auto &[name, n] : sizes) { w.text(name); w.num(n); }
+    w.num(std::uint8_t(apart));
     const auto back = m_link->ask(Order::Load, w);
     Reader r(back.data(), back.size());
     auto x = std::make_shared<Model>(m_link, r.num<std::uint32_t>());
@@ -265,7 +268,7 @@ std::shared_ptr<Talk> Room::talk(const fs::path &text, const fs::path &sound, in
     return t = std::make_shared<Talk>(m_link, Reader(back.data(), back.size()).num<std::uint32_t>());
 }
 bool Room::has(const fs::path &file) const {
-    const auto m = m_models.find({file, m_card});
+    const auto m = m_models.find({file, {m_card, {}}});
     const auto t = m_talks.find({file, m_card});
     return (m != m_models.end() && m->second) || (t != m_talks.end() && t->second);
 }

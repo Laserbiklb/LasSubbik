@@ -6,6 +6,7 @@
 #include <dxgi1_4.h>
 #include <onnxruntime_cxx_api.h>
 #include <dml_provider_factory.h>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -126,6 +127,8 @@ private:
         fix("batch", windows ? kVoiceWindows : 1);
         if (windows) fix("samples", 160000);
         if (prints) { fix("voice", kVoicePrints); fix("fbank_frames", 998); fix("frames", 589); }
+        for (auto n = in.num<std::uint32_t>(); n; --n) { const std::string name = in.text(); fix(name.c_str(), in.num<std::int64_t>()); }
+        if (in.num<std::uint8_t>()) o.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
         if (card >= 0) {
             o.DisableMemPattern();
             o.SetExecutionMode(ORT_SEQUENTIAL);
@@ -200,6 +203,8 @@ private:
         std::jthread guard([&] { const HANDLE both[] = {m_over, m_stop}; if (WaitForMultipleObjects(2, both, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) o.SetTerminate(); });
         struct Off { HANDLE h; ~Off() { SetEvent(h); } } off{m_over};
         m.session.Run(o, io);
+        // Оставленное на видеокарте возьмёт другая модель, а очередь у каждой своя: без ожидания она прочла бы недописанное
+        if (std::find(keep.begin(), keep.end(), true) != keep.end()) io.SynchronizeOutputs();
         auto r = io.GetOutputValues();
         SetEvent(m_over);
         for (std::size_t i = 0; i < r.size(); ++i) {

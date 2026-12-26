@@ -1,6 +1,6 @@
 # Прогоняет тесты в облаке: независимые — одновременно, окна — по одному масштабу.
 # Непройденное видно прямо на странице сборки.
-#   testy.py папка_сборки общие | всё  [папка_снимков]
+#   testy.py папка_сборки общие | всё | окна  [папка_снимков]      всё — кроме окон: вместе с ними не укладывается в час
 import os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -47,8 +47,10 @@ def show(r):
 if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
-names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'person', 'cuestyle', 'sheet', 'cueanim', 'text', 'placing', 'keyrules', 'drawing', 'decor', 'render', 'cutout', 'spell', 'fontshelf', 'fontlater', 'compound', 'psd', 'bank', 'report', 'storage', 'update'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard'] if what == 'всё' else [])
-jobs = [(n, exe(n)) for n in names]
+names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'person', 'cuestyle', 'sheet', 'cueanim', 'text', 'placing', 'keyrules', 'drawing', 'decor', 'render', 'cutout', 'spell', 'fontshelf', 'fontlater', 'compound', 'psd', 'bank', 'report', 'storage', 'update',
+         'autosubs', 'frametext', 'burned', 'erasing', 'painting', 'voices', 'translate', 'hear', 'voicegroup', 'services', 'follow', 'surface', 'mask', 'lead'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard',
+         'veil', 'fills', 'neuro', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if what == 'всё' else [])
+jobs = [(n, exe(n)) for n in names] if what != 'окна' else []
 if what == 'всё':
     jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
 with ThreadPoolExecutor(4) as pool:
@@ -56,9 +58,6 @@ with ThreadPoolExecutor(4) as pool:
     done = [show(r) for r in raw]
 if what == 'всё':
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
-    # Имя папки — латиницей: в облаке русские буквы в параметрах программы пропадают
-    done.append(show(run('панель реплики', exe('app') + [os.path.join(shots or 'snimki', 'replika'), '--cue'])))
-    done.append(show(run('окно «Шрифты»', exe('app') + [os.path.join(shots or 'snimki', 'shrifty'), '--fonts'])))
     done.append(show(run('engine', exe('engine'))))
     done.append(show(run('speech', exe('speech'))))
     done.append(show(run('mix', exe('mix'))))       # считает звук вовремя: рядом с другими не успевает
@@ -72,6 +71,10 @@ if what == 'всё':
     done.append(show(run('рендер кадров', exe('film'))))
     done.append(show(run('звук рендера', exe('soundtrack'))))
     done.append(show(run('рендер целиком', exe('take'))))
+if what == 'окна':
+    # Имя папки — латиницей: в облаке русские буквы в параметрах программы пропадают
+    done.append(show(run('панель реплики', exe('app') + [os.path.join(shots or 'snimki', 'replika'), '--cue'])))
+    done.append(show(run('окно «Шрифты»', exe('app') + [os.path.join(shots or 'snimki', 'shrifty'), '--fonts'])))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))

@@ -6,4 +6,5 @@
 *.user
 vcpkg_installed/
 /oblako/
+__pycache__/
 /snimki/

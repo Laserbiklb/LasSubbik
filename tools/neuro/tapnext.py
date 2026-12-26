@@ -163,7 +163,7 @@ class Tap(nn.Module):
         return torch.cat([ax, ay], -1), big(self.look(x))[:, 0], sure, torch.stack(keep)
 
 
-def halved(src, to):
+def halved(src, to, small_in=('state',)):
     """Все таблицы — в половинную точность; места точек остаются в полной: до и после — Cast.
     Перевести сразу в половинной нельзя: процессор считает её в сотни раз медленнее"""
     import onnx
@@ -172,7 +172,7 @@ def halved(src, to):
     g = m.graph
     made = {i.name: nh.to_array(i) for i in g.initializer}
     kind, const, nodes, extra = {i.name: i.type.tensor_type.elem_type for i in g.input}, {}, [], {}
-    kind['state'] = T.FLOAT16
+    kind.update({k: T.FLOAT16 for k in small_in if k in kind})
     kind.update({k: nh.from_array(v[..., :0] if v.ndim else v).data_type for k, v in made.items()})
     for n in g.node:
         if n.op_type == 'Constant' and n.attribute[0].t.data_type == T.FLOAT: const[n.output[0]] = nh.to_array(n.attribute[0].t)

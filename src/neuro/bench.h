@@ -121,7 +121,10 @@ public:
     const std::vector<Card> &cards() const { return m_cards; }
     int card() const { return m_card; }            // на чём считать сейчас; −1 — процессор
     // Загруженная раньше берётся готовой. cpu — считать процессором, даже если есть видеокарта
-    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false);
+    // sizes — закрепить стороны, которые в модели любые (имя стороны и число): видеокарта готовится один раз и берёт меньше памяти
+    // apart — действие за действием: слитая в одно, большая модель берёт память с округлением до степени двойки
+    using Sizes = std::map<std::string, std::int64_t>;
+    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false, const Sizes &sizes = {}, bool apart = false);
     // sound — звуковая часть, пусто — не слушает; room — сколько меток вмещают вопрос и ответ вместе
     std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
     bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
@@ -137,7 +140,7 @@ private:
     std::shared_ptr<Link> m_link;
     std::vector<Card> m_cards;
     int m_card = -1;
-    std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Model>> m_models;
+    std::map<std::pair<std::filesystem::path, std::pair<int, Sizes>>, std::shared_ptr<Model>> m_models;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;
 };
 
