@@ -259,7 +259,11 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(!now().get<Mask>(poly)->keys.empty() && title() == "Ключ");
     pl.go(kFlicks * 2, false);
     QTest::qWait(60);
-    drag(middle(poly), middle(poly) + QPoint(-50, -30));
+    drag(middle(poly), middle(poly) + QPoint(-20, -10));
+    CHECK(keyFrames(now(), *now().get<Mask>(poly)).size() == 1);       // запись ключей выключена — сдвинулся тот, что есть
+    fire("autokey");
+    drag(middle(poly), middle(poly) + QPoint(-30, -20));
+    fire("autokey");
     CHECK(keyFrames(now(), *now().get<Mask>(poly)).size() == 2);
     QTest::qWait(60);
     saveWhole(w, "Чистка-ключи");
@@ -400,10 +404,10 @@ static void attach(MainWindow &w, Settings &s) {
     CHECK(tab.riders()->ids().size() == 3 && !tab.attachMenu()[0].enabled && bindOf(now(), second).mask == mask);
     QTest::qWait(80);
     saveWhole(w, "Привязка-чистка");
-    // Вторая маска едет за первой: рамка и перенос — где видно; за ней первую уже не привязать
+    // Вторая маска едет за первой: рамка и перенос — где видно; за ней первую уже не привязать, а остальных можно пересадить
     tab.list()->onPick(second, false);
     QTest::qWait(30);
-    CHECK(tab.attachMenu().size() == 1 && !tab.attachMenu()[0].enabled);
+    CHECK(tab.attachMenu().size() == 2 && item(tab.attachMenu(), "Рисунок").run && item(tab.attachMenu(), "Едет").run);
     if (const auto g = grips()) {
         const Spot c{g->box.cx, g->box.cy};
         const MaskBox own = maskBox(*now().get<Mask>(second), lookOf(*now().get<Mask>(second)), pl.place(), W, H);

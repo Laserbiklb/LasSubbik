@@ -289,7 +289,10 @@ std::vector<Id> leadsFor(const Project &p, const std::vector<Id> &ids) {
 bool bindTo(Project &p, const std::vector<Id> &ids, const Id &mask, std::int64_t time) {
     const std::vector<Id> can = leadsFor(p, ids);
     if (std::find(can.begin(), can.end(), mask) == can.end()) return false;
-    const Corners now = *leadCorners(p, mask, time, 1, 1);
+    // Углы хранятся в долях кадра, а считаются в его размере: поворот в квадрате был бы другим
+    const double w = p.settings()->width, h = p.settings()->height;
+    Corners now = *leadCorners(p, mask, time, w, h);
+    for (Spot &s : now) { s.x /= w; s.y /= h; }
     bool r = false;
     for (const Id &id : ids) {
         if (!canBind(p, id) || locked(p, id)) continue;

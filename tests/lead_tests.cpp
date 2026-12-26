@@ -69,6 +69,20 @@ static void record() {
     CHECK(static_cast<const Mask &>(*readObject(Kind::Mask, p.get<Mask>(n)->json())).bind.dump() == p.get<Mask>(n)->bind.dump());
 }
 
+// Привязали к уже повёрнутой маске — на этом кадре ничего не сдвинулось
+static void tilted() {
+    Project p = project();
+    const Id m = mask(p), c = cue(p, 0, 10);
+    turnMask(p, m, 30, 0);
+    CHECK(bindTo(p, {c}, m, sec(2)));
+    const auto d = drive(p, c, 2);
+    CHECK(d && d->still());
+    key(p, m, "place", {.5, .5}, 2);
+    key(p, m, "place", {.6, .5}, 4);
+    const auto e = drive(p, c, 4);
+    CHECK(e && near_(e->turn, 0) && near_(e->size, 1) && at(e->plane(960, 540), 1152, 540, .01));
+}
+
 static void motion() {
     Project p = project();
     const Id m = mask(p), q = cue(p, 0, 10);
@@ -350,6 +364,7 @@ static void mouse() {
 int main() {
     record();
     motion();
+    tilted();
     lean();
     calm();
     carry();

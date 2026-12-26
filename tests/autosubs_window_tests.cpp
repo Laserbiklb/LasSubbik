@@ -354,6 +354,7 @@ static void services(MainWindow &w, Settings &s) {
     pick("Определять при распознавании");
     CHECK(s.value("asrWho").toBool());
     forget();
+    { Project p = now(); clearRange(p); setRangeStart(p, 5 * kFlicks); setRangeEnd(p, 15 * kFlicks); w.workspace().edit(p, "Другой отрезок"); }       // у прежнего текст уже есть, без меток
     serve({{200, R"({"upload_url":"https://x/1"})"}, {200, R"({"id":"1"})"}, {200, R"({"status":"completed","words":[{"text":"One","start":1500,"end":1800,"speaker":"A"},{"text":"two","start":1900,"end":2200,"speaker":"B"}]})"}});
     press();
     CHECK(until([&] { return cues() == 2; }) && idle() && persons(now()).size() == 2);
@@ -499,7 +500,10 @@ static void translating(MainWindow &w, Settings &s) {
     // Лимит на второй пачке: первая остаётся
     count = 0;
     code = 456;
-    CHECK(deepl(nullptr) && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
+    wait = true;                                       // иначе задача кончится раньше, чем её увидят
+    const bool began = deepl(nullptr);
+    wait = false;
+    CHECK(began && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
     w.commands().trigger("undo");
     // Без интернета: модели нет — вопрос с размером
     s.set("offlineModel", "hy-mt3-1.8b");
@@ -521,6 +525,7 @@ static void translating(MainWindow &w, Settings &s) {
         QDir().mkpath(d);
         QFile x(d + "/x");
         CHECK(x.open(QIODevice::WriteOnly) && x.write("1") == 1);
+        x.close();
         CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("hy-mt3-1.8b"))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
         w.library().refresh();
         CHECK(until([&] { return w.library().item(w.library().find("hy-mt3-1.8b")).state == Library::State::Ready; }));
