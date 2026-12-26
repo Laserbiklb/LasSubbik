@@ -191,7 +191,7 @@ void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
 
 void ToolStrip::setTab(Tab t) {
     m_tab = t;
-    m_keys->setVisible(!m_pencil && ((m_pro && (t == Tab::Clean || t == Tab::Pro)) || m_recording));
+    m_keys->setVisible(!m_pencil && ((m_pro && (t == Tab::Clean || t == Tab::Pro)) || (m_maskKeys && t == Tab::Clean) || m_recording));
     arrange();
 }
 

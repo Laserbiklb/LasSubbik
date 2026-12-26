@@ -18,6 +18,7 @@ public:
     void setPlayer(Player &p, Settings &s);
     void setTool(int i);                      // 0 — «Курсор», 1 — «Обрезка»
     void setMagnet(bool on);                  // магнит включён — синий
+    void setMaskKeys(bool on) { if (on != m_maskKeys) { m_maskKeys = on; setTab(m_tab); } }      // у выбранной маски есть ключи: кнопка видна и без «Профи»
     void setKeys(bool on);     // «Запись ключей»: включена — кнопка красная и видна на всех вкладках
     void setFrames(bool on);                  // время кадрами
     TextField *timeField() const { return m_field; }  // «перейти ко времени»; пусто — закрыто
@@ -55,7 +56,7 @@ private:
     void closeTime();
     Player *m_player = nullptr;
     QPointer<TextField> m_field;
-    bool m_frames = false, m_recording = false;
+    bool m_frames = false, m_recording = false, m_maskKeys = false;
     Tab m_tab = Tab::Subs;
     bool m_pro = false;
 };

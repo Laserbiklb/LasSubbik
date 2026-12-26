@@ -242,6 +242,65 @@ void Engine::applySize(HWND hwnd, View &v) {
     m_sizes[hwnd] = {LONG(v.w), LONG(v.h)};
 }
 
+namespace {
+template <class T> using Com = Microsoft::WRL::ComPtr<T>;
+template <class F> Com<ID2D1PathGeometry> pathOf(ID2D1Factory1 *f, const std::vector<core::Spot> &dots, bool closed, bool filled, const F &there) {
+    Com<ID2D1PathGeometry> g;
+    Com<ID2D1GeometrySink> to;
+    check("контур", f->CreatePathGeometry(&g));
+    check("контур", g->Open(&to));
+    to->BeginFigure(there(dots[0]), filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+    for (std::size_t i = 1; i < dots.size(); ++i) to->AddLine(there(dots[i]));
+    if (dots.size() == 1) { const D2D1_POINT_2F q = there(dots[0]); to->AddLine(D2D1::Point2F(q.x + .01f, q.y)); }
+    to->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    check("контур", to->Close());
+    return g;
+}
+}  // namespace
+
+// Лист StCleanDraw: пунктир 7/5, к мыши — точки 2/4, белые кружки
+void Engine::draft(const PreviewScene::Grips &g, const std::function<D2D1_POINT_2F(const core::Spot &)> &there, float k) {
+    if (!m_dash) {
+        const auto style = [&](float on, float off, Com<ID2D1StrokeStyle1> &to) {
+            const float dash[]{on, off};
+            check("пунктир", m_d2dFactory->CreateStrokeStyle(D2D1::StrokeStyleProperties1(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_CUSTOM), dash, 2, &to));
+        };
+        style(3.5f, 2.5f, m_dash);
+        style(1.35f, 2.7f, m_dots);
+        check("линия", m_d2dFactory->CreateStrokeStyle(D2D1::StrokeStyleProperties1(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &m_wide));
+    }
+    const auto line = pathOf(m_d2dFactory.Get(), g.draft.line, g.draft.closed, g.draft.line.size() > 2, there);
+    if (g.draft.line.size() > 2) { m_brush->SetColor(D2D1::ColorF(0xffb347, .16f)); m_d2d->FillGeometry(line.Get(), m_brush.Get()); }
+    m_brush->SetColor(color(0xffb347));
+    if (g.draft.line.size() > 1) m_d2d->DrawGeometry(line.Get(), m_brush.Get(), 2 * k, m_dash.Get());
+    if (g.draft.next) m_d2d->DrawLine(there(g.draft.line.back()), there(*g.draft.next), m_brush.Get(), 1.5f * k, m_dots.Get());
+    for (const core::Spot &s : g.draft.dots) {
+        const D2D1_ELLIPSE e = D2D1::Ellipse(there(s), 4.5f * k, 4.5f * k);
+        m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+        m_d2d->FillEllipse(e, m_brush.Get());
+        m_brush->SetColor(color(0xffb347));
+        m_d2d->DrawEllipse(e, m_brush.Get(), 2 * k);
+    }
+}
+
+void Engine::brush(const PreviewScene::Grips &g, const std::function<D2D1_POINT_2F(const core::Spot &)> &there, float scale, float k) {
+    const auto &b = *g.brush;
+    const float r = std::max(.5f, float(b.radius) * scale);
+    if (!b.trail.empty()) {
+        if (!m_wide) check("линия", m_d2dFactory->CreateStrokeStyle(D2D1::StrokeStyleProperties1(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &m_wide));
+        m_brush->SetColor(b.cut ? D2D1::ColorF(229 / 255.f, 72 / 255.f, 77 / 255.f, 110 / 255.f) : D2D1::ColorF(47 / 255.f, 191 / 255.f, 113 / 255.f, 110 / 255.f));
+        m_d2d->DrawGeometry(pathOf(m_d2dFactory.Get(), b.trail, false, false, there).Get(), m_brush.Get(), 2 * r, m_wide.Get());
+    }
+    if (!b.shown) return;
+    const D2D1_POINT_2F q = there(b.at);
+    const D2D1_ELLIPSE e = D2D1::Ellipse(q, r, r);
+    for (const auto &[w, c] : {std::pair(2.2f, D2D1::ColorF(0, 0, 0)), std::pair(1.1f, D2D1::ColorF(1, 1, 1))}) {
+        m_brush->SetColor(c);
+        m_d2d->DrawEllipse(e, m_brush.Get(), w * k);
+        if (b.cut) m_d2d->DrawLine(D2D1::Point2F(q.x - std::min(4 * k, r * .6f), q.y), D2D1::Point2F(q.x + std::min(4 * k, r * .6f), q.y), m_brush.Get(), w * k);
+    }
+}
+
 void Engine::draw(View &v, const PreviewScene &s) {
     const float back[4] = {(s.back >> 16 & 255) / 255.f, (s.back >> 8 & 255) / 255.f, (s.back & 255) / 255.f, 1};
     const float black[4] = {0, 0, 0, 1};
@@ -298,6 +357,9 @@ void Engine::draw(View &v, const PreviewScene &s) {
             m_d2d->DrawEllipse(e, m_brush.Get(), 1);
             m_brush->SetColor(color(0x4d94ff));
         }
+        if (!g.draft.line.empty()) draft(g, there, k);
+        if (g.brush) brush(g, there, float(f.w) / float(g.frame.width), k);
+        m_brush->SetColor(color(0x4d94ff));
         if (g.handles) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(at(i), at((i + 1) % 4), m_brush.Get(), 1.5f * k);
         if (g.handles && g.corners) for (int i = 0; i < 4; ++i) {
             const D2D1_RECT_F spot = D2D1::RectF(at(i).x - 5 * k, at(i).y - 5 * k, at(i).x + 5 * k, at(i).y + 5 * k);

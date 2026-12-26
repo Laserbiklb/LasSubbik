@@ -290,7 +290,28 @@ static void frame() {
     CHECK(near_(now.w, was.w, .1) && near_(now.h, was.h, .1) && now.turn == 45 && near_(now.cx, 540, .1) && near_(now.cy, 960, .1));
 }
 
+static void turning() {
+    Project p = project();
+    const Id a = mask(p, .3, .3, .5, .6);
+    turnMask(p, a, 30, 0);
+    CHECK(near_(box(p, a).turn, 30, .01));
+    const MaskBox b = box(p, a);
+    freeCorners(p, a);
+    turnMask(p, a, 90, 0);
+    const MaskBox now = box(p, a);
+    CHECK(now.free && near_(std::remainder(now.turn - 90, 360), 0, .05) && near_(now.cx, b.cx, .05) && near_(now.cy, b.cy, .05));
+    // Полные обороты, накрученные ключами, остаются
+    const Id c = mask(p, .1, .1, .2, .2);
+    placeMask(p, c, "turn", {{725}, {}}, 0);
+    turnMask(p, c, 10, 0);
+    CHECK(near_(box(p, c).turn, 730, .01));
+    CHECK(wayOf(*p.get<Mask>(c)) == MaskWay::Blur);
+    changeMask(p, c, [](MaskLook &l) { l.way = MaskWay::Lead; });
+    CHECK(wayOf(*p.get<Mask>(c)) == MaskWay::Lead);
+}
+
 int main() {
+    turning();
     record();
     edges();
     soft();

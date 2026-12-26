@@ -166,6 +166,9 @@ void MainWindow::setPencil(bool on) {
         setForming({}, Forming::None);
         if (m_take) stopTake();
         cancelFrame();
+        setMaskDraw({});
+        setMaskPen(CleanTab::Pen::None);
+        setMaskPull(CleanTab::Pull::None);
         m_captionOver = {};
         m_timeline->setTool(TimelinePanel::Tool::Cursor);
     }

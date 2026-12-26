@@ -96,6 +96,8 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
     } else {
         if (!m_formBar) {
             m_formBar = new FormBar(this);
+        }
+        {                                                      // полоска одна с масками
             m_formBar->onDone = [this] { setForming({}, Forming::None); };
             m_formBar->onFlat = [this] { const bool mesh = m_forming == Forming::Mesh; const core::Id c = m_formed; changeForm([c, mesh](core::Project &p) { return letters::straighten(p, c, mesh); }, mesh ? "step.form.mesh.off" : "step.form.corners.off"); };
         }
@@ -109,7 +111,7 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
     m_hint->unflash();
 }
 void MainWindow::placeFormBar() {
-    if (m_forming == Forming::None || !m_formBar) return;
+    if ((m_forming == Forming::None && m_maskPull == CleanTab::Pull::None) || !m_formBar) return;
     const QRect at(m_preview->mapToGlobal(QPoint((m_preview->width() - m_formBar->width()) / 2, 12 - FormBar::kShadow)), m_formBar->size());
     if (m_formBar->geometry() != at) m_formBar->setGeometry(at);
 }
@@ -424,7 +426,7 @@ void MainWindow::pasteLook() {
 void MainWindow::copyAbove() {
     if (m_voice->refuse()) return;
     core::Project p = m_workspace->project();
-    const core::Picked fresh = core::copyAbove(p, m_timeline->picked(), {.subs = tx("track.subs").toStdString()});
+    const core::Picked fresh = core::copyAbove(p, m_timeline->picked(), {.image = tx("track.images").toStdString(), .subs = tx("track.subs").toStdString(), .masks = tx("track.masks").toStdString(), .drawings = tx("track.drawings").toStdString()});
     if (fresh.empty() || !m_workspace->edit(std::move(p), tx("step.duplicate"))) return;
     m_timeline->setPicked(fresh);
     m_messages->show(core::MessageKind::Info, tx(fresh.size() > 1 ? "caption.copies" : "caption.copy"));

@@ -51,6 +51,7 @@
 #include "fontwindow.h"
 #include "cueeditor.h"
 #include "coverwindow.h"
+#include "cleantab.h"
 #include "decortab.h"
 #include "penbar.h"
 
@@ -189,6 +190,9 @@ public:
     std::function<QString()> pickCube;         // файл готового цвета; автотест подставляет своё
     std::function<QString(const QString &was)> pickReplace;    // «Заменить»; автотест подставляет своё
     DecorTab &decor() { return *m_decor; }
+    CleanTab &clean() { return *m_clean; }
+    CleanTab::Pen maskPen() const { return m_maskPen; }
+    CleanTab::Pull maskPull() const { return m_maskPull; }
     PenBar *penBar() const { return m_penBar; }
     void setPencil(bool on);
     bool pencil() const { return m_pencil; }
@@ -426,6 +430,45 @@ private:
     void copyLook(const core::Id &id);
     void pasteLook();
     void copyAbove();
+    // Вкладка «Чистка кадра», cleanwork.cpp
+    CleanTab *m_clean = nullptr;
+    struct Drawn { core::MaskForm form = core::MaskForm::Rect; std::vector<core::Spot> dots; std::optional<core::Spot> from, to, next; };
+    std::optional<Drawn> m_drawn;                              // рисуют новую маску; места — в точках кадра
+    CleanTab::Pen m_maskPen = CleanTab::Pen::None;
+    CleanTab::Pull m_maskPull = CleanTab::Pull::None;
+    core::Id m_maskMain, m_maskOver, m_modeMask;               // текущая из выбранных; под мышью; чью форму правят карандашом и сеткой
+    struct Stroke { bool cut = false; std::vector<core::Spot> dots; bool right = false; };
+    std::optional<Stroke> m_stroke;
+    std::optional<core::Spot> m_penLast, m_penAt;              // конец прошлого штриха; где кисть
+    struct MaskPress { QPointF px; core::Id mask; core::MaskHit hit; bool click = false, on = false; std::unique_ptr<core::MaskDrag> drag; core::Project now; };
+    std::optional<MaskPress> m_mask;
+    std::unique_ptr<player::Still> m_smalls, m_colorShot;      // маленькие кадры списка; «Взять с видео»
+    std::uint64_t m_smallsOf = 0, m_colorOf = 0;
+    void makeClean();
+    void showClean();
+    void checkMaskModes();
+    bool cleanTab() const;
+    core::Spot spotAt(const QPointF &px) const;
+    void setMaskDraw(std::optional<core::MaskForm> f);
+    bool finishDraw();
+    void setMaskPen(CleanTab::Pen pen);
+    void setMaskPull(CleanTab::Pull pull);
+    bool editMask(const char *title, const std::function<void(core::Project &)> &f);
+    QString cleanHint() const;
+    void cleanGrips(const core::Project &p, std::optional<engine::PreviewScene::Grips> &g);
+    std::pair<core::Id, core::MaskHit> maskAt(const QPointF &px, const core::Id &below = {}) const;
+    bool pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool right);
+    void pullClean(const QPointF &px, Qt::KeyboardModifiers k);
+    void dropClean(const QPointF &px);
+    bool cancelClean();
+    std::optional<QCursor> overClean(const QPointF &px, Qt::KeyboardModifiers k);
+    void leaveClean();
+    bool twiceClean();
+    bool menuClean(const QPointF &px, const QPoint &global);
+    void maskMenu(const QPoint &global, bool list);
+    bool nudgeMask(int dx, int dy, bool repeat);
+    bool cleanKey(const core::Key &k);
+    void takeMaskColor(const QPointF &px);
     // Вкладка «Оформление», decorwork.cpp
     DecorTab *m_decor = nullptr;
     PenBar *m_penBar = nullptr;
@@ -514,7 +557,7 @@ private:
     bool m_autokey = false;                   // «Запись ключей»
     void keyHere();                           // «Ключ на этом кадре»
     // «Взять с видео»: ждём щелчка по кадру
-    struct Take { core::Id clip; int effect = 0; };
+    struct Take { core::Id clip; int effect = 0; bool mask = false; };      // mask — цвет выбранных масок
     std::optional<Take> m_take;
     void stopTake();
     void takeColor(const QPointF &px);

@@ -1,6 +1,7 @@
 #pragma once
 // Таймлайн без окна: что лежит на дорожках, где какая дорожка, масштаб, прокрутка и слежение за воспроизведением.
 #include "sequence.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,7 +21,8 @@ struct Bar {
     ObjectPtr what;                                // сам клип, реплика или маска
     std::shared_ptr<const Media> media;            // у клипа
 };
-std::string barName(const Bar &b);                 // имя файла или текст реплики одной строкой
+using WayNames = std::array<std::string, 4>;       // «Стереть», «Размытие», «Цвет», «Маска для привязки»
+std::string barName(const Bar &b, const WayNames &ways = {});         // имя файла, текст реплики или чем закрывает маска, одной строкой
 std::string barSpeed(const Bar &b);                // «1,5×», «1× назад»; обычная скорость — пусто
 int barKeys(const Bar &b);                         // сколько кадров с ключами
 

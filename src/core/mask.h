@@ -36,6 +36,7 @@ struct MaskLook {
 };
 MaskLook lookOf(const Mask &m);
 void setLook(Mask &m, const MaskLook &l);
+MaskWay wayOf(const Mask &m);                              // только способ: без разбора формы и штрихов
 std::map<Id, int> maskNumbers(const Project &p);           // номера без повторов, 0 — не показывать
 Limits maskLimits(const std::string &name);
 Value maskValue(const MaskLook &l, const std::string &name);
@@ -71,6 +72,7 @@ struct NewMask { MaskForm form = MaskForm::Rect; Spot from, to; std::vector<Spot
 Id addMask(Project &p, const NewMask &n, std::int64_t time, const Names &names = {});     // пусто — слишком мала
 void changeMask(Project &p, const Id &id, const std::function<void(MaskLook &)> &f);      // и у запертых не меняет ничего
 void placeMask(Project &p, const Id &id, const std::string &name, const Value &v, std::int64_t time, bool record = false);
+void turnMask(Project &p, const Id &id, double degrees, std::int64_t time, bool record = false);      // «Поворот»: у отдельных углов — вокруг их середины, по верхнему краю
 void dropMaskKeys(Project &p, const Id &id, std::int64_t time);    // «Убрать все»: маска встаёт там, где она сейчас
 void freeCorners(Project &p, const Id &id);                // отдельные углы — сразу во всех ключах
 void straighten(Project &p, const Id &id);                 // «Вернуть ровную»: ни углов, ни сетки

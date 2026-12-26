@@ -466,6 +466,12 @@ QString keyName(const core::Cue &, const std::string &row) {
     return QString::fromStdString(row);
 }
 
+QString keyName(const core::Mask &, const std::string &row) {
+    static const std::map<std::string, const char *> own{{"place", "look.place"}, {"size", "look.size"}, {"turn", "pro.turn"}, {"corners", "mask.corners"}};
+    const auto i = own.find(row);
+    return i == own.end() ? QString::fromStdString(row) : tx(i->second);
+}
+
 // Как называется настройка с ключами: «Размер», «Обрезка: слева», «Размытие: Сила»
 QString keyName(const core::Clip &c, const std::string &row) {
     static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};

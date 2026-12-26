@@ -90,6 +90,7 @@ private:
 };
 
 QString keyName(const core::Cue &c, const std::string &row);    // «Толщина обводки», «Место»
+QString keyName(const core::Mask &c, const std::string &row);   // «Место», «Углы»
 QString keyName(const core::Clip &c, const std::string &row);   // как называется настройка с ключами: «Размер», «Размытие: Сила»
 core::Speed speedOf(double shown);                             // «1,5» — 3/2
 

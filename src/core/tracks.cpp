@@ -1,5 +1,6 @@
 #include "tracks.h"
 #include "files.h"
+#include "mask.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -90,10 +91,11 @@ Rows ordered(std::vector<std::shared_ptr<const TrackRow>> v) {
 double lengthOf(double end, double width, double scale) { return std::max(0., end - width / scale); }
 }  // namespace
 
-std::string barName(const Bar &b) {
+std::string barName(const Bar &b, const WayNames &ways) {
     std::string s;
     if (b.kind == Kind::Cue) s = static_cast<const Cue &>(*b.what).text;
     else if (b.kind == Kind::Drawing) s = static_cast<const Drawing &>(*b.what).name;
+    else if (b.kind == Kind::Mask) s = ways[std::size_t(wayOf(static_cast<const Mask &>(*b.what)))];
     else if (b.media && b.media->type == int(MediaType::Compound)) s = b.media->name;
     else if (b.media) {
         s = b.media->path;

@@ -8,10 +8,11 @@ namespace {
 constexpr int kRuler = 24, kStripPad = 5;
 constexpr double kGem = 7, kPlus = 9, kNearJoin = 12, kIcon = 24;      // ромбик ловится с 7 точек; «+» — кружок 18; значок перехода не уже 24
 double secs(std::int64_t t) { return double(t) / double(core::kFlicks); }
-// Чьи это ключи: клипа или реплики
+// Чьи это ключи: клипа, реплики или маски
 template <class F> bool owner(const core::Project &p, const core::Id &id, const F &f) {
     if (const auto c = p.get<core::Clip>(id)) { f(*c); return true; }
     if (const auto c = p.get<core::Cue>(id)) { f(*c); return true; }
+    if (const auto c = p.get<core::Mask>(id)) { f(*c); return true; }
     return false;
 }
 }  // namespace

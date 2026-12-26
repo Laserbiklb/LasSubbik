@@ -219,6 +219,12 @@ static void copying() {
     for (const Id &id : r) { const bool low = p.get<Cue>(id)->text == "низ"; CHECK(lane(id).order < lane(low ? a : b).order && lane(id).order > lane(low ? b : c).order && p.get<Cue>(id)->start == 0); }
     { Track t = lane(c); t.locked = true; p.put(t); }
     CHECK(copyAbove(p, {c}).empty());
+    // Маска: своя дорожка масок над прежней, то же время
+    Track t; t.id = Id::make(); t.type = int(TrackType::Mask); t.order = 50; p.put(t);
+    Mask m; m.id = Id::make(); m.track = t.id; m.start = 5; m.end = 90; p.put(m);
+    const auto k = copyAbove(p, {m.id});
+    CHECK(k.size() == 1 && p.table(Kind::Mask).size() == 2);
+    if (k.size() == 1) { const auto n = p.get<Mask>(*k.begin()); const auto o = p.get<Track>(n->track); CHECK(n->start == 5 && n->end == 90 && o->type == int(TrackType::Mask) && o->order < 50); }
 }
 
 static void hard() {

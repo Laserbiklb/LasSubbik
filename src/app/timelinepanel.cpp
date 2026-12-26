@@ -1,4 +1,5 @@
 #include "timelinepanel.h"
+#include "cleantab.h"
 #include "compound.h"
 #include "protab.h"
 #include "timecode.h"
@@ -445,6 +446,7 @@ void TimelinePanel::settle() {
     const auto find = [&](const auto &c) { name = keyName(*c, m_curve.row); for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == c->track) m_curveRow = i; };
     if (const auto clip = m_curve.clip ? m_project.get<core::Clip>(m_curve.clip) : nullptr) find(clip);
     else if (const auto cue = m_curve.clip ? m_project.get<core::Cue>(m_curve.clip) : nullptr) find(cue);
+    else if (const auto mask = m_curve.clip ? m_project.get<core::Mask>(m_curve.clip) : nullptr) find(mask);
     m_lanes = core::lanes(rows, room() - (m_curveRow >= 0 ? core::kCurveHeight : 0));
     core::openCurve(m_lanes, m_curveRow);
     m_heads->setCurve(m_curveRow, m_curveRow >= 0 ? name : QString());
@@ -525,6 +527,7 @@ void TimelinePanel::push() {
     s.hover = m_hover;
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
+    s.ways = wayNames();
     s.clock = m_running ? m_player->clock() : std::function<double()>();
     if (m_player) { s.rate = m_player->speed(); s.line = m_player->returns(); s.open = m_player->recording(); s.strips = m_player->strips(); }
     m_view->setScene(s);
@@ -755,7 +758,7 @@ void TimelinePanel::hover(const QPointF &p) {
     QString name;
     if (h.bar) {
         at = h.bar->id;
-        name = QString::fromStdString(core::barName(*h.bar));
+        name = QString::fromStdString(core::barName(*h.bar, wayNames()));
         if (const int n = core::barKeys(*h.bar)) name += QStringLiteral(" · ") + tx("clip.keys").arg(n);
     }
     m_view->setCursor(bright || h.left || h.right || h.level.what == Level::In || h.level.what == Level::Out ? Qt::SizeHorCursor : h.level.what == Level::Point ? Qt::PointingHandCursor : h.level.what == Level::Line ? Qt::SizeVerCursor : Qt::ArrowCursor);

@@ -1,0 +1,118 @@
+#pragma once
+// Вкладка «Чистка кадра»: слева новая маска и список, справа настройки выбранных. Листы TabClean, TabCleanPro, StCleanEmpty, StCleanDraw, AllMask.
+#include "arrange.h"
+#include "board.h"
+#include "mask.h"
+#include "popup.h"
+#include "tabs.h"
+#include "tracks.h"
+#include <QImage>
+#include <QPointer>
+#include <map>
+
+core::WayNames wayNames();                                     // «Стереть», «Размытие», «Цвет», «Маска для привязки»
+QString maskName(const core::MaskLook &l, int number);         // чей текст закрывает, иначе способ; у одинаковых — « (1)»
+
+// Маски могут закрывать каждую вшитую реплику фильма: строки рисуются только те, что видно
+class MaskList : public QWidget {
+public:
+    static constexpr int kRow = 37, kStep = 38;
+    struct Row { core::Id id; QString name, time; bool on = true; bool operator==(const Row &) const = default; };
+    explicit MaskList(QWidget *parent = nullptr);
+    void setRows(std::vector<Row> rows);
+    void setPicked(const core::Picked &p);
+    const std::vector<Row> &rows() const { return m_rows; }
+    QRect rowRect(int i) const { return {0, i * kStep, width(), kRow}; }
+    std::function<void(const core::Id &, bool more)> onPick;   // more — с Ctrl: к уже выбранным
+    std::function<void(const core::Id &, const QPoint &)> onMenu;
+    std::function<QImage(const core::Id &)> picture;
+    QSize sizeHint() const override { return {200, int(m_rows.size()) * kStep}; }
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *) override { m_hot = -1; update(); }
+    void contextMenuEvent(QContextMenuEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void focusInEvent(QFocusEvent *) override { update(); }
+    void focusOutEvent(QFocusEvent *) override { update(); }
+
+private:
+    int at(const QPoint &p) const { const int i = p.y() < 0 ? -1 : p.y() / kStep; return i < int(m_rows.size()) ? i : -1; }
+    void reveal(int i);
+    std::vector<Row> m_rows;
+    core::Picked m_picked;
+    int m_hot = -1;
+};
+
+class CleanTab : public Board {
+public:
+    enum class Pen { None, Pencil, Eraser };
+    enum class Pull { None, Corners, Mesh };
+    CleanTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent);
+    void show(const core::Project &p, const core::Picked &picked, const core::Id &taken, std::int64_t at);
+    void setTime(std::int64_t at);
+    void setDraw(std::optional<core::MaskForm> form);          // рисуют новую: справа объяснение
+    void setPen(Pen p);
+    void setPull(Pull p);
+    void setPro(bool on);
+    double brush() const;                                      // радиус, единицы
+    const std::vector<core::Id> &masks() const { return m_masks; }     // выбранные, текущая — m_main
+    const core::Id &main() const { return m_main; }
+    bool keyed() const { return m_keyed; }                     // у выбранной есть ключи: кнопка «Ставить ключи…» видна и без «Профи»
+    void framesReady() { m_list->update(); }                   // можно снова собирать маленькие кадры
+    void framesLost();                                         // начатые уже не придут
+
+    std::function<void(const core::Id &, bool more)> onPick;
+    std::function<void(core::MaskForm)> onDraw;                // нажали фигуру; повторно — «Отмена»
+    std::function<void()> onCancel;
+    std::function<void(Pen)> onPen;
+    std::function<void(Pull)> onPull;
+    std::function<void()> onTake;                              // «Взять с видео»
+    std::function<void(const QString &)> onHint;
+    std::function<void(const core::Id &, const QPoint &)> onMenu;
+    std::function<bool()> record;
+    // Кадр ролика w × h: ложь — сейчас нельзя, спросят потом. Зовёт done всегда, пустая — не вышло
+    std::function<bool(const core::Project &, std::int64_t at, int w, int h, std::function<void(const QImage &)> done)> shoot;
+
+    // Для проверок
+    MaskList *list() const { return m_list; }
+    Button *shapeButton(core::MaskForm f) const { return m_shapes[int(f)]; }
+    std::optional<core::MaskForm> drawing() const { return m_draw; }
+    int smalls() const;                                        // сколько маленьких кадров готово
+
+private:
+    struct Small { std::shared_ptr<const core::Mask> mask; std::vector<std::shared_ptr<const core::Clip>> under; QImage image; bool busy = false; };
+    void buildLeft();
+    void buildRight() override;
+    void settings(QBoxLayout *v);
+    void keys(QBoxLayout *v);
+    void corners(QBoxLayout *v);
+    void attached(QBoxLayout *v);
+    void leadBoxes(QBoxLayout *v);
+    std::string signature() const;
+    std::shared_ptr<const core::Mask> main_() const { return m_project.get<core::Mask>(m_main); }
+    core::MaskLook look() const { const auto m = main_(); return m ? core::lookOf(*m) : core::MaskLook{}; }
+    std::int64_t at() const { return core::Grid(m_project).snap(m_at); }
+    template <class T> std::optional<T> same(const core::Project &p, const std::function<T(const core::MaskLook &)> &get) const;
+    void change(const char *title, const std::function<void(core::MaskLook &)> &f, const QString &merge = {});
+    void every(core::Project &p, const std::function<void(core::MaskLook &)> &f) const;
+    std::int64_t segment(const core::Mask &m) const;           // ключ, от которого идёт отрезок под курсором
+    QImage smallOf(const core::Id &id);
+
+    core::Picked m_picked;
+    std::vector<core::Id> m_masks;
+    core::Id m_main;
+    std::int64_t m_at = 0;
+    std::optional<core::MaskForm> m_draw;
+    Pen m_pen = Pen::None;
+    Pull m_pull = Pull::None;
+    bool m_pro = false, m_keyed = false, m_asking = false;
+    std::string m_built;
+    Button *m_shapes[3];
+    QWidget *m_empty, *m_box;
+    Label *m_count;
+    MaskList *m_list;
+    std::map<core::Id, Small> m_small;
+};

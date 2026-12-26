@@ -75,25 +75,32 @@ Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &nam
 std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names) {
     std::set<Id> r;
     std::map<Id, Id> lanes;                        // дорожка → новая над ней
-    for (const Id &id : cues) {
-        const auto c = p.get<Cue>(id);
-        const auto t = c ? p.get<Track>(c->track) : nullptr;
-        if (!t || t->locked) continue;
+    const auto copy = [&](const auto &c) {
+        const auto t = p.get<Track>(c.track);
+        if (!t || t->locked) return;
+        const auto type = TrackType(t->type);
         Id &over = lanes[t->id];
         if (!over) {
             double next = -1e6;                    // ближайшая дорожка выше: порядок меньше
             p.each<Track>([&](const Track &x) { if (x.order < t->order) next = std::max(next, x.order); });
-            over = addTrack(p, TrackType::Subs, names.of(TrackType::Subs));
+            over = addTrack(p, type, names.of(type));
             Track n = *p.get<Track>(over);
             n.order = next <= -1e6 ? t->order - 1 : (next + t->order) / 2;
             p.put(std::move(n));
         }
-        Cue n = *c;
+        auto n = c;
         n.id = Id::make();
         n.track = over;
         n.group = {};
+        if constexpr (requires { n.joinTo; }) { n.joinTo = {}; n.joinLength = 0; }
         r.insert(n.id);
         p.put(std::move(n));
+    };
+    for (const Id &id : cues) {
+        if (const auto c = p.get<Cue>(id)) copy(*c);
+        else if (const auto m = p.get<Mask>(id)) copy(*m);
+        else if (const auto d = p.get<Drawing>(id)) copy(*d);
+        else if (const auto k = p.get<Clip>(id)) if (const auto t = p.get<Track>(k->track); t && t->type == int(TrackType::Image)) copy(*k);
     }
     return r;
 }

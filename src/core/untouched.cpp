@@ -1,5 +1,6 @@
 #include "untouched.h"
 #include "decor.h"
+#include "mask.h"
 
 namespace core {
 
@@ -11,7 +12,7 @@ std::optional<Untouched> untouched(const Project &p, const RenderSetup &s, const
     const auto now = [&](std::int64_t from, std::int64_t to) { return from < span.to && to > span.from; };
     bool clean = true;
     if (s.subs) p.each<Cue>([&](const Cue &c) { clean = clean && (c.inside || c.text.empty() || !now(c.start, c.end) || !seen(c.track)); });
-    p.each<Mask>([&](const Mask &m) { clean = clean && (m.inside || !now(m.start, m.end) || !seen(m.track)); });
+    p.each<Mask>([&](const Mask &m) { clean = clean && (m.inside || !now(m.start, m.end) || !seen(m.track) || !covers({nullptr, lookOf(m)})); });
     p.each<Drawing>([&](const Drawing &d) { clean = clean && (d.inside || d.strokes->empty() || !now(d.start, d.end) || !seen(d.track)); });
     if (!clean) return {};
 

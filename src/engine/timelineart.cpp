@@ -618,7 +618,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (l.bar->look == core::Look::Compound && !l.quiet) icon([&] { d->DrawGeometry(m_layers.Get(), t.brush, 1.5f, m_round.Get()); });
         if (chained) icon([&] { d->DrawGeometry(m_chain.Get(), t.brush, 1.5f, m_round.Get()); });
         const double was = x;
-        if (!l.quiet) say(shortened(core::barName(*l.bar)) + (l.lost ? s.lostText : std::string()), false, l.low && !l.lost ? 0xa6a6a6 : 0xffffff);
+        if (!l.quiet) say(shortened(core::barName(*l.bar, s.ways)) + (l.lost ? s.lostText : std::string()), false, l.low && !l.lost ? 0xa6a6a6 : 0xffffff);
         if (l.low && !l.lost && !l.quiet) fill(was, std::round(l.y + l.h / 2.), x - was, std::max(1., std::round(k)), 0xa6a6a6);
         if (const std::string speed = core::barSpeed(*l.bar); !speed.empty() && !l.lost) { x += 4 * k; say(speed, true, 0xa9c8ff); }
         d->PopAxisAlignedClip();
@@ -675,8 +675,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (s.lanes[i].h < 14 || y < ruler - 8 * k || top > height) continue;
         for (std::size_t n = row.from(std::int64_t(std::max(0., v.start) * double(core::kFlicks))); n < row.bars.size() && flick(row.bars[n].start) < width; ++n) {
             const core::Bar &b = row.bars[n];
-            if (b.kind != core::Kind::Clip && b.kind != core::Kind::Cue) continue;
-            const core::Keys &keys = b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).keys : static_cast<const core::Clip &>(*b.what).keys;
+            if (b.kind != core::Kind::Clip && b.kind != core::Kind::Cue && b.kind != core::Kind::Mask) continue;
+            const core::Keys &keys = b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).keys : b.kind == core::Kind::Mask ? static_cast<const core::Mask &>(*b.what).keys : static_cast<const core::Clip &>(*b.what).keys;
             if (keys.empty()) continue;
             double begin = -1e9, last = -1e9;
             const auto close = [&] { if (last - begin > 1) fill(begin, y - 1.5 * k, last - begin, 3 * k, 0xffffff); };

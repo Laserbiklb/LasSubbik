@@ -21,6 +21,10 @@ bool colorOk(const std::string &s) { return (s.size() == 7 || s.size() == 9) && 
 
 // ---------------------------------------------------------------- запись
 
+MaskWay wayOf(const Mask &m) {
+    const std::string way = m.fill["way"].toString();
+    return way == "erase" ? MaskWay::Erase : way == "color" ? MaskWay::Color : way == "lead" ? MaskWay::Lead : MaskWay::Blur;
+}
 MaskLook lookOf(const Mask &m) {
     MaskLook l;
     const Json &s = m.shape, &f = m.fill;
@@ -36,8 +40,7 @@ MaskLook lookOf(const Mask &m) {
         if (!k.dots.empty() && k.rx > 0 && k.ry > 0) l.strokes.push_back(std::move(k));
     }
     l.mesh = Mesh(s["mesh"]);
-    const std::string way = f["way"].toString();
-    l.way = way == "erase" ? MaskWay::Erase : way == "color" ? MaskWay::Color : way == "lead" ? MaskWay::Lead : MaskWay::Blur;
+    l.way = wayOf(m);
     l.strength = real(f["strength"], 30, 1, 400);
     l.soft = real(f["soft"], 0, 0, 200);
     if (colorOk(f["color"].toString())) l.color = f["color"].toString();
@@ -500,6 +503,18 @@ void placeMask(Project &p, const Id &id, const std::string &name, const Value &v
     setMaskValue(l, name, base);
     setLook(m, l);
     p.put(std::move(m));
+}
+
+void turnMask(Project &p, const Id &id, double degrees, std::int64_t time, bool record) {
+    const auto m = p.get<Mask>(id);
+    if (!m) return;
+    const double w = p.settings()->width, h = p.settings()->height;
+    const MaskBox b = maskBox(*m, lookOf(*m), time, w, h);
+    const double by = std::remainder(degrees - b.turn, 360);           // полные обороты, что накручены ключами, остаются
+    if (!b.free) return placeMask(p, id, "turn", {{b.turn + by}, {}}, time, record);
+    Value v;
+    for (const Spot &s : b.at) { const Spot k = turned({s.x - b.cx, s.y - b.cy}, by); v.n.push_back((b.cx + k.x) / w); v.n.push_back((b.cy + k.y) / h); }
+    placeMask(p, id, "corners", v, time, record);
 }
 
 void dropMaskKeys(Project &p, const Id &id, std::int64_t time) {

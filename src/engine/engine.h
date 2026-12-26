@@ -43,7 +43,12 @@ struct PreviewScene {
     core::Zoom zoom;
     double scale = 1;              // точек экрана в точке
     // Рамка выбранного видео с ручками, поверх кадра. Точки кадра проекта; линии — за что зацепилось
-    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; std::vector<core::FrameBox> squares; std::optional<std::array<double, 3>> ring; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра; squares — рамки рисунков с квадратами по углам; ring — круг ластика: место и радиус
+    struct Grips { core::FrameBox box; core::ProjectSettings frame; std::optional<double> lineX, lineY; bool handles = true; std::vector<core::FrameBox> more; bool corners = false; std::vector<std::vector<core::Spot>> lines; std::vector<core::Spot> pins; std::vector<core::FrameBox> squares; std::optional<std::array<double, 3>> ring;
+        // Новая маска, пока её рисуют: оранжевый пунктир. closed — фигура целиком; dots — точки контура, next — куда ведёт мышь
+        struct Draft { std::vector<core::Spot> line, dots; bool closed = false; std::optional<core::Spot> next; bool operator==(const Draft &) const = default; } draft;
+        // Кисть карандаша маски: место и радиус в точках кадра, след начатого штриха
+        struct Brush { core::Spot at; double radius = 0; bool cut = false, shown = true; std::vector<core::Spot> trail; };
+        std::optional<Brush> brush; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра; squares — рамки рисунков с квадратами по углам; ring — круг ластика: место и радиус
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота
 };
@@ -125,6 +130,9 @@ private:
     Com<IDXGIFactory6> m_factory;
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext1> m_context;
+    void draft(const PreviewScene::Grips &g, const std::function<D2D1_POINT_2F(const core::Spot &)> &there, float k);
+    void brush(const PreviewScene::Grips &g, const std::function<D2D1_POINT_2F(const core::Spot &)> &there, float scale, float k);
+    Com<ID2D1StrokeStyle1> m_dash, m_dots, m_wide;
     Com<ID2D1Factory1> m_d2dFactory;
     Com<ID2D1Device> m_d2dDevice;
     Com<ID2D1DeviceContext> m_d2d;

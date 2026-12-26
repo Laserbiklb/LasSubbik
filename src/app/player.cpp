@@ -420,8 +420,10 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         const QPointF px = m->position() * ratio;
         if (m->button() == Qt::LeftButton && onMap(px)) { m_mapDrag = true; mapTo(px); return true; }
         if (m->button() == Qt::LeftButton && e->type() == QEvent::MouseButtonDblClick && frameMouse.twice && frameMouse.twice(px)) return true;
+        if (m_frameDrag && m->button() != m_dragButton) return true;      // другую кнопку нажали, пока ведут этой
+        if (m->button() == Qt::RightButton && !onMap(px) && frameMouse.pressRight && frameMouse.pressRight(px, m->modifiers())) { m_frameDrag = true; m_dragButton = Qt::RightButton; return true; }
         if (m->button() == Qt::RightButton && !m_frameDrag && !onMap(px) && frameMouse.menu && frameMouse.menu(px, m->globalPosition().toPoint())) return true;
-        if (m->button() == Qt::LeftButton && frameMouse.press && frameMouse.press(px, m->modifiers())) { m_frameDrag = true; return true; }
+        if (m->button() == Qt::LeftButton && frameMouse.press && frameMouse.press(px, m->modifiers())) { m_frameDrag = true; m_dragButton = Qt::LeftButton; return true; }
         if (m->button() == Qt::LeftButton) emit pressed();
         if (m->button() == Qt::MiddleButton && m_zoom.k > 1) { m_drag = px; m_view->setCursor(Qt::ClosedHandCursor); return true; }
         break;
@@ -437,7 +439,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
     case QEvent::MouseButtonRelease: {
         auto *m = static_cast<QMouseEvent *>(e);
         if (m->button() == Qt::LeftButton && m_mapDrag) { m_mapDrag = false; return true; }
-        if (m->button() == Qt::LeftButton && m_frameDrag) { m_frameDrag = false; frameMouse.drop(m->position() * ratio); m_pressure = 1; return true; }
+        if (m->button() == m_dragButton && m_frameDrag) { m_frameDrag = false; frameMouse.drop(m->position() * ratio); m_pressure = 1; return true; }
         if (m->button() == Qt::MiddleButton && m_drag) { m_drag.reset(); m_view->unsetCursor(); return true; }
         break;
     }

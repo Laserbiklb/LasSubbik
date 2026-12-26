@@ -2,6 +2,7 @@
 #include "board.h"
 #include "controls.h"
 #include <QBoxLayout>
+#include <cstring>
 #include <QScrollArea>
 
 using namespace theme;
@@ -168,12 +169,22 @@ QWidget *leftPage(Tab t) {
         k->addWidget(new Label(tx("clean.new"), 13, 400, kGray), 1);
         const std::pair<const char *, QString> shapes[] = {{"rect", tx("clean.rect")}, {"oval", tx("clean.oval")}, {"poly", tx("clean.poly")}, {"obj", tx("clean.object")}};
         for (const auto &[icon, name] : shapes) {
-            auto *b = offIcon(new Button(Button::Tool, {}, QString::fromLatin1(icon)), name);
-            b->setFill(QColor(kButton));
+            auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icon));
+            if (!std::strcmp(icon, "obj")) offIcon(b, name);
+            else { b->setObjectName(QString::fromLatin1(icon)); b->setAccessibleName(name); b->setToolTip(name); b->setProperty("edits", true); }
+            b->setFill(QColor(0x2d, 0x2d, 0x2d));
             b->setFixedSize(32, 28);
             k->addWidget(b);
         }
-        middle(v, tx("clean.none"), tx("clean.none.text"), 16, 30)->addStretch();
+        auto *list = new QWidget;                 // строки поставит CleanTab
+        list->setObjectName(QStringLiteral("list"));
+        board::addWide(v, list, 4);
+        auto *none = new QWidget;
+        none->setObjectName(QStringLiteral("empty"));
+        auto *nv = new QVBoxLayout(none);
+        nv->setContentsMargins(0, 0, 0, 0);
+        middle(nv, tx("clean.none"), tx("clean.none.text"), 16, 30)->addStretch();
+        v->addWidget(none, 1);
         break;
     }
     case Tab::Decor: {
@@ -242,10 +253,10 @@ QWidget *leftPage(Tab t) {
 
 QWidget *rightPage(Tab t) {
     switch (t) {
-    case Tab::Clean: return hintOnly(tx("clean.right"));
+    case Tab::Clean:
     case Tab::Decor: {
         QWidget *w;
-        auto *hint = hintOnly(tx("decor.right"));
+        auto *hint = hintOnly(tx(t == Tab::Clean ? "clean.right" : "decor.right"));
         hint->setObjectName(QStringLiteral("hint"));
         page(w)->addWidget(hint, 1);
         return w;

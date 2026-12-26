@@ -81,9 +81,11 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(pick(z->presetItems(), "YouTube 1080p") && z->presetBox()->shown() == "YouTube 1080p");
     CHECK(z->setup().quality == RenderQuality::High && z->setup().norm == RenderNorm::Net && z->sizeBox()->shown() == "1920×1080" && z->extra() == "−14 LUFS");
     shot(z, "Рендер");
+    QTest::qWait(100);                             // проверка исходника дописала строку: высота установилась
     const int low = z->body().height();
     click(z->moreButton());
-    CHECK(!z->boxBox()->isHidden() && z->moreButton()->text() == "Скрыть редкое" && z->extra().isEmpty() && z->body().height() == low + 249 && s.value("renderMore").toBool());
+    CHECK(!z->boxBox()->isHidden() && z->moreButton()->text() == "Скрыть редкое" && z->extra().isEmpty() && s.value("renderMore").toBool());
+    CHECK(until([&] { return z->body().height() == low + 249; }, 3000));
     CHECK(z->boxBox()->shown() == "MP4" && z->codecBox()->shown() == "H.264" && z->fpsBox()->shown() == "Как в проекте, 30" && z->soundBox()->shown() == "AAC 320 кбит/с" && z->normBox()->shown() == "Соцсети, −14");
     CHECK(z->check(0)->isChecked() && !z->check(1)->isEnabled() && !z->check(3)->isEnabled() && z->check(4)->isEnabled());
     CHECK(z->makerBox()->itemEnabled(0) && z->makerBox()->itemEnabled(1) && z->check(1)->toolTip().startsWith("10 бит умеют"));

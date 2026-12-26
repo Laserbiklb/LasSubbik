@@ -73,6 +73,7 @@ public:
         std::function<bool(const QPointF &, Qt::KeyboardModifiers)> press;
         std::function<bool(const QPointF &)> twice;                                 // двойной щелчок; ложь — обычное нажатие
         std::function<bool(const QPointF &, const QPoint &global)> menu;            // правая кнопка
+        std::function<bool(const QPointF &, Qt::KeyboardModifiers)> pressRight;     // ею тоже ведут: ластик маски; ложь — меню
         std::function<void()> leave;
         std::function<void(const QPointF &, Qt::KeyboardModifiers)> pull;
         std::function<void(const QPointF &)> drop;
@@ -156,6 +157,7 @@ private:
     core::Zoom m_zoom;
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
     bool m_mapDrag = false, m_frameDrag = false;
+    Qt::MouseButton m_dragButton = Qt::LeftButton;             // какой кнопкой ведут по кадру
     QSet<QString> m_bad;
     std::int64_t m_stoppedAt = 0;
     std::set<core::Id> m_missing;

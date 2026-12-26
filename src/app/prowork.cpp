@@ -84,22 +84,25 @@ void MainWindow::makePro() {
     Player::FrameMouse &m = m_player->frameMouse;
     m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) {
         if (m_pencil) return pressInk(px, k);
+        if (m_tab == Tab::Clean) { if (!m_take) return pressClean(px, k, false); takeColor(px); return true; }
         if (m_tab == Tab::Pro) finishText(true);
         return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px) ? true : pressFrame(px);
     };
-    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_pencil) pullInk(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
-    m.drop = [this](const QPointF &px) { if (m_pencil) dropInk(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
+    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
+    m.drop = [this](const QPointF &px) { if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
     m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) -> std::optional<QCursor> {
         if (m_pencil) { overInk(px); return QCursor(m_penBar->eraser() ? Qt::BlankCursor : Qt::CrossCursor); }
+        if (m_tab == Tab::Clean) return m_take ? QCursor(Qt::CrossCursor) : overClean(px, k);
         if (captionFirst(px)) return overCaption(px, k);
         if (m_captionOver) { m_captionOver = {}; showGrips(m_workspace->project()); }
         if (!m_take) if (const auto c = overDecor(px)) return c;
         return overFrame(px);
     };
-    m.twice = [this](const QPointF &px) { return !m_pencil && captionFirst(px) && twiceCaption(px); };
+    m.twice = [this](const QPointF &px) { if (m_tab == Tab::Clean) return !m_pencil && twiceClean(); return !m_pencil && captionFirst(px) && twiceCaption(px); };
+    m.pressRight = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_pencil && m_maskPen != CleanTab::Pen::None && pressClean(px, k, true); };
     m.menu = [this](const QPointF &px, const QPoint &global) {
         if (m_pencil) { setPencil(false); return true; }
-        if (captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global)) return true;
+        if (m_tab == Tab::Clean ? !m_take && menuClean(px, global) : captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global)) return true;
         if (m_player->empty()) return false;
         auto *menu = new Menu(this);
         menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -107,7 +110,7 @@ void MainWindow::makePro() {
         menu->popupAt(global);
         return true;
     };
-    m.leave = [this] { if (m_ring || m_markOver) { m_ring.reset(); m_markOver = false; showGrips(m_workspace->project()); } if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
+    m.leave = [this] { leaveClean(); if (m_ring || m_markOver) { m_ring.reset(); m_markOver = false; showGrips(m_workspace->project()); } if (m_captionOver && !m_caption) { m_captionOver = {}; showGrips(m_workspace->project()); } };
     showPro();
 }
 
@@ -234,6 +237,7 @@ void MainWindow::showGrips(const core::Project &p) {
         if (c.handles || !c.more.empty() || !c.pins.empty()) g = c;
     }
     decorGrips(p, g);
+    if (!m_pencil) cleanGrips(p, g);
     m_player->setGrips(g);
 }
 
@@ -317,7 +321,7 @@ void MainWindow::dropFrame(const QPointF &px) {
 
 bool MainWindow::cancelFrame() {
     if (m_take) { stopTake(); return true; }
-    if (cancelCaption() || cancelDecor()) return true;
+    if (cancelCaption() || cancelDecor() || cancelClean()) return true;
     auto press = std::exchange(m_press, {});
     if (!press || !press->drag) return false;
     m_player->showLive(m_workspace->project(), m_player->cursor());
@@ -413,13 +417,21 @@ void MainWindow::keyHere() {
     if (m_voice->refuse()) return;
     core::Project p = m_workspace->project();
     const std::int64_t at = m_player->place();
-    bool any = false, on = false, cues = false;
+    bool any = false, on = false, cues = false, masks = false;
     for (const core::Id &id : m_timeline->picked()) {
         if (const auto c = p.get<core::Cue>(id)) {
             const auto t = p.get<core::Track>(c->track);
             if (!t || t->locked) continue;
             cues = true;
             on = on || (at >= c->start && at <= c->end);
+            any = core::keyHere(p, id, at) || any;
+            continue;
+        }
+        if (const auto m = p.get<core::Mask>(id)) {
+            const auto t = p.get<core::Track>(m->track);
+            if (!t || t->locked) continue;
+            masks = true;
+            on = on || (at >= m->start && at <= m->end);
             any = core::keyHere(p, id, at) || any;
             continue;
         }
@@ -431,7 +443,7 @@ void MainWindow::keyHere() {
     }
     if (any) m_workspace->edit(std::move(p), tx("step.key"));
     else if (on) m_messages->show(core::MessageKind::Info, tx("key.there"), tx("key.there.text"));
-    else m_messages->show(core::MessageKind::Info, tx(cues ? "cue.key.away" : "pro.key.away"), tx(cues ? "cue.key.away.text" : "pro.key.away.text"));
+    else m_messages->show(core::MessageKind::Info, tx(masks ? "mask.key.away" : cues ? "cue.key.away" : "pro.key.away"), tx(masks ? "mask.key.away.text" : cues ? "cue.key.away.text" : "pro.key.away.text"));
 }
 
 void MainWindow::stopTake() {
@@ -443,6 +455,7 @@ void MainWindow::stopTake() {
 void MainWindow::takeColor(const QPointF &px) {
     const Take take = *m_take;
     stopTake();
+    if (take.mask) return takeMaskColor(px);
     const core::Project p = m_workspace->project();
     const core::Rect f = m_player->frameRect();
     const double x = (px.x() - f.x) * p.settings()->width / f.w, y = (px.y() - f.y) * p.settings()->height / f.h;
