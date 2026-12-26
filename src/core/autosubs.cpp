@@ -99,7 +99,7 @@ std::vector<HeardCue> joined(std::vector<HeardCue> all) {
     return all;
 }
 
-PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names) {
+PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names, const Id &into) {
     PlacedCues r{view};
     if (cues.empty()) return r;
     Project &p = r.project;
@@ -114,6 +114,12 @@ PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, co
         lane = main;
         p.each<Cue>([&](const Cue &c) { if (c.track == main) lane = {}; });
     }
+    if (into) if (const auto t = p.get<Track>(into); t && t->type == int(TrackType::Subs) && t->visible && !t->locked) {
+        bool free = true;
+        const Grid g(p);
+        p.each<Cue>([&](const Cue &c) { if (c.track == into) for (const HeardCue &h : cues) if (c.start < g.snap(h.to) && c.end > g.snap(h.from)) free = false; });
+        if (free) lane = into;
+    }
     if (!lane) {
         std::string name = title;
         for (int n = 2; taken.contains(name); ++n) name = title + ' ' + std::to_string(n);
@@ -125,6 +131,7 @@ PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, co
             p.put(std::move(t));
         }
     }
+    r.track = lane;
     const Grid g(p);
     std::int64_t last = 0;
     for (const HeardCue &h : cues) {

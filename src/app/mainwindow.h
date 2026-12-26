@@ -61,7 +61,10 @@ inline constexpr int kPanels = 4;
 // Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
 namespace render { struct TakeResult; struct TakeJob; }
 
+#include "servicewire.h"
+#include "autosubs.h"
 namespace neuro { class Bench; struct Ears; }
+#include "keywindow.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -209,6 +212,12 @@ public:
     void saveSubs();
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
+    hear::Wire wire;                          // сеть сервисов
+    double serviceSecond = 1000;              // автотест ждёт сервис быстрее
+    QString asrWhere() const;                 // «here», «groq», «assemblyai»
+    void chooseAsr(const QString &where);
+    void askKey(const QString &service, std::function<void()> then);      // окно «Ключ…»; сохранённый ключ выбирает этот сервис
+    KeyWindow *keyWindow() const { return m_keyWindow; }
     void addCue();
     CueList *cueList() const { return m_cues; }
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
@@ -324,7 +333,10 @@ private:
     std::weak_ptr<Listening> m_listening;     // идёт распознавание
     std::shared_ptr<neuro::Bench> m_bench;
     void makeAutosubs();
-    void listen();
+    void needModels(const QString &where, std::function<void()> run);
+    void listen(const QString &where, std::vector<core::HeardClip> only = {}, const core::Id &into = {});
+    void failedOnline(const Listening &l, const core::Id &track, const QString &part);
+    QPointer<KeyWindow> m_keyWindow;
     void heard(const Listening &l, bool stopped);
     QPointer<SubsInWindow> m_subsIn;
     TextCheck *m_text = nullptr;              // проверка текста реплик

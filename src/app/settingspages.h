@@ -91,11 +91,15 @@ public:
     ~TranslatePage() override;
     void refresh();
     KeyField *field(int i) const { return m_field[i]; }  // Groq, AssemblyAI, DeepL
+    ComboBox *asr() const { return m_asr; }
+    Segmented *words() const { return m_words; }
     Button *where(int i) const { return m_where[i]; }
 
 private:
     SettingsLinks m_l;
     KeyField *m_field[3];
+    ComboBox *m_asr;
+    Segmented *m_words;
     Button *m_where[3];
 };
 

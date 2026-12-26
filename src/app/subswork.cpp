@@ -315,10 +315,10 @@ QList<MenuItem> MainWindow::subsMenu() {
     const auto head = [&](const char *text) { if (!l.isEmpty()) l << MenuItem::separator(); MenuItem m; m.text = tx(text); m.enabled = false; l << m; };
     const auto item = [&](const char *text, const char *right = nullptr, std::function<void()> run = {}) { MenuItem m; m.text = tx(text); if (right) m.right = tx(right); m.enabled = bool(run); if (!run) m.hint = tx("not.ready"); m.run = std::move(run); l << m; };
     head("subs.from.speech");
-    item("subs.here", nullptr, [this] { m_messages->show(core::MessageKind::Info, tx("subs.here.set")); });
-    l.last().checked = true;                  // сервисы появятся со своими ключами
-    item("subs.groq", "subs.groq.how");
-    item("subs.assembly", "subs.assembly.how");
+    const auto place = [&](const char *text, const char *right, const char *where) { const QString w = QLatin1String(where); item(text, right, [this, w] { chooseAsr(w); }); l.last().checked = asrWhere() == w; };
+    place("subs.here", nullptr, "here");
+    place("subs.groq", "subs.groq.how", "groq");
+    place("subs.assembly", "subs.assembly.how", "assemblyai");
     item("subs.keys", nullptr, [this] { openSettings(SettingsWindow::Translate); });
     head("subs.from.picture");
     item("subs.burned", "subs.burned.how");

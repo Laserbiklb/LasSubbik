@@ -29,8 +29,9 @@ std::vector<HeardCue> cuesFrom(const std::vector<HeardWord> &words, std::int64_t
 // Реплики всех клипов вместе: по времени и без нахлёста
 std::vector<HeardCue> joined(std::vector<HeardCue> all);
 
-struct PlacedCues { Project project; int cues = 0; };
-// На основную дорожку, если она пуста, видна и не заперта; иначе — на новую. title — «Автосубтитры»
-PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names = {});
+struct PlacedCues { Project project; int cues = 0; Id track; };
+// На основную дорожку, если она пуста, видна и не заперта; иначе — на новую. title — «Автосубтитры».
+// into — куда легло начало этого же распознавания: остаток встаёт рядом, если место свободно
+PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names = {}, const Id &into = {});
 
 }  // namespace core

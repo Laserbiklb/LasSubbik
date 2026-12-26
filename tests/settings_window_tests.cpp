@@ -346,6 +346,10 @@ static void texts(MainWindow &w, Settings &s) {
     v->setFocus();
     save(*v, "set-translate");
     KeyField *f = t->field(0);
+    // Сервис без ключа не выбрать
+    CHECK(t->asr()->items().size() == 3 && t->asr()->current() == 0 && t->words()->current() == 0);
+    t->asr()->setCurrent(1);
+    CHECK(t->asr()->current() == 0 && w.asrWhere() == "here" && toasts(w).contains("Сначала вставьте ключ Groq — строкой ниже."));
     CHECK(f->text().isEmpty() && f->echoMode() == QLineEdit::Password);
     f->setFocus();
     QTest::keyClicks(f, " gsk_live_31415926 ");
@@ -354,6 +358,12 @@ static void texts(MainWindow &w, Settings &s) {
     CHECK(s.secret("groq") == "gsk_live_31415926" && f->echoMode() == QLineEdit::Password && f->text() == "gsk_live_31415926");
     CHECK(until([&] { return bytes(s.path()).contains("serviceKeys"); }) && !bytes(s.path()).contains("31415926"));
     save(*v, "set-translate-key");
+    t->asr()->setCurrent(1);
+    t->words()->setCurrent(1);
+    CHECK(w.asrWhere() == "groq" && s.value("asrWords").toBool() && t->asr()->currentText() == "Онлайн через Groq");
+    t->asr()->setCurrent(0);
+    t->words()->setCurrent(0);
+    CHECK(w.asrWhere() == "here");
     f->setFocus();
     QTest::keyClicks(f, "extra");             // кириллицу keyClicks не печатает
     QTest::keyClick(f, Qt::Key_Escape);

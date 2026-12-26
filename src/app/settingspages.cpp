@@ -192,6 +192,8 @@ void KeyField::keyPressEvent(QKeyEvent *e) {
 
 void KeyField::focusOutEvent(QFocusEvent *e) { TextField::focusOutEvent(e); if (e->reason() != Qt::PopupFocusReason) commit(); }
 
+static constexpr const char *kAsr[] = {"here", "groq", "assemblyai"};
+
 TranslatePage::TranslatePage(const SettingsLinks &l, QWidget *parent) : ScrollPage(parent), m_l(l) {
     static const struct { const char *service, *name, *sub, *hint, *url; } keys[] = {
         {"groq", "set.key.groq", "set.key.groq.text", "set.key.groq.hint", "https://console.groq.com/keys"},
@@ -206,20 +208,37 @@ TranslatePage::TranslatePage(const SettingsLinks &l, QWidget *parent) : ScrollPa
         connect(m_where[i], &QAbstractButton::clicked, this, [this, url = QString::fromLatin1(keys[i].url)] { if (m_l.openUrl) m_l.openUrl(url); });
         rows[i] = row(keys[i].name, keys[i].sub, {m_where[i], m_field[i]});
     }
-    auto *where = combo(tx("set.asr"), {tx("set.asr.here")}, 236, m_page);
-    auto *words = sized(new Segmented(tx("set.words"), {tx("set.words.service"), tx("set.words.here")}, 0, m_page), 236);
+    m_asr = combo(tx("set.asr"), {tx("set.asr.here"), tx("set.asr.groq"), tx("set.asr.assembly")}, 236, m_page);
+    m_words = sized(new Segmented(tx("set.words"), {tx("set.words.service"), tx("set.words.here")}, 0, m_page), 236);
     auto *model = combo(tx("set.offline"), {tx("set.offline.model")}, 236, m_page);
-    where->setNotReady();
-    words->setNotReady();
+    m_asr->onChange = [this](int i) {
+        // Без ключа сервис не выбрать: список возвращается, а курсор встаёт в поле ключа
+        if (i > 0 && m_l.settings.secret(QLatin1String(kAsr[i])).isEmpty()) {
+            refresh();
+            m_l.tell(core::MessageKind::Info, tx(i == 1 ? "set.asr.key.groq" : "set.asr.key.assembly"), {});
+            m_field[i - 1]->setFocus();
+            return;
+        }
+        m_l.settings.set(QStringLiteral("asrWhere"), QLatin1String(kAsr[i]));
+    };
+    m_words->onChange = [this](int i) { m_l.settings.set(QStringLiteral("asrWords"), i == 1); };
     model->setNotReady();
-    m_page->set({{tx("set.subs"), {}, {row("set.asr", "set.asr.text", {where}), row("set.words", "set.words.text", {words}), rows[0], rows[1]}},
+    m_page->set({{tx("set.subs"), {}, {row("set.asr", "set.asr.text", {m_asr}), row("set.words", "set.words.text", {m_words}), rows[0], rows[1]}},
                  {tx("set.translation"), {}, {rows[2], row("set.offline", "set.offline.text", {model})}},
                  {{}, tx("set.key.note"), {}}});
-    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key == QLatin1String("serviceKeys")) refresh(); });
+    connect(&l.settings, &Settings::changed, this, [this](const QString &key) { if (key.isEmpty() || key == QLatin1String("serviceKeys") || key.startsWith(QLatin1String("asrW"))) refresh(); });
+    refresh();
 }
 
 TranslatePage::~TranslatePage() { for (KeyField *f : m_field) f->commit(); }
-void TranslatePage::refresh() { for (KeyField *f : m_field) f->refresh(); }
+void TranslatePage::refresh() {
+    for (KeyField *f : m_field) f->refresh();
+    const QString where = option(m_l.settings, "asrWhere").toString();
+    int at = 0;
+    for (int i = 0; i < 3; ++i) if (where == QLatin1String(kAsr[i])) at = i;
+    m_asr->setCurrentQuiet(at);
+    m_words->setCurrentQuiet(optionOn(m_l.settings, "asrWords"));
+}
 
 // ---------------------------------------------------------------- «Промты для чатов»
 

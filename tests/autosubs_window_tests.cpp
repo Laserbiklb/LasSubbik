@@ -2,13 +2,19 @@
 #include "app.h"
 #include "dictation.h"
 #include "mainwindow.h"
+#include "keywindow.h"
+#include "servicewire.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <mutex>
+#include <thread>
 #include <cstdio>
 
 extern void showCrashes();
@@ -71,7 +77,8 @@ struct Fake {
     }
 };
 
-static void work(MainWindow &w, const QString &dir, const QString &models) {
+static void services(MainWindow &w, Settings &s);
+static void work(MainWindow &w, Settings &s, const QString &dir, const QString &models) {
     using namespace core;
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
     const auto cues = [&] { return int(now().table(Kind::Cue).size()); };
@@ -217,6 +224,8 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
         clearRange(p);
         w.workspace().edit(p, "Без отрезка");
     }
+    services(w, s);
+    w.ears = [&f] { return f.ears(); };
     {   // Закрывают проект: готовое встаёт, потом обычный вопрос о сохранении
         f.name = "шестая";
         f.texts = 0;
@@ -228,10 +237,175 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
         Question *q = w.tasks().question();
         CHECK(q && q->title().startsWith("Идёт распознавание речи, готово "));
         if (q) q->buttons()[0]->click();
-        CHECK(until([&] { return w.workspace().question() != nullptr; }) && cues() == 8);
+        CHECK(until([&] { return w.workspace().question() != nullptr; }) && cues() == 2);
         if (w.workspace().question()) w.workspace().question()->buttons()[1]->click();
         QTest::qWait(60);
     }
+}
+
+static const char *kGroqSaid = R"({"segments":[{"start":0,"end":9,"text":" Good morning. Bye."}],"words":[{"word":"Good","start":2,"end":2.4},{"word":"morning","start":2.4,"end":3},{"word":"Bye","start":30.5,"end":31}]})";
+// Сервисы: ключ, выбор, ход, ошибки, обрыв связи с продолжением на компьютере
+static void services(MainWindow &w, Settings &s) {
+    using namespace core;
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto cues = [&] { return int(now().table(Kind::Cue).size()); };
+    const auto told = [&](const char *title) { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title).startsWith(title)) return QString::fromStdU32String(m.text).isEmpty() ? QStringLiteral("да") : QString::fromStdU32String(m.text); return QString(); };
+    const auto forget = [&] { const_cast<MessageCenter &>(w.messages().center()).clear(); };
+    const auto idle = [&] { return until([&] { return w.tasks().list().size() == 0; }); };
+    auto *button = dynamic_cast<Button *>(w.findChild<QWidget *>(QStringLiteral("auto")));
+    const auto press = [&] { QTest::mouseClick(button, Qt::LeftButton); QTest::qWait(20); };
+    const auto pick = [&](const char *text) { for (const MenuItem &m : w.subsMenu()) if (m.text == text && m.run) return m.run(); CHECK(!"нет пункта"); };
+    const auto marked = [&] { for (const MenuItem &m : w.subsMenu()) if (m.checked) return m.text; return QString(); };
+    std::mutex lock;
+    std::vector<hear::Answer> answers;
+    std::vector<hear::Ask> asks;
+    std::atomic<int> count{0};
+    std::atomic<bool> wait{false};
+    w.serviceSecond = 1;
+    w.wire = [&](const hear::Ask &a, std::stop_token stop) -> hear::Answer {
+        while (wait && !stop.stop_requested()) Sleep(2);
+        std::lock_guard g(lock);
+        asks.push_back({a.url, a.key});
+        const auto i = std::size_t(count++);
+        return answers[std::min(i, answers.size() - 1)];
+    };
+    const auto serve = [&](std::vector<hear::Answer> a) { std::lock_guard g(lock); answers = std::move(a); asks.clear(); count = 0; };
+    {   // Всё убрать: счёт реплик с нуля
+        Project p = now();
+        std::vector<Id> all;
+        p.each<Cue>([&](const Cue &c) { all.push_back(c.id); });
+        for (const Id &id : all) p.erase<Cue>(id);
+        w.workspace().edit(p, "Чисто");
+    }
+    // Без ключа — окно; «Отмена» ничего не меняет
+    pick("Groq");
+    QPointer<KeyWindow> k = w.keyWindow();
+    CHECK(k && k->isVisible() && k->title() == "Ключ Groq" && !k->okButton()->isEnabled() && marked() == "На этом компьютере");
+    if (!k) return;
+    QTest::qWait(60);
+    if (!shots.isEmpty()) k->grab(k->body()).save(shots + "/Ключ-Groq.png");
+    QString opened;
+    w.openUrl = [&](const QString &u) { opened = u; };
+    for (Button *b : k->links()) QTest::mouseClick(b, Qt::LeftButton);
+    CHECK(opened == "https://console.groq.com/keys");
+    QTest::mouseClick(k->cancelButton(), Qt::LeftButton);
+    CHECK(until([&] { return !k; }) && w.asrWhere() == "here");
+    pick("Groq");
+    k = w.keyWindow();
+    CHECK(k);
+    if (!k) return;
+    QTest::keyClicks(k->field(), " gsk_test_1 ");
+    CHECK(k->okButton()->isEnabled() && k->field()->echoMode() == QLineEdit::Normal);
+    QTest::keyClick(k->field(), Qt::Key_Return);
+    CHECK(until([&] { return !k; }) && s.secret("groq") == "gsk_test_1" && marked() == "Groq" && button->toolTip().contains("Groq"));
+    CHECK(until([&] { return !told("Автосубтитры будут распознаваться онлайн через Groq.").isEmpty(); }));
+    // Распознать; модели сервису не нужны
+    serve({{200, kGroqSaid}});
+    wait = true;
+    press();
+    CHECK(until([&] { return w.tasks().list().size() == 1; }));
+    const int id = w.tasks().list().size() ? w.tasks().list().ordered()[0]->id : 0;
+    CHECK(until([&] { return w.tasks().doing(id) == "Отправляю в Groq"; }));
+    wait = false;
+    CHECK(idle() && until([&] { return cues() == 2; }) && told("Автосубтитры готовы: 2 реплики").startsWith("Распознано на сервере Groq за "));
+    CHECK(asks.size() == 1 && asks[0].key == "Bearer gsk_test_1");
+    w.commands().trigger("undo");
+    // Ключ не подошёл; лимит — другой отрезок, чтобы не взять готовое
+    const auto range = [&](double a, double b) { Project p = now(); clearRange(p); setRangeStart(p, std::int64_t(a * double(kFlicks))); setRangeEnd(p, std::int64_t(b * double(kFlicks))); w.workspace().edit(p, "Отрезок"); };
+    range(1, 35);
+    serve({{401, "{}"}});
+    press();
+    CHECK(until([&] { return !told("Groq не принял ключ.").isEmpty(); }) && idle() && cues() == 0);
+    serve({{429, "", "", 1800}});
+    press();
+    CHECK(until([&] { return !told("Бесплатный лимит Groq исчерпан, продолжить можно примерно через 30 мин.").isEmpty(); }) && idle());
+    // Нет связи: вопрос, дальше — на этом компьютере
+    Fake f;
+    f.name = "после обрыва";
+    w.ears = [&f] { return f.ears(); };
+    serve({{0}});
+    press();
+    CHECK(until([&] { return w.subsQuestion() != nullptr; }) && idle());
+    if (Question *q = w.subsQuestion()) {
+        CHECK(q->title() == "Нет связи с Groq — похоже, интернета нет" && q->text() == "Распознать на этом компьютере?" && q->buttons().size() == 2);
+        QTest::qWait(60);
+        if (!shots.isEmpty()) q->grab(q->body()).save(shots + "/Нет-связи.png");
+        for (Button *b : q->buttons()) if (b->text() == "Распознать на компьютере") { b->click(); break; }
+    }
+    CHECK(until([&] { return cues() == 4; }) && idle() && f.texts == 2 && w.asrWhere() == "groq");     // выбор не меняется
+    w.commands().trigger("undo");
+    // AssemblyAI с уточнением времени слов: слова — от сервиса, время — от подставной нейросети
+    CHECK(s.setSecret("assemblyai", "ключ"));
+    pick("AssemblyAI");
+    s.set("asrWords", true);
+    CHECK(marked() == "AssemblyAI" && !w.keyWindow());
+    forget();
+    serve({{200, R"({"upload_url":"https://x/1"})"}, {200, R"({"id":"1"})"}, {200, R"({"status":"completed","words":[{"text":"One","start":1500,"end":1800},{"text":"two.","start":1900,"end":2200}]})"}});
+    press();
+    CHECK(until([&] { return cues() == 1; }) && idle());
+    const QString said = told("Автосубтитры готовы: 1 реплика");
+    CHECK(said.startsWith("Распознано на сервере AssemblyAI, время слов — на "));
+    if (!said.startsWith("Распознано на сервере AssemblyAI, время")) std::printf("  %s\n", qPrintable(said));
+    w.commands().trigger("undo");
+    {
+        Project p = now();
+        clearRange(p);
+        w.workspace().edit(p, "Без отрезка");
+    }
+    s.set("asrWhere", "here");
+    s.set("asrWords", false);
+}
+
+// Настоящий запрос по сети: сервер на этом же компьютере
+static void network() {
+    WSADATA d;
+    WSAStartup(MAKEWORD(2, 2), &d);
+    const SOCKET listener = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(listener, reinterpret_cast<sockaddr *>(&a), sizeof a);
+    int n = sizeof a;
+    getsockname(listener, reinterpret_cast<sockaddr *>(&a), &n);
+    listen(listener, 5);
+    std::vector<QByteArray> got;
+    std::mutex lock;
+    const std::vector<QByteArray> say{"HTTP/1.1 429 X\r\nRetry-After: 7.5\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok", "HTTP/1.1 302 X\r\nLocation: http://127.0.0.1:9/чужой\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", ""};
+    std::thread t([&] {
+        for (const QByteArray &r : say) {
+            const SOCKET c = accept(listener, nullptr, nullptr);
+            if (c == INVALID_SOCKET) return;
+            QByteArray q;
+            std::vector<char> b(1 << 16);
+            for (qsizetype need = -1; need < 0 || q.size() < need;) {
+                const int k = recv(c, b.data(), int(b.size()), 0);
+                if (k <= 0) break;
+                q.append(b.data(), k);
+                if (const auto end = q.indexOf("\r\n\r\n"); need < 0 && end >= 0) { const auto i = q.toLower().indexOf("content-length:"); need = end + 4 + (i < 0 ? 0 : q.mid(i + 15, q.indexOf('\r', i) - i - 15).trimmed().toLongLong()); }
+            }
+            { std::lock_guard g(lock); got.push_back(q); }
+            if (r.isEmpty()) { while (recv(c, b.data(), int(b.size()), 0) > 0) {} } else ::send(c, r.constData(), int(r.size()), 0);     // последний молчит, пока не бросят
+            closesocket(c);
+        }
+    });
+    const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + "/v1?x=1";
+    const hear::Wire wire = serviceWire();
+    hear::Answer r = wire({url, "Bearer 1", "audio/wav", std::string(300000, 'a'), true, 5000}, {});
+    CHECK(r.code == 429 && r.retryAfter == 7.5 && r.body == "ok");
+    r = wire({url, "2", {}, {}, false, 5000}, {});
+    CHECK(r.code == 302);                          // ключ на чужой адрес не уходит
+    std::stop_source stop;
+    std::thread later([&] { Sleep(300); stop.request_stop(); });
+    QElapsedTimer e;
+    e.start();
+    r = wire({url, "3", {}, "x", true, 20000}, stop.get_token());
+    CHECK(!r.code && e.elapsed() < 3000);
+    later.join();
+    t.join();
+    closesocket(listener);
+    CHECK(got.size() == 3 && got[0].startsWith("POST /v1?x=1") && got[0].contains("Authorization: Bearer 1") && got[0].contains("Content-Type: audio/wav") && got[0].size() > 300000 && got[1].startsWith("GET "));
+    r = wire({url, "4", {}, {}, false, 3000}, {});
+    CHECK(!r.code && r.why.empty());               // никто не слушает — нет связи
 }
 
 int autosubsPart(int argc, char **argv) {
@@ -246,6 +420,7 @@ int autosubsPart(int argc, char **argv) {
     QTemporaryDir temp;
     // Гудки на 2–6 и 30–34 секундах вместо голоса
     CHECK(make(temp.path(), "-f lavfi -i testsrc=s=640x360:r=25:d=40 -f lavfi -i \"aevalsrc='0.3*sin(2*PI*440*t)*(between(t,2,6)+between(t,30,34))':d=40:s=48000\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac речь.mp4"));
+    network();
     sound::SpeechStore::setHelper(QCoreApplication::applicationFilePath().toStdWString());
     engine::Engine engine;
     engine.setFont(theme::fontFiles());
@@ -258,7 +433,7 @@ int autosubsPart(int argc, char **argv) {
         w.open();
         w.resize(1366, 768);
         QTest::qWait(150);
-        work(w, temp.path(), temp.path() + "/модели");
+        work(w, s, temp.path(), temp.path() + "/модели");
         w.hide();
     }
     CHECK(engine.error().empty());
