@@ -45,6 +45,7 @@ private:
 struct ReadLine { Cell at; std::string text; double sure = 0; };
 struct ReadBlock { Cell at; std::string text; };
 // Строки одна под другой — один блок через пробел; high — высота картинки
+void dropSpecks(std::vector<ReadLine> &lines);             // клочок в одну-две буквы, прочитанный неуверенно рядом с уверенной строкой, — не текст
 std::vector<ReadBlock> blocksOf(std::vector<ReadLine> lines, int high);
 double readingScale(int w, int h);                 // во сколько раз увеличить вырезку, обведённую рукой
 

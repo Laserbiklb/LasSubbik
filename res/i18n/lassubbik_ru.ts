@@ -694,8 +694,6 @@
 <message id="trans.do.load.gpu"><source></source><translation>Загружаю нейросеть на видеокарту</translation></message>
 <message id="trans.do.load.cpu"><source></source><translation>Загружаю нейросеть, считать будет процессор</translation></message>
 <message id="trans.do.here"><source></source><translation>Перевод %1 из %2</translation></message>
-<message id="trans.do.left.m"><source></source><translation>, осталось ~%1 мин</translation></message>
-<message id="trans.do.left.s"><source></source><translation>, осталось ~%1 с</translation></message>
 <message id="trans.fail"><source></source><translation>Нейросеть не запустилась. Подробности — в отчёте для разработчика.</translation></message>
 <message id="trans.fail.memory"><source></source><translation>Не хватило памяти, чтобы перевести. Закройте тяжёлые программы или выберите в настройках модель поменьше.</translation></message>
 <message id="trans.card.failed"><source></source><translation>Видеокарта не справилась с переводом — посчитал процессором.</translation></message>

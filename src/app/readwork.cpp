@@ -147,6 +147,7 @@ void MainWindow::read(ReadingFrame &l, const neuro::Sight &see, neuro::Bench &be
             see.load(r);
             c.doing(tx("read.do.text"));
             lines = see.read(r, d, .35);
+            core::dropSpecks(lines);
         });
         const auto blocks = core::blocksOf(std::move(lines), d.h);
         core::note("read.frame", {{"ms", core::nowMs() - began}, {"gpu", done.gpu}, {"blocks", std::int64_t(blocks.size())}});

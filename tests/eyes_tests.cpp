@@ -62,6 +62,12 @@ int main(int argc, char **argv) {
     int w = 0, h = 0;
     const auto x = forFinding(s, w, h);
     CHECK(w == 32 && h == 32 && x.size() == 3072 && std::abs(x[0] - (20 / 255.f - .485f) / .229f) < 1e-5 && std::abs(x[2048 + 33] - (150 / 255.f - .406f) / .225f) < 1e-5 && x[4] == 0);
+    {   // Клочок рядом с уверенной строкой пропадает, а сам по себе остаётся
+        std::vector<ReadLine> l{{{0, 0, 9, 9}, "2", .4}, {{20, 0, 90, 9}, "Go back", .99}, {{0, 20, 9, 29}, "I", .9}, {{0, 40, 9, 49}, "maybe", .4}}, one{{{0, 0, 9, 9}, "2", .4}};
+        dropSpecks(l);
+        dropSpecks(one);
+        CHECK(l.size() == 3 && l[0].text == "Go back" && l[2].text == "maybe" && one.size() == 1);
+    }
     const auto y = forReading(flat, w);
     CHECK(w == 60 && y.size() == 60 * 48 * 3 && std::abs(y[100] - (77 / 127.5f - 1)) < 1e-5);
     CHECK((forReading({4000, 10, std::vector<std::uint8_t>(120000)}, w), w == 1600) && (forReading({3, 60, std::vector<std::uint8_t>(540)}, w), w == 16));

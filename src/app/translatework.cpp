@@ -121,7 +121,7 @@ void MainWindow::translateHere() {
             l->here = neuro::interpret(*bench, say, l->what, c.stop(), [&](const neuro::Interpreting &i) {
                 c.part(double(i.now - 1) / i.of);
                 if (i.loading) return c.doing(tx(i.gpu ? "trans.do.load.gpu" : "trans.do.load.cpu"));
-                c.doing(tx("trans.do.here").arg(i.now).arg(i.of) + (i.left < 0 ? QString() : i.left < 60 ? tx("trans.do.left.s").arg(qMax(1, i.left)) : tx("trans.do.left.m").arg(i.left / 60)));
+                c.doing(tx("trans.do.here").arg(i.now).arg(i.of));
             });
             l->got = l->here->got;
             l->began = core::nowMs() - l->began;   // дальше — сколько заняло

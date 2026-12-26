@@ -179,6 +179,11 @@ Letters::Said Letters::said(const float *chance, int steps) const {
     return r;
 }
 
+void dropSpecks(std::vector<ReadLine> &lines) {
+    if (std::none_of(lines.begin(), lines.end(), [](const ReadLine &l) { return l.sure >= .8; })) return;
+    std::erase_if(lines, [](const ReadLine &l) { return l.sure < .6 && std::count_if(l.text.begin(), l.text.end(), [](char c) { return (c & 0xC0) != 0x80; }) <= 2; });
+}
+
 std::vector<ReadBlock> blocksOf(std::vector<ReadLine> lines, int high) {
     std::stable_sort(lines.begin(), lines.end(), [](const ReadLine &a, const ReadLine &b) { return a.at.y0 != b.at.y0 ? a.at.y0 < b.at.y0 : a.at.x0 < b.at.x0; });
     struct Open { ReadBlock b; int bottom; };
