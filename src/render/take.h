@@ -39,9 +39,10 @@ struct TakeJob {
     std::shared_ptr<sound::FitStore> fits;                 // измеренные файлы; пусто — рендер меряет сам
     std::function<FilmResult(const FilmJob &, const Original &, std::stop_token)> copy = copyFilm;
 };
+// Erase — «Стереть»: нейросеть не справилась
 // Source — исходник пропал посреди рендера; TooBig — диск FAT32 не хранит файлы больше 4 ГБ;
 // Name — файл записан целиком, но не получил имени: лежит в file
-enum class TakeFail { None, Stopped, Plugin, Speech, Device, Encoder, Disk, Full, TooBig, Source, Stuck, Name };
+enum class TakeFail { None, Stopped, Plugin, Speech, Device, Encoder, Disk, Full, TooBig, Source, Stuck, Name, Erase };
 enum class Renamed { No, Busy, Appeared, Used };           // почему файл получил «(2)»: прежний занят; появился сам; его добавили в проект
 struct TakeResult {
     TakeFail fail = TakeFail::None;

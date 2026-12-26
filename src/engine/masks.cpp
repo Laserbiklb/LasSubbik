@@ -4,6 +4,7 @@
 #include "mask_hazed.h"
 #include "mask_bared.h"
 #include "mask_cleaned.h"
+#include "mask_patched.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -23,6 +24,7 @@ Masks::Masks(ID3D11Device *device, ID3D11DeviceContext *context) : m_device(devi
     ok(device->CreatePixelShader(g_hazed, sizeof g_hazed, nullptr, &m_hazed));
     ok(device->CreatePixelShader(g_bared, sizeof g_bared, nullptr, &m_bared));
     ok(device->CreatePixelShader(g_cleaned, sizeof g_cleaned, nullptr, &m_cleaned));
+    ok(device->CreatePixelShader(g_patched, sizeof g_patched, nullptr, &m_patched));
     D3D11_BLEND_DESC d{};
     d.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC1_COLOR, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC1_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
     ok(device->CreateBlendState(&d, &m_mix));
@@ -99,7 +101,7 @@ void Masks::pass(ID3D11RenderTargetView *to, ID3D11PixelShader *ps, int w, int h
     m_context->OMSetRenderTargets(1, &no, nullptr);
 }
 
-bool Masks::draw(Composer &composer, const Composer::Image &canvas, const Composer::Image &video, const core::MaskLook &l, const core::MaskBox &b, bool blind) {
+bool Masks::draw(Composer &composer, const Composer::Image &canvas, const Composer::Image &video, const core::MaskLook &l, const core::MaskBox &b, bool blind, const Patch &patch) {
     using W = core::MaskWay;
     if (FAILED(m_error) || !canvas) return false;
     const int w = canvas.width, h = canvas.height;
@@ -153,7 +155,31 @@ bool Masks::draw(Composer &composer, const Composer::Image &canvas, const Compos
         if (!from) return false;
         const D3D11_BOX box{UINT(x), UINT(y), 0, UINT(x + rw), UINT(y + rh), 1};
         m_context->CopySubresourceRegion(from.texture.Get(), 0, 0, 0, 0, (video ? video : canvas).texture.Get(), 0, &box);
-        const Composer::Image blurred = composer.blur(from, dots * 1080 / std::min(rw, rh));
+        Composer::Image blurred;
+        if (l.way == W::Erase && patch.dots) {             // место уже дорисовано: кусок ложится на то же видео
+            auto i = std::find_if(m_patches.begin(), m_patches.end(), [&](const auto &x) { return x.first == patch.dots; });
+            if (i == m_patches.end()) {
+                const D3D11_TEXTURE2D_DESC t{UINT(patch.dots->w), UINT(patch.dots->h), 1, 1, DXGI_FORMAT_R10G10B10A2_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE};
+                const D3D11_SUBRESOURCE_DATA s{patch.dots->data.data(), UINT(patch.dots->w) * 4, 0};
+                Com<ID3D11Texture2D> texture;
+                Com<ID3D11ShaderResourceView> view;
+                if (!ok(m_device->CreateTexture2D(&t, &s, &texture)) || !ok(m_device->CreateShaderResourceView(texture.Get(), nullptr, &view))) return false;
+                m_patches.emplace_front(patch.dots, view);
+                if (m_patches.size() > 8) m_patches.pop_back();
+                i = m_patches.begin();
+            }
+            const double kx = double(w) / patch.w, ky = double(h) / patch.h;
+            Args c{};
+            c.turn[0] = c.step = 1;
+            c.origin[0] = float(patch.x * kx - x);
+            c.origin[1] = float(patch.y * ky - y);
+            c.softSize[0] = float(patch.dots->w * kx);
+            c.softSize[1] = float(patch.dots->h * ky);
+            const auto edge = [](double v, int most) { return LONG(std::clamp(v, 0., double(most))); };
+            const D3D11_RECT where{edge(std::floor(c.origin[0]), rw), edge(std::floor(c.origin[1]), rh), edge(std::ceil(double(c.origin[0]) + c.softSize[0]), rw), edge(std::ceil(double(c.origin[1]) + c.softSize[1]), rh)};
+            if (!empty(where)) pass(from.target.Get(), m_patched.Get(), rw, rh, where, c, {nullptr, nullptr, nullptr, i->second.Get()});
+            blurred = from;
+        } else blurred = composer.blur(from, dots * 1080 / std::min(rw, rh));
         if (!blurred) return false;
         a.regionAt[0] = x;
         a.regionAt[1] = y;

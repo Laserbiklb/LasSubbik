@@ -496,6 +496,7 @@ void MainWindow::coverFrame(bool chat) {
         m_messages->show(core::MessageKind::Info, tx("cover.no.video"), tx("cover.no.video.text"));
         return;
     }
+    if (needEraser(project, at, at + 1, {tx("cover.frame.again"), [this, chat] { coverFrame(chat); }})) return;
     m_coverBusy = true;
     if (!m_frames) m_frames = std::make_unique<player::Still>(m_player->stage().indexes(), [this]() -> std::optional<LUID> { const auto *b = m_player->stage().baker(); return b ? b->card() : std::nullopt; });
     player::Still::Shot s;
@@ -505,6 +506,7 @@ void MainWindow::coverFrame(bool chat) {
     s.width = project.settings()->width;
     s.height = project.settings()->height;
     s.captions = s.mark = !chat;
+    s.film = core::eraseWork(project, at, at + 1) > 0;     // стёртое место ждём готовым
     m_frames->ask(std::move(s), [this, chat, id = m_workspace->session().id()](int w, int h, std::vector<std::uint32_t> dots) {
         QImage i;
         if (w > 0) i = QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, QImage::Format_RGB32).copy();

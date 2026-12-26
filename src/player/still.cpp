@@ -108,11 +108,13 @@ void Still::film(const Shot &s, const Done &done, ID3D11Device *device, ID3D11De
     const std::int64_t last = std::max<std::int64_t>(0, grid.frame(std::max<std::int64_t>(1, core::projectEnd(s.project)) - 1));
     const std::int64_t frame = std::clamp<std::int64_t>(grid.frame(s.time), 0, last);
     engine::Composer::Image image;
-    for (const double end = engine::nowMs() + 30000;;) {
+    for (double end = engine::nowMs() + 30000;;) {
         { std::lock_guard g(m_lock); m_ready = false; }
         if (stage.film(device, context, frame, image)) break;
         if (stop.stop_requested()) return stage.setHooks({}, {});
         const bool lost = device->GetDeviceRemovedReason() != S_OK;
+        if (!lost && !stage.trouble().empty()) { stage.setHooks({}, {}); return done(0, 2, {}); }
+        if (stage.filling()) end = engine::nowMs() + 30000;        // нейросеть на процессоре считает кадр и полминуты
         if (lost || engine::nowMs() > end) { stage.setHooks({}, {}); return done(0, lost ? 0 : 1, {}); }
         context->Flush();
         std::unique_lock g(m_lock);

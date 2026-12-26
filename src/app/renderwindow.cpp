@@ -430,7 +430,8 @@ void RenderWindow::refresh() {
     const core::RenderJob job{m_s, o.frame, o.clock, m_ask.sound};
     const core::ShownSize b = core::renderShownSize(o.bytes);
     m_values[0]->setText(tx(b.giga ? "render.about.gb" : "render.about.mb").arg(QLocale(QLocale::Russian).toString(b.value, 'f', b.giga ? 1 : 0)));
-    const core::RenderTime t = core::renderTime(job, m_ask.lessons);
+    core::RenderTime t = core::renderTime(job, m_ask.lessons);
+    if (const double more = m_ask.erasing ? m_ask.erasing(o.span) : 0; more > 0) t = {t.seconds + more, false};
     const core::ShownTime v = core::renderShownTime(t.seconds);
     const QString time = v.hours ? v.minutes ? tx("render.about.hm").arg(v.hours).arg(v.minutes) : tx("render.about.h").arg(v.hours) : v.minutes ? tx("render.about.m").arg(v.minutes) : tx("render.about.s").arg(v.seconds);
     m_values[1]->setText(m_copy ? tx("render.about.few") : t.known ? time : tx("render.guess").arg(time));

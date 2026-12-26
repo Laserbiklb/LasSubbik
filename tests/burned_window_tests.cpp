@@ -70,7 +70,7 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
     BurnWindow *b = w.burnWindow();
     CHECK(b);
     if (!b) return;
-    CHECK(b->body().width() == 480 && b->title() == "Найти вшитые субтитры" && !b->isModal() && b->where()->current() == 0 && b->way()->current() == 1 && !b->way()->itemEnabled(0) && b->number()->value() == 40 && b->cues()->isChecked());
+    CHECK(b->body().width() == 480 && b->title() == "Найти вшитые субтитры" && !b->isModal() && b->where()->current() == 0 && b->way()->current() == 1 && b->way()->itemEnabled(0) && b->number()->value() == 40 && b->cues()->isChecked());
     CHECK(w.burnField() == Part{0, .5, 1, 1} && b->okButton()->isEnabled() && b->slider()->isVisible() && !b->color()->isVisible());
     CHECK(b->note() == "Программа найдёт английский текст в кадре, закроет его и создаст субтитры. Останется нажать «Перевести».");
     snap("Вшитые-размытие.png");

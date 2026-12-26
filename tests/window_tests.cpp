@@ -1030,6 +1030,7 @@ int autosubsPart(int argc, char **argv);      // autosubs_window_tests.cpp
 int loudPart(int argc, char **argv);
 int readPart(int argc, char **argv);          // read_window_tests.cpp
 int burnedPart(int argc, char **argv);        // burned_window_tests.cpp
+int erasePart(int argc, char **argv);        // erase_window_tests.cpp
 int renderPart(int argc, char **argv);        // render_window_tests.cpp
 int longPart(int argc, char **argv);          // long_window_tests.cpp
 
@@ -1044,6 +1045,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--autosubs")) return autosubsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--read")) return readPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--burned")) return burnedPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--erase")) return erasePart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--render")) return renderPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--long")) return longPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
@@ -1056,8 +1058,8 @@ int main(int argc, char **argv) {
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
-    constexpr int kParts = 16, kTogether = 12;   // последние три меряют время: идут после остальных, каждая одна
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--erase", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
+    constexpr int kParts = 17, kTogether = 13;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);

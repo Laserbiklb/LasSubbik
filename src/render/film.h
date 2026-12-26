@@ -38,8 +38,8 @@ struct FilmJob {
     std::int64_t all() const { return frames() + (cover.empty() ? 0 : 1); }     // кадров в файле
 };
 // NoMaker — кодировщика нет или ни с какими настройками не начал; Encoder — сломался посреди
-// Source — исходник пропал посреди рендера; Stuck — кадр не дождались
-enum class FilmFail { None, Stopped, NoMaker, Encoder, Disk, Full, Device, Source, Stuck };
+// Source — исходник пропал посреди рендера; Stuck — кадр не дождались; Erase — «Стереть»: нейросеть не справилась, причина в detail
+enum class FilmFail { None, Stopped, NoMaker, Encoder, Disk, Full, Device, Source, Stuck, Erase };
 struct FilmResult {
     FilmFail fail = FilmFail::None;
     std::string encoder, detail;                           // для журнала

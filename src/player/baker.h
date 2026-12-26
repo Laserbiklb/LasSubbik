@@ -82,6 +82,7 @@ private:
     std::unique_ptr<Stage> m_stage;
     int m_shown = -1;                                      // какой проект у m_stage
     std::set<std::string> m_failed;
+    std::map<std::string, std::vector<std::string>> m_unfilled;        // кадр — каких кусков «Стереть» ему не хватает
     std::map<std::string, std::string> m_stamps;
     std::int64_t m_limit = 0;                              // сколько кадров влезает
     int m_restTurn = 0;                                    // какая папка тогда была: с новой пробуем сразу

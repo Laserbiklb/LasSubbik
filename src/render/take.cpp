@@ -276,6 +276,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
         if (r.film.bytes >= (4ull << 30) - (32ull << 20) && oldDisk(job.to)) return done(TakeFail::TooBig);
         return done(r.film.fail == FilmFail::Full ? TakeFail::Full : TakeFail::Disk);
     case FilmFail::Device: return done(TakeFail::Device);
+    case FilmFail::Erase: return done(TakeFail::Erase);
     case FilmFail::Source: return done(TakeFail::Source);
     case FilmFail::Stuck: return done(anyGone() ? TakeFail::Source : TakeFail::Stuck);
     }

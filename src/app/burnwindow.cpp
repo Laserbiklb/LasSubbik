@@ -11,8 +11,6 @@ BurnWindow::BurnWindow(QWidget *owner, Settings &settings, const BurnSetup &now)
     for (int i = 0; i < 4; ++i) m_names[i] = new Label(tx(names[i]), 13, 400, kGray, this);
     m_where = new Segmented(tx("burn.where"), {tx("burn.half"), tx("burn.whole"), tx("burn.box")}, m_setup.where, this);
     m_way = new Segmented(tx("burn.way"), {tx("mask.erase"), tx("mask.blur"), tx("mask.color")}, int(m_setup.look.way), this);
-    m_way->setItemEnabled(0, false);               // нейросеть ещё не подключена
-    m_way->setToolTip(tx("mask.erase.not.ready"));
     const auto to = [](double v) { return qBound(0, qRound(v) - 1, 119); };        // как «Сила» у маски
     m_slider = new Slider(tx("clean.strength"), to(m_setup.look.strength), 119, this);
     m_number = new NumberField(tx("clean.strength"), m_setup.look.strength, 1, 400, 0, this);

@@ -271,8 +271,6 @@ void CleanTab::settings(QBoxLayout *v) {
     const auto way = same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); });
     auto *h = line(v, tx("clean.way"));
     auto *ways = new Segmented(tx("clean.way"), {tx("mask.erase"), tx("mask.blur"), tx("mask.color")});
-    ways->setItemEnabled(0, false);                            // нейросеть ещё не подключена
-    ways->setToolTip(tx("mask.erase.not.ready"));
     ways->onChange = [this](int i) { change("step.mask.way", [i](core::MaskLook &l) { l.way = Way(i); }); };
     m_fill.push_back([this, ways] { const auto w = same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }); ways->setCurrentQuiet(w && *w < int(Way::Lead) ? *w : -1); });
     h->addWidget(ways, 1);

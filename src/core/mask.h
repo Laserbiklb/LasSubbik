@@ -28,7 +28,7 @@ struct MaskLook {
     MaskWay way = MaskWay::Blur;
     double strength = 30, soft = 0;                        // единицы: меньшая сторона кадра — 1080
     std::string color = "#000000";                         // #RRGGBB или #RRGGBBAA
-    int quality = 1;                                       // «Стереть»: 0 «Быстро», 1 «Хорошо», 2 «Максимум»
+    int quality = 0;                                       // «Стереть»: 0 «Быстро», 1 «Хорошо», 2 «Максимум»
     bool on = true, hides = true;                          // hides — прячет то, что на дорожках ниже
     std::string text;                                      // какую надпись закрывает: она же имя
     int number = 0;                                        // у одинаковых имён; 0 — без номера

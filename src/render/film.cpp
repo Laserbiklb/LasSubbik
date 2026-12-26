@@ -456,7 +456,7 @@ struct Set {
     }
     ~Set() { stage.setHooks({}, {}); }
     FilmFail frame(const FilmJob &job, std::int64_t n, engine::Composer::Image &out, const std::stop_token &stop) {
-        for (const double end = engine::nowMs() + 30000;;) {
+        for (double end = engine::nowMs() + 30000;;) {
             { std::lock_guard g(lock); fresh = false; }
             const std::size_t hurt = stage.hurt().size();
             const bool done = stage.film(job.device, job.context, first + n, out);
@@ -465,6 +465,8 @@ struct Set {
             if (done) return FilmFail::None;
             if (stop.stop_requested()) return FilmFail::Stopped;
             if (job.device->GetDeviceRemovedReason() != S_OK) return FilmFail::Device;
+            if (why = stage.trouble(); !why.empty()) return FilmFail::Erase;
+            if (stage.filling()) end = engine::nowMs() + 30000;        // «Стереть» на процессоре считает кадр и полминуты
             if (engine::nowMs() > end) return FilmFail::Stuck;
             job.context->Flush();
             std::unique_lock g(lock);
@@ -473,6 +475,7 @@ struct Set {
     }
     std::vector<core::Id> suspects;                        // из потока рендера: сцена зовёт, пока собирает кадр
     core::Id source;
+    std::string why;
     player::Stage stage;
     std::int64_t first = 0;
     std::mutex lock;
@@ -526,7 +529,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     using Chroma = engine::Composer::Chroma;
     const Chroma chroma = !about || about->log2_chroma_h ? Chroma::Half : about->log2_chroma_w ? Chroma::Wide : Chroma::Full;
     Set set(job);
-    const auto over = [&](FilmFail f) { r.fail = f; r.source = set.source; return r; };
+    const auto over = [&](FilmFail f) { r.fail = f; r.source = set.source; if (f == FilmFail::Erase) r.detail = set.why; return r; };
     std::array<engine::Composer::Packed, 3> ring;          // видеокарта работает, пока процессор кодирует прошлые
     std::int64_t sent = 0, taken = 0;
     int code = 0;

@@ -35,3 +35,10 @@ Out cleaned(float4 at : SV_Position) {
     float4 v = Under.Load(int3(p, 0));
     return both(lerp(v, Blurred.Load(int3(p - regionAt, 0)), s) - (1 - h) * v, h);
 }
+// Дорисованный кусок: растянут на свой прямоугольник, по краям — крайние точки. origin и softSize — где он на этом холсте
+Out patched(float4 at : SV_Position) {
+    float2 size;
+    Blurred.GetDimensions(size.x, size.y);
+    float2 p = clamp((at.xy - origin) / softSize * size, .5, size - .5);
+    return both(float4(Blurred.SampleLevel(Smooth, p / size, 0).rgb, 1), 1);
+}

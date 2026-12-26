@@ -44,7 +44,7 @@ MaskLook lookOf(const Mask &m) {
     l.strength = real(f["strength"], 30, 1, 400);
     l.soft = real(f["soft"], 0, 0, 200);
     if (colorOk(f["color"].toString())) l.color = f["color"].toString();
-    l.quality = int(real(f["quality"], 1, 0, 2));
+    l.quality = int(real(f["quality"], 0, 0, 2));
     l.on = f["on"].isNull() || f["on"].toBool();
     l.hides = f["hides"].isNull() || f["hides"].toBool();
     l.text = f["text"].toString();

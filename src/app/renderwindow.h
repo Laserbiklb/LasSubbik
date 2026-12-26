@@ -24,6 +24,7 @@ struct RenderAsk {
     // Можно ли взять картинку из исходника без пересжатия: отвечает потом, сколько она займёт; пусто — нельзя
     using Copied = std::function<void(std::optional<double>)>;
     std::function<void(const core::RenderSetup &, const core::RenderSpan &, Copied)> original;
+    std::function<double(const core::RenderSpan &)> erasing;       // сколько секунд прибавит «Стереть»
 };
 struct RenderOrder {
     core::RenderSetup setup;

@@ -10,6 +10,7 @@
 #include "fontshop.h"
 #include "log.h"
 #include "mainwindow.h"
+#include "erasing.h"
 #include "report.h"
 #include "storage.h"
 #include "offwindow.h"
@@ -239,6 +240,7 @@ void MainWindow::openRender() {
     a.folder = QDir::toNativeSeparators(a.folder);
 
     a.original = [this](const core::RenderSetup &s, const core::RenderSpan &span, RenderAsk::Copied done) { lookOriginal(s, span, std::move(done)); };
+    a.erasing = [this, p](const core::RenderSpan &span) { return eraseSeconds(p, span); };
     m_renderWindow = new RenderWindow(this, std::move(a));
     m_renderWindow->setAttribute(Qt::WA_DeleteOnClose);
     m_renderWindow->pickFolder = [this](const QString &now) { return QDir::toNativeSeparators(pickRender(now)); };
@@ -274,11 +276,15 @@ void MainWindow::saveFrame() {
     QString file = pickFrame(folder + u'/' + name);
     if (file.isEmpty()) return;
     m_settings.set(QStringLiteral("frameFolder"), QFileInfo(file).path());
-    if (file.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) return writeFrame(p, at, file);
+    if (file.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) return takeFrame(p, at, file);
     // Окно Windows спрашивало про имя без «.png»
     file += QStringLiteral(".png");
-    if (!QFileInfo::exists(file)) return writeFrame(p, at, file);
-    (new Question(this, tx("render.there").arg(QFileInfo(file).fileName()), {}, {{tx("cancel"), {}}, {tx("render.replace"), [this, p, at, file](bool) { writeFrame(p, at, file); }}}))->ask();
+    if (!QFileInfo::exists(file)) return takeFrame(p, at, file);
+    (new Question(this, tx("render.there").arg(QFileInfo(file).fileName()), {}, {{tx("cancel"), {}}, {tx("render.replace"), [this, p, at, file](bool) { takeFrame(p, at, file); }}}))->ask();
+}
+
+void MainWindow::takeFrame(const core::Project &p, std::int64_t at, const QString &file) {
+    if (!needEraser(p, at, at + 1, {tx("menu.save.frame"), [this, p, at, file] { writeFrame(p, at, file); }})) writeFrame(p, at, file);
 }
 
 void MainWindow::writeFrame(const core::Project &p, std::int64_t at, const QString &file) {
@@ -293,7 +299,7 @@ void MainWindow::writeFrame(const core::Project &p, std::int64_t at, const QStri
     m_savers.push_back(still);
     still->ask(std::move(s), [this, file, failed, key = still.get()](int w, int h, std::vector<std::uint32_t> dots) {
         QString why;
-        if (w <= 0) why = tx(h ? "render.bad.stuck" : "render.bad.device");
+        if (w <= 0) why = tx(h == 2 ? "erase.failed.film" : h ? "render.bad.stuck" : "render.bad.device");
         else {
             // Сначала целиком в памяти: прежний файл заменяется готовым
             QByteArray png;
@@ -489,6 +495,7 @@ void MainWindow::whenFree(std::function<void()> f) {
 // ---------------------------------------------------------------- скачивание и запуск после него
 
 void MainWindow::fetchThenRender(const RenderOrder &o, AnswersPtr a) {
+    if (needEraser(m_workspace->film(), o.span.from, o.span.to, {tx("render.start"), [this, o, a] { resumeRender(o, a); }})) return rememberRender(o);
     const auto go = [this, o, a](bool copy) {
         const Library::Wanted w{tx("render.start"), [this, o, a] { resumeRender(o, a); }};
         if (!copy && (renderFetch ? renderFetch(o, w) : fetchCoder(o.setup, w))) return rememberRender(o);
@@ -739,10 +746,11 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
         case T::TooBig: why = tx("render.fat"); break;
         case T::Source: why = tx("render.bad.source").arg(QFileInfo(QString::fromStdString(r.source)).fileName()); break;
         case T::Stuck: why = tx("render.bad.stuck"); break;
+        case T::Erase: why = tx("erase.failed.film"); break;
         case T::Name: why = tx("render.bad.name").arg(QDir::toNativeSeparators(file)); break;
         default: why = tx("render.bad.disk").arg(disk); break;
         }
-        static const char *const names[] = {"None", "Stopped", "Plugin", "Speech", "Device", "Encoder", "Disk", "Full", "TooBig", "Source", "Stuck", "Name"};
+        static const char *const names[] = {"None", "Stopped", "Plugin", "Speech", "Device", "Encoder", "Disk", "Full", "TooBig", "Source", "Stuck", "Name", "Erase"};
         QStringList details{tx("error.kind").arg(QLatin1String(names[int(r.fail)]))};
         if (!r.film.encoder.empty()) details << QString::fromStdString(r.film.encoder);
         if (!r.film.detail.empty()) details << QString::fromStdString(r.film.detail);
@@ -755,7 +763,8 @@ void MainWindow::renderDone(std::shared_ptr<RenderRun> run, const render::TakeRe
     if (r.cpuInstead || r.cardInstead) done.setup.cpu = r.cpuInstead;
     if (!r.copied) {                               // взятое из исходника о кодировщике ничего не говорит
         core::renderLearnSize(l, done, double(bytes));
-        if (!m_renderPlayed) core::renderLearnSpeed(l, done, r.filmed);
+        // Со «Стереть» время зависит от масок, а не от кодировщика
+        if (!m_renderPlayed && core::eraseWork(run->job.project, o.span.from, o.span.to) <= 0) core::renderLearnSpeed(l, done, r.filmed);
         m_settings.set(QStringLiteral("renderLessons"), toQt(l.json()));
     }
 

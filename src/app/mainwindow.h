@@ -29,6 +29,7 @@
 #include "subsin.h"
 #include "personwindow.h"
 #include "beforewindow.h"
+#include "fills.h"
 #include "offwindow.h"
 #include "renderwindow.h"
 #include "taskbar.h"
@@ -224,6 +225,7 @@ public:
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
+    std::function<player::Fills::Net()> fillNet;               // чем стирать; автотест подставляет своё
     std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
     void readFrame();                         // «Прочитать текст в рамке…»: дальше ждём рамку на видео
     bool framing() const { return m_frameBox.has_value(); }
@@ -353,6 +355,19 @@ private:
     struct Listening;
     std::weak_ptr<Listening> m_listening;     // идёт распознавание
     std::shared_ptr<neuro::Bench> m_bench;
+    // «Стереть» (erasework.cpp)
+    struct EraseSpeed;
+    std::shared_ptr<EraseSpeed> m_eraseSpeed;
+    std::shared_ptr<player::Fills> m_fills;
+    std::shared_ptr<neuro::Bench> m_eraseBench;
+    std::atomic<bool> m_eraseAsked{false};    // скачать уже предлагали
+    bool m_erasing = false;                   // считается кадр под курсором
+    void makeErase();
+    void lookEraser();
+    void offerEraser();
+    bool needEraser(const core::Project &p, std::int64_t from, std::int64_t to, const Library::Wanted &w);
+    double eraseSeconds(const core::Project &p, const core::RenderSpan &s);
+    void takeFrame(const core::Project &p, std::int64_t at, const QString &file);
     void makeAutosubs();
     void needModels(const QString &where, std::function<void()> run);
     void listen(const QString &where, std::vector<core::HeardClip> only = {}, const core::Id &into = {});

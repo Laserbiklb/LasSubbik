@@ -126,6 +126,10 @@ std::vector<Baker::Task> Baker::todo() {
             const std::size_t i = std::size_t(f - p.from);
             if (p.codes[i].empty()) continue;
             ++place;
+            if (const auto u = m_unfilled.find(p.codes[i]); u != m_unfilled.end()) {
+                if (!m_indexes.fills || std::any_of(u->second.begin(), u->second.end(), [&](const std::string &c) { return !m_indexes.fills->has(c); })) continue;
+                m_unfilled.erase(u);
+            }
             if (!has[i] && !m_failed.contains(p.codes[i])) r.push_back({f, p.codes[i]});
         }
     }
@@ -187,6 +191,7 @@ bool Baker::makeDevice() {
 bool Baker::bake(const Task &task, std::stop_token stop) {
     if (!m_stage) {
         m_stage = std::make_unique<Stage>(m_indexes);
+        m_stage->setStrict();
         m_stage->setHooks([this] { m_ready = true; m_wake.notify_all(); }, {});
         m_shown = -1;
     }
@@ -208,6 +213,8 @@ bool Baker::bake(const Task &task, std::stop_token stop) {
             if (!ok && turn == m_bank.turn() && !m_bank.loading()) { m_rest = engine::nowMs() + 60000; m_restTurn = turn; }
             return ok;
         }
+        // «Стереть» ещё не посчитано: в кэш кадр ляжет, когда нужные куски появятся
+        if (auto l = m_stage->lacks(); !l.empty()) { m_unfilled[task.code] = std::move(l); return true; }
         m_context->Flush();
         std::unique_lock g(m_lock);
         m_wake.wait_for(g, stop, std::chrono::milliseconds(20), [&] { return bool(m_ready); });

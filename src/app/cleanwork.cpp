@@ -554,7 +554,6 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
                 MenuItem i;
                 i.text = QString::fromStdString(names[std::size_t(w)]);
                 i.checked = w == now;
-                if (w == core::MaskWay::Erase) { i.enabled = false; i.hint = tx("mask.erase.not.ready"); }
                 i.run = [this, w] { editMask("step.mask.way", [&](core::Project &q) { for (const core::Id &id : m_clean->masks()) core::changeMask(q, id, [w](core::MaskLook &z) { z.way = w; }); }); };
                 r << i;
             }

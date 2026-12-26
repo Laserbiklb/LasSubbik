@@ -13,6 +13,7 @@ namespace { constexpr std::size_t kOpen = 6; }             // открытых �
 
 Stage::~Stage() {
     m_baker.reset();
+    m_seat.reset();
     m_cleaner.request_stop();
     m_trashWake.notify_all();
     m_cleaner.join();
@@ -162,6 +163,8 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
     n.m_use = m_use;
     n.m_running = m_running;
     n.m_film = m_film;
+    n.m_strict = m_strict;
+    n.m_counts = m_counts;
     n.m_hurt = m_hurt;
     n.m_filmMs = m_filmMs;
     n.m_ran = m_ran;
@@ -427,8 +430,87 @@ std::optional<core::Ride> Stage::ride(const core::Project &p, const core::Json &
     return d;
 }
 
+// Замедленное видео повторяет кадры: пока стоит кадр, стоит и маска. Время берётся у верхнего видео под ней
+core::MaskBox Stage::boxOf(const core::Project &p, const core::Grid &grid, std::int64_t time, const core::MaskNow &m, double w, double h) const {
+    core::MaskBox box = core::maskBox(*m.mask, m.look, m.mask->keys.empty() ? time : held(p, grid, time, m.order), w, h);
+    if (auto d = ride(p, m.mask->bind, time)) {
+        d->plane = d->plane.zoomed(w / p.settings()->width, 0, 0);     // черновой холст мельче
+        box = core::carried(box, *d);
+    }
+    return box;
+}
+
+Stage::Lack Stage::fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks) const {
+    Lack r;
+    r.codes.resize(masks.size());
+    const auto s = p.settings();
+    const int k = core::fillLess(s->width, s->height), w = s->width / k, h = s->height / k;
+    Fills &fills = *m_indexes.fills;
+    // Маски над одним и тем же видео считаются вместе: чужая надпись рядом — тоже дыра
+    std::map<std::string, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < masks.size(); ++i)
+        if (masks[i].look.way == core::MaskWay::Erase) groups[core::videoCode(p, frame, grid, [&](const std::string &x) { return fills.stamp(x); }, masks[i].order)].push_back(i);
+    for (const auto &[video, group] : groups) {
+        if (video.empty()) continue;
+        Fills::Order o{p, m_seen, masks[group[0]].order, grid, frame, w, h, {}, {}};
+        for (const std::size_t i : group) o.all.push_back({masks[i].mask->id, masks[i].look, boxOf(p, grid, grid.time(frame), masks[i], w, h)});
+        for (std::size_t n = 0; n < group.size(); ++n) {
+            const std::string code = core::fillCode(video, o.all, n, w, h);
+            r.codes[group[n]] = code;
+            if (!code.empty() && !fills.has(code)) o.need.emplace_back(n, code);
+        }
+        if (!o.need.empty()) r.orders.push_back(std::move(o));
+    }
+    return r;
+}
+
+bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t frame, bool running, std::vector<engine::Masks::Patch> &out) {
+    const auto &fills = m_indexes.fills;
+    out.assign(m_masks.size(), {});
+    m_lacks.clear();
+    const auto erases = [](const std::vector<core::MaskNow> &l) { return std::any_of(l.begin(), l.end(), [](const core::MaskNow &m) { return m.look.way == core::MaskWay::Erase; }); };
+    // На ходу и в рендере нужное наперёд читается и считается заранее
+    const int ahead = !fills || (m_plain && !m_film) ? 0 : m_film ? 2 : running ? 8 : 0;
+    std::vector<core::MaskNow> later;
+    for (int i = 1; i <= ahead; ++i) for (core::MaskNow &m : core::masksAt(p, grid.time(frame + i))) later.push_back(std::move(m));
+    if (!fills || (!erases(m_masks) && !erases(later))) { if (m_seat) { m_seat->want({}); m_seat->order({}, m_device); } return true; }
+    if (!m_seat) m_seat = std::make_unique<Fills::Seat>(fills, m_indexes, [this] { ready(); }, bool(m_film));
+    const auto s = p.settings();
+    const int k = core::fillLess(s->width, s->height), w = s->width / k, h = s->height / k;
+    Lack now = fillsAt(p, grid, frame, m_masks);
+    std::vector<std::string> want;
+    bool all = true;
+    for (std::size_t i = 0; i < m_masks.size(); ++i) {
+        const std::string &code = now.codes[i];
+        if (code.empty()) continue;
+        want.push_back(code);
+        if (auto dots = fills->take(code)) {
+            const core::FillArea a = core::fillArea({m_masks[i].mask->id, m_masks[i].look, boxOf(p, grid, grid.time(frame), m_masks[i], w, h)}, w, h);
+            out[i] = {std::move(dots), a.x0, a.y0, w, h};
+        } else if (fills->has(code)) all = all && running && !m_film;      // читается с диска: на паузе стоит прежний кадр
+        else m_lacks.push_back(code);
+    }
+    const bool able = fills->able();
+    if (m_counts && !able && !m_lacks.empty() && fills->onAsked) fills->onAsked();
+    for (int i = 1; i <= ahead; ++i) {
+        Lack next = fillsAt(p, grid, frame + i, core::masksAt(p, grid.time(frame + i)));
+        for (std::string &c : next.codes) if (!c.empty()) want.push_back(std::move(c));
+        if (m_film) for (auto &o : next.orders) now.orders.push_back(std::move(o));
+    }
+    m_seat->want(std::move(want));
+    m_seat->order(able && (m_film || (m_counts && !running)) ? std::move(now.orders) : std::vector<Fills::Order>(), m_device);
+    if (m_film && able && !m_lacks.empty()) all = false;
+    return all;
+}
+std::string Stage::trouble() const {
+    if (m_seat) if (std::string t = m_seat->trouble(); !t.empty()) return t;
+    for (const auto &x : m_open) if (x.second.nest) if (std::string t = x.second.nest->trouble(); !t.empty()) return t;
+    return {};
+}
+
 void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
     const auto s = p.settings();
+    if (m_outer.chain.empty()) m_counts = bool(m_baker);
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
         m_drawings = core::drawingsAt(p, grid.time(frame));
@@ -550,7 +632,10 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         now.push_back(std::move(d));
         ready.push_back(&o);
     }
-    m_exact = all && fine;
+    std::vector<engine::Masks::Patch> patched;
+    all = patches(p, grid, frame, running || moving, patched) && all;
+    for (const Open *o : ready) if (o->nest) m_lacks.insert(m_lacks.end(), o->nest->m_lacks.begin(), o->nest->m_lacks.end());
+    m_exact = all && fine && !(m_strict && !m_lacks.empty());
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = m_film ? m_film->frame.picW : (s->width + less - 1) / less, h = m_film ? m_film->frame.picH : (s->height + less - 1) / less;
@@ -561,17 +646,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     else if (!m_masks.empty() && m_below) for (std::size_t i = 0; i < m_shown.size(); ++i) if (m_lanes[i] > m_seam) written.push_back(m_shown[i].cue);
     const auto below = [&](double order) { return std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; })); };
     std::vector<Laid> laid;
-    // Замедленное видео повторяет кадры: пока стоит кадр, стоит и маска. Время берётся у верхнего видео под ней
-    for (const core::MaskNow &m : m_masks) {
-        const std::int64_t time = m.mask->keys.empty() ? grid.time(frame) : held(p, grid, grid.time(frame), m.order);
-        core::MaskBox box = core::maskBox(*m.mask, m.look, time, w, h);
-        if (auto d = ride(p, m.mask->bind, grid.time(frame))) {
-            const double k = double(w) / s->width;         // черновой холст мельче
-            d->plane = d->plane.zoomed(k, 0, 0);
-            box = core::carried(box, *d);
-        }
-        laid.push_back({{m.look, box}, below(m.order), m.order});
-    }
+    for (std::size_t i = 0; i < m_masks.size(); ++i) { const core::MaskNow &m = m_masks[i]; laid.push_back({{m.look, boxOf(p, grid, grid.time(frame), m, w, h)}, patched[i], below(m.order), m.order}); }
     std::vector<Inked> inked;
     for (const auto &d : m_drawings) {
         const double order = p.get<core::Track>(d->track)->order;
@@ -620,7 +695,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             if (!written.empty() && std::any_of(m_lanes.begin(), m_lanes.end(), [&](double lane) { return lane > x.order && lane <= sunk; })) { aside(); write(m_canvas.target.Get(), {0, 0, w, h}, x.order, sunk); }
             sunk = std::min(sunk, x.order);
             if (x.cut.look.way == core::MaskWay::Color) { ++veil; aside(); --veil; }
-            if (m_veils && !m_veils->draw(*m_composer, m_canvas, video, x.cut.look, x.cut.box, blind)) m_exact = false;
+            if (m_veils && !m_veils->draw(*m_composer, m_canvas, video, x.cut.look, x.cut.box, blind, x.patch)) m_exact = false;
             ++veil;
         }
     };

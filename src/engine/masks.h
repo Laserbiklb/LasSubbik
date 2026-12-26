@@ -1,5 +1,6 @@
 #pragma once
 // Маски «Чистки кадра» на холсте: размытие, цвет, «прячет то, что ниже». Один код для просмотра и ролика.
+#include "bank.h"
 #include "compose.h"
 #include "mask.h"
 #include <list>
@@ -11,9 +12,11 @@ public:
     // Все вызовы — из потока, который владеет контекстом
     Masks(ID3D11Device *device, ID3D11DeviceContext *context);
     struct Cut { core::MaskLook look; core::MaskBox box; bool operator==(const Cut &) const = default; };     // маска на этом кадре
+    // Дорисованное место под маской «Стереть»: 10 бит на цвет. x, y — где кусок на кадре размером w × h
+    struct Patch { core::PixelsPtr dots; int x = 0, y = 0, w = 0, h = 0; bool operator==(const Patch &) const = default; };
     // canvas — всё, что ниже маски; video — оно же без надписей, картинок, рисунков и цвета; пустое — кроме видео ничего и не было.
     // blind — на кадре нет видео: вместо размытия серое
-    bool draw(Composer &composer, const Composer::Image &canvas, const Composer::Image &video, const core::MaskLook &look, const core::MaskBox &box, bool blind = false);
+    bool draw(Composer &composer, const Composer::Image &canvas, const Composer::Image &video, const core::MaskLook &look, const core::MaskBox &box, bool blind = false, const Patch &patch = {});
     HRESULT error() const { return m_error; }
     int made() const { return m_made; }            // сколько раз форма считалась заново
 
@@ -28,10 +31,11 @@ private:
     Com<ID3D11Device> m_device;
     Com<ID3D11DeviceContext> m_context;
     Com<ID3D11VertexShader> m_whole;
-    Com<ID3D11PixelShader> m_tinted, m_hazed, m_bared, m_cleaned;
+    Com<ID3D11PixelShader> m_tinted, m_hazed, m_bared, m_cleaned, m_patched;
     Com<ID3D11BlendState> m_mix;
     Com<ID3D11RasterizerState> m_raster;
     Com<ID3D11SamplerState> m_smooth;
+    std::list<std::pair<core::PixelsPtr, Com<ID3D11ShaderResourceView>>> m_patches;    // куски, уже переданные видеокарте
     Com<ID3D11Buffer> m_args;
     std::list<Ready> m_ready;                      // свежие впереди
     int m_made = 0;

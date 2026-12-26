@@ -69,11 +69,14 @@ void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
 }
 }  // namespace
 
-std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp) {
+namespace {
+// under — только видео ниже этой дорожки
+std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, std::optional<double> under) {
     const std::int64_t time = g.time(frame);
-    const std::vector<Layer> layers = layersAt(p, time);
-    const auto drawings = drawingsAt(p, time);
-    const auto masks = masksAt(p, time);
+    std::vector<Layer> layers = layersAt(p, time);
+    if (under) std::erase_if(layers, [&](const Layer &l) { const auto t = p.get<Track>(l.clip->track); return !t || t->type != int(TrackType::Video) || t->order <= *under; });
+    const auto drawings = under ? decltype(drawingsAt(p, time)){} : drawingsAt(p, time);
+    const auto masks = under ? std::vector<MaskNow>{} : masksAt(p, time);
     if (layers.empty() && drawings.empty() && masks.empty()) return {};
     const auto set = p.settings();
     Pack k;
@@ -146,6 +149,7 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
         k(int(m.look.way));
         k(m.look.soft);
         if (m.look.way == MaskWay::Color) k(m.look.color);
+        else if (m.look.way == MaskWay::Erase) k(std::string("нейросеть 1"));     // кадр берётся в кэш, только когда заливка готова
         else k(m.look.strength);
         const MaskBox b = maskBox(*m.mask, m.look, time, 1, 1);
         for (const Spot &s : b.at) { k(s.x); k(s.y); }
@@ -162,6 +166,10 @@ std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, con
     if (!masks.empty()) cues(k, p, time, masks.back().order);
     return quickHash(k.s);
 }
+}  // namespace
+
+std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp) { return codeOf(p, frame, g, stamp, {}); }
+std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order) { return codeOf(p, frame, g, stamp, order); }
 
 std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock &c, std::int64_t from, std::int64_t count, const Stamp &stamp, const Stamp &face) {
     std::int64_t first = 0;

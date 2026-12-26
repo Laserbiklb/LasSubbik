@@ -13,8 +13,11 @@
 namespace player {
 
 // Указатели кадров: строятся один раз на файл, хранятся в кэше
+class Fills;
+
 class Indexes {
 public:
+    std::shared_ptr<Fills> fills;          // «Стереть»: одно на просмотр, рендер и кадры в стороне; ставится до первого кадра
     explicit Indexes(std::filesystem::path cache = {}) : m_cache(std::move(cache)) {}
     // Другая папка кэша; make зовётся перед первой записью: папка создаётся, только когда есть что положить
     void setCache(std::filesystem::path cache, std::function<void()> make) { std::lock_guard g(m_lock); m_cache = std::move(cache); m_make = std::move(make); }

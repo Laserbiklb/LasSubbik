@@ -793,7 +793,6 @@
 <message id="mask.blur"><source></source><translation>Размытие</translation></message>
 <message id="mask.color"><source></source><translation>Цвет</translation></message>
 <message id="mask.lead"><source></source><translation>Маска для привязки</translation></message>
-<message id="mask.erase.not.ready"><source></source><translation>«Стереть» ещё не готово: место закроет нейросеть</translation></message>
 <message id="mask.corners"><source></source><translation>Углы</translation></message>
 <message id="mask.mesh"><source></source><translation>Сетка</translation></message>
 <message id="mask.on"><source></source><translation>Включена</translation></message>
@@ -2494,6 +2493,13 @@
 <message id="render.card.no"><source></source><translation>Видеокарта не смогла записать видео</translation></message>
 <message id="render.card.no.text"><source></source><translation>Скачать FFmpeg (%1) и кодировать процессором?</translation></message>
 <message id="render.cancel"><source></source><translation>Отменить рендер</translation></message>
+<message id="erase.need"><source></source><translation>Дорисовать место под маской?</translation></message>
+<message id="erase.need.note"><source></source><translation>Способу «Стереть» нужна нейросеть. Она скачивается один раз и работает без интернета.</translation></message>
+<message id="erase.busy"><source></source><translation>Стереть: считаю этот кадр…</translation></message>
+<message id="erase.failed"><source></source><translation>Не получилось стереть</translation></message>
+<message id="erase.failed.text"><source></source><translation>Нейросеть не справилась. Пока место закрыто размытием. Попробуйте перезапустить программу.</translation></message>
+<message id="erase.failed.film"><source></source><translation>Нейросеть не смогла дорисовать место под маской «Стереть». Попробуйте ещё раз или выберите у маски «Размытие».</translation></message>
+<message id="cover.frame.again"><source></source><translation>Взять кадр</translation></message>
 <message id="read.busy"><source></source><translation>Текст с кадра уже читается.</translation></message>
 <message id="read.no.video"><source></source><translation>Под курсором времени нет видео.</translation></message>
 <message id="read.no.video.text"><source></source><translation>Поставьте курсор на кадр с текстом.</translation></message>

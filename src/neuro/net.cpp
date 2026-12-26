@@ -1,4 +1,5 @@
 // Помощник нейросетей: загрузить модель, посчитать, промежуточное оставить на видеокарте. Что это за модели, он не знает.
+#include "fourdims.h"
 #include "link.h"
 #include "talk.h"
 #include <windows.h>
@@ -7,6 +8,7 @@
 #include <dml_provider_factory.h>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -117,6 +119,8 @@ private:
         const int card = in.num<std::int32_t>(), threads = in.num<std::int32_t>();
         Ort::SessionOptions o;
         o.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        // Картинка всегда одна. Пока это не сказано, LaMa держит тысячи действий над размерами и запускается полминуты
+        Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(o, "batch", 1));
         if (card >= 0) {
             o.DisableMemPattern();
             o.SetExecutionMode(ORT_SEQUENTIAL);
@@ -126,7 +130,14 @@ private:
         } else if (threads > 0) o.SetIntraOpNumThreads(threads);
         Model m;
         m.card = card;
-        m.session = Ort::Session(m_env, std::filesystem::path(std::u8string(path.begin(), path.end())).c_str(), o);
+        const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+        std::string whole;                         // переписанная под видеокарту; живёт, пока модель загружается
+        if (card >= 0 && file.filename() == L"lama_fp32.onnx") {
+            std::ifstream f(file, std::ios::binary);
+            whole.resize(std::size_t(std::filesystem::file_size(file)));
+            if (!f.read(whole.data(), std::streamsize(whole.size())) || !fourDims(whole)) whole.clear();
+        }
+        m.session = whole.empty() ? Ort::Session(m_env, file.c_str(), o) : Ort::Session(m_env, whole.data(), whole.size(), o);
         Ort::AllocatorWithDefaultOptions a;
         const auto tell = [&](std::size_t n, bool input) {
             out.num(std::uint32_t(n));

@@ -30,7 +30,7 @@ public:
         bool captions = false, mark = false;               // свои надписи ролика и водяной знак: обложка
         bool film = false, clear = false;                  // «Сохранить кадр»: как в готовом ролике, в размере проекта; clear — пустое прозрачное
     };
-    // width = 0 — не вышло; height тогда 1 — кадр не собрался вовремя, 0 — видеокарта. Зовётся из своего потока
+    // width = 0 — не вышло; height тогда 2 — «Стереть»: нейросеть не справилась, 1 — кадр не собрался вовремя, 0 — видеокарта. Зовётся из своего потока
     using Done = std::function<void(int width, int height, std::vector<std::uint32_t> bgra)>;
     Still(Indexes &indexes, std::function<std::optional<LUID>()> card) : m_indexes(indexes), m_card(std::move(card)) {}
     ~Still();

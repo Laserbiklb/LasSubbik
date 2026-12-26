@@ -10,6 +10,7 @@
 #include "stack.h"
 #include "compound.h"
 #include "feed.h"
+#include "fills.h"
 #include "join.h"
 #include "luts.h"
 #include "picture.h"
@@ -66,6 +67,13 @@ public:
     enum class Tight { Less, Copy };
     void setTight(std::function<void(Tight, const core::Id &media)> f) { std::lock_guard g(m_readyLock); m_onTight = std::move(f); }
     std::size_t room() const { return m_room; }
+
+    // «Стереть». Просмотр на паузе досчитывает кадр под курсором, рендер — каждый; остальные берут готовое, а чего нет, закрывают размытием.
+    // strict — без готового кадр не точный: такому не место в кэше собранных кадров
+    void setStrict() { m_strict = true; }
+    std::vector<std::string> lacks() const { return m_lacks; }     // каких кусков не хватило последнему кадру; из потока рисования
+    std::string trouble() const;                           // рендер: нейросеть не справилась, ждать нечего
+    bool filling() const { return m_seat && m_seat->working(); }
 
     // Черновое качество — только на ходу и при быстром проходе; остановились — кадр полный
     enum class Quality { Auto, Full, Half, Quarter };
@@ -206,7 +214,7 @@ private:
     std::vector<letters::Shown> m_shown;
     std::vector<double> m_lanes;                           // дорожки этих надписей
     // Маска, поднятая над надписями: они ложатся на холст под неё. m_seam — дорожка самой верхней из таких масок
-    struct Laid { engine::Masks::Cut cut; std::size_t after = 0; double order = 0; bool operator==(const Laid &) const = default; };
+    struct Laid { engine::Masks::Cut cut; engine::Masks::Patch patch; std::size_t after = 0; double order = 0; bool operator==(const Laid &) const = default; };
     std::vector<Laid> m_laidDrawn;
     std::vector<core::MaskNow> m_masks;                    // маски этого кадра, снизу вверх
     double m_seam = 1e300;
@@ -220,6 +228,14 @@ private:
     std::shared_ptr<const Demo> m_demoNow;
     int m_wide = 0, m_tall = 0;                            // кадр проекта
     struct Drawn { core::Id clip; int index = -1, less = 1; bool rough = false; core::Placement place; std::string look; core::Motion motion; std::vector<core::EffectNow> effects; bool whole = true; int join = -1; double part = 0; std::optional<core::Ride> lean{}; bool operator==(const Drawn &) const = default; };
+    // Готовые куски для масок этого кадра. Ложь — кусок ещё читается с диска или считается для ролика
+    bool patches(const core::Project &p, const core::Grid &grid, std::int64_t frame, bool running, std::vector<engine::Masks::Patch> &out);
+    struct Lack { std::vector<Fills::Order> orders; std::vector<std::string> codes; };      // чего не хватает; codes — все куски кадра по порядку масок
+    Lack fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks) const;
+    core::MaskBox boxOf(const core::Project &p, const core::Grid &grid, std::int64_t time, const core::MaskNow &m, double w, double h) const;
+    bool m_strict = false, m_counts = false;               // m_counts — сам просмотр, а не сцена в стороне
+    std::vector<std::string> m_lacks;
+    std::unique_ptr<Fills::Seat> m_seat;
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; double order = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;

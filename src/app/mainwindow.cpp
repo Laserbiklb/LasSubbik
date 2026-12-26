@@ -1133,6 +1133,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     };
     makeAutosubs();
     makeBurned();
+    makeErase();
     m_lights = new LightCopies(this, *m_tasks, m_player->stage());
     m_lights->tell = [this](core::MessageKind k, const QString &t, const QString &x, const QList<MessageAction> &a, bool sticky, qint64 ms) { tell(k, t, x, a, sticky, false, ms); };
     m_lights->playing = [this] { return m_player->playing(); };
@@ -1256,6 +1257,7 @@ void MainWindow::placeStore() {
     m_player->speech()->setFolder(mine, make);
     m_player->strips()->setFolder(mine, make);
     m_lights->setPlace(mine, make);
+    m_fills->bank().setFolder(mine.empty() ? mine : mine / "fill", [make, mine] { make(); std::error_code ec; core::fs::create_directories(mine / "fill", ec); }, storeLimit());
 }
 
 void MainWindow::makeVoice() {
@@ -1283,7 +1285,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(m_burn && m_burn->setup().where == BurnSetup::Box && !m_burnBox ? tx("burn.hint") : m_frameBox ? tx("read.hint") : m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
+    m_hint->setHint(m_burn && m_burn->setup().where == BurnSetup::Box && !m_burnBox ? tx("burn.hint") : m_frameBox ? tx("read.hint") : m_pencil ? penHint() : m_erasing && !on ? tx("erase.busy") : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {

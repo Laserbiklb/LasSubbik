@@ -630,7 +630,42 @@ static void allPieces(Card &c, const RenderCan &can) {
     pieces(c, s, "-x265.mkv");
 }
 
+// «Стереть» в файле: каждый кадр дорисован; нейросеть сорвалась — ролика нет, причина названа
+static void filled(Card &c) {
+    Project p = base();
+    clip(p, 1, "a.mp4", 0, 40, 0);
+    Id mask = addMask(p, {MaskForm::Rect, {.25, .25}, {.75, .75}, {}}, 0);
+    changeMask(p, mask, [](MaskLook &l) { l.way = MaskWay::Erase; });
+    Mask m = *p.get<Mask>(mask);
+    m.end = Grid(p).time(40);
+    p.put(m);
+    player::Indexes own;
+    indexes = &own;
+    own.fills = std::make_shared<player::Fills>();
+    own.fills->setNet([](const std::vector<FillSheet> &in, std::stop_token) {
+        std::vector<std::vector<float>> r;
+        for (const FillSheet &s : in) { r.push_back(s.rgb); const std::size_t n = s.hole.size(); for (std::size_t i = 0; i < n; ++i) if (s.hole[i] > 0) { r.back()[i] = r.back()[n + i] = 0; r.back()[n * 2 + i] = 1; } }
+        return r;
+    });
+    RenderSetup s;
+    s.cpu = true;
+    s.box = RenderBox::Mov;
+    s.codec = RenderCodec::ProRes422;
+    auto j = job(c, p, s, "filled.mov");
+    const auto r = render::makeFilm(j);
+    const Shown v = read(j.to);
+    CHECK(r.fail == render::FilmFail::None && v.frames.size() == 40);
+    int blue = 0;
+    for (const media::Frame &f : v.frames) blue += f && dot(f, 320, 180)[1] > 225 && dot(f, 180, 100)[1] > 225 && dot(f, 100, 180)[1] < 140;
+    CHECK(blue == 40);
+    own.fills = std::make_shared<player::Fills>();
+    own.fills->setNet([](const std::vector<FillSheet> &, std::stop_token) -> std::vector<std::vector<float>> { throw std::runtime_error("сломалась"); });
+    const auto z = render::makeFilm(job(c, p, s, "filled-bad.mov"));
+    CHECK(z.fail == render::FilmFail::Erase && z.detail == "сломалась");
+}
+
 static void processor(Card &c) {
+    { auto *was = indexes; filled(c); indexes = was; }
     RenderSetup s;
     s.cpu = true;
     s.box = RenderBox::Mov;
@@ -737,6 +772,7 @@ int main(int argc, char **argv) {
                 if (can.av1.on) numbers(c, s, "av1.mp4", "av1");
                 s = {};
             } else {
+                { auto *was = indexes; filled(c); indexes = was; }
                 s.cpu = s.quick = true;
                 s.codec = RenderCodec::Vp9;
                 s.box = RenderBox::WebM;
