@@ -111,7 +111,11 @@ std::vector<ModelInfo> modelCatalogue() {
         {hugging("Carve/LaMa-ONNX", "c3c0c9e468934d62e79c329e35d82dd09ff8c444", "lama_fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")});
     add("propainter", "models.clean", "model.fill.good", "ProPainter", {}, 150000000);
     add("diffueraser", "models.clean", "model.fill.best", "DiffuEraser", {}, 4600000000, "model.need.nvidia");
-    add("sam3", "models.clean", "model.mask", "SAM 3", {}, 3400000000);
+    const auto tam = [](const char *file, quint64 size, const char *sum) { return hugging("jax-image-tools/edgetam-video-onnx", "8ca3d3e4169938e65b552cdf14542fde25e8badb", file, size, sum); };
+    add("edgetam", "models.clean", "model.mask", "EdgeTAM",
+        {tam("vision_encoder.onnx", 19826101, "57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1"), tam("mask_decoder.onnx", 17800677, "ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d"),
+         tam("memory_attention.onnx", 20914958, "6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c"), tam("memory_encoder.onnx", 6692568, "035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec")});
+    add("sam3", "models.clean", "model.mask.best", "SAM 3", {}, 3400000000);
     add("tapnext", "models.clean", "model.track", "TAPNext++", {});
     add("bandit-v2", "models.sound", "model.voice", "BandIt v2", {}, 80000000);
     add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
@@ -335,7 +339,9 @@ void Library::need(const QString &title, const QString &note, const QList<int> &
     if (left.isEmpty()) { if (w.run) w.run(); return; }
     if (rows.isEmpty()) { download(left, note, w); return; }
     if (m_ask) m_ask->close();
-    m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { download(left, note, w); });
+    auto agreed = std::make_shared<bool>(false);
+    m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { *agreed = true; download(left, note, w); });
+    if (w.refused) connect(m_ask, &Dialog::closed, this, [agreed, no = w.refused] { if (!*agreed) no(); }, Qt::QueuedConnection);
     m_ask->ask();
     auto paid = std::make_shared<bool>(false);
     after([paid] { *paid = meteredConnection(); }, [this, paid, total, a = m_ask] { if (*paid && a) a->setMetered(tx("download.metered").arg(sizeText(total))); });

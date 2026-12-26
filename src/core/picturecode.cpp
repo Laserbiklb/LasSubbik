@@ -146,6 +146,7 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
         k(std::count_if(layers.begin(), layers.end(), [&](const Layer &l) { return p.get<Track>(l.clip->track)->order > m.order; }));
         k(std::count_if(drawings.begin(), drawings.end(), [&](const auto &d) { return p.get<Track>(d->track)->order > m.order; }));
         k(m.mask->shape.dump());
+        if (formed(*m.mask)) for (const Spot &s : m.look.points) { k(s.x); k(s.y); }
         k(int(m.look.way));
         k(m.look.soft);
         if (m.look.way == MaskWay::Color) k(m.look.color);

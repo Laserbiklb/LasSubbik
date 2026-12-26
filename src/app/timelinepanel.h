@@ -118,6 +118,7 @@ public:
     // Другой проект (id) — вид с начала; прежний — вид на месте
     void setProject(const core::Project &p, const core::Id &id);
     void setLost(std::set<core::Id> media);    // файлы, которых нет на месте
+    void setLive(const core::Id &clip, std::vector<std::int64_t> at);      // ромбики по ходу слежения; пусто — нет
     void setStripes(std::vector<engine::TimelineScene::Stripe> s);   // кэш собранных кадров на линейке
     void fitAll();                             // «Показать весь таймлайн»
     const core::Rows &rows() const { return *m_rows; }
@@ -350,6 +351,7 @@ private:
     double m_turnedAt = 0;
     int m_turn = 0;
     KeySpot m_key;
+    engine::TimelineScene::Live m_follow;
     std::int64_t m_keyNow = 0;                 // куда его утащили
     core::Id m_join;
     int m_joinEdge = 0;

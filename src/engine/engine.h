@@ -51,6 +51,8 @@ struct PreviewScene {
         // Место поиска вшитых субтитров: левый верхний и правый нижний угол, точки кадра; dots — обведено мышью, за углы тянут
         struct Field { std::array<double, 4> at{}; bool dots = false; };
         std::optional<Field> field;
+        struct Hint { core::Spot at; bool yes = true; };
+        std::vector<Hint> hints;      // «это он» — зелёные, «это не он» — красные
         std::optional<Brush> brush; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра; squares — рамки рисунков с квадратами по углам; ring — круг ластика: место и радиус
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота

@@ -10,6 +10,7 @@
 #include "timeline_wave.h"
 #include "timeline_waved.h"
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <cstring>
 
@@ -682,10 +683,13 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             const core::Bar &b = row.bars[n];
             if (b.kind != core::Kind::Clip && b.kind != core::Kind::Cue && b.kind != core::Kind::Mask) continue;
             const core::Keys &keys = b.kind == core::Kind::Cue ? static_cast<const core::Cue &>(*b.what).keys : b.kind == core::Kind::Mask ? static_cast<const core::Mask &>(*b.what).keys : static_cast<const core::Clip &>(*b.what).keys;
-            if (keys.empty()) continue;
+            const bool follows = s.live.clip == b.id && !s.live.at.empty();
+            if (keys.empty() && !follows) continue;
+            std::vector<std::int64_t> all = keys.frames();
+            if (follows) { std::vector<std::int64_t> both; std::set_union(all.begin(), all.end(), s.live.at.begin(), s.live.at.end(), std::back_inserter(both)); all = std::move(both); }
             double begin = -1e9, last = -1e9;
             const auto close = [&] { if (last - begin > 1) fill(begin, y - 1.5 * k, last - begin, 3 * k, 0xffffff); };
-            for (const std::int64_t at_ : keys.frames()) {
+            for (const std::int64_t at_ : all) {
                 const double x = flick(b.start + at_);
                 if (x < -8 * k || at_ > b.end - b.start || at_ < 0) continue;
                 if (x > width + 8 * k) break;

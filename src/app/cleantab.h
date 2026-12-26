@@ -3,6 +3,7 @@
 #include "arrange.h"
 #include "bindmenu.h"
 #include "board.h"
+#include "follow.h"
 #include "mask.h"
 #include "popup.h"
 #include "tabs.h"
@@ -54,7 +55,11 @@ public:
     CleanTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent);
     void show(const core::Project &p, const core::Picked &picked, const core::Id &taken, std::int64_t at);
     void setTime(std::int64_t at);
-    void setDraw(std::optional<core::MaskForm> form);          // рисуют новую: справа объяснение
+    void setDraw(std::optional<core::MaskForm> form, bool object = false);          // рисуют новую: справа объяснение; object — «По объекту»
+    // Слежение за маской: доля, «осталось около 8 с»; пусто — не идёт
+    struct Following { core::Id mask; double part = 0; QString left; bool waiting = false; };
+    void setFollowing(std::optional<Following> f);
+    void setDots(bool on);                                     // включены «Точки»
     void setPen(Pen p);
     void setPull(Pull p);
     void setPro(bool on);
@@ -67,6 +72,10 @@ public:
 
     std::function<void(const core::Id &, bool more)> onPick;
     std::function<void(core::MaskForm)> onDraw;                // нажали фигуру; повторно — «Отмена»
+    std::function<void()> onObject;                            // «По объекту»
+    std::function<void(bool back)> onFollow;
+    std::function<void()> onStopFollow, onTry;                 // «Остановить», «Проверить на кадре»
+    std::function<void(bool)> onDots;
     std::function<void()> onCancel;
     std::function<void(Pen)> onPen;
     std::function<void(Pull)> onPull;
@@ -84,6 +93,8 @@ public:
     // Для проверок
     MaskList *list() const { return m_list; }
     Button *shapeButton(core::MaskForm f) const { return m_shapes[int(f)]; }
+    Button *objectButton() const { return m_shapes[3]; }
+    bool byObject() const { return m_draw && m_object; }
     std::optional<core::MaskForm> drawing() const { return m_draw; }
     int smalls() const;                                        // сколько маленьких кадров готово
 
@@ -92,7 +103,10 @@ private:
     void buildLeft();
     void buildRight() override;
     void settings(QBoxLayout *v);
+    void tracking(QBoxLayout *v);
+    void followGo(QBoxLayout *b);
     void keys(QBoxLayout *v);
+    bool busy() const { return m_following && m_following->mask == m_main; }
     void corners(QBoxLayout *v);
     void attached(QBoxLayout *v);
     void leadBoxes(QBoxLayout *v);
@@ -115,7 +129,10 @@ private:
     Pull m_pull = Pull::None;
     bool m_pro = false, m_keyed = false, m_asking = false;
     std::string m_built;
-    Button *m_shapes[3];
+    std::optional<Following> m_following;
+    core::Id m_asked;                                          // нажали «Следить за предметом»: раздел виден и до слежения
+    bool m_object = false, m_dots = false;
+    Button *m_shapes[4];
     QWidget *m_empty, *m_box;
     Label *m_count;
     QPointer<RiderList> m_riders;

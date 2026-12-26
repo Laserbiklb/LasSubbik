@@ -94,6 +94,7 @@ void Workspace::ask(const QString &title, const QString &text, const QList<Quest
 
 bool Workspace::edit(core::Project p, const QString &title, const QString &key) {
     if (refuse && refuse()) return false;
+    if (allow && !allow(p)) { emit changed(); return false; }      // всё, что уже показано по-новому, встаёт обратно
     return editWhole(core::wholeOf(core::withoutTouched(project(), std::move(p))), title, key);      // сам изменил громкость — к −14 уже не приводим
 }
 // Отменили сворачивание — открыт весь ролик, и повтор обратно внутрь не возвращает

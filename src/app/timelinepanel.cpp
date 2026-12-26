@@ -489,6 +489,12 @@ void TimelinePanel::setLost(std::set<core::Id> media) {
     push();
 }
 
+void TimelinePanel::setLive(const core::Id &clip, std::vector<std::int64_t> at) {
+    if (m_follow.clip == clip && m_follow.at == at) return;
+    m_follow = {clip, std::move(at)};
+    push();
+}
+
 void TimelinePanel::setStripes(std::vector<engine::TimelineScene::Stripe> stripes) {
     auto s = scene();
     if (s.stripes == stripes) return;

@@ -26,7 +26,7 @@ void setBase(const Project &, Clip &c, const std::string &n, const Value &v) { s
 void setBase(const Project &p, Cue &c, const std::string &n, const Value &v) { CueStyle s = styleOf(p, c); if (cueValue(s, n) == v) return; setCueValue(s, n, v); c.style = toJson(s); }      // то же значение своего вида не заводит
 Blend blendFor(const Clip &, const std::string &n) { return blendOf(n); }
 Blend blendFor(const Cue &, const std::string &n) { return cueBlend(n); }
-Blend blendFor(const Mask &, const std::string &) { return Blend::Number; }
+Blend blendFor(const Mask &, const std::string &n) { return n == "form" ? Blend::Step : Blend::Number; }
 Limits limitsOf(const Mask &, const std::string &n) { return maskLimits(n); }
 Limits limitsOf(const Clip &c, const std::string &n) { return clipLimits(c, n); }
 Limits limitsOf(const Cue &, const std::string &n) { return cueLimits(n); }
@@ -40,7 +40,7 @@ void fit(const Cue &c, const std::string &n, Value &v) {
 bool can(const Clip &c, const std::string &n) { return canKey(c, n); }
 bool can(const Cue &, const std::string &n) { return canKeyCue(n); }
 std::int64_t lastKey(const Grid &g, const Clip &c) { return std::max(c.start, g.snap(c.start + c.length) - g.time(1)); }
-bool can(const Mask &c, const std::string &n) { return !maskValue(lookOf(c), n).n.empty() && (n == "corners") == bool(lookOf(c).corners); }
+bool can(const Mask &c, const std::string &n) { if (n == "form") return formed(c); return !maskValue(lookOf(c), n).n.empty() && (n == "corners") == bool(lookOf(c).corners); }
 std::vector<std::string> usual(const Clip &) { return {"place", "size", "turn", "opacity"}; }
 std::vector<std::string> usual(const Cue &) { return {"place", "size", "turn", "opacity"}; }
 std::vector<std::string> usual(const Mask &c) { if (lookOf(c).corners) return {"corners"}; return {"place", "size", "turn"}; }
@@ -158,7 +158,7 @@ std::vector<KeyedSetting> keyedSettings(const Cue &c) {
 
 std::vector<KeyedSetting> keyedSettings(const Mask &c) {
     std::vector<KeyedSetting> r;
-    for (const char *n : {"place", "size", "turn", "corners"}) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())});
+    for (const char *n : {"place", "size", "turn", "corners", "form"}) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())});
     return r;
 }
 

@@ -80,6 +80,7 @@ Id halve(Project &p, const Piece &x, std::int64_t at, Leads &leads) {
     leads.add(p, x.id, right);
     shiftEdge(p, x.id, false, at - x.end);
     shiftEdge(p, right, true, at - x.start);
+    shareHints(p, x.id, right);
     if (p.get<Clip>(x.id)) {
         Clip l = *p.get<Clip>(x.id), r = *p.get<Clip>(right);
         l.joinTo = {};

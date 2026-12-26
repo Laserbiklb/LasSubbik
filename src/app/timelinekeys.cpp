@@ -111,6 +111,7 @@ std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Proj
 
 void TimelinePanel::keyScene(engine::TimelineScene &s) const {
     s.key = {m_key.clip, m_key.clip ? m_key.at : -1};
+    s.live = m_follow;
     s.joins = m_joins;
     for (auto &j : s.joins) j.picked = m_join && j.left == m_join;
     s.plusRow = m_seam.left ? m_seam.row : -1;

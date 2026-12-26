@@ -14,7 +14,7 @@ using namespace theme;
 
 namespace {
 constexpr QRgb kRowPick = 0xff1f3354, kRowTime = 0xffb3c6e8, kSmall = 0xff2c3a43, kRowOver = 0xff2b2b2b;
-constexpr const char *kForms[] = {"rect", "oval", "poly"};
+constexpr const char *kForms[] = {"rect", "oval", "poly", "obj"};
 constexpr const char *kEases[] = {"ease.linear", "ease.smooth", "ease.in", "ease.out", "ease.hold", "ease.custom"};
 
 Button *plain(const QString &text, const QString &icon = {}) {
@@ -124,9 +124,9 @@ void MaskList::keyPressEvent(QKeyEvent *e) {
 
 CleanTab::CleanTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("cleanOpen"), right.page(Tab::Clean), parent) {
     QWidget *page = left.page(Tab::Clean);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         m_shapes[i] = dynamic_cast<Button *>(page->findChild<QWidget *>(QString::fromLatin1(kForms[i])));
-        connect(m_shapes[i], &QAbstractButton::clicked, this, [this, i] { if (onDraw) onDraw(core::MaskForm(i)); });
+        connect(m_shapes[i], &QAbstractButton::clicked, this, [this, i] { if (i == 3) { if (onObject) onObject(); } else if (onDraw) onDraw(core::MaskForm(i)); });
     }
     m_empty = page->findChild<QWidget *>(QStringLiteral("empty"));
     m_box = page->findChild<QWidget *>(QStringLiteral("list"));
@@ -168,13 +168,20 @@ void CleanTab::show(const core::Project &p, const core::Picked &picked, const co
 }
 
 void CleanTab::setTime(std::int64_t time) { if (time != m_at) { m_at = time; if (!m_masks.empty() && !m_draw) fill(); } }
-void CleanTab::setDraw(std::optional<core::MaskForm> form) {
-    if (form == m_draw) return;
+void CleanTab::setDraw(std::optional<core::MaskForm> form, bool object) {
+    object = object && form;
+    if (form == m_draw && object == m_object) return;
     m_draw = form;
-    for (int i = 0; i < 3; ++i) press(m_shapes[i], form && int(*form) == i);
+    m_object = object;
+    for (int i = 0; i < 4; ++i) press(m_shapes[i], form && (object ? 3 : int(*form)) == i);
     if (signature() != m_built) buildRight();
 }
 void CleanTab::setPen(Pen p) { if (p != m_pen) { m_pen = p; if (signature() != m_built) buildRight(); else fill(); } }
+void CleanTab::setDots(bool on) { if (on != m_dots) { m_dots = on; fill(); } }
+void CleanTab::setFollowing(std::optional<Following> f) {
+    m_following = std::move(f);
+    if (signature() != m_built) buildRight(); else fill();
+}
 void CleanTab::setPull(Pull p) { if (p != m_pull) { m_pull = p; fill(); } }
 void CleanTab::setPro(bool on) { if (on != m_pro) { m_pro = on; if (signature() != m_built) buildRight(); } }
 
@@ -199,11 +206,13 @@ void CleanTab::buildLeft() {
 }
 
 std::string CleanTab::signature() const {
-    if (m_draw) return "draw" + std::to_string(int(*m_draw));
+    if (m_draw) return "draw" + std::to_string(m_object ? 3 : int(*m_draw));
     if (m_masks.empty()) return "empty";
     std::string s = m_pro ? "p" : "-";
     s += m_pen == Pen::None ? "" : "pen";
-    for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) s += id.text() + std::to_string(int(core::wayOf(*m))) + (lockedOn(m_project, m->track) ? "l" : "u") + (m->keys.empty() ? "" : "k");
+    s += busy() ? "go" : "";
+    s += m_asked == m_main ? "ask" : "";
+    for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) s += id.text() + std::to_string(int(core::wayOf(*m))) + (lockedOn(m_project, m->track) ? "l" : "u") + (m->keys.empty() ? "" : "k") + (core::formed(*m) ? "f" : "");
     return s + m_main.text();
 }
 
@@ -234,8 +243,8 @@ void CleanTab::buildRight() {
         auto *t = new Label(tx("clean.new"), 14, 600);
         t->setAlignment(Qt::AlignCenter);
         v->addWidget(t);
-        static constexpr const char *how[] = {"clean.draw.rect", "clean.draw.oval", "clean.draw.poly"};
-        auto *tip = new Label(tx(how[int(*m_draw)]), 13, 400, kGray);
+        static constexpr const char *how[] = {"clean.draw.rect", "clean.draw.oval", "clean.draw.poly", "clean.draw.object"};
+        auto *tip = new Label(tx(how[m_object ? 3 : int(*m_draw)]), 13, 400, kGray);
         tip->setAlignment(Qt::AlignCenter);
         tip->setWrap(1.45);
         v->addWidget(tip);
@@ -309,6 +318,19 @@ void CleanTab::settings(QBoxLayout *v) {
         amount(v, tx("clean.soft"), {0, 200, 1, 1, {}, [](double x) { return x / 60; }, [](double k) { return std::round(k * 60); }}, "step.mask.soft",
                [this](const core::Project &p) { return same<double>(p, [](const core::MaskLook &l) { return l.soft; }); },
                [this](core::Project &p, double x) { every(p, [x](core::MaskLook &l) { l.soft = x; }); }, 46, tx("clean.soft.tip"));
+    const bool followed = one && (busy() || core::formed(*main_()));
+    if (busy()) {                                              // лист StTrackGo: карандаш и «Движение» не нужны
+        v->addSpacing(2);
+        auto *box = new QVBoxLayout;
+        box->setSpacing(0);
+        v->addLayout(box);
+        tracking(box);
+        keys(box);
+        corners(box);
+        attached(box);
+        m_fill.push_back([this] { for (QWidget *w : m_body->findChildren<QWidget *>()) if (w->property("edits").toBool() || dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<Segmented *>(w) || dynamic_cast<ComboBox *>(w) || dynamic_cast<CheckBox *>(w) || dynamic_cast<ColorButton *>(w)) w->setEnabled(false); });
+        return;
+    }
     h = line(v, tx("clean.form"));
     for (const auto &[text, pen, tip] : {std::tuple("clean.pencil", Pen::Pencil, "clean.pencil.tip"), std::tuple("clean.eraser", Pen::Eraser, "clean.eraser.tip")}) {
         auto *b = plain(tx(text));
@@ -336,17 +358,22 @@ void CleanTab::settings(QBoxLayout *v) {
         m_fill.push_back([this, tip] { tip->setText(tx(m_pen == Pen::Eraser ? "clean.eraser.how" : "clean.pencil.how")); });
         v->addWidget(tip);
     }
-    h = line(v, tx("clean.motion"));
-    auto *follow = plain(tx("clean.follow"));
-    follow->setNotReady();
-    h->addWidget(follow);
-    h->addStretch();
+    const bool section_ = followed || (one && m_asked == m_main);
+    if (!section_) {
+        h = line(v, tx("clean.motion"));
+        auto *go = plain(tx("clean.follow"));
+        go->setEnabled(one);
+        connect(go, &QAbstractButton::clicked, this, [this] { m_asked = m_main; openSection(QStringLiteral("follow"), true); });
+        h->addWidget(go);
+        h->addStretch();
+    }
     v->addSpacing(2);
     auto *box = new QVBoxLayout;                               // разделы вплотную, каждый со своей чертой
     box->setSpacing(0);
     v->addLayout(box);
     bool any = false;
     for (const core::Id &id : m_masks) any = any || !m_project.get<core::Mask>(id)->keys.empty();
+    if (section_) tracking(box);
     if (m_pro || any) keys(box);
     corners(box);
     attached(box);
@@ -355,6 +382,108 @@ void CleanTab::settings(QBoxLayout *v) {
         for (const core::Id &id : m_masks) if (const auto m = m_project.get<core::Mask>(id)) open = open || !lockedOn(m_project, m->track);
         if (open) return;
         for (QWidget *w : m_body->findChildren<QWidget *>()) if (w->property("edits").toBool() || dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<Segmented *>(w) || dynamic_cast<ComboBox *>(w) || dynamic_cast<CheckBox *>(w) || dynamic_cast<ColorButton *>(w)) w->setEnabled(false);
+    });
+}
+
+// Раздел «Слежение». Листы TabCleanTrack и StTrackGo; пока готово только «По форме»
+void CleanTab::tracking(QBoxLayout *v) {
+    QBoxLayout *b = section(v, QStringLiteral("follow"), tx("track"), [this](const core::Project &p) {
+        const auto m = p.get<core::Mask>(m_main);
+        return busy() ? tx("track.percent").arg(int(m_following->part * 100)) : m && core::formed(*m) ? tx("track.ready") : QString();
+    });
+    if (!b) return;
+    if (busy()) return followGo(b);
+    auto *h = line(b, tx("track.how"));
+    auto *how = new ComboBox(tx("track.how"), {tx("track.object"), tx("track.plane"), tx("track.form")}, 2);
+    how->can = [](int i) { return i == 2; };                   // остальные ждут своей нейросети
+    how->onChange = [how](int) { how->setCurrentQuiet(2); };
+    h->addWidget(how, 1);
+    auto *note = new Label(tx("track.form.note"), 12.5, 400, kGray);
+    note->setWrap(1.45);
+    b->addWidget(note);
+    h = line(b, tx("track.wrong"));
+    auto *dots = plain(tx("track.dots"));
+    dots->setToolTip(tx("track.dots.tip"));
+    connect(dots, &QAbstractButton::clicked, this, [this] { if (onDots) onDots(!m_dots); });
+    auto *none = plain(tx("track.dots.drop"));
+    connect(none, &QAbstractButton::clicked, this, [this] { edit("step.track.dots.drop", [this](core::Project &p) { core::dropHints(p, m_main); }); });
+    h->addWidget(dots);
+    h->addWidget(none);
+    h->addStretch();
+    h = line(b, {});
+    auto *test = plain(tx("track.try"));
+    test->setToolTip(tx("track.try.tip"));
+    connect(test, &QAbstractButton::clicked, this, [this] { if (onTry) onTry(); });
+    h->addWidget(test);
+    h->addStretch();
+    auto *count = new Label({}, 12.5, 400, kGray);
+    b->addWidget(count);
+    h = new QHBoxLayout;
+    h->setSpacing(6);
+    h->setContentsMargins(0, 3, 0, 0);
+    auto *back = plain(tx("track.back"));
+    auto *go = new Button(Button::Primary, tx("track.go"));
+    go->setProperty("edits", true);
+    connect(back, &QAbstractButton::clicked, this, [this] { if (onFollow) onFollow(true); });
+    connect(go, &QAbstractButton::clicked, this, [this] { if (onFollow) onFollow(false); });
+    h->addWidget(back, 1);
+    h->addWidget(go, 1);
+    b->addLayout(h);
+    if (const auto m = main_(); m && core::formed(*m)) {
+        h = new QHBoxLayout;
+        auto *drop = plain(tx("track.drop"));
+        connect(drop, &QAbstractButton::clicked, this, [this] { edit("step.track.drop", [this](core::Project &p) { core::dropMaskKeys(p, m_main, at()); }); });
+        h->addWidget(drop);
+        h->addStretch();
+        b->addLayout(h);
+    }
+    m_fill.push_back([=, this] {
+        const auto m = main_();
+        if (!m) return;
+        const core::MaskLook l = core::lookOf(*m);
+        int yes = 0, no = 0;
+        if (l.hints) for (const core::HintDot &d : l.hints->dots) ++(d.yes ? yes : no);
+        const bool any = yes + no;
+        press(dots, m_dots);
+        none->setEnabled(any);
+        test->setEnabled(any);
+        count->setVisible(any || m_dots);
+        count->setText(any ? tx("track.count").arg(yes).arg(no) : tx("track.count.none"));
+        const std::int64_t least = core::kFlicks / 25;
+        const bool inside = at() >= m->start && at() < m->end, all = !(m_following && !busy());
+        go->setEnabled(all && inside && m->end - at() > least);
+        back->setEnabled(all && inside && at() - m->start > least);
+    });
+}
+
+void CleanTab::followGo(QBoxLayout *b) {
+    auto *in = new QVBoxLayout;
+    in->setContentsMargins(0, 4, 0, 4);
+    in->setSpacing(7);
+    auto *h = new QHBoxLayout;
+    auto *part = new Label({}, 13, 400, kGray);
+    h->addWidget(new Label(tx("track.task")), 1);
+    h->addWidget(part);
+    in->addLayout(h);
+    auto *bar = new ProgressBar(0);
+    in->addWidget(bar);
+    b->addLayout(in);
+    auto *left = new Label({}, 12.5, 400, kGray);
+    left->setWrap(1.45);
+    b->addWidget(left);
+    h = line(b, {});
+    auto *stop = plain(tx("track.stop"));
+    stop->setProperty("edits", false);                         // остальное у занятой маски серое
+    connect(stop, &QAbstractButton::clicked, this, [this] { if (onStopFollow) onStopFollow(); });
+    h->addWidget(stop);
+    h->addStretch();
+    m_fill.push_back([=, this] {
+        if (!busy()) return;
+        part->setText(tx("track.percent").arg(int(m_following->part * 100)));
+        bar->setValue(m_following->part);
+        QString s = m_following->left;
+        if (!s.isEmpty()) s = s.left(1).toUpper() + s.mid(1) + QStringLiteral(". ");
+        left->setText(s + tx("track.wait"));
     });
 }
 
@@ -474,9 +603,15 @@ void CleanTab::corners(QBoxLayout *v) {
     for (const auto &[text, pull, tip] : {std::tuple("mask.corners", Pull::Corners, "form.corners.pull"), std::tuple("mask.mesh", Pull::Mesh, "form.mesh.pull")}) {
         auto *k = plain(tx(text));
         k->setToolTip(tx(tip));
-        k->setEnabled(one);
         connect(k, &QAbstractButton::clicked, this, [this, pull = pull] { if (onPull) onPull(m_pull == pull ? Pull::None : pull); });
-        m_fill.push_back([this, k, pull = pull] { press(k, m_pull == pull); });
+        // У формы, найденной слежением, отдельных углов нет: на каждом кадре она своя
+        m_fill.push_back([this, k, one, pull = pull, tip = tip] {
+            const auto m = m_project.get<core::Mask>(m_main);
+            const bool own = pull == Pull::Corners && m && core::formed(*m);
+            k->setEnabled(one && !own);
+            k->setToolTip(tx(own ? "form.corners.formed" : tip));
+            press(k, m_pull == pull);
+        });
         h->addWidget(k);
     }
     h->addStretch();

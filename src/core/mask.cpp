@@ -1,3 +1,4 @@
+#include "formline.h"
 #include "lead.h"
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,13 @@ MaskLook lookOf(const Mask &m) {
     l.hides = f["hides"].isNull() || f["hides"].toBool();
     l.text = f["text"].toString();
     l.number = int(real(f["number"], 0, 0, 1e6));
+    if (const Json &h = f["hints"]; h.isObject()) {
+        Hints x;
+        x.at = h["at"].toInt();
+        if (const auto b = spotsOf(h["box"]); b.size() == 2) { x.from = b[0]; x.to = b[1]; }
+        for (const auto &[name, yes] : {std::pair("yes", true), std::pair("no", false)}) for (const Spot &d : spotsOf(h[name])) x.dots.push_back({d.x, d.y, yes});
+        if (!x.dots.empty()) l.hints = std::move(x);
+    }
     return l;
 }
 
@@ -84,6 +92,13 @@ void setLook(Mask &m, const MaskLook &l) {
     if (!l.hides) f.set("hides", false);
     if (!l.text.empty()) f.set("text", l.text);
     if (l.number) f.set("number", l.number);
+    if (l.hints && !l.hints->dots.empty()) {
+        Json h{Json::Object{}};
+        h.set("at", l.hints->at);
+        h.set("box", spots({l.hints->from, l.hints->to}));
+        for (const bool yes : {true, false}) { std::vector<Spot> v; for (const HintDot &d : l.hints->dots) if (d.yes == yes) v.push_back({d.x, d.y}); if (!v.empty()) h.set(yes ? "yes" : "no", spots(v)); }
+        f.set("hints", std::move(h));
+    }
     m.shape = std::move(s);
     m.fill = std::move(f);
 }
@@ -113,10 +128,12 @@ Value maskValue(const MaskLook &l, const std::string &n) {
     if (n == "size") return {{l.size.x, l.size.y}, {}};
     if (n == "turn") return {{l.turn}, {}};
     Value v;
+    if (n == "form" && l.form == MaskForm::Poly) v.word = packForm(l.points);
     if (n == "corners" && l.corners) for (const Spot &s : *l.corners) { v.n.push_back(s.x); v.n.push_back(s.y); }
     return v;
 }
 void setMaskValue(MaskLook &l, const std::string &n, const Value &v) {
+    if (n == "form") { if (auto s = unpackForm(v.word); !s.empty()) { l.form = MaskForm::Poly; l.points = std::move(s); } return; }
     const Limits m = maskLimits(n);
     const auto at = [&](std::size_t i) { return std::clamp(v.n[i], m.min, m.max); };
     if (n == "place" && v.n.size() == 2) l.middle = {at(0), at(1)};
@@ -130,8 +147,21 @@ Edit editAt(const Project &p, const Mask &m, std::int64_t time, bool record) {
     return {at - m.start, g.time(1) / 2, at >= m.start && at <= m.end, record};
 }
 
+bool formed(const Mask &m) { const Row *r = m.keys.find("form"); return r && !r->keys.empty(); }
+void formAt(const Mask &m, MaskLook &l, std::int64_t time) {
+    const Row *r = m.keys.find("form");
+    if (!r || r->keys.empty()) return;
+    const std::int64_t at = time - m.start;
+    auto b = std::upper_bound(r->keys.begin(), r->keys.end(), at, [](std::int64_t t, const AnimKey &k) { return t < k.at; });
+    if (b == r->keys.end()) --b;
+    else if (b != r->keys.begin()) if (const auto a = b - 1; easing(double(at - a->at) / double(b->at - a->at), a->ease, a->curve) < .5) b = a;       // половина — по доле пути
+    setMaskValue(l, "form", b->value);
+}
+MaskLook lookAt(const Mask &m, std::int64_t time) { MaskLook l = lookOf(m); formAt(m, l, time); return l; }
+
 namespace {
 MaskLook keyed(const Mask &m, MaskLook l, std::int64_t time) {
+    formAt(m, l, time);
     for (const char *n : {"place", "size", "turn", "corners"}) if (const Row *r = m.keys.find(n); r && !r->keys.empty()) if ((std::string(n) == "corners") == bool(l.corners)) setMaskValue(l, n, valueAt(*r, time - m.start));
     return l;
 }
@@ -423,7 +453,7 @@ std::vector<MaskNow> masksAt(const Project &p, std::int64_t time, bool off) {
         if (time < m.start || time >= m.end) return;
         const auto t = p.get<Track>(m.track);
         if (!t || !t->visible) return;
-        MaskNow n{p.get<Mask>(m.id), lookOf(m), t->order};
+        MaskNow n{p.get<Mask>(m.id), lookAt(m, time), t->order};
         if (off || covers(n)) r.push_back(std::move(n));
     });
     std::sort(r.begin(), r.end(), [](const MaskNow &a, const MaskNow &b) { return a.order != b.order ? a.order > b.order : a.mask->start != b.mask->start ? a.mask->start < b.mask->start : a.mask->id < b.mask->id; });
@@ -544,7 +574,7 @@ void freeCorners(Project &p, const Id &id) {
     const auto was = p.get<Mask>(id);
     if (!was || !open(p, *was)) return;
     MaskLook l = lookOf(*was);
-    if (l.corners) return;
+    if (l.corners || formed(*was)) return;                 // у формы от нейросети углов нет
     const double w = p.settings()->width, h = p.settings()->height;
     const auto corners = [&](const MaskLook &x) { Corners c = boxOf(x, w, h).at; for (Spot &s : c) s = {s.x / w, s.y / h}; return c; };
     Mask m = *was;
@@ -641,6 +671,7 @@ void widen(Mask &m, MaskLook &l, double x0, double y0, double x1, double y1, dou
     }
     l = grown(l);
     for (Spot &s : l.points) s = local(s);
+    if (const Row *r = was.find("form")) { Row to = *r; for (AnimKey &k : to.keys) { auto v = unpackForm(k.value.word); for (Spot &s : v) s = local(s); k.value.word = packForm(v); } m.keys.set("form", std::move(to)); }
     for (MaskStroke &k : l.strokes) { k.rx /= x1 - x0; k.ry /= y1 - y0; for (Spot &s : k.dots) s = local(s); }
     // Сетка здесь ровная: остаются только добавленные линии
     Mesh next;
@@ -859,6 +890,23 @@ bool nudgeMasks(Project &p, const Picked &picked, std::int64_t time, double dx, 
     return any;
 }
 
+void shiftHints(Mask &m, std::int64_t by) {
+    if (!by || m.fill["hints"].isNull()) return;
+    MaskLook l = lookOf(m);
+    if (l.hints) l.hints->at -= by;
+    setLook(m, l);
+}
+void shareHints(Project &p, const Id &left, const Id &right) {
+    const auto a = p.get<Mask>(left), b = p.get<Mask>(right);
+    if (!a || !b || a->fill["hints"].isNull()) return;
+    const MaskLook l = lookOf(*a);
+    Mask m = l.hints && a->start + l.hints->at < a->end ? *b : *a;
+    MaskLook x = lookOf(m);
+    x.hints.reset();
+    setLook(m, x);
+    p.put(std::move(m));
+}
+
 Mask reframed(Mask m, const Canvas &from, const Canvas &to) {
     const double s = to.least() / from.least();
     const auto x = [&](double v) { return .5 + (v - .5) * from.w * s / to.w; };
@@ -868,6 +916,7 @@ Mask reframed(Mask m, const Canvas &from, const Canvas &to) {
     l.middle = {x(l.middle.x), y(l.middle.y)};
     l.size = {l.size.x * kx, l.size.y * ky};
     if (l.corners) for (Spot &c : *l.corners) c = {x(c.x), y(c.y)};
+    if (l.hints) { for (Spot *e : {&l.hints->from, &l.hints->to}) *e = {x(e->x), y(e->y)}; for (HintDot &d : l.hints->dots) { d.x = x(d.x); d.y = y(d.y); } }
     setLook(m, l);
     for (const char *n : {"place", "size", "corners"}) if (const Row *r = m.keys.find(n)) {
         Row row = *r;

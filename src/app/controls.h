@@ -123,6 +123,7 @@ public:
     void setShown(const QString &text, int current, bool lit) { m_shown = text; m_current = current; m_lit = lit; update(); }
     QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
     std::function<QList<MenuItem>()> more;     // пункты после списка
+    std::function<bool(int)> can;              // какие пункты можно выбрать; пусто — все
     std::function<void()> onOpen;              // открывает своё окошко вместо меню
     std::function<void(int)> onStep;           // стрелки, если список не свой
     std::function<void(int)> onChange;

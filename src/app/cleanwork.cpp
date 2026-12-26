@@ -42,7 +42,13 @@ void MainWindow::makeClean() {
         if (m_workspace->project().get<core::Mask>(id)) return m_clean->onPick(id, false);
         m_timeline->setPicked(m_timeline->unit(id));
     };
-    m_clean->onDraw = [this](core::MaskForm f) { setMaskDraw(m_drawn && m_drawn->form == f ? std::nullopt : std::optional(f)); };
+    m_clean->onDraw = [this](core::MaskForm f) { setMaskDraw(m_drawn && !m_drawn->object && m_drawn->form == f ? std::nullopt : std::optional(f)); };
+    m_clean->onObject = [this] { if (m_drawn && m_drawn->object) setMaskDraw({}); else setMaskDraw(core::MaskForm::Rect, true); };
+    m_clean->onFollow = [this](bool back) { startFollow(back, false); };
+    m_clean->onTry = [this] { startFollow(false, true); };
+    m_clean->onStopFollow = [this] { stopFollow(); };
+    m_clean->onDots = [this](bool on) { setDots(on); };
+    makeFollow();
     m_clean->onCancel = [this] { setMaskDraw({}); };
     m_clean->onPen = [this](CleanTab::Pen p) { setMaskPen(p); };
     m_clean->onPull = [this](CleanTab::Pull p) { setMaskPull(p); };
@@ -69,7 +75,7 @@ void MainWindow::makeClean() {
         return true;
     };
     connect(m_player, &Player::stateChanged, this, [this] {
-        if (m_player->playing()) { setMaskDraw({}); setMaskPen(CleanTab::Pen::None); }           // рисуют на паузе
+        if (m_player->playing()) { setMaskDraw({}); setMaskPen(CleanTab::Pen::None); setDots(false); }           // рисуют на паузе
         else m_clean->framesReady();
     });
     connect(m_player, &Player::moved, this, [this] {
@@ -87,6 +93,7 @@ void MainWindow::showClean() {
         setMaskDraw({});
         setMaskPen(CleanTab::Pen::None);
         setMaskPull(CleanTab::Pull::None);
+        setDots(false);
         if (m_smalls) { ++m_smallsOf; m_smalls.reset(); m_clean->framesLost(); }                 // видеопамять — тем, кто работает
         m_timeline->strip()->setMaskKeys(false);
         return;
@@ -101,9 +108,11 @@ void MainWindow::showClean() {
 void MainWindow::checkMaskModes() {
     const auto m = m_workspace->project().get<core::Mask>(m_modeMask);
     const bool good = m && m_clean->masks().size() == 1 && m_clean->main() == m_modeMask && !lockedMask(m_workspace->project(), *m) && !m_player->recording();
+    checkObject();
     if (good) { if (m_maskPull != CleanTab::Pull::None && m_formBar) { const core::MaskLook l = core::lookOf(*m); m_formBar->flat()->setEnabled(l.corners || !(l.mesh == core::Mesh())); } return; }
     setMaskPen(CleanTab::Pen::None);
     setMaskPull(CleanTab::Pull::None);
+    setDots(false);
 }
 
 bool MainWindow::cleanTab() const { return m_tab == Tab::Clean && m_clean && !previewFull() && !m_player->empty() && !m_player->recording(); }
@@ -115,9 +124,11 @@ core::Spot MainWindow::spotAt(const QPointF &px) const {
 
 // ---------------------------------------------------------------- новая маска
 
-void MainWindow::setMaskDraw(std::optional<core::MaskForm> f) {
+void MainWindow::setMaskDraw(std::optional<core::MaskForm> f, bool object) {
     if (!f && !m_drawn) return;
     if (f) {
+        stopObject();
+        setDots(false);
         if (m_burn) m_burn->close();
         if (m_voice->refuse()) return;
         if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
@@ -130,9 +141,10 @@ void MainWindow::setMaskDraw(std::optional<core::MaskForm> f) {
         m_maskOver = {};
         m_drawn.emplace();
         m_drawn->form = *f;
+        m_drawn->object = object;
         m_preview->setFocus();
     } else m_drawn.reset();
-    m_clean->setDraw(f);
+    m_clean->setDraw(f, object);
     if (!f) m_preview->unsetCursor();
     showGrips(m_workspace->project());
     showHint();
@@ -156,6 +168,7 @@ bool MainWindow::finishDraw() {
     m_maskMain = id;
     m_timeline->setPicked(m_timeline->unit(id));
     m_hint->flash(tx("mask.made"), 6000);
+    if (d.object) findObject(id, n.from, n.to);
     return true;
 }
 
@@ -167,12 +180,13 @@ void MainWindow::setMaskPen(CleanTab::Pen pen) {
     if (pen != P::None) {
         if (m_voice->refuse()) return;
         const auto m = m_workspace->project().get<core::Mask>(m_clean->main());
-        const char *why = !m || m_clean->masks().size() != 1 ? "mask.pen.none" : lockedMask(m_workspace->project(), *m) ? "mask.pen.locked" : !core::lookOf(*m).on ? "mask.pen.off" : nullptr;
+        const char *why = !m || m_clean->masks().size() != 1 ? "mask.pen.none" : lockedMask(m_workspace->project(), *m) ? "mask.pen.locked" : !core::lookOf(*m).on ? "mask.pen.off" : followed(m->id) ? "track.busy" : nullptr;
         if (why) { m_messages->show(core::MessageKind::Info, tx(why)); return; }
         if (m_player->playing()) m_player->pause();
         setPencil(false);
         setMaskDraw({});
         setMaskPull(CleanTab::Pull::None);
+        setDots(false);
         if (m_take) stopTake();
         m_modeMask = m->id;
         m_maskOver = {};
@@ -192,10 +206,12 @@ void MainWindow::setMaskPull(CleanTab::Pull pull) {
     if (pull != P::None) {
         const auto m = m_workspace->project().get<core::Mask>(m_clean->main());
         if (!m || m_voice->refuse()) return;
+        if (followed(m->id)) return void(m_messages->show(core::MessageKind::Info, tx("track.busy")));
         if (m_player->playing()) m_player->pause();
         setPencil(false);
         setMaskDraw({});
         setMaskPen(CleanTab::Pen::None);
+        setDots(false);
         if (m_take) stopTake();
         setForming({}, Forming::None);
         m_modeMask = m->id;
@@ -225,6 +241,10 @@ bool MainWindow::editMask(const char *title, const std::function<void(core::Proj
 
 QString MainWindow::cleanHint() const {
     if (m_drawn && m_drawn->form == core::MaskForm::Poly) return tx("clean.draw.hint");
+    if (m_drawn && m_drawn->object) return tx("object.hint");
+    if (m_object) return tx("object.task") + QStringLiteral("…");
+    if (m_dotting) return tx("track.dots.hint");
+    if (m_clean && followed(m_clean->main())) return tx("track.busy.hint");
     if (m_maskPen != CleanTab::Pen::None) return tx(m_maskPen == CleanTab::Pen::Eraser ? "mask.eraser.hint" : "mask.pencil.hint");
     if (m_maskPull != CleanTab::Pull::None) return tx(m_maskPull == CleanTab::Pull::Mesh ? "mask.mesh.hint" : "mask.corners.hint");
     return tabHint(Tab::Clean) + (!m_drawn && m_clean && !m_clean->masks().empty() ? tx("mask.delete.hint") : QString());
@@ -261,7 +281,7 @@ void MainWindow::cleanGrips(const core::Project &p, std::optional<engine::Previe
         const bool mine = picked.contains(id);
         if (!mine && !(count == 0 && id == m_maskOver)) continue;
         const core::MaskBox b = seen(p, *m.mask, m.look, m_player->place());
-        const bool dead = !m.look.on || lockedMask(p, *m.mask);
+        const bool dead = !m.look.on || lockedMask(p, *m.mask) || followed(id) || (m_dotting && id == m_modeMask);
         any = true;
         if (mine && m_maskPull == CleanTab::Pull::Mesh && id == m_modeMask) {
             const core::Mesh &z = m.look.mesh;
@@ -278,6 +298,7 @@ void MainWindow::cleanGrips(const core::Project &p, std::optional<engine::Previe
         own.brush = engine::PreviewScene::Grips::Brush{*m_penAt, core::Canvas(p).dots(m_clean->brush()), cut, true, m_stroke ? m_stroke->dots : std::vector<core::Spot>{}};
         any = true;
     }
+    if (followGrips(p, own)) any = true;
     if (any) g = own;
 }
 
@@ -348,6 +369,7 @@ bool MainWindow::pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool rig
         showGrips(p);
         return true;
     }
+    if (m_dotting) { if (right) setDots(false); else pressDot(px, k); return true; }
     if (right) return false;
     auto [id, hit] = maskAt(px);
     using H = core::MaskHit;
@@ -364,6 +386,7 @@ bool MainWindow::pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool rig
     m_maskMain = id;
     if (!mine) m_timeline->setPicked(m_timeline->unit(id)); else showClean();
     m_maskOver = id;
+    if (followed(id)) { m_messages->show(core::MessageKind::Info, tx("track.busy")); return true; }
     if (m_maskPull == CleanTab::Pull::Mesh && (k & Qt::AltModifier)) {
         const auto m = p.get<core::Mask>(id);
         const core::MaskLook l = core::lookOf(*m);
@@ -431,7 +454,15 @@ void MainWindow::dropClean(const QPointF &px) {
             const core::Spot a = *m_drawn->from, b = *m_drawn->to;
             const core::Rect f = m_player->frameRect();
             const double k = double(f.w) / m_workspace->project().settings()->width / m_preview->devicePixelRatioF();
-            if (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) * k < 4) { m_drawn->from.reset(); m_drawn->to.reset(); showGrips(m_workspace->project()); return; }     // просто щелчок — ждём рамку
+            if (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) * k < 4 && !m_drawn->object) { m_drawn->from.reset(); m_drawn->to.reset(); showGrips(m_workspace->project()); return; }     // просто щелчок — ждём рамку
+            // «По объекту»: щелчок или рамка в полоску — точка в месте нажатия
+            const auto s = m_workspace->project().settings();
+            if (m_drawn->object && (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) * k < 2 || std::abs(a.x - b.x) < .01 * s->width || std::abs(a.y - b.y) < .01 * s->height)) {
+                setMaskDraw({});
+                const core::Spot q{a.x / s->width, a.y / s->height};
+                if (!m_voice->refuse()) findObject({}, q, q);
+                return;
+            }
             finishDraw();
         }
         return;
@@ -469,6 +500,7 @@ bool MainWindow::cancelClean() {
         return true;
     }
     if (m_drawn) { setMaskDraw({}); return true; }
+    if (m_dotting) { setDots(false); return true; }
     if (m_maskPen != CleanTab::Pen::None) { setMaskPen(CleanTab::Pen::None); return true; }
     if (m_maskPull != CleanTab::Pull::None) { setMaskPull(CleanTab::Pull::None); return true; }
     return false;
@@ -480,11 +512,14 @@ std::optional<QCursor> MainWindow::overClean(const QPointF &px, Qt::KeyboardModi
         if (m_drawn->form == core::MaskForm::Poly && !m_drawn->dots.empty()) { m_drawn->next = spotAt(px); showGrips(m_workspace->project()); }
         return QCursor(Qt::CrossCursor);
     }
+    if (m_object) return QCursor(Qt::BusyCursor);
+    if (m_dotting) return QCursor(Qt::CrossCursor);
     if (m_maskPen != CleanTab::Pen::None) { m_penAt = spotAt(px); showGrips(m_workspace->project()); return QCursor(Qt::BlankCursor); }
     using H = core::MaskHit;
     const auto [id, hit] = maskAt(px);
     if (!(id == m_maskOver)) { m_maskOver = id; showGrips(m_workspace->project()); }
     if (!hit.what) return {};
+    if (followed(id)) return QCursor(Qt::ForbiddenCursor);
     if (hit.what == H::Turn) return turnCursor();
     if (hit.what == H::Lean || hit.what == H::Pin || (hit.what == H::Corner && (mods & Qt::ControlModifier))) return QCursor(Qt::CrossCursor);
     if (hit.what == H::Body) return QCursor(Qt::SizeAllCursor);
@@ -512,6 +547,7 @@ bool MainWindow::twiceClean() {
 
 bool MainWindow::menuClean(const QPointF &px, const QPoint &global) {
     if (m_drawn) { setMaskDraw({}); return true; }
+    if (m_dotting) { setDots(false); return true; }
     if (m_maskPen != CleanTab::Pen::None) return true;
     const auto [id, hit] = maskAt(px);
     if (hit.what == core::MaskHit::Pin) {
@@ -534,7 +570,7 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
     const auto m = p.get<core::Mask>(m_clean->main());
     if (!m) return;
     const core::MaskLook l = core::lookOf(*m);
-    const bool open = !lockedMask(p, *m), one = m_clean->masks().size() == 1;
+    const bool open = !lockedMask(p, *m) && !followed(m->id), one = m_clean->masks().size() == 1;
     auto *menu = new Menu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     QList<MenuItem> all;
@@ -596,6 +632,7 @@ bool MainWindow::cleanKey(const core::Key &k) {
         if (!m_drawn->dots.empty()) { m_drawn->dots.pop_back(); showGrips(m_workspace->project()); }
         return true;
     }
+    if (bare && k.vk == VK_RETURN && m_dotting) { setDots(false); return true; }
     if (bare && k.vk == VK_RETURN && m_maskPull != CleanTab::Pull::None) { setMaskPull(CleanTab::Pull::None); return true; }
     return false;
 }

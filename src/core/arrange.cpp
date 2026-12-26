@@ -310,6 +310,7 @@ void shiftEdge(Project &p, const Id &id, bool left, std::int64_t by) {
     } else {
         Mask c = *p.get<Mask>(id);
         (left ? c.start : c.end) += by;
+        if (left) shiftHints(c, by);
         keys(c.keys);
         p.put(c);
     }

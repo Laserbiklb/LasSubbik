@@ -467,7 +467,7 @@ QString keyName(const core::Cue &, const std::string &row) {
 }
 
 QString keyName(const core::Mask &, const std::string &row) {
-    static const std::map<std::string, const char *> own{{"place", "look.place"}, {"size", "look.size"}, {"turn", "pro.turn"}, {"corners", "mask.corners"}};
+    static const std::map<std::string, const char *> own{{"place", "look.place"}, {"size", "look.size"}, {"turn", "pro.turn"}, {"corners", "mask.corners"}, {"form", "clean.form"}};
     const auto i = own.find(row);
     return i == own.end() ? QString::fromStdString(row) : tx(i->second);
 }

@@ -72,6 +72,7 @@ namespace neuro { class Bench; struct Ears; }
 #include "translatewindow.h"
 #include "tongue.h"
 #include "eyes.h"
+#include "follower.h"
 #include "frametext.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
@@ -230,6 +231,7 @@ public:
     bool canName() const;                     // есть незапертые реплики и звук
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
     std::function<player::Fills::Net()> fillNet;               // чем стирать; автотест подставляет своё
+    std::function<neuro::FormNet()> formNet;  // чем искать форму предмета; автотест подставляет своё
     std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
     void readFrame();                         // «Прочитать текст в рамке…»: дальше ждём рамку на видео
     bool framing() const { return m_frameBox.has_value(); }
@@ -510,7 +512,7 @@ private:
     void copyAbove();
     // Вкладка «Чистка кадра», cleanwork.cpp
     CleanTab *m_clean = nullptr;
-    struct Drawn { core::MaskForm form = core::MaskForm::Rect; std::vector<core::Spot> dots; std::optional<core::Spot> from, to, next; };
+    struct Drawn { core::MaskForm form = core::MaskForm::Rect; bool object = false; std::vector<core::Spot> dots; std::optional<core::Spot> from, to, next; };
     std::optional<Drawn> m_drawn;                              // рисуют новую маску; места — в точках кадра
     CleanTab::Pen m_maskPen = CleanTab::Pen::None;
     CleanTab::Pull m_maskPull = CleanTab::Pull::None;
@@ -527,7 +529,32 @@ private:
     void checkMaskModes();
     bool cleanTab() const;
     core::Spot spotAt(const QPointF &px) const;
-    void setMaskDraw(std::optional<core::MaskForm> f);
+    void setMaskDraw(std::optional<core::MaskForm> f, bool object = false);        // object — «По объекту»
+    // «По объекту» и слежение, followwork.cpp
+    struct Follow;
+    std::shared_ptr<Follow> m_follow, m_object;                // идёт слежение или «Проверить на кадре»; ищется форма новой маски
+    bool m_followShown = false, m_dotting = false;
+    struct Trace { std::vector<core::Spot> line; std::int64_t since = 0; };
+    std::optional<Trace> m_trace;                              // найденный контур прорисовывается
+    QTimer m_traceTimer;
+    void makeFollow();
+    bool followed(const core::Id &mask) const;
+    void followTick();
+    void setDots(bool on);
+    void pressDot(const QPointF &px, Qt::KeyboardModifiers k);
+    std::shared_ptr<const core::Clip> followUnder(const core::Project &p, std::int64_t time, double order, const core::Spot &a, const core::Spot &b);
+    void startFollow(bool back, bool test);
+    void findObject(const core::Id &mask, const core::Spot &from, const core::Spot &to);
+    void stopObject();
+    void stopFollow();
+    void checkObject();                                        // маску удалили — искать нечего
+    void needFollow(std::shared_ptr<Follow> l, const QString &button);
+    void runFollow(std::shared_ptr<Follow> l);
+    bool followStale(const Follow &l, core::Project &now, bool &gone) const;
+    void followEnded(const Follow &l, bool stopped);
+    void formFound(const Follow &l);
+    bool putFollowed(const Follow &l, const core::Id &mask, core::Project p, const QString &title);
+    bool followGrips(const core::Project &p, engine::PreviewScene::Grips &g) const;
     bool finishDraw();
     void setMaskPen(CleanTab::Pen pen);
     void setMaskPull(CleanTab::Pull pull);

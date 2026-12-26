@@ -232,6 +232,7 @@ private:
     bool patches(const core::Project &p, const core::Grid &grid, std::int64_t frame, bool running, std::vector<engine::Masks::Patch> &out);
     struct Lack { std::vector<Fills::Order> orders; std::vector<std::string> codes; };      // чего не хватает; codes — все куски кадра по порядку масок
     Lack fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks) const;
+    std::vector<core::MaskNow> masksOn(const core::Project &p, const core::Grid &grid, std::int64_t frame) const;      // форма — того кадра, на котором стоит видео
     core::MaskBox boxOf(const core::Project &p, const core::Grid &grid, std::int64_t time, const core::MaskNow &m, double w, double h) const;
     bool m_strict = false, m_counts = false;               // m_counts — сам просмотр, а не сцена в стороне
     std::vector<std::string> m_lacks;

@@ -53,6 +53,7 @@ struct TimelineScene {
     struct Tip { std::string text; double x = 0, y = 0; } tip;     // число у мыши, пока тянут громкость: «−6,0 дБ»
     // Ромбики ключей рисуются по самим клипам; key — выбранный, at — от начала клипа
     struct Key { core::Id clip; std::int64_t at = -1; } key;
+    struct Live { core::Id clip; std::vector<std::int64_t> at; } live;     // идёт слежение: где ромбики уже будут, от начала клипа по порядку
     // Переходы: секунды; still — сколько стоит крайний кадр, эта часть заштрихована
     struct Join { core::Id left; int row = 0; double from = 0, to = 0, edge = 0, stillLeft = 0, stillRight = 0; bool picked = false; };
     std::vector<Join> joins;

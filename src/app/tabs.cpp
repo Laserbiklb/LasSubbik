@@ -173,8 +173,10 @@ QWidget *leftPage(Tab t) {
         const std::pair<const char *, QString> shapes[] = {{"rect", tx("clean.rect")}, {"oval", tx("clean.oval")}, {"poly", tx("clean.poly")}, {"obj", tx("clean.object")}};
         for (const auto &[icon, name] : shapes) {
             auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icon));
-            if (!std::strcmp(icon, "obj")) offIcon(b, name);
-            else { b->setObjectName(QString::fromLatin1(icon)); b->setAccessibleName(name); b->setToolTip(name); b->setProperty("edits", true); }
+            b->setObjectName(QString::fromLatin1(icon));
+            b->setAccessibleName(name);
+            b->setToolTip(name);
+            b->setProperty("edits", true);
             b->setFill(QColor(0x2d, 0x2d, 0x2d));
             b->setFixedSize(32, 28);
             k->addWidget(b);

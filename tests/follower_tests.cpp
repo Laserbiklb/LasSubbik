@@ -1,0 +1,160 @@
+// Слежение «По форме»: ход по кадрам, потеря, одинаковые кадры, назад, остановка — на подставной нейросети.
+// С настоящей: follower_tests <LasSubbik2Neuro.exe> <папка edgetam> [--cpu] — нарисованная сцена с известным ответом
+#include "follower.h"
+#include "formline.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+static int failed = 0, total = 0;
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
+using namespace neuro;
+using core::Spot;
+
+// Пёстрый кот едет по пёстрому фону, мнётся и поворачивается; на пути — столб
+static bool cat(double t, double x, double y) {
+    const double cx = 230 + 170 * t, cy = 280 + 60 * std::sin(2.2 * t), a = .35 * std::sin(3 * t), k = 1 + .15 * std::sin(5 * t);
+    const double dx = x - cx, dy = y - cy, u = (dx * std::cos(a) + dy * std::sin(a)) / k, v = (-dx * std::sin(a) + dy * std::cos(a)) * k;
+    const auto oval = [&](double ox, double oy, double rx, double ry) { return std::pow((u - ox) / rx, 2) + std::pow((v - oy) / ry, 2) <= 1; };
+    return oval(0, 40, 75, 85) || oval(0, -55, 60, 50) || oval(-78, 40, 18, 48) || oval(78, 40, 18, 48);
+}
+static bool post(double t, double x) { const double a = 1050 - 330 * t; return x >= a && x < a + 150; }
+static double mess(double x, double y) {
+    const auto r = [](int i, int j) { std::uint32_t h = std::uint32_t(i) * 374761393u + std::uint32_t(j) * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return double((h ^ (h >> 16)) & 255) / 255; };
+    const int i = int(std::floor(x)), j = int(std::floor(y));
+    const double a = x - i, b = y - j;
+    return (r(i, j) * (1 - a) + r(i + 1, j) * a) * (1 - b) + (r(i, j + 1) * (1 - a) + r(i + 1, j + 1) * a) * b;
+}
+static std::shared_ptr<const core::Dots> scene(double t, bool there = true, int w = 960, int h = 540) {
+    auto p = std::make_shared<core::Dots>(core::Dots{w, h, std::vector<std::uint8_t>(std::size_t(w) * std::size_t(h) * 3)});
+    for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) {
+        const double x = (i + .5) * 960 / w, y = (j + .5) * 540 / h;
+        double c[3];
+        const double m = mess((x + 30 * t) / 60, y / 60), n = mess((x + 30 * t) / 9 + 100, y / 9);
+        c[0] = 60 + 90 * m + 40 * n; c[1] = 90 + 70 * n + 30 * m; c[2] = 70 + 110 * m;
+        if (there && cat(t, x, y)) { c[0] = 235; c[1] = 160 + 15 * n; c[2] = 65; }
+        if (post(t, x)) { c[0] = 70; c[1] = 95; c[2] = 120; }
+        for (int q = 0; q < 3; ++q) p->rgb[(std::size_t(j) * std::size_t(w) + std::size_t(i)) * 3 + std::size_t(q)] = std::uint8_t(c[q]);
+    }
+    return p;
+}
+static double alike(const std::vector<Spot> &line, double t) {                    // совпадение с правдой, 0…1
+    double both = 0, any = 0;
+    for (int j = 0; j < 270; ++j) for (int i = 0; i < 480; ++i) {
+        const double x = i * 2 + 1, y = j * 2 + 1;
+        bool in = false;
+        for (std::size_t a = 0, b = line.size() - 1; a < line.size(); b = a++) {
+            const Spot p{line[a].x * 960, line[a].y * 540}, q{line[b].x * 960, line[b].y * 540};
+            if ((p.y > y) != (q.y > y) && x < (q.x - p.x) * (y - p.y) / (q.y - p.y) + p.x) in = !in;
+        }
+        const bool is = cat(t, x, y) && !post(t, x);
+        both += in && is;
+        any += in || is;
+    }
+    return any ? both / any : 1;
+}
+
+static std::vector<float> disc(double x) {
+    std::vector<float> v(std::size_t(kFormMask) * kFormMask);
+    for (int j = 0; j < kFormMask; ++j) for (int i = 0; i < kFormMask; ++i) v[std::size_t(j) * kFormMask + std::size_t(i)] = float(20 - std::hypot(i - x * kFormMask, j - 128.));
+    return v;
+}
+static std::shared_ptr<const core::Dots> plain(int v) { return std::make_shared<core::Dots>(core::Dots{96, 54, std::vector<std::uint8_t>(96 * 54 * 3, std::uint8_t(v))}); }
+
+static void steps() {
+    core::FollowStart s{{.2, .3}, {.4, .5}, {{.3, .3, true}, {.5, .5, false}}};
+    const auto pts = formPoints(s, false);
+    CHECK(pts.size() == 4 && pts[0].kind == 2 && pts[1].kind == 3 && pts[1].at.x == .4 && pts[2].kind == 1 && pts[3].kind == 0 && formPoints(s, true).size() == 2);
+    const auto px = formPixels(*plain(255));
+    CHECK(px.size() == 3u * 1024 * 1024 && std::abs(px[0] - 2.2489f) < 1e-3 && std::abs(px.back() - 2.64f) < 1e-3);
+
+    std::vector<std::int64_t> asked;
+    std::vector<std::size_t> given;
+    int seen = 0;
+    FollowJob j{s, 10, 40, 16. / 9, [&](std::int64_t f) { asked.push_back(f); return plain(int(f) * 5); }};
+    const FormNet good = [&](const std::vector<float> &, const std::vector<FormPoint> &p, std::stop_token) { given.push_back(p.size()); return disc(.3 + .01 * seen++); };
+    int last = 0;
+    auto e = followForm(j, good, {}, [&](int done, int of, const core::FormAt *f) { CHECK(of == 31 && done == last + 1 && f); last = done; });
+    CHECK(e.found.size() == 31 && e.lost < 0 && !e.stopped && e.looked == 31 && given.front() == 4 && given[1] == 0 && asked.size() == 31);
+    CHECK(e.found.front().frame == 10 && e.found.back().frame == 40 && std::abs(core::formArea(e.found[0].line) - 3.1416 * 400 / 65536) < 3e-4);
+
+    // Назад — с того же кадра к началу; кадры читаются пачками по порядку
+    asked.clear();
+    std::swap(j.from, j.to);
+    e = followForm(j, good, {});
+    CHECK(e.found.size() == 31 && e.found.front().frame == 40 && e.found.back().frame == 10 && asked.size() == 31 && asked[0] == 17 && asked[23] == 40 && asked[24] == 10);
+    std::swap(j.from, j.to);
+
+    // Одинаковые кадры — одна работа; кадр после пустого, похожий на него, берёт последний контур
+    j.picture = [&](std::int64_t f) { return plain(int(f / 3) * 5); };
+    e = followForm(j, good, {});
+    CHECK(e.found.size() == 31 && e.looked == 11 && e.found[2].line == e.found[3].line && e.found[1].line != e.found[2].line);
+    seen = 0;
+    e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return ++seen == 3 ? std::vector<float>{} : disc(.3); }, {});
+    CHECK(e.found.size() == 30 && e.missed == 1 && e.lost < 0);
+
+    // Потерялся: двенадцать кадров подряд
+    j.picture = [&](std::int64_t f) { return plain(int(f) * 5); };
+    seen = 0;
+    e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return ++seen > 5 ? std::vector<float>{} : disc(.3); }, {});
+    CHECK(e.found.size() == 5 && e.lost == 14 && e.missed == 0 && seen == 17);
+    seen = 0;                                              // нашёлся на двенадцатом
+    e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { ++seen; return seen > 5 && seen < 17 ? std::vector<float>{} : disc(.3); }, {});
+    CHECK(e.found.size() == 20 && e.lost < 0 && e.missed == 11);
+    seen = 0;                                              // нет на первом же — сразу стоп
+    e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { ++seen; return std::vector<float>{}; }, {});
+    CHECK(e.found.empty() && e.lost == 10 && seen == 1);
+
+    // Остановили рукой — найденное остаётся; кадр не собрался — беда
+    std::stop_source stop;
+    seen = 0;
+    e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { if (++seen == 4) stop.request_stop(); return disc(.3); }, stop.get_token());
+    CHECK(e.stopped && e.found.size() == 4);
+    j.picture = [&](std::int64_t f) { return f > 12 ? nullptr : plain(int(f) * 5); };
+    bool threw = false;
+    try { followForm(j, good, {}); } catch (const Trouble &) { threw = true; }
+    CHECK(threw);
+    CHECK(findForm(*plain(9), pts, good, {}).size() > 8 && findForm(*plain(9), pts, [](const auto &, const auto &, std::stop_token) { return std::vector<float>{}; }, {}).empty());
+}
+
+static int real(int argc, char **argv) {
+    Bench::setHelper(argv[1]);
+    auto bench = std::make_shared<Bench>();
+    bench->setCpuOnly(argc > 3 && !std::strcmp(argv[3], "--cpu"));
+    const int count = argc > 3 ? 16 : 60;
+    const auto from = std::chrono::steady_clock::now();
+    const auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
+    for (const bool click : {true, false}) {
+        FormMemory m(bench, argv[2]);
+        const auto net = [&](const std::vector<float> &x, const std::vector<FormPoint> &p, std::stop_token s) { return m.step(x, p, s); };
+        core::FollowStart s;
+        if (click) s.dots = {{230. / 960, 300. / 540, true}};
+        else { s.from = {134. / 960, 175. / 540}; s.to = {326. / 960, 405. / 540}; }
+        const double t0 = secs();
+        const auto one = findForm(*scene(0), formPoints(s, click), net, {});
+        std::printf("%s: %.3f от правды, точек %zu, %.2f с, %s %s\n", click ? "щелчок" : "рамка", one.empty() ? 0 : alike(one, 0), one.size(), secs() - t0, m.how().gpu ? "видеокарта" : "процессор", m.how().why.c_str());
+        CHECK(!one.empty() && alike(one, 0) > .95);
+    }
+    for (const bool back : {false, true}) {
+        FormMemory m(bench, argv[2]);
+        FollowJob j{{{134. / 960, 175. / 540}, {326. / 960, 405. / 540}, {}}, 0, count - 1, 16. / 9, {}};
+        j.picture = [&](std::int64_t f) { return scene(double(back ? count - 1 - f : f) / 15); };
+        if (back) std::swap(j.from, j.to);
+        const double t0 = secs();
+        double begun = 0;
+        const auto e = followForm(j, [&](const std::vector<float> &x, const std::vector<FormPoint> &p, std::stop_token s) { return m.step(x, p, s); }, {}, [&](int done, int, const core::FormAt *) { if (done == 1) begun = secs(); });
+        double worst = 1, sum = 0;
+        for (const auto &f : e.found) { const double a = alike(f.line, double(back ? count - 1 - f.frame : f.frame) / 15); worst = std::min(worst, a); sum += a; }
+        std::printf("%s: кадров %zu из %d, в среднем %.3f, худший %.3f; первый %.2f с, дальше %.0f мс на кадр, %s\n", back ? "назад" : "вперёд", e.found.size(), count, sum / double(std::max<std::size_t>(1, e.found.size())), worst, begun - t0, (secs() - begun) * 1000 / (count - 1), m.how().gpu ? "видеокарта" : "процессор");
+        CHECK(int(e.found.size()) == count && worst > .8 && sum / count > .97);          // худший — где кот почти весь за столбом
+    }
+    return failed;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 2) return real(argc, argv);
+    steps();
+    std::printf("Слежение, ход по кадрам: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

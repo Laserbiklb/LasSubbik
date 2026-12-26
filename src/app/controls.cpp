@@ -274,7 +274,7 @@ void ComboBox::open() {
     if (onOpen) { setDown(false); return onOpen(); }
     auto *m = new ::Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, true, i == m_current, [this, i] { setCurrent(i); }});
+    for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, !can || can(i), i == m_current, [this, i] { setCurrent(i); }});
     if (more) for (const MenuItem &x : more()) m->add(x);
     m->setChecks(true);
     m->setMinWidth(width());

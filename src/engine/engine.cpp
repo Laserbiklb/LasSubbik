@@ -337,6 +337,14 @@ void Engine::draw(View &v, const PreviewScene &s) {
             for (const core::Spot &q : g.pins) m_d2d->FillEllipse(D2D1::Ellipse(there(q), 3.5f * k, 3.5f * k), m_brush.Get());
             m_brush->SetColor(color(0x4d94ff));
         }
+        for (const auto &h : g.hints) {
+            const D2D1_ELLIPSE e = D2D1::Ellipse(there(h.at), 5 * k, 5 * k);
+            m_brush->SetColor(color(h.yes ? 0x2fbf71 : 0xe5484d));
+            m_d2d->FillEllipse(e, m_brush.Get());
+            m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+            m_d2d->DrawEllipse(e, m_brush.Get(), 1.5f * k);
+        }
+        m_brush->SetColor(color(0x4d94ff));
         for (const core::FrameBox &z : g.squares) {
             const auto dot = [&](int i) { return there({z.x[i], z.y[i]}); };
             for (int i = 0; i < 4; ++i) m_d2d->DrawLine(dot(i), dot((i + 1) % 4), m_brush.Get(), 1.5f * k);

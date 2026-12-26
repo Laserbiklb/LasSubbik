@@ -36,6 +36,7 @@ public:
     void goTo(int step);
     std::function<void(const core::fs::path &data)> onDrop;    // несохранённая работа этого проекта не нужна
     std::function<bool()> refuse;             // правда — сейчас править и сохранять нельзя (идёт запись)
+    std::function<bool(const core::Project &)> allow;          // ложь — этой правки сейчас нельзя: маска занята слежением
     void whenIdle(std::function<void()> f);   // когда допишется проект
     std::function<void()> onUndo;             // сейчас будет отмена, повтор или переход по истории
 

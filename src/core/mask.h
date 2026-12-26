@@ -17,6 +17,9 @@ enum class MaskWay { Erase, Blur, Color, Lead };           // «Стереть»
 enum class MaskForm { Rect, Oval, Poly };
 using Corners = std::array<Spot, 4>;                       // левый верхний и дальше по часовой
 struct MaskStroke { bool cut = false; double rx = 0, ry = 0; std::vector<Spot> dots; bool operator==(const MaskStroke &) const = default; };
+// Точки «это он» и «это не он» для слежения «По форме»: один кадр, доли кадра. from и to — где была рамка, когда поставили первую
+struct HintDot { double x = 0, y = 0; bool yes = true; bool operator==(const HintDot &) const = default; };
+struct Hints { std::int64_t at = 0; Spot from, to; std::vector<HintDot> dots; bool operator==(const Hints &) const = default; };      // at — от начала маски
 struct MaskLook {
     MaskForm form = MaskForm::Rect;
     std::vector<Spot> points;                              // у контура
@@ -32,10 +35,15 @@ struct MaskLook {
     bool on = true, hides = true;                          // hides — прячет то, что на дорожках ниже
     std::string text;                                      // какую надпись закрывает: она же имя
     int number = 0;                                        // у одинаковых имён; 0 — без номера
+    std::optional<Hints> hints;
     bool operator==(const MaskLook &) const = default;
 };
 MaskLook lookOf(const Mask &m);
 void setLook(Mask &m, const MaskLook &l);
+// Форма от нейросети — ряд ключей form: на каждом кадре свой контур. Между ключами — форма ближайшего
+bool formed(const Mask &m);
+MaskLook lookAt(const Mask &m, std::int64_t time);         // с формой этого кадра
+void formAt(const Mask &m, MaskLook &l, std::int64_t time);
 MaskWay wayOf(const Mask &m);                              // только способ: без разбора формы и штрихов
 std::map<Id, int> maskNumbers(const Project &p);           // номера без повторов, 0 — не показывать
 Limits maskLimits(const std::string &name);
@@ -115,6 +123,8 @@ private:
 // Точку сетки тянут в долю рамки (u, v): сетка остаётся целой
 void pullPin(Mesh &m, int index, double u, double v);
 bool nudgeMasks(Project &p, const Picked &picked, std::int64_t time, double dx, double dy, bool record = false);     // единицы
+void shiftHints(Mask &m, std::int64_t by);                 // начало маски сдвинули: точки остаются на своём кадре
+void shareHints(Project &p, const Id &left, const Id &right);      // разрез: точки — той половине, где их кадр
 Mask reframed(Mask m, const Canvas &from, const Canvas &to);
 
 }  // namespace core
