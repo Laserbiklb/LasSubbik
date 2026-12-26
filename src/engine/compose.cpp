@@ -72,6 +72,10 @@ Composer::Composer(ID3D11Device *device, ID3D11DeviceContext *context) : m_devic
     r.ScissorEnable = TRUE;
     r.DepthClipEnable = TRUE;
     ok(device->CreateRasterizerState(&r, &m_raster));
+    D3D11_SAMPLER_DESC e{};
+    e.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    e.AddressU = e.AddressV = e.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    ok(device->CreateSamplerState(&e, &m_exact));
     prepareEffects();
 }
 
@@ -127,6 +131,7 @@ void Composer::pass(ID3D11PixelShader *ps, ID3D11RenderTargetView *target, const
     m_context->PSSetShader(ps, nullptr, 0);
     m_context->PSSetConstantBuffers(0, 1, m_args.GetAddressOf());
     m_context->PSSetShaderResources(0, count, in);
+    m_context->PSSetSamplers(0, 1, m_exact.GetAddressOf());
     m_context->Draw(3, 0);
     m_context->PSSetShaderResources(0, 4, none);
     ID3D11RenderTargetView *off = nullptr;
@@ -196,6 +201,7 @@ Composer::Image Composer::convert(const Source &s, int less) {
     const int w = (s.width + less - 1) / less, h = (s.height + less - 1) / less;
     Image r = make(side ? h : w, side ? w : h);
     if (!r) return {};
+    r.solid = !s.alpha;
     r.showWidth = s.showWidth ? s.showWidth : side ? s.height : s.width;
     r.showHeight = s.showHeight ? s.showHeight : side ? s.width : s.height;
     const D3D11_RECT all{0, 0, r.width, r.height};
@@ -222,6 +228,8 @@ void Composer::straight(ID3D11RenderTargetView *target, const D3D11_RECT &clip, 
     const D3D11_RECT r{std::max(clip.left, LONG(std::floor(a.box[0]))), std::max(clip.top, LONG(std::floor(a.box[1]))),
                        std::min(clip.right, LONG(std::ceil(a.box[2]))), std::min(clip.bottom, LONG(std::ceil(a.box[3])))};
     if (r.left >= r.right || r.top >= r.bottom) return;
+    // Непрозрачное с ровными краями закрывает всё под собой: смешивать незачем, а стоит это встроенной видеокарте дорого
+    if (p.solid && opacity == 1 && std::all_of(std::begin(a.box), std::end(a.box), [](float v) { return v == std::round(v); })) blend = false;
     a.scale[0] = float(sx);
     a.scale[1] = float(sy);
     a.origin[0] = float(x0 - r.left);      // считаем от видимого края: у сильного увеличения не теряется точность

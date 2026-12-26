@@ -165,6 +165,8 @@ private:
     Indexes &m_indexes;
     const bool m_plain = false;
     Outer m_outer;                                         // не пусто — это сцена внутри составного
+    // Рендер: на холсте уже надписи; холст собран в этом кадре; он же кадр клипа; менялся ли в этом кадре и в прошлом
+    bool m_spent = false, m_fresh = false, m_sole = false, m_changed = false, m_lately = false;
     std::int64_t m_made = 0;                               // сколько холстов собрано
     std::vector<std::unique_ptr<Stage>> m_oldNests;        // закрываются в стороне, как и файлы
     mutable std::mutex m_lock;                             // задания окна

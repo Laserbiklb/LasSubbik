@@ -8,6 +8,7 @@ Texture2DArray<float4> P0 : register(t0);   // Y или R
 Texture2DArray<float4> P1 : register(t1);   // UV, U или G
 Texture2DArray<float4> P2 : register(t2);   // V или B
 Texture2DArray<float4> P3 : register(t3);   // прозрачность
+SamplerState Exact : register(s0);          // без сглаживания: только чтобы взять четыре отсчёта сразу
 
 cbuffer Convert : register(b0) {
     float4 rowR, rowG, rowB;   // RGB = строка · (Y, U, V, 1)
@@ -34,13 +35,28 @@ float2 chromaFor(int2 s) {
     else {
         float2 at = (s - site) / sub, base = floor(at), f = at - base;
         float4 wx = cubic(f.x), wy = cubic(f.y);
-        [unroll] for (int y = 0; y < 4; ++y) {
-            [unroll] for (int x = 0; x < 4; ++x) {
-                float2 v = chromaAt(int2(base) + int2(x - 1, y - 1));
-                sum += v * wx[x] * wy[y];
-                if ((x == 1 || x == 2) && (y == 1 || y == 2)) { lo = min(lo, v); hi = max(hi, v); }
+        float2 v[16];
+        int2 b = int2(base);
+        [branch] if (b.x >= 1 && b.y >= 1 && b.x + 2 < chroma.x && b.y + 2 < chroma.y) {
+            // Те же отсчёты, но сразу по четыре: на встроенной видеокарте перевод цвета был самым долгим
+            float2 whole;
+            float layers;
+            P1.GetDimensions(whole.x, whole.y, layers);
+            [unroll] for (int k = 0; k < 4; ++k) {
+                int2 q = int2(k & 1, k >> 1) * 2;
+                float3 at4 = float3((b + q) / whole, 0);           // ровно между четырьмя: b − 1 + q и следующий
+                float4 u, w;
+                if (semi) { u = P1.GatherRed(Exact, at4); w = P1.GatherGreen(Exact, at4); }
+                else { u = P1.GatherRed(Exact, at4); w = P2.GatherRed(Exact, at4); }
+                int o = q.y * 4 + q.x;
+                v[o] = float2(u.w, w.w); v[o + 1] = float2(u.z, w.z); v[o + 4] = float2(u.x, w.x); v[o + 5] = float2(u.y, w.y);
             }
+        } else {
+            [unroll] for (int e = 0; e < 16; ++e) v[e] = chromaAt(b + int2(e & 3, e >> 2) - 1);
         }
+        [unroll] for (int i = 0; i < 16; ++i) sum += v[i] * wx[i & 3] * wy[i >> 2];
+        lo = min(min(v[5], v[6]), min(v[9], v[10]));
+        hi = max(max(v[5], v[6]), max(v[9], v[10]));
     }
     return clamp(sum, lo, hi); // без цветных ореолов
 }

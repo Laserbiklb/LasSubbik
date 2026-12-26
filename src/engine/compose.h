@@ -66,6 +66,7 @@ public:
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> write;   // только у холстов для размытия
         int width = 0, height = 0;
         int showWidth = 0, showHeight = 0;
+        bool solid = false;                // прозрачного нет нигде: под ней ничего не видно
         explicit operator bool() const { return bool(texture); }
     };
     // Перевод цвета, поворот по метке, чересстрочное — в обычное
@@ -128,6 +129,7 @@ private:
     std::optional<bool> m_shared;                          // у видеокарты общая память с компьютером
     Com<ID3D11BlendState> m_over;
     Com<ID3D11RasterizerState> m_raster;
+    Com<ID3D11SamplerState> m_exact;
     std::multimap<std::array<int, 4>, Texture> m_free;   // запас холстов: берём те, что больше никто не держит
     struct Clock { Com<ID3D11Query> whole, from, to; bool busy = false; };
     std::array<Clock, 6> m_clocks;

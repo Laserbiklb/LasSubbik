@@ -534,8 +534,15 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         const double order = p.get<core::Track>(d->track)->order;
         inked.push_back({d->strokes, std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; }))});
     }
-    if (m_canvas && now == m_drawn && inked == m_inkedDrawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) return;
-    auto canvas = m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
+    if (m_canvas && now == m_drawn && inked == m_inkedDrawn && m_cues == m_cuesDrawn && !(m_cuesMove && m_cuesAt != m_cuesDrawnAt) && m_canvas.width == w && m_canvas.height == h) { if (!m_spent) return; }
+    else m_fresh = true;                                   // кадр и так сменился
+    m_spent = false;
+    // Рендер, один клип ровно во весь кадр, без эффектов и оформления: его картинка и есть холст, второй проход не нужен
+    const auto full = [&](const engine::Composer::Image &x) { return x.solid && x.width == w && x.height == h && x.showWidth == w && x.showHeight == h; };
+    const bool whole = m_film && m_outer.chain.empty() && inked.empty() && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
+                       && now[0].join < 0 && now[0].look.empty() && now[0].place == core::Placement{};
+    m_sole = whole;
+    auto canvas = whole ? ready[0]->image : m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
     if (!canvas) { m_exact = false; return; }              // памяти нет: стоит прежний кадр
     m_canvas = std::move(canvas);
     ++m_made;
@@ -545,7 +552,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         const core::Placement at = core::movedBy(now[i].place, now[i].motion);
         return m_captions && m_captions->dress(*m_composer, to, ready[i]->ready, {at.size, at.turn, at.x, at.y, at.opacity, at.left, at.right, at.top, at.bottom}, figure(*ready[i], now[i].place), core::lookOf(c), now[i].motion);
     };
-    for (std::size_t k = 0; k < ready.size(); ++k) {
+    for (std::size_t k = 0; k < ready.size() && !whole; ++k) {
         draw(k);
         const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
         // Второй клип перехода ещё не готов — виден один первый
@@ -740,17 +747,24 @@ bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_
     const core::Grid &grid = m_film->grid;
     const std::int64_t time = grid.time(frame);
     m_filmMs = double(time) / double(kFlicks) * 1000;
+    if (frame != m_frame) { m_lately = m_changed; m_changed = false; }
+    m_fresh = false;
     compose(p, frame, grid, false, false, 1);
+    m_changed = m_changed || m_fresh;
     m_frame = frame;
     evict();
     if (!m_exact || !m_canvas) return false;
     if (over.captions) captions(p, time);
     const core::RenderFrame &f = m_film->frame;
     if (!f.bars() && !m_mark.seen() && (!over.captions || m_shown.empty())) { out = m_canvas; return true; }
-    // Холст не трогаем: пока клипы стоят, он нужен и следующему кадру
-    const auto whole = m_composer->canvas(f.w, f.h, m_film->clear);
+    // Клипы стоят — холст нужен и следующему кадру, рисуем на копии. Идут — он всё равно соберётся заново
+    // Холст — сам кадр клипа: портить его выгодно, только когда клип меняется каждый кадр, иначе переводить цвет придётся дважды
+    const bool own = m_fresh && !f.bars() && (!m_sole || m_lately);
+    if (own && m_sole) for (auto &[id, o] : m_open) if (o.image.texture == m_canvas.texture) { o.image = o.ready = {}; o.index = -1; }
+    const auto whole = own ? m_canvas : m_composer->canvas(f.w, f.h, m_film->clear);
     if (!whole) return false;
-    context->CopySubresourceRegion(whole.texture.Get(), 0, UINT(f.x), UINT(f.y), 0, m_canvas.texture.Get(), 0, nullptr);
+    m_spent = own;
+    if (!own) context->CopySubresourceRegion(whole.texture.Get(), 0, UINT(f.x), UINT(f.y), 0, m_canvas.texture.Get(), 0, nullptr);
     const D3D11_RECT place{f.x, f.y, f.x + f.picW, f.y + f.picH};
     if (over.captions) write(whole.target.Get(), place);
     if (over.mark) writeMark(p, time, whole.target.Get(), place);

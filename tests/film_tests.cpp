@@ -360,21 +360,125 @@ static void same(Card &c) {
     CHECK(text > 1000);
 }
 
-static void speed(Card &c, bool card) {
-    // Минута 1080p, 30 к/с, с субтитрами; каждая реплика — 2 с
-    if (!fs::exists(dir / "hd.mp4")) CHECK(ffmpeg("-f lavfi -i testsrc2=s=1920x1080:r=30 -t 60 -c:v libopenh264 -g 60 -b:v 12M hd.mp4"));
+// Один клип во весь кадр идёт коротким путём: без второго прохода и без копии холста. Картинка обязана быть той же
+static void shortcut(Card &c) {
+    for (const int fps : {30, 60}) {                       // 60 — каждый кадр файла стоит два кадра проекта
+        Project p = base(640, 360);
+        ProjectSettings s = *p.settings(); s.fpsNum = fps; p.put(s);
+        clip(p, 1, "move.mp4", 0, fps, 0);
+        Cue q; q.id = {5, 1}; q.track = {1, 2}; q.start = Grid(p).time(8); q.end = Grid(p).time(22); q.text = "Надпись"; p.put(q);
+        Project two = p;                                   // сверху невидимый клип: путь обычный, картинка та же
+        Track top; top.id = {1, 3}; top.order = 2; two.put(top);
+        Clip unseen = clip(two, 2, "move.mp4", 0, fps, 0);
+        unseen.track = top.id; unseen.opacity = 0; two.put(unseen);
+        player::Stage quick(*indexes), full(*indexes);
+        const auto ready = [&](player::Stage &x, const Project &from) { x.setFilm({renderFrame(RenderSize::Project, 640, 360), Grid(from), false}, true); x.setProject(from); };
+        const auto shot = [&](player::Stage &x, int frame) {
+            engine::Composer::Image image;
+            for (const double end = engine::nowMs() + 20000; engine::nowMs() < end;) { if (x.film(c.device.Get(), c.context.Get(), frame, image)) return x.composer()->read(image); Sleep(1); }
+            return std::vector<float>();
+        };
+        ready(quick, p);
+        ready(full, two);
+        double worst = 0, moved = 0;
+        const auto apart = [&](float x, float y) { worst = std::max(worst, std::abs(double(x) - y) * 255); };
+        std::vector<float> last;
+        for (int i = 0; i < 30; ++i) {
+            const auto a = shot(quick, i), b = shot(full, i);
+            CHECK(!a.empty() && a.size() == b.size());
+            if (a.empty() || a.size() != b.size()) return;
+            for (std::size_t k = 0; k < a.size(); ++k) apart(a[k], b[k]);
+            if (i == 7) last = a;
+            if (i == 6 || i == 9) { double d = 0; const auto &w = i == 6 ? a : last; for (std::size_t k = 0; k < a.size(); ++k) d = std::max(d, std::abs(double(a[k]) - w[k])); moved = std::max(moved, d); }
+            if (i % 9 == 4) {                              // сразу на этот кадр, с чистого листа
+                player::Stage alone(*indexes);
+                ready(alone, p);
+                const auto e = shot(alone, i);
+                CHECK(e.size() == a.size());
+                for (std::size_t k = 0; k < std::min(a.size(), e.size()); ++k) apart(a[k], e[k]);
+            }
+        }
+        std::printf("  %s, %d к/с: короткий и обычный путь расходятся не больше чем на %.3f ступени\n", c.name.c_str(), fps, worst);
+        CHECK(worst == 0);
+        CHECK(moved > .2);                                 // кадры и правда разные, надпись видна
+    }
+}
+
+// Для сравнения качества: один и тот же ролик всеми кодировщиками; оценку считает отдельная программа
+static void samples(Card &c, const RenderCan &can, const fs::path &from) {
     Project p = base(1920, 1080);
-    clip(p, 1, "hd.mp4", 0, 1800, 0);
-    for (int i = 0; i < 30; ++i) { Cue q; q.id = {5, std::uint64_t(i + 1)}; q.track = {1, 2}; q.start = Grid(p).time(i * 60); q.end = Grid(p).time(i * 60 + 58); q.text = "Реплика номер " + std::to_string(i) + ", в две строки\nкак обычно в роликах"; p.put(q); }
-    for (const RenderCodec k : {RenderCodec::H264, RenderCodec::H265}) {
+    fs::copy_file(from, dir / "sample.mp4", fs::copy_options::overwrite_existing);
+    clip(p, 1, "sample.mp4", 0, 150, 0);
+    const std::string who = can.maker == RenderMaker::Nvenc ? "nvidia" : can.maker == RenderMaker::Qsv ? "intel" : "other";
+    if (can.maker == RenderMaker::Cpu || !can.h264.on) {   // процессор: чем сжимает сама программа
+        for (const auto codec : {RenderCodec::Vp9, RenderCodec::Av1}) for (int q = 0; q < 3; ++q) {
+            RenderSetup s;
+            s.cpu = true;
+            s.codec = codec;
+            s.box = codec == RenderCodec::Vp9 ? RenderBox::WebM : RenderBox::Mp4;
+            s.quality = RenderQuality(q);
+            auto j = job(c, p, s, "x.mp4");
+            j.to = from.parent_path() / ((codec == RenderCodec::Vp9 ? "cpu-vp9-" : "cpu-av1-") + std::to_string(q) + (codec == RenderCodec::Vp9 ? ".webm" : ".mp4"));
+            j.count = 60;
+            CHECK(render::makeFilm(j).fail == render::FilmFail::None);
+        }
+        return;
+    }
+    // Тот же ролик тремя участками: качество у стыков считается снаружи
+    for (const auto codec : {RenderCodec::H264, RenderCodec::H265}) {
+        RenderSetup s;
+        s.codec = codec;
+        std::vector<fs::path> files;
+        for (const int at : {0, 60, 120}) {
+            auto j = job(c, p, s, ("part" + std::to_string(at) + ".mp4").c_str());
+            j.from = at; j.count = std::min(60, 150 - at);
+            CHECK(render::makeFilm(j).fail == render::FilmFail::None);
+            files.push_back(j.to);
+        }
+        auto j = job(c, p, s, "x.mp4");
+        j.to = from.parent_path() / (who + (codec == RenderCodec::H264 ? "-h264-glued.mp4" : "-h265-glued.mp4"));
+        CHECK(render::glueFilm(j, files).fail == render::FilmFail::None);
+    }
+    for (const auto codec : {RenderCodec::H264, RenderCodec::H265}) for (int q = 0; q < 3; ++q) {
+        RenderSetup s;
+        s.codec = codec;
+        s.quality = RenderQuality(q);
+        const std::string name = who + (codec == RenderCodec::H264 ? "-h264-" : "-h265-") + std::to_string(q) + ".mp4";
+        auto j = job(c, p, s, "x.mp4");
+        j.to = from.parent_path() / name;
+        const auto r = render::makeFilm(j);
+        CHECK(r.fail == render::FilmFail::None && r.frames == 150);
+    }
+}
+
+static void speed(Card &c, bool card) {
+    // 1080p, 30 к/с, с субтитрами: минута и ролик 2:32; каждая реплика — 2 с
+    if (!fs::exists(dir / "hd.mp4")) CHECK(ffmpeg("-f lavfi -i testsrc2=s=1920x1080:r=30 -t 20 -c:v libopenh264 -g 60 -b:v 12M hd20.mp4") && ffmpeg("-stream_loop 7 -i hd20.mp4 -t 152 -c copy hd.mp4"));
+    {
+        // Чтение само по себе: столько же кадров подряд
+        media::Reader reader;
+        auto x = std::make_shared<FrameIndex>();
+        CHECK(media::indexFile(dir / "hd.mp4", *x) == media::Fail::None && reader.open(dir / "hd.mp4", c.device.Get()) == media::Fail::None && x->size() == 4560);
+        reader.setIndex(x);
+        const double t0 = engine::nowMs();
+        for (int i = 0; i < 900; ++i) if (!reader.read(i)) { CHECK(false); break; }
+        std::printf("  %s: только чтение — %.0f к/с\n", c.name.c_str(), 900000 / (engine::nowMs() - t0));
+    }
+    for (const auto &[k, seconds] : {std::pair{RenderCodec::H264, 60}, {RenderCodec::H265, 60}, {RenderCodec::H264, 152}}) {
+        if (!card && seconds > 60) continue;
+        const int all = seconds * (card ? 30 : 10);          // встроенной хватит и трети: скорость та же
+        Project p = base(1920, 1080);
+        clip(p, 1, "hd.mp4", 0, all, 0);
+        for (int i = 0; i < all / 60; ++i) { Cue q; q.id = {5, std::uint64_t(i + 1)}; q.track = {1, 2}; q.start = Grid(p).time(i * 60); q.end = Grid(p).time(i * 60 + 58); q.text = "Реплика номер " + std::to_string(i) + ", в две строки\nкак в настоящем ролике"; p.put(q); }
         RenderSetup s; s.codec = k;
         const auto j = job(c, p, s, "speed.mp4");
         const double t0 = engine::nowMs();
         const auto r = render::makeFilm(j);
-        const double took = (engine::nowMs() - t0) / 1000;
+        const double took = (engine::nowMs() - t0) / 1000, one = 1. / all;
         std::error_code ec;
-        std::printf("  %s, %s: минута 1080p за %.1f с (%.0f к/с), %.0f МБ %s\n", c.name.c_str(), r.encoder.c_str(), took, 1800 / took, double(fs::file_size(j.to, ec)) / 1048576, r.detail.c_str());
-        CHECK(r.fail == render::FilmFail::None && (!card || took <= 10));
+        std::printf("  %s, %s: %d:%02d за %.1f с (%.0f к/с), %.0f МБ; на кадр, мс: чтение и сборка %.2f, передача %.2f, сжатие %.2f %s\n", c.name.c_str(), r.encoder.c_str(), all / 1800, all / 30 % 60, took, all / took,
+                    double(fs::file_size(j.to, ec)) / 1048576, r.spent.frame * one, r.spent.hand * one, r.spent.code * one, r.detail.c_str());
+        CHECK(r.fail == render::FilmFail::None && (!card || seconds > 60 || took <= 10));
     }
 }
 
@@ -582,11 +686,13 @@ int main(int argc, char **argv) {
     _putenv_s("SVT_LOG", "1");                            // только ошибки
     bool soft = false, fast = false, cpu = false, split = false;
     int only = -1;
+    fs::path sample;
     for (int i = 1; i < argc; ++i) {
         soft = soft || !std::strcmp(argv[i], "--soft");
         cpu = cpu || !std::strcmp(argv[i], "--cpu");
         fast = fast || !std::strcmp(argv[i], "--speed");
         split = split || !std::strcmp(argv[i], "--pieces");
+        if (!std::strcmp(argv[i], "--sample") && i + 1 < argc) sample = argv[i + 1];
         if (!std::strcmp(argv[i], "--card") && i + 1 < argc) only = std::atoi(argv[i + 1]);
     }
     dir = fs::temp_directory_path() / ("lassubbik-film-" + std::to_string(GetCurrentProcessId()));
@@ -602,6 +708,7 @@ int main(int argc, char **argv) {
     CHECK(ffmpeg(flag + "-filter_complex hstack=8 -frames:v 1 flag.png"));
     CHECK(ffmpeg("-f lavfi -i color=red:s=640x360,format=rgba,geq=r=255:g=0:b=0:a='if(lt(X\\,214)\\,0\\,if(lt(X\\,428)\\,128\\,255))' -frames:v 1 glass.png"));
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=1280x720,format=rgb24 -frames:v 1 photo.png"));
+    CHECK(ffmpeg("-f lavfi -i testsrc2=s=640x360:r=30 -frames:v 40 -c:v libopenh264 -g 30 -b:v 3M move.mp4"));
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=320x180:r=30 -frames:v 330 -c:v libopenh264 -g 30 -b:v 3M long.mp4"));
     {
         player::Indexes shared;
@@ -614,6 +721,7 @@ int main(int argc, char **argv) {
             RenderCan can = render::canOf(c.device.Get());
             std::printf("%s: H.264 %d до %d, H.265 %d (10 бит %d) до %d, AV1 %d (10 бит %d) до %d\n", c.name.c_str(), can.h264.on, can.h264.most, can.h265.on, can.h265.ten, can.h265.most, can.av1.on, can.av1.ten, can.av1.most);
             const bool card = can.maker != RenderMaker::Cpu && can.h264.on;
+            if (!sample.empty()) { samples(c, can, sample); continue; }
             if (split) { allPieces(c, can); continue; }
             if (fast) { if (card) speed(c, i == 0); continue; }
             RenderSetup s;
@@ -665,6 +773,7 @@ int main(int argc, char **argv) {
             backwards(c, s);
             trouble(c, s);
             same(c);
+            shortcut(c);
         }
     }
     std::error_code ec;

@@ -57,6 +57,11 @@ class Coder {
 public:
     // out пусто — только проверить, что открывается
     int open(const core::RenderSetup &s, RenderMaker maker, const Way &way, int w, int h, AVRational rate, std::int64_t simpleRate, ID3D11Device *device, bool global) {
+        // У Intel сжимает отдельный блок: в разы быстрее, и сборке кадра не мешает. Старые так умеют не всё
+        if (maker == RenderMaker::Qsv) if (const int e = begin(s, maker, way, w, h, rate, simpleRate, device, global, true); e >= 0) return e;
+        return begin(s, maker, way, w, h, rate, simpleRate, device, global, false);
+    }
+    int begin(const core::RenderSetup &s, RenderMaker maker, const Way &way, int w, int h, AVRational rate, std::int64_t simpleRate, ID3D11Device *device, bool global, bool apart) {
         const std::string name = encoderName(maker, s.codec, s.quick);
         const AVCodec *c = name.empty() ? nullptr : avcodec_find_encoder_by_name(name.c_str());
         if (!c) return AVERROR_ENCODER_NOT_FOUND;
@@ -97,6 +102,10 @@ public:
             set("cq", q);
             set("forced-idr", "1");
             k->bit_rate = 0;
+            // Без своего предела NVENC берёт скрытый, около 10–18 Мбит/с для 1080p: «Высокое» выходило как «Обычное».
+            // 60 Мбит/с на 1080p30 качеству не мешают, а уровень H.264 остаётся обычным, 4.1
+            k->rc_max_rate = std::clamp(std::int64_t(60e6 * w * h * av_q2d(rate) / (1920. * 1080 * 30)), std::int64_t(20'000'000), std::int64_t(400'000'000));
+            k->rc_buffer_size = int(k->rc_max_rate * 2);
             break;
         case RenderMaker::Amf:
             set("quality", s.quick ? "speed" : "balanced");
@@ -108,6 +117,7 @@ public:
             break;
         case RenderMaker::Qsv:
             set("preset", s.quick ? "veryfast" : "medium");
+            if (apart) set("low_power", "1");
             if (s.codec != RenderCodec::Av1) set("forced_idr", "1");
             k->global_quality = core::renderNumber(maker, s.codec, s.quality);
             k->bit_rate = 0;
@@ -521,7 +531,10 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     std::int64_t sent = 0, taken = 0;
     int code = 0;
     media::FramePtr frame;
+    double since = engine::nowMs();
+    const auto spend = [&](double &to) { const double t = engine::nowMs(); to += t - since; since = t; };
     const auto put = [&](std::int64_t n) {
+        spend(r.spent.hand);
         frame->pts = n;
         // Опорный — ровно каждые две секунды, а не «не реже»; SVT-AV1 ставит их сам
         const int gop = out.gop();
@@ -535,6 +548,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         code = out.send(frame.get());
         if (code >= 0) code = out.soundTo(core::scaled(n + 1, job.clock.den * 48000, job.clock.num));
         if (code >= 0 && job.progress && !out.away) job.progress(n + 1);
+        spend(r.spent.code);
         return code >= 0;
     };
     const auto take = [&] {
@@ -552,6 +566,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
         engine::Composer::Image image;
         if (const FilmFail f = set.frame(job, job.from + std::max<std::int64_t>(0, n - lead), image, stop); f != FilmFail::None) return over(f);
         engine::Composer &composer = *set.stage.composer();
+        spend(r.spent.frame);
         if (n < lead && !(image = coverOf(job, composer))) { r.noCover = true; r.fail = FilmFail::Encoder; return r; }
         if (out.coder.direct) {
             if (code = out.coder.blank(frame); code < 0) return failed(code);
@@ -566,6 +581,7 @@ FilmResult attempt(const FilmJob &job, RenderMaker maker, const Way &way, bool &
     }
     while (taken < sent) if (!take()) return failed(code);
     if (code = out.close(); code < 0) return failed(code);
+    spend(r.spent.code);
     r.frames = out.written;
     for (const auto &h : set.stage.hurt()) ++r.damaged[h.first];
     if (r.frames != all) { r.fail = FilmFail::Encoder; r.detail = "кадров не столько"; }

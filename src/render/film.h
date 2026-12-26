@@ -50,6 +50,8 @@ struct FilmResult {
     bool noCover = false;                                  // обложку прочитать не вышло: вместо неё чёрный кадр не ставится
     core::Id source;                                       // какой исходник пропал
     std::map<core::Id, int> damaged;                       // в каком файле сколько испорченных кадров
+    // На что ушло время потока рендера, мс: чтение и сборка кадра, передача кодировщику, сжатие и запись
+    struct Spent { double frame = 0, hand = 0, code = 0; } spent;
 };
 // Ждёт до конца: звать из своего потока. Недописанный файл стирает сама
 FilmResult makeFilm(const FilmJob &job, std::stop_token stop = {});
