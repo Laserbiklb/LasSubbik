@@ -161,13 +161,12 @@ std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want
         w.raw(i.value->data.data(), i.value->data.size());
     }
     w.num(std::uint32_t(out.size()));
-    for (const Want &o : out) { w.text(o.name); w.num(o.into ? Out::Into : o.keep ? Out::Keep : Out::Give); if (o.into) w.num(o.into->id()); }
+    for (const Want &o : out) { w.text(o.name); w.num(std::uint8_t(o.keep)); }
     const auto back = m_link->ask(Order::Run, w);
     Reader r(back.data(), back.size());
     std::vector<Got> got;
     for (std::size_t i = 0; i < out.size(); ++i) {
         Got g;
-        if (out[i].into) { g.kept = out[i].into; got.push_back(std::move(g)); continue; }
         const auto id = r.num<std::uint64_t>();
         const Type t = r.num<Type>();
         auto dims = r.dims();
@@ -178,14 +177,34 @@ std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want
     return got;
 }
 
-KeptPtr Model::make(Type t, std::vector<std::int64_t> dims) {
+std::string Talk::answer(const std::string &question, const std::vector<float> &sound, int most, const std::function<void(double, int)> &progress) {
+    const auto ask = [&](Order o, const Writer &w) { return m_link->ask(o, w); };
     Writer w;
+    w.data.reserve(sound.size() * 4 + question.size() + 64);
     w.num(m_id);
-    w.num(t);
-    w.dims(dims);
-    const auto back = m_link->ask(Order::Make, w);
-    Reader r(back.data(), back.size());
-    return std::make_shared<const Kept>(m_link, r.num<std::uint64_t>(), t, std::move(dims));
+    w.text(question);
+    w.num(std::uint32_t(sound.size()));
+    w.raw(sound.data(), sound.size() * 4);
+    w.num(std::uint32_t(most));
+    const auto one = [](const std::vector<char> &b) { return Reader(b.data(), b.size()).num<std::uint32_t>(); };
+    Writer me;
+    me.num(m_id);
+    const auto all = one(ask(Order::Ask, w));
+    for (std::uint32_t left = all; left;) {
+        left = one(ask(Order::Read, me));
+        if (progress) progress(1 - double(left) / all, 0);
+    }
+    constexpr std::uint32_t kPiece = 8;            // столько меток пишет за раз: чаще — лишние разговоры, реже — ход дёргается
+    me.num(kPiece);
+    std::string text;
+    for (int said = int(kPiece);; said += int(kPiece)) {
+        const auto b = ask(Order::Write, me);
+        Reader r(b.data(), b.size());
+        const bool more = r.num<std::uint8_t>() != 0;
+        text += r.text();
+        if (!more) return text;
+        if (progress) progress(1, said);
+    }
 }
 
 Room::Room(fs::path helper, std::stop_token stop) : m_link(std::make_shared<Link>(helper)) {
@@ -226,6 +245,32 @@ void Room::unload(const fs::path &file) {
         if (i->second) { Writer w; w.num(i->second->m_id); m_link->ask(Order::Unload, w); }
         i = m_models.erase(i);
     }
+    for (auto i = m_talks.begin(); i != m_talks.end();) {
+        if (i->first.first != file) { ++i; continue; }
+        if (i->second) { Writer w; w.num(i->second->m_id); m_link->ask(Order::Unload, w); }
+        i = m_talks.erase(i);
+    }
+}
+std::shared_ptr<Talk> Room::talk(const fs::path &text, const fs::path &sound, int room) {
+    auto &t = m_talks[{text, m_card}];
+    if (t) return t;
+    Writer w;
+    w.text(utf8(text));
+    w.text(utf8(sound));
+    w.num(std::int32_t(m_card));
+    w.num(std::int32_t(std::max(1u, std::thread::hardware_concurrency() / 2)));
+    w.num(std::int32_t(room));
+    const auto back = m_link->ask(Order::Talk, w);
+    return t = std::make_shared<Talk>(m_link, Reader(back.data(), back.size()).num<std::uint32_t>());
+}
+bool Room::has(const fs::path &file) const {
+    const auto m = m_models.find({file, m_card});
+    const auto t = m_talks.find({file, m_card});
+    return (m != m_models.end() && m->second) || (t != m_talks.end() && t->second);
+}
+void Room::clear() {
+    while (!m_models.empty()) { const auto f = m_models.begin()->first.first; unload(f); }
+    while (!m_talks.empty()) { const auto f = m_talks.begin()->first.first; unload(f); }
 }
 
 void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }

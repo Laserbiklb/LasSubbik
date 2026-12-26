@@ -1,4 +1,4 @@
-﻿# Берёт для сборки в облаке Qt, FFmpeg, Windows ML и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
+﻿# Берёт для сборки в облаке Qt, FFmpeg, Windows ML, llama.cpp и сборщик установщика: с их сайтов, по закреплённым контрольным суммам.
 #   vzyat.ps1 -To папка [-Vpk]
 param([Parameter(Mandatory)][string]$To, [switch]$Vpk)
 $ErrorActionPreference = 'Stop'
@@ -47,6 +47,12 @@ if (-not (Test-Path "$To\winml\bin\DirectML.dll")) {
     & 7z e -y "-o$To\winml\bin" "$To\winml.zip" 'runtimes\win-x64\native\onnxruntime.dll' 'runtimes\win-x64\native\DirectML.dll' | Out-Null
     if (-not (Test-Path "$To\winml\bin\DirectML.dll")) { throw 'Не распаковался Windows ML' }
     Remove-Item "$To\winml.zip"
+}
+if (-not (Test-Path "$To\llama\bin\llama.dll")) {
+    Get-Checked 'https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-vulkan-x64.zip' "$To\llama.zip" '5d23e70dfc05201518b05ec7d5b3f475c8a068febf9faf86e79d6d717597f5af'
+    & 7z e -y "-o$To\llama\bin" "$To\llama.zip" llama.dll mtmd.dll ggml.dll ggml-base.dll ggml-vulkan.dll libomp.dll 'ggml-cpu-*.dll' -r | Out-Null
+    if (-not (Test-Path "$To\llama\bin\llama.dll")) { throw 'Не распаковался llama.cpp' }
+    Remove-Item "$To\llama.zip"
 }
 if ($Vpk -and -not (Test-Path "$To\vpk\vpk.nuspec")) {
     Get-Checked 'https://github.com/velopack/velopack/releases/download/1.2.161/vpk.1.2.161.nupkg' "$To\vpk.zip" '2b56ce117f803fc70c103cb423bd040e395e40370f6ff6e10818e9ff9c26a323'

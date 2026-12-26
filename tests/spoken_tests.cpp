@@ -2,6 +2,7 @@
 // spoken_tests --text <папка модели> <звук.wav 16 кГц моно> [секунд]   — распознать
 // spoken_tests --times <папка модели> <звук.wav> <текст.txt> [секунд]  — время слов
 // spoken_tests --same <модель для видеокарты> <та же для процессора> — совпадают ли ответы на придуманных числах; любая сторона — 12
+// --stop=секунд у --text — сначала остановить на полпути, можно несколько раз
 // --card — считать на видеокарте; без него — процессором. --half — процессором, но сборкой для видеокарты: та же точность, медленно.
 #include "spoken.h"
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <random>
 #include <sstream>
+#include <thread>
 
 static int failed = 0, total = 0;
 #define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -27,9 +29,6 @@ static std::vector<float> wav(const fs::path &p, double most) {
     if (at == std::string::npos) return r;
     for (std::size_t i = at + 8; i + 1 < s.size() && double(r.size()) < most * 16000; i += 2) { std::int16_t v; std::memcpy(&v, s.data() + i, 2); r.push_back(float(v) / 32768); }
     return r;
-}
-static SpokenFiles listener(const fs::path &d) {
-    return {{d / "onnx/audio_encoder_yd-q8mf16.onnx", d / "onnx/decoder.onnx"}, {d / "cpu/audio_encoder.onnx", d / "cpu/decoder.onnx"}, d / "onnx/embed_tokens_fp16.onnx", d / "tokenizer.json", {}};
 }
 static SpokenFiles timer(const fs::path &d) {
     return {{d / "onnx/audio.onnx", d / "onnx/text.onnx"}, {d / "onnx/audio.onnx", d / "onnx/text.onnx"}, d / "onnx/words.onnx", d / "tokenizer.json", d / "onnx/head.onnx"};
@@ -53,6 +52,8 @@ int main(int argc, char **argv) {
     bool card = false, half = false;
     std::erase_if(a, [&](const std::string &s) { if (s == "--half") half = true; return s == "--half"; });
     std::erase_if(a, [&](const std::string &s) { if (s == "--card") card = true; return s == "--card"; });
+    std::vector<double> stops;                     // --stop=секунд — остановить на полпути, можно несколько
+    std::erase_if(a, [&](const std::string &s) { if (!s.starts_with("--stop=")) return false; stops.push_back(std::stod(s.substr(7))); return true; });
     if (!a.empty() && a[0] == "--same") {
         std::vector<std::vector<float>> got[2];
         std::vector<std::string> names;
@@ -106,14 +107,24 @@ int main(int argc, char **argv) {
             double start = seconds();
             Bench::Done d;
             if (text) {
-                SpokenFiles f = listener(a[1]);
-                if (half) f.cpu = f.card;
-                const Listener l(f);
-                std::printf("Словарь: %.2f с\n", seconds() - start);
-                for (int k = 0; k < (card ? 2 : 1); ++k) {
+                const fs::path m = a[1];
+                const Listener l(m / "Qwen3-ASR-1.7B-Q8_0.gguf", m / "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf");
+                for (const double after : stops) {
+                    std::stop_source stop;
+                    double asked = 0;
+                    std::jthread later([&] { std::this_thread::sleep_for(std::chrono::duration<double>(after)); asked = seconds(); stop.request_stop(); });
+                    bool stopped = false;
+                    try { bench.work(stop.get_token(), [&](Room &r) { l.text(r, sound); }); } catch (const Stopped &) { stopped = true; }
+                    later.join();
+                    std::printf("Остановка через %.1f с: %d, прошло %.2f с, помощник жив: %d\n", after, stopped, seconds() - asked, bench.loaded());
+                }
+                for (int k = 0; k < 2; ++k) {      // второй раз модель уже загружена
                     start = seconds();
                     std::string s;
-                    d = bench.work({}, [&](Room &r) { const auto h = l.hear(r, sound); std::printf("Прослушано: %.1f с\n", seconds() - start); s = l.text(r, h); });
+                    double was = 0;
+                    bool back = false;
+                    d = bench.work({}, [&](Room &r) { was = 0; s = l.text(r, sound, {}, [&](double p) { back |= p < was || p > 1; was = p; }); });
+                    if (back || was != 1) std::printf("ХОД СКАЧЕТ\n");
                     std::printf("%s\n%.1f с, видеокарта: %d, не справилась: %d %s\n", s.c_str(), seconds() - start, d.gpu, d.fellBack, d.why.c_str());
                 }
             } else {

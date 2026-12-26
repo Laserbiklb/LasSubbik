@@ -1,5 +1,6 @@
 // Помощник нейросетей: загрузить модель, посчитать, промежуточное оставить на видеокарте. Что это за модели, он не знает.
 #include "link.h"
+#include "talk.h"
 #include <windows.h>
 #include <dxgi1_4.h>
 #include <onnxruntime_cxx_api.h>
@@ -67,13 +68,50 @@ public:
         case Order::Load: return load(in, out);
         case Order::Run: return run(in, out);
         case Order::Drop: for (auto n = in.num<std::uint32_t>(); n; --n) m_kept.erase(in.num<std::uint64_t>()); return;
-        case Order::Make: return make(in, out);
-        case Order::Unload: m_models.erase(in.num<std::uint32_t>()); return;
+        case Order::Unload: { const auto id = in.num<std::uint32_t>(); m_models.erase(id); m_talks.erase(id); return; }
+        case Order::Talk: {
+            Talk::Setup s;
+            s.text = in.text();
+            s.sound = in.text();
+            const int card = in.num<std::int32_t>();
+            s.threads = in.num<std::int32_t>();
+            s.room = in.num<std::int32_t>();
+            if (card >= 0) {
+                for (const Card &c : cards()) if (c.index == card) s.card = c.name;
+                if (s.card.empty()) throw std::runtime_error("нет такой видеокарты");
+            }
+            const auto id = ++m_model;
+            m_talks.emplace(id, std::make_unique<Talk>(s, m_stop));
+            out.num(id);
+            return;
+        }
+        case Order::Ask: {
+            Talk &t = talk(in);
+            const std::string text = in.text();
+            const auto n = in.num<std::uint32_t>();
+            std::vector<float> sound(n);
+            if (n) std::memcpy(sound.data(), in.raw(n * 4ull), n * 4ull);
+            out.num(t.ask(text, sound, in.num<std::uint32_t>()));
+            return;
+        }
+        case Order::Read: out.num(talk(in).read()); return;
+        case Order::Write: {
+            Talk &t = talk(in);
+            std::string text;
+            out.num(std::uint8_t(t.write(in.num<std::uint32_t>(), text)));
+            out.text(text);
+            return;
+        }
         }
         throw std::runtime_error("незнакомая команда");
     }
 
 private:
+    Talk &talk(Reader &in) {
+        const auto i = m_talks.find(in.num<std::uint32_t>());
+        if (i == m_talks.end()) throw std::runtime_error("нет такой модели");
+        return *i->second;
+    }
     void load(Reader &in, Writer &out) {
         const std::string path = in.text();
         const int card = in.num<std::int32_t>(), threads = in.num<std::int32_t>();
@@ -109,22 +147,6 @@ private:
         m_models.emplace(id, std::move(m));
     }
 
-    static Ort::MemoryInfo place(int card) {
-        return card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    }
-    void make(Reader &in, Writer &out) {
-        const auto it = m_models.find(in.num<std::uint32_t>());
-        if (it == m_models.end()) throw std::runtime_error("нет такой модели");
-        const Type t = in.num<Type>();
-        const auto dims = in.dims();
-        const std::uint64_t bytes = bytesOf(t, dims);
-        const auto a = std::make_shared<Ort::Allocator>(it->second.session, place(it->second.card));
-        auto v = Ort::Value::CreateTensor(*a, dims.data(), dims.size(), kindOf(t));
-        if (it->second.card < 0 && bytes) std::memset(v.GetTensorMutableRawData(), 0, std::size_t(bytes));      // у видеокарты новая память и так из нулей
-        out.num(++m_next);
-        m_kept.emplace(m_next, Left{a, std::move(v)});
-    }
-
     void run(Reader &in, Writer &out) {
         const auto it = m_models.find(in.num<std::uint32_t>());
         if (it == m_models.end()) throw std::runtime_error("нет такой модели");
@@ -136,7 +158,7 @@ private:
             if (const auto id = in.num<std::uint64_t>()) {
                 const auto k = m_kept.find(id);
                 if (k == m_kept.end()) throw std::runtime_error("нет отложенного: " + name);
-                io.BindInput(name.c_str(), k->second.value);
+                io.BindInput(name.c_str(), k->second);
                 continue;
             }
             const Type t = in.num<Type>();
@@ -149,16 +171,12 @@ private:
             if (bytes) std::memcpy(held.back().GetTensorMutableRawData(), data, std::size_t(bytes));
             io.BindInput(name.c_str(), held.back());
         }
-        const Ort::MemoryInfo here = place(m.card);
-        std::vector<Out> how;
+        const Ort::MemoryInfo here = m.card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, m.card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<bool> keep;
         for (auto n = in.num<std::uint32_t>(); n; --n) {
             const std::string name = in.text();
-            how.push_back(in.num<Out>());
-            if (how.back() == Out::Into) {
-                const auto k = m_kept.find(in.num<std::uint64_t>());
-                if (k == m_kept.end()) throw std::runtime_error("нет отложенного: " + name);
-                io.BindOutput(name.c_str(), k->second.value);
-            } else io.BindOutput(name.c_str(), how.back() == Out::Keep ? here : m_cpu);
+            keep.push_back(in.num<std::uint8_t>() != 0);
+            io.BindOutput(name.c_str(), keep.back() ? here : m_cpu);
         }
 
         Ort::RunOptions o;
@@ -170,16 +188,15 @@ private:
         auto r = io.GetOutputValues();
         SetEvent(m_over);
         for (std::size_t i = 0; i < r.size(); ++i) {
-            if (how[i] == Out::Into) continue;
             const auto t = r[i].GetTensorTypeAndShapeInfo();
             const Type type = Type(std::uint32_t(t.GetElementType()));
             const auto dims = t.GetShape();
             const std::uint64_t bytes = bytesOf(type, dims);
-            const std::uint64_t id = how[i] == Out::Keep ? ++m_next : 0;
+            const std::uint64_t id = keep[i] ? ++m_next : 0;
             out.num(id);
             out.num(type);
             out.dims(dims);
-            if (id) m_kept.emplace(id, Left{{}, std::move(r[i])});
+            if (id) m_kept.emplace(id, std::move(r[i]));
             else out.raw(r[i].GetTensorRawData(), std::size_t(bytes));
         }
     }
@@ -188,16 +205,16 @@ private:
     Ort::MemoryInfo m_cpu;
     HANDLE m_stop, m_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::map<std::uint32_t, Model> m_models;
-    struct Left { std::shared_ptr<Ort::Allocator> from; Ort::Value value; };       // память живёт не дольше того, кто её выдал
-    std::map<std::uint64_t, Left> m_kept;    // отложенное освобождается раньше моделей
+    std::map<std::uint32_t, std::unique_ptr<Talk>> m_talks;
+    std::map<std::uint64_t, Ort::Value> m_kept;    // отложенное освобождается раньше моделей
     std::uint32_t m_model = 0;
     std::uint64_t m_next = 0;
 };
 
 Answer whatWrong(const std::string &text) {
     const auto has = [&](const char *s) { return text.find(s) != std::string::npos; };
-    if (has("887A0005") || has("887A0006") || has("887A0007") || has("887A0020")) return Answer::Lost;
-    if (has("8007000E") || has("bad allocation") || has("Failed to allocate") || has("Not enough memory") || has("BFCArena")) return Answer::Memory;
+    if (has("887A0005") || has("887A0006") || has("887A0007") || has("887A0020") || has("DeviceLost")) return Answer::Lost;
+    if (has("8007000E") || has("bad allocation") || has("Failed to allocate") || has("Not enough memory") || has("BFCArena") || has("OutOfDeviceMemory") || has("OutOfHostMemory") || has("failed to allocate") || has("unable to allocate")) return Answer::Memory;
     return Answer::Failed;
 }
 }  // namespace

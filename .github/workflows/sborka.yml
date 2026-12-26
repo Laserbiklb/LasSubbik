@@ -13,6 +13,7 @@ env:
   LASSUBBIK_QT: ${{ github.workspace }}\oblako\6.12.1\msvc2022_64
   LASSUBBIK_FFMPEG: ${{ github.workspace }}/oblako/ffmpeg
   LASSUBBIK_WINML: ${{ github.workspace }}/oblako/winml
+  LASSUBBIK_LLAMA: ${{ github.workspace }}/oblako/llama
 
 jobs:
   windows:

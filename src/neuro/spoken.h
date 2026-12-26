@@ -1,5 +1,5 @@
 #pragma once
-// Речь в текст (Qwen3-ASR) и время каждого слова (Qwen3-ForcedAligner-Ultra). Звук — моно 16 кГц, отрывок до 170 секунд.
+// Речь в текст (Qwen3-ASR, считает llama.cpp) и время каждого слова (Qwen3-ForcedAligner-Ultra). Звук — моно 16 кГц, отрывок до 170 секунд.
 #include "bench.h"
 #include "rows.h"
 #include "tokens.h"
@@ -8,7 +8,7 @@
 
 namespace neuro {
 
-// Файлы одной модели: для видеокарты и для процессора счётная часть разная, словарь и таблица слов общие
+// Файлы модели времени слов: счётная часть для видеокарты и процессора может быть разной, словарь и таблица слов общие
 struct SpokenFiles {
     struct Side { std::filesystem::path audio, text; } card, cpu;
     std::filesystem::path words, tokens, shift;    // shift — уточнение границ, только у времени слов
@@ -16,16 +16,12 @@ struct SpokenFiles {
 
 class Listener {
 public:
-    explicit Listener(SpokenFiles f);              // читает словарь; не вышло — std::runtime_error
-    // Два шага, чтобы обе половины не лежали в видеопамяти разом: сначала прослушать все отрывки, потом записывать
-    std::vector<float> hear(Room &r, const std::vector<float> &sound) const;
+    Listener(std::filesystem::path text, std::filesystem::path sound) : m_text(std::move(text)), m_sound(std::move(sound)) {}       // две части модели, .gguf
     // Что сказано. hint — подсказка: имена и редкие слова. progress — 0…1, длина текста заранее неизвестна
-    std::string text(Room &r, const std::vector<float> &heard, const std::string &hint = {}, const std::function<void(double)> &progress = {}) const;
+    std::string text(Room &r, const std::vector<float> &sound, const std::string &hint = {}, const std::function<void(double)> &progress = {}) const;
 
 private:
-    const SpokenFiles m_files;
-    const hear::Tokens m_tokens;
-    const Rows m_rows;
+    const std::filesystem::path m_text, m_sound;
 };
 
 class Timer {

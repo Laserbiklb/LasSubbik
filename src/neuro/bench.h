@@ -81,7 +81,7 @@ struct Input {
     Input(std::string n, Tensor &&) = delete;
     Input(std::string n, KeptPtr k) : name(std::move(n)), kept(std::move(k)) {}
 };
-struct Want { std::string name; bool keep = false; KeptPtr into = {}; };           // into — ответ ляжет в эту таблицу, новой не будет
+struct Want { std::string name; bool keep = false; };
 struct Got { Tensor value; KeptPtr kept; };
 
 class Model {
@@ -90,7 +90,21 @@ public:
     Model(std::shared_ptr<Link> l, std::uint32_t id) : m_link(std::move(l)), m_id(id) {}
     std::vector<Slot> ins, outs;
     std::vector<Got> run(const std::vector<Input> &in, const std::vector<Want> &out);
-    KeptPtr make(Type t, std::vector<std::int64_t> dims);      // пустая таблица там, где считает модель; внутри нули
+
+private:
+    friend class Room;
+    std::shared_ptr<Link> m_link;
+    std::uint32_t m_id;
+};
+
+// Модель, которая читает и пишет текст (.gguf), а бывает, и слушает
+class Talk {
+public:
+    Talk(std::shared_ptr<Link> l, std::uint32_t id) : m_link(std::move(l)), m_id(id) {}
+    // Там, где в вопросе kSound, встанет звук: моно 16 кГц. most — меток в ответе самое большее.
+    // progress(прочитано 0…1, написано меток)
+    static constexpr char kSound[] = "<|звук|>";
+    std::string answer(const std::string &question, const std::vector<float> &sound, int most, const std::function<void(double, int)> &progress = {});
 
 private:
     friend class Room;
@@ -107,7 +121,11 @@ public:
     int card() const { return m_card; }            // на чём считать сейчас; −1 — процессор
     // Загруженная раньше берётся готовой. cpu — считать процессором, даже если есть видеокарта
     std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false);
+    // sound — звуковая часть, пусто — не слушает; room — сколько меток вмещают вопрос и ответ вместе
+    std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
+    bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
     void unload(const std::filesystem::path &file);
+    void clear();                                  // выгрузить всё: место нужно другой нейросети
     void check() const;                            // остановили — бросает Stopped
 
 private:
@@ -116,6 +134,7 @@ private:
     std::vector<Card> m_cards;
     int m_card = -1;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Model>> m_models;
+    std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;
 };
 
 class Bench {

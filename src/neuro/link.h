@@ -10,9 +10,9 @@
 
 namespace neuro {
 
-enum class Order : std::uint32_t { Cards = 1, Load, Run, Drop, Unload, Make };
+enum class Order : std::uint32_t { Cards = 1, Load, Run, Drop, Unload,
+                                   Talk, Ask, Read, Write };         // разговорные модели: загрузить, задать вопрос, прочитать его кусок, писать ответ
 enum class Answer : std::uint32_t { Ok, Failed, Memory, Lost, Stopped };     // Memory — не хватило памяти, Lost — видеокарта сбросилась
-enum class Out : std::uint8_t { Give, Keep, Into };         // ответ прислать, оставить в помощнике, дописать в уже оставленное
 enum class Type : std::uint32_t { Float = 1, Half = 10, Int64 = 7, Int32 = 6, Bool = 9, Byte = 2 };   // номера — как в ONNX
 
 inline std::size_t sizeOf(Type t) {

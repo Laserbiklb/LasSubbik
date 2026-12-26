@@ -8,7 +8,7 @@ namespace {
 constexpr int kBlock = 256;                        // столько меток подаётся разом: память не растёт с квадратом длины
 constexpr int kWindow = 8, kWindowTokens = kWindow * hear::kChunkTokens;       // звук слышен окнами по 8 секунд, друг от друга они не зависят
 constexpr int kTurn = kWindow * 2 * hear::kChunk;  // за раз — 16 секунд: весь отрывок в видеопамять не помещается
-constexpr int kLongest = 1024;                     // меток в ответе на один отрывок
+constexpr int kLongest = 1024, kTalk = 4096;       // меток в ответе на один отрывок; вместе с вопросом: 170 секунд — это 2200
 
 Tensor empty(Type t, int heads, int size) {
     Tensor e;
@@ -37,10 +37,7 @@ const Model::Slot &slot(const std::vector<Model::Slot> &all, const std::string &
 // Текстовая часть: помнит прочитанное и читает дальше кусками
 class Reading {
 public:
-    // most — сколько меток будет самое большее: модели, которая дописывает память на месте, она отводится сразу
-    Reading(std::shared_ptr<Model> m, std::size_t most) : m_model(std::move(m)) {
-        for (const auto &s : m_model->ins) m_inPlace |= s.name == "seqlens_k";
-        const auto room = std::int64_t((most + 255) / 256 * 256);
+    explicit Reading(std::shared_ptr<Model> m) : m_model(std::move(m)) {
         for (const auto &s : m_model->ins) {
             if (!s.name.starts_with("past_key_values.")) continue;
             if (s.dims.size() != 4 || s.dims[1] < 1 || s.dims[3] < 1) throw std::runtime_error("память нейросети непонятной формы");
@@ -48,7 +45,6 @@ public:
             m_empty.push_back(empty(s.type, int(s.dims[1]), int(s.dims[3])));
         }
         m_kept.resize(m_names.size());
-        if (m_inPlace) for (std::size_t i = 0; i < m_kept.size(); ++i) m_kept[i] = m_model->make(m_empty[i].type, {1, m_empty[i].dims[1], room, m_empty[i].dims[3]});
     }
     std::vector<Got> read(const std::vector<float> &rows, int width, std::vector<Input> more, const std::vector<std::string> &answers) {
         const std::int64_t n = std::int64_t(rows.size()) / width;
@@ -59,15 +55,12 @@ public:
         more.emplace_back("inputs_embeds", e);
         more.emplace_back("position_ids", place);
         for (const auto &s : m_model->ins) if (s.name == "attention_mask") more.emplace_back(s.name, mask);
-        const std::int32_t last = std::int32_t(m_read + n - 1), all = last + 1;
-        const Tensor lastOne(Type::Int32, {1, 1}, &last), total(Type::Int32, {1}, &all);
-        if (m_inPlace) { more.emplace_back("seqlens_k", lastOne); more.emplace_back("total_sequence_length", total); }
         std::vector<Want> want;
         for (const auto &a : answers) want.push_back({a});
         for (std::size_t i = 0; i < m_names.size(); ++i) {
             if (m_kept[i]) more.emplace_back(m_names[i], m_kept[i]);
             else more.emplace_back(m_names[i], m_empty[i]);
-            want.push_back({"present" + m_names[i].substr(15), true, m_inPlace ? m_kept[i] : nullptr});
+            want.push_back({"present" + m_names[i].substr(15), true});
         }
         auto got = m_model->run(more, want);
         for (std::size_t i = 0; i < m_names.size(); ++i) m_kept[i] = std::move(got[answers.size() + i].kept);
@@ -75,7 +68,6 @@ public:
         m_read += n;
         return got;
     }
-    bool inPlace() const { return m_inPlace; }
 
 private:
     const std::shared_ptr<Model> m_model;
@@ -83,7 +75,6 @@ private:
     std::vector<Tensor> m_empty;
     std::vector<KeptPtr> m_kept;
     std::int64_t m_read = 0;
-    bool m_inPlace = false;
 };
 
 // Строки таблицы для меток; на месте звука — ответ звуковой части
@@ -102,11 +93,8 @@ std::vector<float> part(const std::vector<float> &all, int width, std::size_t fr
     return {a, a + std::ptrdiff_t(n * std::size_t(width))};
 }
 void add(std::vector<std::int64_t> &to, const std::vector<std::int64_t> &more) { to.insert(to.end(), more.begin(), more.end()); }
-// Слабой видеокарте звуковая часть больше не нужна — место для текстовой
-void makeRoom(Room &r, const std::filesystem::path &audio) {
-    if (r.card() >= 0) { const Card *c = bestCard(r.cards()); if (c && levelOf(*c) == Level::Strong) return; }
-    r.unload(audio);
-}
+// Рядом с другой нейросетью новая помещается только у сильной видеокарты
+bool roomy(const Room &r) { const Card *c = r.card() >= 0 ? bestCard(r.cards()) : nullptr; return c && levelOf(*c) == Level::Strong; }
 }  // namespace
 
 std::string unloop(const std::string &s) {
@@ -129,67 +117,16 @@ std::string unloop(const std::string &s) {
     return r;
 }
 
-Listener::Listener(SpokenFiles f) : m_files(std::move(f)), m_tokens(m_files.tokens), m_rows(m_files.words) {}
-
-std::vector<float> Listener::hear(Room &r, const std::vector<float> &sound) const {
-    const auto mel = hear::melOf(sound.data(), sound.size());
-    const auto m = r.load((r.card() < 0 ? m_files.cpu : m_files.card).audio);
-    std::vector<float> all;
-    for (int from = 0; from < mel.frames; from += kTurn) {
-        const int n = std::min(kTurn, mel.frames - from), wide = (n + hear::kChunk - 1) / hear::kChunk * hear::kChunk;
-        std::vector<float> padded(std::size_t(hear::kBands) * std::size_t(wide));
-        std::vector<std::int64_t> real(static_cast<std::size_t>(wide));
-        for (int b = 0; b < hear::kBands; ++b) std::copy_n(mel.data.data() + std::ptrdiff_t(b) * mel.frames + from, n, padded.data() + std::ptrdiff_t(b) * wide);
-        std::fill_n(real.begin(), n, 1);
-        const Tensor x({1, hear::kBands, wide}, padded), mask({1, wide}, real);
-        const auto got = floats(m->run({{"input_features", x}, {"input_features_mask", mask}}, {{"audio_embeds"}})[0].value);
-        all.insert(all.end(), got.begin(), got.end());
-    }
-    return all;
-}
-
-std::string Listener::text(Room &r, const std::vector<float> &heard, const std::string &hint, const std::function<void(double)> &progress) const {
-    const auto &files = r.card() < 0 ? m_files.cpu : m_files.card;
-    makeRoom(r, files.audio);
-    const auto pad = m_tokens.special("<|audio_pad|>"), begin = m_tokens.special("<|im_start|>"), end = m_tokens.special("<|im_end|>"), over = m_tokens.special("<|endoftext|>");
-    std::vector<std::int64_t> ids{begin};
-    add(ids, m_tokens.encode("system\n" + hint));
-    ids.push_back(end);
-    add(ids, m_tokens.encode("\n"));
-    ids.push_back(begin);
-    add(ids, m_tokens.encode("user\n"));
-    ids.push_back(m_tokens.special("<|audio_start|>"));
-    ids.insert(ids.end(), heard.size() / std::size_t(m_rows.width()), pad);
-    ids.push_back(m_tokens.special("<|audio_end|>"));
-    ids.push_back(end);
-    add(ids, m_tokens.encode("\n"));
-    ids.push_back(begin);
-    add(ids, m_tokens.encode("assistant\nlanguage English"));
-    ids.push_back(m_tokens.special("<asr_text>"));
-    const auto rows = rowsFor(m_rows, ids, pad, heard);
-
-    Reading reading(r.load(files.text), ids.size() + kLongest);
-    // Последняя метка идёт отдельно: оценки всех слов нужны только после неё.
-    // Память на месте — весь запрос сразу: второй кусок DirectML считает неверно, и вместо текста выходит одна точка
-    const std::size_t block = reading.inPlace() ? ids.size() : kBlock;
-    for (std::size_t i = 0; i + 1 < ids.size();) {
-        const std::size_t n = std::min(block, ids.size() - 1 - i);
-        reading.read(part(rows, m_rows.width(), i, n), m_rows.width(), {}, {});
-        i += n;
-        if (progress) progress(.2 * double(i) / double(ids.size()));
-    }
-    std::vector<float> row = part(rows, m_rows.width(), ids.size() - 1, 1);
-    std::vector<std::int64_t> said;
-    const double expected = std::max(8., double(heard.size()) / m_rows.width() / hear::kChunkTokens * 4);       // меток в секунду живой речи — около четырёх
-    while (said.size() < kLongest) {
-        const auto scores = floats(reading.read(row, m_rows.width(), {}, {"logits"})[0].value);
-        const auto id = std::int64_t(std::max_element(scores.begin(), scores.end()) - scores.begin());
-        if (id == end || id == over) break;
-        said.push_back(id);
-        m_rows.copy(id, row.data());
-        if (progress) progress(.2 + .8 * std::min(.99, double(said.size()) / expected));
-    }
-    std::string text = unloop(m_tokens.decode(said));
+std::string Listener::text(Room &r, const std::vector<float> &sound, const std::string &hint, const std::function<void(double)> &progress) const {
+    if (sound.empty()) return {};
+    if (!r.has(m_text) && !roomy(r)) r.clear();
+    std::string names = hint;                      // в подсказке не бывает служебных меток
+    std::replace(names.begin(), names.end(), '<', ' ');
+    const double expected = std::max(8., double(sound.size()) / hear::kRate * 4);       // меток в секунду живой речи — около четырёх
+    const auto said = r.talk(m_text, m_sound, kTalk)->answer("<|im_start|>system\n" + names + "<|im_end|>\n<|im_start|>user\n" + Talk::kSound + "<|im_end|>\n<|im_start|>assistant\nlanguage English<asr_text>", sound, kLongest, [&](double read, int written) {
+        if (progress) progress(.5 * read + .5 * std::min(.99, written / expected));
+    });
+    const std::string text = unloop(said);
     const auto from = text.find_first_not_of(" \n\t"), to = text.find_last_not_of(" \n\t");
     if (progress) progress(1);
     return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
@@ -199,7 +136,9 @@ Timer::Timer(SpokenFiles f) : m_files(std::move(f)), m_tokens(m_files.tokens), m
 
 std::vector<float> Timer::hear(Room &r, const std::vector<float> &sound) const {
     const auto mel = hear::melOf(sound.data(), sound.size());
-    const auto m = r.load((r.card() < 0 ? m_files.cpu : m_files.card).audio);
+    const auto &file = (r.card() < 0 ? m_files.cpu : m_files.card).audio;
+    if (!r.has(file) && !roomy(r)) r.clear();
+    const auto m = r.load(file);
     std::vector<float> all;
     for (int from = 0; from < mel.frames; from += kTurn) {
         const int n = std::min(kTurn, mel.frames - from), windows = (n + kWindow * hear::kChunk - 1) / (kWindow * hear::kChunk), chunks = windows * kWindow, tokens = hear::tokensOf(n);
@@ -223,7 +162,7 @@ std::vector<hear::Times> Timer::times(Room &r, const std::vector<float> &heard, 
         if (const auto w = hear::bare(words[i]); !w.empty()) { which.push_back(i); pieces.push_back(m_tokens.encode(w)); }
     if (which.empty() || sound.empty()) return std::vector<hear::Times>(words.size());
 
-    makeRoom(r, files.audio);
+    if (!roomy(r)) r.unload(files.audio);
     const std::size_t tokens = heard.size() / std::size_t(m_rows.width());
     const auto pad = m_tokens.special("<|audio_pad|>"), mark = m_tokens.special("<timestamp>");
     std::vector<std::int64_t> ids{m_tokens.special("<|audio_start|>")};
@@ -239,7 +178,7 @@ std::vector<hear::Times> Timer::times(Room &r, const std::vector<float> &heard, 
     std::vector<int> ms;
     std::vector<float> state;                      // что нейросеть думает о каждой отметке
     {
-        Reading reading(r.load(files.text), ids.size());
+        Reading reading(r.load(files.text));
         std::size_t next = 0;
         for (std::size_t i = 0; i < ids.size();) {
             const std::size_t n = std::min<std::size_t>(kBlock, ids.size() - i);

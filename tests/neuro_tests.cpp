@@ -3,6 +3,7 @@
 #include "bench.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -32,7 +33,8 @@ static bool pour(HANDLE h, void *data, std::size_t size, bool write) {
 // Имя модели говорит, что с ней случится на видеокарте; на процессоре всё хорошо
 static int fake(HANDLE in, HANDLE out, HANDLE stop) {
     bool gpu = false;
-    std::string name;
+    std::string name, said;
+    std::uint32_t left = 0;
     for (;;) {
         struct { Order order; std::uint32_t none; std::uint64_t size; } head;
         if (!pour(in, &head, sizeof head, false)) return 0;
@@ -55,6 +57,28 @@ static int fake(HANDLE in, HANDLE out, HANDLE stop) {
             else if (gpu && name == "lost") fail(Answer::Lost, "887A0005");
             else if (name == "bad") fail(Answer::Failed, "не модель");
             else { w.num(std::uint32_t(1)); w.num(std::uint32_t(0)); w.num(std::uint32_t(0)); }
+        } else if (head.order == Order::Talk) {
+            r.text(); r.text();
+            gpu = r.num<std::int32_t>() == 1;
+            left = 3;
+            w.num(std::uint32_t(7));
+        } else if (head.order == Order::Ask) {
+            r.num<std::uint32_t>();
+            said = r.text();
+            const auto n = r.num<std::uint32_t>();
+            float sum = 0, v;
+            for (std::uint32_t i = 0; i < n; ++i) { std::memcpy(&v, r.raw(4), 4); sum += v; }
+            said += "=" + std::to_string(int(sum)) + "/" + std::to_string(r.num<std::uint32_t>());
+            left = 3;
+            w.num(left);
+        } else if (head.order == Order::Read) {
+            if (gpu && said.starts_with("потеря")) fail(Answer::Lost, "ErrorDeviceLost");
+            else w.num(--left);
+        } else if (head.order == Order::Write) {
+            const std::string now = said.substr(0, 4);
+            said.erase(0, 4);
+            w.num(std::uint8_t(!said.empty()));
+            w.text(now);
         } else if (head.order == Order::Run) {
             if (name == "hang") Sleep(INFINITE);
             if (name == "slow") for (int i = 0; i < 1000 && a == Answer::Ok; ++i) if (WaitForSingleObject(stop, 10) == WAIT_OBJECT_0) fail(Answer::Stopped, "");
@@ -80,6 +104,21 @@ static void troubles() {
         CHECK(times == 2 && on == std::vector{1, -1} && !d.gpu && d.fellBack && !d.why.empty());
         const auto e = b.work({}, [&](Room &r) { r.load("good")->run({}, {}); });
         CHECK(e.gpu && !e.fellBack);               // следующая работа снова пробует видеокарту
+    }
+    // Разговор: вопрос по кускам, ответ порциями, ход только вперёд; видеокарта потерялась — всё сначала на процессоре
+    for (const bool lost : {false, true}) {
+        std::string s;
+        std::vector<std::pair<double, int>> steps;
+        const auto d = b.work({}, [&](Room &r) {
+            steps.clear();
+            const auto t = r.talk("text", "sound", 100);
+            CHECK(r.has("text") && !r.has("другая") && r.talk("text", "sound", 100) == t);
+            s = t->answer(lost ? "потеря" : "вопрос", {1, 2, 4}, 9, [&](double p, int n) { steps.emplace_back(p, n); });
+            r.clear();
+            CHECK(!r.has("text"));
+        });
+        CHECK(s == (lost ? "потеря=7/9" : "вопрос=7/9") && d.gpu != lost && d.fellBack == lost);
+        CHECK(steps.size() == 6 && steps[2] == std::pair(1., 0) && steps.back() == std::pair(1., 24) && std::is_sorted(steps.begin(), steps.end()));
     }
     // Плохой файл — не вина видеокарты, но и процессор его не прочтёт
     bool caught = false;
@@ -186,10 +225,6 @@ static void real(bool gpu) {
         k.clear();
         k = x->run({{"A", ta}, {"B", tb}}, {{"Y", true}});
         for (int i = 0; i < 300; ++i) k = x->run({{"A", k[0].kept}, {"B", tb}}, {{"Y", true}});
-        // Ответ дописывается в готовую таблицу
-        const auto same = x->make(Type::Float, {n, n});
-        const auto put = x->run({{"A", ta}, {"B", tb}}, {{"Y", true, same}});
-        CHECK(put[0].kept == same && apart(x->run({{"A", same}, {"B", tb}}, {{"Y"}})[0].value, want2) < 1e-5);
     });
     CHECK(done.gpu == gpu && !done.fellBack);
     if (gpu) std::printf("Видеокарта: %s\n", bestCard(b.cards())->name.c_str());
@@ -197,6 +232,11 @@ static void real(bool gpu) {
     bool caught = false;
     std::ofstream(dir / "мусор.onnx", std::ios::binary) << "это не модель";
     try { b.work({}, [&](Room &r) { r.load(dir / "мусор.onnx"); }); } catch (const Trouble &t) { caught = t.kind == Trouble::Failed && *t.what(); }
+    CHECK(caught);
+    // Библиотеки llama.cpp на месте и отвечают: жалуются на файл, а не на себя
+    caught = false;
+    std::ofstream(dir / "мусор.gguf", std::ios::binary) << "это не модель";
+    try { b.work({}, [&](Room &r) { r.talk(dir / "мусор.gguf", {}, 256); }); } catch (const Trouble &t) { caught = t.kind == Trouble::Failed && std::string(t.what()).starts_with("модель не загрузилась: "); if (!caught) std::printf("%s\n", t.what()); }
     CHECK(caught);
     caught = false;
     const Tensor small({1, 1}, std::vector<float>{1});

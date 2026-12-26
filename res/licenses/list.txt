@@ -18,3 +18,5 @@ getopt | свободная | crashpad.chromium.org | getopt.txt
 Hunspell 1.7.6 | MPL 1.1 | hunspell.github.io | Hunspell.txt
 Русский словарь А. Лебедева | BSD | github.com/LibreOffice/dictionaries | Dictionary-ru.txt
 Английский словарь (SCOWL) | свободная | wordlist.aspell.net | Dictionary-en.txt
+llama.cpp b13718 | MIT | github.com/ggml-org/llama.cpp | llama.cpp.txt
+LLVM OpenMP | Apache 2.0 с исключениями LLVM | openmp.llvm.org | LLVM-OpenMP.txt

@@ -19,6 +19,7 @@ New-Item -ItemType Directory $stage, "$stage\licenses" | Out-Null
 Copy-Item "$Build\LasSubbik2.exe", "$Build\LasSubbik2Start.exe", "$Build\LasSubbik2Guard.exe", "$Build\LasSubbik2Plug.exe", "$Build\LasSubbik2Neuro.exe", "$Build\onnxruntime.dll", "$Build\DirectML.dll", "$Build\silero_vad.onnx", "$Build\crashpad_wer.dll" $stage
 foreach ($n in 'avformat-63', 'avcodec-63', 'avutil-61', 'swresample-7') { Copy-Item "$Build\$n.dll" $stage }
 Copy-Item "$Build\dictionaries" "$stage\dictionaries" -Recurse
+Copy-Item "$Build\llama" "$stage\llama" -Recurse
 Copy-Item "$PSScriptRoot\res\licenses\*.txt" "$stage\licenses" -Exclude list.txt
 & "$qt\bin\windeployqt.exe" --release --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types generic,networkinformation,tls "$stage\LasSubbik2.exe" | Out-Null
 if ($LASTEXITCODE) { throw 'windeployqt не справился' }
