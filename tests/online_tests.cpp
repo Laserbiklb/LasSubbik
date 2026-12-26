@@ -72,6 +72,8 @@ struct Net {
     int asks = 0, good = 1000;                     // good — после скольких ответов пропадает связь
     bool assembly = false;
     std::size_t sent = 0;
+    bool marks = false;
+    int marked = 0;
     std::function<void()> on;
     Online way() {
         Online o;
@@ -83,7 +85,8 @@ struct Net {
             if (++asks > good) return {};
             if (!assembly) return {200, kGroq};
             if (a.url.ends_with("/upload")) { sent = a.body.size(); CHECK(a.body.starts_with("fLaC")); return {200, R"({"upload_url":"https://x/1"})"}; }
-            if (a.post) return {200, R"({"id":"1"})"};
+            if (a.post) { marked += a.body.find("speaker_labels") != std::string::npos; return {200, R"({"id":"1"})"}; }
+            if (marks) return {200, R"({"status":"completed","words":[{"text":"Hello,","start":500,"end":1000,"speaker":"A"},{"text":"world.","start":1000,"end":1500,"speaker":"B"}]})"};
             return {200, R"({"status":"completed","words":[{"text":"Hello,","start":500,"end":1000},{"text":"world.","start":1000,"end":999000}]})"};
         };
         return o;
@@ -141,6 +144,27 @@ static void assembly(const core::Media &m) {
     CHECK(h.trouble.empty() && n.asks == 6 && h.words[1].size() == 2 && about(h.words[1][0].from, 50.5) && about(h.words[1][1].to, 60));      // слово не выходит за клип
     CHECK(n.sent > 1000 && n.sent < 10 * 32000);
     CHECK(std::any_of(seen.begin(), seen.end(), [&](const OnlineHearing &x) { return x.doing == D::Sending && x.now == 2 && x.of == 2 && x.flac && x.bytes == n.sent; }));
+}
+
+static void speakers(const core::Media &m) {
+    const Keep keep{[] { return dir / "голоса"; }, [] {}};
+    Net n;
+    n.assembly = n.marks = true;
+    Online way = n.way();
+    way.speakers = true;
+    const auto one = clip(m, 0, 0, 5), other = clip(m, 50, 5, 5);
+    for (int i = 0; i < 2; ++i) {                  // и сохранённое — с метками
+        const auto h = dictateOnline(way, {one}, keep, {});
+        CHECK(h.words[0].size() == 2 && h.words[0][0].who == 0 && h.words[0][1].who == 1 && n.marked == 1 && n.asks == 3);
+    }
+    dictateOnline(way, {other, clip(m, 80, 10, 5)}, {}, {});
+    CHECK(n.marked == 1);                          // клипов два: метки не связаны, не заказываются
+    n.marks = way.speakers = false;
+    CHECK(dictateOnline(way, {other}, keep, {}).words[0][0].who == -1 && n.marked == 1);
+    // Текст уже есть, но без меток: звук повторно не уходит
+    way.speakers = true;
+    const int asks = n.asks;
+    CHECK(dictateOnline(way, {other}, keep, {}).words[0][0].who == -1 && n.asks == asks);
 }
 
 static void refining(const core::Media &m) {
@@ -211,6 +235,7 @@ int main() {
     groq(m);
     lost(m);
     assembly(m);
+    speakers(m);
     refining(m);
     flac();
     std::error_code ec;

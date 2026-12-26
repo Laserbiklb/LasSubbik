@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <sstream>
 
 namespace neuro::shelf {
@@ -16,6 +17,7 @@ struct Piece {                                     // отрывок; место
     std::int64_t from = 0, to = 0;
     std::string text;
     std::vector<hear::Times> times;
+    std::vector<std::string> who;                  // метки говорящих от сервиса, по слову; пусто — не заказывались
     bool said = false, timed = false;
 };
 inline std::vector<std::string> split(const std::string &s) { std::istringstream in(s); return {std::istream_iterator<std::string>(in), {}}; }
@@ -34,6 +36,8 @@ public:
             p.text = j["text"].toString();
             p.said = true;
             for (const core::Json &t : j["times"].array()) if (t.array().size() == 2) p.times.push_back({t.array()[0].toDouble(), t.array()[1].toDouble()});
+            for (const core::Json &t : j["who"].array()) p.who.push_back(t.toString());
+            if (p.who.size() != p.times.size()) p.who.clear();
             p.timed = j["timed"].toBool() && p.times.size() == split(p.text).size();
             if (p.from >= 0 && p.to > p.from) m_all.push_back(std::move(p));
         }
@@ -48,7 +52,9 @@ public:
         for (const Piece &x : m_all) {
             core::Json::Array times;
             for (const hear::Times &t : x.times) times.push_back(core::Json::Array{t.from, t.to});
-            list.push_back(core::Json::Object{{"from", x.from}, {"to", x.to}, {"text", x.text}, {"timed", x.timed}, {"times", std::move(times)}});
+            core::Json::Object one{{"from", x.from}, {"to", x.to}, {"text", x.text}, {"timed", x.timed}, {"times", std::move(times)}};
+            if (!x.who.empty()) one.push_back({"who", core::Json::Array(x.who.begin(), x.who.end())});
+            list.push_back(std::move(one));
         }
         if (m_keep.ready) m_keep.ready();
         std::error_code ec;
@@ -74,6 +80,7 @@ inline std::string fileKey(const core::Media &m, const std::string &model) { ret
 
 // Слова законченных отрывков — на таймлайн
 inline void place(Heard &r, const std::vector<Work> &all) {
+    std::map<std::pair<const Piece *, std::string>, int> voices;           // метки разных заданий между собой не связаны
     for (std::size_t i = 0; i < all.size(); ++i) {
         const Work &w = all[i];
         const core::HeardClip &c = *w.clip;
@@ -86,6 +93,7 @@ inline void place(Heard &r, const std::vector<Work> &all) {
             for (std::size_t k = 0; k < words.size(); ++k) {
                 const double a = p.times[k].from, b = std::max(p.times[k].to, a + kLeastWord);
                 r.words[i].push_back({c.outside(p.from * kUnit + std::llround(a * double(kMs))), c.outside(p.from * kUnit + std::llround(b * double(kMs))), words[k]});
+                if (k < p.who.size() && !p.who[k].empty()) r.words[i].back().who = voices.emplace(std::pair(&p, p.who[k]), int(voices.size())).first->second;
             }
         }
         r.done += whole ? c.to - c.from : std::min(part, c.to - c.from);

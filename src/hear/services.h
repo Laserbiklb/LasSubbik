@@ -28,7 +28,7 @@ struct ServiceTrouble : std::runtime_error {
 };
 struct ServiceStopped {};
 
-struct ServiceWord { double from = 0, to = 0; std::string text; };     // мс от начала отправленного звука; в слове нет пробелов
+struct ServiceWord { double from = 0, to = 0; std::string text, who = {}; };     // мс от начала отправленного звука; who — метка говорящего; в слове нет пробелов
 
 struct Call {
     Wire wire;
@@ -45,7 +45,7 @@ std::vector<ServiceWord> askGroq(const Call &c, const std::string &wav);
 std::vector<ServiceWord> groqWords(const std::string &json);           // выдумки на тишине отброшены, знаки — из текста отрывков
 
 struct AssemblyStep { enum Doing { Sending, Queued, Working } doing = Sending; int seconds = 0; double part = 0; };       // part — доля ожидания
-std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, double seconds, const std::function<void(const AssemblyStep &)> &progress = {});
+std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, double seconds, const std::function<void(const AssemblyStep &)> &progress = {}, bool speakers = false);        // speakers — отметить, кто говорит
 
 // Перевод через DeepL, с английского на русский. Ключ на «:fx» — бесплатный тариф. Тексты — с разметкой HTML, ответ — в том же порядке;
 // around — предыдущие реплики: DeepL их учитывает, но не переводит и не считает

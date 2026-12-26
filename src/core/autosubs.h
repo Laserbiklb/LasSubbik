@@ -3,6 +3,8 @@
 #include "compound.h"
 #include "tracktools.h"
 
+#include <map>
+
 namespace core {
 
 struct HeardClip {                                 // клип, речь которого распознаётся
@@ -22,16 +24,17 @@ ToHear toHear(const Project &view, const std::optional<Range> &range = {});
 // Тот же ли это звук на том же месте: пока распознавали, клип могли сдвинуть, подрезать, удалить
 bool unchanged(const Project &view, const HeardClip &was);
 
-struct HeardWord { std::int64_t from = 0, to = 0; std::string text; };     // время таймлайна
-struct HeardCue { std::int64_t from = 0, to = 0; std::string text; bool operator==(const HeardCue &) const = default; };
-// Реплики одного клипа. Новая — после паузы 0,7 с, конца предложения, 84 знаков или 6 секунд
+struct HeardWord { std::int64_t from = 0, to = 0; std::string text; int who = -1; };     // время таймлайна; who — чей голос, −1 — неизвестно
+struct HeardCue { std::int64_t from = 0, to = 0; std::string text; int who = -1; bool operator==(const HeardCue &) const = default; };
+// Реплики одного клипа. Новая — после паузы 0,7 с, конца предложения, 84 знаков или 6 секунд и перед словом другого человека
 std::vector<HeardCue> cuesFrom(const std::vector<HeardWord> &words, std::int64_t from, std::int64_t to);
 // Реплики всех клипов вместе: по времени и без нахлёста
 std::vector<HeardCue> joined(std::vector<HeardCue> all);
 
 struct PlacedCues { Project project; int cues = 0; Id track; };
 // На основную дорожку, если она пуста, видна и не заперта; иначе — на новую. title — «Автосубтитры».
-// into — куда легло начало этого же распознавания: остаток встаёт рядом, если место свободно
-PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names = {}, const Id &into = {});
+// into — куда легло начало этого же распознавания: остаток встаёт рядом, если место свободно.
+// people — кто из персонажей говорит каким голосом
+PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names = {}, const Id &into = {}, const std::map<int, Id> &people = {});
 
 }  // namespace core

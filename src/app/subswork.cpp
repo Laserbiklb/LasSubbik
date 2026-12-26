@@ -338,7 +338,10 @@ QList<MenuItem> MainWindow::subsMenu() {
     item("subs.burned", "subs.burned.how");
     item("subs.frame", "subs.frame.how");
     head("subs.who");
-    item("subs.who.now");
+    // Сервис отмечает говорящих сам; остальным способам нужна нейросеть, её пока нет
+    const bool marks = asrWhere() == QLatin1String("assemblyai");
+    item("subs.who.now", nullptr, marks ? std::function<void()>([this] { m_settings.set(QStringLiteral("asrWho"), !optionOn(m_settings, "asrWho")); }) : nullptr);
+    l.last().checked = marks && optionOn(m_settings, "asrWho");
     item("subs.who.later");
     head("subs.file");
     item("subs.file.load", nullptr, [this] { m_commands.trigger(QStringLiteral("subs.load")); });

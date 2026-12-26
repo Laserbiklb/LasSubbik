@@ -991,6 +991,7 @@
 <message id="subs.frame.how"><source></source><translation>один кадр</translation></message>
 <message id="subs.who"><source></source><translation>Кто говорит</translation></message>
 <message id="subs.who.now"><source></source><translation>Определять при распознавании</translation></message>
+<message id="subs.who.failed"><source></source><translation>Субтитры готовы, но определить говорящих не получилось.</translation></message>
 <message id="subs.who.later"><source></source><translation>Определить в готовых субтитрах</translation></message>
 <message id="subs.file"><source></source><translation>Файл субтитров</translation></message>
 <message id="subs.file.load"><source></source><translation>Загрузить…</translation></message>

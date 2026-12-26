@@ -12,6 +12,7 @@ struct Online {
     Bench *bench = nullptr;                        // уточнять время слов на этом компьютере; нет — время от сервиса
     const Ears *ears = nullptr;
     double secondMs = 1000;
+    bool speakers = false;                         // отметить, кто говорит; только AssemblyAI и только когда клип один
 };
 struct OnlineHearing {
     enum Doing { Reading, Packing, Sending, Limit, Queued, Working, LoadTimes, Refining } doing = Reading;

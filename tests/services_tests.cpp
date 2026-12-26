@@ -89,6 +89,14 @@ static void groq() {
     }
 }
 
+static void speakers() {
+    Server s{{{200, R"({"upload_url":"https://x/1"})"}, {200, R"({"id":"1"})"}, {200, R"({"status":"completed","words":[{"text":"Hi there","start":0,"end":500,"speaker":"A"},{"text":"yes","start":600,"end":900,"speaker":"B"},{"text":"no","start":900,"end":999,"speaker":null}]})"}}};
+    const auto w = askAssembly(s.call(), "x", 10, {}, true);
+    core::Json j;
+    CHECK(core::Json::parse(s.asks[1].body, j) && j["speaker_labels"].toBool());
+    CHECK(w.size() == 4 && w[0].who == "A" && w[1].who == "A" && w[2].who == "B" && w[3].who.empty());
+}
+
 static void assembly() {
     const Answer up{200, R"({"upload_url":"https://cdn.assemblyai.com/upload/1"})"}, job{200, R"({"id":"ab-12_c","status":"queued"})"};
     const Answer queued{200, R"({"status":"queued"})"}, working{200, R"({"status":"processing"})"};
@@ -168,6 +176,7 @@ int main() {
     deepl();
     groq();
     assembly();
+    speakers();
     cutting();
     std::printf("Сервисы распознавания: проверок %d, не прошло %d\n", total, failed);
     return failed != 0;

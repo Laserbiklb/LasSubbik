@@ -72,14 +72,17 @@ OnlineHeard dictateOnline(const Online &way, const std::vector<core::HeardClip> 
                     words = hear::askAssembly(call, body, size, [&](const hear::AssemblyStep &s) {
                         const D::Doing d = s.doing == hear::AssemblyStep::Sending ? D::Sending : s.doing == hear::AssemblyStep::Queued ? D::Queued : D::Working;
                         tell({d, now, of, s.seconds, body.size(), flac, d == D::Sending ? lo + (hi - lo) * .1 : lo + (hi - lo) * (.2 + .75 * s.part)});
-                    });
+                    }, way.speakers && clips.size() == 1);
                 }
                 p.text.clear();
                 p.times.clear();
+                p.who.clear();
+                const bool marked = std::any_of(words.begin(), words.end(), [](const hear::ServiceWord &x) { return !x.who.empty(); });
                 const double end = size * 1000;    // сервис иногда уводит последнее слово за конец звука
                 for (const hear::ServiceWord &x : words) {
                     p.text += (p.text.empty() ? "" : " ") + x.text;
                     p.times.push_back({std::min(x.from, end), std::min(x.to, end)});
+                    if (marked) p.who.push_back(x.who);
                 }
                 p.said = p.timed = true;
                 r.asked = true;

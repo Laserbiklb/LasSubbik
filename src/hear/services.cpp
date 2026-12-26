@@ -203,14 +203,15 @@ std::vector<ServiceWord> askGroq(const Call &c, const std::string &wav) {
     throw ServiceTrouble(ServiceTrouble::Silent);
 }
 
-std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, double seconds, const std::function<void(const AssemblyStep &)> &progress) {
+std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, double seconds, const std::function<void(const AssemblyStep &)> &progress, bool speakers) {
     const auto tell = [&](const AssemblyStep &s) { if (progress) progress(s); };
     tell({AssemblyStep::Sending, 0, 0});
     const std::string base = kAssembly;
     const Json up = assembly(c, {base + "/upload", {}, "application/octet-stream", sound, true, 1800000}, 2);
     if (up["upload_url"].toString().empty()) throw ServiceTrouble(ServiceTrouble::BadSound);
-    const Json order = Json::Object{{"audio_url", up["upload_url"].toString()}, {"speech_models", Json::Array{"assemblyai-stt-3-7", "universal-2"}}, {"language_code", "en"}};
-    const Json job = assembly(c, {base + "/transcript", {}, "application/json", order.dump(), true, 120000}, 4);
+    Json::Object order{{"audio_url", up["upload_url"].toString()}, {"speech_models", Json::Array{"assemblyai-stt-3-7", "universal-2"}}, {"language_code", "en"}};
+    if (speakers) order.push_back({"speaker_labels", true});
+    const Json job = assembly(c, {base + "/transcript", {}, "application/json", Json(order).dump(), true, 120000}, 4);
     const std::string id = job["id"].toString();
     // Номер идёт в адрес: ничего, кроме букв, цифр и чёрточек, в нём быть не должно
     if (id.empty() || id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") != std::string::npos) throw ServiceTrouble(ServiceTrouble::NoJob, brief(job["error"].isString() ? job["error"].toString() : job.dump()));
@@ -220,7 +221,11 @@ std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, do
         const std::string &status = state["status"].toString();
         if (status == "completed") {
             std::vector<ServiceWord> all;
-            for (const Json &w : state["words"].array()) if (!w["start"].isNull() && !w["end"].isNull()) put(all, w["start"].toDouble(), w["end"].toDouble(), w["text"].toString());
+            for (const Json &w : state["words"].array()) if (!w["start"].isNull() && !w["end"].isNull()) {
+                const std::size_t was = all.size();
+                put(all, w["start"].toDouble(), w["end"].toDouble(), w["text"].toString());
+                for (std::size_t i = was; i < all.size(); ++i) all[i].who = w["speaker"].toString();
+            }
             return all;
         }
         if (status == "error") throw ServiceTrouble(ServiceTrouble::BadJob, brief(state["error"].toString()));

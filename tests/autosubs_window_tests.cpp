@@ -349,6 +349,18 @@ static void services(MainWindow &w, Settings &s) {
     CHECK(said.startsWith("Распознано на сервере AssemblyAI, время слов — на "));
     if (!said.startsWith("Распознано на сервере AssemblyAI, время")) std::printf("  %s\n", qPrintable(said));
     w.commands().trigger("undo");
+    // Галочка «Определять, кто говорит»: сервис отметил двоих — два персонажа, всё одним шагом
+    s.set("asrWords", false);
+    pick("Определять при распознавании");
+    CHECK(s.value("asrWho").toBool());
+    forget();
+    serve({{200, R"({"upload_url":"https://x/1"})"}, {200, R"({"id":"1"})"}, {200, R"({"status":"completed","words":[{"text":"One","start":1500,"end":1800,"speaker":"A"},{"text":"two","start":1900,"end":2200,"speaker":"B"}]})"}});
+    press();
+    CHECK(until([&] { return cues() == 2; }) && idle() && persons(now()).size() == 2);
+    now().each<Cue>([&](const Cue &c) { CHECK(speakerOf(now(), c) && speakerOf(now(), c)->name == (c.text == "One" ? "Персонаж 1" : "Персонаж 2")); });
+    w.commands().trigger("undo");
+    CHECK(persons(now()).empty());
+    s.set("asrWho", false);
     {
         Project p = now();
         clearRange(p);

@@ -7,6 +7,7 @@
 #include "options.h"
 #include "servicewire.h"
 #include "voiceover.h"
+#include "voices.h"
 #include <QApplication>
 #include <QTimer>
 
@@ -24,7 +25,7 @@ QString madeOn(bool gpu, bool cpu) { return tx(gpu && cpu ? "subs.on.both" : gpu
 struct MainWindow::Listening {
     core::Id project, at;                          // какой проект и что было открыто на таймлайне
     std::vector<core::HeardClip> clips;
-    bool ranged = false;
+    bool ranged = false, who = false;              // who — отметить, кто говорит
     QString where;                                 // «here», «groq», «assemblyai»
     core::Id into;                                 // продолжение: дорожка, куда легло начало
     neuro::OnlineHeard got;                        // на этом компьютере заполнена только общая часть
@@ -124,6 +125,7 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     l->project = l->folder.id = s.id();
     l->at = m_workspace->at();
     l->ranged = range.has_value();
+    l->who = where == kAssembly && optionOn(m_settings, "asrWho");           // нейросети для остальных способов пока нет
     l->folder.path = s.readOnly() ? core::fs::path() : s.dataFolder();
     l->folder.saved = !s.file().empty();
     l->hold = s.holdData();
@@ -137,6 +139,7 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     if (online(where)) way.key = m_settings.secret(where).toStdString();
     way.wire = wire;
     way.secondMs = serviceSecond;
+    way.speakers = l->who;
     t.work = [l, way, bench = m_bench, hear = ears(), exact = optionOn(m_settings, "asrWords")](TaskControl &c) mutable {
         l->began = core::nowMs();
         neuro::Keep keep;
@@ -204,7 +207,16 @@ void MainWindow::heard(const Listening &l, bool stopped) {
         if (gone || !core::unchanged(now, c)) { ++moved; continue; }
         for (core::HeardCue &x : core::cuesFrom(h.words[i], c.from, c.to)) cues.push_back(std::move(x));
     }
-    core::PlacedCues placed = core::placeHeard(now, core::joined(std::move(cues)), tx("subs.auto").toStdString(), {}, l.into);
+    cues = core::joined(std::move(cues));
+    // Персонажи: кого узнали по прежним репликам — тот же, остальные — новые
+    core::Project cast = now;
+    std::map<int, core::Id> people;
+    if (l.who) {
+        std::vector<int> order;
+        for (const core::HeardCue &x : cues) order.push_back(x.who);
+        people = core::castFor(cast, order, core::sameTimes(now, cues));
+    }
+    core::PlacedCues placed = core::placeHeard(cast, cues, tx("subs.auto").toStdString(), {}, l.into, people);
     const core::Id track = placed.track;
     const int n = placed.cues;
     if (n) {
@@ -231,6 +243,7 @@ void MainWindow::heard(const Listening &l, bool stopped) {
         else if (!online(l.where) && (h.gpu || h.cpu)) how = tx("subs.done").arg(madeOn(h.gpu, h.cpu), took);
         tell(K::Done, tx("subs.auto.done").arg(ending(n, "cue.one", "cue.few", "cue.many")), how, {}, false, false, l.began);
     }
+    if (l.who && n && people.empty() && !stopped && h.trouble.empty()) m_messages->show(K::Info, tx("subs.who.failed"));
     if (h.fellBack && !stopped) m_messages->show(K::Info, tx("subs.card.failed"));
     if (moved) m_messages->show(K::Info, tx(n ? "subs.auto.moved" : "subs.auto.moved.all"), {}, {again});
 }

@@ -5,7 +5,7 @@
 
 namespace core {
 namespace {
-constexpr std::int64_t kMs = kFlicks / 1000, kPause = 700 * kMs, kLongestCue = 6000 * kMs, kBrief = 700 * kMs, kTail = 150 * kMs, kLeast = 100 * kMs, kAfterLast = 2000 * kMs;
+constexpr std::int64_t kMs = kFlicks / 1000, kPause = 700 * kMs, kLongestCue = 6000 * kMs, kBrief = 700 * kMs, kTail = 150 * kMs, kLeast = 100 * kMs, kAfterLast = 2000 * kMs, kStray = 300 * kMs;
 constexpr std::size_t kLetters = 84, kDepth = 16;      // две строки по 42 знака
 
 void look(const Project &p, const Clip *outer, const std::vector<Id> &way, std::int64_t from, std::int64_t to, ToHear &r) {
@@ -51,17 +51,22 @@ bool unchanged(const Project &view, const HeardClip &was) {
     return false;
 }
 
-std::vector<HeardCue> cuesFrom(const std::vector<HeardWord> &words, std::int64_t from, std::int64_t to) {
+std::vector<HeardCue> cuesFrom(const std::vector<HeardWord> &heard, std::int64_t from, std::int64_t to) {
+    // Одно короткое чужое слово между словами одного человека — ошибка: реплику из-за него не режут
+    std::vector<HeardWord> words = heard;
+    for (std::size_t i = 1; i + 1 < words.size(); ++i) if (heard[i].who >= 0 && heard[i].who != heard[i - 1].who && heard[i - 1].who >= 0 && heard[i - 1].who == heard[i + 1].who && heard[i].to - heard[i].from < kStray) words[i].who = heard[i - 1].who;
+    const auto voice = [](const std::vector<HeardWord> &l) { for (const HeardWord &w : l) if (w.who >= 0) return w.who; return -1; };
     std::vector<HeardCue> r;
     std::vector<HeardWord> now;
     const auto close = [&] {
         if (now.empty()) return;
-        HeardCue c{now.front().from, now.back().to, now.front().text};
+        HeardCue c{now.front().from, now.back().to, now.front().text, voice(now)};
         for (std::size_t i = 1; i < now.size(); ++i) c.text += ' ' + now[i].text;
         r.push_back(std::move(c));
         now.clear();
     };
     for (const HeardWord &w : words) {
+        if (w.who >= 0 && voice(now) >= 0 && voice(now) != w.who) close();         // заговорил другой: хвост после запятой не переносится
         if (!now.empty()) {
             std::size_t letters = decode(w.text).size();
             for (const HeardWord &x : now) letters += decode(x.text).size() + 1;
@@ -99,7 +104,7 @@ std::vector<HeardCue> joined(std::vector<HeardCue> all) {
     return all;
 }
 
-PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names, const Id &into) {
+PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names, const Id &into, const std::map<int, Id> &people) {
     PlacedCues r{view};
     if (cues.empty()) return r;
     Project &p = r.project;
@@ -141,6 +146,7 @@ PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, co
         c.start = std::max(last, g.snap(h.from));
         c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(h.to));        // короче кадра не бывает
         c.text = h.text;
+        if (const auto who = people.find(h.who); who != people.end()) c.speaker = who->second;
         last = c.end;
         p.put(std::move(c));
         ++r.cues;
