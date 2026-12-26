@@ -69,4 +69,5 @@ def load(dtype=torch.float32):
     a.load_state_dict({k[12:]:v for k,v in w.items() if k.startswith('audio_tower.')}); 
     t.load_state_dict({k.replace('model.',''):v for k,v in w.items() if k.startswith(('model.','lm_head')) and 'embed_tokens' not in k})
     for m in(a,t): m.eval().to(dtype)
+    t.inv=1/1000000**(torch.arange(0,128,2).float()/128)  # частоты места всегда точные: округлённые сбивают время слов к концу отрывка
     return a,t,w['model.embed_tokens.weight']

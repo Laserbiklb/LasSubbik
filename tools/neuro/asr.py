@@ -5,7 +5,7 @@ from transformers.models.qwen3_asr.feature_extraction_qwen3_asr import Qwen3ASRF
 B=__import__('os').environ.get('LASSUBBIK_NEURO','D:/ByLaserbik/LasSubbik2-tools/neuro')+'/'
 w=wave.open(B+'rech/rech.wav'); x=np.frombuffer(w.readframes(w.getnframes()),np.int16).astype(np.float32)/32768
 part=float(sys.argv[1]) if len(sys.argv)>1 else 30
-w2=wave.open(B+'rech/rech2.wav'); x=np.concatenate([x,np.frombuffer(w2.readframes(w2.getnframes()),np.int16).astype(np.float32)/32768])[:int(part*16000)]
+w2=wave.open(B+'rech/rech2.wav'); two=x if 'povtor' in sys.argv else np.frombuffer(w2.readframes(w2.getnframes()),np.int16).astype(np.float32)/32768; x=np.concatenate([x,two])[:int(part*16000)]
 tok=Tokenizer.from_file(B+'asr/tokenizer.json')
 fe=Qwen3ASRFeatureExtractor()
 f=fe(x,sampling_rate=16000,padding='longest',truncation=False,return_tensors='np')
@@ -13,7 +13,7 @@ print({k:v.shape for k,v in f.items()}); mel=f['input_features'].astype(np.float
 o=ort.SessionOptions(); o.intra_op_num_threads=6
 t=time.time(); S=lambda n:ort.InferenceSession(B+'asr/onnx/'+n+'.onnx',o,providers=['CPUExecutionProvider'])
 C=lambda n:ort.InferenceSession(B+'asr/cpu/'+n+'.onnx',o,providers=['CPUExecutionProvider'])
-enc,emb,dec=C('audio_encoder'),S('embed_tokens_fp16'),C('decoder_model_merged'); print('загрузка',round(time.time()-t,1))
+enc,emb,dec=C('audio_encoder'),S('embed_tokens_fp16'),C('decoder'); print('загрузка',round(time.time()-t,1))
 t=time.time(); a=enc.run(None,{'input_features':mel,'input_features_mask':mask})[0]; print('звук',mel.shape,a.shape,round(time.time()-t,1),flush=True)
 ids=tok.encode('<|im_start|>system\n<|im_end|>\n<|im_start|>user\n<|audio_start|>'+'<|audio_pad|>'*len(a)+'<|audio_end|><|im_end|>\n<|im_start|>assistant\nlanguage English<asr_text>',add_special_tokens=False).ids
 E=lambda i:emb.run(None,{emb.get_inputs()[0].name:np.array([i],np.int64)})[0].astype(np.float32)

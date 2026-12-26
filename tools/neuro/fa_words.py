@@ -21,3 +21,6 @@ if len(sys.argv)>1:
     got=[l.split() for l in open(sys.argv[1],encoding='utf8') if l[:1].isdigit() and len(l.split())==3]; assert len(got)==len(I),(len(got),len(I))
     df=[abs(float(g[k])-i[k]) for g,i in zip(got,I) for k in(0,1)]; print('слов',len(I),'наибольшая разница, мс',round(max(df),2),'средняя',round(sum(df)/len(df),3))
 else: print([(a,round(b),round(c)) for a,(b,c) in zip(w,I)][:20])
+if len(sys.argv)>1:
+    for i,(g,q) in enumerate(zip(got,I)):
+        if max(abs(float(g[k])-q[k]) for k in(0,1))>1: print(i,w[i],'программа',g[:2],'образец',[round(v,1) for v in q],'грубо',fixed[2*i:2*i+2])

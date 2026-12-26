@@ -26,7 +26,7 @@ static std::vector<float> wav(const fs::path &p, double most) {
     return r;
 }
 static SpokenFiles listener(const fs::path &d) {
-    return {{d / "onnx/audio_encoder_yd-q8mf16.onnx", d / "onnx/decoder_model_merged_yd-q8mf16.onnx"}, {d / "cpu/audio_encoder.onnx", d / "cpu/decoder_model_merged.onnx"}, d / "onnx/embed_tokens_fp16.onnx", d / "tokenizer.json", {}};
+    return {{d / "onnx/audio_encoder_yd-q8mf16.onnx", d / "onnx/decoder.onnx"}, {d / "cpu/audio_encoder.onnx", d / "cpu/decoder.onnx"}, d / "onnx/embed_tokens_fp16.onnx", d / "tokenizer.json", {}};
 }
 static SpokenFiles timer(const fs::path &d) {
     return {{d / "onnx/audio.onnx", d / "onnx/text.onnx"}, {d / "cpu/audio.onnx", d / "cpu/text.onnx"}, d / "onnx/words.onnx", d / "tokenizer.json", d / "onnx/head.onnx"};
