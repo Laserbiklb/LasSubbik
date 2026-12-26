@@ -353,15 +353,13 @@ void ProCue::effects(QBoxLayout *v) {
     }
 }
 
-// Масок ещё нет
 void ProCue::stick(QBoxLayout *v) {
-    QBoxLayout *b = part(v, QStringLiteral("stick"), tx("pro.stick"), [](const core::Project &) { return yes(false); });
+    QBoxLayout *b = part(v, QStringLiteral("stick"), tx("pro.stick"), [this](const core::Project &p) { bool any = false; for (const core::Id &id : m_picked) any = any || p.get<core::Mask>(core::bindOf(p, id).mask); return yes(any); });
     if (!b) return;
-    auto *h = line(b, tx("pro.stick.to"));
-    auto *box = new ComboBox(tx("pro.stick.to"), {tx("look.bend.none")});
-    box->setEnabled(false);
-    box->setToolTip(tx("not.ready"));
-    h->addWidget(box, 1);
+    m_bind = new BindBox;
+    m_bind->onEdit = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { if (onBind) onBind(title, f, said); };
+    m_fill.push_back([this] { if (m_bind) m_bind->show(m_project, {m_picked.begin(), m_picked.end()}, place().time); });
+    b->addWidget(m_bind);
 }
 
 void ProCue::buildRight() {

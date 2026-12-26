@@ -125,6 +125,7 @@ void MainWindow::makeCues() {
     c->onDemo = m_look->onDemo;
     c->onDemoEnd = m_look->onDemoEnd;
     c->onHint = m_look->onHint;
+    c->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
     const auto one = [this] { return m_timeline->picked().size() == 1 ? *m_timeline->picked().begin() : core::Id(); };
     c->onShape = [this, one](bool mesh) {
         const Forming f = mesh ? Forming::Mesh : Forming::Corners;
@@ -221,7 +222,8 @@ std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
     const std::int64_t at = m_player->place();
     if (!t || !t->visible || t->locked || at < c->start || at >= c->start + c->length) return {};
     const double shape = shapeOf(c->media);
-    return shape > 0 ? std::optional(core::frameBox(*p.settings(), core::placementAt(*c, at), shape)) : std::nullopt;
+    const core::Ride ride = core::rideNow(p, c->bind, at);
+    return shape > 0 && !ride.flat() ? std::optional(core::carried(core::frameBox(*p.settings(), core::placementAt(*c, at), shape), ride)) : std::nullopt;
 }
 
 void MainWindow::showGrips(const core::Project &p) {
@@ -256,7 +258,8 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
         const auto t = p.get<core::Track>(i->clip->track);
         const double shape = shapeOf(i->clip->media);
         if (!t || shape <= 0 || (t->locked && m_tab != Tab::Decor)) continue;
-        if (!gripAt(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), px).what) continue;
+        const core::Ride ride = core::rideNow(p, i->clip->bind, at);
+        if (ride.flat() || !gripAt(core::carried(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), ride), px).what) continue;
         // В «Оформлении» берут только картинки: видео над ней её закрывает
         if (m_tab == Tab::Decor && t->type != int(core::TrackType::Image)) return {};
         if (!t->locked) return i->clip->id;

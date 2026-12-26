@@ -1,4 +1,5 @@
 #include "placing.h"
+#include "lead.h"
 #include "level.h"
 #include "frameindex.h"
 #include <algorithm>
@@ -111,6 +112,7 @@ PlaceDrag::PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, doubl
     : m_base(p), m_id(clip), m_hit(hit), m_shape(shape), m_x(x), m_y(y), m_time(time), m_record(record), m_now(p) {
     m_was = placementAt(*p.get<Clip>(clip), Grid(p).snap(time));
     m_box = frameBox(*p.settings(), m_was, shape);
+    m_ride = std::make_shared<const Ride>(rideNow(p, p.get<Clip>(clip)->bind, time));
 }
 
 const Project &PlaceDrag::to(const Where &w) {
@@ -119,14 +121,16 @@ const Project &PlaceDrag::to(const Where &w) {
     m_lineY.reset();
     const ProjectSettings &s = *m_base.settings();
     const double k = unit(s);
+    if (m_ride->flat()) return m_now;
+    const Spot was = m_ride->back({m_x, m_y}), now = m_ride->back({w.x, w.y});       // в собственных координатах картинки
     if (m_hit.what == GripHit::Corner) {
-        const double from = std::hypot(m_x - m_box.cx, m_y - m_box.cy), to = std::hypot(w.x - m_box.cx, w.y - m_box.cy);
+        const double from = std::hypot(was.x - m_box.cx, was.y - m_box.cy), to = std::hypot(now.x - m_box.cx, now.y - m_box.cy);
         double size = from > 1 ? m_was.size * to / from : m_was.size;
         // Цепляется за «Целиком» и «Заполнить»
         if (w.magnet) for (const double z : {1., fillSize(s, m_shape)}) if (std::abs(size / z - 1) < .015) size = z;
         changePlace(m_now, m_id, "size", {{std::clamp(size, .01, 10.)}, {}}, m_time, m_record);
     } else if (m_hit.what == GripHit::Turn) {
-        double turn = m_was.turn + (std::atan2(w.y - m_box.cy, w.x - m_box.cx) - std::atan2(m_y - m_box.cy, m_x - m_box.cx)) * 180 / kPi;
+        double turn = m_was.turn + (std::atan2(now.y - m_box.cy, now.x - m_box.cx) - std::atan2(was.y - m_box.cy, was.x - m_box.cx)) * 180 / kPi;
         turn = std::remainder(turn, 360);
         if (w.straight) turn = std::round(turn / 15) * 15;
         else if (w.magnet) if (const double q = std::round(turn / 45) * 45; std::abs(turn - q) < 2) turn = q;
@@ -135,7 +139,7 @@ const Project &PlaceDrag::to(const Where &w) {
     } else if (m_hit.what == GripHit::Body) {
         double dx = w.x - m_x, dy = w.y - m_y;
         if (w.straight) (std::abs(dx) >= std::abs(dy) ? dy : dx) = 0;
-        if (w.magnet) {
+        if (w.magnet && m_ride->still()) {
             // Середина — к середине, края картинки — к краям кадра; ближайшее
             const auto pull = [&](double middle, double low, double high, double side, double &d, std::optional<double> &line) {
                 double best = kCatch * k;
@@ -149,7 +153,8 @@ const Project &PlaceDrag::to(const Where &w) {
             if (!(w.straight && dy == 0)) pull(m_box.cy, *y0, *y1, s.height, dy, m_lineY);
         }
         const Limits l = clipLimits("place");
-        changePlace(m_now, m_id, "place", {{std::clamp(m_was.x + dx / k, l.min, l.max), std::clamp(m_was.y + dy / k, l.min, l.max)}, {}}, m_time, m_record);
+        const Spot by = m_ride->shift(was, {dx, dy});
+        changePlace(m_now, m_id, "place", {{std::clamp(m_was.x + by.x / k, l.min, l.max), std::clamp(m_was.y + by.y / k, l.min, l.max)}, {}}, m_time, m_record);
     }
     return m_now;
 }

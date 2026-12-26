@@ -1,4 +1,5 @@
 // Окно программы и файлы субтитров: загрузить, вместе с видео и без, сохранить. Меню «Автосубтитры ▾».
+#include "bindmenu.h"
 #include "board.h"
 #include "cueplace.h"
 #include "colorpopup.h"
@@ -113,6 +114,7 @@ void MainWindow::makeSubs() {
     };
     m_cues->who = [this] { const MenuItem m = whoItem(); return m.sub ? m.sub() : QList<MenuItem>(); };
     m_timeline->whoSpeaks = [this] { return whoItem(); };
+    m_timeline->stick = [this] { return bindMenu(); };
     m_cues->onEditing = [this] { showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
@@ -232,6 +234,18 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
     item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);
     return l;
+}
+
+MenuItem MainWindow::bindMenu() {
+    const core::Picked &s = m_timeline->picked();
+    return bindItem(m_workspace->project(), {s.begin(), s.end()}, m_player->place(), [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); });
+}
+void MainWindow::editBind(const char *title, const std::function<void(core::Project &)> &f, const char *said) {
+    bool done = false;
+    if (!m_voice->refuse()) { core::Project p = m_workspace->project(); f(p); done = m_workspace->edit(std::move(p), tx(title)); }
+    if (done && said) m_hint->flash(tx(said), 5000);
+    if (!done) { showPro(); showDecor(); showClean(); }        // галочка в панели уже переключилась — вернуть как было
+    showGrips(m_workspace->project());
 }
 
 MenuItem MainWindow::whoItem() {

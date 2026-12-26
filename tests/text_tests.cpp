@@ -296,6 +296,24 @@ static void dragging() {
     const auto hit = [&](double x, double y) { return letters::captionHit(b, 1920, 1080, x, y, 9, 22); };
     CHECK(!letters::captionHit(b, 1920, 1080, 6, 1074, 0, 0).what && !letters::captionHit(b, 1920, 1080, 6, 6, 0, 0).what);      // без ручек: мимо — это мимо
     CHECK(hit(960, b.y[0] - 22).what == H::Turn && hit(b.x[2] + 8, b.y[2] + 8).corner == 2 && hit(b.x[1] + 3, b.cy).what == H::Side && hit(b.x[1] + 3, b.cy).corner == 1 && hit(960, b.cy).what == H::Body && hit(960, b.y[0] - 10).what == H::Body && hit(960, b.y[0] - 60).what == H::None && hit(b.x[1] + 12, b.cy).what == H::None);
+    // Едет за маской: рамка — там, где её видно, и на экране всё идёт за мышью
+    {
+        Project q = p;
+        const Id lead = addMask(q, {MaskForm::Rect, {.375, .375}, {.625, .625}, {}}, 0);
+        CHECK(lead && bindTo(q, {a}, lead, 0));
+        placeMask(q, lead, "place", {{.45, .4}, {}}, 0);
+        placeMask(q, lead, "size", {{.375, .375}, {}}, 0);
+        turnMask(q, lead, 20, 0);
+        const FrameBox w = box(q, a);
+        const Ride r = rideNow(q, q.get<Cue>(a)->bind, 0);
+        CHECK(near_(w.w, b.w * 1.5, .1) && near_(w.turn, 20) && near_(w.cx, r.plane(b.cx, b.cy).x) && near_(w.cy, r.plane(b.cx, b.cy).y));
+        { auto d = drag(q, {a}, H::Body, -1, false, w.cx, w.cy); const FrameBox z = box(d.to({w.cx + 50, w.cy - 30}), a); CHECK(near_(z.cx, w.cx + 50, .1) && near_(z.cy, w.cy - 30, .1) && !d.lineX()); }
+        { auto d = drag(q, {a}, H::Body, -1, false, w.cx, w.cy); const FrameBox z = box(d.to({w.cx + 50, w.cy - 30, true}), a); CHECK(near_(z.cx, w.cx + 50, .1) && near_(z.cy, w.cy, .1)); }
+        { auto d = drag(q, {a}, H::Corner, 2, false, w.x[2], w.y[2]); const FrameBox z = box(d.to({w.cx + (w.x[2] - w.cx) * 1.2, w.cy + (w.y[2] - w.cy) * 1.2}), a); CHECK(near_(z.w, w.w * 1.2, 2) && near_(z.turn, 20)); }
+        { auto d = drag(q, {a}, H::Turn, -1, false, w.cx + 100, w.cy); CHECK(near_(std::remainder(box(d.to({w.cx, w.cy + 100}), a).turn, 360), 110, .1)); }
+        { Project z = q; CHECK(letters::nudge(z, {a}, a, 0, 10, 0, f) && near_(box(z, a).cx, w.cx + 10, .1) && near_(box(z, a).cy, w.cy, .1)); }
+        { auto d = letters::CaptionDrag(p, {a}, a, {H::Body, -1}, false, w.cx, w.cy, 0, f, false, r); d.to({w.cx + 50, w.cy - 30}); auto shown = letters::shownAt(d.now(), letters::cuesAt(d.now(), 0), 0, *f); shown[0].ride = r; const FrameBox z = letters::captionBox(shown[0], 1920, 1080, *f); CHECK(near_(z.cx, w.cx + 50, .1) && near_(z.cy, w.cy - 30, .1)); }
+    }
     // Перенос меняет общий вид; магнит по середине; Shift — одна ось
     { auto d = drag(p, {a}, H::Body, -1, false, 900, 1000); const Project q = d.to({1000, 800}); CHECK(near_(box(q, a).cx, 1060) && near_(box(q, a).cy, b.cy - 200) && levelOf(q, *q.get<Cue>(a)) == Level::All && style(q, far).side == 100 && !d.lineX());
       d.to({905, 700}); CHECK(d.lineX() && near_(box(d.now(), a).cx, 960)); d.to({905, 700, false, false}); CHECK(!d.lineX() && near_(box(d.now(), a).cx, 965));

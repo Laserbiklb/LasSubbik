@@ -201,7 +201,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
         const MarkSlot slot = markSlot(mark, time, end);
         k(slot.corner);
         if (animated(mark.style)) { k(slot.at); k(slot.length); }
-        if (!mark.corners) ride(k, p, mark.bind, time);        // «Из угла в угол» от масок не зависит
+        if (markRides(p, mark, time)) ride(k, p, mark.bind, time);
     }
     return quickHash(k.s);
 }

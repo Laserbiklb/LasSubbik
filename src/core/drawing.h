@@ -48,6 +48,10 @@ bool timeDrawing(Project &p, const Id &id, std::int64_t start, std::int64_t leng
 void changeStrokes(Project &p, const Id &id, const std::function<void(Strokes &)> &f);
 // Кого взяла мышь: главный выделенный, другие выделенные, потом верхний. x, y — точки кадра
 struct InkHit { Id drawing; int corner = -1; };    // угол выделенного: 0 левый верхний, 1 правый верхний, 2 левый нижний, 3 правый нижний
+// Перенос и размер мышью: точки кадра, где это видно; у едущих за маской — в их собственных координатах. moveDrawings — все из picked, что видны и не заперты
+bool moveDrawings(Project &p, const Picked &picked, const Id &main, std::int64_t time, double x, double y, double dx, double dy);
+InkBox shownInk(const Project &p, const Drawing &d, std::int64_t time);        // рамка вокруг того, что видно на кадре
+bool growDrawings(Project &p, const Picked &picked, const Id &id, int corner, std::int64_t time, double x, double y, double toX, double toY);
 InkHit hitDrawing(const Project &p, const Picked &picked, const Id &main, std::int64_t time, double x, double y, double grab);
 Dot cornerOf(const InkBox &b, int corner);
 

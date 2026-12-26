@@ -1,6 +1,7 @@
 #pragma once
 // Вкладка «Оформление»: слева картинки, рисунки, водяной знак и обложка, справа настройки выбранного.
 // Листы TabDecor, TabDecorEmpty, TabDecorDraw, TabDecorMark, TabDecorCover.
+#include "bindmenu.h"
 #include "decor.h"
 #include "drawing.h"
 #include "looktab.h"
@@ -72,6 +73,8 @@ protected:
 private:
     QHBoxLayout *number(QBoxLayout *v, const char *name, double min, double max, double low, double high, const char *title, std::function<double(const core::CueStyle &)> read, std::function<void(core::CueStyle &, double)> write, const QString &unit = {}, bool curved = false);
     void change(const char *title, const std::function<void(core::WaterMark &)> &f, const QString &merge = {});
+    void follow(const core::Id &mask);                         // знак за маской
+    core::Project m_whole;                                     // настоящий проект: маски — в нём
     core::WaterMark m_mark;
     QPointer<TextField> m_text;
 };
@@ -91,6 +94,7 @@ public:
     std::function<void()> onPicture, onPencil, onAll;          // «Картинка», «Рисунок», «Все настройки»
     std::function<void(const core::Id &)> onReplace;
     std::function<void()> onCut;                               // «Убрать фон» или «Вернуть фон» у выделенных
+    BindEdit onBind;
     std::function<bool()> cutting;                             // фон как раз убирается
     std::function<void(bool)> onMarkTurn, onCoverTurn;
     std::function<void()> onFrame, onOwn, onChat;              // обложка: «Текущий кадр», «Своя картинка», «Нарисовать в ChatGPT»

@@ -460,6 +460,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     if (!other) appear(p, rows); else { m_fades.reset(); m_gone.reset(); m_undone = false; }
     m_rows = std::move(rows);
     m_project = p;
+    m_led = std::make_shared<const std::set<core::Id>>(core::led(p));
     m_id = id;
     // Клип сдвинули или подрезали — отрезок уже не о том месте
     if (m_segment.clip) if (const auto z = core::pieceOf(p, m_segment.clip); other || !z || m_segment.from < z->start || m_segment.to > z->end) m_segment = {};
@@ -527,6 +528,7 @@ void TimelinePanel::push() {
     s.hover = m_hover;
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
+    s.led = m_led;
     s.ways = wayNames();
     s.clock = m_running ? m_player->clock() : std::function<double()>();
     if (m_player) { s.rate = m_player->speed(); s.line = m_player->returns(); s.open = m_player->recording(); s.strips = m_player->strips(); }
@@ -1326,6 +1328,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
         if (look == core::Look::Image && cutBack) l << cutBack();
         if (look == core::Look::Subs && whoSpeaks) l << whoSpeaks();
+        if (stick && (look == core::Look::Subs || look == core::Look::Image || look == core::Look::Mask || look == core::Look::Drawing)) l << stick();
     }
     l << MenuItem::separator();
     item("menu.delete", [this] { m_marker = {}; eraseMarked(); }, "delete");

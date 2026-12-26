@@ -33,6 +33,7 @@ void turnGrip(const FrameBox &b, double w, double h, double far_, double &x, dou
 // reach — с какого расстояния ловится ручка
 GripHit gripHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_);
 
+struct Ride;                                               // едет за маской, lead.h
 class PlaceDrag {
 public:
     PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record = false);
@@ -52,7 +53,8 @@ private:
     const std::int64_t m_time;
     const bool m_record;
     Placement m_was;
-    FrameBox m_box;
+    FrameBox m_box;                                        // своя, до привязки
+    std::shared_ptr<const Ride> m_ride;
     Project m_now;
     std::optional<double> m_lineX, m_lineY;
 };

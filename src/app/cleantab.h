@@ -1,6 +1,7 @@
 #pragma once
 // Вкладка «Чистка кадра»: слева новая маска и список, справа настройки выбранных. Листы TabClean, TabCleanPro, StCleanEmpty, StCleanDraw, AllMask.
 #include "arrange.h"
+#include "bindmenu.h"
 #include "board.h"
 #include "mask.h"
 #include "popup.h"
@@ -73,6 +74,10 @@ public:
     std::function<void(const QString &)> onHint;
     std::function<void(const core::Id &, const QPoint &)> onMenu;
     std::function<bool()> record;
+    BindEdit onBind;
+    std::function<void(const core::Id &)> onRider;             // щёлкнули по тому, кто едет за маской
+    QList<MenuItem> attachMenu() const;                        // что на этом кадре можно прицепить
+    RiderList *riders() const { return m_riders; }
     // Кадр ролика w × h: ложь — сейчас нельзя, спросят потом. Зовёт done всегда, пустая — не вышло
     std::function<bool(const core::Project &, std::int64_t at, int w, int h, std::function<void(const QImage &)> done)> shoot;
 
@@ -113,6 +118,7 @@ private:
     Button *m_shapes[3];
     QWidget *m_empty, *m_box;
     Label *m_count;
+    QPointer<RiderList> m_riders;
     MaskList *m_list;
     std::map<core::Id, Small> m_small;
 };

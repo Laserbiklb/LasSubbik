@@ -152,6 +152,7 @@ public:
     enum class Comp { Open, Unpack, Rename };
     std::function<void(Comp what, const core::Id &clip)> onCompound;
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
+    std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
     std::function<MenuItem()> whoSpeaks;      // «Кто говорит ▸» для выделенных реплик
     CompTabs *tabs() const { return m_tabs; }
     void setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now);        // пусто — полоски нет
@@ -304,6 +305,7 @@ private:
     bool m_running = false, m_bright = false, m_fresh = true;   // fresh — вид ещё никто не выбирал
     core::Id m_hover;
     std::shared_ptr<const std::set<core::Id>> m_lost;
+    std::shared_ptr<const std::set<core::Id>> m_led;           // едут за маской
     Grab m_grab = Grab::None;
     QPointF m_pressed;
     double m_offset = 0;                       // от мыши до линии; у прокрутки дорожек — до верха полоски

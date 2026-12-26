@@ -68,6 +68,7 @@ struct TimelineScene {
         std::vector<Dot> dots;
     } curve;
     std::string lostText;          // «: нет файла»
+    std::shared_ptr<const std::set<core::Id>> led;     // едут за маской: перед именем — прицел
     core::WayNames ways;           // слова на масках
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них
     // Воспроизведение: секунда, которую слышно сейчас, и скорость. Пусто — стоит

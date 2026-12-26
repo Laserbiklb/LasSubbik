@@ -1,4 +1,4 @@
-#include "mask.h"
+#include "lead.h"
 #include <algorithm>
 #include <cmath>
 
@@ -657,7 +657,7 @@ Penned penMask(Project &p, const Id &id, std::int64_t time, const std::vector<Sp
     if (!was || !open(p, *was) || dots.empty()) return Penned::No;
     const Canvas c(p);
     MaskLook l = lookOf(*was);
-    const MaskBox b = maskBox(*was, l, time, c.w, c.h);
+    const MaskBox b = carried(maskBox(*was, l, time, c.w, c.h), rideNow(p, was->bind, time));
     const double r = c.dots(radius);
     MaskStroke s{cut, r / std::max(1e-6, b.w), r / std::max(1e-6, b.h), {}};
     for (const Spot &d : dots) { double u, v; if (inMask(b, l.mesh, d, u, v)) s.dots.push_back({u, v}); }
@@ -667,11 +667,11 @@ Penned penMask(Project &p, const Id &id, std::int64_t time, const std::vector<Sp
     const bool out = !cut && (x0 < -1e-4 || y0 < -1e-4 || x1 > 1.0001 || y1 > 1.0001);
     Mask m = *was;
     l.strokes.push_back(std::move(s));
-    const bool stays = out && l.mesh.bent();
+    const bool led = out && !ridersOf(p, id).empty(), stays = out && (led || l.mesh.bent());      // рамка выросла бы — и за ней уехали бы остальные
     if (out && !stays) widen(m, l, x0, y0, x1, y1, c.w, c.h);
     setLook(m, l);
     p.put(std::move(m));
-    return stays ? Penned::Clipped : Penned::Yes;
+    return !stays ? Penned::Yes : l.mesh.bent() ? Penned::Clipped : Penned::Led;
 }
 
 // ---------------------------------------------------------------- мышь
@@ -731,8 +731,9 @@ int hitPin(const MaskBox &b, const Mesh &m, double x, double y, double reach) {
 
 MaskDrag::MaskDrag(const Project &p, const Picked &picked, const Id &mask, const MaskHit &hit, double x, double y, std::int64_t time, bool record)
     : m_base(p), m_hit(hit), m_x(x), m_y(y), m_time(time), m_record(record), m_w(p.settings()->width), m_h(p.settings()->height), m_now(p) {
-    const auto add = [&](const Id &id) { if (const auto m = p.get<Mask>(id); m && open(p, *m)) { const MaskLook l = lookOf(*m); m_all.push_back({id, maskBox(*m, l, time, m_w, m_h)}); } };
+    const auto add = [&](const Id &id) { if (const auto m = p.get<Mask>(id); m && open(p, *m)) if (const Ride d = rideNow(p, m->bind, time); !d.flat()) m_all.push_back({id, maskBox(*m, lookOf(*m), time, m_w, m_h), std::make_shared<const Ride>(d)}); };
     add(mask);
+    if (m_all.empty()) return;
     // Сторона, угол перспективы и угол маски с отдельными углами — только у взятой
     const bool alone = hit.what == MaskHit::Side || hit.what == MaskHit::Lean || hit.what == MaskHit::Pin;
     if (!alone) for (const Id &id : picked) if (!(id == mask)) add(id);
@@ -744,12 +745,16 @@ const Project &MaskDrag::to(const Where &w) {
     m_lineY.reset();
     if (m_all.empty()) return m_now;
     const MaskBox &b = m_all[0].box;
-    double dx = w.x - m_x, dy = w.y - m_y;
+    const Ride &ride = *m_all[0].ride;
     using H = MaskHit;
+    // Тянут там, где рамку видно; считается в её собственных координатах
+    Spot from{m_x, m_y}, now{w.x, w.y};
+    if (m_hit.what != H::Body) { from = ride.back(from); now = ride.back(now); }
+    double dx = now.x - from.x, dy = now.y - from.y;
     const auto corners = [&](const Id &id, const Corners &c) { std::vector<double> v; for (const Spot &s : c) { v.push_back(s.x / m_w); v.push_back(s.y / m_h); } put(id, "corners", std::move(v)); };
     if (m_hit.what == H::Body) {
         if (w.straight) (std::abs(dx) >= std::abs(dy) ? dy : dx) = 0;
-        if (w.magnet) {
+        if (w.magnet && ride.still()) {                    // у привязанной своя середина — не та, что видна
             double x = b.cx, y = b.cy;
             if (b.free) {
                 const auto [x0, x1] = std::minmax({b.at[0].x, b.at[1].x, b.at[2].x, b.at[3].x});
@@ -761,11 +766,12 @@ const Project &MaskDrag::to(const Where &w) {
             if (!(w.straight && dy == 0) && std::abs(y + dy - m_h / 2) < .02 * m_h) { dy = m_h / 2 - y; m_lineY = m_h / 2; }
         }
         for (const One &o : m_all) {
-            if (o.box.free) { Corners c = o.box.at; for (Spot &s : c) s = {s.x + dx, s.y + dy}; corners(o.id, c); }
-            else put(o.id, "place", {(o.box.cx + dx) / m_w, (o.box.cy + dy) / m_h});
+            const Spot by = o.ride->shift(&o == &m_all[0] ? ride.back(from) : Spot{o.box.cx, o.box.cy}, {dx, dy});
+            if (o.box.free) { Corners c = o.box.at; for (Spot &s : c) s = {s.x + by.x, s.y + by.y}; corners(o.id, c); }
+            else put(o.id, "place", {(o.box.cx + by.x) / m_w, (o.box.cy + by.y) / m_h});
         }
     } else if (m_hit.what == H::Turn) {
-        double by = (std::atan2(w.y - b.cy, w.x - b.cx) - std::atan2(m_y - b.cy, m_x - b.cx)) * 180 / kPi;
+        double by = (std::atan2(now.y - b.cy, now.x - b.cx) - std::atan2(from.y - b.cy, from.x - b.cx)) * 180 / kPi;
         by = std::remainder(by, 360);
         if (w.straight) by = std::round((b.turn + by) / 15) * 15 - b.turn;
         for (const One &o : m_all) {
@@ -842,7 +848,10 @@ bool nudgeMasks(Project &p, const Picked &picked, std::int64_t time, double dx, 
         const auto m = p.get<Mask>(id);
         if (!m || !open(p, *m)) continue;
         const MaskLook l = keyed(*m, lookOf(*m), time);
-        const double x = c.dots(dx) / c.w, y = c.dots(dy) / c.h;
+        const Ride d = rideNow(p, m->bind, time);
+        if (d.flat()) continue;
+        const Spot by = d.shift({l.middle.x * c.w, l.middle.y * c.h}, {c.dots(dx), c.dots(dy)});
+        const double x = by.x / c.w, y = by.y / c.h;
         if (l.corners) { MaskLook n = l; for (Spot &s : *n.corners) s = {s.x + x, s.y + y}; placeMask(p, id, "corners", maskValue(n, "corners"), time, record); }
         else placeMask(p, id, "place", {{l.middle.x + x, l.middle.y + y}, {}}, time, record);
         any = true;

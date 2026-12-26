@@ -1,5 +1,6 @@
 #pragma once
 // Вкладка «Профи», выбрана реплика: все настройки надписи по разделам. Листы TabPro и AllText; градиент — WinGrad.
+#include "bindmenu.h"
 #include "gradientpopup.h"
 #include "looktab.h"
 #include "protab.h"
@@ -11,6 +12,8 @@ public:
     std::function<void(bool mesh)> onShape;                    // «Углы», «Сетка»
     std::function<void()> onFlat;                              // «Вернуть ровную»
     std::function<bool()> bent;                                // есть ли перспектива или сетка
+    BindEdit onBind;
+    BindBox *binding() const { return m_bind; }
     GradientPopup *gradients() const { return m_gradient; }
 
 protected:
@@ -35,4 +38,5 @@ private:
     void stick(QBoxLayout *v);
     core::CueStyle in(const core::Project &p) const { return styleIn(p); }
     QPointer<GradientPopup> m_gradient;
+    QPointer<BindBox> m_bind;
 };

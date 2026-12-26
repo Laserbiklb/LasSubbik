@@ -1,4 +1,5 @@
 #include "drawing.h"
+#include "lead.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -205,9 +206,12 @@ bool timeDrawing(Project &p, const Id &id, std::int64_t start, std::int64_t leng
 Inked addStrokes(Project &p, const Strokes &s, const Id &main, std::int64_t time, const Names &names, const std::string &name) {
     if (s.empty()) return {};
     if (const Id to = currentDrawing(p, main, time)) {
+        const Ride d = rideNow(p, p.get<Drawing>(to)->bind, time);
+        if (d.flat()) return {};
+        const Strokes own = d.still() ? s : brought(s, d, Canvas(p));      // нарисовано там, где видно
         changeStrokes(p, to, [&](Strokes &all) {
             const int by = freshMark(all) - 1;
-            for (Stroke x : s) { if (x.mark) x.mark += by; all.push_back(std::move(x)); }
+            for (Stroke x : own) { if (x.mark) x.mark += by; all.push_back(std::move(x)); }
         });
         return {to, false};
     }
@@ -247,7 +251,10 @@ bool eraseAt(Project &p, double x, double y, double radius, std::int64_t time) {
     for (const auto &d : drawingsAt(p, time)) {
         if (p.get<Track>(d->track)->locked) continue;
         Strokes s = *d->strokes;
-        if (!erase(s, x, y, radius, c)) continue;
+        const Ride ride = rideNow(p, d->bind, time);
+        if (ride.flat()) continue;
+        const Spot at = ride.back({x * c.w, y * c.h});
+        if (!erase(s, at.x / c.w, at.y / c.h, radius / ride.size, c)) continue;
         r = true;
         changeStrokes(p, d->id, [&](Strokes &to) { to = std::move(s); });
     }
@@ -258,6 +265,49 @@ bool anyDrawing(const Project &p) { return p.table(Kind::Drawing).size() > 0; }
 
 Dot cornerOf(const InkBox &b, int corner) { return {corner & 1 ? b.right : b.left, corner & 2 ? b.bottom : b.top, 1}; }
 
+bool moveDrawings(Project &p, const Picked &picked, const Id &main, std::int64_t time, double x, double y, double dx, double dy) {
+    const Canvas c(p);
+    bool any = false;
+    for (const auto &d : drawingsAt(p, time)) {
+        if (!picked.contains(d->id) || p.get<Track>(d->track)->locked || !d->strokes) continue;
+        const Ride ride = rideNow(p, d->bind, time);
+        if (ride.flat()) continue;
+        const InkBox b = inkBox(*d->strokes, c);
+        const Spot by = ride.shift(d->id == main ? ride.back({x, y}) : Spot{(b.left + b.right) / 2, (b.top + b.bottom) / 2}, {dx, dy});
+        changeStrokes(p, d->id, [&](Strokes &s) { shift(s, by.x / c.w, by.y / c.h); settle(s); });
+        any = true;
+    }
+    return any;
+}
+
+InkBox shownInk(const Project &p, const Drawing &d, std::int64_t time) {
+    const Canvas c(p);
+    const Ride ride = rideNow(p, d.bind, time);
+    return ride.still() ? inkBox(*d.strokes, c) : inkBox(carried(*d.strokes, ride, c), c);
+}
+
+bool growDrawings(Project &p, const Picked &picked, const Id &id, int corner, std::int64_t time, double x, double y, double toX, double toY) {
+    const auto main = p.get<Drawing>(id);
+    if (!main || !main->strokes) return false;
+    const Canvas c(p);
+    const InkBox b = shownInk(p, *main, time);
+    const Dot stay = cornerOf(b, 3 - corner), held = cornerOf(b, corner);
+    // Насколько мышь ушла вдоль диагонали рамки
+    const double vx = held.x - stay.x, vy = held.y - stay.y, len = vx * vx + vy * vy;
+    const double by = std::clamp(len > 0 ? 1 + ((toX - x) * vx + (toY - y) * vy) / len : 1, .05, 50.);
+    bool any = false;
+    for (const auto &d : drawingsAt(p, time)) {            // остальные — на столько же, каждый от своего угла
+        if ((!picked.contains(d->id) && !(d->id == id)) || p.get<Track>(d->track)->locked || !d->strokes) continue;
+        const Ride ride = rideNow(p, d->bind, time);
+        if (ride.flat()) continue;
+        const Dot k = cornerOf(shownInk(p, *d, time), 3 - corner);
+        const Spot at = ride.back({k.x, k.y});
+        changeStrokes(p, d->id, [&](Strokes &s) { grow(s, at.x / c.w, at.y / c.h, by); settle(s); });
+        any = true;
+    }
+    return any;
+}
+
 InkHit hitDrawing(const Project &p, const Picked &picked, const Id &main, std::int64_t time, double x, double y, double grab) {
     auto all = drawingsAt(p, time);
     std::erase_if(all, [&](const auto &d) { return p.get<Track>(d->track)->locked; });
@@ -265,7 +315,8 @@ InkHit hitDrawing(const Project &p, const Picked &picked, const Id &main, std::i
     std::stable_sort(all.begin(), all.end(), [&](const auto &a, const auto &b) { return rank(a->id) < rank(b->id); });
     const Canvas c(p);
     for (const auto &d : all) {
-        const InkBox b = inkBox(*d->strokes, c);
+        if (rideNow(p, d->bind, time).flat()) continue;
+        const InkBox b = shownInk(p, *d, time);
         if (rank(d->id) < 2) for (int i = 0; i < 4; ++i) if (const Dot k = cornerOf(b, i); std::abs(x - k.x) <= grab && std::abs(y - k.y) <= grab) return {d->id, i};
         if (b.holds(x, y, c.dots(6))) return {d->id, -1};
     }

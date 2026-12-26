@@ -36,11 +36,15 @@ struct Ride {
     bool still() const { return level && from == to && turn == 0 && size == 1; }
     bool flat() const { return size < .001; }              // сжато в точку: мышью не взять
     Spot back(const Spot &s) const;                        // точка кадра → собственные координаты
+    Spot shift(const Spot &own, const Spot &by) const;     // на экране сдвинули на by — на сколько сдвинуть своё место own
 };
 std::optional<Ride> rideOf(const Project &p, const Bind &b, std::int64_t time, double w, double h, const Hold &hold = {});      // пусто — не привязан или маски нет
+Ride rideNow(const Project &p, const Json &bind, std::int64_t time);      // для мыши: не привязан — стоит на месте
 std::optional<Corners> leadCorners(const Project &p, const Id &mask, std::int64_t time, double w, double h, const Hold &hold = {});     // за краем маски — как на краю
 
 MaskBox carried(const MaskBox &b, const Ride &d);
+MaskBox shownBox(const MaskBox &b, const Ride &d);         // где рамку видно; угловой у неё не становится: углы тянут ту же рамку
+FrameBox carried(FrameBox b, const Ride &d);
 Placement carried(Placement at, const Ride &d, const Canvas &c);          // картинка; перспектива — отдельно, rest()
 Strokes carried(Strokes s, const Ride &d, const Canvas &c);
 Strokes brought(Strokes s, const Ride &d, const Canvas &c);       // обратно: со своими координатами и толщиной
@@ -48,6 +52,8 @@ Strokes brought(Strokes s, const Ride &d, const Canvas &c);       // обрат�
 // ---- кто за кем
 std::vector<Id> ridersOf(const Project &p, const Id &mask);        // по времени; знак — последним
 std::map<Id, int> riderCounts(const Project &p);
+std::set<Id> led(const Project &p);                        // все, кто сейчас за кем-то едет: маска на месте
+bool markRides(const Project &p, const WaterMark &m, std::int64_t time);   // там, где маски нет, знак стоит на своём обычном месте
 std::vector<Id> leadsFor(const Project &p, const std::vector<Id> &ids);    // маски по времени: ни себя, ни тех, кто едет за ними
 // ---- правка: у всех выбранных разом. Ложь — ничего не изменилось
 bool bindTo(Project &p, const std::vector<Id> &ids, const Id &mask, std::int64_t time);       // за тем же — ничего не сбрасывает

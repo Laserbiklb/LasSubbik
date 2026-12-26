@@ -63,6 +63,8 @@ std::optional<letters::Form> MainWindow::formOf(const core::Project &p, const co
     const auto s = captionShown(p, id);
     return s ? std::optional(letters::Form(letters::lay(s->text, s->style, p.settings()->width, p.settings()->height, *letters::systemFonts()), s->style)) : std::nullopt;
 }
+// Где на кадре надпись, что едет за маской
+core::Ride MainWindow::rideOfCue(const core::Project &p, const core::Id &id) const { const auto c = p.get<core::Cue>(id); return c ? core::rideNow(p, c->bind, m_player->place()) : core::Ride(); }
 QPointF MainWindow::toView(const letters::Point &q) const {
     const core::Rect f = m_player->frameRect();
     const auto s = m_workspace->project().settings();
@@ -222,18 +224,20 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
     const QSize s = m_player->pixels();
     const core::Picked &picked = m_timeline->picked();
     if (m_forming != Forming::None) if (const auto form = formOf(p, m_formed)) {       // сначала — та, чей лист тянут
+        const core::Ride ride = rideOfCue(p, m_formed);
         int near_ = -1;
         double least = 1e9;
         const auto pin = [&](const QPointF &q, int i) { const double dx = std::abs(q.x() - px.x()), dy = std::abs(q.y() - px.y()); if (std::max(dx, dy) <= kReach * k && dx + dy < least) { least = dx + dy; near_ = i; } };
         if (m_forming == Forming::Mesh) {
             const auto pins = form->pins();
-            for (std::size_t i = 0; i < pins.size(); ++i) pin(toView(pins[i]), int(i));
+            for (std::size_t i = 0; i < pins.size(); ++i) { const core::Spot q = ride.plane(pins[i].x, pins[i].y); pin(toView({q.x, q.y}), int(i)); }
             if (near_ >= 0) return {m_formed, {H::Pin, near_}};
             const core::Rect f = m_player->frameRect();
             double u = 0, v = 0;
-            if (form->at((px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h, u, v)) return {m_formed, {H::Leaf, -1, u, v}};
+            const core::Spot own = ride.back({(px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h});
+            if (!ride.flat() && form->at(own.x, own.y, u, v)) return {m_formed, {H::Leaf, -1, u, v}};
         } else {
-            const auto b = core::boxInView(leanBox(p, *form), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
+            const auto b = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
             for (int i = 0; i < 4; ++i) pin({b.x[i], b.y[i]}, i);
             if (near_ >= 0) return {m_formed, {H::Lean, near_}};
             if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0).what == H::Body) return {m_formed, {H::Body, -1}};
@@ -243,7 +247,7 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
     std::pair<core::Id, H> best, held;
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->cue->track);
-        if (!t || t->locked || (m_forming != Forming::None && i->cue->id == m_formed)) continue;
+        if (!t || t->locked || (i->ride && i->ride->flat()) || (m_forming != Forming::None && i->cue->id == m_formed)) continue;
         const auto b = core::boxInView(captionBox(p, *i), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
         H h = letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
         if (!h.what) continue;
@@ -267,10 +271,11 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
     for (const auto &s : all) {
         if (m_forming != Forming::None && s.cue->id == m_formed) {                     // лист виден всё время
             const auto form = formOf(p, m_formed);
-            if (m_forming == Forming::Corners) { g.box = leanBox(p, *form); g.handles = g.corners = true; }
+            const core::Ride ride = rideOfCue(p, m_formed);
+            if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = true; }
             else {
-                for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back({q.x, q.y}); }
-                for (const auto &q : form->pins()) g.pins.push_back({q.x, q.y});
+                for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); }
+                for (const auto &q : form->pins()) g.pins.push_back(ride.plane(q.x, q.y));
             }
         }
         else if (m_forming != Forming::None && s.cue->id == shown) g.more.push_back(captionBox(p, s));
@@ -308,7 +313,8 @@ bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
         const core::Rect f = m_player->frameRect();
         const auto s = m_workspace->project().settings();
         double u = 0, v = 0;
-        const bool on = form && form->at((px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h, u, v);
+        const core::Spot own = rideOfCue(m_workspace->project(), id).back({(px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h});
+        const bool on = form && form->at(own.x, own.y, u, v);
         changeForm([&, cue = id](core::Project &p) { if (on) letters::unbend(p, cue, *letters::systemFonts()); return on && letters::splitMesh(p, cue, m_player->place(), u, v); }, "step.form.mesh", "form.line.no");
         return true;
     }
@@ -458,7 +464,7 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
         };
         l << form;
     }
-    item("cue.stick", {}, "not.ready");
+    l << bindMenu();
     l << MenuItem::separator();
     if (const QString s = QString::fromStdString(c->original).trimmed(); !s.isEmpty()) item("cue.original.copy", [this, s] { QApplication::clipboard()->setText(s); m_hint->flash(tx("cue.original.copied")); });
     item("menu.duplicate", [this] { copyAbove(); });

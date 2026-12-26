@@ -79,7 +79,7 @@ void freeCorners(Project &p, const Id &id);                // отдельные
 void straighten(Project &p, const Id &id);                 // «Вернуть ровную»: ни углов, ни сетки
 
 // ---- карандаш и ластик: dots — точки кадра, radius — единицы. Карандаш за рамкой её расширяет
-enum class Penned { No, Yes, Clipped };                    // Clipped — за рамку не вышло: у маски сетка
+enum class Penned { No, Yes, Clipped, Led };               // за рамку не вышло: Clipped — у маски сетка, Led — за ней едут другие
 Penned penMask(Project &p, const Id &id, std::int64_t time, const std::vector<Spot> &dots, double radius, bool cut);
 
 // ---- мышь: точки кадра
@@ -89,6 +89,7 @@ MaskHit hitMask(const MaskBox &b, double x, double y, const MaskReach &r, bool f
 int hitPin(const MaskBox &b, const Mesh &m, double x, double y, double reach);
 Spot turnSpot(const MaskBox &b, double far_);
 
+struct Ride;                                               // едет за другой маской, lead.h
 class MaskDrag {
 public:
     MaskDrag(const Project &p, const Picked &picked, const Id &mask, const MaskHit &hit, double x, double y, std::int64_t time, bool record = false);
@@ -99,7 +100,7 @@ public:
     std::optional<double> lineY() const { return m_lineY; }
 
 private:
-    struct One { Id id; MaskBox box; };
+    struct One { Id id; MaskBox box; std::shared_ptr<const Ride> ride; };      // рамка — своя, до привязки
     void put(const Id &id, const char *name, std::vector<double> v) { placeMask(m_now, id, name, {std::move(v), {}}, m_time, m_record); }
     const Project m_base;
     const MaskHit m_hit;

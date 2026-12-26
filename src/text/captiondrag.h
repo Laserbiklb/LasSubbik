@@ -14,9 +14,10 @@ CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, dou
 class CaptionDrag {
 public:
     // shift — в миг нажатия: угол и сторона тянут сами буквы. picked — выбранные; взятая всегда среди них
-    CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record = false);       // record — запись ключей
+    CaptionDrag(const core::Project &p, const core::Picked &picked, const core::Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record = false, const std::optional<core::Ride> &ride = {});       // record — запись ключей; ride — за маской едет водяной знак
     struct Where { double x = 0, y = 0; bool straight = false, magnet = true, even = false; };       // straight — Shift сейчас: одна ось, поворот по 15°; even — ровная перспектива
     const core::Project &to(const Where &w);
+    const core::Project &by(double dx, double dy);         // стрелками: столько точек кадра
     const core::Project &now() const { return m_now; }
     std::optional<double> lineX() const { return m_lineX; }                // за что зацепилось, точки кадра
     std::optional<double> lineY() const { return m_lineY; }
@@ -25,11 +26,11 @@ public:
 
 private:
     struct One { Shown shown; Laid laid; core::Level level; };
-    core::CueStyle turned(const One &o, const Where &w, bool grabbed);
+    core::CueStyle turned(const One &o, const core::Spot &from, const Where &w, bool grabbed);     // всё — в собственных координатах надписи
     const core::Project m_base;                    // тянут сетку изогнутой — изгиб уже переведён в неё
     const CaptionHit m_hit;
     const bool m_shift;
-    const double m_x, m_y;
+    double m_x, m_y;
     const core::KeyPlace m_at;
     std::shared_ptr<Fonts> m_fonts;
     int m_w, m_h;

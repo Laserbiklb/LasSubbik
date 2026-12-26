@@ -730,7 +730,7 @@ void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTar
         shown = one[0];
     }
     const auto s = p.settings();
-    const auto drive = m_mark.corners ? std::nullopt : ride(p, m_mark.bind, time);        // «Из угла в угол» за маской не едет
+    const auto drive = core::markRides(p, m_mark, time) ? ride(p, m_mark.bind, time) : std::nullopt;
     m_captions->draw(target, frame, int(d.Width), int(d.Height), shown->text, shown->style, s->width, s->height, shown->motion, shown->moves || (drive && !p.get<core::Mask>(core::bindFrom(m_mark.bind).mask)->keys.empty()), drive ? &*drive : nullptr);
 }
 

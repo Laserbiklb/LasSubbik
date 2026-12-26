@@ -285,6 +285,68 @@ static void code() {
     CHECK(pictureCode(p, 10, g, stamp) == was);            // маска, которая только ведёт, картинку не меняет
 }
 
+// Мышь: тянут там, где видно, — на экране уезжает ровно за мышью
+static void mouse() {
+    for (const bool lean : {false, true}) {
+        Project p = project();
+        const Id m = mask(p), n = mask(p), other = mask(p), d = drawing(p, 0, 10);
+        Media pic; pic.id = {3, 7}; pic.type = int(MediaType::Image); pic.path = "a.png"; p.put(pic);
+        Clip k; k.id = {4, 7}; k.track = addTrack(p, TrackType::Image, "Картинки", true); k.media = pic.id; k.length = sec(10); p.put(k);
+        CHECK(bindTo(p, {n, d, k.id}, m, 0));
+        if (lean) { freeCorners(p, m); key(p, m, "corners", {.375, .375, .625, .375, .625, .625, .375, .625}, 0); key(p, m, "corners", {.4, .3, .75, .36, .7, .7, .38, .6}, 4); }
+        else { key(p, m, "place", {.5, .5}, 0); key(p, m, "place", {.55, .45}, 4); key(p, m, "size", {.25, .25}, 0); key(p, m, "size", {.375, .375}, 4); key(p, m, "turn", {0}, 0); key(p, m, "turn", {30}, 4); }
+        const std::int64_t t = sec(4);
+        const Ride r = *drive(p, n, 4);
+        CHECK(r.level != lean && !r.still());
+        const Spot own{1000, 500}, seen = r.plane(1000, 500), by = r.shift(own, {30, -20}), moved = r.plane(1000 + by.x, 500 + by.y);
+        CHECK(at(moved, seen.x + 30, seen.y - 20) && rideNow(p, p.get<Mask>(other)->bind, t).still() && rideNow(p, p.get<Mask>(n)->bind, t) == r);
+        // Маска: рамка видна там, куда её увело; угол и середина идут за мышью; вторая едет на столько же
+        const auto box = [&](const Project &q, const Id &id) { const auto x = q.get<Mask>(id); return shownBox(maskBox(*x, lookOf(*x), t, 1920, 1080), rideNow(q, x->bind, t)); };
+        const auto middle = [](const MaskBox &b) { Spot s; for (const Spot &c : b.at) { s.x += c.x / 4; s.y += c.y / 4; } return s; };
+        const MaskBox b = box(p, n), b2 = box(p, other);
+        const MaskReach reach{10, 26, 1920, 1080};
+        CHECK(!b.free && hitMask(b, b.at[2].x + 3, b.at[2].y, reach, false, true).what == MaskHit::Corner && hitMask(b, b.at[2].x + 3, b.at[2].y, reach, false, true).corner == 2 && hitMask(b, b.cx, b.cy, reach, false, true).what == MaskHit::Body);
+        {
+            const Spot c = r.plane(960, 540);
+            MaskDrag g(p, {n, other}, n, {MaskHit::Body, -1}, c.x, c.y, t);
+            const Project q = g.to({c.x + 60, c.y - 40, false, true});
+            const auto x = q.get<Mask>(n);
+            const Spot now = rideNow(q, x->bind, t).plane(lookOf(*x).middle.x * 1920, lookOf(*x).middle.y * 1080);
+            CHECK(at(now, c.x + 60, c.y - 40, .02) && !g.lineX() && at(middle(box(q, other)), middle(b2).x + 60, middle(b2).y - 40, .02));
+            g.to({c.x + 60, c.y - 5, true, true});
+            CHECK(at(rideNow(p, p.get<Mask>(n)->bind, t).plane(lookOf(*g.now().get<Mask>(n)).middle.x * 1920, lookOf(*g.now().get<Mask>(n)).middle.y * 1080), c.x + 60, c.y, .02));
+            CHECK(same(g.to({c.x, c.y, false, true}), p) || at(middle(box(g.now(), n)), middle(b).x, middle(b).y, .02));
+        }
+        { MaskDrag g(p, {n}, n, {MaskHit::Corner, 2}, b.at[2].x, b.at[2].y, t); const MaskBox q = box(g.to({b.at[2].x + 25, b.at[2].y + 15}), n); CHECK(at(q.at[2], b.at[2].x + 25, b.at[2].y + 15, .05) && at(q.at[0], b.at[0].x, b.at[0].y, .05)); }
+        { MaskDrag g(p, {n}, n, {MaskHit::Lean, 1}, b.at[1].x, b.at[1].y, t); const MaskBox q = box(g.to({b.at[1].x + 25, b.at[1].y - 15}), n); CHECK(q.free && at(q.at[1], b.at[1].x + 25, b.at[1].y - 15, .05) && at(q.at[3], b.at[3].x, b.at[3].y, .05)); }
+        if (!lean) { MaskDrag g(p, {n}, n, {MaskHit::Turn, -1}, b.cx + 100, b.cy, t); CHECK(near_(box(g.to({b.cx, b.cy + 100}), n).turn, b.turn + 90, .01)); }
+        { Project q = p; CHECK(nudgeMasks(q, {n}, t, 7, -3)); const auto x = q.get<Mask>(n); CHECK(at(r.plane(lookOf(*x).middle.x * 1920, lookOf(*x).middle.y * 1080), r.plane(960, 540).x + 7, r.plane(960, 540).y - 3, .02)); }
+        // Карандаш красит там, где видно; за рамку маски, за которой едут, не выходит
+        { Project q = p; const Spot dot = r.plane(900, 500); CHECK(penMask(q, n, t, {dot}, 5, true) == Penned::Yes); const auto &s = lookOf(*q.get<Mask>(n)).strokes; CHECK(s.size() == 1 && at(s[0].dots[0], (900 - 720.) / 480, (500 - 405.) / 270, .002)); }
+        { Project q = p; const MaskBox a = box(p, m); const auto was = lookOf(*q.get<Mask>(m)).size; CHECK(penMask(q, m, t, {{a.at[2].x + 30, a.at[2].y + 30}}, 20, false) == Penned::Led && lookOf(*q.get<Mask>(m)).size == was); }
+        { Project q = p; const MaskBox a = box(p, other); CHECK(penMask(q, other, t, {{a.at[2].x + 30, a.at[2].y + 30}}, 20, false) == Penned::Yes && !(lookOf(*q.get<Mask>(other)).size == lookOf(*p.get<Mask>(other)).size)); }
+        // Рисунок
+        const auto stroke = [&](const Project &q, int i) { const Dot x = q.get<Drawing>(d)->strokes->front().dots[std::size_t(i)]; return rideNow(q, q.get<Drawing>(d)->bind, t).plane(x.x * 1920, x.y * 1080); };
+        const Spot a0 = stroke(p, 0), a1 = stroke(p, 1), mid{(a0.x + a1.x) / 2, (a0.y + a1.y) / 2};
+        CHECK(hitDrawing(p, {d}, d, t, mid.x, mid.y, 5).drawing == d && !hitDrawing(p, {d}, d, t, mid.x + 60, mid.y - 90, 5).drawing);
+        { Project q = p; CHECK(moveDrawings(q, {d}, d, t, a0.x, a0.y, 40, 25) && at(stroke(q, 0), a0.x + 40, a0.y + 25, .2)); }
+        { Project q = p; const InkBox i = shownInk(p, *p.get<Drawing>(d), t); const Dot c3 = cornerOf(i, 3), c0 = cornerOf(i, 0); const Spot from{c3.x, c3.y}, to{2 * c3.x - c0.x, 2 * c3.y - c0.y};
+          CHECK(hitDrawing(p, {d}, d, t, from.x, from.y, 5).corner == 3 && growDrawings(q, {d}, d, 3, t, from.x, from.y, to.x, to.y));
+          const auto &z = q.get<Drawing>(d)->strokes->front().dots; CHECK(near_(z[1].x - z[0].x, .2, .002) && (lean || (near_(stroke(q, 1).x - c0.x, 2 * (a1.x - c0.x), .5) && near_(stroke(q, 1).y - c0.y, 2 * (a1.y - c0.y), .5)))); }
+        { Project q = p; CHECK(eraseAt(q, a1.x / 1920, a1.y / 1080, 12, t) && at(stroke(q, 0), a0.x, a0.y, .2)); Project z = p; CHECK(!eraseAt(z, .52, .5, 5, t)); }
+        { Project q = p; const Spot s = r.plane(700, 300); CHECK(!addStrokes(q, {{"#00ff00", 10, false, false, 0, {{s.x / 1920, s.y / 1080, 1}, {s.x / 1920, s.y / 1080, 1}}}}, d, t).made); const Dot x = q.get<Drawing>(d)->strokes->back().dots[0]; CHECK(near_(x.x * 1920, 700, .1) && near_(x.y * 1080, 300, .1)); }
+        // Знак: там, где маски нет, — на своём месте
+        { Project q = p; Mask x = *q.get<Mask>(m); x.start = sec(2); x.end = sec(6); q.put(x); WaterMark w = markOf(q); w.on = true; w.text = "Знак"; setMark(q, w); bindTo(q, {kMark}, m, sec(2)); w = markOf(q);
+          CHECK(markRides(q, w, sec(2)) && markRides(q, w, t) && !markRides(q, w, sec(1)) && !markRides(q, w, sec(6)) && led(q).contains(kMark) && led(q).contains(n) && !led(q).contains(m));
+          w.corners = true; CHECK(!markRides(q, w, t)); }
+        // Картинка
+        const auto frame = [&](const Project &q) { const auto c = q.get<Clip>(k.id); return carried(frameBox(*q.settings(), placementAt(*c, t), 1), rideNow(q, c->bind, t)); };
+        const FrameBox f = frame(p);
+        { PlaceDrag g(p, k.id, {GripHit::Body, -1}, 1, f.cx, f.cy, t); const FrameBox q = frame(g.to({f.cx + 33, f.cy + 12, false, true})); CHECK(near_(q.cx, f.cx + 33, .05) && near_(q.cy, f.cy + 12, .05) && !g.lineX()); }
+        { PlaceDrag g(p, k.id, {GripHit::Corner, 2}, 1, f.x[2], f.y[2], t); const Spot half = r.plane((r.back({f.x[2], f.y[2]}).x + 960) / 2, (r.back({f.x[2], f.y[2]}).y + 540) / 2); const FrameBox q = frame(g.to({half.x, half.y, false, false})); CHECK(near_(q.x[2], half.x, .1) && near_(q.y[2], half.y, .1)); }
+    }
+}
+
 int main() {
     record();
     motion();
@@ -296,6 +358,7 @@ int main() {
     copies();
     frame();
     code();
+    mouse();
     std::printf("Проверок: %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

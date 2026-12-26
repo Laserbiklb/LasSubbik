@@ -37,6 +37,7 @@ void MainWindow::makeDecor() {
     m_decor->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
     m_decor->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_decor->record = [this] { return m_autokey; };
+    m_decor->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
     m_decor->pictureShape = [this](const core::Id &media) { return shapeOf(media); };
     m_decor->onPick = [this](const core::Id &id) { m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{}); };
     m_decor->onPicture = [this] { importFiles(pickPictures()); };
@@ -284,7 +285,9 @@ core::InkHit MainWindow::inkAt(const QPointF &px) {
 std::optional<letters::Shown> MainWindow::markShown(const core::Project &p) {
     if (!m_decor || m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return {};
     const core::WaterMark m = core::markOf(p);
-    return m.seen() ? letters::markAt(p, m, m_player->place(), m_player->end(), *letters::systemFonts()) : std::nullopt;
+    auto s = m.seen() ? letters::markAt(p, m, m_player->place(), m_player->end(), *letters::systemFonts()) : std::nullopt;
+    if (s && core::markRides(p, m, m_player->place())) s->ride = core::rideNow(p, m.bind, m_player->place());
+    return s && s->ride && s->ride->flat() ? std::nullopt : s;
 }
 
 letters::CaptionHit MainWindow::markHit(const QPointF &px) {
@@ -308,7 +311,7 @@ void MainWindow::decorGrips(const core::Project &p, std::optional<engine::Previe
     own.handles = false;
     bool any = false;
     if (inkTab() && !m_pencil) for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked && d->strokes && !d->strokes->empty()) {
-        own.squares.push_back(boxOf(core::inkBox(*d->strokes, core::Canvas(p))));
+        own.squares.push_back(boxOf(core::shownInk(p, *d, m_player->place())));
         any = true;
     }
     if (!m_pencil && (m_decor->what() == DecorTab::What::Mark || m_markOver || m_markPress)) if (const auto s = markShown(p)) {
@@ -357,19 +360,10 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
             if (m_voice->refuse()) { m_shift.reset(); return true; }
             m_shift->on = true;
         }
-        const core::Canvas c(p);
         m_shift->now = p;
-        if (m_shift->hit.corner < 0) {                         // переносятся все выделенные рисунки, что видны
-            for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked)
-                core::changeStrokes(m_shift->now, d->id, [&](core::Strokes &s) { core::shift(s, (q.x() - from.x()) / c.w, (q.y() - from.y()) / c.h); core::settle(s); });
-        } else if (const auto d = p.get<core::Drawing>(m_shift->hit.drawing)) {
-            const core::InkBox b = core::inkBox(*d->strokes, c);
-            const core::Dot stay = core::cornerOf(b, 3 - m_shift->hit.corner), held = core::cornerOf(b, m_shift->hit.corner);
-            // Насколько мышь ушла вдоль диагонали рамки
-            const double vx = held.x - stay.x, vy = held.y - stay.y, len = vx * vx + vy * vy;
-            const double by = len > 0 ? 1 + ((q.x() - from.x()) * vx + (q.y() - from.y()) * vy) / len : 1;
-            core::changeStrokes(m_shift->now, d->id, [&](core::Strokes &s) { core::grow(s, stay.x / c.w, stay.y / c.h, std::clamp(by, .05, 50.)); core::settle(s); });
-        }
+        // Все выделенные рисунки, что видны
+        if (m_shift->hit.corner < 0) core::moveDrawings(m_shift->now, m_timeline->picked(), m_shift->hit.drawing, m_player->place(), from.x(), from.y(), q.x() - from.x(), q.y() - from.y());
+        else core::growDrawings(m_shift->now, m_timeline->picked(), m_shift->hit.drawing, m_shift->hit.corner, m_player->place(), from.x(), from.y(), q.x(), q.y());
         m_player->showLive(m_shift->now, m_player->cursor());
         showGrips(m_shift->now);
         return true;
@@ -389,7 +383,7 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
             const core::FrameBox b = captionBox(p, *s);
             m.middle = {b.cx, b.cy};
             m.far_ = std::max(1., std::hypot(from.x() - b.cx, from.y() - b.cy));
-        } else m.drag = std::make_unique<letters::CaptionDrag>(core::markStage(p, was), core::Picked{core::kMark}, core::kMark, m.hit, false, from.x(), from.y(), 0, letters::systemFonts());
+        } else m.drag = std::make_unique<letters::CaptionDrag>(core::markStage(p, was), core::Picked{core::kMark}, core::kMark, m.hit, false, from.x(), from.y(), 0, letters::systemFonts(), false, markShown(p) ? markShown(p)->ride : std::nullopt);
         m.on = true;
     }
     core::WaterMark now = was;
@@ -469,7 +463,7 @@ void MainWindow::inkMenu(const QPoint &global) {
     drop.text = tx("menu.delete");
     drop.right = m_commands.key(QStringLiteral("delete"));
     drop.run = [this] { m_timeline->eraseMarked(); };
-    QList<MenuItem> l{twice};
+    QList<MenuItem> l{bindMenu(), twice};
     if (cutCan() != CutCan::No) l << cutItem();
     m->set(l << MenuItem::separator() << drop);
     m->popupAt(global);
@@ -480,11 +474,7 @@ bool MainWindow::nudgeInk(int dx, int dy, bool repeat) {
     if (!inkTab() || m_pencil) return false;
     core::Project p = m_workspace->project();
     const core::Canvas c(p);
-    bool any = false;
-    for (const auto &d : core::drawingsAt(p, m_player->place())) if (m_timeline->picked().contains(d->id) && !p.get<core::Track>(d->track)->locked) {
-        core::changeStrokes(p, d->id, [&](core::Strokes &s) { core::shift(s, c.dots(dx) / c.w, c.dots(dy) / c.h); core::settle(s); });
-        any = true;
-    }
+    const bool any = core::moveDrawings(p, m_timeline->picked(), {}, m_player->place(), 0, 0, c.dots(dx), c.dots(dy));
     if (!any || m_voice->refuse()) return any;
     if (m_player->playing()) m_player->pause();
     if (!repeat) ++m_nudge;

@@ -109,6 +109,8 @@ public:
     HistoryWindow *history() const { return m_history; }
     PersonWindow *peopleWindow() const { return m_people; }
     void openPeople();
+    MenuItem bindMenu();                         // «Привязать к маске ▸» для выделенных
+    void editBind(const char *title, const std::function<void(core::Project &)> &f, const char *said);
     MenuItem whoItem();                       // «Кто говорит ▸» для выделенных реплик
     SettingsWindow *settingsWindow() const { return m_settingsWindow; }
     void toggleHistory();
@@ -400,6 +402,7 @@ private:
     void placeFormBar();
     std::optional<letters::Form> formOf(const core::Project &p, const core::Id &id);
     core::FrameBox leanBox(const core::Project &p, const letters::Form &form) const;
+    core::Ride rideOfCue(const core::Project &p, const core::Id &id) const;
     QPointF toView(const letters::Point &q) const;                             // точка кадра — на экране
     bool changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused = nullptr);
     core::Id m_captionOver;                   // над какой надписью мышь

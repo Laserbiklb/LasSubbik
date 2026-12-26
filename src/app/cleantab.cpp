@@ -491,7 +491,7 @@ void CleanTab::corners(QBoxLayout *v) {
 }
 
 void CleanTab::attached(QBoxLayout *v) {
-    QBoxLayout *b = section(v, QStringLiteral("attached"), tx("clean.attached"), [](const core::Project &) { return tx("clean.none.right"); });
+    QBoxLayout *b = section(v, QStringLiteral("attached"), tx("clean.attached"), [this](const core::Project &p) { std::size_t n = 0; for (const core::Id &id : m_masks) n += core::ridersOf(p, id).size(); return n ? QString::number(n) : tx("clean.none.right"); });
     if (!b) return;
     if (same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }) != int(core::MaskWay::Lead)) {
         auto *lead = new CheckBox(tx("clean.lead"));
@@ -501,8 +501,49 @@ void CleanTab::attached(QBoxLayout *v) {
     }
     auto *add = new Button(Button::Link, tx("clean.attach"), QStringLiteral("plus"));
     add->setIconSize(15);
-    add->setNotReady();
+    const bool one = m_masks.size() == 1;
+    if (!one) { add->setEnabled(false); add->setToolTip(tx("clean.one.only")); }
+    m_riders = new RiderList;
+    m_riders->onPick = [this](const core::Id &id) { if (onRider) onRider(id); };
+    m_fill.push_back([this, one] { if (m_riders) m_riders->show(m_project, one ? core::ridersOf(m_project, m_main) : std::vector<core::Id>()); });
+    board::addWide(b, m_riders, 4);
+    connect(add, &QAbstractButton::clicked, this, [this, add] {
+        auto *m = new Menu(add);
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        m->set(attachMenu());
+        m->popupAt(add->mapToGlobal(QPoint(0, add->height() + 4)), add->mapToGlobal(QPoint(0, -4)).y());
+    });
     b->addWidget(add, 0, Qt::AlignLeft);
+}
+
+// Надписи, картинки, рисунки, маски этого кадра и водяной знак — кроме тех, кто уже едет за ней, и тех, за кем едет она сама
+QList<MenuItem> CleanTab::attachMenu() const {
+    const std::int64_t time = at();
+    std::vector<core::Id> all;
+    const auto add = [&](const core::Id &id, std::int64_t a, std::int64_t b, const core::Id &track) { const auto t = m_project.get<core::Track>(track); if (time >= a && time < b && t && t->visible && !t->locked) all.push_back(id); };
+    m_project.each<core::Cue>([&](const core::Cue &c) { add(c.id, c.start, c.end, c.track); });
+    m_project.each<core::Clip>([&](const core::Clip &c) { if (core::canBind(m_project, c.id)) add(c.id, c.start, c.start + c.length, c.track); });
+    m_project.each<core::Drawing>([&](const core::Drawing &d) { add(d.id, d.start, d.end, d.track); });
+    m_project.each<core::Mask>([&](const core::Mask &m) { add(m.id, m.start, m.end, m.track); });
+    if (core::markOf(m_project).seen()) all.push_back(core::kMark);
+    QList<MenuItem> l;
+    for (const core::Id &id : all) {
+        if (core::bindOf(m_project, id).mask == m_main) continue;
+        const auto leads = core::leadsFor(m_project, {id});
+        if (std::find(leads.begin(), leads.end(), m_main) == leads.end()) continue;
+        MenuItem m;
+        m.text = riderName(m_project, id);
+        if (m.text.size() > 40) m.text = m.text.left(39).trimmed() + QStringLiteral("…");
+        m.picture = [icon = riderIcon(m_project, id)](QPainter &p, const QRectF &r, const QColor &c) { drawIcon(p, icon, QRectF(r.center().x() - 8, r.center().y() - 8, 16, 16), c); };
+        m.run = [this, id, time] {
+            if (!onBind) return;
+            if (!(id == core::kMark)) return follow(onBind, {id}, m_main, time);
+            onBind("step.mark.follow", [mask = m_main, time](core::Project &p) { core::WaterMark w = core::markOf(p); w.corners = false; core::setMark(p, w); core::bindTo(p, {core::kMark}, mask, time); }, "bind.done");
+        };
+        l << m;
+    }
+    if (l.isEmpty()) { MenuItem m; m.text = tx("bind.here.none"); m.enabled = false; l << m; }
+    return l;
 }
 
 // ---------------------------------------------------------------- маленькие кадры

@@ -22,7 +22,10 @@ void move(CueStyle &s, double dx, double dy, double unit) {
 bool sameLook(const Project &p, const Cue &a, const Cue &b) { return levelOf(p, a) == levelOf(p, b) && (levelOf(p, a) == Level::All || a.speaker == b.speaker); }
 }  // namespace
 
-FrameBox captionBox(const Shown &s, int w, int h, Fonts &fonts, double pad) { return Form(lay(s.text, s.style, w, h, fonts), s.style).box(pad); }
+FrameBox captionBox(const Shown &s, int w, int h, Fonts &fonts, double pad) {
+    const Ride d = s.ride.value_or(Ride());
+    return carried(Form(lay(s.text, s.style, w, h, fonts), s.style).box(d.flat() ? 0 : pad / d.size), d);
+}
 
 CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_) {
     double tx, ty;
@@ -54,7 +57,7 @@ CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y,
 namespace {
 Project straightened(Project p, const Id &cue, const CaptionHit &hit, Fonts &fonts) { if (hit.what == CaptionHit::Pin || hit.what == CaptionHit::Leaf) unbend(p, cue, fonts); return p; }
 }  // namespace
-CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record)
+CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cue, const CaptionHit &hit, bool shift, double x, double y, std::int64_t time, std::shared_ptr<Fonts> fonts, bool record, const std::optional<Ride> &ride)
     : m_base(straightened(from, cue, hit, *fonts)), m_hit(hit), m_shift(shift), m_x(x), m_y(y), m_at{time, record && (hit.what != CaptionHit::Side || shift), hit.what == CaptionHit::Side && !shift}, m_fonts(std::move(fonts)), m_w(from.settings()->width), m_h(from.settings()->height), m_now(from) {
     const Project &p = m_base;
     const auto all = shownAt(p, cuesAt(p, time), time, *m_fonts);
@@ -69,19 +72,21 @@ CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cu
         One o{s, lay(s.text, s.style, m_w, m_h, *m_fonts), lone && mine < 2 && !hit.shape() ? levelOf(p, *s.cue) : Level::Cue};       // форма листа — всегда своя, не общая
         // Стояла вместе с другими на том же виде — дальше двигается одна
         if (grabbed && o.level != Level::Cue && !toKeys(p, *s.cue, "place", m_at)) for (const Shown &z : all) if (!(z.cue->id == cue) && sameLook(p, *z.cue, *s.cue)) { o.level = Level::Cue; m_parted = true; }
-        if (o.laid.empty()) continue;
+        if (grabbed && ride) o.shown.ride = ride;
+        if (o.laid.empty() || (o.shown.ride && o.shown.ride->flat())) continue;
         m_all.insert(grabbed ? m_all.begin() : m_all.end(), std::move(o));
     }
+    if (!m_all.empty() && !(m_all[0].shown.cue->id == cue)) m_all.clear();         // взятую не потянуть
 }
 
-CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
+CueStyle CaptionDrag::turned(const One &o, const Spot &from_, const Where &w, bool grabbed) {
     CueStyle s = o.shown.style;
     const double unit = o.laid.scale;
     const FrameBox box = boxOf(o.laid, s, 0), first = boxOf(m_all.front().laid, m_all.front().shown.style, 0);
-    double dx = w.x - m_x, dy = w.y - m_y;
+    double dx = w.x - from_.x, dy = w.y - from_.y;
     // Мышь и нажатие — в осях надписи
     const auto local = [&](double x, double y) { const Point q = turned_({x, y}, box.cx, box.cy, -s.turn); return Point{q.x - box.cx, q.y - box.cy}; };
-    const Point from = local(m_x, m_y), to = local(w.x, w.y);
+    const Point from = local(from_.x, from_.y), to = local(w.x, w.y);
     // Поменяли размер — это место рамки остаётся, где было
     const auto hold = [&](const Point &was, int side) {
         const Point now = middle(boxOf(lay(o.shown.text, s, m_w, m_h, *m_fonts), s, 0), side);
@@ -105,7 +110,7 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
         if (!m_shift) {
             const Form taken(m_all.front().laid, m_all.front().shown.style);
             const FrameBox mid = taken.bent() ? taken.box() : first;
-            const double was = std::hypot(m_x - mid.cx, m_y - mid.cy), k = was > 1 ? std::hypot(w.x - mid.cx, w.y - mid.cy) / was : 1;
+            const double was = std::hypot(from_.x - mid.cx, from_.y - mid.cy), k = was > 1 ? std::hypot(w.x - mid.cx, w.y - mid.cy) / was : 1;
             CueStyle n = s;
             n.size = std::clamp(s.size * k, .1, 2000.);
             const double real = n.size / s.size;   // своя рамка растёт вместе с буквами: переносы те же
@@ -142,7 +147,7 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
     case CaptionHit::Turn: {
         // Все крутятся на столько же, на сколько взятая
         const CueStyle &f = m_all.front().shown.style;
-        const double by = (std::atan2(w.y - first.cy, w.x - first.cx) - std::atan2(m_y - first.cy, m_x - first.cx)) * 180 / kPi;
+        const double by = (std::atan2(w.y - first.cy, w.x - first.cx) - std::atan2(from_.y - first.cy, from_.x - first.cx)) * 180 / kPi;
         double v = std::fmod(std::fmod(f.turn + by + 180, 360) + 360, 360) - 180;
         if (w.straight) v = std::nearbyint(v / 15) * 15;
         else if (std::abs(v) < 3) v = 0;
@@ -151,7 +156,7 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
     }
     case CaptionHit::Lean: {
         const Form f(o.laid, s);
-        const Spot a = f.plain(m_x, m_y), b = f.plain(w.x, w.y);
+        const Spot a = f.plain(from_.x, from_.y), b = f.plain(w.x, w.y);
         const double by[]{(b.x - a.x) / unit, (b.y - a.y) / unit};
         const auto was = cornersOf(s.corners);
         const std::size_t i = std::size_t(m_hit.corner);
@@ -175,7 +180,7 @@ CueStyle CaptionDrag::turned(const One &o, const Where &w, bool grabbed) {
     }
     case CaptionHit::Pin: case CaptionHit::Leaf: {
         const Form f(o.laid, s);
-        const Spot a = f.under(m_x, m_y), b = f.under(w.x, w.y), by{b.x - a.x, b.y - a.y};
+        const Spot a = f.under(from_.x, from_.y), b = f.under(w.x, w.y), by{b.x - a.x, b.y - a.y};
         Mesh m = f.mesh();
         if (m_hit.what == CaptionHit::Leaf) m.pull(m_hit.u, m_hit.v, by);
         else if (m_hit.corner < int(m.off.size())) for (const int i : m.moved(m_hit.corner)) { m.off[std::size_t(i)].x += by.x; m.off[std::size_t(i)].y += by.y; }
@@ -192,24 +197,48 @@ const Project &CaptionDrag::to(const Where &w) {
     m_lineX.reset();
     m_lineY.reset();
     if (m_all.empty()) return m_now;
+    // Тянут там, где надпись видно; у едущей за маской всё считается в её собственных координатах
+    const Ride ride = m_all[0].shown.ride.value_or(Ride());
+    const Spot from = ride.back({m_x, m_y});
+    const bool body = m_hit.what == CaptionHit::Body;
     Where at = w;
+    Spot by{w.x - m_x, w.y - m_y};
+    if (!ride.still()) {
+        if (body && w.straight) (std::abs(by.x) >= std::abs(by.y) ? by.y : by.x) = 0;
+        const Spot k = ride.shift(from, by), to = body ? Spot{from.x + k.x, from.y + k.y} : ride.back({w.x, w.y});
+        at = {to.x, to.y, w.straight && !body, false, w.even};      // магнита нет: своя середина — не та, что видна
+    }
     for (std::size_t i = 0; i < m_all.size(); ++i) {
-        const CueStyle s = turned(m_all[i], at, !i);
-        // Остальные едут ровно на столько же, вместе с прилипанием взятой
-        if (!i && m_hit.what == CaptionHit::Body) {
+        const One &o = m_all[i];
+        if (i && body) {                                       // остальные едут на экране ровно на столько же
+            const FrameBox b = boxOf(o.laid, o.shown.style, 0);
+            const Spot k = o.shown.ride.value_or(Ride()).shift({b.cx, b.cy}, by);
+            at = {from.x + k.x, from.y + k.y, false, false, false};
+        }
+        const CueStyle s = turned(o, from, at, !i);
+        if (!i && body && ride.still()) {                      // вместе с прилипанием взятой
             const CueStyle &was = m_all[0].shown.style;
             const double k = m_all[0].laid.scale;
-            at = {m_x + (s.side - was.side) * k, m_y + (s.edge == CueStyle::Top ? s.offset - was.offset : was.offset - s.offset) * k, false, false};
+            by = {(s.side - was.side) * k, (s.edge == CueStyle::Top ? s.offset - was.offset : was.offset - s.offset) * k};
         }
         restyleAt(m_now, m_all[i].level, {m_all[i].shown.cue->id}, m_at, [&](CueStyle &x) { x = s; });
     }
     return m_now;
 }
 
+const Project &CaptionDrag::by(double dx, double dy) {
+    if (m_all.empty()) return m_now;
+    const FrameBox b = boxOf(m_all[0].laid, m_all[0].shown.style, 0);
+    const Spot at = m_all[0].shown.ride.value_or(Ride()).plane(b.cx, b.cy);
+    m_x = at.x;
+    m_y = at.y;
+    return to({at.x + dx, at.y + dy, false, false});
+}
+
 bool nudge(Project &p, const Picked &picked, const Id &cue, std::int64_t time, double dx, double dy, std::shared_ptr<Fonts> fonts, bool record) {
     CaptionDrag d(p, picked, cue, {CaptionHit::Body, -1}, false, 0, 0, time, std::move(fonts), record);
     const double k = std::min(p.settings()->width, p.settings()->height) / 1080.;
-    const Project now = d.to({dx * k, dy * k, false, false});
+    const Project now = d.by(dx * k, dy * k);
     if (same(p, now)) return false;
     p = now;
     return true;

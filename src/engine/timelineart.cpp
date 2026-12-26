@@ -587,6 +587,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         const double right = l.x + l.w - 4 * k;
         if (right - x < 6 * k) continue;
         d->PushAxisAlignedClip(D2D1::RectF(float(seen), std::max(l.y, float(ruler)), float(right), l.y + l.h), D2D1_ANTIALIAS_MODE_ALIASED);
+        const bool led = s.led && s.led->contains(l.bar->id) && !l.quiet;
         const auto say = [&](const std::string &what, bool bold, UINT rgb) {
             const Text &z = text(t, what, size, bold);
             color(rgb, l.alpha);
@@ -594,7 +595,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             x += z.width;
         };
         if (plate) {                                   // под именем — тёмная подложка: на кадрах его иначе не прочесть
-            double w = (l.locked ? 16 * k : 0) + (groupOf(*l.bar) ? 16 * k : 0);
+            double w = (l.locked ? 16 * k : 0) + (groupOf(*l.bar) ? 16 * k : 0) + (led ? 16 * k : 0);
             const Text &z = text(t, shortened(core::barName(*l.bar)), size, false);
             w += z.width;
             if (const std::string speed = core::barSpeed(*l.bar); !speed.empty()) w += 4 * k + text(t, speed, size, true).width;
@@ -617,6 +618,10 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         });
         if (l.bar->look == core::Look::Compound && !l.quiet) icon([&] { d->DrawGeometry(m_layers.Get(), t.brush, 1.5f, m_round.Get()); });
         if (chained) icon([&] { d->DrawGeometry(m_chain.Get(), t.brush, 1.5f, m_round.Get()); });
+        if (led) icon([&] {
+            d->DrawEllipse(D2D1::Ellipse({8, 8}, 4, 4), t.brush, 1.5f);
+            for (const auto &[a, b] : {std::pair(D2D1_POINT_2F{8, 1.5f}, D2D1_POINT_2F{8, 6}), {{8, 10}, {8, 14.5f}}, {{1.5f, 8}, {6, 8}}, {{10, 8}, {14.5f, 8}}}) d->DrawLine(a, b, t.brush, 1.5f, m_round.Get());
+        });
         const double was = x;
         if (!l.quiet) say(shortened(core::barName(*l.bar, s.ways)) + (l.lost ? s.lostText : std::string()), false, l.low && !l.lost ? 0xa6a6a6 : 0xffffff);
         if (l.low && !l.lost && !l.quiet) fill(was, std::round(l.y + l.h / 2.), x - was, std::max(1., std::round(k)), 0xa6a6a6);

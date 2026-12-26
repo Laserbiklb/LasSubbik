@@ -162,7 +162,28 @@ std::optional<Ride> rideOf(const Project &p, const Bind &b, std::int64_t time, d
     return d;
 }
 Plane Ride::simple() const { return level ? plane : turnedAround(from.x, from.y, turn, size, to.x - from.x, to.y - from.y); }
-Spot Ride::back(const Spot &s) const { return plane.back()(s.x, s.y); }
+Spot Ride::back(const Spot &s) const { return still() ? s : plane.back()(s.x, s.y); }
+Spot Ride::shift(const Spot &own, const Spot &by) const {
+    if (still()) return by;
+    const Spot seen = plane(own.x, own.y), next = back({seen.x + by.x, seen.y + by.y});
+    return {next.x - own.x, next.y - own.y};
+}
+Ride rideNow(const Project &p, const Json &bind, std::int64_t time) {
+    if (bind.isNull()) return {};
+    return rideOf(p, bindFrom(bind), time, p.settings()->width, p.settings()->height).value_or(Ride());
+}
+MaskBox shownBox(const MaskBox &b, const Ride &d) { MaskBox r = carried(b, d); r.free = b.free; return r; }
+FrameBox carried(FrameBox b, const Ride &d) {
+    if (d.still()) return b;
+    for (int i = 0; i < 4; ++i) { const Spot s = d.plane(b.x[i], b.y[i]); b.x[i] = s.x; b.y[i] = s.y; }
+    const Spot c = d.plane(b.cx, b.cy);
+    b.cx = c.x;
+    b.cy = c.y;
+    b.w *= d.size;
+    b.h *= d.size;
+    b.turn += d.turn;
+    return b;
+}
 
 MaskBox carried(const MaskBox &b, const Ride &d) {
     if (d.still()) return b;
@@ -234,6 +255,16 @@ std::map<Id, int> riderCounts(const Project &p) {
     std::map<Id, int> r;
     bound(p, [&](const Id &, const Bind &b) { ++r[b.mask]; });
     return r;
+}
+std::set<Id> led(const Project &p) {
+    std::set<Id> r;
+    bound(p, [&](const Id &id, const Bind &b) { if (p.get<Mask>(b.mask)) r.insert(id); });
+    return r;
+}
+bool markRides(const Project &p, const WaterMark &m, std::int64_t time) {
+    if (m.corners || m.bind.isNull()) return false;        // «Из угла в угол» за маской не едет
+    const auto k = p.get<Mask>(bindFrom(m.bind).mask);
+    return k && time >= k->start && time < k->end;
 }
 std::vector<Id> leadsFor(const Project &p, const std::vector<Id> &ids) {
     std::map<Id, Id> after;                                // маска → за кем едет

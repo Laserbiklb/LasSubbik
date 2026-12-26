@@ -5,10 +5,14 @@
 #include "mainwindow.h"
 #include "keyrules.h"
 #include "mask.h"
+#include "lead.h"
+#include "drawing.h"
+#include "decor.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QProcess>
+#include <QScrollArea>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
@@ -288,6 +292,169 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(masks().empty() && tab.list()->rows().empty());
 }
 
+// «Привязать к маске»: меню, панели, перенос привязанного мышью
+static void attach(MainWindow &w, Settings &s) {
+    using namespace core;
+    Player &pl = w.player();
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto &doc = w.workspace().session().doc;
+    const auto title = [&] { const auto &x = doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto step = [&](const QString &name, const std::function<void(Project &)> &f) { Project p = now(); f(p); w.workspace().edit(std::move(p), name); QTest::qWait(20); };
+    const auto at = [&](const Spot &q) { const Rect f = pl.frameRect(); const auto z = now().settings(); const double k = w.preview()->devicePixelRatioF(); return QPoint(qRound((f.x + q.x / z->width * f.w) / k), qRound((f.y + q.y / z->height * f.h) / k)); };
+    const auto dots = [&](double screen) { return screen * w.preview()->devicePixelRatioF() * now().settings()->width / pl.frameRect().w; };
+    const auto send = [&](QEvent::Type t, QPoint p) {
+        QMouseEvent e(t, QPointF(p), w.preview()->mapToGlobal(QPointF(p)), t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(Qt::LeftButton), {});
+        QApplication::sendEvent(w.preview(), &e);
+    };
+    const auto drag = [&](QPoint a, QPoint b) { send(QEvent::MouseButtonPress, a); for (int i = 1; i <= 10; ++i) send(QEvent::MouseMove, a + (b - a) * i / 10); send(QEvent::MouseButtonRelease, b); QTest::qWait(30); };
+    const auto item = [](const QList<MenuItem> &l, const char *text) { for (const MenuItem &i : l) if (i.text.startsWith(QString::fromUtf8(text)) && i.enabled) return i; std::printf("нет пункта: %s\n", text); return MenuItem(); };
+    const auto run = [&](const MenuItem &i) { CHECK(i.run); if (i.run) i.run(); QTest::qWait(30); };
+    const auto button = [&](const char *text) -> QAbstractButton * { for (auto *b : w.findChildren<QAbstractButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(text)) return b; return nullptr; };
+    const auto grips = [&] { return std::get<engine::PreviewScene>(w.preview()->scene()).grips; };
+
+    CHECK(now().table(Kind::Clip).size() || (w.commands().trigger("redo"), now().table(Kind::Clip).size()));
+    pl.go(kFlicks, false);
+    // Без масок ехать не за кем
+    const double W = now().settings()->width, H = now().settings()->height;
+    Id cue, ink, mask, second;
+    step("Готовим", [&](Project &p) {
+        Cue c; c.id = cue = Id::make(); c.track = addTrack(p, TrackType::Subs, "Субтитры", true); c.end = 4 * kFlicks; c.text = "Едет за маской"; p.put(c);
+        ink = addStrokes(p, {{"#ff0000", 12, false, false, 0, {{.2, .3, 1}, {.3, .35, 1}}}}, {}, kFlicks).drawing;
+    });
+    w.setTab(Tab::Subs);
+    w.timeline()->setPicked({cue});
+    QList<MenuItem> sub = w.bindMenu().sub();
+    CHECK(sub.size() == 2 && !sub[1].enabled && sub[1].text == "Нет масок, за которыми можно ехать");
+    step("Маски", [&](Project &p) {
+        mask = addMask(p, {MaskForm::Rect, {.4, .4}, {.6, .6}, {}}, 0);
+        second = addMask(p, {MaskForm::Rect, {.7, .2}, {.8, .3}, {}}, 0);
+        for (const Id &id : {mask, second}) { Mask m = *p.get<Mask>(id); m.start = 0; m.end = 4 * kFlicks; p.put(m); }
+        changeMask(p, second, [](MaskLook &l) { l.way = MaskWay::Color; });
+        placeMask(p, mask, "place", {{.5, .5}, {}}, 0, true);
+        placeMask(p, mask, "place", {{.6, .4}, {}}, 2 * kFlicks, true);
+        placeMask(p, mask, "size", {{.2, .2}, {}}, 0, true);
+        placeMask(p, mask, "size", {{.3, .3}, {}}, 2 * kFlicks, true);
+        placeMask(p, mask, "turn", {{0}, {}}, 0, true);
+        placeMask(p, mask, "turn", {{20}, {}}, 2 * kFlicks, true);
+    });
+    // Меню: список масок, привязка с кадра под курсором, повторный выбор ничего не сбрасывает
+    pl.go(0, false);
+    sub = w.bindMenu().sub();
+    CHECK(sub.size() == 3 && sub[0].text == "Маски" && !sub[0].enabled);
+    run(item(sub, "Размытие, 00:00"));
+    CHECK(title() == "Прицепить к маске" && bindOf(now(), cue).mask == mask && w.hintBar()->shown().startsWith("Прицеплено"));
+    sub = w.bindMenu().sub();
+    CHECK(item(sub, "Размытие").checked && item(sub, "Место").checked && item(sub, "Перспективу").checked && item(sub, "Отцепить").run);
+    const auto pos = doc.state().pos;
+    run(item(sub, "Размытие"));
+    CHECK(doc.state().pos == pos);
+    // Рамка видна там, куда увела маска; мышь тянет там же
+    pl.go(2 * kFlicks, false);
+    QTest::qWait(60);
+    const auto shown = [&] { for (auto &x : letters::shownAt(now(), letters::cuesAt(now(), pl.place()), pl.place(), *letters::systemFonts())) if (x.cue->id == cue) return letters::captionBox(x, int(W), int(H), *letters::systemFonts()); return FrameBox(); };
+    const FrameBox a = shown();
+    CHECK(std::abs(a.turn - 20) < .1);
+    drag(at({a.cx, a.cy}), at({a.cx, a.cy}) + QPoint(40, -24));
+    const FrameBox b = shown();
+    CHECK(title() == "Перенос текста" || title().startsWith("Перенос"));
+    CHECK(std::abs(b.cx - a.cx - dots(40)) < 2 && std::abs(b.cy - a.cy + dots(24)) < 2 && std::abs(b.turn - 20) < .1);
+    CHECK(grips() && grips()->handles && std::abs(grips()->box.cx - b.cx) < 1 && !grips()->lineX);
+    QTest::qWait(80);
+    saveWhole(w, "Привязка-надпись");
+    // «Профи»: раздел «Привязка»
+    s.set("pro", true);
+    w.setTab(Tab::Pro);
+    QTest::qWait(30);
+    if (!w.pro().cues->binding() || !w.pro().cues->binding()->isVisible()) if (auto *k = button("Привязка")) { k->click(); QTest::qWait(30); }
+    BindBox *box = w.pro().cues->binding();
+    CHECK(box && box->isVisible() && box->full() && box->mask()->shown() == "Размытие, 00:00" && box->part(1)->isChecked());
+    if (box) {
+        for (QWidget *x = box->parentWidget(); x; x = x->parentWidget()) if (auto *area = qobject_cast<QScrollArea *>(x)) area->ensureWidgetVisible(box);
+        box->part(1)->click();
+        QTest::qWait(30);
+        CHECK(title() == "Повторять за маской" && !bindOf(now(), cue).turn && std::abs(shown().turn) < .1);
+        box = w.pro().cues->binding();
+        box->calm()->onChange(2);
+        QTest::qWait(30);
+        CHECK(title() == "Сглаживание дрожания" && bindOf(now(), cue).calm == 50 && w.pro().cues->binding()->calm()->shown() == "Сгладить средне");
+        QTest::qWait(80);
+        saveWhole(w, "Привязка-профи");
+        w.pro().cues->binding()->free()->click();
+        QTest::qWait(30);
+        CHECK(title() == "Отцепить от маски" && !bindOf(now(), cue) && !w.pro().cues->binding()->full());
+        w.commands().trigger("undo");
+        QTest::qWait(30);
+    }
+    s.set("pro", false);
+    // «Чистка кадра»: «Прицепить» и список
+    w.setTab(Tab::Clean);
+    CleanTab &tab = w.clean();
+    tab.list()->onPick(mask, false);
+    QTest::qWait(30);
+    if (!button("Прицепить")) if (auto *k = button("Прицеплено к маске")) { k->click(); QTest::qWait(30); }
+    CHECK(button("Прицепить") && button("Прицепить")->isEnabled() && tab.riders() && tab.riders()->ids() == std::vector<Id>{cue});
+    QList<MenuItem> more = tab.attachMenu();
+    CHECK(!item(more, "Рисунок").text.isEmpty() && !item(more, "Цвет").text.isEmpty() && more.size() == 2);
+    run(item(more, "Рисунок"));
+    run(item(tab.attachMenu(), "Цвет"));
+    CHECK(tab.riders()->ids().size() == 3 && !tab.attachMenu()[0].enabled && bindOf(now(), second).mask == mask);
+    QTest::qWait(80);
+    saveWhole(w, "Привязка-чистка");
+    // Вторая маска едет за первой: рамка и перенос — где видно; за ней первую уже не привязать
+    tab.list()->onPick(second, false);
+    QTest::qWait(30);
+    CHECK(tab.attachMenu().size() == 1 && !tab.attachMenu()[0].enabled);
+    if (const auto g = grips()) {
+        const Spot c{g->box.cx, g->box.cy};
+        const MaskBox own = maskBox(*now().get<Mask>(second), lookOf(*now().get<Mask>(second)), pl.place(), W, H);
+        CHECK(std::hypot(own.cx - c.x, own.cy - c.y) < 1);     // привязана на этом же кадре — ещё на своём месте
+    }
+    pl.go(0, false);
+    QTest::qWait(60);
+    if (const auto g = grips(); g && g->handles) {
+        const Spot c{g->box.cx, g->box.cy};
+        const MaskBox own = maskBox(*now().get<Mask>(second), lookOf(*now().get<Mask>(second)), pl.place(), W, H);
+        CHECK(std::hypot(own.cx - c.x, own.cy - c.y) > 10);
+        drag(at(c), at(c) + QPoint(30, 18));
+        CHECK(title() == "Перенос маски" && grips() && std::abs(grips()->box.cx - c.x - dots(30)) < 2 && std::abs(grips()->box.cy - c.y - dots(18)) < 2);
+    } else CHECK(!"рамка второй маски есть");
+    pl.go(2 * kFlicks, false);
+    // Рисунок: «Привязка» в «Оформлении», рамка вокруг видимого
+    w.setTab(Tab::Decor);
+    w.timeline()->setPicked({ink});
+    QTest::qWait(60);
+    if (auto *c = w.decor().control<ComboBox>("Привязка")) {
+        CHECK(c->isEnabled() && c->shown() == "Размытие, 00:00" && c->more && c->more().size() == 3 && !c->more()[0].checked);
+        run(c->more()[0]);
+        CHECK(title() == "Отцепить от маски" && !bindOf(now(), ink));
+        w.commands().trigger("undo");
+    } else CHECK(!"список привязки рисунка есть");
+    // Водяной знак: «За предметом», строка «За маской»; отцепить — «Стоит на месте»
+    step("Знак", [&](Project &p) { WaterMark m = markOf(p); m.on = true; m.text = "Мой канал"; setMark(p, m); });
+    w.decor().choose(DecorTab::What::Mark);
+    QTest::qWait(30);
+    if (auto *c = w.decor().mark()->control<ComboBox>("Где")) {
+        CHECK(c->more && c->more().size() == 1 && c->more()[0].enabled && !c->more()[0].checked);
+        run(c->more()[0]);
+        QTest::qWait(60);
+        CHECK(title() == "Водяной знак: за маской" && bindOf(now(), kMark));
+        auto *behind = w.decor().mark()->control<ComboBox>("За маской");
+        CHECK(behind && behind->shown().contains("00:00") && w.decor().mark()->control<ComboBox>("Где")->shown() == "За предметом");
+        QTest::qWait(80);
+        saveWhole(w, "Привязка-знак");
+        w.decor().mark()->control<ComboBox>("Где")->onChange(0);
+        QTest::qWait(60);
+        CHECK(!bindOf(now(), kMark) && !w.decor().mark()->control<ComboBox>("За маской"));
+    } else CHECK(!"список «Где» есть");
+    // Маску удалили — остальные стоят как не привязанные, отмена возвращает
+    w.setTab(Tab::Subs);
+    step("Удалить", [&](Project &p) { p.erase<Mask>(mask); });
+    w.timeline()->setPicked({cue});
+    CHECK(led(now()).empty() && !item(w.bindMenu().sub(), "Цвет").text.isEmpty());
+    w.commands().trigger("undo");
+    CHECK(led(now()).contains(cue));
+}
+
 int cleanPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -310,6 +477,9 @@ int cleanPart(int argc, char **argv) {
         w.resize(1366, 768);
         QTest::qWait(150);
         work(w, s, dir);
+        w.importFiles({dir + "/видео.mp4"});
+        CHECK(until([&] { return !w.importing() && w.workspace().project().table(core::Kind::Clip).size() == 2; }));
+        attach(w, s);
         w.hide();
     }
     CHECK(engine.error().empty());

@@ -114,6 +114,7 @@ void WholeRow::paintEvent(QPaintEvent *) {
 // ---------------------------------------------------------------- водяной знак
 
 void MarkTab::showMark(const core::Project &p) {
+    m_whole = p;
     m_mark = core::markOf(p);
     onEdit = [this](core::Project stage, const QString &title, const QString &merge) {
         // Шрифт и анимации пишет общая панель надписи: у знака свои названия шагов
@@ -128,7 +129,16 @@ void MarkTab::showMark(const core::Project &p) {
     m_all = 1;
     if (const QString s = shape(); s != m_shape || !m_body) { m_shape = s; buildRight(); } else fill();
 }
-QString MarkTab::shape() const { return QStringLiteral("%1%2%3").arg(m_mark.corners).arg(style().box).arg(style().glow); }
+QString MarkTab::shape() const { return QStringLiteral("%1%2%3").arg(m_mark.corners ? 1 : m_whole.get<core::Mask>(core::bindFrom(m_mark.bind).mask) ? 2 : 0).arg(style().box).arg(style().glow); }
+void MarkTab::follow(const core::Id &mask) {
+    change("step.mark.follow", [&](core::WaterMark &m) {
+        core::Project p = m_whole;
+        m.corners = false;
+        core::setMark(p, m);
+        core::bindTo(p, {core::kMark}, mask, place().time);
+        m.bind = core::markOf(p).bind;
+    });
+}
 void MarkTab::focusText() { if (m_text) { m_text->setFocus(); m_text->selectAll(); } }
 
 void MarkTab::change(const char *title, const std::function<void(core::WaterMark &)> &f, const QString &merge) {
@@ -199,10 +209,38 @@ void MarkTab::buildRight() {
     h = line(v, tx("mark.where"));
     auto *where_ = new ComboBox(tx("mark.where"), {tx("mark.still"), tx("mark.corners")});
     where_->setToolTip(tx("mark.corners.tip"));
-    where_->more = [] { MenuItem m; m.text = tx("mark.follow"); m.enabled = false; m.hint = tx("not.ready"); return QList<MenuItem>{m}; };
-    where_->onChange = [this](int i) { QMetaObject::invokeMethod(this, [this, i] { change("step.mark.where", [i](core::WaterMark &m) { m.corners = i == 1; }); }, Qt::QueuedConnection); };
-    m_fill.push_back([this, where_] { where_->setCurrentQuiet(m_mark.corners ? 1 : 0); });
+    const auto led = [this] { const core::Id m = core::bindFrom(m_mark.bind).mask; return !m_mark.corners && m_whole.get<core::Mask>(m) ? m : core::Id(); };
+    where_->more = [this, led] {
+        MenuItem m;
+        m.text = tx("mark.follow");
+        m.checked = bool(led());
+        const auto near_ = leadItems(m_whole, {core::kMark}, place().time, led(), [this](const core::Id &mask) { QMetaObject::invokeMethod(this, [this, mask] { follow(mask); }, Qt::QueuedConnection); });
+        m.enabled = near_.first().enabled;                     // масок нет — ехать не за кем
+        if (!m.enabled) m.hint = tx("mark.follow.none");
+        else if (!m.checked) m.run = [this] {                  // ближайшая к курсору; другую выбирают строкой ниже
+            const std::int64_t t = place().time;
+            core::Id best;
+            std::int64_t least = 0;
+            for (const core::Id &id : core::leadsFor(m_whole, {core::kMark})) { const auto k = m_whole.get<core::Mask>(id); const std::int64_t away = t < k->start ? k->start - t : t >= k->end ? t - k->end + 1 : 0; if (!best || away < least) { best = id; least = away; } }
+            QMetaObject::invokeMethod(this, [this, best] { follow(best); }, Qt::QueuedConnection);
+        };
+        return QList<MenuItem>{m};
+    };
+    where_->onChange = [this](int i) { QMetaObject::invokeMethod(this, [this, i] { change("step.mark.where", [i](core::WaterMark &m) { m.corners = i == 1; m.bind = {}; }); }, Qt::QueuedConnection); };
+    m_fill.push_back([this, where_, led] { if (led()) where_->setShown(tx("mark.follow"), -1, false); else where_->setShown({}, m_mark.corners ? 1 : 0, false); });
     h->addWidget(where_, 1);
+    if (led()) {
+        h = line(v, tx("mark.behind"));
+        auto *behind = new ComboBox(tx("mark.behind"), {});
+        behind->setMinimumWidth(40);
+        behind->more = [this, led] { return leadItems(m_whole, {core::kMark}, place().time, led(), [this](const core::Id &mask) { QMetaObject::invokeMethod(this, [this, mask] { follow(mask); }, Qt::QueuedConnection); }); };
+        behind->onStep = [](int) {};
+        m_fill.push_back([this, behind, led] { behind->setShown(leadName(m_whole, led()), -1, false); });
+        h->addWidget(behind, 1);
+        auto *how = new Label(tx("mark.follow.how"), 12.5, 400, kGray);
+        how->setWrap(1.45);
+        v->addWidget(how);
+    }
     if (m_mark.corners) {
         h = line(v, tx("mark.every"));
         auto *n = new NumberField(tx("mark.every"), 10, 1, 3600);
@@ -628,8 +666,23 @@ void DecorTab::drawing(QBoxLayout *v) {
             length->setEnabled(open);
         });
         h = line(v, tx("draw.stick"));
-        auto *stick = new ComboBox(tx("draw.stick"), {tx("draw.stick.no")});       // трекеров пока нет
-        stick->setNotReady();
+        auto *stick = new ComboBox(tx("draw.stick"), {});
+        stick->setMinimumWidth(40);
+        stick->more = [this] {
+            const core::Id now = core::bindOf(m_project, m_drawing).mask;
+            const auto to = [this](const core::Id &mask) { if (onBind) ::follow(onBind, {m_drawing}, mask, m_at); };
+            MenuItem no;
+            no.text = tx("draw.stick.no");
+            no.checked = !m_project.get<core::Mask>(now);
+            no.run = [to] { to({}); };
+            return QList<MenuItem>{no} << leadItems(m_project, {m_drawing}, m_at, now, to);
+        };
+        stick->onStep = [](int) {};
+        m_fill.push_back([this, stick] {
+            const QString name = leadName(m_project, core::bindOf(m_project, m_drawing).mask);
+            stick->setShown(name.isEmpty() ? tx("draw.stick.no") : name, -1, false);
+            stick->setEnabled(rideable(m_project, m_drawing));
+        });
         h->addWidget(stick, 1);
     }
     v->addStretch();
