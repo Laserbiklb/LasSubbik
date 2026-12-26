@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "burnwindow.h"
 #include "reframe.h"
 #include "cutout.h"
 #include "options.h"
@@ -270,6 +271,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.onEscape = [this] {
         if (m_dragging || m_pressed) { endDrag(true); return true; }
         if (cancelMouse()) return true;
+        if (m_burn) { if (!dropBurnBox()) m_burn->close(); return true; }
         if (m_pencil) { setPencil(false); return true; }
         if (forming() != Forming::None) { setForming({}, Forming::None); return true; }
         if (m_voice && m_voice->active()) { m_voice->stop(); return true; }
@@ -1130,6 +1132,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         };
     };
     makeAutosubs();
+    makeBurned();
     m_lights = new LightCopies(this, *m_tasks, m_player->stage());
     m_lights->tell = [this](core::MessageKind k, const QString &t, const QString &x, const QList<MessageAction> &a, bool sticky, qint64 ms) { tell(k, t, x, a, sticky, false, ms); };
     m_lights->playing = [this] { return m_player->playing(); };
@@ -1280,7 +1283,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(m_frameBox ? tx("read.hint") : m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
+    m_hint->setHint(m_burn && m_burn->setup().where == BurnSetup::Box && !m_burnBox ? tx("burn.hint") : m_frameBox ? tx("read.hint") : m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {
@@ -1311,6 +1314,7 @@ void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
     keepFonts();
     if (m_translateChat) { if (w.hasProject() && w.session().id() == m_chatProject) m_translateChat->look(); else m_translateChat->close(); }
+    checkBurned();
     placeData();
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;

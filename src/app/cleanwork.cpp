@@ -3,6 +3,7 @@
 #include "cleantab.h"
 #include "bindmenu.h"
 #include "keyrules.h"
+#include "burnwindow.h"
 #include "mainwindow.h"
 #include "still.h"
 #include <QColor>
@@ -117,6 +118,7 @@ core::Spot MainWindow::spotAt(const QPointF &px) const {
 void MainWindow::setMaskDraw(std::optional<core::MaskForm> f) {
     if (!f && !m_drawn) return;
     if (f) {
+        if (m_burn) m_burn->close();
         if (m_voice->refuse()) return;
         if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
         if (m_player->playing()) m_player->pause();

@@ -8,6 +8,7 @@ namespace core {
 
 struct Part { double x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool operator==(const Part &) const = default; };        // доли кадра проекта
 std::shared_ptr<const Clip> clipOnTop(const Project &p, std::int64_t time);    // верхний видеоклип видимых дорожек
+Project withoutOver(const Project &p);                     // одно видео: ни масок, ни надписей, ни рисунков и картинок, ни эффектов
 // Только этот клип на своём месте: ни масок, ни надписей, ни эффектов, ни прозрачности. Кадр в scale раз больше
 Project clipAlone(const Project &p, const Id &clip, double scale);
 double shotScale(const Project &p, const Part &box);       // мелкое читается по крупному кадру; у исходника точек может быть больше, чем у проекта

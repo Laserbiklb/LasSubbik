@@ -3,6 +3,7 @@
 #include "frametext.h"
 #include "library.h"
 #include "log.h"
+#include "burnwindow.h"
 #include "mainwindow.h"
 #include "voiceover.h"
 #include <QApplication>
@@ -29,6 +30,7 @@ std::int64_t MainWindow::frameSeen() const {
 
 void MainWindow::readFrame() {
     if (!m_editing || m_voice->refuse()) return;
+    if (m_burn) m_burn->close();
     if (m_readingFrame.lock()) return void(m_messages->show(core::MessageKind::Info, tx("read.busy")));
     if (m_player->empty() || !core::clipOnTop(m_workspace->project(), frameSeen())) return void(m_messages->show(core::MessageKind::Info, tx("read.no.video"), tx("read.no.video.text")));
     if (m_player->playing()) m_player->pause();

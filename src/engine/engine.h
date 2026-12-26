@@ -48,6 +48,9 @@ struct PreviewScene {
         struct Draft { std::vector<core::Spot> line, dots; bool closed = false; std::optional<core::Spot> next; bool operator==(const Draft &) const = default; } draft;
         // Кисть карандаша маски: место и радиус в точках кадра, след начатого штриха
         struct Brush { core::Spot at; double radius = 0; bool cut = false, shown = true; std::vector<core::Spot> trail; };
+        // Место поиска вшитых субтитров: левый верхний и правый нижний угол, точки кадра; dots — обведено мышью, за углы тянут
+        struct Field { std::array<double, 4> at{}; bool dots = false; };
+        std::optional<Field> field;
         std::optional<Brush> brush; };      // handles — есть сама рамка; more — рамки без ручек; corners — тянут углы: ручки квадратные, поворота нет; lines, pins — сетка, точки кадра; squares — рамки рисунков с квадратами по углам; ring — круг ластика: место и радиус
     std::optional<Grips> grips;
     static constexpr double kGripInset = 8, kTurnFar = 22;     // сколько до края окна; от рамки до ручки поворота

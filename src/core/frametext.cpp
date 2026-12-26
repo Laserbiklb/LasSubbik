@@ -15,33 +15,48 @@ std::shared_ptr<const Clip> clipOnTop(const Project &p, std::int64_t time) {
     return r;
 }
 
-Project clipAlone(const Project &p, const Id &clip, double scale) {
+namespace {
+void bare(Project &p, const Clip &c) {                     // без эффектов и прозрачности
+    Clip one = c;
+    for (const Effect &e : std::vector<Effect>(one.effects)) dropEffect(one, e.id);        // вместе с ключами
+    one.keys.set("opacity", {});
+    one.opacity = 1;
+    p.put(std::move(one));
+}
+}  // namespace
+
+Project withoutOver(const Project &p) {
     Project r = p;
     const auto drop = [&]<class T>(const T *) {
         std::vector<Id> all;
-        r.each<T>([&](const T &x) { if (!(x.id == clip)) all.push_back(x.id); });
+        p.each<T>([&](const T &x) { all.push_back(x.id); });
         for (const Id &id : all) r.erase<T>(id);
     };
     drop(static_cast<const Cue *>(nullptr));
     drop(static_cast<const Mask *>(nullptr));
     drop(static_cast<const Drawing *>(nullptr));
-    const auto c = r.get<Clip>(clip);
-    if (!c) return r;
-    std::vector<Id> others;
-    r.each<Clip>([&](const Clip &x) { if (x.inside == c->inside && !(x.id == clip)) others.push_back(x.id); });
-    for (const Id &id : others) r.erase<Clip>(id);
-    Clip one = *c;
-    one.opacity = 1;
-    for (const Effect &e : std::vector<Effect>(one.effects)) dropEffect(one, e.id);        // вместе с ключами
-    one.keys.set("opacity", {});
-    one.joinTo = {};
-    one.joinType = 0;
-    one.joinLength = 0;
-    r.put(std::move(one));
+    p.each<Clip>([&](const Clip &c) {
+        const auto t = p.get<Track>(c.track);
+        if (t && t->type == int(TrackType::Image)) r.erase<Clip>(c.id);
+        else if (t && t->type == int(TrackType::Video)) bare(r, c);
+    });
+    return r;
+}
+
+Project clipAlone(const Project &p, const Id &clip, double scale) {
+    Project r = withoutOver(p);
+    if (const auto c = r.get<Clip>(clip)) {
+        p.each<Clip>([&](const Clip &x) { if (x.inside == c->inside && !(x.id == clip)) r.erase<Clip>(x.id); });
+        Clip one = *c;
+        one.joinTo = {};
+        one.joinType = 0;
+        one.joinLength = 0;
+        r.put(std::move(one));
+    }
     ProjectSettings s = *r.settings();
     s.width = std::max(2, int(std::lround(s.width * scale)));
     s.height = std::max(2, int(std::lround(s.height * scale)));
-    r.put(s);
+    r.put(std::move(s));
     return r;
 }
 

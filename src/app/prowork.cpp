@@ -83,15 +83,17 @@ void MainWindow::makePro() {
     };
     Player::FrameMouse &m = m_player->frameMouse;
     m.press = [this](const QPointF &px, Qt::KeyboardModifiers k) {
+        if (m_burn) { pressBurn(px); return true; }
         if (m_frameBox) { frameBoxPull(px, true); return true; }
         if (m_pencil) return pressInk(px, k);
         if (m_tab == Tab::Clean) { if (!m_take) return pressClean(px, k, false); takeColor(px); return true; }
         if (m_tab == Tab::Pro) finishText(true);
         return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px) ? true : pressFrame(px);
     };
-    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_frameBox) frameBoxPull(px, false); else if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
-    m.drop = [this](const QPointF &px) { if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
+    m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_burn) pullBurn(px); else if (m_frameBox) frameBoxPull(px, false); else if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
+    m.drop = [this](const QPointF &px) { if (m_burn) dropBurn(px); else if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
     m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) -> std::optional<QCursor> {
+        if (m_burn) return overBurn(px);
         if (m_frameBox) return QCursor(Qt::CrossCursor);
         if (m_pencil) { overInk(px); return QCursor(m_penBar->eraser() ? Qt::BlankCursor : Qt::CrossCursor); }
         if (m_tab == Tab::Clean) return m_take ? QCursor(Qt::CrossCursor) : overClean(px, k);
@@ -100,9 +102,10 @@ void MainWindow::makePro() {
         if (!m_take) if (const auto c = overDecor(px)) return c;
         return overFrame(px);
     };
-    m.twice = [this](const QPointF &px) { if (m_frameBox) return false; if (m_tab == Tab::Clean) return !m_pencil && twiceClean(); return !m_pencil && captionFirst(px) && twiceCaption(px); };
-    m.pressRight = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_frameBox && !m_pencil && m_maskPen != CleanTab::Pen::None && pressClean(px, k, true); };
+    m.twice = [this](const QPointF &px) { if (m_frameBox || m_burn) return false; if (m_tab == Tab::Clean) return !m_pencil && twiceClean(); return !m_pencil && captionFirst(px) && twiceCaption(px); };
+    m.pressRight = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_burn && !m_frameBox && !m_pencil && m_maskPen != CleanTab::Pen::None && pressClean(px, k, true); };
     m.menu = [this](const QPointF &px, const QPoint &global) {
+        if (m_burn) { dropBurnBox(); return true; }
         if (stopFrameBox()) return true;
         if (m_pencil) { setPencil(false); return true; }
         if (m_tab == Tab::Clean ? !m_take && menuClean(px, global) : captionFirst(px) ? menuCaption(px, global) : menuDecor(px, global)) return true;
@@ -252,6 +255,12 @@ void MainWindow::showGrips(const core::Project &p) {
             g->draft.closed = true;
             g->draft.line = {a, {b.x, a.y}, b, {a.x, b.y}};
         } else g.reset();
+    }
+    if (m_burn) {                                  // синим — где искать вшитые субтитры
+        g = engine::PreviewScene::Grips{{}, *p.settings(), {}, {}};
+        g->handles = false;
+        if (const auto f = burnField()) g->field = {{f->x0 * g->frame.width, f->y0 * g->frame.height, f->x1 * g->frame.width, f->y1 * g->frame.height}, f == m_burnBox};
+        else g.reset();
     }
     m_player->setGrips(g);
 }

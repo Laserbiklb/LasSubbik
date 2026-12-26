@@ -19,14 +19,16 @@ std::vector<core::Cell> Eyes::find(Room &r, const core::Dots &s) const {
     return core::linesIn(y.as<float>(), w, s.w, s.h);
 }
 
-std::vector<core::ReadLine> Eyes::read(Room &r, const core::Dots &s, double sure) const {
+std::vector<core::ReadLine> Eyes::read(Room &r, const core::Dots &s, double sure) const { return read(r, s, find(r, s), sure); }
+
+std::vector<core::ReadLine> Eyes::read(Room &r, const core::Dots &s, const std::vector<core::Cell> &where, double sure) const {
     if (!m_letters.count()) {
         std::string yml;
         if (core::readFile(m_folder / "rec" / "inference.yml", yml) == core::Error::None) m_letters = core::Letters::parse(yml);
         if (!m_letters.count()) throw std::runtime_error("нет алфавита для чтения");
     }
     std::vector<core::ReadLine> all;
-    for (const core::Cell &c : find(r, s)) {
+    for (const core::Cell &c : where) {
         r.check();
         int w = 0;
         const std::vector<float> x = core::forReading(core::cut(s, c), w);
@@ -42,7 +44,8 @@ std::vector<core::ReadLine> Eyes::read(Room &r, const core::Dots &s, double sure
 
 Sight realSight(const std::filesystem::path &folder) {
     const auto eyes = std::make_shared<Eyes>(folder);
-    return {[eyes](Room &r) { eyes->load(r); }, [eyes](Room &r, const core::Dots &s, double sure) { return eyes->read(r, s, sure); }};
+    return {[eyes](Room &r) { eyes->load(r); }, [eyes](Room &r, const core::Dots &s, double sure) { return eyes->read(r, s, sure); }, [eyes](Room &r, const core::Dots &s) { return eyes->find(r, s); },
+            [eyes](Room &r, const core::Dots &s, const std::vector<core::Cell> &where, double sure) { return eyes->read(r, s, where, sure); }};
 }
 
 }  // namespace neuro

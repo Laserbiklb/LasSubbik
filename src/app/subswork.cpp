@@ -335,7 +335,7 @@ QList<MenuItem> MainWindow::subsMenu() {
     place("subs.assembly", "subs.assembly.how", "assemblyai");
     item("subs.keys", nullptr, [this] { openSettings(SettingsWindow::Translate); });
     head("subs.from.picture");
-    item("subs.burned", "subs.burned.how");
+    item("subs.burned", "subs.burned.how", [this] { findBurned(); });
     item("subs.frame", "subs.frame.how", [this] { readFrame(); });
     head("subs.who");
     // Сервис отмечает говорящих сам; остальным способам нужна нейросеть, её пока нет

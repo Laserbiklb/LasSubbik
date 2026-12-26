@@ -2,6 +2,7 @@
 #include "reframe.h"
 #include "about.h"
 #include "collect.h"
+#include "burned.h"
 #include "commands.h"
 #include "engineview.h"
 #include "frame.h"
@@ -226,6 +227,9 @@ public:
     std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
     void readFrame();                         // «Прочитать текст в рамке…»: дальше ждём рамку на видео
     bool framing() const { return m_frameBox.has_value(); }
+    void findBurned();                        // «Найти вшитые субтитры»
+    class BurnWindow *burnWindow() const { return m_burn; }
+    std::optional<core::Part> burnField() const;       // где искать; пусто — окна нет или ещё не обвели
     hear::Wire wire;                          // сеть сервисов
     double serviceSecond = 1000;              // автотест ждёт сервис быстрее
     QString asrWhere() const;                 // «here», «groq», «assemblyai»
@@ -368,6 +372,28 @@ private:
     static void read(ReadingFrame &l, const neuro::Sight &see, neuro::Bench &bench, TaskControl &c);
     void frameRead(ReadingFrame &l);
     MenuItem readItem();
+    struct Burning;
+    struct BurnPull { std::optional<core::Part> was; core::Spot from; bool whole = false; };       // from — откуда тянут, доли кадра
+    std::weak_ptr<Burning> m_burning;         // идёт поиск вшитых субтитров
+    class BurnWindow *m_burn = nullptr;
+    std::unique_ptr<struct BurnSetup> m_burnSetup;     // выбранное в прошлый раз, до закрытия программы
+    std::pair<core::Id, core::Id> m_burnOf;   // проект и составной клип, где открыли окно
+    std::optional<core::Part> m_burnBox;
+    std::optional<BurnPull> m_burnPull;
+    void makeBurned();
+    void checkBurned();
+    bool refuseBurned();
+    core::Project burnedView(bool &lost) const;
+    bool videoUnder(const core::Part &box);
+    bool dropBurnBox();
+    int burnHit(const QPointF &px) const;
+    core::Spot burnSpot(const QPointF &px) const;
+    void pressBurn(const QPointF &px);
+    void pullBurn(const QPointF &px);
+    void dropBurn(const QPointF &px);
+    QCursor overBurn(const QPointF &px) const;
+    void startBurned(const core::Part &region, const core::BurnedLook &look);
+    void burnedFound(const Burning &l, bool stopped);
     QPointer<TranslateWindow> m_translateWindow;
     QPointer<ChatWindow> m_translateChat;
     core::Id m_chatProject;

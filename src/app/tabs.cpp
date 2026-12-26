@@ -163,7 +163,10 @@ QWidget *leftPage(Tab t) {
         break;
     }
     case Tab::Clean: {
-        h->addWidget(off(new Button(Button::Primary, tx("clean.burned"))));
+        auto *find = new Button(Button::Primary, tx("clean.burned"));
+        find->setObjectName(QStringLiteral("burned"));
+        find->setToolTip(tx("clean.burned.tip"));
+        h->addWidget(find);
         h->addStretch();
         auto *k = row(v, 6);
         k->addWidget(new Label(tx("clean.new"), 13, 400, kGray), 1);

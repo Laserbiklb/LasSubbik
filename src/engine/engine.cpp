@@ -357,6 +357,16 @@ void Engine::draw(View &v, const PreviewScene &s) {
             m_d2d->DrawEllipse(e, m_brush.Get(), 1);
             m_brush->SetColor(color(0x4d94ff));
         }
+        if (g.field) {                             // лист WinBurn: у целого кадра обводка внутрь, у обведённого — наружу
+            const auto a = there({g.field->at[0], g.field->at[1]}), z = there({g.field->at[2], g.field->at[3]});
+            const float by = g.field->dots ? -k : k;
+            m_brush->SetColor(color(0x4d94ff, .07f));
+            m_d2d->FillRectangle(D2D1::RectF(a.x, a.y, z.x, z.y), m_brush.Get());
+            m_brush->SetColor(color(0x4d94ff));
+            m_d2d->DrawRectangle(D2D1::RectF(a.x + by, a.y + by, z.x - by, z.y - by), m_brush.Get(), 2 * k);
+            m_brush->SetColor(D2D1::ColorF(1, 1, 1));
+            if (g.field->dots) for (const float x : {a.x, z.x}) for (const float y : {a.y, z.y}) m_d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), 4.5f * k, 4.5f * k), m_brush.Get());
+        }
         if (!g.draft.line.empty()) draft(g, there, k);
         if (g.brush) brush(g, there, float(f.w) / float(g.frame.width), k);
         m_brush->SetColor(color(0x4d94ff));
