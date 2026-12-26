@@ -92,7 +92,7 @@ static void here() {
     ToTranslate t;
     t.all = {"One", "Two", " ", "Three", "Four", "Five", "Six"};
     const CueToTranslate c{{1, 1}, 5, {"Four", {}}, {}};
-    CHECK(questionFor(t, c) == "[Background Information]\nTwo\nThree\nFour\nFive\n\nPlease translate the following text into Russian, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nFour");
+    CHECK(questionFor(t, c) == "[Background Information]\nOne\nTwo\nThree\nFour\n\nPlease translate the following text into Russian, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nFour");
     CHECK(questionFor(t, c, false) == "Translate the following text into Russian. Note that you should only output the translated result without any additional explanation.\n\nFour");
     ToTranslate alone;
     alone.all = {"A < B\nC"};
@@ -103,6 +103,11 @@ static void here() {
     const auto read = [](const char *a, const char *from) { return readAnswer(a, {from, {}}).text; };
     CHECK(read("  [Translation]\nПеревод: «Привет»\n", "Hi") == "Привет" && read("“Привет”", "Hi") == "Привет");
     CHECK(read("«Привет»", "\"Hi\"") == "«Привет»" && read("«Да», — сказал он", "Yes") == "«Да», — сказал он" && read("\"", "Hi") == "\"");
+    CHECK(read("Без перерыва.", "without a break.") == "без перерыва." && read("Имя", "a name I'm") == "имя" && read("Маргарет", "to Margaret") == "Маргарет" && read("США", "the states") == "США" && read("Без", "Without") == "Без");
+    CHECK(read("[Источник текста] [дверь]", "[door]") == "[дверь]");
+    const auto wrong = [](const char *a, const char *from) { return strayed(a, {from, {}}); };
+    CHECK(wrong("[Информация для контекста] Да", "Yes") && wrong("Портал Нether там", "The Nether portal is there") && wrong("Он рассказал о буре, а потом все они долго качали воду", "He told"));
+    CHECK(!wrong("Он AFK, давай", "He's AFK") && !wrong("Да", "Yes") && !wrong("Почему бы и нет?", "Why?") && !wrong("5-й A4", "x"));
     CHECK(read("Раз\n\n два ", "One two") == "Раз два" && read("Раз\n\n два ", "One\ntwo") == "Раз\nдва");
     CHECK(read("A < B & <b>C</b> &lt;", "x") == "A < B & <b>C</b> &lt;" && read(" \n ", "x").empty());
     const RichText r = readAnswer("<b>Раз</b>\nдва", bold);

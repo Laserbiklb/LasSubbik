@@ -32,9 +32,10 @@ std::string chatText(const std::vector<CueToTranslate> &part, int k, int n, cons
 struct ChatAnswer { std::vector<std::pair<std::size_t, RichText>> found; std::vector<int> missing; };      // место в части; номера без ответа
 ChatAnswer readChat(std::string_view answer, const std::vector<CueToTranslate> &part);
 
-// Нейросеть на этом компьютере (Hy-MT3): по реплике за раз, around — с тремя прежними и одной следующей для смысла
+// Нейросеть на этом компьютере (Hy-MT3): по реплике за раз, around — с тремя прежними для смысла
 std::string questionFor(const ToTranslate &t, const CueToTranslate &c, bool around = true);
 RichText readAnswer(std::string_view answer, const RichText &from);        // без пояснений, кавычек вокруг и пустых строк; строк — как в оригинале
+bool strayed(std::string_view answer, const RichText &from);           // в ответе чужое: пересказ соседей, служебная пометка, слово из двух алфавитов
 
 struct Translated { Id id; std::string was; RichText text; };
 struct PlacedTranslation { Project project; int done = 0, skipped = 0; };

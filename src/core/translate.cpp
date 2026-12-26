@@ -1,4 +1,5 @@
 #include "translate.h"
+#include "spell.h"
 #include "tracktools.h"
 #include <algorithm>
 #include <map>
@@ -265,19 +266,42 @@ std::string questionFor(const ToTranslate &t, const CueToTranslate &c, bool arou
     const std::string keep = tags ? " Keep the HTML tags around the same words." : "";
     std::string near_;
     int count = 0;
-    if (around) for (int i = std::max(0, c.number - 4); i <= c.number && i < int(t.all.size()); ++i) {
+    // Следующей реплики нет: небольшая модель вставляет её перевод в эту
+    if (around) for (int i = std::min(c.number, int(t.all.size())) - 1; i >= 0 && count < 4; --i) {
         const std::string_view s = trimmed(t.all[std::size_t(i)]);
         if (s.empty()) continue;
         ++count;
-        near_ += (near_.empty() ? "" : "\n") + std::string(s);
+        near_ = std::string(s) + (near_.empty() ? "" : "\n") + near_;
     }
     if (count < 2) return "Translate the following text into Russian. Note that you should only output the translated result without any additional explanation." + keep + "\n\n" + text;
     return "[Background Information]\n" + near_ + "\n\nPlease translate the following text into Russian, taking the provided background information into consideration. Only output the translated result without any additional explanation." + keep + "\n\n[Source Text]\n" + text;
 }
 
+namespace {
+bool russian(char32_t c) { return c >= 0x400 && c < 0x460; }
+bool latin(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+// Продолжение фразы начато с большой буквы — оригинал был с маленькой. Есть в нём имена — не трогаем: вдруг перевод начат с имени
+void continued(RichText &to, std::string_view from) {
+    const std::u32string a = decode(trimmed(from)), b = decode(to.text);
+    if (a.empty() || b.size() < 2 || a[0] < 'a' || a[0] > 'z' || b[0] < 0x410 || b[0] > 0x42F || (b[1] >= 0x410 && b[1] <= 0x42F)) return;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] >= 'A' && a[i] <= 'Z' && !(a[i] == 'I' && (i + 1 == a.size() || !latin(a[i + 1])) && (!i || !latin(a[i - 1])))) return;
+    to.text.replace(0, 2, lowered(std::string_view(to.text).substr(0, 2)));
+}
+}  // namespace
+
+bool strayed(std::string_view s, const RichText &from) {
+    s = trimmed(s);
+    for (const std::string_view label : {"[Информация", "[Background", "[Контекст", "[Фон"}) if (s.starts_with(label)) return true;
+    const std::u32string a = decode(s), b = decode(from.text);
+    if (a.size() > b.size() * 2 + 25 && from.words.empty()) return true;
+    for (std::size_t i = 1; i < a.size(); ++i) if ((russian(a[i]) && latin(a[i - 1])) || (latin(a[i]) && russian(a[i - 1]))) return true;
+    return false;
+}
+
 RichText readAnswer(std::string_view s, const RichText &from) {
     s = trimmed(s);
-    for (const std::string_view word : {"[Source Text]", "[Translation]", "Перевод:", "Translation:"}) if (s.starts_with(word)) s = trimmed(s.substr(word.size()));
+    for (const std::string_view word : {"[Source Text]", "[Translation]", "[Источник текста]", "[Исходный текст]", "[Перевод]", "Перевод:", "Translation:"}) if (s.starts_with(word)) s = trimmed(s.substr(word.size()));
     if (!quoteAt(trimmed(from.text), kOpen, false)) if (const std::size_t a = quoteAt(s, kOpen, false), b = quoteAt(s, kClose, true); a && b && s.size() >= a + b) s = trimmed(s.substr(a, s.size() - a - b));
     const bool one = trimmed(from.text).find('\n') == std::string_view::npos;
     std::string text;
@@ -291,7 +315,9 @@ RichText readAnswer(std::string_view s, const RichText &from) {
         swapAll(text, "<", "&lt;");
         swapAll(text, "&lt;br>", "<br>");
     }
-    return fromMarkup(text, from);
+    RichText r = fromMarkup(text, from);
+    continued(r, from.text);
+    return r;
 }
 
 PlacedTranslation placeTranslated(const Project &view, const std::vector<Translated> &all) {

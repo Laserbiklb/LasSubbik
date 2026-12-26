@@ -1,5 +1,8 @@
 // Перевод на этом компьютере: порядок, остановка, сбои. Нейросеть подставная.
 #include "tongue.h"
+#include "richtext.h"
+#include <chrono>
+#include <fstream>
 #include <cstdio>
 
 using namespace neuro;
@@ -12,8 +15,33 @@ static core::ToTranslate cues(int n) {
     return t;
 }
 
+// tongue_tests помощник --real модель.gguf реплики.txt [--cpu] — настоящий перевод: строка файла — реплика, теги <b>, <i> и другие понимаются
+static int real(const char *model, const char *file, bool cpu) {
+    core::ToTranslate t;
+    std::ifstream in(file);
+    for (std::string s; std::getline(in, s);) {
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+        if (s.empty()) continue;
+        const core::RichText from = core::fromMarkup(s, {});
+        t.all.push_back(from.text);
+        t.cues.push_back({core::Id{1, t.all.size()}, int(t.all.size()), from, {}});
+    }
+    Bench bench;
+    bench.setCpuOnly(cpu);
+    using Clock = std::chrono::steady_clock;
+    const auto began = Clock::now();
+    Clock::time_point second = began;
+    const Interpreted r = interpret(bench, realTongue(model, Hunyuan::Small), t, {}, [&](const Interpreting &i) { if (i.now == 2) second = Clock::now(); });
+    const double all = std::chrono::duration<double>(Clock::now() - began).count(), rest = std::chrono::duration<double>(Clock::now() - second).count();
+    for (const core::Translated &x : r.got) std::printf("%s\n    %s\n", core::markupOf(t.cues[std::size_t(x.id.b - 1)].from, true).c_str(), core::markupOf(x.text, true).c_str());
+    std::printf("реплик %zu из %zu, всего %.1f с, первая с загрузкой %.1f с, дальше %.0f мс на реплику, %s%s %s\n", r.got.size(), t.cues.size(), all, all - rest, rest * 1000 / double(std::max<std::size_t>(1, t.cues.size() - 1)),
+                r.gpu ? "видеокарта " : "", r.cpu ? "процессор " : "", (r.trouble + r.card).c_str());
+    return r.got.size() == t.cues.size() ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) Bench::setHelper(argv[1]);
+    if (argc > 4 && std::string_view(argv[2]) == "--real") return real(argv[3], argv[4], argc > 5);
     CHECK(wrapped(Hunyuan::Small, "Q") == "<｜hy_begin▁of▁sentence｜><｜hy_User｜>Q<｜hy_Assistant｜>" && wrapped(Hunyuan::Middle, "Q") == "<|startoftext|>Q<|extra_0|>");
     CHECK(wrapped(Hunyuan::Large, "Q") == "<｜hy_begin▁of▁sentence｜><｜reasoning_mode｜>reasoning_effort:no_think<｜hy_User｜>Q<｜hy_Assistant｜><think></think>");
     Bench bench;

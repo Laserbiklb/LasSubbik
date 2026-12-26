@@ -44,7 +44,14 @@ Interpreted interpret(Bench &bench, const Tongue &tongue, const core::ToTranslat
                 std::string q = core::questionFor(what, c);
                 if (q.size() > kLongest) q = core::questionFor(what, c, false);
                 if (q.size() > kLongest) continue;                         // такая реплика остаётся как была
-                core::RichText t = core::readAnswer(tongue.say(room, q, std::clamp(int(c.from.text.size()), 300, 1500)), c.from);
+                const int most = std::clamp(int(c.from.text.size()), 300, 1500);
+                std::string a = tongue.say(room, q, most);
+                // Соседи сбили — ещё раз без них. И так чужое — остаётся то, что короче
+                if (const std::string alone = core::questionFor(what, c, false); core::strayed(a, c.from) && alone != q) {
+                    room.check();
+                    if (std::string b = tongue.say(room, alone, most); !core::strayed(b, c.from) || b.size() < a.size()) a = std::move(b);
+                }
+                core::RichText t = core::readAnswer(a, c.from);
                 (gpu ? r.gpu : r.cpu) = true;
                 if (!said++) began = Clock::now();
                 if (!t.text.empty()) r.got.push_back({c.id, c.was, std::move(t)});
