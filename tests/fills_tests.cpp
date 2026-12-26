@@ -173,6 +173,7 @@ int main(int argc, char **argv) {
             engine::Composer::Image out;
             bool all = true;
             for (int f = 30; f < 42; ++f) all = all && film(s, f, out) && at(s.composer(), out, .5, .6).blue() && !at(s.composer(), out, .2, .6).blue();
+            CHECK(until([&] { return x.fills->bank().count() >= 14; }));      // два из просмотра и двенадцать кадров
             CHECK(all && n.calls > before && n.calls <= before + 14 && s.trouble().empty());
         }
         // Нет нейросети — размытие, кадр не ждёт

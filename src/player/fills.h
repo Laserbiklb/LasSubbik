@@ -81,7 +81,7 @@ public:
 
 private:
     void came();
-    void keep(const std::string &code, core::PixelsPtr p, bool store);
+    void keep(const std::string &code, core::PixelsPtr p);
     mutable std::mutex m_lock;
     Net m_net;
     std::list<std::pair<std::string, core::PixelsPtr>> m_fresh;    // только что посчитанные
