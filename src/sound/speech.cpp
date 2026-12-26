@@ -77,16 +77,15 @@ private:
     Handle m_to, m_from, m_process;
 };
 
-// Кусок звука для помощника: с разгоном, моно, 16 кГц
-std::vector<float> listen(ClipFile &f, core::Channels channels, std::int64_t part) {
-    const std::int64_t first = part * kPart - kWarm;           // номер первого куска по 32 мс
-    constexpr int windows = kPart + kWarm, count = windows * core::kVoiceStep + kTaps * 2 + 1;
-    std::vector<float> s(std::size_t(count) * 2), mono(static_cast<std::size_t>(count)), r(std::size_t(windows) * 512);
-    const std::int64_t from = first * core::kVoiceStep - kTaps;
-    const int skip = int(std::clamp<std::int64_t>(-from, 0, count));       // до начала файла — тишина
-    f.read(from + skip, s.data() + skip * 2, count - skip);
-    core::takeChannels(channels, s.data(), count);
-    for (int i = 0; i < count; ++i) mono[std::size_t(i)] = (s[std::size_t(i) * 2] + s[std::size_t(i) * 2 + 1]) / 2;
+// Моно, 16 кГц: count отсчётов, первый — на месте from файла (отсчёты 48 кГц)
+std::vector<float> thin(ClipFile &f, core::Channels channels, std::int64_t from, int count) {
+    const int n = count * kDown + kTaps * 2 + 1;
+    std::vector<float> s(std::size_t(n) * 2), mono(static_cast<std::size_t>(n)), r(static_cast<std::size_t>(count));
+    from -= kTaps;
+    const int skip = int(std::clamp<std::int64_t>(-from, 0, n));           // до начала файла — тишина
+    f.read(from + skip, s.data() + skip * 2, n - skip);
+    core::takeChannels(channels, s.data(), n);
+    for (int i = 0; i < n; ++i) mono[std::size_t(i)] = (s[std::size_t(i) * 2] + s[std::size_t(i) * 2 + 1]) / 2;
     const auto &h = filter();
     for (std::size_t k = 0; k < r.size(); ++k) {
         const float *x = mono.data() + k * kDown;
@@ -95,6 +94,10 @@ std::vector<float> listen(ClipFile &f, core::Channels channels, std::int64_t par
         r[k] = v;
     }
     return r;
+}
+// Кусок звука для помощника, с разгоном
+std::vector<float> listen(ClipFile &f, core::Channels channels, std::int64_t part) {
+    return thin(f, channels, (part * kPart - kWarm) * core::kVoiceStep, (kPart + kWarm) * 512);
 }
 }  // namespace
 
@@ -360,6 +363,63 @@ void SpeechStore::run(std::stop_token stop) {
         if (stop.stop_requested()) break;
     }
     for (const auto &k : fresh) store(k);          // закрываемся: найденное не пропадёт
+}
+
+// ---------------------------------------------------------------- речь для распознавания
+
+struct FileSpeech::Impl { core::Media media; core::Clip clip; ClipFile file; };
+FileSpeech::FileSpeech() : d(std::make_unique<Impl>()) {}
+FileSpeech::~FileSpeech() = default;
+
+bool FileSpeech::open(const core::Media &m) {
+    d = std::make_unique<Impl>();
+    d->media = m;
+    d->clip.stream = 1;                            // первая звуковая дорожка файла, без разовых эффектов
+    d->clip.length = m.duration;
+    return d->file.open(m, d->clip, {}, true);
+}
+
+std::vector<float> FileSpeech::read(std::int64_t from, std::int64_t to, std::stop_token stop) {
+    constexpr std::int64_t kOnce = 10 * kHeardRate;
+    std::vector<float> r;
+    r.reserve(std::size_t(std::max<std::int64_t>(0, to - from)));
+    for (std::int64_t a = from; a < to && !stop.stop_requested(); a += kOnce) {
+        const auto x = thin(d->file, core::Channels::Both, a * kDown, int(std::min(kOnce, to - a)));
+        r.insert(r.end(), x.begin(), x.end());
+    }
+    return r;
+}
+
+std::optional<core::Spans> FileSpeech::find(std::int64_t from, std::int64_t to, std::stop_token stop, const std::function<void(double)> &progress) {
+    constexpr std::int64_t kUnit = core::kFlicks / kHeardRate, kShort = kHeardRate / 4;
+    core::Clip c = d->clip;
+    c.in = from * kUnit;
+    c.length = (to - from) * kUnit;
+    const core::Span parts = core::voiceParts(c, d->media);
+    core::Voice v;
+    v.parts.resize(std::size_t(std::max<std::int64_t>(0, parts.to)));
+    std::unique_ptr<Helper> helper;
+    int falls = 0;
+    for (std::int64_t i = parts.from; i < parts.to;) {
+        std::vector<float> answer;
+        if (!helper) { helper = std::make_unique<Helper>(); if (!helper->start()) helper.reset(); }
+        if (stop.stop_requested()) return {};
+        if (!helper || !helper->ask(listen(d->file, core::Channels::Both, i), answer, [&] { return stop.stop_requested(); })) {
+            helper.reset();
+            if (stop.stop_requested() || ++falls == 3) return {};
+            continue;
+        }
+        auto got = std::make_shared<std::vector<std::uint16_t>>(std::size_t(kPart));
+        for (int k = 0; k < kPart; ++k) (*got)[std::size_t(k)] = std::uint16_t(std::lround(std::clamp(double(answer[std::size_t(k + kWarm)]), 0., 1.) * 65535));
+        v.parts[std::size_t(i)] = std::move(got);
+        ++i;
+        falls = 0;
+        if (progress) progress(double(i - parts.from) / double(parts.to - parts.from));
+    }
+    core::Spans r;
+    // Короче четверти секунды — щелчок, а не слово: так у самой Silero
+    for (const core::Span &s : core::spoken(v, c, 50)) if (const core::Span x{s.from / kDown, s.to / kDown}; x.to - x.from >= kShort) r.push_back(x);
+    return r;
 }
 
 }  // namespace sound

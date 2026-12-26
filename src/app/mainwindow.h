@@ -61,6 +61,7 @@ inline constexpr int kPanels = 4;
 // Отдельное окно панели. Крестик возвращает панель на место, а не прячет.
 namespace render { struct TakeResult; struct TakeJob; }
 
+namespace neuro { class Bench; struct Ears; }
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -206,6 +207,8 @@ public:
     std::function<std::pair<QString, bool>(const QString &name)> pickSubsSave;     // «Сохранить субтитры»; правда — .vtt
     void loadSubs(const QStringList &files, std::function<core::Added()> with = {});
     void saveSubs();
+    void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
+    std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
     void addCue();
     CueList *cueList() const { return m_cues; }
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
@@ -317,6 +320,12 @@ private:
     QString subsFolder() const;
     QString firstVideo() const;
     QPointer<Question> m_subsQuestion;
+    struct Listening;
+    std::weak_ptr<Listening> m_listening;     // идёт распознавание
+    std::shared_ptr<neuro::Bench> m_bench;
+    void makeAutosubs();
+    void listen();
+    void heard(const Listening &l, bool stopped);
     QPointer<SubsInWindow> m_subsIn;
     TextCheck *m_text = nullptr;              // проверка текста реплик
     QPointer<SpellWindow> m_spell;

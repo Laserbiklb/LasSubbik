@@ -315,7 +315,8 @@ QList<MenuItem> MainWindow::subsMenu() {
     const auto head = [&](const char *text) { if (!l.isEmpty()) l << MenuItem::separator(); MenuItem m; m.text = tx(text); m.enabled = false; l << m; };
     const auto item = [&](const char *text, const char *right = nullptr, std::function<void()> run = {}) { MenuItem m; m.text = tx(text); if (right) m.right = tx(right); m.enabled = bool(run); if (!run) m.hint = tx("not.ready"); m.run = std::move(run); l << m; };
     head("subs.from.speech");
-    item("subs.here");
+    item("subs.here", nullptr, [this] { m_messages->show(core::MessageKind::Info, tx("subs.here.set")); });
+    l.last().checked = true;                  // сервисы появятся со своими ключами
     item("subs.groq", "subs.groq.how");
     item("subs.assembly", "subs.assembly.how");
     item("subs.keys", nullptr, [this] { openSettings(SettingsWindow::Translate); });

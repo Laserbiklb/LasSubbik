@@ -49,4 +49,20 @@ private:
     std::jthread m_thread;
 };
 
+// Речь одного файла для распознавания: моно, 16 кГц, без громкости и эффектов. Места — отсчёты 16 кГц от нуля файла
+inline constexpr std::int64_t kHeardRate = 16000;
+class FileSpeech {
+public:
+    FileSpeech();
+    ~FileSpeech();
+    bool open(const core::Media &m);
+    std::vector<float> read(std::int64_t from, std::int64_t to, std::stop_token stop = {});
+    // Где говорят. Пусто — остановлено или помощник не справился
+    std::optional<core::Spans> find(std::int64_t from, std::int64_t to, std::stop_token stop = {}, const std::function<void(double)> &progress = {});
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
+
 }  // namespace sound

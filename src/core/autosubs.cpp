@@ -1,0 +1,144 @@
+#include "autosubs.h"
+#include "frameindex.h"
+#include "richtext.h"
+#include <algorithm>
+
+namespace core {
+namespace {
+constexpr std::int64_t kMs = kFlicks / 1000, kPause = 700 * kMs, kLongestCue = 6000 * kMs, kBrief = 700 * kMs, kTail = 150 * kMs, kLeast = 100 * kMs, kAfterLast = 2000 * kMs;
+constexpr std::size_t kLetters = 84, kDepth = 16;      // две строки по 42 знака
+
+void look(const Project &p, const Clip *outer, const std::vector<Id> &way, std::int64_t from, std::int64_t to, ToHear &r) {
+    if (way.size() > kDepth) return;
+    p.each<Clip>([&](const Clip &c) {
+        const auto t = p.get<Track>(c.track);
+        const auto m = p.get<Media>(c.media);
+        if (!t || !m) return;
+        const auto in = contentOf(p, m->id);        // составной — один клип и на картинку, и на звук
+        if (!in && t->type != int(TrackType::Audio)) return;
+        const Clip mine = outer ? carried(c, *outer) : c;
+        const std::int64_t a = std::max(from, mine.start), b = std::min(to, mine.start + mine.length);
+        if (a >= b) return;
+        std::vector<Id> next = way;
+        next.push_back(c.id);
+        if (in) return look(*in, &mine, next, a, b, r);
+        if (m->type != int(MediaType::Video)) return;
+        if (mine.reversed) { r.backwards = true; return; }
+        r.clips.push_back({std::move(next), mine, *m, a, b});
+    });
+}
+bool ends(const std::string &s, std::initializer_list<const char *> with) { return std::any_of(with.begin(), with.end(), [&](const char *w) { return s.ends_with(w); }); }
+}  // namespace
+
+std::int64_t HeardClip::inFile(std::int64_t time) const { return clip.in + scaled(time - clip.start, clip.speedNum, clip.speedDen); }
+std::int64_t HeardClip::outside(std::int64_t file) const { return clip.start + scaled(file - clip.in, clip.speedDen, clip.speedNum); }
+
+ToHear toHear(const Project &view, const std::optional<Range> &range) {
+    ToHear r;
+    look(view, nullptr, {}, range ? range->from : 0, range ? range->to : INT64_MAX, r);
+    std::sort(r.clips.begin(), r.clips.end(), [](const HeardClip &a, const HeardClip &b) { return a.from != b.from ? a.from < b.from : a.way < b.way; });
+    return r;
+}
+
+bool unchanged(const Project &view, const HeardClip &was) {
+    // Место и видимость внутри составных меняются и у него, поэтому сравнивается то, что получилось снаружи
+    for (const HeardClip &x : toHear(view).clips) {
+        if (x.way != was.way) continue;
+        const Clip &a = x.clip, &b = was.clip;
+        const bool file = x.media.path == was.media.path || (!was.media.print.empty() && x.media.print == was.media.print);
+        return file && x.from <= was.from && x.to >= was.to && a.start == b.start && a.length == b.length && a.in == b.in && a.speedNum == b.speedNum && a.speedDen == b.speedDen;
+    }
+    return false;
+}
+
+std::vector<HeardCue> cuesFrom(const std::vector<HeardWord> &words, std::int64_t from, std::int64_t to) {
+    std::vector<HeardCue> r;
+    std::vector<HeardWord> now;
+    const auto close = [&] {
+        if (now.empty()) return;
+        HeardCue c{now.front().from, now.back().to, now.front().text};
+        for (std::size_t i = 1; i < now.size(); ++i) c.text += ' ' + now[i].text;
+        r.push_back(std::move(c));
+        now.clear();
+    };
+    for (const HeardWord &w : words) {
+        if (!now.empty()) {
+            std::size_t letters = decode(w.text).size();
+            for (const HeardWord &x : now) letters += decode(x.text).size() + 1;
+            const bool pause = w.from - now.back().to >= kPause;
+            if (pause || letters > kLetters || w.to - now.front().from > kLongestCue) {
+                // Не поместилось — лучше разрезать по запятой, если она не в самом начале
+                std::size_t cut = pause ? 0 : now.size() - 1;
+                while (cut > 0 && !ends(now[cut].text, {",", ";", ":"})) --cut;
+                if (cut > 0 && cut >= now.size() / 2) {
+                    std::vector<HeardWord> tail(now.begin() + std::ptrdiff_t(cut) + 1, now.end());
+                    now.resize(cut + 1);
+                    close();
+                    now = std::move(tail);
+                } else close();
+            }
+        }
+        now.push_back(w);
+        if (ends(w.text, {".", "?", "!", "…"})) close();
+    }
+    close();
+    // Не мелькают и не наезжают друг на друга
+    for (std::size_t i = 0; i < r.size(); ++i) {
+        const std::int64_t next = i + 1 < r.size() ? r[i + 1].from : r[i].to + kAfterLast;
+        r[i].to = std::min(std::max(r[i].to + kTail, r[i].from + kBrief), std::max(next, r[i].from + kLeast));
+    }
+    for (HeardCue &c : r) { c.from = std::clamp(c.from, from, std::max(from, to - kLeast)); c.to = std::min(c.to, to); }
+    std::erase_if(r, [](const HeardCue &c) { return c.to - c.from < kLeast; });
+    return r;
+}
+
+std::vector<HeardCue> joined(std::vector<HeardCue> all) {
+    std::stable_sort(all.begin(), all.end(), [](const HeardCue &a, const HeardCue &b) { return a.from < b.from; });
+    for (std::size_t i = 0; i + 1 < all.size(); ++i) all[i].to = std::min(all[i].to, all[i + 1].from);
+    std::erase_if(all, [](const HeardCue &c) { return c.to - c.from < kLeast; });
+    return all;
+}
+
+PlacedCues placeHeard(const Project &view, const std::vector<HeardCue> &cues, const std::string &title, const Names &names) {
+    PlacedCues r{view};
+    if (cues.empty()) return r;
+    Project &p = r.project;
+    std::set<std::string> taken;
+    Id main, lane;
+    p.each<Track>([&](const Track &t) {
+        if (t.type != int(TrackType::Subs)) return;
+        taken.insert(t.name);
+        if (t.main) main = t.id;
+    });
+    if (main) if (const auto t = p.get<Track>(main); t->visible && !t->locked) {
+        lane = main;
+        p.each<Cue>([&](const Cue &c) { if (c.track == main) lane = {}; });
+    }
+    if (!lane) {
+        std::string name = title;
+        for (int n = 2; taken.contains(name); ++n) name = title + ' ' + std::to_string(n);
+        if (taken.empty()) lane = addTrack(p, TrackType::Subs, names.of(TrackType::Subs), true);
+        else {
+            lane = addTrack(p, TrackType::Subs, title);
+            Track t = *p.get<Track>(lane);
+            t.name = name;
+            p.put(std::move(t));
+        }
+    }
+    const Grid g(p);
+    std::int64_t last = 0;
+    for (const HeardCue &h : cues) {
+        Cue c;
+        c.id = Id::make();
+        c.track = lane;
+        c.start = std::max(last, g.snap(h.from));
+        c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(h.to));        // короче кадра не бывает
+        c.text = h.text;
+        last = c.end;
+        p.put(std::move(c));
+        ++r.cues;
+    }
+    return r;
+}
+
+}  // namespace core

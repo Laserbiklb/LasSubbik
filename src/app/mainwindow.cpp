@@ -1122,6 +1122,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
                 && !m_tasks->list().any(core::TaskGroup::Hand) && !m_tasks->list().any(core::TaskGroup::Render);
         };
     };
+    makeAutosubs();
     m_lights = new LightCopies(this, *m_tasks, m_player->stage());
     m_lights->tell = [this](core::MessageKind k, const QString &t, const QString &x, const QList<MessageAction> &a, bool sticky, qint64 ms) { tell(k, t, x, a, sticky, false, ms); };
     m_lights->playing = [this] { return m_player->playing(); };

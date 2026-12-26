@@ -73,8 +73,17 @@ std::vector<ModelInfo> modelCatalogue() {
         return m.back();
     };
     // Без файлов — какая именно сборка пойдёт, решит этап этой нейросети: до него кнопка серая
-    add("qwen3-asr", "models.subs", "model.asr", "Qwen3-ASR", {}, 4000000000);
-    add("aligner-ultra", "models.subs", "model.aligner", "ForcedAligner-Ultra", {}, 1800000000);
+    const auto asr = [](const char *file, quint64 size, const char *sum) { return hugging("ggml-org/Qwen3-ASR-1.7B-GGUF", "3b2c29585c2180452ccb14d3b6b58127f352400d", file, size, sum); };
+    add("qwen3-asr", "models.subs", "model.asr", "Qwen3-ASR",
+        {asr("Qwen3-ASR-1.7B-Q8_0.gguf", 2165035232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
+         asr("mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 355709376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883")});
+    // В ONNX переведена нами (tools/neuro), поэтому лежит у нас же
+    const auto ours = [](const char *file, quint64 size, const char *sum) { return core::RemoteFile{file, size, sum, {std::string("https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/aligner-") + file}}; };
+    add("aligner-ultra", "models.subs", "model.aligner", "ForcedAligner-Ultra",
+        {ours("audio.onnx", 1123621, "7790cc78106094fb9ce65a62e8f3734b88a57bacbc23c620baa825d90a298231"), ours("audio.onnx.data", 632882432, "dfe69b420a7431d0e372995cb5ef8e34868fb8687e3635c7d82f376b5f87a4a7"),
+         ours("text.onnx", 3179125, "6cae306f43cb6036fa9e7ce616aea0b2ddc98ae3779d1eb6e54d6e687bf35682"), ours("text.onnx.data", 891215168, "ae5b9223752989a9d106eb81f56a886c3d110806018f4e56ee40b45dddb90454"),
+         ours("words.onnx", 311427119, "16964cac5d3bbb665eac5784d06f3e0def34bb2fdc96e8dc79bbf54ae5788911"), ours("head.onnx", 1703192, "a570058cfaacb2860208705d5559878a60d943b7c18096039d53ee3c6b10dca4"),
+         ours("tokenizer.json", 11429688, "90934377d8ceace196d3c8f872df96c8b48c6206f019b65e4ac631c04ee18f59")});
     add("community-1", "models.subs", "model.speakers", "pyannote community-1", {});
     const auto ocr = [](const char *repo, const char *rev, const char *folder, quint64 a, const char *as) {
         core::RemoteFile f = hugging(repo, rev, "inference.onnx", a, as);

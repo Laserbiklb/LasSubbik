@@ -1025,6 +1025,8 @@ int updatesPart(int argc, char **argv);       // update_window_tests.cpp
 int playerPart(int argc, char **argv);        // player_window_tests.cpp
 int decorPart(int argc, char **argv);         // decor_window_tests.cpp
 int spellPart(int argc, char **argv);         // spell_window_tests.cpp
+int autosubsPart(int argc, char **argv);      // autosubs_window_tests.cpp
+int loudPart(int argc, char **argv);
 int renderPart(int argc, char **argv);        // render_window_tests.cpp
 int longPart(int argc, char **argv);          // long_window_tests.cpp
 
@@ -1034,6 +1036,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--player")) return playerPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--decor")) return decorPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--spell")) return spellPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--speech")) return loudPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--autosubs")) return autosubsPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--render")) return renderPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--long")) return longPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--reports")) return reportsPart(argc, argv);
@@ -1046,8 +1050,8 @@ int main(int argc, char **argv) {
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--spell", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
-    constexpr int kParts = 12, kTogether = 8;   // последние три меряют время: идут после остальных, каждая одна
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--spell", "--autosubs", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
+    constexpr int kParts = 13, kTogether = 9;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);

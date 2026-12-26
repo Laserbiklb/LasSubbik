@@ -126,7 +126,7 @@ QWidget *leftPage(Tab t) {
     case Tab::Subs: {
         auto *split = new QHBoxLayout;
         split->setSpacing(1);
-        auto *a = off(new Button(Button::Primary, tx("subs.auto")));
+        auto *a = new Button(Button::Primary, tx("subs.auto"));
         a->setCorners(true, false);
         a->setObjectName(QStringLiteral("auto"));
         auto *b = new Button(Button::Primary, {}, QStringLiteral("dn"));
