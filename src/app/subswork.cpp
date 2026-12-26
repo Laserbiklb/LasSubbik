@@ -336,7 +336,7 @@ QList<MenuItem> MainWindow::subsMenu() {
     item("subs.keys", nullptr, [this] { openSettings(SettingsWindow::Translate); });
     head("subs.from.picture");
     item("subs.burned", "subs.burned.how");
-    item("subs.frame", "subs.frame.how");
+    item("subs.frame", "subs.frame.how", [this] { readFrame(); });
     head("subs.who");
     // Сервис отмечает говорящих сам; остальным способам нужна нейросеть, её пока нет
     const bool marks = asrWhere() == QLatin1String("assemblyai");

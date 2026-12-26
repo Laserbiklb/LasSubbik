@@ -13,8 +13,8 @@ struct LaidCues { Project project; int cues = 0, tracks = 0; };
 LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool replace, const Names &names = {});
 // Реплики видимых дорожек по времени, при равном начале — сначала с нижней дорожки
 std::vector<SavedCue> cuesToSave(const Project &p);
-// «+ Реплика»: две секунды от этого места на первой свободной дорожке снизу; занято — на новой
-Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names = {});
+// «+ Реплика»: две секунды (или length) от этого места на первой свободной дорожке снизу; занято — на новой
+Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names = {}, std::int64_t length = 2 * kFlicks);
 // Копия на то же время на новой дорожке прямо над своей; запертые не трогаются. Номера копий
 std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names = {});
 // Новые начало и конец числом. Оба сдвинуты одинаково — реплика переезжает целиком; иначе край встаёт не дальше соседа

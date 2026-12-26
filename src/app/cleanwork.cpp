@@ -120,6 +120,7 @@ void MainWindow::setMaskDraw(std::optional<core::MaskForm> f) {
         if (m_voice->refuse()) return;
         if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
         if (m_player->playing()) m_player->pause();
+        stopFrameBox();
         setPencil(false);
         setMaskPen(CleanTab::Pen::None);
         setMaskPull(CleanTab::Pull::None);
@@ -561,7 +562,7 @@ void MainWindow::maskMenu(const QPoint &global, bool list) {
     }
     all << bindMenu();
     all << MenuItem::separator();
-    item("mask.read", false, {}).hint = tx("not.ready");
+    all << readItem();
     item("form.mesh.pull", open && one, [this] { setMaskPull(m_maskPull == CleanTab::Pull::Mesh ? CleanTab::Pull::None : CleanTab::Pull::Mesh); }).checked = m_maskPull == CleanTab::Pull::Mesh;
     all << MenuItem::separator();
     item("menu.duplicate", open, [this] { copyAbove(); });

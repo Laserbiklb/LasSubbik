@@ -55,12 +55,12 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
     return r;
 }
 
-Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names) {
+Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names, std::int64_t length) {
     const Grid g(p);
     Cue c;
     c.id = Id::make();
     c.start = g.snap(std::max<std::int64_t>(0, at));
-    c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + 2 * kFlicks));
+    c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + length));
     c.text = text;
     for (const auto &t : lanesUp(p)) {
         if (t->locked || !t->visible || c.track) continue;

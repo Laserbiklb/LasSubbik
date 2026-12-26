@@ -162,6 +162,7 @@ void MainWindow::setPencil(bool on) {
     if (on) {
         if (m_voice->refuse()) return;
         if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
+        stopFrameBox();
         m_player->pause();
         finishText(true);
         setForming({}, Forming::None);
@@ -463,7 +464,7 @@ void MainWindow::inkMenu(const QPoint &global) {
     drop.text = tx("menu.delete");
     drop.right = m_commands.key(QStringLiteral("delete"));
     drop.run = [this] { m_timeline->eraseMarked(); };
-    QList<MenuItem> l{bindMenu(), twice};
+    QList<MenuItem> l{readItem(), MenuItem::separator(), bindMenu(), twice};
     if (cutCan() != CutCan::No) l << cutItem();
     m->set(l << MenuItem::separator() << drop);
     m->popupAt(global);

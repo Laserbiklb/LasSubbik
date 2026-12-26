@@ -85,14 +85,15 @@ std::vector<ModelInfo> modelCatalogue() {
          ours("words.onnx", 311427119, "16964cac5d3bbb665eac5784d06f3e0def34bb2fdc96e8dc79bbf54ae5788911"), ours("head.onnx", 1703192, "a570058cfaacb2860208705d5559878a60d943b7c18096039d53ee3c6b10dca4"),
          ours("tokenizer.json", 11429688, "90934377d8ceace196d3c8f872df96c8b48c6206f019b65e4ac631c04ee18f59")});
     add("community-1", "models.subs", "model.speakers", "pyannote community-1", {});
-    const auto ocr = [](const char *repo, const char *rev, const char *folder, quint64 a, const char *as) {
-        core::RemoteFile f = hugging(repo, rev, "inference.onnx", a, as);
-        f.name = std::string(folder) + "/inference.onnx";
+    const auto ocr = [](const char *repo, const char *rev, const char *folder, quint64 a, const char *as, const char *name = "inference.onnx") {
+        core::RemoteFile f = hugging(repo, rev, name, a, as);
+        f.name = std::string(folder) + "/" + name;
         return f;
     };
     add("pp-ocrv6", "models.subs", "model.ocr", "PP-OCRv6",
         {ocr("PaddlePaddle/PP-OCRv6_small_det_onnx", "28fe5895c24fd108c19eb3e8479f4ab385fbfc62", "det", 9880512, "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"),
-         ocr("PaddlePaddle/PP-OCRv6_small_rec_onnx", "b8f84f0b80c529de40b4fbb3544b84fa7233a513", "rec", 21159378, "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")});
+         ocr("PaddlePaddle/PP-OCRv6_small_rec_onnx", "b8f84f0b80c529de40b4fbb3544b84fa7233a513", "rec", 21159378, "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"),
+         ocr("PaddlePaddle/PP-OCRv6_small_rec_onnx", "b8f84f0b80c529de40b4fbb3544b84fa7233a513", "rec", 150579, "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1", "inference.yml")});     // алфавит
     add("hy-mt3-1.8b", "models.translate", "model.mt.fast", "Hy-MT3 1.8B",
         {hugging("tencent/Hy-MT3-1.8B-GGUF", "02969629feae5b30a9c084179517a5de188f8862", "Hy-MT3-1.8B-Q4_K_M.gguf", 1348432160, "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942")});
     add("hy-mt3-7b", "models.translate", "model.mt.good", "Hy-MT3 7B",

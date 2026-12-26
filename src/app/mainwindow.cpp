@@ -1280,7 +1280,7 @@ void MainWindow::showHint() {
     if (m_take || !m_voice) return;
     const auto comp = m_workspace->at() ? m_workspace->whole().get<core::Media>(m_workspace->at()) : nullptr;
     const bool on = m_voice->active();
-    m_hint->setHint(m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
+    m_hint->setHint(m_frameBox ? tx("read.hint") : m_pencil ? penHint() : on ? tx("record.hint").arg(m_commands.key("play"), m_commands.key("record")) : comp ? tx("comp.hint").arg(QString::fromStdString(comp->name)) : m_videoText ? tx("caption.hint") : m_forming != Forming::None ? tx(m_forming == Forming::Mesh ? "form.mesh.hint" : "form.corners.hint") : m_cues && m_cues->editor() ? tx("cue.hint") : m_tab == Tab::Sound && m_sound ? m_sound->hint() : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Mark ? tx("mark.hint") : m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Cover ? tx("cover.hint") : m_tab == Tab::Clean ? cleanHint() : tabHint(m_tab));
 }
 
 void MainWindow::showVoice() {

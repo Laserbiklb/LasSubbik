@@ -2496,5 +2496,29 @@
 <message id="render.card.no"><source></source><translation>Видеокарта не смогла записать видео</translation></message>
 <message id="render.card.no.text"><source></source><translation>Скачать FFmpeg (%1) и кодировать процессором?</translation></message>
 <message id="render.cancel"><source></source><translation>Отменить рендер</translation></message>
+<message id="read.busy"><source></source><translation>Текст с кадра уже читается.</translation></message>
+<message id="read.no.video"><source></source><translation>Под курсором времени нет видео.</translation></message>
+<message id="read.no.video.text"><source></source><translation>Поставьте курсор на кадр с текстом.</translation></message>
+<message id="read.hint"><source></source><translation>Обведите рамкой текст на видео — его прочитает нейросеть. Esc — отмена.</translation></message>
+<message id="read.nothing.under"><source></source><translation>Под рамкой нет видео.</translation></message>
+<message id="read.need"><source></source><translation>Прочитать текст с кадра?</translation></message>
+<message id="read.need.note"><source></source><translation>Для этого нужна небольшая нейросеть. Она скачивается один раз и работает без интернета.</translation></message>
+<message id="read.again"><source></source><translation>Прочитать текст</translation></message>
+<message id="read.task"><source></source><translation>Чтение текста с кадра</translation></message>
+<message id="read.stop"><source></source><translation>Остановить чтение текста?</translation></message>
+<message id="read.stop.text"><source></source><translation>Субтитр с этим текстом не появится.</translation></message>
+<message id="read.running"><source></source><translation>Читается текст с кадра</translation></message>
+<message id="read.running.text"><source></source><translation>Если %1 сейчас, субтитр с этим текстом не появится.</translation></message>
+<message id="read.do.frame"><source></source><translation>Читаю кадр…</translation></message>
+<message id="read.do.load"><source></source><translation>Загрузка нейросети…</translation></message>
+<message id="read.do.text"><source></source><translation>Распознаю текст…</translation></message>
+<message id="read.no.shot"><source></source><translation>Не получилось прочитать этот кадр.</translation></message>
+<message id="read.no.net"><source></source><translation>Нейросеть не запустилась.</translation></message>
+<message id="read.no.net.text"><source></source><translation>Подробности — в отчёте для разработчика.</translation></message>
+<message id="read.empty"><source></source><translation>В рамке не получилось прочитать текст.</translation></message>
+<message id="read.empty.text"><source></source><translation>Обведите его поплотнее; нейросеть читает английский.</translation></message>
+<message id="step.read"><source></source><translation>Текст с кадра</translation></message>
+<message id="read.done"><source></source><translation>Текст прочитан: создан субтитр, текст также скопирован.</translation></message>
+<message id="read.done.text"><source></source><translation>Проверьте его — нейросеть может ошибиться в отдельных буквах. Двойной щелчок по субтитру — правка.</translation></message>
 </context>
 </TS>

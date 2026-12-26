@@ -84,6 +84,7 @@ bool MainWindow::captionFirst(const QPointF &px) {
 void MainWindow::setForming(const core::Id &id, Forming f) {
     if (f != Forming::None) {
         if (m_voice->refuse()) return;
+        stopFrameBox();
         finishText(true);
         if (m_player->playing()) m_player->pause();
         if (!captionShown(m_workspace->project(), id)) return;
@@ -443,6 +444,7 @@ QList<MenuItem> MainWindow::captionMenu(const core::Id &id) {
     QList<MenuItem> l;
     if (!c) return l;
     const auto item = [&](const char *text, std::function<void()> run, const char *hint = nullptr) { MenuItem m; m.text = tx(text); m.enabled = bool(run); if (hint) m.hint = tx(hint); m.run = std::move(run); l << m; };
+    l << readItem() << MenuItem::separator();
     item("cue.edit", [this, id] { editOnVideo(id); });
     l << whoItem() << MenuItem::separator();
     item("cue.look.copy", [this, id] { copyLook(id); });

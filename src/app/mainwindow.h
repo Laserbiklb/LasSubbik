@@ -68,6 +68,8 @@ namespace neuro { class Bench; struct Ears; }
 #include "keywindow.h"
 #include "translatewindow.h"
 #include "tongue.h"
+#include "eyes.h"
+#include "frametext.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -221,6 +223,9 @@ public:
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
+    std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
+    void readFrame();                         // «Прочитать текст в рамке…»: дальше ждём рамку на видео
+    bool framing() const { return m_frameBox.has_value(); }
     hear::Wire wire;                          // сеть сервисов
     double serviceSecond = 1000;              // автотест ждёт сервис быстрее
     QString asrWhere() const;                 // «here», «groq», «assemblyai»
@@ -351,6 +356,18 @@ private:
     QPointer<KeyWindow> m_keyWindow;
     struct Translating;
     std::weak_ptr<Translating> m_translating; // идёт перевод
+    struct ReadingFrame;
+    struct FrameBox { std::optional<core::Spot> from, to; };       // точки кадра проекта
+    std::weak_ptr<ReadingFrame> m_readingFrame;
+    std::optional<FrameBox> m_frameBox;       // обводят место с текстом
+    bool stopFrameBox();
+    std::int64_t frameSeen() const;
+    void frameBoxPull(const QPointF &px, bool begin);
+    void frameBoxDrop(const QPointF &px);
+    void readBox(const core::Part &box);
+    static void read(ReadingFrame &l, const neuro::Sight &see, neuro::Bench &bench, TaskControl &c);
+    void frameRead(ReadingFrame &l);
+    MenuItem readItem();
     QPointer<TranslateWindow> m_translateWindow;
     QPointer<ChatWindow> m_translateChat;
     core::Id m_chatProject;
