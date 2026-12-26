@@ -312,6 +312,11 @@ static void goes(MainWindow &w, const QString &dir) {
     QTest::qWait(100);
     snap(t, "Ход-окно");
     snap(w.renderButton(), "Ход-кнопка");
+    // «Можно работать дальше»: пробел из окна хода включает и останавливает просмотр
+    QTest::keyClick(t, Qt::Key_Space);
+    CHECK(until([&] { return w.player().playing(); }));
+    QTest::keyClick(t, Qt::Key_Space);
+    CHECK(until([&] { return !w.player().playing(); }));
     // Свернули — ход внизу; кнопка наверху возвращает окно, галочка на месте
     click(t->check());
     click(t->minButton());

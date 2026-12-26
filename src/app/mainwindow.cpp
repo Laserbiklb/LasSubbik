@@ -220,6 +220,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_empty = new EmptyPlace(this, [this] { resetPanels(); });
     m_hint = new HintBar(*m_messages, this);
     m_tasks = new Tasks(this, m_settings);
+    m_tasks->command = [this](const QString &c) { return m_commands.trigger(c); };
     m_strip = new TaskStrip(*m_tasks, m_hint);
     m_hint->setSide(m_strip, [this] { return m_strip->need(); });
     const auto strip = [this] { m_strip->refresh(); m_hint->arrange(); };
@@ -1152,12 +1153,22 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace->onArchive = [this](const QString &f) { openArchive(f); };
     connect(m_workspace, &Workspace::openedProject, this, [this] { lookForLost(true); });
     pickCollect = [this](const QString &now) { return QFileDialog::getSaveFileName(m_collect ? static_cast<QWidget *>(m_collect) : this, tx("collect.title"), now, tx("collect.filter")); };
-    pickLostFolder = [this] { return QFileDialog::getExistingDirectory(m_missing ? static_cast<QWidget *>(m_missing) : this, tx("missing.pick")); };
-    pickLost = [this](const QString &was) {
+    // Искать начинают оттуда, где файл лежал: чаще всего он рядом. Папки нет — с ближайшей, что осталась
+    const auto beside = [](const QString &was) {
+        QString at = QFileInfo(was).path();
+        while (!at.isEmpty() && !QFileInfo(at).isDir()) { const QString up = QFileInfo(at).path(); if (up == at) return QString(); at = up; }
+        return QDir(at).isRoot() ? QString() : at;
+    };
+    pickLostFolder = [this, beside] {
+        QString from;
+        if (m_missing) for (const auto &r : m_missing->rows()) if (r.found.isEmpty()) { from = beside(r.path); break; }
+        return QFileDialog::getExistingDirectory(m_missing ? static_cast<QWidget *>(m_missing) : this, tx("missing.pick"), from);
+    };
+    pickLost = [this, beside](const QString &was) {
         QWidget *over = m_missing ? static_cast<QWidget *>(m_missing) : this;
         // Папку кадров от файла отличает имя без расширения
-        if (QFileInfo(was).suffix().isEmpty()) return QFileDialog::getExistingDirectory(over, tx("missing.point.title").arg(QFileInfo(was).fileName()));
-        return QFileDialog::getOpenFileName(over, tx("missing.point.title").arg(QFileInfo(was).fileName()), {}, tx("import.filter.any") + QStringLiteral(" (*)"));
+        if (QFileInfo(was).suffix().isEmpty()) return QFileDialog::getExistingDirectory(over, tx("missing.point.title").arg(QFileInfo(was).fileName()), beside(was));
+        return QFileDialog::getOpenFileName(over, tx("missing.point.title").arg(QFileInfo(was).fileName()), beside(was), tx("import.filter.any") + QStringLiteral(" (*)"));
     };
     showFolder = [](const QString &f) { QDir().mkpath(f); ShellExecuteW(nullptr, L"open", QDir::toNativeSeparators(f).toStdWString().c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
     // Отчёты, которые ждут интернета

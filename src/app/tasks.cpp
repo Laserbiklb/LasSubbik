@@ -302,7 +302,10 @@ void TaskWindow::closeEvent(QCloseEvent *e) {
 }
 
 void TaskWindow::keyPressEvent(QKeyEvent *e) {
+    const bool ctrl = e->modifiers() == Qt::ControlModifier;
+    const char *c = e->key() == Qt::Key_Space && !e->modifiers() ? "play" : ctrl && e->key() == Qt::Key_Z ? "undo" : ctrl && e->key() == Qt::Key_Y ? "redo" : ctrl && e->key() == Qt::Key_S ? "save" : nullptr;
     if (e->key() == Qt::Key_Escape) m_tasks.collapse(m_id);
+    else if (c && m_tasks.command) m_tasks.command(QString::fromLatin1(c));
     else Dialog::keyPressEvent(e);
 }
 
