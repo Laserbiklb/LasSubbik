@@ -108,12 +108,16 @@ class PromptField : public QTextEdit {
 public:
     PromptField(const QString &name, QWidget *parent);
     void setText(const QString &t);
+    void setLine(qreal h) { m_line = h; }     // высота строки; действует со следующего setText
     static constexpr int kMax = 20000;
 
 protected:
     void insertFromMimeData(const QMimeData *m) override;
     void focusInEvent(QFocusEvent *e) override { QTextEdit::focusInEvent(e); parentWidget()->update(); }
     void focusOutEvent(QFocusEvent *e) override { QTextEdit::focusOutEvent(e); parentWidget()->update(); }
+
+private:
+    qreal m_line = 20.15;
 };
 
 class PromptsPage : public QWidget {

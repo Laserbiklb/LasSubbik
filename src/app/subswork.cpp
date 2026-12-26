@@ -177,7 +177,7 @@ void MainWindow::showSubs() {
             foreign = t && !t->locked;
         });
         for (const char *name : {"auto", "source"}) if (auto *b = dynamic_cast<Button *>(part(name))) b->setKind(n ? Button::Normal : Button::Primary);
-        if (auto *b = dynamic_cast<Button *>(part("translate"))) b->setKind(foreign ? Button::Primary : Button::Normal);
+        if (auto *b = dynamic_cast<Button *>(part("translate"))) { b->setKind(foreign ? Button::Primary : Button::Normal); b->setEnabled(n > 0); }
     }
     m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
     if (m_look) m_look->show(p, m_timeline->picked(), m_timeline->taken());

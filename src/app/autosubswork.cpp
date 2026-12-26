@@ -43,6 +43,7 @@ void MainWindow::makeAutosubs() {
         connect(&m_settings, &Settings::changed, b, [tip](const QString &key) { if (key.isEmpty() || key == QLatin1String("asrWhere")) tip(); });
         connect(b, &QAbstractButton::clicked, this, [this] { autosubs(); });
     }
+    if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("translate"))) connect(b, &QAbstractButton::clicked, this, [this] { translate(); });
     connect(m_workspace, &Workspace::saved, this, [this] {
         const auto l = m_listening.lock();
         if (!l || !(l->project == m_workspace->session().id())) return;

@@ -78,6 +78,7 @@ struct Fake {
 };
 
 static void services(MainWindow &w, Settings &s);
+static void translating(MainWindow &w, Settings &s);
 static void work(MainWindow &w, Settings &s, const QString &dir, const QString &models) {
     using namespace core;
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
@@ -225,6 +226,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
         w.workspace().edit(p, "Без отрезка");
     }
     services(w, s);
+    translating(w, s);
     w.ears = [&f] { return f.ears(); };
     {   // Закрывают проект: готовое встаёт, потом обычный вопрос о сохранении
         f.name = "шестая";
@@ -356,6 +358,140 @@ static void services(MainWindow &w, Settings &s) {
     s.set("asrWords", false);
 }
 
+// «Перевести»: выбор способа, чат по частям, отмена, DeepL
+static void translating(MainWindow &w, Settings &s) {
+    using namespace core;
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto told = [&](const char *title) { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title).startsWith(title)) return true; return false; };
+    const auto idle = [&] { return until([&] { return w.tasks().list().size() == 0; }); };
+    auto *button = dynamic_cast<Button *>(w.findChild<QWidget *>(QStringLiteral("translate")));
+    CHECK(button);
+    if (!button) return;
+    std::vector<Id> ids;
+    const auto fill = [&](int count) {
+        Project p = now();
+        std::vector<Id> old;
+        p.each<Cue>([&](const Cue &c) { old.push_back(c.id); });
+        for (const Id &id : old) p.erase<Cue>(id);
+        Id lane;
+        p.each<Track>([&](const Track &t) { if (t.type == int(TrackType::Subs) && !t.locked && !lane) lane = t.id; });
+        ids.clear();
+        for (int i = 0; i < count; ++i) {
+            Cue c;
+            c.id = Id::make();
+            c.track = lane;
+            c.start = i * kFlicks / 5;
+            c.end = c.start + kFlicks / 5;
+            c.text = "Line " + std::to_string(i + 1);
+            if (!i) { RichText r; WordLook k; k.bold = true; r.add("Line", k); c.words = toJson(r.words); }
+            ids.push_back(c.id);
+            p.put(c);
+        }
+        w.workspace().edit(p, "Реплики");
+    };
+    const auto text = [&](int i) { const auto c = now().get<Cue>(ids[std::size_t(i)]); return c ? c->text : std::string(); };
+    fill(0);
+    CHECK(until([&] { return !button->isEnabled(); }));
+    fill(102);
+    CHECK(until([&] { return button->isEnabled(); }));
+    QTest::mouseClick(button, Qt::LeftButton);
+    QPointer<TranslateWindow> t = w.translateWindow();
+    CHECK(t && t->title() == "Перевести 102 реплики на русский" && t->way() == TranslateWindow::ChatGpt && !t->field()->isVisible() && !t->card(TranslateWindow::Here)->isEnabled());
+    if (!t) return;
+    QTest::qWait(60);
+    if (!shots.isEmpty()) t->grab(t->body()).save(shots + "/Перевести.png");
+    CHECK(s.setSecret("deepl", ""));
+    QTest::mouseClick(t->card(TranslateWindow::DeepL), Qt::LeftButton);
+    CHECK(t->field()->isVisible() && !t->okButton()->isEnabled());
+    if (!shots.isEmpty()) t->grab(t->body()).save(shots + "/Перевести-DeepL.png");
+    QTest::mouseClick(t->cancelButton(), Qt::LeftButton);
+    CHECK(until([&] { return !t; }) && s.value("translateWay").isUndefined());
+    // Чат: 102 реплики — две части
+    QTest::mouseClick(button, Qt::LeftButton);
+    t = w.translateWindow();
+    CHECK(t);
+    if (!t) return;
+    QTest::mouseClick(t->okButton(), Qt::LeftButton);
+    CHECK(until([&] { return w.translateChatWindow() != nullptr; }));
+    QPointer<ChatWindow> c = w.translateChatWindow();
+    if (!c) return;
+    QString copied, site, answer;
+    c->putText = [&](const QString &x) { copied = x; };
+    c->takeText = [&] { return answer; };
+    w.openUrl = [&](const QString &u) { site = u; };
+    CHECK(c->title() == "Перевод через ChatGPT" && c->parts() == 2 && c->head() == "Часть 1 из 2, реплики 1–100" && !c->button(4)->isEnabled() && !c->button(5)->isEnabled() && c->button(6)->isEnabled());
+    QTest::mouseClick(c->button(0), Qt::LeftButton);
+    QTest::mouseClick(c->button(1), Qt::LeftButton);
+    CHECK(copied.startsWith("Переведи субтитры") && copied.contains("<span id=…>") && copied.contains("Это часть 1 из 2") && copied.contains("\n[1] <b>Line</b> 1\n[2] Line 2\n") && !copied.contains("[101]") && site == "https://chatgpt.com/" && c->button(0)->text() == "Скопировать ещё раз");
+    answer = "что-то не то";
+    QTest::mouseClick(c->button(2), Qt::LeftButton);
+    CHECK(c->status().startsWith("Не вижу строк") && !c->button(4)->isEnabled() && c->unapplied());
+    answer = "```\n[1] <b>Строка</b> 1\n[2] Строка 2\n```";
+    QTest::mouseClick(c->button(2), Qt::LeftButton);
+    CHECK(c->status().startsWith("Распознано 2 из 100. Нет реплик: 3, 4, 5") && c->status().contains("17…") && c->button(4)->isEnabled());
+    QTest::qWait(60);
+    if (!shots.isEmpty()) c->grab(c->body()).save(shots + "/Чат.png");
+    // Закрывают проект — ответ не вставлен
+    w.commands().trigger("new");
+    CHECK(until([&] { return w.subsQuestion() != nullptr; }));
+    if (w.subsQuestion()) { CHECK(w.subsQuestion()->title() == "Ответ ChatGPT не применён. Закрыть окно?"); w.subsQuestion()->close(); }
+    QTest::qWait(30);
+    CHECK(c && w.workspace().hasProject());
+    if (!c) return;
+    QTest::mouseClick(c->button(4), Qt::LeftButton);
+    CHECK(text(0) == "Строка 1" && text(1) == "Строка 2" && text(2) == "Line 3" && now().get<Cue>(ids[0])->original == "Line 1" && !now().get<Cue>(ids[0])->words.isNull() && c && c->part() == 1 && c->translated(0) && !c->unapplied());
+    if (!c) return;
+    w.commands().trigger("undo");
+    CHECK(text(0) == "Line 1" && !c->translated(0));
+    w.commands().trigger("redo");
+    CHECK(text(0) == "Строка 1" && c->translated(0));
+    QTest::mouseClick(button, Qt::LeftButton);         // открыт чат — он и выходит вперёд
+    CHECK(w.translateChatWindow() == c && !w.translateWindow());
+    answer = "[101] Сто один\n[102] Сто два";
+    QTest::mouseClick(c->button(2), Qt::LeftButton);
+    CHECK(c->status() == "Распознаны все 2 реплики");
+    QTest::mouseClick(c->button(4), Qt::LeftButton);
+    CHECK(until([&] { return !c; }) && text(101) == "Сто два");        // всё переведено — окно закрылось
+    // DeepL: пачки по 40, одну реплику правят во время перевода
+    fill(50);
+    std::atomic<int> count{0};
+    std::atomic<bool> wait{true};
+    std::atomic<int> code{200};
+    w.wire = [&](const hear::Ask &a, std::stop_token stop) -> hear::Answer {
+        const int n = count++;
+        while (wait && !stop.stop_requested()) Sleep(2);
+        if (code != 200 && n) return {code};
+        Json j;
+        Json::parse(a.body, j);
+        std::string all;
+        for (const Json &x : j["text"].array()) all += (all.empty() ? "" : ",") + Json(Json::Object{{"text", "RU " + x.toString()}}).dump();
+        return {200, "{\"translations\":[" + all + "]}"};
+    };
+    const auto deepl = [&](const char *key) {
+        QTest::mouseClick(button, Qt::LeftButton);
+        QPointer<TranslateWindow> v = w.translateWindow();
+        if (!v) return false;
+        QTest::mouseClick(v->card(TranslateWindow::DeepL), Qt::LeftButton);
+        if (key) QTest::keyClicks(v->field(), key);
+        QTest::mouseClick(v->okButton(), Qt::LeftButton);
+        return until([&] { return w.tasks().list().size() == 1; });
+    };
+    CHECK(deepl(" k:fx ") && s.secret("deepl") == "k:fx" && s.value("translateWay").toString() == "deepl");
+    CHECK(until([&] { return count == 1; }));
+    { Project p = now(); Cue q = *p.get<Cue>(ids[3]); q.text = "Changed"; p.put(q); w.workspace().edit(p, "Правка"); }
+    wait = false;
+    CHECK(idle() && until([&] { return told("Переведено реплик: 49, пропущено 1"); }) && count == 2);
+    CHECK(text(0) == "RU Line 1" && text(3) == "Changed" && text(49) == "RU Line 50" && !now().get<Cue>(ids[0])->words.isNull());
+    w.commands().trigger("undo");
+    CHECK(text(0) == "Line 1" && text(49) == "Line 50");
+    // Лимит на второй пачке: первая остаётся
+    count = 0;
+    code = 456;
+    CHECK(deepl(nullptr) && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
+    w.commands().trigger("undo");
+    s.set("translateWay", "chatgpt");
+}
+
 // Настоящий запрос по сети: сервер на этом же компьютере
 static void network() {
     WSADATA d;
@@ -419,7 +555,7 @@ int autosubsPart(int argc, char **argv) {
     prepareApp(app, tr);
     QTemporaryDir temp;
     // Гудки на 2–6 и 30–34 секундах вместо голоса
-    CHECK(make(temp.path(), "-f lavfi -i testsrc=s=640x360:r=25:d=40 -f lavfi -i \"aevalsrc='0.3*sin(2*PI*440*t)*(between(t,2,6)+between(t,30,34))':d=40:s=48000\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac речь.mp4"));
+    CHECK(make(temp.path(), "-f lavfi -i testsrc=s=640x360:r=25:d=40 -f lavfi -i \"aevalsrc='0.3*sin(2*PI*440*t)*(between(t,2,6)+between(t,30,34))':d=40:s=48000\" -c:v libopenh264 -b:v 1M -pix_fmt yuv420p -c:a aac речь.mp4"));
     network();
     sound::SpeechStore::setHelper(QCoreApplication::applicationFilePath().toStdWString());
     engine::Engine engine;

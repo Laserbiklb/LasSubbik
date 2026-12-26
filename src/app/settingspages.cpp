@@ -267,7 +267,7 @@ void PromptField::setText(const QString &t) {
     QTextCursor c(document());
     c.select(QTextCursor::Document);
     QTextBlockFormat f;
-    f.setLineHeight(20.15, QTextBlockFormat::FixedHeight);
+    f.setLineHeight(m_line, QTextBlockFormat::FixedHeight);
     c.mergeBlockFormat(f);
     document()->clearUndoRedoStacks();
 }

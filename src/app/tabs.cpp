@@ -139,7 +139,7 @@ QWidget *leftPage(Tab t) {
         split->addWidget(a);
         split->addWidget(b);
         h->addLayout(split);
-        auto *tr = off(new Button(Button::Normal, tx("subs.translate")));
+        auto *tr = new Button(Button::Normal, tx("subs.translate"));
         tr->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         tr->setMinimumWidth(tr->sizeHint().width() - 12);  // в узкой панели поля кнопки меньше
         tr->setObjectName(QStringLiteral("translate"));

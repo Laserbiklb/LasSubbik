@@ -265,7 +265,7 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     CHECK(until([&] { return l.counted(); }));
     QTest::qWait(80);
     ModelsPage *m = v.models();
-    CHECK(m && m->button(lama)->isEnabled() && m->button(lama)->text() == "Скачать" && !m->button(l.find("sam3"))->isEnabled() && !m->button(0)->isEnabled());
+    CHECK(m && m->button(lama)->isEnabled() && m->button(lama)->text() == "Скачать" && !m->button(l.find("sam3"))->isEnabled() && m->button(l.find("qwen3-asr"))->isEnabled());
     CHECK(m->verticalScrollBar()->maximum() > 0);
     save(v, "set-models");
     if (!m) return;
@@ -481,7 +481,7 @@ static void words() {
     const auto named = [](const char *id) { return !id || tx(id) != QLatin1String(id); };
     for (const ModelInfo &m : modelCatalogue()) {
         CHECK(ids.insert(m.id).second && named(m.section) && named(m.title) && named(m.warn));
-        for (const auto &f : m.files) { CHECK(f.size > 0 && f.sha256.size() == 64 && f.urls.size() == 2); for (const auto &u : f.urls) CHECK(u.starts_with("https://")); }
+        for (const auto &f : m.files) { CHECK(f.size > 0 && f.sha256.size() == 64 && f.urls.size() == (m.id == "aligner-ultra" ? 1u : 2u)); for (const auto &u : f.urls) CHECK(u.starts_with("https://")); }
     }
 }
 

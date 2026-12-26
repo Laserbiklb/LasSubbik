@@ -65,6 +65,7 @@ namespace render { struct TakeResult; struct TakeJob; }
 #include "autosubs.h"
 namespace neuro { class Bench; struct Ears; }
 #include "keywindow.h"
+#include "translatewindow.h"
 class PanelWindow : public FrameWindow {
     Q_OBJECT
 public:
@@ -218,6 +219,9 @@ public:
     void chooseAsr(const QString &where);
     void askKey(const QString &service, std::function<void()> then);      // окно «Ключ…»; сохранённый ключ выбирает этот сервис
     KeyWindow *keyWindow() const { return m_keyWindow; }
+    void translate();                         // «Перевести»: выбор способа; открыт чат — он выходит вперёд
+    TranslateWindow *translateWindow() const { return m_translateWindow; }
+    ChatWindow *translateChatWindow() const { return m_translateChat; }
     void addCue();
     CueList *cueList() const { return m_cues; }
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
@@ -337,6 +341,17 @@ private:
     void listen(const QString &where, std::vector<core::HeardClip> only = {}, const core::Id &into = {});
     void failedOnline(const Listening &l, const core::Id &track, const QString &part);
     QPointer<KeyWindow> m_keyWindow;
+    struct Translating;
+    std::weak_ptr<Translating> m_translating; // идёт перевод
+    QPointer<TranslateWindow> m_translateWindow;
+    QPointer<ChatWindow> m_translateChat;
+    core::Id m_chatProject;
+    void translateChat(bool gemini);
+    void translateDeepl();
+    void translatedBy(const Translating &l, bool stopped);
+    bool keepChat(std::function<void()> again);
+    core::Project viewAt(const core::Id &at) const;       // открытое на таймлайне тогда, даже если сейчас открыто другое
+    bool editAt(const core::Id &at, core::Project p, const QString &title);
     void heard(const Listening &l, bool stopped);
     QPointer<SubsInWindow> m_subsIn;
     TextCheck *m_text = nullptr;              // проверка текста реплик

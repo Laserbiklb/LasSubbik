@@ -1109,6 +1109,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
         if (m_voice->active()) { m_voice->stop(std::move(again)); return true; }    // запись сначала дописывается
         m_player->pause();
+        if (keepChat(again)) return true;
         if (!m_tasks->blocks(how)) return false;
         m_tasks->askBusy(how, std::move(again));
         return true;
@@ -1303,6 +1304,7 @@ void MainWindow::placeData() {
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
     keepFonts();
+    if (m_translateChat) { if (w.hasProject() && w.session().id() == m_chatProject) m_translateChat->look(); else m_translateChat->close(); }
     placeData();
     if (const std::string id = w.hasProject() ? w.session().id().text() : std::string(); m_library && id != m_shownProject) {
         m_shownProject = id;
