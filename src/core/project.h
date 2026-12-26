@@ -161,6 +161,7 @@ struct Cue : Object {  // реплика
     Id speaker;                               // персонаж, см. person.h
     bool byHand = false;                      // персонажа выбрал человек: программа его не меняет
     Json words;                               // оформление слов, см. richtext.h; text — буквы как видны, без разметки
+    Json originalWords;                       // то же у оригинала: повторный перевод начинается с него
     Json style;                               // только своё, остальное — от общего вида
     Keys keys;
     Kind kind() const override { return kKind; }

@@ -246,4 +246,45 @@ std::vector<Sentence> sentences(const std::vector<ServiceWord> &words) {
     return all;
 }
 
+std::vector<std::string> askDeepl(const Call &c, const std::vector<std::string> &texts, const std::string &around) {
+    Json::Array list;
+    for (const std::string &t : texts) list.push_back(t);
+    Json j(Json::Object{{"text", std::move(list)}, {"source_lang", "EN"}, {"target_lang", "RU"}, {"preserve_formatting", true}, {"model_type", "quality_optimized"}, {"tag_handling", "html"}});
+    if (!around.empty()) j.set("context", around);
+    Ask a;
+    a.url = c.key.ends_with(":fx") ? "https://api-free.deepl.com/v2/translate" : "https://api.deepl.com/v2/translate";
+    a.key = "DeepL-Auth-Key " + c.key;
+    a.type = "application/json";
+    a.body = j.dump();
+    a.waitMs = 60000;
+    int lost = 0;
+    for (int n = 0;;) {
+        check(c);
+        const Answer r = c.wire(a, c.stop);
+        check(c);
+        if (r.code == 200) {
+            Json got;
+            if (!Json::parse(r.body, got) || got["translations"].array().size() != texts.size()) throw ServiceTrouble(ServiceTrouble::Refused, brief(r.body), r.code);
+            std::vector<std::string> all;
+            for (const Json &x : got["translations"].array()) all.push_back(x["text"].toString());
+            return all;
+        }
+        if (!r.code && !r.why.empty()) throw ServiceTrouble(ServiceTrouble::Refused, brief(r.why));
+        if (!r.code) {
+            if (lost++) throw ServiceTrouble(ServiceTrouble::NoLink);
+            rest(c, 1);
+            continue;
+        }
+        if (r.code == 403) throw ServiceTrouble(ServiceTrouble::Key);
+        if (r.code == 456) throw ServiceTrouble(ServiceTrouble::Limit);
+        const bool again = r.code == 429 || r.code == 500 || (r.code >= 502 && r.code <= 504);
+        if (!again || n == 4) {
+            Json got;
+            const bool said = Json::parse(r.body, got) && got["message"].isString();
+            throw ServiceTrouble(ServiceTrouble::Refused, said ? brief(got["message"].toString()) : std::string(), r.code);
+        }
+        rest(c, double(1 << n++));                 // 1, 2, 4, 8 с
+    }
+}
+
 }  // namespace hear

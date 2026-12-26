@@ -47,6 +47,10 @@ std::vector<ServiceWord> groqWords(const std::string &json);           // выд
 struct AssemblyStep { enum Doing { Sending, Queued, Working } doing = Sending; int seconds = 0; double part = 0; };       // part — доля ожидания
 std::vector<ServiceWord> askAssembly(const Call &c, const std::string &sound, double seconds, const std::function<void(const AssemblyStep &)> &progress = {});
 
+// Перевод через DeepL, с английского на русский. Ключ на «:fx» — бесплатный тариф. Тексты — с разметкой HTML, ответ — в том же порядке;
+// around — предыдущие реплики: DeepL их учитывает, но не переводит и не считает
+std::vector<std::string> askDeepl(const Call &c, const std::vector<std::string> &texts, const std::string &around);
+
 // Предложения для уточнения времени: номера слов [from, to). Режется и длинной паузой: в тишине уточнять нечего
 struct Sentence { std::size_t from = 0, to = 0; };
 std::vector<Sentence> sentences(const std::vector<ServiceWord> &words);

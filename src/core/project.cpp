@@ -173,7 +173,7 @@ void Clip::fields(Fields &f) {
     if (joinTo) { f("joinType", joinType); f("joinLength", joinLength); }
     if (speedNum <= 0 || speedDen <= 0) speedNum = speedDen = 1;   // испорченная запись не должна ронять просмотр
 }
-void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); }
+void Cue::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("text", text); f("original", original); f("originalWords", originalWords); f("speaker", speaker); f("byHand", byHand); f("words", words); f("style", style); f("keys", keys); }
 void Mask::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("shape", shape); f("fill", fill); f("keys", keys); }
 void Drawing::fields(Fields &f) { f("inside", inside); f("track", track); f("group", group); f("start", start); f("end", end); f("name", name); f("strokes", strokes); }
 void Person::fields(Fields &f) { f("name", name); f("color", color); f("style", style); f("voice", voice); color = std::clamp(color, 0, 0xffffff); }

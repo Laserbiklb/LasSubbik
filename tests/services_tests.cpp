@@ -138,7 +138,34 @@ static void cutting() {
     CHECK(s.size() == 5 && s[1].from == 1 && s[1].to == 3 && s[2].to == 4 && s[3].to == 5 && s[4].to == 6 && sentences({}).empty());
 }
 
+static void deepl() {
+    const Answer good{200, R"({"translations":[{"detected_source_language":"EN","text":"<b>Раз</b>"},{"text":""}]})"};
+    const auto ask = [](Server &s, const char *key = "k:fx", const char *around = "") { Call c = s.call(); c.key = key; return askDeepl(c, {"<b>One</b>", "Two \"q\""}, around); };
+    {
+        Server s{{good}};
+        const auto r = ask(s);
+        CHECK(r.size() == 2 && r[0] == "<b>Раз</b>" && r[1].empty() && s.asks[0].url == "https://api-free.deepl.com/v2/translate" && s.asks[0].key == "DeepL-Auth-Key k:fx" && s.asks[0].waitMs == 60000 && s.asks[0].post);
+        const std::string &b = s.asks[0].body;
+        CHECK(b.find("\"RU\"") != std::string::npos && b.find("html") != std::string::npos && b.find("context") == std::string::npos && b.find("k:fx") == std::string::npos);
+        Server paid{{good}};
+        ask(paid, "k", "Before");
+        CHECK(paid.asks[0].url == "https://api.deepl.com/v2/translate" && paid.asks[0].body.find("Before") != std::string::npos);
+    }
+    const auto one = [&](std::vector<Answer> a, std::size_t *asks = nullptr) { Server s{std::move(a)}; const auto t = trouble([&] { ask(s); }); if (asks) *asks = s.asks.size(); return t; };
+    std::size_t n = 0;
+    CHECK(one({{403, ""}}, &n)->kind == K::Key && n == 1);
+    CHECK(one({{456, ""}}, &n)->kind == K::Limit && n == 1);
+    auto t = one({{503, ""}}, &n);
+    CHECK(t && t->kind == K::Refused && t->code == 503 && n == 5);
+    t = one({{400, R"({"message":"плохо"})"}}, &n);
+    CHECK(t && t->code == 400 && t->what() == std::string("плохо") && n == 1);
+    t = one({{0}}, &n);
+    CHECK(t && t->kind == K::NoLink && n == 2);
+    CHECK(one({{0, "", "часы"}})->kind == K::Refused && one({{200, "{}"}})->kind == K::Refused && !one({{0}, {429, ""}, {500, ""}, good}));
+}
+
 int main() {
+    deepl();
     groq();
     assembly();
     cutting();
