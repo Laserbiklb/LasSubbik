@@ -153,6 +153,7 @@ static void speakers(const core::Media &m) {
     Online way = n.way();
     way.speakers = true;
     const auto one = clip(m, 0, 0, 5), other = clip(m, 50, 5, 5);
+    CHECK(!needVoices({one}, keep) && needVoices({one, other}, keep));      // ещё не распознано — сервис отметит сам
     for (int i = 0; i < 2; ++i) {                  // и сохранённое — с метками
         const auto h = dictateOnline(way, {one}, keep, {});
         CHECK(h.words[0].size() == 2 && h.words[0][0].who == 0 && h.words[0][1].who == 1 && n.marked == 1 && n.asks == 3);
@@ -161,6 +162,7 @@ static void speakers(const core::Media &m) {
     CHECK(n.marked == 1);                          // клипов два: метки не связаны, не заказываются
     n.marks = way.speakers = false;
     CHECK(dictateOnline(way, {other}, keep, {}).words[0][0].who == -1 && n.marked == 1);
+    CHECK(!needVoices({one}, keep) && needVoices({other}, keep));
     // Текст уже есть, но без меток: звук повторно не уходит
     way.speakers = true;
     const int asks = n.asks;

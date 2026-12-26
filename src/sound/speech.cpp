@@ -5,6 +5,7 @@
 #include "sequence.h"
 #include "soundpick.h"
 #include <algorithm>
+#include <emmintrin.h>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -13,7 +14,7 @@ namespace sound {
 namespace {
 namespace fs = std::filesystem;
 constexpr int kPart = core::kVoicePart, kWarm = 94;            // разгон перед куском — 3 с
-constexpr int kDown = 3, kTaps = 48;                           // 48 → 16 кГц
+constexpr int kDown = 3, kTaps = 480;                          // 48 → 16 кГц: верх до 7,7 кГц цел, шипящие на нём и держатся
 constexpr double kAnswer = 60000;                              // дольше помощник молчать не может
 constexpr char kMark[8] = {'L', 'A', 'S', 'R', 'E', 'C', 'H', '1'};
 
@@ -33,7 +34,7 @@ const std::array<float, kTaps * 2 + 1> &filter() {
         std::array<float, kTaps * 2 + 1> r;
         double sum = 0;
         for (int i = -kTaps; i <= kTaps; ++i) {
-            const double x = i * 3.14159265358979 * 7400 / 24000, w = .42 + .5 * std::cos(3.14159265358979 * i / (kTaps + 1)) + .08 * std::cos(2 * 3.14159265358979 * i / (kTaps + 1));
+            const double x = i * 3.14159265358979 * 7870 / 24000, w = .42 + .5 * std::cos(3.14159265358979 * i / (kTaps + 1)) + .08 * std::cos(2 * 3.14159265358979 * i / (kTaps + 1));
             sum += r[std::size_t(i + kTaps)] = float((i ? std::sin(x) / x : 1) * w);
         }
         for (float &x : r) x = float(x / sum);
@@ -89,9 +90,11 @@ std::vector<float> thin(ClipFile &f, core::Channels channels, std::int64_t from,
     const auto &h = filter();
     for (std::size_t k = 0; k < r.size(); ++k) {
         const float *x = mono.data() + k * kDown;
-        float v = 0;
-        for (std::size_t i = 0; i < h.size(); ++i) v += x[i] * h[i];
-        r[k] = v;
+        __m128 sum = _mm_setzero_ps();
+        for (std::size_t i = 0; i + 1 < h.size(); i += 4) sum = _mm_add_ps(sum, _mm_mul_ps(_mm_loadu_ps(x + i), _mm_loadu_ps(h.data() + i)));
+        alignas(16) float four[4];
+        _mm_store_ps(four, sum);
+        r[k] = four[0] + four[1] + four[2] + four[3] + x[h.size() - 1] * h.back();
     }
     return r;
 }

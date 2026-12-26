@@ -10,6 +10,8 @@
 
 namespace neuro {
 
+inline constexpr std::int64_t kVoiceWindows = 32, kVoicePrints = 4;         // «Кто говорит»: окон за раз; отпечатков из одного окна за раз
+
 enum class Order : std::uint32_t { Cards = 1, Load, Run, Drop, Unload,
                                    Talk, Ask, Read, Write };         // разговорные модели: загрузить, задать вопрос, прочитать его кусок, писать ответ
 enum class Answer : std::uint32_t { Ok, Failed, Memory, Lost, Stopped };     // Memory — не хватило памяти, Lost — видеокарта сбросилась

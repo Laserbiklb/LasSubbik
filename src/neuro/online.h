@@ -28,6 +28,8 @@ struct OnlineHeard : Heard {
     bool asked = false;                            // сервис распознал хоть кусок; нет — всё взято готовым
     bool refined = false;                          // время слов считалось здесь: gpu и cpu — чем
 };
+// Говорящих придётся определять на компьютере: клипов несколько или звук уже распознан сервисом без меток
+bool needVoices(const std::vector<core::HeardClip> &clips, const Keep &keep);
 OnlineHeard dictateOnline(const Online &way, const std::vector<core::HeardClip> &clips, const Keep &keep, std::stop_token stop, const std::function<void(const OnlineHearing &)> &progress = {});
 
 }  // namespace neuro

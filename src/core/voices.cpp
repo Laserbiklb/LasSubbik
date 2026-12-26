@@ -82,6 +82,10 @@ std::map<int, Id> sameTimes(const Project &p, const std::vector<HeardCue> &cues)
     return r;
 }
 
+void learnVoices(Project &p, const std::map<Id, Print> &known) {
+    for (const auto &[id, print] : known) if (const auto x = p.get<Person>(id); x && printsOf(*x).empty()) { Person y = *x; addPrint(y, print); p.put(std::move(y)); }
+}
+
 std::map<int, Id> castFor(Project &p, const std::vector<int> &order, std::map<int, Id> known, const std::map<int, Print> &prints, const std::string &word) {
     std::map<int, Id> r;
     for (const int who : order) {

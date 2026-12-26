@@ -204,7 +204,7 @@ target_compile_definitions(text_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/te
 las_options(text_tests)
 add_test(NAME text COMMAND text_tests)
 # Звук и текст для нейросетей распознавания: полосы, метки, время слов
-add_library(las_hear STATIC src/hear/excerpts.cpp src/hear/fourier.cpp src/hear/mel.cpp src/hear/tokens.cpp src/hear/wordtimes.cpp src/hear/services.cpp)
+add_library(las_hear STATIC src/hear/excerpts.cpp src/hear/fourier.cpp src/hear/mel.cpp src/hear/fbank.cpp src/hear/voicegroup.cpp src/hear/tokens.cpp src/hear/wordtimes.cpp src/hear/services.cpp)
 target_include_directories(las_hear PUBLIC src/hear)
 target_link_libraries(las_hear PUBLIC las_core PRIVATE las_harfbuzz)
 las_options(las_hear)
@@ -213,6 +213,11 @@ target_link_libraries(hear_tests PRIVATE las_hear)
 target_compile_definitions(hear_tests PRIVATE ETALON="${CMAKE_SOURCE_DIR}/tests/etalon")
 las_options(hear_tests)
 add_test(NAME hear COMMAND hear_tests)
+add_executable(voicegroup_tests tests/voicegroup_tests.cpp)
+target_link_libraries(voicegroup_tests PRIVATE las_hear)
+target_compile_definitions(voicegroup_tests PRIVATE ETALON="${CMAKE_SOURCE_DIR}/tests/etalon")
+las_options(voicegroup_tests)
+add_test(NAME voicegroup COMMAND voicegroup_tests)
 add_executable(services_tests tests/services_tests.cpp)
 target_link_libraries(services_tests PRIVATE las_hear)
 las_options(services_tests)
@@ -641,7 +646,7 @@ las_options(speech_tests)
 add_dependencies(speech_tests LasSubbik2Neuro)
 add_test(NAME speech COMMAND speech_tests)
 # Со стороны программы: очередь, выгрузка, повтор на процессоре
-add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp)
+add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp src/neuro/whospeaks.cpp)
 target_include_directories(las_neuro PUBLIC src/neuro)
 target_link_libraries(las_neuro PUBLIC las_core las_sound las_hear)
 las_options(las_neuro)
@@ -679,6 +684,11 @@ target_link_libraries(burnedfind_tests PRIVATE las_neuro las_player dxgi)
 las_options(burnedfind_tests)
 add_dependencies(burnedfind_tests LasSubbik2Neuro)
 add_test(NAME burnedfind COMMAND burnedfind_tests)
+add_executable(who_tests tests/who_tests.cpp)
+target_link_libraries(who_tests PRIVATE las_neuro)
+las_options(who_tests)
+add_dependencies(who_tests LasSubbik2Neuro)
+add_test(NAME who COMMAND who_tests)
 # Настоящая LaMa: только вручную, модель 208 МБ
 add_executable(eraser_tests tests/eraser_tests.cpp)
 target_link_libraries(eraser_tests PRIVATE las_neuro)
@@ -727,7 +737,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/subswork.cpp src/app/bindmenu.cpp src/app/bindmenu.h src/app/autosubswork.cpp src/app/readwork.cpp src/app/burnwindow.cpp src/app/burnwork.cpp src/app/erasework.cpp src/app/keywindow.cpp src/app/translatewindow.cpp src/app/translatework.cpp src/app/servicewire.cpp src/app/captionwork.cpp src/app/checker.cpp src/app/checker.h src/app/spellwindow.cpp src/app/spellwindow.h src/app/spellwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cleantab.cpp src/app/cleanwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/subswork.cpp src/app/bindmenu.cpp src/app/bindmenu.h src/app/autosubswork.cpp src/app/readwork.cpp src/app/burnwindow.cpp src/app/burnwork.cpp src/app/erasework.cpp src/app/whowork.cpp src/app/keywindow.cpp src/app/translatewindow.cpp src/app/translatework.cpp src/app/servicewire.cpp src/app/captionwork.cpp src/app/checker.cpp src/app/checker.h src/app/spellwindow.cpp src/app/spellwindow.h src/app/spellwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cleantab.cpp src/app/cleanwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp

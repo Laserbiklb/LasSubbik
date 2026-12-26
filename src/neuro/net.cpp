@@ -120,7 +120,12 @@ private:
         Ort::SessionOptions o;
         o.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
         // Картинка всегда одна. Пока это не сказано, LaMa держит тысячи действий над размерами и запускается полминуты
-        Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(o, "batch", 1));
+        const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+        const auto fix = [&](const char *name, std::int64_t n) { Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(o, name, n)); };
+        const bool windows = file.filename() == L"segmentation_model.onnx", prints = file.filename() == L"embedding_model.onnx";        // «Кто говорит»
+        fix("batch", windows ? kVoiceWindows : 1);
+        if (windows) fix("samples", 160000);
+        if (prints) { fix("voice", kVoicePrints); fix("fbank_frames", 998); fix("frames", 589); }
         if (card >= 0) {
             o.DisableMemPattern();
             o.SetExecutionMode(ORT_SEQUENTIAL);
@@ -130,12 +135,11 @@ private:
         } else if (threads > 0) o.SetIntraOpNumThreads(threads);
         Model m;
         m.card = card;
-        const std::filesystem::path file(std::u8string(path.begin(), path.end()));
-        std::string whole;                         // переписанная под видеокарту; живёт, пока модель загружается
-        if (card >= 0 && file.filename() == L"lama_fp32.onnx") {
+        std::string whole;                         // переписанная; живёт, пока модель загружается
+        if (const bool lama = card >= 0 && file.filename() == L"lama_fp32.onnx"; lama || prints) {
             std::ifstream f(file, std::ios::binary);
             whole.resize(std::size_t(std::filesystem::file_size(file)));
-            if (!f.read(whole.data(), std::streamsize(whole.size())) || !fourDims(whole)) whole.clear();
+            if (!f.read(whole.data(), std::streamsize(whole.size())) || !(lama ? fourDims(whole) > 0 : manyPrints(whole))) whole.clear();
         }
         m.session = whole.empty() ? Ort::Session(m_env, file.c_str(), o) : Ort::Session(m_env, whole.data(), whole.size(), o);
         Ort::AllocatorWithDefaultOptions a;

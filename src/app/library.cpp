@@ -84,7 +84,14 @@ std::vector<ModelInfo> modelCatalogue() {
          ours("text.onnx", 3179125, "6cae306f43cb6036fa9e7ce616aea0b2ddc98ae3779d1eb6e54d6e687bf35682"), ours("text.onnx.data", 891215168, "ae5b9223752989a9d106eb81f56a886c3d110806018f4e56ee40b45dddb90454"),
          ours("words.onnx", 311427119, "16964cac5d3bbb665eac5784d06f3e0def34bb2fdc96e8dc79bbf54ae5788911"), ours("head.onnx", 1703192, "a570058cfaacb2860208705d5559878a60d943b7c18096039d53ee3c6b10dca4"),
          ours("tokenizer.json", 11429688, "90934377d8ceace196d3c8f872df96c8b48c6206f019b65e4ac631c04ee18f59")});
-    add("community-1", "models.subs", "model.speakers", "pyannote community-1", {});
+    const auto who = [](const char *file, quint64 size, const char *sum) {
+        core::RemoteFile f = hugging("Younicorn/pyannote-speaker-diarization-community-1-ONNX", "bc41c4b20a5279ca34ddb2522c3239d6b7fbda7b", file, size, sum);
+        f.name = f.name.substr(f.name.rfind('/') + 1);
+        return f;
+    };
+    add("community-1", "models.subs", "model.speakers", "pyannote community-1",
+        {who("onnx/segmentation_model.onnx", 5916337, "70e4a62ab8852943bc2308c5249ee0672ef295fb83b881991adf919a563d002d"), who("onnx/embedding_model.onnx", 26548751, "f1c57e3cff42d401b25d4b1f1afd117fc7a11703198a565d97ef37f3ff3b68b1"),
+         who("plda_plda.npz", 133852, "9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255"), who("plda_xvec_transform.npz", 134376, "325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f")});
     const auto ocr = [](const char *repo, const char *rev, const char *folder, quint64 a, const char *as, const char *name = "inference.onnx") {
         core::RemoteFile f = hugging(repo, rev, name, a, as);
         f.name = std::string(folder) + "/" + name;

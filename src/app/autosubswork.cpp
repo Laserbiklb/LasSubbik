@@ -14,13 +14,35 @@
 namespace {
 QString ending(int n, const char *one, const char *few, const char *many) { const int a = n % 10, b = n % 100; return tx(a == 1 && b != 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many).arg(n); }
 QString clock(std::int64_t t) { const auto s = (t + core::kFlicks / 2) / core::kFlicks; return QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')); }
-// Папка данных во время работы может переехать: проект сохранили
-struct Folder { std::mutex lock; core::fs::path path; bool saved = false; core::Id id; };
 const QString kGroq = QStringLiteral("groq"), kAssembly = QStringLiteral("assemblyai");
 QString called(const QString &where) { return tx(where == kGroq ? "subs.groq" : "subs.assembly"); }
 bool online(const QString &where) { return where == kGroq || where == kAssembly; }
 QString madeOn(bool gpu, bool cpu) { return tx(gpu && cpu ? "subs.on.both" : gpu ? "subs.on.gpu" : "subs.on.cpu"); }
 }  // namespace
+
+// Папка данных во время работы может переехать: проект сохранили
+struct MainWindow::Folder { std::mutex lock; core::fs::path path; bool saved = false; core::Id id; };
+
+std::shared_ptr<MainWindow::Folder> MainWindow::dataPlace() {
+    const core::Session &s = m_workspace->session();
+    auto f = m_folder.lock();                      // распознавание и «Кто говорит» могут идти сразу
+    if (f && f->id == s.id()) return f;
+    f = std::make_shared<Folder>();
+    f->id = s.id();
+    f->path = s.readOnly() ? core::fs::path() : s.dataFolder();
+    f->saved = !s.file().empty();
+    m_folder = f;
+    return f;
+}
+neuro::Keep MainWindow::keepOf(const std::shared_ptr<Folder> &f) {
+    return {[f] { std::lock_guard g(f->lock); return f->path; }, [f] {
+        std::lock_guard g(f->lock);
+        std::error_code ec;
+        if (core::fs::is_directory(f->path, ec)) return;
+        core::fs::create_directories(f->path, ec);
+        if (f->saved) core::markDataFolder(f->path, f->id);
+    }};
+}
 
 struct MainWindow::Listening {
     core::Id project, at;                          // какой проект и что было открыто на таймлайне
@@ -29,7 +51,9 @@ struct MainWindow::Listening {
     QString where;                                 // «here», «groq», «assemblyai»
     core::Id into;                                 // продолжение: дорожка, куда легло начало
     neuro::OnlineHeard got;                        // на этом компьютере заполнена только общая часть
-    Folder folder;
+    neuro::VoiceNet net;                           // говорящих определяет компьютер, если сервис их не отметил
+    neuro::VoiceAsk ask;
+    neuro::WhoHeard voices;
     std::shared_ptr<void> hold;                    // пока идёт, прежняя папка данных не стирается
     qint64 began = 0;
 };
@@ -37,6 +61,7 @@ struct MainWindow::Listening {
 void MainWindow::makeAutosubs() {
     m_bench = std::make_shared<neuro::Bench>();
     ears = [this] { return neuro::realEars(m_library->file(m_library->find("qwen3-asr"), ""), m_library->file(m_library->find("aligner-ultra"), "")); };
+    voices = [this] { return neuro::realVoices(m_bench, m_library->file(m_library->find("community-1"), "")); };
     wire = serviceWire();
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("auto"))) {
         const auto tip = [this, b] { const QString w = asrWhere(); b->setToolTip(tx(w == kGroq ? "subs.auto.tip.groq" : w == kAssembly ? "subs.auto.tip.assembly" : "subs.auto.tip")); };
@@ -46,11 +71,11 @@ void MainWindow::makeAutosubs() {
     }
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("translate"))) connect(b, &QAbstractButton::clicked, this, [this] { translate(); });
     connect(m_workspace, &Workspace::saved, this, [this] {
-        const auto l = m_listening.lock();
-        if (!l || !(l->project == m_workspace->session().id())) return;
-        std::lock_guard g(l->folder.lock);
-        l->folder.path = m_workspace->session().dataFolder();
-        l->folder.saved = !m_workspace->session().file().empty();
+        const auto f = m_folder.lock();
+        if (!f || !(f->id == m_workspace->session().id())) return;
+        std::lock_guard g(f->lock);
+        f->path = m_workspace->session().dataFolder();
+        f->saved = !m_workspace->session().file().empty();
     });
 }
 
@@ -88,25 +113,30 @@ void MainWindow::autosubs() {
     if (heard.clips.empty()) return void(m_messages->show(core::MessageKind::Info, tx(heard.backwards ? "subs.auto.backwards" : range ? "subs.auto.none.range" : "subs.auto.none")));
     m_player->pause();
     // Диск может отвечать долго: есть ли файлы, узнаётся в стороне
-    auto any = std::make_shared<bool>(false);
-    report::background(this, [any, clips = heard.clips] {
+    auto any = std::make_shared<bool>(false), local = std::make_shared<bool>(optionOn(m_settings, "asrWho"));
+    report::background(this, [any, local, service = asrWhere() == kAssembly, keep = keepOf(dataPlace()), clips = heard.clips] {
+        if (*local && service) *local = neuro::needVoices(clips, keep);        // остальное сервис отметит сам
         std::error_code ec;
         std::set<std::string> seen;
         for (const core::HeardClip &c : clips) if (seen.insert(c.media.path).second && core::fs::exists(core::realPath(c.media.path), ec)) { *any = true; return; }
-    }, [this, any, id = m_workspace->session().id()] {
+    }, [this, any, local, id = m_workspace->session().id()] {
         if (!(m_workspace->session().id() == id)) return;
         if (!*any) return void(m_messages->show(core::MessageKind::Error, tx("subs.auto.lost")));
         const QString where = asrWhere();
-        if (online(where) && m_settings.secret(where).isEmpty()) return askKey(where, [this, where] { needModels(where, [this, where] { listen(where); }); });
-        needModels(where, [this, where] { listen(where); });
+        if (online(where) && m_settings.secret(where).isEmpty()) return askKey(where, [this, where, local] { needModels(where, *local, [this, where] { listen(where); }); });
+        needModels(where, *local, [this, where] { listen(where); });
     });
 }
 
 // Сервису модели не нужны, а чтобы уточнить время слов — только одна
-void MainWindow::needModels(const QString &where, std::function<void()> run) {
-    if (online(where) && !optionOn(m_settings, "asrWords")) return run();
-    const int text = m_library->find("qwen3-asr"), times = m_library->find("aligner-ultra");
-    m_library->need(tx(online(where) ? "subs.need.words" : "subs.need"), tx("subs.need.note"), online(where) ? QList<int>{times} : QList<int>{text, times}, {tx("subs.auto.run"), std::move(run)});
+void MainWindow::needModels(const QString &where, bool who, std::function<void()> run) {
+    const bool words = !online(where) || optionOn(m_settings, "asrWords");
+    if (!words && !who) return run();
+    QList<int> which;
+    if (!online(where)) which << m_library->find("qwen3-asr");
+    if (words) which << m_library->find("aligner-ultra");
+    if (who) which << m_library->find("community-1");
+    m_library->need(tx(!online(where) || (words && who) ? "subs.need" : who ? "who.need" : "subs.need.words"), tx("subs.need.note"), which, {tx("subs.auto.run"), std::move(run)});
 }
 
 // Модели на месте. Пока они скачивались, проект мог измениться: что распознавать, смотрится заново.
@@ -122,12 +152,11 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     m_player->pause();
     l->where = where;
     l->into = into;
-    l->project = l->folder.id = s.id();
+    l->project = s.id();
     l->at = m_workspace->at();
     l->ranged = range.has_value();
-    l->who = where == kAssembly && optionOn(m_settings, "asrWho");           // нейросети для остальных способов пока нет
-    l->folder.path = s.readOnly() ? core::fs::path() : s.dataFolder();
-    l->folder.saved = !s.file().empty();
+    l->who = optionOn(m_settings, "asrWho");
+    if (l->who) { l->net = voices(); l->ask = neuro::voicesToKnow(m_workspace->project()); }
     l->hold = s.holdData();
     m_listening = l;
     TaskSpec t;
@@ -140,24 +169,16 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     way.wire = wire;
     way.secondMs = serviceSecond;
     way.speakers = l->who;
-    t.work = [l, way, bench = m_bench, hear = ears(), exact = optionOn(m_settings, "asrWords")](TaskControl &c) mutable {
+    t.work = [l, way, keep = keepOf(dataPlace()), bench = m_bench, hear = ears(), exact = optionOn(m_settings, "asrWords")](TaskControl &c) mutable {
         l->began = core::nowMs();
-        neuro::Keep keep;
-        keep.folder = [l] { std::lock_guard g(l->folder.lock); return l->folder.path; };
-        keep.ready = [l] {
-            std::lock_guard g(l->folder.lock);
-            std::error_code ec;
-            if (core::fs::is_directory(l->folder.path, ec)) return;
-            core::fs::create_directories(l->folder.path, ec);
-            if (l->folder.saved) core::markDataFolder(l->folder.path, l->folder.id);
-        };
+        const double most = l->who ? .85 : 1;      // дальше — кто говорит
         if (online(l->where)) {
             if (exact) { way.bench = bench.get(); way.ears = &hear; }
             const QString name = called(l->where);
             const bool pieces = l->where == kGroq;
             l->got = neuro::dictateOnline(way, l->clips, keep, c.stop(), [&](const neuro::OnlineHearing &h) {
                 using D = neuro::OnlineHearing;
-                c.part(h.part);
+                c.part(h.part * most);
                 QString s;
                 switch (h.doing) {
                 case D::Reading: s = tx("subs.do.read"); break;
@@ -176,9 +197,19 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
         } else {
             static_cast<neuro::Heard &>(l->got) = neuro::dictate(*bench, hear, l->clips, keep, c.stop(), [&](const neuro::Hearing &h) {
                 using D = neuro::Hearing;
-                c.part(h.part);
+                c.part(h.part * most);
                 c.doing(h.doing == D::Reading ? tx("subs.do.read") : h.doing == D::LoadText ? tx("subs.do.load") : h.doing == D::LoadTimes ? tx("subs.do.load.times") : tx(h.doing == D::Text ? "subs.do.text" : "subs.do.times").arg(h.now).arg(h.of));
             });
+        }
+        const auto each = [&](const auto &f) { for (std::size_t i = 0; i < l->got.words.size(); ++i) f(l->got.words[i], i); };
+        bool any = false, marked = false;
+        each([&](const std::vector<core::HeardWord> &w, std::size_t) { for (const core::HeardWord &x : w) { any = true; marked = marked || x.who >= 0; } });
+        // Метки сервиса годятся, только когда клип один: между клипами они не связаны
+        if (l->who && any && !(marked && l->clips.size() == 1) && l->got.trouble.empty() && !c.stopped()) {
+            c.doing(tx("who.task"));
+            c.part(most);
+            l->voices = neuro::hearVoices(l->net, l->clips, l->ask, keep, c.stop(), [&](double v) { c.part(most + (1 - most) * v); });
+            each([&](std::vector<core::HeardWord> &w, std::size_t i) { core::giveTurns(w, l->voices.turns[i]); });
         }
         l->began = core::nowMs() - l->began;       // дальше — сколько заняло
     };
@@ -214,7 +245,10 @@ void MainWindow::heard(const Listening &l, bool stopped) {
     if (l.who) {
         std::vector<int> order;
         for (const core::HeardCue &x : cues) order.push_back(x.who);
-        people = core::castFor(cast, order, core::sameTimes(now, cues));
+        const neuro::WhoHeard &v = l.voices;
+        if (!v.trouble.empty()) core::warn("who.failed");
+        core::learnVoices(cast, v.known);
+        people = core::castFor(cast, order, v.prints.empty() ? core::sameTimes(now, cues) : core::sameVoices(cast, v.prints), v.prints);
     }
     core::PlacedCues placed = core::placeHeard(cast, cues, tx("subs.auto").toStdString(), {}, l.into, people);
     const core::Id track = placed.track;
@@ -259,7 +293,7 @@ void MainWindow::failedOnline(const Listening &l, const core::Id &track, const Q
         if (l.got.left.empty() || QApplication::activeModalWidget()) return void(tell(core::MessageKind::Error, tx("subs.lost.title").arg(name), {}, {}, false, false, l.began));
         auto go = [this, left = l.got.left, track, id = l.project, at = l.at](bool) {
             if (!(m_workspace->session().id() == id) || !(m_workspace->at() == at)) return;
-            needModels(QStringLiteral("here"), [this, left, track, id, at] { if (m_workspace->session().id() == id && m_workspace->at() == at) listen(QStringLiteral("here"), left, track); });
+            needModels(QStringLiteral("here"), optionOn(m_settings, "asrWho"), [this, left, track, id, at] { if (m_workspace->session().id() == id && m_workspace->at() == at) listen(QStringLiteral("here"), left, track); });
         };
         m_subsQuestion = new Question(this, tx("subs.lost.title").arg(name), tx(l.got.done > 0 ? "subs.lost.rest" : "subs.lost.all"), {{tx("cancel"), {}}, {tx("subs.lost.here"), std::move(go)}});
         m_subsQuestion->setAttribute(Qt::WA_DeleteOnClose);

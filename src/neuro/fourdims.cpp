@@ -111,4 +111,15 @@ int fourDims(std::string &model) {
     return done;
 }
 
+bool manyPrints(std::string &model) {
+    // Описание входа в файле: имя, за ним стороны. Новое имя той же длины — остальное не сдвигается
+    const std::string input = std::string("\x0a\x07") + "weights", side = std::string("\x12\x05") + "batch";
+    const std::size_t at = model.rfind(input);
+    if (at == std::string::npos) return false;
+    const std::size_t to = model.find(side, at);
+    if (to == std::string::npos || to - at > 40) return false;
+    model.replace(to + 2, 5, "voice");
+    return true;
+}
+
 }  // namespace neuro

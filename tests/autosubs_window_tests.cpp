@@ -78,6 +78,7 @@ struct Fake {
 };
 
 static void services(MainWindow &w, Settings &s);
+static void naming(MainWindow &w, Settings &s, const QString &models);
 static void translating(MainWindow &w, Settings &s);
 static void work(MainWindow &w, Settings &s, const QString &dir, const QString &models) {
     using namespace core;
@@ -225,6 +226,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
         clearRange(p);
         w.workspace().edit(p, "Без отрезка");
     }
+    naming(w, s, models);
     services(w, s);
     translating(w, s);
     w.ears = [&f] { return f.ears(); };
@@ -247,6 +249,135 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
 
 static const char *kGroqSaid = R"({"segments":[{"start":0,"end":9,"text":" Good morning. Bye."}],"words":[{"word":"Good","start":2,"end":2.4},{"word":"morning","start":2.4,"end":3},{"word":"Bye","start":30.5,"end":31}]})";
 // Сервисы: ключ, выбор, ход, ошибки, обрыв связи с продолжением на компьютере
+// «Кто говорит»: при распознавании на компьютере и в готовых субтитрах. Речь в ролике — на 2-й и 30-й секунде
+static void naming(MainWindow &w, Settings &s, const QString &models) {
+    using namespace core;
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto step = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    const auto told = [&](const char *title) { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title) == title) return true; return false; };
+    const auto forget = [&] { const_cast<MessageCenter &>(w.messages().center()).clear(); };
+    const auto idle = [&] { return until([&] { return w.tasks().list().size() == 0; }); };
+    const auto item = [&](const char *text) { for (const MenuItem &m : w.subsMenu()) if (m.text == text) return m; return MenuItem(); };
+    const auto who = [&](bool late) { QStringList r; now().each<Cue>([&](const Cue &c) { if ((c.start > 20 * kFlicks) != late) return; const auto p = speakerOf(now(), c); const QString n = p ? QString::fromStdString(p->name) : QStringLiteral("никто"); if (!r.contains(n)) r << n; }); r.sort(); return r.join(QLatin1Char(',')); };
+    Fake f;
+    f.name = "пятая";
+    w.ears = [&f] { return f.ears(); };
+    std::atomic<int> calls{0}, let{1000}, known{0};
+    std::atomic<bool> broken{false}, silent{false};
+    w.voices = [&] {
+        return neuro::VoiceNet([&](const neuro::VoiceSound &v, const std::vector<neuro::VoiceSpans> &ask, std::stop_token stop, const std::function<void(double)> &p) {
+            p(.4);
+            while (calls >= let) { if (stop.stop_requested()) throw neuro::Stopped(); Sleep(2); }
+            ++calls;
+            known = int(ask.size());
+            if (broken) throw neuro::Trouble(neuro::Trouble::Failed, "сломалась");
+            neuro::VoiceAnswer r;
+            r.known.assign(ask.size(), {});
+            if (silent) return r;
+            const std::int64_t half = 16000 * 20;
+            r.voices.parts = {{16000, half, 0}, {half, v.samples, 1}};
+            r.voices.prints = {{1, 0, 0}, {0, 1, 0}};
+            return r;
+        });
+    };
+    Project bare = now();
+    std::vector<Id> all;
+    bare.each<Cue>([&](const Cue &c) { all.push_back(c.id); });
+    CHECK(!all.empty() && persons(now()).empty());
+
+    // Модели нет — вопрос; пункт меню живой
+    CHECK(item("Определить в готовых субтитрах").enabled && item("Определять при распознавании").enabled);
+    item("Определить в готовых субтитрах").run();
+    CHECK(until([&] { return w.library().asking() != nullptr; }));
+    if (auto *a = w.library().asking()) {
+        CHECK(a->title() == "Чтобы определить, кто говорит, нужно скачать модель" && a->yes()->text() == "Скачать 33 МБ");
+        if (a->yes()->text() != "Скачать 33 МБ") std::printf("  %s\n", qPrintable(a->yes()->text()));
+        QTest::qWait(60);
+        if (!shots.isEmpty()) a->grab(a->body()).save(shots + "/Кто-говорит-скачать.png");
+        a->no()->click();
+    }
+    QTest::qWait(60);
+    const QString d = models + "/community-1";
+    QDir().mkpath(d);
+    { QFile x(d + "/x"); CHECK(x.open(QIODevice::WriteOnly) && x.write("1") == 1); }
+    CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("community-1"))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
+    w.library().refresh();
+
+    // Готовые субтитры: ход, второй раз — «уже определяются», остановка ничего не меняет
+    let = 0;
+    item("Определить в готовых субтитрах").run();
+    CHECK(until([&] { return w.tasks().list().size() == 1; }));
+    const int id = w.tasks().list().size() ? w.tasks().list().ordered()[0]->id : 0;
+    CHECK(until([&] { return w.tasks().part(id) > .3; }));
+    TaskWindow *t = nullptr;
+    CHECK(until([&] { return (t = w.tasks().windowOf(id)) != nullptr; }));
+    if (t) { CHECK(t->title() == "Кто говорит"); QTest::qWait(300); shot(*t, "Кто-говорит-ход"); }
+    item("Определить в готовых субтитрах").run();
+    CHECK(until([&] { return told("Говорящие уже определяются — дождитесь конца или отмените задачу."); }));
+    w.tasks().askStop(id);
+    if (Question *q = w.tasks().question()) { CHECK(q->title() == "Остановить определение говорящих?"); q->buttons()[0]->click(); }
+    CHECK(idle() && persons(now()).empty());
+    let = 1000;
+    item("Определить в готовых субтитрах").run();
+    CHECK(until([&] { return persons(now()).size() == 2; }) && idle() && step() == "Кто говорит");
+    CHECK(who(false) == "Персонаж 1" && who(true) == "Персонаж 2" && told(qPrintable(QStringLiteral("Персонажей: 2, реплик: %1.").arg(all.size()))));
+    shot(w, "Кто-говорит-готово");
+    // Второй раз — те же люди, шага нет
+    const int was = calls;
+    item("Определить в готовых субтитрах").run();
+    QTest::qWait(100);
+    CHECK(idle() && persons(now()).size() == 2 && calls == was);           // тот же звук уже слушали
+    w.commands().trigger("undo");
+    CHECK(until([&] { return persons(now()).empty(); }));
+
+    {   // Все реплики заперты — пункт серый
+        Project p = now();
+        p.each<Track>([&](const Track &x) { if (x.type == int(TrackType::Subs)) { Track y = x; y.locked = true; p.put(y); } });
+        w.workspace().edit(p, "Замок");
+        CHECK(!item("Определить в готовых субтитрах").enabled);
+        w.commands().trigger("undo");
+        QTest::qWait(30);
+    }
+    {   // Сломалась; речи нет. Отрезок другой, чтобы не взялось готовое
+        const auto range = [&](int to) { Project p = now(); setRangeStart(p, kFlicks); setRangeEnd(p, to * kFlicks); w.workspace().edit(p, "Отрезок"); };
+        range(38);
+        broken = true;
+        item("Определить в готовых субтитрах").run();
+        CHECK(until([&] { return told("Не удалось определить, кто говорит."); }) && idle() && persons(now()).empty());
+        broken = false;
+        silent = true;
+        forget();
+        range(37);
+        item("Определить в готовых субтитрах").run();
+        CHECK(until([&] { return told("В отрезке I–O речи нет."); }) && idle() && persons(now()).empty());
+        silent = false;
+        Project p = now();
+        clearRange(p);
+        w.workspace().edit(p, "Без отрезка");
+    }
+    // При распознавании: всё одним шагом. Не вышло — реплики без персонажей
+    auto *button = dynamic_cast<Button *>(w.findChild<QWidget *>(QStringLiteral("auto")));
+    item("Определять при распознавании").run();
+    CHECK(s.value("asrWho").toBool() && item("Определять при распознавании").checked);
+    { Project p = now(); for (const Id &x : all) p.erase<Cue>(x); w.workspace().edit(p, "Пусто"); }
+    CHECK(!item("Определить в готовых субтитрах").enabled);
+    QTest::mouseClick(button, Qt::LeftButton);
+    CHECK(until([&] { return persons(now()).size() == 2; }) && idle() && step().startsWith("Автосубтитры: "));
+    CHECK(who(false) == "Персонаж 1" && who(true) == "Персонаж 2");
+    now().each<Person>([&](const Person &x) { CHECK(printsOf(x).size() == 1); });
+    w.commands().trigger("undo");
+    CHECK(until([&] { return persons(now()).empty(); }));
+    { Project p = now(); setRangeStart(p, kFlicks); setRangeEnd(p, 36 * kFlicks); w.workspace().edit(p, "Отрезок"); }
+    broken = true;
+    forget();
+    QTest::mouseClick(button, Qt::LeftButton);
+    CHECK(until([&] { return told("Субтитры готовы, но определить говорящих не получилось."); }) && idle() && now().table(Kind::Cue).size() && persons(now()).empty());
+    s.set("asrWho", false);
+    w.workspace().edit(bare, "Как было");
+    QTest::qWait(30);
+    forget();
+}
+
 static void services(MainWindow &w, Settings &s) {
     using namespace core;
     const auto now = [&]() -> const Project & { return w.workspace().project(); };

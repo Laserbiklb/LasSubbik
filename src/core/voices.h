@@ -22,6 +22,8 @@ void addPrint(Person &p, const Print &print);
 std::map<int, Id> sameVoices(const Project &p, const std::map<int, Print> &prints);
 // То же без отпечатков: чьи прежние реплики дольше всего звучат в те же моменты
 std::map<int, Id> sameTimes(const Project &p, const std::vector<HeardCue> &cues);
+// Персонажам без отпечатка — посчитанный по звуку их реплик
+void learnVoices(Project &p, const std::map<Id, Print> &known);
 // Незнакомые становятся новыми персонажами по порядку появления; order — голоса по времени, −1 пропускается
 std::map<int, Id> castFor(Project &p, const std::vector<int> &order, std::map<int, Id> known, const std::map<int, Print> &prints = {}, const std::string &word = "Персонаж");
 

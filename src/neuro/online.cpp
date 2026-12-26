@@ -5,10 +5,23 @@
 namespace neuro {
 using namespace shelf;
 
+namespace { constexpr const char *kAssemblyName = "assemblyai-stt-3-7 en"; }
+
+bool needVoices(const std::vector<core::HeardClip> &clips, const Keep &keep) {
+    if (clips.size() != 1) return true;
+    const core::HeardClip &c = clips[0];
+    Piece p;
+    p.from = std::max<std::int64_t>(0, c.inFile(c.from) / kUnit);
+    p.to = c.inFile(c.to) / kUnit;
+    if (c.media.duration > 0) p.to = std::min(p.to, c.media.duration / kUnit);
+    Shelf(keep, fileKey(c.media, kAssemblyName)).take(p);
+    return p.timed && !p.times.empty() && p.who.empty();
+}
+
 OnlineHeard dictateOnline(const Online &way, const std::vector<core::HeardClip> &clips, const Keep &keep, std::stop_token stop, const std::function<void(const OnlineHearing &)> &progress) {
     using D = OnlineHearing;
     const bool groq = way.service == hear::Service::Groq, refine = way.bench && way.ears && way.ears->times;
-    const std::string name = groq ? "groq whisper-large-v3 en" : "assemblyai-stt-3-7 en", exact = name + " + " + (refine ? way.ears->name : std::string());
+    const std::string name = groq ? "groq whisper-large-v3 en" : kAssemblyName, exact = name + " + " + (refine ? way.ears->name : std::string());
     const double most = refine ? .8 : 1;           // доля сервиса, остальное — уточнение
     OnlineHeard r;
     r.words.resize(clips.size());

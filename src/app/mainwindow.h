@@ -65,6 +65,7 @@ inline constexpr int kPanels = 4;
 namespace render { struct TakeResult; struct TakeJob; }
 
 #include "servicewire.h"
+#include "whospeaks.h"
 #include "autosubs.h"
 namespace neuro { class Bench; struct Ears; }
 #include "keywindow.h"
@@ -224,6 +225,9 @@ public:
     void saveSubs();
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
+    std::function<neuro::VoiceNet()> voices;  // чем узнавать голоса; автотест подставляет своё
+    void nameVoices();                        // «Определить в готовых субтитрах»
+    bool canName() const;                     // есть незапертые реплики и звук
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
     std::function<player::Fills::Net()> fillNet;               // чем стирать; автотест подставляет своё
     std::function<neuro::Sight()> sight;      // чем читать текст с кадра; автотест подставляет своё
@@ -369,7 +373,15 @@ private:
     double eraseSeconds(const core::Project &p, const core::RenderSpan &s);
     void takeFrame(const core::Project &p, std::int64_t at, const QString &file);
     void makeAutosubs();
-    void needModels(const QString &where, std::function<void()> run);
+    struct Folder;                            // папка данных проекта: во время работы её может перенести сохранение
+    std::weak_ptr<Folder> m_folder;
+    std::shared_ptr<Folder> dataPlace();
+    static neuro::Keep keepOf(const std::shared_ptr<Folder> &f);
+    struct Naming;
+    std::weak_ptr<Naming> m_naming;           // определяются говорящие
+    void startNaming();
+    void voicesNamed(const Naming &l);
+    void needModels(const QString &where, bool who, std::function<void()> run);
     void listen(const QString &where, std::vector<core::HeardClip> only = {}, const core::Id &into = {});
     void failedOnline(const Listening &l, const core::Id &track, const QString &part);
     QPointer<KeyWindow> m_keyWindow;
