@@ -17,10 +17,17 @@ public:
     GradientPopup *gradients() const { return m_gradient; }
 
 protected:
-    void buildRight() override;
+    void buildRight() final;
     QString shape() const override;
+    virtual void head(QBoxLayout *v) { whose(v); }
+    virtual void sections(QBoxLayout *v);
+    // Ключи и градиент: у картинки — свои
+    virtual core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const;
+    virtual bool under(const core::Id &id, std::int64_t at) const;      // курсор на ней
+    virtual void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const { core::toggleKey(p, id, row, at); }
+    virtual void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const { core::repaint(p, m_level, m_picked, place(), what, g); }
+    virtual QString away() const { return tx("pro.key.away.cue"); }
 
-private:
     using Names = std::vector<std::string>;
     struct Num { double low, high; QString unit; bool curved = false; int decimals = 1; double k = 1; };      // пределы ползунка; k — во сколько раз показанное больше
     QHBoxLayout *number(QBoxLayout *v, const char *name, const std::string &key, const Num &n, const char *title, std::function<double &(core::CueStyle &)> at, const char *tip = nullptr);
@@ -37,6 +44,8 @@ private:
     void effects(QBoxLayout *v);
     void stick(QBoxLayout *v);
     core::CueStyle in(const core::Project &p) const { return styleIn(p); }
+
+private:
     QPointer<GradientPopup> m_gradient;
     QPointer<BindBox> m_bind;
 };

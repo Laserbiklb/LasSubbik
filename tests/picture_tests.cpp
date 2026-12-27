@@ -139,6 +139,60 @@ static void work() {
     r = shot(ring, hoop, full, s, {}, "сияние");
     CHECK(r.at(480 + 222, 270)[3] > .3f && r.at(480 + 222, 270)[0] < .05f && r.is(480 + 160, 270, 1, 1, 1));
 
+    // Свечение внутри: у края светлее, в середине прежнее; за край не выходит, прозрачность та же
+    s = pictureStyle();
+    s.innerGlow = true; s.innerGlowPower = 100; s.innerGlowWidth = 20; s.innerGlowColor = "#ff0000";
+    r = shot(photo, frame, p, s, {}, "свечение_внутри");
+    CHECK(r.is(480, 270, 0, .5f, 1) && r.at(242, 270)[0] > .3f && r.is(242, 270, r.at(242, 270)[0], .5f, 1) && r.is(232, 270, 0, 0, 0, 0));
+    // Внутренняя тень: свет сверху слева — тень у верхнего и левого края; умножает
+    s = pictureStyle();
+    s.innerShadow = true; s.innerShadowShift = 20; s.innerShadowBlur = 0; s.innerShadowColor = "#000000";
+    r = shot(photo, frame, p, s, {}, "тень_внутрь");
+    CHECK(r.is(243, 270, 0, 0, 0) && r.is(480, 138, 0, 0, 0) && r.is(715, 270, 0, .5f, 1) && r.is(480, 270, 0, .5f, 1));
+    // Выпуклость: сторона к свету светлее, другая темнее. С обводкой вместе: обводка не меняется
+    s = pictureStyle();
+    s.bevel = true; s.bevelSize = 20;
+    s.outline = {true, 20, "#ff0000", {}};
+    r = shot(photo, frame, p, s, {}, "выпуклость");
+    CHECK(r.at(243, 270)[1] > .52f && r.at(716, 270)[1] < .48f && r.is(480, 270, 0, .5f, 1) && r.is(235, 270, 1, 0, 0));
+    // Готовое берётся снова, а другая картинка на том же месте — рисуется заново
+    {
+        const Image canvas = c.canvas(W, H, true), other = made(c, 320, 180, [](int, int) { return std::array<float, 4>{1, 1, 0, 1}; });
+        CHECK(caps.dress(c, canvas, photo, p, frame, s, {}, "первая"));
+        const int n = caps.made();
+        CHECK(caps.dress(c, canvas, photo, p, frame, s, {}, "первая") && caps.made() == n);
+        CHECK(caps.dress(c, canvas, other, p, frame, s, {}, "вторая") && caps.made() == n + 1);
+        const Shot q{W, H, c.read(canvas)};
+        CHECK(q.is(480, 270, 1, 1, 0));
+    }
+    // Наложение: умножение на цвет под картинкой; видимость — после него
+    {
+        const Image canvas = c.canvas(W, H, true), grey = made(c, W, H, [](int, int) { return std::array<float, 4>{.5f, .5f, .5f, 1}; });
+        s = pictureStyle();
+        s.blend = 1;
+        c.add(canvas, grey);
+        CHECK(caps.dress(c, canvas, photo, p, frame, s, {}));
+        const Shot q{W, H, c.read(canvas)};
+        keep(q, "умножение");
+        CHECK(q.is(480, 270, 0, .25f, .5f) && q.is(100, 270, .5f, .5f, .5f));
+    }
+    // Потёртость: часть точек стёрта, и у обводки тоже; у другого узора — другие
+    s = pictureStyle();
+    s.outline = {true, 20, "#ff0000", {}};
+    const double solid_ = shot(photo, frame, p, s, {}, "не_стёрта").sum();
+    s.wear = 100;
+    r = shot(photo, frame, p, s, {}, "потёртость");
+    CHECK(r.sum() < solid_ * .9 && r.sum() > solid_ * .02);
+    s.wearSeed = 77;
+    CHECK(shot(photo, frame, p, s, {}, "другой_узор").d != r.d);
+    // Градиент обводки
+    s = pictureStyle();
+    s.outline = {true, 20, "#ff0000", {}};
+    turnOn(s.outline.gradient, "#ff0000", "#0000ff");
+    s.outline.gradient.angle = 0;
+    r = shot(photo, frame, p, s, {}, "градиент_обводки");
+    CHECK(r.at(235, 270)[0] > .9f && r.at(725, 270)[2] > .9f && r.is(480, 270, 0, .5f, 1));
+
     // Полупрозрачная: обводка только снаружи, сквозь картинку не видна
     const Image glass = made(c, 200, 200, [](int x, int y) { return std::array<float, 4>{1, 1, 1, x > 40 && x < 160 && y > 40 && y < 160 ? .6f : 0.f}; });
     const auto pane = figureOf(c, glass, "стекло", true);

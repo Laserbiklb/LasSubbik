@@ -109,9 +109,10 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
         k(l.part);
         const Placement a = placementAt(c, time);
         for (const double v : {a.size, a.turn, a.x, a.y, a.opacity, a.left, a.right, a.top, a.bottom}) k(v);
-        if (!c.look.isNull() && l.media->type == int(MediaType::Image)) {
-            k(c.look.dump());
-            if (animated(lookOf(c))) { k(time - c.start); k(c.length); }
+        if (l.media->type == int(MediaType::Image) && decorated(c)) {
+            const CueStyle look = lookAt(c, time);
+            k(toJson(look).dump());
+            if (animated(look)) { k(time - c.start); k(c.length); }
         }
         ride(k, p, c.bind, time);
         const auto effects = effectsAt(c, time, g);

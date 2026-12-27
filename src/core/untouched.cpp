@@ -1,6 +1,7 @@
 #include "untouched.h"
 #include "decor.h"
 #include "mask.h"
+#include "picturelook.h"
 
 namespace core {
 
@@ -30,7 +31,7 @@ std::optional<Untouched> untouched(const Project &p, const RenderSetup &s, const
     const Clip &c = *one;
     if (c.speedNum != c.speedDen || c.reversed || c.off || c.joinTo || !(placementAt(c, span.from) == Placement())) return {};
     for (const Effect &e : c.effects) if (e.on) return {};
-    if (!c.look.object().empty()) return {};
+    if (decorated(c)) return {};
     p.each<Clip>([&](const Clip &x) { clean = clean && !(x.joinTo == c.id); });
     if (!clean || !c.keys.empty()) return {};
     const auto m = p.get<Media>(c.media);

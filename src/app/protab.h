@@ -104,7 +104,10 @@ public:
     std::function<double(const core::Id &media)> shape;        // ширина на высоту; 0 — ещё не известно
     void shapesChanged() { fill(); }
     class ProCue *cues = nullptr;                              // панель реплики: та же страница, когда выбраны реплики
-    bool onCues() const { return m_onCues; }
+    class ProPicture *pictures = nullptr;                      // и панель картинки
+    bool onCues() const { return m_shown == Shown::Cues; }
+    bool onPictures() const { return m_shown == Shown::Pictures; }
+    const std::vector<core::Id> &images() const { return m_images; }           // выбранные картинки, если видео не выбрано
     core::Id taken;                                            // по какой реплике щёлкнули последней
     std::function<bool()> record;                              // «Запись ключей» включена
 
@@ -148,7 +151,9 @@ private:
     void setting(QBoxLayout *v, const QString &name, const Range &r, const char *title, const Part &part);
     bool frames() const;
 
-    bool m_onCues = false;
+    enum class Shown { Videos, Cues, Pictures };
+    Shown m_shown = Shown::Videos;                             // чья панель справа
+    std::vector<core::Id> m_images;
     core::Picked m_picked;
     std::vector<core::Id> m_clips;
     std::int64_t m_at = 0;

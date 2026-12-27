@@ -144,6 +144,19 @@ void MainWindow::makeCues() {
         changeForm([id = one()](core::Project &p) { const bool lean = letters::straighten(p, id, false); return letters::straighten(p, id, true) || lean; }, "step.form.flat");
     };
     m_pro->cues = c;
+    auto *i = new ProPicture(m_right->page(Tab::Pro), m_settings, this);
+    i->refuse = c->refuse;
+    i->say = c->say;
+    i->onEdit = c->onEdit;
+    i->onLive = c->onLive;
+    i->where = c->where;
+    i->onDemo = [this](const core::Project &p, const letters::Demo &d) { if (m_decor && m_decor->onDemo) m_decor->onDemo(p, d); };
+    i->onDemoEnd = c->onDemoEnd;
+    i->onHint = c->onHint;
+    i->onBind = c->onBind;
+    i->onReplace = [this](const core::Id &id) { replaceClip(id); };
+    i->shapeOf = [this](const core::Id &media) { return shapeOf(media); };
+    m_pro->pictures = i;
 }
 
 void MainWindow::knowShapes(std::function<void()> then) {
@@ -211,10 +224,11 @@ void MainWindow::showPro() {
     showGrips(m_workspace->project());
 }
 
-// Чья рамка: одно выбранное видео в «Профи», одна картинка в «Оформлении»
+// Чья рамка: одно выбранное видео или одна картинка в «Профи», одна картинка в «Оформлении»
 core::Id MainWindow::gripClip() const {
     if (m_pencil) return {};
     if (m_tab == Tab::Pro && m_pro->clips().size() == 1) return m_pro->clips().front();
+    if (m_tab == Tab::Pro && m_pro->images().size() == 1) return m_pro->images().front();
     if (m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Clips && m_decor->clips().size() == 1) return m_decor->clips().front();
     return {};
 }
@@ -299,7 +313,7 @@ bool MainWindow::pressFrame(const QPointF &px) {
         const core::Id id = clipUnder(px);
         m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
         if (!id) return false;
-        if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};      // картинки пока только выбираются
+        if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};
     }
     m_press = FramePress{px, hit, mine && hit.what == core::GripHit::Body, nullptr};
     return true;
@@ -340,7 +354,7 @@ void MainWindow::dropFrame(const QPointF &px) {
     const std::int64_t at = m_player->place();
     if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showDecor(); return showPro(); }
     using H = core::GripHit;
-    const bool picture = m_tab == Tab::Decor;
+    const bool picture = m_tab == Tab::Decor || m_pro->onPictures();
     if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? (picture ? "step.picture.size" : "step.video.size") : press->hit.what == H::Turn ? (picture ? "step.picture.turn" : "step.video.turn") : picture ? "step.picture.place" : "step.video.place"))) { showPro(); showDecor(); }
 }
 

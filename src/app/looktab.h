@@ -23,7 +23,7 @@ public:
     QList<MenuItem> menu();                                    // «…» справа от стилей
     void put(const core::CueStyle &s);                         // выбрать стиль
     void allStyles(QWidget *at);
-    void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
+    virtual void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
     AnimPopup *anims() const { return m_anims; }
     core::Id current() const { return m_current; }
     core::Project withFont(const QString &name) const;         // проект, каким он станет с этим шрифтом
@@ -50,7 +50,9 @@ protected:
     void settle();                                             // готовую панель — на страницу
     void pickFont(ComboBox *box);
     bool closed() const { return m_all && m_picked.empty() && m_level != core::Level::All; }      // выбранное заперто
-    core::CueStyle styleIn(const core::Project &p) const;
+    virtual core::CueStyle styleIn(const core::Project &p) const;
+    virtual void restyle(core::Project &p, const core::Restyle &f) const { core::restyleAt(p, m_level, m_picked, place(), f); }
+    virtual std::vector<core::Id> pictures() const { return {}; }              // правится вид картинок, а не реплик
     core::KeyPlace place() const { return where ? where() : core::KeyPlace{}; }
     void openAnims(ComboBox *box, core::AnimPart part = core::AnimPart::In);
     void set(const char *title, const core::Restyle &f, const QString &merge = {});

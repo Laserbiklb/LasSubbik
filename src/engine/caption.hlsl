@@ -126,18 +126,18 @@ void lay(inout float3 base, inout float have, float4 c, float k, bool lighter) {
     have = all_;
 }
 float melted_(Texture2D<float> t, int i, float2 q) { float2 n = i == 0 ? innerDots[0].xy : i == 1 ? innerDots[0].zw : innerDots[1].xy; return smooth_(t, (q - innerAt[i].xy) / innerAt[i].zw * n, n, 0); }
-float4 dressed(float4 c, float2 q, float2 p) {
+float4 dressed(float4 c, float2 q, float2 p, float seen = 1) {      // seen — какая доля точки внутри контура: у картинки край свой
     float have = c.a;
     float3 base = have > 0 ? c.rgb / have : 0;
-    [branch] if (glowOn) lay(base, have, glowed, 1 - melted_(Glow, 0, q), true);
-    [branch] if (shadeOn) lay(base, have, shaded, 1 - (shadeOn == 2 ? saturate(abs(Shade.Load(int3(p, 0)))) : melted_(Shade, 1, q)), false);
+    [branch] if (glowOn) lay(base, have, glowed, (1 - melted_(Glow, 0, q)) * seen, true);
+    [branch] if (shadeOn) lay(base, have, shaded, (1 - (shadeOn == 2 ? saturate(abs(Shade.Load(int3(p, 0)))) : melted_(Shade, 1, q))) * seen, false);
     [branch] if (bevelOn) {
         float2 one = innerAt[2].zw / innerDots[1].xy;    // точка картинки высот в надписи
         float gx = (melted_(Height, 2, q + float2(one.x, 0)) - melted_(Height, 2, q - float2(one.x, 0))) / (2 * one.x) * sun.w;
         float gy = (melted_(Height, 2, q + float2(0, one.y)) - melted_(Height, 2, q - float2(0, one.y))) / (2 * one.y) * sun.w;
         float d = (sun.z - gx * sun.x - gy * sun.y) / sqrt(gx * gx + gy * gy + 1) - sun.z;       // светлее или темнее ровного места
-        lay(base, have, darkened, -d / sun.z, false);
-        lay(base, have, lighted, d / (1 - sun.z), true);
+        lay(base, have, darkened, -d / sun.z * seen, false);
+        lay(base, have, lighted, d / (1 - sun.z) * seen, true);
     }
     return float4(base * have, have);
 }
@@ -145,6 +145,10 @@ float4 paint(Full i) : SV_Target {
     float2 p = i.pos.xy, d = p + area.xy;
     float2 q = float2(dot(inX.xyz, float3(d, 1)), dot(inY.xyz, float3(d, 1)));
     [branch] if (mode == 0) return dressed(paintAt(q), q, p) * covering(p);        // буквы
+    [branch] if (mode == 5) {                        // сама картинка с эффектами: прозрачность — её собственная
+        float4 c = Layer.Load(int3(d, 0));
+        return c.a > 0 ? float4(dressed(float4(c.rgb / c.a, 1), q, p, covering(p)).rgb, 1) * c.a : 0;
+    }
     [branch] if (mode == 1) return paintAt(q) * (plus_ > 0 ? max(0, with(p, power) - with(p, plus_)) : with(p, power)) * (part > 0 ? 1 - saturate(abs(Letters.Load(int3(p, 0)))) : 1);     // обводка и бока
     [branch] if (mode == 2) return color[0] * with(p - shift, power);              // чёткая тень
     [branch] if (mode == 3) return color[0] * smooth_(Soft, (q - softAt) / softSize * softDots, softDots, 0);        // сияние и мягкая тень

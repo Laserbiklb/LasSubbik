@@ -1,5 +1,6 @@
 #include "protab.h"
 #include "procue.h"
+#include "propicture.h"
 #include "compound.h"
 #include "options.h"
 #include "placing.h"
@@ -192,16 +193,25 @@ void ProTab::show(const core::Project &p, const core::Rows &rows, const core::Pi
     std::sort(order.begin(), order.end());
     m_clips.clear();
     for (const auto &x : order) m_clips.push_back(x.second);
+    // Картинки — когда не выбрано ни видео, ни реплик
+    const bool texts = cues && m_clips.empty() && std::any_of(picked.begin(), picked.end(), [&p](const core::Id &id) { return bool(p.get<core::Cue>(id)); });
+    order.clear();
+    if (pictures && m_clips.empty() && !texts) for (const core::Id &id : picked) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) order.push_back({c->start, c->id});
+    std::sort(order.begin(), order.end());
+    m_images.clear();
+    for (const auto &x : order) m_images.push_back(x.second);
     buildLeft(rows);
     buildKeys();
-    const bool on = cues && m_clips.empty() && std::any_of(picked.begin(), picked.end(), [&p](const core::Id &id) { return bool(p.get<core::Cue>(id)); });
-    if (on != m_onCues) {                                      // страница одна на двоих
-        m_onCues = on;
+    const Shown now = texts ? Shown::Cues : m_images.empty() ? Shown::Videos : Shown::Pictures;
+    if (now != m_shown) {                                      // страница одна на всех
+        if (m_shown == Shown::Cues) cues->leave();
+        if (m_shown == Shown::Pictures) pictures->leave();
+        m_shown = now;
         m_built.clear();
-        if (on) { m_fill.clear(); board::clear(m_right->layout()); m_body = nullptr; m_title.clear(); }
-        else cues->leave();
+        if (now != Shown::Videos) { m_fill.clear(); board::clear(m_right->layout()); m_body = nullptr; m_title.clear(); }
     }
-    if (on) cues->show(p, picked, taken);
+    if (now == Shown::Cues) cues->show(p, picked, taken);
+    else if (now == Shown::Pictures) pictures->showPictures(p, m_images);
     else if (signature() != m_built) buildRight();
     else fill();
 }
@@ -210,7 +220,7 @@ void ProTab::setTime(std::int64_t time, const core::Rows &rows) {
     if (time == m_at) return;
     m_at = time;
     buildLeft(rows);
-    if (m_onCues) cues->timeMoved(); else fill();
+    if (onCues()) cues->timeMoved(); else if (onPictures()) pictures->timeMoved(); else fill();
 }
 
 void ProTab::buildLeft(const core::Rows &rows) {
@@ -476,6 +486,7 @@ QString keyName(const core::Mask &, const std::string &row) {
 QString keyName(const core::Clip &c, const std::string &row) {
     static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
     if (const auto i = own.find(row); i != own.end()) return tx(i->second);
+    if (core::isLook(row)) return keyName(core::Cue{}, row.substr(core::kLook.size()));
     int id;
     std::string set;
     if (core::splitRow(row, id, set)) for (const core::Effect &e : c.effects) if (e.id == id) {
@@ -554,6 +565,7 @@ void ProTab::buildKeys() {
     core::Id owner;
     const auto read = [&](const auto &c) { owner = c.id; for (const core::KeyedSetting &k : core::keyedSettings(c)) { seen.push_back({keyName(c, k.name), k.count}); names.push_back(k.name); } };
     if (m_clips.size() == 1) { if (const auto c = m_project.get<core::Clip>(m_clips.front())) read(*c); }
+    else if (m_images.size() == 1) { if (const auto c = m_project.get<core::Clip>(m_images.front())) read(*c); }
     else if (m_clips.empty() && m_picked.size() == 1) { if (const auto c = m_project.get<core::Cue>(*m_picked.begin())) read(*c); }
     if (seen == m_seenKeys && owner == m_keysOf) return curveChanged();
     m_seenKeys = seen;

@@ -2371,6 +2371,7 @@
 <message id="pro.motion"><source></source><translation>Анимация</translation></message>
 <message id="pro.stick"><source></source><translation>Привязка</translation></message>
 <message id="pro.stick.to"><source></source><translation>К маске</translation></message>
+<message id="pro.key.away.picture"><source></source><translation>Поставьте курсор времени на выбранную картинку.</translation></message>
 <message id="pro.key.away.cue"><source></source><translation>Поставьте курсор времени на выбранную реплику.</translation></message>
 <message id="look.b"><source></source><translation>Ж</translation></message>
 <message id="look.i"><source></source><translation>К</translation></message>

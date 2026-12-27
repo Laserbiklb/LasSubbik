@@ -242,6 +242,42 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(until([&] { return !pink(dot()); }));
         pl.go(kFlicks + kFlicks / 5, false);
     }
+    // «Все настройки»: «Профи», своя панель, рамка на видео и перенос; ключ обводки виден на кадре
+    {
+        const bool early = w.pro().onPictures();
+        tab.onAll();
+        QTest::qWait(100);
+        ProPicture *all = w.pro().pictures;
+        CHECK(!early && w.pro().onPictures() && w.pro().images() == std::vector<Id>{pic} && until([&] { return grips() && grips()->handles; }));
+        CHECK(all->control<Button>("Заменить"));
+        const Placement before = place();
+        if (grips()) drag(at(grips()->box.cx, grips()->box.cy), at(grips()->box.cx, grips()->box.cy) + QPoint(-30, 10));
+        CHECK(title() == "Место картинки" && !(place() == before));
+        fire("undo");
+        CHECK(place() == before);
+        all->openSection("outline", true);
+        const std::int64_t here = pl.place(), later = here + kFlicks;
+        Project q = now();
+        restyleLook(q, {pic}, {here}, [](CueStyle &s) { s.outline = {true, 1, "#ff00ff", {}}; });
+        toggleKey(q, pic, "look.outline.width", here);
+        restyleLook(q, {pic}, {later, true}, [](CueStyle &s) { s.outline.width = 40; });
+        CHECK(w.workspace().edit(q, "Ключи обводки"));
+        const auto edge = grips()->box;
+        const auto dot = [&] { const QImage i = engineShot(*w.preview()); const QPointF z = (QPointF(at((edge.x[0] + edge.x[3]) / 2, (edge.y[0] + edge.y[3]) / 2)) - QPointF(5, 0)) * w.preview()->devicePixelRatioF(); return i.pixelColor(int(z.x()), int(z.y())); };
+        const auto pink = [](const QColor &x) { return x.red() > 180 && x.green() < 90 && x.blue() > 180; };
+        QTest::qWait(200);
+        CHECK(!pink(dot()));
+        pl.go(later, false);
+        CHECK(until([&] { return pink(dot()); }));
+        CHECK(std::abs(all->control<NumberField>("Толщина")->value() - 40) < .1);
+        CHECK(w.pro().keyRows().size() == 1);
+        saveWhole(w, "Профи-картинка");
+        fire("undo");
+        pl.go(here, false);
+        all->openSection("outline", false);
+        w.setTab(Tab::Decor);
+        CHECK(until([&] { return tab.what() == DecorTab::What::Clips; }));
+    }
     // Размер кадра проекта: картинка той же величины, одним шагом отмены
     {
         const auto before = *now().get<Clip>(pic);

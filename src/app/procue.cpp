@@ -18,6 +18,9 @@ void press(Button *b, bool on) { b->setFill(on ? QColor(0x43, 0x43, 0x43) : QCol
 QString yes(bool on) { return tx(on ? "sound.yes" : "sound.no"); }
 }  // namespace
 
+core::KeyMark ProCue::markOf(const core::Id &id, const std::string &row, std::int64_t at) const { const auto c = m_project.get<core::Cue>(id); return c ? core::keyMark(m_project, *c, row, at) : core::KeyMark::None; }
+bool ProCue::under(const core::Id &id, std::int64_t at) const { const auto c = m_project.get<core::Cue>(id); return c && core::editAt(m_project, *c, at).inside; }
+
 void ProCue::leave() {
     m_fill.clear();
     m_body = nullptr;                                          // саму панель убирает страница
@@ -47,7 +50,7 @@ void ProCue::key(QHBoxLayout *h, const QString &name, std::function<Names(const 
         const Names all = rows(style());
         std::size_t here = 0, none = 0, n = 0;
         const std::int64_t at = core::Grid(m_project).snap(place().time);
-        for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) for (const std::string &x : all) { const auto m = core::keyMark(m_project, *c, x, at); ++n; here += m == core::KeyMark::Here; none += m == core::KeyMark::None; }
+        for (const core::Id &id : m_picked) for (const std::string &x : all) { const auto m = markOf(id, x, at); ++n; here += m == core::KeyMark::Here; none += m == core::KeyMark::None; }
         return !n || none == n ? core::KeyMark::None : here == n ? core::KeyMark::Here : core::KeyMark::Elsewhere;
     };
     connect(b, &QAbstractButton::clicked, this, [this, b, rows] {
@@ -55,10 +58,10 @@ void ProCue::key(QHBoxLayout *h, const QString &name, std::function<Names(const 
         const std::int64_t at = core::Grid(m_project).snap(place().time);
         const Names all = rows(style());
         bool on = false;
-        for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) on = on || core::editAt(m_project, *c, at).inside;
-        if (!on) { if (say) say(tx("pro.key.away"), tx("pro.key.away.cue")); return; }
+        for (const core::Id &id : m_picked) on = on || under(id, at);
+        if (!on) { if (say) say(tx("pro.key.away"), away()); return; }
         edit(put ? "step.key" : "step.key.drop", [&](core::Project &p) {
-            for (const core::Id &id : m_picked) for (const std::string &x : all) if (const auto c = p.get<core::Cue>(id); c && (core::keyMark(p, *c, x, at) != core::KeyMark::Here) == put) core::toggleKey(p, id, x, at);
+            for (const core::Id &id : m_picked) for (const std::string &x : all) if ((markOf(id, x, at) != core::KeyMark::Here) == put) toggleKey(p, id, x, at);
         });
     });
     m_fill.push_back([this, b, mark] { b->setMark(mark()); b->setEnabled(!m_picked.empty()); });       // ключи — у реплик, а не у общего вида
@@ -74,7 +77,7 @@ QHBoxLayout *ProCue::number(QBoxLayout *v, const char *name, const std::string &
     r.place = [n](double x) { const double k = qBound(0., (x - n.low) / (n.high - n.low), 1.); return n.curved ? std::sqrt(k) : k; };
     r.value = [n](double k) { const double x = n.low + (n.curved ? k * k : k) * (n.high - n.low); return n.decimals > 1 ? std::round(x * 20) / 20 : std::round(x); };
     auto *h = amount(v, tx(name), r, title, [this, at, n](const core::Project &p) -> std::optional<double> { core::CueStyle s = in(p); return at(s) * n.k; },
-                     [this, at, n](core::Project &p, double x) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { at(s) = x / n.k; }); }, 50, tip ? tx(tip) : QString());
+                     [this, at, n](core::Project &p, double x) { restyle(p, [&](core::CueStyle &s) { at(s) = x / n.k; }); }, 50, tip ? tx(tip) : QString());
     if (row == "place" || core::canKeyCue(row)) key(h, tx(name), [row](const core::CueStyle &) { return Names{row}; }); else space(h);
     return h;
 }
@@ -117,8 +120,8 @@ void ProCue::paint(QBoxLayout *v, const char *name, const char *title, core::Pai
         g.on = on;
         auto *w = new GradientPopup(b->window(), m_settings, b->accessibleName(), g);
         m_gradient = w;
-        w->onLive = [this, what](const core::Gradient &x) { live([&](core::Project &p) { core::repaint(p, m_level, m_picked, place(), what, x); }); };
-        w->onDone = [this, what](const core::Gradient &x) { edit("step.look.gradient", [&](core::Project &p) { core::repaint(p, m_level, m_picked, place(), what, x); }); };
+        w->onLive = [this, what](const core::Gradient &x) { live([&](core::Project &p) { repaint(p, what, x); }); };
+        w->onDone = [this, what](const core::Gradient &x) { edit("step.look.gradient", [&](core::Project &p) { repaint(p, what, x); }); };
         w->onHint = onHint;
         b->setPopup(true);
         connect(w, &Popup::closed, this, [b = QPointer<Button>(b)] { if (b) b->setPopup(false); });
@@ -362,6 +365,16 @@ void ProCue::stick(QBoxLayout *v) {
     b->addWidget(m_bind);
 }
 
+void ProCue::sections(QBoxLayout *v) {
+    letters(v);
+    outlines(v);
+    back(v);
+    spot(v);
+    motion(v);
+    effects(v);
+    stick(v);
+}
+
 void ProCue::buildRight() {
     m_fill.clear();
     if (m_body) { m_body->hide(); m_body->deleteLater(); }
@@ -369,18 +382,12 @@ void ProCue::buildRight() {
     auto *v = new QVBoxLayout(m_body);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
-    whose(v);
+    head(v);
     v->addSpacing(4);
     auto *all = new QVBoxLayout;                               // разделы идут вплотную, между ними только черта
     all->setSpacing(0);
     v->addLayout(all);
-    letters(all);
-    outlines(all);
-    back(all);
-    spot(all);
-    motion(all);
-    effects(all);
-    stick(all);
+    sections(all);
     v->addStretch();
     if (closed()) m_fill.push_back([this] {                    // запертая: разделы открываются, вид не меняется
         for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<KeyButton *>(w) || dynamic_cast<Switch *>(w) || dynamic_cast<ColorButton *>(w) || dynamic_cast<ComboBox *>(w) || w->property("edits").toBool()) w->setEnabled(false);

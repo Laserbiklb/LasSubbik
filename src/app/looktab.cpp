@@ -125,7 +125,7 @@ void LookTab::timeMoved() {
     if (const QString s = shape(); s != m_shape) { m_shape = s; buildRight(); } else fill();
 }
 
-void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), f); }, merge); }
+void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { restyle(p, f); }, merge); }
 // Готовый вид ключей не ставит, а движение, что уже есть, остаётся
 void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { if (s.bend) letters::dropMesh(p, m_level, m_picked); core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
 void LookTab::setLevel(core::Level l) { if (l == m_level) return; m_level = l; m_shape = shape(); buildRight(); }
@@ -176,7 +176,7 @@ void LookTab::color(QHBoxLayout *h, const char *name, const char *title, std::fu
         if (refuse && refuse()) return;
         core::CueStyle s = style();
         auto *c = new ColorPopup(b->window(), m_settings, QString::fromStdString(at(s)));
-        const auto write = [this, at](const QString &v) { return [this, at, v](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &x) { at(x) = v.toStdString(); }); }; };
+        const auto write = [this, at](const QString &v) { return [this, at, v](core::Project &p) { restyle(p, [&](core::CueStyle &x) { at(x) = v.toStdString(); }); }; };
         c->onLive = [this, write](const QString &v) { live(write(v)); };
         c->onDone = [this, write, title](const QString &v) { edit(title, write(v)); };
         c->onHint = onHint;
@@ -396,29 +396,30 @@ void LookTab::buildRight() {
 
 void LookTab::openAnims(ComboBox *box, core::AnimPart part_) {
     if (refuse && refuse()) return;
-    auto *w = new AnimPopup(box->window(), style());
+    const bool picture = !pictures().empty();
+    auto *w = new AnimPopup(box->window(), style(), picture);
     w->parts()->setCurrent(int(part_));
     m_anims = w;
     const auto demoOf = [](core::AnimPart part) {              // появление и ещё чуть; исчезание — сначала стоит; кругом — 2,5 с
         return part == core::AnimPart::In ? letters::Demo{core::kIn, 0, 600} : part == core::AnimPart::Out ? letters::Demo{core::kOut, 0, 500} : letters::Demo{core::kLoop, 0, 2500};
     };
     const auto put = [](core::AnimPart part, int kind) { return [part, kind](core::CueStyle &s) { core::animOf(s, part) = kind; }; };
-    const auto play = [this](const core::Project &p, const letters::Demo &d) { if (onDemo) onDemo(p, d); };
+    const auto play = [this](const core::Project &p, letters::Demo d) { d.clips = pictures(); if (onDemo) onDemo(p, d); };
     const auto stop = [this] { if (onDemoEnd) onDemoEnd(); if (onLive) onLive(m_project); };
     w->onTry = [this, put, demoOf, play, stop](core::AnimPart part, int kind) {
         if (kind < 0) return stop();
         core::Project p = m_project;
-        core::restyleAt(p, m_level, m_picked, place(), put(part, kind));
+        restyle(p, put(part, kind));
         if (onLive) onLive(p);
         play(p, demoOf(part));
     };
-    w->onPick = [this, put, demoOf, play](core::AnimPart part, int kind) {
-        set(part == core::AnimPart::In ? "step.appear" : part == core::AnimPart::Out ? "step.vanish" : "step.around", put(part, kind));
+    w->onPick = [this, put, demoOf, play, picture](core::AnimPart part, int kind) {
+        set(part == core::AnimPart::In ? (picture ? "step.picture.appear" : "step.appear") : part == core::AnimPart::Out ? (picture ? "step.picture.vanish" : "step.vanish") : picture ? "step.picture.around" : "step.around", put(part, kind));
         play(m_project, demoOf(part));
     };
     w->onAmount = [this](core::AnimPart part, double v, bool on) {
         const auto f = [part, v](core::CueStyle &s) { (part == core::AnimPart::In ? s.inMs : part == core::AnimPart::Out ? s.outMs : s.loopSpeed) = v; };
-        if (on) live([&](core::Project &p) { core::restyleAt(p, m_level, m_picked, place(), f); });
+        if (on) live([&](core::Project &p) { restyle(p, f); });
         else set(part == core::AnimPart::Loop ? "step.around.speed" : "step.appear.lasts", f, QStringLiteral("anim %1").arg(int(part)));
     };
     w->onPlay = [this, play] { play(m_project, {core::kAllParts, 0, style().loop ? 2000. : 600.}); };

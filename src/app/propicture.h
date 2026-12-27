@@ -1,0 +1,33 @@
+#pragma once
+// Вкладка «Профи», выбрана картинка: место, обводка и тень, фон и сияние, анимация, эффекты, привязка. Листы TabProPic и AllPic.
+// Строки и правила — те же, что у реплики; вид и ключи — у самой картинки
+#include "picturelook.h"
+#include "procue.h"
+
+class ProPicture : public ProCue {
+public:
+    using ProCue::ProCue;
+    void showPictures(const core::Project &p, const std::vector<core::Id> &clips);
+    void timeMoved() override;
+    std::function<void(const core::Id &)> onReplace;
+    std::function<double(const core::Id &media)> shapeOf;      // ширина на высоту; 0 — ещё не известно
+
+protected:
+    core::CueStyle styleIn(const core::Project &p) const override;
+    void restyle(core::Project &p, const core::Restyle &f) const override { core::restyleLook(p, m_clips, place(), f); }
+    std::vector<core::Id> pictures() const override { return m_clips; }
+    QString shape() const override;
+    void head(QBoxLayout *v) override;
+    void sections(QBoxLayout *v) override;
+    core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const override;
+    bool under(const core::Id &id, std::int64_t at) const override;
+    void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const override { core::toggleKey(p, id, rowOf(row), at); }
+    void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const override { core::repaintLook(p, m_clips, place(), what, g); }
+    QString away() const override { return tx("pro.key.away.picture"); }
+
+private:
+    static std::string rowOf(const std::string &row);          // имя среди ключей клипа
+    double unitHigh(const core::Clip &c) const;                // высота «Целиком» в единицах
+    void where_(QBoxLayout *v);
+    std::vector<core::Id> m_clips;
+};

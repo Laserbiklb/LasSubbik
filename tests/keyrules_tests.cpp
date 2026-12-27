@@ -1,6 +1,7 @@
 // Ключи клипа: ромб у числа, «Ключ на этом кадре», ромбики на таймлайне, плавность.
 #include "join.h"
 #include "keyrules.h"
+#include "picturelook.h"
 #include "tracks.h"
 #include <cmath>
 #include <cstdio>
@@ -162,11 +163,57 @@ static void cues() {
     CHECK(now().keys.find("place")->keys[0].value.n == std::vector<double>{-6000, -2000});         // пределы у чисел свои
 }
 
+// Оформление картинки: ключи по правилам надписи, но лежат у клипа
+static void looks() {
+    Project p;
+    Track t; t.id = {2, 3}; t.type = int(TrackType::Image); p.put(t);
+    Clip c; c.id = {5, 1}; c.track = t.id; c.start = sec(1); c.length = sec(5); p.put(c);
+    const auto now = [&] { return *p.get<Clip>(c.id); };
+    CHECK(!decorated(now()) && lookAt(now(), sec(2)) == pictureStyle());
+    // Без ключей — у самой картинки
+    CHECK(restyleLook(p, {c.id}, {sec(2)}, [](CueStyle &s) { s.outline.on = true; s.outline.width = 10; }));
+    CHECK(decorated(now()) && lookOf(now()).outline.width == 10 && now().keys.empty());
+    CHECK(!restyleLook(p, {c.id}, {sec(2)}, [](CueStyle &s) { s.outline.width = 10; }));
+    // Ромб, правка в ключе, между ключами — по дороге
+    CHECK(canKey(now(), "look.outline.width") && toggleKey(p, c.id, "look.outline.width", sec(2)));
+    CHECK(keyMark(p, now(), "look.outline.width", sec(2)) == KeyMark::Here && keyMark(p, now(), "look.outline.width", sec(3)) == KeyMark::Elsewhere);
+    CHECK(restyleLook(p, {c.id}, {sec(4), true}, [](CueStyle &s) { s.outline.width = 30; }));
+    CHECK(now().keys.find("look.outline.width")->keys.size() == 2 && lookOf(now()).outline.width == 10);
+    setEase(p, c.id, sec(1), Ease::Linear, {}, true, "look.outline.width");
+    CHECK(std::abs(lookAt(now(), sec(3)).outline.width - 20) < 1e-6 && lookAt(now(), sec(4)).outline.width == 30);
+    // Запись: новая настройка сразу с ключом. Прочее место и поворот картинки не задеты
+    CHECK(restyleLook(p, {c.id}, {sec(2), true}, [](CueStyle &s) { s.outline.color = "#ff0000"; s.in = 2; }));
+    CHECK(now().keys.find("look.outline.color") && lookOf(now()).in == 2 && !now().keys.find("turn"));
+    // Список, кривая, отпечаток и перенос ключа — общие с остальными настройками клипа
+    CHECK(toggleKey(p, c.id, "turn", sec(2)));
+    std::vector<std::string> names;
+    for (const KeyedSetting &k : keyedSettings(now())) names.push_back(k.name);
+    CHECK(names == std::vector<std::string>{"turn", "look.outline.width", "look.outline.color"});
+    CHECK(curveStrip(now(), "look.outline.width").lines.size() == 1 && curveStrip(now(), "look.outline.color").lines.empty());
+    placeKey(p, c.id, "look.outline.width", sec(3), sec(2), {{9999}, {}});
+    CHECK(now().keys.find("look.outline.width")->keys.back().at == sec(2) && now().keys.find("look.outline.width")->keys.back().value.n[0] == cueLimits("outline.width").max);
+    // Последний ключ убран — его число остаётся у картинки
+    dropKeysAt(p, c.id, sec(2), "look.outline.width");
+    dropKeysAt(p, c.id, sec(1), "look.outline.width");
+    CHECK(!now().keys.find("look.outline.width") && lookOf(now()).outline.width == 10);
+    // Градиент: точки в ключах меняются все
+    Gradient g;
+    turnOn(g, "#ff0000", "#0000ff");
+    CHECK(repaintLook(p, {c.id}, {sec(2)}, Paint::Outline, g) && lookOf(now()).outline.gradient.on);
+    // Ключ есть, а вид ещё исходный — картинка всё равно с оформлением
+    Clip bare = c; bare.id = {5, 2}; p.put(bare);
+    CHECK(toggleKey(p, bare.id, "look.wear", sec(2)) && p.get<Clip>(bare.id)->look.isNull() && decorated(*p.get<Clip>(bare.id)));
+    // Чужих настроек среди них нет; запертая не меняется
+    for (const char *n : {"look.size", "look.place", "look.turn", "look.opacity", "look.face", "look.gradient.dots", "look.color"}) CHECK(!isLook(n));
+    Track shut = t; shut.locked = true; p.put(shut);
+    CHECK(!restyleLook(p, {c.id}, {sec(2)}, [](CueStyle &s) { s.box = true; }));
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    marks(); here(); effects(); moving(); eases(); strips(); joins(); cues();
+    marks(); here(); effects(); moving(); eases(); strips(); joins(); cues(); looks();
     std::printf("Ключи клипа: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

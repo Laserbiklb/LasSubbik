@@ -1,11 +1,12 @@
 #include "keyrules.h"
+#include "picturelook.h"
 #include <algorithm>
 
 namespace core {
 namespace {
 constexpr const char *kPlaces[] = {"size", "turn", "place", "opacity", "left", "right", "top", "bottom"};
 std::int64_t half(const Project &p) { return Grid(p).time(1) / 2; }
-Blend blendOf(const std::string &name) { int id; std::string s; return splitRow(name, id, s) && s == "color" ? Blend::Color : Blend::Number; }
+Blend blendOf(const std::string &name) { if (isLook(name)) return cueBlend(name.substr(kLook.size())); int id; std::string s; return splitRow(name, id, s) && s == "color" ? Blend::Color : Blend::Number; }
 }  // namespace
 
 bool canKey(const Clip &c, const std::string &name) {
@@ -18,17 +19,17 @@ bool canKey(const Clip &c, const std::string &name) {
 
 namespace {
 // Чем клип и реплика отличаются для ключей
-Value baseOf(const Project &, const Clip &c, const std::string &n) { return clipValue(c, n); }
+Value baseOf(const Project &, const Clip &c, const std::string &n) { return isLook(n) ? cueValue(lookOf(c), n.substr(kLook.size())) : clipValue(c, n); }
 Value baseOf(const Project &p, const Cue &c, const std::string &n) { return cueValue(styleOf(p, c), n); }
 Value baseOf(const Project &, const Mask &c, const std::string &n) { return maskValue(lookOf(c), n); }
 void setBase(const Project &, Mask &c, const std::string &n, const Value &v) { MaskLook l = lookOf(c); setMaskValue(l, n, v); setLook(c, l); }
-void setBase(const Project &, Clip &c, const std::string &n, const Value &v) { setClipValue(c, n, v); }
+void setBase(const Project &, Clip &c, const std::string &n, const Value &v) { if (!isLook(n)) return setClipValue(c, n, v); CueStyle s = lookOf(c); setCueValue(s, n.substr(kLook.size()), v); setLook(c, s); }
 void setBase(const Project &p, Cue &c, const std::string &n, const Value &v) { CueStyle s = styleOf(p, c); if (cueValue(s, n) == v) return; setCueValue(s, n, v); c.style = toJson(s); }      // то же значение своего вида не заводит
 Blend blendFor(const Clip &, const std::string &n) { return blendOf(n); }
 Blend blendFor(const Cue &, const std::string &n) { return cueBlend(n); }
 Blend blendFor(const Mask &, const std::string &n) { return n == "form" ? Blend::Step : Blend::Number; }
 Limits limitsOf(const Mask &, const std::string &n) { return maskLimits(n); }
-Limits limitsOf(const Clip &c, const std::string &n) { return clipLimits(c, n); }
+Limits limitsOf(const Clip &c, const std::string &n) { return isLook(n) ? cueLimits(n.substr(kLook.size())) : clipLimits(c, n); }
 Limits limitsOf(const Cue &, const std::string &n) { return cueLimits(n); }
 void fit(const Mask &c, const std::string &n, Value &v) { const Limits l = limitsOf(c, n); for (double &x : v.n) x = std::clamp(x, l.min, l.max); }
 void fit(const Clip &c, const std::string &n, Value &v) { const Limits l = limitsOf(c, n); for (double &x : v.n) x = std::clamp(x, l.min, l.max); }
@@ -137,6 +138,7 @@ std::vector<KeyedSetting> keyedSettings(const Clip &c) {
     std::vector<KeyedSetting> r;
     const auto add = [&](const std::string &n) { if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back({n, int(k->keys.size())}); };
     for (const char *n : kPlaces) add(n);
+    for (const std::string &n : lookRows(c)) add(n);
     for (const Effect &e : c.effects) {
         if (e.type == EffectType::Key) add(effectRow(e.id, "color"));
         for (const EffectSetting &s : effectKind(e.type).settings) add(effectRow(e.id, s.name));
@@ -217,7 +219,7 @@ CurveStrip strip_(const Keys &all, const Limits &limits, const std::string &name
     return r;
 }
 }  // namespace
-CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, clipLimits(c, name), name, range); }
+CurveStrip curveStrip(const Clip &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, limitsOf(c, name), name, range); }
 CurveStrip curveStrip(const Cue &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, cueLimits(name), name, range); }
 CurveStrip curveStrip(const Mask &c, const std::string &name, std::optional<std::pair<double, double>> range) { return strip_(c.keys, maskLimits(name), name, range); }
 

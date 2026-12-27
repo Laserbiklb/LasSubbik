@@ -1,5 +1,8 @@
 #include "picturelook.h"
+#include "tracks.h"
 #include <algorithm>
+#include <map>
+#include <set>
 
 namespace core {
 
@@ -16,6 +19,78 @@ bool dressed(const CueStyle &s) {
     return (s.outline.on && s.outline.width > 0) || (s.second.on && s.second.width > 0) || (s.shadow && (s.shadowShift > 0 || s.shadowBlur > 0)) || s.box || (s.glow && s.glowPower > 0 && s.glowWidth > 0)
         || (s.volume && s.volumeDepth > 0) || s.loop == int(Around::Glow);
 }
+
+bool painted(const CueStyle &s) {
+    return (s.innerGlow && s.innerGlowPower > 0 && s.innerGlowWidth > 0) || (s.innerShadow && (s.innerShadowShift > 0 || s.innerShadowBlur > 0)) || (s.bevel && s.bevelSize > 0);
+}
+
+namespace {
+const std::vector<std::string> &rows() {
+    static const std::vector<std::string> all = [] {
+        static const std::set<std::string> own{"face", "color", "size", "bold", "italic", "column", "high", "wide", "letters", "lines", "place", "turn", "opacity"};
+        std::vector<std::string> r;
+        CueStyle s;
+        eachLeaf(s, [&](const CueLeaf &l) { if (!own.contains(l.name) && !l.name.starts_with("gradient.")) r.push_back(std::string(kLook) + l.name); });
+        return r;
+    }();
+    return all;
+}
+// Правила ключей у картинки те же, что у реплики: она на время становится репликой с этим видом и этими ключами
+bool asCues(Project &p, const std::vector<Id> &clips, const std::function<bool(Project &, const Picked &)> &f) {
+    Project q = p;
+    Track t;
+    t.id = Id::make();
+    t.type = int(TrackType::Subs);
+    q.put(t);
+    const std::int64_t frame = Grid(p).time(1);
+    std::map<Id, Id> of;
+    Picked all;
+    for (const Id &id : clips) {
+        const auto c = p.get<Clip>(id);
+        const auto lane = c ? p.get<Track>(c->track) : nullptr;
+        if (!lane || lane->locked) continue;
+        Cue u;
+        u.id = Id::make();
+        u.track = t.id;
+        u.start = c->start;
+        u.end = std::max(c->start, Grid(p).snap(c->start + c->length) - frame);        // у реплики кадр конца входит
+        u.style = toJson(lookOf(*c));
+        for (const std::string &n : lookRows(*c)) u.keys.set(n.substr(kLook.size()), *c->keys.find(n));
+        of[u.id] = id;
+        all.insert(u.id);
+        q.put(u);
+    }
+    if (all.empty() || !f(q, all)) return false;
+    bool any = false;
+    for (const auto &[from, to] : of) {
+        const auto u = q.get<Cue>(from);
+        const auto was = p.get<Clip>(to);
+        Clip c = *was;
+        setLook(c, styleFrom(u->style));
+        for (const std::string &n : lookRows(*was)) c.keys.set(n, {});
+        for (const std::string &n : u->keys.names()) c.keys.set(std::string(kLook) + n, *u->keys.find(n));
+        if (c.look.dump() == was->look.dump() && c.keys == was->keys) continue;
+        p.put(std::move(c));
+        any = true;
+    }
+    return any;
+}
+}  // namespace
+
+bool isLook(const std::string &row) { return std::find(rows().begin(), rows().end(), row) != rows().end(); }
+std::vector<std::string> lookRows(const Clip &c) {
+    std::vector<std::string> r;
+    if (!c.keys.empty()) for (const std::string &n : rows()) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back(n);
+    return r;
+}
+CueStyle lookAt(const Clip &c, std::int64_t time) {
+    CueStyle s = lookOf(c);
+    for (const std::string &n : lookRows(c)) setCueValue(s, n.substr(kLook.size()), valueAt(*c.keys.find(n), time - c.start));
+    return s;
+}
+bool decorated(const Clip &c) { return !c.look.isNull() || !lookRows(c).empty(); }
+bool restyleLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, const Restyle &f) { return asCues(p, clips, [&](Project &q, const Picked &all) { return restyleAt(q, Level::Cue, all, at, f); }); }
+bool repaintLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, Paint what, const Gradient &to) { return asCues(p, clips, [&](Project &q, const Picked &all) { return repaint(q, Level::Cue, all, at, what, to); }); }
 
 const std::vector<int> &pictureAnims(AnimPart part) {
     const auto pick = [](AnimPart a) {

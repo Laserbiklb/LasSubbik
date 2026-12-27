@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include "sheets.h"
 #include "procue.h"
+#include "propicture.h"
 #include "soundtab.h"
 #include "tracks.h"
 #include "fontwindow.h"
@@ -817,6 +818,116 @@ static void cuePanel(const QDir &d) {
     shot("ProCue-заперта", 431);
 }
 
+static void picturePanel(const QDir &d) {
+    using namespace core;
+    struct Hide : QObject {
+        bool eventFilter(QObject *o, QEvent *e) override {
+            if (auto *w = e->type() == QEvent::Polish ? qobject_cast<QWidget *>(o) : nullptr; w && w->isWindow()) w->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hide;
+    qApp->installEventFilter(&hide);
+    QTemporaryDir dir;
+    Settings s(dir.path());
+    SidePanel right(false);
+    right.setAttribute(Qt::WA_DontShowOnScreen);
+    right.resize(300, 431);
+    right.setTab(Tab::Pro);
+    right.show();
+    board::clear(right.page(Tab::Pro)->layout());
+    Project p;
+    Track t; t.id = {2, 1}; t.type = int(TrackType::Image); p.put(t);
+    Media m; m.id = {4, 1}; m.type = int(MediaType::Image); m.path = "C:/к/стрелка.png"; p.put(m);
+    Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = 3 * kFlicks; c.size = .4; p.put(c);
+    ProPicture a(right.page(Tab::Pro), s, nullptr);
+    QString title, said;
+    std::int64_t time = kFlicks;
+    core::Id swapped;
+    const auto again = [&] { a.showPictures(p, {c.id}); };
+    const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
+    const auto look = [&] { return lookAt(*p.get<Clip>(c.id), time); };
+    const auto placed = [&] { return placementAt(*p.get<Clip>(c.id), time); };
+    a.where = [&] { return KeyPlace{time, false}; };
+    a.shapeOf = [](const Id &) { return 1.; };
+    a.say = [&](const QString &, const QString &x) { said = x; };
+    a.onReplace = [&](const Id &id) { swapped = id; };
+    a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+    const auto shot = [&](const QString &name, int high) {
+        right.resize(300, high);
+        settle();
+        right.grab();
+        settle();
+        CHECK(right.grab().save(d.filePath(name + ".png")));
+    };
+    const char *const all[] = {"place", "outline", "back", "motion", "effects", "stick"};
+    const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
+    const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
+    const auto flip = [&](const char *name, const char *step) { auto *w = a.control<Switch>(name); CHECK(w && !w->isChecked()); if (w) w->click(); settle(); CHECK(title == step && a.control<Switch>(name) && a.control<Switch>(name)->isChecked()); };
+    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Ключ: ") + name); };
+    again();
+    settle();
+    if (auto *b = a.control<Button>("Заменить")) b->click(); else CHECK(!"заменить");
+    CHECK(swapped == c.id && !a.control<Segmented>("Чей вид меняется"));
+    // Место: числа и ромбы самого клипа
+    only("place");
+    CHECK(a.control<NumberField>("Размер") && std::abs(a.control<NumberField>("Размер")->value() - 432) < .1);
+    type("Размер", 540); type("Поворот", 15); type("Вбок", -260); type("Вниз", -90); type("Видимость", 80);
+    CHECK(std::abs(placed().size - .5) < 1e-9 && placed().turn == 15 && placed().x == -260 && placed().y == -90 && std::abs(placed().opacity - .8) < 1e-9);
+    gem("Вбок")->click(); settle();
+    CHECK(gem("Вбок")->mark() == KeyMark::Here && gem("Вниз")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
+    CHECK(!a.control<Button>("Углы")->isEnabled() && !a.control<ComboBox>("Изгиб")->isEnabled());
+    shot("ProPic-место", 431);
+    // Всё включается и показывает свои строки
+    only("outline");
+    flip("Обводка", "Оформление: обводка"); flip("Вторая обводка", "Вторая обводка"); flip("Тень", "Оформление: тень");
+    CHECK(look().outline.on && look().second.on && look().shadow);
+    shot("ProPic-обводка", 480);
+    only("back");
+    flip("Фон", "Оформление: фон"); flip("Сияние", "Оформление: сияние");
+    type("Поля", 33);
+    CHECK(look().box && look().glow && look().boxPad == 33);
+    shot("ProPic-фон", 431);
+    only("effects");
+    flip("Свечение внутри", "Свечение внутри"); flip("Внутренняя тень", "Внутренняя тень"); flip("Выпуклость", "Выпуклость"); flip("Объём", "Объём");
+    a.control<ComboBox>("Наложение")->setCurrent(1); settle();
+    type("Потёртость", 35);
+    CHECK(look().innerGlow && look().innerShadow && look().bevel && look().volume && look().blend == 1 && look().wear == 35);
+    shot("ProPic-эффекты", 700);
+    // Ромб оформления: ключ у клипа, правка идёт в него; курсор мимо — слово об этом
+    CHECK(gem("Потёртость") && gem("Потёртость")->mark() == KeyMark::None);
+    gem("Потёртость")->click(); settle();
+    CHECK(gem("Потёртость")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("look.wear"));
+    type("Потёртость", 60);
+    CHECK(look().wear == 60 && lookOf(*p.get<Clip>(c.id)).wear == 35);
+    CHECK(keyName(*p.get<Clip>(c.id), "look.wear") == "Потёртость" && keyName(*p.get<Clip>(c.id), "place") == "Место");
+    time = 2 * kFlicks; a.timeMoved(); settle();
+    CHECK(gem("Потёртость")->mark() == KeyMark::Elsewhere);
+    time = 9 * kFlicks; a.timeMoved(); settle();
+    gem("Угол света")->click(); settle();
+    CHECK(said == "Поставьте курсор времени на выбранную картинку.");
+    time = kFlicks; a.timeMoved(); settle();
+    only("motion");
+    CHECK(!a.control<NumberField>("Длится")->isEnabled());
+    { Project q = p; restyleLook(q, {c.id}, {time}, [](CueStyle &x) { x.in = int(Enter::Up); }); p = q; again(); settle(); }
+    type("Длится", .6);
+    CHECK(std::abs(look().inMs - 600) < 1e-6);
+    shot("ProPic-анимация", 431);
+    only("stick");
+    CHECK(a.binding() && a.binding()->mask()->isEnabled());
+    // Две картинки: разные числа — пусто, правка — у обеих
+    { Clip k = *p.get<Clip>(c.id); k.id = {3, 2}; k.size = .2; k.keys = {}; p.put(k); }
+    only("place");
+    a.showPictures(p, {c.id, {3, 2}}); settle();
+    a.onEdit = [&](Project q, const QString &, const QString &) { p = std::move(q); a.showPictures(p, {c.id, {3, 2}}); };
+    type("Поворот", 40);
+    CHECK(placementAt(*p.get<Clip>(Id{3, 2}), time).turn == 40 && placed().turn == 40 && !a.control<Button>("Заменить"));
+    // Запертая: разделы открываются, вид не меняется
+    { Track x = t; x.locked = true; p.put(x); }
+    again(); settle();
+    CHECK(!a.control<NumberField>("Размер")->isEnabled() && !a.control<Button>("Заменить")->isEnabled());
+    qApp->removeEventFilter(&hide);
+}
+
 static void decorPanel(const QDir &d) {
     using namespace core;
     struct Hide : QObject {
@@ -1322,6 +1433,7 @@ int main(int argc, char **argv) {
         const QDir d(QString::fromLocal8Bit(argv[1]));
         d.mkpath(".");
         cuePanel(d);
+        picturePanel(d);
         std::printf("Панель реплики: проверок %d, не прошло %d\n", total, failed);
         return failed ? 1 : 0;
     }
@@ -1398,6 +1510,7 @@ int main(int argc, char **argv) {
         d.mkpath(".");
         soundPanels(d);
         cuePanel(d);
+        picturePanel(d);
         decorPanel(d);
         spelling(d);
         fontsWindow(d);

@@ -22,6 +22,7 @@
 #include "player.h"
 #include "protab.h"
 #include "procue.h"
+#include "propicture.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingsfile.h"

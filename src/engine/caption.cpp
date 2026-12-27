@@ -922,7 +922,13 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         }
         for (const Group &g : groups) {
             const Plate *from = &m_cover;
-            if (!g.count || m_figure) continue;                // сама картинка ложится сверху
+            if (!g.count || (m_figure && !m_skin)) continue;   // сама картинка ложится сверху
+            if (m_skin) {
+                Look q = inkLook;
+                q.mode = 5;
+                fill(paper, m_paint.Get(), m_over.Get(), q, {m_cover.view.Get(), nullptr, nullptr, m_skin->view.Get(), nullptr, m_glowed.view.Get(), m_shaded.view.Get(), m_height.view.Get()});
+                continue;
+            }
             if (groups.size() > 1) {
                 const letters::Bounds z = moved({g.ink.left * k, g.ink.top * k, g.ink.right * k, g.ink.bottom * k}, t);
                 m_part = D3D11_RECT{std::max(0L, LONG(std::floor(z.left)) - x0 - 2), std::max(0L, LONG(std::floor(z.top)) - y0 - 2), LONG(std::clamp(std::ceil(z.right) - x0 + 2, 0., 16384.)), LONG(std::clamp(std::ceil(z.bottom) - y0 + 2, 0., 16384.))};
@@ -1026,6 +1032,40 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     return sheet(r, nodes, int(xs.size()) - 1, int(ys.size()) - 1, curtain, clip, int(std::ceil(mist * shown * 3))) && (before || !r.layer.texture || foggy(r.layer, shown));
 }
 
+bool Captions::press(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *layer, int x, int y, const D3D11_RECT &at, double power, int blend) {
+    Look l{};
+    l.area[0] = float(x);
+    l.area[1] = float(y);
+    l.power = float(power);
+    Plate to;
+    to.target = target;
+    const D3D11_VIEWPORT v{float(at.left), float(at.top), float(at.right - at.left), float(at.bottom - at.top), 0, 1};
+    if (blend > 0) {                             // цвет под надписью — отдельной копией: себя картинка читать не может
+        Com<ID3D11Resource> all;
+        Com<ID3D11Texture2D> whole;
+        target->GetResource(&all);
+        if (!ok(all.As(&whole))) return false;
+        D3D11_TEXTURE2D_DESC d;
+        whole->GetDesc(&d);
+        if (!plate(m_back, int(at.right - at.left), int(at.bottom - at.top), d.Format)) return false;
+        m_context->OMSetRenderTargets(0, nullptr, nullptr);
+        const D3D11_BOX box{UINT(at.left), UINT(at.top), 0, UINT(at.right), UINT(at.bottom), 1};
+        m_context->CopySubresourceRegion(m_back.texture.Get(), 0, 0, 0, 0, whole.Get(), 0, &box);
+        l.kind = blend;
+        l.shift[0] = float(at.left);
+        l.shift[1] = float(at.top);
+        begin(to, m_allV.Get(), m_blended.Get(), nullptr, l, &v);
+        m_context->PSSetShaderResources(2, 1, m_back.view.GetAddressOf());
+    } else begin(to, m_allV.Get(), m_stamp.Get(), blend < 0 ? nullptr : m_over.Get(), l, &v);
+    m_context->PSSetShaderResources(3, 1, &layer);
+    m_context->Draw(4, 0);
+    ID3D11ShaderResourceView *none[2]{};
+    m_context->PSSetShaderResources(2, 2, none);
+    ID3D11RenderTargetView *off = nullptr;
+    m_context->OMSetRenderTargets(1, &off, nullptr);
+    return true;
+}
+
 bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int targetW, int targetH, const core::RichText &t, const core::CueStyle &s, int frameW, int frameH, const core::Motion &m, bool moves, const core::Ride *ride) {
     const D3D11_RECT seen{std::max(0L, frame.left), std::max(0L, frame.top), std::min(LONG(targetW), frame.right), std::min(LONG(targetH), frame.bottom)};
     if (!target || !m_fonts) return false;
@@ -1070,45 +1110,15 @@ bool Captions::draw(ID3D11RenderTargetView *target, const D3D11_RECT &frame, int
     // Только место надписи, и не дальше края кадра
     const D3D11_RECT at{std::max(seen.left, LONG(now.x)), std::max(seen.top, LONG(now.y)), std::min(seen.right, LONG(now.x + now.layer.w)), std::min(seen.bottom, LONG(now.y + now.layer.h))};
     if (at.left >= at.right || at.top >= at.bottom) return true;
-    Look l{};
-    l.area[0] = float(now.x);
-    l.area[1] = float(now.y);
-    l.power = float(part);
-    Plate to;
-    to.target = target;
-    const D3D11_VIEWPORT v{float(at.left), float(at.top), float(at.right - at.left), float(at.bottom - at.top), 0, 1};
-    if (s.blend > 0) {                             // цвет под надписью — отдельной копией: себя картинка читать не может
-        Com<ID3D11Resource> all;
-        Com<ID3D11Texture2D> whole;
-        target->GetResource(&all);
-        if (!ok(all.As(&whole))) return false;
-        D3D11_TEXTURE2D_DESC d;
-        whole->GetDesc(&d);
-        if (!plate(m_back, int(at.right - at.left), int(at.bottom - at.top), d.Format)) return false;
-        m_context->OMSetRenderTargets(0, nullptr, nullptr);
-        const D3D11_BOX box{UINT(at.left), UINT(at.top), 0, UINT(at.right), UINT(at.bottom), 1};
-        m_context->CopySubresourceRegion(m_back.texture.Get(), 0, 0, 0, 0, whole.Get(), 0, &box);
-        l.kind = s.blend;
-        l.shift[0] = float(at.left);
-        l.shift[1] = float(at.top);
-        begin(to, m_allV.Get(), m_blended.Get(), nullptr, l, &v);
-        m_context->PSSetShaderResources(2, 1, m_back.view.GetAddressOf());
-    } else begin(to, m_allV.Get(), m_stamp.Get(), m_over.Get(), l, &v);
-    m_context->PSSetShaderResources(3, 1, now.layer.view.GetAddressOf());
-    m_context->Draw(4, 0);
-    ID3D11ShaderResourceView *none[2]{};
-    m_context->PSSetShaderResources(2, 2, none);
-    ID3D11RenderTargetView *off = nullptr;
-    m_context->OMSetRenderTargets(1, &off, nullptr);
-    return true;
+    return press(target, now.layer.view.Get(), now.x, now.y, at, part, s.blend);
 }
 
-bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m) {
+bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m, const std::string &stamp, bool moves) {
     const double part = std::clamp(place.opacity, 0., 1.) * std::clamp(m.alpha, 0., 1.);
     if (!canvas || !picture || part <= 0 || place.size <= 0) return true;
-    const bool half = m.open < 1, under = f.shape && !f.shape->empty() && core::dressed(s);
+    const bool half = m.open < 1, formed = f.shape && !f.shape->empty(), under = formed && core::dressed(s), over = formed && core::painted(s);
     Place at = place;
-    if (!under && !half && m.blur <= 0) { at.opacity = part; composer.add(canvas, picture, at); return true; }
+    if (!under && !over && !half && m.blur <= 0 && s.wear <= 0 && s.blend <= 0) { at.opacity = part; composer.add(canvas, picture, at); return true; }
     at.opacity = 1;
     Composer::Image all = composer.canvas(canvas.width, canvas.height, true), bare = canvas;
     if (!all) return false;
@@ -1127,86 +1137,118 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     letters::Laid l;
     l.frame = {cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
     l.scale = u;
-    if (under) {
-        core::CueStyle own = s;
-        own.turn = at.turn;
-        own.high = own.wide = 100;
-        own.opacity = 100;
-        own.blend = own.bend = 0;
-        own.corners = own.mesh = core::Json();
-        own.wear = 0;
-        own.innerGlow = own.innerShadow = own.bevel = false;
-        core::Motion glow;
-        glow.glow = m.glow;
-        std::string key = "картинка " + f.key;
+    ID3D11RenderTargetView *off = nullptr;
+    // Слой под картинкой или она сама с эффектами: готовый, если такой уже рисовали
+    const auto ready = [&](const core::CueStyle &own, const core::Motion &motion, const char *what, const Composer::Image *skin) -> const Ready * {
+        std::string key = what + f.key;
         for (const double v : {double(canvas.width), double(canvas.height), u, l.frame.left, l.frame.top, l.frame.right, l.frame.bottom, m.glow}) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); key += b; }
         core::toJson(own).dump(key);
+        if (skin) key += stamp;
         auto r = std::find_if(m_ready.begin(), m_ready.end(), [&](const Ready &x) { return x.key == key; });
-        if (r == m_ready.end()) {
-            const bool moves = core::animated(s);
+        if (r == m_ready.end() || (skin && stamp.empty())) {
+            if (r != m_ready.end()) m_ready.erase(r);
+            const bool loose = moves || core::animated(s);
             Ready n;
             auto old = m_ready.end();
-            if (moves && std::count_if(m_ready.begin(), m_ready.end(), [](const Ready &x) { return x.moves; }) >= kLoose) for (auto i = m_ready.begin(); i != m_ready.end(); ++i) if (i->moves) old = i;
+            if (loose && std::count_if(m_ready.begin(), m_ready.end(), [](const Ready &x) { return x.moves; }) >= kLoose) for (auto i = m_ready.begin(); i != m_ready.end(); ++i) if (i->moves) old = i;
             if (old == m_ready.end() && m_ready.size() >= kKeep) old = std::prev(m_ready.end());
             if (old != m_ready.end()) { n = std::move(*old); m_ready.erase(old); }
-            n.moves = moves;
+            n.moves = loose;
             ++m_made;
             const D3D11_RECT whole{0, 0, canvas.width, canvas.height};
             m_figure = &f;
-            const bool good = make(n, {}, l, own, glow, whole, whole, 1);
+            m_skin = skin;
+            const bool good = make(n, {}, l, own, motion, whole, whole, 1);
             m_figure = nullptr;
-            if (!good) return false;
+            m_skin = nullptr;
+            if (!good) return nullptr;
             n.key = std::move(key);
             m_ready.push_front(std::move(n));
         } else m_ready.splice(m_ready.begin(), m_ready, r);
-        if (const Ready &now = m_ready.front(); now.layer.texture) {
-            const D3D11_RECT to{std::max(0L, LONG(now.x)), std::max(0L, LONG(now.y)), std::min(LONG(canvas.width), LONG(now.x + now.layer.w)), std::min(LONG(canvas.height), LONG(now.y + now.layer.h))};
-            if (to.left < to.right && to.top < to.bottom) {
-                Look q{};
-                q.area[0] = float(now.x);
-                q.area[1] = float(now.y);
-                q.power = 1;
-                Plate p;
-                p.target = all.target;
-                const D3D11_VIEWPORT v{float(to.left), float(to.top), float(to.right - to.left), float(to.bottom - to.top), 0, 1};
-                begin(p, m_allV.Get(), m_stamp.Get(), m_over.Get(), q, &v);
-                m_context->PSSetShaderResources(3, 1, now.layer.view.GetAddressOf());
-                m_context->Draw(4, 0);
-                ID3D11ShaderResourceView *none = nullptr;
-                m_context->PSSetShaderResources(3, 1, &none);
-            }
-        }
+        return &m_ready.front();
+    };
+    const auto stamped = [&](const Ready &now, const Composer::Image &to, int blend) {
+        if (!now.layer.texture) return true;
+        const D3D11_RECT seen{std::max(0L, LONG(now.x)), std::max(0L, LONG(now.y)), std::min(LONG(canvas.width), LONG(now.x + now.layer.w)), std::min(LONG(canvas.height), LONG(now.y + now.layer.h))};
+        return seen.left >= seen.right || seen.top >= seen.bottom || press(to.target.Get(), now.layer.view.Get(), now.x, now.y, seen, 1, blend);
+    };
+    core::CueStyle bared = s;                              // чего у картинки в этих слоях не бывает
+    bared.turn = at.turn;
+    bared.high = bared.wide = 100;
+    bared.opacity = 100;
+    bared.blend = bared.bend = 0;
+    bared.corners = bared.mesh = core::Json();
+    bared.wear = 0;
+    if (under) {
+        core::CueStyle own = bared;
+        own.innerGlow = own.innerShadow = own.bevel = false;
+        core::Motion glow;
+        glow.glow = m.glow;
+        const Ready *now = ready(own, glow, "картинка ", nullptr);
+        if (!now || !stamped(*now, all, 0)) return false;
     }
-    ID3D11RenderTargetView *off = nullptr;
     m_context->OMSetRenderTargets(1, &off, nullptr);
-    composer.add(all, picture, at);
-    if (half) {                                            // лежит и крутится вместе с картинкой
-        const double line = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0)) * u;
+    if (over) {
+        Composer::Image one = composer.canvas(canvas.width, canvas.height, true);
+        if (!one) return false;
+        one.padX = canvas.padX;
+        one.padY = canvas.padY;
+        composer.add(one, picture, at);
+        core::CueStyle own = bared;
+        own.outline.on = own.second.on = own.shadow = own.box = own.glow = own.volume = false;
+        const Ready *now = ready(own, {}, "поверх картинки ", &one);
+        if (!now || !stamped(*now, one, -1)) return false;
+        m_context->OMSetRenderTargets(1, &off, nullptr);
+        Composer::Image flat = all;
+        flat.padX = flat.padY = one.padX = one.padY = 0;
+        composer.add(flat, one, Place{});
+    } else composer.add(all, picture, at);
+    const double a = at.turn * kPi / 180, co = std::cos(a), si = std::sin(a);
+    const Turn t{co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy};         // лежит и крутится вместе с картинкой
+    Look across{};
+    put(across.toX, across.toY, t);
+    put(across.inX, across.inY, t.back());
+    across.area[2] = float(canvas.width);
+    across.area[3] = float(canvas.height);
+    across.less = across.lean[0] = across.lean[1] = across.scale = across.half = 1;
+    Plate paper;
+    paper.target = all.target;
+    paper.w = canvas.width;
+    paper.h = canvas.height;
+    if (s.wear > 0) {                                      // стёрто всё вместе, как у надписи
+        Look q = across;
+        q.kind = s.wearSeed > 0 ? s.wearSeed : 1;
+        q.shape[0] = float(l.frame.left);
+        q.shape[1] = float(l.frame.top);
+        q.half = float(s.size * u);
+        q.power = float(-.15 + std::clamp(s.wear, 0., 100.) / 100 * .75);
+        fill(paper, m_worn.Get(), m_keep.Get(), q, {});
+        m_context->OMSetRenderTargets(1, &off, nullptr);
+    }
+    if (half) {
+        const double line = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0)) * u;
         const letters::Bounds b = opened(grown(l.frame, line, line), m);
-        const double a = at.turn * kPi / 180, co = std::cos(a), si = std::sin(a);
-        const Turn t{co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy};
-        Look q{};
-        put(q.toX, q.toY, t);
-        put(q.inX, q.inY, t.back());
-        q.area[2] = float(canvas.width);
-        q.area[3] = float(canvas.height);
-        q.less = q.lean[0] = q.lean[1] = q.scale = q.half = 1;
+        Look q = across;
         q.mode = 4;
         q.shape[0] = float(b.left); q.shape[1] = float(b.top); q.shape[2] = float(b.right); q.shape[3] = float(b.bottom);
         q.color[0][0] = q.color[0][1] = q.color[0][2] = q.color[0][3] = 1;
-        Plate p;
-        p.target = all.target;
-        p.w = canvas.width;
-        p.h = canvas.height;
-        fill(p, m_paint.Get(), m_keep.Get(), q, {});
+        fill(paper, m_paint.Get(), m_keep.Get(), q, {});
         m_context->OMSetRenderTargets(1, &off, nullptr);
     }
     if (m.blur > 0) all = composer.blur(all, m.blur * std::min(W, H) / std::min(canvas.width, canvas.height));
     if (!all) return false;
+    if (s.blend > 0) return lay(canvas, all, part, s.blend);
     Place whole;
     whole.opacity = part;
     composer.add(bare, all, whole);
     return SUCCEEDED(m_error);
+}
+
+bool Captions::lay(const Composer::Image &canvas, const Composer::Image &layer, double opacity, int blend) {
+    if (!canvas || !layer) return false;
+    ID3D11RenderTargetView *off = nullptr;
+    m_context->OMSetRenderTargets(1, &off, nullptr);
+    return press(canvas.target.Get(), layer.view.Get(), 0, 0, {0, 0, std::min(canvas.width, layer.width), std::min(canvas.height, layer.height)}, opacity, blend) && SUCCEEDED(m_error);
 }
 
 bool Captions::tilt(const Composer::Image &canvas, const Composer::Image &layer, const core::Plane &plane) {

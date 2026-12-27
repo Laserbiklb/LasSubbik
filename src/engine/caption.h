@@ -28,7 +28,10 @@ public:
     struct Figure { std::string key; std::shared_ptr<const letters::Contours> shape; letters::Bounds seen{0, 0, 1, 1}; bool glass = false; };
     // Обводка, тень, сияние, плашка и сама картинка: вместе прозрачные, вместе размытые, под одной шторкой.
     // place — уже с движением; его видимость действует на всё
-    bool dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m);
+    bool dress(Composer &composer, const Composer::Image &canvas, const Composer::Image &picture, const Place &place, const Figure &f, const core::CueStyle &s, const core::Motion &m,
+               const std::string &stamp = {}, bool moves = false);         // stamp — что за картинка: по ней узнаётся готовое; moves — вид меняется каждый кадр
+    // Готовый холст — на другой такой же, с наложением: 0 — обычное
+    bool lay(const Composer::Image &canvas, const Composer::Image &layer, double opacity, int blend);
     // Холст с полями — на холст кадра, в перспективе; plane — в точках холста кадра
     bool tilt(const Composer::Image &canvas, const Composer::Image &layer, const core::Plane &plane);
     // Проигрывают или тянут мышью: у надписей на листе, что меняются каждый кадр, промежуточная картинка мельче
@@ -44,6 +47,8 @@ private:
     struct Look;
     struct Plate { Com<ID3D11Texture2D> texture; Com<ID3D11ShaderResourceView> view; Com<ID3D11RenderTargetView> target; int w = 0, h = 0; DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; };
     struct Ready { std::string key; Plate layer; int x = 0, y = 0; bool moves = false; };
+    // Готовый слой — на холст: at — какая его часть; blend < 0 — вместо того, что там было
+    bool press(ID3D11RenderTargetView *target, ID3D11ShaderResourceView *layer, int x, int y, const D3D11_RECT &at, double power, int blend);
     struct Turn;                                   // место в надписи → точка холста
     struct Moved;                                  // буквы анимации: что видно и куда сдвинуто
     bool plate(Plate &p, int w, int h, DXGI_FORMAT f, bool mips = false);
@@ -81,6 +86,7 @@ private:
     Com<IDWriteFactory> m_write;
     std::list<Ready> m_ready;                      // готовые, свежие впереди
     bool m_hurry = false;
+    const Composer::Image *m_skin = nullptr;       // рисуются эффекты на самой картинке, вот она
     const Figure *m_figure = nullptr;              // рисуется картинка: вместо букв — её контур
     int m_made = 0;
     HRESULT m_error = S_OK;

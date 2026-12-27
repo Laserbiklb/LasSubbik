@@ -629,6 +629,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
                 }
     }
     std::vector<Drawn> now;
+    std::map<core::Id, core::CueStyle> looks;              // оформление картинок на этом кадре, вместе с ключами
     bool all = true, fine = true;                          // fine — на паузе все кадры из самих файлов
     m_light = 0;
     std::vector<Open *> ready;
@@ -723,9 +724,10 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         const bool whole = effects(o, p, core::effectsAt(*l.clip, time, grid));
         all = all && whole;
         Drawn d{l.clip->id, o.index, o.less, o.rough, at, {}, {}, o.effects, whole, l.join, l.part};
-        if (l.media->type == int(core::MediaType::Image) && !l.clip->look.isNull()) {
-            d.look = l.clip->look.dump();
-            const core::CueStyle look = core::lookOf(*l.clip);
+        if (l.media->type == int(core::MediaType::Image) && core::decorated(*l.clip)) {
+            const core::CueStyle look = core::lookAt(*l.clip, time);
+            d.look = core::toJson(look).dump();
+            looks[l.clip->id] = look;
             if (m_demoNow && std::count(m_demoNow->what.clips.begin(), m_demoNow->what.clips.end(), l.clip->id)) d.motion = core::demoMotion(*l.clip, look, m_demoNow->what.parts, m_demoNow->ms(), m_demoNow->what.still);
             else d.motion = core::pictureMotion(*l.clip, look, time);
         }
@@ -800,9 +802,21 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
             ++veil;
         }
     };
-    const auto dressed = [&](std::size_t i, const core::Clip &c, const engine::Composer::Image &to) {
+    // Что за картинка: по этому узнаётся уже нарисованное. Пусто — ещё не вся, запоминать нельзя
+    const auto stampOf = [&](std::size_t i) {
+        const Drawn &d = now[i];
+        if (!d.whole) return std::string();
+        std::string r = ready[i]->path + ' ' + std::to_string(d.index) + ' ' + std::to_string(d.less) + ' ' + std::to_string(d.rough);
+        const auto add = [&](double v) { char b[32]; std::snprintf(b, sizeof b, " %.9g", v); r += b; };
+        for (const double v : {d.place.left, d.place.right, d.place.top, d.place.bottom, d.place.size, d.place.turn, d.place.x, d.place.y}) add(v);
+        for (const core::EffectNow &e : d.effects) { add(double(int(e.effect.type))); add(double(e.frame)); add(double(e.effect.seed)); for (const double v : e.effect.v) add(v); for (const double v : e.effect.color) add(v); r += e.effect.file; }
+        return r;
+    };
+    const auto dressed = [&](std::size_t i, const core::Clip &c, const engine::Composer::Image &to, bool plain = false) {
+        core::CueStyle look = looks[c.id];
+        if (plain) look.blend = 0;
         const core::Placement at = core::movedBy(now[i].place, now[i].motion);
-        return m_captions && m_captions->dress(*m_composer, to, ready[i]->ready, {at.size, at.turn, at.x, at.y, at.opacity, at.left, at.right, at.top, at.bottom}, figure(*ready[i], now[i].place), core::lookOf(c), now[i].motion);
+        return m_captions && m_captions->dress(*m_composer, to, ready[i]->ready, {at.size, at.turn, at.x, at.y, at.opacity, at.left, at.right, at.top, at.bottom}, figure(*ready[i], now[i].place), look, now[i].motion, stampOf(i), !c.keys.empty());
     };
     const auto place = [&](std::size_t i) { const core::Placement &x = now[i].place; return engine::Place{x.size, x.turn, x.x, x.y, x.opacity, x.left, x.right, x.top, x.bottom}; };
     // В перспективе: сначала картинка со всем оформлением на своём холсте с полями, потом он наклоняется
@@ -813,8 +827,12 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         own.padX = px;
         own.padY = py;
         if (now[i].look.empty()) m_composer->add(own, ready[i]->ready, place(i));
-        else if (!dressed(i, c, own)) return false;
-        return m_captions->tilt(to, own, now[i].lean->rest().zoomed(double(w) / s->width, 0, 0));
+        else if (!dressed(i, c, own, true)) return false;
+        const core::Plane lean = now[i].lean->rest().zoomed(double(w) / s->width, 0, 0);
+        const auto look = looks.find(c.id);
+        if (look == looks.end() || look->second.blend <= 0) return m_captions->tilt(to, own, lean);
+        const auto flat = m_composer->canvas(w, h, true);      // наложение — на видео, а не на пустой холст
+        return flat && m_captions->tilt(flat, own, lean) && m_captions->lay(to, flat, 1, look->second.blend);
     };
     for (std::size_t k = 0; k < ready.size() && !whole; ++k) {
         draw(k);
