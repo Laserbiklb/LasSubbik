@@ -61,7 +61,7 @@ void MainWindow::makePro() {
     };
     pickCube = [this] { return QFileDialog::getOpenFileName(this, tx("vfx.cube.pick"), m_settings.value(QStringLiteral("cubeFolder")).toString(), tx("vfx.cube.filter") + QStringLiteral(" (*.cube);;") + tx("import.filter.any") + QStringLiteral(" (*)")); };
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
-    pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx("pro.replace.pick"), QFileInfo(was).path(), fileimport::kindOf(was) == fileimport::Kind::Image ? fileimport::imageFilter() : fileimport::videoFilter()); };
+    pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx(fileimport::kindOf(was) == fileimport::Kind::Image ? "pro.replace.pick.picture" : "pro.replace.pick"), QFileInfo(was).path(), fileimport::kindOf(was) == fileimport::Kind::Image ? fileimport::imageFilter() : fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
         if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
         if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
@@ -427,7 +427,7 @@ void MainWindow::replaceClip(const core::Id &clip) {
     report::background(this, [got, file] { *got = fileimport::probe(file); }, [this, got, file, clip, type = old->type, id = m_workspace->session().id()] {
         if (!(m_workspace->session().id() == id)) return;
         if (got->fail != media::Fail::None || !got->layers.empty() || got->file.media.type != type) {
-            m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx("pro.replace.wrong"));
+            m_messages->show(core::MessageKind::Error, tx("missing.wrong").arg(QFileInfo(file).fileName()), got->fail != media::Fail::None ? fileimport::reason(*got) : tx(type == int(core::MediaType::Image) ? "pro.replace.wrong.picture" : "pro.replace.wrong"));
             return;
         }
         if (got->file.height > 0) m_shapes[got->file.media.path] = double(got->file.width) / got->file.height;
@@ -435,7 +435,7 @@ void MainWindow::replaceClip(const core::Id &clip) {
             core::Project p = m_workspace->project();
             std::map<core::Id, core::Edits> redo;
             if (!core::replaceFile(p, clip, got->file, &redo)) return;
-            if (redo.empty()) { m_workspace->edit(std::move(p), tx("step.video.replace")); return; }
+            if (redo.empty()) { m_workspace->edit(std::move(p), tx(got->file.media.type == int(core::MediaType::Image) ? "step.picture.replace" : "step.video.replace")); return; }
             // Разовые эффекты — по новому звуку; ставится всё вместе, когда он готов
             struct Out { core::Project was, now; bool good = true; };
             auto out = std::make_shared<Out>(Out{m_workspace->project(), std::move(p)});

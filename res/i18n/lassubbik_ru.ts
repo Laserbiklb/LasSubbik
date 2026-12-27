@@ -2181,6 +2181,9 @@
 <message id="pro.replace"><source></source><translation>Заменить</translation></message>
 <message id="pro.replace.pick"><source></source><translation>Чем заменить видео</translation></message>
 <message id="pro.replace.wrong"><source></source><translation>Нужен файл с видео.</translation></message>
+<message id="pro.replace.pick.picture"><source></source><translation>Чем заменить картинку</translation></message>
+<message id="pro.replace.wrong.picture"><source></source><translation>Нужен файл с картинкой.</translation></message>
+<message id="step.picture.replace"><source></source><translation>Замена картинки</translation></message>
 <message id="pro.replace.failed"><source></source><translation>Заменить видео не вышло: звук нового файла не обработался</translation></message>
 <message id="pro.replace.stop"><source></source><translation>Остановить замену?</translation></message>
 <message id="pro.replace.stop.text"><source></source><translation>Останется прежнее видео.</translation></message>
