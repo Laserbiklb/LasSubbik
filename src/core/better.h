@@ -9,6 +9,7 @@ namespace core {
 enum class Style { Clean, Announcer, Dub, Podcast, Narrator, Trailer };
 inline constexpr int kStyles = 6;
 enum class Breath { Softer, Cut, Keep };
+enum class Cleaner { Light, Gentle, Strong };                  // «Чем чистить»: DPDFNet, MossFormer2, Voice Isolator
 enum class Manner { Usual, Whisper, Shout };                   // как говорят: у «Дубляжа» от этого зависит громкость
 const char *styleName(Style s);
 
@@ -41,10 +42,14 @@ struct BetterUse {
     int strength = 70;                                         // «Сила», до 150
     int clean = 80, tone = 100, density = 100, ess = 100, loudness = 100;      // «Подробнее», %
     BetterFix fix;
+    Cleaner cleaner = Cleaner::Light;
+    bool cleaned = false;                                      // шум убрала нейросеть: её файл — шаг Clean в edits
     Manner manner = Manner::Usual;
     bool byHand = false;                                       // манеру поправил человек
     BetterFound found;
     double gain = 0;                                           // посчитано на самой записи, дБ
+    double volume = 0;                                         // громкость, которую программа поставила до улучшения: вернётся, когда его уберут; 0 — не меняли
+    SoundChain lift;                                           // и её эффекты
     bool operator==(const BetterUse &) const = default;
 };
 using BetterPtr = std::shared_ptr<const BetterUse>;
@@ -58,6 +63,7 @@ double loudGoal(Style s, Manner m);                            // −14; у «Д
 bool breathy(const BetterFound &f);
 bool hissing(const BetterFound &f);
 bool clicking(const BetterFound &f, double seconds);
+void markShouts(const std::vector<BetterFound *> &track);       // куски одной дорожки: кричат — заметно выше и ярче остальных
 BetterFix usualFix(const BetterFound &f, Style s, double seconds);              // что отмечено сразу
 
 struct StyleShape {                                            // числа варианта при «Силе» 100 %, голос около 120 Гц
@@ -78,6 +84,9 @@ Json betterJson(const BetterUse &u);
 BetterPtr parseBetter(const Json &j);                          // не разобрано — пусто
 // Тот же клип в своих отсчётах: вдохи стоят по времени таймлайна от начала клипа, с его скоростью и направлением
 BetterPtr betterOnClip(const Clip &c);
+EditStep cleanStep(const Clip &c, const std::string &file, Span at, int amount);        // готовый чистый звук
+void putBetter(Clip &c, BetterUse u);                          // поставить; громкость «к −14» от программы уступает место, своя — остаётся
+Clip withoutBetter(const Clip &c);                             // запись, какой она была до улучшения
 void dropBetter(Clip &c);                                      // «Убрать улучшение»
 
 }  // namespace core

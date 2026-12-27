@@ -15,6 +15,7 @@
 #include "loudfit.h"
 #include "notify.h"
 #include "onewindow.h"
+#include "betterwindow.h"
 #include "scenewindow.h"
 #include "voicewindow.h"
 #include "catalog.h"
@@ -238,6 +239,8 @@ public:
     void fitScene(const core::SoundPick &pick);                    // открыть «Подогнать под сцену»
     SceneWindow *sceneWindow() const { return m_sceneWindow; }     // «Подогнать под сцену», для проверок
     std::function<VoiceTool()> splitter;
+    std::function<VoiceTool()> cleaner;                            // «Чистка голоса»; автотест подставляет свою
+    BetterWindow *betterWindow() const { return m_betterWindow; }  // «Улучшить голос», для проверок
     void splitSounds(const std::vector<core::Id> &clips, bool track);
     Question *splitQuestion() const { return m_splitQuestion; }
     void nameVoices();                        // «Определить в готовых субтитрах»
@@ -706,7 +709,6 @@ private:
     void takeColor(const QPointF &px);
     void askCube(std::function<void(const core::Media &)> done);
     std::map<std::string, bool> m_cubes;      // есть ли файл цвета на месте
-    void fitClips(const std::vector<core::Id> &clips);
     void measureFilm();
     // Разовые эффекты
     QPointer<OneWindow> m_one;
@@ -727,6 +729,23 @@ private:
     void showScene();
     core::Project withScene(core::Project p, const Fitting &f) const;
     std::shared_ptr<Fitting> m_fitting;
+    struct Bettering;                         // «Улучшить голос»: открытое окно
+    struct BetterTask;                        // и задача после «Применить»
+    void makeBetter();
+    void betterVoice(const core::SoundPick &pick);
+    void listenBetter();
+    void settleBetter();
+    void hearBetter();
+    void playBetter();
+    void tryClean();
+    void applyBetter();
+    void betterDone(BetterTask &t);
+    void showBetter();
+    core::Project withBetter(core::Project p, bool after) const;
+    std::shared_ptr<neuro::Bench> m_betterBench;
+    std::shared_ptr<Bettering> m_bettering;
+    std::weak_ptr<BetterTask> m_betterTask;
+    QPointer<BetterWindow> m_betterWindow;
     QPointer<SceneWindow> m_sceneWindow;
     void openOne(const core::Id &clip, core::SoundEdit type, bool part);
     void applyOne(const core::Clip &was, const core::Media &media, const core::EditStep &step);

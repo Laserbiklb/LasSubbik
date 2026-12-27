@@ -848,7 +848,7 @@ static void montage(MainWindow &w, Settings &s) {
     t.setView({0, 40});
     s.set("magnet", false);
     const auto row = [&](const core::Id &track) { for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) return i; return -1; };
-    const auto at = [&](double sec, const core::Id &track) { const core::Lane l = t.lanes()[std::size_t(row(track))]; return QPoint(int(std::lround(t.shown().x(sec))), 24 + l.y + l.h / 2); };
+    const auto at = [&](double sec, const core::Id &track) { const int n = row(track); CHECK(n >= 0 && n < int(t.lanes().size())); if (n < 0 || n >= int(t.lanes().size())) return QPoint(); const core::Lane l = t.lanes()[std::size_t(n)]; return QPoint(int(std::lround(t.shown().x(sec))), 24 + l.y + l.h / 2); };
     const auto piece = [&](const core::Id &id) { return core::pieceOf(now(), id); };
     const auto from = [&](const core::Id &id) { const auto x = piece(id); return x ? double(x->start) / double(core::kFlicks) : -1; };
     const auto till = [&](const core::Id &id) { const auto x = piece(id); return x ? double(x->end) / double(core::kFlicks) : -1; };
@@ -1534,23 +1534,18 @@ static void soundTab(MainWindow &w, Settings &set) {
         w.workspace().edit(q, "Замок");
         a.onPick({core::SoundPick::Clips, {id}, {}});
         settle();
-        CHECK(!a.control<NumberField>("Громкость")->isEnabled() && !a.control<Button>("Громкость −14")->isEnabled() && a.right()->findChild<QWidget *>("lock"));
+        CHECK(!a.control<NumberField>("Громкость")->isEnabled() && !a.control<QAbstractButton>("Улучшить голос")->isEnabled() && a.right()->findChild<QWidget *>("lock"));
         a.control<Button>("Выключить кусок")->click();
         CHECK(!now().get<core::Clip>(id)->off && toasts(w).contains("Дорожка заперта"));
         saveWhole(w, "звук_заперта");
         w.commands().trigger("undo");
         settle();
     }
-    // «Громкость −14» — в стороне, один шаг
-    CHECK(a.control<Button>("Громкость −14") != nullptr);
-    if (auto *b = a.control<Button>("Громкость −14")) b->click();
-    CHECK(until([&] { return title() == "Громкость к −14"; }, 30000) && doc.state().pos == steps + 1);
-    w.commands().trigger("undo");
     // Общий выход: измерить ролик; правка измеренное убирает
     hit(a.output(), {20, 16});
     const auto value = [&](const QString &name) { auto *l = dynamic_cast<Label *>(a.right()->findChild<QWidget *>(name)); return l ? l->text() : QString(); };
     CHECK(a.title() == "Общий выход" && !value("С начала").isEmpty() && value("Весь ролик").isEmpty());
-    CHECK(until([&] { return w.hintBar()->shown() == "Для YouTube обычно берут −14 LUFS"; }, 6000));      // сначала — «Громкость приведена»
+    CHECK(until([&] { return w.hintBar()->shown() == "Для YouTube обычно берут −14 LUFS"; }, 6000));
     if (auto *b = a.control<Button>("Измерить весь ролик")) b->click();
     CHECK(until([&] { return value("Весь ролик").startsWith("−"); }, 30000));
     saveWhole(w, "звук_выход");

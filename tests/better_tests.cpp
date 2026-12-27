@@ -182,6 +182,51 @@ int main(int argc, char **argv) {
         return 0;
     }
     findings(); styles(); project();
+    {   // Громкость, которую поставила программа, уступает улучшению и возвращается; своя остаётся
+        core::Clip c;
+        c.volume = c.fitted = 2;
+        core::addSound(c.sounds, core::SoundFx::Denoise);
+        const int g = core::addSound(c.sounds, core::SoundFx::Gain);
+        core::soundOf(c.sounds, g)->fitted = true;
+        const core::Clip was = c;
+        core::BetterUse u;
+        u.found.speech = true;
+        u.fix.loud = true;
+        core::putBetter(c, u);
+        CHECK(c.volume == 1 && c.sounds.size() == 1 && c.better && c.better->volume == 2 && c.better->lift.size() == 1);
+        CHECK(*core::parseBetter(core::betterJson(*c.better)) == *c.better);
+        core::Clip mine = c;
+        core::dropBetter(c);
+        CHECK(!c.better && c.volume == 2 && c.sounds.size() == 2 && c.sounds.back().fitted && c.sounds.back().type == core::SoundFx::Gain && c.sounds.front() == was.sounds.front());
+        mine.volume = .5;
+        core::dropBetter(mine);
+        CHECK(mine.volume == .5);
+        c = was;
+        u.fix.loud = false;
+        core::putBetter(c, u);
+        CHECK(c.volume == 2 && c.sounds == was.sounds);
+        c = was;
+        c.volume = .7;
+        u.fix.loud = true;
+        core::putBetter(c, u);
+        CHECK(c.volume == .7);
+        // Шаг чистки помнит каналы, убирается вместе с улучшением
+        core::Clip k;
+        k.channels = core::Channels::Left;
+        const auto x = core::withEdit(k, k, core::cleanStep(k, "audio/separated/1.flac", {0, 48000}, 80));
+        CHECK(x && x->edits.size() == 1 && x->edits[0].better);
+        if (x) CHECK(core::withoutBetter(*x).edits.empty() && core::withoutBetter(*x).channels == core::Channels::Left);
+    }
+    {   // Крик — заметно выше и ярче соседей; по одному соседу не судим
+        const auto f = [](double pitch, double top) { core::BetterFound x; x.speech = true; x.pitch = pitch; x.tone[5] = x.tone[6] = top; return x; };
+        core::BetterFound a = f(120, 0), b = f(125, 1), c = f(200, 6), d = f(190, 0), w = f(300, 9);
+        w.manner = core::Manner::Whisper;
+        core::markShouts({&a, &b, &c, &d, &w});
+        CHECK(a.manner == core::Manner::Usual && b.manner == core::Manner::Usual && c.manner == core::Manner::Shout && d.manner == core::Manner::Usual && w.manner == core::Manner::Whisper);
+        core::BetterFound e = f(120, 0), g = f(300, 9);
+        core::markShouts({&e, &g});
+        CHECK(g.manner == core::Manner::Usual);
+    }
     std::printf("Улучшить голос: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

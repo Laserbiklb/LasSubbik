@@ -43,6 +43,7 @@ struct MenuItem {
     bool line = false;                     // разделитель
     std::function<void(QPainter &, const QRectF &, const QColor &)> picture;   // значок перед словами, 18×18
     std::function<void(QPainter &, const QRectF &, const QColor &)> words;     // вместо слов: имя шрифта им самим
+    std::function<void(const QPoint &)> other;                                 // правая кнопка по пункту; меню к этому времени закрыто
     std::function<void()> over;            // стал выбранным: мышь или стрелки
     static MenuItem separator() { MenuItem m; m.line = true; return m; }
 };

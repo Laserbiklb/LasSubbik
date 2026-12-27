@@ -303,7 +303,7 @@ public:
         m_u = e.better;
         const core::BetterUse &u = *m_u;
         core::SoundEffect n = core::usualSound(core::SoundFx::Denoise);
-        n.v[core::fx::Strength] = u.fix.noise ? u.clean : 0;
+        n.v[core::fx::Strength] = u.fix.noise && !u.cleaned ? u.clean : 0;
         n.noise = u.found.profile;
         m_noise->set(n);
         // Свист — выше обычной речи на столько-то: это и убавляется

@@ -29,7 +29,7 @@ void MainWindow::makeSound() {
     m_sound->speechIn = [this](const core::Media &m, int stream) { return m_player->speech()->share(m, stream); };
     connect(m_player, &Player::speechFound, m_sound, [this] { m_sound->refresh(); showHint(); });
     makePlaces();
-    m_sound->onFit = [this](const std::vector<core::Id> &c) { fitClips(c); };
+    makeBetter();
     m_sound->onMeasure = [this] { measureFilm(); };
     m_sound->onOpenFx = [this](const core::Id &owner, int id) { openFx(owner, id); };
     pickMusic = [this] {
@@ -102,51 +102,7 @@ void MainWindow::showSound() {
     showFx();
     showTune();
     showScene();
-}
-
-// «Громкость −14»: видимая часть каждого клипа, с его каналами, скоростью и эффектами
-void MainWindow::fitClips(const std::vector<core::Id> &clips) {
-    struct Out { std::vector<std::pair<core::Clip, sound::Fitted>> all; };
-    auto out = std::make_shared<Out>();
-    TaskSpec s;
-    s.kind = "fit";
-    s.text = {tx("fit.task"), tx("fit.note"), tx("fit.stop"), tx("fit.stop.text"), tx("fit.busy"), tx("fit.busy.text"), {}};
-    s.work = [out, clips, p = m_workspace->project(), edits = m_player->edits(), speech = m_player->speech()](TaskControl &c) {
-        for (std::size_t i = 0; i < clips.size() && !c.stopped(); ++i) {
-            const auto was = p.get<core::Clip>(clips[i]);
-            const auto t = was ? p.get<core::Track>(was->track) : nullptr;
-            if (!t || t->locked) continue;
-            out->all.push_back({*was, sound::fitClip(p, clips[i], c.stop(), [&](double v) { c.part((double(i) + v) / double(clips.size())); }, {edits, speech})});
-        }
-    };
-    s.done = [this, out, id = m_workspace->session().id()](bool stopped) {
-        if (stopped || !(m_workspace->session().id() == id)) return;
-        m_voice->later([this, out] {
-            using R = sound::Fitted::Result;
-            core::Project p = m_workspace->project();
-            int changed = 0, silent = 0, broken = 0;
-            QStringList quiet;
-            for (const auto &[was, f] : out->all) {
-                silent += f.result == R::Silent;
-                broken += f.result == R::Broken;
-                const auto now = p.get<core::Clip>(was.id);
-                // Пока мерили, клип могли изменить: громкость ставится только тому же звуку
-                if (f.result != R::Done || !now || now->media != was.media || now->in != was.in || now->length != was.length || !(now->sounds == was.sounds) || now->volume != was.volume) continue;
-                core::Clip c = *now;
-                c.volume = f.clip.volume;
-                c.sounds = f.clip.sounds;
-                p.put(c);
-                ++changed;
-                if (f.lufs <= sound::kGoal - 1) quiet << QString::number(qRound(f.lufs)).replace(u'-', u'−');
-            }
-            if (changed) m_workspace->edit(std::move(p), tx("step.loud"));
-            if (broken) m_messages->show(core::MessageKind::Error, tx("measure.failed"));
-            else if (!changed && silent) m_messages->show(core::MessageKind::Info, tx("fit.silent"), tx("fit.silent.text"));
-            else if (!quiet.isEmpty()) m_messages->show(core::MessageKind::Info, tx("loud.quiet"), tx("fit.reached").arg(quiet.join(QStringLiteral(", "))));
-            else if (changed) m_hint->flash(tx("loud.done"));
-        });
-    };
-    m_tasks->start(std::move(s));
+    showBetter();
 }
 
 void MainWindow::measureFilm() {

@@ -10,6 +10,7 @@ class Dialog : public QWidget {
 public:
     static constexpr int kMargin = 80;        // поле вокруг под тень
     static constexpr int kHeader = 46;
+    void setSide(int px) { m_side = px; setBodyWidth(body().width()); }        // поля слева и справа: обычно 20
     Dialog(QWidget *owner, const QString &title, int width);
     QRect body() const { return rect().adjusted(kMargin, kMargin, -kMargin, -kMargin); }
     void setBodyWidth(int w);
@@ -38,6 +39,7 @@ private:
     QPixmap m_shadow;
     QPointer<QWidget> m_dark;
     QPoint m_grab;
+    int m_side = 20;
     bool m_dragging = false;
 };
 

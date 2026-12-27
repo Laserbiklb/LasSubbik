@@ -31,6 +31,20 @@ bool breathy(const BetterFound &f) { return f.breath > -20 && f.inhales && !f.in
 bool hissing(const BetterFound &f) { return f.hiss > 6; }
 bool clicking(const BetterFound &f, double seconds) { return f.clicks >= std::max(3., seconds / 10); }
 
+void markShouts(const std::vector<BetterFound *> &track) {
+    const auto middle = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v.size() % 2 ? v[v.size() / 2] : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2; };
+    const auto bright = [](const BetterFound &f) { return (f.tone[5] + f.tone[6]) / 2; };
+    std::vector<BetterFound *> all;
+    for (BetterFound *f : track) if (f->speech && f->manner != Manner::Whisper) all.push_back(f);
+    if (all.size() < 3) return;                                // по одному соседу не понять, кто из двоих говорит обычно
+    std::vector<bool> loud;
+    for (const BetterFound *f : all) {
+        std::vector<double> pitch, top;
+        for (const BetterFound *o : all) if (o != f) { pitch.push_back(o->pitch); top.push_back(bright(*o)); }
+        loud.push_back(f->pitch > middle(pitch) * 1.35 && bright(*f) > middle(top) + 3);
+    }
+    for (std::size_t i = 0; i < all.size(); ++i) all[i]->manner = loud[i] ? Manner::Shout : Manner::Usual;
+}
 BetterFix usualFix(const BetterFound &f, Style s, double seconds) {
     BetterFix x;
     const Amount n = noiseAmount(f), e = echoAmount(f);
@@ -94,9 +108,10 @@ Json betterJson(const BetterUse &u) {
         for (const auto &side : *f.profile) raw.append(reinterpret_cast<const char *>(side.data()), side.size() * sizeof(float));
         found.set("profile", toText64(raw));
     }
-    Json j{Json::Object{{"style", std::string(styleName(u.style))}, {"strength", u.strength}, {"clean", u.clean}, {"tone", u.tone}, {"density", u.density}, {"ess", u.ess}, {"loudness", u.loudness}, {"manner", int(u.manner)}, {"byHand", u.byHand}, {"gain", u.gain},
+    Json j{Json::Object{{"style", std::string(styleName(u.style))}, {"strength", u.strength}, {"clean", u.clean}, {"tone", u.tone}, {"density", u.density}, {"ess", u.ess}, {"loudness", u.loudness}, {"cleaner", int(u.cleaner)}, {"cleaned", u.cleaned}, {"manner", int(u.manner)}, {"byHand", u.byHand}, {"gain", u.gain},
         {"fix", Json::Object{{"noise", on(x.noise)}, {"echo", on(x.echo)}, {"hum", on(x.hum)}, {"clipped", on(x.clipped)}, {"hiss", on(x.hiss)}, {"clicks", on(x.clicks)}, {"loud", on(x.loud)}, {"breath", on(x.breath)}, {"how", int(x.how)}}}, {"found", std::move(found)}}};
     if (!u.own.empty()) j.set("own", u.own);
+    if (u.volume > 0) { j.set("volume", u.volume); j.set("lift", chainJson(u.lift)); }
     return j;
 }
 BetterPtr parseBetter(const Json &j) {
@@ -118,7 +133,11 @@ BetterPtr parseBetter(const Json &j) {
     u->loudness = whole(j["loudness"], 0, 100, 100);
     u->manner = Manner(whole(j["manner"], 0, 2, 0));
     u->byHand = j["byHand"].toBool();
+    u->cleaner = Cleaner(whole(j["cleaner"], 0, 2, 0));
+    u->cleaned = j["cleaned"].toBool();
     u->gain = number(j["gain"], -40, 40, 0);
+    u->volume = number(j["volume"], 0, 100, 0);
+    if (u->volume > 0) u->lift = parseChain(j["lift"]);
     const Json &x = j["fix"], &f = j["found"];
     u->fix = {x["noise"].toBool(), x["echo"].toBool(), x["hum"].toBool(), x["clipped"].toBool(), x["hiss"].toBool(), x["clicks"].toBool(), x["loud"].toBool(), x["breath"].toBool(), Breath(whole(x["how"], 0, 2, 0))};
     BetterFound &z = u->found;
@@ -168,6 +187,49 @@ BetterPtr betterOnClip(const Clip &c) {
     u->found.inhales = std::move(v);
     return u;
 }
-void dropBetter(Clip &c) { c.better = nullptr; std::erase_if(c.edits, [](const EditStep &e) { return e.better; }); }
+EditStep cleanStep(const Clip &c, const std::string &file, Span at, int amount) {
+    EditStep e;
+    e.type = SoundEdit::Clean;
+    e.v[0] = amount;
+    e.file = file;
+    e.whole = false;
+    e.from = at.from;
+    e.to = at.to;
+    e.channels = c.channels;
+    e.stream = c.stream;
+    e.better = true;
+    return e;
+}
+void putBetter(Clip &c, BetterUse u) {
+    u.volume = 0;
+    u.lift.clear();
+    if (u.fix.loud) {
+        c.fit = {};
+        const bool ours = c.fitted > 0 && c.volume == c.fitted, any = std::any_of(c.sounds.begin(), c.sounds.end(), [](const SoundEffect &e) { return e.fitted; });
+        if (ours || any) {
+            u.volume = c.volume;
+            for (const SoundEffect &e : c.sounds) if (e.fitted) u.lift.push_back(e);
+            std::erase_if(c.sounds, [](const SoundEffect &e) { return e.fitted; });
+            if (ours) c.volume = 1;
+        }
+    }
+    c.better = std::make_shared<const BetterUse>(std::move(u));
+}
+void dropBetter(Clip &c) {
+    // Прежняя громкость возвращается, если её с тех пор не трогали
+    if (c.better && c.better->volume > 0) {
+        if (c.volume == 1) c.volume = c.better->volume;
+        int id = 0;
+        for (const SoundEffect &e : c.sounds) id = std::max(id, e.id);
+        for (SoundEffect e : c.better->lift) { e.id = ++id; c.sounds.push_back(std::move(e)); }
+    }
+    c.better = nullptr;
+    // Первый шаг улучшения помнит, какие каналы были выбраны до него; если после него правили сами — их выбор и остаётся
+    const auto first = std::find_if(c.edits.begin(), c.edits.end(), [](const EditStep &e) { return e.better; });
+    if (first == c.edits.end()) return;
+    if (std::all_of(first, c.edits.end(), [](const EditStep &e) { return e.better; }) && c.channels == Channels::Both && !c.stream) { c.channels = first->channels; c.stream = first->stream; }
+    std::erase_if(c.edits, [](const EditStep &e) { return e.better; });
+}
+Clip withoutBetter(const Clip &c) { Clip r = c; dropBetter(r); return r; }
 
 }  // namespace core

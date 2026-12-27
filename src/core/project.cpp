@@ -221,7 +221,7 @@ void Clip::fields(Fields &f) {
     f("effects", effects); f("joinTo", joinTo); f("look", look); f("bind", bind);
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
-    f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);
+    f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("fitted", fitted); f("content", what);
     f("place", place); f("voice", voice); f("placeJoint", placeJoint); f("better", better);
     placeJoint = std::clamp<std::int64_t>(placeJoint, 0, kLongestJoint);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));

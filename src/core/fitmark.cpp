@@ -51,7 +51,11 @@ Project withFit(Project p, const Id &import, const std::map<Id, std::optional<Fi
     });
     for (Clip &c : all) {
         c.fit = {};
-        if (const auto &f = files.at(c.media); f && !p.get<Track>(c.track)->locked) { c.volume = f->volume; c.sounds = f->sounds; }
+        if (const auto &f = files.at(c.media); f && !p.get<Track>(c.track)->locked) {
+            if (c.better && c.better->fix.loud) { p.put(std::move(c)); continue; }      // громкость уже поставило «Улучшить голос»
+            c.volume = c.fitted = f->volume;
+            c.sounds = f->sounds;
+        }
         p.put(std::move(c));
     }
     return p;

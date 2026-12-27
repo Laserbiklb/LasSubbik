@@ -65,7 +65,7 @@ Dialog::Dialog(QWidget *owner, const QString &title, int width)
 
 void Dialog::setBodyWidth(int w) {
     resize(w + 2 * kMargin, height());
-    m_title->setGeometry(kMargin + 20, kMargin, w - 20 - 32 - 8 - 8 - (m_extra ? 32 : 0), kHeader);
+    m_title->setGeometry(kMargin + m_side, kMargin, w - m_side - 32 - 8 - 8 - (m_extra ? 32 : 0), kHeader);
     m_close->setGeometry(kMargin + w - 8 - 32, kMargin + 9, 32, 28);
     if (m_extra) m_extra->setGeometry(kMargin + w - 8 - 64, kMargin + 9, 32, 28);
 }

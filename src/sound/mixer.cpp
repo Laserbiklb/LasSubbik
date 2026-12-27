@@ -21,6 +21,7 @@ struct Mixer::Source {
     bool tried = false, good = false;
     ClipSound sound;                           // только для потока сведения
     Voicer voice;
+    Chain better;                              // «Улучшить голос» — раньше всего остального
     Chain chain;
     std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 
@@ -109,6 +110,7 @@ void Mixer::settle(Lane &l) const {
     std::vector<core::PlaceUse> places;
     for (Piece &p : l.pieces) {
         p.voice = lookOf(core::voiceOf(*p.clip, *l.track));
+        if (p.clip->better) p.better = {betterEffect(core::betterOnClip(*p.clip))};
         places.push_back(core::placeOf(*p.clip, *l.track));
         any = any || places.back().kind != core::Place::Plain;
     }
@@ -254,10 +256,11 @@ void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int coun
 }
 
 void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
-    const Chain::Read voiced = [&](std::int64_t a, float *o, int n) {
-        if (p.voice == VoiceLook()) raw(p, s, a, o, n);
-        else s.voice.play([&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, p.voice, a, o, n);
+    const Chain::Read bettered = [&](std::int64_t a, float *o, int n) {
+        if (p.better.empty()) raw(p, s, a, o, n);
+        else s.better.pull(p.better, [&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, a, o, n, 0, !m_film);
     };
+    const Chain::Read voiced = [&](std::int64_t a, float *o, int n) { if (p.voice == VoiceLook()) bettered(a, o, n); else s.voice.play(bettered, p.voice, a, o, n); };
     if (p.clip->sounds.empty()) return voiced(at, out, count);
     s.chain.pull(p.clip->sounds, voiced, at, out, count, 0, !m_film);
 }

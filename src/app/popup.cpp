@@ -269,7 +269,14 @@ void Menu::mouseReleaseEvent(QMouseEvent *e) {
     const QPoint g = e->globalPosition().toPoint();
     Menu *deep = nullptr;
     for (Menu *m = this; m; m = m->m_sub) if (m->body().contains(m->mapFromGlobal(g))) deep = m;
-    if (deep) deep->trigger(deep->at(deep->mapFromGlobal(g)));
+    if (!deep) return;
+    const int i = deep->at(deep->mapFromGlobal(g));
+    if (e->button() == Qt::RightButton && i >= 0 && deep->m_items[i].other) {
+        const auto run = deep->m_items[i].other;
+        closeAll();
+        return run(g);
+    }
+    deep->trigger(i);
 }
 
 void Menu::leaveEvent(QEvent *) { if (!m_sub) { m_current = -1; update(); } }

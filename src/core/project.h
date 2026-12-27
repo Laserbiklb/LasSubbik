@@ -143,6 +143,7 @@ struct Clip : Object {
     std::int64_t placeJoint = kUsualJoint;    // длина перехода места к клипу справа
     BetterPtr better;                         // «Улучшить голос», см. better.h; пусто — нет
     Json bind;                                // у картинки: привязка к маске, см. lead.h
+    double fitted = 0;                        // эту громкость поставила программа при добавлении файла; 0 — нет
     Id fit;                                   // ждёт измерения: номер импорта, см. fitmark.h
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt
     double size = 1;                          // 1 — «Целиком»

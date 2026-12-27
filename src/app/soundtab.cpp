@@ -1,4 +1,5 @@
 #include "soundtab.h"
+#include "betterwindow.h"
 #include "compound.h"
 #include "options.h"
 #include "popup.h"
@@ -39,6 +40,9 @@ QString seconds(std::int64_t t) {
 class WideButton : public Control {
 public:
     explicit WideButton(const QString &name) { setText(name); setAccessibleName(name); setFixedHeight(28); setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); }
+    void setRight(const QString &s) { if (s != m_side) { m_side = s; update(); } }       // серым справа: «Диктор»
+    QString right() const { return m_side; }
+    void setOpened(bool on) { if (on != m_open) { m_open = on; update(); } }             // его окно открыто
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -46,9 +50,15 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         if (dim()) p.setOpacity(kDisabled);
         round(p, rect(), 5, QColor(down() ? kButtonDown : hot() ? kButtonHover : kButton));
-        theme::text(p, rect().adjusted(10, 0, -10, 0), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
-        if (ring()) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
+        const int side = m_side.isEmpty() ? 0 : int(textWidth(m_side, inter())) + 8;
+        theme::text(p, rect().adjusted(10, 0, -10 - side, 0), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(), QColor(kText), true);
+        if (side) theme::text(p, rect().adjusted(10, 0, -10, 0), Qt::AlignRight | Qt::AlignVCenter, m_side, inter(), QColor(kGray));
+        if (ring() || m_open) innerLine(p, rect(), 5, 1.5, QColor(kAccent));
     }
+
+private:
+    bool m_open = false;
+    QString m_side;
 };
 }  // namespace
 
@@ -521,7 +531,6 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
     using K = core::SoundKind;
     const auto kind = content();
     const bool track = m_pick.what == core::SoundPick::Track, one = track || m_pick.clips.size() == 1;
-    const auto later = [&](const char *name) { auto *b = new WideButton(tx(name)); b->setNotReady(); v->addWidget(b); };
     const auto list = [&](const char *name, PlacePopup::Tab tab) {
         auto *b = new ComboBox(tx(name), {});
         b->onOpen = [this, b, tab] { openPlaces(b, tab); };
@@ -551,37 +560,41 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
             b->setToolTip(can && !(one && locked) ? QString() : tx(locked ? "sound.locked" : "split.compound"));
         });
     }
-    if (kind == K::Voice || kind == K::Mix) later("sound.better");
-    // Живут, пока нет «Улучшить голос»
-    auto *h = new QHBoxLayout;
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(6);
-    const auto clips = [this, track] { return track ? core::soundsOn(m_project, m_pick.track) : m_pick.clips; };
-    if (one) {
-        auto *noise = flat(tx("sound.denoise"), nullptr);
-        noise->setFontSize(13, 400);
-        noise->setEnabled(!locked || track);
-        h->addWidget(noise);
-        // Уже есть шумодав — открывается его окно
-        connect(noise, &QAbstractButton::clicked, this, [this, track] {
-            const core::Id owner = track ? m_pick.track : m_pick.clips.empty() ? core::Id{} : m_pick.clips.front();
-            int id = 0;
-            for (const core::SoundEffect &e : core::chainOf(m_project, owner)) if (e.type == core::SoundFx::Denoise) id = e.id;
-            if (!id) edit("step.fx.add", [&](core::Project &p) { auto x = core::chainOf(p, owner); id = core::addSound(x, core::SoundFx::Denoise); p = core::withChain(std::move(p), owner, std::move(x)); });
-            openSection(track ? QStringLiteral("trackFx") : QStringLiteral("clipFx"), true);
-            if (onOpenFx) onOpenFx(owner, id);
+    if (kind == K::Voice || kind == K::Mix) {
+        auto *b = new WideButton(tx("sound.better"));
+        b->setObjectName(QStringLiteral("better"));
+        v->addWidget(b);
+        const auto on = [this, track] { return track ? core::soundsOn(m_project, m_pick.track) : m_pick.clips; };
+        connect(b, &QAbstractButton::clicked, this, [this] { if (onBetter && !(refuse && refuse())) onBetter(m_pick); });
+        m_fill.push_back([this, b, on, track, locked, one] {
+            const auto all = on();
+            int done = 0, can = 0;
+            QString name;
+            bool same = true;
+            for (const core::Id &id : all) if (const auto c = m_project.get<core::Clip>(id)) {
+                const auto m = m_project.get<core::Media>(c->media);
+                if (!m || core::isCompound(*m)) continue;
+                ++can;
+                if (!c->better) continue;
+                const QString w = betterWords(*c->better);
+                same = same && (!done++ || w == name);
+                name = w;
+            }
+            // У дорожки видно, сколько кусков ещё не улучшено: добавленные потом сами не улучшаются
+            b->setRight(m_bettering >= 0 ? QString() : !done ? QString() : done < can ? track ? tx("better.left").arg(can - done) : tx("sound.differs") : same ? name : tx("sound.differs"));
+            b->setOpened(m_betterOpen);
+            b->setText(m_bettering >= 0 ? tx("better.now").arg(qRound(m_bettering * 100)) : tx("sound.better"));
+            b->setEnabled(can && m_bettering < 0 && !(one && locked));
+            b->setToolTip(!can && !all.empty() ? tx("split.compound") : one && locked ? tx("sound.locked") : QString());
         });
     }
-    auto *loud = flat(tx("sound.fit"), nullptr);
-    loud->setFontSize(13, 400);
-    h->addWidget(loud);
-    connect(loud, &QAbstractButton::clicked, this, [this, clips] { if (onFit && !(refuse && refuse())) onFit(clips()); });
-    m_fill.push_back([loud, clips, locked] { loud->setEnabled(!locked && !clips().empty()); });
-    v->addLayout(h);
     list("sound.where", PlacePopup::Where);
     if (kind == K::Voice) list("sound.who", PlacePopup::Who);
     m_fill.push_back([this] { if (m_places) m_places->setNow(placeNow()); });
 }
+
+void SoundTab::setBetterOpen(bool on) { if (on != m_betterOpen) { m_betterOpen = on; fill(); } }
+void SoundTab::setBettering(double part) { if (part != m_bettering) { m_bettering = part; fill(); } }
 
 PlacePopup::Now SoundTab::placeNow() const {
     PlacePopup::Now n;

@@ -1,6 +1,7 @@
 #pragma once
 // Сведение проекта: клип (каналы, эффекты, линия, вход и выход) → дорожка (эффекты, громкость, баланс) → общий выход
 // (эффекты, громкость). Один поток.
+#include "better.h"
 #include "chain.h"
 #include "clipsound.h"
 #include "edits.h"
@@ -50,7 +51,7 @@ public:
 
 private:
     struct Source;
-    struct Piece { std::shared_ptr<const core::Clip> clip; std::shared_ptr<const core::Media> media; std::int64_t start, end; VoiceLook voice{}; bool runsIn = false, runsOut = false; };     // runs — запись на этом краю продолжается в соседнем клипе
+    struct Piece { std::shared_ptr<const core::Clip> clip; std::shared_ptr<const core::Media> media; std::int64_t start, end; VoiceLook voice{}; core::SoundChain better{}; bool runsIn = false, runsOut = false; };     // runs — запись на этом краю продолжается в соседнем клипе
     struct Home { core::Id key; Stay stay; };                          // key — первый клип отрезка
     struct Lane { std::shared_ptr<const core::Track> track; std::vector<Piece> pieces; std::vector<Home> homes; };    // по времени; homes пусто — мест нет
     // Звук дорожки до мест: соседним местам на стыке нужен один и тот же голос
