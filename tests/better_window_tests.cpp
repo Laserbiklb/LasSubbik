@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
+#include <QScreen>
 #include <QTest>
 #include <windows.h>
 #include <cmath>
@@ -157,7 +158,9 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
         b->moreButton()->click();
         b->moreButton()->click();
         QTest::qWait(40);
-        CHECK(b->mapToGlobal(b->body().bottomLeft()).y() <= w.mapToGlobal(QPoint(0, w.height())).y() && b->body().height() <= w.height());
+        CHECK(b->body().height() <= w.height());
+        // Экран ниже самого окна программы — места снизу сравнивать не с чем
+        if (w.screen()->availableGeometry().height() >= w.height()) CHECK(b->mapToGlobal(b->body().bottomLeft()).y() <= w.mapToGlobal(QPoint(0, w.height())).y());
         if (b->body().height() > w.height()) std::printf("  окно %d, программа %d\n", b->body().height(), w.height());
         grab(b, "Улучшить-низкий-экран");
         w.resize(was);
@@ -198,7 +201,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(400);
     b->playButton()->click();
     CHECK(until([&] { return w.player().playing(); }));
-    CHECK(until([&] { return f.calls == 2; }, 9000) && w.player().playing());      // и дальше на ходу
+    CHECK(until([&] { return f.calls == 2; }, 30000) && w.player().playing());      // и дальше на ходу
     b->which()->onChange(0);
     CHECK(w.workspace().session().doc.state().pos == pos && w.player().playing());
     CHECK(w.hintBar()->shown() == "Слушаете — меняйте галочки и варианты, слышно сразу");

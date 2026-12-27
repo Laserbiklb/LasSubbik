@@ -123,7 +123,8 @@ static void logic(const QString &dir) {
         CHECK(rest(*o) && o->said.last() == "ready" && o->net->take() == QStringList("update.json"));
         serve(*o->net, "2.0.2", list("2.0.2"));
         o->u->check(false);
-        const bool second = until([&] { return core::UpdateState::load(fp(o->data)).ready == "2.0.2"; }, 30000) && rest(*o);
+        // Ждём состояния, а не файла: частое чтение мешало бы программе его записать
+        const bool second = rest(*o) && core::UpdateState::load(fp(o->data)).ready == "2.0.2";
         CHECK(second);
         if (!second) std::printf("[НЕТ]   скачано «%s», состояние %d, было: %s; просили: %s\n", core::UpdateState::load(fp(o->data)).ready.c_str(), int(o->u->state()), qPrintable(o->said.join("; ")), qPrintable(o->net->take().join("; ")));
         // «Перезапустить»

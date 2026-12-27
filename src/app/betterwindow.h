@@ -108,7 +108,8 @@ private:
     QList<int> m_rules;
     QRect m_modelBox, m_track;
     int m_scroll = 0;                                          // список голосов, точки
-    bool m_tight = false, m_noneThere = false, m_needThere = false, m_good = false, m_playing = false, m_other = false;
+    int m_tight = 0;                                           // 1 — строки плотнее, 2 — ещё и без «Каким сделать»
+    bool m_noneThere = false, m_needThere = false, m_good = false, m_playing = false, m_other = false;
     QRect m_icon;
     int m_right = 0;                                           // где начинается правая часть
     Label *m_what, *m_title, *m_none, *m_doTitle, *m_advice, *m_note, *m_lead, *m_percent, *m_noStrength, *m_worse, *m_modelText, *m_modelSize, *m_ownText, *m_cleanerName, *m_hear, *m_strengthName;

@@ -360,10 +360,10 @@ void BetterWindow::fill() {
     for (QWidget *w : {static_cast<QWidget *>(m_modelSize), static_cast<QWidget *>(m_load)}) w->setVisible(need);
     m_modelSize->setText(tx("better.size").arg(m_missing[std::size_t(u.cleaner)]));
     m_needThere = need;
-    showNotes();
     m_modelText->setText(tx(u.cleaner == core::Cleaner::Light ? "better.model" : "better.model.noise"));
     m_worse->setText(tx(u.cleaner == core::Cleaner::Light ? "better.worse" : "better.worse.noise"));
     m_drop->setVisible(m_was && !listening);
+    showNotes();
     m_apply->setEnabled(!waiting && std::any_of(m_voices.begin(), m_voices.end(), [](const Voice &v) { return v.state == Voice::Ready; }));
     QWidget::update();
 }
@@ -394,10 +394,16 @@ void BetterWindow::showNotes() {
     m_none->setVisible(m_noneThere && !m_tight);
     m_worse->setVisible(m_needThere && !m_tight);
     m_modelText->setVisible(m_needThere && !m_tight);
+    // Совсем низкий экран: пока открыто «Подробнее», «Каким сделать» ждёт
+    const bool style = m_play->isVisibleTo(this) && !(m_tight == 2 && m_open), clean = shown().style == core::Style::Clean;
+    for (StyleTile *t : m_styles) t->setVisible(style);
+    for (QWidget *w : {static_cast<QWidget *>(m_dots), static_cast<QWidget *>(m_doTitle), static_cast<QWidget *>(m_advice)}) w->setVisible(style);
+    for (QWidget *w : {static_cast<QWidget *>(m_strength), static_cast<QWidget *>(m_strengthField), static_cast<QWidget *>(m_strengthName)}) w->setVisible(style && !clean);
+    m_noStrength->setVisible(style && clean);
 }
 // Не помещается в окно программы — строки плотнее и без пояснений
 void BetterWindow::arrange() {
-    for (const bool tight : {false, true}) {
+    for (const int tight : {0, 1, 2}) {
         m_tight = tight;
         showNotes();
         layOut();
@@ -473,7 +479,7 @@ void BetterWindow::layOut() {
     const auto rule = [&] { m_rules << y + 9; y += 18; };
     const bool done = m_play->isVisibleTo(this);
     const int left = b.left() + kPad, all = b.width() - 2 * kPad;
-    if (done) {
+    if (m_dots->isVisibleTo(this)) {
         rule();
         const int advice = qMin(170, m_advice->sizeHint().width());
         m_doTitle->setGeometry(x, y, w - advice, 26);
@@ -516,7 +522,7 @@ void BetterWindow::paintEvent(QPaintEvent *e) {
     for (int i = 0; i < m_rules.size(); ++i) { const bool last = i + 1 == m_rules.size() && m_rules.size() > 1; p.fillRect(QRect(last ? b.left() + kPad : m_right, m_rules[i], last ? b.width() - 2 * kPad : kInner, 1), QColor(0x44, 0x44, 0x44)); }
     if (!m_modelBox.isEmpty()) round(p, m_modelBox, 6, QColor(0x33, 0x33, 0x33));
     if (!m_track.isEmpty()) { round(p, m_track, 2, QColor(0x48, 0x48, 0x48)); QRectF done = m_track; done.setWidth(done.width() * m_voices[std::size_t(m_now)].part); if (done.width() > 3) round(p, done, 2, QColor(kAccent)); }
-    if (m_other) innerLine(p, QRectF(m_dots->geometry()).adjusted(-1.5, -1.5, 1.5, 1.5), 7, 1.5, QColor(kAccent));
+    if (m_other && m_dots->isVisibleTo(this)) innerLine(p, QRectF(m_dots->geometry()).adjusted(-1.5, -1.5, 1.5, 1.5), 7, 1.5, QColor(kAccent));
     if (!m_icon.isEmpty()) iconCentered(p, QStringLiteral("spk"), m_icon, 16, QColor(0x3e, 0xcf, 0x8e));
     if (!many()) return;
     const auto row = [&](int i, const QString &name, const QString &under, const QString &right, bool menu) {
