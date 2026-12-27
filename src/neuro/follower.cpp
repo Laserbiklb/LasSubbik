@@ -103,9 +103,28 @@ std::vector<core::Spot> findForm(const core::Dots &picture, const std::vector<Fo
     return y.empty() ? std::vector<core::Spot>{} : core::formLine(y.data(), kFormMask, kFormMask, double(picture.w) / picture.h);
 }
 
-std::optional<Thing> findThing(const core::Dots &p, const std::vector<FormPoint> &points, const std::function<FormNet()> &make, std::stop_token stop) {
+// Сколько края рамки занято найденным, 0…1. Предмет в рамке касается её местами, а фон лежит вдоль неё
+static double along(const std::vector<float> &mask, const core::Spot &a, const core::Spot &b) {
+    constexpr int n = kFormMask, steps = 64;
+    if (mask.size() != std::size_t(n) * n) return 0;
+    int in = 0;
+    const auto look = [&](double x, double y) { in += mask[std::size_t(std::clamp(int(y * n), 0, n - 1)) * n + std::size_t(std::clamp(int(x * n), 0, n - 1))] > 0; };
+    const double dx = (b.x - a.x) * .02, dy = (b.y - a.y) * .02;
+    for (int i = 0; i < steps; ++i) { const double k = (i + .5) / steps, x = a.x + (b.x - a.x) * k, y = a.y + (b.y - a.y) * k; look(x, a.y + dy); look(x, b.y - dy); look(a.x + dx, y); look(b.x - dx, y); }
+    return in / (steps * 4.);
+}
+
+std::optional<Thing> findThing(const core::Dots &p, const std::vector<FormPoint> &told, const std::function<FormNet()> &make, std::stop_token stop) {
     if (p.w <= 0 || p.h <= 0) return {};
-    Thing whole{make()(formPixels(p), points, stop), {0, 0, p.w, p.h}};
+    std::vector<FormPoint> points = told;
+    const auto pixels = formPixels(p);
+    Thing whole{make()(pixels, points, stop), {0, 0, p.w, p.h}};
+    // Рамка просторная — и нейросеть взяла фон. Тогда подсказка: предмет посередине. Сразу её давать нельзя: у кольца там пусто
+    if (points.size() == 2 && points[0].kind == 2 && points[1].kind == 3 && (whole.mask.empty() || along(whole.mask, points[0].at, points[1].at) > .1)) {
+        points.push_back({{(points[0].at.x + points[1].at.x) / 2, (points[0].at.y + points[1].at.y) / 2}, 1});
+        std::vector<float> better = make()(pixels, points, stop);
+        if (!better.empty()) whole.mask = std::move(better); else points = told;
+    }
     constexpr int n = kFormMask;
     int x0 = n, y0 = n, x1 = -1, y1 = -1;
     if (whole.mask.size() == std::size_t(n) * n) for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) if (whole.mask[std::size_t(y) * n + std::size_t(x)] > 0) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }

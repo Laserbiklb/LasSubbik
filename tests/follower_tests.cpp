@@ -174,6 +174,18 @@ static void things() {
     wild = true;
     t = findThing(p, {{{.5, .5}, 1}}, make, {});
     CHECK(t && t->where == (core::Cell{0, 0, 400, 300}));
+    // Рамкой: взят фон вдоль рамки — спрошено ещё раз, с серединой; предмет её не касается — второй раз не спрашивают
+    for (const bool loose : {true, false}) {
+        std::vector<std::size_t> counts;
+        const auto t2 = findThing(p, {{{.2, .2}, 2}, {{.8, .8}, 3}}, [&]() -> FormNet { return [&](const std::vector<float> &, const std::vector<FormPoint> &q, std::stop_token) {
+            const bool back = loose && counts.empty();
+            counts.push_back(q.size());
+            std::vector<float> v(std::size_t(kFormMask) * kFormMask, -5.f);
+            for (int j = 0; j < kFormMask; ++j) for (int i = 0; i < kFormMask; ++i) if ((std::abs(i - 128) < 40 && std::abs(j - 128) < 40) != back) v[std::size_t(j) * kFormMask + std::size_t(i)] = 5;
+            return v;
+        }; }, {});
+        CHECK(t2 && counts[0] == 2 && (loose ? counts[1] == 3 : counts[1] == 2) && counts.size() == (loose ? 3u : 2u));
+    }
     CHECK(!findThing(p, {{{.5, .5}, 1}}, []() -> FormNet { return [](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return std::vector<float>{}; }; }, {}));
 }
 
