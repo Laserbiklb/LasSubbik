@@ -290,6 +290,7 @@ MainWindow::~MainWindow() {
     m_loading = true;
     m_originalStop.request_stop();
     m_tasks->finish();                        // рендер читает файлы через просмотр
+    if (m_paints) m_paints->stop();
     while (*m_originalBusy) QThread::msleep(2);     // и эта проверка тоже
     m_frames.reset();
     m_smalls.reset();
@@ -1087,6 +1088,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeCompounds();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         if (m_workspace->session().dataHeld()) return;             // рендер ещё читает снимок
+        sweepPaints();
         report::background(this, [store = m_player->edits(), state = m_workspace->session().doc.state(), folder = m_workspace->session().dataFolder(), now = core::nowMs()] {
             store->sweep(core::editsIn(state));
             core::sweepRecordings(folder, core::recordingsIn(state), now);
@@ -1257,6 +1259,7 @@ void MainWindow::placeStore() {
     m_player->speech()->setFolder(mine, make);
     m_player->strips()->setFolder(mine, make);
     m_lights->setPlace(mine, make);
+    placePaints();
     m_fills->bank().setFolder(mine.empty() ? mine : mine / "fill", [make, mine] { make(); std::error_code ec; core::fs::create_directories(mine / "fill", ec); }, storeLimit());
 }
 
@@ -1309,6 +1312,7 @@ void MainWindow::placeData() {
     m_dataOf = now;
     const core::fs::path folder = now.first ? s.dataFolder() : core::fs::path();
     core::setDataFolder(folder);
+    placePaints();
     m_player->setEdits(folder.empty() ? folder : folder / "audio" / "edits", [folder, now] { if (!now.second.empty()) core::markDataFolder(folder, now.first); });
 }
 
@@ -1341,6 +1345,8 @@ void MainWindow::projectChanged() {
     if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
     m_player->setProject(w.project(), shown);
     if (m_lights) m_lights->setProject(w.hasProject() ? w.whole() : core::Project());
+    if (m_paints) m_paints->setCursor(w.at(), m_player->place());
+    if (m_paints) m_paints->setProject(w.hasProject() ? w.film() : core::Project());
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();

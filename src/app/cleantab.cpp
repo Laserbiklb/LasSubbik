@@ -288,8 +288,11 @@ void CleanTab::settings(QBoxLayout *v) {
     if (way == int(Way::Erase)) {
         h = line(v, tx("clean.quality"));
         auto *q = new ComboBox(tx("clean.quality"), {tx("quality.fast"), tx("quality.good"), tx("quality.best")});
-        q->setNotReady();
-        m_fill.push_back([this, q] { q->setCurrentQuiet(look().quality); });
+        const bool good = canGood && canGood();
+        if (!good) q->setNotReady();
+        q->can = [good](int i) { return i == 0 || (i == 1 && good); };       // «Максимум» — вместе со своей нейросетью
+        q->onChange = [this](int i) { change("step.mask.quality", [i](core::MaskLook &l) { l.quality = i; }); };
+        m_fill.push_back([this, q] { q->setCurrentQuiet(same<int>(m_project, [](const core::MaskLook &l) { return l.quality; }).value_or(-1)); });
         h->addWidget(q, 1);
     }
     if (way == int(Way::Blur))

@@ -674,6 +674,29 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         color(j.picked ? 0x4d94ff : 0x1b1b1b);
         d->DrawRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
     }
+    // «Стереть», «Хорошо»: внизу маски — что уже посчитано
+    if (s.rows && s.paints && !s.paints->empty()) for (std::size_t i = 0; i < s.rows->rows.size() && i < s.lanes.size(); ++i) {
+        const core::TrackRow &row = *s.rows->rows[i];
+        const double top = laneTop(int(i)), bottom = top + (s.lanes[i].h - 1) * k, high = std::max(2., std::round(3 * k));
+        if (s.lanes[i].h < 14 || bottom <= ruler || top > height) continue;
+        for (std::size_t n = row.from(std::int64_t(std::max(0., v.start) * double(core::kFlicks))); n < row.bars.size() && flick(row.bars[n].start) < width; ++n) {
+            if (row.bars[n].kind != core::Kind::Mask) continue;
+            const auto own = s.paints->find(row.bars[n].id);
+            if (own == s.paints->end()) continue;
+            const double left = flick(row.bars[n].start), right = flick(row.bars[n].end);
+            d->PushAxisAlignedClip(D2D1::RectF(float(std::max(left, 0.)), float(std::max(bottom - high, double(ruler))), float(std::min(right, double(width))), float(bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
+            for (const TimelineScene::Stripe &x : own->second) {
+                const double a = std::max(dot(x.from), left), b = std::min(dot(x.to), right);
+                if (b <= 0 || a >= width || b <= a) continue;
+                // Углы у клипа круглые: полоска — его нижний край
+                color(x.ready ? 0xa99ad8 : 0x5a5a62);
+                d->PushAxisAlignedClip(D2D1::RectF(float(a), float(bottom - high), float(b), float(bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
+                d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(left), float(top + k), float(right), float(bottom)), float(4 * k), float(4 * k)), t.brush);
+                d->PopAxisAlignedClip();
+            }
+            d->PopAxisAlignedClip();
+        }
+    }
     // Ромбики ключей; стоят на каждом кадре — сливаются в полосу
     if (s.rows) for (std::size_t i = 0; i < s.rows->rows.size() && i < s.lanes.size(); ++i) {
         const core::TrackRow &row = *s.rows->rows[i];

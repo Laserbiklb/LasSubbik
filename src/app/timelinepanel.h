@@ -143,6 +143,8 @@ public:
     void setRange(bool start);                 // I и O
     void clearRange();
     // Идёт запись: на какую дорожку (пусто — новая, с этим именем), откуда и громкости. peaks пуст — записи нет
+    void setPaints(std::shared_ptr<const engine::TimelineScene::Paints> p) { m_paints = std::move(p); push(); }     // что из «Хорошо» посчитано
+    const std::shared_ptr<const engine::TimelineScene::Paints> &paints() const { return m_paints; }
     void setTake(const core::Id &track, const std::string &name, std::int64_t from, std::shared_ptr<const std::vector<float>> peaks, double step);
     // Отрезок звука для эффекта: Alt и протяжка по клипу; пусто — нет
     struct Segment { core::Id clip; std::int64_t from = 0, to = 0; };
@@ -328,6 +330,7 @@ private:
     std::pair<core::Id, int> m_freshPoint{{}, -1};     // точку поставил первый щелчок двойного: второй её не удаляет
     engine::TimelineScene::Tip m_tip;
     engine::TimelineScene::Take m_take;
+    std::shared_ptr<const engine::TimelineScene::Paints> m_paints;
     Segment m_segment;
     core::Id m_marker;
     bool m_dropping = false;                   // над дорожками держат файлы

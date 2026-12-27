@@ -9,6 +9,7 @@
 #include "join.h"
 #include "lead.h"
 #include "mask.h"
+#include "paintgroups.h"
 #include "picturelook.h"
 #include <algorithm>
 #include <type_traits>
@@ -71,7 +72,7 @@ void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
 
 namespace {
 // under — только видео ниже этой дорожки
-std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, std::optional<double> under) {
+std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, std::optional<double> under, PaintPlans *paint) {
     const std::int64_t time = g.time(frame);
     std::vector<Layer> layers = layersAt(p, time);
     if (under) std::erase_if(layers, [&](const Layer &l) { const auto t = p.get<Track>(l.clip->track); return !t || t->type != int(TrackType::Video) || t->order <= *under; });
@@ -90,7 +91,7 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
             const auto in = contentOf(p, l.media->id);
             if (!in) return {};
             const std::int64_t f = innerFrame(c, *in, g, time);
-            const std::string code = pictureCode(*in, f, g, stamp);
+            const std::string code = pictureCode(*in, f, g, stamp, paint);
             if (code.empty() && !layersAt(*in, g.time(f)).empty()) return {};      // файла нет
             k(std::string("составной"));
             k(code);
@@ -150,7 +151,15 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
         k(int(m.look.way));
         k(m.look.soft);
         if (m.look.way == MaskWay::Color) k(m.look.color);
-        else if (m.look.way == MaskWay::Erase) k(std::string("нейросеть 1"));     // кадр берётся в кэш, только когда заливка готова
+        else if (m.look.way == MaskWay::Erase) {
+            k(std::string("нейросеть 1"));                 // кадр берётся в кэш, только когда заливка готова
+            if (m.look.quality >= 1) {
+                // Кусок «Хорошо» зависит и от соседних кадров
+                k(std::string("хорошо"));
+                const auto plan = paint ? paint->of(p) : nullptr;
+                if (const auto at = plan ? plan->at(m.mask->id, frame) : std::nullopt) for (const auto &x : at->parts) { k(plan->code(at->group, x.part)); k(x.share); }
+            }
+        }
         else k(m.look.strength);
         const MaskBox b = maskBox(*m.mask, m.look, time, 1, 1);
         for (const Spot &s : b.at) { k(s.x); k(s.y); }
@@ -169,8 +178,8 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
 }
 }  // namespace
 
-std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp) { return codeOf(p, frame, g, stamp, {}); }
-std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order) { return codeOf(p, frame, g, stamp, order); }
+std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, PaintPlans *paint) { return codeOf(p, frame, g, stamp, {}, paint); }
+std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order, PaintPlans *paint) { return codeOf(p, frame, g, stamp, order, paint); }
 
 std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock &c, std::int64_t from, std::int64_t count, const Stamp &stamp, const Stamp &face) {
     std::int64_t first = 0;
@@ -196,9 +205,10 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
         k(mark.corners);
         k(mark.seconds);
     }
+    PaintPlans paint(grid, stamp);
     for (std::int64_t n = first + from; n < first + from + count; ++n) {
         const std::int64_t time = grid.time(n);
-        std::string code = pictureCode(p, n, grid, stamp);
+        std::string code = pictureCode(p, n, grid, stamp, &paint);
         if (code.empty()) {
             if (!layersAt(p, time).empty() || !drawingsAt(p, time).empty() || !masksAt(p, time).empty()) return {};
             code = "пусто";

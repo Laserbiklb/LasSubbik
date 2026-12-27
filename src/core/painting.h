@@ -9,11 +9,11 @@
 namespace core {
 
 inline constexpr int kPaintPiece = 80, kPaintLap = 10;     // кадров в куске и общих с соседним
-struct Stretch { int from = 0, to = 0; int size() const { return to - from; } bool operator==(const Stretch &) const = default; };        // to не входит
+struct PaintPart { int from = 0, to = 0; int size() const { return to - from; } bool operator==(const PaintPart &) const = default; };        // to не входит
 // Куски от начала группы; следующий — только если за перекрытием ещё есть кадры
-std::vector<Stretch> paintPieces(int frames, int piece = kPaintPiece, int lap = kPaintLap);
+std::vector<PaintPart> paintPieces(int frames, int piece = kPaintPiece, int lap = kPaintLap);
 // Доля куска k на кадре: на перекрытии один плавно сменяет другой, вместе всегда единица
-double paintShare(const std::vector<Stretch> &pieces, std::size_t k, int frame);
+double paintShare(const std::vector<PaintPart> &pieces, std::size_t k, int frame);
 
 using Hole = std::vector<std::uint8_t>;                    // 0 или 1 на точку
 Hole widened(const Hole &h, int w, int hh, int by = 4);    // шире на by шагов по сторонам
@@ -34,8 +34,13 @@ Seats seatsOf(int w, int h, const std::vector<Hole> &holes);
 // Какую точку стороны видит каждая из семи точек каждого места: (мест × 7) × side, 0 или 1; за краем — нули
 std::vector<float> seatCuts(int side);
 
+// Заходы по кадрам, где ответ зависит от side соседей с каждой стороны: from…from + size подать, взять own.from…own.to.
+// Все одной длины: на каждую новую видеокарта занимает память заново, старую не отдавая. Длина — сколько влезает при этих точках в кадре
+struct Sweep { int from = 0, size = 0; PaintPart own; };
+std::vector<Sweep> sweeps(int frames, std::int64_t dots, int side = 8);
+
 // Какие кадры видит нейросеть за раз: соседние и опорные, каждый десятый. Вместе чётно, если выходит: тогда слои одного размера
-struct Glance { std::vector<int> own, far; };
+struct Glance { std::vector<int> own, rare; };
 std::vector<Glance> glances(int frames);
 
 }  // namespace core

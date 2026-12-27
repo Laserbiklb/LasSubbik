@@ -39,7 +39,13 @@ private:
 };
 
 // Сколько квадратов придётся посчитать за отрезок, вместе с составными клипами; 0 — стирать нечего
-double eraseWork(const Project &p, std::int64_t from, std::int64_t to);
+Pixels resized(const Pixels &p, int w, int h);             // уменьшается по средним, увеличивается плавно
+std::string shapeCode(const Erasing &e);                   // форма, край и место маски
+// Дописать в дыру r размером с area места, которые маска закрывает
+void addHole(const Erasing &e, const FillArea &area, int w, int h, std::vector<std::uint8_t> &r);
+
+enum class EraseWay { Any, Fast, Good };                  // «Хорошо» на куске короче трёх кадров считается как «Быстро»
+double eraseWork(const Project &p, std::int64_t from, std::int64_t to, EraseWay way = EraseWay::Any);
 
 // Видео под маской, которую держит дорожка order: без надписей, картинок, рисунков, масок и всего, что выше
 Project videoUnder(const Project &p, double order);

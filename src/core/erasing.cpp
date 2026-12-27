@@ -97,6 +97,30 @@ void shapeOf(Pack &k, const Erasing &e, const Spot &from) {
 }
 }  // namespace
 
+Pixels resized(const Pixels &p, int w, int h) {
+    if (p.w == w && p.h == h) return p;
+    Pixels r;
+    r.w = w;
+    r.h = h;
+    r.data.assign(std::size_t(w) * std::size_t(h), 3u << 30);
+    std::vector<float> plane(p.data.size());
+    for (int c = 0; c < 3; ++c) {
+        for (std::size_t i = 0; i < plane.size(); ++i) plane[i] = part(p.data[i], c);
+        const std::vector<float> s = resized(plane.data(), p.w, p.h, w, h);
+        for (std::size_t i = 0; i < s.size(); ++i) r.data[i] |= std::uint32_t(std::clamp(s[i], 0.f, 1.f) * 1023.f + .5f) << c * 10;
+    }
+    return r;
+}
+std::string shapeCode(const Erasing &e) { Pack k; shapeOf(k, e, {}); return k.s; }
+void addHole(const Erasing &e, const FillArea &area, int w, int h, std::vector<std::uint8_t> &r) {
+    FillArea a = fillArea(e, w, h);
+    if (!a || !meet(a, area)) return;
+    a = {std::max(a.x0, area.x0), std::max(a.y0, area.y0), std::min(a.x1, area.x1), std::min(a.y1, area.y1)};
+    const std::vector<float> c = coverIn(e, a, w, h);
+    for (int y = a.y0; y < a.y1; ++y) for (int x = a.x0; x < a.x1; ++x)
+        if (c[std::size_t(y - a.y0) * std::size_t(a.w()) + std::size_t(x - a.x0)] > kSeen) r[std::size_t(y - area.y0) * std::size_t(area.w()) + std::size_t(x - area.x0)] = 1;
+}
+
 int fillLess(int w, int h) { return h >= 1600 && w % 2 == 0 && h % 2 == 0 ? 2 : 1; }
 
 FillArea fillArea(const Erasing &e, int w, int h) {
@@ -248,7 +272,7 @@ Project videoUnder(const Project &p, double order) {
     return r;
 }
 
-double eraseWork(const Project &p, std::int64_t from, std::int64_t to) {
+double eraseWork(const Project &p, std::int64_t from, std::int64_t to, EraseWay way) {
     const auto s = p.settings();
     const Grid g(p);
     const int k = fillLess(s->width, s->height), w = s->width / k, h = s->height / k;
@@ -258,6 +282,7 @@ double eraseWork(const Project &p, std::int64_t from, std::int64_t to) {
         const std::int64_t a = std::max(from, m.start), b = std::min(to, m.end);
         const MaskLook l = lookOf(m);
         if (b <= a || l.way != MaskWay::Erase || !l.on || !seen(m.track)) return;
+        if (way != EraseWay::Any && (way == EraseWay::Good) != (l.quality >= 1 && g.frame(m.end - 1) - g.frame(m.start) >= 2)) return;
         const FillArea at = fillArea({m.id, l, maskBox(m, l, a, w, h)}, w, h);
         r += double(std::max<std::int64_t>(1, g.frame(b - 1) - g.frame(a) + 1)) * double(at ? tilesOf(at, w, h).all.size() : 1);
     });
@@ -268,7 +293,7 @@ double eraseWork(const Project &p, std::int64_t from, std::int64_t to) {
         if (!in) return;
         const Grid inner(*in);
         const std::int64_t x = innerFrame(c, *in, g, a), y = innerFrame(c, *in, g, b - 1);
-        r += eraseWork(*in, inner.time(std::min(x, y)), inner.time(std::max(x, y) + 1));
+        r += eraseWork(*in, inner.time(std::min(x, y)), inner.time(std::max(x, y) + 1), way);
     });
     return r;
 }

@@ -30,6 +30,7 @@
 #include "personwindow.h"
 #include "beforewindow.h"
 #include "fills.h"
+#include "paints.h"
 #include "offwindow.h"
 #include "renderwindow.h"
 #include "taskbar.h"
@@ -231,6 +232,8 @@ public:
     void nameVoices();                        // «Определить в готовых субтитрах»
     bool canName() const;                     // есть незапертые реплики и звук
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
+    std::function<player::Paints::Net()> paintNet;             // то же для «Хорошо»
+    player::Paints &paints() { return *m_paints; }
     std::function<player::Fills::Net()> fillNet;               // чем стирать; автотест подставляет своё
     std::function<neuro::FormNet()> formNet;  // чем искать форму предмета; автотест подставляет своё
     std::function<neuro::DotNet()> dotNet;    // чем вести точки; автотест подставляет своё
@@ -368,6 +371,19 @@ private:
     std::shared_ptr<EraseSpeed> m_eraseSpeed;
     std::shared_ptr<player::Fills> m_fills;
     std::shared_ptr<neuro::Bench> m_eraseBench;
+    // «Хорошо»: куски считаются в фоне
+    std::shared_ptr<player::Paints> m_paints;
+    std::shared_ptr<neuro::Bench> m_paintBench;
+    int m_paintTask = 0;                      // строка в полоске задач
+    std::atomic<bool> m_paintAsked{false}, m_paintNews{false};
+    void makePainter();
+    void lookPainter();
+    void placePaints();                       // где лежат готовые куски
+    void showPaint();
+    void holdPaint();                         // видеокарта нужна другим
+    void sweepPaints();
+    bool canPaint() const;                    // нейросеть есть или её можно скачать, и она не отказала
+    bool goodByDefault() const;
     std::atomic<bool> m_eraseAsked{false};    // скачать уже предлагали
     bool m_erasing = false;                   // считается кадр под курсором
     void makeErase();

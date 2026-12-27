@@ -4,14 +4,14 @@
 
 namespace core {
 
-std::vector<Stretch> paintPieces(int frames, int piece, int lap) {
-    std::vector<Stretch> r;
+std::vector<PaintPart> paintPieces(int frames, int piece, int lap) {
+    std::vector<PaintPart> r;
     for (int a = 0; frames > 0 && (a == 0 || a + lap < frames); a += piece - lap) r.push_back({a, std::min(frames, a + piece)});
     return r;
 }
-double paintShare(const std::vector<Stretch> &p, std::size_t k, int f) {
+double paintShare(const std::vector<PaintPart> &p, std::size_t k, int f) {
     if (k >= p.size() || f < p[k].from || f >= p[k].to) return 0;
-    const auto ramp = [&](const Stretch &a, const Stretch &b) { const int n = a.to - b.from; return f < b.from ? 0. : f >= a.to ? 1. : (f - b.from + 1.) / (n + 1); };      // насколько пришёл b
+    const auto ramp = [&](const PaintPart &a, const PaintPart &b) { const int n = a.to - b.from; return f < b.from ? 0. : f >= a.to ? 1. : (f - b.from + 1.) / (n + 1); };      // насколько пришёл b
     return (k ? ramp(p[k - 1], p[k]) : 1) * (k + 1 < p.size() ? 1 - ramp(p[k], p[k + 1]) : 1);
 }
 
@@ -116,17 +116,28 @@ std::vector<float> seatCuts(int side) {
     return m;
 }
 
+std::vector<Sweep> sweeps(int frames, std::int64_t dots, int side) {
+    constexpr std::int64_t kRoom = 7'000'000;              // точек за раз: около 1,5 ГБ видеопамяти, замерено на RTX 3050 Ti
+    const int size = std::min(frames, int(std::clamp<std::int64_t>(kRoom / std::max<std::int64_t>(dots, 1), side * 2 + 1, side * 4)));
+    std::vector<Sweep> r;
+    for (int a = 0; a < frames;) {
+        const int from = std::clamp(a - side, 0, frames - size), to = from + size == frames ? frames : from + size - side;
+        r.push_back({from, size, {a, to}});
+        a = to;
+    }
+    return r;
+}
 std::vector<Glance> glances(int frames) {
     std::vector<Glance> r;
     for (int f = 0; f < frames; f += 5) {
         Glance g;
         for (int i = std::max(0, f - 5); i <= std::min(frames - 1, f + 5); ++i) g.own.push_back(i);
-        for (int i = 0; i < frames; i += 10) if (i < g.own.front() || i > g.own.back()) g.far.push_back(i);
-        if ((g.own.size() + g.far.size()) % 2) {
+        for (int i = 0; i < frames; i += 10) if (i < g.own.front() || i > g.own.back()) g.rare.push_back(i);
+        if ((g.own.size() + g.rare.size()) % 2) {
             int more = 5;                                  // лишний — между десятыми
             while (more < frames && more >= g.own.front() && more <= g.own.back()) more += 10;
-            if (more < frames) g.far.insert(std::lower_bound(g.far.begin(), g.far.end(), more), more);
-            else if (!g.far.empty()) g.far.pop_back();
+            if (more < frames) g.rare.insert(std::lower_bound(g.rare.begin(), g.rare.end(), more), more);
+            else if (!g.rare.empty()) g.rare.pop_back();
         }
         r.push_back(std::move(g));
     }

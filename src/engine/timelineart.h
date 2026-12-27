@@ -69,6 +69,8 @@ struct TimelineScene {
         std::vector<Dot> dots;
     } curve;
     std::string lostText;          // «: нет файла»
+    using Paints = std::map<core::Id, std::vector<Stripe>>;
+    std::shared_ptr<const Paints> paints;                 // «Стереть», «Хорошо»: какие отрезки маски уже посчитаны, секунды
     std::shared_ptr<const std::set<core::Id>> led;     // едут за маской: перед именем — прицел
     core::WayNames ways;           // слова на масках
     std::shared_ptr<Strips> strips;    // миниатюры и волна; пусто — клипы без них

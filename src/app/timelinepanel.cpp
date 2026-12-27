@@ -536,6 +536,7 @@ void TimelinePanel::push() {
     s.lostText = tx("clip.lost").toStdString();
     s.led = m_led;
     s.ways = wayNames();
+    s.paints = m_paints;
     s.clock = m_running ? m_player->clock() : std::function<double()>();
     if (m_player) { s.rate = m_player->speed(); s.line = m_player->returns(); s.open = m_player->recording(); s.strips = m_player->strips(); }
     m_view->setScene(s);

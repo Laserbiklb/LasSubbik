@@ -72,6 +72,7 @@ public:
 
     std::function<void(const core::Id &, bool more)> onPick;
     std::function<void(core::MaskForm)> onDraw;                // нажали фигуру; повторно — «Отмена»
+    std::function<bool()> canGood;                             // «Стереть», «Хорошо»: есть чем или можно скачать
     std::function<void()> onObject;                            // «По объекту»
     std::function<void(bool back)> onFollow;
     std::function<void()> onStopFollow, onTry;                 // «Остановить», «Проверить на кадре»

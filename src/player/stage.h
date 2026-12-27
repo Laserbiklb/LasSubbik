@@ -11,6 +11,7 @@
 #include "compound.h"
 #include "feed.h"
 #include "fills.h"
+#include "paints.h"
 #include "join.h"
 #include "luts.h"
 #include "picture.h"
@@ -73,7 +74,7 @@ public:
     void setStrict() { m_strict = true; }
     std::vector<std::string> lacks() const { return m_lacks; }     // каких кусков не хватило последнему кадру; из потока рисования
     std::string trouble() const;                           // рендер: нейросеть не справилась, ждать нечего
-    bool filling() const { return m_seat && m_seat->working(); }
+    bool filling() const;
 
     // Черновое качество — только на ходу и при быстром проходе; остановились — кадр полный
     enum class Quality { Auto, Full, Half, Quarter };
@@ -231,12 +232,19 @@ private:
     // Готовые куски для масок этого кадра. Ложь — кусок ещё читается с диска или считается для ролика
     bool patches(const core::Project &p, const core::Grid &grid, std::int64_t frame, bool running, std::vector<engine::Masks::Patch> &out);
     struct Lack { std::vector<Fills::Order> orders; std::vector<std::string> codes; };      // чего не хватает; codes — все куски кадра по порядку масок
-    Lack fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks) const;
+    Lack fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks, const std::vector<char> &skip = {}) const;     // skip — этим «Быстро» не нужно
     std::vector<core::MaskNow> masksOn(const core::Project &p, const core::Grid &grid, std::int64_t frame) const;      // форма — того кадра, на котором стоит видео
     core::MaskBox boxOf(const core::Project &p, const core::Grid &grid, std::int64_t time, const core::MaskNow &m, double w, double h) const;
     bool m_strict = false, m_counts = false;               // m_counts — сам просмотр, а не сцена в стороне
     std::vector<std::string> m_lacks;
     std::unique_ptr<Fills::Seat> m_seat;
+    // «Хорошо»: группы и куски этой версии проекта — общие с внутренними сценами
+    std::shared_ptr<core::PaintPlans> m_plans;
+    std::uint64_t m_plansOf = 0;
+    std::unique_ptr<Paints::Seat> m_paintSeat;
+    bool m_paintWait = false;                              // рендер ждёт куска
+    struct Mixed { std::vector<core::PixelsPtr> from; core::PixelsPtr dots; };
+    std::map<core::Id, Mixed> m_mixed;                     // перекрытие двух кусков: на стоящем кадре — одна и та же картинка
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; double order = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;

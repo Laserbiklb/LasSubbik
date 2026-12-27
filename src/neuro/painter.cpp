@@ -117,10 +117,9 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
             const auto at = [&](int i) { return std::size_t(k ? m - 1 - i : i); };             // обратное — задом наперёд
             const auto hole = [&](int i) -> const core::Hole & { return holes[at(i) + std::size_t(k)]; };
             std::vector<Tensor> fine, look;
-            constexpr int kCore = 16, kSide = 8;                                                // кадр зависит от восьми соседей
-            for (int a = 0; a < m; a += kCore) {
-                tell(.3 + .1 * k + .03 * a / m);
-                const int p0 = std::max(0, a - kSide), p1 = std::min(m, a + kCore + kSide);
+            for (const core::Sweep &sweep : core::sweeps(m, std::int64_t(dots))) {
+                tell(.3 + .1 * k + .03 * sweep.own.from / m);
+                const int p0 = sweep.from, p1 = p0 + sweep.size;
                 std::vector<float> f, z;
                 for (int i = p0; i < p1; ++i) {
                     const core::Moves &v = flows[k][at(i)];
@@ -130,7 +129,7 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
                 }
                 const Tensor flow({p1 - p0, 2, H, W}, f), mask({p1 - p0, 1, H, W}, z);
                 const auto got = net.run("fill_look", {{"flow", flow}, {"mask", mask}}, {{"fine"}, {"now"}});
-                for (int i = a; i < std::min(m, a + kCore); ++i) { fine.push_back(slice(got[0].value, i - p0)); look.push_back(slice(got[1].value, i - p0)); }
+                for (int i = sweep.own.from; i < sweep.own.to; ++i) { fine.push_back(slice(got[0].value, i - p0)); look.push_back(slice(got[1].value, i - p0)); }
             }
             const Tensor none = blank(look[0].dims);
             std::vector<KeptPtr> back(static_cast<std::size_t>(m)), fore = back;
@@ -195,7 +194,7 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
         // Заходы с одинаковым числом кадров — подряд: на каждый новый размер видеокарта готовится заново
         std::vector<std::size_t> turn(windows.size());
         std::iota(turn.begin(), turn.end(), std::size_t(0));
-        std::stable_sort(turn.begin(), turn.end(), [&](std::size_t a, std::size_t b) { const auto key = [&](std::size_t i) { return std::pair(windows[i].own.size() + windows[i].far.size(), windows[i].own.size()); }; return key(a) < key(b); });
+        std::stable_sort(turn.begin(), turn.end(), [&](std::size_t a, std::size_t b) { const auto key = [&](std::size_t i) { return std::pair(windows[i].own.size() + windows[i].rare.size(), windows[i].own.size()); }; return key(a) < key(b); });
         const core::Seats s = core::seatsOf(int(fw), int(fh), thin);                              // по дырам всего куска: тоже чтобы размер не менялся
         // Числа восьми слоёв лежат отдельно и подаются в один и тот же слой по очереди
         std::vector<std::vector<Tensor>> layers(8);
@@ -246,7 +245,7 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
             for (const Tensor &t : joined) seats.push_back(net.take("paint_take", {{"now", t}}, "out"));
             std::vector<const Tensor *> row;
             for (const Tensor &x : seats) row.push_back(&x);
-            for (const int i : q.far) {
+            for (const int i : q.rare) {
                 auto &x = known[i];
                 if (x.data.empty()) x = net.take("paint_take", {{"now", look[std::size_t(i)]}}, "out");
                 row.push_back(&x);

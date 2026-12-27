@@ -815,6 +815,7 @@
 <message id="mask.key.away.text"><source></source><translation>Поставьте курсор времени на выбранную маску.</translation></message>
 <message id="step.mask.new"><source></source><translation>Новая маска</translation></message>
 <message id="step.mask.way"><source></source><translation>Чем закрыть</translation></message>
+<message id="step.mask.quality"><source></source><translation>Качество «Стереть»</translation></message>
 <message id="step.mask.strength"><source></source><translation>Сила размытия</translation></message>
 <message id="step.mask.color"><source></source><translation>Цвет маски</translation></message>
 <message id="step.mask.soft"><source></source><translation>Мягкий край</translation></message>
@@ -2589,6 +2590,11 @@
 <message id="erase.need"><source></source><translation>Дорисовать место под маской?</translation></message>
 <message id="erase.need.note"><source></source><translation>Способу «Стереть» нужна нейросеть. Она скачивается один раз и работает без интернета.</translation></message>
 <message id="erase.busy"><source></source><translation>Стереть: считаю этот кадр…</translation></message>
+<message id="paint.left"><source></source><translation>осталось участков: %1</translation></message>
+<message id="paint.note"><source></source><translation>Место под масками дорисовывается в фоне. Работать можно дальше.</translation></message>
+<message id="paint.broken"><source></source><translation>«Хорошо» на этой видеокарте не работает — считаю «Быстро»</translation></message>
+<message id="paint.nocard"><source></source><translation>На этом компьютере «Хорошо» не считается — считаю «Быстро»</translation></message>
+<message id="paint.broken.text"><source></source><translation>Уже посчитанное остаётся. В следующий запуск «Хорошо» попробует ещё раз.</translation></message>
 <message id="erase.failed"><source></source><translation>Не получилось стереть</translation></message>
 <message id="erase.failed.text"><source></source><translation>Нейросеть не справилась. Пока место закрыто размытием. Попробуйте перезапустить программу.</translation></message>
 <message id="erase.failed.film"><source></source><translation>Нейросеть не смогла дорисовать место под маской «Стереть». Попробуйте ещё раз или выберите у маски «Размытие».</translation></message>

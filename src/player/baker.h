@@ -3,7 +3,7 @@
 // Собирает тот же просмотр, что и на экране, но на своём устройстве, с самой низкой очередью к видеокарте.
 #include "bank.h"
 #include "feed.h"
-#include "picturecode.h"
+#include "paintgroups.h"
 #include <atomic>
 #include <optional>
 #include <set>
@@ -68,6 +68,7 @@ private:
     bool m_newSlow = false;
     std::vector<Part> m_parts;                             // по порядку
     std::vector<Span> m_spans;
+    std::shared_ptr<core::PaintPlans> m_paint;              // только для своего потока
     std::int64_t m_cursor = 0;
     bool m_playing = false;
     double m_touched = 0;

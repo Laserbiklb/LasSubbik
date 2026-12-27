@@ -8,9 +8,26 @@
 #include <QString>
 #include <cstddef>
 #include <vector>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
 
 // Надпись по имени из файла перевода res/i18n/lassubbik_ru.ts
-inline QString tx(const char *id) { return qtTrId(id); }
+// Надпись по имени, из любого потока. Когда её спрашивают сразу несколько потоков, Qt 6.12 порой отдаёт само имя,
+// поэтому найденное хранится у нас, а ненайденное спрашивается ещё раз.
+inline QString tx(const char *id) {
+    static std::mutex lock;
+    static std::map<std::string, QString, std::less<>> found;
+    std::lock_guard l(lock);
+    if (const auto i = found.find(std::string_view(id)); i != found.end()) return i->second;
+    QString s = qtTrId(id);
+    for (int n = 0; !found.empty() && n < 100 && s == QLatin1StringView(id); ++n) { std::this_thread::yield(); s = qtTrId(id); }
+    if (s != QLatin1StringView(id)) found.emplace(id, s);
+    return s;
+}
 
 namespace theme {
 

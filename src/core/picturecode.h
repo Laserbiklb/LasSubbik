@@ -7,16 +7,19 @@
 
 namespace core {
 
+class PaintPlans;                                          // «Стереть», «Хорошо»: paintgroups.h
+
 // Меняется вместе с расчётом картинки: прежние готовые кадры больше не подходят
 inline constexpr int kPictureVersion = 1;
 
 // Размер и дата файла; пусто — файла нет
 using Stamp = std::function<std::string(const std::string &path)>;
 // Пусто — готового кадра быть не может: пустое место или файл пропал
-std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp);
+// paint — куски «Хорошо»: от них зависит и картинка. Нет их — в коде только сам выбор качества
+std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, PaintPlans *paint = nullptr);
 
 // Только видео под маской на дорожке order: без надписей, картинок, рисунков и масок. Пусто — видео там нет или файл пропал
-std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order);
+std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order, PaintPlans *paint = nullptr);
 
 // То же для участка готового ролика: ещё надписи, водяной знак, поля и кадры в секунду. count кадров начиная с кадра ролика from.
 // Настроек кодировщика здесь нет: их сравнивает тот, кто хранит участок. face — какой файл у шрифта с этим именем.

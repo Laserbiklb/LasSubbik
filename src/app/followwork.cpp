@@ -345,6 +345,7 @@ void MainWindow::formFound(const Follow &l) {
         n.points = l.line;
         id = core::addMask(p, n, core::Grid(p).time(l.way.from), {.masks = tx("track.masks").toStdString()});
         if (!id) return;
+        if (goodByDefault()) core::changeMask(p, id, [](core::MaskLook &k) { k.quality = 1; });
     }
     if (!putFollowed(l, id, std::move(p), tx(test ? "step.track.try" : l.mask ? "step.mask.form" : "step.mask.new"))) return;
     m_maskMain = id;

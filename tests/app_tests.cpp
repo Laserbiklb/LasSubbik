@@ -1304,6 +1304,18 @@ int main(int argc, char **argv) {
     CHECK(tr.load(":/i18n/lassubbik_ru.qm"));
     app.installTranslator(&tr);
     theme::apply();
+    CHECK(tx("cancel") != QLatin1StringView("cancel"));
+    {   // Надписи из нескольких потоков сразу; рядом Qt спрашивает своё
+        std::atomic<int> bad = 0;
+        std::atomic<bool> stop = false;
+        std::thread other([&] { while (!stop) (void)QCoreApplication::translate("QWidgetTextControl", "&Copy"); });
+        std::vector<std::thread> all;
+        for (int t = 0; t < 4; ++t) all.emplace_back([&] { for (const char *id : {"task.line", "paint.left", "mask.erase", "light.task", "erase.busy", "cancel"}) for (int i = 0; i < 5000; ++i) if (tx(id) == QLatin1StringView(id)) ++bad; });
+        for (std::thread &t : all) t.join();
+        stop = true;
+        other.join();
+        CHECK(bad == 0);
+    }
     CHECK(QFontInfo(theme::inter(13, 600)).family() == "Inter");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 2 && !std::strcmp(argv[2], "--cue")) {         // только панель реплики

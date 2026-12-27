@@ -10,12 +10,23 @@ static int failed = 0, total = 0;
 #define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
 
 int main() {
+    for (const int n : {1, 11, 17, 18, 31, 79, 200}) for (const std::int64_t dots : {30000ll, 327680ll, 522240ll}) {        // заходы: каждый кадр один раз, соседей хватает, длина одна
+        const auto all = sweeps(n, dots);
+        int next = 0;
+        bool fine = true;
+        for (const Sweep &x : all) {
+            fine = fine && x.own.from == next && x.own.to > next && x.size == all[0].size && x.from >= 0 && x.from + x.size <= n && x.size <= 32
+                && x.from <= std::max(0, x.own.from - 8) && x.from + x.size >= std::min(n, x.own.to + 8);
+            next = x.own.to;
+        }
+        CHECK(fine && next == n && (all[0].size <= 17 || all[0].size * dots <= 7000000));
+    }
     // Куски: следующий — только если за перекрытием ещё есть кадры
     CHECK(paintPieces(0).empty());
-    CHECK(paintPieces(1) == std::vector<Stretch>{{0, 1}});
-    CHECK(paintPieces(80) == std::vector<Stretch>{{0, 80}});
-    CHECK(paintPieces(81) == std::vector<Stretch>{{0, 80}, {70, 81}});
-    CHECK(paintPieces(150) == std::vector<Stretch>{{0, 80}, {70, 150}});
+    CHECK(paintPieces(1) == std::vector<PaintPart>{{0, 1}});
+    CHECK(paintPieces(80) == std::vector<PaintPart>{{0, 80}});
+    CHECK(paintPieces(81) == std::vector<PaintPart>{{0, 80}, {70, 81}});
+    CHECK(paintPieces(150) == std::vector<PaintPart>{{0, 80}, {70, 150}});
     CHECK(paintPieces(151).size() == 3);
     for (const int n : {1, 79, 80, 81, 95, 150, 151, 500}) for (const int piece : {80, 40, 20}) {
         const auto p = paintPieces(n, piece);
@@ -116,8 +127,8 @@ int main() {
         for (const Glance &g : glances(count)) {
             seen.insert(g.own.begin(), g.own.end());
             std::set<int> both(g.own.begin(), g.own.end());
-            for (const int i : g.far) good = good && i >= 0 && i < count && both.insert(i).second;
-            good = good && std::is_sorted(g.far.begin(), g.far.end()) && (count <= 7 || both.size() % 2 == 0 || g.far.empty());
+            for (const int i : g.rare) good = good && i >= 0 && i < count && both.insert(i).second;
+            good = good && std::is_sorted(g.rare.begin(), g.rare.end()) && (count <= 7 || both.size() % 2 == 0 || g.rare.empty());
         }
         CHECK(good);
         CHECK(int(seen.size()) == count);

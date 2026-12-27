@@ -43,6 +43,7 @@ void MainWindow::makeClean() {
         m_timeline->setPicked(m_timeline->unit(id));
     };
     m_clean->onDraw = [this](core::MaskForm f) { setMaskDraw(m_drawn && !m_drawn->object && m_drawn->form == f ? std::nullopt : std::optional(f)); };
+    m_clean->canGood = [this] { return canPaint(); };
     m_clean->onObject = [this] { if (m_drawn && m_drawn->object) setMaskDraw({}); else setMaskDraw(core::MaskForm::Rect, true); };
     m_clean->onFollow = [this](bool back) { startFollow(back, false); };
     m_clean->onTry = [this] { startFollow(false, true); };
@@ -164,6 +165,7 @@ bool MainWindow::finishDraw() {
     if (!enough || m_voice->refuse()) return true;             // точек мало — ничего не создано
     core::Project p = m_workspace->project();
     const core::Id id = core::addMask(p, n, m_player->place(), {.masks = tx("track.masks").toStdString()});
+    if (id && goodByDefault()) core::changeMask(p, id, [](core::MaskLook &l) { l.quality = 1; });
     if (!id || !m_workspace->edit(std::move(p), tx("step.mask.new"))) return true;
     m_maskMain = id;
     m_timeline->setPicked(m_timeline->unit(id));

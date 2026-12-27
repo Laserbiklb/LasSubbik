@@ -160,6 +160,7 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
         n.m_outer.chain = m_outer.chain;
         n.m_outer.chain.push_back(l.clip);
     }
+    n.m_plans = m_plans;
     n.m_use = m_use;
     n.m_running = m_running;
     n.m_film = m_film;
@@ -446,7 +447,7 @@ core::MaskBox Stage::boxOf(const core::Project &p, const core::Grid &grid, std::
     return box;
 }
 
-Stage::Lack Stage::fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks) const {
+Stage::Lack Stage::fillsAt(const core::Project &p, const core::Grid &grid, std::int64_t frame, const std::vector<core::MaskNow> &masks, const std::vector<char> &skip) const {
     Lack r;
     r.codes.resize(masks.size());
     const auto s = p.settings();
@@ -455,7 +456,7 @@ Stage::Lack Stage::fillsAt(const core::Project &p, const core::Grid &grid, std::
     // Маски над одним и тем же видео считаются вместе: чужая надпись рядом — тоже дыра
     std::map<std::string, std::vector<std::size_t>> groups;
     for (std::size_t i = 0; i < masks.size(); ++i)
-        if (masks[i].look.way == core::MaskWay::Erase) groups[core::videoCode(p, frame, grid, [&](const std::string &x) { return fills.stamp(x); }, masks[i].order)].push_back(i);
+        if (masks[i].look.way == core::MaskWay::Erase) groups[core::videoCode(p, frame, grid, [&](const std::string &x) { return fills.stamp(x); }, masks[i].order, m_plans.get())].push_back(i);
     for (const auto &[video, group] : groups) {
         if (video.empty()) continue;
         Fills::Order o{p, m_seen, masks[group[0]].order, grid, frame, w, h, {}, {}};
@@ -463,7 +464,7 @@ Stage::Lack Stage::fillsAt(const core::Project &p, const core::Grid &grid, std::
         for (std::size_t n = 0; n < group.size(); ++n) {
             const std::string code = core::fillCode(video, o.all, n, w, h);
             r.codes[group[n]] = code;
-            if (!code.empty() && !fills.has(code)) o.need.emplace_back(n, code);
+            if (!code.empty() && !(group[n] < skip.size() && skip[group[n]]) && !fills.has(code)) o.need.emplace_back(n, code);
         }
         if (!o.need.empty()) r.orders.push_back(std::move(o));
     }
@@ -479,34 +480,113 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
     const int ahead = !fills || (m_plain && !m_film) ? 0 : m_film ? 2 : running ? 8 : 0;
     std::vector<core::MaskNow> later;
     for (int i = 1; i <= ahead; ++i) for (core::MaskNow &m : masksOn(p, grid, frame + i)) later.push_back(std::move(m));
-    if (!fills || (!erases(m_masks) && !erases(later))) { if (m_seat) { m_seat->want({}); m_seat->order({}, m_device); } return true; }
+    const auto &paints = m_indexes.paints;
+    m_paintWait = false;
+    if ((!fills && !paints) || (!erases(m_masks) && !erases(later))) {
+        if (m_seat) { m_seat->want({}); m_seat->order({}, m_device); }
+        if (m_paintSeat) { m_paintSeat->want({}); m_paintSeat->order({}, m_device); }
+        m_mixed.clear();
+        return true;
+    }
+    std::vector<std::string> want;
+    bool all = true;
+
+    // «Хорошо»: готовый кусок, а пока его нет — «Быстро» этого кадра. Рендер ждёт свой
+    std::vector<char> done(m_masks.size());
+    const auto good = [](const core::MaskNow &m) { return m.look.way == core::MaskWay::Erase && m.look.quality >= 1; };
+    if (paints && m_plans && (std::any_of(m_masks.begin(), m_masks.end(), good) || std::any_of(later.begin(), later.end(), good))) {
+        const auto plan = m_plans->of(p);
+        if (m_counts) paints->setCard(m_device);
+        if (!m_paintSeat) m_paintSeat = std::make_unique<Paints::Seat>(paints, [this] { ready(); });
+        core::PaintShelf &shelf = paints->shelf();
+        const bool can = paints->able(), waits = m_film && can;
+        std::vector<core::PaintShelf::Key> keys;
+        std::vector<Paints::Order> orders;
+        bool asked = false;
+        // Истина — все куски этого места готовы
+        const auto look = [&](const core::Id &mask, std::int64_t f, std::vector<std::pair<core::PaintShelf::Key, double>> &parts, core::PaintPlan::Where &where, bool now) {
+            const auto at = plan->at(mask, f);
+            if (!at || at->parts.empty()) return false;
+            where = *at;
+            const core::PaintGroup &g = plan->groups()[std::size_t(at->group)];
+            bool have = true;
+            for (const auto &x : at->parts) {
+                const std::string code = plan->code(at->group, x.part);
+                if (code.empty()) { parts.clear(); return false; }
+                parts.push_back({{code, int(f - g.start(std::size_t(x.part)))}, x.share});
+                if (shelf.has(code)) { keys.push_back(parts.back().first); continue; }
+                have = false;
+                if (now) m_lacks.push_back(code);
+                if (waits && !paints->failed(code) && std::none_of(orders.begin(), orders.end(), [&](const Paints::Order &o) { return o.code == code; })) orders.push_back({m_plans, plan, at->group, x.part, code});
+            }
+            return have;
+        };
+        for (std::size_t i = 0; i < m_masks.size(); ++i) {
+            if (!good(m_masks[i])) continue;
+            std::vector<std::pair<core::PaintShelf::Key, double>> parts;
+            core::PaintPlan::Where where;
+            const core::Id &id = m_masks[i].mask->id;
+            if (look(id, frame, parts, where, true)) {
+                done[i] = 1;
+                std::vector<core::PixelsPtr> dots;
+                for (const auto &x : parts) if (auto d = shelf.take(x.first)) dots.push_back(std::move(d));
+                if (dots.size() < parts.size()) { all = all && running && !m_film; continue; }      // читается с диска
+                Mixed &m = m_mixed[id];
+                if (m.from != dots) m = {dots, dots.size() == 1 ? dots[0] : std::make_shared<const core::Pixels>(core::mixed(*dots[0], *dots[1], parts[1].second))};
+                const core::PaintGroup &g = plan->groups()[std::size_t(where.group)];
+                out[i] = {m.dots, g.kept.x0, g.kept.y0, plan->width(), plan->height()};
+                continue;
+            }
+            if (parts.empty()) continue;                   // здесь «Хорошо» не считается
+            asked = true;
+            if (shelf.loading()) { done[i] = 1; all = all && running && !m_film; continue; }
+            if (waits && std::any_of(parts.begin(), parts.end(), [&](const auto &x) { return !shelf.has(x.first.first) && !paints->failed(x.first.first); })) { done[i] = 1; all = false; }
+        }
+        for (int i = 1; i <= ahead; ++i) for (const core::MaskNow &m : core::masksAt(p, grid.time(frame + i))) if (good(m)) {
+            std::vector<std::pair<core::PaintShelf::Key, double>> parts;
+            core::PaintPlan::Where where;
+            look(m.mask->id, frame + i, parts, where, false);
+        }
+        if (m_counts && asked && paints->missing() && paints->onAsked) paints->onAsked();
+        m_paintWait = !orders.empty();
+        m_paintSeat->want(std::move(keys));
+        m_paintSeat->order(std::move(orders), m_device);
+    } else if (m_paintSeat) { m_paintSeat->want({}); m_paintSeat->order({}, m_device); m_mixed.clear(); }
+    if (!fills) return all;
+
     if (!m_seat) m_seat = std::make_unique<Fills::Seat>(fills, m_indexes, [this] { ready(); }, bool(m_film));
     const auto s = p.settings();
     const int k = core::fillLess(s->width, s->height), w = s->width / k, h = s->height / k;
-    Lack now = fillsAt(p, grid, frame, m_masks);
-    std::vector<std::string> want;
-    bool all = true;
+    Lack now = fillsAt(p, grid, frame, m_masks, done);
+    bool fast = true;                                      // всё «Быстро» этого кадра готово
     for (std::size_t i = 0; i < m_masks.size(); ++i) {
         const std::string &code = now.codes[i];
-        if (code.empty()) continue;
+        if (code.empty() || done[i]) continue;
         want.push_back(code);
         if (auto dots = fills->take(code)) {
             const core::FillArea a = core::fillArea({m_masks[i].mask->id, m_masks[i].look, boxOf(p, grid, grid.time(frame), m_masks[i], w, h)}, w, h);
             out[i] = {std::move(dots), a.x0, a.y0, w, h};
         } else if (fills->has(code)) all = all && running && !m_film;      // читается с диска: на паузе стоит прежний кадр
-        else m_lacks.push_back(code);
+        else { m_lacks.push_back(code); fast = false; }
     }
     const bool able = fills->able();
-    if (m_counts && !able && !m_lacks.empty() && fills->onAsked) fills->onAsked();
+    if (m_counts && !able && !fast && fills->onAsked) fills->onAsked();
     for (int i = 1; i <= ahead; ++i) {
-        Lack next = fillsAt(p, grid, frame + i, masksOn(p, grid, frame + i));
-        for (std::string &c : next.codes) if (!c.empty()) want.push_back(std::move(c));
-        if (m_film) for (auto &o : next.orders) now.orders.push_back(std::move(o));
+        const auto next = masksOn(p, grid, frame + i);
+        std::vector<char> skip(next.size());               // «Хорошо» само придёт
+        if (paints && paints->able() && m_plans) for (std::size_t n = 0; n < next.size(); ++n) skip[n] = good(next[n]) && m_plans->of(p)->at(next[n].mask->id, frame + i);
+        Lack l = fillsAt(p, grid, frame + i, next, skip);
+        for (std::size_t n = 0; n < l.codes.size(); ++n) if (!l.codes[n].empty() && !skip[n]) want.push_back(std::move(l.codes[n]));
+        if (m_film) for (auto &o : l.orders) now.orders.push_back(std::move(o));
     }
     m_seat->want(std::move(want));
     m_seat->order(able && (m_film || (m_counts && !running)) ? std::move(now.orders) : std::vector<Fills::Order>(), m_device);
-    if (m_film && able && !m_lacks.empty()) all = false;
+    if (m_film && able && !fast) all = false;
     return all;
+}
+bool Stage::filling() const {
+    if ((m_seat && m_seat->working()) || m_paintWait) return true;
+    return std::any_of(m_open.begin(), m_open.end(), [](const auto &x) { return x.second.nest && x.second.nest->filling(); });
 }
 std::string Stage::trouble() const {
     if (m_seat) if (std::string t = m_seat->trouble(); !t.empty()) return t;
@@ -516,6 +596,10 @@ std::string Stage::trouble() const {
 
 void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less) {
     const auto s = p.settings();
+    if (m_outer.chain.empty() && (!m_plans || m_plansOf != m_seen)) {
+        m_plans = std::make_shared<core::PaintPlans>(grid, [&all = m_indexes](const std::string &file) { return all.paints ? all.paints->stamp(file) : std::string("?"); });
+        m_plansOf = m_seen;
+    }
     if (m_outer.chain.empty()) m_counts = bool(m_baker);
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));

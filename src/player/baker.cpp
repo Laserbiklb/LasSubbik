@@ -1,5 +1,6 @@
 #include "baker.h"
 #include "frames.h"
+#include "paints.h"
 #include "stage.h"
 #include <algorithm>
 
@@ -85,21 +86,22 @@ void Baker::plan() {
         m_newSlow = false;
         m_age = m_bank.age();
     }
-    if (version != m_planned) m_stamps.clear();
     const core::Grid grid(p);
     const core::Stamp look = [this](const std::string &path) { return stamp(path); };
+    if (version != m_planned) m_stamps.clear();
+    if (version != m_planned || !m_paint) m_paint = std::make_shared<core::PaintPlans>(grid, look);
     std::vector<Part> parts;
     for (const core::Stretch &s : core::stretches(p)) {
         // Участок нужен, если не успевал играть сейчас или его уже готовили в прошлый раз
         bool need = slow.contains(s.clips);
         if (!need && m_bank.count())
             for (const std::int64_t f : {s.from, (s.from + s.to) / 2, s.to - 1})
-                if (const std::string c = core::pictureCode(p, f, grid, look); !c.empty() && m_bank.has(c)) need = true;
+                if (const std::string c = core::pictureCode(p, f, grid, look, m_paint.get()); !c.empty() && m_bank.has(c)) need = true;
         if (!need) continue;
         Part x{s.from, {}};
         x.codes.reserve(std::size_t(s.to - s.from));
         for (std::int64_t f = s.from; f < s.to; ++f) {
-            x.codes.push_back(core::pictureCode(p, f, grid, look));
+            x.codes.push_back(core::pictureCode(p, f, grid, look, m_paint.get()));
             if (f % 256 == 0) { std::lock_guard g(m_lock); if (m_version != version) return; }   // уже поправили — считать заново
         }
         parts.push_back(std::move(x));
@@ -127,7 +129,7 @@ std::vector<Baker::Task> Baker::todo() {
             if (p.codes[i].empty()) continue;
             ++place;
             if (const auto u = m_unfilled.find(p.codes[i]); u != m_unfilled.end()) {
-                if (!m_indexes.fills || std::any_of(u->second.begin(), u->second.end(), [&](const std::string &c) { return !m_indexes.fills->has(c); })) continue;
+                if (!m_indexes.fills || std::any_of(u->second.begin(), u->second.end(), [&](const std::string &c) { return !m_indexes.fills->has(c) && !(m_indexes.paints && m_indexes.paints->shelf().has(c)); })) continue;
                 m_unfilled.erase(u);
             }
             if (!has[i] && !m_failed.contains(p.codes[i])) r.push_back({f, p.codes[i]});

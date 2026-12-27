@@ -2,9 +2,9 @@
 #include "baker.h"
 #include "files.h"
 #include "frames.h"
-#include "stage.h"
+#include "shooter.h"
+#include "engine.h"
 #include <algorithm>
-#include <cstring>
 
 namespace player {
 
@@ -76,56 +76,16 @@ void Fills::Seat::order(std::vector<Order> list, ID3D11Device *shown) {
         m_list = std::move(list);
         // Считается уже ненужное — прервать
         if (!m_doing.empty() && std::none_of(next.begin(), next.end(), [&](const std::string &c) { return m_doing.contains(c); })) m_job.request_stop();
-        Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-        DXGI_ADAPTER_DESC d{};
-        if (shown && SUCCEEDED(shown->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d))) m_card = d.AdapterLuid;
+        if (shown) m_card = cardOf(shown);
         if (!m_thread.joinable() && !m_list.empty()) m_thread = std::jthread([this](std::stop_token s) { run(s); });
     }
     m_wake.notify_all();
 }
 
-// Кадр видео под маской — той же сборкой, что и ролик, но без надписей и масок
-bool Fills::Seat::shoot(const Order &o, core::Pixels &out, std::stop_token stop) {
-    LUID card;
-    { std::lock_guard g(m_lock); card = m_card; }
-    if (m_device && m_device->GetDeviceRemovedReason() != S_OK) { m_stage.reset(); m_context.Reset(); m_device.Reset(); }
-    if (!m_device && !quietDevice(card, m_device, m_context)) return false;
-    if (m_stage && (m_w != o.w || m_h != o.h)) m_stage.reset();
-    const bool fresh = !m_stage;
-    if (fresh) {
-        m_stage = std::make_unique<Stage>(m_indexes);
-        m_stage->setFilm({{o.w, o.h, 0, 0, o.w, o.h}, o.grid, false}, false);
-        m_stage->setHooks([this] { { std::lock_guard g(m_lock); m_came = true; } m_wake.notify_all(); }, {});
-        m_w = o.w;
-        m_h = o.h;
-    }
-    if (fresh || m_version != o.version || m_under != o.under) {
-        m_stage->setProject(core::videoUnder(o.project, o.under));
-        m_version = o.version;
-        m_under = o.under;
-    }
-    engine::Composer::Image image;
-    for (const double end = engine::nowMs() + 30000;;) {
-        m_came = false;
-        if (m_stage->film(m_device.Get(), m_context.Get(), o.frame, image)) break;
-        if (stop.stop_requested() || m_device->GetDeviceRemovedReason() != S_OK || engine::nowMs() > end) return false;
-        m_context->Flush();
-        std::unique_lock g(m_lock);
-        m_wake.wait_for(g, stop, std::chrono::milliseconds(20), [&] { return bool(m_came); });
-    }
-    out.w = image.width;
-    out.h = image.height;
-    out.data.resize(std::size_t(out.w) * std::size_t(out.h));
-    return m_stage->composer()->save(image, [&](const void *data, std::size_t pitch) {
-        for (int y = 0; y < out.h; ++y) std::memcpy(&out.data[std::size_t(y) * std::size_t(out.w)], static_cast<const char *>(data) + std::size_t(y) * pitch, std::size_t(out.w) * 4);
-        return true;
-    }) && out.w == o.w && out.h == o.h;
-}
-
 void Fills::Seat::run(std::stop_token stop) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     core::Fill fill;
+    Shooter shooter(m_indexes);
     std::int64_t last = -2;
     bool told = false;                                     // строка «Дорисовываю кадр» на экране
     const auto tell = [&](bool on) { m_working = on; if (m_film || on == told) return; told = on; if (m_all->onBusy) m_all->onBusy(on); };
@@ -150,9 +110,9 @@ void Fills::Seat::run(std::stop_token stop) {
                 tell(false);
                 g.lock();
                 // Полминуты не просят — видеопамять отдаём
-                if (!next() && !m_wake.wait_for(g, stop, std::chrono::seconds(m_stage ? 30 : 3600), next) && !stop.stop_requested()) {
+                if (!next() && !m_wake.wait_for(g, stop, std::chrono::seconds(shooter.open() ? 30 : 3600), next) && !stop.stop_requested()) {
                     g.unlock();
-                    m_stage.reset(); m_context.Reset(); m_device.Reset();
+                    shooter.close();
                     continue;
                 }
                 if (stop.stop_requested()) break;
@@ -175,7 +135,9 @@ void Fills::Seat::run(std::stop_token stop) {
             tell(true);
             core::Pixels shot;
             try {
-                if (shoot(*now, shot, job)) {
+                LUID card;
+                { std::lock_guard g(m_lock); card = m_card; }
+                if (shooter.shoot(card, {&now->project, now->version, now->under, now->grid, now->frame, now->w, now->h}, shot, job)) {
                     if (now->frame != last + 1 && now->frame != last) fill.forget();
                     last = now->frame;
                     for (const auto &[which, code] : now->need) {
@@ -183,7 +145,7 @@ void Fills::Seat::run(std::stop_token stop) {
                         m_all->keep(code, p);       // и взятый у прошлого кадра: просмотр после рендера показывает то же, что в ролике
                     }
                     done = true;
-                } else if (!job.stop_requested() && !(m_device && m_device->GetDeviceRemovedReason() != S_OK)) {      // видеодрайвер перезапустился — ещё раз
+                } else if (!job.stop_requested() && !shooter.lost()) {      // видеодрайвер перезапустился — ещё раз
                     if (m_film) why = "кадр не собрался"; else over = true;
                 }
             } catch (const std::exception &e) { if (!job.stop_requested()) why = e.what(); }
@@ -199,8 +161,6 @@ void Fills::Seat::run(std::stop_token stop) {
         if (done || !why.empty()) m_ready();
     }
     tell(false);
-    if (m_stage) m_stage->setHooks({}, {});
-    m_stage.reset();
 }
 
 }  // namespace player

@@ -12,8 +12,6 @@ struct ID3D11Device;
 
 namespace player {
 
-class Stage;
-
 class Fills {
 public:
     using Net = std::function<std::vector<std::vector<float>>(const std::vector<core::FillSheet> &, std::stop_token)>;
@@ -55,7 +53,6 @@ public:
     private:
         friend class Fills;
         void run(std::stop_token stop);
-        bool shoot(const Order &o, core::Pixels &out, std::stop_token stop);
         const std::shared_ptr<Fills> m_all;
         Indexes &m_indexes;
         const std::function<void()> m_ready;
@@ -68,14 +65,7 @@ public:
         std::string m_trouble;
         std::stop_source m_job;                            // счёт того, что уже не нужно, прерывается
         std::set<std::string> m_doing, m_failed;
-        std::atomic<bool> m_working{false}, m_came{false};
-        // Только для своего потока
-        Microsoft::WRL::ComPtr<ID3D11Device> m_device;
-        Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
-        std::unique_ptr<Stage> m_stage;
-        std::uint64_t m_version = 0;
-        double m_under = 0;
-        int m_w = 0, m_h = 0;
+        std::atomic<bool> m_working{false};
         std::jthread m_thread;
     };
 
