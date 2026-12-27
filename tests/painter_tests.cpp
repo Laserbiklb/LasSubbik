@@ -1,4 +1,4 @@
-// ProPainter вживую: painter_tests <помощник> --real <папка моделей> <вход> <выход> [--cpu]
+// ProPainter вживую: painter_tests <помощник> --real <папка моделей> <вход> <выход> [--cpu или папка CUDA]
 // Вход: числа кадров, ширины, высоты (int32), потом кадры по 3 байта на точку, потом дыры по байту. Выход — кадры.
 // Вход и сверку с исходным кодом делает tools/neuro/propainter.py
 #pragma warning(disable : 4996)
@@ -56,7 +56,8 @@ int main(int argc, char **argv) {
     if (argc < 6 || std::string(argv[2]) != "--real") { std::printf("нужны файлы, см. начало painter_tests.cpp\n"); return 0; }
     neuro::Bench::setHelper(argv[1]);
     neuro::Bench bench;
-    const bool cpu = argc > 6;
+    const bool cpu = argc > 6 && std::string(argv[6]) == "--cpu";
+    if (argc > 6 && !cpu) neuro::Bench::setCuda(argv[6]);        // папка дополнения CUDA
     bench.setCpuOnly(cpu);
     std::ifstream f(argv[4], std::ios::binary);
     std::int32_t head[3];
