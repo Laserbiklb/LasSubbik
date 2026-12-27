@@ -1,7 +1,9 @@
 // «Где звучит», «Чей голос», «Высота голоса» и переход места в настоящем окне: плитки, правки, отмена, таймлайн.
 #include "app.h"
+#include "files.h"
 #include "mainwindow.h"
 #include "montage.h"
+#include "scenewindow.h"
 #include "theme.h"
 #include "voicewindow.h"
 #include <QDir>
@@ -77,7 +79,7 @@ static void work(MainWindow &w, const QString &dir) {
     CHECK(box("Где звучит") && box("Где звучит")->isEnabled() && box("Где звучит")->shown() == "Как есть" && box("Чей голос") && box("Чей голос")->shown() == "Свой");
     // Плитки: «Как у дорожки» нет — у дорожки ничего не выбрано; «Как в сцене…» серая
     PlacePopup *p = open("Где звучит");
-    CHECK(p && p->isVisible() && p->tiles().size() == 19 && !p->tile("Как у дорожки") && p->tile("Как в сцене…") && !p->tile("Как в сцене…")->isEnabled() && p->tile("Как есть")->on());
+    CHECK(p && p->isVisible() && p->tiles().size() == 19 && !p->tile("Как у дорожки") && p->tile("Как в сцене…") && p->tile("Как в сцене…")->isEnabled() && p->tile("Как есть")->on());
     if (!p) return;
     CHECK(tab.hint() == "Наведите — услышите, щёлкните — поставите" && !p->slider(0)->isEnabled() && !p->slider(1)->isVisible());
     // Навели — проект не меняется
@@ -86,15 +88,15 @@ static void work(MainWindow &w, const QString &dir) {
     CHECK(now().get<Clip>(a)->place.kind == Place::Auto && step() == "Голос");
     p->tile("Радио")->onOver(false);
     press(p, "Церковь");
-    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Church, 100, 15, 30} && step() == "Где звучит" && box("Где звучит")->shown() == "Церковь");
+    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Church, 100, 15, 30, nullptr} && step() == "Где звучит" && box("Где звучит")->shown() == "Церковь");
     CHECK(p->tile("Церковь")->on() && p->slider(1)->isVisible() && p->field(1)->accessibleName() == "Далеко");
     shot(*p, "Места-церковь");
     p->field(1)->onChange(70);
     p->field(0)->onChange(80);
     QTest::qWait(30);
-    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Church, 80, 15, 70});
+    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Church, 80, 15, 70, nullptr});
     press(p, "Рация");
-    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Walkie, 100, 15, 30} && p->field(1)->accessibleName() == "Помехи");
+    CHECK(now().get<Clip>(a)->place == PlaceUse{Place::Walkie, 100, 15, 30, nullptr} && p->field(1)->accessibleName() == "Помехи");
     press(p, "За стеной");
     CHECK(!p->slider(1)->isVisible());
     if (!shots.isEmpty()) p->grab().save(shots + "/Места.png");
@@ -218,6 +220,138 @@ static void work(MainWindow &w, const QString &dir) {
     CHECK(box("Где звучит") && !box("Где звучит")->isEnabled() && !box("Чей голос")->isEnabled());
 }
 
+// «Подогнать под сцену»: видео с эхом и озвучка. Отделяет голос подставной: голос — quiet от всего звука
+static void scene(MainWindow &w, const QString &dir, const QString &models) {
+    using namespace core;
+    const auto now = [&]() -> const Project & { return w.workspace().project(); };
+    const auto step = [&] { const auto &x = w.workspace().session().doc.state(); return x.pos ? QString::fromStdString(x.steps[x.pos - 1]->title) : QString(); };
+    TimelinePanel &t = *w.timeline();
+    SoundTab &tab = w.sound();
+    const auto pick = [&](const Id &id) { t.setPicked({}); t.setPicked({id}); QTest::qWait(60); };
+    const auto open = [&] {
+        if (auto *b = tab.control<ComboBox>("Где звучит")) QTest::mouseClick(b, Qt::LeftButton);
+        QTest::qWait(40);
+        if (auto *p = tab.placePopup()) if (auto *x = p->tile("Как в сцене…")) QTest::mouseClick(x, Qt::LeftButton);
+        QTest::qWait(40);
+        return w.sceneWindow();
+    };
+    std::atomic<int> calls{0};
+    std::atomic<float> part{.9f};
+    w.splitter = [&]() -> MainWindow::VoiceTool {
+        return [&](std::int64_t length, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &say, std::stop_token, MainWindow::VoiceMade &) {
+            ++calls;
+            std::vector<float> s(std::size_t(length) * 2);
+            if (!read(0, s.data(), int(length))) return false;
+            for (float &x : s) x *= part;
+            say(1);
+            return write(s.data(), int(length));
+        };
+    };
+    Id voice;
+    now().each<Clip>([&](const Clip &c) { if (!voice || c.start < now().get<Clip>(voice)->start) voice = c.id; });
+    { Project p = now(); Track x = *p.get<Track>(p.get<Clip>(voice)->track); x.locked = false; p.put(x); changeClips(p, {voice}, [](Clip &c) { c.place = {}; c.voice = {}; }); w.workspace().edit(p, "Начало"); }
+    pick(voice);
+    CHECK(!open());                                        // видео нет — сказано, окна нет
+    bool told = false;
+    for (const auto &m : w.messages().center().history()) told = told || QString::fromStdU32String(m.title) == "Нет видео со звуком";
+    CHECK(told);
+    w.importFiles({dir + "/сцена.mp4"});
+    Id film;
+    CHECK(until([&] { film = {}; now().each<Clip>([&](const Clip &c) { if (c.link) if (const auto x = now().get<Track>(c.track); x->type == int(TrackType::Audio)) film = c.id; }); return bool(film) && w.tasks().list().size() == 0; }));
+    QTest::qWait(150);
+    pick(voice);
+    // Модели ещё нет: меряется как есть, рядом предложено скачать
+    SceneWindow *s = open();
+    CHECK(s && s->isVisible());
+    if (!s) return;
+    CHECK(until([&] { return s->applyButton()->isEnabled(); }) && calls == 0 && s->needButton()->isVisible() && s->needButton()->text() == "Скачать, 81 МБ" && s->range().startsWith("сцена.mp4, "));
+    std::printf("  без модели: %s\n", s->result().toUtf8().data());
+    shot(*s, "Сцена-без-модели");
+    {
+        const QString d = models + "/bandit-v2";
+        QDir().mkpath(d);
+        QFile x(d + "/x");
+        CHECK(x.open(QIODevice::WriteOnly) && x.write("1") == 1);
+        CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("bandit-v2"))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
+        w.library().refresh();
+    }
+    CHECK(until([&] { return calls == 1 && s->applyButton()->isEnabled() && !s->needButton()->isVisible(); }));
+    std::printf("  с моделью: %s\n", s->result().toUtf8().data());
+    CHECK(s->result().contains(", ") && s->about().startsWith("Выберите кусок"));
+    shot(*s, "Сцена");
+    // Отрезок двигают: голос уже отделён, второй раз он не отделяется
+    const auto from = s->from(), to = s->to();
+    SceneStrip *z = s->strip();
+    const auto at = [&](double x) { return QPoint(qRound(x * z->width()), 20); };
+    QTest::mousePress(z, Qt::LeftButton, Qt::NoModifier, at(z->to()) - QPoint(2, 0));
+    slide(z, at(z->to()) + QPoint(20, 0));
+    QTest::mouseRelease(z, Qt::LeftButton, Qt::NoModifier, at(z->to()));
+    CHECK(s->from() == from && s->to() > to);
+    CHECK(until([&] { return s->applyButton()->isEnabled(); }) && calls == 1);
+    // Музыка громче голоса — честно сказано
+    part = .25f;
+    w.player().go(3 * kFlicks, false);
+    QTest::mouseClick(s->hereButton(), Qt::LeftButton);
+    CHECK(until([&] { return calls == 2 && s->applyButton()->isEnabled() && s->about().startsWith("Музыка здесь громче"); }));
+    CHECK(s->from() <= 3 * kFlicks && s->to() > 3 * kFlicks);
+    shot(*s, "Сцена-музыка");
+    // Послушать: играет, «Было» и «Стало» меняются на ходу, проект прежний
+    QTest::mouseClick(s->playButton(), Qt::LeftButton);
+    CHECK(until([&] { return w.player().playing(); }, 3000));
+    s->which()->setCurrent(0);
+    if (s->which()->onChange) s->which()->onChange(0);
+    QTest::qWait(60);
+    CHECK(w.player().playing() && now().get<Clip>(voice)->place.kind == Place::Auto);
+    QTest::mouseClick(s->playButton(), Qt::LeftButton);
+    CHECK(until([&] { return !w.player().playing(); }, 3000));
+    QTest::mouseClick(s->applyButton(), Qt::LeftButton);
+    QTest::qWait(60);
+    CHECK(!w.sceneWindow() && now().get<Clip>(voice)->place.kind == Place::Scene && now().get<Clip>(voice)->place.scene && now().get<Clip>(voice)->place.scene->name == "сцена.mp4" && step() == "Где звучит");
+    CHECK(tab.control<ComboBox>("Где звучит")->shown() == "Как в сцене");
+    // Открыли снова — тот же кусок; озвучку удалили — окно закрылось
+    const auto was = now().get<Clip>(voice)->place.scene;
+    s = open();
+    CHECK(s && s->from() == was->from && s->to() == was->to);
+    { Project p = now(); p.erase<Clip>(voice); w.workspace().edit(p, "Удалить"); }
+    CHECK(until([&] { return !w.sceneWindow(); }, 3000));
+}
+
+// Вручную, настоящая модель: LAS_BANDIT — папка с ней, LAS_SCENE — видео, LAS_VOICE — озвучка
+static void realScene(MainWindow &w, const QString &models) {
+    using namespace core;
+    QDir().mkpath(models + "/bandit-v2");
+    Json::Array files;
+    for (const char *n : {"bandit_v2_speech.onnx", "README.md"}) {
+        const QString from = qEnvironmentVariable("LAS_BANDIT") + "/" + n;
+        CHECK(QFile::copy(from, models + "/bandit-v2/" + n));
+        files.push_back(Json::Object{{"name", n}, {"size", std::int64_t(QFileInfo(from).size())}});
+    }
+    CHECK(writeFile(fromUtf8((models + "/bandit-v2/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("bandit-v2"))].version()}, {"files", files}}).dump()) == Error::None);
+    w.library().refresh();
+    w.importFiles({qEnvironmentVariable("LAS_VOICE")});
+    CHECK(until([&] { return hasSounds(w.workspace().project()) && w.tasks().list().size() == 0; }));
+    Id voice;
+    w.workspace().project().each<Clip>([&](const Clip &c) { voice = c.id; });
+    w.importFiles({qEnvironmentVariable("LAS_SCENE")});
+    CHECK(until([&] { int n = 0; w.workspace().project().each<Clip>([&](const Clip &) { ++n; }); return n >= 3 && w.tasks().list().size() == 0; }));
+    w.player().go(4 * kFlicks, false);
+    QElapsedTimer t;
+    t.start();
+    w.fitScene({SoundPick::Clips, {voice}, {}});
+    SceneWindow *s = w.sceneWindow();
+    CHECK(s && until([&] { return s->applyButton()->isEnabled() || !s->result().contains(u'\u2026'); }, 80000));
+    if (!s) return;
+    std::printf("  %s; %s; %.1f с; «%s»\n", s->range().toUtf8().data(), s->result().toUtf8().data(), double(t.elapsed()) / 1000, s->about().left(24).toUtf8().data());
+    t.restart();
+    if (s->onSpan) s->onSpan();
+    QTest::qWait(1);
+    CHECK(until([&] { return s->applyButton()->isEnabled(); }));
+    s->applyButton()->click();                             // ещё меряется: применится, как только будет готово
+    CHECK(until([&] { return !w.sceneWindow(); }));
+    if (const auto z = w.workspace().project().get<Clip>(voice)->place.scene) std::printf("  эхо %.2f с, доля %.2f, усиление %+.1f дБ, полосы %+.0f %+.0f %+.0f %+.0f %+.0f %+.0f %+.0f %+.0f\n", z->room, z->wet, z->gain, z->tone[0], z->tone[1], z->tone[2], z->tone[3], z->tone[4], z->tone[5], z->tone[6], z->tone[7]);
+    else CHECK(false);
+}
+
 int placesPart(int argc, char **argv) {
     showCrashes();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -229,17 +363,20 @@ int placesPart(int argc, char **argv) {
     prepareApp(app, tr);
     QTemporaryDir temp;
     CHECK(make(temp.path(), "-f lavfi -i \"aevalsrc='0.3*sin(2*PI*180*t)*gt(sin(2*PI*0.7*t),-0.4)':d=12:s=48000\" голос.wav"));
+    CHECK(make(temp.path(), "-f lavfi -i testsrc=s=320x180:r=25:d=10 -f lavfi -i \"aevalsrc='0.1*(sin(2*PI*230*t)+0.4*sin(2*PI*690*t)+0.2*sin(2*PI*1600*t))*gt(sin(2*PI*0.8*t),-0.3)':d=10:s=48000,aecho=0.8:0.7:60|130|210:0.5|0.35|0.2\" -c:v libopenh264 -b:v 500k -pix_fmt yuv420p -c:a aac сцена.mp4"));
     engine::Engine engine;
     engine.setFont(theme::fontFiles());
     {
         Settings s(temp.path() + "/set");
         s.set("serviceFolder", temp.path() + "/кэш");
+        s.set("modelsFolder", temp.path() + "/модели");
         s.set("windowsNotify", false);
         MainWindow w(engine, s, temp.path() + "/set-data");
         w.open();
         w.resize(1366, 768);
         QTest::qWait(150);
-        work(w, temp.path());
+        if (!qEnvironmentVariable("LAS_SCENE").isEmpty()) realScene(w, temp.path() + "/модели");
+        else work(w, temp.path()), scene(w, temp.path(), temp.path() + "/модели");
         w.hide();
     }
     CHECK(engine.error().empty());

@@ -24,6 +24,7 @@ struct Stay {
     double share(std::int64_t t) const;                        // доля этого места; у двух соседних вместе — 1
 };
 std::int64_t echoLength(const core::PlaceUse &p);              // отсчёты: сколько ещё звучит после конца
+std::vector<float> reflections(const core::SceneSound &s, const std::vector<float> &stereo);      // одни отражения, той же мощности, что голос
 double placeGain(const core::PlaceUse &p);                     // чем характер места возмещён по громкости
 
 class PlaceSound {
@@ -38,6 +39,7 @@ private:
     struct Tone {                                              // характер
         Cut low, high, lowEnd, highEnd;
         Band bell, shelf;
+        std::array<Band, 8> tone;
         Grit grit;
         double fast = 1e-8, slow = 1e-8;
         std::uint64_t crack = 0;

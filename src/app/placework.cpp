@@ -20,6 +20,7 @@ void MainWindow::makePlaces() {
     m_sound->onTry = [this](const core::Project &p, const core::SoundPick &pick) { tryPlace(p, pick); };
     m_sound->onTryEnd = [this] { tryEnd(); };
     m_sound->onHint = [this] { showHint(); };
+    makeScene();
     m_sound->onTune = [this](const core::SoundPick &pick) { tuneVoice(pick); };
     m_sound->onHearJoint = [this](const core::Id &left) {
         const core::Project &p = m_workspace->project();

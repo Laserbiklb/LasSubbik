@@ -1,6 +1,9 @@
 // «Где звучит» и «Чей голос»: правила, звук каждого места, стык, хвосты, высота голоса, правки на ходу, скорость.
 #include "transport.h"
 #include "meter.h"
+#include "scene.h"
+#include "scenefind.h"
+#include "sound.h"
 #include "history.h"
 #include "files.h"
 #include "montage.h"
@@ -113,7 +116,7 @@ static void rules() {
     CHECK(placeOf(a, t).kind == Place::Room);
     a.place.kind = Place::Plain;
     CHECK(placeOf(a, t).kind == Place::Plain);
-    a.place = {Place::Wall, 0, 15, 30};
+    a.place = {Place::Wall, 0, 15, 30, nullptr};
     CHECK(placeOf(a, t).kind == Place::Plain);
     // «Сила» и свои числа
     VoiceUse v{Whose::Monster, 50, true, false, {}};
@@ -131,7 +134,7 @@ static void rules() {
     Project q = p; { Clip c = b; c.start += kSample; q.put(c); }
     CHECK(placeJoints(q, t.id).empty());
     // Файл проекта: всё возвращается, обычное не пишется
-    Clip c = a; c.place = {Place::Phone, 70, 40, 30}; c.voice = {Whose::Demon, 80, true, true, {-6.5, true, 5, 40, 10, 12}}; c.placeJoint = kFlicks;
+    Clip c = a; c.place = {Place::Phone, 70, 40, 30, nullptr}; c.voice = {Whose::Demon, 80, true, true, {-6.5, true, 5, 40, 10, 12}}; c.placeJoint = kFlicks;
     Json out{Json::Object()}; { Fields f(out); c.fields(f); }
     Clip d; { Fields f(static_cast<const Json &>(out)); d.fields(f); }
     CHECK(d.place == c.place && d.voice == c.voice && d.placeJoint == c.placeJoint);
@@ -144,6 +147,42 @@ static void rules() {
     CHECK(halls == 2 && placeJoints(r, rt.id).empty());
 }
 
+// Где искать сцену и что при этом слушать
+static void finding() {
+    using namespace core;
+    Project p;
+    track(p, 1); track(p, 2);
+    Track v; v.id = {1, 9}; v.type = 0; p.put(v);
+    Clip dub = clip(p, 1, "dub.wav", 4, 3), film = clip(p, 2, "film.mp4", 0, 20), far_ = clip(p, 3, "far.mp4", 30, 5), pic = film;
+    CHECK(!sceneAt(p, {dub.id}, 0));                                   // видео нет
+    pic.id = {3, 9}; pic.track = v.id; film.link = pic.link = {7, 1}; p.put(pic); p.put(film);
+    far_.track = film.track; far_.link = {7, 2}; pic.id = {3, 10}; pic.link = {7, 2}; pic.start = far_.start; pic.length = far_.length; p.put(pic); p.put(far_);
+    const auto a = sceneAt(p, {dub.id}, 5 * kFlicks), b = sceneAt(p, {dub.id}, 0), c = sceneAt(p, {dub.id}, 33 * kFlicks);
+    CHECK(a && a->clip == film.id && a->name == "film.mp4" && a->from == kFlicks && a->to == 9 * kFlicks);
+    CHECK(b && b->from == 0 && b->to == 8 * kFlicks && c && c->clip == far_.id && c->from == 30 * kFlicks && c->to == 35 * kFlicks);
+    SceneSound s; s.name = "film.mp4"; s.from = 2 * kFlicks; s.to = 5 * kFlicks;
+    CHECK(sceneOf(p, s) && sceneOf(p, s)->clip == film.id);
+    s.name = "other.mp4";
+    CHECK(!sceneOf(p, s));
+    // Сцена слушается как есть, даже если её выключили и поменяли голос; озвучка — без места
+    film.off = true; film.voice.kind = Whose::Robot; film.place.kind = Place::Church; p.put(film);
+    { Track t = *p.get<Track>(film.track); t.muted = true; p.put(t); }
+    dub.place.kind = Place::Hall; dub.voice.kind = Whose::Child; p.put(dub);
+    const Project h = hearScene(p, film.id), o = hearOwn(p, dub.id), y = hearOnly(p, {dub.id});
+    int n = 0; h.each<Clip>([&](const Clip &) { ++n; });
+    CHECK(n == 1 && !h.get<Clip>(film.id)->off && h.get<Clip>(film.id)->voice.kind == Whose::Auto && h.get<Clip>(film.id)->place.kind == Place::Auto && !h.get<Track>(film.track)->muted);
+    CHECK(o.get<Clip>(dub.id)->voice.kind == Whose::Child && placeOf(*o.get<Clip>(dub.id), *o.get<Track>(dub.track)).kind == Place::Plain && !o.get<Clip>(film.id));
+    CHECK(y.get<Track>(film.track)->muted && !y.get<Track>(dub.track)->muted && y.get<Clip>(pic.id));
+    // В файле проекта — все числа
+    SceneSound z{.65, .18, 8500, {6, -2, 0, -3, 3, 2, 6, 0}, -4.5, "film.mp4", 5, 9};
+    Clip k = dub; k.place = {Place::Scene, 80, 15, 30, std::make_shared<const SceneSound>(z)};
+    Json out{Json::Object()}; { Fields f(out); k.fields(f); }
+    Clip d; { Fields f(static_cast<const Json &>(out)); d.fields(f); }
+    CHECK(d.place == k.place && placeTail(d.place) == .65);
+    PlaceUse broken{Place::Scene, 100, 15, 30, nullptr}; tidy(broken);
+    CHECK(broken.kind == Place::Plain);
+}
+
 static void places() {
     using namespace core;
     wav("r.wav", speech(6, 130));
@@ -153,7 +192,7 @@ static void places() {
     const double base = loud(was);
     { Project q = p; Track u = t; u.voice.kind = Whose::Own; u.place.kind = Place::Plain; q.put(u); CHECK(run(q, 0, n) == was); }
     double worst = 0;
-    for (int i = int(Place::Radio); i < kPlaceKinds; ++i) {
+    for (int i = int(Place::Radio); i < int(Place::Scene); ++i) {
         const Place k = Place(i);
         Project q = p; Clip d = c; d.place.kind = k; q.put(d);
         double ms = 0, jump = 0;
@@ -250,6 +289,49 @@ static void voices() {
     CHECK(band(move, 700, 1200) > band(keep, 700, 1200) + 2);
 }
 
+// «Как в сцене»: голос в известной комнате — и озвучка должна зазвучать так же. real — настоящий голос, вручную
+static void scenes(const char *real, const char *other = nullptr) {
+    using namespace core;
+    std::vector<float> dry = speech(6, 150);
+    if (real) { media::Sound f; if (f.open(core::fromUtf8(real)) == media::Fail::None) { dry.resize(8 * kRate * 2); f.read(0, dry.data(), 8 * kRate); } }
+    wav("s.wav", dry);
+    Project p; track(p, 1); Clip c = clip(p, 1, "s.wav", 0, double(dry.size() / 2) / kRate);
+    const int n = int(dry.size() / 2);
+    const auto mine = run(p, 0, n);
+    const VoiceHeard own = hearVoice(mine);
+    CHECK(own.speech && !hearVoice(std::vector<float>(96000 * 2)).speech);
+    const auto began = std::chrono::steady_clock::now();
+    const SceneEar ear(mine);
+    std::printf("  примерка комнат: %.0f мс\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    // В сцене говорит другой человек и другое
+    std::vector<float> theirs = real ? dry : speech(6, 220);
+    if (other) { media::Sound f; if (f.open(core::fromUtf8(other)) == media::Fail::None) { theirs.resize(8 * kRate * 2); f.read(0, theirs.data(), 8 * kRate); } }
+    wav("o.wav", theirs);
+    Clip o = clip(p, 1, "o.wav", 0, double(theirs.size() / 2) / kRate);
+    p.put(c);
+    const int m = int(theirs.size() / 2);
+    for (const Place k : {Place::Plain, Place::Room, Place::Corridor, Place::Hall, Place::Church, Place::Phone, Place::Wall, Place::Far}) {
+        const auto place = [&](const Clip &x, const PlaceUse &u) { Clip d = x; d.place = u; Project q = p; Media f = *q.get<Media>(x.media); f.path = core::toUtf8(dir / (&x == &o ? "o.wav" : "s.wav")); q.put(f); q.put(d); return run(q, 0, &x == &o ? m : n); };
+        const auto scene = place(o, {k, 100, 0, 30, nullptr});
+        const VoiceHeard was = hearVoice(scene);
+        const auto t = std::chrono::steady_clock::now();
+        const SceneMatch got = ear.match(scene);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        const SceneSound s = got.sound;
+        CHECK(got.scene && got.own);
+        const auto done = place(c, {Place::Scene, 100, 15, 30, std::make_shared<const SceneSound>(s)});
+        const VoiceHeard now = hearVoice(done);
+        double tone = 0; for (std::size_t b = 1; b < 7; ++b) tone = std::max(tone, s.tone[b] <= -18 || s.tone[b] >= 6 ? 0 : std::abs(now.tone[b] - was.tone[b]));
+        std::printf("  %-10s добавлено эхо %.2f с, доля %.2f, громкость %+.1f дБ; вышло врозь: громкость %+.1f, полосы до %.1f дБ; %.0f мс\n", placeName(k), s.room, s.wet, s.gain, now.lufs - was.lufs, tone, ms);
+        CHECK(std::abs(now.lufs - was.lufs) < 2.5 && tone < 6);
+        if (k == Place::Plain || k == Place::Phone) CHECK(s.wet <= .08);
+        if (k == Place::Room) CHECK(s.room <= .65);
+        if (k == Place::Hall) CHECK(s.room >= 1.2 && s.room <= 2.5 && s.wet >= .18 && s.wet <= .52);
+        if (k == Place::Church) CHECK(s.room >= 2.4 && s.wet >= .25);
+        if (k == Place::Phone) CHECK(s.tone[0] <= -12);
+    }
+}
+
 // Правка во время воспроизведения: без провалов и щелчков, дальше — уже новое
 static void live() {
     using namespace core;
@@ -281,11 +363,11 @@ static void live() {
     CHECK(a == b);
 }
 
-int main() {
+int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     dir = fs::temp_directory_path() / ("las_place_" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
-    rules(); places(); joints(); voices(); live();
+    if (argc > 1) scenes(argv[1], argc > 2 ? argv[2] : nullptr); else { rules(); finding(); places(); joints(); voices(); live(); scenes(nullptr); }
     std::error_code e;
     fs::remove_all(dir, e);
     std::printf("Места и голоса: проверок %d, не прошло %d\n", total, failed);

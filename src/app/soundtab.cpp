@@ -621,6 +621,7 @@ void SoundTab::openPlaces(ComboBox *box, PlacePopup::Tab tab) {
     w->onTryVoice = [voice, hear](const core::VoiceUse &u) { hear(voice(u)); };
     w->onTryEnd = [this] { if (onTryEnd) onTryEnd(); };
     w->onTune = [this] { if (onTune) onTune(m_pick); };
+    w->onScene = [this] { if (onScene) onScene(m_pick); };
     // Обведена та строка, чья вкладка открыта
     const auto lit = [this](int t) { for (const char *n : {"sound.where", "sound.who"}) if (auto *c = control<ComboBox>(tx(n))) c->setOpen(t == (qstrcmp(n, "sound.who") ? PlacePopup::Where : PlacePopup::Who)); };
     w->onTab = lit;

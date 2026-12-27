@@ -6,7 +6,7 @@
 
 namespace core {
 namespace {
-constexpr const char *kPlaceNames[kPlaceKinds] = {"auto", "plain", "radio", "walkie", "phone", "megaphone", "wall", "next", "water", "helmet", "room", "hall", "church", "cave", "corridor", "mind", "past", "far", "god"};
+constexpr const char *kPlaceNames[kPlaceKinds] = {"auto", "plain", "radio", "walkie", "phone", "megaphone", "wall", "next", "water", "helmet", "room", "hall", "church", "cave", "corridor", "mind", "past", "far", "god", "scene"};
 constexpr const char *kVoiceNames[kWhose] = {"auto", "own", "monster", "giant", "demon", "child", "chipmunk", "robot", "ghost", "double", "lower", "higher", "masked"};
 
 }  // namespace
@@ -19,6 +19,7 @@ bool hasAway(Place p) { return p == Place::Room || p == Place::Hall || p == Plac
 double placeTail(const PlaceUse &p) {
     if (p.strength <= 0) return 0;
     switch (p.kind) {
+    case Place::Scene: return p.scene && p.scene->wet > 0 ? p.scene->room : 0;
     case Place::Megaphone: return .3;
     case Place::Wall: case Place::Next: return .35;
     case Place::Room: return .3;
@@ -67,6 +68,8 @@ bool alters(const VoiceUse &v) { return !(tuneOf(v) == VoiceTune()); }
 
 void tidy(PlaceUse &p) {
     p.kind = Place(std::clamp(int(p.kind), 0, kPlaceKinds - 1));
+    if (p.kind == Place::Scene && !p.scene) p.kind = Place::Plain;
+    if (p.kind != Place::Scene) p.scene = nullptr;
     p.strength = std::clamp(p.strength, 0, 100);
     p.noise = std::clamp(p.noise, 0, 100);
     p.away = std::clamp(p.away, 0, 100);
@@ -88,11 +91,11 @@ PlaceUse placeOf(const Clip &c, const Track &t) {
     PlaceUse p = c.place.kind != Place::Auto ? c.place : t.place;
     if (p.kind == Place::Auto) {
         const VoiceUse v = voiceOf(c, t);
-        p = {Place::Plain, 100, 15, 30};
-        if (v.on && v.strength > 0 && v.kind == Whose::Demon) p = {Place::Room, v.strength, 15, 30};
-        if (v.on && v.strength > 0 && v.kind == Whose::Ghost) p = {Place::Past, v.strength, 15, 30};
+        p = {Place::Plain, 100, 15, 30, nullptr};
+        if (v.on && v.strength > 0 && v.kind == Whose::Demon) p = {Place::Room, v.strength, 15, 30, nullptr};
+        if (v.on && v.strength > 0 && v.kind == Whose::Ghost) p = {Place::Past, v.strength, 15, 30, nullptr};
     }
-    if (!p.strength) p = {Place::Plain, 100, 15, 30};      // на нуле — «Как есть»: переходить не от чего
+    if (!p.strength) p = {Place::Plain, 100, 15, 30, nullptr};      // на нуле — «Как есть»: переходить не от чего
     if (!hasNoise(p.kind)) p.noise = 15;                   // чего у места нет, то на звук не влияет
     if (!hasAway(p.kind)) p.away = 30;
     if (p.kind == Place::Plain) p.strength = 100;
@@ -114,6 +117,20 @@ std::vector<PlaceJoint> placeJoints(const Project &p, const Id &track) {
     }
     return r;
 }
+SceneSound sceneFor(const VoiceHeard &scene, const VoiceHeard &own, const RoomHeard &room) {
+    SceneSound r;
+    r.wet = room.wet < .03 ? 0 : std::round(std::min(room.wet, .8) * 50) / 50;
+    r.room = r.wet > 0 ? std::round(std::clamp(room.room, .1, 5.) * 20) / 20 : 0;
+    r.bright = std::round(std::clamp(9000 - 1000 * r.room, 4500., 9000.) / 500) * 500;       // большие помещения глуше
+    for (std::size_t i = 0; i < r.tone.size(); ++i) r.tone[i] = std::round(std::clamp(scene.tone[i] - own.tone[i], -18., 6.) * 2) / 2;       // прибавлять много — поднять шум
+    r.gain = std::round(std::clamp(scene.lufs - own.lufs, -24., 12.) * 2) / 2;
+    return r;
+}
+RoomWord roomWord(const SceneSound &s) {
+    if (s.wet <= .02) return RoomWord::None;
+    return s.room < .4 ? RoomWord::Small : s.room < .9 ? RoomWord::Room : s.room < 1.6 ? RoomWord::Hall : s.room < 2.8 ? RoomWord::Large : RoomWord::Vast;
+}
+
 std::optional<PlaceJoint> jointAt(const Project &p, const Id &left) {
     if (const auto c = p.get<Clip>(left)) for (const PlaceJoint &j : placeJoints(p, c->track)) if (j.left == left) return j;
     return {};

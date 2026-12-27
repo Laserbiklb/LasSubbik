@@ -15,6 +15,7 @@
 #include "loudfit.h"
 #include "notify.h"
 #include "onewindow.h"
+#include "scenewindow.h"
 #include "voicewindow.h"
 #include "catalog.h"
 #include "player.h"
@@ -234,6 +235,8 @@ public:
     // «Отделить голос от музыки». Чем искать голос: автотест подставляет своё. Ложь — остановлено
     struct VoiceMade { bool gpu = false, cpu = false, fellBack = false; };
     using VoiceTool = std::function<bool(std::int64_t length, const sound::SplitRead &, const sound::SplitWrite &, const std::function<void(double)> &progress, std::stop_token, VoiceMade &)>;
+    void fitScene(const core::SoundPick &pick);                    // открыть «Подогнать под сцену»
+    SceneWindow *sceneWindow() const { return m_sceneWindow; }     // «Подогнать под сцену», для проверок
     std::function<VoiceTool()> splitter;
     void splitSounds(const std::vector<core::Id> &clips, bool track);
     Question *splitQuestion() const { return m_splitQuestion; }
@@ -716,6 +719,15 @@ private:
     QPointer<VoiceWindow> m_voiceWindow;
     core::SoundPick m_voicePick;
     bool m_trying = false;
+    struct Fitting;                           // «Подогнать под сцену»
+    void makeScene();
+    void takeScene();
+    void stepScene();
+    void hearFitting();
+    void showScene();
+    core::Project withScene(core::Project p, const Fitting &f) const;
+    std::shared_ptr<Fitting> m_fitting;
+    QPointer<SceneWindow> m_sceneWindow;
     void openOne(const core::Id &clip, core::SoundEdit type, bool part);
     void applyOne(const core::Clip &was, const core::Media &media, const core::EditStep &step);
     void sayOne(sound::EditMade::Result r, core::SoundEdit type);

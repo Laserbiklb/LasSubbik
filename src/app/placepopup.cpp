@@ -5,10 +5,10 @@
 using namespace theme;
 
 namespace {
-constexpr int kWide = 356, kPad = 12, kPicW = 76, kPicH = 48, kStepY = 77, kGridTop = kPad + 28 + 12, kScene = -1;
+constexpr int kWide = 356, kPad = 12, kPicW = 76, kPicH = 48, kStepY = 77, kGridTop = kPad + 28 + 12;
 int column(int i) { return qRound(i * (kWide - 2 * kPad - kPicW) / 3.); }
-const char *const kPlaceIds[] = {"place.auto", "place.plain", "place.radio", "place.walkie", "place.phone", "place.megaphone", "place.wall", "place.next", "place.water", "place.helmet", "place.room", "place.hall", "place.church", "place.cave", "place.corridor", "place.mind", "place.past", "place.far", "place.god"};
-const char *const kPlaceTips[] = {"place.auto", "place.plain", "place.radio", "place.walkie", "place.phone", "place.megaphone.full", "place.wall", "place.next.full", "place.water", "place.helmet", "place.room.full", "place.hall.full", "place.church", "place.cave", "place.corridor", "place.mind.full", "place.past.full", "place.far.full", "place.god.full"};
+const char *const kPlaceIds[] = {"place.auto", "place.plain", "place.radio", "place.walkie", "place.phone", "place.megaphone", "place.wall", "place.next", "place.water", "place.helmet", "place.room", "place.hall", "place.church", "place.cave", "place.corridor", "place.mind", "place.past", "place.far", "place.god", "place.scene.short"};
+const char *const kPlaceTips[] = {"place.auto", "place.plain", "place.radio", "place.walkie", "place.phone", "place.megaphone.full", "place.wall", "place.next.full", "place.water", "place.helmet", "place.room.full", "place.hall.full", "place.church", "place.cave", "place.corridor", "place.mind.full", "place.past.full", "place.far.full", "place.god.full", "place.scene.short"};
 const char *const kVoiceIds[] = {"place.auto", "sound.who.own", "voice.monster", "voice.giant", "voice.demon", "voice.child", "voice.chipmunk", "voice.robot", "voice.ghost", "voice.double", "voice.lower", "voice.higher", "voice.masked"};
 static_assert(std::size(kPlaceIds) == core::kPlaceKinds && std::size(kPlaceTips) == core::kPlaceKinds && std::size(kVoiceIds) == core::kWhose);
 }  // namespace
@@ -88,15 +88,17 @@ void PlacePopup::build() {
     if (tab() == Where) {
         for (int i = 0; i < core::kPlaceKinds; ++i) {
             const auto k = core::Place(i);
-            if (k == core::Place::Auto && !(m_now.clip && m_now.trackPlace)) continue;
+            if (k == core::Place::Scene || (k == core::Place::Auto && !(m_now.clip && m_now.trackPlace))) continue;
             auto *t = new PlaceTile(i, QStringLiteral("place-") + QString::fromLatin1(core::placeName(k)), placeWords(k), placeTip(k), this);
-            const auto use = [this, k] { core::PlaceUse u = m_now.place.value_or(core::PlaceUse{}); if (u.kind != k) u = {k, 100, 15, 30}; return u; };      // у нового места — начальные числа
+            const auto use = [this, k] { core::PlaceUse u = m_now.place.value_or(core::PlaceUse{}); if (u.kind != k) u = {k, 100, 15, 30, nullptr}; return u; };      // у нового места — начальные числа
             connect(t, &QAbstractButton::clicked, this, [this, use] { m_now.place = use(); show_(); if (onPlace) onPlace(use(), false); });
             t->onOver = [this, use](bool on) { if (on && onTryPlace) onTryPlace(use()); else if (!on && onTryEnd) onTryEnd(); };
             put(t);
             if (k == core::Place::Plain && m_now.who) {        // «Подогнать под сцену» — только голосу
-                auto *scene = new PlaceTile(kScene, QStringLiteral("place-scene"), tx("place.scene"), {}, this);
-                scene->setNotReady();
+                auto *scene = new PlaceTile(int(core::Place::Scene), QStringLiteral("place-scene"), tx("place.scene"), tx("scene.title"), this);
+                connect(scene, &QAbstractButton::clicked, this, [this] { const auto run = onScene; close(); if (run) run(); });
+                // Уже подгоняли — слышно, как сейчас
+                scene->onOver = [this](bool on) { if (!m_now.place || !m_now.place->scene) return; if (on && onTryPlace) onTryPlace(*m_now.place); else if (!on && onTryEnd) onTryEnd(); };
                 put(scene);
             }
         }

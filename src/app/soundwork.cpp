@@ -101,6 +101,7 @@ void MainWindow::showSound() {
     showHint();
     showFx();
     showTune();
+    showScene();
 }
 
 // «Громкость −14»: видимая часть каждого клипа, с его каналами, скоростью и эффектами

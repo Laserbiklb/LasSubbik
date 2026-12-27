@@ -23,6 +23,7 @@ struct Recipe {
     std::vector<Echo> echo;
     double dull = 0;                                           // повторы глуше, Гц; 0 — нет
     double farther = 0;                                        // дБ
+    std::array<double, 8> tone{};                              // полосы, дБ
     core::VoiceTune voice;
 };
 Recipe recipe(Place p) {
@@ -49,9 +50,31 @@ Recipe recipe(Place p) {
     }
     return r;
 }
-const Recipe &recipeOf(Place p) {
+// «Как в сцене» — свои числа, и разных в проекте может быть много: рецепт и отклик помнятся по числам
+std::string keyOf(const core::PlaceUse &p) {
+    if (p.kind != Place::Scene || !p.scene) return std::to_string(int(p.kind));
+    std::string k = "scene " + std::to_string(std::lround(p.scene->room * 100)) + " " + std::to_string(std::lround(p.scene->wet * 100)) + " " + std::to_string(std::lround(p.scene->bright)) + " " + std::to_string(std::lround(p.scene->gain * 10));
+    for (const double t : p.scene->tone) k += " " + std::to_string(std::lround(t * 10));
+    return k;
+}
+const Recipe &recipeOf(const core::PlaceUse &p) {
     static const std::vector<Recipe> all = [] { std::vector<Recipe> r; for (int i = 0; i < core::kPlaceKinds; ++i) r.push_back(recipe(Place(i))); return r; }();
-    return all[std::size_t(p)];
+    if (p.kind != Place::Scene || !p.scene) return all[std::size_t(p.kind)];
+    static std::mutex lock;
+    static std::map<std::string, Recipe> scenes;
+    std::lock_guard g(lock);
+    const auto [i, fresh] = scenes.try_emplace(keyOf(p));
+    if (fresh) {
+        Recipe &r = i->second;
+        r.room = p.scene->room;
+        r.wet = p.scene->wet;
+        r.bright = p.scene->bright;
+        r.pre = std::min(25., 4 + r.room * 12);
+        r.tone = p.scene->tone;
+        r.farther = p.scene->gain;
+        if (r.wet <= 0) r.room = 0;
+    }
+    return i->second;
 }
 
 // Одинаковые на любом компьютере случайные числа
@@ -61,8 +84,7 @@ float noise(std::uint64_t x) { return float(chance(x) + chance(x ^ 0x55555555555
 
 // Отклик помещения: хвост — затухающий шум, у каждого уха свой, верх затухает раньше; повторы — поверх
 struct Space { std::vector<std::vector<Complex>> parts; std::int64_t length = 0; };
-std::vector<float> response(Place p) {
-    const Recipe &r = recipeOf(p);
+std::vector<float> response(const Recipe &r, std::uint64_t seed) {
     double last = r.pre / 1000 + r.room;
     for (const Echo &e : r.echo) last = std::max(last, e.at / 1000 + .02);
     const auto n = std::size_t(last * kSounds) + 1;
@@ -88,7 +110,7 @@ std::vector<float> response(Place p) {
             for (std::size_t i = pre; i < n; ++i) {
                 const double t = double(i - pre) / kSounds, x = t / r.room;
                 const double k = 1 - std::exp(-2 * kHalfTurn * std::max(500., r.bright * std::pow(10., -x * 1.1)) / kSounds);
-                a += k * (noise(i * 4 + ear + (std::uint64_t(p) << 40)) - a);
+                a += k * (noise(i * 4 + ear + (seed << 40)) - a);
                 b += k * (a - b);
                 // Срез шума убавляет и громкость: возмещаем, иначе хвост кончится раньше
                 const double level = std::exp(-6.9078 * x) * (1 - std::exp(-t / .004)) * std::min(1., (1 - x) * 20) / std::sqrt(k);
@@ -113,13 +135,16 @@ std::vector<float> response(Place p) {
     }
     return h;
 }
-const Space &space(Place p) {
+const Space &space(const core::PlaceUse &p) {
     static std::mutex lock;
-    static std::map<Place, Space> all;
+    static std::map<std::string, Space> all;
+    const Recipe &r = recipeOf(p);
+    std::string key = std::to_string(int(p.kind));
+    if (p.kind == Place::Scene) key += " " + std::to_string(std::lround(r.room * 100)) + " " + std::to_string(std::lround(r.bright));
     std::lock_guard g(lock);
-    Space &s = all[p];
-    if (s.length || recipeOf(p).wet <= 0) return s;
-    const std::vector<float> h = response(p);
+    Space &s = all[key];
+    if (s.length || r.wet <= 0) return s;
+    const std::vector<float> h = response(r, std::uint64_t(p.kind));
     s.length = std::int64_t(h.size() / 2);
     for (std::size_t from = 0; from < h.size() / 2; from += kBlockSize) {
         std::vector<Complex> x(kFrame);
@@ -132,14 +157,14 @@ const Space &space(Place p) {
 
 struct Shares { float dry = 1, wet = 0; };
 Shares shares(const core::PlaceUse &p) {
-    const Recipe &r = recipeOf(p.kind);
+    const Recipe &r = recipeOf(p);
     if (r.wet <= 0) return {};
     double w = r.wet;
     if (core::hasAway(p.kind)) w = p.away <= 30 ? w * (.35 + .65 * p.away / 30.) : w + (.93 - w) * (p.away - 30) / 70.;
     const double a = std::asin(std::sqrt(w)) * p.strength / 100.;
     return {float(std::cos(a)), float(std::sin(a))};
 }
-bool toned(Place p) { const Recipe &r = recipeOf(p); return r.low || r.high || r.density || r.drive || r.bellHz || r.topHz || r.bottomDb; }
+bool toned(const core::PlaceUse &p) { const Recipe &r = recipeOf(p); return p.kind == Place::Scene || r.low || r.high || r.density || r.drive || r.bellHz || r.topHz || r.bottomDb; }
 }  // namespace
 
 double Stay::share(std::int64_t t) const {
@@ -148,11 +173,32 @@ double Stay::share(std::int64_t t) const {
     if (out) v = std::min(v, std::clamp((double(to() - t) - .5) / double(out), 0., 1.)); else if (t >= end) v = 0;
     return v * v * (3 - 2 * v);
 }
-std::int64_t echoLength(const core::PlaceUse &p) { return p.strength > 0 ? space(p.kind).length : 0; }
+std::int64_t echoLength(const core::PlaceUse &p) { return p.strength > 0 ? space(p).length : 0; }
+
+std::vector<float> reflections(const core::SceneSound &s, const std::vector<float> &stereo) {
+    core::PlaceUse p{Place::Scene, 100, 15, 30, std::make_shared<const core::SceneSound>(s)};
+    const Space &h = space(p);
+    const std::size_t n = stereo.size() / 2;
+    std::vector<float> out(stereo.size());
+    std::vector<std::vector<Complex>> blocks;
+    for (std::size_t from = 0; from < n; from += kBlockSize) {
+        std::vector<Complex> x(kFrame), y(kFrame);
+        for (std::size_t i = 0; i < kFrame; ++i) if (from + i >= kBlockSize && from + i - kBlockSize < n) x[i].re = (stereo[(from + i - kBlockSize) * 2] + stereo[(from + i - kBlockSize) * 2 + 1]) / 2;
+        fourier(x.data(), false);
+        blocks.push_back(std::move(x));
+        for (std::size_t j = 0; j < h.parts.size() && j < blocks.size(); ++j) {
+            const Complex *a = blocks[blocks.size() - 1 - j].data(), *b = h.parts[j].data();
+            for (std::size_t i = 0; i < kFrame; ++i) { y[i].re += a[i].re * b[i].re - a[i].im * b[i].im; y[i].im += a[i].re * b[i].im + a[i].im * b[i].re; }
+        }
+        fourier(y.data(), true);
+        for (std::size_t i = 0; i < kBlockSize && from + i < n; ++i) { out[(from + i) * 2] = y[i + kBlockSize].re; out[(from + i) * 2 + 1] = y[i + kBlockSize].im; }
+    }
+    return out;
+}
 
 void PlaceSound::Tone::step(const core::PlaceUse &p, std::int64_t begin, std::int64_t length, float *s, int n) {
-    const Recipe &r = recipeOf(p.kind);
-    if (!toned(p.kind)) return;
+    const Recipe &r = recipeOf(p);
+    if (!toned(p)) return;
     const double k = p.strength / 100.;
     // «Сила» ведёт срезы от краёв слышимого к их месту
     if (r.low) for (Cut *c : {&low, &lowEnd}) c->set(20 * std::pow(r.low / 20, k), true, r.lowOrder);
@@ -160,6 +206,11 @@ void PlaceSound::Tone::step(const core::PlaceUse &p, std::int64_t begin, std::in
     if (r.bellHz) bell.bell(r.bellHz, r.bellDb * k, r.bellWide);
     if (r.topHz) shelf.shelf(r.topHz, r.topDb * k, true);
     if (r.bottomDb) shelf.shelf(180, r.bottomDb * k, false);
+    const bool bands = p.kind == Place::Scene;
+    if (bands) for (std::size_t i = 0; i < tone.size(); ++i) {
+        // Крайние — полки: ниже и выше тоже слышно
+        if (i == 0 || i + 1 == tone.size()) tone[i].shelf(core::kSceneBands[i] * (i ? .75 : 1.4), r.tone[i] * k, i != 0); else tone[i].bell(core::kSceneBands[i], r.tone[i] * k, 1.2);
+    }
     for (int i = 0; i < n * 2; ++i) {
         double x = s[i];
         const int c = i & 1;
@@ -167,6 +218,7 @@ void PlaceSound::Tone::step(const core::PlaceUse &p, std::int64_t begin, std::in
         if (r.high) x = high.step(c, x);
         if (r.bellHz) x = bell.step(c, x);
         if (r.topHz || r.bottomDb) x = shelf.step(c, x);
+        if (bands) for (Band &b : tone) x = b.step(c, x);
         s[i] = float(x);
     }
     if (r.density > 0) {
@@ -211,12 +263,12 @@ void PlaceSound::Tone::step(const core::PlaceUse &p, std::int64_t begin, std::in
 
 // Срезанный голос тише: возмещение меряется один раз на звуке с частотами речи
 double placeGain(const core::PlaceUse &p) {
-    const Recipe &r = recipeOf(p.kind);
-    if (!toned(p.kind)) return 1;
+    const Recipe &r = recipeOf(p);
+    if (!toned(p)) return 1;
     static std::mutex lock;
-    static std::map<std::pair<int, int>, double> all;
+    static std::map<std::string, double> all;
     std::lock_guard g(lock);
-    double &v = all[{int(p.kind), p.strength}];
+    double &v = all[keyOf(p) + " / " + std::to_string(p.strength)];
     if (v > 0) return v;
     PlaceSound::Tone tone;
     Loudness before, after;
@@ -240,7 +292,7 @@ double placeGain(const core::PlaceUse &p) {
 }
 
 void PlaceSound::colour(const Stay &s, const Read &read, std::int64_t upto) {
-    const Recipe &r = recipeOf(s.place.kind);
+    const Recipe &r = recipeOf(s.place);
     const float all = float(placeGain(s.place));
     VoiceLook look;
     look.tune = r.voice;
@@ -275,7 +327,7 @@ void PlaceSound::colour(const Stay &s, const Read &read, std::int64_t upto) {
 
 const std::vector<float> &PlaceSound::wet(const Stay &s, const Read &read, std::int64_t block) {
     for (const Wet &w : m_wet) if (w.block == block) return w.s;
-    const Space &h = space(s.place.kind);
+    const Space &h = space(s.place);
     colour(s, read, (block + 1) * kBlockSize);
     if (m_blocks.empty()) m_first = block - std::int64_t(h.parts.size());
     while (m_first + std::int64_t(m_blocks.size()) <= block) {
@@ -327,7 +379,7 @@ void PlaceSound::plain(const Stay &s, const Read &read, std::int64_t at, float *
 
 void PlaceSound::add(const Stay &s, const Read &read, std::int64_t at, float *out, int count) {
     const std::int64_t end = m_doneAt + std::int64_t(m_done.size() / 2);
-    if (m_ready && s.place.kind != m_stay.place.kind) m_ready = false;
+    if (m_ready && (s.place.kind != m_stay.place.kind || (s.place.scene && !(*s.place.scene == *m_stay.place.scene)))) m_ready = false;
     if (m_ready && (at < m_next ? at - kLimitRunUp < m_doneAt || m_limits.empty() || at < m_limits.front().first : at > m_next + kSounds)) m_ready = false;
     if (m_ready && (m_changed || !(s == m_stay)) && at < end) {
         // Правка на ходу: сыгранное остаётся, дальше считается заново
@@ -342,9 +394,9 @@ void PlaceSound::add(const Stay &s, const Read &read, std::int64_t at, float *ou
     m_changed = false;
     m_stay = s;
     if (!m_ready) {
-        const std::int64_t need = kLimitRunUp + kBlockSize * 2 + space(s.place.kind).length;
+        const std::int64_t need = kLimitRunUp + kBlockSize * 2 + space(s.place).length;
         // Хвосту нужно всё, что его создало; плотности и хрипу — разгон
-        const std::int64_t from = std::max(at - need - (toned(s.place.kind) ? kSettle : 0), s.from() - kPart);
+        const std::int64_t from = std::max(at - need - (toned(s.place) ? kSettle : 0), s.from() - kPart);
         m_doneAt = down(from, kPart) * kPart;
         m_done.clear();
         m_shots.clear();

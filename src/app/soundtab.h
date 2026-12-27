@@ -82,7 +82,7 @@ public:
     // «Где звучит» и «Чей голос»: примерить на слух, перестать, открыть «Высоту голоса», послушать стык
     std::function<void(const core::Project &, const core::SoundPick &)> onTry;
     std::function<void()> onTryEnd, onHint;                    // onHint — строка внизу окна другая
-    std::function<void(const core::SoundPick &)> onTune;
+    std::function<void(const core::SoundPick &)> onTune, onScene;                       // onScene — «Подогнать под сцену»
     std::function<void(const core::Id &left)> onHearJoint;
     // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
     std::function<QList<MenuItem>(std::function<void(const core::PluginUse &)> add)> pluginMenu;

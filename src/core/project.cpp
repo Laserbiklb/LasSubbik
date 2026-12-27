@@ -72,7 +72,14 @@ void Fields::operator()(const char *n, Edits &v) { if (m_out) { if (!v.empty()) 
 void Fields::operator()(const char *n, PlaceUse &v) {
     if (m_out) {
         if (v == PlaceUse()) return;
-        m_out->set(n, Json::Object{{"kind", placeName(v.kind)}, {"strength", v.strength}, {"noise", v.noise}, {"away", v.away}});
+        Json j{Json::Object{{"kind", placeName(v.kind)}, {"strength", v.strength}, {"noise", v.noise}, {"away", v.away}}};
+        if (v.scene) {
+            const SceneSound &s = *v.scene;
+            Json::Array tone;
+            for (const double x : s.tone) tone.push_back(x);
+            j.set("scene", Json::Object{{"room", s.room}, {"wet", s.wet}, {"bright", s.bright}, {"tone", std::move(tone)}, {"gain", s.gain}, {"name", s.name}, {"from", s.from}, {"to", s.to}});
+        }
+        m_out->set(n, std::move(j));
         return;
     }
     const Json &j = (*m_in)[n];
@@ -82,6 +89,21 @@ void Fields::operator()(const char *n, PlaceUse &v) {
     v.strength = int(std::clamp<std::int64_t>(j["strength"].toInt(v.strength), 0, 100));
     v.noise = int(std::clamp<std::int64_t>(j["noise"].toInt(v.noise), 0, 100));
     v.away = int(std::clamp<std::int64_t>(j["away"].toInt(v.away), 0, 100));
+    if (const Json &z = j["scene"]; v.kind == Place::Scene && z.isObject()) {
+        const auto number = [&](const Json &x, double low, double high, double usual) { const double d = x.toDouble(usual); return std::isfinite(d) ? std::clamp(d, low, high) : usual; };
+        SceneSound s;
+        s.room = number(z["room"], 0, 5, 0);
+        s.wet = number(z["wet"], 0, .8, 0);
+        s.bright = number(z["bright"], 1000, 12000, 6000);
+        s.gain = number(z["gain"], -24, 12, 0);
+        const auto &tone = z["tone"].array();
+        for (std::size_t i = 0; i < s.tone.size() && i < tone.size(); ++i) s.tone[i] = number(tone[i], -18, 6, 0);
+        s.name = z["name"].toString();
+        s.from = z["from"].toInt();
+        s.to = z["to"].toInt();
+        v.scene = std::make_shared<const SceneSound>(std::move(s));
+    }
+    tidy(v);
 }
 void Fields::operator()(const char *n, VoiceUse &v) {
     if (m_out) {
