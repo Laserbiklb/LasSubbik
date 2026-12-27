@@ -2,6 +2,7 @@
 #include "compound.h"
 #include "log.h"
 #include "sequence.h"
+#include "splitting.h"
 #include <algorithm>
 #include <charconv>
 
@@ -27,15 +28,30 @@ bool parseName(const std::string &s, std::string &key, core::Span &at) {
 
 struct Counting {                                  // звук по шагам, от исходного файла
     media::Sound file;
+    SplitReader split;
     bool good;
     std::unique_ptr<core::EditChain> chain;
     Counting(const core::Media &m, const core::Edits &e, std::stop_token stop) {
-        good = !e.empty() && file.open(core::realPath(m.path), e[0].stream, e[0].channels == core::Channels::Center) == media::Fail::None;
-        if (good) chain = std::make_unique<core::EditChain>(e, lengthOf(m), [this, stop](std::int64_t at, float *o, int n) { return file.read(at, o, n, stop); });
+        good = !e.empty() && SplitReader::have(e) && file.open(core::realPath(m.path), e[0].stream, e[0].channels == core::Channels::Center) == media::Fail::None;
+        if (good) chain = std::make_unique<core::EditChain>(e, lengthOf(m), [this, stop](std::int64_t at, float *o, int n) { return file.read(at, o, n, stop); }, split.files());
     }
 };
 Baked of(core::Error e) { return e == core::Error::NoSpace ? Baked::NoSpace : Baked::Failed; }
 }  // namespace
+
+bool SplitReader::have(const core::Edits &e) {
+    std::error_code ec;
+    return std::all_of(e.begin(), e.end(), [&](const core::EditStep &x) { return x.type != core::SoundEdit::Split || fs::exists(core::realPath(x.file), ec); });
+}
+bool SplitReader::read(const std::string &file, std::int64_t from, float *out, int count) {
+    auto &s = m_open[file];
+    if (!s) {
+        auto n = std::make_unique<media::Sound>();
+        if (n->open(core::realPath(file)) != media::Fail::None) return false;
+        s = std::move(n);
+    }
+    return s->read(from, out, count);
+}
 
 EditStore::EditStore() : m_thread([this](std::stop_token s) { run(s); }) {}
 EditStore::~EditStore() {
@@ -95,6 +111,7 @@ std::shared_ptr<const ReadyEdit> EditStore::find(const std::string &key, core::S
 
 EditStore::State EditStore::state(const core::Clip &c, const core::Media &m) const {
     if (c.edits.empty()) return State::Ready;
+    if (core::coveredBySplit(c, lengthOf(m))) return SplitReader::have({c.edits.back()}) ? State::Ready : State::Lost;
     const std::string key = core::editsKey(m, c.edits);
     const core::Span need = inside(core::heardOf(c), lengthOf(m));
     if (const auto r = find(key, need); r && r->from <= need.from && r->to >= need.to) return State::Ready;
@@ -108,7 +125,7 @@ void EditStore::want(const core::Project &view) {
     p.each<core::Clip>([&](const core::Clip &c) {
         if (c.edits.empty()) return;
         const auto m = p.get<core::Media>(c.media);
-        if (!m) return;
+        if (!m || core::coveredBySplit(c, lengthOf(*m))) return;
         const core::Span need = inside(core::heardOf(c), lengthOf(*m));
         if (need.from >= need.to) return;
         const std::string key = core::editsKey(*m, c.edits);
@@ -264,6 +281,7 @@ bool ClipFile::open(const core::Media &m, const core::Clip &c, std::shared_ptr<c
     m_stream = m_edits[0].stream;
     m_center = m_edits[0].channels == core::Channels::Center;
     m_key = core::editsKey(m, m_edits);
+    if (core::coveredBySplit(c, lengthOf(m)) && SplitReader::have({c.edits.back()})) return m_direct = true;
     refresh();
     // Исходный файл мог пропасть: пока готового хватает, он и не нужен
     return (m_ready && m_ready->from <= m_need.from && m_ready->to >= m_need.to) || source() || m_ready;
@@ -274,13 +292,13 @@ bool ClipFile::source() {
         m_tried = true;
         m_good = m_file.open(core::realPath(m_media.path), m_stream, m_center) == media::Fail::None;
         if (m_good && m_live && !m_edits.empty())
-            m_chain = std::make_unique<core::EditChain>(m_edits, lengthOf(m_media), [this](std::int64_t at, float *o, int n) { return m_file.read(at, o, n); });
+            m_chain = std::make_unique<core::EditChain>(m_edits, lengthOf(m_media), [this](std::int64_t at, float *o, int n) { return m_file.read(at, o, n); }, m_split.files());
     }
     return m_good;
 }
 
 bool ClipFile::refresh() {
-    if (m_edits.empty() || !m_store) return false;
+    if (m_edits.empty() || !m_store || m_direct) return false;
     if (m_ready && m_ready->from <= m_need.from && m_ready->to >= m_need.to) return false;
     auto r = m_store->find(m_key, m_need);
     if (r == m_ready) return false;
@@ -290,16 +308,22 @@ bool ClipFile::refresh() {
 
 void ClipFile::read(std::int64_t from, float *out, int count) {
     if (m_edits.empty()) { m_file.read(from, out, count); return; }
+    const core::EditStep &last = m_edits.back();
+    const bool silent = std::any_of(m_edits.begin(), m_edits.end(), [](const core::EditStep &e) { return e.voice; });
     for (const std::int64_t to = from + count; from < to;) {
         const ReadyEdit *r = m_ready.get();
         int n = int(to - from);
-        if (r && from >= r->from && from < r->to) {
+        if (m_direct && from >= last.from && from < last.to) {
+            n = int(std::min(to, last.to) - from);
+            if (!m_split.read(last.file, from - last.from, out, n)) std::fill_n(out, n * 2, 0.f);
+        } else if (r && from >= r->from && from < r->to) {
             n = int(std::min(to, r->to) - from);
             if (!r->file->read(from - r->from, out, n)) std::fill_n(out, n * 2, 0.f);
         } else {
             if (r && from < r->from && to > r->from) n = int(r->from - from);
+            if (m_direct && from < last.from && to > last.from) n = int(last.from - from);
             if (from < 0 && !m_chain) n = int(std::min<std::int64_t>(n, -from));
-            if ((from < 0 && !m_chain) || !source()) std::fill_n(out, n * 2, 0.f);
+            if ((from < 0 && !m_chain) || !source() || (silent && !m_chain)) std::fill_n(out, n * 2, 0.f);
             else if (m_chain) m_chain->read(from, out, n);
             else {
                 m_file.read(from, out, n);
@@ -312,6 +336,17 @@ void ClipFile::read(std::int64_t from, float *out, int count) {
 }
 
 // ---------------------------------------------------------------- применить
+
+EditRead readEdits(const core::Media &m, const core::Edits &e, core::Channels channels, int stream, std::stop_token stop) {
+    if (e.empty()) {
+        auto f = std::make_shared<media::Sound>();
+        if (f->open(core::realPath(m.path), stream, channels == core::Channels::Center) != media::Fail::None) return {};
+        return [f, channels, stop](std::int64_t from, float *out, int n) { if (!f->read(from, out, n, stop)) return false; core::takeChannels(channels, out, n); return true; };
+    }
+    auto c = std::make_shared<Counting>(m, e, stop);
+    if (!c->good) return {};
+    return [c, channels, stop](std::int64_t from, float *out, int n) { if (stop.stop_requested() || !c->chain->read(from, out, n)) return false; core::takeChannels(channels, out, n); return true; };
+}
 
 bool editLevels(const core::Media &m, const core::Clip &c, const core::EditStep &e, core::EditLevels &out, std::stop_token stop, const EditStore::Progress &progress) {
     core::Edits all = c.edits;

@@ -15,6 +15,17 @@ namespace sound {
 struct ReadyEdit { std::int64_t from = 0, to = 0; std::shared_ptr<WavFile> file; std::filesystem::path path; };
 enum class Baked { Done, Stopped, NoSource, NoSpace, Failed };
 
+// Готовые фон и голос («Отделить голос от музыки»), открываются по мере надобности
+class SplitReader {
+public:
+    static bool have(const core::Edits &e);        // все нужные файлы на месте
+    bool read(const std::string &file, std::int64_t from, float *out, int count);
+    core::EditChain::Files files() { return [this](const std::string &f, std::int64_t at, float *o, int n) { return read(f, at, o, n); }; }
+
+private:
+    std::map<std::string, std::unique_ptr<media::Sound>> m_open;
+};
+
 class EditStore {
 public:
     using Progress = std::function<void(double)>;  // 0…1
@@ -75,9 +86,14 @@ private:
     bool m_live = false, m_center = false, m_tried = false, m_good = false;
     int m_stream = 0;
     media::Sound m_file;
+    SplitReader m_split;
+    bool m_direct = false;                         // всё видимое — в готовом фоне или голосе: считать нечего
     std::unique_ptr<core::EditChain> m_chain;
 };
 
+// Звук клипа перед разделением: файл с этими шагами и каналами. Пусто — файла нет. Чтение: ложь — остановлено
+using EditRead = std::function<bool(std::int64_t from, float *out, int count)>;
+EditRead readEdits(const core::Media &m, const core::Edits &e, core::Channels channels, int stream, std::stop_token stop = {});
 // Измерить то, к чему применят: для чисел в окне
 bool editLevels(const core::Media &m, const core::Clip &c, const core::EditStep &e, core::EditLevels &out, std::stop_token stop = {}, const EditStore::Progress &progress = {});
 // Применить: посчитать величины и готовый звук. Долго — в своём потоке; клип потом меняет core::withEdit

@@ -1,6 +1,7 @@
 #include "soundpick.h"
 #include "files.h"
 #include "sequence.h"
+#include "splitting.h"
 #include "tracks.h"
 #include <algorithm>
 #include <map>
@@ -18,7 +19,11 @@ std::vector<Id> soundsOf(const Project &p, const Picked &picked, const Id &click
         const auto c = p.get<Clip>(id);
         if (!c) return;
         if (soundTrack(p, c->track)) return add(id);
-        if (c->link) p.each<Clip>([&](const Clip &o) { if (o.link == c->link && !(o.id == id) && soundTrack(p, o.track)) add(o.id); });
+        // Отделённый голос — последним: у видео настраивается его фон
+        if (c->link) for (const bool voice : {false, true}) p.each<Clip>([&](const Clip &o) {
+            const EditStep *s = splitOf(o.edits);
+            if (o.link == c->link && !(o.id == id) && soundTrack(p, o.track) && (s && s->voice) == voice) add(o.id);
+        });
     };
     const bool one = !clicked ? picked.size() == 1 : picked.contains(clicked) && together(p, {clicked}) == picked;
     if (clicked && picked.contains(clicked)) take(clicked);

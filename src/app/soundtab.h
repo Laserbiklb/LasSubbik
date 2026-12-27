@@ -70,6 +70,7 @@ public:
     void setStreams(const std::string &path, QStringList names, int channels);           // дорожки внутри файла
 
     std::function<void(const core::SoundPick &)> onPick;
+    std::function<void(const std::vector<core::Id> &clips, bool track)> onSplit;           // «Отделить голос от музыки»
     std::function<std::optional<double>(const core::Media &, int stream)> speechIn;      // какая часть файла — речь, для «Что в звуке»
     void refresh() { show(core::Project(m_project), core::SoundPick(m_pick)); }          // «Профи» включили, нашлась речь
     QString hint() const;                                      // строка внизу окна

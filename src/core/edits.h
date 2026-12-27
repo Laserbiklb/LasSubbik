@@ -12,8 +12,8 @@ namespace core {
 struct Media;
 struct State;
 
-enum class SoundEdit { Amplify, Normalize, FadeIn, FadeOut, Clicks, Clipping, Gate };
-inline constexpr int kEdits = 7;
+enum class SoundEdit { Amplify, Normalize, FadeIn, FadeOut, Clicks, Clipping, Gate, Split };
+inline constexpr int kEdits = 7;                       // сколько их в меню; Split — «Отделить голос от музыки», см. splitting.h
 const SoundFxKind &editKind(SoundEdit t);               // имя для файла и настройки с пределами
 
 // Места настроек в EditStep::v
@@ -35,6 +35,10 @@ struct EditStep {
     bool back = false;                             // клип шёл назад: «раньше» и «позже» поменялись местами
     Channels channels = Channels::Both;            // что было выбрано у клипа перед этим шагом
     int stream = 0;
+    // Split: готовый файл с фоном или голосом, закрывает from…to. Не кэш: заново сам не считается
+    std::string file;
+    bool voice = false;
+    std::string pair;                              // общий номер фона и голоса
     bool operator==(const EditStep &) const = default;
 };
 using Edits = std::vector<EditStep>;
@@ -45,7 +49,7 @@ std::string editsKey(const Media &m, const Edits &e);       // имя готов
 
 std::set<std::string> editsIn(const State &s);             // все имена, нужные проекту и его истории; долго
 
-struct Span { std::int64_t from = 0, to = 0; };
+struct Span { std::int64_t from = 0, to = 0; bool operator==(const Span &) const = default; };
 Span heardOf(const Clip &c);                       // видимая часть клипа в файле
 // Новый шаг с обычными настройками; без отрезка — на весь клип
 EditStep newEdit(const Clip &c, SoundEdit t, std::optional<Span> part = {});
@@ -60,7 +64,8 @@ void takeChannels(Channels c, float *stereo, int count);    // центр выб
 class EditChain {
 public:
     using Read = std::function<bool(std::int64_t from, float *out, int count)>;     // звук файла; ложь — остановлено
-    EditChain(Edits steps, std::int64_t length, Read source);
+    using Files = std::function<bool(const std::string &file, std::int64_t from, float *out, int count)>;      // готовый фон или голос, от начала его файла
+    EditChain(Edits steps, std::int64_t length, Read source, Files files = {});
     bool read(std::int64_t from, float *out, int count);                            // после всех шагов
     bool before(std::int64_t from, float *out, int count);                          // перед последним шагом
     static constexpr int kPart = 1 << 18;
@@ -74,9 +79,11 @@ private:
     bool clicks(std::size_t step, std::int64_t at, float *out);
     bool clipping(std::size_t step, std::int64_t at, float *out);
     bool gate(std::size_t step, std::int64_t at, float *out);
+    bool split(const EditStep &e, std::int64_t at, float *out) const;
     const Edits m_steps;
     const std::int64_t m_length;
     const Read m_source;
+    const Files m_files;
     std::vector<std::vector<Part>> m_parts;
     std::uint64_t m_turn = 0;
 };

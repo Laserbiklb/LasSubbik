@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "splitting.h"
 #include "filetools.h"
 #include "fitmark.h"
 #include "identity.h"
@@ -196,15 +197,16 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
         // Записи, которых нет в сохранённом проекте, без него не нужны: посчитать их заново нельзя, но и найти уже нечем
         const core::fs::path data = m_session->file().empty() || m_session->readOnly() ? core::fs::path() : m_session->dataFolder();
         auto keep = std::make_shared<core::State>(m_session->saved());
-        const bool lost = !data.empty() && unsavedRecordings() > 0;
+        const auto splits = core::splitsIn(m_session->doc.state()), kept = core::splitsIn(m_session->saved());
+        const bool lost = !data.empty() && (unsavedRecordings() > 0 || !std::includes(kept.begin(), kept.end(), splits.begin(), splits.end()));
         m_lastFile = m_session->file();
         m_session->close();
         if (m_trouble) m_messages.close(std::exchange(m_trouble, 0));
         if (m_restored) m_messages.close(std::exchange(m_restored, 0));
         emit changed();
         if (lost) background([data, keep, now = core::nowMs()] {
-            const auto need = core::recordingsIn(*keep);
-            for (int i = 0; i < 20; ++i) { core::sweepRecordings(data, need, now); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }   // просмотр отпускает файлы не сразу
+            const auto need = core::recordingsIn(*keep), parts = core::splitsIn(*keep);
+            for (int i = 0; i < 20; ++i) { core::sweepRecordings(data, need, now); core::sweepSplits(data, parts, now); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }   // просмотр отпускает файлы не сразу
         }, [] {});
         then();
     };

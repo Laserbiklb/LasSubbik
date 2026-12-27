@@ -5,6 +5,7 @@
 #include "level.h"
 #include "montage.h"
 #include "speed.h"
+#include "splitting.h"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -490,6 +491,10 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
             for (const Id &id : gone) w.eraseObject(k, id);
         }
         w.erase<Media>(o->media);
+    }
+    if (Picked copies; !ids.empty()) {            // составной мог быть не один: у фона и голоса — свой номер
+        for (const auto &[was, now] : ids) copies.insert(now);
+        newPairs(w, copies);
     }
     r.project = viewOf(w, view.at);
     r.result = Unpacked::Result::Done;

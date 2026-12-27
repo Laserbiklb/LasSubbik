@@ -137,7 +137,9 @@ std::vector<ModelInfo> modelCatalogue() {
     add("sam3", "models.clean", "model.mask.best", "SAM 3", {}, 3400000000);
     add("tapnext", "models.clean", "model.track", "TAPNext++",
         {{"tapnext.onnx", 388864514, "d1d0f10ada85788a3a4a32901c976259696a69ad9d2ac6bb6f7df37b7c447d37", {"https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/tapnext.onnx"}}});
-    add("bandit-v2", "models.sound", "model.voice", "BandIt v2", {}, 80000000);
+    const auto bandit = [](const char *file, quint64 size, const char *sum) { return hugging("rostrumstudios/bandit-v2", "45ebc82c605dd67b730a357ff0917cf1add6e2a6", file, size, sum); };
+    add("bandit-v2", "models.sound", "model.voice", "BandIt v2",       // в README — лицензия CC BY-SA 4.0 и авторы: она едет вместе с моделью
+        {bandit("bandit_v2_speech.onnx", 80780627, "33a0c717281c33d582a6d958da12c7e50aa2a91281f0e8e525784b236bf509fb"), bandit("README.md", 3350, "33273f896f439e9fa857d6637b26cc6f784c4f3c0921eafd2ac5ba63012f57b3")});
     add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
     ModelInfo &f = add("ffmpeg", "models.addons", "model.ffmpeg", "FFmpeg",
         {{"ffmpeg-9.1-essentials_build.zip", 119467219, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",

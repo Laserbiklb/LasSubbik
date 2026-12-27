@@ -4,6 +4,7 @@
 #include "compound.h"
 #include "join.h"
 #include "level.h"
+#include "splitting.h"
 #include <algorithm>
 #include <cmath>
 
@@ -511,6 +512,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         }
         if (any) p = viewOf(w, was.at);
     }
+    newPairs(p, r.pieces);
     settleJoins(p);
     return r;
 }

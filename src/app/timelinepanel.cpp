@@ -4,6 +4,8 @@
 #include "protab.h"
 #include "timecode.h"
 #include "onewindow.h"
+#include "soundpick.h"
+#include "splitting.h"
 #include <QLocale>
 #include <QApplication>
 #include <QEvent>
@@ -1324,7 +1326,13 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         joined();
         if (look == core::Look::Video || comp) {
             const auto c = static_cast<const core::Clip *>(h.bar->what.get());
-            if (c->link || comp) item("clip.voice", nullptr);
+            if (comp) { item("clip.voice", [] {}); l.last().enabled = false; l.last().hint = tx("split.compound"); }
+            else if (c->link) {
+                const std::vector<core::Id> sounds = core::soundsOf(m_project, core::together(m_project, {id}), id);
+                const auto can = sounds.empty() ? core::SplitCan::Nothing : core::canSplit(m_project, sounds.front());
+                item("clip.voice", [this, sounds] { if (onSplit && !sounds.empty()) onSplit(sounds.front()); });
+                if (can != core::SplitCan::Yes) { l.last().enabled = false; l.last().hint = tx("sound.locked"); }
+            }
             if (comp) { item("clip.off", [this, id] { editClip(id, "step.mute", [](core::Clip &k) { k.off = !k.off; }); }); l.last().checked = c->off; }
             item("clip.speed", [this, id, at = m_view->mapToGlobal(p).toPoint()] {
                 std::vector<core::Id> clips;

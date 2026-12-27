@@ -6,6 +6,7 @@
 #include "files.h"
 #include "picture.h"
 #include "sound.h"
+#include "splitting.h"
 #include <wincodec.h>
 #include <algorithm>
 #include <cmath>
@@ -245,6 +246,9 @@ engine::Strips::PicturePtr Store::picture(const core::Media &m, std::int64_t tim
     return r;
 }
 
+// У отделённого голоса прежний звук вокруг не показывается: там тишина
+static bool lone(const core::Clip &c) { const core::EditStep *s = core::splitOf(c.edits); return s && s->voice; }
+
 std::string Store::soundKey(const core::Media &m, const core::Clip &c) {
     const int stream = c.edits.empty() ? c.stream : c.edits[0].stream;
     const bool center = (c.edits.empty() ? c.channels : c.edits[0].channels) == core::Channels::Center;
@@ -260,7 +264,7 @@ Store::SoundPtr Store::soundOf(const core::Media &m, const core::Clip &c) {
         s->key = soundKey(m, c);
     }
     // После разового эффекта сначала показывается исходная волна
-    if (!s->whole && !c.edits.empty()) {
+    if (!s->whole && !c.edits.empty() && !lone(c)) {
         core::Clip raw = c;
         raw.stream = c.edits[0].stream;
         raw.channels = c.edits[0].channels;
@@ -277,7 +281,7 @@ engine::Strips::WavePtr Store::wave(const core::Media &m, const core::Clip &c) {
     std::lock_guard g(m_lock);
     if (m_closed) return {};
     const SoundPtr s = soundOf(m, c);
-    if (!s->done && !s->bad && (c.edits.empty() || s->whole)) m_askedWhole.push_back(s);
+    if (!s->done && !s->bad && (c.edits.empty() || s->whole || lone(c))) m_askedWhole.push_back(s);
     return s->whole;
 }
 

@@ -307,19 +307,25 @@ void MainWindow::makePlayer() {
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
     connect(m_player, &Player::pressed, this, [this] { m_timeline->setPicked({}); });
     m_timeline->refuse = [this] { return m_workspace->refuse && m_workspace->refuse(); };
-    m_timeline->onEdit = [this](core::Project p, const QString &title, const QString &merge) { m_workspace->edit(std::move(p), title, merge); };
+    m_timeline->onEdit = [this](core::Project p, const QString &title, const QString &merge) {
+        const bool past = core::stretchedPast(m_workspace->project(), p);
+        if (m_workspace->edit(std::move(p), title, merge) && past) m_messages->show(core::MessageKind::Info, tx("split.stretched"));
+    };
     m_timeline->onCopy = [this] {               // где записи лежат сейчас: проект могут закрыть раньше вставки
         clearBuffer();
         const core::fs::path buffer = core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()) / L"buffer";
-        m_timeline->clipboard().part.each<core::Media>([&](const core::Media &m) {
-            if (m.path.rfind(core::dataName(""), 0) != 0) return;
+        const auto keep = [&](const std::string &path) {
+            if (path.rfind(core::dataName(""), 0) != 0) return;
             // Проект могут закрыть без сохранения, и его папка исчезнет: держим вторую ссылку на файл
-            core::fs::path file = core::realPath(m.path), kept = buffer / file.filename();
+            core::fs::path file = core::realPath(path), kept = buffer / file.filename();
             std::error_code ec;
             core::fs::create_directories(buffer, ec);
             core::fs::create_hard_link(file, kept, ec);
-            m_away[m.path] = {ec ? file : kept, m_workspace->session().dataFolder()};
-        });
+            m_away[path] = {ec ? file : kept, m_workspace->session().dataFolder()};
+        };
+        const core::Project all = core::everythingOf(m_timeline->clipboard().part);
+        m_timeline->clipboard().part.each<core::Media>([&](const core::Media &m) { keep(m.path); });
+        all.each<core::Clip>([&](const core::Clip &c) { for (const core::EditStep &e : c.edits) if (!e.file.empty()) keep(e.file); });     // отделённые голос и фон
     };
     m_timeline->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_timeline->keyOf = [this](const char *id) { return m_commands.key(QString::fromLatin1(id)); };
@@ -394,6 +400,16 @@ core::Project MainWindow::ownRecordings(core::Project part) {
         if (ec) continue;
         m.path = core::dataName((picture ? "images/" : "audio/recordings/") + core::toUtf8(to.filename()));
         part.put(m);
+    }
+    // Имена у голоса и фона неповторимые: менять их не нужно
+    if (!place.empty()) for (const auto &[path, where] : m_away) {
+        if (!path.starts_with(core::splitFolder()) || where.second == place) continue;
+        std::error_code ec;
+        const core::fs::path to = place / "audio" / "separated" / core::fromUtf8(path.substr(core::splitFolder().size()));
+        core::fs::create_directories(to.parent_path(), ec);
+        if (core::fs::exists(to, ec)) continue;
+        core::fs::create_hard_link(where.first, to, ec);
+        if (ec) core::fs::copy_file(where.first, to, ec);
     }
     return part;
 }
@@ -1086,6 +1102,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     makeDecor();
     makeClean();
     makeCompounds();
+    makeSplit();
     connect(m_workspace, &Workspace::saved, this, [this] {      // чего нет ни в проекте, ни в истории — больше не нужно
         if (m_workspace->session().dataHeld()) return;             // рендер ещё читает снимок
         sweepPaints();
@@ -1094,6 +1111,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
             core::sweepRecordings(folder, core::recordingsIn(state), now);
             core::sweepCovers(folder, core::coversIn(state), now);
             core::sweepCuts(folder, core::cutsIn(state), now);
+            core::sweepSplits(folder, core::splitsIn(state), now);
         }, [] {});
     });
     connect(m_workspace, &Workspace::saved, this, [this] { cardFrame(); });

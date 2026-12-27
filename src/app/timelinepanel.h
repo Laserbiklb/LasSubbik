@@ -154,6 +154,7 @@ public:
     // Составные клипы
     enum class Comp { Open, Unpack, Rename };
     std::function<void(Comp what, const core::Id &clip)> onCompound;
+    std::function<void(const core::Id &clip)> onSplit;         // «Отделить голос от музыки»: звуковой клип
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
     std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
     std::function<MenuItem()> whoSpeaks;      // «Кто говорит ▸» для выделенных реплик

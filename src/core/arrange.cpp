@@ -3,6 +3,7 @@
 #include "join.h"
 #include "lead.h"
 #include "level.h"
+#include "splitting.h"
 #include <algorithm>
 #include <cmath>
 
@@ -234,7 +235,7 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         puts.push_back({&x, isNew ? x.track : to, as, link, group});
         out.pieces.insert(as);
     }
-    if (w.copy) rebind(out.project, m_copies);
+    if (w.copy) { rebind(out.project, m_copies); newPairs(out.project, out.pieces); }
     if (planned) {
         Project shown = m_base;
         for (const Put &k : puts) place(shown, *k.x, k.to, t.by, k.as, k.link, k.group);

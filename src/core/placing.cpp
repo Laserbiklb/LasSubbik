@@ -1,6 +1,7 @@
 #include "placing.h"
 #include "lead.h"
 #include "level.h"
+#include "splitting.h"
 #include "frameindex.h"
 #include <algorithm>
 #include <cmath>
@@ -188,8 +189,9 @@ bool replaceFile(Project &p, const Id &clip, const NewFile &f, std::map<Id, Edit
     const auto renew = [&](Clip &c) {
         c.stream = 0;                                      // дорожки внутри нового файла другие
         if (c.edits.empty()) return;
-        if (redo) (*redo)[c.id] = c.edits;
         c.channels = c.edits.front().channels;
+        std::erase_if(c.edits, [](const EditStep &e) { return e.type == SoundEdit::Split; });      // фон был от прежнего файла
+        if (redo && !c.edits.empty()) (*redo)[c.id] = c.edits;
         c.edits.clear();                                   // величины этих шагов посчитаны по прежнему звуку
     };
     std::vector<Clip> sounds;
@@ -200,6 +202,7 @@ bool replaceFile(Project &p, const Id &clip, const NewFile &f, std::map<Id, Edit
     for (Clip &o : sounds) {
         const auto t = p.get<Track>(o.track);
         if (!f.sound || (t && t->locked)) { o.link = {}; p.put(o); apart = true; continue; }
+        if (const EditStep *s = splitOf(o.edits); s && s->voice) { p.erase<Clip>(o.id); continue; }       // голос был из прежнего файла
         renew(o);
         put(o);
     }

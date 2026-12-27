@@ -37,7 +37,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
     src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
-    src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp src/core/painting.cpp src/core/refining.cpp src/core/paintgroups.cpp src/core/paintshelf.cpp)
+    src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp src/core/painting.cpp src/core/refining.cpp src/core/splitting.cpp src/core/paintgroups.cpp src/core/paintshelf.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
 if(WIN32)
@@ -151,6 +151,10 @@ add_executable(refining_tests tests/refining_tests.cpp)
 target_link_libraries(refining_tests PRIVATE las_core)
 las_options(refining_tests)
 add_test(NAME refining COMMAND refining_tests)
+add_executable(splitting_tests tests/splitting_tests.cpp)
+target_link_libraries(splitting_tests PRIVATE las_core)
+las_options(splitting_tests)
+add_test(NAME splitting COMMAND splitting_tests)
 add_executable(paintgroups_tests tests/paintgroups_tests.cpp)
 target_link_libraries(paintgroups_tests PRIVATE las_core)
 las_options(paintgroups_tests)
@@ -476,7 +480,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/input.cpp src/sound/recorder.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/separate.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/input.cpp src/sound/recorder.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -573,6 +577,10 @@ add_executable(bake_tests tests/bake_tests.cpp)
 target_link_libraries(bake_tests PRIVATE las_sound)
 las_options(bake_tests)
 add_test(NAME bake COMMAND bake_tests)
+add_executable(separate_tests tests/separate_tests.cpp)
+target_link_libraries(separate_tests PRIVATE las_sound)
+las_options(separate_tests)
+add_test(NAME separate COMMAND separate_tests)
 add_executable(sound_tests tests/sound_tests.cpp)
 target_link_libraries(sound_tests PRIVATE las_media)
 target_compile_definitions(sound_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
@@ -791,7 +799,7 @@ qt_add_library(las_app STATIC
     src/app/board.cpp src/app/board.h
     src/app/soundtab.cpp src/app/soundtab.h
     src/app/protab.cpp src/app/protab.h
-    src/app/soundwork.cpp src/app/followwork.cpp src/app/subswork.cpp src/app/bindmenu.cpp src/app/bindmenu.h src/app/autosubswork.cpp src/app/readwork.cpp src/app/burnwindow.cpp src/app/burnwork.cpp src/app/erasework.cpp src/app/whowork.cpp src/app/keywindow.cpp src/app/translatewindow.cpp src/app/translatework.cpp src/app/servicewire.cpp src/app/captionwork.cpp src/app/checker.cpp src/app/checker.h src/app/spellwindow.cpp src/app/spellwindow.h src/app/spellwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cleantab.cpp src/app/cleanwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
+    src/app/soundwork.cpp src/app/splitwork.cpp src/app/followwork.cpp src/app/subswork.cpp src/app/bindmenu.cpp src/app/bindmenu.h src/app/autosubswork.cpp src/app/readwork.cpp src/app/burnwindow.cpp src/app/burnwork.cpp src/app/erasework.cpp src/app/whowork.cpp src/app/keywindow.cpp src/app/translatewindow.cpp src/app/translatework.cpp src/app/servicewire.cpp src/app/captionwork.cpp src/app/checker.cpp src/app/checker.h src/app/spellwindow.cpp src/app/spellwindow.h src/app/spellwork.cpp src/app/subsin.cpp src/app/subsin.h src/app/personwindow.cpp src/app/personwindow.h src/app/colorpopup.cpp src/app/colorpopup.h src/app/animpopup.cpp src/app/animpopup.h src/app/looktab.cpp src/app/looktab.h src/app/decortab.cpp src/app/decortab.h src/app/decorwork.cpp src/app/cleantab.cpp src/app/cleanwork.cpp src/app/cutwork.cpp src/app/smallpic.cpp src/app/smallpic.h src/app/coverwindow.cpp src/app/coverwindow.h src/app/penbar.cpp src/app/penbar.h src/app/gradientpopup.cpp src/app/gradientpopup.h src/app/procue.cpp src/app/procue.h src/app/cueeditor.cpp src/app/cueeditor.h src/app/cuelist.cpp src/app/cuelist.h
     src/app/prowork.cpp src/app/fontshop.cpp src/app/fontshop.h src/app/fontwindow.cpp src/app/fontwindow.h src/app/fontwork.cpp src/app/fontload.cpp
     src/app/keywindows.cpp src/app/keywindows.h
     src/app/timelinekeys.cpp
@@ -842,7 +850,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/follow_window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/clean_window_tests.cpp tests/spell_window_tests.cpp tests/autosubs_window_tests.cpp tests/read_window_tests.cpp tests/burned_window_tests.cpp tests/erase_window_tests.cpp tests/render_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/split_window_tests.cpp tests/follow_window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/clean_window_tests.cpp tests/spell_window_tests.cpp tests/autosubs_window_tests.cpp tests/read_window_tests.cpp tests/burned_window_tests.cpp tests/erase_window_tests.cpp tests/render_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
 # Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
 add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
 target_include_directories(unzip_tests PRIVATE src/app)

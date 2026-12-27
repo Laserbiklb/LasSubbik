@@ -5,6 +5,7 @@
 #include "sequence.h"
 #include "timelinepanel.h"
 #include "tracks.h"
+#include "splitting.h"
 #include <QBoxLayout>
 #include <QLocale>
 #include <QMouseEvent>
@@ -356,6 +357,7 @@ QString SoundTab::hint() const {
     if (m_pick.what == P::Output) return tx("hint.sound.output");
     if (m_pick.what == P::Clips && m_pick.clips.size() > 1) return tx("hint.sound.many");
     if (m_pick.what == P::Track) if (const auto t = m_project.get<core::Track>(m_pick.track); t && core::leadOf(m_project, *t)) return tx("hint.sound.duck");
+    if (m_pick.what == P::Clips && content() == core::SoundKind::Mix) return tx("hint.sound.mix");
     return tx("hint.sound.clip");
 }
 
@@ -513,7 +515,19 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
     const bool track = m_pick.what == core::SoundPick::Track, one = track || m_pick.clips.size() == 1;
     const auto later = [&](const char *name) { auto *b = new WideButton(tx(name)); b->setNotReady(); v->addWidget(b); };
     const auto list = [&](const char *name, const char *now) { auto *h = line(v, tx(name)); auto *b = new ComboBox(tx(name), {tx(now)}); b->setNotReady(); h->addWidget(b, 1); };
-    if (kind == K::Mix) later("sound.split");
+    if (kind == K::Mix) {
+        auto *b = new WideButton(tx("sound.split"));
+        b->setObjectName(QStringLiteral("split"));
+        v->addWidget(b);
+        const auto on = [this, track] { return track ? core::soundsOn(m_project, m_pick.track) : m_pick.clips; };
+        connect(b, &QAbstractButton::clicked, this, [this, on, track] { if (onSplit) onSplit(on(), track); });
+        m_fill.push_back([this, b, on, locked, one] {
+            const auto all = on();
+            const bool can = std::any_of(all.begin(), all.end(), [&](const core::Id &id) { return core::canSplit(m_project, id) == core::SplitCan::Yes; });
+            b->setEnabled(can && !(one && locked));
+            b->setToolTip(can && !(one && locked) ? QString() : tx(locked ? "sound.locked" : "split.compound"));
+        });
+    }
     if (kind == K::Voice || kind == K::Mix) later("sound.better");
     // Живут, пока нет «Улучшить голос»
     auto *h = new QHBoxLayout;

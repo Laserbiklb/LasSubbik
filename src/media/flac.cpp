@@ -92,4 +92,62 @@ std::string flacOf(std::int64_t count, const std::function<std::vector<float>(st
     avio_flush(o.io);
     return std::move(m.data);
 }
+
+bool flacFile(const std::filesystem::path &file, std::int64_t count, const std::function<bool(std::int64_t, float *, int)> &read, std::stop_token stop) {
+    const std::u8string u = file.u8string();
+    const std::string name(u.begin(), u.end());
+    struct File {
+        AVFormatContext *f = nullptr;
+        ~File() { if (f) { if (f->pb) avio_closep(&f->pb); avformat_free_context(f); } }
+    };
+    const auto make = [&] {
+        File o;
+        const AVCodec *c = avcodec_find_encoder(AV_CODEC_ID_FLAC);
+        if (!c || count <= 0 || avformat_alloc_output_context2(&o.f, nullptr, "flac", nullptr) < 0) return false;
+        CodecPtr k(avcodec_alloc_context3(c));
+        if (!k) return false;
+        k->sample_rate = 48000;
+        k->sample_fmt = AV_SAMPLE_FMT_S32;                 // в старших 24 битах
+        k->bits_per_raw_sample = 24;
+        k->time_base = {1, 48000};
+        av_channel_layout_default(&k->ch_layout, 2);
+        if (avcodec_open2(k.get(), c, nullptr) < 0) return false;
+        AVStream *s = avformat_new_stream(o.f, nullptr);
+        if (!s || avcodec_parameters_from_context(s->codecpar, k.get()) < 0 || avio_open(&o.f->pb, name.c_str(), AVIO_FLAG_WRITE) < 0 || avformat_write_header(o.f, nullptr) < 0) return false;
+        PacketPtr packet(av_packet_alloc());
+        const auto drain = [&] {
+            for (;;) {
+                const int e = avcodec_receive_packet(k.get(), packet.get());
+                if (e == AVERROR(EAGAIN) || e == AVERROR_EOF) return true;
+                if (e < 0) return false;
+                av_packet_rescale_ts(packet.get(), k->time_base, s->time_base);
+                packet->stream_index = 0;
+                if (av_interleaved_write_frame(o.f, packet.get()) < 0) return false;
+            }
+        };
+        const int size = k->frame_size > 0 ? k->frame_size : 4096;
+        std::vector<float> have(std::size_t(size) * 2);
+        for (std::int64_t at = 0; at < count;) {
+            const int n = int(std::min<std::int64_t>(size, count - at));
+            if (stop.stop_requested() || !read(at, have.data(), n)) return false;
+            FramePtr f(av_frame_alloc());
+            if (!f) return false;
+            f->format = AV_SAMPLE_FMT_S32;
+            f->nb_samples = n;
+            f->sample_rate = 48000;
+            av_channel_layout_default(&f->ch_layout, 2);
+            if (av_frame_get_buffer(f.get(), 0) < 0) return false;
+            auto *to = reinterpret_cast<std::int32_t *>(f->data[0]);
+            for (std::size_t i = 0; i < std::size_t(n) * 2; ++i) to[i] = std::int32_t(std::clamp<std::int64_t>(std::llround(double(have[i]) * 8388608), -8388608, 8388607)) * 256;
+            f->pts = at;
+            at += n;
+            if (avcodec_send_frame(k.get(), f.get()) < 0 || !drain()) return false;
+        }
+        return avcodec_send_frame(k.get(), nullptr) >= 0 && drain() && av_write_trailer(o.f) >= 0 && avio_closep(&o.f->pb) >= 0;
+    };
+    if (make()) return true;
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+    return false;
+}
 }  // namespace media

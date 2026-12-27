@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "settingsfile.h"
 #include "settingswindow.h"
+#include "separate.h"
 #include "soundtab.h"
 #include "cuelist.h"
 #include "spellwindow.h"
@@ -229,6 +230,12 @@ public:
     void autosubs();                          // «Автосубтитры»: проверить, скачать нужное, распознать
     std::function<neuro::Ears()> ears;        // чем распознавать; автотест подставляет своё
     std::function<neuro::VoiceNet()> voices;  // чем узнавать голоса; автотест подставляет своё
+    // «Отделить голос от музыки». Чем искать голос: автотест подставляет своё. Ложь — остановлено
+    struct VoiceMade { bool gpu = false, cpu = false, fellBack = false; };
+    using VoiceTool = std::function<bool(std::int64_t length, const sound::SplitRead &, const sound::SplitWrite &, const std::function<void(double)> &progress, std::stop_token, VoiceMade &)>;
+    std::function<VoiceTool()> splitter;
+    void splitSounds(const std::vector<core::Id> &clips, bool track);
+    Question *splitQuestion() const { return m_splitQuestion; }
     void nameVoices();                        // «Определить в готовых субтитрах»
     bool canName() const;                     // есть незапертые реплики и звук
     std::function<neuro::Tongue()> tongue;    // чем переводить без интернета; автотест подставляет своё
@@ -399,6 +406,13 @@ private:
     std::weak_ptr<Folder> m_folder;
     std::shared_ptr<Folder> dataPlace();
     static neuro::Keep keepOf(const std::shared_ptr<Folder> &f);
+    struct Splitting;
+    std::weak_ptr<Splitting> m_splitting;     // отделяется голос
+    std::shared_ptr<neuro::Bench> m_splitBench;
+    QPointer<Question> m_splitQuestion;
+    void makeSplit();
+    void startSplit(const std::vector<core::Id> &clips, bool many);
+    void splitDone(Splitting &l);
     struct Naming;
     std::weak_ptr<Naming> m_naming;           // определяются говорящие
     void startNaming();
