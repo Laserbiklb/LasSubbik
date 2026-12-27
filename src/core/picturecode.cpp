@@ -157,7 +157,7 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
                 // Кусок «Хорошо» зависит и от соседних кадров
                 k(std::string("хорошо"));
                 const auto plan = paint ? paint->of(p) : nullptr;
-                if (const auto at = plan ? plan->at(m.mask->id, frame) : std::nullopt) for (const auto &x : at->parts) { k(plan->code(at->group, x.part)); k(x.share); }
+                if (const auto at = plan ? plan->at(m.mask->id, frame) : std::nullopt) if (k(std::string(plan->groups()[std::size_t(at->group)].best ? "максимум" : "")); true) for (const auto &x : at->parts) { k(plan->code(at->group, x.part)); k(x.share); }
             }
         }
         else k(m.look.strength);

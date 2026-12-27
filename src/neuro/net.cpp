@@ -128,7 +128,11 @@ private:
         if (windows) fix("samples", 160000);
         if (prints) { fix("voice", kVoicePrints); fix("fbank_frames", 998); fix("frames", 589); }
         for (auto n = in.num<std::uint32_t>(); n; --n) { const std::string name = in.text(); fix(name.c_str(), in.num<std::int64_t>()); }
-        if (in.num<std::uint8_t>()) o.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
+        if (in.num<std::uint8_t>()) {
+            o.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
+            // Веса отдельным файлом — нейросеть больше 2 ГБ или около того
+            if (card < 0 && std::filesystem::exists(std::filesystem::path(file) += ".data")) o.SetGraphOptimizationLevel(ORT_DISABLE_ALL);        // процессор разворачивает половинные числа в полные: большой нейросети нужно вдвое больше памяти
+        }
         if (card >= 0) {
             o.DisableMemPattern();
             o.SetExecutionMode(ORT_SEQUENTIAL);

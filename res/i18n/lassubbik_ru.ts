@@ -759,6 +759,7 @@
 <message id="quality.fast"><source></source><translation>Быстро</translation></message>
 <message id="quality.good"><source></source><translation>Хорошо</translation></message>
 <message id="quality.best"><source></source><translation>Максимум</translation></message>
+<message id="quality.best.need"><source></source><translation>«Максимуму» нужна видеокарта NVIDIA от 12 ГБ</translation></message>
 <message id="clean.strength"><source></source><translation>Сила</translation></message>
 <message id="clean.strength.tip"><source></source><translation>Чем больше, тем сильнее размыто</translation></message>
 <message id="clean.color"><source></source><translation>Цвет</translation></message>
@@ -2594,6 +2595,7 @@
 <message id="paint.note"><source></source><translation>Место под масками дорисовывается в фоне. Работать можно дальше.</translation></message>
 <message id="paint.broken"><source></source><translation>«Хорошо» на этой видеокарте не работает — считаю «Быстро»</translation></message>
 <message id="paint.nocard"><source></source><translation>На этом компьютере «Хорошо» не считается — считаю «Быстро»</translation></message>
+<message id="paint.best.broken"><source></source><translation>Не хватило памяти видеокарты для «Максимум» — считаю «Хорошо»</translation></message>
 <message id="paint.broken.text"><source></source><translation>Уже посчитанное остаётся. В следующий запуск «Хорошо» попробует ещё раз.</translation></message>
 <message id="erase.failed"><source></source><translation>Не получилось стереть</translation></message>
 <message id="erase.failed.text"><source></source><translation>Нейросеть не справилась. Пока место закрыто размытием. Попробуйте перезапустить программу.</translation></message>

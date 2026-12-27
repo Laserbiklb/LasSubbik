@@ -282,7 +282,9 @@ double eraseWork(const Project &p, std::int64_t from, std::int64_t to, EraseWay 
         const std::int64_t a = std::max(from, m.start), b = std::min(to, m.end);
         const MaskLook l = lookOf(m);
         if (b <= a || l.way != MaskWay::Erase || !l.on || !seen(m.track)) return;
-        if (way != EraseWay::Any && (way == EraseWay::Good) != (l.quality >= 1 && g.frame(m.end - 1) - g.frame(m.start) >= 2)) return;
+        const std::int64_t frames = g.frame(m.end - 1) - g.frame(m.start) + 1;
+        const bool good = l.quality >= 1 && frames >= 3;
+        if (way == EraseWay::Best ? !(l.quality >= 2 && frames >= 22) : way != EraseWay::Any && (way == EraseWay::Good) != good) return;
         const FillArea at = fillArea({m.id, l, maskBox(m, l, a, w, h)}, w, h);
         r += double(std::max<std::int64_t>(1, g.frame(b - 1) - g.frame(a) + 1)) * double(at ? tilesOf(at, w, h).all.size() : 1);
     });

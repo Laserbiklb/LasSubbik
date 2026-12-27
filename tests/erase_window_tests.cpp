@@ -216,6 +216,37 @@ static void good(MainWindow &w, const QString &dir) {
     // Куски — в папке проекта; отмена берёт готовое
     const auto files = [&] { return QDir(QString::fromStdWString((w.workspace().session().dataFolder() / "clean").wstring())).entryList({"*.fill"}).size(); };
     CHECK(files() == 3);
+    // «Максимум»: пункт ожил — выбирается, на кадре доработанное; сохранённый кадр его дожидается
+    {
+        std::atomic<int> best = 0;
+        w.bestNet = [&]() -> player::Paints::Best { return [&best](const std::vector<Pixels> &in, const std::vector<Hole> &holes, const std::vector<Pixels> &, std::stop_token) {
+            ++best;
+            auto r = in;
+            for (std::size_t f = 0; f < r.size(); ++f) for (std::size_t i = 0; i < r[f].data.size(); ++i) if (holes[f][i]) r[f].data[i] = 900u | 300u << 10 | 300u << 20 | 3u << 30;
+            return r;
+        }; };
+        emit w.library().changed();
+        CHECK(w.paints().best());
+        w.timeline()->setPicked({});
+        w.timeline()->setPicked({mask});
+        q = nullptr;
+        CHECK(until([&] { q = nullptr; for (auto *b : w.findChildren<QWidget *>()) if (auto *z = dynamic_cast<ComboBox *>(b); z && z->isVisible() && z->accessibleName() == QString::fromUtf8("Качество") && z->can(2)) q = z; return q; }, 3000));
+        if (q) {
+            q->onChange(2);
+            CHECK(lookOf(*now().get<Mask>(mask)).quality == 2);
+            answer = dir + "/третье.png";
+            w.commands().trigger("save.frame");
+            CHECK(until([&] { return told("Кадр сохранён: третье.png"); }, 60000) && best == 1);
+            const QColor c = QImage(answer).pixelColor(QImage(answer).width() / 2, QImage(answer).height() / 2);
+            CHECK(qAbs(c.red() - 224) < 8 && qAbs(c.blue() - 75) < 8);
+            w.commands().trigger("undo");
+            CHECK(lookOf(*now().get<Mask>(mask)).quality == 1);
+        }
+        w.bestNet = nullptr;
+        emit w.library().changed();
+        CHECK(!w.paints().best());
+        calls = 3;
+    }
     w.commands().trigger("undo");
     CHECK(until([&] { return w.paints().needed() && !w.paints().state().left; }) && calls == 3);
     // Рендер оценивает и «Хорошо»

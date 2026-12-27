@@ -59,17 +59,21 @@ QString computerText(const QString &display, const QString &data) {
     return l.join(u'\n') + u'\n';
 }
 
-quint64 videoMemory() {
-    static const quint64 most = [] {
+quint64 videoMemory(bool nvidia) {
+    struct Most { quint64 any = 0, nvidia = 0; };
+    static const Most most = [] {
         using Microsoft::WRL::ComPtr;
-        quint64 r = 0;
+        Most r;
         ComPtr<IDXGIFactory1> f;
         ComPtr<IDXGIAdapter1> a;
         if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) for (UINT i = 0; SUCCEEDED(f->EnumAdapters1(i, &a)); ++i) {
             DXGI_ADAPTER_DESC1 d{};
-            if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) r = qMax(r, quint64(d.DedicatedVideoMemory));
+            if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                r.any = qMax(r.any, quint64(d.DedicatedVideoMemory));
+                if (d.VendorId == 0x10de) r.nvidia = qMax(r.nvidia, quint64(d.DedicatedVideoMemory));
+            }
         }
         return r;
     }();
-    return most;
+    return nvidia ? most.nvidia : most.any;
 }

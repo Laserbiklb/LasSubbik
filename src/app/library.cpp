@@ -109,8 +109,27 @@ std::vector<ModelInfo> modelCatalogue() {
         {hugging("tencent/Hy-MT3-30B-A3B-GGUF", "f42e8581c94e4d1b2259d6171fa199a7fae56edd", "Hy-MT3-30B-A3B-Q4_K_M.gguf", 19502694048, "6e301af0e6d374ff16953dd61665c53e2993ef0b439e2d5ee28f1b6f6570bfea")}, 0, "model.need.ram");
     add("lama", "models.clean", "model.fill.fast", "LaMa",
         {hugging("Carve/LaMa-ONNX", "c3c0c9e468934d62e79c329e35d82dd09ff8c444", "lama_fp32.onnx", 208044816, "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6")});
-    add("propainter", "models.clean", "model.fill.good", "ProPainter", {}, 150000000);
-    add("diffueraser", "models.clean", "model.fill.best", "DiffuEraser", {}, 4600000000, "model.need.nvidia");
+    // Переведена нами (tools/neuro/propainter.py). Только для бесплатных программ: лицензия S-Lab едет рядом с файлами
+    const auto fill = [](const char *file, quint64 size, const char *sum) { return core::RemoteFile{file, size, sum, {std::string("https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/propainter-") + file}}; };
+    add("propainter", "models.clean", "model.fill.good", "ProPainter",
+        {fill("LICENSE.txt", 3688, "3b552fc6319d030531c502950c545449b76394658b73571eafb4739f269116bf"), fill("fill_back.onnx", 3962015, "159b88fd3673498fb2af21068c58ff2f655d73dfdc98cca83bd6bf990d782a0e"),
+         fill("fill_fore.onnx", 4256976, "3974dcadcca1b9712d37d87405d1c4ead26402ef95bf6a7965e3a127fe8ad545"), fill("fill_look.onnx", 1346087, "4162168b62b628b58bea6ce5a9c295b440c63d97a6510c656ad871192b09a2ba"),
+         fill("fill_show.onnx", 644457, "0e5dd4a8193e8056522f97e627e78455dac391268ea1159a313d6afb1cac271d"), fill("paint_back.onnx", 3401653, "07da56ce333a6107d5c7fe189812e35a4014044dcd7fda2b00c17ef07f7eaafd"),
+         fill("paint_draw.bin", 49134208, "ef89b35d03642d3f3ead270d39bab6159e8fc76ac0bc30013204b4f7fe15970b"), fill("paint_draw.onnx", 117784, "163eaf522594e91827c3ff4eb1a6b239ba9165147f513bf6efe1e7691ac3004c"),
+         fill("paint_fore.onnx", 3401653, "356a599210f576be61e80302ea4721bb9b986ca369551dcd6627c47bc541fd79"), fill("paint_join.onnx", 890811, "1dc4a6cbe865ba09c36ea3f2b81fd7d4e7cdda57d2fc81050b4b35a451a55124"),
+         fill("paint_look.onnx", 8433125, "21a288178ba34bcf3a139e54d2da8bed9226ee6b51fc7cf9b75cea375aa681df"), fill("paint_show.onnx", 7260957, "ba91faa9ecdbe1cf61e90e471690f00d9f556b7d751caaccebe0e382b73088ce"),
+         fill("paint_take.onnx", 6424591, "12297e46530c903f3b7bdec9993727462def3de47b597a88a41b550b693fea12"), fill("raft_look.onnx", 8572931, "33afb02743ee2f299b4cef0dc9db818a4d3bce29c48a3b7519c9de35696bdf24"),
+         fill("raft_move.onnx", 12744271, "8a71c1ee3fc7fe08e142990bb8a5b29151e9bbd45b19e126ad056162a67b6bc2")});
+    const auto best = [](const char *file, quint64 size, const char *sum) {
+        core::RemoteFile f = hugging("moonbox-dev/diffuEraser-ONNX", "abfc700bd31476aeca4a38cc00305a717058252d", file, size, sum);
+        f.name = f.name.substr(f.name.rfind('/') + 1);
+        return f;
+    };
+    add("diffueraser", "models.clean", "model.fill.best", "DiffuEraser",
+        {best("fp16/unet.onnx", 1781285, "8f36ecc2a258be19ce0205d5a52a5ae6eb10e815e98f62f10da64e9fc721e66d"), best("fp16/unet.onnx.data", 2625496320, "5179ab239ca487aab2f3f03eb556e5b918684072b6ac63ce123ca22271ce8d8a"),
+         best("fp16/brushnet.onnx", 750288, "b097784e53a9003cc6af87266fbb23004d26c1eb6b1884a9213e50fa20aa3a30"), best("fp16/brushnet.onnx.data", 1772069760, "98ec3773cc7fe5b4a942a4a6a19ac87f8368c851236f3b4fc0b4fd3f94599595"),
+         best("fp16/vae_encoder.onnx", 68423492, "58d65b351143aebcb3f46b2aee731dc0efa792a602cbb731fb728f8c417cf15f"), best("fp16/vae_decoder.onnx", 99091326, "4c4e4582fc9c3d1589fdbdfb9d1e7b3a12de38bda8cb780696f9d23b3ef31959"),
+         best("fp16/text_embeds.npy", 236672, "5aef4d79fd6bd90ab0baab7e1ee34158f96e6e32fba16ff1aacf6efcb2ccca03"), best("NOTICE.md", 265, "f346a73f91c250ff8b066844e244f6cb653266411020aaea243904c3a9bc111d")}, 0, "model.need.nvidia");
     const auto tam = [](const char *file, quint64 size, const char *sum) { return hugging("jax-image-tools/edgetam-video-onnx", "8ca3d3e4169938e65b552cdf14542fde25e8badb", file, size, sum); };
     add("edgetam", "models.clean", "model.mask", "EdgeTAM",
         {tam("vision_encoder.onnx", 19826101, "57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1"), tam("mask_decoder.onnx", 17800677, "ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d"),

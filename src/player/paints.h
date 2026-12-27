@@ -12,6 +12,8 @@ class Paints {
 public:
     // Кадры участка и дыры на них → те же кадры с дорисованным. Не справилась — бросает
     using Net = std::function<std::vector<core::Pixels>(const std::vector<core::Pixels> &, const std::vector<core::Hole> &, std::stop_token)>;
+    // «Максимум»: те же кадры и дыры и посчитанное «Хорошо» → доработанное
+    using Best = std::function<std::vector<core::Pixels>(const std::vector<core::Pixels> &, const std::vector<core::Hole> &, const std::vector<core::Pixels> &, std::stop_token)>;
     explicit Paints(Indexes &indexes);
     ~Paints();
     Paints(const Paints &) = delete;
@@ -19,16 +21,20 @@ public:
     core::PaintShelf &shelf() { return m_shelf; }
 
     void setNet(Net n);                                    // пусто — нейросеть не скачана
+    void setBest(Best n);                                  // пусто — нет или не для этой видеокарты: вместо «Максимума» — «Хорошо»
+    bool best() const { std::lock_guard g(m_lock); return m_best && !m_bestBroken; }
+    bool bestBroken() const { std::lock_guard g(m_lock); return m_bestBroken; }
     bool able() const { std::lock_guard g(m_lock); return m_net && !m_broken; }
     bool missing() const { std::lock_guard g(m_lock); return !m_net && !m_broken; }
     bool failed(const std::string &code) const { std::lock_guard g(m_lock); return m_failed.contains(code); }
     // Зовутся из чужих потоков; ставятся до первой сцены
     std::function<void(const std::string &why)> onBroken;  // не справилась: до конца сеанса вместо «Хорошо» — «Быстро»
-    std::function<void()> onAsked;                         // просмотру понадобилась, а её нет
+    std::function<void(const std::string &why)> onBestBroken;                  // «Максимум» не справился: дальше — «Хорошо»
+    std::function<void(bool best)> onAsked;                // просмотру понадобилась, а её нет
     std::function<void()> onChanged;                       // сменилось что-то в state() или spans()
     std::function<void()> onFree;                          // фон уступил: нейросеть можно выгрузить
 
-    struct Order { std::shared_ptr<core::PaintPlans> plans; std::shared_ptr<const core::PaintPlan> plan; int group = 0, part = 0; std::string code; };
+    struct Order { std::shared_ptr<core::PaintPlans> plans; std::shared_ptr<const core::PaintPlan> plan; int group = 0, part = 0; std::string code; bool best = false; };      // code — того, что получится; у «Максимума» — PaintPlan::bestCode
     // Место одной сцены
     class Seat {
     public:
@@ -54,7 +60,8 @@ public:
     std::shared_ptr<const Spans> spans() const { std::lock_guard g(m_lock); return m_spans; }
     std::optional<std::set<std::string>> needed() const;   // отпечатки всего, что нужно ролику; пусто — ещё не сосчитаны
     // Сколько точек осталось посчитать «Хорошо» за отрезок ролика, для прикидки рендера; план ещё не готов — по прежнему
-    double work(std::int64_t from, std::int64_t to) const;
+    // best — сколько из них ещё и дорабатывать «Максимумом»
+    double work(std::int64_t from, std::int64_t to, bool best = false) const;
     std::string stamp(const std::string &path);
     double calm = 2000;                                    // мс тишины после правки
 
@@ -77,6 +84,8 @@ private:
     std::condition_variable_any m_wake;
     Net m_net;
     bool m_broken = false;
+    Best m_best;
+    bool m_bestBroken = false;
     int m_size = core::kPaintPiece;                        // сколько кадров нейросеть тянет за раз
     std::set<std::string> m_failed, m_refused, m_needed;
     std::map<std::string, std::pair<std::string, double>> m_stamps;
@@ -95,6 +104,8 @@ private:
     // Только для своего потока
     std::shared_ptr<const core::PaintPlan> m_shotOf;
     std::uint64_t m_shots = 0;
+    std::string m_priorOf;                                 // «Хорошо» последнего куска «Максимума»: прервали — второй раз не считать
+    std::vector<core::Pixels> m_prior;
 
     std::mutex m_seatLock;
     struct Place { std::function<void()> ready; std::vector<core::PaintShelf::Key> want; };

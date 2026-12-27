@@ -1,9 +1,10 @@
 #pragma once
-// «Стереть», «Хорошо»: какие маски считаются вместе, какой участок кадра видит нейросеть, на какие куски делится время
+// «Стереть», «Хорошо» и «Максимум»: какие маски считаются вместе, какой участок кадра видит нейросеть, на какие куски делится время
 // и по какому отпечатку находится готовый кусок. Правила — глава «Чистка кадра», «фоновый счёт».
 #include "erasing.h"
 #include "painting.h"
 #include "picturecode.h"
+#include "refining.h"
 
 namespace core {
 
@@ -14,6 +15,7 @@ struct PaintGroup {
     struct One { std::shared_ptr<const Mask> mask; MaskLook look; std::int64_t from = 0, to = 0; bool moves = false; int back = 0; };     // back — видео повторяет кадры: маска могла остаться на столько кадров раньше
     std::vector<One> masks;
     double under = 0;                                      // берётся видео ниже этой дорожки
+    bool best = false;                                     // «Максимум»: готовое «Хорошо» дорабатывается ещё раз
     std::int64_t from = 0, to = 0;
     FillArea area, kept;                                   // что видит нейросеть; что хранится — точки кадра
     int picW = 0, picH = 0, w = 0, h = 0;                  // участок для нейросети: сам и с добивкой до целых восьмёрок
@@ -37,6 +39,8 @@ public:
     struct Where { int group = 0; struct Part { int part = 0; double share = 1; }; std::vector<Part> parts; };
     std::optional<Where> at(const Id &mask, std::int64_t frame) const;
     std::string code(int group, int part) const;           // пусто — файл пропал
+
+    static std::string bestCode(const std::string &code) { return code.empty() ? code : quickHash(code + "максимум 1"); }      // тот же кусок, доработанный «Максимумом»; число меняется вместе с расчётом
 
     // ---- для счёта; frame — номер в сетке
     Pixels sheet(int group, const Pixels &frame) const;    // участок кадра для нейросети

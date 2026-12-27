@@ -69,7 +69,7 @@ PaintPlan::PaintPlan(const Project &p, const Grid &g, Stamp stamp, PaintPlans *a
     if (m_w <= 0 || m_h <= 0) return;
 
     // Отрезки масок по клипам под ними
-    struct Bit { PaintGroup::One one; double under = 0; Id clip; std::vector<FillArea> areas; FillArea area; };        // areas — по кадрам; у неподвижной — одно
+    struct Bit { PaintGroup::One one; double under = 0; bool best = false; Id clip; std::vector<FillArea> areas; FillArea area; };        // areas — по кадрам; у неподвижной — одно
     std::vector<Bit> bits;
     std::vector<double> lanes;                             // видеодорожки сверху вниз
     p.each<Track>([&](const Track &t) { if (t.type == int(TrackType::Video) && t.visible) lanes.push_back(t.order); });
@@ -97,6 +97,7 @@ PaintPlan::PaintPlan(const Project &p, const Grid &g, Stamp stamp, PaintPlans *a
             const double slow = std::max(1., double(i->clip->speedDen) / double(std::max<std::int64_t>(1, i->clip->speedNum)));
             if (b.one.moves) b.one.back = std::clamp(int(std::ceil(fps / 23.9 * slow)) - 1, 0, 60);
             b.under = *lane;
+            b.best = l.quality >= 2;
             b.clip = i->clip->id;
             for (std::int64_t f = b.one.from; f < (b.one.moves ? b.one.to : b.one.from + 1); ++f) {
                 b.areas.push_back(fillArea(erasingAt(p, b.one, g.time(f), m_w, m_h), m_w, m_h));
@@ -124,7 +125,7 @@ PaintPlan::PaintPlan(const Project &p, const Grid &g, Stamp stamp, PaintPlans *a
             return r;
         };
         for (const std::size_t k : live) {
-            if (bits[k].clip != b.clip || top(k) == top(i)) continue;
+            if (bits[k].clip != b.clip || bits[k].best != b.best || top(k) == top(i)) continue;
             const std::int64_t to = std::min(b.one.to, bits[k].one.to);
             const FillArea x = during(b, b.one.from, to), y = during(bits[k], b.one.from, to);
             if (x && y && meet(wider(x, marginOf(x), m_w, m_h), wider(y, marginOf(y), m_w, m_h))) root[top(i)] = top(k);
@@ -141,12 +142,14 @@ PaintPlan::PaintPlan(const Project &p, const Grid &g, Stamp stamp, PaintPlans *a
         x.from = x.masks.empty() ? b.one.from : std::min(x.from, b.one.from);
         x.to = std::max(x.to, b.one.to);
         x.area = joined(x.area, b.area);
+        x.best = b.best;
         x.masks.push_back(std::move(b.one));
     }
     std::erase_if(m_groups, [](const PaintGroup &x) { return x.to - x.from < 3; });
     for (std::size_t n = 0; n < m_groups.size(); ++n) {
         PaintGroup &x = m_groups[n];
-        x.parts = paintPieces(int(x.to - x.from));
+        x.best = x.best && x.to - x.from >= kRefineFrames;
+        x.parts = x.best ? refinePieces(int(x.to - x.from)) : paintPieces(int(x.to - x.from));
         const FillArea own = x.area;
         x.area = wider(own, marginOf(own), m_w, m_h);
         // До целых восьмёрок и не уже 128 точек: иначе нейросети не на что смотреть

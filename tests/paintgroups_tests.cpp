@@ -158,6 +158,15 @@ static void codes() {
     CHECK(pictureCode(p, 30, g, stamp, &one) != pictureCode(s, 30, g, stamp, &two) && pictureCode(p, 30, g, stamp) == pictureCode(s, 30, g, stamp));
     CHECK(pictureCode(p, 30, g, stamp, &one) == pictureCode(p, 30, g, stamp, &one));
     Project fast = p;
+    {   // «Максимум»: отдельно от «Хорошо», свой отпечаток кадра
+        Project most = p;
+        changeMask(most, a, [](MaskLook &l) { l.quality = 2; });
+        const PaintPlan mine = plan(most);
+        const auto spot = mine.at(a, 30);
+        CHECK(spot && mine.groups()[std::size_t(spot->group)].best && !plan(p).groups()[0].best && mine.groups()[std::size_t(spot->group)].parts.back().size() >= kRefineFrames);
+        PaintPlans three(g, stamp);
+        CHECK(PaintPlan::bestCode("ab") != "ab" && PaintPlan::bestCode("ab").size() == 32 && PaintPlan::bestCode("").empty() && pictureCode(most, 30, g, stamp, &three) != pictureCode(p, 30, g, stamp, &one));
+    }
     changeMask(fast, a, [](MaskLook &l) { l.quality = 0; });
     CHECK(pictureCode(fast, 30, g, stamp) != pictureCode(p, 30, g, stamp));
 }

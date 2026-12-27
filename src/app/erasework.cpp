@@ -6,11 +6,12 @@
 #include "log.h"
 #include "mainwindow.h"
 #include "painter.h"
+#include "refiner.h"
 #include "voiceover.h"
 #include <chrono>
 
 // Сколько секунд уходит на один квадрат: из потоков счёта — в прикидку рендера
-struct MainWindow::EraseSpeed { std::atomic<double> tile{0}, sheet{0}; };      // sheet — кадр «Хорошо» самого большого участка
+struct MainWindow::EraseSpeed { std::atomic<double> tile{0}, sheet{0}, best{0}; };      // sheet — кадр «Хорошо» самого большого участка
 
 void MainWindow::makeErase() {
     m_eraseSpeed = std::make_shared<EraseSpeed>();
@@ -50,6 +51,7 @@ void MainWindow::lookEraser() {
 // ---------------------------------------------------------------- «Хорошо»
 
 namespace { constexpr const char *kNoCard = "no card"; constexpr double kSheet = core::kPaintDots; }
+static void learn(std::atomic<double> &speed, double one) { const double was = speed; speed = was > 0 ? was * .7 + one * .3 : one; }
 
 void MainWindow::makePainter() {
     m_paints = std::make_shared<player::Paints>(m_player->stage().indexes());
@@ -60,7 +62,12 @@ void MainWindow::makePainter() {
         if (m_paintBench) m_paintBench->release();
         showClean();
     }); };
-    m_paints->onAsked = [this, here] { if (!m_paintAsked.exchange(true)) here([this] { offerEraser(); }); };
+    m_paints->onBestBroken = [this, here](const std::string &) { here([this] {
+        m_messages->show(core::MessageKind::Info, tx("paint.best.broken"), tx("paint.broken.text"));
+        if (m_paintBench) m_paintBench->release();
+        showClean();
+    }); };
+    m_paints->onAsked = [this, here](bool best) { if (!(best ? m_bestAsked : m_paintAsked).exchange(true)) here([this] { offerEraser(); }); };
     m_paints->onChanged = [this, here] { if (!m_paintNews.exchange(true)) here([this] { m_paintNews = false; showPaint(); }); };
     m_paints->onFree = [this] { if (m_paintBench) m_paintBench->release(); };
     m_player->stage().indexes().paints = m_paints;
@@ -73,6 +80,21 @@ void MainWindow::makePainter() {
 }
 
 void MainWindow::lookPainter() {
+    // «Максимум»
+    const int b = m_library->find("diffueraser");
+    if (const bool can = bestNet || (canRefine() && m_library->item(b).state == Library::State::Ready); can != m_paints->best() && !m_paints->bestBroken()) {
+        if (!can) m_paints->setBest({});
+        else if (bestNet) m_paints->setBest(bestNet());
+        else {
+            if (!m_paintBench) m_paintBench = std::make_shared<neuro::Bench>();
+            m_paints->setBest([bench = m_paintBench, speed = m_eraseSpeed, dots = neuro::refineDots(videoMemory(true)), folder = m_library->file(b, "unet.onnx").parent_path()](const std::vector<core::Pixels> &in, const std::vector<core::Hole> &holes, const std::vector<core::Pixels> &prior, std::stop_token stop) {
+                const auto from = std::chrono::steady_clock::now();
+                auto r = neuro::refined(*bench, folder, in, holes, prior, stop, {}, dots);
+                learn(speed->best, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count() / double(in.size()) / std::min(1., double(in[0].w) * in[0].h / dots));
+                return r;
+            });
+        }
+    }
     const int i = m_library->find("propainter");
     const bool can = paintNet || (i >= 0 && !m_library->models()[std::size_t(i)].files.empty() && m_library->item(i).state == Library::State::Ready);
     if (can != m_paints->missing()) return;                // уже так
@@ -85,8 +107,7 @@ void MainWindow::lookPainter() {
         const auto from = std::chrono::steady_clock::now();
         auto r = neuro::painted(*bench, folder, in, holes, stop);
         const double one = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count() / double(in.size()) / (double(in[0].w) * in[0].h / kSheet);
-        const double was = speed->sheet;
-        if (warm) speed->sheet = was > 0 ? was * .7 + one * .3 : one;
+        if (warm) learn(speed->sheet, one);
         return r;
     });
 }
@@ -95,6 +116,12 @@ bool MainWindow::canPaint() const {
     if (paintNet) return m_paints->able();
     const int i = m_library->find("propainter");
     return i >= 0 && !m_library->models()[std::size_t(i)].files.empty() && (m_paints->able() || m_paints->missing());
+}
+bool MainWindow::canRefine() const {
+    if (!canPaint() || m_paints->bestBroken()) return false;
+    if (bestNet) return true;
+    const int i = m_library->find("diffueraser");
+    return i >= 0 && !m_library->models()[std::size_t(i)].files.empty() && videoMemory(true) >> 20 >= 11500;       // у карт «12 ГБ» своей памяти чуть меньше
 }
 bool MainWindow::goodByDefault() const { return canPaint() && videoMemory() >> 20 >= 3600; }
 
@@ -155,13 +182,14 @@ void MainWindow::showPaint() {
 
 // Просмотру понадобилась нейросеть, а её нет: предлагается один раз за сеанс
 void MainWindow::offerEraser() {
-    if (!m_editing || m_player->playing() || m_voice->active()) { m_eraseAsked = m_paintAsked = false; return; }
+    if (!m_editing || m_player->playing() || m_voice->active()) { m_eraseAsked = m_paintAsked = m_bestAsked = false; return; }
     lookEraser();
     lookPainter();
     whenFree([this] {
         QList<int> which;
         if (!m_fills->able()) which << m_library->find("lama");
         if (m_paintAsked && m_paints->missing() && canPaint()) which << m_library->find("propainter");
+        if (m_bestAsked && !m_paints->best() && canRefine()) which << m_library->find("diffueraser");
         if (m_editing && !which.isEmpty()) { m_eraseAsked = true; m_library->need(tx("erase.need"), tx("erase.need.note"), which, {}); }
     });
 }
@@ -175,8 +203,9 @@ bool MainWindow::needEraser(const core::Project &p, std::int64_t from, std::int6
     const bool good = core::eraseWork(p, from, to, core::EraseWay::Good) > 0, painter = m_paints->able() || (m_paints->missing() && canPaint());      // истина — «Хорошо» и посчитается как «Хорошо»
     if (!m_fills->able() && ((good && !painter) || core::eraseWork(p, from, to, core::EraseWay::Fast) > 0)) which << m_library->find("lama");
     if (good && painter && !m_paints->able()) which << m_library->find("propainter");
+    if (canRefine() && !m_paints->best() && core::eraseWork(p, from, to, core::EraseWay::Best) > 0) which << m_library->find("diffueraser");
     if (which.isEmpty()) return false;
-    m_eraseAsked = m_paintAsked = true;
+    m_eraseAsked = m_paintAsked = m_bestAsked = true;
     m_library->need(tx("erase.need"), tx("erase.need.note"), which, w);
     return true;
 }
@@ -184,7 +213,9 @@ bool MainWindow::needEraser(const core::Project &p, std::int64_t from, std::int6
 double MainWindow::eraseSeconds(const core::Project &p, const core::RenderSpan &s) {
     if (const double now = m_eraseSpeed->tile; now > 0) m_settings.set(QStringLiteral("eraseTile"), now);
     if (const double now = m_eraseSpeed->sheet; now > 0) m_settings.set(QStringLiteral("eraseSheet"), now);
+    if (const double now = m_eraseSpeed->best; now > 0) m_settings.set(QStringLiteral("eraseBest"), now);
     const bool able = m_paints->able();
-    const double good = able ? m_paints->work(s.from, s.to) / kSheet * std::clamp(m_settings.value(QStringLiteral("eraseSheet")).toDouble(2.5), .02, 600.) : 0;
+    double good = able ? m_paints->work(s.from, s.to) / kSheet * std::clamp(m_settings.value(QStringLiteral("eraseSheet")).toDouble(2.5), .02, 600.) : 0;
+    if (m_paints->best()) good += std::min(m_paints->work(s.from, s.to, true) / double(neuro::kRefineDots), double(core::Grid(p).frame(s.to) - core::Grid(p).frame(s.from))) * std::clamp(m_settings.value(QStringLiteral("eraseBest")).toDouble(1.5), .02, 600.);
     return good + core::eraseWork(p, s.from, s.to, able ? core::EraseWay::Fast : core::EraseWay::Any) * std::clamp(m_settings.value(QStringLiteral("eraseTile")).toDouble(.25), .01, 60.);
 }

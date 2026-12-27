@@ -44,7 +44,7 @@ std::string shapeCode(const Erasing &e);                   // форма, кра
 // Дописать в дыру r размером с area места, которые маска закрывает
 void addHole(const Erasing &e, const FillArea &area, int w, int h, std::vector<std::uint8_t> &r);
 
-enum class EraseWay { Any, Fast, Good };                  // «Хорошо» на куске короче трёх кадров считается как «Быстро»
+enum class EraseWay { Any, Fast, Good, Best };            // «Хорошо» на куске короче трёх кадров считается как «Быстро»; Good — и то, что потом дорабатывает «Максимум», от 22 кадров
 double eraseWork(const Project &p, std::int64_t from, std::int64_t to, EraseWay way = EraseWay::Any);
 
 // Видео под маской, которую держит дорожка order: без надписей, картинок, рисунков, масок и всего, что выше

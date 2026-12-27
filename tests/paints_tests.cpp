@@ -176,7 +176,7 @@ int main(int argc, char **argv) {
     {   // Другой запуск: с диска, без нейросети
         Desk d(e, nullptr, shelf);
         int asked = 0;
-        d.paints->onAsked = [&] { ++asked; };
+        d.paints->onAsked = [&](bool) { ++asked; };
         d.put(p);
         d.stage->show(g.time(10));
         CHECK(d.good() && asked == 0);
@@ -252,6 +252,90 @@ int main(int argc, char **argv) {
         bool all = true;
         for (const int f : {0, 1, 50, 72, 88}) all = all && film(s, f, out) && at(s.composer(), out, .5, .6).good() && !at(s.composer(), out, .2, .6).good();
         CHECK(all && n.calls == 2 && d.paints->work(0, 3 * kFlicks) == 0);
+    }
+    {   // «Максимум»: сперва видно «Хорошо», потом доработанное; рендер ждёт доработанного; не справился — остаётся «Хорошо»
+        core::Project m = p;
+        core::changeMask(m, mask, [](core::MaskLook &l) { l.quality = 2; });
+        std::atomic<int> calls = 0;
+        std::atomic<bool> hold = true, bad = false, same = true;
+        const player::Paints::Best best = [&](const std::vector<core::Pixels> &in, const std::vector<core::Hole> &holes, const std::vector<core::Pixels> &prior, std::stop_token stop) {
+            ++calls;
+            while (hold && !stop.stop_requested()) Sleep(5);
+            if (stop.stop_requested()) throw 1;
+            if (bad) throw std::runtime_error("не хватило памяти");
+            same = same && in.size() >= 22 && in.size() == prior.size();
+            auto r = in;
+            for (std::size_t f = 0; f < r.size(); ++f) for (std::size_t i = 0; i < r[f].data.size(); ++i) if (holes[f][i]) { same = same && prior[f].data[i] == (300u | 300u << 10 | 900u << 20 | 3u << 30); r[f].data[i] = 900u | 300u << 10 | 300u << 20 | 3u << 30; }
+            return r;
+        };
+        const auto fine = [](const Dot &x) { return std::abs(x.r - .88f) < .02f && std::abs(x.g - .293f) < .02f && std::abs(x.b - .293f) < .02f; };
+        const fs::path own = dir / "best";
+        {   // Нет «Максимума» — «Хорошо», и он предлагается
+            Net n;
+            Desk d(e, &n);
+            std::atomic<int> asked = 0;
+            d.paints->onAsked = [&](bool b) { asked += b ? 1 : 100; };
+            d.put(m);
+            d.stage->show(g.time(10));
+            CHECK(d.idle() && d.good() && asked > 0 && asked < 100 && !d.paints->best() && d.paints->spans()->at(mask)[0].ready);
+        }
+        {
+            Net n;
+            Desk d(e, &n, own);
+            d.paints->setBest(best);
+            d.put(m);
+            d.stage->show(g.time(10));
+            CHECK(until([&] { d.paint(); return calls == 1; }) && d.good() && n.calls == 1 && d.paints->state().left == 2 && !d.stage->lacks().empty());
+            CHECK(!d.paints->spans()->at(mask)[0].ready);
+            // Прервали — основу второй раз не считает
+            d.paints->setHold(true);
+            CHECK(until([&] { return !d.paints->state().working; }));
+            hold = false;
+            d.paints->setHold(false);
+            CHECK(d.idle() && calls == 3 && n.calls == 2 && same);
+            CHECK(until([&] { d.paint(); return d.stage->stats().exact && fine(d.dot(.5, .6)); }) && d.stage->lacks().empty() && !fine(d.dot(.2, .6)));
+            CHECK(d.paints->spans()->at(mask).size() == 1 && d.paints->spans()->at(mask)[0].ready && d.paints->needed()->size() == 4);
+            for (const int f : {0, 65, 72, 89}) { d.stage->show(g.time(f)); CHECK(until([&] { d.paint(); return d.stage->stats().exact && fine(d.dot(.5, .6)); })); }
+        }
+        {   // Другой компьютер, где «Максимума» нет: доработанное лежит рядом с проектом
+            Desk d(e, nullptr, own);
+            d.put(m);
+            d.stage->show(g.time(10));
+            CHECK(until([&] { d.paint(); return d.stage->stats().exact && fine(d.dot(.5, .6)); }));
+            CHECK(until([&] { return d.paints->needed().has_value(); }) && d.paints->needed()->size() == 4);
+        }
+        {   // Ролик
+            Net n;
+            Desk d(e, &n);
+            d.paints->setBest(best);
+            d.paints->setHold(true);
+            d.paints->setProject(m);
+            CHECK(until([&] { return d.paints->needed().has_value(); }) && d.paints->work(0, 3 * kFlicks, true) > 0);
+            player::Stage s(d.stage->indexes());
+            s.setFilm({{640, 360, 0, 0, 640, 360}, g, false}, false);
+            s.setProject(m);
+            engine::Composer::Image out;
+            bool all = true;
+            for (const int f : {0, 50, 72, 88}) all = all && film(s, f, out) && fine(at(s.composer(), out, .5, .6));
+            CHECK(all && n.calls == 2 && d.paints->work(0, 3 * kFlicks, true) == 0 && d.paints->work(0, 3 * kFlicks) == 0);
+        }
+        {   // Не справился: сказано один раз, дальше «Хорошо» — и на экране, и в ролике
+            bad = true;
+            calls = 0;
+            Net n;
+            Desk d(e, &n);
+            std::atomic<int> told = 0;
+            d.paints->onBestBroken = [&](const std::string &) { ++told; };
+            d.paints->setBest(best);
+            d.put(m);
+            d.stage->show(g.time(10));
+            CHECK(d.idle() && told == 1 && calls == 1 && d.good() && d.paints->able() && !d.paints->best() && d.paints->bestBroken());
+            player::Stage s(d.stage->indexes());
+            s.setFilm({{640, 360, 0, 0, 640, 360}, g, false}, false);
+            s.setProject(m);
+            engine::Composer::Image out;
+            CHECK(film(s, 40, out) && at(s.composer(), out, .5, .6).good());
+        }
     }
     {   // Внутри составного: сначала считается то, что внутри, потом маска над ним
         core::Project q = p;

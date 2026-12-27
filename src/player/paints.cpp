@@ -34,6 +34,11 @@ void Paints::setNet(Net n) {
     came();
     changed();
 }
+void Paints::setBest(Best n) {
+    { std::lock_guard g(m_lock); if (!n && !m_best) return; m_best = std::move(n); ++m_version; if (!m_best && !m_doing.empty()) m_job.request_stop(); }
+    came();
+    changed();
+}
 std::string Paints::stamp(const std::string &path) {
     const double now = nowMs();
     {
@@ -109,7 +114,7 @@ Paints::State Paints::state() const {
 }
 std::optional<std::set<std::string>> Paints::needed() const { std::lock_guard g(m_lock); return m_planned == m_version ? std::optional(m_needed) : std::nullopt; }
 
-double Paints::work(std::int64_t from, std::int64_t to) const {
+double Paints::work(std::int64_t from, std::int64_t to, bool best) const {
     std::lock_guard l(m_lock);
     if (!m_net || m_broken) return 0;
     double r = 0;
@@ -117,7 +122,9 @@ double Paints::work(std::int64_t from, std::int64_t to) const {
         const auto meets = [&](std::int64_t a, std::int64_t b) { return a < to && b > from; };
         if (j.seen.empty() ? !meets(j.from, j.to) : std::none_of(j.seen.begin(), j.seen.end(), [&](const auto &x) { return meets(x.first, x.second); })) continue;
         const core::PaintGroup &g = j.order.plan->groups()[std::size_t(j.order.group)];
-        if (!m_failed.contains(j.order.code) && !m_shelf.has(j.order.code)) r += double(g.parts[std::size_t(j.order.part)].size()) * g.w * g.h;
+        if (m_failed.contains(j.order.code) || m_shelf.has(j.order.code) || (best && !j.order.best)) continue;
+        if (!best && j.order.best && m_shelf.has(j.order.plan->code(j.order.group, j.order.part)) && m_priorOf == j.order.plan->code(j.order.group, j.order.part)) continue;
+        r += double(g.parts[std::size_t(j.order.part)].size()) * g.w * g.h;
     }
     return r;
 }
@@ -129,13 +136,14 @@ void Paints::plan(std::stop_token stop) {
     while (!stop.stop_requested()) {
         core::Project p;
         int version;
-        bool same;
+        bool same, best;
         {
             std::unique_lock g(m_lock);
             if (!m_wake.wait(g, stop, [&] { return m_version != m_planned || m_shelf.age() != m_marked; })) return;
             p = m_project;
             version = m_version;
             same = version == m_planned;
+            best = m_best && !m_bestBroken;
         }
         std::vector<Job> jobs;
         if (same) { std::lock_guard g(m_lock); jobs = m_jobs; }
@@ -165,7 +173,8 @@ void Paints::plan(std::stop_token stop) {
                 for (std::size_t g = 0; g < plan->groups().size() && !late; ++g) for (std::size_t k = 0; k < plan->groups()[g].parts.size() && !late; ++k) {
                     const core::PaintGroup &group = plan->groups()[g];
                     std::string code = plan->code(int(g), int(k));
-                    if (!code.empty()) jobs.push_back({{plans, plan, int(g), int(k), std::move(code)}, x.at, grid.time(group.start(k)), grid.time(group.end(k)), scene ? scene->seen : decltype(scene->seen){}});
+                    if (group.best && best) code = core::PaintPlan::bestCode(code);
+                    if (!code.empty()) jobs.push_back({{plans, plan, int(g), int(k), std::move(code), group.best && best}, x.at, grid.time(group.start(k)), grid.time(group.end(k)), scene ? scene->seen : decltype(scene->seen){}});
                     std::lock_guard l(m_lock);
                     late = m_version != version || stop.stop_requested();          // уже поправили — заново
                 }
@@ -180,10 +189,15 @@ void Paints::plan(std::stop_token stop) {
         for (const Job &j : jobs) {
             needed.insert(j.order.code);
             const core::PaintGroup &g = j.order.plan->groups()[std::size_t(j.order.group)];
+            if (g.best) {                                  // и основа, и доработанное: второе могли посчитать на другом компьютере
+                const std::string code = j.order.plan->code(j.order.group, j.order.part);
+                needed.insert(code);
+                needed.insert(core::PaintPlan::bestCode(code));
+            }
             const std::size_t k = std::size_t(j.order.part);
             const std::int64_t from = g.start(k), to = k + 1 < g.parts.size() ? g.start(k + 1) : g.end(k);     // перекрытие — по одному разу
             const core::Grid &grid = j.order.plan->grid();
-            const bool ready = m_shelf.has(j.order.code);
+            const bool ready = m_shelf.has(j.order.code) || (g.best && !j.order.best && m_shelf.has(core::PaintPlan::bestCode(j.order.code)));
             for (const auto &m : g.masks) {
                 const std::int64_t a = std::max(from, m.from), b = std::min(to, m.to);
                 if (a >= b) continue;
@@ -312,8 +326,13 @@ Paints::Did Paints::count(const Order &o, Shooter &shooter, std::stop_token stop
     }
     inner.reset();
     const double t = nowMs();
+    const std::string base = o.best ? plan.code(o.group, o.part) : o.code;
+    const auto put = [&](const std::string &code, std::vector<core::Pixels> all) {
+        for (std::size_t i = 0; i < all.size(); ++i) all[i] = plan.back(o.group, from + std::int64_t(i), all[i]);
+        m_shelf.put(code, all);
+    };
     std::vector<core::Pixels> done;
-    try { done = ask(frames, holes, stop); }
+    try { if (o.best && m_priorOf == base && m_prior.size() == frames.size()) done = m_prior; else done = ask(frames, holes, stop); }
     catch (const std::exception &e) {
         if (stop.stop_requested()) return Did::Left;
         { std::lock_guard l(m_lock); m_broken = true; }
@@ -322,9 +341,31 @@ Paints::Did Paints::count(const Order &o, Shooter &shooter, std::stop_token stop
         came();                                            // сцены ждали — покажут «Быстро»
         return Did::Failed;
     } catch (...) { return Did::Left; }
-    for (std::size_t i = 0; i < done.size(); ++i) done[i] = plan.back(o.group, from + std::int64_t(i), done[i]);
-    m_shelf.put(o.code, done);
+    if (!m_shelf.has(base)) put(base, done);
     core::note("paint.piece", {{"frames", int(done.size())}, {"w", g.w}, {"h", g.h}, {"ms", std::int64_t(nowMs() - t)}});
+    if (!o.best) return Did::Done;
+    changed();                                             // «Хорошо» уже видно
+    { std::lock_guard l(m_lock); m_priorOf = base; }
+    m_prior = std::move(done);
+    Best net;
+    { std::lock_guard l(m_lock); if (!m_bestBroken) net = m_best; }
+    if (!net) return Did::Left;
+    const double t2 = nowMs();
+    try {
+        const auto made = net(frames, holes, m_prior, stop);
+        if (made.size() != frames.size() || std::any_of(made.begin(), made.end(), [&](const core::Pixels &x) { return x.w != g.w || x.h != g.h || x.data.size() != frames[0].data.size(); })) throw std::runtime_error("ответила не теми кадрами");
+        put(o.code, made);
+    } catch (const std::exception &e) {
+        if (stop.stop_requested()) return Did::Left;
+        { std::lock_guard l(m_lock); m_bestBroken = true; ++m_version; }
+        core::warn("paint.best.broken");
+        if (onBestBroken) onBestBroken(e.what());
+        came();
+        return Did::Failed;
+    } catch (...) { return Did::Left; }
+    { std::lock_guard l(m_lock); m_priorOf.clear(); }
+    m_prior.clear();
+    core::note("paint.best", {{"frames", int(frames.size())}, {"w", g.w}, {"h", g.h}, {"ms", std::int64_t(nowMs() - t2)}});
     return Did::Done;
 }
 

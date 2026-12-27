@@ -290,7 +290,9 @@ void CleanTab::settings(QBoxLayout *v) {
         auto *q = new ComboBox(tx("clean.quality"), {tx("quality.fast"), tx("quality.good"), tx("quality.best")});
         const bool good = canGood && canGood();
         if (!good) q->setNotReady();
-        q->can = [good](int i) { return i == 0 || (i == 1 && good); };       // «Максимум» — вместе со своей нейросетью
+        const bool best = canBest && canBest();
+        q->can = [good, best](int i) { return i == 0 || (i == 1 && good) || (i == 2 && best); };
+        if (good && !best) q->setToolTip(tx("quality.best.need"));
         q->onChange = [this](int i) { change("step.mask.quality", [i](core::MaskLook &l) { l.quality = i; }); };
         m_fill.push_back([this, q] { q->setCurrentQuiet(same<int>(m_project, [](const core::MaskLook &l) { return l.quality; }).value_or(-1)); });
         h->addWidget(q, 1);

@@ -499,10 +499,10 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
         if (m_counts) paints->setCard(m_device);
         if (!m_paintSeat) m_paintSeat = std::make_unique<Paints::Seat>(paints, [this] { ready(); });
         core::PaintShelf &shelf = paints->shelf();
-        const bool can = paints->able(), waits = m_film && can;
+        const bool can = paints->able(), waits = m_film && can, best = can && paints->best();
         std::vector<core::PaintShelf::Key> keys;
         std::vector<Paints::Order> orders;
-        bool asked = false;
+        bool asked = false, askedBest = false;
         // Истина — все куски этого места готовы
         const auto look = [&](const core::Id &mask, std::int64_t f, std::vector<std::pair<core::PaintShelf::Key, double>> &parts, core::PaintPlan::Where &where, bool now) {
             const auto at = plan->at(mask, f);
@@ -511,13 +511,23 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
             const core::PaintGroup &g = plan->groups()[std::size_t(at->group)];
             bool have = true;
             for (const auto &x : at->parts) {
-                const std::string code = plan->code(at->group, x.part);
+                std::string code = plan->code(at->group, x.part);
                 if (code.empty()) { parts.clear(); return false; }
+                // «Максимум», пока не доработан, — «Хорошо»; рендер ждёт доработанного
+                bool fine = false;
+                if (g.best) {
+                    const std::string c = core::PaintPlan::bestCode(code);
+                    if (shelf.has(c)) code = c;
+                    else {
+                        if (now) { m_lacks.push_back(c); askedBest = true; }
+                        if (waits && best && !paints->failed(c)) { code = c; fine = true; }
+                    }
+                }
                 parts.push_back({{code, int(f - g.start(std::size_t(x.part)))}, x.share});
                 if (shelf.has(code)) { keys.push_back(parts.back().first); continue; }
                 have = false;
                 if (now) m_lacks.push_back(code);
-                if (waits && !paints->failed(code) && std::none_of(orders.begin(), orders.end(), [&](const Paints::Order &o) { return o.code == code; })) orders.push_back({m_plans, plan, at->group, x.part, code});
+                if (waits && !paints->failed(code) && std::none_of(orders.begin(), orders.end(), [&](const Paints::Order &o) { return o.code == code; })) orders.push_back({m_plans, plan, at->group, x.part, code, fine});
             }
             return have;
         };
@@ -547,7 +557,8 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
             core::PaintPlan::Where where;
             look(m.mask->id, frame + i, parts, where, false);
         }
-        if (m_counts && asked && paints->missing() && paints->onAsked) paints->onAsked();
+        if (m_counts && asked && paints->missing() && paints->onAsked) paints->onAsked(false);
+        else if (m_counts && askedBest && can && !paints->best() && !paints->bestBroken() && paints->onAsked) paints->onAsked(true);
         m_paintWait = !orders.empty();
         m_paintSeat->want(std::move(keys));
         m_paintSeat->order(std::move(orders), m_device);

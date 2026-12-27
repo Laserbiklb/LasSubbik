@@ -44,6 +44,7 @@ void MainWindow::makeClean() {
     };
     m_clean->onDraw = [this](core::MaskForm f) { setMaskDraw(m_drawn && !m_drawn->object && m_drawn->form == f ? std::nullopt : std::optional(f)); };
     m_clean->canGood = [this] { return canPaint(); };
+    m_clean->canBest = [this] { return canRefine(); };
     m_clean->onObject = [this] { if (m_drawn && m_drawn->object) setMaskDraw({}); else setMaskDraw(core::MaskForm::Rect, true); };
     m_clean->onFollow = [this](bool back) { startFollow(back, false); };
     m_clean->onTry = [this] { startFollow(false, true); };
