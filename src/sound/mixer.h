@@ -4,6 +4,7 @@
 #include "chain.h"
 #include "clipsound.h"
 #include "edits.h"
+#include "place.h"
 #include "speech.h"
 #include "sequence.h"
 #include <atomic>
@@ -49,13 +50,19 @@ public:
 
 private:
     struct Source;
-    struct Piece { std::shared_ptr<const core::Clip> clip; std::shared_ptr<const core::Media> media; std::int64_t start, end; };
-    struct Lane { std::shared_ptr<const core::Track> track; std::vector<Piece> pieces; };    // по времени
+    struct Piece { std::shared_ptr<const core::Clip> clip; std::shared_ptr<const core::Media> media; std::int64_t start, end; VoiceLook voice{}; bool runsIn = false, runsOut = false; };     // runs — запись на этом краю продолжается в соседнем клипе
+    struct Home { core::Id key; Stay stay; };                          // key — первый клип отрезка
+    struct Lane { std::shared_ptr<const core::Track> track; std::vector<Piece> pieces; std::vector<Home> homes; };    // по времени; homes пусто — мест нет
+    // Звук дорожки до мест: соседним местам на стыке нужен один и тот же голос
+    struct Flow { std::int64_t at = 0; std::vector<float> s, gain; std::map<core::Id, PlaceSound> places; bool changed = false; };
     std::shared_ptr<Source> source(const core::Layer &l);
     Source *ready(const Piece &p, std::int64_t from);
     void raw(const Piece &p, Source &s, std::int64_t at, float *out, int count);     // от начала клипа; вне клипа — тишина
     void whole(const Piece &p, Source &s, std::int64_t at, float *out, int count);   // с эффектами
     void lane(const Lane &l, std::int64_t from, float *out, int count);
+    void dry(const Lane &l, std::int64_t from, float *out, float *gain, int count);  // клипы без громкости; gain — их усиление
+    void flow(const Lane &l, Flow &f, std::int64_t at, float *out, float *gain, int count);
+    void settle(Lane &l) const;                                                      // какие места на дорожке
     void treated(const Lane &l, std::int64_t from, float *out, int count);
     void sum(std::int64_t from, float *out, int count);
     void total(std::int64_t from, float *out, int count);
@@ -74,6 +81,7 @@ private:
     std::vector<Piece> m_direct;                                       // по времени
     std::map<core::Id, core::DuckLevel> m_ducks;                       // приглушаемые дорожки
     std::map<core::Id, Chain> m_chains;                                // дорожек и общего выхода; у клипов — в Source
+    std::map<core::Id, Flow> m_flows;                                  // дорожек, где есть места
     std::vector<float> m_part, m_lane;
     std::vector<TrackPeak> *m_peaks = nullptr;
     std::int64_t m_from = 0;                                           // раньше этого места — разгон эффектов, индикаторам не нужен

@@ -69,6 +69,37 @@ void Fields::operator()(const char *n, std::vector<Effect> &v) { if (m_out) { if
 void Fields::operator()(const char *n, Levels &v) { if (m_out) { if (!v.empty()) m_out->set(n, levelsJson(v)); } else v = parseLevels((*m_in)[n]); }
 void Fields::operator()(const char *n, SoundChain &v) { if (m_out) { if (!v.empty()) m_out->set(n, chainJson(v)); } else v = parseChain((*m_in)[n]); }
 void Fields::operator()(const char *n, Edits &v) { if (m_out) { if (!v.empty()) m_out->set(n, editsJson(v)); } else v = parseEdits((*m_in)[n]); }
+void Fields::operator()(const char *n, PlaceUse &v) {
+    if (m_out) {
+        if (v == PlaceUse()) return;
+        m_out->set(n, Json::Object{{"kind", placeName(v.kind)}, {"strength", v.strength}, {"noise", v.noise}, {"away", v.away}});
+        return;
+    }
+    const Json &j = (*m_in)[n];
+    const std::string kind = j["kind"].toString();
+    v = {};
+    for (int i = 0; i < kPlaceKinds; ++i) if (kind == placeName(Place(i))) v.kind = Place(i);     // незнакомое место — «Как есть»
+    v.strength = int(std::clamp<std::int64_t>(j["strength"].toInt(v.strength), 0, 100));
+    v.noise = int(std::clamp<std::int64_t>(j["noise"].toInt(v.noise), 0, 100));
+    v.away = int(std::clamp<std::int64_t>(j["away"].toInt(v.away), 0, 100));
+}
+void Fields::operator()(const char *n, VoiceUse &v) {
+    if (m_out) {
+        if (v == VoiceUse()) return;
+        Json j{Json::Object{{"kind", voiceName(v.kind)}, {"strength", v.strength}}};
+        if (v.changed) for (const auto &[k, x] : {std::pair<const char *, Json>{"pitch", v.tune.pitch}, {"keep", v.tune.keep}, {"sway", v.tune.sway}, {"with", v.tune.with}, {"flat", v.tune.flat}, {"lag", v.tune.lag}}) j.set(k, x);
+        m_out->set(n, std::move(j));
+        return;
+    }
+    const Json &j = (*m_in)[n];
+    const std::string kind = j["kind"].toString();
+    const auto number = [&](const char *k) { return int(std::clamp<std::int64_t>(j[k].toInt(0), -1000, 1000)); };
+    v = {};
+    for (int i = 0; i < kWhose; ++i) if (kind == voiceName(Whose(i))) v.kind = Whose(i);
+    v.strength = int(std::clamp<std::int64_t>(j["strength"].toInt(v.strength), 0, 100));
+    if (v.changed = !j["pitch"].isNull(); v.changed) v.tune = {j["pitch"].toDouble(), j["keep"].toBool(true), number("sway"), number("with"), number("flat"), number("lag")};
+    tidy(v);
+}
 
 namespace {
 Json strokesJson(const Strokes &v) {
@@ -147,7 +178,7 @@ void ProjectSettings::fields(Fields &f) { f("width", width); f("height", height)
 void Media::fields(Fields &f) { f("type", type); f("path", path); f("relative", relative); f("print", print); f("size", size); f("duration", duration); f("name", name); f("source", source); if (source) f("taken", taken); }
 void Track::fields(Fields &f) {
     f("type", type); f("name", name); f("given", given); f("order", order); f("volume", volume); f("height", height);
-    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds);
+    f("visible", visible); f("locked", locked); f("muted", muted); f("main", main); f("solo", solo); f("balance", balance); f("sounds", sounds); f("place", place); f("voice", voice);
     f("inside", inside); f("origin", origin);
     f("duckUnder", duck.under); f("duckBy", duck.by); f("duckFall", duck.fall); f("duckRise", duck.rise); f("duckSense", duck.sense); f("duckPause", duck.pause);
     duck.by = std::clamp(duck.by, -40., 0.);
@@ -166,6 +197,8 @@ void Clip::fields(Fields &f) {
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);
+    f("place", place); f("voice", voice); f("placeJoint", placeJoint);
+    placeJoint = std::clamp<std::int64_t>(placeJoint, 0, kLongestJoint);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));
     channels = Channels(std::clamp(which, 0, int(Channels::Mono)));

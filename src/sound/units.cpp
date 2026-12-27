@@ -1,4 +1,5 @@
 #include "units.h"
+#include "band.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -6,37 +7,9 @@
 
 namespace sound {
 namespace {
-constexpr double kPi = 3.14159265358979323846, kFs = 48000, kToDb = 8.685889638065036, kFromDb = .11512925464970228;
+constexpr double kPi = kHalfTurn, kFs = kSounds, kToDb = 8.685889638065036, kFromDb = .11512925464970228;
 double keep(double ms) { return std::exp(-1 / (ms / 1000 * kFs)); }    // доля прежнего за один отсчёт
 double loudness(const float *s) { return std::log(std::max({std::abs(double(s[0])), std::abs(double(s[1])), 1e-6})) * kToDb; }
-
-// Фильтр второго порядка, RBJ Audio EQ Cookbook
-struct Band {
-    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    double z[2][2]{};
-    void tune(double B0, double B1, double B2, double A0, double A1, double A2) { b0 = B0 / A0; b1 = B1 / A0; b2 = B2 / A0; a1 = A1 / A0; a2 = A2 / A0; }
-    void rest() { std::memset(z, 0, sizeof z); }
-    double step(int c, double x) {
-        const double y = b0 * x + z[c][0];
-        z[c][0] = b1 * x - a1 * y + z[c][1];
-        z[c][1] = b2 * x - a2 * y;
-        return y;
-    }
-    void pass(double hz, bool high) {                          // срез, Q = 0,7071
-        const double w = 2 * kPi * hz / kFs, c = std::cos(w), a = std::sin(w) / std::sqrt(2.);
-        const double k = high ? 1 + c : 1 - c;
-        tune(k / 2, high ? -k : k, k / 2, 1 + a, -2 * c, 1 - a);
-    }
-    void shelf(double hz, double db, bool high) {              // полка, S = 1
-        const double A = std::pow(10, db / 40), w = 2 * kPi * hz / kFs, c = high ? -std::cos(w) : std::cos(w), q = 2 * std::sqrt(A) * std::sin(w) / std::sqrt(2.), s = high ? -1 : 1;
-        tune(A * ((A + 1) - (A - 1) * c + q), s * 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - q),
-             (A + 1) + (A - 1) * c + q, s * -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - q);
-    }
-    void bell(double hz, double db, double octaves) {
-        const double A = std::pow(10, db / 40), w = 2 * kPi * hz / kFs, a = std::sin(w) * std::sinh(std::log(2.) / 2 * octaves * w / std::sin(w));
-        tune(1 + a * A, -2 * std::cos(w), 1 - a * A, 1 + a / A, -2 * std::cos(w), 1 - a / A);
-    }
-};
 
 template <class T> struct Base : Unit { std::unique_ptr<Unit> clone() const override { return std::make_unique<T>(static_cast<const T &>(*this)); } };
 

@@ -20,6 +20,7 @@ struct Mixer::Source {
     std::unique_ptr<Mixer> inner;              // составной клип: вместо файла — сведение того, что внутри
     bool tried = false, good = false;
     ClipSound sound;                           // только для потока сведения
+    Voicer voice;
     Chain chain;
     std::int64_t done = -1;                    // до какого отсчёта таймлайна сыграно
 
@@ -64,6 +65,7 @@ void Mixer::setProject(core::Project p) {
         if (x.second->tried && x.second->file.refresh()) x.second->sound = ClipSound();    // запомненное — из прежнего звука
     }
     std::erase_if(m_chains, [&](const auto &x) { return core::chainOf(m_project, x.first).empty(); });
+    const std::vector<Lane> was = std::move(m_lanes);
     m_lanes.clear();
     m_ducks.clear();
     if (speech) m_project.each<core::Track>([&](const core::Track &t) {
@@ -88,7 +90,44 @@ void Mixer::setProject(core::Project p) {
     });
     std::stable_sort(m_direct.begin(), m_direct.end(), [](const Piece &a, const Piece &b) { return a.start < b.start; });
     for (Lane &l : m_lanes) std::stable_sort(l.pieces.begin(), l.pieces.end(), [](const Piece &a, const Piece &b) { return a.start < b.start; });
+    for (Lane &l : m_lanes) settle(l);
+    std::erase_if(m_flows, [&](const auto &x) { return std::none_of(m_lanes.begin(), m_lanes.end(), [&](const Lane &l) { return l.track->id == x.first && !l.homes.empty(); }); });
+    for (auto &[id, f] : m_flows) {
+        const auto of = [&, &id = id](const std::vector<Lane> &all) { return std::find_if(all.begin(), all.end(), [&](const Lane &l) { return l.track->id == id; }); };
+        const auto a = of(was), b = of(m_lanes);
+        // Правили не эту дорожку — её звук продолжается как есть
+        if (a != was.end() && a->track == b->track && std::equal(a->pieces.begin(), a->pieces.end(), b->pieces.begin(), b->pieces.end(), [](const Piece &x, const Piece &y) { return x.clip == y.clip && x.media == y.media && x.clip->edits.empty() && !core::isCompound(*x.media); })) continue;
+        f.changed = true;
+        std::erase_if(f.places, [&](const auto &x) { return std::none_of(b->homes.begin(), b->homes.end(), [&](const Home &h) { return h.key == x.first; }); });
+        for (auto &x : f.places) x.second.changed();
+    }
     m_count = int(m_open.size());
+}
+
+void Mixer::settle(Lane &l) const {
+    bool any = false;
+    std::vector<core::PlaceUse> places;
+    for (Piece &p : l.pieces) {
+        p.voice = lookOf(core::voiceOf(*p.clip, *l.track));
+        places.push_back(core::placeOf(*p.clip, *l.track));
+        any = any || places.back().kind != core::Place::Plain;
+    }
+    if (!any) return;
+    std::map<core::Id, std::int64_t> joints;
+    for (const core::PlaceJoint &j : core::placeJoints(m_project, l.track->id)) joints[j.left] = j.length / kSample;
+    for (std::size_t i = 0; i < l.pieces.size(); ++i) {
+        const Piece &p = l.pieces[i];
+        const bool touch = i && l.pieces[i - 1].end == p.start;
+        if (touch) {
+            const core::Clip &a = *l.pieces[i - 1].clip, &b = *p.clip;
+            const std::int64_t gap = a.reversed ? a.in - core::pieceEnd(b) : core::pieceEnd(a) - b.in;
+            if (a.media == b.media && a.stream == b.stream && a.reversed == b.reversed && a.speedNum == b.speedNum && a.speedDen == b.speedDen && std::abs(gap) <= kSample) l.pieces[i - 1].runsOut = l.pieces[i].runsIn = true;
+        }
+        if (touch && places[i] == places[i - 1]) { l.homes.back().stay.end = p.end; continue; }
+        Home h{p.clip->id, {places[i], p.start, p.end}};
+        if (touch) if (const auto j = joints.find(l.pieces[i - 1].clip->id); j != joints.end()) h.stay.in = l.homes.back().stay.out = j->second / 2 * 2;
+        l.homes.push_back(h);
+    }
 }
 
 std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
@@ -144,7 +183,8 @@ void Mixer::opener(std::stop_token stop) {
 void Mixer::forget() {
     m_plugs->forget();
     for (auto &x : m_open) if (x.second->inner) { std::lock_guard g(x.second->lock); x.second->inner->forget(); }
-    for (auto &x : m_open) x.second->chain.forget();
+    for (auto &x : m_open) { x.second->chain.forget(); x.second->voice.forget(); }
+    m_flows.clear();
     for (auto &x : m_chains) x.second.forget();
 }
 
@@ -214,12 +254,85 @@ void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int coun
 }
 
 void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
-    if (p.clip->sounds.empty()) return raw(p, s, at, out, count);
-    s.chain.pull(p.clip->sounds, [&](std::int64_t a, float *o, int n) { raw(p, s, a, o, n); }, at, out, count, 0, !m_film);
+    const Chain::Read voiced = [&](std::int64_t a, float *o, int n) {
+        if (p.voice == VoiceLook()) raw(p, s, a, o, n);
+        else s.voice.play([&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, p.voice, a, o, n);
+    };
+    if (p.clip->sounds.empty()) return voiced(at, out, count);
+    s.chain.pull(p.clip->sounds, voiced, at, out, count, 0, !m_film);
+}
+
+void Mixer::dry(const Lane &l, std::int64_t from, float *out, float *gain, int count) {
+    std::fill_n(out, count * 2, 0.f);
+    std::fill_n(gain, count, 0.f);
+    float level[kBlock * 2];
+    for (const Piece &p : l.pieces) {
+        if (p.start >= from + count) break;
+        const std::int64_t begin = std::max(from, p.start), end = std::min(from + count, p.end);
+        if (begin >= end) continue;
+        Source *s = ready(p, begin);
+        if (!s) continue;
+        const int n = int(end - begin), at = int(begin - from);
+        m_part.resize(std::size_t(n) * 2);
+        whole(p, *s, begin - p.start, m_part.data(), n);
+        std::copy_n(m_part.data(), std::size_t(n) * 2, out + at * 2);
+        std::fill_n(level, n * 2, 1.f);
+        // Уголок в 10 мс у разреза — от щелчка; щёлкать нечему, если запись идёт дальше, а провал в голосе был бы слышен
+        core::Clip c = *p.clip;
+        constexpr std::int64_t corner = core::kFlicks / 100;
+        if (p.runsIn && c.fadeIn <= corner) c.fadeIn = 0;
+        if (p.runsOut && c.fadeOut <= corner) c.fadeOut = 0;
+        core::ClipLevel(c).apply(begin - p.start, level, n);
+        for (int i = 0; i < n; ++i) gain[at + i] = level[i * 2];
+    }
+}
+
+void Mixer::flow(const Lane &l, Flow &f, std::int64_t at, float *out, float *gain, int count) {
+    constexpr std::int64_t kKeep = 8 * kRate;                          // самому длинному хвосту на разгон
+    std::int64_t end = f.at + std::int64_t(f.gain.size());
+    if (f.gain.empty() || at < f.at || at > end + kKeep) { f.s.clear(); f.gain.clear(); f.at = end = at; }
+    while (end < at + count) {
+        const std::size_t was = f.gain.size();
+        f.gain.resize(was + kBlock);
+        f.s.resize((was + kBlock) * 2);
+        dry(l, end, f.s.data() + was * 2, f.gain.data() + was, kBlock);
+        end += kBlock;
+    }
+    const auto i = std::size_t(at - f.at);
+    std::copy_n(f.s.data() + i * 2, std::size_t(count) * 2, out);
+    std::copy_n(f.gain.data() + i, std::size_t(count), gain);
 }
 
 void Mixer::lane(const Lane &l, std::int64_t from, float *out, int count) {
     std::fill_n(out, count * 2, 0.f);
+    if (!l.homes.empty()) {
+        Flow &f = m_flows[l.track->id];
+        if (f.changed) {                                               // сыгранное остаётся, дальше — по-новому
+            const auto keep = std::size_t(std::clamp<std::int64_t>(from - f.at, 0, std::int64_t(f.gain.size())));
+            f.gain.resize(keep);
+            f.s.resize(keep * 2);
+            f.changed = false;
+        }
+        const PlaceSound::Read read = [&](std::int64_t at, float *o, float *g, int n) { flow(l, f, at, o, g, n); };
+        for (const Home &h : l.homes) {
+            if (h.stay.from() >= from + count || h.stay.to() + echoLength(h.stay.place) <= from) continue;
+            if (h.stay.place.kind != core::Place::Plain) { f.places[h.key].add(h.stay, read, from, out, count); continue; }
+            const std::int64_t a = std::max(from, h.stay.from()), b = std::min(from + count, h.stay.to());
+            if (a >= b) continue;
+            std::vector<float> s(std::size_t(b - a) * 2), g(std::size_t(b - a));
+            read(a, s.data(), g.data(), int(b - a));
+            for (std::int64_t t = a; t < b; ++t) {
+                const float k = g[std::size_t(t - a)] * float(h.stay.share(t));
+                for (int c = 0; c < 2; ++c) out[(t - from) * 2 + c] += s[std::size_t(t - a) * 2 + std::size_t(c)] * k;
+            }
+        }
+        if (const std::int64_t old = from - f.at - 9 * kRate; old > kRate) {
+            f.s.erase(f.s.begin(), f.s.begin() + std::ptrdiff_t(old) * 2);
+            f.gain.erase(f.gain.begin(), f.gain.begin() + std::ptrdiff_t(old));
+            f.at += old;
+        }
+        return;
+    }
     for (const Piece &p : l.pieces) {
         if (p.start >= from + count) break;
         const std::int64_t begin = std::max(from, p.start), end = std::min(from + count, p.end);
@@ -248,7 +361,8 @@ void Mixer::sum(std::int64_t from, float *out, int count) {
         const bool heard = m_audible(t);
         if (!heard && !m_peaks) continue;
         // Хвосты эффектов дорожки звучат и там, где клипов уже нет
-        if (t.sounds.empty() && std::none_of(l.pieces.begin(), l.pieces.end(), [&](const Piece &p) { return p.start < from + count && p.end > from; })) continue;
+        if (t.sounds.empty() && std::none_of(l.pieces.begin(), l.pieces.end(), [&](const Piece &p) { return p.start < from + count && p.end > from; }) &&
+            std::none_of(l.homes.begin(), l.homes.end(), [&](const Home &h) { return h.stay.from() < from + count && h.stay.to() + echoLength(h.stay.place) > from; })) continue;
         m_lane.resize(std::size_t(count) * 2);
         treated(l, from, m_lane.data(), count);
         if (const auto d = m_ducks.find(t.id); d != m_ducks.end()) d->second.apply(from, m_lane.data(), count);

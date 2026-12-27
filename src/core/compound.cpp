@@ -448,7 +448,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
             p.put(n);
         } else {
             const Track &q = *p.get<Track>(to);
-            r.lost = r.lost || (x->type == int(TrackType::Audio) && !(t->type == x->type) && (x->volume != q.volume || x->balance != q.balance || !(x->sounds == q.sounds) || x->muted != q.muted));
+            r.lost = r.lost || (x->type == int(TrackType::Audio) && !(t->type == x->type) && (x->volume != q.volume || x->balance != q.balance || !(x->sounds == q.sounds) || !(x->place == q.place) || !(x->voice == q.voice) || x->muted != q.muted));
         }
         used.insert(to);
         tracks[x->id] = to;
@@ -475,7 +475,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
         }
     }
     // Громкость и эффекты самого составного распаковать некуда
-    r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off;
+    r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off || !(o->place == PlaceUse()) || !(o->voice == VoiceUse());
     settleJoins(p);
     settleLinks(p);
     settleGroups(p);

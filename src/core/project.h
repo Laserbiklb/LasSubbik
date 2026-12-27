@@ -4,9 +4,11 @@
 #include "anim.h"
 #include "edits.h"
 #include "effect.h"
+#include "id.h"
 #include "json.h"
 #include "level.h"
 #include "soundfx.h"
+#include "soundplace.h"
 #include <array>
 #include <compare>
 #include <functional>
@@ -16,15 +18,6 @@ namespace core {
 
 // Время — целое число «фликов»
 inline constexpr std::int64_t kFlicks = 705'600'000;
-
-struct Id {
-    std::uint64_t a = 0, b = 0;
-    auto operator<=>(const Id &) const = default;
-    explicit operator bool() const { return a || b; }
-    std::string text() const;                 // 32 знака
-    static Id parse(std::string_view s);      // не разобрано — пустой
-    static Id make();                         // новый постоянный номер
-};
 
 // Поля объекта: одно описание и для записи, и для чтения. Нет поля в файле — остаётся обычное значение,
 // поэтому новые поля добавляются без переделки старых проектов.
@@ -45,6 +38,8 @@ public:
     void operator()(const char *name, Levels &v);
     void operator()(const char *name, SoundChain &v);
     void operator()(const char *name, Edits &v);
+    void operator()(const char *name, PlaceUse &v);       // обычное в файл не пишется
+    void operator()(const char *name, VoiceUse &v);
     void operator()(const char *name, std::shared_ptr<const std::vector<Stroke>> &v);
 
 private:
@@ -112,6 +107,8 @@ struct Track : Object {
     int balance = 0;                          // −100 — лево, +100 — право
     SoundChain sounds;                        // эффекты звука дорожки
     Ducking duck;
+    PlaceUse place;                           // «Где звучит», см. soundplace.h
+    VoiceUse voice;                           // «Чей голос»
     bool main = false;                        // основная своего вида: сама не убирается
     Kind kind() const override { return kKind; }
     void fields(Fields &f) override;
@@ -139,6 +136,9 @@ struct Clip : Object {
     int stream = 0;                           // «В файле»: какая по счёту звуковая дорожка файла, с 1; 0 — главная
     bool off = false;                         // «Выключить клип»
     SoundKind content = SoundKind::Auto;      // «Что в звуке»
+    PlaceUse place;                           // «Где звучит», см. soundplace.h
+    VoiceUse voice;                           // «Чей голос»
+    std::int64_t placeJoint = kUsualJoint;    // длина перехода места к клипу справа
     Json bind;                                // у картинки: привязка к маске, см. lead.h
     Id fit;                                   // ждёт измерения: номер импорта, см. fitmark.h
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt

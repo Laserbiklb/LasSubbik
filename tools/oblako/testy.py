@@ -48,7 +48,7 @@ if os.environ.get('LASSUBBIK_QT') and win:
     os.environ['PATH'] = os.environ['LASSUBBIK_QT'] + '\\bin;' + os.environ['PATH']
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
 names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'person', 'cuestyle', 'sheet', 'cueanim', 'text', 'placing', 'keyrules', 'drawing', 'decor', 'render', 'cutout', 'spell', 'fontshelf', 'fontlater', 'compound', 'psd', 'bank', 'report', 'storage', 'update',
-         'autosubs', 'frametext', 'burned', 'erasing', 'painting', 'refining', 'splitting', 'paintgroups', 'voices', 'translate', 'hear', 'voicegroup', 'voicesplit', 'services', 'follow', 'surface', 'mask', 'lead'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'separate', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard',
+         'autosubs', 'frametext', 'burned', 'erasing', 'painting', 'refining', 'splitting', 'paintgroups', 'voices', 'translate', 'hear', 'voicegroup', 'voicesplit', 'services', 'follow', 'surface', 'mask', 'lead'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'separate', 'place', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard',
          'veil', 'fills', 'paints', 'neuro', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if what == 'всё' else [])
 jobs = [(n, exe(n)) for n in names] if what != 'окна' else []
 if what == 'всё':

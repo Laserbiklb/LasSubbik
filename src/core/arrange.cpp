@@ -392,7 +392,7 @@ void tidy(Project &p, const Project &was) {
     for (const Id &id : before) {
         const auto t = p.get<Track>(id);
         if (!t || now.contains(id) || t->main || t->locked) continue;
-        if (t->type == int(TrackType::Audio) && (t->volume != 1 || t->balance || t->muted || t->solo || !t->sounds.empty() || t->duck.under)) continue;
+        if (t->type == int(TrackType::Audio) && (t->volume != 1 || t->balance || t->muted || t->solo || !t->sounds.empty() || t->duck.under || !(t->place == PlaceUse()) || !(t->voice == VoiceUse()))) continue;
         p.erase<Track>(id);
     }
 }
