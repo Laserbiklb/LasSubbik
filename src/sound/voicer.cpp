@@ -18,7 +18,7 @@ int robotHop(double pitch) { return std::clamp(int(std::lround(480 / std::pow(2.
 VoiceLook lookOf(const core::VoiceUse &v) {
     VoiceLook r;
     r.tune = core::tuneOf(v);
-    const double k = v.strength / 100.;
+    const double k = v.on ? v.strength / 100. : 0;
     if (v.kind == core::Whose::Monster) r.drive = .35 * k;
     if (v.kind == core::Whose::Robot) { r.drive = .3 * k; r.metal = .7 * k; }
     return r;

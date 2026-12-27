@@ -947,6 +947,8 @@ void TimelinePanel::show(const core::Arranged &a, bool copy) {
     m_live.caught = a.caught ? double(*a.caught) / double(core::kFlicks) : -1;
     m_live.insert = a.line < 0 ? -1 : a.line < int(m_lanes.size()) ? m_lanes[std::size_t(a.line)].y : core::lanesHeight(m_lanes);
     measureApart(a.project);
+    placesOf(*m_live.rows);                                // хвост эха едет вместе с куском
+    m_joins = joinsOf(a.project, *m_live.rows);
     m_player->showLive(a.project, a.edge);
     push();
 }
@@ -960,6 +962,8 @@ void TimelinePanel::restore() {
     m_tip = {};
     m_ripple.reset();
     measureApart(m_project);
+    placesOf(*m_rows);
+    m_joins = joinsOf(m_project, *m_rows);
     push();
 }
 

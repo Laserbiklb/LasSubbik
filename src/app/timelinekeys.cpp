@@ -1,5 +1,6 @@
 // Таймлайн: ромбики ключей, полоска кривой под дорожкой и переходы на стыках.
 #include "keywindows.h"
+#include "placepopup.h"
 #include "protab.h"
 #include "timelinepanel.h"
 #include <cmath>
@@ -62,6 +63,12 @@ TimelinePanel::JoinSpot TimelinePanel::joinAt(const QPointF &p) const {
     const core::TimeView v = shown();
     for (const auto &j : m_joins) {
         if (j.row != row) continue;
+        if (j.place) {
+            const double middle = v.x(j.edge), x0 = std::min(v.x(j.from), middle - 6), x1 = std::max(v.x(j.to), middle + 6);
+            if (p.x() < x0 - 2 || p.x() > x1 + 2) continue;
+            const bool free = !m_rows->rows[std::size_t(row)]->track->locked;
+            return {j.left, !free ? 0 : p.x() < x0 + 5 ? -1 : p.x() > x1 - 5 ? 1 : 0, true};
+        }
         const double a = v.x(j.from), b = v.x(j.to), middle = v.x(j.edge), x0 = std::min(a, middle - kIcon / 2), x1 = std::max(b, middle + kIcon / 2);
         if (p.x() < x0 - 2 || p.x() > x1 + 2) continue;
         const bool free = !m_rows->rows[std::size_t(row)]->track->locked;
@@ -96,6 +103,9 @@ std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Proj
     std::vector<engine::TimelineScene::Join> r;
     const core::Grid g(p);
     for (int i = 0; i < int(rows.rows.size()); ++i) {
+        if (rows.rows[std::size_t(i)]->track->type == int(core::TrackType::Audio))
+            for (const core::PlaceJoint &j : core::placeJoints(p, rows.rows[std::size_t(i)]->track->id))
+                r.push_back({j.left, i, secs(j.at - j.length / 2), secs(j.at + j.length / 2), secs(j.at), 0, 0, false, true});
         if (rows.rows[std::size_t(i)]->track->type != int(core::TrackType::Video)) continue;
         for (const core::Bar &b : rows.rows[std::size_t(i)]->bars) {
             const auto &c = static_cast<const core::Clip &>(*b.what);
@@ -109,7 +119,40 @@ std::vector<engine::TimelineScene::Join> TimelinePanel::joinsOf(const core::Proj
     return r;
 }
 
+// Подписи мест и голосов, хвосты эха
+void TimelinePanel::placesOf(const core::Rows &rows) {
+    auto names = std::make_shared<std::map<core::Id, std::string>>();
+    m_echoes.clear();
+    for (int i = 0; i < int(rows.rows.size()); ++i) {
+        const core::Track &t = *rows.rows[std::size_t(i)]->track;
+        if (t.type != int(core::TrackType::Audio)) continue;
+        for (const core::Bar &b : rows.rows[std::size_t(i)]->bars) {
+            if (b.kind != core::Kind::Clip) continue;
+            const auto &c = static_cast<const core::Clip &>(*b.what);
+            QStringList l;                                 // только своё у куска
+            if (c.voice.kind > core::Whose::Own || (c.voice.kind == core::Whose::Own && (c.voice.changed || t.voice.kind > core::Whose::Own))) l << (c.voice.changed && c.voice.kind == core::Whose::Own ? tx("voice.title") : voiceWords(c.voice.kind));
+            if (c.place.kind > core::Place::Plain || (c.place.kind == core::Place::Plain && t.place.kind > core::Place::Plain)) l << placeWords(c.place.kind);
+            if (!l.isEmpty()) names->emplace(c.id, l.join(QStringLiteral(" \u00b7 ")).toStdString());
+            if (const double tail = c.off ? 0 : core::placeTail(core::placeOf(c, t)); tail > 0) m_echoes.push_back({i, secs(b.end), tail, b.look});
+        }
+    }
+    m_placed = names->empty() ? nullptr : std::move(names);
+}
+bool TimelinePanel::placeJoint(const core::Id &left) const {
+    const auto c = m_project.get<core::Clip>(left);
+    const auto t = c ? m_project.get<core::Track>(c->track) : nullptr;
+    return t && t->type == int(core::TrackType::Audio);
+}
+void TimelinePanel::tellJoint() {
+    const core::Id now = m_join && placeJoint(m_join) ? m_join : core::Id{};
+    if (now == m_toldJoint) return;
+    m_toldJoint = now;
+    if (onJoint) onJoint(now);
+}
+
 void TimelinePanel::keyScene(engine::TimelineScene &s) const {
+    s.placed = m_placed;
+    s.echoes = m_echoes;
     s.key = {m_key.clip, m_key.clip ? m_key.at : -1};
     s.live = m_follow;
     s.joins = m_joins;
@@ -172,7 +215,9 @@ void TimelinePanel::keysChanged() {
     }
     m_seam = {};
     m_joins = joinsOf(m_project, *m_rows);
+    placesOf(*m_rows);
     if (m_join && std::none_of(m_joins.begin(), m_joins.end(), [&](const auto &j) { return j.left == m_join; })) m_join = {};
+    tellJoint();
 }
 
 // ---------------------------------------------------------------- мышь
@@ -212,11 +257,12 @@ bool TimelinePanel::pressKeys(QMouseEvent *e) {
         push();
         m_grab = j.edge ? Grab::Join : Grab::None;
         m_joinEdge = j.edge;
-        if (twice) { m_grab = Grab::None; joinMenu(j.left, m_view->mapToGlobal(p).toPoint()); }
+        tellJoint();
+        if (twice && !j.place) { m_grab = Grab::None; joinMenu(j.left, m_view->mapToGlobal(p).toPoint()); }
         return true;
     }
     if (m_plusHot && m_seam.left) { m_grab = Grab::Plus; return true; }
-    if (m_key.clip || m_join) { m_key = {}; m_join = {}; push(); }
+    if (m_key.clip || m_join) { m_key = {}; m_join = {}; push(); tellJoint(); }
     return false;
 }
 
@@ -226,6 +272,7 @@ void TimelinePanel::showPiece(core::Project p, std::optional<std::int64_t> at) {
     m_live.picked = m_picked;
     m_live.caught = m_caught;
     m_joins = joinsOf(p, *m_live.rows);
+    placesOf(*m_live.rows);
     m_livePiece = std::make_unique<core::Project>(std::move(p));
     m_player->showLive(*m_livePiece, at);
     push();
@@ -238,6 +285,16 @@ bool TimelinePanel::pullKeys(const QPointF &p, Qt::KeyboardModifiers m, bool pul
     if (!m_livePiece && refuse && refuse()) { m_grab = Grab::None; return true; }
     const std::int64_t by = flicks(p.x()) - m_from;
     core::Project q = m_project;
+    if (m_grab == Grab::Join && placeJoint(m_join)) {
+        const auto j = core::jointAt(m_project, m_join);
+        if (!j) return true;
+        q = core::withJoint(std::move(q), m_join, j->length ? j->length + 2 * by * m_joinEdge : 2 * std::abs(by));     // от ромбика — в любую сторону
+        if (const auto n = core::jointAt(q, m_join)) m_tip.text = tx("join.tip").arg(QLocale(QLocale::Russian).toString(secs(n->length), 'f', 1)).toStdString();
+        m_tip.x = p.x();
+        m_tip.y = p.y();
+        showPiece(std::move(q), {});
+        return true;
+    }
     if (m_grab == Grab::Join) {
         const auto c = m_project.get<core::Clip>(m_join);
         core::setJoin(q, m_join, core::JoinType(c->joinType), c->joinLength + 2 * by * m_joinEdge);    // стоит посередине стыка: край тянет за собой другой
@@ -288,7 +345,7 @@ bool TimelinePanel::dropKeys(Grab was) {
     restore();
     m_joins = joinsOf(m_project, *m_rows);
     m_quiet = true;
-    if (was == Grab::Join) edit(std::move(*q), "step.join.length");
+    if (was == Grab::Join) edit(std::move(*q), placeJoint(m_join) ? "step.place.length" : "step.join.length");
     else {
         QString title = tx("step.key.move");
         if (was == Grab::Dot) owner(m_project, m_key.clip, [&](const auto &c) { title = tx("step.key.named").arg(keyName(c, m_curve.row)); });
@@ -328,6 +385,17 @@ bool TimelinePanel::hoverKeys(const QPointF &p) {
         else if (j.left) {
             m_view->setCursor(j.edge ? Qt::SizeHorCursor : Qt::PointingHandCursor);
             for (const auto &z : m_joins) if (z.left == j.left) {
+                if (z.place) {
+                    // Сколько здесь от каждого места
+                    const auto at = core::jointAt(m_project, z.left);
+                    const auto a = at ? m_project.get<core::Clip>(at->left) : nullptr, b = at ? m_project.get<core::Clip>(at->right) : nullptr;
+                    if (!a || !b) break;
+                    const core::Track &on = *m_rows->rows[std::size_t(z.row)]->track;
+                    const int part = qRound(100 * core::placeShare(*at, flicks(p.x())));
+                    const QString tip = QStringLiteral("%1 %2 %, %3 %4 %").arg(placeWords(core::placeOf(*a, on).kind)).arg(100 - part).arg(placeWords(core::placeOf(*b, on).kind)).arg(part);
+                    if (m_view->toolTip() != tip) m_view->setToolTip(tip);
+                    break;
+                }
                 const auto c = m_project.get<core::Clip>(z.left);
                 QString tip = joinName(core::JoinType(c->joinType));
                 if (const double still = std::max(z.stillLeft, z.stillRight); still > 0) tip += u'\n' + tx("join.still").arg(QLocale(QLocale::Russian).toString(still, 'f', 2));
@@ -356,7 +424,8 @@ bool TimelinePanel::eraseKeys() {
     if (!m_key.clip && !m_join) return false;
     if (refuse && refuse()) return true;
     core::Project q = m_project;
-    if (m_join) { core::dropJoin(q, m_join); m_join = {}; edit(std::move(q), "step.join.drop"); }
+    if (m_join && placeJoint(m_join)) edit(core::withJoint(std::move(q), m_join, 0), "step.place.length");       // у места перехода нет — смена резкая
+    else if (m_join) { core::dropJoin(q, m_join); m_join = {}; edit(std::move(q), "step.join.drop"); }
     else if (const KeySpot k = std::exchange(m_key, {}); k.clip) { core::dropKeysAt(q, k.clip, k.at); edit(std::move(q), "step.key.drop"); }
     return true;
 }

@@ -116,11 +116,11 @@ static void rules() {
     a.place = {Place::Wall, 0, 15, 30};
     CHECK(placeOf(a, t).kind == Place::Plain);
     // «Сила» и свои числа
-    VoiceUse v{Whose::Monster, 50, false, {}};
+    VoiceUse v{Whose::Monster, 50, true, false, {}};
     CHECK(tuneOf(v).pitch == -3.5 && !tuneOf(v).keep);
-    v = {Whose::Double, 0, false, {}};
+    v = {Whose::Double, 0, true, false, {}};
     CHECK(!alters(v));
-    v = {Whose::Own, 100, true, {3, true, 0, 0, 0, 0}};
+    v = {Whose::Own, 100, true, true, {3, true, 0, 0, 0, 0}};
     CHECK(alters(v) && tuneOf(v).pitch == 3);
     // Стык: начальная длина, предел — половина короткого, шаг 0,1 с
     a.voice = {}; a.place.kind = Place::Wall; b.place.kind = Place::Corridor; p.put(a); p.put(b);
@@ -131,7 +131,7 @@ static void rules() {
     Project q = p; { Clip c = b; c.start += kSample; q.put(c); }
     CHECK(placeJoints(q, t.id).empty());
     // Файл проекта: всё возвращается, обычное не пишется
-    Clip c = a; c.place = {Place::Phone, 70, 40, 30}; c.voice = {Whose::Demon, 80, true, {-6.5, true, 5, 40, 10, 12}}; c.placeJoint = kFlicks;
+    Clip c = a; c.place = {Place::Phone, 70, 40, 30}; c.voice = {Whose::Demon, 80, true, true, {-6.5, true, 5, 40, 10, 12}}; c.placeJoint = kFlicks;
     Json out{Json::Object()}; { Fields f(out); c.fields(f); }
     Clip d; { Fields f(static_cast<const Json &>(out)); d.fields(f); }
     CHECK(d.place == c.place && d.voice == c.voice && d.placeJoint == c.placeJoint);
@@ -231,7 +231,7 @@ static void voices() {
     for (int i = int(Whose::Monster); i < kWhose; ++i) {
         const Whose k = Whose(i);
         double ms = 0;
-        const auto s = with({k, 100, false, {}}, &ms);
+        const auto s = with({k, 100, true, false, {}}, &ms);
         const double now = pitchOf(s, at), half = 12 * std::log2(now / tone0), l = loud(s) - loud(was);
         // Где слоги: огибающая не сдвинулась
         double best = -1e9; int shift = 0;
@@ -243,9 +243,9 @@ static void voices() {
         if (k == Whose::Robot) CHECK(std::abs(now - 100) < 1.5);
         else if (k != Whose::Demon && k != Whose::Ghost && k != Whose::Double) CHECK(std::abs(half - want) < .6);
     }
-    CHECK(with({Whose::Own, 100, false, {}}) == was && with({Whose::Monster, 0, false, {}}) == was);
+    CHECK(with({Whose::Own, 100, true, false, {}}) == was && with({Whose::Monster, 0, true, false, {}}) == was);
     // Характер: горб речи около 550 Гц остаётся на месте или уезжает вместе с тоном
-    const auto keep = with({Whose::Own, 100, true, {7, true, 0, 0, 0, 0}}), move = with({Whose::Own, 100, true, {7, false, 0, 0, 0, 0}});
+    const auto keep = with({Whose::Own, 100, true, true, {7, true, 0, 0, 0, 0}}), move = with({Whose::Own, 100, true, true, {7, false, 0, 0, 0, 0}});
     std::printf("  выше 700 Гц: было %.1f, с характером %.1f, без %.1f дБ\n", band(was, 700, 1200), band(keep, 700, 1200), band(move, 700, 1200));
     CHECK(band(move, 700, 1200) > band(keep, 700, 1200) + 2);
 }

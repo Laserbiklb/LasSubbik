@@ -15,6 +15,7 @@
 #include "loudfit.h"
 #include "notify.h"
 #include "onewindow.h"
+#include "voicewindow.h"
 #include "catalog.h"
 #include "player.h"
 #include "protab.h"
@@ -707,6 +708,14 @@ private:
     // Разовые эффекты
     QPointer<OneWindow> m_one;
     OneListen *m_listen = nullptr;
+    void makePlaces();                        // «Где звучит», «Чей голос», стык мест
+    void tryPlace(const core::Project &p, const core::SoundPick &pick);
+    void tryEnd();
+    void tuneVoice(const core::SoundPick &pick);
+    void showTune();                          // отмена и правки со стороны — в «Высоту голоса»
+    QPointer<VoiceWindow> m_voiceWindow;
+    core::SoundPick m_voicePick;
+    bool m_trying = false;
     void openOne(const core::Id &clip, core::SoundEdit type, bool part);
     void applyOne(const core::Clip &was, const core::Media &media, const core::EditStep &step);
     void sayOne(sound::EditMade::Result r, core::SoundEdit type);

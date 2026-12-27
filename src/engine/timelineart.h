@@ -55,8 +55,11 @@ struct TimelineScene {
     struct Key { core::Id clip; std::int64_t at = -1; } key;
     struct Live { core::Id clip; std::vector<std::int64_t> at; } live;     // идёт слежение: где ромбики уже будут, от начала клипа по порядку
     // Переходы: секунды; still — сколько стоит крайний кадр, эта часть заштрихована
-    struct Join { core::Id left; int row = 0; double from = 0, to = 0, edge = 0, stillLeft = 0, stillRight = 0; bool picked = false; };
+    struct Join { core::Id left; int row = 0; double from = 0, to = 0, edge = 0, stillLeft = 0, stillRight = 0; bool picked = false, place = false; };     // place — переход места у звука
     std::vector<Join> joins;
+    std::shared_ptr<const std::map<core::Id, std::string>> placed;        // подпись на куске: «Робот · За стеной»
+    struct Echo { int row = 0; double from = 0, lasts = 0; core::Look look = core::Look::Voice; };             // затухающий след после куска, секунды
+    std::vector<Echo> echoes;
     int plusRow = -1;              // «+» на стыке: на какой дорожке; меньше нуля — нет
     double plus = 0;
     bool plusHot = false;
@@ -150,6 +153,7 @@ private:
     Com<ID3D11RasterizerState> m_raster;
     Com<ID2D1PathGeometry> m_lock, m_chain, m_layers, m_flag;
     Com<ID2D1StrokeStyle> m_round, m_dash;
+    std::map<UINT, Com<ID2D1LinearGradientBrush>> m_echo;      // по цвету
     int m_drawn = 0;
 };
 

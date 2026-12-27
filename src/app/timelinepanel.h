@@ -192,6 +192,7 @@ public:
     std::function<core::PaceRules()> paceRules;
     std::function<void(const std::vector<core::Id> &clips, const QPoint &global)> onSpeedMenu;     // «Скорость…»
     std::function<void()> onPicked;            // выделение изменилось
+    std::function<void(const core::Id &left)> onJoint;                                     // выбран переход места; пусто — уже нет
     core::Id taken() const { return m_taken; } // по какому клипу щёлкнули последним
     void take(const core::Id &id) { if (m_picked.contains(id)) { m_taken = id; push(); } }   // главный из уже выбранных
     std::function<void(const sound::Heard &, double seconds, bool playing)> onHeard;       // уровни: спрашивает их только таймлайн
@@ -220,7 +221,7 @@ protected:
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
     enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level, Segment, Key, Dot, Join, Plus };     // Dot — ключ в полоске кривой
-    struct JoinSpot { core::Id left; int edge = 0; };              // edge: −1 и 1 — за край
+    struct JoinSpot { core::Id left; int edge = 0; bool place = false; };              // edge: −1 и 1 — за край
     struct Seam { core::Id left; int row = -1; double at = 0; bool taken = false; };
     KeySpot keyAt(const QPointF &p) const;
     int curveAt(const QPointF &p) const;       // номер ромбика; −1 — мимо, −2 — не полоска
@@ -358,6 +359,12 @@ private:
     engine::TimelineScene::Live m_follow;
     std::int64_t m_keyNow = 0;                 // куда его утащили
     core::Id m_join;
+    core::Id m_toldJoint;                      // про какой переход места уже сказано
+    bool placeJoint(const core::Id &left) const;                   // это переход места, а не картинки
+    void tellJoint();
+    void placesOf(const core::Rows &rows);
+    std::shared_ptr<const std::map<core::Id, std::string>> m_placed;
+    std::vector<engine::TimelineScene::Echo> m_echoes;
     int m_joinEdge = 0;
     std::vector<engine::TimelineScene::Join> m_joins;
     Seam m_seam;                               // стык под мышью

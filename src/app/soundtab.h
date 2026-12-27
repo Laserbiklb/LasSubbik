@@ -2,6 +2,7 @@
 // Вкладка «Звук»: слева дорожки и общий выход, справа — настройки выбранного. Листы Sound*.
 #include "board.h"
 #include "meter.h"
+#include "placepopup.h"
 #include "popup.h"
 #include "settings.h"
 #include "soundpick.h"
@@ -59,6 +60,8 @@ private:
     std::array<sound::Needle, 2> m_needle;
 };
 
+void setVoice(core::Project &p, const core::SoundPick &pick, const core::VoiceUse &u);      // клипам или дорожке
+
 class SoundTab : public Board {
 public:
     SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent);
@@ -76,6 +79,11 @@ public:
     QString hint() const;                                      // строка внизу окна
     std::function<void()> onMusic, onMeasure;
     std::function<void(const std::vector<core::Id> &clips)> onFit;                       // «Громкость −14»
+    // «Где звучит» и «Чей голос»: примерить на слух, перестать, открыть «Высоту голоса», послушать стык
+    std::function<void(const core::Project &, const core::SoundPick &)> onTry;
+    std::function<void()> onTryEnd, onHint;                    // onHint — строка внизу окна другая
+    std::function<void(const core::SoundPick &)> onTune;
+    std::function<void(const core::Id &left)> onHearJoint;
     // Плагины VST3: меню (добавить — add), что с каждым и «Попробовать снова»
     std::function<QList<MenuItem>(std::function<void(const core::PluginUse &)> add)> pluginMenu;
     std::function<void()> onSearchPlugins;
@@ -90,6 +98,7 @@ public:
     SoundStrip *output() const { return m_output; }
     QString title() const { return m_title; }
     std::optional<core::SoundKind> content() const;            // «Что в звуке» у выбранного; пусто — разное
+    PlacePopup *placePopup() const { return m_places; }
 
 private:
     class EffectRow;
@@ -105,6 +114,9 @@ private:
     void clipPage(QBoxLayout *v);
     void trackPage(QBoxLayout *v);
     void outputPage(QBoxLayout *v);
+    void jointPage(QBoxLayout *v);
+    PlacePopup::Now placeNow() const;
+    void openPlaces(ComboBox *box, PlacePopup::Tab tab);
     std::string signature() const;                             // то же — строить заново не нужно
 
     core::SoundPick m_pick;
@@ -123,5 +135,6 @@ private:
     struct Whole { std::optional<double> lufs; double peak; bool part; };
     std::optional<Whole> m_measured;
     std::vector<std::function<void()>> m_numbers;              // «С начала», «Пик»
+    QPointer<PlacePopup> m_places;
     std::map<core::Id, core::Id> m_leads;                      // «Тише под речь» выключили: под кого было
 };

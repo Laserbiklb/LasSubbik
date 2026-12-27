@@ -28,6 +28,7 @@ void MainWindow::makeSound() {
     };
     m_sound->speechIn = [this](const core::Media &m, int stream) { return m_player->speech()->share(m, stream); };
     connect(m_player, &Player::speechFound, m_sound, [this] { m_sound->refresh(); showHint(); });
+    makePlaces();
     m_sound->onFit = [this](const std::vector<core::Id> &c) { fitClips(c); };
     m_sound->onMeasure = [this] { measureFilm(); };
     m_sound->onOpenFx = [this](const core::Id &owner, int id) { openFx(owner, id); };
@@ -93,11 +94,13 @@ void MainWindow::showSound() {
     std::erase_if(m_pick.clips, [&](const core::Id &id) { return !p.get<core::Clip>(id); });
     using P = core::SoundPick;
     if ((m_pick.what == P::Clips && m_pick.clips.empty()) || (m_pick.what == P::Track && !p.get<core::Track>(m_pick.track)) || (m_pick.what == P::None && core::hasSounds(p))) m_pick = {P::Track, {}, m_soundTrack};
+    if (m_pick.what == P::Joint && !core::jointAt(p, m_pick.track)) m_pick = {P::Track, {}, m_soundTrack};
     if (!core::hasSounds(p)) m_pick = {};
     if (m_measuredAt >= 0 && m_measuredAt != m_workspace->session().doc.state().id()) { m_measuredAt = -1; m_sound->setMeasured({}, -1, false); }    // звук мог измениться
     m_sound->show(p, m_pick);
     showHint();
     showFx();
+    showTune();
 }
 
 // «Громкость −14»: видимая часть каждого клипа, с его каналами, скоростью и эффектами

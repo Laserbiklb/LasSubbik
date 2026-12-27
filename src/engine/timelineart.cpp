@@ -522,6 +522,35 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             d->PopAxisAlignedClip();
         }
     }
+    // Хвост эха: следующий кусок стоит поверх места, след просвечивает
+    for (const TimelineScene::Echo &e : s.echoes) {
+        if (e.row < 0 || e.row >= int(s.lanes.size())) continue;
+        const core::Lane &lane = s.lanes[std::size_t(e.row)];
+        const double top = ruler + std::round((lane.y - s.scroll + 1) * k), bottom = ruler + std::round((lane.y - s.scroll + lane.h - 1) * k), x = dot(e.from), end = dot(e.from + e.lasts), h = bottom - top;
+        if (end - x < 2 * k || end < 0 || x > width || bottom <= ruler || top >= height) continue;
+        const UINT ink = paintOf(e.look).ink;
+        Com<ID2D1LinearGradientBrush> &fog = m_echo[ink];
+        if (!fog) {
+            const D2D1_GRADIENT_STOP stops[]{{0, D2D1::ColorF(ink, .5f)}, {1, D2D1::ColorF(ink, 0)}};
+            Com<ID2D1GradientStopCollection> all;
+            if (FAILED(d->CreateGradientStopCollection(stops, 2, all.GetAddressOf())) || FAILED(d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, 0}, {1, 0}), all.Get(), fog.GetAddressOf()))) continue;
+        }
+        Com<ID2D1PathGeometry> g;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(t.shapes->CreatePathGeometry(g.GetAddressOf())) || FAILED(g->Open(sink.GetAddressOf()))) continue;
+        const auto at_ = [&](double u, double w) { return D2D1::Point2F(float(x + u * (end - x)), float(top + w * h)); };
+        sink->BeginFigure(at_(0, .18), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddBezier({at_(.3, .34), at_(.6, .44), at_(1, .49)});
+        sink->AddLine(at_(1, .51));
+        sink->AddBezier({at_(.6, .56), at_(.3, .66), at_(0, .82)});
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(sink->Close())) continue;
+        fog->SetStartPoint({float(x), 0});
+        fog->SetEndPoint({float(end), 0});
+        d->PushAxisAlignedClip(D2D1::RectF(0, float(std::max(top, double(ruler))), float(width), float(bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
+        d->FillGeometry(g.Get(), fog.Get());
+        d->PopAxisAlignedClip();
+    }
     // Громкость поверх волны: затемнение входа и выхода, жёлтая линия, точки и уголки
     for (const Level &l : levels) {
         const core::ClipBox &b = l.box;
@@ -577,6 +606,23 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             const core::ClipBox one{b.x / k, b.y / k, b.w / k, b.h / k};
             fill(std::round((core::cornerX(*l.clip, one, out) - 5) * k), b.y, std::round(10 * k), std::round(10 * k), 0xffffff);
         }
+        d->PopAxisAlignedClip();
+    }
+    // Где звучит и чей голос — плашкой слева сверху
+    if (t.fonts && s.placed) for (const Level &l : levels) {
+        const auto z = s.placed->find(l.clip->id);
+        if (z == s.placed->end() || l.box.h < 22 * k) continue;
+        const Text &w = text(t, z->second, 11 * k, false);
+        double seen = std::max(l.box.x, 0.), x = std::round(seen + (l.box.x >= 0 ? 18 : 6) * k);
+        // Слева блок перехода — подпись за ним
+        for (const TimelineScene::Join &j : s.joins) if (j.place && j.to > j.from && std::abs(flick(l.clip->start) - dot(j.edge)) < 2 && dot(j.to) > 0) x = std::max(x, std::round(dot(j.to) + 7 * k));
+        const double right = l.box.x + l.box.w - 2 * k, y = l.box.y + 4 * k;
+        if (right - x < 16 * k) continue;
+        d->PushAxisAlignedClip(D2D1::RectF(float(seen), float(std::max(l.box.y, double(ruler))), float(right), float(l.box.y + l.box.h)), D2D1_ANTIALIAS_MODE_ALIASED);
+        color(0x141011, .82f);
+        d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(x), float(y), float(std::min(x + w.width + 12 * k, right)), float(y + 16 * k)), float(3 * k), float(3 * k)), t.brush);
+        color(0xf0dcdc, l.alpha);
+        d->DrawTextLayout(D2D1::Point2F(float(x + 6 * k), float(std::round(y + (16 * k - w.height) / 2))), w.layout.Get(), t.brush);
         d->PopAxisAlignedClip();
     }
     if (t.fonts) for (const Label &l : labels) {
@@ -644,8 +690,37 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     };
     const auto laneTop = [&](int row) { return ruler + std::round((s.lanes[std::size_t(row)].y - s.scroll) * k); };
     // Переходы: слева светлый кадр уходит в тёмный
-    for (const TimelineScene::Join &j : s.joins) {
+    const auto joins = [&](bool place) { for (const TimelineScene::Join &j : s.joins) {
         if (j.row < 0 || j.row >= int(s.lanes.size())) continue;
+        if (j.place != place) continue;
+        if (j.place) {                                     // место: блок с двумя кривыми, резко — ромбик
+            const double middle = dot(j.edge), x0 = dot(j.from), x1 = dot(j.to), top = laneTop(j.row) + k, bottom = top + (s.lanes[std::size_t(j.row)].h - 2) * k;
+            if (x1 < -12 * k || x0 > width + 12 * k || bottom <= ruler || top >= height) continue;
+            if (j.to <= j.from) {
+                gem(middle, (top + bottom) / 2, 5 * k, j.picked ? 0x4d94ff : 0xb9c4d2);
+                continue;
+            }
+            const double wide = std::max(x1 - x0, 3 * k), left = middle - wide / 2;
+            const D2D1_RECT_F r = D2D1::RectF(float(left), float(top), float(left + wide), float(bottom));
+            color(0x4b484e);
+            d->FillRoundedRectangle(D2D1::RoundedRect(r, float(std::min(4 * k, wide / 2)), float(4 * k)), t.brush);
+            if (wide >= 12 * k) for (const bool in : {false, true}) {
+                Com<ID2D1PathGeometry> g;
+                Com<ID2D1GeometrySink> sink;
+                if (FAILED(t.shapes->CreatePathGeometry(g.GetAddressOf())) || FAILED(g->Open(sink.GetAddressOf()))) continue;
+                const auto at_ = [&](double u, double w) { return D2D1::Point2F(float(left + u / 30 * wide), float(top + (in ? 58 - w : w) / 58 * (bottom - top))); };
+                sink->BeginFigure(at_(2, 8), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddBezier({at_(16, 8), at_(14, 50), at_(28, 50)});
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                if (FAILED(sink->Close())) continue;
+                color(in ? 0x8fbcff : 0xffffff);
+                d->DrawGeometry(g.Get(), t.brush, float(1.6 * k), m_round.Get());
+            }
+            color(j.picked ? 0x4d94ff : 0xb9c4d2);
+            const float in = float((j.picked ? 0 : .5) * k);
+            d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), float(std::min(4 * k, wide / 2)), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
+            continue;
+        }
         const double middle = dot(j.edge), x0 = std::min(dot(j.from), middle - 12 * k), x1 = std::max(dot(j.to), middle + 12 * k), top = laneTop(j.row) + k, bottom = top + (s.lanes[std::size_t(j.row)].h - 2) * k;
         if (x1 < 0 || x0 > width || bottom <= ruler || top >= height) continue;
         const D2D1_RECT_F r = D2D1::RectF(float(x0), float(top), float(x1), float(bottom));
@@ -673,7 +748,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (j.stillRight > 0) hatch(dot(j.from), dot(j.from + j.stillRight));
         color(j.picked ? 0x4d94ff : 0x1b1b1b);
         d->DrawRoundedRectangle(D2D1::RoundedRect(r, float(4 * k), float(4 * k)), t.brush, float((j.picked ? 2 : 1) * k));
-    }
+    } };
+    joins(false);
     // «Стереть», «Хорошо»: внизу маски — что уже посчитано
     if (s.rows && s.paints && !s.paints->empty()) for (std::size_t i = 0; i < s.rows->rows.size() && i < s.lanes.size(); ++i) {
         const core::TrackRow &row = *s.rows->rows[i];
@@ -765,6 +841,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         if (o.ghost) { color(0x7f9cc4); d->DrawRoundedRectangle(box, t.brush, line, m_dash.Get()); }
         else if (o.chosen) { color(0xffffff); d->DrawRoundedRectangle(box, t.brush, line); }
     }
+    joins(true);                                           // блок перехода места — поверх рамки выделения
     if (s.insert >= 0) fill(0, std::round(ruler + (s.insert - s.scroll) * k - 1 * k), width, std::max(2., std::round(2 * k)), 0x4d94ff);
     if (s.frame.w > 0 || s.frame.h > 0) {
         fill(s.frame.x * k, s.frame.y * k, s.frame.w * k, s.frame.h * k, 0x4d94ff, .15f);

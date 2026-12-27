@@ -87,6 +87,7 @@ void Fields::operator()(const char *n, VoiceUse &v) {
     if (m_out) {
         if (v == VoiceUse()) return;
         Json j{Json::Object{{"kind", voiceName(v.kind)}, {"strength", v.strength}}};
+        if (!v.on) j.set("on", false);
         if (v.changed) for (const auto &[k, x] : {std::pair<const char *, Json>{"pitch", v.tune.pitch}, {"keep", v.tune.keep}, {"sway", v.tune.sway}, {"with", v.tune.with}, {"flat", v.tune.flat}, {"lag", v.tune.lag}}) j.set(k, x);
         m_out->set(n, std::move(j));
         return;
@@ -97,6 +98,7 @@ void Fields::operator()(const char *n, VoiceUse &v) {
     v = {};
     for (int i = 0; i < kWhose; ++i) if (kind == voiceName(Whose(i))) v.kind = Whose(i);
     v.strength = int(std::clamp<std::int64_t>(j["strength"].toInt(v.strength), 0, 100));
+    v.on = j["on"].toBool(true);
     if (v.changed = !j["pitch"].isNull(); v.changed) v.tune = {j["pitch"].toDouble(), j["keep"].toBool(true), number("sway"), number("with"), number("flat"), number("lag")};
     tidy(v);
 }

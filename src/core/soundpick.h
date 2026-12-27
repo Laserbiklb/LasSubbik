@@ -9,9 +9,9 @@
 namespace core {
 
 struct SoundPick {
-    enum What { None, Clips, Track, Output } what = None;
+    enum What { None, Clips, Track, Output, Joint } what = None;
     std::vector<Id> clips;                         // звуковые клипы; первый — тот, по которому щёлкнули
-    Id track;
+    Id track;                                      // у стыка мест — левый клип
     bool operator==(const SoundPick &) const = default;
 };
 // Звуковые клипы среди выделенного; у видео — его сцеплённый звук. Выделенные лишь потому, что сцеплены или соединены

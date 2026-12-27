@@ -3,6 +3,7 @@
 // Глава «Улучшить голос», «Чей голос» и «Где звучит» плана. Сам звук считают sound/voicer.h и sound/place.h.
 #include "id.h"
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace core {
@@ -36,6 +37,7 @@ struct VoiceTune {                                         // «Высота г�
 struct VoiceUse {
     Whose kind = Whose::Auto;
     int strength = 100;
+    bool on = true;                                        // «Включён» в «Высоте голоса»
     bool changed = false;                                  // поправлено в «Высоте голоса»: числа — свои, не набора
     VoiceTune tune;
     bool operator==(const VoiceUse &) const = default;
@@ -55,6 +57,8 @@ PlaceUse placeOf(const Clip &c, const Track &t);
 struct PlaceJoint { Id left, right; std::int64_t at = 0, length = 0, most = 0; };   // length — весь переход, поровну в обе стороны
 inline constexpr std::int64_t kUsualJoint = 211680000, kLongestJoint = 2116800000;  // 0,3 и 3 с
 std::vector<PlaceJoint> placeJoints(const Project &p, const Id &track);             // по времени
+std::optional<PlaceJoint> jointAt(const Project &p, const Id &left);
+double placeShare(const PlaceJoint &j, std::int64_t at);                            // доля нового места в этот миг
 Project withJoint(Project p, const Id &left, std::int64_t length);                  // шаг 0,1 с, не длиннее, чем можно
 
 }  // namespace core

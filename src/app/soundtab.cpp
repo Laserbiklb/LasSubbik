@@ -291,6 +291,11 @@ private:
     int m_from = -1, m_by = 0, m_shift = 0;
 };
 
+void setVoice(core::Project &p, const core::SoundPick &pick, const core::VoiceUse &u) {
+    if (pick.what == core::SoundPick::Clips) core::changeClips(p, pick.clips, [&](core::Clip &c) { c.voice = u; });
+    else if (const auto t = p.get<core::Track>(pick.track)) { core::Track n = *t; n.voice = u; p.put(n); }
+}
+
 // ---------------------------------------------------------------- вкладка
 
 SoundTab::SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("soundOpen"), right.page(Tab::Sound), parent) {
@@ -353,8 +358,10 @@ bool SoundTab::openDetails() const { for (const QJsonValue &v : m_settings.value
 
 QString SoundTab::hint() const {
     using P = core::SoundPick;
+    if (m_places) return tx("hint.sound.place");
     if (m_pick.what == P::None) return tx("hint.sound");
     if (m_pick.what == P::Output) return tx("hint.sound.output");
+    if (m_pick.what == P::Joint) return tx("hint.sound.joint");
     if (m_pick.what == P::Clips && m_pick.clips.size() > 1) return tx("hint.sound.many");
     if (m_pick.what == P::Track) if (const auto t = m_project.get<core::Track>(m_pick.track); t && core::leadOf(m_project, *t)) return tx("hint.sound.duck");
     if (m_pick.what == P::Clips && content() == core::SoundKind::Mix) return tx("hint.sound.mix");
@@ -381,7 +388,8 @@ std::string SoundTab::signature() const {
             s += core::leadOf(m_project, *t) ? "d" : "n";
             for (const auto &id : core::leadsFor(m_project, t->id)) s += id.text() + m_project.get<core::Track>(id)->name;
         }
-    } else if (m_pick.what == core::SoundPick::Output) { chain(m_project.settings()->sounds); s += m_measured ? "m" : "-"; }
+    } else if (m_pick.what == core::SoundPick::Joint) s += m_pick.track.text();
+    else if (m_pick.what == core::SoundPick::Output) { chain(m_project.settings()->sounds); s += m_measured ? "m" : "-"; }
     for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
     return s;
 }
@@ -514,7 +522,22 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
     const auto kind = content();
     const bool track = m_pick.what == core::SoundPick::Track, one = track || m_pick.clips.size() == 1;
     const auto later = [&](const char *name) { auto *b = new WideButton(tx(name)); b->setNotReady(); v->addWidget(b); };
-    const auto list = [&](const char *name, const char *now) { auto *h = line(v, tx(name)); auto *b = new ComboBox(tx(name), {tx(now)}); b->setNotReady(); h->addWidget(b, 1); };
+    const auto list = [&](const char *name, PlacePopup::Tab tab) {
+        auto *b = new ComboBox(tx(name), {});
+        b->onOpen = [this, b, tab] { openPlaces(b, tab); };
+        b->setEnabled(!locked);
+        line(v, tx(name))->addWidget(b, 1);
+        m_fill.push_back([this, b, tab] {
+            const PlacePopup::Now n = placeNow();
+            QString text = tx("sound.differs");
+            if (tab == PlacePopup::Where && n.place) text = n.place->kind != core::Place::Auto ? placeWords(n.place->kind) : n.clip && n.trackPlace ? tx("place.auto") : placeWords(core::Place::Plain);
+            if (tab == PlacePopup::Who && n.voice) {
+                const core::VoiceUse &x = *n.voice;
+                text = x.kind == core::Whose::Auto ? n.clip && n.trackVoice ? tx("place.auto") : voiceWords(core::Whose::Own) : !x.changed ? voiceWords(x.kind) : x.kind == core::Whose::Own ? tx("fxset.own") : tx("voice.changed").arg(voiceWords(x.kind));
+            }
+            b->setShown(text, 0, false);
+        });
+    };
     if (kind == K::Mix) {
         auto *b = new WideButton(tx("sound.split"));
         b->setObjectName(QStringLiteral("split"));
@@ -555,8 +578,83 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
     connect(loud, &QAbstractButton::clicked, this, [this, clips] { if (onFit && !(refuse && refuse())) onFit(clips()); });
     m_fill.push_back([loud, clips, locked] { loud->setEnabled(!locked && !clips().empty()); });
     v->addLayout(h);
-    list("sound.where", "sound.where.asis");
-    if (kind == K::Voice) list("sound.who", "sound.who.own");
+    list("sound.where", PlacePopup::Where);
+    if (kind == K::Voice) list("sound.who", PlacePopup::Who);
+    m_fill.push_back([this] { if (m_places) m_places->setNow(placeNow()); });
+}
+
+PlacePopup::Now SoundTab::placeNow() const {
+    PlacePopup::Now n;
+    n.clip = m_pick.what == core::SoundPick::Clips;
+    n.who = content() == core::SoundKind::Voice;
+    if (!n.clip) {
+        if (const auto t = m_project.get<core::Track>(m_pick.track)) { n.place = t->place; n.voice = t->voice; }
+        return n;
+    }
+    bool first = true;
+    for (const core::Id &id : m_pick.clips) {
+        const auto c = m_project.get<core::Clip>(id);
+        const auto t = c ? m_project.get<core::Track>(c->track) : nullptr;
+        if (!t) continue;
+        n.trackPlace = n.trackPlace || t->place.kind > core::Place::Plain;
+        n.trackVoice = n.trackVoice || t->voice.kind > core::Whose::Own || t->voice.changed;
+        if (std::exchange(first, false)) { n.place = c->place; n.voice = c->voice; continue; }
+        if (n.place && !(*n.place == c->place)) n.place.reset();
+        if (n.voice && !(*n.voice == c->voice)) n.voice.reset();
+    }
+    return n;
+}
+
+void SoundTab::openPlaces(ComboBox *box, PlacePopup::Tab tab) {
+    if (refuse && refuse()) return;
+    auto *w = new PlacePopup(box->window(), placeNow(), tab);
+    m_places = w;
+    const auto place = [this](const core::PlaceUse &u) { return [this, u](core::Project &p) {
+        if (m_pick.what == core::SoundPick::Clips) core::changeClips(p, m_pick.clips, [&](core::Clip &c) { c.place = u; });
+        else if (const auto t = p.get<core::Track>(m_pick.track)) { core::Track n = *t; n.place = u; p.put(n); }
+    }; };
+    const auto voice = [this](const core::VoiceUse &u) { return [this, u](core::Project &p) { setVoice(p, m_pick, u); }; };
+    const auto hear = [this](const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onTry) onTry(p, m_pick); };
+    w->onPlace = [this, place](const core::PlaceUse &u, bool on) { if (on) live(place(u)); else edit("step.place", place(u)); };
+    w->onVoice = [this, voice](const core::VoiceUse &u, bool on) { if (on) live(voice(u)); else edit("step.voice", voice(u)); };
+    w->onTryPlace = [place, hear](const core::PlaceUse &u) { hear(place(u)); };
+    w->onTryVoice = [voice, hear](const core::VoiceUse &u) { hear(voice(u)); };
+    w->onTryEnd = [this] { if (onTryEnd) onTryEnd(); };
+    w->onTune = [this] { if (onTune) onTune(m_pick); };
+    // Обведена та строка, чья вкладка открыта
+    const auto lit = [this](int t) { for (const char *n : {"sound.where", "sound.who"}) if (auto *c = control<ComboBox>(tx(n))) c->setOpen(t == (qstrcmp(n, "sound.who") ? PlacePopup::Where : PlacePopup::Who)); };
+    w->onTab = lit;
+    lit(tab);
+    connect(w, &Popup::closed, this, [this, lit] { m_places = nullptr; lit(-1); if (onTryEnd) onTryEnd(); if (onHint) onHint(); });
+    w->openAt(box);
+    if (onHint) onHint();
+}
+
+// Блок на стыке мест: что во что переходит, длина и «Послушать стык»
+void SoundTab::jointPage(QBoxLayout *v) {
+    const core::Id left = m_pick.track;
+    m_title = tx("place.joint");
+    const auto l0 = m_project.get<core::Clip>(left);
+    const auto t = l0 ? m_project.get<core::Track>(l0->track) : nullptr;
+    head(v, false, t && t->locked);
+    auto *what = new Label({}, 13, 400, kGray);
+    what->setFixedHeight(20);
+    what->setObjectName(QStringLiteral("joint"));
+    v->addWidget(what);
+    m_fill.push_back([this, what, left] {
+        const auto j = core::jointAt(m_project, left);
+        if (!j) return;
+        const auto a = m_project.get<core::Clip>(j->left), b = m_project.get<core::Clip>(j->right);
+        const auto on = m_project.get<core::Track>(a->track);
+        what->setText(placeWords(core::placeOf(*a, *on).kind) + QStringLiteral(" \u2192 ") + placeWords(core::placeOf(*b, *on).kind));
+    });
+    amount(v, tx("place.length"), {0, 3, .1, 1, tx("unit.s"), {}, {}}, "step.place.length", [left](const core::Project &p) -> std::optional<double> { const auto j = core::jointAt(p, left); return j ? std::optional(double(j->length) / double(core::kFlicks)) : std::nullopt; },
+           [left](core::Project &p, double x) { p = core::withJoint(std::move(p), left, std::int64_t(std::llround(x * double(core::kFlicks)))); }, 58, tx("place.length.tip"));
+    auto *b = new Button(Button::Normal, tx("place.hear"), QStringLiteral("play"));
+    b->setIconSize(13);
+    connect(b, &QAbstractButton::clicked, this, [this, left] { if (onHearJoint) onHearJoint(left); });
+    v->addWidget(b, 0, Qt::AlignLeft);
+    if (t && t->locked) m_fill.push_back([this] { for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w)) w->setEnabled(false); });
 }
 
 void SoundTab::ducking(QBoxLayout *v) {
@@ -849,7 +947,7 @@ void SoundTab::buildRight() {
     m_numbers.clear();
     m_title.clear();
     using P = core::SoundPick;
-    const bool there = (m_pick.what == P::Clips && !m_pick.clips.empty() && m_project.get<core::Clip>(m_pick.clips.front())) || (m_pick.what == P::Track && m_project.get<core::Track>(m_pick.track)) || (m_pick.what == P::Output && core::hasSounds(m_project));
+    const bool there = (m_pick.what == P::Clips && !m_pick.clips.empty() && m_project.get<core::Clip>(m_pick.clips.front())) || (m_pick.what == P::Track && m_project.get<core::Track>(m_pick.track)) || (m_pick.what == P::Output && core::hasSounds(m_project)) || (m_pick.what == P::Joint && core::jointAt(m_project, m_pick.track));
     if (!there) m_pick = {};
     m_body = new QWidget;
     auto *v = new QVBoxLayout(m_body);
@@ -866,7 +964,7 @@ void SoundTab::buildRight() {
         v->addLayout(h);
         v->addStretch();
     } else {
-        if (m_pick.what == P::Clips) clipPage(v); else if (m_pick.what == P::Track) trackPage(v); else outputPage(v);
+        if (m_pick.what == P::Clips) clipPage(v); else if (m_pick.what == P::Track) trackPage(v); else if (m_pick.what == P::Joint) jointPage(v); else outputPage(v);
         v->addStretch();
     }
     addWide(page, m_body, EffectRow::kPad, 1);

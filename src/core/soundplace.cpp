@@ -50,6 +50,7 @@ VoiceTune voiceSet(Whose v) {
     }
 }
 VoiceTune tuneOf(const VoiceUse &v) {
+    if (!v.on) return {};
     VoiceTune t = v.changed ? v.tune : voiceSet(v.kind);
     const double k = std::clamp(v.strength, 0, 100) / 100.;
     const auto part = [&](int x) { return int(std::lround(x * k)); };
@@ -88,8 +89,8 @@ PlaceUse placeOf(const Clip &c, const Track &t) {
     if (p.kind == Place::Auto) {
         const VoiceUse v = voiceOf(c, t);
         p = {Place::Plain, 100, 15, 30};
-        if (v.strength > 0 && v.kind == Whose::Demon) p = {Place::Room, v.strength, 15, 30};
-        if (v.strength > 0 && v.kind == Whose::Ghost) p = {Place::Past, v.strength, 15, 30};
+        if (v.on && v.strength > 0 && v.kind == Whose::Demon) p = {Place::Room, v.strength, 15, 30};
+        if (v.on && v.strength > 0 && v.kind == Whose::Ghost) p = {Place::Past, v.strength, 15, 30};
     }
     if (!p.strength) p = {Place::Plain, 100, 15, 30};      // на нуле — «Как есть»: переходить не от чего
     if (!hasNoise(p.kind)) p.noise = 15;                   // чего у места нет, то на звук не влияет
@@ -112,6 +113,15 @@ std::vector<PlaceJoint> placeJoints(const Project &p, const Id &track) {
         r.push_back({a.id, b.id, b.start, std::clamp<std::int64_t>(a.placeJoint, 0, most), most});
     }
     return r;
+}
+std::optional<PlaceJoint> jointAt(const Project &p, const Id &left) {
+    if (const auto c = p.get<Clip>(left)) for (const PlaceJoint &j : placeJoints(p, c->track)) if (j.left == left) return j;
+    return {};
+}
+double placeShare(const PlaceJoint &j, std::int64_t at) {
+    if (!j.length) return at < j.at ? 0 : 1;
+    const double v = std::clamp(double(at - j.at) / double(j.length) + .5, 0., 1.);
+    return v * v * (3 - 2 * v);
 }
 Project withJoint(Project p, const Id &left, std::int64_t length) {
     const auto c = p.get<Clip>(left);
