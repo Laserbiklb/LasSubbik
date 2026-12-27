@@ -475,7 +475,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
         }
     }
     // Громкость и эффекты самого составного распаковать некуда
-    r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off || !(o->place == PlaceUse()) || !(o->voice == VoiceUse());
+    r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off || !(o->place == PlaceUse()) || !(o->voice == VoiceUse()) || o->better;
     settleJoins(p);
     settleLinks(p);
     settleGroups(p);

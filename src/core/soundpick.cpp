@@ -105,7 +105,7 @@ bool changeClips(Project &p, const std::vector<Id> &clips, const std::function<v
         Clip c = *was;
         f(c);
         if (c.volume == was->volume && c.levels == was->levels && c.sounds == was->sounds && c.fadeIn == was->fadeIn && c.fadeOut == was->fadeOut && c.fadeInShape == was->fadeInShape && c.fadeOutShape == was->fadeOutShape &&
-            c.channels == was->channels && c.stream == was->stream && c.off == was->off && c.content == was->content && c.place == was->place && c.voice == was->voice && c.placeJoint == was->placeJoint) continue;
+            c.channels == was->channels && c.stream == was->stream && c.off == was->off && c.content == was->content && c.place == was->place && c.voice == was->voice && c.placeJoint == was->placeJoint && c.better == was->better && c.edits == was->edits) continue;
         p.put(std::move(c));
         changed = true;
     }

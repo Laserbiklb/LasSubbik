@@ -10,9 +10,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <sstream>
 #include <thread>
 
 using namespace neuro;
@@ -70,6 +73,7 @@ public:
         }
         case Order::Load: return load(in, out);
         case Order::Run: return run(in, out);
+        case Order::Steps: return steps(in, out);
         case Order::Drop: for (auto n = in.num<std::uint32_t>(); n; --n) m_kept.erase(in.num<std::uint64_t>()); return;
         case Order::Unload: { const auto id = in.num<std::uint32_t>(); m_models.erase(id); m_talks.erase(id); return; }
         case Order::Talk: {
@@ -167,6 +171,58 @@ private:
         tell(m.session.GetInputCount(), true);
         tell(m.session.GetOutputCount(), false);
         m_models.emplace(id, std::move(m));
+    }
+
+    // Кадр за кадром: прошлое — в state. Начальное состояние лежит в самом файле модели
+    void steps(Reader &in, Writer &out) {
+        const auto it = m_models.find(in.num<std::uint32_t>());
+        if (it == m_models.end()) throw std::runtime_error("нет такой модели");
+        Ort::Session &s = it->second.session;
+        const std::string name = in.text(), state = in.text(), answer = in.text(), next = in.text();
+        const auto dims = in.dims();
+        if (dims.size() < 3) throw std::runtime_error("не та таблица");
+        const char *raw = in.raw(bytesOf(Type::Float, dims));
+        std::vector<float> data(std::size_t(bytesOf(Type::Float, dims)) / 4), done(data.size());
+        std::memcpy(data.data(), raw, data.size() * 4);
+        const std::size_t lanes = std::size_t(dims[0]), frames = std::size_t(dims[1]), one = data.size() / std::max<std::size_t>(1, lanes * frames);
+        std::vector<std::int64_t> step{1, 1};
+        step.insert(step.end(), dims.begin() + 2, dims.end());
+        Ort::AllocatorWithDefaultOptions a;
+        std::int64_t size = 0;
+        for (std::size_t i = 0; i < s.GetInputCount(); ++i) if (std::string(s.GetInputNameAllocated(i, a).get()) == state) size = s.GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape().at(0);
+        if (size <= 0) throw std::runtime_error("у модели нет состояния");
+        std::vector<float> start(static_cast<std::size_t>(size));
+        std::size_t at = 0;
+        const Ort::ModelMetadata meta = s.GetModelMetadata();
+        for (const char *key : {"erb_norm_init", "spec_norm_init"}) if (const auto text = meta.LookupCustomMetadataMapAllocated(key, a)) {
+            std::stringstream list(text.get());
+            for (std::string x; std::getline(list, x, ',') && at < start.size();) start[at++] = std::stof(x);
+        }
+        std::atomic<bool> stop{false};
+        std::mutex lock;
+        std::string wrong;
+        {
+            std::vector<std::jthread> all;
+            for (std::size_t n = 0; n < lanes; ++n) all.emplace_back([&, n] {
+                try {
+                    std::vector<float> now = start, then(start.size());
+                    const char *const ins[] = {name.c_str(), state.c_str()}, *const outs[] = {answer.c_str(), next.c_str()};
+                    const std::int64_t wide[] = {size};
+                    for (std::size_t f = 0; f < frames && !stop; ++f) {
+                        if (f % 16 == 0 && WaitForSingleObject(m_stop, 0) == WAIT_OBJECT_0) { stop = true; break; }
+                        const std::size_t place = (n * frames + f) * one;
+                        const Ort::Value x[] = {Ort::Value::CreateTensor<float>(m_cpu, data.data() + place, one, step.data(), step.size()), Ort::Value::CreateTensor<float>(m_cpu, now.data(), now.size(), wide, 1)};
+                        Ort::Value y[] = {Ort::Value::CreateTensor<float>(m_cpu, done.data() + place, one, step.data(), step.size()), Ort::Value::CreateTensor<float>(m_cpu, then.data(), then.size(), wide, 1)};
+                        s.Run(Ort::RunOptions{nullptr}, ins, x, 2, outs, y, 2);
+                        now.swap(then);
+                    }
+                } catch (const std::exception &e) { std::lock_guard g(lock); wrong = e.what(); stop = true; }
+            });
+        }
+        if (!wrong.empty()) throw std::runtime_error(wrong);
+        if (stop) throw std::runtime_error("остановлено");
+        out.dims(dims);
+        out.raw(done.data(), done.size() * 4);
     }
 
     void run(Reader &in, Writer &out) {

@@ -2,6 +2,7 @@
 // Данные проекта. Проект — неизменяемая версия: копия стоит как копия нескольких указателей,
 // поэтому просмотр, рендер и сохранение берут себе версию и читают её без замков.
 #include "anim.h"
+#include "better.h"
 #include "edits.h"
 #include "effect.h"
 #include "id.h"
@@ -40,6 +41,7 @@ public:
     void operator()(const char *name, Edits &v);
     void operator()(const char *name, PlaceUse &v);       // обычное в файл не пишется
     void operator()(const char *name, VoiceUse &v);
+    void operator()(const char *name, BetterPtr &v);
     void operator()(const char *name, std::shared_ptr<const std::vector<Stroke>> &v);
 
 private:
@@ -139,6 +141,7 @@ struct Clip : Object {
     PlaceUse place;                           // «Где звучит», см. soundplace.h
     VoiceUse voice;                           // «Чей голос»
     std::int64_t placeJoint = kUsualJoint;    // длина перехода места к клипу справа
+    BetterPtr better;                         // «Улучшить голос», см. better.h; пусто — нет
     Json bind;                                // у картинки: привязка к маске, см. lead.h
     Id fit;                                   // ждёт измерения: номер импорта, см. fitmark.h
     // Место в кадре. У каждой настройки могут быть ключи, см. placementAt

@@ -105,6 +105,7 @@ void Fields::operator()(const char *n, PlaceUse &v) {
     }
     tidy(v);
 }
+void Fields::operator()(const char *n, BetterPtr &v) { if (m_out) { if (v) m_out->set(n, betterJson(*v)); } else v = parseBetter((*m_in)[n]); }
 void Fields::operator()(const char *n, VoiceUse &v) {
     if (m_out) {
         if (v == VoiceUse()) return;
@@ -221,7 +222,7 @@ void Clip::fields(Fields &f) {
     int rise = int(fadeInShape), fall = int(fadeOutShape), which = int(channels), what = int(content);
     f("sounds", sounds); f("edits", edits); f("levels", levels); f("fadeIn", fadeIn); f("fadeOut", fadeOut); f("fadeInShape", rise); f("fadeOutShape", fall);
     f("channels", which); f("stream", stream); f("off", off); f("fit", fit); f("content", what);
-    f("place", place); f("voice", voice); f("placeJoint", placeJoint);
+    f("place", place); f("voice", voice); f("placeJoint", placeJoint); f("better", better);
     placeJoint = std::clamp<std::int64_t>(placeJoint, 0, kLongestJoint);
     fadeInShape = Fade(std::clamp(rise, 0, int(Fade::Slow)));
     fadeOutShape = Fade(std::clamp(fall, 0, int(Fade::Slow)));

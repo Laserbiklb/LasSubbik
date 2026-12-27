@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
         CHECK(filled() && n.calls == 2 && at(s.composer(), s.last(), .26, .6).blue());
         // На ходу ничего не считается, готовое видно
         const double began = nowMs();
-        s.run([&, began] { return g.time(8) + std::int64_t((nowMs() - began) / 1000 * double(kFlicks) / 4); }, .25);
+        s.run([&, began] { return g.time(8) + std::int64_t((nowMs() - began) / 1000 * double(kFlicks) / 10); }, .1);       // медленно: облачной машине хватает времени на каждый кадр
         bool blue = false, hazy = false;
         until([&] { paint(); const auto f = s.stats().frame; if (f == 10) blue = blue || at(s.composer(), s.last(), .5, .6).blue(); if (f == 12) hazy = hazy || !at(s.composer(), s.last(), .5, .6).blue(); return f >= 14; });
         CHECK(blue && hazy && n.calls == 2);

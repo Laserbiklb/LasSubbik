@@ -95,6 +95,8 @@ PlaceUse placeOf(const Clip &c, const Track &t) {
         if (v.on && v.strength > 0 && v.kind == Whose::Demon) p = {Place::Room, v.strength, 15, 30, nullptr};
         if (v.on && v.strength > 0 && v.kind == Whose::Ghost) p = {Place::Past, v.strength, 15, 30, nullptr};
     }
+    // Комната «Рассказчика» и зал «Трейлера» — только если другого места нет
+    if (p.kind == Place::Plain && c.better && c.place.kind == Place::Auto && t.place.kind == Place::Auto) p = stylePlace(*c.better);
     if (!p.strength) p = {Place::Plain, 100, 15, 30, nullptr};      // на нуле — «Как есть»: переходить не от чего
     if (!hasNoise(p.kind)) p.noise = 15;                   // чего у места нет, то на звук не влияет
     if (!hasAway(p.kind)) p.away = 30;

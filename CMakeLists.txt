@@ -36,7 +36,7 @@ add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/m
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
     src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
-    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/scenefind.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
+    src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/better.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/scenefind.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp src/core/painting.cpp src/core/refining.cpp src/core/splitting.cpp src/core/paintgroups.cpp src/core/paintshelf.cpp)
 target_include_directories(las_core PUBLIC src/core)
 target_link_libraries(las_core PUBLIC Threads::Threads PRIVATE las_sqlite)
@@ -220,7 +220,7 @@ target_compile_definitions(text_tests PRIVATE LAS_ETALON="${CMAKE_SOURCE_DIR}/te
 las_options(text_tests)
 add_test(NAME text COMMAND text_tests)
 # Звук и текст для нейросетей распознавания: полосы, метки, время слов
-add_library(las_hear STATIC src/hear/excerpts.cpp src/hear/fourier.cpp src/hear/mel.cpp src/hear/fbank.cpp src/hear/voicegroup.cpp src/hear/voicesplit.cpp src/hear/tokens.cpp src/hear/wordtimes.cpp src/hear/services.cpp)
+add_library(las_hear STATIC src/hear/excerpts.cpp src/hear/fourier.cpp src/hear/cleanvoice.cpp src/hear/mel.cpp src/hear/fbank.cpp src/hear/voicegroup.cpp src/hear/voicesplit.cpp src/hear/tokens.cpp src/hear/wordtimes.cpp src/hear/services.cpp)
 target_include_directories(las_hear PUBLIC src/hear)
 target_link_libraries(las_hear PUBLIC las_core PRIVATE las_harfbuzz)
 las_options(las_hear)
@@ -238,6 +238,10 @@ add_executable(voicesplit_tests tests/voicesplit_tests.cpp)
 target_link_libraries(voicesplit_tests PRIVATE las_hear)
 las_options(voicesplit_tests)
 add_test(NAME voicesplit COMMAND voicesplit_tests)
+add_executable(cleanvoice_tests tests/cleanvoice_tests.cpp)
+target_link_libraries(cleanvoice_tests PRIVATE las_hear)
+las_options(cleanvoice_tests)
+add_test(NAME cleanvoice COMMAND cleanvoice_tests)
 add_executable(services_tests tests/services_tests.cpp)
 target_link_libraries(services_tests PRIVATE las_hear)
 las_options(services_tests)
@@ -353,7 +357,7 @@ endif()
 # Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
 add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
     src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/anim.cpp src/core/effect.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/edits.cpp src/core/sequence.cpp src/core/join.cpp src/core/frameindex.cpp src/core/level.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+    src/core/anim.cpp src/core/effect.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/better.cpp src/core/edits.cpp src/core/sequence.cpp src/core/join.cpp src/core/frameindex.cpp src/core/level.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -480,7 +484,7 @@ target_compile_definitions(media_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin
 las_options(media_tests)
 add_test(NAME media COMMAND media_tests)
 # Вывод звука, сведение и часы просмотра
-add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/voicer.cpp src/sound/place.cpp src/sound/scene.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/separate.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/input.cpp src/sound/recorder.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
+add_library(las_sound STATIC src/sound/output.cpp src/sound/transport.cpp src/sound/mixer.cpp src/sound/meter.cpp src/sound/units.cpp src/sound/voicer.cpp src/sound/place.cpp src/sound/scene.cpp src/sound/better.cpp src/sound/chain.cpp src/sound/plug.cpp src/sound/plugs.cpp src/sound/plugscan.cpp src/sound/fit.cpp src/sound/wav.cpp src/sound/edits.cpp src/sound/separate.cpp src/sound/speech.cpp src/sound/helper.cpp src/sound/input.cpp src/sound/recorder.cpp src/sound/stretch.cpp src/sound/clipsound.cpp)
 target_include_directories(las_sound SYSTEM PRIVATE third_party/signalsmith third_party/signalsmith/linear/include)
 target_include_directories(las_sound PUBLIC src/sound)
 target_link_libraries(las_sound PUBLIC las_core las_media ole32 avrt)
@@ -567,6 +571,11 @@ target_link_libraries(place_tests PRIVATE las_sound)
 target_compile_definitions(place_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
 las_options(place_tests)
 add_test(NAME place COMMAND place_tests)
+add_executable(better_tests tests/better_tests.cpp)
+target_link_libraries(better_tests PRIVATE las_sound)
+target_compile_definitions(better_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bin/ffmpeg.exe")
+las_options(better_tests)
+add_test(NAME better COMMAND better_tests)
 # Запись: место на таймлайне, расхождение часов, потери, сбои
 add_executable(record_tests tests/record_tests.cpp)
 target_link_libraries(record_tests PRIVATE las_sound winmm)
@@ -688,7 +697,7 @@ las_options(speech_tests)
 add_dependencies(speech_tests LasSubbik2Neuro)
 add_test(NAME speech COMMAND speech_tests)
 # Со стороны программы: очередь, выгрузка, повтор на процессоре
-add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp src/neuro/painter.cpp src/neuro/refiner.cpp src/neuro/splitter.cpp src/neuro/whospeaks.cpp src/neuro/follower.cpp src/neuro/holder.cpp)
+add_library(las_neuro STATIC src/neuro/bench.cpp src/neuro/cleaner.cpp src/neuro/rows.cpp src/neuro/spoken.cpp src/neuro/dictation.cpp src/neuro/online.cpp src/neuro/tongue.cpp src/neuro/eyes.cpp src/neuro/burnedfind.cpp src/neuro/eraser.cpp src/neuro/painter.cpp src/neuro/refiner.cpp src/neuro/splitter.cpp src/neuro/whospeaks.cpp src/neuro/follower.cpp src/neuro/holder.cpp)
 target_include_directories(las_neuro PUBLIC src/neuro)
 target_link_libraries(las_neuro PUBLIC las_core las_sound las_hear)
 las_options(las_neuro)
@@ -761,6 +770,11 @@ target_link_libraries(splitter_tests PRIVATE las_neuro)
 target_compile_definitions(splitter_tests PRIVATE LAS_NEURO)
 las_options(splitter_tests)
 add_dependencies(splitter_tests LasSubbik2Neuro)
+add_executable(cleaner_tests tests/cleanvoice_tests.cpp)
+target_link_libraries(cleaner_tests PRIVATE las_neuro)
+target_compile_definitions(cleaner_tests PRIVATE LAS_NEURO)
+las_options(cleaner_tests)
+add_dependencies(cleaner_tests LasSubbik2Neuro)
 
 # Окно на Qt. Версия закреплена: 6.12 — последняя, что работает на Windows 10.
 find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Widgets Svg LinguistTools Test)

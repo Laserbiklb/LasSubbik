@@ -41,7 +41,7 @@ Baked of(core::Error e) { return e == core::Error::NoSpace ? Baked::NoSpace : Ba
 
 bool SplitReader::have(const core::Edits &e) {
     std::error_code ec;
-    return std::all_of(e.begin(), e.end(), [&](const core::EditStep &x) { return x.type != core::SoundEdit::Split || fs::exists(core::realPath(x.file), ec); });
+    return std::all_of(e.begin(), e.end(), [&](const core::EditStep &x) { return (x.type != core::SoundEdit::Split && x.type != core::SoundEdit::Clean) || fs::exists(core::realPath(x.file), ec); });
 }
 bool SplitReader::read(const std::string &file, std::int64_t from, float *out, int count) {
     auto &s = m_open[file];

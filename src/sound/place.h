@@ -2,6 +2,7 @@
 // «Где звучит»: характер места (срезы, плотность, хрип, помехи), потом громкость клипа, потом помещение и повторы.
 // Помещение считается свёрткой по сетке таймлайна, поэтому с любого места звучит так же, как с начала.
 #include "band.h"
+#include "dense.h"
 #include "grit.h"
 #include "soundplace.h"
 #include "units.h"
@@ -41,7 +42,7 @@ private:
         Band bell, shelf;
         std::array<Band, 8> tone;
         Grit grit;
-        double fast = 1e-8, slow = 1e-8;
+        Dense dense;
         std::uint64_t crack = 0;
         double click = 0, clickHz = 0, clickAt = 0;
         void step(const core::PlaceUse &p, std::int64_t begin, std::int64_t length, float *s, int n);     // begin — отсчёт от начала отрезка

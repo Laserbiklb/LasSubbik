@@ -15,7 +15,7 @@ std::int64_t ms(double v) { return std::llround(v * kRate / 1000); }
 }  // namespace
 
 const SoundFxKind &editKind(SoundEdit t) {
-    static const std::array<SoundFxKind, kEdits + 1> all{{
+    static const std::array<SoundFxKind, kEdits + 2> all{{
         {"amplify", {{"gain", 0, -60, 60}}},
         {"normalize", {{"peak", -1, -60, 0}, {"center", 1, 0, 1}}},
         {"fadeIn", {}},
@@ -24,6 +24,7 @@ const SoundFxKind &editKind(SoundEdit t) {
         {"clipping", {{"threshold", 95, 1, 100}, {"gain", 0, -30, 0}}},
         {"gate", {{"threshold", -40, -96, -6}, {"reduction", -24, -100, 0}, {"attack", 10, 1, 1000}, {"hold", 50, 0, 2000}, {"release", 100, 10, 4000}}},
         {"split", {}},
+        {"clean", {{"amount", 80, 0, 100}}},
     }};
     return all[std::size_t(t)];
 }
@@ -48,7 +49,9 @@ Json editsJson(const Edits &all) {
         if (e.back) j.set("back", true);
         if (e.channels != Channels::Both) j.set("channels", int(e.channels));
         if (e.stream) j.set("stream", e.stream);
+        if (e.type == SoundEdit::Clean) j.set("file", e.file);
         if (e.type == SoundEdit::Split) { j.set("file", e.file); j.set("voice", e.voice); j.set("pair", e.pair); }
+        if (e.better) j.set("better", true);
         a.push_back(std::move(j));
     }
     return a;
@@ -59,8 +62,8 @@ Edits parseEdits(const Json &j) {
     for (const Json &x : j.array()) {
         const std::string name = x["type"].toString();
         int t = 0;
-        while (t <= kEdits && name != editKind(SoundEdit(t)).name) ++t;
-        if (t > kEdits) continue;
+        while (t <= kEdits + 1 && name != editKind(SoundEdit(t)).name) ++t;
+        if (t > kEdits + 1) continue;
         EditStep e;
         e.type = SoundEdit(t);
         const auto &s = editKind(e.type).settings;
@@ -78,7 +81,9 @@ Edits parseEdits(const Json &j) {
         e.back = x["back"].toBool(false);
         e.channels = Channels(std::clamp<std::int64_t>(x["channels"].toInt(0), 0, int(Channels::Mono)));
         e.stream = int(std::clamp<std::int64_t>(x["stream"].toInt(0), 0, 1000));
+        if (e.type == SoundEdit::Clean) e.file = x["file"].toString();
         if (e.type == SoundEdit::Split) { e.file = x["file"].toString(); e.voice = x["voice"].toBool(false); e.pair = x["pair"].toString(); }
+        e.better = x["better"].toBool(false);
         r.push_back(std::move(e));
     }
     return r;
@@ -86,7 +91,7 @@ Edits parseEdits(const Json &j) {
 
 std::string editsKey(const Media &m, const Edits &e) {
     Edits k = e;
-    for (EditStep &x : k) x.pair.clear();          // у копии номер другой, а звук тот же
+    for (EditStep &x : k) { x.pair.clear(); x.better = false; }          // у копии номер другой, а звук тот же
     return quickHash((m.print.empty() ? m.path : m.print) + '\n' + std::to_string(m.duration) + '\n' + editsJson(k).dump());
 }
 
@@ -206,7 +211,7 @@ bool EditChain::make(std::size_t step, std::int64_t at, float *out) {
     const EditStep &e = m_steps[step];
     if (e.type == SoundEdit::Split && e.voice) std::fill_n(out, kPart * 2, 0.f);       // дальше разделённого голоса нет
     else if (!input(step, at, out, kPart)) return false;
-    if (e.type == SoundEdit::Split) return split(e, at, out);
+    if (e.type == SoundEdit::Split || e.type == SoundEdit::Clean) return split(e, at, out);
     // Вокруг области звук прежний: считать там нечего
     const bool fade = e.type == SoundEdit::FadeIn || e.type == SoundEdit::FadeOut, bounded = !e.whole || fade;
     if (bounded && (at + kPart <= e.from - kEdge || at >= e.to + kEdge)) return true;
@@ -236,8 +241,9 @@ bool EditChain::split(const EditStep &e, std::int64_t at, float *out) const {
     if (!m_files(e.file, a - e.from, s.data(), int(b - a))) return false;
     // Стык с прежним звуком — 10 мс; где разделено до края файла, стыковать не с чем
     const auto part = [](std::int64_t d, bool edge) { return edge ? 1.f : std::min(1.f, float(d) / float(kEdge * 2)); };
+    const float much = e.type == SoundEdit::Clean ? float(std::clamp(e.v[0], 0., 100.) / 100) : 1;
     for (std::int64_t i = a; i < b; ++i) {
-        const float w = std::min(part(i - e.from, e.from <= 0), part(e.to - 1 - i, e.to >= m_length));
+        const float w = much * std::min(part(i - e.from, e.from <= 0), part(e.to - 1 - i, e.to >= m_length));
         for (std::size_t c = 0; c < 2; ++c) { float &v = out[std::size_t(i - at) * 2 + c]; const float n = s[std::size_t(i - a) * 2 + c]; v = w >= 1 ? n : v + (n - v) * w; }
     }
     return true;

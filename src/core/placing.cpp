@@ -190,7 +190,7 @@ bool replaceFile(Project &p, const Id &clip, const NewFile &f, std::map<Id, Edit
         c.stream = 0;                                      // дорожки внутри нового файла другие
         if (c.edits.empty()) return;
         c.channels = c.edits.front().channels;
-        std::erase_if(c.edits, [](const EditStep &e) { return e.type == SoundEdit::Split; });      // фон был от прежнего файла
+        std::erase_if(c.edits, [](const EditStep &e) { return e.type == SoundEdit::Split || e.type == SoundEdit::Clean; });      // фон был от прежнего файла
         if (redo && !c.edits.empty()) (*redo)[c.id] = c.edits;
         c.edits.clear();                                   // величины этих шагов посчитаны по прежнему звуку
     };

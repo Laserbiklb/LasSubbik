@@ -221,20 +221,7 @@ void PlaceSound::Tone::step(const core::PlaceUse &p, std::int64_t begin, std::in
         if (bands) for (Band &b : tone) x = b.step(c, x);
         s[i] = float(x);
     }
-    if (r.density > 0) {
-        // Плотность: быстрый уровень подтягивается к среднему за последнее время, поэтому тихая и громкая запись сжимаются одинаково
-        const double up = 1 - std::exp(-1 / (.004 * kSounds)), down_ = 1 - std::exp(-1 / (.09 * kSounds)), mean = 1 - std::exp(-1 / (.7 * kSounds));
-        const double most = r.density * k, bend = most / (most + 6);
-        for (int i = 0; i < n; ++i) {
-            const double x = (double(s[i * 2]) * s[i * 2] + double(s[i * 2 + 1]) * s[i * 2 + 1]) / 2;
-            fast += (x > fast ? up : down_) * (x - fast);
-            slow += mean * (x - slow);
-            const double over = 10 * std::log10((fast + 1e-10) / (slow + 1e-10));
-            const float g = float(std::pow(10., std::clamp(-over * bend, -most, most / 3) / 20));
-            s[i * 2] *= g;
-            s[i * 2 + 1] *= g;
-        }
-    }
+    dense.step(s, n, r.density * k, false);
     grit.step(s, n, r.drive * k);
     if (!core::hasNoise(p.kind)) return;
     const double loud = p.noise / 100. * k;

@@ -146,6 +146,19 @@ private:
 Kept::Kept(std::shared_ptr<Link> l, std::uint64_t id, Type t, std::vector<std::int64_t> d) : type(t), dims(std::move(d)), m_link(std::move(l)), m_id(id) {}
 Kept::~Kept() { m_link->drop(m_id); }
 
+Tensor Model::steps(const Tensor &in, const std::string &name, const std::string &state, const std::string &out, const std::string &next) {
+    Writer w;
+    w.data.reserve(in.data.size() + 256);
+    w.num(m_id);
+    for (const std::string &s : {name, state, out, next}) w.text(s);
+    w.dims(in.dims);
+    w.raw(in.data.data(), in.data.size());
+    const auto back = m_link->ask(Order::Steps, w);
+    Reader r(back.data(), back.size());
+    auto dims = r.dims();
+    const char *p = r.raw(bytesOf(Type::Float, dims));
+    return Tensor(Type::Float, std::move(dims), p);
+}
 std::vector<Got> Model::run(const std::vector<Input> &in, const std::vector<Want> &out) {
     Writer w;
     std::size_t size = 256;
@@ -224,7 +237,7 @@ Room::Room(fs::path helper, std::stop_token stop) : m_helper(std::move(helper)),
 Room::~Room() { m_link->kill(); }
 void Room::check() const { if (m_link->token().stop_requested()) throw Stopped{}; }
 
-std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &sizes, bool apart) {
+std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &sizes, bool apart, int threads) {
     const int card = cpu ? -1 : m_card;
     auto &m = m_models[{file, {card, sizes}}];
     if (m) return m;
@@ -232,7 +245,7 @@ std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &s
     w.text(utf8(file));
     w.num(std::int32_t(card));
     // Половина потоков остаётся просмотру
-    w.num(std::int32_t(std::max(1u, std::thread::hardware_concurrency() / 2)));
+    w.num(std::int32_t(threads ? threads : std::max(1u, std::thread::hardware_concurrency() / 2)));
     w.num(std::uint32_t(sizes.size()));
     for (const auto &[name, n] : sizes) { w.text(name); w.num(n); }
     w.num(std::uint8_t(apart));

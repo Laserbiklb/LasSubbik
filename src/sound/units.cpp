@@ -1,4 +1,5 @@
 #include "units.h"
+#include "better.h"
 #include "band.h"
 #include <algorithm>
 #include <cmath>
@@ -264,7 +265,8 @@ std::unique_ptr<Unit> makeUnit(core::SoundFx t) {
     case core::SoundFx::Denoise: return std::make_unique<Denoise>();
     case core::SoundFx::Deess: return std::make_unique<Deess>();
     case core::SoundFx::Limiter: return std::make_unique<Limiter>();
-    case core::SoundFx::Gain: break;
+    case core::SoundFx::Better: return makeBetter();
+    default: break;
     }
     return std::make_unique<Gain>();
 }

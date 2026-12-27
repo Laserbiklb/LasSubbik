@@ -13,8 +13,10 @@ namespace core {
 struct Id;
 class Project;
 
-enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter, Plugin };
+// Better — «Улучшить голос»: в списках его нет и в цепочке он не хранится, см. better.h
+enum class SoundFx { Equalizer, Compressor, Denoise, Deess, Gain, Limiter, Plugin, Better };
 inline constexpr int kSoundFx = 7;
+struct BetterUse;
 
 struct SoundFxSetting { const char *name; double usual, min, max; };
 struct SoundFxKind { const char *name; std::vector<SoundFxSetting> settings; };
@@ -49,6 +51,7 @@ struct SoundEffect {
     std::array<double, 12> v{};
     std::shared_ptr<const NoiseProfile> noise;     // у шумодава; пусто — шум не запомнен
     std::shared_ptr<const PluginUse> plugin;       // только у Plugin и всегда
+    std::shared_ptr<const BetterUse> better;       // только у Better и всегда
     bool operator==(const SoundEffect &o) const;
 };
 using SoundChain = std::vector<SoundEffect>;

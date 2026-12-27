@@ -27,7 +27,7 @@ private:
 
 int Chain::delay(const core::SoundChain &fx) {
     int d = 0;
-    for (const core::SoundEffect &e : fx) d += e.type == core::SoundFx::Denoise ? kFrame : e.type == core::SoundFx::Limiter ? 240 : 0;
+    for (const core::SoundEffect &e : fx) d += e.type == core::SoundFx::Denoise ? kFrame : e.type == core::SoundFx::Limiter ? 240 : e.type == core::SoundFx::Better ? kFrame + 240 : 0;
     return d;
 }
 std::vector<Chain::Slot> Chain::copy(const std::vector<Slot> &s) { std::vector<Slot> r; for (const Slot &x : s) r.push_back(x.copy()); return r; }

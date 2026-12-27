@@ -12,8 +12,8 @@ namespace core {
 struct Media;
 struct State;
 
-enum class SoundEdit { Amplify, Normalize, FadeIn, FadeOut, Clicks, Clipping, Gate, Split };
-inline constexpr int kEdits = 7;                       // сколько их в меню; Split — «Отделить голос от музыки», см. splitting.h
+enum class SoundEdit { Amplify, Normalize, FadeIn, FadeOut, Clicks, Clipping, Gate, Split, Clean };
+inline constexpr int kEdits = 7;                       // сколько их в меню; Split — «Отделить голос от музыки», см. splitting.h; Clean — чистка нейросетью, см. better.h
 const SoundFxKind &editKind(SoundEdit t);               // имя для файла и настройки с пределами
 
 // Места настроек в EditStep::v
@@ -35,10 +35,11 @@ struct EditStep {
     bool back = false;                             // клип шёл назад: «раньше» и «позже» поменялись местами
     Channels channels = Channels::Both;            // что было выбрано у клипа перед этим шагом
     int stream = 0;
-    // Split: готовый файл с фоном или голосом, закрывает from…to. Не кэш: заново сам не считается
+    // Split: готовый файл с фоном или голосом, закрывает from…to. Не кэш: заново сам не считается. Clean — так же, но файл чистый, а v[0] — сколько его, %
     std::string file;
     bool voice = false;
     std::string pair;                              // общий номер фона и голоса
+    bool better = false;                           // поставлен «Улучшить голос»: следующее улучшение его заменит
     bool operator==(const EditStep &) const = default;
 };
 using Edits = std::vector<EditStep>;

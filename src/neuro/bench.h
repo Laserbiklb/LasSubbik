@@ -91,6 +91,8 @@ public:
     Model(std::shared_ptr<Link> l, std::uint32_t id) : m_link(std::move(l)), m_id(id) {}
     std::vector<Slot> ins, outs;
     std::vector<Got> run(const std::vector<Input> &in, const std::vector<Want> &out);
+    // Модель, которая идёт кадр за кадром и помнит прошлое в state. in — дорожки × кадры × …; дорожки считаются сразу, каждая с начала
+    Tensor steps(const Tensor &in, const std::string &name, const std::string &state, const std::string &out, const std::string &next);
 
 private:
     friend class Room;
@@ -124,7 +126,7 @@ public:
     // sizes — закрепить стороны, которые в модели любые (имя стороны и число): видеокарта готовится один раз и берёт меньше памяти
     // apart — действие за действием: слитая в одно, большая модель берёт память с округлением до степени двойки
     using Sizes = std::map<std::string, std::int64_t>;
-    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false, const Sizes &sizes = {}, bool apart = false);
+    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false, const Sizes &sizes = {}, bool apart = false, int threads = 0);      // threads 0 — половина всех
     // sound — звуковая часть, пусто — не слушает; room — сколько меток вмещают вопрос и ответ вместе
     std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
     bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
