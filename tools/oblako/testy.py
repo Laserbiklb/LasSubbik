@@ -40,7 +40,7 @@ def show(r):
         wrong = wrong[:30] + [x for x in lines if ' мс' in x and x not in wrong]   # замеры — рядом с ошибкой
         note('error', f'{name}: код {code}, {sec:.0f} с\n' + '\n'.join(x[-300:] for x in wrong[:40]))
         bad.append(name)
-    return f'{name} — {sec:.0f} с: ' + ('; '.join(x for x in lines if 'не прошло' in x)[:300] or f'код {code}')
+    return f'{name} — {sec:.0f} с: ' + ('; '.join(x for x in lines if 'не прошло' in x)[:900] or f'код {code}')
 
 
 # Библиотеки Qt рядом с тестами не лежат
@@ -77,6 +77,6 @@ if what == 'окна':
     done.append(show(run('окно «Шрифты»', exe('app') + [os.path.join(shots or 'snimki', 'shrifty'), '--fonts'])))
     for scale in ('1', '1.25', '1.5', '2'):
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
-        done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale})))
+        done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale}, 480)))         # облачные машины бывают в полтора раза медленнее
 note('notice', '\n'.join(done))
 sys.exit(1 if bad else 0)

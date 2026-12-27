@@ -11,7 +11,8 @@ SplitDone splitVoice(Bench &bench, const std::filesystem::path &model, std::int6
         std::vector<float> v(frames * bins * 2);
         const Tensor in({1, kSplitFrames, kSplitBins, 2}, x);
         const Bench::Done how = bench.work(stop, [&](Room &room) {
-            const Tensor got = std::move(room.load(model, cpu, {{"chunks", 1}, {"frames", kSplitFrames}})->run({{"spec", in}}, {{"speech"}})[0].value);
+            // Слои — по отдельности: склеенные, видеокарта складывает полосы частот неверно, и голос выходит чужим
+            const Tensor got = std::move(room.load(model, cpu, {{"chunks", 1}, {"frames", kSplitFrames}}, true)->run({{"spec", in}}, {{"speech"}})[0].value);
             if (got.type != Type::Float || got.count() != v.size()) throw std::runtime_error("нейросеть ответила не той таблицей");
             const float *g = got.as<float>();              // в ответе — частоты × кадры
             for (std::size_t k = 0; k < bins; ++k) for (std::size_t f = 0; f < frames; ++f) for (std::size_t c = 0; c < 2; ++c) v[(f * bins + k) * 2 + c] = g[(k * frames + f) * 2 + c];
