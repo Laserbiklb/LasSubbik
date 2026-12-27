@@ -204,11 +204,59 @@ static void fast() {
     std::printf("  12 Мп: %.0f мс\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
 }
 
+// Пёстрый фон и пёстрый предмет с просветом: нейросеть отвечает грубо, край ложится по картинке, фон в него не подмешан
+static void thing() {
+    constexpr int W = 900, H = 600, n = 256;
+    const auto cover = [](double x, double y) {            // доля предмета в точке: круг с дырой
+        double s = 0;
+        for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { const double r = std::hypot(x + (i + .5) / 4 - 400, y + (j + .5) / 4 - 300); s += r < 180 && r > 60; }
+        return s / 16;
+    };
+    const auto mix = [](int x, int y, double k, int c) {
+        const double fore[3]{230. - (x / 7 % 2) * 20, 120, 40}, back[3]{40. + (x / 11 + y / 13) % 3 * 30, 90. + y % 40, 200};
+        return std::uint8_t(std::lround(fore[c] * k + back[c] * (1 - k)));
+    };
+    std::vector<std::uint8_t> d(std::size_t(W) * H * 4, 255);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) for (int c = 0; c < 3; ++c) d[(std::size_t(y) * W + std::size_t(x)) * 4 + std::size_t(c)] = mix(x, y, cover(x, y), c);
+    const Cell where{180, 90, 620, 510};
+    std::vector<float> m(std::size_t(n) * n);
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        const double px = where.x0 + (x + .5) * where.w() / n, py = where.y0 + (y + .5) * where.h() / n, r = std::hypot(px - 403, py - 298);      // на три точки мимо
+        m[std::size_t(y) * n + std::size_t(x)] = float(std::clamp(std::min(180 - r, r - 60) / 4, -8., 8.));
+    }
+    for (int i = 0; i < 3; ++i) m[std::size_t(3) * n + std::size_t(i) + 4] = 5;        // крошка в углу
+    auto r = d;
+    CHECK(cutThing(r, W, H, m, n, where));
+    double off = 0, most = 0, stain = 0, rough = 0;        // rough — если бы взяли ответ нейросети как есть
+    int edge = 0;
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        const std::size_t i = (std::size_t(y) * W + std::size_t(x)) * 4;
+        const double want = cover(x, y), got = r[i + 3] / 255.;
+        off += std::abs(want - got);
+        const double u = (x + .5 - where.x0) * n / where.w(), v = (y + .5 - where.y0) * n / where.h();
+        const double raw = u >= 0 && v >= 0 && u < n && v < n ? 1 / (1 + std::exp(-double(m[std::size_t(v) * n + std::size_t(u)]))) : 0;
+        rough += std::abs(want - raw);
+        most = std::max(most, std::abs(want - got) * (want == 0 || want == 1));
+        if (got > .5 && got < .98) { ++edge; stain += std::abs(int(r[i + 2]) - 40); }      // синего фона в оранжевом крае
+    }
+    std::printf("  предмет: ошибка на точку края %.2f (без уточнения %.2f), у чистых точек до %.2f, примесь фона %.0f из 255\n", off / (2 * 3.1416 * 240), rough / (2 * 3.1416 * 240), most, edge ? stain / edge : 0);
+    CHECK(off < rough * .6 && edge && stain / edge < 40);
+    CHECK(r[(std::size_t(300) * W + 400) * 4 + 3] == 0 && r[(std::size_t(94) * W + 190) * 4 + 3] == 0 && r[(std::size_t(300) * W + 280) * 4 + 3] == 255);
+    CHECK(r[(std::size_t(300) * W + 280) * 4] == d[(std::size_t(300) * W + 280) * 4]);      // внутри — точка в точку
+    // Прозрачное остаётся прозрачным; ничего не нашлось или нашлось всё — картинка прежняя
+    auto glass = d;
+    for (int y = 0; y < H; ++y) for (int x = 0; x < 300; ++x) glass[(std::size_t(y) * W + std::size_t(x)) * 4 + 3] = 0;
+    CHECK(cutThing(glass, W, H, m, n, where) && glass[(std::size_t(300) * W + 280) * 4 + 3] == 0 && glass[(std::size_t(300) * W + 520) * 4 + 3] == 255);
+    auto same = d;
+    CHECK(!cutThing(same, W, H, std::vector<float>(std::size_t(n) * n, -5.f), n, where) && !cutThing(same, W, H, std::vector<float>(std::size_t(n) * n, 5.f), n, {0, 0, W, H}) && same == d);
+    CHECK(!cutThing(same, W, H, std::vector<float>(10), n, where));
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    flat(); motley(); holes(); clips(); outlines(); looks(); files(); fast();
+    flat(); motley(); holes(); clips(); outlines(); looks(); files(); fast(); thing();
     std::printf("«Убрать фон»: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

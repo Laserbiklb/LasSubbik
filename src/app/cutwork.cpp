@@ -1,6 +1,10 @@
 // «Убрать фон» и «Вернуть фон» у картинок: счёт в фоне, файл — в папку данных проекта, один шаг отмены.
 #include "cutout.h"
 #include "decortab.h"
+#include "follower.h"
+#include "library.h"
+#include "log.h"
+#include "pictureform.h"
 #include "mainwindow.h"
 #include "report.h"
 #include "smallpic.h"
@@ -10,12 +14,29 @@
 
 namespace {
 QString named(const std::string &path) { return QString::fromStdString(path).section(u'/', -1).section(u'\\', -1); }
-struct CutJob {
+}  // namespace
+struct MainWindow::CutJob {
     core::Media source, cut;
     std::vector<core::Id> clips;
-    bool good = false, lost = false;
+    bool good = false, lost = false, broken = false;           // lost — файл не прочитан или не записан, broken — подвела нейросеть
+    bool thing = false;                                        // вырезали предмет, а не ровный фон
+    QImage read() { QImage i = SmallPictures::read(core::realPath(source.path), 1 << 20).convertToFormat(QImage::Format_RGBA8888); lost = i.isNull(); return i; }
+    void store(const QImage &i, const core::fs::path &to, const core::Id &project, bool saved) {
+        std::error_code ec;
+        core::fs::create_directories(to, ec);
+        if (saved) core::markDataFolder(to, project);
+        const std::string name = core::freeCut(to, core::toUtf8(core::fromUtf8(core::toUtf8(core::realPath(source.path))).stem()));
+        const core::fs::path file = to / core::fromUtf8(name);
+        core::fs::create_directories(file.parent_path(), ec);
+        const QString q = QString::fromStdWString(file.wstring());
+        if (!i.save(q, "PNG", 70)) { core::fs::remove(file, ec); core::fs::remove(file.parent_path(), ec); lost = true; return; }
+        const fileimport::Probed got = fileimport::probe(q);
+        cut = got.file.media;
+        cut.path = core::dataName(name);
+        good = got.fail == media::Fail::None && cut.type == int(core::MediaType::Image);
+        lost = !good;
+    }
 };
-}  // namespace
 
 // Среди выделенных есть картинка с фоном — «Убрать фон»; у всех уже убран — «Вернуть фон»
 MainWindow::CutCan MainWindow::cutCan() const {
@@ -64,31 +85,23 @@ void MainWindow::cutBack() {
         j.clips = {id};
         jobs->push_back(std::move(j));
     }
+    runCuts(jobs, [data = s.dataFolder(), id = s.id(), saved = !s.file().empty()](CutJob &j) {
+        QImage i = j.read();
+        if (j.lost) return;
+        // Уже вырезали — годится, если фон и правда ровный: предмет в прошлый раз могли выбрать другой
+        const core::Media was = std::exchange(j.cut, {});
+        if (!core::cutFlat({i.bits(), std::size_t(i.sizeInBytes())}, i.width(), i.height())) return;
+        std::error_code ec;
+        if (was.id && core::fs::exists(core::realPath(was.path), ec)) { j.cut = was; j.good = true; return; }
+        j.store(i, data, id, saved);
+    });
+}
+
+void MainWindow::runCuts(std::shared_ptr<std::vector<CutJob>> jobs, std::function<void(CutJob &)> work) {
+    core::Session &s = m_workspace->session();
     m_cutting = true;
     showDecor();
-    report::background(this, [jobs, data = s.dataFolder(), id = s.id(), saved = !s.file().empty()] {
-        std::error_code ec;
-        for (CutJob &j : *jobs) {
-            const core::fs::path from = core::realPath(j.source.path);
-            if (j.cut.id && core::fs::exists(core::realPath(j.cut.path), ec)) { j.good = true; continue; }      // эту картинку уже вырезали
-            j.cut = {};
-            QImage i = SmallPictures::read(from, 1 << 20).convertToFormat(QImage::Format_RGBA8888);
-            if (i.isNull()) { j.lost = true; continue; }
-            if (!core::cutFlat({i.bits(), std::size_t(i.sizeInBytes())}, i.width(), i.height())) continue;
-            core::fs::create_directories(data, ec);
-            if (saved) core::markDataFolder(data, id);
-            const std::string name = core::freeCut(data, core::toUtf8(core::fromUtf8(core::toUtf8(from)).stem()));
-            const core::fs::path file = data / core::fromUtf8(name);
-            core::fs::create_directories(file.parent_path(), ec);
-            const QString q = QString::fromStdWString(file.wstring());
-            if (!i.save(q, "PNG", 70)) { core::fs::remove(file, ec); core::fs::remove(file.parent_path(), ec); j.lost = true; continue; }
-            const fileimport::Probed got = fileimport::probe(q);
-            j.cut = got.file.media;
-            j.cut.path = core::dataName(name);
-            j.good = got.fail == media::Fail::None && j.cut.type == int(core::MediaType::Image);
-            j.lost = !j.good;
-        }
-    }, [this, jobs, id = s.id(), data = s.dataFolder()] {
+    report::background(this, [jobs, work] { for (CutJob &j : *jobs) work(j); }, [this, jobs, id = s.id(), data = s.dataFolder()] {
         m_cutting = false;
         if (!(m_workspace->session().id() == id) || m_workspace->session().dataFolder() != data) return showDecor();
         m_voice->later([this, jobs] {
@@ -99,12 +112,96 @@ void MainWindow::cutBack() {
                 if (j.good) any = core::putCut(q, j.clips, j.source.id, j.cut) || any;
                 else (j.lost ? lost : flat) << named(j.source.path);
             }
+            m_hint->unflash();
             if (any) m_workspace->edit(std::move(q), tx("decor.cut"));
             else showDecor();
-            if (!flat.isEmpty()) m_messages->show(core::MessageKind::Info, tx(flat.size() > 1 ? "cut.motley.many" : "cut.motley"), flat.size() > 1 || jobs->size() > 1 ? flat.join(QStringLiteral(", ")) : tx("cut.motley.text"));
             if (!lost.isEmpty()) m_messages->show(core::MessageKind::Error, tx("cut.failed"), lost.join(QStringLiteral(", ")));
+            if (flat.isEmpty()) return;
+            const CutJob &one = jobs->front();
+            if (one.thing) {
+                const MessageAction again{tx("cut.again"), [this, clip = one.clips.front()] { aimCut(clip); }, [this, clip = one.clips.front()] { const auto c = m_workspace->project().get<core::Clip>(clip); return m_editing && !m_cutting && c && core::canCut(m_workspace->project(), *c); }};
+                m_messages->show(one.broken ? core::MessageKind::Error : core::MessageKind::Info, tx(one.broken ? "cut.failed" : "cut.nothing"), tx(one.broken ? "read.no.net.text" : "cut.nothing.text"), {again});
+            } else if (jobs->size() == 1) {
+                m_messages->show(core::MessageKind::Info, tx("cut.motley"), tx("cut.motley.text"));
+                aimCut(one.clips.front());
+            } else m_messages->show(core::MessageKind::Info, tx(flat.size() > 1 ? "cut.motley.many" : "cut.motley.one"), flat.join(QStringLiteral(", ")) + QStringLiteral("\n") + tx("cut.motley.each"));
         });
     });
+}
+
+// ---------------------------------------------------------------- предмет с пёстрого фона
+
+void MainWindow::aimCut(const core::Id &clip) {
+    const auto c = m_workspace->project().get<core::Clip>(clip);
+    if (!c || !m_editing || m_player->empty()) return;
+    if (m_player->playing()) m_player->pause();
+    // Картинку надо видеть
+    const std::int64_t at = m_player->place(), end = c->start + c->length;
+    if (at < c->start || at >= end) m_player->go(c->start + std::min<std::int64_t>(c->length / 2, core::kFlicks), false);
+    if (!m_timeline->picked().contains(clip)) m_timeline->setPicked(m_timeline->unit(clip));
+    aimBox(clip);
+}
+
+// Щелчок или рамка на видео — в доли самой картинки: с учётом места, поворота, обрезки, формы и маски, за которой она едет
+void MainWindow::cutAround(const core::Id &clip, const core::Spot &from, const core::Spot &to, bool click) {
+    const core::Project &p = m_workspace->project();
+    const auto c = p.get<core::Clip>(clip);
+    const auto m = c ? p.get<core::Media>(c->media) : nullptr;
+    const std::int64_t time = m_player->place();
+    const double shape = c ? shapeOf(c->media) : 0;
+    if (!m || shape <= 0 || !core::canCut(p, *c) || time < c->start || time >= c->start + c->length) return void(stopFrameBox());
+    const core::Ride ride = core::rideNow(p, c->bind, time);
+    const core::Placement at = core::placementAt(*c, core::Grid(p).snap(time));
+    const letters::Form form = letters::pictureForm(p, *c, shape, time);
+    bool on = false;
+    const auto inside = [&](double x, double y) {
+        const core::Spot q = ride.flat() ? core::Spot{x, y} : ride.back({x, y});
+        double u, v;
+        if (form.at(q.x, q.y, u, v)) on = on || (u >= 0 && u <= 1 && v >= 0 && v <= 1);
+        else { const core::Spot z = form.under(q.x, q.y); u = z.x; v = z.y; }
+        return core::Spot{at.left + std::clamp(u, 0., 1.) * (1 - at.left - at.right), at.top + std::clamp(v, 0., 1.) * (1 - at.top - at.bottom)};
+    };
+    std::vector<neuro::FormPoint> points;
+    if (click) {
+        points = {{inside(from.x, from.y), 1}};
+        if (!on) { m_frameBox.emplace(FrameBox{{}, {}, clip}); showGrips(p); return m_hint->flash(tx("cut.aside"), 4000); }       // мимо картинки — ждём дальше
+    } else {
+        core::Spot a{1, 1}, b{0, 0};
+        for (const auto &[x, y] : {std::pair(from.x, from.y), {to.x, from.y}, {to.x, to.y}, {from.x, to.y}}) { const core::Spot q = inside(x, y); a = {std::min(a.x, q.x), std::min(a.y, q.y)}; b = {std::max(b.x, q.x), std::max(b.y, q.y)}; }
+        if (b.x - a.x < .005 || b.y - a.y < .005) { m_frameBox.emplace(FrameBox{{}, {}, clip}); showGrips(p); return m_hint->flash(tx("cut.aside"), 4000); }
+        points = {{a, 2}, {b, 3}};
+    }
+    stopFrameBox();
+    const auto go = [this, clip, points, media = m->id, project = m_workspace->session().id()] {
+        const core::Project &now = m_workspace->project();
+        const auto k = now.get<core::Clip>(clip);
+        if (!m_editing || m_cutting || !(m_workspace->session().id() == project) || !k || !(k->media == media) || !core::canCut(now, *k)) return;
+        core::Session &s = m_workspace->session();
+        auto jobs = std::make_shared<std::vector<CutJob>>(1);
+        jobs->front().source = *now.get<core::Media>(media);
+        jobs->front().clips = {clip};
+        jobs->front().thing = true;
+        const int model = m_library->find("edgetam");
+        std::function<neuro::FormNet()> make = formNet;
+        if (!make) make = [bench = m_bench, folder = m_library->file(model, "")]() -> neuro::FormNet {
+            return [memory = std::make_shared<neuro::FormMemory>(bench, folder)](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token stop) { return memory->step(x, q, stop); };
+        };
+        m_hint->flash(tx("cut.busy"), 60000);
+        runCuts(jobs, [this, make, points, data = s.dataFolder(), id = s.id(), saved = !s.file().empty()](CutJob &j) {
+            QImage i = j.read();
+            if (j.lost) return;
+            // Прозрачное для нейросети — серое
+            core::Dots d{i.width(), i.height(), std::vector<std::uint8_t>(std::size_t(i.width()) * std::size_t(i.height()) * 3)};
+            const std::uint8_t *from_ = i.constBits();
+            for (std::size_t k = 0; k < d.rgb.size() / 3; ++k) for (std::size_t n = 0; n < 3; ++n) d.rgb[k * 3 + n] = std::uint8_t((from_[k * 4 + n] * from_[k * 4 + 3] + 128 * (255 - from_[k * 4 + 3])) / 255);
+            try {
+                const auto t = neuro::findThing(d, points, make, {});
+                if (t && core::cutThing({i.bits(), std::size_t(i.sizeInBytes())}, i.width(), i.height(), t->mask, neuro::kFormMask, t->where)) j.store(i, data, id, saved);
+            } catch (const std::exception &) { j.broken = true; core::warn("cut.failed"); }
+        });
+    };
+    if (formNet) return go();
+    m_library->need(tx("cut.need"), tx("cut.need.note"), {m_library->find("edgetam")}, {tx("decor.cut"), go});
 }
 
 // Файл картинки переписали снаружи — вырезанное больше не о нём

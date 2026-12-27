@@ -2,6 +2,7 @@
 // «Убрать фон» у картинки: ровный фон, вырезанная картинка рядом с исходной. Глава «Рисунки, картинки, оформление».
 #include "files.h"
 #include "history.h"
+#include "reading.h"
 #include <set>
 #include <span>
 #include <vector>
@@ -11,6 +12,10 @@ namespace core {
 // Точки — по четыре байта: три цвета и прозрачность, цвет на неё не умножен.
 // Ложь — ровного фона нет, точки не тронуты
 bool cutFlat(std::span<std::uint8_t> dots, int width, int height);
+
+// Предмет с пёстрого фона. mask — ответ нейросети side × side по участку where: больше нуля — предмет.
+// Край ложится по самой картинке, примесь фона из него вычитается. Ложь — предмета нет, точки не тронуты
+bool cutThing(std::span<std::uint8_t> dots, int width, int height, std::span<const float> mask, int side, const Cell &where);
 
 // Вырезанная картинка — отдельный файл в папке данных. Она помнит исходную: «Вернуть фон» ставит её обратно
 bool isCut(const Project &p, const Clip &c);

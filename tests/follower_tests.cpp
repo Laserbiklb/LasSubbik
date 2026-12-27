@@ -1,11 +1,13 @@
 // Слежение «По форме»: ход по кадрам, потеря, одинаковые кадры, назад, остановка — на подставной нейросети.
 // С настоящей: follower_tests <LasSubbik2Neuro.exe> <папка edgetam> [--cpu] — нарисованная сцена с известным ответом
+#include "cutout.h"
 #include "follower.h"
 #include "formline.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 
 static int failed = 0, total = 0;
 #define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -152,9 +154,57 @@ static int real(int argc, char **argv) {
     return failed;
 }
 
+// Дважды: целиком и крупно; увидела вблизи другое — верим первому
+static void things() {
+    core::Dots p{400, 300, std::vector<std::uint8_t>(400 * 300 * 3, 100)};
+    int looks = 0;
+    std::vector<std::vector<FormPoint>> asked;
+    bool wild = false;
+    const auto make = [&]() -> FormNet { return [&](const std::vector<float> &x, const std::vector<FormPoint> &q, std::stop_token) {
+        CHECK(x.size() == 3u * 1024 * 1024);
+        asked.push_back(q);
+        const bool close = looks++ % 2;
+        std::vector<float> v(std::size_t(kFormMask) * kFormMask, -5.f);
+        const int a = close ? (wild ? 200 : 30) : 100, b = close ? 226 : 150;
+        for (int j = a; j < b; ++j) for (int i = a; i < b; ++i) v[std::size_t(j) * kFormMask + std::size_t(i)] = 5;
+        return v;
+    }; };
+    auto t = findThing(p, {{{.5, .5}, 1}}, make, {});
+    CHECK(t && looks == 2 && t->where.w() < 120 && t->where.x0 > 130 && asked[1].size() == 3 && asked[1][0].kind == 2 && std::abs(asked[1][2].at.x - (200. - t->where.x0) / t->where.w()) < 1e-9);
+    wild = true;
+    t = findThing(p, {{{.5, .5}, 1}}, make, {});
+    CHECK(t && t->where == (core::Cell{0, 0, 400, 300}));
+    CHECK(!findThing(p, {{{.5, .5}, 1}}, []() -> FormNet { return [](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return std::vector<float>{}; }; }, {}));
+}
+
+// follower_tests <помощник> <папка edgetam> --cut <вход> <выход> x y [x2 y2]: вход — ширина, высота (int32) и RGBA; место — в долях
+static int cutReal(char **argv, int argc) {
+    std::ifstream f(argv[4], std::ios::binary);
+    std::int32_t z[2]{};
+    f.read(reinterpret_cast<char *>(z), 8);
+    std::vector<std::uint8_t> d(std::size_t(z[0]) * std::size_t(z[1]) * 4);
+    f.read(reinterpret_cast<char *>(d.data()), std::streamsize(d.size()));
+    core::Dots p{z[0], z[1], {}};
+    for (std::size_t i = 0; i < d.size(); i += 4) p.rgb.insert(p.rgb.end(), {d[i], d[i + 1], d[i + 2]});
+    std::vector<FormPoint> q;
+    if (argc > 9) q = {{{std::atof(argv[6]), std::atof(argv[7])}, 2}, {{std::atof(argv[8]), std::atof(argv[9])}, 3}};
+    else q = {{{std::atof(argv[6]), std::atof(argv[7])}, 1}};
+    auto bench = std::make_shared<Bench>();
+    Bench::setHelper(argv[1]);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto ms = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+    const auto t = findThing(p, q, [&]() -> FormNet { return [m = std::make_shared<FormMemory>(bench, argv[2])](const std::vector<float> &x, const std::vector<FormPoint> &w, std::stop_token s) { return m->step(x, w, s); }; }, {});
+    const double net = ms();
+    const bool good = t && core::cutThing(d, z[0], z[1], t->mask, kFormMask, t->where);
+    std::printf("%s: нейросеть %.0f мс, край %.0f мс, участок %d,%d – %d,%d\n", good ? "вырезано" : "не нашлось", net, ms() - net, t ? t->where.x0 : 0, t ? t->where.y0 : 0, t ? t->where.x1 : 0, t ? t->where.y1 : 0);
+    std::ofstream(argv[5], std::ios::binary).write(reinterpret_cast<const char *>(d.data()), std::streamsize(d.size()));
+    return good ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 7 && !std::strcmp(argv[3], "--cut")) return cutReal(argv, argc);
     if (argc > 2) return real(argc, argv);
-    steps();
+    steps(); things();
     std::printf("Слежение, ход по кадрам: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

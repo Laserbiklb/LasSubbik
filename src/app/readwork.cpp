@@ -33,6 +33,10 @@ void MainWindow::readFrame() {
     if (m_burn) m_burn->close();
     if (m_readingFrame.lock()) return void(m_messages->show(core::MessageKind::Info, tx("read.busy")));
     if (m_player->empty() || !core::clipOnTop(m_workspace->project(), frameSeen())) return void(m_messages->show(core::MessageKind::Info, tx("read.no.video"), tx("read.no.video.text")));
+    aimBox({});
+}
+
+void MainWindow::aimBox(const core::Id &cut) {
     if (m_player->playing()) m_player->pause();
     setPencil(false);
     finishText(true);
@@ -41,7 +45,7 @@ void MainWindow::readFrame() {
     setMaskDraw({});
     setMaskPen(CleanTab::Pen::None);
     setMaskPull(CleanTab::Pull::None);
-    m_frameBox.emplace();
+    m_frameBox.emplace(FrameBox{{}, {}, cut});
     m_preview->setFocus();
     showGrips(m_workspace->project());
     showHint();
@@ -72,6 +76,10 @@ void MainWindow::frameBoxDrop(const QPointF &px) {
     const core::Spot a = *m_frameBox->from, b = *m_frameBox->to;
     const auto s = m_workspace->project().settings();
     const double k = double(m_player->frameRect().w) / s->width / m_preview->devicePixelRatioF();
+    if (const core::Id cut = m_frameBox->cut) {
+        const bool click = std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) * k < 4;
+        return cutAround(cut, a, b, click);
+    }
     if (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) * k < 4) { m_frameBox.emplace(); return showGrips(m_workspace->project()); }       // просто щелчок — ждём рамку
     stopFrameBox();
     readBox({std::min(a.x, b.x) / s->width, std::min(a.y, b.y) / s->height, std::max(a.x, b.x) / s->width, std::max(a.y, b.y) / s->height});

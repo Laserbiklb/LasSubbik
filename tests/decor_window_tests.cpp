@@ -327,6 +327,49 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     // «Убрать фон»: у пёстрой картинки не выходит, у ровной — выходит, и её можно вернуть
     tab.onCut();
     CHECK(until([&] { return toasts().contains("Фон не одноцветный"); }) && title() == "Место картинки");
+    // Пёстрый: программа ждёт щелчок или рамку. Мимо картинки — ждёт дальше; Esc — отмена
+    CHECK(until([&] { return w.framing(); }) && w.hintBar()->shown().startsWith("Обведите предмет рамкой"));
+    CHECK(w.cancelMouse() && !w.framing());
+    {
+        std::vector<std::vector<neuro::FormPoint>> asked;
+        std::mutex lock;
+        std::atomic<int> mode = 0;                         // 1 — не видит, 2 — сломалась
+        w.formNet = [&]() -> neuro::FormNet { return [&](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token) {
+            { std::lock_guard g(lock); asked.push_back(q); }
+            CHECK(x.size() == 3u * 1024 * 1024);
+            if (mode == 2) throw neuro::Trouble(neuro::Trouble::Failed, "нарочно");
+            std::vector<float> v(std::size_t(neuro::kFormMask) * neuro::kFormMask, -6.f);
+            if (!mode) for (int j = 20; j < 236; ++j) for (int i = 20; i < 236; ++i) v[std::size_t(j) * neuro::kFormMask + std::size_t(i)] = 6;
+            return v;
+        }; };
+        const auto start = [&] { tab.onCut(); return until([&] { return w.framing(); }); };
+        const auto point = [&](double x, double y) { return at(x, y); };
+        CHECK(start());
+        const FrameBox sees = frameBox(*now().settings(), placementAt(*now().get<Clip>(pic), pl.place()), 1.6);
+        drag(point(2, 2), point(2, 2));                    // мимо
+        CHECK(w.framing() && asked.empty());
+        drag(point(sees.cx + 30, sees.cy - 10), point(sees.cx + 30, sees.cy - 10));
+        CHECK(until([&] { return title() == "Убрать фон"; }) && !w.framing());
+        CHECK(asked.size() == 1 || asked.size() == 2);
+        CHECK(!asked.empty() && asked[0].size() == 1 && asked[0][0].kind == 1 && std::abs(asked[0][0].at.x - (.5 + 30 / sees.w)) < .01 && std::abs(asked[0][0].at.y - (.5 - 10 / sees.h)) < .01);
+        const auto cut = now().get<Media>(now().get<Clip>(pic)->media);
+        CHECK(cut && cut->source);
+        if (cut) { const QImage r(QString::fromStdWString(realPath(cut->path).wstring())); CHECK(!r.isNull() && qAlpha(r.pixel(1, 1)) == 0 && qAlpha(r.pixel(r.width() / 2, r.height() / 2)) == 255); }
+        QTest::qWait(200);
+        saveWhole(w, "Оформление-вырезан-предмет");
+        fire("undo");
+        // Рамкой; предмета нет; нейросеть сломалась
+        asked.clear();
+        mode = 1;
+        CHECK(start());
+        drag(point(sees.cx - sees.w / 4, sees.cy - sees.h / 4), point(sees.cx + sees.w / 4, sees.cy + sees.h / 4));
+        CHECK(until([&] { return toasts().contains("Предмет не найден"); }) && title() == "Место картинки" && asked[0].size() == 2 && asked[0][0].kind == 2 && std::abs(asked[0][0].at.x - .25) < .02 && std::abs(asked[0][1].at.y - .75) < .02);
+        mode = 2;
+        CHECK(start());
+        drag(point(sees.cx, sees.cy), point(sees.cx, sees.cy));
+        CHECK(until([&] { return toasts().contains("Фон убрать не вышло"); }) && title() == "Место картинки");
+        w.formNet = nullptr;
+    }
     {
         QImage i(300, 200, QImage::Format_RGB32);
         i.fill(Qt::white);
@@ -345,7 +388,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         if (button("Убрать фон")) button("Убрать фон")->click();
         CHECK(until([&] { return title() == "Убрать фон"; }) && button("Вернуть фон"));
         const auto cut = now().get<Media>(now().get<Clip>(sign)->media);
-        CHECK(cut && cut->source && cut->path == dataName("cut/1/знак.png"));
+        CHECK(cut && cut->source && cut->path == dataName("cut/2/знак.png"));
         if (cut) { const QImage r(QString::fromStdWString(realPath(cut->path).wstring())); CHECK(r.size() == QSize(300, 200) && qAlpha(r.pixel(5, 5)) == 0 && r.pixelColor(150, 100) == QColor(200, 30, 40)); }
         QTest::qWait(300);
         CHECK(pl.missing().empty());

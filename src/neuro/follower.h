@@ -49,4 +49,9 @@ FollowEnd followForm(const FollowJob &job, const FormNet &net, std::stop_token s
 // Форма на одном кадре; пусто — не нашлась
 std::vector<core::Spot> findForm(const core::Dots &picture, const std::vector<FormPoint> &points, const FormNet &net, std::stop_token stop);
 
+// Предмет на картинке для «Убрать фон»: полный ответ нейросети по участку where. Смотрит дважды: целиком и крупно на найденное.
+// make — нейросеть без памяти о прошлом: у каждого взгляда своя. Пусто — не нашёлся
+struct Thing { std::vector<float> mask; core::Cell where; };
+std::optional<Thing> findThing(const core::Dots &picture, const std::vector<FormPoint> &points, const std::function<FormNet()> &make, std::stop_token stop);
+
 }  // namespace neuro

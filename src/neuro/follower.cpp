@@ -103,6 +103,36 @@ std::vector<core::Spot> findForm(const core::Dots &picture, const std::vector<Fo
     return y.empty() ? std::vector<core::Spot>{} : core::formLine(y.data(), kFormMask, kFormMask, double(picture.w) / picture.h);
 }
 
+std::optional<Thing> findThing(const core::Dots &p, const std::vector<FormPoint> &points, const std::function<FormNet()> &make, std::stop_token stop) {
+    if (p.w <= 0 || p.h <= 0) return {};
+    Thing whole{make()(formPixels(p), points, stop), {0, 0, p.w, p.h}};
+    constexpr int n = kFormMask;
+    int x0 = n, y0 = n, x1 = -1, y1 = -1;
+    if (whole.mask.size() == std::size_t(n) * n) for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) if (whole.mask[std::size_t(y) * n + std::size_t(x)] > 0) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+    if (x1 < 0) return {};
+    // Участок — найденное с полем; почти вся картинка — крупнее уже некуда
+    const double pad = std::max(x1 - x0, y1 - y0) * .12 + 2;
+    const auto to = [](double v, int size) { return std::clamp(int(std::lround(v * size / n)), 0, size); };
+    const core::Cell at{to(x0 - pad, p.w), to(y0 - pad, p.h), to(x1 + pad, p.w), to(y1 + pad, p.h)};
+    if (at.w() < 16 || at.h() < 16 || (at.w() > p.w * .8 && at.h() > p.h * .8)) return whole;
+    core::Dots part{at.w(), at.h(), std::vector<std::uint8_t>(std::size_t(at.w()) * std::size_t(at.h()) * 3)};
+    for (int y = 0; y < part.h; ++y) std::copy_n(p.rgb.begin() + (std::ptrdiff_t(y + at.y0) * p.w + at.x0) * 3, std::ptrdiff_t(part.w) * 3, part.rgb.begin() + std::ptrdiff_t(y) * part.w * 3);
+    const auto inside = [&](double x, double y) { return core::Spot{std::clamp((x * p.w - at.x0) / at.w(), 0., 1.), std::clamp((y * p.h - at.y0) / at.h(), 0., 1.)}; };
+    std::vector<FormPoint> again{{inside(double(x0) / n, double(y0) / n), 2}, {inside(double(x1) / n, double(y1) / n), 3}};
+    for (const FormPoint &q : points) if (q.kind < 2) again.push_back({inside(q.at.x, q.at.y), q.kind});
+    Thing close{make()(formPixels(part), again, stop), at};
+    if (close.mask.size() != std::size_t(n) * n) return whole;
+    // Вблизи увидела другое — верим первому взгляду
+    std::size_t both = 0, any = 0;
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        const double px = at.x0 + (x + .5) * at.w() / n, py = at.y0 + (y + .5) * at.h() / n;
+        const bool now = close.mask[std::size_t(y) * n + std::size_t(x)] > 0, was = whole.mask[std::size_t(std::min(n - 1, int(py * n / p.h))) * n + std::size_t(std::min(n - 1, int(px * n / p.w)))] > 0;
+        both += now && was;
+        any += now || was;
+    }
+    return double(both) > .75 * double(any) ? close : whole;
+}
+
 FollowEnd followForm(const FollowJob &job, const FormNet &net, std::stop_token stop, const std::function<void(int, int, const core::FormAt *)> &progress) {
     struct Ready { bool there = false; core::Dots little; std::vector<float> pixels; };
     const std::int64_t way = job.to < job.from ? -1 : 1;

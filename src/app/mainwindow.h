@@ -433,7 +433,7 @@ private:
     struct Translating;
     std::weak_ptr<Translating> m_translating; // идёт перевод
     struct ReadingFrame;
-    struct FrameBox { std::optional<core::Spot> from, to; };       // точки кадра проекта
+    struct FrameBox { std::optional<core::Spot> from, to; core::Id cut{}; };       // точки кадра проекта; cut — обводят предмет на этой картинке
     std::weak_ptr<ReadingFrame> m_readingFrame;
     std::optional<FrameBox> m_frameBox;       // обводят место с текстом
     bool stopFrameBox();
@@ -673,6 +673,11 @@ private:
     CutCan cutCan() const;                     // «Убрать фон» у выделенных картинок
     MenuItem cutItem();
     void cutBack();
+    struct CutJob;
+    void runCuts(std::shared_ptr<std::vector<CutJob>> jobs, std::function<void(CutJob &)> work);       // work — в стороне; готовое — одним шагом отмены
+    void aimCut(const core::Id &clip);        // фон пёстрый: ждать щелчок по предмету или рамку
+    void cutAround(const core::Id &clip, const core::Spot &from, const core::Spot &to, bool click);
+    void aimBox(const core::Id &cut);
     bool m_cutting = false, m_checkingCuts = false;
     bool nudgeInk(int dx, int dy, bool repeat);
     void coverFrame(bool chat);
