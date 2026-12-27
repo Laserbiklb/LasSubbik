@@ -198,7 +198,7 @@
 <message id="split.wait"><source></source><translation>Звук этого клипа ещё готовится — попробуйте через несколько секунд.</translation></message>
 <message id="split.nothing"><source></source><translation>Здесь нечего разделять: клипы составные, уже разделены или их файлы не найдены.</translation></message>
 <message id="split.compound"><source></source><translation>Откройте составной клип и отделите голос у звука внутри</translation></message>
-<message id="split.need"><source></source><translation>Чтобы отделить голос от музыки, нужно скачать модель</translation></message>
+<message id="split.need"><source></source><translation>Чтобы отделить голос, нужно скачать модель</translation></message>
 <message id="split.need.note"><source></source><translation>Один раз. Можно работать дальше: всё начнётся само, когда модель скачается.</translation></message>
 <message id="split.task"><source></source><translation>Отделяю голос</translation></message>
 <message id="split.task.note"><source></source><translation>Можно работать дальше: голос и фон встанут на таймлайн сами.</translation></message>

@@ -84,7 +84,7 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
     press();
     CHECK(until([&] { return w.library().asking() != nullptr; }));
     if (auto *a = w.library().asking()) {
-        CHECK(a->title() == "Чтобы отделить голос от музыки, нужно скачать модель" && a->yes()->text() == "Скачать 81 МБ");
+        CHECK(a->title() == "Чтобы отделить голос, нужно скачать модель" && a->yes()->text() == "Скачать 81 МБ");
         QTest::qWait(60);
         if (!shots.isEmpty()) a->grab(a->body()).save(shots + "/Голос-скачать.png");
         a->no()->click();

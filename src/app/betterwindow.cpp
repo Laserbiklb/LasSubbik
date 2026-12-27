@@ -312,7 +312,7 @@ void BetterWindow::fill() {
     m_more->setText(tx(m_open ? "duck.less" : "duck.more"));
     m_none->setText(none.isEmpty() ? QString() : tx("none.there").arg([&] { QString s = none.size() == 1 ? none[0] : none.mid(0, none.size() - 1).join(QStringLiteral(", ")) + tx("none.and") + none.last(); return s; }()));
     if (!m_none->text().isEmpty()) m_none->setText(m_none->text().left(1).toUpper() + m_none->text().mid(1));
-    m_none->setVisible(m_open && done && !none.isEmpty());
+    m_noneThere = m_open && done && !none.isEmpty();
     for (const Line &l : m_lines) {
         for (QWidget *w : {static_cast<QWidget *>(l.name), static_cast<QWidget *>(l.slider), static_cast<QWidget *>(l.field)}) w->setVisible(m_open && done);
         if (!l.slider->isSliderDown()) { const QSignalBlocker quiet(l.slider); l.slider->setValue(u.*l.value); }
@@ -357,9 +357,10 @@ void BetterWindow::fill() {
     m_title->setVisible(any);
     m_more->setVisible(done);
     const bool need = !m_ready && done && (has(Noise) || (has(Echo) && u.cleaner == core::Cleaner::Light));
-    for (QWidget *w : {static_cast<QWidget *>(m_modelText), static_cast<QWidget *>(m_modelSize), static_cast<QWidget *>(m_load)}) w->setVisible(need);
+    for (QWidget *w : {static_cast<QWidget *>(m_modelSize), static_cast<QWidget *>(m_load)}) w->setVisible(need);
     m_modelSize->setText(tx("better.size").arg(m_missing[std::size_t(u.cleaner)]));
-    m_worse->setVisible(need);
+    m_needThere = need;
+    showNotes();
     m_modelText->setText(tx(u.cleaner == core::Cleaner::Light ? "better.model" : "better.model.noise"));
     m_worse->setText(tx(u.cleaner == core::Cleaner::Light ? "better.worse" : "better.worse.noise"));
     m_drop->setVisible(m_was && !listening);
@@ -389,13 +390,29 @@ QString BetterWindow::hint() const {
     return tx("better.hint");
 }
 
+void BetterWindow::showNotes() {
+    m_none->setVisible(m_noneThere && !m_tight);
+    m_worse->setVisible(m_needThere && !m_tight);
+    m_modelText->setVisible(m_needThere && !m_tight);
+}
+// Не помещается в окно программы — строки плотнее и без пояснений
 void BetterWindow::arrange() {
+    for (const bool tight : {false, true}) {
+        m_tight = tight;
+        showNotes();
+        layOut();
+        if (body().height() + 8 <= parentWidget()->height()) break;
+    }
+    if (isVisible()) if (const int low = parentWidget()->mapToGlobal(QPoint(0, parentWidget()->height())).y() - mapToGlobal(body().bottomLeft()).y(); low < 0) move(x(), y() + low);
+}
+void BetterWindow::layOut() {
     const QRect b = body();
     const int head = int(textWidth(windowTitle(), inter(15, 600))) + 10;
     m_what->setGeometry(b.left() + kPad + head, b.top() + 1, qMax(0, b.width() - 2 * kPad - head - 28), kHeader);
     const int x = b.left() + kPad + (many() ? kList + kGap : 0), w = kInner;
     m_right = x;
     m_rules.clear();
+    const int row = m_tight ? 24 : 28, line = m_tight ? 26 : 30;
     int y = b.top() + kHeader;
     if (many()) {
         const int l = m_like->sizeHint().width();
@@ -405,7 +422,7 @@ void BetterWindow::arrange() {
     }
     m_modelBox = {};
     if (m_load->isVisibleTo(this)) {
-        const int h = m_modelText->heightForWidth(w - 24), lw = m_load->sizeHint().width();
+        const int h = m_tight ? -4 : m_modelText->heightForWidth(w - 24), lw = m_load->sizeHint().width();
         m_modelBox = {x, y, w, h + 28 + 24};
         m_modelText->setGeometry(x + 12, y + 8, w - 24, h);
         m_modelSize->setGeometry(x + 12, y + 8 + h + 4, 150, 28);
@@ -434,23 +451,23 @@ void BetterWindow::arrange() {
     for (int k = 0; k < kKinds; ++k) {
         const Row &r = m_rows[std::size_t(k)];
         if (!r.box->isVisibleTo(this)) continue;
-        r.box->setGeometry(x, y, 200, 28);
-        r.amount->setGeometry(x + 200, y, w - 200, 28);
-        if (k == Breathing) m_breath->setGeometry(x + w - 122, y, 122, 28);
-        y += 28;
+        r.box->setGeometry(x, y, 200, row);
+        r.amount->setGeometry(x + 200, y, w - 200, row);
+        if (k == Breathing) m_breath->setGeometry(x + w - 122, y, 122, row);
+        y += row;
     }
     if (m_worse->isVisibleTo(this)) { m_worse->setGeometry(x, y + 2, w, 20); y += 24; }
     if (order && m_note->isVisibleTo(this)) { const int h = m_note->heightForWidth(w); m_note->setGeometry(x, y + 2, w, h); y += h + 4; }
     if (m_none->isVisibleTo(this)) { const int h = m_none->heightForWidth(w); m_none->setGeometry(x, y + 3, w, h); y += h + 8; }
     if (m_cleaner->isVisibleTo(this)) {
-        m_cleanerName->setGeometry(x, y, 96, 28);
-        m_cleaner->setGeometry(x + 96, y, w - 96, 28);
-        y += 30;
+        m_cleanerName->setGeometry(x, y, 96, row);
+        m_cleaner->setGeometry(x + 96, y, w - 96, row);
+        y += line;
         for (const Line &l : m_lines) {
-            l.name->setGeometry(x, y, 76, 28);
-            l.slider->setGeometry(x + 86, y, w - 86 - 68, 28);
-            l.field->setGeometry(x + w - 58, y, 58, 28);
-            y += 30;
+            l.name->setGeometry(x, y, 76, row);
+            l.slider->setGeometry(x + 86, y, w - 86 - 68, row);
+            l.field->setGeometry(x + w - 58, y, 58, row);
+            y += line;
         }
     }
     const auto rule = [&] { m_rules << y + 9; y += 18; };

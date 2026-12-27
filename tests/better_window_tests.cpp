@@ -148,6 +148,23 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     CHECK(until([&] { return w.library().asking() != nullptr; }));
     if (auto *a = w.library().asking()) { CHECK(a->yes()->text() == "Скачать 165 МБ" || a->yes()->text() == "Скачать 157 МБ"); a->no()->click(); }
     grab(b, "Улучшить-бережная");
+    // Низкий экран: окно помещается целиком
+    {
+        const QSize was = w.size();
+        w.showNormal();
+        w.resize(1300, 640);
+        QTest::qWait(80);
+        b->moreButton()->click();
+        b->moreButton()->click();
+        QTest::qWait(40);
+        CHECK(b->mapToGlobal(b->body().bottomLeft()).y() <= w.mapToGlobal(QPoint(0, w.height())).y() && b->body().height() <= w.height());
+        if (b->body().height() > w.height()) std::printf("  окно %d, программа %d\n", b->body().height(), w.height());
+        grab(b, "Улучшить-низкий-экран");
+        w.resize(was);
+        QTest::qWait(80);
+        b->moreButton()->click();
+        b->moreButton()->click();
+    }
     b->cleanerBox()->onChange(0);
     CHECK(!b->modelButton()->isVisible() && b->useOf(0).cleaner == Cleaner::Light);
     b->moreButton()->click();
@@ -177,9 +194,11 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
 
     // Прослушивание: проект не меняется, чистится кусок от курсора
     const auto pos = w.workspace().session().doc.state().pos;
+    CHECK(until([&] { return f.calls == 1; }));                // чистится заранее, до «слушать»
+    QTest::qWait(400);
     b->playButton()->click();
-    CHECK(until([&] { return w.player().playing(); }) && until([&] { return f.calls == 1; }));
-    QTest::qWait(300);
+    CHECK(until([&] { return w.player().playing(); }));
+    CHECK(until([&] { return f.calls == 2; }, 9000) && w.player().playing());      // и дальше на ходу
     b->which()->onChange(0);
     CHECK(w.workspace().session().doc.state().pos == pos && w.player().playing());
     CHECK(w.hintBar()->shown() == "Слушаете — меняйте галочки и варианты, слышно сразу");
@@ -190,7 +209,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     f.hold = 1;
     int calls = f.calls;
     b->applyButton()->click();
-    CHECK(until([&] { return f.calls == calls + 1 && w.tasks().list().size() == 1; }) && until([&] { return button()->text().startsWith("Чищу голос…"); }));
+    CHECK(until([&] { return f.calls >= calls + 1 && w.tasks().list().size() == 1; }) && until([&] { return button()->text().startsWith("Чищу голос…"); }));
     shot(w, "Улучшить-чищу");
     f.hold = 0;
     CHECK(idle() && until([&] { return step() == "Улучшить голос"; }));
@@ -270,7 +289,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(250);
     calls = f.calls;
     b->applyButton()->click();
-    CHECK(until([&] { return f.calls == calls + 1; }));
+    CHECK(until([&] { return f.calls >= calls + 1; }));
     { Project p = now(); shiftEdge(p, noisy, false, -kFlicks); w.workspace().edit(p, "Подрезка"); }
     f.hold = 0;
     CHECK(idle() && until([&] { return told("Голос не улучшен: клип изменили"); }) && !clip(noisy).better);
@@ -357,7 +376,7 @@ int betterPart(int argc, char **argv) {
     prepareApp(app, tr);
     QTemporaryDir temp;
     {
-        auto s = speech(12, 120, .25);
+        auto s = speech(30, 120, .25);
         for (float &x : s) x += float(noise() * .006);
         wav(temp.path() + "/шумный.wav", s);
         wav(temp.path() + "/чистый.wav", speech(10, 170, .8));

@@ -54,12 +54,21 @@ struct MainWindow::Bettering {
         core::Clip was, bare;                                  // каким был клип; он же без улучшения
         core::Media media;
         std::vector<float> sample;                             // самый разговорчивый кусок: на нём подбирается громкость
-        core::Span tried;                                      // этот кусок уже почищен для прослушивания
-        std::string file;
+        struct Piece { core::Span at; std::string file; };
+        std::vector<Piece> pieces;                             // уже почищено для прослушивания; соседние заходят друг на друга
+        // Докуда подряд почищено, если идти от here
+        std::int64_t cover(std::int64_t here, bool back) const {
+            for (bool on = true; on;) {
+                on = false;
+                for (const Piece &p : pieces) if (p.at.from <= here && here <= p.at.to && (back ? p.at.from < here : p.at.to > here)) { here = back ? p.at.from : p.at.to; on = true; }
+            }
+            return here;
+        }
         double more = 0;                                       // на столько больше поднять голос после чистки, дБ
         int amount = 80;                                       // при этой «Чистке»
         core::Cleaner net = core::Cleaner::Light;              // и чем
-        bool clean(const core::BetterUse &u) const { return !file.empty() && net == u.cleaner; }
+        bool failed = false;
+        bool clean(const core::BetterUse &u) const { return !pieces.empty() && net == u.cleaner; }
     };
     std::vector<One> all;
     std::stop_source stop;
@@ -176,7 +185,10 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     };
     // Дальше почищенного прослушивание не идёт: там звучало бы иначе
     auto *tick = new QTimer(&w);
-    connect(tick, &QTimer::timeout, &w, [this, b] { if (b->live && b->end >= 0 && m_player->playing() && m_player->place() >= b->end) m_player->pause(); });
+    connect(tick, &QTimer::timeout, &w, [this, b] { if (!b->live || !m_player->playing()) return;
+        tryClean();
+        if (b->end >= 0 && m_player->place() >= b->end) m_player->pause();
+    });
     tick->start(40);
     w.open(m_right->mapTo(this, QPoint(0, 6)));
     m_sound->setBetterOpen(true);
@@ -272,7 +284,9 @@ void MainWindow::settleBetter() {
     report::background(this, [done, samples = std::move(samples)] { for (std::size_t i = 0; i < done->size(); ++i) if ((*done)[i].found.speech) sound::settleGain((*done)[i], samples[i]); }, [this, b, turn, done] {
         if (b->closed || b->turn != turn) return;
         b->ready = std::move(*done);
-        if (std::exchange(b->wanted, false)) playBetter(); else if (b->live) { tryClean(); hearBetter(); }
+        if (std::exchange(b->wanted, false)) return playBetter();
+        tryClean();                                            // заранее: нажмут «слушать» — чистое уже готово
+        if (b->live) hearBetter();
     });
 }
 
@@ -285,7 +299,13 @@ core::Project MainWindow::withBetter(core::Project p, bool after) const {
         core::Clip k = core::withoutBetter(*c);
         core::BetterUse u = b.ready[i];
         if (after) {
-            if (wantsClean(u) && b.all[i].clean(u)) { if (auto x = core::withEdit(k, k, core::cleanStep(k, b.all[i].file, b.all[i].tried, u.clean))) { k = std::move(*x); u.cleaned = true; u.gain += b.all[i].more * std::min(1.5, u.clean / std::max(1., double(b.all[i].amount))); } }
+            if (wantsClean(u) && b.all[i].clean(u)) {
+                // Прежний кусок ложится поверх следующего: начало каждого — нейросеть ещё разгоняется — не звучит
+                const auto &pieces = b.all[i].pieces;
+                for (auto piece = pieces.rbegin(); piece != pieces.rend(); ++piece) if (auto x = core::withEdit(k, k, core::cleanStep(k, piece->file, piece->at, u.clean))) k = std::move(*x);
+                u.cleaned = true;
+                u.gain += b.all[i].more * std::min(1.5, u.clean / std::max(1., double(b.all[i].amount)));
+            }
         } else {
             const double own = u.found.lufs, goal = u.fix.loud ? own + (core::loudGoal(u.style, u.manner) - own) * u.loudness / 100. : own;
             core::BetterUse plain;
@@ -315,71 +335,92 @@ void MainWindow::playBetter() {
     if (!b) return;
     if (m_player->playing()) return m_player->pause();
     if (b->ready.empty()) { b->wanted = true; return; }        // ещё считает громкость: начнёт сама
-    // Курсор не на этом голосе — с его начала
-    const int now = std::max(0, m_betterWindow->current());
-    const core::Project &p = m_workspace->project();
-    const std::int64_t at = m_player->cursor();
-    bool on = false;
-    for (std::size_t i = 0; i < b->all.size(); ++i) if (m_betterWindow->current() < 0 || int(i) == now) if (const auto c = p.get<core::Clip>(b->all[i].id)) on = on || (at >= c->start && at < c->start + c->length);
-    if (const auto c = p.get<core::Clip>(b->all[std::size_t(now)].id); !on && c) m_player->go(c->start, false);
+    if (const std::int64_t at = betterPlace(); at != m_player->cursor()) m_player->go(at, false);
     b->live = true;
     tryClean();
     hearBetter();
     m_player->toggle(false);
 }
 
-// Почистить 12 секунд от курсора; пока готовится, шум убирается простым способом
+// Где идёт или начнётся прослушивание: у курсора, а не на этом голосе — с начала голоса
+std::int64_t MainWindow::betterPlace() const {
+    const auto &b = *m_bettering;
+    if (m_player->playing()) return m_player->place();
+    const int now = m_betterWindow->current();
+    const core::Project &p = m_workspace->project();
+    const std::int64_t at = m_player->cursor();
+    for (std::size_t i = 0; i < b.all.size(); ++i) if (now < 0 || int(i) == now) if (const auto c = p.get<core::Clip>(b.all[i].id); c && at >= c->start && at < c->start + c->length) return at;
+    const auto c = p.get<core::Clip>(b.all[std::size_t(std::max(0, now))].id);
+    return c ? c->start : at;
+}
+
+// Почистить кусок от места прослушивания, а пока оно идёт — и следующий. Не готово — шум убирается простым способом
 void MainWindow::tryClean() {
     const auto b = m_bettering;
     b->end = -1;
-    if (!m_betterWindow->after()) return;
-    const std::int64_t at = m_player->playing() ? m_player->place() : m_player->cursor();
-    const core::Project &p = m_workspace->project();
-    for (std::size_t i = 0; i < b->all.size() && i < b->ready.size(); ++i) {
-        Bettering::One &o = b->all[i];
-        const auto c = p.get<core::Clip>(o.id);
-        if (!c || !wantsClean(b->ready[i]) || !hasCleaner(b->ready[i].cleaner) || at < c->start || at >= c->start + c->length) continue;
-        const std::int64_t here = core::sampleOfTime(*c, at);
-        const auto until = [&](core::Span s) { return core::timeOfSample(*c, c->reversed ? s.from : s.to); };
-        if (o.clean(b->ready[i]) && here >= o.tried.from && here < o.tried.to) { b->end = std::min(until(o.tried), c->start + c->length); if (b->end >= c->start + c->length) b->end = -1; return; }
-        if (b->trying) return;
-        const std::int64_t kTry = tryOf(b->ready[i].cleaner);
-        const core::Span seen = core::heardOf(o.bare), want = c->reversed ? core::Span{std::max(seen.from, here - kTry), here + 1} : core::Span{here, std::min(seen.to, here + kTry)};
-        if (!b->temp) b->temp = std::make_unique<QTemporaryDir>();
-        const core::fs::path folder(b->temp->path().toStdWString());
-        b->trying = true;
-        m_betterWindow->setPreparing(true);
-        const core::SplitJob job = cleanJob(o.bare, o.media, want);
-        auto made = std::make_shared<sound::Separated>();
-        auto more = std::make_shared<double>(0);
-        report::background(this, [made, more, job, folder, bare = o.bare, media = o.media, use = b->ready[i], tool = cleaner(b->ready[i].cleaner), token = b->stop.get_token()] {
-            VoiceMade how;
-            try { *made = sound::separate(job, folder, [&](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &w, const std::function<void(double)> &say) { return tool(n, r, w, say, token, how); }, token);
-                if (made->result != sound::Baked::Done) return;
-                // Почищенный голос звучит чуть тише или громче прежнего: сравнить на этом же куске
-                const auto x = core::withEdit(bare, bare, core::cleanStep(bare, core::toUtf8(folder / core::fromUtf8(made->files.voice.substr(core::splitFolder().size()))), job.part, use.clean));
-                if (!x) return;
-                core::BetterUse was = use, now = use;
-                now.cleaned = true;
-                sound::settleGain(was, sampleOf(media, bare, job.part, token));
-                sound::settleGain(now, sampleOf(media, *x, job.part, token));
-                *more = std::clamp(now.gain - was.gain, -12., 12.);
-            }
-            catch (const std::exception &) { core::warn("better.try"); }
-        }, [this, b, made, more, amount = b->ready[i].clean, net = b->ready[i].cleaner, i, job, folder] {
-            b->trying = false;
-            if (b->closed || !m_betterWindow) return;
-            m_betterWindow->setPreparing(false);
-            if (made->result != sound::Baked::Done) return;
-            b->all[i].file = core::toUtf8(folder / core::fromUtf8(made->files.voice.substr(core::splitFolder().size())));
-            b->all[i].tried = job.part;
-            b->all[i].more = *more;
-            b->all[i].amount = amount;
-            b->all[i].net = net;
-            if (b->live) { tryClean(); hearBetter(); }
-        });
-        return;
+    bool bare = false;                                         // сейчас слышно без чистки
+    if (m_betterWindow->after()) {
+        const std::int64_t at = betterPlace();
+        const core::Project &p = m_workspace->project();
+        for (std::size_t i = 0; i < b->all.size() && i < b->ready.size(); ++i) {
+            Bettering::One &o = b->all[i];
+            const auto c = p.get<core::Clip>(o.id);
+            if (!c || !wantsClean(b->ready[i]) || !hasCleaner(b->ready[i].cleaner) || at < c->start || at >= c->start + c->length) continue;
+            if (o.failed) break;                               // не вышло один раз — не повторять по кругу
+            const core::Cleaner net = b->ready[i].cleaner;
+            if (o.net != net) { o.pieces.clear(); o.net = net; }
+            const bool back = c->reversed;
+            const core::Span seen = core::heardOf(o.bare);
+            const std::int64_t here = std::clamp(core::sampleOfTime(*c, at), seen.from, seen.to), edge = o.cover(here, back), ahead = std::abs(edge - here);
+            if (back ? edge <= seen.from : edge >= seen.to) break;                   // до конца голоса всё готово
+            bare = !ahead;
+            if (ahead) b->end = std::min(core::timeOfSample(*c, edge), c->start + c->length);
+            // Чистка быстрее воспроизведения — следующий кусок готовится на ходу. «Сильная» не успевает: только первый
+            if (b->trying || (ahead && (!b->live || net == core::Cleaner::Strong || ahead > 48000 * 9))) break;
+            cleanPiece(i, back ? core::Span{std::max(seen.from, edge - tryOf(net)), std::min(seen.to, edge + (ahead ? 96000 : 1))} : core::Span{std::max(seen.from, edge - (ahead ? 96000 : 0)), std::min(seen.to, edge + tryOf(net))});
+            break;
+        }
     }
+    m_betterWindow->setPreparing(bare && b->live);
+}
+
+void MainWindow::cleanPiece(std::size_t i, core::Span at) {
+    const auto b = m_bettering;
+    const Bettering::One &o = b->all[i];
+    if (!b->temp) b->temp = std::make_unique<QTemporaryDir>();
+    const core::fs::path folder(b->temp->path().toStdWString());
+    b->trying = true;
+    const core::SplitJob job = cleanJob(o.bare, o.media, at);
+    const bool first = o.pieces.empty();
+    auto made = std::make_shared<sound::Separated>();
+    auto more = std::make_shared<double>(0);
+    const auto place = [folder](const sound::Separated &m) { return core::toUtf8(folder / core::fromUtf8(m.files.voice.substr(core::splitFolder().size()))); };
+    report::background(this, [made, more, first, job, folder, place, bare = o.bare, media = o.media, use = b->ready[i], tool = cleaner(b->ready[i].cleaner), token = b->stop.get_token()] {
+        VoiceMade how;
+        try {
+            *made = sound::separate(job, folder, [&](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &w, const std::function<void(double)> &say) { return tool(n, r, w, say, token, how); }, token);
+            if (made->result != sound::Baked::Done || !first) return;
+            // Почищенный голос звучит чуть тише или громче прежнего: сравнить на этом же куске. Следующим — та же поправка, иначе громкость прыгала бы
+            const auto x = core::withEdit(bare, bare, core::cleanStep(bare, place(*made), job.part, use.clean));
+            if (!x) return;
+            core::BetterUse was = use, now = use;
+            now.cleaned = true;
+            sound::settleGain(was, sampleOf(media, bare, job.part, token));
+            sound::settleGain(now, sampleOf(media, *x, job.part, token));
+            *more = std::clamp(now.gain - was.gain, -12., 12.);
+        } catch (const std::exception &) { core::warn("better.try"); }
+    }, [this, b, made, more, first, place, amount = b->ready[i].clean, net = b->ready[i].cleaner, i, job] {
+        b->trying = false;
+        if (b->closed || !m_betterWindow) return;
+        Bettering::One &one = b->all[i];
+        if (made->result != sound::Baked::Done) { if (made->result != sound::Baked::Stopped) one.failed = true; m_betterWindow->setPreparing(false); return; }
+        if (one.net == net) {
+            one.pieces.push_back({job.part, place(*made)});
+            if (first) { one.more = *more; one.amount = amount; }
+        }
+        tryClean();
+        if (b->live) hearBetter();
+    });
 }
 
 struct MainWindow::BetterTask {

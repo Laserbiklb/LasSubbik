@@ -739,6 +739,8 @@ private:
     void hearBetter();
     void playBetter();
     void tryClean();
+    void cleanPiece(std::size_t i, core::Span at);
+    std::int64_t betterPlace() const;
     void applyBetter();
     void betterDone(BetterTask &t);
     void showBetter();
