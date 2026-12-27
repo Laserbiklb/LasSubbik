@@ -28,6 +28,7 @@ public:
     void setAdvice(core::Style s);                             // «советую «Диктор»»
     using Sizes = std::array<QString, 3>;
     void setModels(const Sizes &missing);                      // «Чем чистить»: размер того, что ещё не скачано; пусто — готово
+    void setFast(bool on);                                     // есть CUDA: «Сильная» уже не «долго»
     core::Cleaner cleaner() const { return shown().cleaner; }  // выбранная у того, кто показан
     void setPlaying(bool on);
     void setPreparing(bool on);                                // «Готовлю чистый звук…»

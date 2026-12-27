@@ -139,7 +139,31 @@ static void troubles() {
         Bench::setCuda("crash");
         on = {}; d = b.work({}, [&](Room &r) { const bool cuda = r.cuda(); on.emplace_back(r.card(), cuda); });
         CHECK(d.gpu && on == On{{1, false}});
-        Bench::setCuda("good");
+        // На видеокарте в 4 ГБ помощники не лежат в памяти вдвоём: CUDA закрывает свободных соседей и ждёт занятого
+        Bench::setCuda({}); Bench::setCuda("good");
+        {
+            Bench other(5s);
+            other.work({}, [&](Room &r) { r.load("good"); });
+            CHECK(other.loaded());
+            on = {}; job("good", on);
+            CHECK(on == On{{1, true}} && !other.loaded() && b.loaded());
+            other.work({}, [&](Room &r) { r.load("good"); });              // и без CUDA соседу с ней места нет
+            CHECK(!b.loaded());
+            std::atomic<bool> in{false}, out{false}, met{false};
+            std::jthread busy([&] { other.work({}, [&](Room &r) { r.cuda(); in = true; std::this_thread::sleep_for(300ms); out = true; }); });
+            while (!in) std::this_thread::sleep_for(1ms);
+            b.work({}, [&](Room &r) { r.cuda(); met = out.load(); });
+            CHECK(met);
+            std::stop_source s;
+            in = false;
+            std::jthread busy2([&] { other.work({}, [&](Room &r) { r.cuda(); in = true; std::this_thread::sleep_for(400ms); }); });
+            while (!in) std::this_thread::sleep_for(1ms);
+            std::jthread later([&] { std::this_thread::sleep_for(50ms); s.request_stop(); });
+            const double t0 = seconds();
+            bool off = false;
+            try { b.work(s.get_token(), [&](Room &r) { r.cuda(); }); } catch (const Stopped &) { off = true; }
+            CHECK(off && seconds() - t0 < .3);
+        }
         b.setCpuOnly(true);
         on = {}; job("good", on); CHECK(on == On{{-1, false}});
         b.setCpuOnly(false);

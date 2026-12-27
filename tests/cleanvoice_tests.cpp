@@ -1,7 +1,9 @@
 // «Чистка голоса», «Лёгкая»: разложение, куски, стыки и стерео. Нейросеть — подставная; настоящая — вручную: --real.
+#pragma warning(disable : 4996)
 #include "cleanvoice.h"
 #ifdef LAS_NEURO
 #include "cleaner.h"
+#include "painter.h"
 #endif
 #include <chrono>
 #include <cmath>
@@ -59,6 +61,23 @@ int main(int argc, char **argv) {
                 std::printf("%s%s\n", r.how.gpu ? "видеокарта" : "процессор", r.how.fellBack ? (", видеокарта не справилась: " + r.how.why).c_str() : "");
             }
         } catch (const std::exception &e) { std::printf("не вышло: %s\n", e.what()); return 1; }
+        // Сразу следом «Стереть»: LAS_PAINT — папка ProPainter, LAS_PAINT_IN — вход painter_tests. Помощник чистки должен уступить видеопамять
+        if (const char *folder = std::getenv("LAS_PAINT")) {
+            std::ifstream p(std::getenv("LAS_PAINT_IN"), std::ios::binary);
+            std::int32_t size[3];
+            p.read(reinterpret_cast<char *>(size), sizeof size);
+            const std::size_t dots = std::size_t(size[1]) * std::size_t(size[2]);
+            std::vector<core::Pixels> frames(static_cast<std::size_t>(size[0]));
+            std::vector<core::Hole> holes(frames.size());
+            std::vector<unsigned char> b(dots * 3);
+            for (auto &x : frames) { p.read(reinterpret_cast<char *>(b.data()), std::streamsize(b.size())); x.w = size[1]; x.h = size[2]; x.data.resize(dots); for (std::size_t i = 0; i < dots; ++i) x.data[i] = std::uint32_t(b[i * 3]) << 2 | std::uint32_t(b[i * 3 + 1]) << 12 | std::uint32_t(b[i * 3 + 2]) << 22 | 3u << 30; }
+            for (auto &h : holes) { h.resize(dots); p.read(reinterpret_cast<char *>(h.data()), std::streamsize(dots)); }
+            neuro::Bench second;
+            const auto t1 = std::chrono::steady_clock::now();
+            try { CHECK(neuro::painted(second, folder, frames, holes, {}).size() == frames.size()); } catch (const std::exception &e) { ++failed; std::printf("стереть не вышло: %s\n", e.what()); }
+            std::printf("следом «Стереть», %d кадров %d×%d: %.1f с; чистка %s\n", size[0], size[1], size[2], std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count(), bench.loaded() ? "ещё в памяти" : "уступила");
+            CHECK(!bench.loaded());
+        }
         std::printf("%.1f с на %.1f с звука\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(), double(s.size()) / 96000);
         return failed ? 1 : 0;
     }

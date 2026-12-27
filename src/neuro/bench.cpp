@@ -12,6 +12,7 @@ namespace {
 constexpr std::uint64_t kPatience = 900;           // столько после остановки ждём помощника добром, мс
 
 std::mutex g_lock;
+std::mutex g_heavy;                                // через CUDA считает кто-то один: вдвоём им не хватает 4 ГБ
 fs::path g_cuda;
 std::set<Bench *> g_benches;
 fs::path g_helper;
@@ -273,7 +274,10 @@ bool Room::cuda() {
         m_cuda = r.num<std::uint8_t>() ? 1 : 0;
         if (!m_cuda) core::warn("neuro.cuda.no");
     }
-    return m_cuda == 1;
+    if (m_cuda != 1) return false;
+    m_cudaUsed = true;
+    if (m_enter) m_enter(!std::exchange(m_cudaEver, true));
+    return true;
 }
 void Room::unload(const fs::path &file) {
     for (auto i = m_models.begin(); i != m_models.end();) {
@@ -314,9 +318,24 @@ void Room::clear() {
     m_link = std::make_shared<Link>(m_helper);
     m_link->setStop(stop);
     m_cuda = -1;
+    m_cudaEver = false;
 }
 
 void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }
+// CUDA держит видеопамять, пока жив помощник: его ждут недолго
+std::chrono::milliseconds Bench::idle() const { return m_room && m_room->m_cudaEver ? std::min<std::chrono::milliseconds>(m_idle, std::chrono::seconds(30)) : m_idle; }
+void Bench::clearOthers(bool all) {
+    std::vector<std::unique_ptr<Room>> gone;
+    {
+        std::lock_guard g(g_lock);
+        for (Bench *b : g_benches) {
+            if (b == this) continue;
+            { std::lock_guard l(b->m_lock); if (!b->m_busy && b->m_room && (all || b->m_room->m_cudaEver)) gone.push_back(std::move(b->m_room)); }
+            b->m_wake.notify_all();
+        }
+    }
+    for (auto &r : gone) r->m_link->finish();      // память свободна, только когда процесса уже нет
+}
 void Bench::setCuda(fs::path folder) {
     std::lock_guard g(g_lock);
     if (g_cuda == folder) return;
@@ -327,8 +346,8 @@ Bench::Bench(std::chrono::milliseconds idle) : m_idle(idle), m_watch([this](std:
     std::unique_lock l(m_lock);
     while (!stop.stop_requested()) {
         const bool lies = m_room && !m_busy;
-        if (lies && std::chrono::steady_clock::now() >= m_used + m_idle) { m_room.reset(); continue; }
-        if (lies) m_wake.wait_until(l, stop, m_used + m_idle, [&] { return m_busy || !m_room; });
+        if (lies && std::chrono::steady_clock::now() >= m_used + this->idle()) { m_room.reset(); continue; }
+        if (lies) m_wake.wait_until(l, stop, m_used + this->idle(), [&] { return m_busy || !m_room; });
         else m_wake.wait(l, stop, [&] { return m_room && !m_busy; });
     }
 }) { std::lock_guard g(g_lock); g_benches.insert(this); }
@@ -357,17 +376,27 @@ Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> 
         if (!m_wake.wait(l, stop, [&] { return !m_busy; })) throw Stopped{};
         m_busy = true;
     }
-    struct Free { Bench &b; ~Free() { { std::lock_guard g(b.m_lock); b.m_busy = false; b.m_used = std::chrono::steady_clock::now(); } b.m_wake.notify_all(); } } free{*this};
+    struct Free { Bench &b; ~Free() { { if (b.m_room) b.m_room->m_enter = {}; } { std::lock_guard g(b.m_lock); b.m_busy = false; b.m_used = std::chrono::steady_clock::now(); } b.m_wake.notify_all(); } } free{*this};
     Done done;
     bool gpu = true, cuda = !m_cudaBad;
+    std::unique_lock heavy(g_heavy, std::defer_lock);
     for (;;) {
         try {
             open(stop, gpu);
             m_room->m_cudaOff = !cuda;
             done.gpu = m_room->card() >= 0;
+            const Card *c = done.gpu ? bestCard(m_room->m_cards) : nullptr;
+            const bool roomy = c && levelOf(*c) == Level::Strong;          // от 8 ГБ хватает всем сразу
+            if (c && !roomy) clearOthers(false);
+            m_room->m_enter = roomy ? std::function<void(bool)>() : [&](bool first) {
+                while (!heavy.owns_lock() && !heavy.try_lock()) { if (stop.stop_requested()) throw Stopped{}; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+                clearOthers(first);
+            };
             job(*m_room);
+            m_room->m_enter = {};
             return done;
         } catch (const Stopped &) {
+            if (m_room) m_room->m_enter = {};
             throw;
         } catch (const Trouble &t) {
             // После сбоя видеокарты внутри помощника ничему верить нельзя: начинаем с нового

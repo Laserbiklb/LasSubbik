@@ -140,6 +140,17 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     ready("dpdfnet");
     CHECK(until([&] { return !b->modelButton()->isVisible(); }));
     grab(b, "Улучшить-голос");
+    {   // «Готовлю чистый звук…» появляется под кнопками: «Применить» остаётся под мышью
+        const QPoint was = b->applyButton()->mapToGlobal(QPoint());
+        b->setPreparing(true);
+        CHECK(b->applyButton()->mapToGlobal(QPoint()) == was);
+        grab(b, "Улучшить-готовлю");
+        b->setPreparing(false);
+    }
+    CHECK(b->cleanerBox()->items().last() == "Сильная: шум и музыка, долго");
+    b->setFast(true);
+    CHECK(b->cleanerBox()->items().last() == "Сильная: шум и музыка");
+    b->setFast(false);
     b->moreButton()->click();
     CHECK(b->field("Чистка") && b->field("Чистка")->text() == "80 %" && b->cleanerBox()->isVisible());
     grab(b, "Улучшить-подробнее");

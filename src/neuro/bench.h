@@ -146,6 +146,8 @@ private:
     int m_card = -1;
     const std::filesystem::path m_cudaAt;
     int m_cuda = -1;                               // −1 — ещё не спрашивали
+    bool m_cudaEver = false;                       // её библиотеки и память уже у этого помощника
+    std::function<void(bool first)> m_enter;       // вот-вот займёт видеопамять через CUDA
     bool m_cudaOff = false, m_cudaUsed = false;    // в этой работе: нельзя; понадобилась
     std::map<std::pair<std::filesystem::path, std::pair<int, Sizes>>, std::shared_ptr<Model>> m_models;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;
@@ -169,6 +171,8 @@ public:
 
 private:
     void open(std::stop_token stop, bool gpu);
+    void clearOthers(bool all);                    // закрыть свободных соседей: all — всех, иначе только с CUDA
+    std::chrono::milliseconds idle() const;
     const std::chrono::milliseconds m_idle;
     mutable std::mutex m_lock;                     // над m_room, m_busy, m_used
     std::condition_variable_any m_wake;

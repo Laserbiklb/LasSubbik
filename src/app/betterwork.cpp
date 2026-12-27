@@ -109,10 +109,11 @@ bool MainWindow::offerCuda(std::function<void()> then) {
     if (i < 0 || m_library->nvidia < kCudaRoom || m_library->item(i).state != Library::State::Absent || m_settings.value(QStringLiteral("cudaAsked")).toBool()) return false;
     m_settings.set(QStringLiteral("cudaAsked"), true);
     const auto again = [b = std::weak_ptr(m_bettering), this, then = std::move(then)] { if (const auto x = b.lock(); x && x == m_bettering && !x->closed) then(); };
-    m_library->need(tx("cuda.offer"), tx("cuda.offer.note"), {i}, {tx("sound.better"), again, again, tx("cuda.without")});
+    m_library->need(tx("cuda.offer"), tx("cuda.offer.note"), {i}, {tx("sound.better"), again, again, tx("cuda.without"), tx("cuda.brief")});
     return true;
 }
 
+bool MainWindow::hasCuda() const { const int i = m_library->find("cuda"); return i >= 0 && m_library->nvidia && m_library->item(i).state == Library::State::Ready; }
 bool MainWindow::hasCleaner(core::Cleaner c) const { return m_library->item(m_library->find(netOf(c).id)).state == Library::State::Ready; }
 
 void MainWindow::betterVoice(const core::SoundPick &pick) {
@@ -165,6 +166,7 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
         BetterWindow::Sizes missing;
         for (std::size_t k = 0; k < missing.size(); ++k) if (!hasCleaner(core::Cleaner(k))) missing[k] = sizeText(m_library->models()[std::size_t(m_library->find(kNets[k].id))].size());
         m_betterWindow->setModels(missing);
+        m_betterWindow->setFast(hasCuda());
     };
     model();
     connect(m_library, &Library::changed, &w, [this, model] { if (m_betterWindow) { model(); settleBetter(); } });
@@ -198,8 +200,8 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     // Дальше почищенного прослушивание не идёт: там звучало бы иначе
     auto *tick = new QTimer(&w);
     connect(tick, &QTimer::timeout, &w, [this, b] { if (!b->live || !m_player->playing()) return;
+        if (b->end >= 0 && m_player->place() >= b->end) return m_player->pause();          // дальше ещё не готово
         tryClean();
-        if (b->end >= 0 && m_player->place() >= b->end) m_player->pause();
     });
     tick->start(40);
     w.open(m_right->mapTo(this, QPoint(0, 6)));
@@ -387,10 +389,13 @@ void MainWindow::tryClean() {
             if (back ? edge <= seen.from : edge >= seen.to) break;                   // до конца голоса всё готово
             bare = !ahead;
             if (ahead) b->end = std::min(core::timeOfSample(*c, edge), c->start + c->length);
-            // Чистка быстрее воспроизведения — следующий кусок готовится на ходу. «Сильная» не успевает: только первый
-            if (b->trying || (ahead && (!b->live || net == core::Cleaner::Strong || ahead > 48000 * 9))) break;
+            // Чистка быстрее воспроизведения — следующий кусок готовится на ходу. «Сильная» без CUDA не успевает: только первый
+            const bool slow = net == core::Cleaner::Strong && !hasCuda();
+            if (b->trying || (ahead && (!b->live || slow || ahead > 48000 * 9))) break;
             if (net == core::Cleaner::Strong && offerCuda([this] { tryClean(); })) break;
-            cleanPiece(i, back ? core::Span{std::max(seen.from, edge - tryOf(net)), std::min(seen.to, edge + (ahead ? 96000 : 1))} : core::Span{std::max(seen.from, edge - (ahead ? 96000 : 0)), std::min(seen.to, edge + tryOf(net))});
+            // Кусок вместе с заходом на прежний — одно окно «Сильной»
+            const std::int64_t more = tryOf(net) - (ahead && net == core::Cleaner::Strong ? 96000 : 0);
+            cleanPiece(i, back ? core::Span{std::max(seen.from, edge - more), std::min(seen.to, edge + (ahead ? 96000 : 1))} : core::Span{std::max(seen.from, edge - (ahead ? 96000 : 0)), std::min(seen.to, edge + more)});
             break;
         }
     }

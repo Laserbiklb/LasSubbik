@@ -458,6 +458,9 @@
 <message id="cuda.offer"><source></source><translation>Ускорить «Сильную» чистку?</translation></message>
 <message id="cuda.offer.note"><source></source><translation>Дополнение для видеокарт NVIDIA: чистка пойдёт в несколько раз быстрее. Скачивается один раз, чистка начнётся сама. Скачать можно и потом: «Настройки», «Модели и ускорение».</translation></message>
 <message id="cuda.without"><source></source><translation>Без него</translation></message>
+<message id="cleaner.strong.fast"><source></source><translation>Сильная: шум и музыка</translation></message>
+<message id="addon.remove.text"><source></source><translation>Без дополнения всё работает, но медленнее. Скачать его можно здесь же.</translation></message>
+<message id="cuda.brief"><source></source><translation>Чистка начнётся сама, когда всё скачается.</translation></message>
 <message id="sound.clip.off"><source></source><translation>Выключить кусок</translation></message>
 <message id="sound.clip.on"><source></source><translation>Кусок выключен — щёлкните, чтобы включить</translation></message>
 <message id="sound.locked.title"><source></source><translation>Дорожка заперта</translation></message>
@@ -1883,7 +1886,7 @@
 <message id="busy.quit"><source></source><translation>закрыть программу</translation></message>
 <message id="busy.other"><source></source><translation>открыть другой проект</translation></message>
 <message id="download.one"><source></source><translation>Скачиваю модель «%1»</translation></message>
-<message id="download.addon"><source></source><translation>Скачиваю дополнение «%1»</translation></message>
+<message id="download.addon"><source></source><translation>Скачиваю «%1»</translation></message>
 <message id="download.many"><source></source><translation>Скачиваю модели</translation></message>
 <message id="download.note"><source></source><translation>Если остановить, потом докачается с этого места.</translation></message>
 <message id="download.stop"><source></source><translation>Остановить скачивание?</translation></message>

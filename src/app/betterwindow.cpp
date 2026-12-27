@@ -272,6 +272,7 @@ QString BetterWindow::words(Kind k, bool label) const {
 void BetterWindow::setAdvice(core::Style s) { m_adviceStyle = s; fill(); }
 void BetterWindow::setModels(const Sizes &missing) { m_missing = missing; fill(); arrange(); }
 void BetterWindow::setPlaying(bool on) { m_playing = on; m_play->setIconName(on ? QStringLiteral("pause") : QStringLiteral("play")); m_play->setAccessibleName(tx(on ? "scene.stop" : "scene.listen")); }
+void BetterWindow::setFast(bool on) { m_cleaner->setItems({tx("cleaner.light"), tx("cleaner.gentle"), tx(on ? "cleaner.strong.fast" : "cleaner.strong")}, m_cleaner->current()); }
 void BetterWindow::setPreparing(bool on) { if (m_hear->isVisibleTo(this) != on) { m_hear->setVisible(on); arrange(); } }
 void BetterWindow::setExisting(bool on) { m_was = on; fill(); arrange(); }
 void BetterWindow::listened(const core::Id &clip, double part) { for (Voice &v : m_voices) if (v.clip == clip && v.state == Voice::Listening) v.part = part; fill(); QWidget::update(); }
@@ -504,13 +505,15 @@ void BetterWindow::layOut() {
         m_which->setGeometry(left + 36, y, m_which->sizeHint().width(), 28);
         m_how->setGeometry(left + all - 122, y, 122, 28);
         y += 28;
-        if (m_hear->isVisibleTo(this)) { m_hear->setGeometry(left, y + 4, all, 18); y += 22; }
     }
     y += 12;
     const int a = m_apply->sizeHint().width();
     m_apply->setGeometry(left + all - a, y, a, 28);
     m_drop->setGeometry(left, y, m_drop->sizeHint().width(), 28);
-    setBodyHeight(y + 28 + 12 - b.top());
+    y += 28;
+    // Под кнопками, а не над ними: появится во время прослушивания — «Применить» не уедет из-под мыши
+    if (m_hear->isVisibleTo(this)) { m_hear->setGeometry(left, y + 6, all, 18); y += 24; }
+    setBodyHeight(y + 12 - b.top());
     update();
 }
 

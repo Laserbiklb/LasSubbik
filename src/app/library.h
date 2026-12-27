@@ -31,7 +31,7 @@ public:
     enum class State { Unknown, Absent, Part, Ready };
     struct Item { State state = State::Unknown; quint64 have = 0, real = 0; };
     // Что начать, когда скачается: само или кнопкой в плашке
-    struct Wanted { QString button; std::function<void()> run; std::function<void()> refused{}; QString without{}; };      // refused — скачивать не стали; without — вместо «Отмена»
+    struct Wanted { QString button; std::function<void()> run; std::function<void()> refused{}; QString without{}, brief{}; };      // refused — скачивать не стали; without — вместо «Отмена», brief — пояснение, пока качается
     enum Place { Service, Models };
     static constexpr int kLimit = 50, kLimitMin = 5;
 

@@ -380,7 +380,7 @@ void Library::need(const QString &title, const QString &note, const QList<int> &
     if (rows.isEmpty()) { download(left, note, w); return; }
     if (m_ask) m_ask->close();
     auto agreed = std::make_shared<bool>(false);
-    m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { *agreed = true; download(left, note, w); });
+    m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { *agreed = true; download(left, w.brief.isEmpty() ? note : w.brief, w); });
     if (!w.without.isEmpty()) m_ask->no()->setText(w.without);
     if (w.refused) connect(m_ask, &Dialog::closed, this, [agreed, no = w.refused] { if (!*agreed) no(); }, Qt::QueuedConnection);
     m_ask->ask();
@@ -398,7 +398,7 @@ int Library::download(const QList<int> &asked, const QString &note, const Wanted
         refresh();
         return 0;
     }
-    if (!http) http = std::make_shared<WinHttp>();
+    if (!http) http = std::make_shared<WinHttp>(15000);        // соединение замолчало — пробует заново, а не ждёт полминуты
     m_settings.set(QStringLiteral("modelsMade"), true);
     auto out = std::make_shared<Outcome>();
     QElapsedTimer t;
@@ -519,7 +519,7 @@ void Library::downloaded(const QList<int> &which, const Outcome &o, const QStrin
 
 void Library::askRemove(int i) {
     const Item it = item(i);
-    ask(tx("model.remove").arg(name(i), sizeText(it.real)), tx("model.remove.text"), {{tx("cancel"), {}}, {tx("model.delete"), [this, i](bool) {
+    ask(tx("model.remove").arg(name(i), sizeText(it.real)), tx(m_models[size_t(i)].nvidia ? "addon.remove.text" : "model.remove.text"), {{tx("cancel"), {}}, {tx("model.delete"), [this, i](bool) {
         if (m_loading.contains(i) || m_moving) return;
         if (leaving) leaving();
         after([dir = modelDir(m_models[size_t(i)].id)] {
