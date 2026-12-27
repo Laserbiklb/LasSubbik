@@ -143,6 +143,10 @@ std::vector<ModelInfo> modelCatalogue() {
     add("dpdfnet", "models.sound", "model.clean", "DPDFNet",
         {{"dpdfnet8_48khz_hr.onnx", 14857107, "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631", {"https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/dpdfnet8_48khz_hr.onnx"}},
          hugging("Ceva-IP/DPDFNet", "dd6818d00f50c836fed43a6243ebe49116de5964", "README.md", 4970, "2c4866591f488f690d6997969f313a32c93b107ac1c2dc84984513601f122af3")});
+    // Переведены нами (tools/neuro/moss.py, isolator.py); лицензия обеих — Apache-2.0
+    const auto clean = [](const char *file, quint64 size, const char *sum) { return core::RemoteFile{file, size, sum, {std::string("https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/") + file}}; };
+    add("mossformer2", "models.sound", "model.clean.gentle", "MossFormer2", {clean("moss.onnx", 164752726, "978357d137cf168a3002fcd0ba119a0f229e72574b7edf1bb1816baa43ef0ad2")});
+    add("voice-isolator", "models.sound", "model.clean.strong", "Voice Isolator 1.5", {clean("isolator.onnx", 163959079, "eb55c73b7fdd76a458af298fb46e1295ee8a4667961606654ad9f91b43ac6620")});
     add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
     ModelInfo &f = add("ffmpeg", "models.addons", "model.ffmpeg", "FFmpeg",
         {{"ffmpeg-9.1-essentials_build.zip", 119467219, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",

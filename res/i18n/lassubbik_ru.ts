@@ -329,7 +329,7 @@
 <message id="scene.level.same"><source></source><translation>громкость та же</translation></message>
 <message id="scene.level.lower"><source></source><translation>голос тише на %1 дБ</translation></message>
 <message id="scene.level.higher"><source></source><translation>голос громче на %1 дБ</translation></message>
-<message id="model.clean"><source></source><translation>Чистка голоса</translation></message>
+<message id="model.clean"><source></source><translation>Чистка голоса: «Лёгкая»</translation></message>
 <message id="better.clean"><source></source><translation>Чистый голос</translation></message>
 <message id="better.announcer"><source></source><translation>Диктор</translation></message>
 <message id="better.dub"><source></source><translation>Дубляж</translation></message>
@@ -379,7 +379,7 @@
 <message id="better.cleaner"><source></source><translation>Чем чистить</translation></message>
 <message id="cleaner.light"><source></source><translation>Лёгкая: шум и эхо</translation></message>
 <message id="cleaner.gentle"><source></source><translation>Бережная: только шум</translation></message>
-<message id="cleaner.strong"><source></source><translation>Сильная: шум и музыка</translation></message>
+<message id="cleaner.strong"><source></source><translation>Сильная: шум и музыка, долго</translation></message>
 <message id="better.clean.part"><source></source><translation>Чистка</translation></message>
 <message id="better.tone"><source></source><translation>Тембр</translation></message>
 <message id="better.density"><source></source><translation>Плотность</translation></message>
@@ -447,6 +447,13 @@
 <message id="better.hint.sets"><source></source><translation>Правая кнопка по своему набору — переименовать или удалить</translation></message>
 <message id="better.hint.all"><source></source><translation>Меняете «Все голоса» — меняются все, у кого нет своего варианта</translation></message>
 <message id="better.chosen"><source></source><translation>выбран «%1»</translation></message>
+<message id="model.clean.gentle"><source></source><translation>Чистка голоса: «Бережная»</translation></message>
+<message id="model.clean.strong"><source></source><translation>Чистка голоса: «Сильная»</translation></message>
+<message id="better.onlylight"><source></source><translation>убирает «Лёгкая»</translation></message>
+<message id="better.model.noise"><source></source><translation>Для этой чистки нужно один раз скачать модель.</translation></message>
+<message id="better.worse.noise"><source></source><translation>Без модели шум убирается хуже.</translation></message>
+<message id="better.need.noise"><source></source><translation>Для этой чистки нужно скачать модель</translation></message>
+<message id="better.need.slow"><source></source><translation>Видеокарта не нужна, но считает долго: минуту записи — несколько минут.</translation></message>
 <message id="sound.clip.off"><source></source><translation>Выключить кусок</translation></message>
 <message id="sound.clip.on"><source></source><translation>Кусок выключен — щёлкните, чтобы включить</translation></message>
 <message id="sound.locked.title"><source></source><translation>Дорожка заперта</translation></message>

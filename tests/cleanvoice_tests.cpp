@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <string>
 
 static int failed = 0, total = 0;
 #define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -46,7 +47,16 @@ int main(int argc, char **argv) {
         io.read = [&](std::int64_t from, float *to, int count) { std::copy_n(s.data() + from * 2, std::size_t(count) * 2, to); return true; };
         io.write = [&](const float *v, int count) { o.write(reinterpret_cast<const char *>(v), std::streamsize(count) * 8); return true; };
         const auto t = std::chrono::steady_clock::now();
-        try { CHECK(neuro::cleanLight(bench, argv[3], std::int64_t(s.size() / 2), io, {})); } catch (const std::exception &e) { std::printf("не вышло: %s\n", e.what()); return 1; }
+        // Седьмое слово: gentle или strong; восьмое: cpu
+        const std::string kind = argc > 6 ? argv[6] : "";
+        try {
+            if (kind.empty()) CHECK(neuro::cleanLight(bench, argv[3], std::int64_t(s.size() / 2), io, {}));
+            else {
+                const auto r = neuro::cleanWhole(bench, argv[3], kind == "gentle" ? kGentle : kStrong, std::int64_t(s.size() / 2), io, {}, argc > 7);
+                CHECK(!r.stopped);
+                std::printf("%s%s\n", r.how.gpu ? "видеокарта" : "процессор", r.how.fellBack ? (", видеокарта не справилась: " + r.how.why).c_str() : "");
+            }
+        } catch (const std::exception &e) { std::printf("не вышло: %s\n", e.what()); return 1; }
         std::printf("%.1f с на %.1f с звука\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(), double(s.size()) / 96000);
         return failed ? 1 : 0;
     }
@@ -67,6 +77,22 @@ int main(int argc, char **argv) {
     auto wide = s; for (std::size_t i = 1; i < wide.size(); i += 2) wide[i] *= .3f;
     CHECK(differ(wide, run(wide, 2, [](int) { return 1.f; })) < -60);
     CHECK(run(std::vector<float>(2000), 3, [](int) { return 1.f; }).size() == 2000);
+    // Окна целиком: стыки не слышны, каналы на местах, одинаковые каналы считаются один раз, короткое дополняется тишиной
+    for (const CleanWindows &w : {kGentle, kStrong}) for (const std::size_t n : {std::size_t(48000 * 23 + 777), std::size_t(w.window), std::size_t(w.window + 1), std::size_t(3000)}) {
+        for (const bool stereo : {false, true}) {
+            std::vector<float> x(s.begin(), s.begin() + std::ptrdiff_t(std::min(n * 2, s.size()))), got;
+            if (stereo) for (std::size_t i = 1; i < x.size(); i += 2) x[i] *= .3f;
+            int most = 0, asked = 0;
+            double last = 0;
+            CleanIo io;
+            io.read = [&](std::int64_t from, float *o, int count) { CHECK(from >= 0 && std::size_t(from + count) * 2 <= x.size()); std::copy_n(x.data() + from * 2, std::size_t(count) * 2, o); return true; };
+            io.net = [&](const std::vector<float> &v, int lanes, int wide) { most = std::max(most, lanes); ++asked; CHECK(wide == w.window && v.size() == std::size_t(lanes) * std::size_t(wide)); return v; };
+            io.write = [&](const float *v, int count) { got.insert(got.end(), v, v + count * 2); return true; };
+            io.progress = [&](double v) { CHECK(v >= last && v <= 1); last = v; };
+            CHECK(cleanWindows(std::int64_t(x.size() / 2), io, w) && got.size() == x.size() && differ(x, got) < -100 && most == (stereo ? 2 : 1) && last == 1);
+            CHECK(asked == (x.size() / 2 <= std::size_t(w.window) ? 1 : 1 + int((x.size() / 2 - std::size_t(w.window) + std::size_t(w.window - w.overlap) - 1) / std::size_t(w.window - w.overlap))));
+        }
+    }
     CleanIo stop; stop.read = [](std::int64_t, float *, int) { return false; };
     CHECK(!cleanVoice(48000, stop, 2));
     std::printf("Чистка голоса, расчёты: проверок %d, не прошло %d\n", total, failed);

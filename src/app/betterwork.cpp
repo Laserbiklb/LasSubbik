@@ -12,9 +12,12 @@
 #include <mutex>
 
 namespace {
-constexpr std::int64_t kTry = 48000 * 12;                      // столько чистится для прослушивания, отсчёты
+// Столько чистится для прослушивания, отсчёты. «Сильная» — одно своё окно: каждое считается долго
+constexpr std::int64_t tryOf(core::Cleaner c) { return 48000 * (c == core::Cleaner::Strong ? 8 : 12); }
 constexpr std::int64_t kSpareSound = 48000 * 10;               // запас с каждой стороны: край можно немного вытянуть
-constexpr const char *kModel = "dpdfnet";
+struct Net { const char *id, *file; };
+constexpr Net kNets[] = {{"dpdfnet", "dpdfnet8_48khz_hr.onnx"}, {"mossformer2", "moss.onnx"}, {"voice-isolator", "isolator.onnx"}};
+const Net &netOf(core::Cleaner c) { return kNets[std::size_t(c)]; }
 // Самый разговорчивый кусок записи с её правками: на нём подбирается громкость
 std::vector<float> sampleOf(const core::Media &m, const core::Clip &c, core::Span at, std::stop_token stop) {
     const sound::EditRead read = sound::readEdits(m, c.edits, c.channels, c.stream, stop);
@@ -29,7 +32,7 @@ std::vector<float> sampleOf(const core::Media &m, const core::Clip &c, core::Spa
     }
     return check.sample();
 }
-bool wantsClean(const core::BetterUse &u) { return u.fix.noise || u.fix.echo; }
+bool wantsClean(const core::BetterUse &u) { return u.fix.noise || (u.fix.echo && u.cleaner == core::Cleaner::Light); }
 std::int64_t fileLength(const core::Media &m) { return m.duration > 0 ? core::scaled(m.duration, 1, sound::kSample) : INT64_MAX / 4; }
 bool sameClip(const core::Clip &a, const core::Clip &b) { return a.media == b.media && a.edits == b.edits && a.in == b.in && core::pieceEnd(a) == core::pieceEnd(b) && a.reversed == b.reversed && a.channels == b.channels && a.stream == b.stream && a.better == b.better; }
 core::SplitJob cleanJob(const core::Clip &c, const core::Media &m, core::Span part) {
@@ -55,6 +58,8 @@ struct MainWindow::Bettering {
         std::string file;
         double more = 0;                                       // на столько больше поднять голос после чистки, дБ
         int amount = 80;                                       // при этой «Чистке»
+        core::Cleaner net = core::Cleaner::Light;              // и чем
+        bool clean(const core::BetterUse &u) const { return !file.empty() && net == u.cleaner; }
     };
     std::vector<One> all;
     std::stop_source stop;
@@ -67,14 +72,16 @@ struct MainWindow::Bettering {
 
 void MainWindow::makeBetter() {
     m_betterBench = std::make_shared<neuro::Bench>();
-    cleaner = [this]() -> VoiceTool {
-        return [bench = m_betterBench, model = m_library->file(m_library->find(kModel), "dpdfnet8_48khz_hr.onnx")](std::int64_t length, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &progress, std::stop_token stop, VoiceMade &made) {
+    cleaner = [this](core::Cleaner net) -> VoiceTool {
+        const Net &n = netOf(net);
+        return [bench = m_betterBench, net, model = m_library->file(m_library->find(n.id), n.file)](std::int64_t length, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &progress, std::stop_token stop, VoiceMade &made) {
             hear::CleanIo io;
             io.read = read;
             io.write = write;
             io.progress = progress;
-            made.cpu = true;
-            return neuro::cleanLight(*bench, model, length, std::move(io), stop);
+            made.cpu = true;                                   // видеокарте этих нейросетей не хватает памяти или слоёв
+            if (net == core::Cleaner::Light) return neuro::cleanLight(*bench, model, length, std::move(io), stop);
+            return !neuro::cleanWhole(*bench, model, net == core::Cleaner::Gentle ? hear::kGentle : hear::kStrong, length, std::move(io), stop, true).stopped;
         };
     };
     m_sound->onBetter = [this](const core::SoundPick &pick) { betterVoice(pick); };
@@ -84,6 +91,8 @@ void MainWindow::makeBetter() {
         if (!m_player->playing() && std::exchange(m_bettering->live, false)) m_player->showLive(m_workspace->project(), m_player->cursor());
     });
 }
+
+bool MainWindow::hasCleaner(core::Cleaner c) const { return m_library->item(m_library->find(netOf(c).id)).state == Library::State::Ready; }
 
 void MainWindow::betterVoice(const core::SoundPick &pick) {
     const core::Project &p = m_workspace->project();
@@ -131,12 +140,16 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     BetterWindow &w = *m_betterWindow;
     w.setAdvice(advice);
     w.setExisting(had);
-    const auto model = [this] { const int i = m_library->find(kModel); m_betterWindow->setModel(m_library->item(i).state == Library::State::Ready, sizeText(m_library->models()[std::size_t(i)].size())); };
+    const auto model = [this] {
+        BetterWindow::Sizes missing;
+        for (std::size_t k = 0; k < missing.size(); ++k) if (!hasCleaner(core::Cleaner(k))) missing[k] = sizeText(m_library->models()[std::size_t(m_library->find(kNets[k].id))].size());
+        m_betterWindow->setModels(missing);
+    };
     model();
     connect(m_library, &Library::changed, &w, [this, model] { if (m_betterWindow) { model(); settleBetter(); } });
     w.say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     w.onCommand = [this](const char *c) { m_commands.trigger(QString::fromLatin1(c)); };
-    w.onModel = [this] { m_library->need(tx("better.need"), tx("better.need.note"), {m_library->find(kModel)}, {tx("sound.better"), [this] { settleBetter(); }}); };
+    w.onModel = [this] { const core::Cleaner c = m_betterWindow->cleaner(); m_library->need(tx(c == core::Cleaner::Light ? "better.need" : "better.need.noise"), tx(c == core::Cleaner::Strong ? "better.need.slow" : "better.need.note"), {m_library->find(netOf(c).id)}, {tx("sound.better"), [this] { settleBetter(); }}); };
     // Ползунок тянут — громкость подбирается не на каждый шаг
     auto *soon = new QTimer(&w);
     soon->setSingleShot(true);
@@ -213,7 +226,7 @@ void MainWindow::listenBetter() {
                 std::vector<float> s(48000 * 2);
                 // Длинная запись: сначала 10 с у курсора — первое найденное видно сразу
                 if (seen.to - seen.from > 48000 * 60) {
-                    const std::int64_t from = near_[i] < 0 ? seen.from : std::clamp(near_[i], seen.from, seen.to - kTry);
+                    const std::int64_t from = near_[i] < 0 ? seen.from : std::clamp(near_[i], seen.from, seen.to - 48000 * 12);
                     sound::VoiceCheck first(from);
                     std::int64_t p = from;
                     for (; p < from + 48000 * 10 && !token.stop_requested() && read(p, s.data(), 48000); p += 48000) first.add(s.data(), 48000);
@@ -272,7 +285,7 @@ core::Project MainWindow::withBetter(core::Project p, bool after) const {
         core::Clip k = core::withoutBetter(*c);
         core::BetterUse u = b.ready[i];
         if (after) {
-            if (wantsClean(u) && !b.all[i].file.empty()) { if (auto x = core::withEdit(k, k, core::cleanStep(k, b.all[i].file, b.all[i].tried, u.clean))) { k = std::move(*x); u.cleaned = true; u.gain += b.all[i].more * std::min(1.5, u.clean / std::max(1., double(b.all[i].amount))); } }
+            if (wantsClean(u) && b.all[i].clean(u)) { if (auto x = core::withEdit(k, k, core::cleanStep(k, b.all[i].file, b.all[i].tried, u.clean))) { k = std::move(*x); u.cleaned = true; u.gain += b.all[i].more * std::min(1.5, u.clean / std::max(1., double(b.all[i].amount))); } }
         } else {
             const double own = u.found.lufs, goal = u.fix.loud ? own + (core::loudGoal(u.style, u.manner) - own) * u.loudness / 100. : own;
             core::BetterUse plain;
@@ -319,17 +332,18 @@ void MainWindow::playBetter() {
 void MainWindow::tryClean() {
     const auto b = m_bettering;
     b->end = -1;
-    if (m_library->item(m_library->find(kModel)).state != Library::State::Ready || !m_betterWindow->after()) return;
+    if (!m_betterWindow->after()) return;
     const std::int64_t at = m_player->playing() ? m_player->place() : m_player->cursor();
     const core::Project &p = m_workspace->project();
     for (std::size_t i = 0; i < b->all.size() && i < b->ready.size(); ++i) {
         Bettering::One &o = b->all[i];
         const auto c = p.get<core::Clip>(o.id);
-        if (!c || !wantsClean(b->ready[i]) || at < c->start || at >= c->start + c->length) continue;
+        if (!c || !wantsClean(b->ready[i]) || !hasCleaner(b->ready[i].cleaner) || at < c->start || at >= c->start + c->length) continue;
         const std::int64_t here = core::sampleOfTime(*c, at);
         const auto until = [&](core::Span s) { return core::timeOfSample(*c, c->reversed ? s.from : s.to); };
-        if (!o.file.empty() && here >= o.tried.from && here < o.tried.to) { b->end = std::min(until(o.tried), c->start + c->length); if (b->end >= c->start + c->length) b->end = -1; return; }
+        if (o.clean(b->ready[i]) && here >= o.tried.from && here < o.tried.to) { b->end = std::min(until(o.tried), c->start + c->length); if (b->end >= c->start + c->length) b->end = -1; return; }
         if (b->trying) return;
+        const std::int64_t kTry = tryOf(b->ready[i].cleaner);
         const core::Span seen = core::heardOf(o.bare), want = c->reversed ? core::Span{std::max(seen.from, here - kTry), here + 1} : core::Span{here, std::min(seen.to, here + kTry)};
         if (!b->temp) b->temp = std::make_unique<QTemporaryDir>();
         const core::fs::path folder(b->temp->path().toStdWString());
@@ -338,7 +352,7 @@ void MainWindow::tryClean() {
         const core::SplitJob job = cleanJob(o.bare, o.media, want);
         auto made = std::make_shared<sound::Separated>();
         auto more = std::make_shared<double>(0);
-        report::background(this, [made, more, job, folder, bare = o.bare, media = o.media, use = b->ready[i], tool = cleaner(), token = b->stop.get_token()] {
+        report::background(this, [made, more, job, folder, bare = o.bare, media = o.media, use = b->ready[i], tool = cleaner(b->ready[i].cleaner), token = b->stop.get_token()] {
             VoiceMade how;
             try { *made = sound::separate(job, folder, [&](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &w, const std::function<void(double)> &say) { return tool(n, r, w, say, token, how); }, token);
                 if (made->result != sound::Baked::Done) return;
@@ -352,7 +366,7 @@ void MainWindow::tryClean() {
                 *more = std::clamp(now.gain - was.gain, -12., 12.);
             }
             catch (const std::exception &) { core::warn("better.try"); }
-        }, [this, b, made, more, amount = b->ready[i].clean, i, job, folder] {
+        }, [this, b, made, more, amount = b->ready[i].clean, net = b->ready[i].cleaner, i, job, folder] {
             b->trying = false;
             if (b->closed || !m_betterWindow) return;
             m_betterWindow->setPreparing(false);
@@ -361,6 +375,7 @@ void MainWindow::tryClean() {
             b->all[i].tried = job.part;
             b->all[i].more = *more;
             b->all[i].amount = amount;
+            b->all[i].net = net;
             if (b->live) { tryClean(); hearBetter(); }
         });
         return;
@@ -385,14 +400,14 @@ void MainWindow::applyBetter() {
     auto t = std::make_shared<BetterTask>();
     t->project = s.id();
     t->at = m_workspace->at();
-    const bool model = m_library->item(m_library->find(kModel)).state == Library::State::Ready;
     bool heavy = false;
     for (std::size_t i = 0; i < b->all.size(); ++i) {
         core::BetterUse u = m_betterWindow->useOf(i);
         if (!u.found.speech) continue;                         // речи нет — этот кусок остаётся как был
-        if (!model) u.fix.echo = false;
+        const bool model = hasCleaner(u.cleaner);
+        if (!model || u.cleaner != core::Cleaner::Light) u.fix.echo = false;
         // Громкость уже подобрана для этого же выбора — второй раз не считаем
-        if (i < b->ready.size()) { core::BetterUse x = b->ready[i], y = u; if (!model) x.fix.echo = false; y.gain = x.gain; if (x == y) u = y; else sound::settleGain(u, b->all[i].sample); } else sound::settleGain(u, b->all[i].sample);
+        if (i < b->ready.size()) { core::BetterUse x = b->ready[i], y = u; x.fix.echo = u.fix.echo; y.gain = x.gain; if (x == y) u = y; else sound::settleGain(u, b->all[i].sample); } else sound::settleGain(u, b->all[i].sample);
         const bool clean = model && wantsClean(u);
         heavy = heavy || clean || u.fix.clipped || u.fix.clicks;
         t->all.push_back({b->all[i].was, b->all[i].bare, b->all[i].media, std::move(u), clean});
@@ -407,7 +422,7 @@ void MainWindow::applyBetter() {
     spec.kind = "better";
     spec.text = {tx("better.task"), tx("better.task.note"), tx("better.task.stop"), tx("better.task.stop.text"), tx("better.task.busy"), tx("split.task.busy.text"), tx("sound.better")};
     auto part = std::make_shared<std::atomic<double>>(0);
-    spec.work = [t, part, tool = cleaner(), store = m_player->edits(), saved = !s.file().empty()](TaskControl &c) {
+    spec.work = [t, part, tools = std::array{cleaner(core::Cleaner::Light), cleaner(core::Cleaner::Gentle), cleaner(core::Cleaner::Strong)}, store = m_player->edits(), saved = !s.file().empty()](TaskControl &c) {
         double all = 0, done = 0;
         for (const auto &o : t->all) all += double(o.now.length);
         try {
@@ -428,7 +443,7 @@ void MainWindow::applyBetter() {
                     const core::Span seen = core::heardOf(o.now);
                     const core::SplitJob job = cleanJob(o.now, o.media, {seen.from - kSpareSound, seen.to + kSpareSound});
                     VoiceMade how;
-                    const sound::Separated r = sound::separate(job, t->data / "audio" / "separated", [&](std::int64_t n, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &say) { return tool(n, read, write, say, c.stop(), how); }, c.stop(), tell(.2, .8), [&] { if (saved) core::markDataFolder(t->data, t->project); });
+                    const sound::Separated r = sound::separate(job, t->data / "audio" / "separated", [&](std::int64_t n, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &say) { return tools[std::size_t(o.use.cleaner)](n, read, write, say, c.stop(), how); }, c.stop(), tell(.2, .8), [&] { if (saved) core::markDataFolder(t->data, t->project); });
                     if (r.result != sound::Baked::Done) { t->result = r.result; return; }
                     std::error_code ec;
                     core::fs::remove(t->data / "audio" / "separated" / core::fromUtf8(r.files.back.substr(core::splitFolder().size())), ec);       // шум отдельно не нужен

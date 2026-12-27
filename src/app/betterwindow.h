@@ -26,7 +26,9 @@ public:
     void listened(const core::Id &clip, double part);
     void found(const core::Id &clip, Voice::State s, const core::BetterFound &f);        // прослушано; Listening — уже нашлось, но слушает дальше
     void setAdvice(core::Style s);                             // «советую «Диктор»»
-    void setModel(bool ready, const QString &size);            // нейросеть для выбранного «Чем чистить»
+    using Sizes = std::array<QString, 3>;
+    void setModels(const Sizes &missing);                      // «Чем чистить»: размер того, что ещё не скачано; пусто — готово
+    core::Cleaner cleaner() const { return shown().cleaner; }  // выбранная у того, кто показан
     void setPlaying(bool on);
     void setPreparing(bool on);                                // «Готовлю чистый звук…»
     void setExisting(bool on);                                 // улучшение уже стоит: есть что убрать
@@ -100,7 +102,7 @@ private:
     int m_now = 0;
     bool m_open = false, m_ready = true, m_was = false;
     core::Style m_adviceStyle = core::Style::Announcer;
-    QString m_size;
+    Sizes m_missing;
     QList<int> m_rules;
     QRect m_modelBox, m_track;
     int m_scroll = 0;                                          // список голосов, точки

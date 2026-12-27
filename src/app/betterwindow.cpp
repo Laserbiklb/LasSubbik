@@ -88,8 +88,7 @@ BetterWindow::BetterWindow(QWidget *owner, Settings &settings, std::vector<Voice
     m_none->setWrap(1.35);
     m_cleanerName = label("better.cleaner", 13, 400, kGray);
     m_cleaner = new ComboBox(tx("better.cleaner"), {tx("cleaner.light"), tx("cleaner.gentle"), tx("cleaner.strong")}, 0, this);
-    m_cleaner->can = [](int i) { return i == 0; };             // две другие ещё не подключены
-    m_cleaner->onChange = [this](int i) { change([i](core::BetterUse &u) { u.cleaner = core::Cleaner(i); }, true); };
+    m_cleaner->onChange = [this](int i) { change([i](core::BetterUse &u) { u.cleaner = core::Cleaner(i); }, true); arrange(); };
     const auto line = [&](const char *name, int core::BetterUse::*value, int most) {
         const QString words = tx(name);
         Line l{new Label(words, 13, 400, kGray, this), new Slider(words, 0, most, this), new NumberField(words, 100, 0, most, 0, this), value, most};
@@ -260,7 +259,7 @@ QString BetterWindow::words(Kind k, bool label) const {
     const auto amount = [](core::Amount a, const char *weak, const char *clear, const char *strong) { return tx(a == core::Amount::Strong ? strong : a == core::Amount::Clear ? clear : weak); };
     switch (k) {
     case Noise: return !m_ready ? tx("better.simple") : amount(core::noiseAmount(f), "amount.noise.weak", "amount.noise.clear", "amount.noise.strong");
-    case Echo: return m_ready ? amount(core::echoAmount(f), "amount.echo.weak", "amount.echo.weak", "amount.echo.strong") : tx("better.needs");
+    case Echo: return u.cleaner != core::Cleaner::Light ? tx("better.onlylight") : m_ready ? amount(core::echoAmount(f), "amount.echo.weak", "amount.echo.weak", "amount.echo.strong") : tx("better.needs");
     case Clipped: return tx("amount.places").arg(f.clipped);
     case Loud: if (label) return tx(f.lufs < core::loudGoal(u.style, u.manner) ? "better.quiet" : "better.loud"); return amount(core::loudAmount(f, u.style, u.manner), "amount.loud.weak", "amount.loud.clear", "amount.loud.strong");
     case Breathing: return {};
@@ -271,7 +270,7 @@ QString BetterWindow::words(Kind k, bool label) const {
 // ---------------------------------------------------------------- показать
 
 void BetterWindow::setAdvice(core::Style s) { m_adviceStyle = s; fill(); }
-void BetterWindow::setModel(bool ready, const QString &size) { m_ready = ready; m_size = size; fill(); arrange(); }
+void BetterWindow::setModels(const Sizes &missing) { m_missing = missing; fill(); arrange(); }
 void BetterWindow::setPlaying(bool on) { m_playing = on; m_play->setIconName(on ? QStringLiteral("pause") : QStringLiteral("play")); m_play->setAccessibleName(tx(on ? "scene.stop" : "scene.listen")); }
 void BetterWindow::setPreparing(bool on) { if (m_hear->isVisibleTo(this) != on) { m_hear->setVisible(on); arrange(); } }
 void BetterWindow::setExisting(bool on) { m_was = on; fill(); arrange(); }
@@ -284,6 +283,7 @@ void BetterWindow::found(const core::Id &clip, Voice::State s, const core::Bette
 
 void BetterWindow::fill() {
     const core::BetterUse u = shown();
+    m_ready = m_missing[std::size_t(u.cleaner)].isEmpty();
     const Voice *one = m_now >= 0 ? &m_voices[std::size_t(m_now)] : nullptr;
     const bool done = one ? one->state == Voice::Ready : std::any_of(m_voices.begin(), m_voices.end(), [](const Voice &v) { return v.state == Voice::Ready; });
     const bool ready = one ? heard(*one) : done;               // есть что показать в «Что исправить»
@@ -300,7 +300,7 @@ void BetterWindow::fill() {
         any = any || there;
         if (!there) { if (ready && noneOf[k]) none << tx(noneOf[k]); continue; }
         // Эхо без нейросети не убрать
-        const bool can = k != Echo || m_ready;
+        const bool can = k != Echo || (m_ready && u.cleaner == core::Cleaner::Light);
         r.box->setEnabled(can);
         r.box->setChecked(can && u.fix.*all[k]);
         if (k == Loud) { r.box->setText(words(Loud, true)); r.box->setAccessibleName(r.box->text()); }
@@ -356,10 +356,12 @@ void BetterWindow::fill() {
     m_title->setText(tx(listening ? "better.already" : "better.fix"));
     m_title->setVisible(any);
     m_more->setVisible(done);
-    const bool need = !m_ready && done && (has(Noise) || has(Echo));
+    const bool need = !m_ready && done && (has(Noise) || (has(Echo) && u.cleaner == core::Cleaner::Light));
     for (QWidget *w : {static_cast<QWidget *>(m_modelText), static_cast<QWidget *>(m_modelSize), static_cast<QWidget *>(m_load)}) w->setVisible(need);
-    m_modelSize->setText(tx("better.size").arg(m_size));
+    m_modelSize->setText(tx("better.size").arg(m_missing[std::size_t(u.cleaner)]));
     m_worse->setVisible(need);
+    m_modelText->setText(tx(u.cleaner == core::Cleaner::Light ? "better.model" : "better.model.noise"));
+    m_worse->setText(tx(u.cleaner == core::Cleaner::Light ? "better.worse" : "better.worse.noise"));
     m_drop->setVisible(m_was && !listening);
     m_apply->setEnabled(!waiting && std::any_of(m_voices.begin(), m_voices.end(), [](const Voice &v) { return v.state == Voice::Ready; }));
     QWidget::update();

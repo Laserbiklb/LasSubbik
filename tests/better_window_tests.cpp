@@ -94,7 +94,8 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     const auto grab = [&](QWidget *x, const char *name) { QTest::qWait(60); if (auto *d = dynamic_cast<Dialog *>(x); d && !shots.isEmpty()) d->grab(d->body()).save(shots + "/" + QString::fromUtf8(name) + ".png"); };
     TimelinePanel &t = *w.timeline();
     FakeClean f;
-    w.cleaner = [&f] { return f.tool(); };
+    Cleaner asked = Cleaner::Light;
+    w.cleaner = [&](Cleaner c) { return [&asked, c, t = f.tool()](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &o, const std::function<void(double)> &say, std::stop_token stop, MainWindow::VoiceMade &made) { asked = c; return t(n, r, o, say, stop, made); }; };
     set.set("fitLoud", true);
     w.importFiles({dir + "/шумный.wav", dir + "/чистый.wav"});
     CHECK(until([&] { return !w.player().empty(); }) && until([&] { return step() == "Громкость к −14"; }));
@@ -138,6 +139,17 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     b->moreButton()->click();
     CHECK(b->field("Чистка") && b->field("Чистка")->text() == "80 %" && b->cleanerBox()->isVisible());
     grab(b, "Улучшить-подробнее");
+    // «Чем чистить»: у каждой своя модель
+    b->cleanerBox()->onChange(1);
+    QTest::qWait(40);
+    CHECK(b->useOf(0).cleaner == Cleaner::Gentle && b->modelButton()->isVisible());
+    if (b->fix("Эхо комнаты")) CHECK(!b->fix("Эхо комнаты")->isEnabled() && b->amount("Эхо комнаты") == "убирает «Лёгкая»");
+    b->modelButton()->click();
+    CHECK(until([&] { return w.library().asking() != nullptr; }));
+    if (auto *a = w.library().asking()) { CHECK(a->yes()->text() == "Скачать 165 МБ" || a->yes()->text() == "Скачать 157 МБ"); a->no()->click(); }
+    grab(b, "Улучшить-бережная");
+    b->cleanerBox()->onChange(0);
+    CHECK(!b->modelButton()->isVisible() && b->useOf(0).cleaner == Cleaner::Light);
     b->moreButton()->click();
 
     // Варианты и свой набор
@@ -183,7 +195,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     f.hold = 0;
     CHECK(idle() && until([&] { return step() == "Улучшить голос"; }));
     Clip c = clip(noisy);
-    CHECK(c.better && c.better->cleaned && c.edits.size() >= 1 && c.edits.back().type == SoundEdit::Clean && c.edits.back().better && fs::exists(realPath(c.edits.back().file)));
+    CHECK(asked == Cleaner::Light && c.better && c.better->cleaned && c.edits.size() >= 1 && c.edits.back().type == SoundEdit::Clean && c.edits.back().better && fs::exists(realPath(c.edits.back().file)));
     CHECK(c.volume == 1 && std::none_of(c.sounds.begin(), c.sounds.end(), [](const SoundEffect &e) { return e.fitted; }) && w.workspace().session().doc.state().pos == pos + 1);
     {
         const auto m = sound::measure(now(), c.start, c.start + c.length, {}, {}, {w.player().edits(), {}});
@@ -284,16 +296,18 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(40);
 }
 
-// Настоящая модель, вручную: LAS_DPDF — папка с ней, LAS_VOICE — запись голоса
+// Настоящая модель, вручную: LAS_DPDF — папка с ней, LAS_VOICE — запись голоса, LAS_NET — 1 «Бережная», 2 «Сильная»
 static void real(MainWindow &w, const QString &model, const QString &voice, const QString &models) {
     using namespace core;
-    QDir().mkpath(models + "/dpdfnet");
+    const int net = qEnvironmentVariableIntValue("LAS_NET");
+    const QString name = net == 1 ? "mossformer2" : net == 2 ? "voice-isolator" : "dpdfnet", to = models + "/" + name;
+    QDir().mkpath(to);
     Json::Array files;
-    for (const char *n : {"dpdfnet8_48khz_hr.onnx", "README.md"}) {
-        CHECK(QFile::copy(model + "/" + n, models + "/dpdfnet/" + n));
+    for (const char *n : net == 1 ? std::vector<const char *>{"moss.onnx"} : net == 2 ? std::vector<const char *>{"isolator.onnx"} : std::vector<const char *>{"dpdfnet8_48khz_hr.onnx", "README.md"}) {
+        CHECK(QFile::copy(model + "/" + n, to + "/" + n));
         files.push_back(Json::Object{{"name", n}, {"size", std::int64_t(QFileInfo(model + "/" + n).size())}});
     }
-    CHECK(writeFile(fromUtf8((models + "/dpdfnet/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("dpdfnet"))].version()}, {"files", files}}).dump()) == Error::None);
+    CHECK(writeFile(fromUtf8((to + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find(name.toUtf8().constData()))].version()}, {"files", files}}).dump()) == Error::None);
     w.library().refresh();
     w.importFiles({voice});
     CHECK(until([&] { return !w.player().empty(); }));
@@ -310,6 +324,7 @@ static void real(MainWindow &w, const QString &model, const QString &voice, cons
     if (!b) return;
     std::printf("  прослушано за %.1f с\n", double(t.elapsed()) / 1000);
     shot(w, "Настоящий");
+    if (net) b->cleanerBox()->onChange(net);
     QTest::qWait(200);
     if (!shots.isEmpty()) b->grab(b->body()).save(shots + "/Настоящее-окно.png");
     t.restart();
@@ -319,7 +334,7 @@ static void real(MainWindow &w, const QString &model, const QString &voice, cons
     b->playButton()->click();
     t.restart();
     b->applyButton()->click();
-    CHECK(until([&] { return bool(w.workspace().project().get<Clip>(id)->better); }, 150000));
+    CHECK(until([&] { return bool(w.workspace().project().get<Clip>(id)->better); }, 250000));
     const Clip c = *w.workspace().project().get<Clip>(id);
     const auto m = sound::measure(w.workspace().project(), c.start, c.start + c.length, {}, {}, {w.player().edits(), {}});
     std::printf("  применено за %.1f с, запись %.1f с, %.1f LUFS, пик %.2f, усиление %+.1f\n", double(t.elapsed()) / 1000, double(c.length) / double(kFlicks), m.lufs.value_or(-99), m.truePeak, c.better ? c.better->gain : 0);

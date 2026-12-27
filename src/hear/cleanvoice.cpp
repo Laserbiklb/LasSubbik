@@ -96,4 +96,43 @@ bool cleanVoice(std::int64_t length, const CleanIo &io, int lanes) {
     return true;
 }
 
+bool cleanWindows(std::int64_t length, const CleanIo &io, const CleanWindows &w) {
+    const std::size_t wide = std::size_t(w.window);
+    std::vector<std::int64_t> starts{0};
+    // Последнее окно кончается вместе со звуком: у хвоста столько же соседнего звука, сколько у остальных
+    while (starts.back() + w.window < length) starts.push_back(std::min<std::int64_t>(starts.back() + w.window - w.overlap, length - w.window));
+    std::vector<float> was, now(wide * 2), out;
+    std::int64_t done = 0;
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        const int have = int(std::min<std::int64_t>(w.window, length - starts[i]));
+        std::fill(now.begin(), now.end(), 0.f);
+        if (!io.read(starts[i], now.data(), have)) return false;
+        bool same = true;
+        for (std::size_t n = 0; n < wide && same; ++n) same = now[n * 2] == now[n * 2 + 1];
+        const std::size_t lanes = same ? 1 : 2;
+        std::vector<float> x(wide * lanes);
+        for (std::size_t c = 0; c < lanes; ++c) for (std::size_t n = 0; n < wide; ++n) x[c * wide + n] = now[n * 2 + c];
+        const std::vector<float> y = io.net(x, int(lanes), w.window);
+        if (y.size() != x.size()) return false;            // остановлено
+        for (std::size_t n = 0; n < wide; ++n) for (std::size_t c = 0; c < 2; ++c) now[n * 2 + c] = y[(same ? 0 : c) * wide + n];
+        const auto put = [&](const std::vector<float> &from, std::int64_t start, std::int64_t to) { if (to > done) out.insert(out.end(), from.begin() + (done - start) * 2, from.begin() + (to - start) * 2); done = std::max(done, to); };
+        out.clear();
+        if (i) {
+            const std::int64_t end = starts[i - 1] + w.window, from = end - (w.overlap + w.fade) / 2;
+            put(was, starts[i - 1], from);
+            for (int n = 0; n < w.fade; ++n, ++done) {
+                const float k = (float(n) + .5f) / float(w.fade);
+                for (int c = 0; c < 2; ++c) out.push_back(was[std::size_t(done - starts[i - 1]) * 2 + std::size_t(c)] * (1 - k) + now[std::size_t(done - starts[i]) * 2 + std::size_t(c)] * k);
+            }
+        }
+        // До начала следующего слияния звук уже готов
+        put(now, starts[i], i + 1 < starts.size() ? starts[i] + w.window - (w.overlap + w.fade) / 2 : length);
+        if (!out.empty() && !io.write(out.data(), int(out.size() / 2))) return false;
+        std::swap(was, now);
+        now.resize(wide * 2);
+        if (io.progress) io.progress(double(done) / double(std::max<std::int64_t>(1, length)));
+    }
+    return true;
+}
+
 }  // namespace hear

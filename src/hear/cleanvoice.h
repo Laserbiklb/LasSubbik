@@ -18,4 +18,10 @@ struct CleanIo {
 // Ложь — остановлено. lanes — сколько кусков считать сразу
 bool cleanVoice(std::int64_t length, const CleanIo &io, int lanes);
 
+// «Бережная» и «Сильная»: нейросети отдают сразу звук, окнами по window отсчётов. Соседние окна заходят на overlap
+// и сливаются на его середине длиной fade. io.net получает lanes каналов × window отсчётов; каналы одинаковы — один
+struct CleanWindows { int window, overlap, fade; };
+inline constexpr CleanWindows kGentle{48000 * 4, 48000, 24000}, kStrong{48000 * 8, 48000 * 2, 48000 * 2};
+bool cleanWindows(std::int64_t length, const CleanIo &io, const CleanWindows &w);
+
 }  // namespace hear

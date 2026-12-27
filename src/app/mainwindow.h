@@ -239,7 +239,7 @@ public:
     void fitScene(const core::SoundPick &pick);                    // открыть «Подогнать под сцену»
     SceneWindow *sceneWindow() const { return m_sceneWindow; }     // «Подогнать под сцену», для проверок
     std::function<VoiceTool()> splitter;
-    std::function<VoiceTool()> cleaner;                            // «Чистка голоса»; автотест подставляет свою
+    std::function<VoiceTool(core::Cleaner)> cleaner;                            // «Чистка голоса»; автотест подставляет свою
     BetterWindow *betterWindow() const { return m_betterWindow; }  // «Улучшить голос», для проверок
     void splitSounds(const std::vector<core::Id> &clips, bool track);
     Question *splitQuestion() const { return m_splitQuestion; }
@@ -732,6 +732,7 @@ private:
     struct Bettering;                         // «Улучшить голос»: открытое окно
     struct BetterTask;                        // и задача после «Применить»
     void makeBetter();
+    bool hasCleaner(core::Cleaner c) const;   // эта «Чем чистить» скачана
     void betterVoice(const core::SoundPick &pick);
     void listenBetter();
     void settleBetter();

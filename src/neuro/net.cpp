@@ -1,6 +1,7 @@
 // Помощник нейросетей: загрузить модель, посчитать, промежуточное оставить на видеокарте. Что это за модели, он не знает.
 #include "fourdims.h"
 #include "link.h"
+#include "ownlayers.h"
 #include "talk.h"
 #include <windows.h>
 #include <dxgi1_4.h>
@@ -124,6 +125,7 @@ private:
         const int card = in.num<std::int32_t>(), threads = in.num<std::int32_t>();
         Ort::SessionOptions o;
         o.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+        addOwnLayers(o);
         // Картинка всегда одна. Пока это не сказано, LaMa держит тысячи действий над размерами и запускается полминуты
         const std::filesystem::path file(std::u8string(path.begin(), path.end()));
         const auto fix = [&](const char *name, std::int64_t n) { Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(o, name, n)); };

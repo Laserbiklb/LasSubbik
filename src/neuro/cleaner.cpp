@@ -19,4 +19,26 @@ bool cleanLight(Bench &bench, const std::filesystem::path &model, std::int64_t l
     try { return hear::cleanVoice(length, io, lanes) && !stop.stop_requested(); } catch (const Stopped &) { return false; }
 }
 
+CleanDone cleanWhole(Bench &bench, const std::filesystem::path &model, const hear::CleanWindows &windows, std::int64_t length, hear::CleanIo io, std::stop_token stop, bool cpu) {
+    CleanDone r;
+    io.net = [&](const std::vector<float> &x, int lanes, int wide) {
+        std::vector<float> y;
+        for (int n = 0; n < lanes; ++n) {
+            const Tensor in({1, wide}, std::vector<float>(x.begin() + std::ptrdiff_t(n) * wide, x.begin() + std::ptrdiff_t(n + 1) * wide));
+            const std::size_t before = y.size();
+            const Bench::Done how = bench.work(stop, [&](Room &room) {
+                y.resize(before);
+                const Tensor got = std::move(room.load(model, cpu, {}, true)->run({{"sound", in}}, {{"voice"}})[0].value);
+                if (got.type != Type::Float || got.count() != std::size_t(wide)) throw std::runtime_error("нейросеть ответила не той таблицей");
+                y.insert(y.end(), got.as<float>(), got.as<float>() + wide);
+            });
+            r.how.gpu = how.gpu && !cpu;
+            if (how.fellBack) { r.how.fellBack = cpu = true; r.how.why = how.why; }
+        }
+        return y;
+    };
+    try { r.stopped = !hear::cleanWindows(length, io, windows) || stop.stop_requested(); } catch (const Stopped &) { r.stopped = true; }
+    return r;
+}
+
 }  // namespace neuro

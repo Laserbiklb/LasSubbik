@@ -1,5 +1,6 @@
 // Счёт нейросетей: очередь, выгрузка, остановка, сбои видеокарты — на подставном помощнике; сам счёт — на настоящем.
 // Без ключа видеокарта не трогается; --card — считать и на ней.
+#include "statescan.h"
 #include "bench.h"
 #include <windows.h>
 #include <shellapi.h>
@@ -280,6 +281,34 @@ static void halves() {
     CHECK(caught);
 }
 
+// Избирательный проход: AVX2 против простого счёта, кусками каналов, вперёд и назад
+static void scan() {
+    constexpr int kRows = 2, kFrames = 37, kChannels = 43, kRank = 5, kWide = kRank + 2 * kScanStates;
+    std::uint32_t seed = 7;
+    const auto random = [&](std::size_t n, float k) { std::vector<float> v(n); for (float &x : v) { seed = seed * 1664525u + 1013904223u; x = k * (float(seed >> 8) / 8388608.f - 1); } return v; };
+    const auto u = random(kRows * kFrames * kChannels, 1), p = random(kRows * kFrames * kWide, 2), w = random(kRank * kChannels, 1), b = random(kChannels, 5), d = random(kChannels, 1);
+    auto r = random(kChannels * kScanStates, 8);
+    for (float &x : r) x = -std::abs(x);
+    for (const bool back : {false, true}) {
+        std::vector<float> a(u.size()), c(u.size(), 9.f);
+        ScanJob j{u.data(), p.data(), w.data(), b.data(), r.data(), d.data(), a.data(), kFrames, kChannels, kRank, back};
+        for (int n = 0; n < kRows; ++n) scanRow(j, n, 0, kChannels, false);
+        j.y = c.data();
+        for (int n = 0; n < kRows; ++n) { scanRow(j, n, 0, 16, fastScan()); scanRow(j, n, 16, kChannels, fastScan()); }
+        double miss = 0, all = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) { miss += std::pow(double(a[i]) - c[i], 2); all += double(a[i]) * a[i]; }
+        CHECK(all > 0 && miss < all * 1e-11);
+        // Первый по счёту кадр прошлого не знает: y = шаг · u · (b · c) + d · u
+        const int f = back ? kFrames - 1 : 0;
+        double step = b[3], bc = 0;
+        for (int k = 0; k < kRank; ++k) step += double(p[std::size_t(f * kWide + k)]) * w[std::size_t(k * kChannels + 3)];
+        step = std::log1p(std::exp(step));
+        for (int k = 0; k < kScanStates; ++k) bc += double(p[std::size_t(f * kWide + kRank + k)]) * p[std::size_t(f * kWide + kRank + kScanStates + k)];
+        const double x = u[std::size_t(f * kChannels + 3)];
+        CHECK(std::abs(a[std::size_t(f * kChannels + 3)] - (step * x * bc + d[3] * x)) < 1e-4);
+    }
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     const auto handle = [](const wchar_t *s) { return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(std::wcstoull(s, nullptr, 16))); };
@@ -289,6 +318,7 @@ int main() {
     dir = fs::temp_directory_path() / ("las_neuro_" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     halves();
+    scan();
     troubles();
     real(false);
     if (argc > 1 && !std::wcscmp(argv[1], L"--card")) real(true);
