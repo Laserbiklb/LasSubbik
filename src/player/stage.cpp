@@ -503,6 +503,7 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
         std::vector<core::PaintShelf::Key> keys;
         std::vector<Paints::Order> orders;
         bool asked = false, askedBest = false;
+        const bool listing = shelf.loading();              // список готового ещё читается: чего в нём нет, неизвестно. Спрашивается до поиска: он может кончиться как раз посреди
         // Истина — все куски этого места готовы
         const auto look = [&](const core::Id &mask, std::int64_t f, std::vector<std::pair<core::PaintShelf::Key, double>> &parts, core::PaintPlan::Where &where, bool now) {
             const auto at = plan->at(mask, f);
@@ -519,7 +520,7 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
                     const std::string c = core::PaintPlan::bestCode(code);
                     if (shelf.has(c)) code = c;
                     else {
-                        if (now) { m_lacks.push_back(c); askedBest = true; }
+                        if (now) { m_lacks.push_back(c); askedBest = askedBest || !listing; }
                         if (waits && best && !paints->failed(c)) { code = c; fine = true; }
                     }
                 }
@@ -548,8 +549,8 @@ bool Stage::patches(const core::Project &p, const core::Grid &grid, std::int64_t
                 continue;
             }
             if (parts.empty()) continue;                   // здесь «Хорошо» не считается
-            asked = true;
-            if (shelf.loading()) { done[i] = 1; all = all && running && !m_film; continue; }
+            asked = !listing || asked;
+            if (listing) { done[i] = 1; all = all && running && !m_film; continue; }
             if (waits && std::any_of(parts.begin(), parts.end(), [&](const auto &x) { return !shelf.has(x.first.first) && !paints->failed(x.first.first); })) { done[i] = 1; all = false; }
         }
         for (int i = 1; i <= ahead; ++i) for (const core::MaskNow &m : core::masksAt(p, grid.time(frame + i))) if (good(m)) {

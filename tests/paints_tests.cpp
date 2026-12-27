@@ -7,6 +7,7 @@
 #include "stage.h"
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <cstring>
 
 static int failed = 0, total = 0;
@@ -172,6 +173,23 @@ int main(int argc, char **argv) {
         d.put(named);
         Sleep(400);
         CHECK(d.idle() && n.calls == 4);
+    }
+    // Список готового ещё читается с диска: нейросеть из-за этого не просят. Папка полна чужих кусков, чтобы чтение было не мгновенным
+    {
+        const fs::path full = dir / "full";
+        fs::copy(shelf, full, fs::copy_options::recursive);
+        for (int i = 0; i < 3000; ++i) { char name[40]; std::snprintf(name, sizeof name, "%032x.fill", i); std::ofstream(full / name) << 'x'; }
+        for (int k = 0; k < 6; ++k) {
+            Desk d(e, nullptr);
+            d.put(p);
+            d.stage->show(g.time(10));
+            CHECK(until([&] { d.paint(); return d.stage->stats().exact && d.dot(.5, .6).blue(); }));      // видео уже открыто
+            int asked = 0;
+            d.paints->onAsked = [&](bool) { ++asked; };
+            d.paints->shelf().setFolders({full});
+            d.stage->show(g.time(11));
+            CHECK(d.good() && asked == 0);
+        }
     }
     {   // Другой запуск: с диска, без нейросети
         Desk d(e, nullptr, shelf);
