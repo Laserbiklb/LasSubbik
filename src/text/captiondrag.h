@@ -11,6 +11,10 @@ core::FrameBox captionBox(const Shown &s, int width, int height, Fonts &fonts, d
 struct CaptionHit { enum What { None, Turn, Corner, Side, Body, Lean, Pin, Leaf } what = None; int corner = -1; double u = 0, v = 0; bool shape() const { return what >= Lean; } };
 CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, double y, double reach, double far_);
 
+// Лист потянули из одного места в другое: новые углы или сетка. unit — точек кадра в единице углов
+struct FormPull { core::Spot from, to; bool even = false; };
+core::CueStyle reshaped(const Form &form, const core::Frame &flat, core::CueStyle s, const CaptionHit &hit, const FormPull &w, double unit);
+
 class CaptionDrag {
 public:
     // shift — в миг нажатия: угол и сторона тянут сами буквы. picked — выбранные; взятая всегда среди них

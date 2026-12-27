@@ -2,6 +2,7 @@
 //   picture_tests [папка] [--warp]
 #include "caption.h"
 #include "files.h"
+#include "pictureform.h"
 #include "picturelook.h"
 #include "trace.h"
 #include <DirectXPackedVector.h>
@@ -192,6 +193,76 @@ static void work() {
     s.outline.gradient.angle = 0;
     r = shot(photo, frame, p, s, {}, "градиент_обводки");
     CHECK(r.at(235, 270)[0] > .9f && r.at(725, 270)[2] > .9f && r.is(480, 270, 0, .5f, 1));
+
+    // Форма: где лист по расчётам мыши, там картинка и нарисована — внутри она, за краем пусто
+    {
+        ProjectSettings z;
+        z.width = W; z.height = H;
+        const std::array<Spot, 4> pulled{Spot{200, 60}, Spot{-80, -90}, Spot{150, 120}, Spot{-60, 0}};
+        Mesh wavy(Json{});
+        for (std::size_t i = 0; i < wavy.off.size(); ++i) wavy.off[i] = {(i % 3 ? .06 : -.04), (i % 4 ? -.07 : .08)};
+        for (int k = 0; k < 6; ++k) {
+            CueStyle look = pictureStyle();
+            engine::Place q = p;
+            q.turn = k == 1 || k == 4 ? 25 : 0;
+            q.x = 40;
+            const double cropped[4]{k == 4 ? .3 : 0, 0, 0, k == 4 ? .1 : 0};
+            q.left = cropped[0]; q.bottom = cropped[3];
+            if (k < 2 || k == 4) look.corners = cornersJson(pulled);
+            if (k == 2) look.mesh = wavy.json();
+            if (k == 3 || k == 5) { look.bend = k == 3 ? int(Bend::Arc) : int(Bend::Flag); look.bendPower = 60; }
+            if (k == 5) look.corners = cornersJson(pulled);
+            const Placement at{q.size, q.turn, q.x, q.y, 1, q.left, q.right, q.top, q.bottom};
+            const letters::Form form = letters::pictureForm(z, at, look, 320. / 180);
+            const auto figure = figureOf(c, photo, ("форма " + std::to_string(k)).c_str(), false, cropped);
+            const char *const names[]{"углы", "углы_поворот", "сетка", "изгиб", "углы_обрез", "изгиб_и_углы"};
+            int wrong = 0, outside = 0;
+            const Shot plain_ = shot(photo, figure, q, look, {}, names[k]);
+            for (int j = 0; j < 9; ++j) for (int i = 0; i < 9; ++i) {
+                const Spot in = form.mesh().at(.02 + .12 * i, .02 + .12 * j);
+                const letters::Point o = form.on(in);
+                if (o.x > 1 && o.y > 1 && o.x < W - 1 && o.y < H - 1) wrong += !plain_.is(int(o.x), int(o.y), 0, .5f, 1);
+            }
+            for (int i = 0; i < 40; ++i) {                 // за краем: на 5 точек дальше по направлению от середины
+                const double e = (i % 10 + .5) / 10;
+                const Spot edge = i < 10 ? Spot{e, 0} : i < 20 ? Spot{e, 1} : i < 30 ? Spot{0, e} : Spot{1, e}, in = i < 10 ? Spot{e, .03} : i < 20 ? Spot{e, .97} : i < 30 ? Spot{.03, e} : Spot{.97, e};
+                const letters::Point a = form.on(form.mesh().at(edge.x, edge.y)), b = form.on(form.mesh().at(in.x, in.y));
+                const double n = std::hypot(a.x - b.x, a.y - b.y), x = a.x + (a.x - b.x) / n * 5, y = a.y + (a.y - b.y) / n * 5;
+                double u, v;
+                if (x > 1 && y > 1 && x < W - 1 && y < H - 1 && !form.at(x, y, u, v)) { ++total; outside += plain_.at(int(x), int(y))[3] > .02f; }
+            }
+            if (wrong || outside) std::printf("    %s: внутри не сошлось %d, снаружи %d\n", names[k], wrong, outside);
+            CHECK(!wrong && !outside);
+            // Обводка — по согнутому краю; наложение и видимость — после формы
+            look.outline = {true, 20, "#ff0000", {}};
+            const Shot lined = shot(photo, figure, q, look, {}, (std::string(names[k]) + "_обводка").c_str());
+            const letters::Point a = form.on(form.mesh().at(.5, 0)), b = form.on(form.mesh().at(.5, .03));
+            const double n = std::hypot(a.x - b.x, a.y - b.y);
+            CHECK(lined.at(int(a.x + (a.x - b.x) / n * 4), int(a.y + (a.y - b.y) / n * 4))[0] > .8f);
+            CHECK(lined.sum() > plain_.sum() * 1.02);
+        }
+        // Углы растут вместе с картинкой; правка мышью ставит угол туда, где мышь
+        Project g;
+        ProjectSettings own = *g.settings(); own.width = W; own.height = H; g.put(own);
+        Track t; t.id = {2, 1}; t.type = int(TrackType::Image); g.put(t);
+        Clip clip; clip.id = {3, 1}; clip.track = t.id; clip.length = 5 * kFlicks; clip.size = .5; g.put(clip);
+        const auto corner = [&](int i) { return letters::pictureForm(g, *g.get<Clip>(clip.id), 320. / 180, kFlicks).corners()[std::size_t(i)]; };
+        letters::PictureDrag drag(g, clip.id, {letters::CaptionHit::Lean, 1}, 320. / 180, corner(1).x, corner(1).y, {kFlicks});
+        g = drag.to(corner(1).x - 60, corner(1).y + 30);
+        CHECK(std::abs(corner(1).x - 660) < .1 && std::abs(corner(1).y - 165) < .1 && std::abs(corner(0).x - 240) < 1e-6 && letters::pictureLeans(g, clip.id));
+        { Clip big = *g.get<Clip>(clip.id); big.size = 1; g.put(big); }
+        CHECK(std::abs(corner(1).x - 840) < .1 && std::abs(corner(1).y - 60) < .1);
+        // Изгиб, линии сетки, снова ровная
+        bool replaced = true;
+        CHECK(letters::choosePictureBend(g, {clip.id}, {kFlicks}, 1, &replaced) && !replaced && letters::pictureBent(g, clip.id) && lookOf(*g.get<Clip>(clip.id)).bendPower == 50);
+        const letters::Point before = letters::pictureForm(g, *g.get<Clip>(clip.id), 320. / 180, kFlicks).on(letters::pictureForm(g, *g.get<Clip>(clip.id), 320. / 180, kFlicks).mesh().at(.5, 0));
+        CHECK(letters::unbendPicture(g, clip.id, 320. / 180) && !lookOf(*g.get<Clip>(clip.id)).bend && !lookOf(*g.get<Clip>(clip.id)).mesh.isNull());
+        const letters::Form now = letters::pictureForm(g, *g.get<Clip>(clip.id), 320. / 180, kFlicks);
+        CHECK(std::hypot(now.on(now.mesh().at(.5, 0)).x - before.x, now.on(now.mesh().at(.5, 0)).y - before.y) < .1);
+        CHECK(letters::splitPicture(g, clip.id, kFlicks, .5, .5) && Mesh(lookOf(*g.get<Clip>(clip.id)).mesh).us.size() == 3);
+        CHECK(letters::choosePictureBend(g, {clip.id}, {kFlicks}, 2, &replaced) && replaced && lookOf(*g.get<Clip>(clip.id)).mesh.isNull());
+        CHECK(letters::straightenPicture(g, clip.id, true) && letters::straightenPicture(g, clip.id, false) && !letters::pictureBent(g, clip.id) && !letters::pictureLeans(g, clip.id) && !letters::straightenPicture(g, clip.id, true));
+    }
 
     // Полупрозрачная: обводка только снаружи, сквозь картинку не видна
     const Image glass = made(c, 200, 200, [](int x, int y) { return std::array<float, 4>{1, 1, 1, x > 40 && x < 160 && y > 40 && y < 160 ? .6f : 0.f}; });

@@ -810,6 +810,31 @@ static void cuePanel(const QDir &d) {
         g->close();
         settle();
     }
+    // Вместе с картинкой: обводка, изгиб и градиент обводки — у обеих, шрифт и видимость — только у надписи; общий вид картинку не задевает
+    {
+        const Project kept = p;
+        Track lane; lane.id = {2, 9}; lane.type = int(TrackType::Image); p.put(lane);
+        Clip pic; pic.id = {5, 9}; pic.track = lane.id; pic.length = 3 * kFlicks; p.put(pic);
+        const auto both = [&] { a.show(p, {c.id, pic.id}, c.id); settle(); };
+        const auto of = [&] { return lookOf(*p.get<Clip>(pic.id)); };
+        a.onEdit = [&](Project q, const QString &, const QString &) { p = std::move(q); both(); };
+        both();
+        a.setLevel(Level::Cue); settle();
+        only("outline");
+        type("Толщина", 13);
+        CHECK(of().outline.width == 13 && look().outline.width == 13);
+        only("place");
+        type("Видимость", 40);
+        a.control<ComboBox>("Изгиб")->setCurrent(3); settle();
+        CHECK(look().opacity == 40 && look().bend == 3 && of().opacity == 100 && of().bend == 3);
+        a.setLevel(Level::All); settle();
+        only("outline");
+        type("Толщина", 21);
+        CHECK(of().outline.width == 13 && generalStyle(p).outline.width == 21);
+        a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+        p = kept;
+        again(); settle();
+    }
     // Запертая: разделы открываются, вид не меняется
     { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
     again(); settle();
@@ -875,7 +900,19 @@ static void picturePanel(const QDir &d) {
     CHECK(std::abs(placed().size - .5) < 1e-9 && placed().turn == 15 && placed().x == -260 && placed().y == -90 && std::abs(placed().opacity - .8) < 1e-9);
     gem("Вбок")->click(); settle();
     CHECK(gem("Вбок")->mark() == KeyMark::Here && gem("Вниз")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
-    CHECK(!a.control<Button>("Углы")->isEnabled() && !a.control<ComboBox>("Изгиб")->isEnabled());
+    int asked = -1;
+    bool crooked = false;
+    a.onShape = [&](bool mesh) { asked = mesh; };
+    a.bent = [&] { return crooked; };
+    a.control<Button>("Углы")->click();
+    CHECK(asked == 0 && !a.control<Button>("Вернуть ровную")->isEnabled());
+    a.control<Button>("Сетка")->click();
+    CHECK(asked == 1);
+    crooked = true;
+    a.control<ComboBox>("Изгиб")->setCurrent(1); settle();
+    CHECK(look().bend == 1 && look().bendPower == 50 && a.control<NumberField>("Сила") && a.control<Button>("Вернуть ровную")->isEnabled());
+    type("Сила", 30);
+    CHECK(look().bendPower == 30);
     shot("ProPic-место", 431);
     // Всё включается и показывает свои строки
     only("outline");

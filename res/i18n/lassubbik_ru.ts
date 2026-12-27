@@ -1300,6 +1300,7 @@
 <message id="form.corners.pull"><source></source><translation>Тянуть углы</translation></message>
 <message id="form.mesh.pull"><source></source><translation>Тянуть сетку</translation></message>
 <message id="form.corners.hint"><source></source><translation>Тяните углы, чтобы текст лёг на стену или экран. Enter или Esc — готово</translation></message>
+<message id="form.corners.hint.picture"><source></source><translation>Тяните углы, чтобы картинка легла на стену или экран. Enter или Esc — готово</translation></message>
 <message id="form.mesh.hint"><source></source><translation>Тяните точки или сам лист. Alt+щелчок — новая линия, правый щелчок по точке — убрать. Enter или Esc — готово</translation></message>
 <message id="form.line.no"><source></source><translation>Здесь линию сетки не добавить: слишком близко к другой линии или их уже много (не больше 8 кусков по каждой стороне)</translation></message>
 <message id="form.point.no"><source></source><translation>Эту точку не убрать: убираются только точки на добавленных линиях (Alt+щелчок по сетке добавляет линии)</translation></message>

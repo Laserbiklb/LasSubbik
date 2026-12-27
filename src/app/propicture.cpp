@@ -34,7 +34,7 @@ QString ProPicture::shape() const {
     const core::CueStyle s = style();
     QString r;
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) r += QString::fromStdString(id.text() + c->media.text()) + (lockedAt(m_project, *c) ? u'-' : u'+');
-    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume}) r += x ? u'1' : u'0';
+    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, s.bend != 0, closed()}) r += x ? u'1' : u'0';
     const auto z = m_project.settings();
     return r + QStringLiteral(" %1 %2").arg(z->width).arg(z->height);
 }
@@ -119,18 +119,5 @@ void ProPicture::where_(QBoxLayout *v) {
     number("pro.x", {-6000, 6000, 1, 1, {}, share(-wide, wide), whole(-wide, wide)}, "step.picture.place", "place", 0, same(1));
     number("pro.y", {-6000, 6000, 1, 1, {}, share(-tall, tall), whole(-tall, tall)}, "step.picture.place", "place", 1, same(1));
     number("pro.opacity", {0, 100, 1, 1, tx("unit.percent"), {}, whole(0, 100)}, "step.picture.opacity", "opacity", 0, same(100));
-    // Изгиб, углы и сетка у картинки — следующим шагом
-    auto *h = line(b, tx("look.bend"));
-    auto *bend = new ComboBox(tx("look.bend"), {tx("look.bend.none")}, 0);
-    bend->setNotReady();
-    h->addWidget(bend, 1);
-    space(h);
-    h = line(b, tx("look.form"));
-    for (const char *name : {"look.corners", "look.mesh"}) {
-        auto *k = new Button(Button::Normal, tx(name));
-        k->setFill(QColor(0x2d, 0x2d, 0x2d));
-        k->setNotReady();
-        h->addWidget(k);
-    }
-    h->addStretch();
+    shaped(b);
 }

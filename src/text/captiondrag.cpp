@@ -79,6 +79,43 @@ CaptionDrag::CaptionDrag(const Project &from, const Picked &picked, const Id &cu
     if (!m_all.empty() && !(m_all[0].shown.cue->id == cue)) m_all.clear();         // взятую не потянуть
 }
 
+CueStyle reshaped(const Form &f, const Frame &flat, CueStyle s, const CaptionHit &hit, const FormPull &w, double unit) {
+    switch (hit.what) {
+    case CaptionHit::Lean: {
+        const Spot a = f.plain(w.from.x, w.from.y), b = f.plain(w.to.x, w.to.y);
+        const double by[]{(b.x - a.x) / unit, (b.y - a.y) / unit};
+        const auto was = cornersOf(s.corners);
+        const std::size_t i = std::size_t(hit.corner);
+        const auto put = [&](double k) {
+            auto c = was;
+            if (!w.even) { c[i].x += by[0] * k; c[i].y += by[1] * k; }
+            else if (std::abs(by[0]) >= std::abs(by[1])) { c[i].x += by[0] * k; c[i ^ 1].x -= by[0] * k; }       // сосед по верхней или нижней стороне — навстречу
+            else { c[i].y += by[1] * k; c[3 - i].y -= by[1] * k; }
+            return cornersJson(c);
+        };
+        const auto good = [&](const Json &c) { Plane q; return c.isNull() || perspective(flat, c, unit, q); };
+        Json to_ = put(1);
+        if (!good(to_)) {                          // лист не выворачивается: угол доходит до края и стоит
+            double lo = 0, hi = 1;
+            for (int n = 0; n < 24; ++n) { const double k = (lo + hi) / 2; (good(put(k)) ? lo : hi) = k; }
+            to_ = lo > 0 ? put(lo * .98) : s.corners;
+        }
+        s.corners = to_;
+        break;
+    }
+    case CaptionHit::Pin: case CaptionHit::Leaf: {
+        const Spot a = f.under(w.from.x, w.from.y), b = f.under(w.to.x, w.to.y), by{b.x - a.x, b.y - a.y};
+        Mesh m = f.mesh();
+        if (hit.what == CaptionHit::Leaf) m.pull(hit.u, hit.v, by);
+        else if (hit.corner < int(m.off.size())) for (const int i : m.moved(hit.corner)) { m.off[std::size_t(i)].x += by.x; m.off[std::size_t(i)].y += by.y; }
+        s.mesh = m.json();
+        break;
+    }
+    default: break;
+    }
+    return s;
+}
+
 CueStyle CaptionDrag::turned(const One &o, const Spot &from_, const Where &w, bool grabbed) {
     CueStyle s = o.shown.style;
     const double unit = o.laid.scale;
@@ -154,39 +191,9 @@ CueStyle CaptionDrag::turned(const One &o, const Spot &from_, const Where &w, bo
         s.turn = grabbed ? v : std::fmod(std::fmod(s.turn + v - f.turn + 180, 360) + 360, 360) - 180;
         break;
     }
-    case CaptionHit::Lean: {
-        const Form f(o.laid, s);
-        const Spot a = f.plain(from_.x, from_.y), b = f.plain(w.x, w.y);
-        const double by[]{(b.x - a.x) / unit, (b.y - a.y) / unit};
-        const auto was = cornersOf(s.corners);
-        const std::size_t i = std::size_t(m_hit.corner);
-        const auto put = [&](double k) {
-            auto c = was;
-            if (!w.even) { c[i].x += by[0] * k; c[i].y += by[1] * k; }
-            else if (std::abs(by[0]) >= std::abs(by[1])) { c[i].x += by[0] * k; c[i ^ 1].x -= by[0] * k; }       // сосед по верхней или нижней стороне — навстречу
-            else { c[i].y += by[1] * k; c[3 - i].y -= by[1] * k; }
-            return cornersJson(c);
-        };
-        const Frame flat{o.laid.frame.left, o.laid.frame.top, o.laid.frame.right, o.laid.frame.bottom};
-        const auto good = [&](const Json &c) { Plane q; return c.isNull() || perspective(flat, c, unit, q); };
-        Json to_ = put(1);
-        if (!good(to_)) {                          // лист не выворачивается: угол доходит до края и стоит
-            double lo = 0, hi = 1;
-            for (int n = 0; n < 24; ++n) { const double k = (lo + hi) / 2; (good(put(k)) ? lo : hi) = k; }
-            to_ = lo > 0 ? put(lo * .98) : s.corners;
-        }
-        s.corners = to_;
+    case CaptionHit::Lean: case CaptionHit::Pin: case CaptionHit::Leaf:
+        s = reshaped(Form(o.laid, s), {o.laid.frame.left, o.laid.frame.top, o.laid.frame.right, o.laid.frame.bottom}, s, m_hit, {from_, {w.x, w.y}, w.even}, unit);
         break;
-    }
-    case CaptionHit::Pin: case CaptionHit::Leaf: {
-        const Form f(o.laid, s);
-        const Spot a = f.under(from_.x, from_.y), b = f.under(w.x, w.y), by{b.x - a.x, b.y - a.y};
-        Mesh m = f.mesh();
-        if (m_hit.what == CaptionHit::Leaf) m.pull(m_hit.u, m_hit.v, by);
-        else if (m_hit.corner < int(m.off.size())) for (const int i : m.moved(m_hit.corner)) { m.off[std::size_t(i)].x += by.x; m.off[std::size_t(i)].y += by.y; }
-        s.mesh = m.json();
-        break;
-    }
     default: break;
     }
     return s;

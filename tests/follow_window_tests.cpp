@@ -400,7 +400,11 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     wait = 40;
     calls = 0;
     push("Вперёд от линии");
-    CHECK(until([&] { return calls > 12; }));
+    QElapsedTimer spent;
+    spent.start();
+    const bool ran = until([&] { return calls > 12; });
+    if (!ran) std::printf("  слежение встало: вызовов %d за %lld мс, строка «%s»\n", int(calls), spent.elapsed(), qPrintable(w.hintBar()->shown()));      // раз было в облаке 27.12.2026
+    CHECK(ran);
     push("Остановить");
     CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, ключей: "); }) && wrong(id, .2) < 1.5);
     w.commands().trigger("undo");

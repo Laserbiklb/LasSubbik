@@ -1,6 +1,7 @@
 #pragma once
 // Вкладка «Профи», выбрана картинка: место, обводка и тень, фон и сияние, анимация, эффекты, привязка. Листы TabProPic и AllPic.
 // Строки и правила — те же, что у реплики; вид и ключи — у самой картинки
+#include "pictureform.h"
 #include "picturelook.h"
 #include "procue.h"
 
@@ -23,6 +24,7 @@ protected:
     bool under(const core::Id &id, std::int64_t at) const override;
     void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const override { core::toggleKey(p, id, rowOf(row), at); }
     void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const override { core::repaintLook(p, m_clips, place(), what, g); }
+    void bend(core::Project &p, int shape, bool *replaced) const override { letters::choosePictureBend(p, m_clips, place(), shape, replaced); }
     QString away() const override { return tx("pro.key.away.picture"); }
 
 private:

@@ -139,9 +139,9 @@ void MainWindow::makeCues() {
         const bool on = m_forming == f && m_formed == id;      // второе нажатие заканчивает
         setForming(on ? core::Id() : id, on ? Forming::None : f);
     };
-    c->bent = [this, one] { const core::Id id = one(); return m_workspace->project().get<core::Cue>(id) && (letters::leansEver(m_workspace->project(), id) || letters::bentEver(m_workspace->project(), id)); };
+    c->bent = [this, one] { const core::Id id = one(); return id && (leans(m_workspace->project(), id) || bent(m_workspace->project(), id)); };
     c->onFlat = [this, one] {
-        changeForm([id = one()](core::Project &p) { const bool lean = letters::straighten(p, id, false); return letters::straighten(p, id, true) || lean; }, "step.form.flat");
+        changeForm([id = one()](core::Project &p) { const bool lean = straighten(p, id, false); return straighten(p, id, true) || lean; }, "step.form.flat");
     };
     m_pro->cues = c;
     auto *i = new ProPicture(m_right->page(Tab::Pro), m_settings, this);
@@ -154,6 +154,9 @@ void MainWindow::makeCues() {
     i->onDemoEnd = c->onDemoEnd;
     i->onHint = c->onHint;
     i->onBind = c->onBind;
+    i->onShape = c->onShape;
+    i->bent = c->bent;
+    i->onFlat = c->onFlat;
     i->onReplace = [this](const core::Id &id) { replaceClip(id); };
     i->shapeOf = [this](const core::Id &media) { return shapeOf(media); };
     m_pro->pictures = i;
@@ -241,9 +244,17 @@ std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
     const auto t = c ? p.get<core::Track>(c->track) : nullptr;
     const std::int64_t at = m_player->place();
     if (!t || !t->visible || t->locked || at < c->start || at >= c->start + c->length) return {};
-    const double shape = shapeOf(c->media);
-    const core::Ride ride = core::rideNow(p, c->bind, at);
-    return shape > 0 && !ride.flat() ? std::optional(core::carried(core::frameBox(*p.settings(), core::placementAt(*c, at), shape), ride)) : std::nullopt;
+    return clipBox(p, *c, at);
+}
+
+// У картинки с углами или сеткой рамка — вокруг того, что видно
+std::optional<core::FrameBox> MainWindow::clipBox(const core::Project &p, const core::Clip &c, std::int64_t at) {
+    const double shape = shapeOf(c.media);
+    const core::Ride ride = core::rideNow(p, c.bind, at);
+    if (shape <= 0 || ride.flat()) return {};
+    const auto t = p.get<core::Track>(c.track);
+    const bool formed = t && t->type == int(core::TrackType::Image) && core::decorated(c);
+    return core::carried(formed ? letters::pictureForm(p, c, shape, at).box() : core::frameBox(*p.settings(), core::placementAt(c, at), shape), ride);
 }
 
 void MainWindow::showGrips(const core::Project &p) {
@@ -252,6 +263,11 @@ void MainWindow::showGrips(const core::Project &p) {
     if (const auto b = m_pro ? gripBox(p) : std::nullopt) {
         g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
         if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
+    }
+    if (m_forming != Forming::None && p.get<core::Clip>(m_formed)) {
+        g = engine::PreviewScene::Grips{{}, *p.settings(), {}, {}};
+        g->handles = false;
+        formGrips(p, *g);
     }
     if (!g && captionTab() && m_look) {
         engine::PreviewScene::Grips c{{}, *p.settings(), {}, {}};
@@ -292,10 +308,8 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
     const auto all = core::layersAt(p, at);
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->clip->track);
-        const double shape = shapeOf(i->clip->media);
-        if (!t || shape <= 0 || (t->locked && m_tab != Tab::Decor)) continue;
-        const core::Ride ride = core::rideNow(p, i->clip->bind, at);
-        if (ride.flat() || !gripAt(core::carried(core::frameBox(*p.settings(), core::placementAt(*i->clip, at), shape), ride), px).what) continue;
+        const auto box = clipBox(p, *i->clip, at);
+        if (!t || !box || (t->locked && m_tab != Tab::Decor) || !gripAt(*box, px).what) continue;
         // В «Оформлении» берут только картинки: видео над ней её закрывает
         if (m_tab == Tab::Decor && t->type != int(core::TrackType::Image)) return {};
         if (!t->locked) return i->clip->id;
@@ -309,6 +323,7 @@ bool MainWindow::pressFrame(const QPointF &px) {
     core::GripHit hit;
     if (const auto b = gripBox(m_workspace->project())) hit = gripAt(*b, px);
     const bool mine = hit.what;
+    if (m_forming != Forming::None && mine) hit = {core::GripHit::Body, -1};       // пока тянут форму, рамка только переносит
     if (!mine) {
         const core::Id id = clipUnder(px);
         m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});

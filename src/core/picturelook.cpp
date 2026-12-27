@@ -35,8 +35,16 @@ const std::vector<std::string> &rows() {
     }();
     return all;
 }
+}  // namespace
+
+bool isLook(const std::string &row) { return std::find(rows().begin(), rows().end(), row) != rows().end(); }
+std::vector<std::string> lookRows(const Clip &c) {
+    std::vector<std::string> r;
+    if (!c.keys.empty()) for (const std::string &n : rows()) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back(n);
+    return r;
+}
 // Правила ключей у картинки те же, что у реплики: она на время становится репликой с этим видом и этими ключами
-bool asCues(Project &p, const std::vector<Id> &clips, const std::function<bool(Project &, const Picked &)> &f) {
+bool editAsCues(Project &p, const std::vector<Id> &clips, const std::function<bool(Project &, const Picked &)> &f) {
     Project q = p;
     Track t;
     t.id = Id::make();
@@ -75,13 +83,21 @@ bool asCues(Project &p, const std::vector<Id> &clips, const std::function<bool(P
     }
     return any;
 }
-}  // namespace
-
-bool isLook(const std::string &row) { return std::find(rows().begin(), rows().end(), row) != rows().end(); }
-std::vector<std::string> lookRows(const Clip &c) {
-    std::vector<std::string> r;
-    if (!c.keys.empty()) for (const std::string &n : rows()) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back(n);
-    return r;
+Restyle sharedOnly(const Restyle &f) {
+    return [f](CueStyle &s) {
+        CueStyle n = s;
+        f(n);
+        s.outline = n.outline; s.second = n.second;
+        s.shadow = n.shadow; s.shadowShift = n.shadowShift; s.shadowBlur = n.shadowBlur; s.shadowColor = n.shadowColor;
+        s.box = n.box; s.boxOpacity = n.boxOpacity; s.boxPad = n.boxPad; s.boxRadius = n.boxRadius; s.boxColor = n.boxColor;
+        s.glow = n.glow; s.glowPower = n.glowPower; s.glowWidth = n.glowWidth; s.glowColor = n.glowColor;
+        s.bend = n.bend; s.bendPower = n.bendPower; s.bendUpright = n.bendUpright;
+        s.blend = n.blend; s.wear = n.wear; s.wearSeed = n.wearSeed; s.light = n.light;
+        s.innerGlow = n.innerGlow; s.innerGlowPower = n.innerGlowPower; s.innerGlowWidth = n.innerGlowWidth; s.innerGlowColor = n.innerGlowColor;
+        s.innerShadow = n.innerShadow; s.innerShadowShift = n.innerShadowShift; s.innerShadowBlur = n.innerShadowBlur; s.innerShadowColor = n.innerShadowColor;
+        s.bevel = n.bevel; s.bevelSize = n.bevelSize; s.bevelDepth = n.bevelDepth; s.bevelSoft = n.bevelSoft; s.bevelLight = n.bevelLight; s.bevelDark = n.bevelDark;
+        s.volume = n.volume; s.volumeDepth = n.volumeDepth; s.volumeColor = n.volumeColor;
+    };
 }
 CueStyle lookAt(const Clip &c, std::int64_t time) {
     CueStyle s = lookOf(c);
@@ -89,8 +105,8 @@ CueStyle lookAt(const Clip &c, std::int64_t time) {
     return s;
 }
 bool decorated(const Clip &c) { return !c.look.isNull() || !lookRows(c).empty(); }
-bool restyleLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, const Restyle &f) { return asCues(p, clips, [&](Project &q, const Picked &all) { return restyleAt(q, Level::Cue, all, at, f); }); }
-bool repaintLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, Paint what, const Gradient &to) { return asCues(p, clips, [&](Project &q, const Picked &all) { return repaint(q, Level::Cue, all, at, what, to); }); }
+bool restyleLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, const Restyle &f) { return editAsCues(p, clips, [&](Project &q, const Picked &all) { return restyleAt(q, Level::Cue, all, at, f); }); }
+bool repaintLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, Paint what, const Gradient &to) { return editAsCues(p, clips, [&](Project &q, const Picked &all) { return repaint(q, Level::Cue, all, at, what, to); }); }
 
 const std::vector<int> &pictureAnims(AnimPart part) {
     const auto pick = [](AnimPart a) {

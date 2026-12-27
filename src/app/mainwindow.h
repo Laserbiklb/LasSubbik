@@ -23,6 +23,7 @@
 #include "protab.h"
 #include "procue.h"
 #include "propicture.h"
+#include "pictureform.h"
 #include "reportwindow.h"
 #include "settings.h"
 #include "settingsfile.h"
@@ -511,7 +512,7 @@ private:
     struct FramePress { QPointF px; core::GripHit hit; bool click = false; std::unique_ptr<core::PlaceDrag> drag; };   // click — нажали внутри уже выбранного
     std::optional<FramePress> m_press;
     // Надпись на видео, captionwork.cpp
-    struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; };
+    struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; std::unique_ptr<letters::PictureDrag> shape{}; };      // shape — лист картинки
     std::optional<CaptionPress> m_caption;
     // «Тянуть углы» и «Тянуть сетку»
     Forming m_forming = Forming::None;
@@ -521,6 +522,12 @@ private:
     void placeFormBar();
     std::optional<letters::Form> formOf(const core::Project &p, const core::Id &id);
     core::FrameBox leanBox(const core::Project &p, const letters::Form &form) const;
+    // Форма: у надписи и у картинки свои правила, а тянут одинаково
+    bool leans(const core::Project &p, const core::Id &id) const;
+    bool bent(const core::Project &p, const core::Id &id) const;
+    static bool straighten(core::Project &p, const core::Id &id, bool mesh);
+    void formGrips(const core::Project &p, engine::PreviewScene::Grips &g);    // углы или сетка того, чью форму тянут
+    std::optional<core::FrameBox> clipBox(const core::Project &p, const core::Clip &c, std::int64_t at);       // рамка клипа на кадре; пусто — не видно
     core::Ride rideOfCue(const core::Project &p, const core::Id &id) const;
     QPointF toView(const letters::Point &q) const;                             // точка кадра — на экране
     bool changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused = nullptr);

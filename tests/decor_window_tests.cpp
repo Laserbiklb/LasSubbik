@@ -275,6 +275,40 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         fire("undo");
         pl.go(here, false);
         all->openSection("outline", false);
+        // Углы: ручки по углам, угол идёт за мышью, картинка ложится туда же; сетка: точка, линия с Alt, «Вернуть ровную»
+        all->openSection("place", true);
+        const auto level = *now().get<Clip>(pic);
+        all->control<Button>("Углы")->click();
+        CHECK(w.forming() == Forming::Corners && until([&] { return grips() && grips()->corners; }));
+        if (grips()) {
+            const auto g = grips()->box;
+            const QPoint from = at(g.x[1], g.y[1]), to = from + QPoint(-60, 40);
+            drag(from, to);
+            CHECK(title() == "Перспектива" && letters::pictureLeans(now(), pic));
+            const auto n = grips()->box;
+            CHECK((at(n.x[1], n.y[1]) - to).manhattanLength() <= 4 && (at(n.x[0], n.y[0]) - at(g.x[0], g.y[0])).manhattanLength() <= 2);
+            const Placement still = place();
+            drag(at(n.cx, n.cy), at(n.cx, n.cy) + QPoint(20, 0));      // внутри — перенос, форма та же
+            CHECK(title() == "Место картинки" && !(place() == still) && w.forming() == Forming::Corners);
+            fire("undo");
+            QTest::qWait(150);
+            saveWhole(w, "Профи-картинка-углы");
+        }
+        all->control<Button>("Сетка")->click();
+        CHECK(w.forming() == Forming::Mesh && until([&] { return grips() && grips()->pins.size() == 16; }));
+        if (grips() && grips()->pins.size() == 16) {
+            const Spot pin = grips()->pins[5];
+            drag(at(pin.x, pin.y), at(pin.x, pin.y) + QPoint(15, 25));
+            CHECK(letters::pictureBent(now(), pic) && (at(grips()->pins[5].x, grips()->pins[5].y) - at(pin.x, pin.y) - QPoint(15, 25)).manhattanLength() <= 4);
+            QTest::qWait(150);
+            saveWhole(w, "Профи-картинка-сетка");
+        }
+        w.setForming({}, Forming::None);
+        CHECK(all->control<Button>("Вернуть ровную")->isEnabled());
+        all->control<Button>("Вернуть ровную")->click();
+        CHECK(!letters::pictureBent(now(), pic) && !letters::pictureLeans(now(), pic));
+        while (!(now().get<Clip>(pic)->look.dump() == level.look.dump()) || title() != "Место картинки") { fire("undo"); if (!w.workspace().session().doc.canUndo()) break; }
+        all->openSection("place", false);
         w.setTab(Tab::Decor);
         CHECK(until([&] { return tab.what() == DecorTab::What::Clips; }));
     }

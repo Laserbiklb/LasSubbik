@@ -51,7 +51,8 @@ protected:
     void pickFont(ComboBox *box);
     bool closed() const { return m_all && m_picked.empty() && m_level != core::Level::All; }      // выбранное заперто
     virtual core::CueStyle styleIn(const core::Project &p) const;
-    virtual void restyle(core::Project &p, const core::Restyle &f) const { core::restyleAt(p, m_level, m_picked, place(), f); }
+    virtual void restyle(core::Project &p, const core::Restyle &f) const;
+    std::vector<core::Id> along() const { return m_level == core::Level::Cue ? m_along : std::vector<core::Id>(); }      // картинки, выбранные вместе с надписями: вид персонажа и общий их не касаются
     virtual std::vector<core::Id> pictures() const { return {}; }              // правится вид картинок, а не реплик
     core::KeyPlace place() const { return where ? where() : core::KeyPlace{}; }
     void openAnims(ComboBox *box, core::AnimPart part = core::AnimPart::In);
@@ -64,6 +65,7 @@ protected:
     QWidget *m_page;
     core::Picked m_picked;                                     // незапертые
     core::Id m_current;
+    std::vector<core::Id> m_along;
     core::Level m_level = core::Level::All;
     QString m_shape;
     int m_all = 0;                                             // выбрано всего

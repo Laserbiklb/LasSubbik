@@ -558,15 +558,23 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
 
     // Лист: сетка, потом перспектива. Ровная надпись рисуется во столько раз крупнее, во сколько её растянули
     const core::Mesh mesh = s.bend ? core::Mesh() : core::Mesh(s.mesh);
-    const core::Frame flatFrame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom};
+    // У картинки гнётся её видимая часть, а крутится она вокруг своей середины
+    letters::Laid shown_;
+    if (m_figure) {
+        const double fw = l.frame.right - l.frame.left, fh = l.frame.bottom - l.frame.top;
+        shown_.frame = {l.frame.left + m_figure->seen.left * fw, l.frame.top + m_figure->seen.top * fh, l.frame.left + m_figure->seen.right * fw, l.frame.top + m_figure->seen.bottom * fh};
+        shown_.scale = l.scale;
+    }
+    const letters::Laid &leaf_ = m_figure ? shown_ : l;
+    const core::Frame flatFrame{leaf_.frame.left, leaf_.frame.top, leaf_.frame.right, leaf_.frame.bottom};
     core::Plane lean;
     const bool bent = mesh.bent() && flatFrame.wide() >= 1 && flatFrame.high() >= 1, leaning = core::perspective(flatFrame, s.corners, u, lean), onSheet = bent || leaning || tilted;
     const core::Plane after = tilted ? ride->plane.zoomed(k, frame.left, frame.top) : core::Plane();          // точка холста → куда её увела маска
     const Turn there = t;
     // Изгиб гнёт сами контуры: края резкие, обводка всюду одной толщины. С сеткой вместе не бывает
-    const core::Mesh arch = letters::bendOf(l, s);
+    const core::Mesh arch = letters::bendOf(leaf_, s);
     const bool arched = arch.bent();
-    const letters::Bounds spread = arched ? letters::bentFrame(l, s) : l.frame;            // где согнутая рамка
+    const letters::Bounds spread = arched ? letters::bentFrame(leaf_, s) : l.frame;            // где согнутая рамка
     Bow bow;
     double swell = 1;                              // во сколько раз изгиб самое большее растягивает
     if (arched) {
@@ -691,8 +699,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
 
     // Плашка и маркеры на изгибе — тоже контуры
     const double pad = s.boxPad * u;
-    const letters::Bounds cut = m_figure ? m_figure->seen : letters::Bounds{0, 0, 1, 1};            // плашка — по видимой части картинки
-    const letters::Bounds back = grown({l.frame.left + cut.left * flatFrame.wide(), l.frame.top + cut.top * flatFrame.high(), l.frame.left + cut.right * flatFrame.wide(), l.frame.top + cut.bottom * flatFrame.high()}, pad, pad * .45);
+    const letters::Bounds back = grown(leaf_.frame, pad, pad * .45);        // у картинки — по видимой части
     struct Card { UINT first, count; Rgba color; double alpha; };
     std::vector<Card> cards;
     letters::Bounds under_;                        // сколько они займут
@@ -1118,12 +1125,9 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     if (!canvas || !picture || part <= 0 || place.size <= 0) return true;
     const bool half = m.open < 1, formed = f.shape && !f.shape->empty(), under = formed && core::dressed(s), over = formed && core::painted(s);
     Place at = place;
-    if (!under && !over && !half && m.blur <= 0 && s.wear <= 0 && s.blend <= 0) { at.opacity = part; composer.add(canvas, picture, at); return true; }
+    if (!under && !over && !half && m.blur <= 0 && s.wear <= 0 && s.blend <= 0 && !s.bend && s.corners.isNull() && s.mesh.isNull()) { at.opacity = part; composer.add(canvas, picture, at); return true; }
     at.opacity = 1;
-    Composer::Image all = composer.canvas(canvas.width, canvas.height, true), bare = canvas;
-    if (!all) return false;
-    all.padX = canvas.padX;
-    all.padY = canvas.padY;
+    Composer::Image bare = canvas;
     bare.padX = bare.padY = 0;
     const int W = canvas.width - 2 * canvas.padX, H = canvas.height - 2 * canvas.padY;
     // Место картинки — как у Composer::add
@@ -1138,6 +1142,123 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     l.frame = {cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
     l.scale = u;
     ID3D11RenderTargetView *off = nullptr;
+    letters::Laid visible;                                 // её видимая часть: по ней и форма
+    visible.frame = {l.frame.left + f.seen.left * w, l.frame.top + f.seen.top * h, l.frame.left + f.seen.right * w, l.frame.top + f.seen.bottom * h};
+    visible.scale = u;
+    const letters::Bounds &z = visible.frame;
+    const core::Frame flat{z.left, z.top, z.right, z.bottom};
+    const double around = at.turn * kPi / 180, co = std::cos(around), si = std::sin(around);
+    const Turn t{co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy};         // лежит и крутится вместе с картинкой
+    // Окно вокруг картинки, как если бы кадр был крупнее в z раз: room — поле, точек кадра
+    const auto window = [&](double zoom, double room, double &kx, double &ky) {
+        const int bigW = std::max(1, int(std::lround(W * zoom))), bigH = std::max(1, int(std::lround(H * zoom)));
+        int ww = std::min(16384, int(std::ceil((w + 2 * room) * zoom)) + 4), hh = std::min(16384, int(std::ceil((h + 2 * room) * zoom)) + 4);
+        ww += (ww - bigW) & 1;
+        hh += (hh - bigH) & 1;
+        Composer::Image i = composer.canvas(ww, hh, true);
+        i.padX = (ww - bigW) / 2;
+        i.padY = (hh - bigH) / 2;
+        kx = double(bigW) / W;
+        ky = double(bigH) / H;
+        return i;
+    };
+    // Нарисованное в таком окне — на холст: map — ровная точка кадра → куда она ушла, с глубиной
+    const auto warp = [&](const Composer::Image &to, const Composer::Image &from, double kx, double ky, int cells, const std::vector<double> &us, const std::vector<double> &vs, const std::function<std::array<double, 3>(double, double)> &map) {
+        m_context->OMSetRenderTargets(1, &off, nullptr);
+        if (!plate(m_flat, from.width, from.height, DXGI_FORMAT_R16G16B16A16_FLOAT, true)) return false;
+        m_context->CopySubresourceRegion(m_flat.texture.Get(), 0, 0, 0, 0, from.texture.Get(), 0, nullptr);
+        m_context->GenerateMips(m_flat.view.Get());
+        const auto marks = [&](int size, double k, double middle, const std::vector<double> &knots, double start, double wide) {
+            std::vector<double> r{middle - size / 2. / k, middle + size / 2. / k}, all;
+            for (const double q : knots) if (const double x = start + q * wide; x > r[0] && x < r[1]) r.push_back(x);
+            std::sort(r.begin(), r.end());
+            all = {r.front()};
+            for (std::size_t i = 1; i < r.size(); ++i) {
+                const int n = cells > 1 ? std::clamp(int(std::ceil((r[i] - r[i - 1]) / 8)), 1, cells) : 1;
+                for (int j = 1; j <= n; ++j) all.push_back(r[i - 1] + (r[i] - r[i - 1]) * j / n);
+            }
+            return all;
+        };
+        const std::vector<double> xs = marks(from.width, kx, cx, us, flat.left, flat.wide()), ys = marks(from.height, ky, cy, vs, flat.top, flat.high());
+        std::vector<Node> nodes;
+        nodes.reserve(xs.size() * ys.size());
+        for (const double y : ys) for (const double x : xs) {
+            const auto [X, Y, depth] = map(x, y);
+            nodes.push_back({{float(((x - cx) * kx + from.width / 2.) / from.width), float(((y - cy) * ky + from.height / 2.) / from.height)}, {0, 0}, {float(X * 2 / to.width - depth), float(depth - Y * 2 / to.height), 0, float(depth)}});
+        }
+        Plate p;
+        p.target = to.target;
+        p.w = to.width;
+        p.h = to.height;
+        const bool good = leaf(p, m_flat, nodes, int(xs.size()) - 1, int(ys.size()) - 1, Look{}, (cells > 1 ? m_crisp : m_fine).Get());
+        m_context->OMSetRenderTargets(1, &off, nullptr);
+        return good;
+    };
+    const auto finish = [&](const Composer::Image &done) {
+        if (s.blend > 0) return lay(canvas, done, part, s.blend);
+        Place whole;
+        whole.opacity = part;
+        composer.add(bare, done, whole);
+        return SUCCEEDED(m_error);
+    };
+
+    // Углы и сетка: всё вместе рисуется ровным, потом ложится на лист. Углы записаны для картинки «Целиком» и растут с ней
+    const core::Mesh mesh = s.bend ? core::Mesh() : core::Mesh(s.mesh);
+    core::Plane lean;
+    const bool folded = mesh.bent() && flat.wide() >= 1 && flat.high() >= 1, leaning = core::perspective(flat, s.corners, u * at.size, lean);
+    if (folded || leaning) {
+        const auto map = [&](double x, double y) -> std::array<double, 3> {
+            if (folded) { const core::Spot q = mesh.at((x - flat.left) / flat.wide(), (y - flat.top) / flat.high()); x = flat.left + q.x * flat.wide(); y = flat.top + q.y * flat.high(); }
+            const auto &a = lean.m;
+            const double X = leaning ? a[0] * x + a[1] * y + a[2] : x, Y = leaning ? a[3] * x + a[4] * y + a[5] : y, d = leaning ? lean.depth(x, y) : 1;
+            return {t.a * X + t.c * Y + t.x * d, t.b * X + t.d * Y + t.y * d, d};
+        };
+        // Где лист растянут, ровная картинка нужна крупнее
+        constexpr int n = 12;
+        double most = 1;
+        const auto spot = [&](int i, int j) { const auto q = map(flat.left + flat.wide() * i / n, flat.top + flat.high() * j / n); const double d = std::max(1e-3, q[2]); return letters::Point{q[0] / d, q[1] / d}; };
+        for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
+            const letters::Point p = spot(i, j);
+            if (i < n) { const letters::Point q = spot(i + 1, j); most = std::max(most, std::hypot(q.x - p.x, q.y - p.y) / (flat.wide() / n)); }
+            if (j < n) { const letters::Point q = spot(i, j + 1); most = std::max(most, std::hypot(q.x - p.x, q.y - p.y) / (flat.high() / n)); }
+        }
+        const double room = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift + s.shadowBlur * 2.5 : 0) + (s.glow || m.glow >= 0 ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0) + m.blur * 3) * u + 2
+            + (s.bend ? std::max(w, h) : 0), wide = w + 2 * room, high = h + 2 * room;
+        const double zoom = std::clamp(most, .05, std::min(std::sqrt((m_hurry && moves ? 3e6 : 24e6) / (wide * high)), 15000 / std::max(wide, high)));
+        double kx, ky;
+        const Composer::Image level = window(zoom, room, kx, ky), all = composer.canvas(canvas.width, canvas.height, true);
+        if (!level || !all) return false;
+        core::CueStyle own = s;
+        own.corners = own.mesh = core::Json();
+        own.blend = 0;
+        Place straight = at;
+        straight.x = straight.y = straight.turn = 0;
+        core::Motion still = m;
+        still.alpha = 1;
+        if (!dress(composer, level, picture, straight, f, own, still, stamp.empty() ? stamp : stamp + " лист", moves)) return false;
+        return warp(all, level, kx, ky, folded ? 128 : 1, folded ? mesh.us : std::vector<double>{}, folded ? mesh.vs : std::vector<double>{}, map) && finish(all);
+    }
+    // Изгиб гнёт и контур, и саму картинку одним и тем же
+    const core::Mesh arch = letters::bendOf(visible, s);
+    const bool arched = arch.bent();
+    const auto lie = [&](const Composer::Image &to) {
+        if (!arched) { composer.add(to, picture, at); return true; }
+        double kx, ky;
+        const Composer::Image level = window(std::clamp(std::sqrt(12e6 / std::max(1., w * h)), .05, 1.5), 0, kx, ky);
+        if (!level) return false;
+        Place straight = at;
+        straight.x = straight.y = straight.turn = 0;
+        composer.add(level, picture, straight);
+        return warp(to, level, kx, ky, 128, {}, {}, [&](double x, double y) -> std::array<double, 3> {
+            const core::Spot q = arch.beyond((x - flat.left) / flat.wide(), (y - flat.top) / flat.high());
+            const letters::Point p = t(flat.left + q.x * flat.wide(), flat.top + q.y * flat.high());
+            return {p.x, p.y, 1};
+        });
+    };
+    Composer::Image all = composer.canvas(canvas.width, canvas.height, true);
+    if (!all) return false;
+    all.padX = canvas.padX;
+    all.padY = canvas.padY;
     // Слой под картинкой или она сама с эффектами: готовый, если такой уже рисовали
     const auto ready = [&](const core::CueStyle &own, const core::Motion &motion, const char *what, const Composer::Image *skin) -> const Ready * {
         std::string key = what + f.key;
@@ -1176,7 +1297,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     bared.turn = at.turn;
     bared.high = bared.wide = 100;
     bared.opacity = 100;
-    bared.blend = bared.bend = 0;
+    bared.blend = 0;
     bared.corners = bared.mesh = core::Json();
     bared.wear = 0;
     if (under) {
@@ -1193,18 +1314,16 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         if (!one) return false;
         one.padX = canvas.padX;
         one.padY = canvas.padY;
-        composer.add(one, picture, at);
+        if (!lie(one)) return false;
         core::CueStyle own = bared;
         own.outline.on = own.second.on = own.shadow = own.box = own.glow = own.volume = false;
         const Ready *now = ready(own, {}, "поверх картинки ", &one);
         if (!now || !stamped(*now, one, -1)) return false;
         m_context->OMSetRenderTargets(1, &off, nullptr);
-        Composer::Image flat = all;
-        flat.padX = flat.padY = one.padX = one.padY = 0;
-        composer.add(flat, one, Place{});
-    } else composer.add(all, picture, at);
-    const double a = at.turn * kPi / 180, co = std::cos(a), si = std::sin(a);
-    const Turn t{co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy};         // лежит и крутится вместе с картинкой
+        Composer::Image plain_ = all;
+        plain_.padX = plain_.padY = one.padX = one.padY = 0;
+        composer.add(plain_, one, Place{});
+    } else if (!lie(all)) return false;
     Look across{};
     put(across.toX, across.toY, t);
     put(across.inX, across.inY, t.back());
@@ -1227,7 +1346,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
     }
     if (half) {
         const double line = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0)) * u;
-        const letters::Bounds b = opened(grown(l.frame, line, line), m);
+        const letters::Bounds b = opened(grown(arched ? letters::bentFrame(visible, s) : l.frame, line, line), m);
         Look q = across;
         q.mode = 4;
         q.shape[0] = float(b.left); q.shape[1] = float(b.top); q.shape[2] = float(b.right); q.shape[3] = float(b.bottom);
@@ -1236,12 +1355,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         m_context->OMSetRenderTargets(1, &off, nullptr);
     }
     if (m.blur > 0) all = composer.blur(all, m.blur * std::min(W, H) / std::min(canvas.width, canvas.height));
-    if (!all) return false;
-    if (s.blend > 0) return lay(canvas, all, part, s.blend);
-    Place whole;
-    whole.opacity = part;
-    composer.add(bare, all, whole);
-    return SUCCEEDED(m_error);
+    return all && finish(all);
 }
 
 bool Captions::lay(const Composer::Image &canvas, const Composer::Image &layer, double opacity, int blend) {

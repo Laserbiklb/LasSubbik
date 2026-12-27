@@ -227,6 +227,11 @@ void ProCue::spot(QBoxLayout *v) {
     number(b, "look.side", "place", {-wide / 2, wide / 2, {}}, "step.look.place", [](S &s) -> double & { return s.side; });
     number(b, "pro.turn", "turn", {-180, 180, QStringLiteral("°")}, "step.caption.turn", [](S &s) -> double & { return s.turn; });
     number(b, "pro.opacity", "opacity", {0, 100, tx("unit.percent")}, "step.look.opacity", [](S &s) -> double & { return s.opacity; });
+    shaped(b);
+}
+
+void ProCue::shaped(QBoxLayout *b) {
+    using S = core::CueStyle;
     auto *h = line(b, tx("look.bend"));
     QStringList shapes;
     for (const char *id : {"look.bend.none", "bend.arc", "bend.arch", "bend.bulge", "bend.wave", "bend.flag", "bend.fisheye", "bend.inflate", "bend.squeeze", "bend.twist", "bend.rise"}) shapes << tx(id);
@@ -235,7 +240,7 @@ void ProCue::spot(QBoxLayout *v) {
     bend->onChange = [this](int i) {
         QMetaObject::invokeMethod(this, [this, i] {
             bool replaced = false;
-            edit("step.look.bend", [&](core::Project &p) { letters::chooseBend(p, m_level, m_picked, place(), i, &replaced); });
+            edit("step.look.bend", [&](core::Project &p) { this->bend(p, i, &replaced); });
             if (replaced && say) say(tx("bend.replaced"), {});
         }, Qt::QueuedConnection);
     };

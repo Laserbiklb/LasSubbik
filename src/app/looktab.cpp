@@ -1,4 +1,5 @@
 #include "looktab.h"
+#include "picturelook.h"
 #include "animpopup.h"
 #include "captiondrag.h"
 #include "colorpopup.h"
@@ -125,6 +126,10 @@ void LookTab::timeMoved() {
     if (const QString s = shape(); s != m_shape) { m_shape = s; buildRight(); } else fill();
 }
 
+void LookTab::restyle(core::Project &p, const core::Restyle &f) const {
+    core::restyleAt(p, m_level, m_picked, place(), f);
+    if (const auto also = along(); !also.empty()) core::restyleLook(p, also, place(), core::sharedOnly(f));
+}
 void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { restyle(p, f); }, merge); }
 // Готовый вид ключей не ставит, а движение, что уже есть, остаётся
 void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { if (s.bend) letters::dropMesh(p, m_level, m_picked); core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
@@ -151,6 +156,8 @@ QString LookTab::shape() const {
 
 void LookTab::show(const core::Project &p, const core::Picked &picked, const core::Id &current) {
     m_project = p;
+    m_along.clear();
+    for (const core::Id &id : picked) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) m_along.push_back(id);
     core::Picked open;
     int all = 0;
     for (const core::Id &id : picked) if (const auto c = p.get<core::Cue>(id)) { ++all; if (const auto t = p.get<core::Track>(c->track); t && !t->locked) open.insert(id); }
@@ -345,7 +352,7 @@ void LookTab::buildRight() {
         r.value = [=](double k) { return std::round(low + (curved ? k * k : k) * (high - low)); };
         return amount(v, tx(name), r, title, [this, read](const core::Project &p) -> std::optional<double> {
             return read(styleIn(p));
-        }, [this, write](core::Project &p, double x) { core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { write(s, x); }); }, 46);
+        }, [this, write](core::Project &p, double x) { restyle(p, [&](core::CueStyle &s) { write(s, x); }); }, 46);
     };
     h = number("look.size", .1, 2000, 8, 500, "step.look.size", [](const core::CueStyle &s) { return s.size; }, [](core::CueStyle &s, double x) {
         // Углы перспективы растут вместе с буквами

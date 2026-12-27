@@ -1,6 +1,7 @@
 #pragma once
 // Вкладка «Профи», выбрана реплика: все настройки надписи по разделам. Листы TabPro и AllText; градиент — WinGrad.
 #include "bindmenu.h"
+#include "pictureform.h"
 #include "gradientpopup.h"
 #include "looktab.h"
 #include "protab.h"
@@ -25,7 +26,16 @@ protected:
     virtual core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const;
     virtual bool under(const core::Id &id, std::int64_t at) const;      // курсор на ней
     virtual void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const { core::toggleKey(p, id, row, at); }
-    virtual void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const { core::repaint(p, m_level, m_picked, place(), what, g); }
+    virtual void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const {
+        core::repaint(p, m_level, m_picked, place(), what, g);
+        if (what != core::Paint::Letters && !along().empty()) core::repaintLook(p, along(), place(), what, g);
+    }
+    virtual void bend(core::Project &p, int shape, bool *replaced) const {
+        letters::chooseBend(p, m_level, m_picked, place(), shape, replaced);
+        bool also = false;
+        if (!along().empty()) letters::choosePictureBend(p, along(), place(), shape, &also);
+        if (replaced) *replaced = *replaced || also;
+    }
     virtual QString away() const { return tx("pro.key.away.cue"); }
 
     using Names = std::vector<std::string>;
@@ -40,6 +50,7 @@ protected:
     void outlines(QBoxLayout *v);
     void back(QBoxLayout *v);
     void spot(QBoxLayout *v);
+    void shaped(QBoxLayout *v);                                // изгиб, углы и сетка
     void motion(QBoxLayout *v);
     void effects(QBoxLayout *v);
     void stick(QBoxLayout *v);

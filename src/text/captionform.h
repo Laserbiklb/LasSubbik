@@ -15,6 +15,8 @@ Bounds bentFrame(const Laid &l, const core::CueStyle &s);       // прямоу�
 class Form {
 public:
     Form(const Laid &l, const core::CueStyle &s);
+    // Лист картинки: рамка без поворота, вокруг чего она крутится, и сколько точек кадра в единице углов
+    Form(const core::Frame &f, const core::CueStyle &s, double unit, const core::Spot &pivot);
     bool leans() const { return m_leans; }
     bool bent() const { return m_mesh.bent(); }
     const core::Mesh &mesh() const { return m_mesh; }
@@ -29,6 +31,7 @@ public:
     std::vector<std::vector<Point>> lines() const;             // линии сетки: через ровные места точек
 
 private:
+    void settle(const core::CueStyle &s, double unit, const core::Spot &pivot);
     Point out(double x, double y) const;                       // растянуть и повернуть
     core::Frame m_frame;
     core::Mesh m_mesh;

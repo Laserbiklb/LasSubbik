@@ -24,16 +24,18 @@ Bounds bentFrame(const Laid &l, const CueStyle &s) {
     return r;
 }
 
-Form::Form(const Laid &l, const CueStyle &s) : m_frame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom}, m_mesh(s.bend ? bendOf(l, s) : Mesh(s.mesh)) {
+Form::Form(const Laid &l, const CueStyle &s) : m_frame{l.frame.left, l.frame.top, l.frame.right, l.frame.bottom}, m_mesh(s.bend ? bendOf(l, s) : Mesh(s.mesh)) { settle(s, l.scale, {(m_frame.left + m_frame.right) / 2, (m_frame.top + m_frame.bottom) / 2}); }
+Form::Form(const Frame &f, const CueStyle &s, double unit, const Spot &pivot) : m_frame(f), m_mesh(s.bend ? bendMesh(Bend(std::clamp(s.bend, 0, kBends - 1)), s.bendPower, s.bendUpright, f.wide() / std::max(1e-3, f.high())) : Mesh(s.mesh)) { settle(s, unit, pivot); }
+void Form::settle(const CueStyle &s, double unit, const Spot &pivot) {
     m_kx = std::max(.05, s.wide / 100);
     m_ky = std::max(.05, s.high / 100);
-    m_cx = (m_frame.left + m_frame.right) / 2;
-    m_cy = (m_frame.top + m_frame.bottom) / 2;
+    m_cx = pivot.x;
+    m_cy = pivot.y;
     m_turn = s.turn;
     const double a = s.turn * 3.14159265358979323846 / 180;
     m_co = std::cos(a);
     m_si = std::sin(a);
-    m_leans = perspective(m_frame, s.corners, l.scale, m_lean);
+    m_leans = perspective(m_frame, s.corners, unit, m_lean);
     if (m_leans) m_back = m_lean.back();
 }
 Point Form::out(double x, double y) const {
@@ -82,7 +84,7 @@ std::array<Point, 4> Form::corners(double pad) const {
 }
 FrameBox Form::straight(double pad) const {
     const double w = m_frame.wide() * m_kx, h = m_frame.high() * m_ky;
-    const double l = m_cx - w / 2 - pad, r = m_cx + w / 2 + pad, b = m_frame.bottom + pad, t = m_frame.bottom - h - pad;
+    const double l = m_cx + (m_frame.left - m_cx) * m_kx - pad, r = m_cx + (m_frame.right - m_cx) * m_kx + pad, b = m_frame.bottom + pad, t = m_frame.bottom - h - pad;
     const auto turned = [&](double x, double y) { return Point{m_cx + (x - m_cx) * m_co - (y - m_cy) * m_si, m_cy + (x - m_cx) * m_si + (y - m_cy) * m_co}; };
     FrameBox o;
     const Point at[]{turned(l, t), turned(r, t), turned(r, b), turned(l, b)};

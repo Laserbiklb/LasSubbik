@@ -22,6 +22,10 @@ bool decorated(const Clip &c);                             // оформлени
 // Правка по тем же правилам, что у надписи: настройка с ключами меняется в ключах, остальное — у самой картинки.
 // Картинки запертых дорожек не меняются. Ложь — менять нечего
 bool restyleLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, const Restyle &f);
+// Правка правилами реплики: f видит вместо картинок реплики с их видом и ключами; что изменилось, возвращается картинкам
+// Выбраны и надписи, и картинки: у картинок меняются обводки, тень, фон, сияние, эффекты и изгиб, остальное — только у надписей
+Restyle sharedOnly(const Restyle &f);
+bool editAsCues(Project &p, const std::vector<Id> &clips, const std::function<bool(Project &, const Picked &)> &f);
 bool repaintLook(Project &p, const std::vector<Id> &clips, const KeyPlace &at, Paint what, const Gradient &to);
 const std::vector<int> &pictureAnims(AnimPart part);       // без тех, что по буквам
 // Примерка на паузе: parts — что играет, ms — сколько прошло, still — сколько стоит между появлением и исчезанием
