@@ -56,7 +56,7 @@ Interpreted interpret(Bench &bench, const Tongue &tongue, const core::ToTranslat
                 if (!said++) began = Clock::now();
                 if (!t.text.empty()) r.got.push_back({c.id, c.was, std::move(t)});
             }
-        });
+        }, Bench::Use::Heavy);
         r.fellBack = done.fellBack;
         r.card = done.why;
     } catch (const Stopped &) {

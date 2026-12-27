@@ -216,6 +216,7 @@ void Library::begin() {
         m_gone = *gone;
         if (m_gone && tell) tell(core::MessageKind::Error, tx("models.gone").arg(was), {}, {{tx("disk.choose"), [this] { choose(Models); }, [this] { return m_gone; }}}, true, false, 0);
         emit changed();
+        if (!m_gone && !m_counted) refresh();                  // что скачано, нужно знать сразу: окна спрашивают об этом, а помощник берёт дополнение
     });
 }
 

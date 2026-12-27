@@ -122,7 +122,7 @@ Heard dictate(Bench &bench, const Ears &ears, const std::vector<core::HeardClip>
             n = 0;
             bool first = true;
             for (Work &w : all) for (Piece &p : w.pieces) { ++n; if (!p.timed) { time(w, p, n, first); first = false; } }
-        });
+        }, Bench::Use::Heavy);
         r.fellBack = done.fellBack;
         r.card = done.why;
     } catch (const Stopped &) {

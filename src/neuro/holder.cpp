@@ -86,7 +86,7 @@ DotSeen DotMemory::step(const std::vector<float> &pixels, const std::vector<core
             seen.seen.push_back(y[1].value.as<float>()[i] > 0);
         }
         next = y[2].kept;
-    });
+    }, Bench::Use::Heavy);
     m_cpu = m_cpu || how.fellBack;
     m_how.gpu = how.gpu && !m_cpu;
     if (how.fellBack) { m_how.fellBack = true; m_how.why = how.why; }

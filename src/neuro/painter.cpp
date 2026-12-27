@@ -294,7 +294,7 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
             result[i].data[d] = v;
         }
         tell(1);
-    } catch (const Trouble &t) { why = t.what(); throw; } });
+    } catch (const Trouble &t) { why = t.what(); throw; } }, Bench::Use::Heavy);
     return result;
 }
 

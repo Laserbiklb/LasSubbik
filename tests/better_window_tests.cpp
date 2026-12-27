@@ -99,6 +99,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     Cleaner asked = Cleaner::Light;
     w.cleaner = [&](Cleaner c) { return [&asked, c, t = f.tool()](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &o, const std::function<void(double)> &say, std::stop_token stop, MainWindow::VoiceMade &made) { asked = c; return t(n, r, o, say, stop, made); }; };
     set.set("fitLoud", true);
+    CHECK(until([&] { return w.library().counted(); }));       // что скачано, программа узнаёт сама сразу после запуска
     w.library().nvidia = 0;                        // видеокарта — не та, что стоит в этом ПК
     w.importFiles({dir + "/шумный.wav", dir + "/чистый.wav"});
     CHECK(until([&] { return !w.player().empty(); }) && until([&] { return step() == "Громкость к −14"; }));

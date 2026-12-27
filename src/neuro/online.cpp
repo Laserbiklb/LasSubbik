@@ -156,7 +156,7 @@ OnlineHeard dictateOnline(const Online &way, const std::vector<core::HeardClip> 
                 }
                 if (whole) shelfOf(t.work->clip->media, exact)->put(*t.piece);
             }
-        });
+        }, Bench::Use::Heavy);
     } catch (const Stopped &) {
     } catch (const std::exception &e) {
         r.card = e.what();                         // в журнал: слова остаются со временем от сервиса

@@ -12,7 +12,8 @@ namespace {
 constexpr std::uint64_t kPatience = 900;           // столько после остановки ждём помощника добром, мс
 
 std::mutex g_lock;
-std::mutex g_heavy;                                // через CUDA считает кто-то один: вдвоём им не хватает 4 ГБ
+std::mutex g_heavy;                                // тяжёлая нейросеть считает одна: вдвоём им не хватает 4 ГБ
+std::atomic<const void *> g_heavyBy = nullptr;     // кто
 fs::path g_cuda;
 std::set<Bench *> g_benches;
 fs::path g_helper;
@@ -276,7 +277,8 @@ bool Room::cuda() {
     }
     if (m_cuda != 1) return false;
     m_cudaUsed = true;
-    if (m_enter) m_enter(!std::exchange(m_cudaEver, true));
+    m_cudaEver = true;
+    if (m_enter) m_enter();
     return true;
 }
 void Room::unload(const fs::path &file) {
@@ -370,7 +372,7 @@ void Bench::open(std::stop_token stop, bool gpu) {
     m_room->m_cudaUsed = false;
 }
 
-Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job) {
+Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job, Use use) {
     {
         std::unique_lock l(m_lock);
         if (!m_wake.wait(l, stop, [&] { return !m_busy; })) throw Stopped{};
@@ -379,19 +381,29 @@ Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> 
     struct Free { Bench &b; ~Free() { { if (b.m_room) b.m_room->m_enter = {}; } { std::lock_guard g(b.m_lock); b.m_busy = false; b.m_used = std::chrono::steady_clock::now(); } b.m_wake.notify_all(); } } free{*this};
     Done done;
     bool gpu = true, cuda = !m_cudaBad;
-    std::unique_lock heavy(g_heavy, std::defer_lock);
+    struct Heavy {
+        const Bench *me;
+        bool mine = false;
+        void take(const std::stop_token &stop) {
+            while (!mine && !(mine = g_heavy.try_lock())) { if (stop.stop_requested()) throw Stopped{}; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+            g_heavyBy = me;
+        }
+        ~Heavy() { if (mine) { g_heavyBy = nullptr; g_heavy.unlock(); } }
+    } heavy{this};
     for (;;) {
         try {
             open(stop, gpu);
             m_room->m_cudaOff = !cuda;
-            done.gpu = m_room->card() >= 0;
-            const Card *c = done.gpu ? bestCard(m_room->m_cards) : nullptr;
+            const Card *c = m_room->card() >= 0 ? bestCard(m_room->m_cards) : nullptr;
             const bool roomy = c && levelOf(*c) == Level::Strong;          // от 8 ГБ хватает всем сразу
-            if (c && !roomy) clearOthers(false);
-            m_room->m_enter = roomy ? std::function<void(bool)>() : [&](bool first) {
-                while (!heavy.owns_lock() && !heavy.try_lock()) { if (stop.stop_requested()) throw Stopped{}; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
-                clearOthers(first);
-            };
+            if (c && !roomy) {
+                const void *by = g_heavyBy;
+                if (use == Use::Heavy) { heavy.take(stop); clearOthers(true); }
+                else if (use == Use::Light && by && by != this) m_room->m_card = -1;
+                else if (!by) clearOthers(false);
+            }
+            done.gpu = m_room->card() >= 0;
+            m_room->m_enter = roomy ? std::function<void()>() : [&] { heavy.take(stop); clearOthers(true); };
             job(*m_room);
             m_room->m_enter = {};
             return done;

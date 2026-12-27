@@ -17,7 +17,7 @@ SplitDone splitVoice(Bench &bench, const std::filesystem::path &model, std::int6
             if (got.type != Type::Float || got.count() != v.size()) throw std::runtime_error("нейросеть ответила не той таблицей");
             const float *g = got.as<float>();              // в ответе — частоты × кадры
             for (std::size_t k = 0; k < bins; ++k) for (std::size_t f = 0; f < frames; ++f) for (std::size_t c = 0; c < 2; ++c) v[(f * bins + k) * 2 + c] = g[(k * frames + f) * 2 + c];
-        });
+        }, Bench::Use::Heavy);
         r.how.gpu = how.gpu && !cpu;
         if (how.fellBack) { r.how.fellBack = cpu = true; r.how.why = how.why; }
         return v;

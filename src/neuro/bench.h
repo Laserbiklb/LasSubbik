@@ -147,7 +147,7 @@ private:
     const std::filesystem::path m_cudaAt;
     int m_cuda = -1;                               // −1 — ещё не спрашивали
     bool m_cudaEver = false;                       // её библиотеки и память уже у этого помощника
-    std::function<void(bool first)> m_enter;       // вот-вот займёт видеопамять через CUDA
+    std::function<void()> m_enter;                 // вот-вот займёт видеопамять через CUDA
     bool m_cudaOff = false, m_cudaUsed = false;    // в этой работе: нельзя; понадобилась
     std::map<std::pair<std::filesystem::path, std::pair<int, Sizes>>, std::shared_ptr<Model>> m_models;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;
@@ -164,7 +164,10 @@ public:
     struct Done { bool gpu = false, fellBack = false; std::string why; };      // fellBack — видеокарта не справилась
     // Работы идут по одной. CUDA не справилась — job зовётся ещё раз без неё, видеокарта не справилась — на процессоре: сделанное пусть помнит сама.
     // Бросает Stopped и Trouble.
-    Done work(std::stop_token stop, const std::function<void(Room &)> &job);
+    // На видеокартах слабее 8 ГБ тяжёлая работа занимает видеокарту одна. Light — не ждёт: занято — считает процессором.
+    // Heavy — ждёт своей очереди с самого начала, Cuda — только когда дойдёт до cuda(): без дополнения ей видеокарта не нужна
+    enum class Use { Light, Cuda, Heavy };
+    Done work(std::stop_token stop, const std::function<void(Room &)> &job, Use use = Use::Light);
     void release();                                // память нужна просмотру: выгрузить, если сейчас не считает
     bool loaded() const;
     std::vector<Card> cards(std::stop_token stop = {});

@@ -162,9 +162,10 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     BetterWindow &w = *m_betterWindow;
     w.setAdvice(advice);
     w.setExisting(had);
+    if (!m_library->counted()) m_library->refresh();           // ещё не посчитано, что скачано: окно узнает и обновится
     const auto model = [this] {
         BetterWindow::Sizes missing;
-        for (std::size_t k = 0; k < missing.size(); ++k) if (!hasCleaner(core::Cleaner(k))) missing[k] = sizeText(m_library->models()[std::size_t(m_library->find(kNets[k].id))].size());
+        for (std::size_t k = 0; k < missing.size(); ++k) if (const auto s = m_library->item(m_library->find(kNets[k].id)).state; s != Library::State::Ready && s != Library::State::Unknown) missing[k] = sizeText(m_library->models()[std::size_t(m_library->find(kNets[k].id))].size());
         m_betterWindow->setModels(missing);
         m_betterWindow->setFast(hasCuda());
     };

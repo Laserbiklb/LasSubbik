@@ -149,20 +149,30 @@ static void troubles() {
             CHECK(on == On{{1, true}} && !other.loaded() && b.loaded());
             other.work({}, [&](Room &r) { r.load("good"); });              // и без CUDA соседу с ней места нет
             CHECK(!b.loaded());
-            std::atomic<bool> in{false}, out{false}, met{false};
-            std::jthread busy([&] { other.work({}, [&](Room &r) { r.cuda(); in = true; std::this_thread::sleep_for(300ms); out = true; }); });
-            while (!in) std::this_thread::sleep_for(1ms);
-            b.work({}, [&](Room &r) { r.cuda(); met = out.load(); });
-            CHECK(met);
-            std::stop_source s;
-            in = false;
-            std::jthread busy2([&] { other.work({}, [&](Room &r) { r.cuda(); in = true; std::this_thread::sleep_for(400ms); }); });
-            while (!in) std::this_thread::sleep_for(1ms);
-            std::jthread later([&] { std::this_thread::sleep_for(50ms); s.request_stop(); });
-            const double t0 = seconds();
-            bool off = false;
-            try { b.work(s.get_token(), [&](Room &r) { r.cuda(); }); } catch (const Stopped &) { off = true; }
-            CHECK(off && seconds() - t0 < .3);
+            // Занят тяжёлой: лёгкие соседи считают процессором, а освободился — снова видеокартой
+            std::atomic<bool> in{false}, out{false};
+            int light = 5;
+            {
+                std::jthread busy([&] { other.work({}, [&](Room &r) { r.cuda(); in = true; std::this_thread::sleep_for(300ms); out = true; }, Bench::Use::Cuda); });
+                while (!in) std::this_thread::sleep_for(1ms);
+                const auto x = b.work({}, [&](Room &r) { light = r.card(); CHECK(!r.cuda()); });
+                CHECK(light == -1 && !x.gpu && !x.fellBack);
+            }
+            CHECK(b.work({}, [&](Room &r) { light = r.card(); }).gpu && light == 1);
+            // Тяжёлые ждут друг друга и остаются на видеокарте; ждать можно перестать
+            for (const Bench::Use use : {Bench::Use::Cuda, Bench::Use::Heavy}) {
+                in = out = false;
+                bool met = false, stopped = false;
+                std::jthread busy([&] { other.work({}, [&](Room &) { in = true; std::this_thread::sleep_for(300ms); out = true; }, Bench::Use::Heavy); });
+                while (!in) std::this_thread::sleep_for(1ms);
+                std::stop_source s;
+                std::jthread later([&] { std::this_thread::sleep_for(50ms); s.request_stop(); });
+                const double t0 = seconds();
+                try { b.work(s.get_token(), [&](Room &r) { r.cuda(); }, use); } catch (const Stopped &) { stopped = true; }
+                CHECK(stopped && seconds() - t0 < .25 && !out);
+                b.work({}, [&](Room &r) { r.cuda(); met = out; light = r.card(); }, use);
+                CHECK(met && light == 1);
+            }
         }
         b.setCpuOnly(true);
         on = {}; job("good", on); CHECK(on == On{{-1, false}});

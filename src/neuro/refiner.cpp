@@ -192,7 +192,7 @@ std::vector<core::Pixels> refined(Bench &bench, const std::filesystem::path &fol
             tell(.2);
         }
         room.unload(file("vae_decoder"));
-    });
+    }, Bench::Use::Heavy);
     return result;
 }
 

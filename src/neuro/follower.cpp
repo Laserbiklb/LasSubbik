@@ -88,7 +88,7 @@ std::vector<float> FormMemory::step(const std::vector<float> &pixels, const std:
         now = {floats(z[0].value, 512 * kThin, "запись"), floats(z[1].value, 512 * kThin, "место записи"), floats(y[2].value, kDeep, "имя предмета")};
         mask = floats(y[0].value, std::size_t(kFormMask) * kFormMask, "форма");
         if (!(floats(y[3].value, 1, "уверенность")[0] > 0)) mask.clear();
-    });
+    }, Bench::Use::Heavy);
     m_cpu = m_cpu || how.fellBack;
     m_how.gpu = how.gpu && !m_cpu;
     if (how.fellBack) { m_how.fellBack = true; m_how.why = how.why; }

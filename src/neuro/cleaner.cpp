@@ -37,7 +37,7 @@ CleanDone cleanWhole(Bench &bench, const std::filesystem::path &model, const hea
                 const Tensor got = std::move(room.load(model, !cuda, {}, true, 0, cuda)->run({{"sound", in}}, {{"voice"}})[0].value);
                 if (got.type != Type::Float || got.count() != std::size_t(wide)) throw std::runtime_error("нейросеть ответила не той таблицей");
                 y.insert(y.end(), got.as<float>(), got.as<float>() + wide);
-            });
+            }, Bench::Use::Cuda);
         }
         return y;
     };
