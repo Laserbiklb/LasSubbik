@@ -95,17 +95,19 @@ void MainWindow::lookPainter() {
             });
         }
     }
-    const int i = m_library->find("propainter");
-    const bool can = paintNet || (i >= 0 && !m_library->models()[std::size_t(i)].files.empty() && m_library->item(i).state == Library::State::Ready);
+    // Нужны обе: что ни в одном кадре не открылось, дорисовывает «Быстро». Без неё готовые куски остались бы с пятном
+    const int i = m_library->find("propainter"), l = m_library->find("lama");
+    const bool can = paintNet || (i >= 0 && l >= 0 && !m_library->models()[std::size_t(i)].files.empty() && m_library->item(i).state == Library::State::Ready && m_library->item(l).state == Library::State::Ready);
     if (can != m_paints->missing()) return;                // уже так
     if (!can) return m_paints->setNet({});
     if (paintNet) return m_paints->setNet(paintNet());
     if (!m_paintBench) m_paintBench = std::make_shared<neuro::Bench>();       // свой: «Быстро» на паузе не ждёт куска
-    m_paints->setNet([bench = m_paintBench, speed = m_eraseSpeed, folder = m_library->file(i, "raft_look.onnx").parent_path()](const std::vector<core::Pixels> &in, const std::vector<core::Hole> &holes, std::stop_token stop) {
+    if (!m_eraseBench) m_eraseBench = std::make_shared<neuro::Bench>();
+    m_paints->setNet([bench = m_paintBench, quick = m_eraseBench, lama = m_library->file(l, "lama_fp32.onnx"), speed = m_eraseSpeed, folder = m_library->file(i, "raft_look.onnx").parent_path()](const std::vector<core::Pixels> &in, const std::vector<core::Hole> &holes, std::stop_token stop) {
         const bool warm = bench->loaded();                 // первый кусок ждёт загрузки: скорость по нему не узнать
         if (!warm && bench->cards(stop).empty()) throw neuro::NoCard(kNoCard);
         const auto from = std::chrono::steady_clock::now();
-        auto r = neuro::painted(*bench, folder, in, holes, stop);
+        auto r = neuro::painted(*bench, folder, in, holes, stop, {}, false, nullptr, [&](const std::vector<core::FillSheet> &x) { return neuro::erased(*quick, lama, x, stop); });
         const double one = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count() / double(in.size()) / (double(in[0].w) * in[0].h / kSheet);
         if (warm) learn(speed->sheet, one);
         return r;
@@ -201,7 +203,7 @@ bool MainWindow::needEraser(const core::Project &p, std::int64_t from, std::int6
     lookPainter();
     QList<int> which;
     const bool good = core::eraseWork(p, from, to, core::EraseWay::Good) > 0, painter = m_paints->able() || (m_paints->missing() && canPaint());      // истина — «Хорошо» и посчитается как «Хорошо»
-    if (!m_fills->able() && ((good && !painter) || core::eraseWork(p, from, to, core::EraseWay::Fast) > 0)) which << m_library->find("lama");
+    if (!m_fills->able() && ((good && !m_paints->able()) || core::eraseWork(p, from, to, core::EraseWay::Fast) > 0)) which << m_library->find("lama");
     if (good && painter && !m_paints->able()) which << m_library->find("propainter");
     if (canRefine() && !m_paints->best() && core::eraseWork(p, from, to, core::EraseWay::Best) > 0) which << m_library->find("diffueraser");
     if (which.isEmpty()) return false;

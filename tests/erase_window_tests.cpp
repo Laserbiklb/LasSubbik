@@ -66,9 +66,22 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     answer = dir + "/кадр.png";
     w.commands().trigger("save.frame");
     CHECK(until([&] { return offer(); }));
-    if (auto *q = offer()) q->close();
+    if (auto *q = offer()) { CHECK(q->rows() == 1); q->close(); }
     QTest::qWait(100);
     CHECK(!QFileInfo::exists(answer));
+    // «Хорошо» без «Быстро» не работает: предлагаются обе вместе
+    {
+        Project p = now();
+        changeMask(p, mask, [](MaskLook &l) { l.quality = 1; });
+        CHECK(w.workspace().edit(std::move(p), "Качество"));
+        w.commands().trigger("save.frame");
+        CHECK(until([&] { return offer(); }));
+        if (auto *q = offer()) { CHECK(q->rows() == 2); q->close(); }
+        QTest::qWait(100);
+        CHECK(!QFileInfo::exists(answer));
+        w.commands().trigger("undo");
+        CHECK(lookOf(*now().get<Mask>(mask)).quality == 0);
+    }
 
     // Нейросеть есть
     std::atomic<int> calls = 0;

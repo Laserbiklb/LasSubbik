@@ -56,7 +56,7 @@ struct Work {
 }  // namespace
 
 std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &folder, const std::vector<core::Pixels> &frames, const std::vector<core::Hole> &given,
-                                  std::stop_token stop, const std::function<void(double)> &progress, bool cpu, PaintTime *time) {
+                                  std::stop_token stop, const std::function<void(double)> &progress, bool cpu, PaintTime *time, const core::FillNet &fill) {
     const int n = int(frames.size());
     if (n < 2 || given.size() != frames.size() || frames[0].w % 8 || frames[0].h % 8) throw std::runtime_error("не те кадры для заливки");
     const int w = frames[0].w, h = frames[0].h;
@@ -161,7 +161,11 @@ std::vector<core::Pixels> painted(Bench &bench, const std::filesystem::path &fol
         net.drop({"fill_look", "fill_back", "fill_fore", "fill_show"});
 
         // 3. Фон — из кадров, где он виден
-        const core::Carried moved = core::carried(frames, holes, flows[0], flows[1], [&] { room.check(); });
+        // «Быстро» подвела — не беда: рисуем без неё, как раньше
+        const core::FillNet quick = !fill ? core::FillNet() : [&](const std::vector<core::FillSheet> &in) {
+            try { return fill(in); } catch (const Stopped &) { throw; } catch (const Trouble &) { return std::vector<std::vector<float>>(); }
+        };
+        const core::Carried moved = core::carriedWhole(frames, holes, flows[0], flows[1], quick, [&] { room.check(); });
         tell(.55);
 
         // 4. Остальное дорисовать: по одиннадцать кадров и опорные

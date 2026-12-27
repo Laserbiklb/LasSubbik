@@ -89,6 +89,44 @@ int main() {
         const std::vector<Moves> out(n - 1, still(1000)), in(n - 1, still(-1000));
         CHECK(carried(frames, holes, out, in).left == holes);
     }
+    {   // Ни разу не открылось — «Быстро» дорисовывает один кадр, остальные берут у него; окно видит дыру и соседей, не то, что под ней
+        const std::vector<Moves> zero(n - 1, still(0));
+        int calls = 0;
+        const FillNet flat = [&](const std::vector<FillSheet> &in) {
+            ++calls;
+            CHECK(in.size() == 1 && in[0].hole.size() == std::size_t(kFillNet) * std::size_t(kFillNet));
+            const double share = double(std::count(in[0].hole.begin(), in[0].hole.end(), 1.f)) / double(in[0].hole.size());
+            CHECK(share > .005 && share < .5);
+            return std::vector<std::vector<float>>{std::vector<float>(in[0].rgb.size(), .5f)};
+        };
+        const Carried r = carriedWhole(frames, holes, zero, zero, flat);
+        bool same = true, kept = true;
+        for (int i = 0; i < n; ++i) for (std::size_t d = 0; d < std::size_t(w * h); ++d) {
+            const std::uint32_t v = r.frames[std::size_t(i)].data[d];
+            if (holes[0][d]) same = same && v == (512u | 512u << 10 | 512u << 20 | 3u << 30) && !r.left[std::size_t(i)][d];
+            else kept = kept && v == frames[std::size_t(i)].data[d];
+        }
+        CHECK(calls == 1 && same && kept);
+        // Всё видно в других кадрах — не нужна; не ответила — остаётся как было; движению не верим — по кадру за раз и не вечно
+        calls = 0;
+        CHECK(carriedWhole(frames, holes, fore, back, flat).left == carried(frames, holes, fore, back).left && !calls);
+        CHECK(carriedWhole(frames, holes, zero, zero, [](const std::vector<FillSheet> &) { return std::vector<std::vector<float>>(); }).left == holes);
+        CHECK(carriedWhole(frames, holes, zero, zero, {}).left == holes);
+        const Carried odd = carriedWhole(frames, holes, fore, fore, flat);
+        CHECK(calls == 4 && std::count(odd.left.begin(), odd.left.end(), Hole(std::size_t(w * h))) == 4);
+    }
+    {   // Квадрат кладётся обратно точка в точку: нейросеть, которая ничего не меняет, ничего и не меняет — и у большой дыры
+        for (const int side : {60, 700}) {
+            Pixels p{side + 100, side / 2 + 40, {}};
+            Hole m;
+            for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) { p.data.push_back(std::uint32_t(x * 1000 / p.w) | std::uint32_t(y * 1000 / p.h) << 10 | 300u << 20 | 3u << 30); m.push_back(x >= 50 && x < 50 + side && y >= 20 && y < p.h - 20); }
+            const Pixels r = filledOnce(p, m, [](const std::vector<FillSheet> &in) { return std::vector<std::vector<float>>{in[0].rgb}; });
+            int worst = 0;
+            for (std::size_t i = 0; i < p.data.size(); ++i) for (int c = 0; c < 3; ++c) worst = std::max(worst, std::abs(int(r.data[i] >> c * 10 & 1023) - int(p.data[i] >> c * 10 & 1023)));
+            CHECK(worst <= 12);
+            CHECK(filledOnce(p, Hole(p.data.size()), {}).data == p.data);
+        }
+    }
     CHECK(carried({}, {}, {}, {}).frames.empty());
 
     // Окна внимания: каждое место ровно в одном окне и находится по order

@@ -128,6 +128,7 @@ public:
     void setMetered(const QString &line);
     Button *yes() const { return m_yes; }
     Button *no() const { return m_no; }
+    int rows() const { return int(m_names.size()); }
 
 protected:
     void paintEvent(QPaintEvent *e) override;

@@ -2,6 +2,7 @@
 // «Стереть», «Хорошо»: всё, что ProPainter считает не нейросетью, — куски, дыры, перенос фона по движению, окна внимания.
 // Сами нейросети и порядок счёта — в neuro/painter. Правила — глава «Чистка кадра», «фоновый счёт».
 #include "bank.h"
+#include "erasing.h"
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -22,6 +23,12 @@ using Moves = std::vector<float>;                          // w × h × (x, y): 
 struct Carried { std::vector<Pixels> frames; std::vector<Hole> left; };        // left — куда не перенеслось ничего
 // fore[i] — движение от кадра i к i + 1, back[i] — от i + 1 к i. Точки дыры приходят из соседних кадров как есть, без смешивания
 Carried carried(std::vector<Pixels> frames, std::vector<Hole> holes, const std::vector<Moves> &fore, const std::vector<Moves> &back, const std::function<void()> &check = {});
+
+// Одну дыру на одном кадре дорисовывает «Быстро»: квадрат вокруг неё, за краем кадра — отражение. Не вышло — кадр как был
+Pixels filledOnce(const Pixels &frame, const Hole &hole, const FillNet &net);
+// То, что ни в одном кадре не открылось, взять неоткуда, и ProPainter рисует там пятно с сеткой. Поэтому: дорисовать на том кадре,
+// где закрыто больше всего, и перенести на остальные. Не больше rounds раз; что осталось и после этого — в left
+Carried carriedWhole(std::vector<Pixels> frames, std::vector<Hole> holes, const std::vector<Moves> &fore, const std::vector<Moves> &back, const FillNet &net, const std::function<void()> &check = {}, int rounds = 4);
 
 // Места внимания: окна 5 × 9. near — окна, где есть дыра, со сдвинутыми вокруг (по 193 места), rest — остальные (по 45)
 struct Seats {

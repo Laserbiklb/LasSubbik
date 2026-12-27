@@ -7,7 +7,7 @@
 
 namespace core {
 namespace {
-constexpr int kVersion = 1;                                // меняется вместе с расчётом: прежние куски больше не подходят
+constexpr int kVersion = 2;                                // меняется вместе с расчётом: прежние куски больше не подходят
 
 Erasing erasingAt(const Project &p, const PaintGroup::One &x, std::int64_t time, int w, int h) {
     Erasing e{x.mask->id, x.look, {}};

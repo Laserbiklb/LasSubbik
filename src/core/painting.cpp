@@ -72,6 +72,69 @@ Carried carried(std::vector<Pixels> frames, std::vector<Hole> holes, const std::
     return r;
 }
 
+Pixels filledOnce(const Pixels &p, const Hole &hole, const FillNet &net) {
+    constexpr int n = kFillNet;
+    constexpr std::size_t dots = std::size_t(n) * std::size_t(n);
+    int x0 = p.w, y0 = p.h, x1 = 0, y1 = 0;
+    for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) if (hole[std::size_t(y) * std::size_t(p.w) + std::size_t(x)]) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+    if (x0 >= x1) return p;
+    // Вокруг — четверть стороны, но не меньше 32 точек: по ним нейросеть и рисует
+    const double most = std::max(x1 - x0, y1 - y0), side = std::max(most * 1.5, most + 64), left = (x0 + x1 - side) / 2, top = (y0 + y1 - side) / 2, step = side / n;
+    const auto fold = [](int v, int size) { const int t = 2 * size; v = (v % t + t) % t; return v < size ? v : t - 1 - v; };
+    FillSheet s;
+    s.rgb.resize(dots * 3);
+    s.hole.resize(dots);
+    const int fine = std::max(1, int(std::ceil(step)));    // уменьшая, берём среднее, а не каждую третью точку
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        const std::size_t to = std::size_t(y) * std::size_t(n) + std::size_t(x);
+        double sum[3] = {};
+        for (int j = 0; j < fine; ++j) for (int i = 0; i < fine; ++i) {
+            const int px = fold(int(std::floor(left + (x + (i + .5) / fine) * step)), p.w), py = fold(int(std::floor(top + (y + (j + .5) / fine) * step)), p.h);
+            const std::size_t at = std::size_t(py) * std::size_t(p.w) + std::size_t(px);
+            for (int c = 0; c < 3; ++c) sum[c] += double(p.data[at] >> c * 10 & 1023);
+            if (hole[at]) s.hole[to] = 1;
+        }
+        for (std::size_t c = 0; c < 3; ++c) s.rgb[c * dots + to] = float(sum[c] / (1023. * fine * fine));
+    }
+    const std::vector<std::vector<float>> all = net({s});
+    if (all.size() != 1 || all[0].size() != dots * 3) return p;
+    const std::vector<float> &got = all[0];
+    Pixels r = p;
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+        const std::size_t at = std::size_t(y) * std::size_t(p.w) + std::size_t(x);
+        if (!hole[at]) continue;
+        const double u = std::clamp((x + .5 - left) / step - .5, 0., n - 1.001), v = std::clamp((y + .5 - top) / step - .5, 0., n - 1.001), fu = u - std::floor(u), fv = v - std::floor(v);
+        const std::size_t a = std::size_t(v) * std::size_t(n) + std::size_t(u);
+        std::uint32_t out = 3u << 30;
+        for (std::size_t c = 0; c < 3; ++c) {
+            const float *g = got.data() + c * dots + a;
+            const double q = (g[0] * (1 - fu) + g[1] * fu) * (1 - fv) + (g[n] * (1 - fu) + g[n + 1] * fu) * fv;
+            out |= std::uint32_t(std::clamp(q, 0., 1.) * 1023 + .5) << c * 10;
+        }
+        r.data[at] = out;
+    }
+    return r;
+}
+
+Carried carriedWhole(std::vector<Pixels> frames, std::vector<Hole> holes, const std::vector<Moves> &fore, const std::vector<Moves> &back, const FillNet &net, const std::function<void()> &check, int rounds) {
+    Carried r = carried(std::move(frames), std::move(holes), fore, back, check);
+    for (; net && rounds > 0; --rounds) {
+        std::size_t worst = 0;
+        std::ptrdiff_t most = 0;
+        // Поровну — ближе к середине куска: оттуда нести недалеко в обе стороны
+        const auto away = [&](std::size_t i) { return std::abs(std::ptrdiff_t(i) * 2 - std::ptrdiff_t(r.left.size())); };
+        for (std::size_t i = 0; i < r.left.size(); ++i) { const auto c = std::count(r.left[i].begin(), r.left[i].end(), std::uint8_t(1)); if (c > most || (c && c == most && away(i) < away(worst))) { most = c; worst = i; } }
+        if (!most) break;
+        if (check) check();
+        Pixels done = filledOnce(r.frames[worst], r.left[worst], net);
+        if (done.data == r.frames[worst].data) break;
+        r.frames[worst] = std::move(done);
+        std::fill(r.left[worst].begin(), r.left[worst].end(), std::uint8_t(0));
+        r = carried(std::move(r.frames), std::move(r.left), fore, back, check);
+    }
+    return r;
+}
+
 Seats seatsOf(int w, int h, const std::vector<Hole> &holes) {
     Seats s;
     const int nw = (w - 1) / 3 + 1, nh = (h - 1) / 3 + 1, ww = (nw + 8) / 9, wh = (nh + 4) / 5;

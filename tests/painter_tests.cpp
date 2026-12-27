@@ -3,6 +3,7 @@
 // Вход и сверку с исходным кодом делает tools/neuro/propainter.py
 #pragma warning(disable : 4996)
 #include "painter.h"
+#include "eraser.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
@@ -55,7 +56,7 @@ int main(int argc, char **argv) {
     }
     if (argc < 6 || std::string(argv[2]) != "--real") { std::printf("нужны файлы, см. начало painter_tests.cpp\n"); return 0; }
     neuro::Bench::setHelper(argv[1]);
-    neuro::Bench bench;
+    neuro::Bench bench, quick;                         // LAS_LAMA — файл «Быстро»: дорисовать неоткрытое
     const bool cpu = argc > 6 && std::string(argv[6]) == "--cpu";
     if (argc > 6 && !cpu) neuro::Bench::setCuda(argv[6]);        // папка дополнения CUDA
     bench.setCpuOnly(cpu);
@@ -77,7 +78,7 @@ int main(int argc, char **argv) {
         for (int k = 0; k < (cpu ? 1 : 2); ++k) {
             neuro::PaintTime t;
             const auto tell = [&] { for (const auto &[part, all] : t) { std::printf("\n   %s ×%zu:", part.c_str(), all.size()); for (std::size_t i = 0; i < std::min<std::size_t>(8, all.size()); ++i) std::printf(" %.2f", all[i]); } std::printf("\n"); };
-            const auto out = neuro::painted(bench, argv[3], frames, holes, {}, [&, last = -1, from = std::chrono::steady_clock::now()](double x) mutable { if (int(x * 20) == last) return; last = int(x * 20); std::printf("%d%% %.1f; ", last * 5, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count()); if (std::getenv("LAS_PARTS")) { std::fflush(stdout); std::system("nvidia-smi --query-gpu=memory.used --format=csv,noheader"); } }, cpu, &t);
+            const auto out = neuro::painted(bench, argv[3], frames, holes, {}, [&, last = -1, from = std::chrono::steady_clock::now()](double x) mutable { if (int(x * 20) == last) return; last = int(x * 20); std::printf("%d%% %.1f; ", last * 5, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count()); if (std::getenv("LAS_PARTS")) { std::fflush(stdout); std::system("nvidia-smi --query-gpu=memory.used --format=csv,noheader"); } }, cpu, &t, std::getenv("LAS_LAMA") ? core::FillNet([&](const std::vector<core::FillSheet> &x) { std::printf("«Быстро»; "); return neuro::erased(quick, std::getenv("LAS_LAMA"), x, {}); }) : core::FillNet());
             std::printf("\nкадров %d, %d × %d\n", head[0], head[1], head[2]);
             tell();
             std::ofstream o(argv[5] + std::string(k ? ".2" : ""), std::ios::binary);
