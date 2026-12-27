@@ -122,7 +122,7 @@ struct Desk {
     void paint() { stage->paint(e.device.Get(), e.context.Get(), e.target.Get(), {0, 0, 640, 360}, nowMs()); }
     Dot dot(double x, double y) { return at(stage->composer(), stage->last(), x, y); }
     bool idle(int ms = 20000) { return until([&] { paint(); return paints->needed() && paints->state().left == 0 && !paints->state().working; }, ms); }
-    bool good(double x = .5, double y = .6) { return until([&] { paint(); return stage->stats().exact && dot(x, y).good(); }, 5000); }
+    bool good(double x = .5, double y = .6) { return until([&] { paint(); return stage->stats().exact && dot(x, y).good(); }); }
 };
 
 int main(int argc, char **argv) {

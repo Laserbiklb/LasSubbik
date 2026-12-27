@@ -141,7 +141,7 @@ std::vector<ModelInfo> modelCatalogue() {
     add("bandit-v2", "models.sound", "model.voice", "BandIt v2",       // в README — лицензия CC BY-SA 4.0 и авторы: она едет вместе с моделью
         {bandit("bandit_v2_speech.onnx", 80780627, "33a0c717281c33d582a6d958da12c7e50aa2a91281f0e8e525784b236bf509fb"), bandit("README.md", 3350, "33273f896f439e9fa857d6637b26cc6f784c4f3c0921eafd2ac5ba63012f57b3")});
     add("dpdfnet", "models.sound", "model.clean", "DPDFNet",
-        {{"dpdfnet8_48khz_hr.onnx", 14857107, "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631", {"https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/dpdfnet8_48khz_hr.onnx"}},
+        {[] { core::RemoteFile f = hugging("Ceva-IP/DPDFNet", "dd6818d00f50c836fed43a6243ebe49116de5964", "onnx/dpdfnet8_48khz_hr.onnx", 14857107, "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631"); f.name = "dpdfnet8_48khz_hr.onnx"; return f; }(),
          hugging("Ceva-IP/DPDFNet", "dd6818d00f50c836fed43a6243ebe49116de5964", "README.md", 4970, "2c4866591f488f690d6997969f313a32c93b107ac1c2dc84984513601f122af3")});
     // Переведены нами (tools/neuro/moss.py, isolator.py); лицензия обеих — Apache-2.0
     const auto clean = [](const char *file, quint64 size, const char *sum) { return core::RemoteFile{file, size, sum, {std::string("https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/") + file}}; };

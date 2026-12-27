@@ -258,9 +258,9 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
     const auto idle = [&] { return until([&] { return w.tasks().list().size() == 0; }); };
     const auto item = [&](const char *text) { for (const MenuItem &m : w.subsMenu()) if (m.text == text) return m; return MenuItem(); };
     const auto who = [&](bool late) { QStringList r; now().each<Cue>([&](const Cue &c) { if ((c.start > 20 * kFlicks) != late) return; const auto p = speakerOf(now(), c); const QString n = p ? QString::fromStdString(p->name) : QStringLiteral("никто"); if (!r.contains(n)) r << n; }); r.sort(); return r.join(QLatin1Char(',')); };
-    Fake f;
+    static Fake f;                                 // живёт и после этой части: следующая до своей подставной зовёт её же
     f.name = "пятая";
-    w.ears = [&f] { return f.ears(); };
+    w.ears = [] { return f.ears(); };
     std::atomic<int> calls{0}, let{1000}, known{0};
     std::atomic<bool> broken{false}, silent{false};
     w.voices = [&] {
