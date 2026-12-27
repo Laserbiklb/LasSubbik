@@ -454,6 +454,10 @@
 <message id="better.worse.noise"><source></source><translation>Без модели шум убирается хуже.</translation></message>
 <message id="better.need.noise"><source></source><translation>Для этой чистки нужно скачать модель</translation></message>
 <message id="better.need.slow"><source></source><translation>Видеокарта не нужна, но считает долго: минуту записи — несколько минут.</translation></message>
+<message id="model.cuda.about"><source></source><translation>«Сильная» чистка, разделение голоса и «Стереть» быстрее</translation></message>
+<message id="cuda.offer"><source></source><translation>Ускорить «Сильную» чистку?</translation></message>
+<message id="cuda.offer.note"><source></source><translation>Дополнение для видеокарт NVIDIA: чистка пойдёт в несколько раз быстрее. Скачивается один раз, чистка начнётся сама. Скачать можно и потом: «Настройки», «Модели и ускорение».</translation></message>
+<message id="cuda.without"><source></source><translation>Без него</translation></message>
 <message id="sound.clip.off"><source></source><translation>Выключить кусок</translation></message>
 <message id="sound.clip.on"><source></source><translation>Кусок выключен — щёлкните, чтобы включить</translation></message>
 <message id="sound.locked.title"><source></source><translation>Дорожка заперта</translation></message>

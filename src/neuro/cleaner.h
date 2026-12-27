@@ -8,8 +8,8 @@ namespace neuro {
 // io.net не нужен. Ложь — остановлено; бросает Trouble
 bool cleanLight(Bench &bench, const std::filesystem::path &model, std::int64_t length, hear::CleanIo io, std::stop_token stop);
 
-// «Бережная» и «Сильная»: видеокарта, а не справилась — процессор. io.net не нужен. Бросает Trouble
+// «Бережная» и «Сильная»: CUDA, если дополнение скачано, иначе процессор. io.net не нужен. Бросает Trouble
 struct CleanDone { bool stopped = false; Bench::Done how; };
-CleanDone cleanWhole(Bench &bench, const std::filesystem::path &model, const hear::CleanWindows &windows, std::int64_t length, hear::CleanIo io, std::stop_token stop, bool cpu = false);
+CleanDone cleanWhole(Bench &bench, const std::filesystem::path &model, const hear::CleanWindows &windows, std::int64_t length, hear::CleanIo io, std::stop_token stop);
 
 }  // namespace neuro

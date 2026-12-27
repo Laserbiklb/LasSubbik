@@ -18,6 +18,7 @@
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 
 using namespace neuro;
 namespace {
@@ -52,12 +53,32 @@ std::vector<Card> cards() {
     return r;
 }
 
+// Сколько видеопамяти Windows ещё отведёт этому помощнику, байт; 0 — неизвестно
+std::uint64_t videoLeft(int card) {
+    std::uint64_t left = 0;
+    IDXGIFactory1 *f = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) return 0;
+    IDXGIAdapter1 *a = nullptr;
+    if (f->EnumAdapters1(UINT(card), &a) == S_OK) {
+        IDXGIAdapter3 *x = nullptr;
+        DXGI_QUERY_VIDEO_MEMORY_INFO m{};
+        if (SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&x)))) {
+            if (SUCCEEDED(x->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m)) && m.Budget > m.CurrentUsage) left = m.Budget - m.CurrentUsage;
+            x->Release();
+        }
+        a->Release();
+    }
+    f->Release();
+    return left;
+}
+
 ONNXTensorElementDataType kindOf(Type t) { return ONNXTensorElementDataType(std::uint32_t(t)); }
 
 struct Model {
     Ort::Session session{nullptr};
     std::vector<std::string> ins, outs;
     int card = -1;                                 // −1 — процессор
+    bool cuda = false;
 };
 
 class Net {
@@ -75,6 +96,13 @@ public:
         case Order::Load: return load(in, out);
         case Order::Run: return run(in, out);
         case Order::Steps: return steps(in, out);
+        case Order::Cuda: {
+            std::string why;
+            const bool on = cuda(in.text(), why);
+            out.num(std::uint8_t(on));
+            out.text(why);
+            return;
+        }
         case Order::Drop: for (auto n = in.num<std::uint32_t>(); n; --n) m_kept.erase(in.num<std::uint64_t>()); return;
         case Order::Unload: { const auto id = in.num<std::uint32_t>(); m_models.erase(id); m_talks.erase(id); return; }
         case Order::Talk: {
@@ -134,7 +162,9 @@ private:
         if (windows) fix("samples", 160000);
         if (prints) { fix("voice", kVoicePrints); fix("fbank_frames", 998); fix("frames", 589); }
         for (auto n = in.num<std::uint32_t>(); n; --n) { const std::string name = in.text(); fix(name.c_str(), in.num<std::int64_t>()); }
-        if (in.num<std::uint8_t>()) {
+        const bool apart = in.num<std::uint8_t>() != 0, viaCuda = in.num<std::uint8_t>() != 0;
+        if (viaCuda && !m_cuda) throw std::runtime_error("дополнение CUDA не подключено");
+        if (apart) {
             o.AddConfigEntry("ep.dml.disable_graph_fusion", "1");
             // Веса отдельным файлом — нейросеть больше 2 ГБ или около того
             if (card < 0 && std::filesystem::exists(std::filesystem::path(file) += ".data")) o.SetGraphOptimizationLevel(ORT_DISABLE_ALL);        // процессор разворачивает половинные числа в полные: большой нейросети нужно вдвое больше памяти
@@ -142,14 +172,23 @@ private:
         if (card >= 0) {
             o.DisableMemPattern();
             o.SetExecutionMode(ORT_SEQUENTIAL);
+        }
+        if (viaCuda) {
+            // Память — ровно сколько нужно и не больше, чем Windows отводит: лишнее ушло бы в обычную память, и ПК бы завис
+            std::unordered_map<std::string, std::string> how{{"arena_extend_strategy", "kSameAsRequested"}, {"cudnn_conv_algo_search", "HEURISTIC"}};
+            if (const std::uint64_t left = videoLeft(card)) how["gpu_mem_limit"] = std::to_string(left);
+            o.AppendExecutionProvider_V2(m_env, {*m_cuda}, how);
+            if (threads > 0) o.SetIntraOpNumThreads(threads);              // избирательный проход считает процессор
+        } else if (card >= 0) {
             const OrtDmlApi *dml = nullptr;
             Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void **>(&dml)));
             Ort::ThrowOnError(dml->SessionOptionsAppendExecutionProvider_DML(o, card));
         } else if (threads > 0) o.SetIntraOpNumThreads(threads);
         Model m;
         m.card = card;
+        m.cuda = viaCuda;
         std::string whole;                         // переписанная; живёт, пока модель загружается
-        if (const bool lama = card >= 0 && file.filename() == L"lama_fp32.onnx"; lama || prints) {
+        if (const bool lama = card >= 0 && !viaCuda && file.filename() == L"lama_fp32.onnx"; lama || prints) {
             std::ifstream f(file, std::ios::binary);
             whole.resize(std::size_t(std::filesystem::file_size(file)));
             if (!f.read(whole.data(), std::streamsize(whole.size())) || !(lama ? fourDims(whole) > 0 : manyPrints(whole))) whole.clear();
@@ -251,7 +290,7 @@ private:
             if (bytes) std::memcpy(held.back().GetTensorMutableRawData(), data, std::size_t(bytes));
             io.BindInput(name.c_str(), held.back());
         }
-        const Ort::MemoryInfo here = m.card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, m.card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        const Ort::MemoryInfo here = m.cuda ? Ort::MemoryInfo("Cuda", OrtDeviceAllocator, 0, OrtMemTypeDefault) : m.card >= 0 ? Ort::MemoryInfo("DML", OrtDeviceAllocator, m.card, OrtMemTypeDefault) : Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         std::vector<bool> keep;
         for (auto n = in.num<std::uint32_t>(); n; --n) {
             const std::string name = in.text();
@@ -283,6 +322,19 @@ private:
         }
     }
 
+    // Дополнение CUDA: модуль рядом со своими библиотеками. Не вышло — остаётся DirectML
+    bool cuda(const std::string &folder, std::string &why) {
+        if (m_cuda) return true;
+        try {
+            const std::filesystem::path dir(std::u8string(folder.begin(), folder.end()));
+            SetDllDirectoryW(dir.c_str());
+            m_env.RegisterExecutionProviderLibrary("cuda", (dir / L"onnxruntime_providers_cuda.dll").wstring());
+            for (const auto &d : m_env.GetEpDevices()) if (!m_cuda && std::string(d.EpName()) == "CUDAExecutionProvider") m_cuda = d;
+            if (!m_cuda) why = "подходящей видеокарты нет";
+        } catch (const std::exception &e) { why = e.what(); }
+        return m_cuda.has_value();
+    }
+    std::optional<Ort::ConstEpDevice> m_cuda;
     Ort::Env m_env;
     Ort::MemoryInfo m_cpu;
     HANDLE m_stop, m_over = CreateEventW(nullptr, TRUE, FALSE, nullptr);

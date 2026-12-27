@@ -2,6 +2,7 @@
 #include "helper.h"
 #include "log.h"
 #include <algorithm>
+#include <set>
 #include <bit>
 #include <atomic>
 
@@ -11,6 +12,8 @@ namespace {
 constexpr std::uint64_t kPatience = 900;           // столько после остановки ждём помощника добром, мс
 
 std::mutex g_lock;
+fs::path g_cuda;
+std::set<Bench *> g_benches;
 fs::path g_helper;
 fs::path helperPath() {
     std::lock_guard g(g_lock);
@@ -221,7 +224,7 @@ std::string Talk::answer(const std::string &question, const std::vector<float> &
     }
 }
 
-Room::Room(fs::path helper, std::stop_token stop) : m_helper(std::move(helper)), m_link(std::make_shared<Link>(m_helper)) {
+Room::Room(fs::path helper, std::stop_token stop, fs::path cuda) : m_helper(std::move(helper)), m_link(std::make_shared<Link>(m_helper)), m_cudaAt(std::move(cuda)) {
     m_link->setStop(std::move(stop));
     const auto back = m_link->ask(Order::Cards, {});
     Reader r(back.data(), back.size());
@@ -237,9 +240,10 @@ Room::Room(fs::path helper, std::stop_token stop) : m_helper(std::move(helper)),
 Room::~Room() { m_link->kill(); }
 void Room::check() const { if (m_link->token().stop_requested()) throw Stopped{}; }
 
-std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &sizes, bool apart, int threads) {
+std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &sizes, bool apart, int threads, bool viaCuda) {
     const int card = cpu ? -1 : m_card;
-    auto &m = m_models[{file, {card, sizes}}];
+    if (viaCuda) m_cudaUsed = true;
+    auto &m = m_models[{file, {viaCuda ? card + 1000 : card, sizes}}];
     if (m) return m;
     Writer w;
     w.text(utf8(file));
@@ -249,12 +253,27 @@ std::shared_ptr<Model> Room::load(const fs::path &file, bool cpu, const Sizes &s
     w.num(std::uint32_t(sizes.size()));
     for (const auto &[name, n] : sizes) { w.text(name); w.num(n); }
     w.num(std::uint8_t(apart));
+    w.num(std::uint8_t(viaCuda));
     const auto back = m_link->ask(Order::Load, w);
     Reader r(back.data(), back.size());
     auto x = std::make_shared<Model>(m_link, r.num<std::uint32_t>());
     for (auto *to : {&x->ins, &x->outs})
         for (auto n = r.num<std::uint32_t>(); n; --n) { Model::Slot s; s.name = r.text(); s.type = r.num<Type>(); s.dims = r.dims(); to->push_back(std::move(s)); }
     return m = x;
+}
+bool Room::cuda() {
+    if (m_cudaOff || m_card < 0 || m_cudaAt.empty()) return false;
+    if (std::none_of(m_cards.begin(), m_cards.end(), [&](const Card &c) { return c.index == m_card && c.vendor == 0x10de; })) return false;
+    if (m_cuda < 0) {
+        Writer w;
+        w.text(utf8(m_cudaAt));
+        m_cudaUsed = true;                         // помощник упал при подключении — виновата она
+        const auto back = m_link->ask(Order::Cuda, w);
+        Reader r(back.data(), back.size());
+        m_cuda = r.num<std::uint8_t>() ? 1 : 0;
+        if (!m_cuda) core::warn("neuro.cuda.no");
+    }
+    return m_cuda == 1;
 }
 void Room::unload(const fs::path &file) {
     for (auto i = m_models.begin(); i != m_models.end();) {
@@ -294,9 +313,16 @@ void Room::clear() {
     m_talks.clear();
     m_link = std::make_shared<Link>(m_helper);
     m_link->setStop(stop);
+    m_cuda = -1;
 }
 
 void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }
+void Bench::setCuda(fs::path folder) {
+    std::lock_guard g(g_lock);
+    if (g_cuda == folder) return;
+    g_cuda = std::move(folder);
+    for (Bench *b : g_benches) { { std::lock_guard l(b->m_lock); b->m_cudaBad = false; } b->release(); }
+}
 Bench::Bench(std::chrono::milliseconds idle) : m_idle(idle), m_watch([this](std::stop_token stop) {
     std::unique_lock l(m_lock);
     while (!stop.stop_requested()) {
@@ -305,8 +331,8 @@ Bench::Bench(std::chrono::milliseconds idle) : m_idle(idle), m_watch([this](std:
         if (lies) m_wake.wait_until(l, stop, m_used + m_idle, [&] { return m_busy || !m_room; });
         else m_wake.wait(l, stop, [&] { return m_room && !m_busy; });
     }
-}) {}
-Bench::~Bench() { m_watch.request_stop(); m_wake.notify_all(); }
+}) { std::lock_guard g(g_lock); g_benches.insert(this); }
+Bench::~Bench() { { std::lock_guard g(g_lock); g_benches.erase(this); } m_watch.request_stop(); m_wake.notify_all(); }
 void Bench::setCpuOnly(bool on) { std::lock_guard g(m_lock); m_cpuOnly = on; }
 bool Bench::loaded() const { std::lock_guard g(m_lock); return m_room && !m_room->m_link->dead(); }
 void Bench::release() { { std::lock_guard g(m_lock); if (!m_busy) m_room.reset(); } m_wake.notify_all(); }
@@ -315,10 +341,14 @@ void Bench::open(std::stop_token stop, bool gpu) {
     std::unique_ptr<Room> room;
     bool cpuOnly;
     { std::lock_guard g(m_lock); if (m_room && m_room->m_link->dead()) m_room.reset(); cpuOnly = m_cpuOnly; }
-    if (!m_room) { room = std::make_unique<Room>(helperPath(), stop); std::lock_guard g(m_lock); m_room = std::move(room); }
+    fs::path cuda;
+    { std::lock_guard g(g_lock); cuda = g_cuda; }
+    if (std::lock_guard g(m_lock); m_room && m_room->m_cudaAt != cuda) m_room.reset();
+    if (!m_room) { room = std::make_unique<Room>(helperPath(), stop, cuda); std::lock_guard g(m_lock); m_room = std::move(room); }
     m_room->m_link->setStop(std::move(stop));
     const Card *c = bestCard(m_room->m_cards);
     m_room->m_card = gpu && !cpuOnly && c ? c->index : -1;
+    m_room->m_cudaUsed = false;
 }
 
 Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job) {
@@ -329,9 +359,11 @@ Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> 
     }
     struct Free { Bench &b; ~Free() { { std::lock_guard g(b.m_lock); b.m_busy = false; b.m_used = std::chrono::steady_clock::now(); } b.m_wake.notify_all(); } } free{*this};
     Done done;
-    for (bool gpu = true;; gpu = false) {
+    bool gpu = true, cuda = !m_cudaBad;
+    for (;;) {
         try {
             open(stop, gpu);
+            m_room->m_cudaOff = !cuda;
             done.gpu = m_room->card() >= 0;
             job(*m_room);
             return done;
@@ -339,11 +371,19 @@ Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> 
             throw;
         } catch (const Trouble &t) {
             // После сбоя видеокарты внутри помощника ничему верить нельзя: начинаем с нового
+            const bool byCuda = m_room && m_room->m_cudaUsed;
             { std::lock_guard g(m_lock); m_room.reset(); }
             if (stop.stop_requested()) throw Stopped{};
+            if (byCuda && cuda && t.kind != Trouble::NoHelper) {   // без CUDA видеокарта может и справиться
+                core::warn("neuro.cuda.off", {{"kind", int(t.kind)}});
+                cuda = false;
+                if (t.kind != Trouble::Memory) { std::lock_guard g(m_lock); m_cudaBad = true; }
+                continue;
+            }
             if (!done.gpu || t.kind == Trouble::NoHelper) throw;
             core::warn("neuro.fallback", {{"kind", int(t.kind)}});
             done = {false, true, t.what()};
+            gpu = false;
         }
     }
 }

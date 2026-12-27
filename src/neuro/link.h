@@ -12,9 +12,10 @@ namespace neuro {
 
 inline constexpr std::int64_t kVoiceWindows = 32, kVoicePrints = 4;         // «Кто говорит»: окон за раз; отпечатков из одного окна за раз
 
+// Cuda — подключить дополнение CUDA из папки: ответ 1 или 0 и причина
 enum class Order : std::uint32_t { Cards = 1, Load, Run, Drop, Unload,
                                    Talk, Ask, Read, Write,
-                                   Steps };         // разговорные модели: загрузить, задать вопрос, прочитать его кусок, писать ответ
+                                   Steps, Cuda };         // разговорные модели: загрузить, задать вопрос, прочитать его кусок, писать ответ
 enum class Answer : std::uint32_t { Ok, Failed, Memory, Lost, Stopped };     // Memory — не хватило памяти, Lost — видеокарта сбросилась
 enum class Type : std::uint32_t { Float = 1, Half = 10, Int64 = 7, Int32 = 6, Bool = 9, Byte = 2 };   // номера — как в ONNX
 

@@ -52,7 +52,7 @@ class Whole(nn.Module):
         cos, sin = M.rope_tables(frames, m.config.width // m.config.num_heads, 'cpu', torch.float32)
         self.register_buffer('cos', cos); self.register_buffer('sin', sin); self.frames = frames
 
-    def parts(self, f, x, groups):                        # строки друг от друга не зависят: по частям нужно меньше памяти. У прохода части равные: 46 = 2 × 23, 801 = 9 × 89
+    def parts(self, f, x, groups):                        # строки друг от друга не зависят: по частям нужно меньше памяти, иначе CUDA не хватает 4 ГБ
         n = int(x.shape[0]); step = -(-n // groups)
         return torch.cat([f(x[i:min(n, i + step)]) for i in range(0, n, step)], 0)
 
@@ -77,9 +77,9 @@ class Whole(nn.Module):
         z = (z + m.band_embedding[None, :, None] + m.policy_embedding.weight[0])[0]        # полосы × кадры × ширина
         for b in m.blocks:
             if isinstance(b, M.DualPathMamba):
-                z = self.parts(lambda q: q + both(b.time_mamba, q), z, 2); z = self.parts(lambda q: q + both(b.freq_mamba, q), z.transpose(0, 1), 9).transpose(0, 1)
+                z = self.parts(lambda q: q + both(b.time_mamba, q), z, 12); z = self.parts(lambda q: q + both(b.freq_mamba, q), z.transpose(0, 1), 9).transpose(0, 1)
             else:
-                z = self.parts(lambda q: self.time(b.time_transformer, q), z, 8); z = self.parts(lambda q: self.band(b.band_transformer, q), z.transpose(0, 1), 4).transpose(0, 1)
+                z = self.parts(lambda q: self.time(b.time_transformer, q), z, 12); z = self.parts(lambda q: self.band(b.band_transformer, q), z.transpose(0, 1), 9).transpose(0, 1)
         d = m.denoise_decoder; k, a = d.condition(d.controls).chunk(2, -1); z = z * (1 + k) + a
         r = torch.cat([h(z[i]).view(fr, e[i][1] - e[i][0], 4) for i, h in enumerate(d.heads)], 1)          # кадры × частоты × 4
         c = c[0]; re, im = c[..., 0], c[..., 1]

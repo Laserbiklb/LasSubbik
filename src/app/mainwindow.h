@@ -732,6 +732,7 @@ private:
     struct Bettering;                         // «Улучшить голос»: открытое окно
     struct BetterTask;                        // и задача после «Применить»
     void makeBetter();
+    bool offerCuda(std::function<void()> then);
     bool hasCleaner(core::Cleaner c) const;   // эта «Чем чистить» скачана
     void betterVoice(const core::SoundPick &pick);
     void listenBetter();

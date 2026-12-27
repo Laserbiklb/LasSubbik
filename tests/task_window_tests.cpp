@@ -230,6 +230,12 @@ static std::vector<ModelInfo> testModels(const FileServer &net) {
     put("lama", "lama.onnx");
     put("pp-ocrv6", "ocr.onnx");
     put("ffmpeg", "ffmpeg.zip");
+    // Дополнение из двух архивов: распаковываются оба
+    for (ModelInfo &i : m) if (i.id == "cuda") {
+        i.files.clear();
+        for (const char *f : {"ffmpeg.zip", "second.zip"}) i.files.push_back({f, net.files.at(f).size(), sum(net.files.at(f)), {net.url(std::string("go/") + f)}});
+        i.take = {"/bin/ffmpeg.exe", "/lib/second.dll"};
+    }
     return m;
 }
 
@@ -291,6 +297,30 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     CHECK(until([&] { return l.item(ff).state == Library::State::Ready; }));
     CHECK(QDir(root + "/D1/LasSubbik 2 Модели/ffmpeg").entryList(QDir::Files, QDir::Name) == QStringList({"LICENSE", "ffmpeg.exe", "package.json"}));
     CHECK(read(root + "/D1/LasSubbik 2 Модели/ffmpeg/ffmpeg.exe") == net.files["ffmpeg.exe"]);
+
+    // Дополнение для NVIDIA: без такой видеокарты строки нет, с ней — есть; архивов два, удаление сначала отпускает файлы
+    const int cuda = l.find("cuda");
+    CHECK(!m->button(cuda));
+    l.nvidia = 4ull << 30;
+    m->refresh();
+    CHECK(m->button(cuda) && m->button(cuda)->isEnabled() && m->button(cuda)->text() == "Скачать");
+    if (m->button(cuda)) {
+        m->ensureWidgetVisible(m->button(cuda));
+        QTest::qWait(60);
+        save(v, "set-models-cuda");
+        click(m->button(cuda));
+        CHECK(until([&] { return l.item(cuda).state == Library::State::Ready; }));
+        const QString at = root + "/D1/LasSubbik 2 Модели/cuda";
+        CHECK(QDir(at).entryList(QDir::Files, QDir::Name) == QStringList({"ffmpeg.exe", "package.json", "second.dll"}) && read(at + "/second.dll") == "вторая");
+        int left = 0;
+        l.leaving = [&] { ++left; };
+        CHECK(until([&] { return m->button(cuda)->text() == "Удалить" && m->button(cuda)->isEnabled(); }));
+        l.askRemove(cuda);
+        if (l.question()) l.question()->buttons()[1]->click();
+        CHECK(until([&] { return l.item(cuda).state == Library::State::Absent; }) && left == 1 && !QDir(at).exists());
+        l.leaving = {};
+    }
+    told.clear();
 
     // Связи нет: плашка и «Повторить»
     told.clear();
@@ -481,7 +511,7 @@ static void words() {
     const auto named = [](const char *id) { return !id || tx(id) != QLatin1String(id); };
     for (const ModelInfo &m : modelCatalogue()) {
         CHECK(ids.insert(m.id).second && named(m.section) && named(m.title) && named(m.warn));
-        for (const auto &f : m.files) { CHECK(f.size > 0 && f.sha256.size() == 64 && f.urls.size() == (m.id == "aligner-ultra" || m.id == "tapnext" || m.id == "propainter" || m.id == "mossformer2" || m.id == "voice-isolator" ? 1u : 2u)); for (const auto &u : f.urls) CHECK(u.starts_with("https://")); }
+        for (const auto &f : m.files) { CHECK(f.size > 0 && f.sha256.size() == 64 && f.urls.size() == (m.id == "aligner-ultra" || m.id == "tapnext" || m.id == "propainter" || m.id == "mossformer2" || m.id == "voice-isolator" || m.id == "cuda" ? 1u : 2u)); for (const auto &u : f.urls) CHECK(u.starts_with("https://")); }
     }
 }
 
@@ -525,6 +555,12 @@ int tasksPart(int argc, char **argv) {
     p.start("C:/Windows/System32/tar.exe", {"-a", "-cf", root + "/ffmpeg.zip", "-C", root + "/z", "ffmpeg-9.1"});
     p.waitForFinished();
     net.files["ffmpeg.zip"] = read(root + "/ffmpeg.zip");
+    QDir().mkpath(root + "/z/second/lib");
+    core::writeFile(fp(root + "/z/second/lib/second.dll"), "вторая");
+    QProcess p2;
+    p2.start("C:/Windows/System32/tar.exe", {"-a", "-cf", root + "/second.zip", "-C", root + "/z", "second"});
+    CHECK(p2.waitForFinished(20000));
+    net.files["second.zip"] = read(root + "/second.zip");
     CHECK(net.files["ffmpeg.zip"].size() > 600000);
     words();
     network(net, root);

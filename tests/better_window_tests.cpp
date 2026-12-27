@@ -1,6 +1,7 @@
 // «Улучшить голос» в настоящем окне: что нашлось, варианты, «Подробнее», несколько голосов, модель, «Было / Стало», задача, отмена.
 #include "app.h"
 #include "files.h"
+#include "http.h"
 #include "fitmark.h"
 #include "library.h"
 #include "mainwindow.h"
@@ -98,6 +99,7 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     Cleaner asked = Cleaner::Light;
     w.cleaner = [&](Cleaner c) { return [&asked, c, t = f.tool()](std::int64_t n, const sound::SplitRead &r, const sound::SplitWrite &o, const std::function<void(double)> &say, std::stop_token stop, MainWindow::VoiceMade &made) { asked = c; return t(n, r, o, say, stop, made); }; };
     set.set("fitLoud", true);
+    w.library().nvidia = 0;                        // видеокарта — не та, что стоит в этом ПК
     w.importFiles({dir + "/шумный.wav", dir + "/чистый.wav"});
     CHECK(until([&] { return !w.player().empty(); }) && until([&] { return step() == "Громкость к −14"; }));
     w.setTab(Tab::Sound);
@@ -127,14 +129,15 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     CHECK(until([&] { return w.library().asking() != nullptr; }));
     if (auto *a = w.library().asking()) { CHECK(a->title() == "Чтобы убрать шум и эхо, нужно скачать модель" && a->yes()->text() == "Скачать 15 МБ"); a->no()->click(); }
     QTest::qWait(60);
-    {
-        const QString d = models + "/dpdfnet";
+    const auto ready = [&](const char *id) {
+        const QString d = models + "/" + id;
         QDir().mkpath(d);
         QFile x(d + "/x");
         CHECK(x.open(QIODevice::WriteOnly) && x.write("1") == 1);
-        CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find("dpdfnet"))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
+        CHECK(writeFile(fromUtf8((d + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find(id))].version()}, {"files", Json::Array{Json::Object{{"name", "x"}, {"size", 1}}}}}).dump()) == Error::None);
         w.library().refresh();
-    }
+    };
+    ready("dpdfnet");
     CHECK(until([&] { return !b->modelButton()->isVisible(); }));
     grab(b, "Улучшить-голос");
     b->moreButton()->click();
@@ -207,6 +210,33 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     CHECK(w.hintBar()->shown() == "Слушаете — меняйте галочки и варианты, слышно сразу");
     b->playButton()->click();
     CHECK(until([&] { return !w.player().playing(); }) && !clip(noisy).better);
+
+    // «Сильная» впервые, видеокарта NVIDIA, дополнения нет: один вопрос, «Без него» — чистка идёт дальше
+    ready("voice-isolator");
+    w.library().nvidia = 4ull << 30;
+    CHECK(until([&] { return w.library().item(w.library().find("voice-isolator")).state == Library::State::Ready; }));
+    b->which()->onChange(1);
+    w.commands().trigger("home");
+    int before2 = f.calls;
+    b->cleanerBox()->onChange(2);
+    CHECK(until([&] { return w.library().asking() != nullptr; }) && f.calls == before2);
+    if (auto *a = w.library().asking()) {
+        CHECK(a->title() == "Ускорить «Сильную» чистку?" && a->no()->text() == "Без него" && a->yes()->text() == "Скачать 1,4 ГБ");
+        QTest::qWait(60);
+        if (!shots.isEmpty()) a->grab(a->body()).save(shots + "/Улучшить-CUDA.png");
+        a->no()->click();
+    }
+    CHECK(until([&] { return f.calls > before2; }) && asked == Cleaner::Strong && !w.library().asking());
+    before2 = f.calls;
+    b->cleanerBox()->onChange(0);
+    CHECK(until([&] { return f.calls > before2; }));
+    QTest::qWait(400);
+    before2 = f.calls;
+    b->cleanerBox()->onChange(2);
+    CHECK(until([&] { return f.calls > before2; }) && !w.library().asking());       // второй раз не спрашивает
+    w.library().nvidia = 0;
+    b->cleanerBox()->onChange(0);
+    QTest::qWait(400);
 
     // «Применить»: задача, один шаг, громкость от программы ушла; повтор не копит; отмена возвращает всё
     f.hold = 1;
@@ -318,19 +348,46 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(40);
 }
 
-// Настоящая модель, вручную: LAS_DPDF — папка с ней, LAS_VOICE — запись голоса, LAS_NET — 1 «Бережная», 2 «Сильная»
+// Настоящая модель, вручную: LAS_DPDF — папка с ней, LAS_VOICE — запись голоса, LAS_NET — 1 «Бережная», 2 «Сильная», LAS_CUDA_ZIP — папка с архивами дополнения
+// Архивы дополнения CUDA, которые уже лежат на диске; чего нет — из интернета
+struct DiskHttp : core::Http {
+    QString dir;
+    WinHttp net;
+    Reply get(const std::string &url, std::uint64_t from, std::uint64_t to, const std::function<bool(const Reply &)> &head, const Sink &sink, std::stop_token stop) override {
+        QFile f(dir + "/" + QString::fromStdString(url.substr(url.rfind('/') + 1)));
+        if (!f.open(QIODevice::ReadOnly)) return net.get(url, from, to, head, sink, stop);
+        Reply r;
+        r.code = 206;
+        r.total = std::uint64_t(f.size());
+        if (!head(r)) return r;
+        f.seek(qint64(from));
+        for (std::uint64_t left = std::min<std::uint64_t>(to, r.total) - from; left && !stop.stop_requested();) { const QByteArray b = f.read(qint64(std::min<std::uint64_t>(left, 1 << 20))); if (b.isEmpty() || !sink(b.data(), std::size_t(b.size()))) break; left -= std::uint64_t(b.size()); }
+        return r;
+    }
+};
 static void real(MainWindow &w, const QString &model, const QString &voice, const QString &models) {
     using namespace core;
     const int net = qEnvironmentVariableIntValue("LAS_NET");
     const QString name = net == 1 ? "mossformer2" : net == 2 ? "voice-isolator" : "dpdfnet", to = models + "/" + name;
     QDir().mkpath(to);
     Json::Array files;
-    for (const char *n : net == 1 ? std::vector<const char *>{"moss.onnx"} : net == 2 ? std::vector<const char *>{"isolator.onnx"} : std::vector<const char *>{"dpdfnet8_48khz_hr.onnx", "README.md"}) {
+    for (const char *n : net == 1 ? std::vector<const char *>{"moss.onnx"} : net == 2 ? std::vector<const char *>{"isolator-2.onnx"} : std::vector<const char *>{"dpdfnet8_48khz_hr.onnx", "README.md"}) {
         CHECK(QFile::copy(model + "/" + n, to + "/" + n));
         files.push_back(Json::Object{{"name", n}, {"size", std::int64_t(QFileInfo(model + "/" + n).size())}});
     }
     CHECK(writeFile(fromUtf8((to + "/package.json").toStdString()), Json(Json::Object{{"version", w.library().models()[std::size_t(w.library().find(name.toUtf8().constData()))].version()}, {"files", files}}).dump()) == Error::None);
     w.library().refresh();
+    if (const QString zips = qEnvironmentVariable("LAS_CUDA_ZIP"); !zips.isEmpty()) {
+        auto http = std::make_shared<DiskHttp>();
+        http->dir = zips;
+        w.library().http = http;
+        QElapsedTimer x;
+        x.start();
+        const int cuda = w.library().find("cuda");
+        CHECK(until([&] { return w.library().counted(); }) && w.library().download({cuda}) > 0);
+        CHECK(until([&] { return w.library().item(cuda).state == Library::State::Ready; }, 200000));
+        std::printf("  дополнение CUDA: проверено и распаковано за %.0f с\n", double(x.elapsed()) / 1000);
+    } else w.library().nvidia = 0;
     w.importFiles({voice});
     CHECK(until([&] { return !w.player().empty(); }));
     w.setTab(Tab::Sound);

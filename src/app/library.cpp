@@ -146,8 +146,18 @@ std::vector<ModelInfo> modelCatalogue() {
     // Переведены нами (tools/neuro/moss.py, isolator.py); лицензия обеих — Apache-2.0
     const auto clean = [](const char *file, quint64 size, const char *sum) { return core::RemoteFile{file, size, sum, {std::string("https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/") + file}}; };
     add("mossformer2", "models.sound", "model.clean.gentle", "MossFormer2", {clean("moss.onnx", 164752726, "978357d137cf168a3002fcd0ba119a0f229e72574b7edf1bb1816baa43ef0ad2")});
-    add("voice-isolator", "models.sound", "model.clean.strong", "Voice Isolator 1.5", {clean("isolator.onnx", 163959079, "eb55c73b7fdd76a458af298fb46e1295ee8a4667961606654ad9f91b43ac6620")});
-    add("cuda", "models.addons", "model.cuda", "CUDA", {}).addon = true;
+    add("voice-isolator", "models.sound", "model.clean.strong", "Voice Isolator 1.5", {clean("isolator-2.onnx", 164533041, "2e17a9c50ce3b31771a333d94a4dce655c7827193a231e3edabdd5a209ad065a")});
+    ModelInfo &c = add("cuda", "models.addons", "model.cuda", "CUDA",
+        {{"cuda-ep.zip", 306169700, "6cffd87d1c46e2c57c15622b451649429dc95dc8d821b75b6ae7374c19165664", {"https://github.com/microsoft/onnxruntime/releases/download/plugin-ep-cuda/v0.4.0/cuda_ep_cuda12_0.4.0_win-x64.zip"}},
+         {"cublas.zip", 391443627, "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6", {"https://github.com/ggml-org/llama.cpp/releases/download/b13733/cudart-llama-bin-win-cuda-12.4-x64.zip"}},
+         {"cudnn.zip", 698319054, "69e3b98a4307d9981cdb9503e252a9c7d1d760ded838b5728db98b714ba97088", {"https://files.pythonhosted.org/packages/3e/fe/ed733d2337cdde5af83f6520778c90d5fe6bd5e5cbca16e368e8392ae5f8/nvidia_cudnn_cu12-9.29.0.40-py3-none-win_amd64.whl"}},
+         {"cudart.zip", 3591604, "8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891", {"https://files.pythonhosted.org/packages/59/df/e7c3a360be4f7b93cee39271b792669baeb3846c58a4df6dfcf187a7ffab/nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl"}}});
+    c.addon = c.nvidia = true;
+    c.about = "model.cuda.about";
+    // cudart нужна новая, из пакета NVIDIA: у llama.cpp лежит 12.4, с ней модуль не загружается
+    c.take = {"onnxruntime_providers_cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "/bin/cudart64_12.dll", "/bin/cudnn64_9.dll", "/bin/cudnn_adv64_9.dll", "/bin/cudnn_cnn64_9.dll",
+              "/bin/cudnn_engines_precompiled64_9.dll", "/bin/cudnn_engines_runtime_compiled64_9.dll", "/bin/cudnn_engines_tensor_ir64_9.dll", "/bin/cudnn_ext64_9.dll", "/bin/cudnn_graph64_9.dll",
+              "/bin/cudnn_heuristic64_9.dll", "/bin/cudnn_ops64_9.dll", "/licenses/LICENSE", "/licenses/License.txt"};
     ModelInfo &f = add("ffmpeg", "models.addons", "model.ffmpeg", "FFmpeg",
         {{"ffmpeg-9.1-essentials_build.zip", 119467219, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
           {"https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip", "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"}}});
@@ -318,6 +328,7 @@ bool Library::commitFolder(const fs::path &to, std::stop_token stop) {
 
 void Library::startMove(const fs::path &to) {
     const fs::path from = fp(folder(Models));
+    if (leaving) leaving();
     auto out = std::make_shared<core::FolderMove::Out>();
     QElapsedTimer t;
     t.start();
@@ -370,6 +381,7 @@ void Library::need(const QString &title, const QString &note, const QList<int> &
     if (m_ask) m_ask->close();
     auto agreed = std::make_shared<bool>(false);
     m_ask = new DownloadAsk(m_window, title, note, rows, sizeText(total), [=, this] { *agreed = true; download(left, note, w); });
+    if (!w.without.isEmpty()) m_ask->no()->setText(w.without);
     if (w.refused) connect(m_ask, &Dialog::closed, this, [agreed, no = w.refused] { if (!*agreed) no(); }, Qt::QueuedConnection);
     m_ask->ask();
     auto paid = std::make_shared<bool>(false);
@@ -451,16 +463,15 @@ int Library::download(const QList<int> &asked, const QString &note, const Wanted
             }
             if (!m.take.empty()) {
                 c.doing(tx("download.unpack"));
-                const fs::path zip = dir / core::fromUtf8(m.files[0].name);
                 std::vector<fs::path> got;
-                out->disk = unzip(zip, [&](const std::string &n) {
+                for (const auto &f : m.files) if (out->disk == Error::None && !c.stopped()) out->disk = unzip(dir / core::fromUtf8(f.name), [&](const std::string &n) {
                     for (const std::string &t : m.take) if (n.ends_with(t)) { got.push_back(dir / core::fromUtf8(t.substr(t.rfind('/') + 1))); return got.back(); }
                     return fs::path();
                 }, c.stop());
                 if (c.stopped()) return;
                 if (out->disk != Error::None) { out->r.what = out->disk == Error::NoSpace ? Fetch::NoSpace : Fetch::Disk; out->r.need = m.size() * 2 + o.reserve; out->r.free = core::freeSpace(dir); return; }
                 for (const fs::path &p : got) list.push_back(core::Json::Object{{"name", core::toUtf8(p.filename())}, {"size", std::int64_t(fs::file_size(p, ec))}});
-                fs::remove(zip, ec);
+                for (const auto &f : m.files) fs::remove(dir / core::fromUtf8(f.name), ec);
             }
             // Запись «готово» — последней: до неё модель считается недокачанной
             if (out->disk = core::writeFile(dir / kPackage, core::Json(core::Json::Object{{"version", m.version()}, {"files", std::move(list)}}).dump()); out->disk != Error::None) { out->r.what = Fetch::Disk; return; }
@@ -510,7 +521,11 @@ void Library::askRemove(int i) {
     const Item it = item(i);
     ask(tx("model.remove").arg(name(i), sizeText(it.real)), tx("model.remove.text"), {{tx("cancel"), {}}, {tx("model.delete"), [this, i](bool) {
         if (m_loading.contains(i) || m_moving) return;
-        after([dir = modelDir(m_models[size_t(i)].id)] { removeDir(dir); }, [this] { refresh(); });
+        if (leaving) leaving();
+        after([dir = modelDir(m_models[size_t(i)].id)] {
+            // Помощник нейросетей только что закрылся и ещё отпускает файлы
+            for (int n = 0; n < 30 && (removeDir(dir), fs::exists(dir)); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }, [this] { refresh(); });
     }}});
 }
 

@@ -16,6 +16,8 @@ struct ModelInfo {
     const char *warn = nullptr;               // «Нужно 32 ГБ оперативной памяти»
     std::vector<std::string> take;            // из архива нужны только файлы с такими концами имён
     bool addon = false;                       // дополнение, а не модель
+    bool nvidia = false;                      // нужно только тем, у кого есть видеокарта NVIDIA: остальным не показывается
+    const char *about = nullptr;              // серым под названием: зачем это
     quint64 size() const { quint64 n = 0; for (const auto &f : files) n += f.size; return n; }
     std::string version() const;
 };
@@ -29,7 +31,7 @@ public:
     enum class State { Unknown, Absent, Part, Ready };
     struct Item { State state = State::Unknown; quint64 have = 0, real = 0; };
     // Что начать, когда скачается: само или кнопкой в плашке
-    struct Wanted { QString button; std::function<void()> run; std::function<void()> refused{}; };      // refused — скачивать не стали
+    struct Wanted { QString button; std::function<void()> run; std::function<void()> refused{}; QString without{}; };      // refused — скачивать не стали; without — вместо «Отмена»
     enum Place { Service, Models };
     static constexpr int kLimit = 50, kLimitMin = 5;
 
@@ -77,6 +79,8 @@ public:
     core::FetchOptions fetch;
     core::FolderMove::Options move;
     std::function<QString()> pickFolder;
+    std::function<void()> leaving;            // сейчас файлы моделей удалят или перенесут: отпустить их
+    quint64 nvidia = 0;                       // память видеокарты NVIDIA, байт; 0 — такой нет
     std::function<std::function<bool()>()> mayStart;  // условие, при котором действие начнётся само
     // Итог задачи: плашка и, если окно не на виду, уведомление Windows
     std::function<void(core::MessageKind, const QString &title, const QString &text, const QList<MessageAction> &, bool sticky, bool download, qint64 ms)> tell;

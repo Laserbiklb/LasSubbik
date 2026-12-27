@@ -16,7 +16,8 @@ namespace {
 constexpr std::int64_t tryOf(core::Cleaner c) { return 48000 * (c == core::Cleaner::Strong ? 8 : 12); }
 constexpr std::int64_t kSpareSound = 48000 * 10;               // запас с каждой стороны: край можно немного вытянуть
 struct Net { const char *id, *file; };
-constexpr Net kNets[] = {{"dpdfnet", "dpdfnet8_48khz_hr.onnx"}, {"mossformer2", "moss.onnx"}, {"voice-isolator", "isolator.onnx"}};
+constexpr Net kNets[] = {{"dpdfnet", "dpdfnet8_48khz_hr.onnx"}, {"mossformer2", "moss.onnx"}, {"voice-isolator", "isolator-2.onnx"}};
+constexpr quint64 kCudaRoom = 2900ull << 20;                   // «Сильной» хватает видеокарты на 3 ГБ
 const Net &netOf(core::Cleaner c) { return kNets[std::size_t(c)]; }
 // Самый разговорчивый кусок записи с её правками: на нём подбирается громкость
 std::vector<float> sampleOf(const core::Media &m, const core::Clip &c, core::Span at, std::stop_token stop) {
@@ -88,9 +89,10 @@ void MainWindow::makeBetter() {
             io.read = read;
             io.write = write;
             io.progress = progress;
-            made.cpu = true;                                   // видеокарте этих нейросетей не хватает памяти или слоёв
-            if (net == core::Cleaner::Light) return neuro::cleanLight(*bench, model, length, std::move(io), stop);
-            return !neuro::cleanWhole(*bench, model, net == core::Cleaner::Gentle ? hear::kGentle : hear::kStrong, length, std::move(io), stop, true).stopped;
+            if (net == core::Cleaner::Light) { made.cpu = true; return neuro::cleanLight(*bench, model, length, std::move(io), stop); }
+            const auto done = neuro::cleanWhole(*bench, model, net == core::Cleaner::Gentle ? hear::kGentle : hear::kStrong, length, std::move(io), stop);
+            (done.how.gpu ? made.gpu : made.cpu) = true;
+            return !done.stopped;
         };
     };
     m_sound->onBetter = [this](const core::SoundPick &pick) { betterVoice(pick); };
@@ -99,6 +101,16 @@ void MainWindow::makeBetter() {
         m_betterWindow->setPlaying(m_player->playing());
         if (!m_player->playing() && std::exchange(m_bettering->live, false)) m_player->showLive(m_workspace->project(), m_player->cursor());
     });
+}
+
+// «Сильная» запускается впервые, а видеокарта NVIDIA и без дополнения: спросить один раз. Истина — спросили, продолжит then
+bool MainWindow::offerCuda(std::function<void()> then) {
+    const int i = m_library->find("cuda");
+    if (i < 0 || m_library->nvidia < kCudaRoom || m_library->item(i).state != Library::State::Absent || m_settings.value(QStringLiteral("cudaAsked")).toBool()) return false;
+    m_settings.set(QStringLiteral("cudaAsked"), true);
+    const auto again = [b = std::weak_ptr(m_bettering), this, then = std::move(then)] { if (const auto x = b.lock(); x && x == m_bettering && !x->closed) then(); };
+    m_library->need(tx("cuda.offer"), tx("cuda.offer.note"), {i}, {tx("sound.better"), again, again, tx("cuda.without")});
+    return true;
 }
 
 bool MainWindow::hasCleaner(core::Cleaner c) const { return m_library->item(m_library->find(netOf(c).id)).state == Library::State::Ready; }
@@ -377,6 +389,7 @@ void MainWindow::tryClean() {
             if (ahead) b->end = std::min(core::timeOfSample(*c, edge), c->start + c->length);
             // Чистка быстрее воспроизведения — следующий кусок готовится на ходу. «Сильная» не успевает: только первый
             if (b->trying || (ahead && (!b->live || net == core::Cleaner::Strong || ahead > 48000 * 9))) break;
+            if (net == core::Cleaner::Strong && offerCuda([this] { tryClean(); })) break;
             cleanPiece(i, back ? core::Span{std::max(seen.from, edge - tryOf(net)), std::min(seen.to, edge + (ahead ? 96000 : 1))} : core::Span{std::max(seen.from, edge - (ahead ? 96000 : 0)), std::min(seen.to, edge + tryOf(net))});
             break;
         }
@@ -438,6 +451,7 @@ void MainWindow::applyBetter() {
     if (!b || m_voice->refuse()) return;
     core::Session &s = m_workspace->session();
     if (s.saving()) { m_workspace->whenIdle([this, b] { if (m_bettering == b) applyBetter(); }); return; }
+    for (std::size_t i = 0; i < b->all.size(); ++i) if (const auto u = m_betterWindow->useOf(i); u.cleaner == core::Cleaner::Strong && u.found.speech && wantsClean(u) && hasCleaner(u.cleaner) && offerCuda([this] { applyBetter(); })) return;
     auto t = std::make_shared<BetterTask>();
     t->project = s.id();
     t->at = m_workspace->at();

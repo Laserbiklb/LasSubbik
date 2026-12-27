@@ -49,10 +49,19 @@ static int fake(HANDLE in, HANDLE out, HANDLE stop) {
             w.num(std::uint32_t(2));
             w.text("Встроенная"); w.num(std::uint32_t(0x8086)); w.num(std::uint64_t(128) << 20); w.num(std::int32_t(0));
             w.text("Отдельная"); w.num(std::uint32_t(0x10DE)); w.num(std::uint64_t(4096) << 20); w.num(std::int32_t(1));
+        } else if (head.order == Order::Cuda) {
+            const std::string at = r.text();
+            if (at == "crash") return 9;
+            w.num(std::uint8_t(at != "old"));
+            w.text(at == "old" ? "старый драйвер" : "");
         } else if (head.order == Order::Load) {
             name = r.text();
             name = name.substr(name.find_last_of("/\\") + 1);
             gpu = r.num<std::int32_t>() == 1;
+            const bool cuda = body.back() != 0;    // последним — считать ли через CUDA
+            if (cuda && name == "cudacrash") return 8;
+            if (cuda && name == "cudamemory") fail(Answer::Memory, "BFCArena");
+            else
             if (gpu && name == "crash") return 7;
             if (gpu && name == "memory") fail(Answer::Memory, "8007000E");
             else if (gpu && name == "lost") fail(Answer::Lost, "887A0005");
@@ -105,6 +114,36 @@ static void troubles() {
         CHECK(times == 2 && on == std::vector{1, -1} && !d.gpu && d.fellBack && !d.why.empty());
         const auto e = b.work({}, [&](Room &r) { r.load("good")->run({}, {}); });
         CHECK(e.gpu && !e.fellBack);               // следующая работа снова пробует видеокарту
+    }
+    // Дополнение CUDA: сначала она, потом видеокарта без неё, потом процессор
+    {
+        const auto job = [&](const char *name, std::vector<std::pair<int, bool>> &on) { return b.work({}, [&](Room &r) { const bool cuda = r.cuda(); on.emplace_back(r.card(), cuda); r.load(name, false, {}, false, 0, cuda)->run({}, {}); }); };
+        using On = std::vector<std::pair<int, bool>>;
+        On on;
+        CHECK(job("good", on).gpu && on == On{{1, false}});                    // дополнения нет
+        Bench::setCuda("good");
+        CHECK(!b.loaded());                                                    // свободный помощник закрылся и отпустил файлы
+        on = {}; auto d = job("good", on);
+        CHECK(d.gpu && !d.fellBack && on == On{{1, true}});
+        on = {}; d = job("cudamemory", on);                                    // памяти не хватило — только в этот раз
+        CHECK(d.gpu && !d.fellBack && on == On{{1, true}, {1, false}});
+        on = {}; job("good", on); CHECK(on == On{{1, true}});
+        on = {}; d = job("crash", on);                                         // падает везде, кроме процессора
+        CHECK(!d.gpu && d.fellBack && on == On{{1, true}, {1, false}, {-1, false}});
+        Bench::setCuda(""); Bench::setCuda("good");                            // скачали заново — снова пробует
+        on = {}; d = job("cudacrash", on);
+        CHECK(d.gpu && !d.fellBack && on == On{{1, true}, {1, false}});
+        on = {}; job("good", on); CHECK(on == On{{1, false}});                 // подвела — до перезапуска без неё
+        Bench::setCuda("old");
+        on = {}; CHECK(job("good", on).gpu && on == On{{1, false}});
+        Bench::setCuda("crash");
+        on = {}; d = b.work({}, [&](Room &r) { const bool cuda = r.cuda(); on.emplace_back(r.card(), cuda); });
+        CHECK(d.gpu && on == On{{1, false}});
+        Bench::setCuda("good");
+        b.setCpuOnly(true);
+        on = {}; job("good", on); CHECK(on == On{{-1, false}});
+        b.setCpuOnly(false);
+        Bench::setCuda({});
     }
     // Разговор: вопрос по кускам, ответ порциями, ход только вперёд; видеокарта потерялась — всё сначала на процессоре
     for (const bool lost : {false, true}) {

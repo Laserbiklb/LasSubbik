@@ -47,12 +47,14 @@ int main(int argc, char **argv) {
         io.read = [&](std::int64_t from, float *to, int count) { std::copy_n(s.data() + from * 2, std::size_t(count) * 2, to); return true; };
         io.write = [&](const float *v, int count) { o.write(reinterpret_cast<const char *>(v), std::streamsize(count) * 8); return true; };
         const auto t = std::chrono::steady_clock::now();
-        // Седьмое слово: gentle или strong; восьмое: cpu
+        // Седьмое слово: gentle или strong; восьмое: cpu или папка CUDA
         const std::string kind = argc > 6 ? argv[6] : "";
         try {
             if (kind.empty()) CHECK(neuro::cleanLight(bench, argv[3], std::int64_t(s.size() / 2), io, {}));
             else {
-                const auto r = neuro::cleanWhole(bench, argv[3], kind == "gentle" ? kGentle : kStrong, std::int64_t(s.size() / 2), io, {}, argc > 7);
+                bench.setCpuOnly(argc > 7 && !std::strcmp(argv[7], "cpu"));
+                if (argc > 7 && std::strcmp(argv[7], "cpu")) neuro::Bench::setCuda(argv[7]);
+                const auto r = neuro::cleanWhole(bench, argv[3], kind == "gentle" ? kGentle : kStrong, std::int64_t(s.size() / 2), io, {});
                 CHECK(!r.stopped);
                 std::printf("%s%s\n", r.how.gpu ? "видеокарта" : "процессор", r.how.fellBack ? (", видеокарта не справилась: " + r.how.why).c_str() : "");
             }

@@ -118,7 +118,7 @@ private:
 // Один помощник и всё, что в нём загружено. Дают только на время работы
 class Room {
 public:
-    Room(std::filesystem::path helper, std::stop_token stop);
+    Room(std::filesystem::path helper, std::stop_token stop, std::filesystem::path cuda = {});
     ~Room();
     const std::vector<Card> &cards() const { return m_cards; }
     int card() const { return m_card; }            // на чём считать сейчас; −1 — процессор
@@ -126,7 +126,9 @@ public:
     // sizes — закрепить стороны, которые в модели любые (имя стороны и число): видеокарта готовится один раз и берёт меньше памяти
     // apart — действие за действием: слитая в одно, большая модель берёт память с округлением до степени двойки
     using Sizes = std::map<std::string, std::int64_t>;
-    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false, const Sizes &sizes = {}, bool apart = false, int threads = 0);      // threads 0 — половина всех
+    std::shared_ptr<Model> load(const std::filesystem::path &file, bool cpu = false, const Sizes &sizes = {}, bool apart = false, int threads = 0, bool viaCuda = false);      // threads 0 — половина всех; viaCuda — только после cuda()
+    // Есть ли дополнение CUDA и годится ли ему эта видеокарта. Первый вопрос подключает его: около секунды
+    bool cuda();
     // sound — звуковая часть, пусто — не слушает; room — сколько меток вмещают вопрос и ответ вместе
     std::shared_ptr<Talk> talk(const std::filesystem::path &text, const std::filesystem::path &sound, int room);
     bool has(const std::filesystem::path &file) const;         // уже загружена там, где сейчас считаем
@@ -142,6 +144,9 @@ private:
     std::shared_ptr<Link> m_link;
     std::vector<Card> m_cards;
     int m_card = -1;
+    const std::filesystem::path m_cudaAt;
+    int m_cuda = -1;                               // −1 — ещё не спрашивали
+    bool m_cudaOff = false, m_cudaUsed = false;    // в этой работе: нельзя; понадобилась
     std::map<std::pair<std::filesystem::path, std::pair<int, Sizes>>, std::shared_ptr<Model>> m_models;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;
 };
@@ -151,9 +156,11 @@ public:
     explicit Bench(std::chrono::milliseconds idle = std::chrono::minutes(5));
     ~Bench();
     static void setHelper(std::filesystem::path exe);      // автотест подставляет своего; пусто — рядом с программой
+    // Папка дополнения CUDA; пусто — нет. Сменилась — свободные помощники закрываются и отпускают его файлы
+    static void setCuda(std::filesystem::path folder);
     void setCpuOnly(bool on);                      // «Видеокарта: не использовать»
     struct Done { bool gpu = false, fellBack = false; std::string why; };      // fellBack — видеокарта не справилась
-    // Работы идут по одной. Видеокарта не справилась — job зовётся ещё раз, уже на процессоре: сделанное пусть помнит сама.
+    // Работы идут по одной. CUDA не справилась — job зовётся ещё раз без неё, видеокарта не справилась — на процессоре: сделанное пусть помнит сама.
     // Бросает Stopped и Trouble.
     Done work(std::stop_token stop, const std::function<void(Room &)> &job);
     void release();                                // память нужна просмотру: выгрузить, если сейчас не считает
@@ -166,7 +173,7 @@ private:
     mutable std::mutex m_lock;                     // над m_room, m_busy, m_used
     std::condition_variable_any m_wake;
     std::unique_ptr<Room> m_room;
-    bool m_busy = false, m_cpuOnly = false;
+    bool m_busy = false, m_cpuOnly = false, m_cudaBad = false;     // m_cudaBad — подвела: до перезапуска программы без неё
     std::chrono::steady_clock::time_point m_used;
     std::jthread m_watch;
 };

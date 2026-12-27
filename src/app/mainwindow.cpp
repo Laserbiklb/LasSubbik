@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "computer.h"
+#include "bench.h"
 #include "burnwindow.h"
 #include "reframe.h"
 #include "cutout.h"
@@ -1144,6 +1146,12 @@ void MainWindow::makeWorkspace(const QString &folder) {
     };
     m_library = new Library(this, m_settings, *m_tasks, folder);
     m_library->tell = [this](auto &&...a) { tell(a...); };
+    m_library->nvidia = videoMemory(true);
+    m_library->leaving = [] { neuro::Bench::setCuda({}); };
+    connect(m_library, &Library::changed, this, [this] {
+        const int i = m_library->find("cuda");
+        if (i >= 0 && !m_library->moving() && m_library->item(i).state != Library::State::Unknown) neuro::Bench::setCuda(m_library->item(i).state == Library::State::Ready ? m_library->file(i, "") : core::fs::path());
+    });
     // Само начинается, только если проект тот же и ничего другого не идёт
     m_library->mayStart = [this] {
         return [this, id = m_workspace->session().id(), state = m_workspace->session().doc.state().id()] {

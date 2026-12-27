@@ -43,7 +43,7 @@ int CardPage::arrange(int width) {
         for (int i = 0; i < c.rows.size(); ++i) {
             Row &r = c.rows[i];
             // Модель: 36, с янтарной строкой 43; остальные: 44, с пояснением 52,4. Черта над строкой входит в 36 и 44
-            const bool two = !(r.compact ? r.warn : r.sub).isEmpty();
+            const bool two = !r.sub.isEmpty() || (r.compact && !r.warn.isEmpty());
             r.lines = 1;
             if (two && !r.compact && !r.sub.contains(u'\\')) {
                 int room = width - 28 - (r.valueWidth ? r.valueWidth + 14 : 0);

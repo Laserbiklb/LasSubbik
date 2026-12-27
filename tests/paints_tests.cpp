@@ -274,10 +274,10 @@ int main(int argc, char **argv) {
             Net n;
             Desk d(e, &n);
             std::atomic<int> asked = 0;
-            d.paints->onAsked = [&](bool b) { asked += b ? 1 : 100; };
+            d.paints->onAsked = [&](bool b) { asked += b ? 1 : 1000000; };
             d.put(m);
             d.stage->show(g.time(10));
-            CHECK(d.idle() && d.good() && asked > 0 && asked < 100 && !d.paints->best() && d.paints->spans()->at(mask)[0].ready);
+            CHECK(d.idle() && d.good() && asked > 0 && asked < 1000000 && !d.paints->best() && d.paints->spans()->at(mask)[0].ready);
         }
         {
             Net n;

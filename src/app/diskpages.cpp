@@ -47,7 +47,7 @@ ModelsPage::ModelsPage(Library &library, Tasks &tasks, const QString &adapter, Q
 QString ModelsPage::shape() const {
     QString s;
     for (int i = 0; i < int(m_lib.models().size()); ++i) s += QString::number(int(m_lib.item(i).state)) + (m_lib.taskOf(i) ? (m_tasks.stopping(m_lib.taskOf(i)) ? 's' : 'd') : '-');
-    return s + (m_lib.moving() ? 'm' : '-') + QString::number(m_lib.modelsSize());
+    return s + (m_lib.nvidia ? 'n' : '-') + (m_tasks.busy() ? 'b' : '-') + (m_lib.moving() ? 'm' : '-') + QString::number(m_lib.modelsSize());
 }
 
 void ModelsPage::refresh() {
@@ -75,12 +75,14 @@ void ModelsPage::refresh() {
     cards << CardPage::Card{{}, tx("models.size").arg(m_lib.counted() ? sizeText(m_lib.modelsSize(), 2) : QStringLiteral("…")), {}};
     for (int i = 0; i < int(m_lib.models().size()); ++i) {
         const ModelInfo &m = m_lib.models()[size_t(i)];
+        if (m.nvidia && !m_lib.nvidia && m_lib.item(i).state <= Library::State::Absent) continue;
         if (cards.last().title != tx(m.section)) cards << CardPage::Card{tx(m.section), {}, {}};
         CardPage::Row r;
         r.compact = true;
         r.text = m_lib.name(i);
         r.tech = m.tech;
         if (m.warn) r.warn = tx(m.warn);
+        if (m.about) r.sub = tx(m.about);
         r.valueWidth = 64;
         const auto state = m_lib.item(i).state;
         const int task = m_lib.taskOf(i);
@@ -92,7 +94,7 @@ void ModelsPage::refresh() {
         b->setAccessibleName(b->text() + QStringLiteral(": ") + r.text);
         if (ready && !task) { b->setFill(QColor(0x30, 0x30, 0x30)); b->setColor(QColor(kGray)); }
         if (m.files.empty()) b->setNotReady();
-        else if (m_lib.moving()) wait(b, true);
+        else if (m_lib.moving() || (m.nvidia && ready && !task && m_tasks.busy())) wait(b, true);      // библиотеки могут быть заняты счётом
         else if (task) b->setEnabled(!m_tasks.stopping(task));
         else b->setEnabled(m_lib.counted());
         connect(b, &QAbstractButton::clicked, this, [this, i] {

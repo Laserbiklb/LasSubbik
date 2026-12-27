@@ -45,7 +45,7 @@ struct Work {
         Room::Sizes sizes;
         for (const Input &x : in) { const Dims &d = x.value ? x.value->dims : x.kept->dims; for (std::size_t i = 0; i < d.size(); ++i) sizes[x.name + std::to_string(i)] = d[i]; }
         const bool apart = std::string(part) == "paint_draw" || std::string(part) == "paint_show";       // вторую DirectML в одно действие не сливает вовсе
-        auto r = room.load(folder / (std::string(part) + ".onnx"), cpu, sizes, apart)->run(in, out);
+        auto r = room.load(folder / (std::string(part) + ".onnx"), cpu, sizes, apart, 0, !cpu && room.cuda())->run(in, out);
         if (time) (*time)[part].push_back(now() - from);
         return r;
     }
