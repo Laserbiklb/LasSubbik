@@ -69,7 +69,7 @@ SAM 3
 Авторы: Meta Platforms. Перевод в ONNX — onnx-community.
 Лицензия: SAM License. Полный текст — SAM.txt, он же скачивается вместе с моделью
 Страница: https://github.com/facebookresearch/sam3
-Что изменено: Используется перевод в ONNX, только выделение на одном кадре: https://huggingface.co/onnx-community/sam3-tracker-ONNX
+Что изменено: Используется перевод в ONNX, только выделение на одном кадре: https://huggingface.co/onnx-community/sam3-tracker-ONNX. Кодировщик переделан для LasSubbik 2: большие слои считаются частями
 
 ========================================================================
 TAPNext++
