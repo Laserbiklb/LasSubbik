@@ -11,8 +11,12 @@ HelpPage::HelpPage(QWidget *parent) : QWidget(parent) {
         else b->setNotReady();
         return b;
     };
-    const auto link = [this](const QString &t) { auto *b = new Button(Button::Link, t, {}, this); b->setPadding(0, 0); b->setNotReady(); return b; };
-    const auto toggle = [this](const QString &t) { auto *s = new Switch(t, this); s->setChecked(true); s->setNotReady(); return s; };
+    m_guide = button(tx("menu.open.short"), &HelpPage::onGuide);
+    m_again = new Button(Button::Link, tx("helppage.guide.again"), {}, this);
+    m_again->setPadding(0, 0);
+    connect(m_again, &QAbstractButton::clicked, this, [this] { if (onGuideAgain) onGuideAgain(); });
+    m_first = new Switch(tx("helppage.guide.first"), this);
+    connect(m_first, &QAbstractButton::clicked, this, [this](bool on) { if (onGuideFirst) onGuideFirst(on); });
     m_report = button(tx("helppage.send"), &HelpPage::onReport);
     m_computer = button(tx("helppage.show"), &HelpPage::onComputer);
     m_folder = button(tx("menu.open.short"), &HelpPage::onFolder);
@@ -23,8 +27,8 @@ HelpPage::HelpPage(QWidget *parent) : QWidget(parent) {
     m_auto = new Switch(tx("helppage.auto"), this);
     connect(m_auto, &QAbstractButton::clicked, this, [this](bool on) { if (onAuto) onAuto(on); });
     m_cards = {
-        {tx("helppage.learn"), 0, {{tx("help.guide"), {}, {button(tx("menu.open.short"), nullptr)}},
-                                   {tx("helppage.guide.first"), {}, {link(tx("helppage.guide.again")), toggle(tx("helppage.guide.first"))}}}},
+        {tx("helppage.learn"), 0, {{tx("help.guide"), {}, {m_guide}},
+                                   {tx("helppage.guide.first"), {}, {m_again, m_first}}}},
         {tx("helppage.updates"), 0, {{tx("helppage.version").arg(QStringLiteral(LAS_VERSION)), {}, {m_news, m_check}},
                                      {tx("helppage.auto"), {}, {m_auto}}}},
         {tx("helppage.trouble"), 0, {{tx("report.title"), tx("helppage.report.text"), {m_report}},

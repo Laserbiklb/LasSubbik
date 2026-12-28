@@ -57,6 +57,15 @@
 <message id="panels.away"><source></source><translation>Просмотр и таймлайн в отдельных окнах</translation></message>
 <message id="grip.hint"><source></source><translation>Потяните, чтобы вынести панель в отдельное окно</translation></message>
 <message id="full.hint"><source></source><translation>Esc или %1 — выйти, %2 — пуск</translation></message>
+<message id="guide.again.text"><source></source><translation>Глава откроется, когда вы зайдёте на вкладку.</translation></message>
+<message id="guide.again.done"><source></source><translation>Гайд покажется заново</translation></message>
+<message id="guide.return"><source></source><translation>Назад в гайд</translation></message>
+<message id="guide.note"><source></source><translation>Важно.</translation></message>
+<message id="guide.first"><source></source><translation>Открывать главу при первом заходе на вкладку</translation></message>
+<message id="guide.next"><source></source><translation>Дальше</translation></message>
+<message id="guide.back"><source></source><translation>Назад</translation></message>
+<message id="guide.try"><source></source><translation>Попробовать</translation></message>
+<message id="guide.find"><source></source><translation>Найти в гайде</translation></message>
 <message id="help.guide"><source></source><translation>Гайд</translation></message>
 <message id="help.keys"><source></source><translation>Горячие клавиши</translation></message>
 <message id="help.news"><source></source><translation>Что нового</translation></message>

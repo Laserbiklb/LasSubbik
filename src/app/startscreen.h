@@ -45,7 +45,7 @@ public:
     QList<Button *> restoreButtons() const { return m_restore; }
     QList<Button *> discardButtons() const { return m_discard; }
 
-    std::function<void()> onOpen, onFiles;
+    std::function<void()> onOpen, onFiles, onGuide;
     std::function<void(int)> onRecent, onRemove, onRestore, onDiscard;
 
 protected:

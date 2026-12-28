@@ -800,7 +800,7 @@ qt_add_library(las_app STATIC
     src/app/mainwindow.cpp src/app/mainwindow.h
     src/app/single.cpp src/app/single.h src/start/handoff.cpp src/start/handoff.h
     src/app/updates.cpp src/app/updates.h
-    src/app/about.cpp src/app/about.h
+    src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp
     src/app/helppage.cpp src/app/helppage.h
     src/app/report.cpp src/app/report.h
     src/app/reportwindow.cpp src/app/reportwindow.h
@@ -852,7 +852,8 @@ add_custom_command(OUTPUT "${LAS_QM}"
     DEPENDS "${CMAKE_SOURCE_DIR}/res/i18n/lassubbik_ru.ts" VERBATIM)
 qt_add_resources(las_app las_i18n PREFIX /i18n BASE "${CMAKE_BINARY_DIR}/i18n" FILES "${LAS_QM}")
 file(GLOB LAS_RES CONFIGURE_DEPENDS res/icons/*.svg res/fonts/* res/catalog/*)
-qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew.md res/licenses/list.txt)
+file(GLOB LAS_GUIDE CONFIGURE_DEPENDS res/guide/*)
+qt_add_resources(las_app las_res PREFIX / BASE res FILES ${LAS_RES} res/whatsnew.md res/licenses/list.txt ${LAS_GUIDE})
 
 qt_add_executable(LasSubbik2 WIN32 src/app/main.cpp src/app/app.rc src/app/app.manifest)
 target_link_libraries(LasSubbik2 PRIVATE las_app las_guard)
@@ -869,7 +870,7 @@ add_test(NAME app COMMAND app_tests)
 set_tests_properties(app PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Главное окно целиком. Идёт на отдельном невидимом рабочем столе Windows: экран не занимает.
-qt_add_executable(window_tests tests/window_tests.cpp tests/split_window_tests.cpp tests/places_window_tests.cpp tests/better_window_tests.cpp tests/follow_window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/clean_window_tests.cpp tests/spell_window_tests.cpp tests/autosubs_window_tests.cpp tests/read_window_tests.cpp tests/burned_window_tests.cpp tests/erase_window_tests.cpp tests/render_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
+qt_add_executable(window_tests tests/window_tests.cpp tests/split_window_tests.cpp tests/places_window_tests.cpp tests/better_window_tests.cpp tests/guide_window_tests.cpp tests/follow_window_tests.cpp tests/report_window_tests.cpp tests/task_window_tests.cpp tests/settings_window_tests.cpp tests/update_window_tests.cpp tests/player_window_tests.cpp tests/decor_window_tests.cpp tests/clean_window_tests.cpp tests/spell_window_tests.cpp tests/autosubs_window_tests.cpp tests/read_window_tests.cpp tests/burned_window_tests.cpp tests/erase_window_tests.cpp tests/render_window_tests.cpp tests/long_window_tests.cpp src/app/app.manifest)
 # Архивы: свой ZIP64 читается обратно, испорченный не роняет программу
 add_executable(unzip_tests tests/unzip_tests.cpp src/app/unzip.cpp)
 target_include_directories(unzip_tests PRIVATE src/app)

@@ -150,7 +150,7 @@ StartScreen::StartScreen(QWidget *parent) : QScrollArea(parent) {
     m_open = new Button(Button::Link, tx("start.open"), {}, m_page);
     connect(m_open, &QAbstractButton::clicked, this, [this] { if (onOpen) onOpen(); });
     m_page->guide = new Button(Button::Link, tx("start.guide"), {}, m_page);
-    m_page->guide->setNotReady();
+    connect(m_page->guide, &QAbstractButton::clicked, this, [this] { if (onGuide) onGuide(); });
     QWidget::hide();
 }
 

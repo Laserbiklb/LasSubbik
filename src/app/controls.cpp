@@ -621,6 +621,7 @@ qreal Label::layoutText(QTextLayout &l, int width) const {
     QTextOption o(m_align & Qt::AlignHCenter ? Qt::AlignHCenter : Qt::AlignLeft);
     o.setWrapMode(QTextOption::WordWrap);
     l.setTextOption(o);
+    if (m_bold) { QTextLayout::FormatRange r; r.start = 0; r.length = m_bold; r.format.setFont(inter(m_px, 600)); l.setFormats({r}); }
     const QFontMetricsF m(m_font);
     const qreal k = fontScale(m_font), line = m_px * m_wrap / k;
     qreal y = 0;

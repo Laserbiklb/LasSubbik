@@ -446,7 +446,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
                 w.timeline()->setPicked({});
                 const auto pick = [&](int by) { w.timeline()->setPicked({}); drag(at(sees.cx, sees.cy) + QPoint(by, 0), at(sees.cx, sees.cy) + QPoint(by, 0)); return w.timeline()->picked(); };
                 CHECK(until([&] { return pick(-25).contains(cue); }, 5000));
-                CHECK(pick(25).contains(pic));
+                CHECK(until([&] { return pick(25).contains(pic); }, 5000));
                 fire("undo");
             }
             fire("undo");

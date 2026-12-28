@@ -1,4 +1,5 @@
 #pragma once
+#include "guide.h"
 #include "reframe.h"
 #include "about.h"
 #include "collect.h"
@@ -306,6 +307,11 @@ public:
     Updates &updates() { return *m_updates; }
     void openNews();
     void openAbout();
+    // Гайд, guidework.cpp
+    void openGuide(int chapter = -1);                          // −1 — где остановились
+    void allowGuides();                                        // программа запущена: главы открываются сами при первом заходе
+    GuideWindow *guide() const { return m_guide; }
+    GuideLight *guideLight() const { return m_light; }
     void restartToUpdate();  // «Перезапустить» в плашке обновления
     NewsWindow *newsWindow() const { return m_news; }
     AboutWindow *aboutWindow() const { return m_about; }
@@ -826,6 +832,15 @@ private:
     bool m_updateWaits = false;               // плашка «готова» ждёт конца задач
     QPointer<NewsWindow> m_news;
     QPointer<AboutWindow> m_about;
+    QPointer<GuideWindow> m_guide;
+    QPointer<GuideLight> m_light;
+    bool m_guides = false;
+    QTimer *m_guideWait = nullptr;
+    void tryGuide(int chapter);
+    void offerGuide();
+    void seenGuide(Tab t);
+    void guideFirst(bool on);
+    void keepGuidePlace();
     QPointer<LicensesWindow> m_licenses;
     QPointer<PendingWindow> m_pendingWindow;
     std::vector<core::Pending> m_beforeUpdate;

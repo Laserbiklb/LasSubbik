@@ -289,6 +289,7 @@ public:
     void setAlignment(Qt::Alignment a) { m_align = a; update(); }
     void setWrap(qreal lineHeight);  // перенос по словам, высота строки в долях размера
     void setElide(bool on) { m_elide = on; }
+    void setBold(int first) { m_bold = first; }                // первые буквы — жирные; только с переносом
     void setColor(QRgb c) { m_color = c; update(); }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return m_wrap > 0 ? QSize(0, 0) : m_elide ? QSize(0, sizeHint().height()) : sizeHint(); }
@@ -307,4 +308,5 @@ private:
     QRgb m_color;
     Qt::Alignment m_align = Qt::AlignLeft | Qt::AlignVCenter;
     bool m_elide = false;
+    int m_bold = 0;
 };

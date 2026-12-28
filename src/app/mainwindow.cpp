@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "guide.h"
 #include "computer.h"
 #include "bench.h"
 #include "burnwindow.h"
@@ -481,7 +482,7 @@ void MainWindow::makeCommands() {
     Command &steps = c.add("panel.history", tx("menu.history"), {}, [this] { toggleHistory(); });
     steps.checked = [this] { return !m_history.isNull(); };
     steps.enabled = editing;
-    c.add("guide", tx("help.guide"));
+    c.add("guide", tx("help.guide"), {}, [this] { openGuide(); });
     c.add("keys", tx("help.keys"), {"F1"}, [this] { openSettings(SettingsWindow::Keys); });
     c.add("news", tx("help.news"), {}, [this] { openNews(); });
     c.add("update", tx("help.update"), {}, [this] { m_updates->check(true); }).enabled = [this] { return m_updates->state() != Updates::State::Checking; };
@@ -669,6 +670,7 @@ void MainWindow::setTab(Tab t) {
     for (int i = 0; i < 2; ++i) if (m_panel[i].window) m_panel[i].window->setTitle(panelTitle(Panel(i)));
     arrange();
     if (!m_loading) m_settings.set("tab", int(t));
+    offerGuide();
 }
 
 // ---------------------------------------------------------------- меню
@@ -1086,6 +1088,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     m_start = new StartScreen(this);
     m_start->onOpen = [this] { m_workspace->open(); };
     m_start->onFiles = [this] { importFiles(pickFiles()); };
+    m_start->onGuide = [this] { openGuide(0); };
     m_start->onRecent = [this](int i) {
         const RecentProject r = m_workspace->recent().value(i);
         if (QFileInfo::exists(r.path)) return m_workspace->open(r.path);
@@ -1257,6 +1260,8 @@ void MainWindow::setEditing(bool on) {
     if (on) m_start->hide();
     arrange();
     if (on) refreshPanels();
+    if (on) offerGuide();
+    else { if (m_light) m_light->close(); if (m_guideWait) m_guideWait->stop(); }
 }
 
 void MainWindow::tell(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool download, qint64 ms) {
@@ -1432,6 +1437,10 @@ void MainWindow::openSettings(int section) {
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
     HelpPage *help = m_settingsWindow->help();
     help->onNews = [this] { openNews(); };
+    help->onGuide = [this] { openGuide(); };
+    help->onGuideAgain = [this] { m_settings.remove(QStringLiteral("guideSeen")); guideFirst(true); m_messages->show(core::MessageKind::Info, tx("guide.again.done"), tx("guide.again.text")); offerGuide(); };
+    help->onGuideFirst = [this](bool on) { guideFirst(on); };
+    help->setGuideFirst(optionOn(m_settings, "guideFirst"));
     help->onCheck = [this] { m_updates->check(true); };
     help->onAuto = [this](bool on) { m_settings.set("updateAuto", on); };
     help->setAuto(optionOn(m_settings, "updateAuto"));
