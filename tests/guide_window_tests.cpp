@@ -431,6 +431,8 @@ static void photos(MainWindow &w, Settings &s, const QString &to, const QString 
         QList<QWidget *> over;
         for (QWidget *o : QApplication::topLevelWidgets()) if (o != &w && o->isVisible() && o->width() > 60 && o->objectName() != "dark") over << o;
         const QImage all = whole(w, over);
+        // LAS_PAGE=папка — ещё и окно целиком: из них собрана страница на GitHub (tools/vypusk/kartinki.py)
+        if (const QString page = qEnvironmentVariable("LAS_PAGE"); !page.isEmpty()) { QDir().mkpath(page); CHECK(all.save(QStringLiteral("%1/%2.png").arg(page).arg(chapter, 2, 10, QChar(u'0')))); return; }
         const double k = all.devicePixelRatio();
         const QImage part = all.copy(QRect(QPoint(qRound(from.x() * k), qRound(from.y() * k)), QSize(qRound(600 * k), qRound(262 * k))));
         CHECK(w.width() == 1366 && part.convertToFormat(QImage::Format_RGB888).save(QStringLiteral("%1/%2.png").arg(to).arg(chapter, 2, 10, QChar(u'0'))));

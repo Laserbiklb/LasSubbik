@@ -21,7 +21,11 @@ foreach ($f in $list.files | Where-Object { $_.version -eq $version }) {
 }
 if (-not (Test-Path "$From\LasSubbik2-Setup.exe")) { throw 'Нет установщика' }
 $page = [IO.File]::ReadAllText("$PSScriptRoot\stranica.md").Replace('{что нового}', (($list.notes -split '(?m)^# ')[1] -split "`n", 2)[1].Trim())
-if ($Proba) { $page = [IO.File]::ReadAllText("$PSScriptRoot\proba.md") + "`n" + $page }
+$site = 'https://raw.githubusercontent.com/Laserbiklb/LasSubbik/v' + $version + '/docs/stranica'      # по метке: картинки выпуска не сменятся
+$setup = "https://github.com/Laserbiklb/LasSubbik/releases/download/v$version/LasSubbik2-Setup.exe"
+$note = if ($Proba) { [IO.File]::ReadAllText("$PSScriptRoot\proba.md") } else { '' }
+$page = $page.Replace('{картинки}', $site).Replace('{установщик}', $setup).Replace('{пробная}', $note)
+if ($page -match '\{[а-я ]+\}') { throw "На странице осталось незаполненное: $($Matches[0])" }
 $text = Join-Path $env:TEMP "lassubbik-$version.md"
 [IO.File]::WriteAllText($text, $page, (New-Object Text.UTF8Encoding $false))
 "Версия $version, страница: $text"
