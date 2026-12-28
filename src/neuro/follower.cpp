@@ -127,7 +127,8 @@ std::optional<std::vector<float>> SharpEye::look(const core::Dots &picture, cons
                 unfit = r.card() < 0 || !c || levelOf(*c) == Level::Weak;
                 if (unfit) throw std::runtime_error("SAM 3: видеокарта не подходит или не справилась");
                 if (levelOf(*c) != Level::Strong) r.brief();
-                const auto y = r.load(m_folder / L"vision_encoder_fp16.onnx", false, {{"batch_size", 1}})->run({{"pixel_values", x}}, {{"image_embeddings.0"}, {"image_embeddings.1"}, {"image_embeddings.2"}});
+                // Сторон не закреплять: слитая в одно действие, модель берёт на гигабайт больше видеопамяти
+                const auto y = r.load(m_folder / L"vision_encoder_fp16.onnx")->run({{"pixel_values", x}}, {{"image_embeddings.0"}, {"image_embeddings.1"}, {"image_embeddings.2"}});
                 constexpr std::size_t want[]{32 * 288 * 288, 64 * 144 * 144, 256 * 72 * 72};
                 std::vector<Tensor> seen;
                 for (std::size_t i = 0; i < 3; ++i) { floats(y[i].value, want[i], "кадр SAM 3"); seen.push_back(y[i].value); }

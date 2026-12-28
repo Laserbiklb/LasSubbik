@@ -225,7 +225,7 @@ static int sharp(char **argv) {
     for (std::size_t c = 0; c < 3; ++c) for (std::size_t i = 0; i < x.size() / 3; ++i) x[c * (x.size() / 3) + i] = float(s.rgb[i * 3 + c]) / 127.5f - 1.f;
     const Tensor in({1, 3, SharpEye::kSide, SharpEye::kSide}, x);
     std::vector<Got> y[2];
-    for (const bool cpu : {false, true}) bench->work({}, [&](Room &r) { y[cpu] = r.load(std::filesystem::path(argv[2]) / "vision_encoder_fp16.onnx", cpu, {{"batch_size", 1}})->run({{"pixel_values", in}}, {{"image_embeddings.0"}, {"image_embeddings.1"}, {"image_embeddings.2"}}); }, Bench::Use::Heavy);
+    for (const bool cpu : {false, true}) bench->work({}, [&](Room &r) { y[cpu] = r.load(std::filesystem::path(argv[2]) / "vision_encoder_fp16.onnx", cpu)->run({{"pixel_values", in}}, {{"image_embeddings.0"}, {"image_embeddings.1"}, {"image_embeddings.2"}}); }, Bench::Use::Heavy);
     for (std::size_t k = 0; k < 3; ++k) {
         const float *a = y[0][k].value.as<float>(), *b = y[1][k].value.as<float>();
         double d = 0, all = 0, most = 0;
