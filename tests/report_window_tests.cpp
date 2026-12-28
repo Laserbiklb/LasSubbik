@@ -16,6 +16,7 @@
 #include <QTest>
 #include <cstdio>
 #include <tlhelp32.h>
+#include <dbghelp.h>
 
 static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); std::fflush(stdout); } } while (0)
@@ -354,6 +355,45 @@ static HWND windowOf(DWORD pid, const QString &title) {
     return a.h;
 }
 static DWORD pidOf(HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p; }
+// Окно не закрылось: где стоят потоки его программы. Без этого редкий сбой в облаке не понять
+static void whereStuck(HWND h) {
+    const DWORD pid = pidOf(h);
+    const HANDLE p = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+    if (!p) { std::printf("   окна нет\n"); return; }
+    std::printf("   процесс %lu, окно отвечает: %d\n", pid, SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, nullptr) != 0);
+    SymInitialize(p, nullptr, TRUE);
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 e{sizeof e};
+    for (BOOL more = Thread32First(all, &e); more; more = Thread32Next(all, &e)) {
+        if (e.th32OwnerProcessID != pid) continue;
+        const HANDLE t = OpenThread(THREAD_ALL_ACCESS, FALSE, e.th32ThreadID);
+        if (!t) continue;
+        const DWORD before = SuspendThread(t);
+        std::printf("   поток %lu, остановлен раньше: %lu\n", e.th32ThreadID, before);
+        CONTEXT c{};
+        c.ContextFlags = CONTEXT_FULL;
+        STACKFRAME64 f{};
+        if (GetThreadContext(t, &c)) {
+            f.AddrPC = {c.Rip, 0, AddrModeFlat};
+            f.AddrStack = {c.Rsp, 0, AddrModeFlat};
+            f.AddrFrame = {c.Rbp, 0, AddrModeFlat};
+            for (int n = 0; n < 30 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, p, t, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++n) {
+                alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{};
+                auto *s = reinterpret_cast<SYMBOL_INFO *>(buf);
+                s->SizeOfStruct = sizeof(SYMBOL_INFO);
+                s->MaxNameLen = 255;
+                IMAGEHLP_MODULE64 m{sizeof m};
+                SymGetModuleInfo64(p, f.AddrPC.Offset, &m);
+                std::printf("      %s!%s\n", m.ModuleName, SymFromAddr(p, f.AddrPC.Offset, nullptr, s) ? s->Name : "?");
+            }
+        }
+        ResumeThread(t);
+        CloseHandle(t);
+    }
+    CloseHandle(all);
+    SymCleanup(p);
+    CloseHandle(p);
+}
 static void clickAt(HWND h, const QPoint &p, double k) {
     const LPARAM l = MAKELPARAM(int(p.x() * k), int(p.y() * k));
     PostMessageW(h, WM_MOUSEMOVE, 0, l);
@@ -476,7 +516,9 @@ static void program(const QString &root) {
     QTest::qWait(300);
     if (!shots.isEmpty()) qApp->primaryScreen()->grabWindow(WId(c)).save(shots + "/hang-real.png");
     freeze(ui, false);
-    CHECK(until([&] { return !IsWindow(c); }));
+    const bool gone = until([&] { return !IsWindow(c); });
+    CHECK(gone);
+    if (!gone) { whereStuck(c); std::printf("   сама программа:\n"); whereStuck(h); }
     CHECK(windowOf(pid, "клип — LasSubbik 2") != nullptr);
     // Снова зависла → «Перезапустить»: старая закрыта, новая открыла тот же проект, окна сбоя нет
     freeze(ui, true);
