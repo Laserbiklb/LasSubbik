@@ -3,6 +3,8 @@
 //
 // LasSubbik2-Setup.exe [--silent] [--installto папка] [--no-desktop]
 //   --silent — без окна; код 0 — поставлено
+// LasSubbik2Uninstall.exe --uninstall — этот же файл в папке программы, без установщика внутри: окно удаления.
+//   Свою папку он удалить не может, поэтому сначала запускает свою копию из временной
 #include "identity.h"
 #include "setup.h"
 #include "storage.h"
@@ -29,7 +31,7 @@ namespace fs = core::fs;
 template <class T> using Com = Microsoft::WRL::ComPtr<T>;
 
 namespace {
-constexpr wchar_t kTitle[] = L"Установка LasSubbik 2", kUninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" LAS_WIDE(LAS_ID);
+constexpr wchar_t kTitle[] = L"Установка LasSubbik 2", kTitleOff[] = L"Удаление LasSubbik 2", kUninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" LAS_WIDE(LAS_ID);
 constexpr float kWide = 500, kHigh = 372, kEdge = 28;
 
 fs::path self() { std::vector<wchar_t> b(32768); GetModuleFileNameW(nullptr, b.data(), DWORD(b.size())); return b.data(); }
@@ -88,6 +90,15 @@ bool start(std::wstring line, HANDLE &process) {
     return true;
 }
 
+// «Параметры» Windows открывают наше окно, а не молчаливое удаление Velopack
+void ownUninstall(const fs::path &root) {
+    std::error_code ec;
+    const fs::path exe = root / "current" / "LasSubbik2Uninstall.exe";
+    if (!fs::exists(exe, ec) || reg(L"UninstallString").empty()) return;
+    const std::wstring line = L"\"" + exe.wstring() + L"\" --uninstall";
+    RegSetKeyValueW(HKEY_CURRENT_USER, kUninstall, L"UninstallString", REG_SZ, line.c_str(), DWORD((line.size() + 1) * sizeof(wchar_t)));
+}
+
 // ---------------------------------------------------------------- установка
 
 enum class End { Done, Stopped, NoSpace, Failed };
@@ -122,6 +133,7 @@ struct Work {
             if (!again) undo();
             return stop ? End::Stopped : full ? End::NoSpace : End::Failed;
         }
+        ownUninstall(root);
         if (!desktop) fs::remove(known(FOLDERID_Desktop) / LAS_WIDE(LAS_NAME) L".lnk", ec);
         part = 1;
         return End::Done;
@@ -135,10 +147,43 @@ struct Work {
     }
 };
 
+// ---------------------------------------------------------------- удаление
+
+struct Off {
+    fs::path root;
+    core::Leftover left;
+    bool models = false, settings = false;
+    std::atomic<double> part = 0;
+
+    // Ложь — программа осталась на месте; rest — часть остального занята
+    bool run(bool &rest) {
+        HANDLE p = nullptr;
+        part = .1;
+        if (!start(L"\"" + (root / "Update.exe").wstring() + L"\" --uninstall --silent", p)) return false;
+        WaitForSingleObject(p, 120000);
+        CloseHandle(p);
+        std::error_code ec;
+        for (int i = 0; i < 100 && fs::exists(root / "current", ec); ++i) Sleep(100);
+        if (core::isProgram(root)) return false;
+        part = .5;
+        rest = false;
+        if (models && !left.dropModels()) rest = true;
+        part = .9;
+        if (settings && !left.dropSettings()) rest = true;
+        part = 1;
+        return true;
+    }
+};
+void sweepCopies() {                          // прошлые копии окна удаления: сами себя они стереть не могли
+    std::error_code ec;
+    for (fs::directory_iterator it(fs::temp_directory_path(ec), ec), end; !ec && it != end; it.increment(ec))
+        if (const std::wstring n = it->path().filename().wstring(); n.starts_with(L"lassubbik-uninstall-") && n.ends_with(L".exe")) { std::error_code e; fs::remove(it->path(), e); }
+}
+
 // ---------------------------------------------------------------- окно
 
-enum Id { None, Close, Change, Tick, Main, Second };
-enum class Page { Choose, Busy, Done, Newer };
+enum Id { None, Close, Change, Tick, Tick2, Main, Second };
+enum class Page { Choose, Busy, Done, Newer, Ask, Going, Gone };
 struct Hot { Id id; D2D1_RECT_F at; bool on = true; };
 
 struct Window {
@@ -153,6 +198,11 @@ struct Window {
     Id over = None, down = None, focus = Main;
     std::vector<Hot> hots;
     Work work;
+    Off off;
+    std::thread count;                        // место на диске считается в стороне
+    std::atomic<std::uint64_t> mine = 0, theirs = 0;
+    std::atomic<bool> counted = false;
+    bool rest = false;
     std::thread thread;
     End end = End::Done;
     std::atomic<bool> ended = false;
@@ -217,6 +267,18 @@ struct Window {
         return r.left;
     }
 
+    void check(Id id, float y, bool on, const std::wstring &name, const std::wstring &more, const std::wstring &much) {
+        const D2D1_RECT_F q{kEdge, y, kEdge + 18, y + 18};
+        box(q, 5, on ? over == id ? 0x3d7ef0 : 0x2b6fe8 : over == id ? 0x454545 : 0x383838);
+        if (on) { brush->SetColor(c(0xffffff)); to->DrawLine({q.left + 4.5f, y + 9.3f}, {q.left + 7.8f, y + 12.5f}, brush.Get(), 2); to->DrawLine({q.left + 7.8f, y + 12.5f}, {q.left + 13.5f, y + 5.8f}, brush.Get(), 2); }
+        ring(q, 5, id);
+        text(name, kEdge + 28, y, 13, 400, 0xececec);
+        if (!more.empty()) text(more, kEdge + 28, y + 19, 13, 400, 0xa6a6a6, kWide - kEdge * 2 - 28);
+        if (const auto l = much.empty() ? nullptr : layout(much, 13, 400, 120)) { brush->SetColor(c(0xa6a6a6)); to->DrawTextLayout({kWide - kEdge - width(l.Get()), y}, l.Get(), brush.Get()); }
+        hots.push_back({id, {kEdge, y - 6, more.empty() ? kEdge + 200 : kWide - kEdge, y + (more.empty() ? 24 : 40)}});
+    }
+    std::uint64_t frees() const { return mine + (off.models ? theirs.load() : 0); }
+
     std::wstring note(bool &red) const {
         const std::wstring disk = L"диске " + root.root_name().wstring().substr(0, 1);
         red = true;
@@ -267,7 +329,7 @@ struct Window {
         text(L"Субтитры, перевод и чистка видео", kEdge + 72, 62, 13, 400, 0xa6a6a6);
         // Крестик
         const D2D1_RECT_F x{kWide - 44, 12, kWide - 14, 42};
-        const bool closes = page != Page::Busy || !work.again;
+        const bool closes = page != Page::Going && (page != Page::Busy || !work.again);
         if (closes && over == Close) box(x, 6, 0x383838);
         brush->SetColor(c(0xececec, closes ? 1.f : .4f));
         for (const float s : {1.f, -1.f}) to->DrawLine({kWide - 29 - 4.5f, 27 - 4.5f * s}, {kWide - 29 + 4.5f, 27 + 4.5f * s}, brush.Get(), 1.5f);
@@ -285,12 +347,7 @@ struct Window {
             if (red) line(f, 6, 0xf2555a, 1.5f);
             text(root.wstring(), f.left + 11, 146, 13, 400, 0xececec, f.right - f.left - 22);
             text(say, kEdge, 180, 13, 400, red ? 0xf2555a : 0xa6a6a6);
-            const D2D1_RECT_F q{kEdge, 218, kEdge + 18, 236};
-            box(q, 5, desktop ? over == Tick ? 0x3d7ef0 : 0x2b6fe8 : over == Tick ? 0x454545 : 0x383838);
-            if (desktop) { brush->SetColor(c(0xffffff)); to->DrawLine({q.left + 4.5f, 227.3f}, {q.left + 7.8f, 230.5f}, brush.Get(), 2); to->DrawLine({q.left + 7.8f, 230.5f}, {q.left + 13.5f, 223.8f}, brush.Get(), 2); }
-            ring(q, 5, Tick);
-            text(L"Ярлык на рабочем столе", kEdge + 28, 218, 13, 400, 0xececec);
-            hots.push_back({Tick, {kEdge, 212, kEdge + 200, 242}});
+            check(Tick, 218, desktop, L"Ярлык на рабочем столе", L"", L"");
             text(L"Права администратора не нужны", kEdge, foot + 9, 13, 400, 0xa6a6a6);
             button(Main, L"Установить", right, foot, true, place.bad == core::SetupBad::None);
         } else if (page == Page::Busy) {
@@ -302,6 +359,24 @@ struct Window {
             text(root.wstring(), kEdge, 167, 13, 400, 0xa6a6a6, 360);
             if (n) { brush->SetColor(c(0xa6a6a6)); to->DrawTextLayout({right - width(n.Get()), 167}, n.Get(), brush.Get()); }
             if (!work.again) button(Second, L"Отмена", right, foot, false, !work.stop);
+        } else if (page == Page::Ask) {
+            text(L"Удалить LasSubbik 2?", kEdge, 111, 17, 600, 0xececec);
+            check(Tick, 150, off.models, L"Удалить и модели с кэшем", L"Понадобятся снова — придётся скачать заново", counted ? size(theirs) : L"…");
+            check(Tick2, 201, off.settings, L"Удалить и настройки", L"Стили, шрифты, клавиши, ключи и несохранённые правки", L"");
+            text(L"Сохранённые проекты и видео останутся в любом случае.", kEdge, 253, 13, 400, 0xa6a6a6);
+            text(!trouble.empty() ? trouble : counted ? L"Освободится " + size(frees()) : L"Считаю место…", kEdge, foot + 9, 13, 400, trouble.empty() ? 0xa6a6a6 : 0xf2555a, 270);
+            button(Second, L"Удалить", button(Main, L"Отмена", right, foot, true) - 8, foot, false);
+        } else if (page == Page::Going) {
+            text(L"Удаляю…", kEdge, 111, 17, 600, 0xececec);
+            box({kEdge, 151, right, 157}, 3, 0x484848);
+            box({kEdge, 151, kEdge + std::max(6.f, float(off.part) * (right - kEdge)), 157}, 3, 0x4d94ff);
+        } else if (page == Page::Gone) {
+            text(L"LasSubbik 2 удалён", kEdge, 111, 17, 600, 0xececec);
+            std::wstring s = L"Освободилось " + size(frees()) + L". ";
+            if (rest) s += L"Часть файлов занята другой программой и осталась на диске.";
+            else if (!off.settings) s += L"Настройки остались и вернутся, если поставите программу снова.";
+            text(s, kEdge, 143, 13, 400, 0xa6a6a6, kWide - kEdge * 2, true);
+            button(Main, L"Закрыть", right, foot, true);
         } else {
             text(page == Page::Done ? L"Готово, LasSubbik установлен" : L"У вас уже версия новее: " + version, kEdge, 111, 17, 600, 0xececec);
             text(page == Page::Newer ? L"Этот установщик старее, ставить его не нужно." : desktop ? L"Ярлыки — на рабочем столе и в «Пуске». Обновления программа ставит сама." : L"Ярлык — в «Пуске». Обновления программа ставит сама.", kEdge, 143, 13, 400, 0xa6a6a6, kWide - kEdge * 2, true);
@@ -363,13 +438,37 @@ struct Window {
         KillTimer(hwnd, 1);
         thread.join();
         focus = Main;
+        if (page == Page::Going) {
+            page = end == End::Done ? Page::Gone : Page::Ask;
+            if (end != End::Done) trouble = L"Не вышло: файлы программы заняты";
+            return void(InvalidateRect(hwnd, nullptr, FALSE));
+        }
         page = end == End::Done ? Page::Done : Page::Choose;
         look();
         if (end == End::Failed) trouble = L"Не вышло: файлы, возможно, держит антивирус. Попробуйте ещё раз";
         if (end == End::NoSpace && place.bad == core::SetupBad::None) trouble = L"Не хватило места на диске";
         if (GetForegroundWindow() != hwnd) FlashWindow(hwnd, TRUE);
     }
+    void remove() {
+        trouble.clear();
+        if (running(off.root)) { trouble = L"Сначала закройте LasSubbik 2"; return void(InvalidateRect(hwnd, nullptr, FALSE)); }
+        if (count.joinable()) count.join();   // считает доли секунды; без этого итог был бы неверным
+        page = Page::Going;
+        ended = false;
+        if (thread.joinable()) thread.join();
+        thread = std::thread([this] { bool r = false; end = off.run(r) ? End::Done : End::Failed; rest = r; ended = true; });
+        SetTimer(hwnd, 1, 33, nullptr);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
     void press(Id id) {
+        if (page == Page::Ask) {
+            if (id == Tick || id == Tick2) { bool &b = id == Tick ? off.models : off.settings; b = !b; return void(InvalidateRect(hwnd, nullptr, FALSE)); }
+            if (id == Second) return remove();
+            if (id == Main || id == Close) DestroyWindow(hwnd);
+            return;
+        }
+        if (page == Page::Going) return;
+        if (page == Page::Gone) return void(DestroyWindow(hwnd));
         if (id == Change) return change();
         if (id == Tick) { desktop = !desktop; return void(InvalidateRect(hwnd, nullptr, FALSE)); }
         if (id == Main && page == Page::Choose) return install();
@@ -381,7 +480,7 @@ struct Window {
         if (v == VK_ESCAPE) return press(Close);
         if (v == VK_TAB) {
             std::vector<Id> can;
-            for (const Id id : {Change, Tick, Second, Main, Close}) for (const Hot &h : hots) if (h.id == id && h.on) can.push_back(id);
+            for (const Id id : {Change, Tick, Tick2, Second, Main, Close}) for (const Hot &h : hots) if (h.id == id && h.on) can.push_back(id);
             if (can.empty()) return;
             const auto i = std::find(can.begin(), can.end(), focus);
             const std::size_t n = can.size(), was = i == can.end() ? n - 1 : std::size_t(i - can.begin());
@@ -434,7 +533,7 @@ struct Window {
         MONITORINFO mi{sizeof mi};
         const HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         GetMonitorInfoW(mon, &mi);
-        CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, kTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, mi.rcWork.left, mi.rcWork.top, 100, 100, nullptr, nullptr, wc.hInstance, this);
+        CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, page == Page::Ask ? kTitleOff : kTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, mi.rcWork.left, mi.rcWork.top, 100, 100, nullptr, nullptr, wc.hInstance, this);
         if (!hwnd) return 1;
         k = float(GetDpiForWindow(hwnd)) / 96;
         const int w = int(std::lround(kWide * k)), h = int(std::lround(kHigh * k));
@@ -445,11 +544,13 @@ struct Window {
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(hwnd, 20, &dark, sizeof dark);
         SetWindowPos(hwnd, nullptr, (mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
-        look();
+        if (page != Page::Ask) look();
+        else count = std::thread([this] { mine = core::folderSize(off.root); theirs = off.left.size(); counted = true; InvalidateRect(hwnd, nullptr, FALSE); });
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
         for (MSG msg; GetMessageW(&msg, nullptr, 0, 0) > 0;) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         if (thread.joinable()) thread.join();
+        if (count.joinable()) count.join();
         return 0;
     }
 };
@@ -461,13 +562,33 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
     wchar_t **raw = CommandLineToArgvW(GetCommandLineW(), &n);
     const std::vector<std::wstring> a(raw + 1, raw + n);
     LocalFree(raw);
-    bool silent = false;
+    bool silent = false, bye = false;
     Window w;
-    fs::path to;
+    fs::path to, from;
     for (std::size_t i = 0; i < a.size(); ++i) {
         if (a[i] == L"--silent") silent = true;
         else if (a[i] == L"--no-desktop") w.desktop = false;
+        else if (a[i] == L"--uninstall") bye = true;
+        else if (a[i] == L"--from" && i + 1 < a.size()) from = a[++i];
         else if (a[i] == L"--installto" && i + 1 < a.size()) to = a[++i];
+    }
+    sweepCopies();
+    if (bye) {
+        const fs::path there = reg(L"InstallLocation");
+        if (there.empty() || !core::isProgram(there)) { MessageBoxW(nullptr, L"LasSubbik 2 уже удалён.", kTitleOff, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND); return 0; }
+        if (from.empty()) {                   // из своей папки — в копию: иначе папку не стереть
+            std::error_code ec;
+            const fs::path copy = fs::temp_directory_path(ec) / (L"lassubbik-uninstall-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
+            HANDLE p = nullptr;
+            if (!fs::copy_file(self(), copy, fs::copy_options::overwrite_existing, ec) || ec || !start(L"\"" + copy.wstring() + L"\" --uninstall --from \"" + there.wstring() + L"\"", p)) return say(L"Окно удаления не открылось: во временную папку Windows не удалось записать файл.");
+            CloseHandle(p);
+            return 0;
+        }
+        w.off.root = w.root = there;
+        w.off.left = core::findLeftover(known(FOLDERID_RoamingAppData) / LAS_WIDE(LAS_NAME), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_NAME) L" Data");
+        w.page = Page::Ask;
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) || !w.prepare()) return say(L"Окно удаления не открылось: Windows не отдала шрифты.");
+        return w.show();
     }
     if (const wchar_t *why = unfit()) return silent ? 1 : say(why);
     const auto cargo = core::findCargo(self());

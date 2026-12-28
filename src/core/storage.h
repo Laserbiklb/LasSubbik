@@ -24,6 +24,9 @@ enum class PlaceBad { None, Inside, Program, Network, Removable, NoWrite };
 // Можно ли сюда: current — нынешние папки кэша и моделей
 PlaceBad checkPlace(const fs::path &chosen, const std::vector<fs::path> &current, const fs::path &program);
 
+bool isLink(const fs::path &p);              // ссылка на другую папку или файл
+// Папка со всем, что в ней; по ссылкам не ходит — убирает сами ссылки. Ложь — что-то занято и осталось
+bool removeTree(const fs::path &dir);
 std::uint64_t folderSize(const fs::path &p, std::stop_token stop = {});
 
 struct CacheItem { std::string key, name; std::int64_t opened = 0; std::uint64_t size = 0; };

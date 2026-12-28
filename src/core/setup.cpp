@@ -1,4 +1,5 @@
 #include "setup.h"
+#include "json.h"
 #include "storage.h"
 #include <cstring>
 #include <fstream>
@@ -34,6 +35,63 @@ SetupPlace checkSetup(const fs::path &dir, std::uint64_t need, const std::functi
 fs::path setupPlace(const fs::path &windows, const fs::path &personal, const fs::path &roomiest, const char *name) {
     if (roomiest.empty() || roomiest.root_name() == windows.root_name()) return personal;
     return ownFolder(roomiest, name);
+}
+
+Leftover findLeftover(const fs::path &settings, const fs::path &data) {
+    Leftover l;
+    std::error_code ec;
+    if (fs::is_directory(settings, ec)) l.settings = settings;
+    if (fs::is_directory(data, ec)) l.data = data;
+    std::string s;
+    Json j;
+    if (readFile(settings / "settings.json", s) != Error::None || !Json::parse(s, j)) return l;
+    // Папка с другим именем — не та, что заводила программа: её не трогаем
+    const auto own = [&](const char *key, const char *name) {
+        const fs::path p = fromUtf8(j[key].toString());
+        return !p.empty() && p.is_absolute() && ownFolder(p, name) == p.lexically_normal() && !isLink(p) && fs::is_directory(p, ec) ? p : fs::path();
+    };
+    l.models = own("modelsFolder", kModelsName);
+    l.cache = own("serviceFolder", kCacheName);
+    return l;
+}
+namespace {
+// Скачанная модель — папка с package.json, недокачанная — с «….part.json»
+std::vector<fs::path> modelFolders(const fs::path &models) {
+    std::vector<fs::path> r;
+    std::error_code ec;
+    if (models.empty()) return r;
+    for (fs::directory_iterator it(models, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path d = it->path();
+        std::error_code e;
+        if (isLink(d) || !fs::is_directory(d, e)) continue;
+        bool ours = fs::exists(d / "package.json", e);
+        for (fs::recursive_directory_iterator f(d, e), last; !ours && !e && f != last; f.increment(e)) ours = toUtf8(f->path().filename()).ends_with(".part.json");
+        if (ours) r.push_back(d);
+    }
+    return r;
+}
+}  // namespace
+std::uint64_t Leftover::size() const {
+    std::uint64_t n = 0;
+    for (const fs::path &p : modelFolders(models)) n += folderSize(p);
+    if (!cache.empty()) for (const CacheItem &i : Cache(cache).list()) n += i.size;
+    return n;
+}
+bool Leftover::dropModels() const {
+    bool ok = true;
+    std::error_code ec;
+    for (const fs::path &p : modelFolders(models)) ok = removeTree(p) && ok;
+    if (!models.empty()) fs::remove(models, ec);              // непустая не удалится
+    if (!cache.empty()) ok = Cache(cache).clearAll() && ok;
+    return ok;
+}
+bool Leftover::dropSettings() const {
+    bool ok = true;
+    std::error_code ec;
+    if (!models.empty() && !isLink(models / "Fonts")) { ok = removeTree(models / "Fonts"); fs::remove(models, ec); }
+    if (!data.empty()) ok = removeTree(data) && ok;
+    if (!settings.empty()) ok = removeTree(settings) && ok;
+    return ok;
 }
 
 std::string cargoTail(const SetupCargo &c) {

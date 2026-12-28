@@ -14,6 +14,15 @@ bool isProgram(const fs::path &dir);          // здесь уже стоит La
 // Что предложить сразу: диск, где больше места; на диске Windows — личная папка: в корень там без прав администратора не пишут
 fs::path setupPlace(const fs::path &windows, const fs::path &personal, const fs::path &roomiest, const char *name);
 
+// Что остаётся после программы. Стирается только своё: модели и проекты в кэше — с нашими пометками, в папках с нашими именами
+struct Leftover {
+    fs::path models, cache, settings, data;   // пусто — такой папки нет
+    std::uint64_t size() const;               // модели и кэш, байт
+    bool dropModels() const;                  // шрифты остаются
+    bool dropSettings() const;                // настройки, шрифты, несохранённые правки. Ложь — что-то занято
+};
+Leftover findLeftover(const fs::path &settings, const fs::path &data);
+
 // Установщик Velopack дописан в конец нашего файла, за ним — запись о нём
 struct SetupCargo { std::uint64_t at = 0, size = 0, need = 0; };      // need — сколько места займёт программа
 std::string cargoTail(const SetupCargo &c);

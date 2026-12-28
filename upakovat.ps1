@@ -18,6 +18,7 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory $stage, "$stage\licenses" | Out-Null
 Copy-Item "$Build\LasSubbik2.exe", "$Build\LasSubbik2Start.exe", "$Build\LasSubbik2Guard.exe", "$Build\LasSubbik2Plug.exe", "$Build\LasSubbik2Neuro.exe", "$Build\onnxruntime.dll", "$Build\DirectML.dll", "$Build\silero_vad.onnx", "$Build\crashpad_wer.dll" $stage
 foreach ($n in 'avformat-63', 'avcodec-63', 'avutil-61', 'swresample-7') { Copy-Item "$Build\$n.dll" $stage }
+Copy-Item "$Build\LasSubbik2Setup.exe" "$stage\LasSubbik2Uninstall.exe"      # то же окно, но без груза: удаление
 Copy-Item "$Build\dictionaries" "$stage\dictionaries" -Recurse
 Copy-Item "$Build\llama" "$stage\llama" -Recurse
 Copy-Item "$PSScriptRoot\res\licenses\*.txt" "$stage\licenses" -Exclude list.txt

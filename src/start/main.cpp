@@ -114,6 +114,18 @@ void unbindFiles() {
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }
 
+// «Удалить» в «Параметрах» Windows открывает наше окно. Velopack при установке и обновлении пишет туда себя, поэтому
+// строка сверяется при каждом запуске; тихое удаление (QuietUninstallString) остаётся его
+void bindUninstall() {
+    constexpr wchar_t key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" LAS_WIDE(LAS_ID);
+    const fs::path exe = self().parent_path() / L"LasSubbik2Uninstall.exe";
+    std::error_code ec;
+    wchar_t now[2048];
+    DWORD n = sizeof now;
+    if (!fs::exists(exe, ec) || RegGetValueW(HKEY_CURRENT_USER, key, L"UninstallString", RRF_RT_REG_SZ, nullptr, now, &n)) return;
+    if (const std::wstring line = quoted(exe.wstring()) + L" --uninstall"; line != now) setText(key, L"UninstallString", line);
+}
+
 // ---------------------------------------------------------------- обновление
 
 enum class Others { None, Guard, Program };
@@ -205,7 +217,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
     std::vector<std::wstring> a(raw + 1, raw + n);
     LocalFree(raw);
     if (!a.empty() && a[0].starts_with(L"--veloapp-")) {   // установщик ждёт быстрого ответа и без окон
-        if (a[0] == L"--veloapp-install" || a[0] == L"--veloapp-updated") bindFiles();
+        if (a[0] == L"--veloapp-install" || a[0] == L"--veloapp-updated") { bindFiles(); bindUninstall(); }
         else if (a[0] == L"--veloapp-uninstall") {
             unbindFiles();
             std::error_code ec;               // скачанные обновления без программы не нужны; проекты, модели и настройки остаются
@@ -232,7 +244,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
     const fs::path here = self().parent_path(), program = here / L"LasSubbik2.exe", root = here.parent_path();
     std::error_code ec;
     const bool installed = fs::exists(root / L"Update.exe", ec) && !_wcsicmp(here.filename().c_str(), L"current");
-    if (installed) SetCurrentProcessExplicitAppUserModelID(LAS_AUMID);
+    if (installed) { SetCurrentProcessExplicitAppUserModelID(LAS_AUMID); bindUninstall(); }
 
     core::Log log(data / "log");
     core::setLog(&log);

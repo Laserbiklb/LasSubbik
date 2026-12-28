@@ -11,6 +11,16 @@
 #endif
 
 namespace core {
+// Ссылки на чужие папки не раскрываем
+bool isLink(const fs::path &p) {
+    std::error_code ec;
+#ifdef _WIN32
+    const DWORD a = GetFileAttributesW(p.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_REPARSE_POINT) return true;
+#endif
+    return fs::is_symlink(p, ec);
+}
+
 namespace {
 
 constexpr const char *kMark = "project.json";
@@ -45,15 +55,6 @@ bool readMark(const fs::path &dir, CacheItem &i) {
     return true;
 }
 void writeMark(const fs::path &dir, const std::string &name, std::int64_t now) { writeFile(dir / kMark, Json(Json::Object{{"name", name}, {"opened", now}}).dump()); }
-// Ссылки на чужие папки не раскрываем
-bool isLink(const fs::path &p) {
-    std::error_code ec;
-#ifdef _WIN32
-    const DWORD a = GetFileAttributesW(p.c_str());
-    if (a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_REPARSE_POINT) return true;
-#endif
-    return fs::is_symlink(p, ec);
-}
 bool goodKey(const std::string &k) { return !k.empty() && k.find_first_of("/\\:.") == std::string::npos; }
 
 template <class F> void walk(const fs::path &dir, F &&f) {
@@ -149,6 +150,22 @@ PlaceBad checkPlace(const fs::path &chosen, const std::vector<fs::path> &current
     if (insideOf(chosen, program)) return PlaceBad::Program;
     for (const fs::path &c : current) if (!c.empty() && insideOf(chosen, c) && !insideOf(c, chosen)) return PlaceBad::Inside;
     return d == Drive::Fixed && canWrite(chosen) ? PlaceBad::None : PlaceBad::NoWrite;
+}
+
+bool removeTree(const fs::path &dir) {
+    std::error_code ec;
+    if (!isLink(dir) && fs::is_directory(dir, ec)) {
+        std::vector<fs::path> all;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
+        bool ok = true;
+        for (const fs::path &p : all) ok = removeTree(p) && ok;
+        if (!ok) return false;
+    }
+#ifdef _WIN32
+    if (const DWORD a = GetFileAttributesW(dir.c_str()); a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(dir.c_str(), a & ~DWORD(FILE_ATTRIBUTE_READONLY));
+#endif
+    fs::remove(dir, ec);
+    return !fs::exists(fs::symlink_status(dir, ec));
 }
 
 std::uint64_t folderSize(const fs::path &p, std::stop_token stop) {

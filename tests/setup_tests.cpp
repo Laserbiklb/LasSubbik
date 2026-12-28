@@ -1,6 +1,7 @@
 // Установка: куда можно, куда нельзя, что внутри установщика.
 #include "setup.h"
 #include "storage.h"
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #ifdef _WIN32
@@ -13,6 +14,7 @@ static int total = 0, failed = 0;
 static void put(const fs::path &p, const std::string &s) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << s; }
 
 int main() {
+    std::error_code ec_;
     const fs::path root = fs::temp_directory_path() / fromUtf8("lassubbik-установка");
     fs::remove_all(root);
     fs::create_directories(root);
@@ -59,6 +61,43 @@ int main() {
     CHECK(canWrite(shut) == may && bad(shut / "LasSubbik 2") == (may ? SetupBad::None : SetupBad::NoWrite));
     _wsystem((L"icacls \"" + root.wstring() + L"\" /reset /T /Q >nul 2>nul").c_str());
 #endif
+
+    // Удаление: своё стирается, чужое — никогда
+    {
+        const fs::path set = root / "set", data = root / "data", own = root / fromUtf8(kModelsName), cache = root / fromUtf8(kCacheName), alien = root / fromUtf8("чужое");
+        const auto text = [](const fs::path &p) { std::string s = toUtf8(p); std::replace(s.begin(), s.end(), '\\', '/'); return s; };
+        put(set / "settings.json", "{\"modelsFolder\":\"" + text(own) + "\",\"serviceFolder\":\"" + text(cache) + "\"}");
+        put(data / "recovery" / "a.json", "{}");
+        put(own / "lama" / "package.json", "{}");
+        put(own / "lama" / "net.onnx", std::string(1000, 'x'));
+        put(own / "sam3" / "net.onnx.part.json", "{}");
+        put(own / "Fonts" / "a.ttf", "f");
+        put(own / fromUtf8("мои фото") / "1.jpg", "p");
+        put(alien / "important.txt", "!");
+        Cache(cache).project("p1", "ролик", 5);
+        put(cache / "p1" / "frame.bin", std::string(500, 'y'));
+        put(cache / "note.txt", "n");
+        fs::create_directory_symlink(alien, own / "lama" / "link", ec_);
+        const Leftover l = findLeftover(set, data);
+        CHECK(l.models == own && l.cache == cache && l.settings == set && l.data == data && l.size() >= 1500 && l.size() < 1700);
+        CHECK(l.dropModels() && !fs::exists(own / "lama") && !fs::exists(own / "sam3") && !fs::exists(cache / "p1"));
+        CHECK(fs::exists(own / "Fonts" / "a.ttf") && fs::exists(own / fromUtf8("мои фото") / "1.jpg") && fs::exists(cache / "note.txt") && fs::exists(alien / "important.txt") && fs::exists(set) && fs::exists(data));
+        CHECK(l.dropSettings() && !fs::exists(set) && !fs::exists(data) && !fs::exists(own / "Fonts") && fs::exists(own / fromUtf8("мои фото") / "1.jpg") && fs::exists(alien / "important.txt"));
+        // Имя папки не наше, настроек нет, путь пустой — стирать нечего
+        put(set / "settings.json", "{\"modelsFolder\":\"" + text(alien) + "\",\"serviceFolder\":\"\"}");
+        put(alien / "x" / "package.json", "{}");
+        const Leftover odd = findLeftover(set, data);
+        CHECK(odd.models.empty() && odd.cache.empty() && odd.data.empty() && !odd.size() && odd.dropModels() && fs::exists(alien / "x" / "package.json"));
+        put(set / "settings.json", "{\"modelsFolder\":\"LasSubbik 2 Модели\"}");
+        CHECK(findLeftover(set, data).models.empty() && findLeftover(root / "no", root / "no").settings.empty());
+        // Занятый файл: правду говорим, остальное стёрто
+#ifdef _WIN32
+        const HANDLE h = CreateFileW((set / "settings.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(!findLeftover(set, data).dropSettings() && fs::exists(set / "settings.json"));
+        CloseHandle(h);
+#endif
+        CHECK(findLeftover(set, data).dropSettings() && !fs::exists(set));
+    }
 
     // Груз: сколько положили, столько и вынули; обрезанный файл узнаётся
     std::string cargo(3'000'001, '\0');
