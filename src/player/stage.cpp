@@ -618,7 +618,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         m_drawings = core::drawingsAt(p, grid.time(frame));
         std::reverse(m_drawings.begin(), m_drawings.end());
         m_masks = masksOn(p, grid, frame);
-        m_seam = m_masks.empty() ? 1e300 : m_masks.back().order;
+        m_seam = core::topCover(p, grid.time(frame));
         m_layersAt = frame;
         for (auto &[id, o] : m_open) if (o.feed && std::none_of(m_layers.begin(), m_layers.end(), [&](const core::Layer &x) { return x.clip->id == id; }) && clock() - o.used > 500) { o.feed->idle(); if (o.full) { std::lock_guard g(m_trashLock); m_trash.push_back(std::move(o.full)); m_trashWake.notify_all(); } }
         // Следующие клипы открываются заранее, первый кадр ждёт готовым
@@ -743,11 +743,11 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     // На паузе прежний кадр стоит, пока не готов новый: без чёрного и полусобранного
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = m_film ? m_film->frame.picW : (s->width + less - 1) / less, h = m_film ? m_film->frame.picH : (s->height + less - 1) / less;
-    // Надписи под маской лежат на холсте, а не на экране
-    if (!m_outer.chain.empty() || (!m_masks.empty() && m_below)) captions(p, grid.time(frame));
+    // Надписи, над которыми есть картинка, рисунок, видео или маска, лежат на холсте, а не на экране
+    if (!m_outer.chain.empty() || (m_seam < 1e300 && m_below)) captions(p, grid.time(frame));
     std::vector<std::shared_ptr<const core::Cue>> written;
     if (!m_outer.chain.empty()) written = m_cues;
-    else if (!m_masks.empty() && m_below) for (std::size_t i = 0; i < m_shown.size(); ++i) if (m_lanes[i] > m_seam) written.push_back(m_shown[i].cue);
+    else if (m_seam < 1e300 && m_below) for (std::size_t i = 0; i < m_shown.size(); ++i) if (m_lanes[i] > m_seam) written.push_back(m_shown[i].cue);
     const auto below = [&](double order) { return std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; })); };
     std::vector<Laid> laid;
     for (std::size_t i = 0; i < m_masks.size(); ++i) { const core::MaskNow &m = m_masks[i]; laid.push_back({{m.look, boxOf(p, grid, grid.time(frame), m, w, h)}, patched[i], below(m.order), m.order}); }
@@ -768,7 +768,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     m_spent = false;
     // Рендер, один клип ровно во весь кадр, без эффектов и оформления: его картинка и есть холст, второй проход не нужен
     const auto full = [&](const engine::Composer::Image &x) { return x.solid && x.width == w && x.height == h && x.showWidth == w && x.showHeight == h; };
-    const bool whole = m_film && m_outer.chain.empty() && inked.empty() && laid.empty() && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
+    const bool whole = m_film && m_outer.chain.empty() && inked.empty() && laid.empty() && written.empty() && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
                        && now[0].join < 0 && now[0].look.empty() && !now[0].lean && now[0].place == core::Placement{};
     m_sole = whole;
     auto canvas = whole ? ready[0]->image : m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
@@ -790,14 +790,19 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         if (video) context->CopyResource(video.texture.Get(), m_canvas.texture.Get());
         else m_exact = false;
     };
+    // Сейчас ляжет то, что на дорожке order: сначала надписи с дорожек под ней
+    const auto lettered = [&](double order) {
+        if (!written.empty() && std::any_of(m_lanes.begin(), m_lanes.end(), [&](double lane) { return lane > order && lane <= sunk; })) { aside(); write(m_canvas.target.Get(), {0, 0, w, h}, order, sunk); }
+        sunk = std::min(sunk, order);
+    };
+    const auto laneOf = [&](std::size_t i) { const auto c = p.get<core::Clip>(now[i].clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t ? t->order : 1e300; };
     const auto draw = [&](std::size_t upTo) {
         for (;;) {
             const bool a = ink < inked.size() && inked[ink].after <= upTo, b = veil < laid.size() && laid[veil].after <= upTo;
-            if (a && (!b || inked[ink].order > laid[veil].order)) { aside(); if (m_inks) m_inks->draw(m_canvas, inked[ink].strokes); ++ink; continue; }
+            if (a && (!b || inked[ink].order > laid[veil].order)) { lettered(inked[ink].order); aside(); if (m_inks) m_inks->draw(m_canvas, inked[ink].strokes); ++ink; continue; }
             if (!b) return;
             const Laid &x = laid[veil];
-            if (!written.empty() && std::any_of(m_lanes.begin(), m_lanes.end(), [&](double lane) { return lane > x.order && lane <= sunk; })) { aside(); write(m_canvas.target.Get(), {0, 0, w, h}, x.order, sunk); }
-            sunk = std::min(sunk, x.order);
+            lettered(x.order);
             if (x.cut.look.way == core::MaskWay::Color) { ++veil; aside(); --veil; }
             if (m_veils && !m_veils->draw(*m_composer, m_canvas, video, x.cut.look, x.cut.box, blind, x.patch)) m_exact = false;
             ++veil;
@@ -837,6 +842,7 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     };
     for (std::size_t k = 0; k < ready.size() && !whole; ++k) {
         draw(k);
+        lettered(laneOf(k));
         // Второй клип перехода ещё не готов — виден один первый
         const auto mate = std::find_if(m_layers.begin(), m_layers.end(), [&](const core::Layer &l) { return l.clip->id == now[k].clip; });
         if (now[k].join >= 0 && k + 1 < ready.size() && mate + 1 != m_layers.end() && (mate + 1)->clip->id == now[k + 1].clip) {
@@ -998,7 +1004,7 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (!running) { m_ran = 0; m_slow.clear(); } else if (!m_ran) m_ran = engine::nowMs();
     const bool stored = m_baker && baked(frame, running, p, grid);
     if (!stored) m_stored = false;
-    else { const auto masks = masksOn(p, grid, frame); m_seam = masks.empty() ? 1e300 : masks.back().order; }      // надписи под маской уже на кадре
+    else m_seam = core::topCover(p, grid.time(frame));       // надписи, над которыми что-то есть, уже на кадре
     const int wanted = stored ? m_auto : level(quality, running, budget), less = !stored && (running || moving) ? wanted : 1;
     const bool count = running && !stored && m_frame != frame;
     if (count) m_composer->begin();

@@ -18,6 +18,9 @@ using Stamp = std::function<std::string(const std::string &path)>;
 // paint — куски «Хорошо»: от них зависит и картинка. Нет их — в коде только сам выбор качества
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, PaintPlans *paint = nullptr);
 
+// Дорожка самого верхнего, что видно в этот миг кроме надписей; 1e300 — ничего. Надписи под ней лежат уже на кадре, остальные — поверх него
+double topCover(const Project &p, std::int64_t time);
+
 // Только видео под маской на дорожке order: без надписей, картинок, рисунков и масок. Пусто — видео там нет или файл пропал
 std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order, PaintPlans *paint = nullptr);
 

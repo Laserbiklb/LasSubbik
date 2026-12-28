@@ -254,6 +254,74 @@ static void scene(Card &card) {
     }
 }
 
+// ---------------------------------------------------------------- порядок дорожек
+// Надпись с плашкой посередине: сверху то, что на дорожке выше, — картинка, рисунок, второе видео
+static void order(Card &card) {
+    const auto dot = [](const Dots &d, double x, double y, int c) { return d[(std::size_t(y * 360) * 640 + std::size_t(x * 640)) * 4 + std::size_t(c)]; };
+    Project p = base();
+    const Id words = lane(p, 5, TrackType::Subs, 1);
+    Cue cue; cue.id = {7, 1}; cue.track = words; cue.end = Grid(p).time(30); cue.text = "Ш";
+    CueStyle s; s.box = true; s.boxOpacity = 100; s.boxColor = "#00ff00"; s.boxPad = 120; s.edge = CueStyle::Center; s.offset = 0; s.color = "#00ff00"; s.outline.on = s.shadow = false;
+    cue.style = toJson(s);
+    p.put(cue);
+    const auto green = [&](const Dots &d, double x) { return dot(d, x, .5, 1) > .95f && dot(d, x, .5, 0) < .05f && dot(d, x, .5, 2) < .05f; };
+    const Dots alone = shot(card, p);
+    CHECK(green(alone, .5) && green(alone, .44) && !green(alone, .1));
+    const auto put = [&](Project &q, double at) { Track t = *q.get<Track>(words); t.order = at; q.put(t); };
+    // Картинка закрывает правую половину
+    Project q = p;
+    Clip pic = *q.get<Clip>({3, 1});
+    pic.id = {3, 2};
+    pic.track = lane(q, 6, TrackType::Image, 4);
+    pic.left = .5;
+    q.put(pic);
+    const Dots over = shot(card, q);
+    put(q, 7);
+    const Dots under = shot(card, q);
+    Project none = q;
+    none.erase<Cue>(cue.id);
+    const Dots bare = shot(card, none);
+    CHECK(green(over, .44) && green(over, .54) && green(under, .44) && std::abs(dot(under, .54, .5, 0) - dot(bare, .54, .5, 0)) < .006 && std::abs(dot(under, .54, .5, 2) - dot(bare, .54, .5, 2)) < .006);
+    CHECK(worst(shot(card, q, 5, false), bare) < .006);            // «Без субтитров» — нет и под картинкой
+    // Две надписи: одна выше картинки, другая ниже — вторая не всплывает
+    Project two = q;
+    Cue more = cue; more.id = {7, 2}; more.track = lane(two, 7, TrackType::Subs, 1); CueStyle z = s; z.boxColor = z.color = "#ff0000"; z.side = -300; more.style = toJson(z); two.put(more);
+    const Dots both = shot(card, two);
+    CHECK(dot(both, .34, .5, 0) > .95f && dot(both, .34, .5, 1) < .05f && green(both, .48) && !green(both, .54));
+    // Рисунок
+    Project r = p;
+    Drawing d; d.id = {6, 1}; d.track = lane(r, 3, TrackType::Drawing, 4); d.end = Grid(r).time(30); d.strokes = std::make_shared<const Strokes>(Strokes{Stroke{"#0000ff", 40, false, false, false, {{.1, .5, 1}, {.9, .5, 1}}}});
+    r.put(d);
+    CHECK(green(shot(card, r), .5));
+    put(r, 7);
+    CHECK(dot(shot(card, r), .5, .5, 2) > .95f && dot(shot(card, r), .5, .5, 1) < .05f);
+    // Второе видео выше надписи и маска над ними: маска прячет картинку и надпись, видео размывает
+    Project v = p;
+    Clip top = *v.get<Clip>({3, 1});
+    top.id = {3, 3};
+    top.track = lane(v, 8, TrackType::Video, 4);
+    top.left = .5;
+    v.put(top);
+    put(v, 7);
+    const Dots film = shot(card, v);
+    CHECK(green(film, .44) && !green(film, .54));
+    mask(v, 1, lane(v, 2, TrackType::Mask, 2), look(MaskWay::Blur, .5, .5, 1, 1));
+    CHECK(!green(shot(card, v), .44));
+    // Надпись с анимацией под картинкой: кадры разные, картинка сверху цела
+    Project m = q;
+    CueStyle a = s; a.in = int(Enter::Fade); a.inMs = 600;
+    Cue moves = cue; moves.track = words; moves.style = toJson(a); m.put(moves);
+    player::Stage st(dir / "cache");
+    st.setFilm({renderFrame(RenderSize::Project, 640, 360), Grid(m), false}, true);
+    st.setProject(m);
+    const Dots first = shot(card, st, 3), later = shot(card, st, 25);
+    CHECK(!green(first, .44) && green(later, .44) && !green(later, .54));
+    // Отпечаток кадра: надпись под картинкой в нём есть, над картинкой — нет
+    const Stamp stamp = [](const std::string &x) { return x; };
+    const auto code = [&](Project w, double at, const char *text) { put(w, at); Cue c = *w.get<Cue>(cue.id); c.text = text; w.put(c); return pictureCode(w, 5, Grid(w), stamp); };
+    CHECK(code(q, 7, "а") != code(q, 7, "б") && code(q, 1, "а") == code(q, 1, "б") && topCover(q, 0) == 4 && topCover(p, 0) == 10 && topCover(p, Grid(p).time(31)) == 1e300);
+}
+
 // ---------------------------------------------------------------- за маской
 // Привязанное должно выглядеть так же, как поставленное туда, куда маска его привела
 static void riders(Card &card) {
@@ -477,6 +545,7 @@ int main(int argc, char **argv) {
         c.name = type == D3D_DRIVER_TYPE_WARP ? "программная" : "видеокарта";
         parts(c);
         scene(c);
+        order(c);
         riders(c);
         speed(c);
     }

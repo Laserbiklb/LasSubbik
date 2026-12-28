@@ -2322,7 +2322,7 @@ static void compounds(engine::Engine &engine, const QString &dir) {
     CHECK(clips() == 1 && title() == "Составной клип" && t.picked().size() == 1 && w.commands().item("unpack").enabled && p.end() == sec(4) && t.tabs()->isHidden());
     if (t.picked().size() != 1) return;
     const core::Id id = *t.picked().begin(), media = now().get<core::Clip>(id)->media;
-    CHECK(now().get<core::Media>(media)->name == "Составной 1" && exact(sec(1)) && p.stage().nested() == 1);
+    CHECK(now().get<core::Media>(media)->name == "Составной 1" && until([&] { return p.stage().nested() == 1; }) && exact(sec(1)));       // прежний кадр тоже был точным: сначала — новая сцена
     // На экране то же самое
     const QImage after = engineShot(*w.preview());
     int apart = 0;

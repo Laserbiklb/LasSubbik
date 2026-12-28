@@ -94,7 +94,15 @@ bool MainWindow::captionFirst(const QPointF &px) {
     if (m_tab == Tab::Subs) return true;
     if (m_forming != Forming::None && m_workspace->project().get<core::Clip>(m_formed)) { const auto [id, hit] = captionAt(px); return id == m_formed && hit.what; }       // лист картинки — раньше всего
     if (const auto b = gripBox(m_workspace->project())) if (const auto h = gripAt(*b, px); h.what && h.what != core::GripHit::Body) return false;
-    return captionAt(px).second.what;
+    const auto [id, hit] = captionAt(px);
+    if (!hit.what) return false;
+    if (hit.what != letters::CaptionHit::Body && (id == m_captionOver || m_timeline->picked().contains(id))) return true;        // её ручки видны
+    // Над надписью лежит картинка или видео — берётся то, что сверху
+    const core::Project &p = m_workspace->project();
+    const auto cue = p.get<core::Cue>(id);
+    const auto clip = p.get<core::Clip>(clipUnder(px));
+    const auto a = cue ? p.get<core::Track>(cue->track) : nullptr, b = clip ? p.get<core::Track>(clip->track) : nullptr;
+    return !(a && b && b->order < a->order);
 }
 
 void MainWindow::setForming(const core::Id &id, Forming f) {

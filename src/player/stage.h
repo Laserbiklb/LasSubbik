@@ -214,7 +214,7 @@ private:
     std::vector<std::shared_ptr<const core::Cue>> m_cues, m_cuesDrawn;
     std::vector<letters::Shown> m_shown;
     std::vector<double> m_lanes;                           // дорожки этих надписей
-    // Маска, поднятая над надписями: они ложатся на холст под неё. m_seam — дорожка самой верхней из таких масок
+    // Над надписями бывают картинки, рисунки, видео и маски: такие надписи ложатся на холст под них. m_seam — дорожка самого верхнего, что есть на кадре
     struct Laid { engine::Masks::Cut cut; engine::Masks::Patch patch; std::size_t after = 0; double order = 0; bool operator==(const Laid &) const = default; };
     std::vector<Laid> m_laidDrawn;
     std::vector<core::MaskNow> m_masks;                    // маски этого кадра, снизу вверх

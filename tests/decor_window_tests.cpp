@@ -309,6 +309,37 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(!letters::pictureBent(now(), pic) && !letters::pictureLeans(now(), pic));
         while (!(now().get<Clip>(pic)->look.dump() == level.look.dump()) || title() != "Место картинки") { fire("undo"); if (!w.workspace().session().doc.canUndo()) break; }
         all->openSection("place", false);
+        // Надпись там же, где картинка: видно и берётся мышью то, чья дорожка выше
+        {
+            const Project kept = now();
+            const double mine = now().get<Track>(now().get<Clip>(pic)->track)->order;
+            Id cue;
+            const auto stack = [&](double order) {
+                Project z = kept;
+                Track t; t.id = Id::make(); t.type = int(TrackType::Subs); t.order = order; z.put(t);
+                Cue c; c.id = cue = Id::make(); c.track = t.id; c.start = 0; c.end = 4 * kFlicks; c.text = "Надпись";
+                CueStyle s; s.edge = CueStyle::Center; s.offset = -place().y; s.side = place().x; s.box = true; s.boxOpacity = 100; s.boxColor = "#ffffff"; s.color = "#ffffff"; s.outline.on = s.shadow = false; s.boxPad = 40;
+                c.style = toJson(s);
+                z.put(c);
+                CHECK(w.workspace().edit(z, "Надпись"));
+                w.timeline()->setPicked({});
+                QTest::qWait(60);
+            };
+            const auto sees = frameBox(*now().settings(), place(), 1.6);
+            const auto white = [&] { const QImage i = engineShot(*w.preview()); const QPointF z = QPointF(at(sees.cx, sees.cy)) * w.preview()->devicePixelRatioF(); const QColor c = i.pixelColor(int(z.x()), int(z.y())); return c.red() > 240 && c.green() > 240 && c.blue() > 240; };
+            stack(mine - .5);
+            CHECK(until([&] { return white(); }));
+            drag(at(sees.cx, sees.cy), at(sees.cx, sees.cy));
+            CHECK(w.timeline()->picked().contains(cue) && !w.timeline()->picked().contains(pic));
+            fire("undo");
+            stack(mine + .5);
+            CHECK(until([&] { return !white(); }));
+            drag(at(sees.cx, sees.cy), at(sees.cx, sees.cy));
+            CHECK(w.timeline()->picked().contains(pic) && !w.timeline()->picked().contains(cue));
+            saveWhole(w, "Профи-надпись-под-картинкой");
+            fire("undo");
+            w.timeline()->setPicked({pic});
+        }
         w.setTab(Tab::Decor);
         CHECK(until([&] { return tab.what() == DecorTab::What::Clips; }));
     }

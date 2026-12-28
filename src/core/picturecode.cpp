@@ -173,12 +173,24 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
             break;
         }
     }
-    // Надписи под маской лежат уже на кадре, остальные — поверх него
-    if (!masks.empty()) cues(k, p, time, masks.back().order);
+    // Надписи, над которыми что-то есть, лежат уже на кадре, остальные — поверх него. Обычно субтитры выше всех: реплики тогда и не перебираются
+    if (!under) {
+        const double top = topCover(p, time);
+        bool below = false;
+        p.each<Track>([&](const Track &t) { below = below || (t.type == int(TrackType::Subs) && t.visible && t.order > top); });
+        if (below) cues(k, p, time, top);
+    }
     return quickHash(k.s);
 }
 }  // namespace
 
+double topCover(const Project &p, std::int64_t time) {
+    double r = 1e300;
+    for (const Layer &l : layersAt(p, time)) if (const auto t = p.get<Track>(l.clip->track)) r = std::min(r, t->order);
+    for (const auto &d : drawingsAt(p, time)) if (const auto t = p.get<Track>(d->track)) r = std::min(r, t->order);
+    for (const MaskNow &m : masksAt(p, time)) r = std::min(r, m.order);
+    return r;
+}
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, PaintPlans *paint) { return codeOf(p, frame, g, stamp, {}, paint); }
 std::string videoCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, double order, PaintPlans *paint) { return codeOf(p, frame, g, stamp, order, paint); }
 
