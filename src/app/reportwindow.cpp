@@ -330,6 +330,8 @@ int runCrashWindow(QApplication &app, const QStringList &a) {
     const std::uint64_t beat = b ? b->beat.load() : 0;
     const auto revived = [&] { return b && b->beat != beat; };
     const HANDLE process = b ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, b->pid) : nullptr;
+    // Программа закрылась, пока окно открывалось: спрашивать уже не о чем, а само окно об этом не узнало бы никогда
+    if (hang && !process) return 0;
 
     const auto restart = [&] {
         if (process && !revived()) { TerminateProcess(process, core::kExitRestart); WaitForSingleObject(process, 10000); }

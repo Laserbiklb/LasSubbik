@@ -5,6 +5,7 @@
 #include "identity.h"
 #include "app.h"
 #include "crash.h"
+#include "block.h"
 #include "mainwindow.h"
 #include <QClipboard>
 #include <QDir>
@@ -507,6 +508,29 @@ static void program(const QString &root) {
     CHECK(IsWindow(c));
     PostMessageW(c, WM_CLOSE, 0, 0);
     CHECK(until([&] { return !IsWindow(c); }));
+
+    // Программа закрылась раньше, чем открылось окно «Не отвечает»: окна нет, иначе оно висело бы вечно
+    {
+        QProcess gone;
+        gone.start("cmd.exe", {"/c", "exit"});
+        CHECK(gone.waitForStarted());
+        const DWORD dead = DWORD(gone.processId());
+        CHECK(gone.waitForFinished());
+        const QString name = QStringLiteral("Local\\LasSubbik2.test.%1").arg(GetCurrentProcessId());
+        GuardMap map(name.toStdWString(), true);
+        CHECK(map.get() != nullptr);
+        if (map.get()) {
+            map.get()->version = GuardBlock::kVersion;
+            map.get()->pid = dead;
+            map.get()->beat = 5;
+            map.get()->render = -1;
+            QProcess w;
+            w.start(exe, {"--hang", QDir::toNativeSeparators(fake), "--block", name, "--data", root + "/x"});
+            CHECK(w.waitForStarted());
+            CHECK(w.waitForFinished(15000) && w.exitCode() == 0);
+            if (w.state() != QProcess::NotRunning) { w.kill(); w.waitForFinished(); }
+        }
+    }
 
     // Зависание → окно; ожила — закрылось само
     const DWORD ui = GetWindowThreadProcessId(h, nullptr);
