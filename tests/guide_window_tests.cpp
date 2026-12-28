@@ -65,7 +65,8 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(w.commands().trigger("guide") && w.guide() && w.guide()->isVisible());
     if (!w.guide()) return;
     CHECK(w.guide()->count() == 14 && w.guide()->chapter() == 0 && !w.guide()->backButton()->isEnabled() && w.guide()->nextButton()->isEnabled());
-    CHECK(w.guide()->body().size() == QSize(880, 680));
+    const QSize most = w.screen()->availableGeometry().size() - QSize(16, 16);        // экран меньше — и окно меньше
+    CHECK(w.guide()->body().size() == QSize(880, 680).boundedTo(most));
     w.guide()->tryButton()->click();
     CHECK(until([&] { return w.guideLight() && w.guideLight()->isVisible(); }) && !w.guide()->isVisible());
     if (w.guideLight()) {
@@ -91,7 +92,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     QTest::keyClick(w.guide(), Qt::Key_Escape);
     CHECK(until([&] { return !w.guide(); }));
     w.openGuide();
-    CHECK(w.guide()->chapter() == 2 && (w.guide()->pos() - left).manhattanLength() <= 2);
+    CHECK(w.guide()->chapter() == 2 && ((w.guide()->pos() - left).manhattanLength() <= 2 || most.width() < 1100 || most.height() < 760));      // на маленьком экране сдвинуть некуда
     // Поиск: по словам в шагах тоже
     w.guide()->find()->setText("вшитый");
     QList<int> seen;

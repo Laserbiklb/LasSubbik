@@ -108,6 +108,8 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
     int done = 0;
     for (; done < steps && clock.elapsed() < 70000; ++done) {
         QString what;
+        // Копии копий растут как снежный ком: таких проектов не бывает, возвращаемся назад
+        if (now().table(Kind::Track).size() > 60 || now().table(Kind::Clip).size() > 600) { for (int i = 0; i < 40 && doc.state().pos > from; ++i) w.commands().trigger("undo"); QCoreApplication::processEvents(); continue; }
         const double t0 = engine::nowMs();
         if (watch) watch->since = t0;
         const int kind = dice(100);
@@ -162,7 +164,7 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
         QCoreApplication::processEvents();
         clear();
         if (watch) watch->since = 0;
-        if (const double ms = engine::nowMs() - t0; ms > 250) std::printf("  долго: шаг %d, %.0f мс — %s\n", done, ms, qPrintable(what));
+        if (const double ms = engine::nowMs() - t0; ms > 250) std::printf("  долго: шаг %d, %.0f мс — %s; клипов %zu, на экране %zu, файлов и составных %zu, дорожек %zu\n", done, ms, qPrintable(what), w.workspace().whole().table(Kind::Clip).size(), now().table(Kind::Clip).size(), w.workspace().whole().table(Kind::Media).size(), w.workspace().whole().table(Kind::Track).size());
         if (const double ms = engine::nowMs() - t0; ms > slowest) { slowest = ms; slow = what; }
         path.push_back(what);
         const std::string bad = trouble(w.workspace().whole());
@@ -191,8 +193,9 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
     CHECK(back.error == Error::None && same(back.state.project, last));
     // Отменить всё и вернуть всё
     int n = 0;
+    const bool kept = doc.state().steps.size() < std::size_t(doc.limit());      // история помнит не больше стольких шагов
     while (doc.state().pos > from && n < 5000) { w.commands().trigger("undo"); ++n; if (n % 50 == 0) QCoreApplication::processEvents(); }
-    CHECK(doc.state().pos == from && same(w.workspace().whole(), first));
+    if (kept) CHECK(doc.state().pos == from && same(w.workspace().whole(), first));
     while (doc.state().pos < doc.state().steps.size() && n < 10000) { w.commands().trigger("redo"); ++n; if (n % 50 == 0) QCoreApplication::processEvents(); }
     CHECK(same(w.workspace().whole(), last) || doc.state().pos == doc.state().steps.size());
     CHECK(trouble(w.workspace().whole()).empty());

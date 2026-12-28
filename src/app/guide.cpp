@@ -251,10 +251,18 @@ void GuideWindow::paintEvent(QPaintEvent *e) {
 QWidget *guideTarget(QWidget *window, const QStringList &names) {
     QList<QWidget *> roots{window};
     for (QWidget *w : QApplication::topLevelWidgets()) if (w != window && w->isVisible() && w->parentWidget() && w->parentWidget()->window() == window && !dynamic_cast<Dialog *>(w)) roots << w;
-    for (const QString &name : names)
+    for (const QString &name : names) {
+        Control *away = nullptr;                               // есть, но панель прокручена
         for (QWidget *root : roots)
             for (QWidget *x : root->findChildren<QWidget *>())
-                if (auto *c = dynamic_cast<Control *>(x); c && c->isVisible() && !c->visibleRegion().isEmpty() && (c->text() == name || c->accessibleName() == name)) return c;
+                if (auto *c = dynamic_cast<Control *>(x); c && c->isVisible() && (c->text() == name || c->accessibleName() == name)) {
+                    if (c->visibleRegion().boundingRect().size() == c->size()) return c;
+                    if (!away) away = c;
+                }
+        if (!away) continue;
+        for (QWidget *p = away->parentWidget(); p; p = p->parentWidget()) if (auto *s = qobject_cast<QScrollArea *>(p)) s->ensureWidgetVisible(away, 12, 40);
+        if (!away->visibleRegion().isEmpty()) return away;
+    }
     return nullptr;
 }
 
