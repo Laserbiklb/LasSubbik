@@ -1,5 +1,6 @@
 #pragma once
 #include "guide.h"
+#include "secondview.h"
 #include "reframe.h"
 #include "about.h"
 #include "collect.h"
@@ -308,6 +309,11 @@ public:
     void openNews();
     void openAbout();
     // Гайд, guidework.cpp
+    // «Просмотр на втором мониторе», secondwork.cpp
+    void setSecond(QScreen *to);                               // пусто — убрать
+    SecondView *second() const { return m_second; }
+    QList<MenuItem> secondMenu();
+    std::function<QList<QScreen *>()> screens;                 // автотест подставляет свои
     void openGuide(int chapter = -1);                          // −1 — где остановились
     void allowGuides();                                        // программа запущена: главы открываются сами при первом заходе
     GuideWindow *guide() const { return m_guide; }
@@ -833,6 +839,8 @@ private:
     QPointer<NewsWindow> m_news;
     QPointer<AboutWindow> m_about;
     QPointer<GuideWindow> m_guide;
+    QPointer<SecondView> m_second;
+    QList<QScreen *> otherScreens() const;
     QPointer<GuideLight> m_light;
     bool m_guides = false;
     QTimer *m_guideWait = nullptr;

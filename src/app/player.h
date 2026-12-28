@@ -83,6 +83,7 @@ public:
     double pressure() const { return m_pressure; }              // нажим пера планшета; у мыши — 1
     void keysChanged();                                        // нажали или отпустили Ctrl, Shift, Alt: курсор другой сразу, без движения мыши
     player::Stage &stage() { return *m_stage; }
+    std::shared_ptr<player::Stage> stagePtr() const { return m_stage; }
     std::vector<player::Span> stored() const { return m_stage->baker()->spans(); }
     // Где лежат собранные кадры; make создаёт папку проекта
     void setStore(const std::filesystem::path &folder, std::function<void()> make, std::uint64_t limit) { m_stage->baker()->bank().setFolder(folder, std::move(make), limit); }

@@ -103,6 +103,7 @@ public:
     void paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const D3D11_RECT &frame, double at) override;
     void again(ID3D11RenderTargetView *target, const D3D11_RECT &frame) override;
     void lost() override;
+    void setPainted(std::function<void()> f);              // кадр собран заново: второму экрану пора; из потока видеокарты, не ждать
     int nested() const;                                    // для проверок: сколько сцен внутри
     // Для проверок: собранный кадр, 8 бит, как на экране
     engine::Composer::Image last() const { return m_canvas; }
@@ -110,6 +111,7 @@ public:
 
 private:
     void clean(std::stop_token stop);
+    std::function<void()> m_painted;
     struct Open {                                          // открытый клип
         std::unique_ptr<Feed> feed;
         std::unique_ptr<Feed> full;                        // пауза, а клип идёт из копии: сам файл

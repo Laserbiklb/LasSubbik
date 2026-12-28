@@ -65,7 +65,15 @@ void Stage::show(std::int64_t t, bool moving) {
     std::lock_guard g(m_lock); m_time = t; m_moving = moving;
     m_now = {};
 }
-void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) { m_composer->show(m_canvas, target, rect); write(target, rect); } }
+void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std::lock_guard g(m_painting); if (m_composer && m_canvas) {
+    m_composer->show(m_canvas, target, rect);
+    core::Project p;
+    Over over;
+    { std::lock_guard k(m_lock); p = m_project; over = m_over; }
+    if (over.captions) write(target, rect);
+    if (over.mark && m_frame >= 0) writeMark(p, core::Grid(p).time(m_frame), target, rect);
+} }
+void Stage::setPainted(std::function<void()> f) { std::lock_guard g(m_lock); m_painted = std::move(f); }
 void Stage::run(std::function<std::int64_t()> now, double rate) { std::lock_guard g(m_lock); m_now = std::move(now); m_rate = rate; }
 
 void Stage::lost() { std::lock_guard g(m_painting); reset(); }
@@ -1042,6 +1050,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     }
     m_frame = frame;
     evict();
+    std::lock_guard g(m_lock);
+    if (m_painted) m_painted();
 }
 
 bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out) {

@@ -800,7 +800,7 @@ qt_add_library(las_app STATIC
     src/app/mainwindow.cpp src/app/mainwindow.h
     src/app/single.cpp src/app/single.h src/start/handoff.cpp src/start/handoff.h
     src/app/updates.cpp src/app/updates.h
-    src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp
+    src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp src/app/secondwork.cpp src/app/secondview.h
     src/app/helppage.cpp src/app/helppage.h
     src/app/report.cpp src/app/report.h
     src/app/reportwindow.cpp src/app/reportwindow.h

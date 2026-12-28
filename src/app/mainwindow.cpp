@@ -254,6 +254,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         if (h == quintptr(hwnd())) return R::All;
         for (const Slot &s : m_panel) if (s.window && h == quintptr(s.window->hwnd())) return R::All;
         if (m_history && h == quintptr(m_history->internalWinId())) return R::All;
+        if (m_second && h == quintptr(m_second->internalWinId())) return R::All;
         if (m_people && h == quintptr(m_people->internalWinId())) return R::All;
         if (videoText() && h == quintptr(videoText()->window()->internalWinId())) return R::All;
         return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
@@ -272,6 +273,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.onModifier = [this] { if (captionTab() || m_tab == Tab::Clean) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
+        if (m_second && m_second->isActiveWindow()) { setSecond(nullptr); return true; }
         if (m_dragging || m_pressed) { endDrag(true); return true; }
         if (cancelMouse()) return true;
         if (m_burn) { if (!dropBurnBox()) m_burn->close(); return true; }
@@ -461,7 +463,9 @@ void MainWindow::makeCommands() {
         return false;
     };
     c.add("full", tx("view.full"), {"F", "F11"}, [this] { setPreviewFull(!previewFull()); }).enabled = editing;
-    c.add("second.screen", tx("view.second"));
+    Command &second = c.add("second.screen", tx("view.second"), {}, [this] { const auto all = otherScreens(); setSecond(m_second || all.isEmpty() ? nullptr : all.first()); });
+    second.enabled = [this] { return m_editing && (m_second || !otherScreens().isEmpty()); };
+    second.checked = [this] { return !m_second.isNull(); };
     c.add("panels", tx("view.panels")).sub = [this] { return m_commands.menu("panel.left panel.right panel.timeline panel.preview panel.history"); };
     c.get("panels")->subWidth = 200;
     c.get("panels")->enabled = editing;
@@ -684,7 +688,10 @@ Menu *MainWindow::buildMenu(int i) {
     static constexpr int widths[] = {270, 300, 290, 250};
     auto *m = new Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    m->set(m_commands.menu(lists[i]));
+    QList<MenuItem> items = m_commands.menu(lists[i]);
+    // Мониторов больше двух — подменю с их названиями
+    if (otherScreens().size() > 1) for (MenuItem &x : items) if (x.text == tx("view.second")) x.sub = [this] { return secondMenu(); };
+    m->set(items);
     m->setMinWidth(widths[i]);
     m->setChecks(i == 2);
     return m;
@@ -1261,7 +1268,7 @@ void MainWindow::setEditing(bool on) {
     arrange();
     if (on) refreshPanels();
     if (on) offerGuide();
-    else { if (m_light) m_light->close(); if (m_guideWait) m_guideWait->stop(); }
+    else { setSecond(nullptr); if (m_light) m_light->close(); if (m_guideWait) m_guideWait->stop(); }
 }
 
 void MainWindow::tell(core::MessageKind kind, const QString &title, const QString &text, const QList<MessageAction> &actions, bool sticky, bool download, qint64 ms) {
@@ -1375,6 +1382,7 @@ void MainWindow::projectChanged() {
     m_timeline->setProject(w.project(), shown);      // раньше просмотра: курсору нужен новый конец
     if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
     m_player->setProject(w.project(), shown);
+    if (m_second) m_second->setFrame(*w.project().settings());
     if (m_lights) m_lights->setProject(w.hasProject() ? w.whole() : core::Project());
     if (m_paints) m_paints->setCursor(w.at(), m_player->place());
     if (m_paints) m_paints->setProject(w.hasProject() ? w.film() : core::Project());

@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QImageReader>
 #include <QProcess>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -151,6 +152,54 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     save(whole(w, {w.guide()}), "гайд");
     w.guide()->close();
     CHECK(until([&] { return !w.guide(); }));
+
+    // Просмотр на втором мониторе: монитор здесь один, поэтому вторым считается он же
+    {
+        const auto item = [&] { for (const MenuItem &m : w.commands().menu("second.screen")) return m; return MenuItem(); };
+        w.screens = [] { return QList<QScreen *>{QGuiApplication::primaryScreen()}; };
+        CHECK(!item().enabled && !w.second());
+        w.screens = [] { return QList<QScreen *>{QGuiApplication::primaryScreen(), QGuiApplication::primaryScreen()}; };
+        CHECK(item().enabled && !item().checked);
+        core::Project p = w.workspace().project();
+        core::WaterMark mark = core::markOf(p);
+        mark.on = true; mark.text = "@laserbik"; mark.style.size = 90;
+        core::setMark(p, mark);
+        w.workspace().edit(p, "Знак");
+        CHECK(w.commands().trigger("second.screen") && w.second());
+        if (w.second()) {
+            CHECK(w.second()->geometry() == QGuiApplication::primaryScreen()->geometry() && item().checked);
+            const auto shot = [&] { return engineShot(*w.second()->view()); };
+            const auto near_ = [](const QColor &a, const QColor &b) { return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) < 24; };
+            // Тот же кадр во весь экран: цвета совпадают с главным просмотром в тех же местах
+            const auto same = [&] {
+                const QImage a = engineShot(*w.preview()), b = shot();
+                const core::Rect f = w.player().frameRect(), g = core::zoomedFrame(b.width(), b.height(), 1280, 720, {});
+                for (const auto &[x, y] : {std::pair{.1, .1}, {.5, .5}, {.9, .2}, {.2, .85}}) if (!near_(a.pixelColor(int(f.x + x * f.w), int(f.y + y * f.h)), b.pixelColor(int(g.x + x * g.w), int(g.y + y * g.h)))) return false;
+                return b.width() > a.width();
+            };
+            CHECK(until(same));
+            if (!shots.isEmpty()) shot().save(shots + "/второй-экран.png");
+            // Знак есть и там: без него кадр другой
+            const QImage with = shot();
+            mark.on = false;
+            p = w.workspace().project();
+            core::setMark(p, mark);
+            w.workspace().edit(p, "Без знака");
+            CHECK(until([&] { return shot() != with; }) && until(same));
+            // Идёт ролик — идёт и там
+            w.player().go(0, false);
+            w.player().toggle(false);
+            QTest::qWait(400);
+            const auto drawn = w.second()->view()->engine().frames(w.second()->view()->hwnd(), engine::nowMs() - 300, engine::nowMs());
+            CHECK(drawn.size() >= 5);
+            w.player().pause();
+            CHECK(until(same));
+            const auto menu = w.secondMenu();
+            CHECK(menu.size() == 1 && menu[0].checked && menu[0].text.contains(u'×'));
+            CHECK(w.commands().trigger("second.screen") && until([&] { return !w.second(); }));
+        }
+        w.screens = nullptr;
+    }
 
     // Первый заход на вкладку: глава открывается сама, один раз; пока идёт ролик — ждёт
     w.setTab(Tab::Subs);
