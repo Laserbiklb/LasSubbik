@@ -2,6 +2,7 @@
 // Идёт третьей частью window_tests, на своём невидимом рабочем столе.
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "identity.h"
 #include "app.h"
 #include "crash.h"
 #include "mainwindow.h"
@@ -175,7 +176,7 @@ static void helpReport(MainWindow &w, Receiver &net, const QString &root) {
     CHECK(until([&] { return !w.messages().toastWindows().isEmpty(); }));
     save(*w.messages().toastWindows().value(0), "report-toast");
     CHECK(net.head.contains("X-LasSubbik-Report: 1") && net.head.contains("multipart/form-data; boundary="));
-    CHECK(net.body.contains(QString("Связаться: @friend\nLasSubbik 2.0.0, из «Справки»\n\nТянул маску").toUtf8()));
+    CHECK(net.body.contains(QString("Связаться: @friend\nLasSubbik " LAS_VERSION ", из «Справки»\n\nТянул маску").toUtf8()));
     const auto in = unzip(zipOf(net.body));
     CHECK(in.value("Сообщение.txt").contains(QString("Тянул маску, и программа закрылась").toUtf8()));
     CHECK(in.value("Компьютер.txt").contains("Windows") && in.contains("Настройки.json") && in.contains("Проект/Свадьба Анны.lsub"));
@@ -218,7 +219,7 @@ static void helpReport(MainWindow &w, Receiver &net, const QString &root) {
     CHECK(w.reports().waiting().isEmpty() && r->saveButton()->isVisible() && r->saveButton()->isEnabled());
     save(*r, "report-refused");
     const QString to = root + "/отчёт.zip";
-    r->pickSave = [&](const QString &n) { CHECK(n.startsWith("LasSubbik 2.0.0 ") && n.endsWith(".zip")); return to; };
+    r->pickSave = [&](const QString &n) { CHECK(n.startsWith("LasSubbik " LAS_VERSION " ") && n.endsWith(".zip")); return to; };
     QTest::mouseClick(r->saveButton(), Qt::LeftButton);
     CHECK(until([&] { return r->status().startsWith("Отчёт сохранён"); }) && unzip(bytes(to)).value("Сообщение.txt").contains("третий"));
     QTest::mouseClick(r->secondButton(), Qt::LeftButton);
