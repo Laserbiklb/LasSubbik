@@ -172,6 +172,8 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     std::map<int, std::vector<Id>> fresh;          // вид — новые дорожки
     std::map<Id, std::map<std::int64_t, std::int64_t>> placed;     // куда уже встали другие из этой же правки
     bool planned = false;
+    // Все едут по своим дорожкам: друг на друга не наедут, раз не стояли друг на друге
+    const bool plain = !w.copy && t.own;
     const auto crowded = [&](const Id &track, std::int64_t from, std::int64_t to) {
         const auto t = placed.find(track);
         if (t == placed.end()) return false;
@@ -226,15 +228,16 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
             }
             to = free;
         }
-        placed[to][from] = end;
+        if (!plain) placed[to][from] = end;
         m_moved = m_moved || !(to == x.track);
         const Id as = w.copy ? m_copies[x.id] : x.id;
-        const Id link = m_links.contains(x.link) ? m_links[x.link] : Id{};
+        const Id link = w.copy && m_links.contains(x.link) ? m_links[x.link] : Id{};
         const Id group = !w.copy ? x.group : m_groups.contains(x.group) ? m_groups[x.group] : Id{};
         place(out.project, x, to, t.by, as, link, group);
         puts.push_back({&x, isNew ? x.track : to, as, link, group});
-        out.pieces.insert(as);
+        if (w.copy) out.pieces.insert(as);
     }
+    if (!w.copy) out.pieces = m_all;
     if (w.copy) { rebind(out.project, m_copies); newPairs(out.project, out.pieces); }
     if (planned) {
         Project shown = m_base;

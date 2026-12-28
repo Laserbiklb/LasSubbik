@@ -521,6 +521,9 @@ private:
     void checkForming(const core::Project &p);                                 // надпись пропала или выбрали другую — готово
     void placeFormBar();
     std::optional<letters::Form> formOf(const core::Project &p, const core::Id &id);
+    std::optional<letters::CaptionHit> formHit(const core::Project &p, const QPointF &px);
+    static bool onMark(core::Project &p, const std::function<bool(core::Project &)> &f);
+    void markMenu(const QPoint &global);
     core::FrameBox leanBox(const core::Project &p, const letters::Form &form) const;
     // Форма: у надписи и у картинки свои правила, а тянут одинаково
     bool leans(const core::Project &p, const core::Id &id) const;
@@ -663,7 +666,7 @@ private:
     std::optional<letters::Shown> markShown(const core::Project &p);
     letters::CaptionHit markHit(const QPointF &px);
     void decorGrips(const core::Project &p, std::optional<engine::PreviewScene::Grips> &g);
-    bool pressDecor(const QPointF &px);
+    bool pressDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool pullDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool dropDecor();
     bool cancelDecor();

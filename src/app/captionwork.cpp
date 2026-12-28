@@ -67,18 +67,29 @@ std::optional<letters::Form> MainWindow::formOf(const core::Project &p, const co
         if (!t || !t->visible || t->locked || t->type != int(core::TrackType::Image) || shape <= 0 || at < c->start || at >= c->start + c->length) return {};
         return letters::pictureForm(p, *c, shape, at);
     }
-    const auto s = captionShown(p, id);
+    const bool mark = id == core::kMark;
+    if (mark && core::markOf(p).corners) return {};            // место выбирает программа
+    const auto s = mark ? markShown(p) : captionShown(p, id);
     return s ? std::optional(letters::Form(letters::lay(s->text, s->style, p.settings()->width, p.settings()->height, *letters::systemFonts()), s->style)) : std::nullopt;
 }
 // Где на кадре надпись, что едет за маской
 core::Ride MainWindow::rideOfCue(const core::Project &p, const core::Id &id) const { 
     if (const auto k = p.get<core::Clip>(id)) return core::rideNow(p, k->bind, m_player->place());
+    if (id == core::kMark) { const core::WaterMark m = core::markOf(p); return core::markRides(p, m, m_player->place()) ? core::rideNow(p, m.bind, m_player->place()) : core::Ride(); }
     const auto c = p.get<core::Cue>(id);
     return c ? core::rideNow(p, c->bind, m_player->place()) : core::Ride();
 }
-bool MainWindow::leans(const core::Project &p, const core::Id &id) const { return p.get<core::Clip>(id) ? letters::pictureLeans(p, id) : letters::leansEver(p, id); }
-bool MainWindow::bent(const core::Project &p, const core::Id &id) const { return p.get<core::Clip>(id) ? letters::pictureBent(p, id) : letters::bentEver(p, id); }
-bool MainWindow::straighten(core::Project &p, const core::Id &id, bool mesh) { return p.get<core::Clip>(id) ? letters::straightenPicture(p, id, mesh) : letters::straighten(p, id, mesh); }
+// Знак правится как реплика: проект из него одного, а потом обратно
+bool MainWindow::onMark(core::Project &p, const std::function<bool(core::Project &)> &f) {
+    const core::WaterMark m = core::markOf(p);
+    core::Project stage = core::markStage(p, m);
+    if (!f(stage)) return false;
+    core::setMark(p, core::markFrom(stage, m));
+    return true;
+}
+bool MainWindow::leans(const core::Project &p, const core::Id &id) const { if (id == core::kMark) return letters::leansEver(core::markStage(p, core::markOf(p)), id); return p.get<core::Clip>(id) ? letters::pictureLeans(p, id) : letters::leansEver(p, id); }
+bool MainWindow::bent(const core::Project &p, const core::Id &id) const { if (id == core::kMark) return letters::bentEver(core::markStage(p, core::markOf(p)), id); return p.get<core::Clip>(id) ? letters::pictureBent(p, id) : letters::bentEver(p, id); }
+bool MainWindow::straighten(core::Project &p, const core::Id &id, bool mesh) { if (id == core::kMark) return onMark(p, [&](core::Project &q) { return letters::straighten(q, id, mesh); }); return p.get<core::Clip>(id) ? letters::straightenPicture(p, id, mesh) : letters::straighten(p, id, mesh); }
 
 QPointF MainWindow::toView(const letters::Point &q) const {
     const core::Rect f = m_player->frameRect();
@@ -112,7 +123,7 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
         finishText(true);
         if (m_player->playing()) m_player->pause();
         if (!formOf(m_workspace->project(), id)) return;
-        if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+        if (!(id == core::kMark) && !m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
     }
     if (f == m_forming && (f == Forming::None || id == m_formed)) return;
     m_forming = f;
@@ -144,7 +155,8 @@ void MainWindow::placeFormBar() {
 }
 void MainWindow::checkForming(const core::Project &p) {
     if (m_forming == Forming::None) return;
-    if (!captionTab() || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !m_timeline->picked().contains(m_formed) || !formOf(p, m_formed)) return setForming({}, Forming::None);
+    const bool mark = m_formed == core::kMark, here = mark ? m_tab == Tab::Decor && !m_pencil && m_decor->what() == DecorTab::What::Mark : captionTab() && m_timeline->picked().contains(m_formed);
+    if (!here || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !formOf(p, m_formed)) return setForming({}, Forming::None);
     m_formBar->flat()->setEnabled(m_forming == Forming::Mesh ? bent(p, m_formed) : leans(p, m_formed));
 }
 bool MainWindow::changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused) {
@@ -238,6 +250,34 @@ core::FrameBox MainWindow::captionBox(const core::Project &p, const letters::Sho
     return letters::captionBox(s, p.settings()->width, p.settings()->height, *letters::systemFonts(), f.w > 0 ? kPad * m_preview->devicePixelRatioF() * p.settings()->width / f.w : 0);
 }
 
+// Лист, чью форму тянут: угол, точка сетки, сам лист или, пока тянут углы, вся надпись. Пусто — мимо него
+std::optional<letters::CaptionHit> MainWindow::formHit(const core::Project &p, const QPointF &px) {
+    using H = letters::CaptionHit;
+    const auto form = m_forming == Forming::None ? std::nullopt : formOf(p, m_formed);
+    if (!form) return {};
+    const double k = m_preview->devicePixelRatioF();
+    const QSize s = m_player->pixels();
+    const core::Ride ride = rideOfCue(p, m_formed);
+    int near_ = -1;
+    double least = 1e9;
+    const auto pin = [&](const QPointF &q, int i) { const double dx = std::abs(q.x() - px.x()), dy = std::abs(q.y() - px.y()); if (std::max(dx, dy) <= kReach * k && dx + dy < least) { least = dx + dy; near_ = i; } };
+    if (m_forming == Forming::Mesh) {
+        const auto pins = form->pins();
+        for (std::size_t i = 0; i < pins.size(); ++i) { const core::Spot q = ride.plane(pins[i].x, pins[i].y); pin(toView({q.x, q.y}), int(i)); }
+        if (near_ >= 0) return H{H::Pin, near_};
+        const core::Rect f = m_player->frameRect();
+        double u = 0, v = 0;
+        const core::Spot own = ride.back({(px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h});
+        if (!ride.flat() && form->at(own.x, own.y, u, v)) return H{H::Leaf, -1, u, v};
+    } else {
+        const auto b = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
+        for (int i = 0; i < 4; ++i) pin({b.x[i], b.y[i]}, i);
+        if (near_ >= 0) return H{H::Lean, near_};
+        if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0).what == H::Body) return H{H::Body, -1};
+    }
+    return {};
+}
+
 // Что под мышью. Ручки выбранной и той, над которой мышь уже стоит, главнее всего; дальше — верхняя надпись.
 // Выбрана другая — эту можно взять только целиком. Запертых мышь не замечает
 std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px) {
@@ -248,26 +288,7 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
     const double k = m_preview->devicePixelRatioF();
     const QSize s = m_player->pixels();
     const core::Picked &picked = m_timeline->picked();
-    if (m_forming != Forming::None) if (const auto form = formOf(p, m_formed)) {       // сначала — та, чей лист тянут
-        const core::Ride ride = rideOfCue(p, m_formed);
-        int near_ = -1;
-        double least = 1e9;
-        const auto pin = [&](const QPointF &q, int i) { const double dx = std::abs(q.x() - px.x()), dy = std::abs(q.y() - px.y()); if (std::max(dx, dy) <= kReach * k && dx + dy < least) { least = dx + dy; near_ = i; } };
-        if (m_forming == Forming::Mesh) {
-            const auto pins = form->pins();
-            for (std::size_t i = 0; i < pins.size(); ++i) { const core::Spot q = ride.plane(pins[i].x, pins[i].y); pin(toView({q.x, q.y}), int(i)); }
-            if (near_ >= 0) return {m_formed, {H::Pin, near_}};
-            const core::Rect f = m_player->frameRect();
-            double u = 0, v = 0;
-            const core::Spot own = ride.back({(px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h});
-            if (!ride.flat() && form->at(own.x, own.y, u, v)) return {m_formed, {H::Leaf, -1, u, v}};
-        } else {
-            const auto b = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
-            for (int i = 0; i < 4; ++i) pin({b.x[i], b.y[i]}, i);
-            if (near_ >= 0) return {m_formed, {H::Lean, near_}};
-            if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0).what == H::Body) return p.get<core::Clip>(m_formed) ? std::pair<core::Id, H>() : std::pair<core::Id, H>(m_formed, {H::Body, -1});
-        }
-    }
+    if (const auto h = formHit(p, px)) return h->what == H::Body && p.get<core::Clip>(m_formed) ? std::pair<core::Id, H>() : std::pair<core::Id, H>(m_formed, *h);      // сначала — та, чей лист тянут
     const bool any = std::any_of(all.begin(), all.end(), [&](const auto &x) { return picked.contains(x.cue->id); });
     std::pair<core::Id, H> best, held;
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
@@ -343,7 +364,7 @@ bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
         double u = 0, v = 0;
         const core::Spot own = rideOfCue(m_workspace->project(), id).back({(px.x() - f.x) * s->width / f.w, (px.y() - f.y) * s->height / f.h});
         const bool on = form && form->at(own.x, own.y, u, v);
-        changeForm([&, cue = id](core::Project &p) { 
+        changeForm([&, cue = id](core::Project &p) {
             if (!on) return false;
             if (const auto c = p.get<core::Clip>(cue)) { letters::unbendPicture(p, cue, shapeOf(c->media)); return letters::splitPicture(p, cue, m_player->place(), u, v); }
             letters::unbend(p, cue, *letters::systemFonts());

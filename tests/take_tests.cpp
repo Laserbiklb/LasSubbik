@@ -373,6 +373,40 @@ static TakeJob copyJob(const Project &p, const char *name, RenderCodec codec = R
     return j;
 }
 
+// Кадр на точку меньше чётного, как у роликов из некоторых программ: 639 × 359. Полоски по краю быть не должно
+static void uneven() {
+    CHECK(ffmpeg("-f lavfi -i color=white:s=640x360:r=30 -frames:v 60 -c:v libopenh264 -g 25 -b:v 2M even.mp4"));
+    std::string s = text(dir / "even.mp4");
+    const std::size_t at = s.find("avc1", s.find("stsd"));
+    CHECK(at != std::string::npos && at + 32 < s.size());
+    if (at == std::string::npos || at + 32 >= s.size()) return;
+    const char size[] = {2, 127, 1, 103};                      // ширина и высота в описании дорожки
+    s.replace(at + 28, 4, size, 4);
+    std::ofstream(dir / "uneven.mp4", std::ios::binary) << s;
+    media::Reader seen;
+    CHECK(seen.open(dir / "uneven.mp4") == media::Fail::None && seen.info().width == 639 && seen.info().height == 359);
+    Project p = flash();
+    Media m = *p.get<Media>({2, 1});
+    m.path = toUtf8(dir / "uneven.mp4");
+    p.put(m);
+    auto j = job(p, "Нечётный.mp4");
+    CHECK(takeAll(j).fail == TakeFail::None);
+    auto x = std::make_shared<FrameIndex>();
+    media::Reader r;
+    CHECK(media::indexFile(j.to, *x) == media::Fail::None && r.open(j.to) == media::Fail::None && r.info().width == 640 && r.info().height == 360);
+    r.setIndex(x);
+    const media::Frame f = r.read(30).toCpu();
+    CHECK(bool(f));
+    if (!f) return;
+    const AVFrame *v = f.av();
+    const auto dot = [&](int px, int py) { return int(v->data[0][py * v->linesize[0] + px]); };
+    const int mid = dot(320, 180);
+    for (const auto &[px, py] : {std::pair{0, 180}, {639, 180}, {320, 0}, {320, 359}, {0, 0}, {639, 359}}) {
+        if (std::abs(dot(px, py) - mid) > 3) std::printf("    край %d, %d: %d вместо %d\n", px, py, dot(px, py), mid);
+        CHECK(std::abs(dot(px, py) - mid) <= 3);
+    }
+}
+
 static void original() {
     const std::string tags = " -vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
     CHECK(ffmpeg("-i flash.mp4 -c copy -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0 plain.mp4"));
@@ -614,7 +648,7 @@ int main(int argc, char **argv) {
     {
         player::Indexes shared;
         indexes = &shared;
-        const std::pair<const char *, void (*)()> all[] = {{"громкость", fits}, {"кадр", frames}, {"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
+        const std::pair<const char *, void (*)()> all[] = {{"громкость", fits}, {"кадр", frames}, {"нечётный кадр", uneven}, {"без пересжатия", original}, {"целиком", whole}, {"обложка", cover}, {"остановка", stopping}, {"имя", names}, {"сбои", trouble}, {"уборка", crash}};
         for (const auto &[name, f] : all) { const double t = engine::nowMs(); f(); std::printf("%s: %.1f с\n", name, (engine::nowMs() - t) / 1000); }
         indexes = nullptr;
     }

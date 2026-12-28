@@ -4,7 +4,9 @@
 #include "files.h"
 #include "mainwindow.h"
 #include "markplace.h"
+#include "captionwork.h"
 #include "picturelook.h"
+#include "smallpic.h"
 #include "theme.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -188,6 +190,100 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     m = markBox();
     drag(at(m.x[2], m.y[2]) + QPoint(3, 3), at(m.x[2], m.y[2]) + QPoint(43, 20));
     CHECK(title() == "Водяной знак: размер" && markOf(now()).style.size > was.size + 2);
+    // Углы и сетка знака: правая кнопка, полоска сверху, тяга, «Вернуть ровную»
+    {
+        const auto look = [&] { const auto k = letters::markAt(now(), markOf(now()), pl.place(), pl.end(), *letters::systemFonts()); return letters::Form(letters::lay(k->text, k->style, now().settings()->width, now().settings()->height, *letters::systemFonts()), k->style); };
+        const auto menu = [&](QPoint where) -> Menu * {
+            send(QEvent::MouseButtonPress, where, Qt::RightButton);
+            send(QEvent::MouseButtonRelease, where, Qt::RightButton);
+            QContextMenuEvent e(QContextMenuEvent::Mouse, where, w.preview()->mapToGlobal(where));
+            QApplication::sendEvent(w.preview(), &e);
+            QTest::qWait(30);
+            for (Menu *x : w.findChildren<Menu *>()) if (x->isVisible()) return x;
+            return nullptr;
+        };
+        const auto pick = [&](QPoint where, const QString &text, bool can = true) {
+            Menu *x = menu(where);
+            if (!x) return false;
+            int at_ = -1;
+            for (int i = 0; i < int(x->items().size()); ++i) if (x->items()[i].text == text) at_ = i;
+            const bool ok = at_ >= 0 && x->items()[at_].enabled == can;
+            const auto run = ok && can ? x->items()[at_].run : std::function<void()>();
+            x->close();
+            QTest::qWait(30);
+            if (run) run();
+            QTest::qWait(60);
+            return ok;
+        };
+        const auto here = [&] { const auto q = look().on({.5, .5}); return at(q.x, q.y); };
+        const CueStyle flat = markOf(now()).style;
+        w.timeline()->setPicked({});
+        CHECK(pick(here(), "Убрать перспективу", false) && pick(here(), "Убрать деформацию", false));
+        CHECK(pick(here(), "Тянуть углы"));
+        CHECK(w.forming() == Forming::Corners && w.formBar() && w.formBar()->isVisible() && w.formBar()->text() == "Тяните углы" && !w.formBar()->flat()->isEnabled() && w.timeline()->picked().empty());
+        CHECK(grips() && grips()->corners && w.hintBar()->shown().startsWith("Тяните углы, чтобы"));
+        const auto c = look().corners();
+        const QPoint one = at(c[1].x, c[1].y) + QPoint(4, -4);
+        over(one);
+        CHECK(w.preview()->cursor().shape() == Qt::CrossCursor);
+        drag(one, one + QPoint(-30, -40));
+        const auto c1 = look().corners();
+        CHECK(title() == "Перспектива" && look().leans() && (at(c1[1].x, c1[1].y) - at(c[1].x, c[1].y) - QPoint(-30, -40)).manhattanLength() <= 3 && (at(c1[3].x, c1[3].y) - at(c[3].x, c[3].y)).manhattanLength() <= 1);
+        CHECK(w.formBar()->flat()->isEnabled());
+        saveWhole(w, "Оформление-знак-углы");
+        drag(here(), here() + QPoint(-10, -10));               // тело переносит, режим остаётся
+        CHECK(title() == "Водяной знак: место" && w.forming() == Forming::Corners && look().leans());
+        CHECK(pick(here(), "Тянуть сетку"));
+        CHECK(w.forming() == Forming::Mesh && grips() && grips()->pins.size() == 16 && !grips()->handles);
+        const auto pins = look().pins();
+        const QPoint pin = at(pins[3].x, pins[3].y);
+        drag(pin, pin + QPoint(10, -20));
+        CHECK(title() == "Деформация" && look().bent() && (at(look().pins()[3].x, look().pins()[3].y) - pin - QPoint(10, -20)).manhattanLength() <= 3);
+        saveWhole(w, "Оформление-знак-сетка");
+        const auto between = look().on({.5, .5});              // Alt+щелчок — новые линии, правый щелчок по их точке — убрать
+        send(QEvent::MouseButtonPress, at(between.x, between.y), Qt::LeftButton, Qt::AltModifier);
+        send(QEvent::MouseButtonRelease, at(between.x, between.y), Qt::LeftButton, Qt::AltModifier);
+        QTest::qWait(30);
+        CHECK(look().pins().size() == 49 && grips() && grips()->pins.size() == 49);
+        const auto mid_ = look().pins()[24];
+        menu(at(mid_.x, mid_.y));
+        CHECK(look().pins().size() == 16);
+        w.formBar()->flat()->click();
+        QTest::qWait(30);
+        CHECK(title() == "Убрать деформацию" && !look().bent() && look().leans() && w.forming() == Forming::Mesh);
+        w.formBar()->done()->click();
+        CHECK(w.forming() == Forming::None && !w.formBar()->isVisible());
+        CHECK(pick(here(), "Убрать перспективу") && title() == "Убрать перспективу" && !look().leans() && markOf(now()).style.size == flat.size);
+        // Другая вкладка и «Из угла в угол» режим заканчивают
+        w.setForming(kMark, Forming::Corners);
+        CHECK(w.forming() == Forming::Corners);
+        w.setTab(Tab::Subs);
+        CHECK(until([&] { return w.forming() == Forming::None; }));
+        w.setTab(Tab::Decor);
+        tab.choose(DecorTab::What::Mark);
+        QTest::qWait(60);
+        w.setForming(kMark, Forming::Mesh);
+        Project p = now();
+        WaterMark x = markOf(p);
+        x.corners = true;
+        setMark(p, x);
+        w.workspace().edit(p, "Углы");
+        CHECK(until([&] { return w.forming() == Forming::None; }));
+        fire("undo");
+        over(QPoint(20, 20));
+    }
+
+    // Файл Photoshop без слоёв: Windows его не читает, мелкую картинку делаем сами
+    {
+        const QString file = dir + "/ровный.psd";
+        QByteArray d("8BPS\0\1\0\0\0\0\0\0\0\3\0\0\0\x28\0\0\0\x50\0\x08\0\3", 26);
+        d += QByteArray(12, '\0') + QByteArray(2, '\0');       // цвета, сведения, слои — пусто; без сжатия
+        for (const int v : {200, 40, 90}) d += QByteArray(80 * 40, static_cast<char>(v));
+        { QFile f(file); CHECK(f.open(QIODevice::WriteOnly)); f.write(d); }
+        const QImage whole = SmallPictures::read(core::fs::path(file.toStdWString()), 1000), little = SmallPictures::read(core::fs::path(file.toStdWString()), 20);
+        CHECK(whole.size() == QSize(80, 40) && whole.pixelColor(40, 20) == QColor(200, 40, 90));
+        CHECK(little.size() == QSize(20, 10) && little.pixelColor(10, 5) == QColor(200, 40, 90));
+    }
     // «Из угла в угол»: место не двигается
     {
         Project p = now();

@@ -88,7 +88,7 @@ void MainWindow::makePro() {
         if (m_pencil) return pressInk(px, k);
         if (m_tab == Tab::Clean) { if (!m_take) return pressClean(px, k, false); takeColor(px); return true; }
         if (m_tab == Tab::Pro) finishText(true);
-        return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px) ? true : pressFrame(px);
+        return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px, k) ? true : pressFrame(px);
     };
     m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_burn) pullBurn(px); else if (m_frameBox) frameBoxPull(px, false); else if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
     m.drop = [this](const QPointF &px) { if (m_burn) dropBurn(px); else if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };

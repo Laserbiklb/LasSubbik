@@ -296,6 +296,7 @@ letters::CaptionHit MainWindow::markHit(const QPointF &px) {
     const core::Project &p = m_workspace->project();
     const auto s = markShown(p);
     if (!s) return {};
+    if (m_forming != Forming::None && m_formed == core::kMark) return formHit(p, px).value_or(H{});
     const double k = m_preview->devicePixelRatioF();
     const QSize z = m_player->pixels();
     const auto b = core::boxInView(captionBox(p, *s), *p.settings(), m_player->frameRect(), z.width(), z.height(), engine::PreviewScene::kGripInset * k);
@@ -316,7 +317,11 @@ void MainWindow::decorGrips(const core::Project &p, std::optional<engine::Previe
         any = true;
     }
     if (!m_pencil && (m_decor->what() == DecorTab::What::Mark || m_markOver || m_markPress)) if (const auto s = markShown(p)) {
-        if (!g || m_markPress) {
+        if (m_forming != Forming::None && m_formed == core::kMark) {     // лист виден всё время
+            g.reset();
+            formGrips(p, own);
+            any = true;
+        } else if (!g || m_markPress) {
             own.box = captionBox(p, *s);
             own.handles = any = true;
             if (m_markPress && m_markPress->drag) { own.lineX = m_markPress->drag->lineX(); own.lineY = m_markPress->drag->lineY(); }
@@ -332,15 +337,25 @@ void MainWindow::decorGrips(const core::Project &p, std::optional<engine::Previe
     else { g->squares = own.squares; g->ring = own.ring; }
 }
 
-bool MainWindow::pressDecor(const QPointF &px) {
+bool MainWindow::pressDecor(const QPointF &px, Qt::KeyboardModifiers k) {
     using H = letters::CaptionHit;
     if (const H h = markHit(px); h.what) {
         if (m_player->playing()) m_player->pause();
+        if (m_forming == Forming::Mesh && h.shape() && (k & Qt::AltModifier)) {        // новые линии через это место
+            const auto form = formOf(m_workspace->project(), core::kMark);
+            const QPointF q = inFrame(px);
+            const core::Spot own = rideOfCue(m_workspace->project(), core::kMark).back({q.x(), q.y()});
+            double u = 0, v = 0;
+            const bool on = form && form->at(own.x, own.y, u, v);
+            changeForm([&](core::Project &p) { return on && onMark(p, [&](core::Project &stage) { letters::unbend(stage, core::kMark, *letters::systemFonts()); return letters::splitMesh(stage, core::kMark, 0, u, v); }); }, "step.form.mesh", "form.line.no");
+            return true;
+        }
         m_decor->choose(DecorTab::What::Mark);
         m_markPress.emplace(MarkPress{px, h, nullptr, 1, {}});
         showGrips(m_workspace->project());
         return true;
     }
+    if (m_formed == core::kMark) setForming({}, Forming::None);                        // нажали мимо листа
     if (const auto b = gripBox(m_workspace->project()); b && gripAt(*b, px).what) if (const auto h = gripAt(*b, px); h.what != core::GripHit::Body) return false;      // ручки картинки главнее
     const core::InkHit h = inkAt(px);
     if (!h.drawing) return false;
@@ -388,7 +403,7 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
         m.on = true;
     }
     core::WaterMark now = was;
-    if (m.drag) now = core::markFrom(m.drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier) && m.hit.what != H::Corner, optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), false}), was);
+    if (m.drag) now = core::markFrom(m.drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier) && m.hit.what != H::Corner, optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier)}), was);
     else {
         core::CueStyle n = was.style;
         n.size = std::clamp(std::round(was.style.size * std::hypot(q.x() - m.middle.x(), q.y() - m.middle.y()) / m.far_ * 10) / 10, .1, 2000.);
@@ -414,7 +429,7 @@ bool MainWindow::dropDecor() {
     if (!m) return false;
     using H = letters::CaptionHit;
     if (m->on && !(core::markOf(m->now) == core::markOf(m_workspace->project()))) {
-        if (!m_workspace->edit(std::move(m->now), tx(m->hit.what == H::Corner ? "step.mark.size" : m->hit.what == H::Turn ? "step.mark.turn" : "step.mark.place"))) m_player->showLive(m_workspace->project(), m_player->cursor());
+        if (!m_workspace->edit(std::move(m->now), tx(m->hit.what == H::Lean ? "step.form.corners" : m->hit.shape() ? "step.form.mesh" : m->hit.what == H::Corner ? "step.mark.size" : m->hit.what == H::Turn ? "step.mark.turn" : "step.mark.place"))) m_player->showLive(m_workspace->project(), m_player->cursor());
     }
     showDecor();
     showGrips(m_workspace->project());
@@ -438,6 +453,8 @@ std::optional<QCursor> MainWindow::overDecor(const QPointF &px) {
     const H h = markHit(px);
     if (bool(h.what) != m_markOver) { m_markOver = h.what; showGrips(m_workspace->project()); }
     if (h.what == H::Turn) return turnCursor();
+    if (h.what == H::Lean || h.what == H::Pin) return QCursor(Qt::CrossCursor);
+    if (h.what == H::Leaf) return QCursor(Qt::SizeAllCursor);
     if (h.what == H::Body) return core::markOf(m_workspace->project()).corners ? QCursor(Qt::ArrowCursor) : QCursor(Qt::SizeAllCursor);
     if (h.what == H::Corner) return QCursor(h.corner % 2 ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
     const core::InkHit i = inkAt(px);
@@ -447,12 +464,38 @@ std::optional<QCursor> MainWindow::overDecor(const QPointF &px) {
 
 bool MainWindow::menuDecor(const QPointF &px, const QPoint &global) {
     if (!inkTab()) return false;
+    if (const letters::CaptionHit h = markHit(px); h.what && !core::markOf(m_workspace->project()).corners) {
+        if (h.what == letters::CaptionHit::Pin) {              // точка на добавленной линии — убрать линию
+            changeForm([pin = h.corner](core::Project &p) { return onMark(p, [&](core::Project &stage) { return letters::dropLine(stage, core::kMark, 0, pin); }); }, "step.form.mesh", "form.point.no");
+            return true;
+        }
+        if (m_player->playing()) m_player->pause();
+        m_decor->choose(DecorTab::What::Mark);
+        markMenu(global);
+        return true;
+    }
     core::Id id = inkAt(px).drawing;
     if (!id && m_tab == Tab::Decor) id = clipUnder(px);
     if (!id) return false;
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
     inkMenu(global);
     return true;
+}
+
+// Глава «Рисунки, картинки, оформление», «Водяной знак на видео»
+void MainWindow::markMenu(const QPoint &global) {
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    QList<MenuItem> l{readItem(), MenuItem::separator()};
+    const auto add = [&](const char *text, bool on, bool can, std::function<void()> run) { MenuItem i; i.text = tx(text); i.checked = on; i.enabled = can; i.run = std::move(run); l << i; };
+    const auto mode = [&](const char *text, Forming what) { const bool on = m_forming == what && m_formed == core::kMark; add(text, on, true, [this, what, on] { setForming(on ? core::Id() : core::kMark, on ? Forming::None : what); }); };
+    const auto off = [&](const char *title, bool mesh, bool can) { add(title, false, can, [this, title, mesh] { changeForm([mesh](core::Project &p) { return straighten(p, core::kMark, mesh); }, title); }); };
+    mode("form.corners.pull", Forming::Corners);
+    off("step.form.corners.off", false, leans(m_workspace->project(), core::kMark));
+    mode("form.mesh.pull", Forming::Mesh);
+    off("step.form.mesh.off", true, bent(m_workspace->project(), core::kMark));
+    m->set(l);
+    m->popupAt(global);
 }
 
 void MainWindow::inkMenu(const QPoint &global) {

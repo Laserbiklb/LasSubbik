@@ -1,5 +1,6 @@
 #include "smallpic.h"
 #include "files.h"
+#include "psd.h"
 #include "report.h"
 #include <memory>
 #include <propidl.h>
@@ -9,7 +10,17 @@
 
 using Microsoft::WRL::ComPtr;
 
+// Windows не читает файлы Photoshop: берём готовую картинку, что лежит в самом файле
+static QImage readPsd(const core::fs::path &file, int side) {
+    core::Psd psd;
+    std::vector<std::uint8_t> dots;
+    if (psd.open(file) != core::Psd::Fail::None || !psd.merged(dots) || dots.size() < std::size_t(psd.width()) * std::size_t(psd.height()) * 4) return {};
+    const QImage i = QImage(dots.data(), psd.width(), psd.height(), psd.width() * 4, QImage::Format_RGBA8888).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return std::max(i.width(), i.height()) > side ? i.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation) : i;
+}
+
 QImage SmallPictures::read(const core::fs::path &file, int side) {
+    if (const QString e = QString::fromStdWString(file.extension().wstring()).toLower(); e == QStringLiteral(".psd") || e == QStringLiteral(".psb")) return readPsd(file, side);
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const auto work = [&]() -> QImage {
         ComPtr<IWICImagingFactory> wic;
