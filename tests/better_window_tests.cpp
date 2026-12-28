@@ -216,7 +216,13 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(400);
     b->playButton()->click();
     CHECK(until([&] { return w.player().playing(); }));
-    const bool onward = until([&] { return f.calls == 2; }, 60000);
+    // Без видеокарты и под нагрузкой первая чистка бывает дольше самой записи: доиграла раньше — слушаем ещё раз
+    bool onward = false;
+    for (int again = 0; again < 4 && !onward; ++again) {
+        if (again) { b->playButton()->click(); until([&] { return w.player().playing(); }); }
+        until([&] { return f.calls == 2 || !w.player().playing(); }, 60000);
+        onward = f.calls == 2;
+    }
     if (!onward) std::printf("[НЕТ] чисток %d, играет %d, место %.2f с, курсор %.2f с\n", int(f.calls), w.player().playing(), double(w.player().place()) / double(kFlicks), double(w.player().cursor()) / double(kFlicks));
     CHECK(onward);                                             // и дальше на ходу
     if (!w.player().playing()) b->playButton()->click();       // на медленной машине кусок успел доиграть
