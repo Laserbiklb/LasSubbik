@@ -5,6 +5,8 @@
 #include "mainwindow.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QLineEdit>
+#include <QTimer>
 
 namespace {
 constexpr double kReach = 9, kPad = 5;             // ручка ловится с 9 точек экрана; поле рамки вокруг текста
@@ -143,6 +145,10 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
         placeFormBar();
         m_formBar->show();
         m_textPlace.start(40, this);
+        // Enter заканчивает правку: он не должен достаться полю в панели. Меню, закрываясь, возвращает курсор туда же
+        const auto away = [this] { if (m_forming != Forming::None && qobject_cast<QLineEdit *>(QApplication::focusWidget())) setFocus(); };
+        away();
+        QTimer::singleShot(0, this, away);
     }
     showGrips(m_workspace->project());
     showHint();

@@ -251,8 +251,12 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         w.formBar()->flat()->click();
         QTest::qWait(30);
         CHECK(title() == "Убрать деформацию" && !look().bent() && look().leans() && w.forming() == Forming::Mesh);
+        // Курсор был в поле «Текст» — Enter всё равно заканчивает правку
         w.formBar()->done()->click();
         CHECK(w.forming() == Forming::None && !w.formBar()->isVisible());
+        tab.mark()->text()->setFocus();
+        CHECK(pick(here(), "Тянуть углы") && w.forming() == Forming::Corners && !tab.mark()->text()->hasFocus());
+        { core::Key k; k.vk = VK_RETURN; CHECK(w.keyFilter().handle(k, false) && w.forming() == Forming::None); }
         CHECK(pick(here(), "Убрать перспективу") && title() == "Убрать перспективу" && !look().leans() && markOf(now()).style.size == flat.size);
         // Другая вкладка и «Из угла в угол» режим заканчивают
         w.setForming(kMark, Forming::Corners);

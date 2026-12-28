@@ -110,6 +110,11 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         const bool good = w.guide()->chapter() == i && !c.about.isEmpty() && c.steps.size() == 3 && !c.note.isEmpty() && !c.targets.isEmpty() && !c.head.isEmpty() && !c.text.isEmpty() && !(c.steps.join(u' ') + c.note).contains(u'{');
         if (!good) std::printf("    глава %d: %s\n", i + 1, qPrintable(c.title));
         CHECK(good);
+        // Глава видна целиком, без прокрутки
+        const auto *area = w.guide()->findChild<QScrollArea *>();
+        const bool fits = most.height() < 700 || !area || area->widget()->height() <= area->viewport()->height();
+        if (!fits) std::printf("    глава %d выше окна на %d\n", i + 1, area->widget()->height() - area->viewport()->height());
+        CHECK(fits);
         if (qEnvironmentVariableIsEmpty("LAS_GUIDE")) {
             const QSize z = QImageReader(QStringLiteral(":/guide/%1.png").arg(i + 1, 2, 10, QChar(u'0'))).size();
             CHECK(z.width() >= 750 && std::abs(double(z.width()) / z.height() - 600. / 262) < .02);
@@ -192,9 +197,8 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             // Идёт ролик — идёт и там
             w.player().go(0, false);
             w.player().toggle(false);
-            QTest::qWait(400);
-            const auto drawn = w.second()->view()->engine().frames(w.second()->view()->hwnd(), engine::nowMs() - 300, engine::nowMs());
-            CHECK(drawn.size() >= 5);
+            const double began = engine::nowMs();                  // без видеокарты кадр во весь экран рисуется долго: важно, что идёт
+            CHECK(until([&] { return w.second()->view()->engine().frames(w.second()->view()->hwnd(), began, engine::nowMs()).size() >= 5; }, 5000));
             w.player().pause();
             CHECK(until(same));
             const auto menu = w.secondMenu();

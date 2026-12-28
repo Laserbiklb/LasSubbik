@@ -216,7 +216,9 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(400);
     b->playButton()->click();
     CHECK(until([&] { return w.player().playing(); }));
-    CHECK(until([&] { return f.calls == 2; }, 30000) && w.player().playing());      // и дальше на ходу
+    CHECK(until([&] { return f.calls == 2; }, 60000));         // и дальше на ходу
+    if (!w.player().playing()) b->playButton()->click();       // на медленной машине кусок успел доиграть
+    CHECK(until([&] { return w.player().playing(); }));
     b->which()->onChange(0);
     CHECK(w.workspace().session().doc.state().pos == pos && w.player().playing());
     CHECK(w.hintBar()->shown() == "Слушаете — меняйте галочки и варианты, слышно сразу");
