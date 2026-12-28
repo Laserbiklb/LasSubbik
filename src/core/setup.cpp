@@ -48,7 +48,8 @@ Leftover findLeftover(const fs::path &settings, const fs::path &data) {
     // Папка с другим именем — не та, что заводила программа: её не трогаем
     const auto own = [&](const char *key, const char *name) {
         const fs::path p = fromUtf8(j[key].toString());
-        return !p.empty() && p.is_absolute() && ownFolder(p, name) == p.lexically_normal() && !isLink(p) && fs::is_directory(p, ec) ? p : fs::path();
+        // Одну папку Windows пишет по-разному (короткие имена, перенаправления): сравниваются папки, а не строки
+        return !p.empty() && p.is_absolute() && !isLink(p) && fs::is_directory(p, ec) && fs::equivalent(ownFolder(p, name), p, ec) && !ec ? p : fs::path();
     };
     l.models = own("modelsFolder", kModelsName);
     l.cache = own("serviceFolder", kCacheName);

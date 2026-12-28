@@ -97,6 +97,15 @@ int main() {
         CHECK(odd.models.empty() && odd.cache.empty() && odd.data.empty() && !odd.size() && odd.dropModels() && fs::exists(alien / "x" / "package.json"));
         put(set / "settings.json", "{\"modelsFolder\":\"LasSubbik 2 Модели\"}");
         CHECK(findLeftover(set, data).models.empty() && findLeftover(root / "no", root / "no").settings.empty());
+        // Та же папка, записанная через ссылку на её диск или короткое имя, — та же папка
+        fs::create_directories(root / "real" / fromUtf8(kModelsName));
+        fs::create_directory_symlink(root / "real", root / "door", ec_);
+        if (!ec_) {
+            put(set / "settings.json", "{\"modelsFolder\":\"" + text(root / "door" / fromUtf8(kModelsName)) + "\"}");
+            put(root / "real" / fromUtf8(kModelsName) / "m" / "package.json", "{}");
+            const Leftover door = findLeftover(set, data);
+            CHECK(!door.models.empty() && door.dropModels() && !fs::exists(root / "real" / fromUtf8(kModelsName)) && fs::exists(root / "real"));
+        }
         // Занятый файл: правду говорим, остальное стёрто
 #ifdef _WIN32
         const HANDLE h = CreateFileW((set / "settings.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);

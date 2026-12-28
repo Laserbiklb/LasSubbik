@@ -98,7 +98,7 @@ static void file(const QString &root) {
             Sleep(1);
         }
         const auto read = [&] { return QJsonDocument::fromJson(bytes(root + "/slow/settings.json")).object().value("n").toInt(-1); };
-        CHECK(worst < 100 && told == 1 && writes == 2 && read() == 39);
+        CHECK(worst < (qEnvironmentVariableIsSet("GITHUB_ACTIONS") ? 250 : 100) && told == 1 && writes == 2 && read() == 39);      // машина облака втрое медленнее
         s.set("n", 1000);
         s.saveSoon();
         CHECK(s.save() && read() == 1000);

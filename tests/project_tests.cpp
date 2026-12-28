@@ -636,7 +636,7 @@ static void busy() {
     { auto t = hold(dir / "a.txt", 60); CHECK(readFile(dir / "a.txt", text) == Error::None && text == "два"); t.join(); }
     { auto t = hold(dir / "a.txt", 1500); const auto from = tick(); CHECK(writeFile(dir / "a.txt", "три") != Error::None && since(from) < 1000); t.join(); }      // надолго — отказ, но скоро
     SetFileAttributesW((dir / "a.txt").c_str(), FILE_ATTRIBUTE_READONLY);
-    { const auto from = tick(); CHECK(writeFile(dir / "a.txt", "три") != Error::None && since(from) < 150); }     // «только чтение» ждать незачем
+    { const auto from = tick(); CHECK(writeFile(dir / "a.txt", "три") != Error::None && since(from) < 300); }     // «только чтение» ждать незачем: ожидание занятого — 310 мс
     SetFileAttributesW((dir / "a.txt").c_str(), FILE_ATTRIBUTE_NORMAL);
 #endif
 }

@@ -30,7 +30,7 @@ $text = Join-Path $env:TEMP "lassubbik-$version.md"
 [IO.File]::WriteAllText($text, $page, (New-Object Text.UTF8Encoding $false))
 "Версия $version, страница: $text"
 if (-not $Vylozhit) { 'Проверено. Ничего не выложено.'; exit 0 }
-$kind = if ($Proba) { '--prerelease', '--latest=false' } else { , '--latest' }
+$kind = @(if ($Proba) { '--prerelease', '--latest=false' } else { '--latest' })
 $title = if ($Proba) { "LasSubbik $version — пробная версия" } else { "LasSubbik $version" }
 $files = @(Get-ChildItem $From -File | ForEach-Object FullName)
 & $Gh release create "v$version" @files -R Laserbiklb/LasSubbik --verify-tag @kind --title $title --notes-file $text
