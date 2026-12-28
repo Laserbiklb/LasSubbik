@@ -324,8 +324,13 @@ struct Window {
         d->GetOptions(&o);
         d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
         d->SetTitle(L"Куда поставить LasSubbik 2");
-        Com<IShellItem> item;
+        Com<IShellItem> item, from;
         wchar_t *p = nullptr;
+        // Открывается там, где предложено ставить, а не в «Документах»
+        std::error_code ec;
+        fs::path up = root.parent_path();
+        while (!fs::is_directory(up, ec) && up != up.parent_path()) up = up.parent_path();
+        if (SUCCEEDED(SHCreateItemFromParsingName(up.c_str(), nullptr, IID_PPV_ARGS(&from)))) d->SetFolder(from.Get());
         if (FAILED(d->Show(hwnd)) || FAILED(d->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) return;
         // Программа всегда в своей папке; выбрали её саму — она и есть
         root = core::isProgram(p) ? fs::path(p) : core::ownFolder(p, LAS_NAME);
