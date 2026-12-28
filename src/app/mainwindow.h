@@ -403,6 +403,8 @@ private:
     struct Listening;
     std::weak_ptr<Listening> m_listening;     // идёт распознавание
     std::shared_ptr<neuro::Bench> m_bench;
+    std::shared_ptr<neuro::SharpEye> m_eye;  // SAM 3; пусто — ещё не понадобилась
+    neuro::FormLook formLook();              // чем смотреть на один кадр: SAM 3, если скачана, и EdgeTAM за ней
     // «Стереть» (erasework.cpp)
     struct EraseSpeed;
     std::shared_ptr<EraseSpeed> m_eraseSpeed;

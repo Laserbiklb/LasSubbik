@@ -320,12 +320,12 @@ void Room::clear() {
     m_link = std::make_shared<Link>(m_helper);
     m_link->setStop(stop);
     m_cuda = -1;
-    m_cudaEver = false;
+    m_cudaEver = m_brief = false;
 }
 
 void Bench::setHelper(fs::path exe) { std::lock_guard g(g_lock); g_helper = std::move(exe); }
-// CUDA держит видеопамять, пока жив помощник: его ждут недолго
-std::chrono::milliseconds Bench::idle() const { return m_room && m_room->m_cudaEver ? std::min<std::chrono::milliseconds>(m_idle, std::chrono::seconds(30)) : m_idle; }
+// CUDA держит видеопамять, пока жив помощник, а большая модель занимает её почти всю: ждут недолго
+std::chrono::milliseconds Bench::idle() const { return m_room && (m_room->m_cudaEver || m_room->m_brief) ? std::min<std::chrono::milliseconds>(m_idle, std::chrono::seconds(30)) : m_idle; }
 void Bench::clearOthers(bool all) {
     std::vector<std::unique_ptr<Room>> gone;
     {

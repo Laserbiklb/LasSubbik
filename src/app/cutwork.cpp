@@ -181,13 +181,8 @@ void MainWindow::cutAround(const core::Id &clip, const core::Spot &from, const c
         jobs->front().source = *now.get<core::Media>(media);
         jobs->front().clips = {clip};
         jobs->front().thing = true;
-        const int model = m_library->find("edgetam");
-        std::function<neuro::FormNet()> make = formNet;
-        if (!make) make = [bench = m_bench, folder = m_library->file(model, "")]() -> neuro::FormNet {
-            return [memory = std::make_shared<neuro::FormMemory>(bench, folder)](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token stop) { return memory->step(x, q, stop); };
-        };
         m_hint->flash(tx("cut.busy"), 60000);
-        runCuts(jobs, [this, make, points, data = s.dataFolder(), id = s.id(), saved = !s.file().empty()](CutJob &j) {
+        runCuts(jobs, [this, look = formLook(), points, data = s.dataFolder(), id = s.id(), saved = !s.file().empty()](CutJob &j) {
             QImage i = j.read();
             if (j.lost) return;
             // Прозрачное для нейросети — серое
@@ -195,8 +190,8 @@ void MainWindow::cutAround(const core::Id &clip, const core::Spot &from, const c
             const std::uint8_t *from_ = i.constBits();
             for (std::size_t k = 0; k < d.rgb.size() / 3; ++k) for (std::size_t n = 0; n < 3; ++n) d.rgb[k * 3 + n] = std::uint8_t((from_[k * 4 + n] * from_[k * 4 + 3] + 128 * (255 - from_[k * 4 + 3])) / 255);
             try {
-                const auto t = neuro::findThing(d, points, make, {});
-                if (t && core::cutThing({i.bits(), std::size_t(i.sizeInBytes())}, i.width(), i.height(), t->mask, neuro::kFormMask, t->where)) j.store(i, data, id, saved);
+                const auto t = neuro::findThing(d, points, look, {});
+                if (t && core::cutThing({i.bits(), std::size_t(i.sizeInBytes())}, i.width(), i.height(), t->mask, t->side, t->where)) j.store(i, data, id, saved);
             } catch (const std::exception &) { j.broken = true; core::warn("cut.failed"); }
         });
     };

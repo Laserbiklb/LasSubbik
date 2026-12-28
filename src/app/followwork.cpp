@@ -187,6 +187,17 @@ void MainWindow::needFollow(std::shared_ptr<Follow> l, const QString &button) {
     m_library->need(tx("track.need"), tx(form ? "track.need.note" : "track.need.dots"), {m_library->find(form ? "edgetam" : "tapnext")}, w);
 }
 
+neuro::FormLook MainWindow::formLook() {
+    if (formNet) return neuro::lookWith(formNet);
+    neuro::FormLook plain = neuro::lookWith([bench = m_bench, folder = m_library->file(m_library->find("edgetam"), "")]() -> neuro::FormNet {
+        return [memory = std::make_shared<neuro::FormMemory>(bench, folder)](const std::vector<float> &x, const std::vector<neuro::FormPoint> &q, std::stop_token stop) { return memory->step(x, q, stop); };
+    });
+    const int best = m_library->find("sam3");
+    if (m_library->item(best).state != Library::State::Ready) { m_eye.reset(); return plain; }
+    if (!m_eye) m_eye = std::make_shared<neuro::SharpEye>(m_bench, m_library->file(best, ""));
+    return neuro::sharpLook(m_eye, std::move(plain));
+}
+
 void MainWindow::runFollow(std::shared_ptr<Follow> l) {
     const bool way = l->what == Follow::Way, form = l->how == CleanTab::Track::Form;
     if (l->what == Follow::Object) stopObject();
@@ -197,7 +208,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
     t.ask = way;
     t.text = {tx(way ? "track.task" : "object.task"), {}, tx("track.task.stop"), tx("track.task.stop.text"), tx("track.task.busy"), tx("track.task.busy.text")};
     const std::function<neuro::FormNet()> make = formNet;
-    t.work = [l, make, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
+    t.work = [l, make, look = form && !way ? formLook() : neuro::FormLook{}, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
         const std::int64_t began = core::nowMs();
         try {
             // Точкам нужна вся чёткость, но больше 1920 она уже ничего не даёт
@@ -250,7 +261,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
                 l->lost = e.lost;
                 l->looked = e.looked;
                 l->halted = e.stopped;
-            } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), net, c.stop());
+            } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), look, c.stop());
             else if (!c.stopped()) throw std::runtime_error("no frame");
             l->gpu = memory->how().gpu;
         } catch (const neuro::Stopped &) {

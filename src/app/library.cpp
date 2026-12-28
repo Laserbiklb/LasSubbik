@@ -134,7 +134,16 @@ std::vector<ModelInfo> modelCatalogue() {
     add("edgetam", "models.clean", "model.mask", "EdgeTAM",
         {tam("vision_encoder.onnx", 19826101, "57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1"), tam("mask_decoder.onnx", 17800677, "ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d"),
          tam("memory_attention.onnx", 20914958, "6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c"), tam("memory_encoder.onnx", 6692568, "035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec")});
-    add("sam3", "models.clean", "model.mask.best", "SAM 3", {}, 3400000000);
+    // Только выделение на одном кадре: слежение остаётся за EdgeTAM. Текст лицензии едет рядом с файлами, этого требует SAM License
+    const auto sam = [](const char *file, quint64 size, const char *sum) {
+        core::RemoteFile f = hugging("onnx-community/sam3-tracker-ONNX", "429305c8a5b3de597243d919a07e4e6bdcd00ef7", file, size, sum);
+        f.name = f.name.substr(f.name.rfind('/') + 1);
+        return f;
+    };
+    add("sam3", "models.clean", "model.mask.best", "SAM 3",
+        {{"LICENSE.txt", 7353, "4dea99bfaa016e21bc860d73f344236bd1e5c4977d1a9a8fd32f822b500ae1be", {"https://raw.githubusercontent.com/facebookresearch/sam3/a13e358df479a80938c8bfed0e0754bea8fdb277/LICENSE"}},
+         sam("onnx/vision_encoder_fp16.onnx", 1263005, "f8c52be6de99124bb17f25792054406abc482ce3502166f948d5c5849cd14d02"), sam("onnx/vision_encoder_fp16.onnx_data", 934729728, "4b021a4d3068c9e9153f2f2fcc9e6d280156228671c00ab6c2ddfa737da7f151"),
+         sam("onnx/prompt_encoder_mask_decoder_fp16.onnx", 229804, "43241335a89e96cf3e933d31f0af41f2171e4f0ccba62a7d870fa9a5d7c77cc9"), sam("onnx/prompt_encoder_mask_decoder_fp16.onnx_data", 11011072, "3c89f8f56c140806d65c37ec7b25ac70407d52cbfe6d8d0accbc5fff7ead562d")}, 0, "model.need.card");
     add("tapnext", "models.clean", "model.track", "TAPNext++",
         {{"tapnext.onnx", 388864514, "d1d0f10ada85788a3a4a32901c976259696a69ad9d2ac6bb6f7df37b7c447d37", {"https://github.com/Laserbiklb/LasSubbik/releases/download/neuro-1/tapnext.onnx"}}});
     const auto bandit = [](const char *file, quint64 size, const char *sum) { return hugging("rostrumstudios/bandit-v2", "45ebc82c605dd67b730a357ff0917cf1add6e2a6", file, size, sum); };

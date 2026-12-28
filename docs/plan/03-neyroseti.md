@@ -12,7 +12,7 @@
 | Умная заливка кадра | LaMa | 208 МБ | Apache-2.0 | ONNX Runtime |
 | Заливка видео без мерцания | ProPainter | \~150 МБ (fp16) | NTU S-Lab 1.0, некоммерческая | ONNX Runtime |
 | Заливка: максимум качества | DiffuEraser поверх ProPainter | \~4,6 ГБ | Apache-2.0, части SD 1.5 — OpenRAIL-M | ONNX Runtime, только сильные NVIDIA |
-| Маска по щелчку и слежение, сильная видеокарта | SAM 3 | 3,4 ГБ | SAM License | ONNX Runtime |
+| Маска по щелчку и слежение, сильная видеокарта | SAM 3 (28.12.2026: только выделение на кадре, 946 МБ, карты от 4 ГБ; следит EdgeTAM) | 3,4 ГБ | SAM License | ONNX Runtime |
 | Маска по щелчку и слежение, слабая видеокарта | EdgeTAM | \~60 МБ | Apache-2.0 | ONNX Runtime |
 | Привязка к движущемуся предмету | TAPNext++ (точки + перспектива) | после перевода в ONNX | Apache-2.0 | ONNX Runtime, экспорт делаем сами |
 | Отделение голоса | BandIt v2 | 80 МБ | CC BY-SA 4.0 | ONNX Runtime, готово |

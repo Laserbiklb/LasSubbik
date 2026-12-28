@@ -205,8 +205,12 @@ ReportSender::~ReportSender() {
     for (std::thread &t : m_threads) t.join();
 }
 
-// Адрес появится вместе с посредником; автотест подставляет свой приёмник
-QString ReportSender::address() { return qEnvironmentVariable("LASSUBBIK_REPORT_URL"); }
+// Ключа бота здесь нет: он только у посредника (tools/posrednik). Автотест подставляет свой приёмник или «-» — не отправлять никуда
+QString ReportSender::address() {
+    const QString other = qEnvironmentVariable("LASSUBBIK_REPORT_URL");
+    if (!other.isEmpty()) return other == QLatin1String("-") ? QString() : other;
+    return QStringLiteral("https://lassubbik-report.laserbik.workers.dev/report");
+}
 
 QString ReportSender::contact() const {
     QFile f(m_folder + QStringLiteral("/contact.txt"));

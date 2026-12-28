@@ -35,6 +35,7 @@ LaMa | Apache 2.0 | github.com/advimman/lama | Models.txt
 ProPainter | S-Lab License 1.0 | github.com/sczhou/ProPainter | ProPainter.txt
 DiffuEraser | Apache 2.0 | github.com/lixiaowen-xw/DiffuEraser | Models.txt
 EdgeTAM | Apache 2.0 | github.com/facebookresearch/EdgeTAM | Models.txt
+SAM 3 | SAM License | github.com/facebookresearch/sam3 | SAM.txt
 TAPNext++ | Apache 2.0 | github.com/google-deepmind/tapnet | Models.txt
 BandIt v2 | CC BY-SA 4.0 | huggingface.co/rostrumstudios/bandit-v2 | Models.txt
 DPDFNet | Apache 2.0 | huggingface.co/Ceva-IP/DPDFNet | Models.txt

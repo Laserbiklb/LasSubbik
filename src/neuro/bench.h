@@ -136,6 +136,7 @@ public:
     bool holds(const KeptPtr &k) const { return k && k->from(m_link); }        // оставлена этим помощником, не прежним
     // Выгрузить всё: место нужно другой нейросети. Помощник запускается заново: иначе DirectML оставляет видеопамять за собой
     void clear();
+    void brief() { m_brief = true; }               // занято много видеопамяти: после работы держать недолго
     void check() const;                            // остановили — бросает Stopped
 
 private:
@@ -148,6 +149,7 @@ private:
     int m_cuda = -1;                               // −1 — ещё не спрашивали
     bool m_cudaEver = false;                       // её библиотеки и память уже у этого помощника
     std::function<void()> m_enter;                 // вот-вот займёт видеопамять через CUDA
+    bool m_brief = false;
     bool m_cudaOff = false, m_cudaUsed = false;    // в этой работе: нельзя; понадобилась
     std::map<std::pair<std::filesystem::path, std::pair<int, Sizes>>, std::shared_ptr<Model>> m_models;
     std::map<std::pair<std::filesystem::path, int>, std::shared_ptr<Talk>> m_talks;

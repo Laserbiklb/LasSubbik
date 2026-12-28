@@ -62,7 +62,7 @@ public:
     enum Result { Sent, Offline, Refused };
     explicit ReportSender(const QString &data, QObject *parent = nullptr);
     ~ReportSender() override;                 // недосланное остаётся в очереди
-    static QString address();                 // посредник; пусто — его ещё нет
+    static QString address();                 // посредник; пусто — отправлять некуда
     void send(const QByteArray &body, std::function<void(Result, const QString &why)> done);
     void flush(std::function<void(int sent)> done = {});  // то, что ждёт интернета
     QStringList waiting() const;

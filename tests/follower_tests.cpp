@@ -117,7 +117,7 @@ static void steps() {
     bool threw = false;
     try { followForm(j, good, {}); } catch (const Trouble &) { threw = true; }
     CHECK(threw);
-    CHECK(findForm(*plain(9), pts, good, {}).size() > 8 && findForm(*plain(9), pts, [](const auto &, const auto &, std::stop_token) { return std::vector<float>{}; }, {}).empty());
+    CHECK(findForm(*plain(9), pts, good, {}).size() > 8 && findForm(*plain(9), pts, [](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return std::vector<float>{}; }, {}).empty());
 }
 
 static int real(int argc, char **argv) {
@@ -187,6 +187,67 @@ static void things() {
         CHECK(t2 && counts[0] == 2 && (loose ? counts[1] == 3 : counts[1] == 2) && counts.size() == (loose ? 3u : 2u));
     }
     CHECK(!findThing(p, {{{.5, .5}, 1}}, []() -> FormNet { return [](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { return std::vector<float>{}; }; }, {}));
+    // Ответы разной подробности: SAM 3 — 288, EdgeTAM за ней — 256; второй взгляд сверяется с первым по месту, а не по клеткам
+    for (const bool same : {true, false}) {
+        int k = 0;
+        const FormLook two = [&](const core::Dots &d, const std::vector<FormPoint> &, std::stop_token) {
+            const int n = k++ ? 256 : SharpEye::kMask;
+            CHECK(k == 1 ? d.w == 400 : d.w < 200);
+            std::vector<float> v(std::size_t(n) * std::size_t(n), -5.f);
+            const double a = k == 1 ? .4 : same ? .13 : .7, b = k == 1 ? .6 : .87;
+            for (int j = int(a * n); j < int(b * n); ++j) for (int i = int(a * n); i < int(b * n); ++i) v[std::size_t(j) * std::size_t(n) + std::size_t(i)] = 5;
+            return v;
+        };
+        const auto t3 = findThing(p, {{{.5, .5}, 1}}, two, {});
+        CHECK(t3 && k == 2 && t3->side == (same ? 256 : SharpEye::kMask) && t3->mask.size() == std::size_t(t3->side) * std::size_t(t3->side) && (t3->where.w() == 400) != same);
+    }
+}
+
+// SAM 3 не завелась — смотрит другая, и видно это только по отчёту
+static void spare() {
+    Bench::setHelper("нет такого помощника.exe");
+    auto eye = std::make_shared<SharpEye>(std::make_shared<Bench>(), "нет");
+    int other = 0;
+    const FormLook look = sharpLook(eye, [&](const core::Dots &, const std::vector<FormPoint> &q, std::stop_token) { other += int(q.size()); return disc(.3); });
+    CHECK(findForm(*plain(9), {{{.3, .5}, 1}}, look, {}).size() > 8 && other == 1 && eye->looked() == 0);
+    CHECK(look(*plain(9), {{{.3, .5}, 1}, {{.1, .1}, 0}}, {}).size() == std::size_t(kFormMask) * kFormMask && other == 3);
+}
+
+// follower_tests <помощник> <папка sam3> --sharp: видеокарта против процессора по числам, потом кот щелчком и рамкой
+static int sharp(char **argv) {
+    Bench::setHelper(argv[1]);
+    auto bench = std::make_shared<Bench>();
+    const auto from = std::chrono::steady_clock::now();
+    const auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
+    const auto p = scene(0);
+    const core::Dots s = core::resized(*p, SharpEye::kSide, SharpEye::kSide);
+    std::vector<float> x(s.rgb.size());
+    for (std::size_t c = 0; c < 3; ++c) for (std::size_t i = 0; i < x.size() / 3; ++i) x[c * (x.size() / 3) + i] = float(s.rgb[i * 3 + c]) / 127.5f - 1.f;
+    const Tensor in({1, 3, SharpEye::kSide, SharpEye::kSide}, x);
+    std::vector<Got> y[2];
+    for (const bool cpu : {false, true}) bench->work({}, [&](Room &r) { y[cpu] = r.load(std::filesystem::path(argv[2]) / "vision_encoder_fp16.onnx", cpu, {{"batch_size", 1}})->run({{"pixel_values", in}}, {{"image_embeddings.0"}, {"image_embeddings.1"}, {"image_embeddings.2"}}); }, Bench::Use::Heavy);
+    for (std::size_t k = 0; k < 3; ++k) {
+        const float *a = y[0][k].value.as<float>(), *b = y[1][k].value.as<float>();
+        double d = 0, all = 0, most = 0;
+        for (std::size_t i = 0; i < y[0][k].value.count(); ++i) { d += std::pow(double(a[i]) - b[i], 2); all += std::pow(double(b[i]), 2); most = std::max(most, std::abs(double(a[i]) - b[i])); }
+        std::printf("таблица %zu: расходится на %.4f, самое большее %.4f\n", k, std::sqrt(d / all), most);
+        CHECK(std::sqrt(d / all) < .03);
+    }
+    y[0].clear(); y[1].clear();
+    bench->release();
+    auto eye = std::make_shared<SharpEye>(bench, argv[2]);
+    int other = 0;
+    const FormLook look = sharpLook(eye, [&](const core::Dots &, const std::vector<FormPoint> &, std::stop_token) { ++other; return std::vector<float>{}; });
+    const std::vector<FormPoint> ways[]{{{{230. / 960, 300. / 540}, 1}}, {{{134. / 960, 175. / 540}, 2}, {{326. / 960, 405. / 540}, 3}}, {{{230. / 960, 300. / 540}, 1}, {{700. / 960, 100. / 540}, 0}}};
+    for (const auto &q : ways) {
+        const double t0 = secs();
+        const auto one = findForm(*p, q, look, {});
+        std::printf("%s: %.3f от правды, точек %zu, %.2f с\n", q[0].kind == 2 ? "рамка" : q.size() == 1 ? "щелчок" : "щелчок и «не это»", one.empty() ? 0 : alike(one, 0), one.size(), secs() - t0);
+        CHECK(!one.empty() && alike(one, 0) > .95);
+    }
+    CHECK(other == 0 && eye->looked() == 1);               // кадр тот же — видеокарту просили один раз
+    std::printf("Проверок %d, не прошло %d\n", total, failed);
+    return failed;
 }
 
 // follower_tests <помощник> <папка edgetam> --cut <вход> <выход> x y [x2 y2]: вход — ширина, высота (int32) и RGBA; место — в долях
@@ -199,15 +260,19 @@ static int cutReal(char **argv, int argc) {
     core::Dots p{z[0], z[1], {}};
     for (std::size_t i = 0; i < d.size(); i += 4) p.rgb.insert(p.rgb.end(), {d[i], d[i + 1], d[i + 2]});
     std::vector<FormPoint> q;
-    if (argc > 9) q = {{{std::atof(argv[6]), std::atof(argv[7])}, 2}, {{std::atof(argv[8]), std::atof(argv[9])}, 3}};
+    if (argc > 9 && argv[8][0] != '-') q = {{{std::atof(argv[6]), std::atof(argv[7])}, 2}, {{std::atof(argv[8]), std::atof(argv[9])}, 3}};
     else q = {{{std::atof(argv[6]), std::atof(argv[7])}, 1}};
     auto bench = std::make_shared<Bench>();
     Bench::setHelper(argv[1]);
     const auto t0 = std::chrono::steady_clock::now();
     const auto ms = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
-    const auto t = findThing(p, q, [&]() -> FormNet { return [m = std::make_shared<FormMemory>(bench, argv[2])](const std::vector<float> &x, const std::vector<FormPoint> &w, std::stop_token s) { return m->step(x, w, s); }; }, {});
+    // Одиннадцатым — папка sam3: сначала смотрит она (для щелчка вместо второй точки — «- -»)
+    const char *best = argc > 10 ? argv[10] : nullptr;
+    FormLook look = lookWith([&]() -> FormNet { return [m = std::make_shared<FormMemory>(bench, argv[2])](const std::vector<float> &x, const std::vector<FormPoint> &w, std::stop_token s) { return m->step(x, w, s); }; });
+    if (best) look = sharpLook(std::make_shared<SharpEye>(bench, best), look);
+    const auto t = findThing(p, q, look, {});
     const double net = ms();
-    const bool good = t && core::cutThing(d, z[0], z[1], t->mask, kFormMask, t->where);
+    const bool good = t && core::cutThing(d, z[0], z[1], t->mask, t->side, t->where);
     std::printf("%s: нейросеть %.0f мс, край %.0f мс, участок %d,%d – %d,%d\n", good ? "вырезано" : "не нашлось", net, ms() - net, t ? t->where.x0 : 0, t ? t->where.y0 : 0, t ? t->where.x1 : 0, t ? t->where.y1 : 0);
     std::ofstream(argv[5], std::ios::binary).write(reinterpret_cast<const char *>(d.data()), std::streamsize(d.size()));
     return good ? 0 : 1;
@@ -215,8 +280,9 @@ static int cutReal(char **argv, int argc) {
 
 int main(int argc, char **argv) {
     if (argc > 7 && !std::strcmp(argv[3], "--cut")) return cutReal(argv, argc);
+    if (argc > 3 && !std::strcmp(argv[3], "--sharp")) try { return sharp(argv); } catch (const std::exception &e) { std::printf("не вышло: %s\n", e.what()); return 1; }
     if (argc > 2) return real(argc, argv);
-    steps(); things();
+    steps(); things(); spare();
     std::printf("Слежение, ход по кадрам: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

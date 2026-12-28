@@ -517,6 +517,9 @@ int reportsPart(int argc, char **argv) {
     const QString root = dir.path();
     Receiver net;
     g_net = &net;
+    CHECK(ReportSender::address().isEmpty());                    // автотесты не шлют никуда
+    qunsetenv("LASSUBBIK_REPORT_URL");
+    CHECK(ReportSender::address() == "https://lassubbik-report.laserbik.workers.dev/report");
     qputenv("LASSUBBIK_REPORT_URL", QByteArray("http://127.0.0.1:") + QByteArray::number(net.port) + "/report");
     core::Log::hide(qEnvironmentVariable("USERNAME").toStdString());
     QDir().mkpath(root + "/set/Data/log");

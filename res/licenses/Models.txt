@@ -65,6 +65,13 @@ EdgeTAM
 Что изменено: Используется перевод в ONNX: https://huggingface.co/jax-image-tools/edgetam-video-onnx
 
 ========================================================================
+SAM 3
+Авторы: Meta Platforms. Перевод в ONNX — onnx-community.
+Лицензия: SAM License. Полный текст — SAM.txt, он же скачивается вместе с моделью
+Страница: https://github.com/facebookresearch/sam3
+Что изменено: Используется перевод в ONNX, только выделение на одном кадре: https://huggingface.co/onnx-community/sam3-tracker-ONNX
+
+========================================================================
 TAPNext++
 Авторы: Google LLC (Google DeepMind). Copyright 2022-2026.
 Лицензия: Apache 2.0

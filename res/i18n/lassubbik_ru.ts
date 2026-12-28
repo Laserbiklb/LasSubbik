@@ -1217,7 +1217,7 @@
 <message id="step.track.try"><source></source><translation>Проверить на кадре</translation></message>
 <message id="step.track.drop"><source></source><translation>Убрать слежение</translation></message>
 <message id="step.mask.form"><source></source><translation>Форма маски</translation></message>
-<message id="model.mask.best"><source></source><translation>Маска и слежение: точнее</translation></message>
+<message id="model.mask.best"><source></source><translation>Маска по щелчку: точнее</translation></message>
 <message id="step.keys.drop"><source></source><translation>Убрать все ключи</translation></message>
 <message id="bind.masks"><source></source><translation>Маски</translation></message>
 <message id="bind.what"><source></source><translation>Что повторять</translation></message>
@@ -2040,6 +2040,7 @@
 <message id="model.cuda"><source></source><translation>Ускорение на NVIDIA</translation></message>
 <message id="model.ffmpeg"><source></source><translation>Запись видео</translation></message>
 <message id="model.need.ram"><source></source><translation>Нужно 32 ГБ оперативной памяти</translation></message>
+<message id="model.need.card"><source></source><translation>Нужна видеокарта от 4 ГБ</translation></message>
 <message id="model.need.nvidia"><source></source><translation>Нужна NVIDIA от 12 ГБ</translation></message>
 <message id="set.work"><source></source><translation>Работа</translation></message>
 <message id="set.silent"><source></source><translation>Сохранять без вопроса</translation></message>

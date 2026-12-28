@@ -1043,6 +1043,7 @@ int longPart(int argc, char **argv);          // long_window_tests.cpp
 
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    qputenv("LASSUBBIK_REPORT_URL", "-");                        // ни одного отчёта настоящему боту
     Player::makeOutput = [] { return sound::silentOutput(); };   // ни звука из колонок
     if (argc > 1 && !std::strcmp(argv[1], "--player")) return playerPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--decor")) return decorPart(argc, argv);
