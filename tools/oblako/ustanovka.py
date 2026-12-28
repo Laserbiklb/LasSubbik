@@ -153,7 +153,9 @@ wait(lambda: not procs(), 20)
 print(journal())
 # Окно удаления. Модели пробной копии — в своей папке: по умолчанию она смотрит туда же, куда настоящая программа, а их стирать нельзя
 import json as J
-mods, cache = os.path.join(HERE, 'LasSubbik 2 Модели'), os.path.join(HERE, 'LasSubbik 2 Кэш')
+# и во временной папке человека: на чужом диске у окна с обычными правами нет права стирать то, что создал администратор
+shelf = os.path.join(os.environ['TEMP'], 'lassubbik-proba-modeli'); shutil.rmtree(shelf, ignore_errors=True)
+mods, cache = os.path.join(shelf, 'LasSubbik 2 Модели'), os.path.join(shelf, 'LasSubbik 2 Кэш')
 def put(p, t='x'): os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w', encoding='utf8').write(t)
 put(R + '\\settings.json', J.dumps({'modelsFolder': mods, 'serviceFolder': cache}))
 put(mods + '\\lama\\package.json', '{}'); put(mods + '\\lama\\net.onnx', 'x' * 3000000); put(mods + '\\Fonts\\a.ttf'); put(mods + '\\фото\\1.jpg')
@@ -185,6 +187,7 @@ run(line); s = wait(bye, 60); time.sleep(1); off(37, 211); shot(s[0], '9-nastroy
 check('удаляется вместе с настройками', bool(wait(lambda: not os.path.exists(own) and not os.path.exists(R) and not os.path.exists(D) and not ours(), 60)), f'{os.path.exists(R)} {os.path.exists(D)}')
 time.sleep(1); check('модели без галочки остались, чужое на месте', os.path.exists(mods + '\\lama\\package.json') and os.path.exists(mods + '\\фото\\1.jpg') and os.path.exists(alien + '\\foto.jpg'))
 if bye(): off(430, 331)
+shutil.rmtree(shelf, ignore_errors=True)
 for x in (D, R): shutil.rmtree(x, ignore_errors=True)
 print(f'Установщик: не прошло {bad}')
 sys.exit(1 if bad else 0)

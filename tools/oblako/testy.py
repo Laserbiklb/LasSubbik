@@ -58,7 +58,7 @@ if os.environ.get('LASSUBBIK_QT') and win:
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
 names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'person', 'cuestyle', 'sheet', 'cueanim', 'text', 'placing', 'keyrules', 'drawing', 'decor', 'render', 'cutout', 'spell', 'fontshelf', 'fontlater', 'compound', 'psd', 'bank', 'report', 'storage', 'update', 'setup',
          'autosubs', 'frametext', 'burned', 'erasing', 'painting', 'refining', 'splitting', 'paintgroups', 'voices', 'translate', 'hear', 'voicegroup', 'voicesplit', 'cleanvoice', 'services', 'follow', 'surface', 'mask', 'lead'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'separate', 'place', 'better', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard',
-         'veil', 'fills', 'neuro', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if whole == 'всё' else [])
+         'veil', 'fills', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if whole == 'всё' else [])
 THIRDS = 3
 # Сколько секунд идут самые долгие: по ним работа делится поровну. Устареет — части станут неровными, но ничего не пропадёт
 LONG = {'player 7': 117, 'player 4': 112, 'vst': 100, 'light': 97, 'transport 1': 82, 'strips': 72, 'caption': 61, 'player 14': 54, 'player 0': 52, 'player 19': 49, 'record': 46, 'paints': 43, 'mask': 42,
@@ -78,8 +78,8 @@ alone = []
 if whole == 'всё':
     together.append(('посредник', ['node', 'tools/posrednik/test.mjs'], 1))
     # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно.
-    # mix, record и vst считают звук вовремя, paints ждёт счёта в фоне: рядом с другими не успевают
-    alone = [(n, exe(n)) for n in ('engine', 'speech', 'mix', 'record', 'vst', 'paints')]
+    # mix, record и vst считают звук вовремя, paints и neuro меряют ответ из фона: рядом с другими не успевают
+    alone = [(n, exe(n)) for n in ('engine', 'speech', 'mix', 'record', 'vst', 'paints', 'neuro')]
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
     alone += [(f'transport {k}', exe('transport') + ['--part', str(k)]) for k in range(3)]
     alone += [(f'player {k}', exe('player') + ['--part', str(k)]) for k in range(26)]

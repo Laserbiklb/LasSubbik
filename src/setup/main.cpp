@@ -153,6 +153,7 @@ struct Off {
     fs::path root;
     core::Leftover left;
     bool models = false, settings = false;
+    std::uint64_t stuck = 0;                  // сколько стереть не вышло
     std::atomic<double> part = 0;
 
     // Ложь — программа осталась на месте; rest — часть остального занята
@@ -167,7 +168,7 @@ struct Off {
         if (core::isProgram(root)) return false;
         part = .5;
         rest = false;
-        if (models && !left.dropModels()) rest = true;
+        if (models && !left.dropModels()) { rest = true; stuck = left.size(); }
         part = .9;
         if (settings && !left.dropSettings()) rest = true;
         part = 1;
@@ -277,7 +278,7 @@ struct Window {
         if (const auto l = much.empty() ? nullptr : layout(much, 13, 400, 120)) { brush->SetColor(c(0xa6a6a6)); to->DrawTextLayout({kWide - kEdge - width(l.Get()), y}, l.Get(), brush.Get()); }
         hots.push_back({id, {kEdge, y - 6, more.empty() ? kEdge + 200 : kWide - kEdge, y + (more.empty() ? 24 : 40)}});
     }
-    std::uint64_t frees() const { return mine + (off.models ? theirs.load() : 0); }
+    std::uint64_t frees() const { return mine + (off.models ? theirs - std::min(theirs.load(), off.stuck) : 0); }
 
     std::wstring note(bool &red) const {
         const std::wstring disk = L"диске " + root.root_name().wstring().substr(0, 1);
