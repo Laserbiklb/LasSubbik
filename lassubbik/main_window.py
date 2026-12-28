@@ -283,6 +283,7 @@ class MainWindow(QMainWindow):
         self._update_notified = ""                   # о какой версии уже было уведомление Windows
         self._tray_click = None
         QTimer.singleShot(20000, self._sweep_caches)    # звук и копии роликов, не открывавшихся месяц, — удаляем
+        QTimer.singleShot(1500, self._offer_next)       # вышел LasSubbik 2
         QTimer.singleShot(5000, lambda: self.check_updates(when="start"))   # при каждом запуске — новая версия на GitHub?
         self._update_timer = QTimer(self)            # и каждый час, пока программа открыта
         self._update_timer.setInterval(3600_000)
@@ -891,6 +892,12 @@ class MainWindow(QMainWindow):
         self.status_update.setToolTip("Вышла новая версия программы. Щелчок — что нового и обновить.")
         self.status_update.setVisible(False)
         self.status_update.clicked.connect(lambda: self._open_update())
+        self.status_next = QPushButton("LasSubbik 2")   # новая программа: щелчок открывает окно о ней
+        self.status_next.setObjectName("nextChip")
+        self.status_next.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.status_next.setToolTip("Вышла новая программа — LasSubbik 2. Щелчок — подробнее.")
+        self.status_next.setVisible(False)
+        self.status_next.clicked.connect(lambda: self._show_next())
         self.status_done = QLabel()                  # «✓ Готово» после долгой задачи — короткая зелёная галочка
         self.status_done.setObjectName("doneChip")
         self.status_done.setVisible(False)
@@ -899,6 +906,7 @@ class MainWindow(QMainWindow):
         self._done_timer.timeout.connect(self.status_done.hide)
         self.statusBar().addPermanentWidget(self.status_done)
         self.statusBar().addPermanentWidget(self.status_update)
+        self.statusBar().addPermanentWidget(self.status_next)
         self.statusBar().addPermanentWidget(self.status_task)
         self.statusBar().addPermanentWidget(self.status_dl)
         self.statusBar().addPermanentWidget(self.status_bg)
@@ -2164,6 +2172,32 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         col.addWidget(buttons)
         dialog.exec()
+
+    # ---------- LasSubbik 2 ----------
+    def _offer_next(self) -> None:
+        """При запуске: окно о новой программе, не чаще раза в неделю. Кнопка внизу остаётся, пока LasSubbik 2 не поставили."""
+        from . import successor
+        if successor.installed():
+            return
+        self.status_next.setVisible(True)
+        if not successor.due(self.settings):
+            return
+        # Открыт вопрос о несохранённой работе или идёт задача — подождём, поверх не лезем
+        if QApplication.activeModalWidget() or QApplication.activePopupWidget() or self.tasks.busy:
+            QTimer.singleShot(3000, self._offer_next)
+            return
+        self._show_next()
+
+    def _show_next(self) -> None:
+        from . import successor
+        answer = successor.ask(self)
+        if answer == "never":
+            self.settings.next_never = True
+        else:
+            self.settings.next_later = time.time()
+        self.settings.save()
+        if answer == "page" and not successor.open_page():
+            self.toast(f"Не получилось открыть браузер. Адрес страницы: {successor.PAGE}")
 
     # ---------- обновления через GitHub ----------
     def check_updates(self, manual: bool = False, when: str = "") -> None:

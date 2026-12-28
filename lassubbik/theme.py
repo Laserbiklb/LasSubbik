@@ -218,6 +218,8 @@ QListWidget::item:selected { background: #2d4470; color: #ffffff; }
 #doneChip { background: #1d3326; color: #8fe0b0; border-radius: 8px; padding: 1px 9px; }
 #updChip { background: #3a2f12; color: #ffd98a; border: none; border-radius: 8px; padding: 1px 9px; }
 #updChip:hover { background: #4a3c17; }
+#nextChip { background: #26324c; color: #ffffff; border: 1px solid #5b8be0; border-radius: 6px; padding: 1px 9px; font-weight: 600; }
+#nextChip:hover { background: #2f3f61; }
 #dlChip { background: #23324f; color: #cfe0ff; border: none; border-radius: 8px; padding: 1px 9px; }
 #dlChip:hover { background: #2c3e62; }
 #dlChip[ready="true"] { background: #1d3326; color: #8fe0b0; }
