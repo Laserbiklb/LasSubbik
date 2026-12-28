@@ -104,6 +104,13 @@ if whole == 'окна' and part in ('', SCALES[0]):
     # Имя папки — латиницей: в облаке русские буквы в параметрах программы пропадают
     done.append(show(run('панель реплики', exe('app') + [os.path.join(shots or 'snimki', 'replika'), '--cue'])))
     done.append(show(run('окно «Шрифты»', exe('app') + [os.path.join(shots or 'snimki', 'shrifty'), '--fonts'])))
+if whole == 'окна':          # временно: ловим редкий сбой окна «Не отвечает»
+    for k in range(40):
+        r = run(f'повтор {k}', exe('window'), {'QT_SCALE_FACTOR': part, 'LAS_PART': '--reports'}, 240)
+        done.append(show(r))
+        if r[1] != 0 and 'поток' in r[2]:
+            break
+    sys.exit(1 if bad else 0)
 if whole == 'окна':
     for scale in [part] if part else SCALES:
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])

@@ -28,7 +28,7 @@ jobs:
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      matrix: { chast: [всё-1, всё-2, всё-3, окна-1, окна-1.25, окна-1.5, окна-2] }
+      matrix: { chast: [окна-1, окна-1.25, окна-1.5, окна-2] }
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
