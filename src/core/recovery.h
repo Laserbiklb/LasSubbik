@@ -80,6 +80,7 @@ struct Pending {                              // несохранённая ра
     bool otherVersion = false;                // восстановить может только версия app
 };
 // Всё, что можно восстановить; новые впереди
+void healPending(const fs::path &data);       // после переноса папки данных; до первого findPending
 std::vector<Pending> findPending(const fs::path &data);
 // Для открываемого проекта: рядом с ним или в папке данных, где правки позже
 bool findPendingFor(const fs::path &data, const fs::path &project, Pending &out);

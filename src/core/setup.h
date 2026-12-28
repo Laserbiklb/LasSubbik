@@ -19,7 +19,7 @@ struct Leftover {
     fs::path models, cache, settings, data;   // пусто — такой папки нет
     std::uint64_t size() const;               // модели и кэш, байт
     bool dropModels() const;                  // шрифты остаются
-    bool dropSettings() const;                // настройки, шрифты, несохранённые правки. Ложь — что-то занято
+    bool dropSettings() const;                // настройки, шрифты, несохранённые правки; модели и кэш остаются. Ложь — что-то занято
 };
 Leftover findLeftover(const fs::path &settings, const fs::path &data);
 

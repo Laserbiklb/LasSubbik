@@ -35,7 +35,7 @@ QString reasonText(Error e, const QString &path) {
 }
 
 QString Workspace::defaultData() {
-    return QDir::fromNativeSeparators(qEnvironmentVariable("LOCALAPPDATA")) + QStringLiteral("/" LAS_NAME " Data");
+    return QDir::fromNativeSeparators(QString::fromStdWString(programHome().data.wstring()));
 }
 
 Workspace::Workspace(QWidget *window, Settings &settings, Messages &messages, const QString &data)

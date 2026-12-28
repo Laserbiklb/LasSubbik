@@ -2,6 +2,7 @@
 // Настройки: один файл в «AppData\Roaming\LasSubbik 2». Пишутся через 0,5 с после последней правки.
 // Пишет свой поток: занятый диск окно не держит.
 // Рядом лежит прошлая удачная копия: испорченный файл заменяется ею.
+#include "home.h"
 #include <QJsonObject>
 #include <QObject>
 #include <QTimer>
@@ -11,6 +12,8 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+
+const core::Home &programHome();              // где лежат файлы программы: «Данные» в её папке или выбранное место
 
 class Settings : public QObject {
     Q_OBJECT

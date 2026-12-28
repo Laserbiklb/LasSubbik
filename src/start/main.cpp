@@ -7,10 +7,12 @@
 //   --clean — открыть без восстановления; --veloapp-… — зовёт установщик
 #include "files.h"
 #include "handoff.h"
+#include "home.h"
 #include "identity.h"
 #include "log.h"
 #include "recovery.h"
 #include "sha256.h"
+#include "storage.h"
 #include "update.h"
 #include <algorithm>
 #include <intrin.h>
@@ -164,6 +166,27 @@ bool held() {
     return false;
 }
 
+core::HomeWays ways() { return core::homeWays(self(), LAS_WIDE(LAS_ID), LAS_WIDE(LAS_NAME)); }
+// Файлы программы — на место: доделать прерванный перенос, переехать с прежних мест (до 2.0.3), вернуть «Данные»,
+// если установка поверх оборвалась. Зовётся, пока программа закрыта
+core::Home settle() {
+    core::HomeWays w = ways();
+    if (w.root.empty()) return core::findHome(w);
+    const auto note = [&](const fs::path &p) { if (core::noteHome(LAS_WIDE(LAS_ID), p)) w.noted = p; };
+    core::FolderMove::recover(w.root / core::kHomeMove, w.noted.empty() ? core::homeIn(w.root) : w.noted);
+    if (!w.noted.empty() && w.noted.filename().wstring().starts_with(core::fromUtf8(core::kHomeAside).wstring())) core::homeBack(w.root, w.noted, note, 1000);
+    if (core::findHome(w).state == core::HomeState::Old) core::adoptOld(w);
+    core::dropOld(w);
+    const core::Home h = core::findHome(w);
+    if ((h.state == core::HomeState::Ready || h.state == core::HomeState::Fresh) && w.noted != h.settings) {
+        std::error_code ec;
+        fs::create_directories(h.settings, ec);
+        if (!ec) note(h.settings);
+    }
+    core::healPending(h.data);
+    return core::findHome(w);
+}
+
 // true — обновлятор запущен, он и откроет новую версию
 bool install(const fs::path &root, const fs::path &data, bool force, const std::vector<std::wstring> &again) {
     auto s = core::UpdateState::load(data);
@@ -220,8 +243,12 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
         if (a[0] == L"--veloapp-install" || a[0] == L"--veloapp-updated") { bindFiles(); bindUninstall(); }
         else if (a[0] == L"--veloapp-uninstall") {
             unbindFiles();
+            const core::HomeWays w = ways();
             std::error_code ec;               // скачанные обновления без программы не нужны; проекты, модели и настройки остаются
-            fs::remove_all(fs::path(env(L"LOCALAPPDATA")) / LAS_WIDE(LAS_NAME) L" Data" / "update", ec);
+            fs::remove_all(core::findHome(w).data / "update", ec);
+            // Сейчас папку программы сотрут целиком: «Данные» — в сторону
+            const bool here = w.noted.empty() || core::insideOf(w.noted, w.root);
+            core::homeAside(w.root, core::kHomeOut, [&](const fs::path &p) { if (here) core::noteHome(LAS_WIDE(LAS_ID), p); });
         }
         return 0;
     }
@@ -239,21 +266,31 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
         else if (a[i] == L"--resume" || a[i] == L"--project") { const auto k = a[i]; const auto v = next(); if (!v.empty()) { pass.push_back(k); pass.push_back(v); } }
         else if (!a[i].starts_with(L"--") && file.empty()) { std::error_code ec; const fs::path p = fs::absolute(a[i], ec); file = ec ? a[i] : p.wstring(); }
     }
-    const std::wstring folder = own.empty() ? env(L"APPDATA") + L"/" LAS_WIDE(LAS_NAME) : own;
-    const fs::path data = own.empty() ? fs::path(env(L"LOCALAPPDATA")) / LAS_WIDE(LAS_NAME) L" Data" : fs::path(own) / "Data";
+    core::Home home = own.empty() ? core::findHome(ways()) : core::Home{core::HomeState::Ready, own, fs::path(own) / "Data"};
+    while (home.state == core::HomeState::Lost) {
+        const int k = say((L"Не найдена папка с файлами LasSubbik 2:\n" + home.settings.wstring() + L"\n\nПодключите этот диск и нажмите «Да».\n«Нет» — начать с новой папкой: без прежних настроек и моделей.").c_str(), MB_YESNOCANCEL | MB_ICONWARNING);
+        if (k == IDCANCEL) return 0;
+        if (k == IDNO) core::noteHome(LAS_WIDE(LAS_ID), {});
+        home = core::findHome(ways());
+    }
     const fs::path here = self().parent_path(), program = here / L"LasSubbik2.exe", root = here.parent_path();
     std::error_code ec;
     const bool installed = fs::exists(root / L"Update.exe", ec) && !_wcsicmp(here.filename().c_str(), L"current");
     if (installed) { SetCurrentProcessExplicitAppUserModelID(LAS_AUMID); bindUninstall(); }
 
-    core::Log log(data / "log");
-    core::setLog(&log);
-    struct Off { ~Off() { core::setLog(nullptr); } } off;
-
-    // Двойной щелчок вторым разом: по одному
-    const std::wstring name = handoff::instanceName(folder);
-    const HANDLE turn = CreateMutexW(nullptr, FALSE, (L"Local\\" + name + L".start").c_str());
-    if (turn) WaitForSingleObject(turn, 60000);
+    // Двойной щелчок вторым разом: по одному. Первый мог как раз перевезти файлы — тогда имя уже другое
+    std::wstring name = handoff::instanceName(home.settings.wstring());
+    HANDLE turn = nullptr;
+    for (;;) {
+        turn = CreateMutexW(nullptr, FALSE, (L"Local\\" + name + L".start").c_str());
+        if (turn) WaitForSingleObject(turn, 60000);
+        if (!own.empty()) break;
+        home = core::findHome(ways());
+        const std::wstring now = handoff::instanceName(home.settings.wstring());
+        if (now == name) break;
+        if (turn) { ReleaseMutex(turn); CloseHandle(turn); }
+        name = now;
+    }
 
     if (!wait.empty()) {                      // «Перезапустить»: никому файл не передавать
         if (const HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, DWORD(_wtoi(wait.c_str())))) { WaitForSingleObject(p, 120000); CloseHandle(p); }
@@ -266,6 +303,14 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
             return 2;
         }
     }
+
+    // Программа закрыта: самое время навести порядок в её файлах
+    if (own.empty() && !handoff::running(name) && others() != Others::Program) { home = settle(); name = handoff::instanceName(home.settings.wstring()); }
+    else if (!own.empty()) core::healPending(home.data);
+    const fs::path data = home.data;
+    core::Log log(data / "log");
+    core::setLog(&log);
+    struct Off { ~Off() { core::setLog(nullptr); } } off;
 
     std::vector<std::wstring> again = pass;
     if (!own.empty()) { again.push_back(L"--data"); again.push_back(own); }

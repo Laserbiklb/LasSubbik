@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "app.h"
+#include "homemove.h"
 #include "mainwindow.h"
 #include "sha256.h"
 #include "unzip.h"
@@ -438,6 +439,57 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     CHECK(l.question() && l.question()->text().startsWith("Мой.ttf ") && l.question()->title().startsWith("Удалить 1 шрифт ("));
     if (l.question()) l.question()->buttons()[1]->click();
     CHECK(until([&] { return l.fonts().isEmpty(); }));
+
+    // Всё вместе: стрелка возвращает к «Данным», показали на них же — тоже
+    const QString home = QString::fromStdWString(fp(set).wstring());
+    v.show(SettingsWindow::Disk);
+    until([&] { return d->backButton(Library::Models)->isEnabled(); });
+    CHECK(l.apart(Library::Service) && l.apart(Library::Models) && d->backButton(Library::Service)->isVisible() && !d->chooseButton(Library::All)->isEnabled());
+    save(v, "set-disk-apart");
+    core::writeFile(fp(root + "/D2/LasSubbik 2 Модели/Fonts/Мой.ttf"), "шрифт");
+    d->backButton(Library::Service)->click();
+    CHECK(until([&] { return !l.apart(Library::Service) && !QDir(root + "/D2/LasSubbik 2 Кэш").exists(); }) && l.folder(Library::Service) == home + "\\Кэш" && !d->backButton(Library::Service)->isVisible());
+    told.clear();
+    pick = set;
+    until([&] { return d->chooseButton(Library::Models)->isEnabled(); });
+    d->chooseButton(Library::Models)->click();
+    CHECK(until([&] { return !told.empty(); }) && !l.apart(Library::Models) && !s.value("modelsFolder").isString() && read(set + "/Модели/Fonts/Мой.ttf") == "шрифт" && !QDir(root + "/D2/LasSubbik 2 Модели").exists());
+    // Все файлы разом: вопрос с местом и размером; внутрь себя и на занятое место — нельзя
+    core::fs::path moved;
+    l.moveAll = [&](const core::fs::path &to) { moved = to; };
+    until([&] { return !l.locked(); });
+    d->refresh();
+    QTest::qWait(60);
+    CHECK(d->chooseButton(Library::All)->isEnabled());
+    save(v, "set-disk-together");
+    pick = set + "/Модели";
+    d->chooseButton(Library::All)->click();
+    CHECK(until([&] { return l.problem(Library::All).startsWith("Эта папка внутри"); }));
+    pick = root + "/D3";
+    QDir().mkpath(pick + "/LasSubbik 2 Данные/занято");
+    d->chooseButton(Library::All)->click();
+    CHECK(until([&] { return l.question() && l.question()->isVisible(); }) && l.problem(Library::All).isEmpty() && l.question()->title() == "Перенести все файлы программы?" && l.question()->text().contains("D3\\LasSubbik 2 Данные (2)"));
+    if (l.question()) { save(*l.question(), "disk-move-ask"); l.question()->buttons()[1]->click(); }
+    CHECK(until([&] { return !moved.empty(); }) && moved == fp(root + "/D3/LasSubbik 2 Данные (2)") && s.value("filesTogether").isUndefined());
+    l.settle();                               // папки не в корне диска: переносить нечего
+    CHECK(s.value("filesTogether").toBool() && !l.moving());
+    {
+        std::atomic<bool> hold2{true};
+        HomeMoveWindow h([&](std::stop_token stop, const std::function<void(std::uint64_t, std::uint64_t)> &say) {
+            say(1400000000, 3400000000);
+            while (hold2 && !stop.stop_requested()) Sleep(5);
+            return core::FolderMove::Out{stop.stop_requested() ? core::FolderMove::Result::Stopped : core::FolderMove::Result::Done};
+        });
+        h.setAttribute(Qt::WA_DeleteOnClose, false);
+        int ended = 0;
+        h.onEnd = [&](const core::FolderMove::Out &o) { ended = o.result == core::FolderMove::Result::Stopped ? 1 : 2; };
+        h.open();
+        CHECK(until([&] { return h.percentText() == "41 %"; }));
+        save(h, "home-move");
+        h.close();                            // крестик — «Остановить», окно ждёт конца
+        CHECK(h.isVisible() && until([&] { return ended == 1; }));
+        h.close();
+    }
 
     // Диск с папкой пропал: плашка при запуске, прежний путь помнится
     s.set("modelsFolder", QDir::toNativeSeparators(root + "/нет диска/LasSubbik 2 Модели"));

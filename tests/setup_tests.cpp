@@ -1,5 +1,6 @@
 // Установка: куда можно, куда нельзя, что внутри установщика.
 #include "setup.h"
+#include "home.h"
 #include "storage.h"
 #include <algorithm>
 #include <cstdio>
@@ -106,6 +107,25 @@ int main() {
             const Leftover door = findLeftover(set, data);
             CHECK(!door.models.empty() && door.dropModels() && !fs::exists(root / "real" / fromUtf8(kModelsName)) && fs::exists(root / "real"));
         }
+        // Всё в «Данных»: каждая галочка стирает своё
+        for (const bool models : {false, true}) {
+            const fs::path home = root / fromUtf8(kHomeName), m = home / fromUtf8(kHomeModels), c = home / fromUtf8(kHomeCache);
+            put(home / "settings.json", "{}");
+            put(home / "Data" / "recovery" / "a.json", "{}");
+            put(m / "lama" / "package.json", "{}");
+            put(m / "Fonts" / "a.ttf", "f");
+            Cache(c).project("p1", "ролик", 5);
+            const Leftover in = findLeftover(home, home / "Data");
+            CHECK(in.models == m && in.cache == c && in.size() > 0);
+            if (models) CHECK(in.dropModels() && !fs::exists(m / "lama") && !fs::exists(c) && fs::exists(m / "Fonts" / "a.ttf") && fs::exists(home / "settings.json"));
+            CHECK(in.dropSettings() && !fs::exists(home / "settings.json") && !fs::exists(home / "Data") && !fs::exists(m / "Fonts"));
+            CHECK(models ? !fs::exists(home) : fs::exists(m / "lama" / "package.json") && in.dropModels() && in.dropSettings() && !fs::exists(home));
+        }
+        // Ставить туда, где от прошлой программы остались только «Данные», можно
+        put(root / "again" / fromUtf8(kHomeName) / "settings.json", "{}");
+        CHECK(checkSetup(root / "again", 1).bad == SetupBad::None);
+        put(root / "again" / "1.txt", "x");
+        CHECK(checkSetup(root / "again", 1).bad == SetupBad::Foreign);
         // Занятый файл: правду говорим, остальное стёрто
 #ifdef _WIN32
         const HANDLE h = CreateFileW((set / "settings.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);

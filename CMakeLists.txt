@@ -35,7 +35,7 @@ find_package(Threads REQUIRED)
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp src/core/hotkeys.cpp src/core/secret.cpp
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp src/core/setup.cpp
+    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp src/core/setup.cpp src/core/home.cpp
     src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/better.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/scenefind.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/oldsettings.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp src/core/painting.cpp src/core/refining.cpp src/core/splitting.cpp src/core/paintgroups.cpp src/core/paintshelf.cpp)
 target_include_directories(las_core PUBLIC src/core)
@@ -359,6 +359,11 @@ target_link_libraries(update_tests PRIVATE las_core)
 las_options(update_tests)
 add_test(NAME update COMMAND update_tests)
 # Установка: куда можно ставить и что внутри установщика
+add_executable(home_tests tests/home_tests.cpp)
+target_link_libraries(home_tests PRIVATE las_core)
+las_options(home_tests)
+add_test(NAME home COMMAND home_tests)
+
 add_executable(setup_tests tests/setup_tests.cpp)
 target_link_libraries(setup_tests PRIVATE las_core)
 las_options(setup_tests)
@@ -375,7 +380,7 @@ set(LAS_SMALL_CORE
 
 # Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
 add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
-    ${LAS_SMALL_CORE})
+    src/core/home.cpp src/core/storage.cpp ${LAS_SMALL_CORE})
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -385,7 +390,7 @@ target_link_options(LasSubbik2Start PRIVATE /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 
 # Окно установки: установщик Velopack дописывает к нему upakovat.ps1
 add_executable(LasSubbik2Setup WIN32 src/setup/main.cpp src/setup/setup.rc src/app/app.manifest
-    src/core/setup.cpp src/core/storage.cpp ${LAS_SMALL_CORE})
+    src/core/setup.cpp src/core/home.cpp src/core/storage.cpp ${LAS_SMALL_CORE})
 set_target_properties(LasSubbik2Setup PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Setup PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Setup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
@@ -835,7 +840,7 @@ qt_add_library(las_app STATIC
     src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp src/app/secondwork.cpp src/app/secondview.h src/app/cardwindow.cpp src/app/cardwindow.h src/app/oldwork.cpp
     src/app/helppage.cpp src/app/helppage.h
     src/app/report.cpp src/app/report.h
-    src/app/reportwindow.cpp src/app/reportwindow.h
+    src/app/reportwindow.cpp src/app/reportwindow.h src/app/homemove.cpp src/app/homemove.h
     src/app/computer.cpp src/app/computer.h
     src/app/tasks.cpp src/app/tasks.h
     src/app/http.cpp src/app/http.h

@@ -387,6 +387,7 @@ private:
     void makeUpdates();
     void updateReady();
     void restartNow();
+    void moveHome(const core::fs::path &to);
     void refreshPanels();
 
     engine::Engine &m_engine;

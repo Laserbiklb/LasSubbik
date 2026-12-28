@@ -16,7 +16,7 @@ public:
     static constexpr int kRecent = 8, kPlaces = 40;
     Workspace(QWidget *window, Settings &settings, Messages &messages, const QString &data);
     ~Workspace() override;
-    static QString defaultData();             // «AppData\Local\LasSubbik 2 Data»
+    static QString defaultData();             // папка Data внутри «Данных»
 
     core::Session &session() { return *m_session; }
     // То, что открыто на таймлайне: весь ролик или содержимое составного клипа. Правят это же: edit сам вернёт на место

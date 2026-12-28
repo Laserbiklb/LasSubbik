@@ -1973,6 +1973,16 @@
 <message id="disk.choose"><source></source><translation>Выбрать…</translation></message>
 <message id="disk.pick"><source></source><translation>Где хранить файлы</translation></message>
 <message id="disk.folders"><source></source><translation>Папки</translation></message>
+<message id="disk.home"><source></source><translation>Все файлы программы</translation></message>
+<message id="disk.together"><source></source><translation>Вместе со всеми файлами программы</translation></message>
+<message id="disk.back"><source></source><translation>Вернуть к остальным файлам программы</translation></message>
+<message id="home.ask"><source></source><translation>Перенести все файлы программы?</translation></message>
+<message id="home.ask.text"><source></source><translation>Новое место: %1 (%2)
+Программа перезапустится, проекты останутся на месте.</translation></message>
+<message id="home.move"><source></source><translation>Перенести</translation></message>
+<message id="home.name"><source></source><translation>Переношу файлы программы</translation></message>
+<message id="home.note"><source></source><translation>Программа откроется сама. Если остановить, всё останется на прежнем месте.</translation></message>
+<message id="home.failed"><source></source><translation>Не получилось перенести файлы программы</translation></message>
 <message id="disk.service"><source></source><translation>Служебные файлы</translation></message>
 <message id="disk.models"><source></source><translation>Модели и шрифты</translation></message>
 <message id="disk.limit"><source></source><translation>Предел для служебных файлов</translation></message>

@@ -1,8 +1,11 @@
 #include "library.h"
+#include "download.h"
+#include "home.h"
 #include "json.h"
 #include "log.h"
 #include "sha256.h"
 #include "unzip.h"
+#include "updates.h"
 #include "workspace.h"
 #include <chrono>
 #include <thread>
@@ -208,16 +211,30 @@ void Library::ask(const QString &title, const QString &text, const QList<Questio
 
 // ---------------------------------------------------------------- папки
 
-QString Library::folder(Place p) const { return m_settings.value(QLatin1String(p == Models ? "modelsFolder" : "serviceFolder")).toString(); }
-void Library::setFolder(Place p, const fs::path &f) { m_settings.set(QLatin1String(p == Models ? "modelsFolder" : "serviceFolder"), native(f)); }
+namespace {
+QString keyOf(Library::Place p) { return QLatin1String(p == Library::Models ? "modelsFolder" : "serviceFolder"); }
+QString placeText(core::PlaceBad b) {
+    using B = core::PlaceBad;
+    return b == B::None ? QString() : tx(b == B::Inside ? "place.inside" : b == B::Program ? "place.program" : b == B::Network ? "place.network" : b == B::Removable ? "place.removable" : "place.write");
+}
+bool samePlace(const fs::path &a, const fs::path &b) { return core::insideOf(a, b) && core::insideOf(b, a); }
+}  // namespace
+// Пустая настройка — обычное место внутри «Данных»: перенесли их целиком — модели и кэш поехали вместе
+fs::path Library::usual(Place p) const {
+    const fs::path home = fp(QFileInfo(m_settings.path()).path());
+    return p == All ? home : home / core::fromUtf8(p == Models ? core::kHomeModels : core::kHomeCache);
+}
+fs::path Library::tempFolder() const { return usual(All) / core::fromUtf8(core::kHomeTemp); }
+bool Library::apart(Place p) const { return p != All && !m_settings.value(keyOf(p)).toString().isEmpty(); }
+QString Library::folder(Place p) const { return apart(p) ? m_settings.value(keyOf(p)).toString() : native(usual(p)); }
+void Library::setFolder(Place p, const fs::path &f) { if (samePlace(f, usual(p))) m_settings.remove(keyOf(p)); else m_settings.set(keyOf(p), native(f)); }
 fs::path Library::modelDir(const std::string &id) const { return fp(folder(Models)) / core::fromUtf8(id); }
 
 void Library::begin() {
     const QString was = folder(Models);
-    if (was.isEmpty()) return;
     m_recovering = true;
     auto gone = std::make_shared<bool>(false);
-    const bool made = m_settings.value(QStringLiteral("modelsMade")).toBool();
+    const bool made = apart(Models) && m_settings.value(QStringLiteral("modelsMade")).toBool();      // в «Данных» пропасть отдельно не может
     after([this, was, gone, made] {
         core::FolderMove::recover(m_data / "move.log", fp(was));
         std::error_code ec;
@@ -239,12 +256,6 @@ void Library::refresh() {
     a->service = fp(folder(Service));
     a->models = fp(folder(Models));
     after([this, a, stop = m_stop.get_token()] {
-        // Первый раз: постоянный диск с самым большим свободным местом
-        if (a->service.empty() || a->models.empty()) {
-            const fs::path place = core::defaultPlace(m_data);
-            if (a->models.empty()) a->models = (a->service.empty() ? place : a->service.parent_path()) / core::fromUtf8(core::kModelsName);
-            if (a->service.empty()) a->service = place / core::fromUtf8(core::kCacheName);
-        }
         for (const ModelInfo &m : m_models) {
             Item i;
             const fs::path dir = a->models / core::fromUtf8(m.id);
@@ -265,8 +276,6 @@ void Library::refresh() {
         a->free = core::freeSpace(a->service);
         for (const QFileInfo &f : QDir(native(a->models / "Fonts")).entryInfoList(QDir::Files, QDir::Name)) { a->fonts << f.fileName(); a->fontSize[f.fileName()] = quint64(f.size()); }
     }, [this, a] {
-        if (folder(Service).isEmpty()) setFolder(Service, a->service);
-        if (folder(Models).isEmpty()) setFolder(Models, a->models);
         m_items = std::move(a->items);
         m_modelsSize = a->size;
         m_free = a->free;
@@ -285,6 +294,10 @@ void Library::choose(Place p) {
     const QString picked = pickFolder();
     if (picked.isEmpty()) return;
     const fs::path chosen = fp(picked), now = fp(folder(p)), own = core::ownFolder(chosen, p == Models ? core::kModelsName : core::kCacheName);
+    if (p == All) return chooseAll(chosen);
+    // Показали на папку программы или на «Данные» — значит, вместе с остальным
+    const bool deeper = core::insideOf(chosen, now) && !samePlace(chosen, now);
+    if (!deeper && (core::insideOf(chosen, usual(All)) || core::insideOf(chosen, fp(Updates::installed())))) return unite(p);
     auto bad = std::make_shared<core::PlaceBad>();
     auto empty = std::make_shared<bool>(true);
     after([=, this, other = fp(folder(p == Models ? Service : Models)), program = fp(QCoreApplication::applicationDirPath())] {
@@ -293,29 +306,85 @@ void Library::choose(Place p) {
         *empty = !fs::is_directory(now, ec) || fs::is_empty(now, ec);
     }, [=, this] {
         using B = core::PlaceBad;
-        m_problem[p] = *bad == B::None ? QString() : tx(*bad == B::Inside ? "place.inside" : *bad == B::Program ? "place.program" : *bad == B::Network ? "place.network" : *bad == B::Removable ? "place.removable" : "place.write");
+        m_problem[p] = placeText(*bad);
         emit changed();
-        std::error_code ec;
         if (*bad != B::None || locked()) return;
-        const bool same = core::insideOf(own, now) && core::insideOf(now, own);
-        if (same && !m_gone) return;
-        if (p == Service) {
-            // Служебные файлы не переносятся: на новом месте создаются заново, прежние стираются
-            setFolder(p, own);
+        if (samePlace(own, now) && !m_gone) return;
+        if (p == Models && (m_gone || *empty)) {
+            setFolder(p, own);                // переносить нечего
+            m_settings.set(QStringLiteral("modelsMade"), false);
             m_settings.saveSoon();
-            emit changed();                   // просмотр сразу пишет в новую
-            after([now] {
-                // Просмотр мог ещё дочитывать кадр оттуда: занятый файл стирается со второго раза. Окно не ждёт
-                for (int i = 0; !now.empty() && i < 50 && !core::Cache(now).clearAll(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }, [this] { refresh(); });
-            return;
+            m_gone = false;
+            return refresh();
         }
-        if (!m_gone && !*empty) return startMove(own);
-        setFolder(p, own);                    // переносить нечего
-        m_settings.set(QStringLiteral("modelsMade"), false);
+        put(p, own);
+    });
+}
+
+void Library::put(Place p, const fs::path &own) {
+    if (p == Models) return startMove(own);
+    // Служебные файлы не переносятся: на новом месте создаются заново, прежние стираются
+    const fs::path now = fp(folder(p));
+    setFolder(p, own);
+    m_settings.saveSoon();
+    emit changed();                           // просмотр сразу пишет в новую
+    after([now] {
+        // Просмотр мог ещё дочитывать кадр оттуда: занятый файл стирается со второго раза. Окно не ждёт
+        for (int i = 0; !now.empty() && i < 50 && !core::Cache(now).clearAll(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }, [this] { refresh(); });
+}
+
+void Library::unite(Place p) {
+    if (locked() || !apart(p)) return;
+    m_problem[p].clear();
+    if (p == Models && m_gone) {              // прежней папки нет — переносить нечего
+        setFolder(p, usual(p));
         m_settings.saveSoon();
         m_gone = false;
+        return refresh();
+    }
+    put(p, usual(p));
+}
+
+// До 2.0.3 программа сама заводила обе папки в корне диска, где больше места. Выбранные рукой лежат глубже — их не трогаем
+void Library::settle() {
+    if (m_settings.value(QStringLiteral("filesTogether")).toBool()) return;
+    if (locked()) { connect(this, &Library::changed, this, [this] { settle(); }, Qt::ConnectionType(Qt::SingleShotConnection)); return; }
+    m_settings.set(QStringLiteral("filesTogether"), true);
+    const auto ours = [this](Place p) { const fs::path f = fp(folder(p)).lexically_normal(); return apart(p) && f.has_parent_path() && f.parent_path() == f.root_path(); };
+    if (ours(Service)) put(Service, usual(Service));
+    if (!ours(Models) || m_gone) return;
+    auto empty = std::make_shared<bool>(true);
+    after([empty, now = fp(folder(Models))] { std::error_code ec; *empty = !fs::is_directory(now, ec) || fs::is_empty(now, ec); }, [this, empty] {
+        // На диске с программой после переноса должно остаться 10 ГБ — иначе модели лежат, где лежали
+        if (!*empty) return startMove(usual(Models), 10000000000ull);
+        setFolder(Models, usual(Models));
         refresh();
+    });
+}
+
+void Library::chooseAll(const fs::path &chosen) {
+    const fs::path now = usual(All), root = fp(Updates::installed());
+    const fs::path to = !root.empty() && core::insideOf(chosen, root) ? core::homeIn(root) : core::ownFolder(chosen, core::kHomeOut);
+    if (samePlace(to, now)) { m_problem[All].clear(); emit changed(); return; }
+    struct All_ { core::PlaceBad bad = core::PlaceBad::None; std::uint64_t size = 0, free = 0; fs::path to; };
+    auto o = std::make_shared<All_>();
+    after([o, to, now, chosen, root] {
+        std::error_code ec;
+        const bool back = !root.empty() && core::insideOf(to, root);
+        o->bad = core::checkPlace(back ? root : chosen, {now}, back ? root / "current" : root);
+        o->to = to;
+        for (int n = 2; fs::is_directory(o->to, ec) && !fs::is_empty(o->to, ec); ++n) o->to = to.parent_path() / core::fromUtf8(core::toUtf8(to.filename()) + " (" + std::to_string(n) + ")");
+        o->size = core::folderSize(now);
+        o->free = core::freeSpace(back ? root : chosen);
+        if (now.root_path() == to.root_path()) o->free = std::max(o->free, o->size + (2ull << 30));       // тот же диск: файлы не копируются
+    }, [this, o] {
+        m_problem[All] = placeText(o->bad);
+        emit changed();
+        if (o->bad != core::PlaceBad::None || locked()) return;
+        const std::uint64_t need = o->size + (1ull << 30);
+        if (o->free < need) { m_problem[All] = tx("disk.nospace").arg(drive(o->to), sizeText(need), sizeText(o->free)); emit changed(); return; }
+        ask(tx("home.ask"), tx("home.ask.text").arg(native(o->to), sizeText(o->size)), {{tx("cancel"), {}}, {tx("home.move"), [this, to = o->to](bool) { if (moveAll && !locked()) moveAll(to); }}});
     });
 }
 
@@ -325,11 +394,11 @@ bool Library::commitFolder(const fs::path &to, std::stop_token stop) {
     auto w = std::make_shared<Wait>();
     QMetaObject::invokeMethod(this, [this, w, to] {
         { std::lock_guard l(w->m); if (w->state == 3) return; }
-        const QString was = folder(Models);
+        const fs::path was = fp(folder(Models));
         setFolder(Models, to);
         m_settings.saveSoon([this, w, was](bool ok) {
-            if (!ok) m_settings.set(QStringLiteral("modelsFolder"), was);
-            { std::lock_guard l(w->m); if (w->state == 3) { if (ok) m_settings.set(QStringLiteral("modelsFolder"), was); return; } w->state = ok ? 1 : 2; }
+            if (!ok) setFolder(Models, was);
+            { std::lock_guard l(w->m); if (w->state == 3) { if (ok) setFolder(Models, was); return; } w->state = ok ? 1 : 2; }
             w->c.notify_all();
         });
     }, Qt::QueuedConnection);
@@ -338,7 +407,7 @@ bool Library::commitFolder(const fs::path &to, std::stop_token stop) {
     return w->state == 1;
 }
 
-void Library::startMove(const fs::path &to) {
+void Library::startMove(const fs::path &to, std::uint64_t reserve) {
     const fs::path from = fp(folder(Models));
     if (leaving) leaving();
     auto out = std::make_shared<core::FolderMove::Out>();
@@ -349,7 +418,9 @@ void Library::startMove(const fs::path &to) {
     s.project = false;
     s.text = {tx("move.name"), tx("move.note"), tx("move.stop"), tx("move.stop.text"), tx("move.busy"), tx("move.busy.text")};
     m_moving = true;
-    s.work = [this, from, to, out, o = move](TaskControl &c) {
+    core::FolderMove::Options o = move;
+    if (reserve) o.reserve = reserve;
+    s.work = [this, from, to, out, o](TaskControl &c) {
         *out = core::FolderMove::run(from, to, m_data / "move.log", [&] { return commitFolder(to, c.stop()); }, o, c.stop(), [&](std::uint64_t a, std::uint64_t b) {
             c.part(b ? double(a) / double(b) : 1);
             c.doing(tx("move.doing").arg(sizeText(a, 2), sizeText(b, 2)));

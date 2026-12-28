@@ -1,4 +1,5 @@
 #include "setup.h"
+#include "home.h"
 #include "json.h"
 #include "storage.h"
 #include <cstring>
@@ -22,7 +23,7 @@ SetupPlace checkSetup(const fs::path &dir, std::uint64_t need, const std::functi
     if (d == Drive::Removable) return {SetupBad::Removable, 0};
     if (d != Drive::Fixed || !dir.has_relative_path()) return {SetupBad::NoWrite, 0};
     std::error_code ec;
-    if (fs::exists(dir, ec) && !isProgram(dir) && !(fs::is_directory(dir, ec) && fs::is_empty(dir, ec))) return {SetupBad::Foreign, 0};
+    if (fs::exists(dir, ec) && !isProgram(dir) && !(fs::is_directory(dir, ec) && fs::is_empty(dir, ec)) && !onlyHome(dir)) return {SetupBad::Foreign, 0};
     fs::path up = dir;                        // папки ещё нет — смотрим ту, в которой она появится
     while (!fs::is_directory(up, ec) && up != up.parent_path()) up = up.parent_path();
     if (freeSpace) r.free = freeSpace(up);
@@ -42,6 +43,9 @@ Leftover findLeftover(const fs::path &settings, const fs::path &data) {
     std::error_code ec;
     if (fs::is_directory(settings, ec)) l.settings = settings;
     if (fs::is_directory(data, ec)) l.data = data;
+    // Обычное место — внутри самой папки настроек
+    if (const fs::path p = settings / fromUtf8(kHomeModels); !isLink(p) && fs::is_directory(p, ec)) l.models = p;
+    if (const fs::path p = settings / fromUtf8(kHomeCache); !isLink(p) && fs::is_directory(p, ec)) l.cache = p;
     std::string s;
     Json j;
     if (readFile(settings / "settings.json", s) != Error::None || !Json::parse(s, j)) return l;
@@ -51,8 +55,8 @@ Leftover findLeftover(const fs::path &settings, const fs::path &data) {
         // Одну папку Windows пишет по-разному (короткие имена, перенаправления): сравниваются папки, а не строки
         return !p.empty() && p.is_absolute() && !isLink(p) && fs::is_directory(p, ec) && fs::equivalent(ownFolder(p, name), p, ec) && !ec ? p : fs::path();
     };
-    l.models = own("modelsFolder", kModelsName);
-    l.cache = own("serviceFolder", kCacheName);
+    if (!j["modelsFolder"].toString().empty()) l.models = own("modelsFolder", kModelsName);
+    if (!j["serviceFolder"].toString().empty()) l.cache = own("serviceFolder", kCacheName);
     return l;
 }
 namespace {
@@ -91,7 +95,17 @@ bool Leftover::dropSettings() const {
     std::error_code ec;
     if (!models.empty() && !isLink(models / "Fonts")) { ok = removeTree(models / "Fonts"); fs::remove(models, ec); }
     if (!data.empty()) ok = removeTree(data) && ok;
-    if (!settings.empty()) ok = removeTree(settings) && ok;
+    if (settings.empty()) return ok;
+    // Модели и кэш лежат здесь же, а стирать их не просили — остаются
+    std::vector<fs::path> all;
+    for (fs::directory_iterator it(settings, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
+    for (const fs::path &p : all) {
+        std::error_code e;
+        if (p == models || p == cache) fs::remove(p, e);      // пустая — не нужна
+        else ok = removeTree(p) && ok;
+    }
+    std::error_code e;
+    fs::remove(settings, e);
     return ok;
 }
 

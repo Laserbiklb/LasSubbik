@@ -1,5 +1,6 @@
 #include "app.h"
 #include "guard.h"
+#include "homemove.h"
 #include "mainwindow.h"
 #include "reportwindow.h"
 #include "about.h"
@@ -32,6 +33,7 @@ int main(int argc, char **argv) {
     if (installed) SetCurrentProcessExplicitAppUserModelID(LAS_AUMID);
     if (a.contains(QStringLiteral("--trouble"))) { prepareApp(app, tr); return runTroubleWindow(app, a); }
     if (a.contains(QStringLiteral("--crash")) || a.contains(QStringLiteral("--hang"))) { prepareApp(app, tr); return runCrashWindow(app, a); }
+    if (a.contains(QStringLiteral("--move"))) { prepareApp(app, tr); return runHomeMove(app, a); }
     // Открыли сам файл программы, минуя запускающий: он проверит компьютер и поставит обновление
     if (const QString start = app.applicationDirPath() + QStringLiteral("/LasSubbik2Start.exe"); installed && !a.contains(QStringLiteral("--started")) && QFileInfo::exists(start)) {
         AllowSetForegroundWindow(ASFW_ANY);
@@ -57,6 +59,8 @@ int main(int argc, char **argv) {
     Guard guard(g);
     if (guard.block()) log.setTail(&guard.block()->tail);
     core::note("start", {{"version", LAS_VERSION}});
+    // Временные файлы прошлого запуска, если он оборвался
+    core::removeTree(core::fs::path(native(folder)) / core::fromUtf8(core::kHomeTemp));
 
     // Два падения подряд за первые 10 секунд — следующий запуск предложит выбор
     const core::fs::path dataPath(native(data));
@@ -87,6 +91,7 @@ int main(int argc, char **argv) {
     w.text().goOnline(languageTool());
     w.allowGuides();
     w.offerOld();
+    if (installed && own.isEmpty()) w.library().settle();
     w.updates().begin(optionOn(settings, "updateAuto"));
     const int r = app.exec();
     fine();

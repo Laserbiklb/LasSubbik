@@ -7,6 +7,7 @@
 //   Свою папку он удалить не может, поэтому сначала запускает свою копию из временной
 #include "identity.h"
 #include "setup.h"
+#include "home.h"
 #include "storage.h"
 #include "update.h"
 #include <algorithm>
@@ -102,10 +103,19 @@ void ownUninstall(const fs::path &root) {
 // ---------------------------------------------------------------- установка
 
 enum class End { Done, Stopped, NoSpace, Failed };
+// «Данные» лежат в папке программы (или нигде). Выбрал человек другое место — его не меняем
+bool inside(const fs::path &root) {
+    const fs::path was = core::notedHome(LAS_WIDE(LAS_ID));
+    std::error_code ec;
+    return was.empty() || !fs::is_directory(was, ec) || core::insideOf(was, root);
+}
+core::Note noteIf(bool mine) { return [mine](const fs::path &p) { if (mine) core::noteHome(LAS_WIDE(LAS_ID), p); }; }
+
 struct Work {
     core::SetupCargo cargo;
     fs::path root;
     bool desktop = true, again = false;       // again — поверх стоящей: прерывать нельзя
+    core::Aside aside;                        // «Данные» на время установки: Velopack ставит в пустую папку
     std::atomic<double> part = 0;
     std::atomic<bool> stop = false;
 
@@ -118,6 +128,10 @@ struct Work {
         const fs::path inner = temp / (L"lassubbik-setup-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
         struct Clean { const fs::path &p; ~Clean() { std::error_code e; for (int i = 0; i < 40 && !fs::remove(p, e) && fs::exists(p, e); ++i) Sleep(50); } } clean{inner};
         if (!core::takeCargo(self(), cargo, inner, [&](double k) { part = k * .15; return !stop; })) return stop ? End::Stopped : fs::space(temp, ec).available < cargo.size ? End::NoSpace : End::Failed;
+        const auto note = noteIf(inside(root));
+        aside = core::homeAside(root, core::kHomeAside, note);
+        struct Back { Work &w; core::Note n; ~Back() { core::homeBack(w.root, w.aside.at, n); } } back{*this, note};
+        if (!aside.ok) return End::Failed;
         HANDLE p = nullptr;
         if (!start(L"\"" + inner.wstring() + L"\" --silent --installto \"" + root.wstring() + L"\"", p)) return End::Failed;
         while (WaitForSingleObject(p, 100) == WAIT_TIMEOUT) {
@@ -151,7 +165,7 @@ struct Work {
 
 struct Off {
     fs::path root;
-    core::Leftover left;
+    core::Leftover left, before;              // before — что осталось на местах, где всё лежало до 2.0.3
     bool models = false, settings = false;
     std::uint64_t stuck = 0;                  // сколько стереть не вышло
     std::atomic<double> part = 0;
@@ -160,6 +174,7 @@ struct Off {
     bool run(bool &rest) {
         HANDLE p = nullptr;
         part = .1;
+        const bool mine = inside(root);
         if (!start(L"\"" + (root / "Update.exe").wstring() + L"\" --uninstall --silent", p)) return false;
         WaitForSingleObject(p, 120000);
         CloseHandle(p);
@@ -168,9 +183,14 @@ struct Off {
         if (core::isProgram(root)) return false;
         part = .5;
         rest = false;
+        // Удаляя программу, запускающий файл вынес «Данные» из её папки
+        const fs::path at = core::notedHome(LAS_WIDE(LAS_ID));
+        if (mine && !at.empty()) left = core::findLeftover(at, at / "Data");
         if (models && !left.dropModels()) { rest = true; stuck = left.size(); }
         part = .9;
-        if (settings && !left.dropSettings()) rest = true;
+        if (settings && !(left.dropSettings() & before.dropSettings())) rest = true;
+        if (mine) core::homeBack(root, at, noteIf(true));                 // что оставили — на прежнее место
+        if (!at.empty() && !fs::is_directory(core::notedHome(LAS_WIDE(LAS_ID)), ec) && fs::exists(at.root_path(), ec)) core::noteHome(LAS_WIDE(LAS_ID), {});
         part = 1;
         return true;
     }
@@ -546,7 +566,7 @@ struct Window {
         DwmSetWindowAttribute(hwnd, 20, &dark, sizeof dark);
         SetWindowPos(hwnd, nullptr, (mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
         if (page != Page::Ask) look();
-        else count = std::thread([this] { mine = core::folderSize(off.root); theirs = off.left.size(); counted = true; InvalidateRect(hwnd, nullptr, FALSE); });
+        else count = std::thread([this] { mine = core::folderSize(off.root) - core::folderSize(core::homeIn(off.root)); theirs = off.left.size(); counted = true; InvalidateRect(hwnd, nullptr, FALSE); });
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
         for (MSG msg; GetMessageW(&msg, nullptr, 0, 0) > 0;) { TranslateMessage(&msg); DispatchMessageW(&msg); }
@@ -586,7 +606,10 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
             return 0;
         }
         w.off.root = w.root = there;
-        w.off.left = core::findLeftover(known(FOLDERID_RoamingAppData) / LAS_WIDE(LAS_NAME), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_NAME) L" Data");
+        const core::HomeWays ways = core::homeWays(there / "current" / "LasSubbik2.exe", LAS_WIDE(LAS_ID), LAS_WIDE(LAS_NAME));
+        const core::Home home = core::findHome(ways);
+        w.off.left = core::findLeftover(home.settings, home.data);
+        if (home.state != core::HomeState::Old) { w.off.before.settings = ways.oldSettings; w.off.before.data = ways.oldData; }
         w.page = Page::Ask;
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) || !w.prepare()) return say(L"Окно удаления не открылось: Windows не отдала шрифты.");
         return w.show();
@@ -606,7 +629,8 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
         if (was && now && *was > *now) w.page = Page::Newer;
         std::error_code ec;
         w.desktop = fs::exists(known(FOLDERID_Desktop) / LAS_WIDE(LAS_NAME) L".lnk", ec);          // убирал ярлык — не навязывать
-    } else w.root = !to.empty() ? to : core::setupPlace(known(FOLDERID_Windows), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_ID), core::defaultPlace({}), LAS_NAME);
+    } else if (const fs::path was = core::notedHome(LAS_WIDE(LAS_ID)); to.empty() && core::onlyHome(was.parent_path())) w.root = was.parent_path();        // ставят заново: «Данные» прежней программы ждут здесь
+    else w.root = !to.empty() ? to : core::setupPlace(known(FOLDERID_Windows), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_ID), core::defaultPlace({}), LAS_NAME);
     if (silent) {
         if (w.page == Page::Newer) return 0;
         if (running(w.root) || (!w.again && core::checkSetup(w.root, w.cargo.need).bad != core::SetupBad::None)) return 1;

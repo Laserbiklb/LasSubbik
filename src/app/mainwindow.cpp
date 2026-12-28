@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QFileDialog>
 #include <QDragEnterEvent>
@@ -1157,6 +1158,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     };
     m_library = new Library(this, m_settings, *m_tasks, folder);
     m_library->tell = [this](auto &&...a) { tell(a...); };
+    if (!Updates::installed().isEmpty() && QDir(QFileInfo(m_settings.path()).path()) == QDir(Settings::defaultFolder())) m_library->moveAll = [this](const core::fs::path &to) { moveHome(to); };
     m_library->nvidia = videoMemory(true);
     m_library->leaving = [] { neuro::Bench::setCuda({}); };
     connect(m_library, &Library::changed, this, [this] {
@@ -1611,6 +1613,19 @@ void MainWindow::restartNow() {
         if (const QString own = QFileInfo(m_settings.path()).path(); QDir(own) != QDir(Settings::defaultFolder())) args << QStringLiteral("--data") << own;
         if (open && !m_workspace->lastFile().empty()) args << QString::fromStdWString(m_workspace->lastFile().wstring());
         if (!m_updates->restart(args)) { m_messages->show(core::MessageKind::Error, tx("update.norestart")); return showStart(); }
+        m_quit = true;
+        close();
+    }, Leaving::Quit);
+}
+
+// «Данные» заняты, пока программа открыта: переносит их отдельный запуск, он же откроет программу снова
+void MainWindow::moveHome(const core::fs::path &to) {
+    if (m_settingsWindow) m_settingsWindow->close();
+    const bool open = m_editing && m_workspace->hasProject();
+    m_workspace->leave([this, open, to] {
+        QStringList args{QStringLiteral("--move"), QString::fromStdWString(to.wstring()), QStringLiteral("--wait"), QString::number(GetCurrentProcessId())};
+        if (open && !m_workspace->lastFile().empty()) args << QStringLiteral("--open") << QString::fromStdWString(m_workspace->lastFile().wstring());
+        if (!QProcess::startDetached(QApplication::applicationFilePath(), args, QDir::homePath())) { m_messages->show(core::MessageKind::Error, tx("home.failed")); return showStart(); }
         m_quit = true;
         close();
     }, Leaving::Quit);

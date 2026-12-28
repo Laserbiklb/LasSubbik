@@ -14,6 +14,7 @@ QString day(qint64 ms) {
     if (d == now.addDays(-1)) return tx("disk.yesterday");
     return QLocale(QLocale::Russian).toString(d, d.year() == now.year() ? QStringLiteral("d MMMM") : QStringLiteral("d MMMM yyyy"));
 }
+const char *placeName(Library::Place p) { return p == Library::All ? "disk.home" : p == Library::Service ? "disk.service" : "disk.models"; }
 void wait(QWidget *w, bool on) { w->setEnabled(!on); w->setToolTip(on ? tx("task.wait.end") : QString()); }
 }  // namespace
 
@@ -125,10 +126,18 @@ void ModelsPage::values() {
 // ---------------------------------------------------------------- место на диске
 
 DiskPage::DiskPage(Library &library, QWidget *parent) : ScrollPage(parent), m_lib(library) {
-    for (const Library::Place p : {Library::Service, Library::Models}) {
+    for (const Library::Place p : {Library::All, Library::Service, Library::Models}) {
         m_choose[p] = cardButton(tx("disk.choose"), m_page);
-        m_choose[p]->setAccessibleName(tx("disk.choose") + QStringLiteral(" ") + tx(p == Library::Service ? "disk.service" : "disk.models"));
+        m_choose[p]->setAccessibleName(tx("disk.choose") + QStringLiteral(" ") + tx(placeName(p)));
         connect(m_choose[p], &QAbstractButton::clicked, this, [this, p] { m_lib.choose(p); });
+        m_page->pin(m_choose[p]);
+        if (p == Library::All) continue;
+        m_back[p] = new Button(Button::Tool, {}, QStringLiteral("undo"), m_page);
+        m_back[p]->setMaximumSize(28, 28);
+        m_back[p]->setFill(QColor(0x3d, 0x3d, 0x3d));
+        m_back[p]->setAccessibleName(tx("disk.back") + QStringLiteral(": ") + tx(placeName(p)));
+        connect(m_back[p], &QAbstractButton::clicked, this, [this, p] { m_lib.unite(p); });
+        m_page->pin(m_back[p]);
     }
     QStringList l;
     for (const int n : kLimits) l << tx("size.gb").arg(n);
@@ -152,7 +161,7 @@ DiskPage::DiskPage(Library &library, QWidget *parent) : ScrollPage(parent), m_li
     connect(m_fonts, &QAbstractButton::clicked, this, [this] { m_lib.askFonts(); });
     connect(m_everything, &QAbstractButton::clicked, this, [this] { m_lib.askEverything(); });
     m_page->setFooter({m_all}, {m_fonts, m_everything});
-    for (QWidget *w : std::initializer_list<QWidget *>{m_choose[0], m_choose[1], m_limit, m_own}) m_page->pin(w);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_limit, m_own}) m_page->pin(w);
     connect(&library, &Library::changed, this, [this] { refresh(); });
     refresh();
     library.refresh();
@@ -162,15 +171,21 @@ void DiskPage::refresh() {
     const bool busy = m_lib.locked();
     m_clear.clear();
     CardPage::Card folders{tx("disk.folders"), {}, {}}, used{};
-    for (const Library::Place p : {Library::Service, Library::Models}) {
+    for (const Library::Place p : {Library::All, Library::Service, Library::Models}) {
         CardPage::Row r;
-        r.text = tx(p == Library::Service ? "disk.service" : "disk.models");
-        const QString f = m_lib.folder(p);
-        r.sub = f.isEmpty() ? QStringLiteral("…") : QDir::toNativeSeparators(f);
+        r.text = tx(placeName(p));
+        r.sub = p == Library::All || m_lib.apart(p) ? QDir::toNativeSeparators(m_lib.folder(p)) : tx("disk.together");
         r.error = m_lib.problem(p);
         if (p == Library::Models && m_lib.gone() && r.error.isEmpty()) r.error = tx("place.gone");
         r.right = {m_choose[p]};
         wait(m_choose[p], busy);
+        if (p == Library::All) { if (!m_lib.moveAll) m_choose[p]->setEnabled(false); }
+        else {
+            m_back[p]->setVisible(m_lib.apart(p));
+            wait(m_back[p], busy);
+            if (!busy) m_back[p]->setToolTip(tx("disk.back"));
+            if (m_lib.apart(p)) r.right.prepend(m_back[p]);
+        }
         folders.rows << r;
     }
     CardPage::Row limit;

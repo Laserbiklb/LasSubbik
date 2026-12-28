@@ -32,7 +32,7 @@ public:
     struct Item { State state = State::Unknown; quint64 have = 0, real = 0; };
     // Что начать, когда скачается: само или кнопкой в плашке
     struct Wanted { QString button; std::function<void()> run; std::function<void()> refused{}; QString without{}, brief{}; };      // refused — скачивать не стали; without — вместо «Отмена», brief — пояснение, пока качается
-    enum Place { Service, Models };
+    enum Place { Service, Models, All };      // All — «Данные» целиком: настройки, журнал и всё, что не отдельно
     static constexpr int kLimit = 50, kLimitMin = 5;
 
     Library(QWidget *window, Settings &settings, Tasks &tasks, const QString &data, std::vector<ModelInfo> models = modelCatalogue());
@@ -59,6 +59,11 @@ public:
     bool locked() const { return m_recovering || m_tasks.busy(); }  // «Дождитесь конца задачи»
     bool moving() const { return m_moving; }
     void choose(Place p);
+    bool apart(Place p) const;                // лежит отдельно от «Данных»
+    void unite(Place p);                      // вернуть к остальным
+    void settle();                            // один раз после обновления до 2.0.3: модели и кэш — в «Данные»
+    core::fs::path tempFolder() const;
+    std::function<void(const core::fs::path &to)> moveAll;    // перенести «Данные» с перезапуском; пусто — нельзя
     QString problem(Place p) const { return m_problem[p]; }  // причина под строкой
     int limitGb() const;
     void setLimitGb(int gb);
@@ -94,7 +99,10 @@ private:
     struct Outcome { core::FetchResult r; int model = -1; bool begun = false; core::Error disk = core::Error::None; };
     void ask(const QString &title, const QString &text, const QList<Question::Answer> &a);
     void downloaded(const QList<int> &which, const Outcome &o, const QString &note, const Wanted &w, const std::function<bool()> &same, qint64 ms);
-    void startMove(const core::fs::path &to);
+    void startMove(const core::fs::path &to, std::uint64_t reserve = 0);
+    void put(Place p, const core::fs::path &own);
+    void chooseAll(const core::fs::path &chosen);
+    core::fs::path usual(Place p) const;      // место внутри «Данных»
     void setFolder(Place p, const core::fs::path &f);
     bool commitFolder(const core::fs::path &to, std::stop_token stop);
     void after(std::function<void()> work, std::function<void()> done = {});
@@ -111,7 +119,7 @@ private:
     std::vector<core::CacheItem> m_projects;
     QStringList m_fonts;
     QHash<QString, quint64> m_fontSize;
-    QString m_problem[2];
+    QString m_problem[3];
     bool m_counted = false, m_gone = false, m_recovering = false, m_moving = false, m_again = false, m_counting = false;
     QPointer<Question> m_question;
     QPointer<class DownloadAsk> m_ask;

@@ -36,6 +36,7 @@ public:
     DiskPage(Library &library, QWidget *parent);
     void refresh();
     Button *chooseButton(Library::Place p) const { return m_choose[p]; }
+    Button *backButton(Library::Place p) const { return m_back[p]; }
     ComboBox *limitBox() const { return m_limit; }
     NumberField *limitField() const { return m_own; }
     QList<Button *> clearButtons() const { return m_clear; }
@@ -45,7 +46,7 @@ public:
 
 private:
     Library &m_lib;
-    Button *m_choose[2];
+    Button *m_choose[3], *m_back[2];          // m_back — вернуть к остальным файлам
     ComboBox *m_limit;
     NumberField *m_own;
     QList<Button *> m_clear;

@@ -5,12 +5,21 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QThread>
+#include <windows.h>
+
+// Запускающий файл уже перевёз всё на место; пока программа открыта, оно не меняется
+const core::Home &programHome() {
+    static const core::Home h = [] {
+        wchar_t b[32768];
+        GetModuleFileNameW(nullptr, b, DWORD(std::size(b)));
+        return core::findHome(core::homeWays(b, LAS_WIDE(LAS_ID), LAS_WIDE(LAS_NAME)));
+    }();
+    return h;
+}
 
 QString Settings::defaultFolder() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation).isEmpty()
-        ? QDir::homePath() : qEnvironmentVariable("APPDATA") + QStringLiteral("/" LAS_NAME);
+    return QDir::fromNativeSeparators(QString::fromStdWString(programHome().settings.wstring()));
 }
 
 QString Settings::path() const { return m_folder + QStringLiteral("/settings.json"); }

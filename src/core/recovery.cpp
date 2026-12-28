@@ -332,6 +332,24 @@ bool look(const fs::path &journal, Pending &p) {
 }
 }  // namespace
 
+// Папку данных перенесли: журналы лежат в ней же, а записи о них помнят прежний путь
+void healPending(const fs::path &data) {
+    std::error_code ec;
+    std::vector<fs::path> all;
+    for (fs::directory_iterator it(stubFolder(data), ec), end; !ec && it != end; it.increment(ec)) if (it->path().extension() == ".json") all.push_back(it->path());
+    for (const fs::path &stub : all) {
+        std::string text;
+        Json j;
+        if (readFile(stub, text) != Error::None || !Json::parse(text, j)) continue;
+        const fs::path journal = fromUtf8(j["journal"].toString()), now = data / journal.parent_path().filename() / journal.filename();
+        if (journal.filename() != "project.lsub-recovery" || journal == now || !fs::exists(now, ec)) continue;
+        Json s{Json::Object()};
+        s.set("journal", toUtf8(now));
+        const fs::path fresh = stubPath(data, now);
+        if (writeFile(fresh, s.dump()) == Error::None && fresh != stub) fs::remove(stub, ec);
+    }
+}
+
 std::vector<Pending> findPending(const fs::path &data) {
     std::vector<Pending> r;
     std::vector<fs::path> old;

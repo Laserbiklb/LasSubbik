@@ -8,6 +8,7 @@
 #include "scenefind.h"
 #include "separate.h"
 #include <QFileInfo>
+#include <QDir>
 #include <QTemporaryDir>
 #include <mutex>
 
@@ -406,7 +407,11 @@ void MainWindow::tryClean() {
 void MainWindow::cleanPiece(std::size_t i, core::Span at) {
     const auto b = m_bettering;
     const Bettering::One &o = b->all[i];
-    if (!b->temp) b->temp = std::make_unique<QTemporaryDir>();
+    if (!b->temp) {
+        const QString in = QString::fromStdWString(m_library->tempFolder().wstring());
+        QDir().mkpath(in);
+        b->temp = std::make_unique<QTemporaryDir>(in + QStringLiteral("/XXXXXX"));
+    }
     const core::fs::path folder(b->temp->path().toStdWString());
     b->trying = true;
     const core::SplitJob job = cleanJob(o.bare, o.media, at);
