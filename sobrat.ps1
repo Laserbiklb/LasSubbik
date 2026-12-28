@@ -22,7 +22,7 @@ $own = @(); $targets = @()
 if ($Proba) {
     $build = "$PSScriptRoot\build-proba"
     $own = '-DLAS_ID=LasSubbik2Proba', '-DLAS_NAME=LasSubbik 2 Proba', "-DLAS_VERSION=$Proba", '-DLAS_UPDATE_BASE=http://127.0.0.1:8791/'
-    $targets = '--target', 'LasSubbik2', 'LasSubbik2Start', 'LasSubbik2Guard', 'LasSubbik2Sign'
+    $targets = '--target', 'LasSubbik2', 'LasSubbik2Start', 'LasSubbik2Guard', 'LasSubbik2Setup', 'LasSubbik2Sign'
 }
 if ($Proba -or -not (Test-Path "$build\build.ninja")) {
     & "$cm\CMake\bin\cmake.exe" -S $PSScriptRoot -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$cm\Ninja\ninja.exe" `

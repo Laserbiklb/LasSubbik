@@ -106,13 +106,13 @@ d.line((cx * S, (cy - 24) * S, cx * S, (cy + 12) * S), fill=WHITE, width=6 * S)
 d.line([((cx - 15) * S, (cy - 2) * S), (cx * S, (cy + 13) * S), ((cx + 15) * S, (cy - 2) * S)], fill=WHITE, width=6 * S, joint='curve')
 d.line([((cx - 25) * S, (cy + 14) * S), ((cx - 25) * S, (cy + 26) * S), ((cx + 25) * S, (cy + 26) * S), ((cx + 25) * S, (cy + 14) * S)], fill=WHITE, width=6 * S, joint='curve')
 text(im, 138, 44, 'Скачать LasSubbik 2', font(34, 600), WHITE, 'lm')
-text(im, 139, 82, 'Windows 10 и 11 · 124 МБ', font(20, 400), (214, 226, 252), 'lm')
+text(im, 139, 82, 'Windows 10 и 11 · 127 МБ', font(20, 400), (214, 226, 252), 'lm')
 save(im, 'skachat.png', 26)
 
 # Как установить: три шага. Окна Windows нарисованы схемой, а не сняты
 im = canvas(1600, 560)
 glow(im, 800, 0, 600, (30, 52, 104), 150)
-steps = [('Скачайте и откройте', 'LasSubbik2-Setup.exe'), ('Windows спросит', '«Подробнее» → «Выполнить в любом случае»'), ('Готово', 'Ярлык — на рабочем столе')]
+steps = [('Скачайте и откройте', 'LasSubbik2-Setup.exe'), ('Windows спросит', '«Подробнее» → «Выполнить в любом случае»'), ('Нажмите «Установить»', 'Диск и папку можно выбрать')]
 for i, (a, b) in enumerate(steps):
     x, w = 50 + i * 510, 480
     d = ImageDraw.Draw(im)
@@ -126,7 +126,7 @@ for i, (a, b) in enumerate(steps):
         t = icon.resize((52 * S, 52 * S), Image.LANCZOS)
         im.paste(t, ((x + 88) * S, 179 * S), t)
         text(im, x + 156, 193, 'LasSubbik2-Setup.exe', font(18, 600), WHITE, 'lm')
-        text(im, x + 156, 221, '124 МБ', font(16), GREY, 'lm')
+        text(im, x + 156, 221, '127 МБ', font(16), GREY, 'lm')
     if i == 1:
         d.rectangle(((x + 40) * S, 84 * S, (x + w - 40) * S, 340 * S), fill=(0, 90, 158))
         text(im, x + 64, 122, 'Windows защитила', font(23), WHITE, 'lm')
@@ -138,9 +138,18 @@ for i, (a, b) in enumerate(steps):
         text(im, x + 150 + (w - 214) / 2, 294, 'Выполнить в любом случае', font(17, 500), WHITE, 'mm')
         d.rounded_rectangle(((x + 140) * S, 264 * S, (x + w - 54) * S, 324 * S), 10 * S, outline=(255, 205, 80), width=3 * S)
     if i == 2:
-        t = icon.resize((120 * S, 120 * S), Image.LANCZOS)
-        im.paste(t, ((x + w // 2 - 60) * S, 120 * S), t)
-        text(im, x + w / 2, 272, 'LasSubbik 2', font(22, 500), WHITE, 'mm')
+        d.rounded_rectangle(((x + 40) * S, 84 * S, (x + w - 40) * S, 340 * S), 10 * S, fill=(35, 35, 35), outline=(82, 86, 96), width=S)
+        t = icon.resize((44 * S, 44 * S), Image.LANCZOS)
+        im.paste(t, ((x + 62) * S, 106 * S), t)
+        text(im, x + 120, 128, 'LasSubbik 2', font(21, 700), WHITE, 'lm')
+        text(im, x + 62, 178, 'Куда поставить', font(14, 600), WHITE, 'lm')
+        d.rounded_rectangle(((x + 62) * S, 194 * S, (x + 292) * S, 230 * S), 7 * S, fill=(21, 21, 21))
+        text(im, x + 76, 212, 'D:\\LasSubbik 2', font(14), WHITE, 'lm')
+        d.rounded_rectangle(((x + 302) * S, 194 * S, (x + w - 62) * S, 230 * S), 7 * S, fill=(56, 56, 56))
+        text(im, x + 302 + (w - 364) / 2, 212, 'Изменить…', font(14, 500), WHITE, 'mm')
+        d.rounded_rectangle(((x + 268) * S, 278 * S, (x + w - 62) * S, 316 * S), 7 * S, fill=BLUE)
+        text(im, x + 268 + (w - 330) / 2, 297, 'Установить', font(15, 600), WHITE, 'mm')
+        d.rounded_rectangle(((x + 258) * S, 268 * S, (x + w - 52) * S, 326 * S), 10 * S, outline=(255, 205, 80), width=3 * S)
 save(im, 'ustanovka.png')
 for f in sorted(os.listdir(out)):
     if f.endswith('.png'):

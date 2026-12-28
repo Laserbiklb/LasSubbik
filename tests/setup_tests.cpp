@@ -1,0 +1,65 @@
+// Установка: куда можно, куда нельзя, что внутри установщика.
+#include "setup.h"
+#include <cstdio>
+#include <fstream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+using namespace core;
+static int total = 0, failed = 0;
+#define CHECK(...) do { ++total; if (!(__VA_ARGS__)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
+static void put(const fs::path &p, const std::string &s) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << s; }
+
+int main() {
+    const fs::path root = fs::temp_directory_path() / fromUtf8("lassubbik-установка");
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const auto much = [](const fs::path &) { return std::uint64_t(1) << 40; };
+    const auto bad = [&](const fs::path &p, std::uint64_t need = 100) { return checkSetup(p, need, much).bad; };
+
+    // Папки ещё нет, пустая, своя — можно; с чужими файлами — нет: удаление программы стёрло бы и их
+    CHECK(bad(root / "LasSubbik 2") == SetupBad::None && bad(root / "a" / "b" / "LasSubbik 2") == SetupBad::None && !fs::exists(root / "a"));
+    fs::create_directories(root / fromUtf8("пустая"));
+    CHECK(bad(root / fromUtf8("пустая")) == SetupBad::None && fs::is_empty(root / fromUtf8("пустая")));
+    put(root / fromUtf8("чужая") / "foto.jpg", "x");
+    CHECK(bad(root / fromUtf8("чужая")) == SetupBad::Foreign);
+    put(root / fromUtf8("файл"), "x");
+    CHECK(bad(root / fromUtf8("файл")) == SetupBad::Foreign);
+    put(root / "own" / "Update.exe", "x");
+    CHECK(!isProgram(root / "own") && bad(root / "own") == SetupBad::Foreign);
+    put(root / "own" / "current" / "LasSubbik2Start.exe", "x");
+    CHECK(isProgram(root / "own") && bad(root / "own") == SetupBad::None);
+    CHECK(bad(root.root_path()) == SetupBad::NoWrite);     // сам диск — не папка программы
+    // Место
+    const SetupPlace little = checkSetup(root / "LasSubbik 2", 300, [](const fs::path &) { return std::uint64_t(299); });
+    CHECK(little.bad == SetupBad::NoSpace && little.free == 299 && checkSetup(root / "x", 1).bad == SetupBad::None && checkSetup(root / "x", 1).free > 1000);
+#ifdef _WIN32
+    CHECK(bad(L"\\\\server\\share\\LasSubbik 2") == SetupBad::Network);
+    // Предложение: диск, где больше места; диск Windows — личная папка
+    const fs::path mine = L"C:\\Users\\a\\AppData\\Local\\LasSubbik2";
+    CHECK(setupPlace(L"C:\\Windows", mine, L"D:\\", "LasSubbik 2") == fs::path(L"D:\\LasSubbik 2"));
+    CHECK(setupPlace(L"C:\\Windows", mine, L"C:\\", "LasSubbik 2") == mine && setupPlace(L"C:\\Windows", mine, {}, "LasSubbik 2") == mine);
+#endif
+
+    // Груз: сколько положили, столько и вынули; обрезанный файл узнаётся
+    std::string cargo(3'000'001, '\0');
+    for (std::size_t i = 0; i < cargo.size(); ++i) cargo[i] = char(i * 31 >> 3);
+    const std::string head(1234, 'h');
+    const SetupCargo c{head.size(), cargo.size(), 777};
+    put(root / "s.exe", head + cargo + cargoTail(c));
+    const auto got = findCargo(root / "s.exe");
+    CHECK(got && got->at == c.at && got->size == c.size && got->need == 777);
+    double last = 0;
+    CHECK(got && takeCargo(root / "s.exe", *got, root / "out.exe", [&](double k) { const bool up = k > last; last = k; return up; }) && last == 1);
+    std::string back;
+    CHECK(readFile(root / "out.exe", back) == Error::None && back == cargo);
+    CHECK(got && !takeCargo(root / "s.exe", *got, root / "out.exe", [](double) { return false; }));
+    put(root / "cut.exe", (head + cargo + cargoTail(c)).substr(0, 2'000'000));
+    put(root / "tail.exe", head + cargo.substr(5) + cargoTail(c));
+    put(root / "none.exe", "x");
+    CHECK(!findCargo(root / "cut.exe") && !findCargo(root / "tail.exe") && !findCargo(root / "none.exe") && !findCargo(root / fromUtf8("нет.exe")));
+    fs::remove_all(root);
+    std::printf("Установка: проверок %d, не прошло %d\n", total, failed);
+    return failed ? 1 : 0;
+}

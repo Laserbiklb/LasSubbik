@@ -34,7 +34,17 @@ $env:DOTNET_ROLL_FORWARD = 'Major'
 & dotnet $vpk.FullName pack --packId $id --packVersion $version --packDir $stage --packTitle $title --packAuthors Laserbik --mainExe LasSubbik2Start.exe `
     --icon "$PSScriptRoot\res\lassubbik.ico" --aumid "Laserbik.$id" --shortcuts 'Desktop,StartMenuRoot' --skipVeloAppCheck --delta BestSize --outputDir $Out
 if ($LASTEXITCODE) { throw 'Velopack не собрал пакет' }
-Move-Item -Force "$Out\$id-win-Setup.exe" "$Out\$id-Setup.exe"
+# Наше окно установки, за ним установщик Velopack и запись о нём (src/core/setup.h): место, размер, сколько займёт программа
+$inner = Get-Item "$Out\$id-win-Setup.exe"
+$head = Get-Item "$Build\LasSubbik2Setup.exe"
+$need = (Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum + (Get-Item "$Out\$id-$version-full.nupkg").Length + 8MB
+$to = [IO.File]::Create("$Out\$id-Setup.exe")
+try {
+    foreach ($f in $head, $inner) { $from = [IO.File]::OpenRead($f.FullName); try { $from.CopyTo($to) } finally { $from.Close() } }
+    $tail = [Text.Encoding]::ASCII.GetBytes('LasSubbik-setup1') + [BitConverter]::GetBytes([uint64]$head.Length) + [BitConverter]::GetBytes([uint64]$inner.Length) + [BitConverter]::GetBytes([uint64]$need)
+    $to.Write($tail, 0, $tail.Length)
+} finally { $to.Close() }
+Remove-Item $inner
 foreach ($n in "$id-win-Portable.zip", 'RELEASES', 'assets.win.json') { if (Test-Path "$Out\$n") { Remove-Item "$Out\$n" } }
 
 # Список обновления: новая версия целиком и отличия всех прошлых, если они известны

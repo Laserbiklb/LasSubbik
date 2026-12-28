@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 set(LAS_VERSION 2.0.0 CACHE STRING "Версия; пробные сборки задают свою")
 project(LasSubbik2 VERSION ${LAS_VERSION} LANGUAGES C CXX)
-set_source_files_properties(src/app/app.rc src/start/start.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+set_source_files_properties(src/app/app.rc src/start/start.rc src/setup/setup.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,7 @@ find_package(Threads REQUIRED)
 add_library(las_core STATIC src/core/timecode.cpp src/core/layout.cpp src/core/messages.cpp src/core/keys.cpp src/core/hotkeys.cpp src/core/secret.cpp
     src/core/json.cpp src/core/anim.cpp src/core/project.cpp src/core/history.cpp src/core/files.cpp src/core/lsub.cpp
     src/core/recovery.cpp src/core/session.cpp src/core/log.cpp src/core/crash.cpp
-    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp
+    src/core/tasklist.cpp src/core/sha256.cpp src/core/download.cpp src/core/storage.cpp src/core/setup.cpp
     src/core/sign.cpp src/core/update.cpp src/core/frameindex.cpp src/core/sequence.cpp src/core/speed.cpp src/core/effect.cpp src/core/join.cpp src/core/level.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/better.cpp src/core/plugins.cpp src/core/edits.cpp src/core/duck.cpp src/core/recordplace.cpp src/core/tracks.cpp src/core/arrange.cpp src/core/montage.cpp src/core/tracktools.cpp src/core/filetools.cpp src/core/frames.cpp src/core/levelgrip.cpp src/core/fitmark.cpp src/core/soundpick.cpp src/core/scenefind.cpp src/core/richtext.cpp src/core/cuefile.cpp src/core/cueplace.cpp src/core/autosubs.cpp src/core/voices.cpp src/core/translate.cpp src/core/person.cpp src/core/cuestyle.cpp src/core/cueanim.cpp src/core/cuekeys.cpp src/core/sheet.cpp src/core/drawing.cpp src/core/mask.cpp src/core/formline.cpp src/core/follow.cpp src/core/surface.cpp src/core/settle.cpp src/core/lead.cpp src/core/decor.cpp src/core/cutout.cpp src/core/trace.cpp src/core/picturelook.cpp src/core/reframe.cpp src/core/render.cpp src/core/beforerender.cpp src/core/untouched.cpp src/core/spell.cpp src/core/placing.cpp src/core/keyrules.cpp src/core/fontshelf.cpp src/core/fontlater.cpp src/core/oldsettings.cpp src/core/compound.cpp src/core/inflate.cpp src/core/psd.cpp src/core/wave.cpp
     src/core/picturecode.cpp src/core/framepack.cpp src/core/bank.cpp src/core/reading.cpp src/core/frametext.cpp src/core/burned.cpp src/core/erasing.cpp src/core/painting.cpp src/core/refining.cpp src/core/splitting.cpp src/core/paintgroups.cpp src/core/paintshelf.cpp)
 target_include_directories(las_core PUBLIC src/core)
@@ -358,21 +358,40 @@ add_executable(update_tests tests/update_tests.cpp)
 target_link_libraries(update_tests PRIVATE las_core)
 las_options(update_tests)
 add_test(NAME update COMMAND update_tests)
+# Установка: куда можно ставить и что внутри установщика
+add_executable(setup_tests tests/setup_tests.cpp)
+target_link_libraries(setup_tests PRIVATE las_core)
+las_options(setup_tests)
+add_test(NAME setup COMMAND setup_tests)
 
 if(NOT WIN32)
     return()
 endif()
 
-# Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
-add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
+# То немногое из общей части, что нужно маленьким программам без Qt
+set(LAS_SMALL_CORE
     src/core/files.cpp src/core/json.cpp src/core/sha256.cpp src/core/download.cpp src/core/sign.cpp src/core/update.cpp src/core/log.cpp src/core/crash.cpp
     src/core/anim.cpp src/core/effect.cpp src/core/soundfx.cpp src/core/soundplace.cpp src/core/better.cpp src/core/edits.cpp src/core/sequence.cpp src/core/join.cpp src/core/frameindex.cpp src/core/level.cpp src/core/project.cpp src/core/history.cpp src/core/lsub.cpp src/core/recovery.cpp src/core/timecode.cpp third_party/sqlite/sqlite3.c)
+
+# Запускающий файл: библиотеки Visual C++ внутри, чтобы запуститься где угодно и сказать, чего не хватает
+add_executable(LasSubbik2Start WIN32 src/start/main.cpp src/start/handoff.cpp src/start/start.rc src/app/app.manifest
+    ${LAS_SMALL_CORE})
 set_target_properties(LasSubbik2Start PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_include_directories(LasSubbik2Start PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
 target_compile_definitions(LasSubbik2Start PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
 target_compile_options(LasSubbik2Start PRIVATE /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/W4 /WX /permissive->)
 target_link_libraries(LasSubbik2Start PRIVATE bcrypt shell32 advapi32 user32)
 target_link_options(LasSubbik2Start PRIVATE /INCREMENTAL:NO /OPT:REF /OPT:ICF)
+
+# Окно установки: установщик Velopack дописывает к нему upakovat.ps1
+add_executable(LasSubbik2Setup WIN32 src/setup/main.cpp src/setup/setup.rc src/app/app.manifest
+    src/core/setup.cpp src/core/storage.cpp ${LAS_SMALL_CORE})
+set_target_properties(LasSubbik2Setup PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_include_directories(LasSubbik2Setup PRIVATE src/core src/start ${CMAKE_BINARY_DIR}/gen third_party/sqlite)
+target_compile_definitions(LasSubbik2Setup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+target_compile_options(LasSubbik2Setup PRIVATE /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/W4 /WX /permissive->)
+target_link_libraries(LasSubbik2Setup PRIVATE bcrypt shell32 advapi32 user32 ole32 d2d1 dwrite dwmapi windowscodecs)
+target_link_options(LasSubbik2Setup PRIVATE /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 
 # Подпись выпусков; в программу не входит
 add_executable(LasSubbik2Sign tools/vypusk/podpis.cpp)
