@@ -288,14 +288,14 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
         QTest::keyClick(w.licensesWindow(), Qt::Key_Return);
         CHECK(until([&] { return !w.licensesWindow(); }));
     }
-    // Библиотеки внутри FFmpeg: у каждой из перечня — полный текст и автор
-    {
-        QFile f(QStringLiteral(LAS_SOURCE "/res/licenses/FFmpeg-parts.txt"));
+    // Библиотеки внутри FFmpeg и то, что вошло вместе с ними: у каждой из перечня — полный текст и автор
+    for (const auto &[file, count] : {std::pair{"FFmpeg-parts.txt", 36}, {"FFmpeg-inner.txt", 37}}) {
+        QFile f(QStringLiteral(LAS_SOURCE "/res/licenses/") + file);
         CHECK(f.open(QIODevice::ReadOnly));
-        const QStringList parts = QString::fromUtf8(f.readAll()).remove(u'\r').split(QString(72, u'=') + u'\n');
+        const QStringList parts = QString::fromUtf8(f.readAll()).remove(u'\r').split(u'\n' + QString(72, u'=') + u'\n');
         QStringList listed;
         for (const QString &line : parts[0].split(u'\n')) if (line.contains(" — https://")) listed << line.section(" — https://", 0, 0);
-        CHECK(listed.size() == 36 && parts.size() == listed.size() + 1);
+        CHECK(listed.size() == count && parts.size() == listed.size() + 1);
         for (qsizetype i = 0; i < listed.size() && i + 1 < parts.size(); ++i) {
             const QString &p = parts[i + 1];
             const bool whole = p.startsWith(listed[i] + u'\n') && p.contains("Copyright", Qt::CaseInsensitive) && (p.size() > 900 || p.contains("Текст тот же"));
@@ -303,8 +303,25 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
             CHECK(whole);
         }
         bool counted = false;
-        for (const LicenseEntry &e : licenses()) counted = counted || (e.file == "FFmpeg-parts.txt" && e.name.endsWith(QStringLiteral(" и ещё %1").arg(listed.size() - 3)));
+        for (const LicenseEntry &e : licenses()) counted = counted || (e.file == QLatin1String(file) && e.name.endsWith(QStringLiteral(" и ещё %1").arg(count - 3)));
         CHECK(counted);
+    }
+    // Части на Rust: каждая из перечня названа ещё раз — у своего текста или среди тех, у кого он общий
+    {
+        QFile f(QStringLiteral(LAS_SOURCE "/res/licenses/FFmpeg-rust.txt"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QString all = QString::fromUtf8(f.readAll()).remove(u'\r');
+        const qsizetype end = all.indexOf(QString(72, u'='));
+        const QString texts = all.mid(end);
+        int listed = 0;
+        for (const QString &line : all.left(end).section(QStringLiteral("\n\n"), 1).split(u'\n')) {
+            if (!line.contains(" — ")) continue;
+            ++listed;
+            const QString who = line.section(" — ", 0, 0);
+            if (!texts.contains(who)) std::printf("    нет текста: %s\n", qPrintable(who));
+            CHECK(texts.contains(who));
+        }
+        CHECK(listed == 335);
     }
     // Ничего не забыто: у каждой нейросети и каждого дополнения, что программа скачивает, есть своя строка
     for (const ModelInfo &m : modelCatalogue()) {
