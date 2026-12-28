@@ -18,12 +18,7 @@ QColor colorOf(const std::string &s) {                         // «#rrggbb» и
 }  // namespace
 
 PenBar::PenBar(Settings &settings, QWidget *parent) : QWidget(parent), m_settings(settings) {
-    const QJsonObject o = settings.value(QStringLiteral("pen")).toObject();
-    for (int i = 0; i < 5; ++i) if (o[QStringLiteral("shape")].toString() == QLatin1String(kNames[i])) m_pen = core::Pen(i);
-    if (const QString c = o[QStringLiteral("color")].toString(); (c.size() == 7 || c.size() == 9) && QColor(c.left(7)).isValid()) m_style.color = c.toStdString();
-    m_style.width = qBound(1., o[QStringLiteral("width")].toDouble(10), 200.);
-    m_style.fill = o[QStringLiteral("fill")].toBool();
-
+    load();
     static constexpr const char *icons[] = {"free", "frect", "foval", "line", "arrow"}, *tips[] = {"pen.free", "pen.rect", "pen.oval", "pen.line", "pen.arrow"};
     for (int i = 0; i < 5; ++i) {
         auto *b = new Button(Button::Tool, {}, QString::fromLatin1(icons[i]), this);
@@ -63,6 +58,16 @@ PenBar::PenBar(Settings &settings, QWidget *parent) : QWidget(parent), m_setting
     m_bin = tool("bin", "pen.bin", "pen.bin", 431);
     connect(m_bin, &QAbstractButton::clicked, this, [this] { if (onBin) onBin(); });
     refresh();
+}
+
+// Перо из настроек: при запуске и после переноса
+void PenBar::load() {
+    const QJsonObject o = m_settings.value(QStringLiteral("pen")).toObject();
+    for (int i = 0; i < 5; ++i) if (o[QStringLiteral("shape")].toString() == QLatin1String(kNames[i])) m_pen = core::Pen(i);
+    if (const QString c = o[QStringLiteral("color")].toString(); (c.size() == 7 || c.size() == 9) && QColor(c.left(7)).isValid()) m_style.color = c.toStdString();
+    m_style.width = qBound(1., o[QStringLiteral("width")].toDouble(10), 200.);
+    m_style.fill = o[QStringLiteral("fill")].toBool();
+    if (m_fill) refresh();
 }
 
 void PenBar::setPen(core::Pen p) {

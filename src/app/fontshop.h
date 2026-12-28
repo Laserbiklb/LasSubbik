@@ -43,6 +43,8 @@ public:
 
     void setFolder(const QString &models);                     // папка моделей: шрифты LasSubbik 2 — в ней, в «Fonts»
     QString folder() const { return m_folder; }
+    // Файлы из старой программы: новыми не считаются, имеющиеся пропускаются, занятое имя получает « (2)»
+    void takeQuiet(const QStringList &files, std::function<void(int taken, const QStringList &failed)> done);
     void look(bool always = false);                            // проверить папки; переменилось — прочитать заново
     // Каталог бесплатных шрифтов
     struct Net {

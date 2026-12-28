@@ -1458,6 +1458,7 @@ void MainWindow::openSettings(int section) {
     m_settingsWindow->onGeneral = [this](GeneralPage *g) {
         g->onSave = [this] { saveSettingsFile(); };
         g->onLoad = [this] { loadSettingsFile(); };
+        g->onOld = [this] { takeOldAsked(); };
     };
     m_settingsWindow->show(SettingsWindow::Section(known ? section : kFirst));
     // Помнит, куда его отодвинули; за край экрана не прячется

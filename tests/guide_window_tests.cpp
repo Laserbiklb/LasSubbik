@@ -201,6 +201,59 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         w.screens = nullptr;
     }
 
+    // Перенос из старого LasSubbik: придуманная старая программа, плашка, галочки, итог
+    {
+        const QString old = dir + "/старая";
+        QDir().mkpath(old + "/fonts");
+        QFile::copy(qEnvironmentVariable("WINDIR") + "/Fonts/arial.ttf", old + "/fonts/arial.ttf");       // такой уже есть: пропустится
+        { QFile f(old + "/fonts/битый.ttf"); CHECK(f.open(QIODevice::WriteOnly)); f.write("не шрифт"); }
+        const auto put = [&](const char *text) { QFile f(old + "/settings.json"); CHECK(f.open(QIODevice::WriteOnly)); f.write(text); };
+        put(R"({"presets":{"Жёлтый":{"color":"#ffd400","size":70},"Мой":{"size":40}},"default_preset":"Жёлтый","volume":55,"colors":["#112233"],"hotkeys":{"razor":["K"],"marker":["C"]},"spell_ignore":["Лазербик"],
+               "font_favorites":["Impact"],"prompt_translate":"Весело","deepl_key":"придуманный-ключ","snap":false,"pen_color":"#00ff00","pen_size":33})");
+        w.findOld = [] { return std::filesystem::path(); };
+        s.remove("oldAsked");
+        w.offerOld();
+        CHECK(until([&] { return s.value("oldAsked").toBool(); }) && !w.transferWindow());
+        s.remove("oldAsked");
+        w.findOld = [old] { return std::filesystem::path(old.toStdWString()); };
+        w.offerOld();
+        const auto toast = [&] { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title) == "Нашёл старый LasSubbik") return true; return false; };
+        CHECK(until(toast) && !s.value("oldAsked").toBool());
+        w.takeOldAsked();
+        CHECK(until([&] { return bool(w.transferWindow()); }));
+        if (TransferWindow *t = w.transferWindow()) {
+            QStringList names;
+            for (CheckBox *c : t->checks()) names << c->text();
+            CHECK(names == QStringList({"Стили субтитров, 2", "Горячие клавиши", "Словарь проверки, слов: 1", "Шрифты, 2", "Избранные шрифты и категории", "Мои цвета", "Промты для чатов", "Ключи Groq, AssemblyAI и DeepL", "Остальные настройки"}));
+            CHECK(!t->checks().last()->isChecked() && t->checks().first()->isChecked() && t->no()->text() == "Не нужно");
+            QTest::qWait(40);
+            save(whole(w, {t}), "перенос");
+            t->checks().last()->click();
+            t->yes()->click();
+        }
+        CHECK(until([&] { const auto &h = w.messages().center().history(); for (const auto &m : h) if (QString::fromStdU32String(m.title) == "Перенесено") return QString::fromStdU32String(m.text) == "стилей 2, шрифтов 0, слов 1, клавиш 2."; return false; }));
+        const auto styles = LookTab::own(s);
+        CHECK(styles.size() == 2 && s.value("cueStyleNew").toString() == "Жёлтый" && s.value("myColors").toArray().contains("#112233"));
+        CHECK(w.commands().key("cut.tool") == "K" && w.commands().key("marker") == "C" && WordsPage::words(s).contains("лазербик"));
+        CHECK(s.secret("deepl") == "придуманный-ключ" && s.value("prompts").toObject()["translate"].toString() == "Весело" && !option(s, "magnet").toBool() && w.fonts().shelf().favorite("Impact"));
+        CHECK(w.penBar()->style().color == "#00ff00" && w.penBar()->style().width == 33);
+        { QFile f(s.path()); if (f.open(QIODevice::ReadOnly)) CHECK(!f.readAll().contains("придуманный-ключ")); }        // ключ лежит только зашифрованным
+        // Испорченный файл ничего не меняет
+        put("{\"presets\": [");
+        w.takeOldAsked();
+        CHECK(until([&] { for (const auto &m : w.messages().center().history()) if (QString::fromStdU32String(m.title).startsWith("Не получилось прочитать настройки")) return true; return false; }) && !w.transferWindow() && LookTab::own(s).size() == 2);
+        // Не нашлась — папку показывает человек; отказался — тихо
+        w.findOld = [] { return std::filesystem::path(); };
+        bool asked = false;
+        w.pickOld = [&] { asked = true; return QString(); };
+        w.takeOldAsked();
+        CHECK(until([&] { return asked; }) && !w.transferWindow());
+        s.setSecret("deepl", {});
+        s.remove("shortcuts");
+        w.commands().map().resetAll();
+        w.commands().apply();
+    }
+
     // «Проверить мою видеокарту»: вопрос, ход, итог; отмена; итог — в отчёт
     {
         using namespace render;

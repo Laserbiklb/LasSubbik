@@ -39,6 +39,8 @@ public:
     Segmented *playMode() const { return m_play; }
     Button *saveButton() const { return m_save; }
     Button *loadButton() const { return m_load; }
+    Button *oldButton() const { return m_old; }
+    std::function<void()> onOld;
     Button *resetButton() const { return m_reset; }
     Question *question() const { return m_question; }
     std::function<void()> onSave, onLoad;
@@ -48,7 +50,7 @@ private:
     Switch *m_silent, *m_notify, *m_touchpad, *m_pro, *m_gaps, *m_start, *m_motion;
     ComboBox *m_steps, *m_spot;
     Segmented *m_time, *m_play;
-    Button *m_try, *m_save, *m_load, *m_reset;
+    Button *m_try, *m_save, *m_old, *m_load, *m_reset;
     QPointer<Question> m_question;
 };
 

@@ -35,7 +35,6 @@ CardPage::Row row(const char *text, const char *sub, QList<QWidget *> right) {
 GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(parent), m_l(l) {
     Settings &s = l.settings;
     QWidget *p = m_page;
-    const auto later = [](auto *w) { w->setNotReady(); return w; };
     m_silent = toggle(tx("set.silent"), false, p);
     connect(m_silent, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("saveSilently"), on); });
     const auto flag = [&](Switch *&to, const char *name, const char *key) {
@@ -65,6 +64,8 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     m_load = cardButton(tx("set.file.load"), p);
     connect(m_save, &QAbstractButton::clicked, this, [this] { if (onSave) onSave(); });
     connect(m_load, &QAbstractButton::clicked, this, [this] { if (onLoad) onLoad(); });
+    m_old = cardButton(tx("set.old.take"), p);
+    connect(m_old, &QAbstractButton::clicked, this, [this] { if (onOld) onOld(); });
     m_reset = new Button(Button::Link, tx("set.reset"), {}, p);
     connect(m_reset, &QAbstractButton::clicked, this, [this] {
         if (m_question) return;
@@ -89,7 +90,7 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
                                        row("set.spot", nullptr, {m_spot}),
                                        row("set.notify", "set.notify.text", {m_try, m_notify})}},
                  {tx("set.move"), {}, {row("set.file", "set.file.text", {m_save, m_load}),
-                                       row("set.old", nullptr, {later(cardButton(tx("set.old.take"), p))})}}});
+                                       row("set.old", nullptr, {m_old})}}});
     connect(&s, &Settings::changed, this, [this] { refresh(); });
     refresh();
 }

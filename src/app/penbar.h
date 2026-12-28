@@ -13,6 +13,7 @@ public:
     core::Pen pen() const { return m_pen; }
     const core::PenStyle &style() const { return m_style; }
     bool eraser() const { return m_eraser; }
+    void load();
     void setPen(core::Pen p);                                  // и возвращает перо вместо ластика
     void setEraser(bool on);
     void setBin(bool on) { m_bin->setEnabled(on); }            // есть что стирать на этом кадре
@@ -44,6 +45,6 @@ private:
     ColorButton *m_color;
     Slider *m_slider;
     NumberField *m_number;
-    CheckBox *m_fill;
+    CheckBox *m_fill = nullptr;
     Button *m_rubber, *m_bin;
 };

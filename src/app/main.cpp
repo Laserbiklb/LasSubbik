@@ -86,6 +86,7 @@ int main(int argc, char **argv) {
     else if (!file.isEmpty()) w.openFromOther(file);
     w.text().goOnline(languageTool());
     w.allowGuides();
+    w.offerOld();
     w.updates().begin(optionOn(settings, "updateAuto"));
     const int r = app.exec();
     fine();

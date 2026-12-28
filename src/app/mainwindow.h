@@ -310,6 +310,12 @@ public:
     void openNews();
     void openAbout();
     // Гайд, guidework.cpp
+    // Перенос из старого LasSubbik, oldwork.cpp
+    void offerOld();                                           // программа запущена впервые: старая нашлась — плашка
+    void takeOldAsked();                                       // «Настройки → Из старого LasSubbik»
+    static std::filesystem::path oldProgram();                 // папка старой программы; пусто — не нашлась. Не из потока окна
+    std::function<std::filesystem::path()> findOld;            // автотест подставляет свои
+    std::function<QString()> pickOld;
     // «Просмотр на втором мониторе», secondwork.cpp
     void setSecond(QScreen *to);                               // пусто — убрать
     SecondView *second() const { return m_second; }
@@ -844,6 +850,7 @@ private:
     QPointer<SecondView> m_second;
     QPointer<CardWindow> m_cardWindow;
     void tryCard();
+    void takeOld(const std::filesystem::path &folder, bool first);
     QList<QScreen *> otherScreens() const;
     QPointer<GuideLight> m_light;
     bool m_guides = false;

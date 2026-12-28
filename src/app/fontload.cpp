@@ -290,3 +290,29 @@ void FontShop::addOver() {
     m_ask = q;
     q->ask();
 }
+
+void FontShop::takeQuiet(const QStringList &files, std::function<void(int, const QStringList &)> done) {
+    struct Got { std::vector<std::string> names; int n = 0; QStringList failed; };
+    const auto g = std::make_shared<Got>();
+    report::background(this, [g, files, dir = m_folder] {
+        const auto fonts = letters::systemFonts();
+        std::error_code ec;
+        const fs::path to = fp(dir);
+        fs::create_directories(to, ec);
+        for (const QString &file : files) {
+            const auto faces = fonts ? fonts->faces(QDir::toNativeSeparators(file).toStdString()) : std::vector<letters::FaceName>();
+            if (faces.empty()) { g->failed << QFileInfo(file).fileName(); continue; }
+            // Всё, что внутри, уже есть — ни к чему
+            if (std::all_of(faces.begin(), faces.end(), [&](const auto &f) { return !fonts->twins(f).empty(); })) continue;
+            const fs::path name = fp(QFileInfo(file).fileName()), part = to / fp(QFileInfo(file).fileName() + QStringLiteral(".part"));
+            if (!fs::copy_file(fp(file), part, fs::copy_options::overwrite_existing, ec) || ec || core::replaceFile(part, freeAt(to, name)) != core::Error::None) { fs::remove(part, ec); g->failed << QFileInfo(file).fileName(); continue; }
+            ++g->n;
+            for (const auto &f : faces) g->names.push_back(f.family);
+        }
+        if (g->n) fonts->refresh(QDir::toNativeSeparators(dir).toStdString());
+    }, [this, g, done = std::move(done)] {
+        for (const std::string &n : g->names) m_seen.emplace(n, 0);
+        if (g->n) look(true);
+        if (done) done(g->n, g->failed);
+    });
+}
