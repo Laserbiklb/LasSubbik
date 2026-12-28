@@ -336,7 +336,7 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
 
     // «Что нового» до обновления — из самой программы; Escape закрывает
     w.commands().trigger("news");
-    CHECK(w.newsWindow() && w.newsWindow()->chips() == QStringList("2.0.0 " + tx("news.now")) && w.newsWindow()->lines().size() == 9);
+    CHECK(w.newsWindow() && w.newsWindow()->chips() == QStringList("2.0.0 " + tx("news.now")) && w.newsWindow()->lines().size() == 12);
     if (w.newsWindow()) { QTest::qWait(50); save(*w.newsWindow(), "news-one"); QTest::keyClick(w.newsWindow(), Qt::Key_Escape); }
     CHECK(until([&] { return !w.newsWindow(); }));
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-set(LAS_VERSION 2.0.0 CACHE STRING "Версия; пробные сборки задают свою")
+set(LAS_VERSION 2.0.1 CACHE STRING "Версия; пробные сборки задают свою")
 project(LasSubbik2 VERSION ${LAS_VERSION} LANGUAGES C CXX)
 set_source_files_properties(src/app/app.rc src/start/start.rc src/setup/setup.rc PROPERTIES COMPILE_DEFINITIONS "LAS_VERSION_RC=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
