@@ -7,15 +7,6 @@ namespace core {
 namespace {
 constexpr char kSign[] = "LasSubbik-setup1";                          // 16 знаков
 constexpr std::size_t kTail = 16 + 3 * 8;
-bool canMake(const fs::path &dir) {
-    AppendFile f;
-    const fs::path p = dir / "lassubbik-setup.tmp";
-    if (f.create(p) != Error::None) return false;
-    f.close();
-    std::error_code ec;
-    fs::remove(p, ec);
-    return true;
-}
 }  // namespace
 
 bool isProgram(const fs::path &dir) {
@@ -36,7 +27,7 @@ SetupPlace checkSetup(const fs::path &dir, std::uint64_t need, const std::functi
     if (freeSpace) r.free = freeSpace(up);
     else if (const auto s = fs::space(up, ec); !ec) r.free = s.available;
     if (r.free < need) r.bad = SetupBad::NoSpace;
-    else if (!canMake(up)) r.bad = SetupBad::NoWrite;
+    else if (!canWrite(up)) r.bad = SetupBad::NoWrite;
     return r;
 }
 

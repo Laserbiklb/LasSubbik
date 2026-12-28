@@ -1,5 +1,6 @@
 // Установка: куда можно, куда нельзя, что внутри установщика.
 #include "setup.h"
+#include "storage.h"
 #include <cstdio>
 #include <fstream>
 #ifdef _WIN32
@@ -40,6 +41,23 @@ int main() {
     const fs::path mine = L"C:\\Users\\a\\AppData\\Local\\LasSubbik2";
     CHECK(setupPlace(L"C:\\Windows", mine, L"D:\\", "LasSubbik 2") == fs::path(L"D:\\LasSubbik 2"));
     CHECK(setupPlace(L"C:\\Windows", mine, L"C:\\", "LasSubbik 2") == mine && setupPlace(L"C:\\Windows", mine, {}, "LasSubbik 2") == mine);
+#endif
+
+#ifdef _WIN32
+    // Как в корне диска у обычного человека: файл создать нельзя, папку — можно
+    const fs::path strict = root / "strict", shut = root / "shut";
+    fs::create_directories(strict);
+    fs::create_directories(shut);
+    const auto acl = [](const fs::path &p, const wchar_t *rule) { return _wsystem((L"icacls \"" + p.wstring() + L"\" /inheritance:r " + rule + L" >nul").c_str()) == 0; };
+    CHECK(acl(strict, L"/grant *S-1-5-11:(RX,AD) /grant *S-1-3-0:(OI)(CI)(IO)F") && acl(shut, L"/grant *S-1-5-11:(RX)"));
+    AppendFile no;
+    CHECK(no.create(strict / "x.tmp") != Error::None);
+    CHECK(canWrite(strict) && bad(strict / "LasSubbik 2") == SetupBad::None && fs::is_empty(strict));
+    // Администратору без UAC Windows создаёт папку даже против запрета: тогда и отказывать не в чем
+    std::error_code ec;
+    const bool may = fs::create_directory(shut / "p", ec);
+    CHECK(canWrite(shut) == may && bad(shut / "LasSubbik 2") == (may ? SetupBad::None : SetupBad::NoWrite));
+    _wsystem((L"icacls \"" + root.wstring() + L"\" /reset /T /Q >nul 2>nul").c_str());
 #endif
 
     // Груз: сколько положили, столько и вынули; обрезанный файл узнаётся

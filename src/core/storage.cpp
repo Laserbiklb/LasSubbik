@@ -104,14 +104,24 @@ fs::path ownFolder(const fs::path &chosen, const char *name) {
     return lowered(c.filename()) == lowered(own) ? c : c / own;
 }
 
-static bool canWrite(const fs::path &dir) {
-    AppendFile f;
-    const fs::path p = dir / ("lassubbik-" + std::to_string(nowMs()) + ".tmp");
-    if (f.create(p) != Error::None) return false;
-    f.close();
+bool canWrite(const fs::path &dir) {
+    const std::string name = "lassubbik-" + std::to_string(nowMs());
+    const auto file = [](const fs::path &p) {
+        AppendFile f;
+        if (f.create(p) != Error::None) return false;
+        f.close();
+        std::error_code e;
+        fs::remove(p, e);
+        return true;
+    };
+    if (file(dir / (name + ".tmp"))) return true;
+    // В корне диска Windows часто не даёт без прав администратора создать файл, а папку — даёт. Нам нужна именно папка
     std::error_code ec;
-    fs::remove(p, ec);
-    return true;
+    const fs::path own = dir / name;
+    if (!fs::create_directory(own, ec) || ec) return false;
+    const bool r = file(own / "1.tmp");
+    fs::remove(own, ec);
+    return r;
 }
 
 fs::path defaultPlace(const fs::path &spare) {

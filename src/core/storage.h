@@ -15,6 +15,7 @@ Drive driveOf(const fs::path &p);
 
 // Своя папка в выбранном месте: выбрана она сама — она и есть
 fs::path ownFolder(const fs::path &chosen, const char *name);
+bool canWrite(const fs::path &dir);           // можно ли завести здесь свою папку и писать в неё
 // Диск с самым большим свободным местом из постоянных; нет таких, куда можно писать, — запасное место
 fs::path defaultPlace(const fs::path &spare);
 bool insideOf(const fs::path &p, const fs::path &folder);  // p — сама папка или внутри неё

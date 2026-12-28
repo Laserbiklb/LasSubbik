@@ -73,7 +73,15 @@ time.sleep(4); shot(w[0], '0-gotovo.png')
 ROOT = place().rstrip('\\'); START = f'"{ROOT}\\current\\LasSubbik2Start.exe"'
 free = {d: shutil.disk_usage(d + ':\\').free for d in 'CDEFG' if os.path.exists(d + ':\\') and u and k.GetDriveTypeW(d + ':\\') == 3}
 print('   место на дисках:', {d: f'{v >> 30} ГБ' for d, v in free.items()})
-if max(free, key=free.get) != os.environ['SystemRoot'][0]: check('поставлено туда, где больше места', ROOT[0] == max(free, key=free.get) and ROOT.endswith('LasSubbik 2 Proba'), ROOT)
+# На диск, куда обычному человеку нельзя, программа и не ставит: такие в счёт не идут
+def can(d):
+    p = d + ':\\proba-papka'; run(f'cmd /c mkdir "{p}"', 20); ok = os.path.isdir(p)
+    if ok: os.rmdir(p)
+    return ok
+free = {d: v for d, v in free.items() if d == os.environ['SystemRoot'][0] or can(d)}
+print('   можно ставить на:', list(free)); most = max(free, key=free.get)
+if most != os.environ['SystemRoot'][0]: check('поставлено туда, где больше места', ROOT[0] == most and ROOT.endswith('LasSubbik 2 Proba'), ROOT)
+else: check('поставлено в личную папку', ROOT.lower().startswith(LA.lower()), ROOT)
 left = lambda: sum(os.path.getsize(os.path.join(a_, f)) for a_, _, fs in os.walk(ROOT) for f in fs)
 print(f'   занято {left() >> 20} МБ')
 tap(471, 27); time.sleep(1)
