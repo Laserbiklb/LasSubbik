@@ -7,7 +7,7 @@
 
 namespace core {
 
-inline constexpr const char *kHomeName = "Данные", *kHomeOut = "LasSubbik 2 Данные", *kHomeAside = "LasSubbik 2 Данные (идёт установка)";
+inline constexpr const char *kHomeName = "Данные", *kHomeOut = "LasSubbik 2 Данные", *kHomeAside = "LasSubbik 2 Данные (идёт установка)", *kHomeLeft = "LasSubbik 2 Данные (программа удалена)";
 inline constexpr const char *kHomeModels = "Модели", *kHomeCache = "Кэш", *kHomeTemp = "Временные";
 inline constexpr const char *kHomeMove = "files-move.log";            // дневник переноса «Данных» в другое место: лежит вне их
 
@@ -29,11 +29,13 @@ Error adoptOld(const HomeWays &w, const std::function<void(const char *)> &step 
 bool dropOld(const HomeWays &w);              // ложь — что-то занято, доделает следующий запуск
 
 // Удаление и установка поверх стирают папку программы целиком: на это время «Данные» стоят рядом с ней.
-// Новое место записывается раньше переименования, поэтому обрыв посередине ничего не теряет
+// Новое место записывается раньше переименования, поэтому обрыв посередине ничего не теряет.
+// После удаления назад не возвращать: Velopack ещё через секунду дочищает папку программы и стёр бы их вместе с ней
 struct Aside { bool ok = true; fs::path at; };                        // at пусто — выносить было нечего
 using Note = std::function<void(const fs::path &)>;
 Aside homeAside(const fs::path &root, const char *name, const Note &note, int waitMs = 5000);
 bool homeBack(const fs::path &root, const fs::path &at, const Note &note, int waitMs = 5000);
+bool movedAside(const fs::path &noted);        // вынесены нами, а не выбраны человеком: следующий запуск вернёт
 bool onlyHome(const fs::path &dir);           // в папке ничего, кроме «Данных», оставшихся от удалённой программы
 
 #ifdef _WIN32

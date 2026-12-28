@@ -119,6 +119,7 @@ int main() {
         CHECK(fs::exists(p.own / ru(kHomeModels) / "lama" / "package.json") && onlyHome(p.w.root));
         put(p.w.root / "1.txt", "x");
         CHECK(!onlyHome(p.w.root) && !onlyHome(p.base));
+        CHECK(movedAside(a.at) && movedAside(p.base / ru(kHomeLeft)) && !movedAside(p.base / ru(kHomeOut)) && !movedAside(p.own) && !movedAside({}));
         // Записали новое место, а переименовать не успели; и наоборот
         p.w.noted = a.at;
         CHECK(findHome(p.w).settings == p.own && whole(findHome(p.w), id));

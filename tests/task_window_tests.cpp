@@ -446,14 +446,17 @@ static void library(const QString &root, FileServer &net, engine::Engine &engine
     until([&] { return d->backButton(Library::Models)->isEnabled(); });
     CHECK(l.apart(Library::Service) && l.apart(Library::Models) && d->backButton(Library::Service)->isVisible() && !d->chooseButton(Library::All)->isEnabled());
     save(v, "set-disk-apart");
-    core::writeFile(fp(root + "/D2/LasSubbik 2 Модели/Fonts/Мой.ttf"), "шрифт");
+    core::fs::create_directories(fp(root + "/D2/LasSubbik 2 Модели/Fonts"));
+    CHECK(core::writeFile(fp(root + "/D2/LasSubbik 2 Модели/Fonts/Мой.ttf"), "шрифт") == core::Error::None);
     d->backButton(Library::Service)->click();
     CHECK(until([&] { return !l.apart(Library::Service) && !QDir(root + "/D2/LasSubbik 2 Кэш").exists(); }) && l.folder(Library::Service) == home + "\\Кэш" && !d->backButton(Library::Service)->isVisible());
     told.clear();
     pick = set;
     until([&] { return d->chooseButton(Library::Models)->isEnabled(); });
     d->chooseButton(Library::Models)->click();
-    CHECK(until([&] { return !told.empty(); }) && !l.apart(Library::Models) && !s.value("modelsFolder").isString() && read(set + "/Модели/Fonts/Мой.ttf") == "шрифт" && !QDir(root + "/D2/LasSubbik 2 Модели").exists());
+    until([&] { return !told.empty(); });
+    if (!told.empty()) std::printf("Модели к остальным: %s\n", qPrintable(told[0].title + " " + told[0].text));
+    CHECK(!told.empty() && !l.apart(Library::Models) && !s.value("modelsFolder").isString() && read(set + "/Модели/Fonts/Мой.ttf") == "шрифт" && !QDir(root + "/D2/LasSubbik 2 Модели").exists());
     // Все файлы разом: вопрос с местом и размером; внутрь себя и на занятое место — нельзя
     core::fs::path moved;
     l.moveAll = [&](const core::fs::path &to) { moved = to; };

@@ -130,6 +130,11 @@ bool homeBack(const fs::path &root, const fs::path &at, const Note &note, int wa
     return ok;
 }
 
+bool movedAside(const fs::path &noted) {
+    const std::string n = toUtf8(noted.filename());
+    return n.starts_with(kHomeAside) || n.starts_with(kHomeLeft);
+}
+
 bool onlyHome(const fs::path &d) {
     std::error_code ec;
     int n = 0;

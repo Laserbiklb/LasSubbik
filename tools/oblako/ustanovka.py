@@ -23,6 +23,8 @@ def his(p, t='x'):                              # файл, созданный �
 def read(p):
     try: return open(p, encoding='utf8').read()
     except OSError: return ''
+YDAY = time.strftime('%Y-%m-%d', time.localtime(time.time() - 86400))
+LEFT = 'LasSubbik 2 Данные (программа удалена)'
 def outside():                                  # что лежит в личных папках: программа ничего не должна там заводить
     r = set()
     for base in (LA, RA, os.environ['TEMP'], os.path.join(os.environ['USERPROFILE'], 'Documents'), os.environ['USERPROFILE'], os.environ.get('ProgramData', 'C:\\ProgramData')):
@@ -119,12 +121,12 @@ check('.lsub открывается программой', any('.lsub' in x for 
 
 # Человек уже работал в прежней версии: настройки и журнал в личных папках, модели и кэш в корне диска
 his(OLD_R + '\\settings.json', json.dumps({'undoSteps': 77} | ({'modelsFolder': ROOT[:3] + 'LasSubbik 2 Модели', 'serviceFolder': ROOT[:3] + 'LasSubbik 2 Кэш'} if os.environ.get('GITHUB_ACTIONS') else {})))
-his(OLD_D + '\\log\\2026-01-01.txt', 'давний журнал'); his(OLD_D + '\\0123\\audio\\voice.wav', 'голос')
+his(OLD_D + '\\log\\' + YDAY + '.txt', 'давний журнал'); his(OLD_D + '\\0123\\audio\\voice.wav', 'голос')
 if os.environ.get('GITHUB_ACTIONS'): his(ROOT[:3] + 'LasSubbik 2 Модели\\lama\\package.json', '{}')
 before = outside()
 t = time.time(); run(START)
 w = wait(big, 60)
-check('всё переехало в папку программы', bool(wait(lambda: '"undoSteps": 77' in read(R + '\\settings.json').replace('":77', '": 77') and read(D + '\\log\\2026-01-01.txt') == 'давний журнал' and read(D + '\\0123\\audio\\voice.wav') == 'голос', 20)), str(tree(R, 3))[:600])
+check('всё переехало в папку программы', bool(wait(lambda: '"undoSteps": 77' in read(R + '\\settings.json').replace('":77', '": 77') and read(D + '\\log\\' + YDAY + '.txt') == 'давний журнал' and read(D + '\\0123\\audio\\voice.wav') == 'голос', 20)), str(tree(R, 3))[:600])
 check('на прежних местах ничего не осталось', not os.path.exists(OLD_R) and not os.path.exists(OLD_D), f'{os.path.exists(OLD_R)} {os.path.exists(OLD_D)}')
 check('место записано', os.path.normcase(noted()) == os.path.normcase(R), noted())
 if os.environ.get('GITHUB_ACTIONS'):
@@ -175,7 +177,7 @@ check('удаление', code == 0, f'код {code}')
 check('папка исчезла', bool(wait(lambda: not os.path.exists(ROOT), 30)), str(tree(ROOT, 1))[:500])
 check('в реестре пусто', not ours(), str(ours()))
 check('ярлыков нет', not links(), str(links()))
-aside = os.path.join(os.path.dirname(ROOT), 'LasSubbik 2 Данные')
+time.sleep(6); aside = os.path.join(os.path.dirname(ROOT), LEFT)     # Velopack дочищает папку не сразу
 check('тихое удаление «Данные» не стёрло', 'undoSteps' in read(aside + '\\settings.json') and os.path.normcase(noted()) == os.path.normcase(aside), f'{noted()} {str(tree(aside, 1))[:300]}')
 check('модели тоже остались', not os.environ.get('GITHUB_ACTIONS') or os.path.exists(aside + '\\Модели\\lama\\package.json'))
 shutil.rmtree(aside, ignore_errors=True); noted(True)
@@ -231,15 +233,19 @@ run(line); s = wait(bye, 60); time.sleep(1); off(37, 160); off(352, 331)
 check('удаляется', bool(wait(lambda: not os.path.exists(own + '\\current') and not ours(), 60)), str(ours()))
 time.sleep(2); shot(s[0], '9-udaleno.png'); off(430, 331); time.sleep(1)
 check('модели стёрты, шрифты и чужое на месте', not os.path.exists(mods + '\\lama') and os.path.exists(mods + '\\Fonts\\a.ttf') and os.path.exists(mods + '\\фото\\1.jpg'))
-check('после удаления в папке только «Данные»', os.listdir(own) == ['Данные'] and os.listdir(os.path.dirname(own)) == ['LasSubbik 2'] and os.path.normcase(noted()) == os.path.normcase(R), f'{os.listdir(os.path.dirname(own))} {noted()}')
-check('настройки остались, ярлыков нет, окно закрылось', os.path.exists(R + '\\settings.json') and not links() and not bye(), str(links()))
+wait(lambda: not os.path.exists(own), 30); time.sleep(6); left_ = os.path.join(os.path.dirname(own), LEFT)
+check('после удаления остались только «Данные», рядом', os.listdir(os.path.dirname(own)) == [LEFT] and 'modelsFolder' in read(left_ + '\\settings.json') and os.path.normcase(noted()) == os.path.normcase(left_), f'{os.listdir(os.path.dirname(own))} {noted()}')
+check('настройки остались, ярлыков нет, окно закрылось', not links() and not bye(), str(links()))
 # И с настройками
 code = run(f'{SETUP} --silent --installto "{own}"', 180)
 line = next((x.split(' = ')[1] for x in reg() if '[UninstallString]' in x), '')
-check('поставлено туда, где ждали «Данные»', code == 0 and mods.replace('\\', '\\\\') in read(R + '\\settings.json'), f'код {code}')
+run(START); w = wait(big, 60); time.sleep(1)
+if w: close(w[0])
+wait(lambda: not procs(), 20)
+check('поставили снова — «Данные» вернулись в папку программы', code == 0 and mods.replace('\\', '\\\\') in read(R + '\\settings.json') and not os.path.exists(left_) and os.path.normcase(noted()) == os.path.normcase(R), f'код {code}, {noted()}')
 put(mods + '\\lama\\package.json', '{}')
 run(line); s = wait(bye, 60); time.sleep(1); off(37, 211); shot(s[0], '9-nastroyki.png'); off(352, 331)
-check('удаляется вместе с настройками', bool(wait(lambda: not os.path.exists(own) and not os.path.exists(R) and not os.path.exists(D) and not ours(), 60)), f'{os.path.exists(R)} {os.path.exists(D)}')
+check('удаляется вместе с настройками', bool(wait(lambda: not os.path.exists(own) and not os.path.exists(left_) and not ours(), 60)), f'{os.path.exists(R)} {os.path.exists(D)}')
 time.sleep(1); check('модели без галочки остались, чужое на месте', os.path.exists(mods + '\\lama\\package.json') and os.path.exists(mods + '\\фото\\1.jpg') and os.path.exists(alien + '\\foto.jpg'))
 if bye(): off(430, 331)
 shutil.rmtree(shelf, ignore_errors=True)

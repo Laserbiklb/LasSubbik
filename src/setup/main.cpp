@@ -115,6 +115,7 @@ struct Work {
     core::SetupCargo cargo;
     fs::path root;
     bool desktop = true, again = false;       // again — поверх стоящей: прерывать нельзя
+    bool undone = false;                      // звали удаление: папку программы ещё могут дочищать
     core::Aside aside;                        // «Данные» на время установки: Velopack ставит в пустую папку
     std::atomic<double> part = 0;
     std::atomic<bool> stop = false;
@@ -130,7 +131,7 @@ struct Work {
         if (!core::takeCargo(self(), cargo, inner, [&](double k) { part = k * .15; return !stop; })) return stop ? End::Stopped : fs::space(temp, ec).available < cargo.size ? End::NoSpace : End::Failed;
         const auto note = noteIf(inside(root));
         aside = core::homeAside(root, core::kHomeAside, note);
-        struct Back { Work &w; core::Note n; ~Back() { core::homeBack(w.root, w.aside.at, n); } } back{*this, note};
+        struct Back { Work &w; core::Note n; ~Back() { if (!w.undone) core::homeBack(w.root, w.aside.at, n); } } back{*this, note};
         if (!aside.ok) return End::Failed;
         HANDLE p = nullptr;
         if (!start(L"\"" + inner.wstring() + L"\" --silent --installto \"" + root.wstring() + L"\"", p)) return End::Failed;
@@ -156,6 +157,7 @@ struct Work {
     void undo() {
         std::error_code ec;
         HANDLE p = nullptr;
+        undone = true;
         if (fs::exists(root / "Update.exe", ec) && !reg(L"InstallLocation").empty() && start(L"\"" + (root / "Update.exe").wstring() + L"\" --uninstall --silent", p)) { WaitForSingleObject(p, 60000); CloseHandle(p); }
         for (int i = 0; i < 40; ++i) { fs::remove_all(root, ec); if (!fs::exists(root, ec)) return; Sleep(100); }
     }
@@ -189,7 +191,6 @@ struct Off {
         if (models && !left.dropModels()) { rest = true; stuck = left.size(); }
         part = .9;
         if (settings && !(left.dropSettings() & before.dropSettings())) rest = true;
-        if (mine) core::homeBack(root, at, noteIf(true));                 // что оставили — на прежнее место
         if (!at.empty() && !fs::is_directory(core::notedHome(LAS_WIDE(LAS_ID)), ec) && fs::exists(at.root_path(), ec)) core::noteHome(LAS_WIDE(LAS_ID), {});
         part = 1;
         return true;
@@ -629,8 +630,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
         if (was && now && *was > *now) w.page = Page::Newer;
         std::error_code ec;
         w.desktop = fs::exists(known(FOLDERID_Desktop) / LAS_WIDE(LAS_NAME) L".lnk", ec);          // убирал ярлык — не навязывать
-    } else if (const fs::path was = core::notedHome(LAS_WIDE(LAS_ID)); to.empty() && core::onlyHome(was.parent_path())) w.root = was.parent_path();        // ставят заново: «Данные» прежней программы ждут здесь
-    else w.root = !to.empty() ? to : core::setupPlace(known(FOLDERID_Windows), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_ID), core::defaultPlace({}), LAS_NAME);
+    } else w.root = !to.empty() ? to : core::setupPlace(known(FOLDERID_Windows), known(FOLDERID_LocalAppData) / LAS_WIDE(LAS_ID), core::defaultPlace({}), LAS_NAME);
     if (silent) {
         if (w.page == Page::Newer) return 0;
         if (running(w.root) || (!w.again && core::checkSetup(w.root, w.cargo.need).bad != core::SetupBad::None)) return 1;
