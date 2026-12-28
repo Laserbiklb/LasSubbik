@@ -216,7 +216,9 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     QTest::qWait(400);
     b->playButton()->click();
     CHECK(until([&] { return w.player().playing(); }));
-    CHECK(until([&] { return f.calls == 2; }, 60000));         // и дальше на ходу
+    const bool onward = until([&] { return f.calls == 2; }, 60000);
+    if (!onward) std::printf("[НЕТ] чисток %d, играет %d, место %.2f с, курсор %.2f с\n", int(f.calls), w.player().playing(), double(w.player().place()) / double(kFlicks), double(w.player().cursor()) / double(kFlicks));
+    CHECK(onward);                                             // и дальше на ходу
     if (!w.player().playing()) b->playButton()->click();       // на медленной машине кусок успел доиграть
     CHECK(until([&] { return w.player().playing(); }));
     b->which()->onChange(0);

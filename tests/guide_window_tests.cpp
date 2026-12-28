@@ -42,7 +42,9 @@ static QImage engineShot(EngineView &v) {
     auto got = std::make_shared<QImage>();
     auto done = std::make_shared<std::atomic<bool>>(false);
     v.engine().capture(v.hwnd(), [=](int width, int height, std::vector<UINT> dots) { *got = QImage(reinterpret_cast<const uchar *>(dots.data()), width, height, width * 4, QImage::Format_RGB32).copy(); *done = true; });
-    CHECK(until([&] { return done->load(); }));
+    const bool came = until([&] { return done->load(); }, 40000);         // без видеокарты кадр ждёт, пока процессор считает другое
+    if (!came) std::printf("[НЕТ] снимок не пришёл: окно %d × %d, видно %d, проверок до него %d\n", v.width(), v.height(), v.isVisible(), total);
+    CHECK(came);
     return *got;
 }
 // Окно программы целиком, с кадром и таймлайном; поверх — окна, что над ним
