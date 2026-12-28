@@ -2,7 +2,7 @@
 Qt 6.12.1 | LGPL 3 | qt.io | Qt-LGPL-3.0.txt
 Части внутри Qt: libpng, libjpeg-turbo, PCRE2 и другие | свободные | qt.io | Qt-parts.txt
 FFmpeg 9.1 | LGPL 3 | ffmpeg.org | FFmpeg.txt
-Библиотеки внутри FFmpeg: dav1d, libvpx, Opus и ещё 32 | свободные | ffmpeg.org | FFmpeg-parts.txt
+Библиотеки внутри FFmpeg: dav1d, libvpx, Opus и ещё 33 | свободные | ffmpeg.org | FFmpeg-parts.txt
 SQLite 3.55.0 | общественное достояние | sqlite.org | SQLite.txt
 FreeType 2.15.0 | FreeType License | freetype.org | FreeType.txt
 HarfBuzz 15.2.0 | Old MIT | harfbuzz.github.io | HarfBuzz.txt

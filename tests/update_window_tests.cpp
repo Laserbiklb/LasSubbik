@@ -288,6 +288,24 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
         QTest::keyClick(w.licensesWindow(), Qt::Key_Return);
         CHECK(until([&] { return !w.licensesWindow(); }));
     }
+    // Библиотеки внутри FFmpeg: у каждой из перечня — полный текст и автор
+    {
+        QFile f(QStringLiteral(LAS_SOURCE "/res/licenses/FFmpeg-parts.txt"));
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QStringList parts = QString::fromUtf8(f.readAll()).remove(u'\r').split(QString(72, u'=') + u'\n');
+        QStringList listed;
+        for (const QString &line : parts[0].split(u'\n')) if (line.contains(" — https://")) listed << line.section(" — https://", 0, 0);
+        CHECK(listed.size() == 36 && parts.size() == listed.size() + 1);
+        for (qsizetype i = 0; i < listed.size() && i + 1 < parts.size(); ++i) {
+            const QString &p = parts[i + 1];
+            const bool whole = p.startsWith(listed[i] + u'\n') && p.contains("Copyright", Qt::CaseInsensitive) && (p.size() > 900 || p.contains("Текст тот же"));
+            if (!whole) std::printf("    нет полного текста: %s\n", qPrintable(listed[i]));
+            CHECK(whole);
+        }
+        bool counted = false;
+        for (const LicenseEntry &e : licenses()) counted = counted || (e.file == "FFmpeg-parts.txt" && e.name.endsWith(QStringLiteral(" и ещё %1").arg(listed.size() - 3)));
+        CHECK(counted);
+    }
     // Ничего не забыто: у каждой нейросети и каждого дополнения, что программа скачивает, есть своя строка
     for (const ModelInfo &m : modelCatalogue()) {
         if (m.files.empty()) continue;
