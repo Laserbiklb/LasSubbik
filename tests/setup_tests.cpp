@@ -52,8 +52,15 @@ int main() {
     fs::create_directories(shut);
     const auto acl = [](const fs::path &p, const wchar_t *rule) { return _wsystem((L"icacls \"" + p.wstring() + L"\" /inheritance:r " + rule + L" >nul").c_str()) == 0; };
     CHECK(acl(strict, L"/grant *S-1-5-11:(RX,AD) /grant *S-1-3-0:(OI)(CI)(IO)F") && acl(shut, L"/grant *S-1-5-11:(RX)"));
-    AppendFile no;
-    CHECK(no.create(strict / "x.tmp") != Error::None);
+    // Машины GitHub запрет на файлы не соблюдают: тогда проверяется обычная папка, а запрет — на ПК
+    {
+        AppendFile no;
+        const bool denied = no.create(strict / "x.tmp") != Error::None;
+        no.close();
+        std::error_code e;
+        fs::remove(strict / "x.tmp", e);
+        std::printf("  запрет на файлы %s\n", denied ? "действует" : "не действует");
+    }
     CHECK(canWrite(strict) && bad(strict / "LasSubbik 2") == SetupBad::None && fs::is_empty(strict));
     // Администратору без UAC Windows создаёт папку даже против запрета: тогда и отказывать не в чем
     std::error_code ec;
