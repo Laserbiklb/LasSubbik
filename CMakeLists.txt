@@ -524,11 +524,15 @@ target_compile_definitions(paints_tests PRIVATE LAS_FFMPEG_EXE="${LAS_FFMPEG}/bi
 las_options(paints_tests)
 add_test(NAME paints COMMAND paints_tests)
 # Рендер: кадры и звук в файл
-add_library(las_render STATIC src/render/film.cpp src/render/outside.cpp src/render/outside.h src/render/original.cpp src/render/original.h src/render/tape.h src/render/soundtrack.cpp src/render/take.cpp)
+add_library(las_render STATIC src/render/film.cpp src/render/outside.cpp src/render/outside.h src/render/original.cpp src/render/original.h src/render/tape.h src/render/soundtrack.cpp src/render/take.cpp src/render/cardcheck.cpp)
 target_include_directories(las_render PUBLIC src/render)
 target_include_directories(las_render SYSTEM PRIVATE ${LAS_FFMPEG}/include)
 target_link_libraries(las_render PUBLIC las_player)
 las_options(las_render)
+add_executable(cardcheck_tests tests/cardcheck_tests.cpp)
+target_link_libraries(cardcheck_tests PRIVATE las_render)
+las_options(cardcheck_tests)
+add_test(NAME cardcheck COMMAND cardcheck_tests)
 add_executable(soundtrack_tests tests/soundtrack_tests.cpp)
 target_link_libraries(soundtrack_tests PRIVATE las_render)
 las_options(soundtrack_tests)
@@ -800,7 +804,7 @@ qt_add_library(las_app STATIC
     src/app/mainwindow.cpp src/app/mainwindow.h
     src/app/single.cpp src/app/single.h src/start/handoff.cpp src/start/handoff.h
     src/app/updates.cpp src/app/updates.h
-    src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp src/app/secondwork.cpp src/app/secondview.h
+    src/app/about.cpp src/app/about.h src/app/guide.cpp src/app/guide.h src/app/guidework.cpp src/app/secondwork.cpp src/app/secondview.h src/app/cardwindow.cpp src/app/cardwindow.h
     src/app/helppage.cpp src/app/helppage.h
     src/app/report.cpp src/app/report.h
     src/app/reportwindow.cpp src/app/reportwindow.h

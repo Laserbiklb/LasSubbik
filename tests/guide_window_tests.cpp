@@ -201,6 +201,50 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         w.screens = nullptr;
     }
 
+    // «Проверить мою видеокарту»: вопрос, ход, итог; отмена; итог — в отчёт
+    {
+        using namespace render;
+        const auto say = [&](CardSays letters, int cards) { return [=](const std::filesystem::path &, const std::function<void(double)> &go, std::stop_token) {
+            std::vector<CardResult> all;
+            for (int i = 0; i < cards; ++i) { go(double(i + 1) / cards); Sleep(120); all.push_back({"Карта " + std::to_string(i + 1), {{CardPart::Picture, CardSays::Same, .1, 0, {}}, {CardPart::Letters, i ? CardSays::Same : letters, 7, 3, {}}, {CardPart::Read, CardSays::Cannot, 0, 0, {}}}}); }
+            return all;
+        }; };
+        CHECK(w.commands().trigger("gpu.check") && w.cardWindow());
+        if (CardWindow *c = w.cardWindow()) {
+            c->check = say(CardSays::Same, 2);
+            CHECK(c->text().startsWith("Программа нарисует пробные кадры") && c->yes()->text() == "Начать" && c->no()->text() == "Отмена");
+            QTest::qWait(40);
+            save(whole(w, {c}), "видеокарта-вопрос");
+            c->yes()->click();
+            QTest::qWait(80);
+            CHECK(c->step() == CardWindow::Step::Going && !c->yes()->isVisible());
+            save(whole(w, {c}), "видеокарта-ход");
+            CHECK(until([&] { return c->step() == CardWindow::Step::Done; }) && c->text() == "Всё в порядке." && c->no()->text() == "Отправить итог");
+            save(whole(w, {c}), "видеокарта-итог");
+            c->yes()->click();
+        }
+        CHECK(until([&] { return !w.cardWindow(); }));
+        w.commands().trigger("gpu.check");
+        if (CardWindow *c = w.cardWindow()) {
+            c->check = say(CardSays::Differs, 2);
+            c->yes()->click();
+            CHECK(until([&] { return c->step() == CardWindow::Step::Done; }) && c->text().startsWith("Карта 1 — есть отличия: надписи."));
+            save(whole(w, {c}), "видеокарта-отличия");
+            c->no()->click();
+        }
+        CHECK(until([&] { return !w.cardWindow() && w.reportWindow(); }));
+        if (w.reportWindow()) { CHECK(w.reportWindow()->textField()->text().contains("надписи: есть отличия")); w.reportWindow()->close(); }
+        CHECK(until([&] { return !w.reportWindow(); }));
+        w.commands().trigger("gpu.check");
+        if (CardWindow *c = w.cardWindow()) {
+            c->check = [](const std::filesystem::path &, const std::function<void(double)> &, std::stop_token s) { while (!s.stop_requested()) Sleep(5); return std::vector<CardResult>(); };
+            c->yes()->click();
+            QTest::qWait(60);
+            c->no()->click();                                   // «Отмена» посреди проверки
+        }
+        CHECK(until([&] { return !w.cardWindow(); }, 3000) && !w.reportWindow());
+    }
+
     // Первый заход на вкладку: глава открывается сама, один раз; пока идёт ролик — ждёт
     w.setTab(Tab::Subs);
     s.remove("guideSeen");

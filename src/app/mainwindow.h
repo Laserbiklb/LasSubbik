@@ -1,4 +1,5 @@
 #pragma once
+#include "cardwindow.h"
 #include "guide.h"
 #include "secondview.h"
 #include "reframe.h"
@@ -312,6 +313,7 @@ public:
     // «Просмотр на втором мониторе», secondwork.cpp
     void setSecond(QScreen *to);                               // пусто — убрать
     SecondView *second() const { return m_second; }
+    CardWindow *cardWindow() const { return m_cardWindow; }
     QList<MenuItem> secondMenu();
     std::function<QList<QScreen *>()> screens;                 // автотест подставляет свои
     void openGuide(int chapter = -1);                          // −1 — где остановились
@@ -840,6 +842,8 @@ private:
     QPointer<AboutWindow> m_about;
     QPointer<GuideWindow> m_guide;
     QPointer<SecondView> m_second;
+    QPointer<CardWindow> m_cardWindow;
+    void tryCard();
     QList<QScreen *> otherScreens() const;
     QPointer<GuideLight> m_light;
     bool m_guides = false;

@@ -7,10 +7,10 @@ HelpPage::HelpPage(QWidget *parent) : QWidget(parent) {
         auto *b = new Button(Button::Normal, t, {}, this);
         b->setFill(QColor(0x3d, 0x3d, 0x3d));
         b->setPadding(11, 11);
-        if (run) connect(b, &QAbstractButton::clicked, this, [this, run] { if (this->*run) (this->*run)(); });
-        else b->setNotReady();
+        connect(b, &QAbstractButton::clicked, this, [this, run] { if (this->*run) (this->*run)(); });
         return b;
     };
+    m_gpu = button(tx("helppage.check"), &HelpPage::onGpu);
     m_guide = button(tx("menu.open.short"), &HelpPage::onGuide);
     m_again = new Button(Button::Link, tx("helppage.guide.again"), {}, this);
     m_again->setPadding(0, 0);
@@ -32,7 +32,7 @@ HelpPage::HelpPage(QWidget *parent) : QWidget(parent) {
         {tx("helppage.updates"), 0, {{tx("helppage.version").arg(QStringLiteral(LAS_VERSION)), {}, {m_news, m_check}},
                                      {tx("helppage.auto"), {}, {m_auto}}}},
         {tx("helppage.trouble"), 0, {{tx("report.title"), tx("helppage.report.text"), {m_report}},
-                                     {tx("help.gpu"), {}, {button(tx("helppage.check"), nullptr)}},
+                                     {tx("help.gpu"), {}, {m_gpu}},
                                      {tx("help.computer"), {}, {m_computer}},
                                      {tx("helppage.folder"), {}, {m_folder}}}}};
     int y = 0;

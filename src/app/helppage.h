@@ -1,13 +1,14 @@
 #pragma once
-// «Настройки → Помощь»: лист WinSetHelp. Проверка видеокарты пока серая.
+// «Настройки → Помощь»: лист WinSetHelp.
 #include "controls.h"
 
 class HelpPage : public QWidget {
 public:
     explicit HelpPage(QWidget *parent);
-    std::function<void()> onReport, onComputer, onFolder, onNews, onCheck, onGuide, onGuideAgain;
+    std::function<void()> onReport, onComputer, onFolder, onNews, onCheck, onGuide, onGuideAgain, onGpu;
     std::function<void(bool)> onAuto, onGuideFirst;
     void setGuideFirst(bool on) { m_first->setChecked(on); }
+    Button *gpuButton() const { return m_gpu; }
     Button *guideButton() const { return m_guide; }
     Button *againButton() const { return m_again; }
     Switch *firstSwitch() const { return m_first; }
@@ -29,6 +30,6 @@ private:
     struct Card { QString title; int top = 0; QList<Row> rows; };
     QList<Card> m_cards;
     int m_end = 0;
-    Button *m_report, *m_computer, *m_folder, *m_news, *m_check, *m_guide, *m_again;
+    Button *m_report, *m_computer, *m_folder, *m_news, *m_check, *m_guide, *m_again, *m_gpu;
     Switch *m_auto, *m_first;
 };

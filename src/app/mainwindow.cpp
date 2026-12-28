@@ -490,7 +490,7 @@ void MainWindow::makeCommands() {
     c.add("keys", tx("help.keys"), {"F1"}, [this] { openSettings(SettingsWindow::Keys); });
     c.add("news", tx("help.news"), {}, [this] { openNews(); });
     c.add("update", tx("help.update"), {}, [this] { m_updates->check(true); }).enabled = [this] { return m_updates->state() != Updates::State::Checking; };
-    c.add("gpu.check", tx("help.gpu"));
+    c.add("gpu.check", tx("help.gpu"), {}, [this] { tryCard(); }).enabled = [this] { return !m_tasks->busy() && !(m_voice && m_voice->active()); };
     c.add("computer", tx("help.computer"), {}, [this] { openComputer(); });
     c.add("report", tx("help.report"), {}, [this] { openReport(); });
     c.add("about", tx("help.about"), {}, [this] { openAbout(); });
@@ -691,6 +691,7 @@ Menu *MainWindow::buildMenu(int i) {
     QList<MenuItem> items = m_commands.menu(lists[i]);
     // Мониторов больше двух — подменю с их названиями
     if (otherScreens().size() > 1) for (MenuItem &x : items) if (x.text == tx("view.second")) x.sub = [this] { return secondMenu(); };
+    for (MenuItem &x : items) if (x.text == tx("help.gpu") && !x.enabled) x.hint = tx("task.wait.end");
     m->set(items);
     m->setMinWidth(widths[i]);
     m->setChecks(i == 2);
@@ -1445,6 +1446,7 @@ void MainWindow::openSettings(int section) {
     m_settingsWindow->help()->onFolder = [this] { showFolder(m_data + QStringLiteral("/log")); };
     HelpPage *help = m_settingsWindow->help();
     help->onNews = [this] { openNews(); };
+    help->onGpu = [this] { m_commands.trigger(QStringLiteral("gpu.check")); };
     help->onGuide = [this] { openGuide(); };
     help->onGuideAgain = [this] { m_settings.remove(QStringLiteral("guideSeen")); guideFirst(true); m_messages->show(core::MessageKind::Info, tx("guide.again.done"), tx("guide.again.text")); offerGuide(); };
     help->onGuideFirst = [this](bool on) { guideFirst(on); };
@@ -1648,6 +1650,14 @@ void MainWindow::openComputer() {
     if (m_computerWindow) return;
     m_computerWindow = new ComputerWindow(this, QString::fromStdWString(m_engine.adapterName()), m_data);
     m_computerWindow->open();
+}
+
+void MainWindow::tryCard() {
+    if (m_cardWindow || m_tasks->busy()) return;
+    if (m_player->playing()) m_player->pause();
+    m_cardWindow = new CardWindow(this, m_data + QStringLiteral("/card"));
+    m_cardWindow->onSend = [this](const QString &s) { openReport(); if (m_reportWindow) m_reportWindow->textField()->setPlainText(tx("help.gpu") + u'\n' + s); };
+    m_cardWindow->open();
 }
 
 void MainWindow::openReport() {
