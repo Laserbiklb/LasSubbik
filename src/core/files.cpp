@@ -99,7 +99,14 @@ Error LockFile::acquire(const fs::path &p, std::string &owner) {
 void LockFile::release() { if (m_h != -1) CloseHandle(handle(m_h)); m_h = -1; }
 
 Error replaceFile(const fs::path &from, const fs::path &to) {
-    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? Error::None : last();
+    // Антивирус и поиск Windows на мгновение берут только что записанный файл себе: это не отказ, надо чуть подождать
+    for (int wait = 10;; wait *= 2) {
+        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return Error::None;
+        const DWORD e = GetLastError(), a = GetFileAttributesW(to.c_str());
+        const bool closed = a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY));
+        if (wait > 160 || closed || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION)) { SetLastError(e); return last(); }
+        Sleep(DWORD(wait));
+    }
 }
 
 bool isCloudOrNetwork(const fs::path &p) {
@@ -160,6 +167,9 @@ Error readFile(const fs::path &p, std::string &out) {
     std::error_code ec;
     if (!fs::exists(p, ec)) return Error::NotFound;
     std::ifstream f(p, std::ios::binary);
+#ifdef _WIN32
+    for (int wait = 10; !f && wait <= 160 && fs::is_regular_file(p, ec); wait *= 2) { Sleep(DWORD(wait)); f.clear(); f.open(p, std::ios::binary); }     // занят на мгновение — как в replaceFile
+#endif
     if (!f) return Error::Io;
     out.assign(std::istreambuf_iterator<char>(f), {});
     return f.bad() ? Error::Io : Error::None;

@@ -621,6 +621,26 @@ static void sequence() {
     CHECK(insideFile(c, kFlicks) == 8 * kFlicks);
 }
 
+// Антивирус держит только что записанный файл: чуть подождать, а не терять работу
+static void busy() {
+#ifdef _WIN32
+    const fs::path dir = folder("занято");
+    const auto hold = [](const fs::path &p, int ms) {
+        const HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(h != INVALID_HANDLE_VALUE);
+        return std::thread([h, ms] { Sleep(DWORD(ms)); CloseHandle(h); });
+    };
+    std::string text;
+    CHECK(writeFile(dir / "a.txt", "раз") == Error::None);
+    { auto t = hold(dir / "a.txt", 60); CHECK(writeFile(dir / "a.txt", "два") == Error::None); t.join(); }
+    { auto t = hold(dir / "a.txt", 60); CHECK(readFile(dir / "a.txt", text) == Error::None && text == "два"); t.join(); }
+    { auto t = hold(dir / "a.txt", 1500); const auto from = tick(); CHECK(writeFile(dir / "a.txt", "три") != Error::None && since(from) < 1000); t.join(); }      // надолго — отказ, но скоро
+    SetFileAttributesW((dir / "a.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    { const auto from = tick(); CHECK(writeFile(dir / "a.txt", "три") != Error::None && since(from) < 150); }     // «только чтение» ждать незачем
+    SetFileAttributesW((dir / "a.txt").c_str(), FILE_ATTRIBUTE_NORMAL);
+#endif
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     int n = 0;
@@ -642,7 +662,7 @@ int main(int argc, char **argv) {
     if (!only) {
         std::vector<std::thread> t;
         std::atomic<unsigned> seed = 1;
-        for (void (*f)() : {json, history, rate, file, session, torn, sequence}) t.emplace_back(f);
+        for (void (*f)() : {json, history, rate, file, session, torn, sequence, busy}) t.emplace_back(f);
         for (int i = 0; i < 4; ++i) t.emplace_back([&] { for (unsigned s; (s = seed++) <= 60;) killOne(self, s); });
         for (auto &x : t) x.join();
     }

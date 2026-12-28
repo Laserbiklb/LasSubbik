@@ -843,7 +843,9 @@ static void projects() {
         { MainWindow w(engine, s, data); place(w); begin(w); CHECK(w.workspace().session().drain(3000)); }
         MainWindow w(engine, s, data);
         place(w);
-        CHECK(until([&] { return w.workspace().work().size() == 1; }) && w.workspace().work().value(0).name == "Новый проект");
+        const bool one_ = until([&] { return w.workspace().work().size() == 1; });
+        if (!one_) std::printf("[НЕТ] несохранённых %d, на диске %d, последняя ошибка Windows %u\n", int(w.workspace().work().size()), int(core::findPending(data.toStdWString()).size()), core::lastSystemError());
+        CHECK(one_ && w.workspace().work().value(0).name == "Новый проект");
         click(w.startScreen()->discardButtons().value(0));
         CHECK(w.workspace().work().isEmpty() && core::findPending(data.toStdWString()).empty());
     }

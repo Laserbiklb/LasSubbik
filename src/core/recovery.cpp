@@ -169,7 +169,7 @@ Error Journal::openAt(const fs::path &target, bool full, const std::string &tail
         Json s{Json::Object()};
         s.set("journal", toUtf8(target));
         fs::create_directories(stubFolder(m_data), ec);
-        writeFile(stub, s.dump());
+        if (const Error e = writeFile(stub, s.dump()); e != Error::None) return e;     // без неё работу после сбоя не предложат
     }
     fs::path tmp = target;
     tmp += ".tmp";
