@@ -1,0 +1,45 @@
+# Кандидат в выпуск: по метке версии (v2.X.Y) собирает и подписывает установщик. Сам ничего не выкладывает —
+# файлы скачиваются, проверяются на ПК с настоящей видеокартой и выкладываются tools/vypusk/vylozhit.ps1 по слову «публикуй».
+name: Кандидат в выпуск
+on:
+  push:
+    tags: ['v2.*']
+permissions:
+  contents: read
+env:
+  LASSUBBIK_QT: ${{ github.workspace }}\oblako\6.12.1\msvc2022_64
+  LASSUBBIK_FFMPEG: ${{ github.workspace }}/oblako/ffmpeg
+  LASSUBBIK_WINML: ${{ github.workspace }}/oblako/winml
+  LASSUBBIK_LLAMA: ${{ github.workspace }}/oblako/llama
+
+jobs:
+  kandidat:
+    name: Установщик и файлы обновления
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Qt и Velopack из запаса
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: oblako
+          key: qt-vpk-${{ hashFiles('tools/oblako/vzyat.ps1') }}
+      - name: Qt, FFmpeg и Velopack
+        shell: powershell
+        run: .\tools\oblako\vzyat.ps1 -To oblako -Vpk
+      - name: Прошлый выпуск — для маленьких обновлений
+        shell: powershell
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: .\tools\vypusk\kandidat.ps1 -Prev -Out out\vypusk
+      - name: Сборка
+        shell: powershell
+        run: .\tools\oblako\sborka.ps1
+      # Секретный ключ виден только этому шагу
+      - name: Упаковка и подпись
+        shell: powershell
+        env: { LAS_UPDATE_SECRET: '${{ secrets.LAS_UPDATE_SECRET }}' }
+        run: .\tools\vypusk\kandidat.ps1 -Tools oblako -Out out\vypusk
+      - name: Кандидат
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: kandidat, path: out/vypusk/gotovo, retention-days: 7, if-no-files-found: error }
