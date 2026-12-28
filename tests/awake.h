@@ -1,6 +1,8 @@
 #pragma once
 // С погашенным экраном видеокарты между кадрами засыпают и просыпаются по полсекунды: стоит и движок, и вывод окон самой Windows.
-// Замеры скорости это портит, поэтому на время проверок не даём заснуть ни одной.
+// Замеры скорости это портит, поэтому на время замеров не даём заснуть ни одной.
+// Только на время замеров и только из одной программы сразу: 28.12.2026 шесть тестов дёргали видеокарту экрана вшестером,
+// и у Дмитрия картинка на экране сбилась до перезапуска видеодрайвера (причина вероятная, повтором не доказана).
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -13,6 +15,10 @@ class Awake {
 public:
     Awake() : m_thread([](std::stop_token stop) {
         using Microsoft::WRL::ComPtr;
+        const HANDLE one = CreateMutexW(nullptr, FALSE, L"Local\\LasSubbik2.test.awake");
+        const DWORD got = one ? WaitForSingleObject(one, 0) : WAIT_FAILED;
+        const struct Free { HANDLE h; bool mine; ~Free() { if (mine) ReleaseMutex(h); if (h) CloseHandle(h); } } free{one, got == WAIT_OBJECT_0 || got == WAIT_ABANDONED};
+        if (!free.mine) return;
         struct Card { ComPtr<ID3D11DeviceContext> context; ComPtr<ID3D11RenderTargetView> target; };
         std::vector<Card> cards;
         ComPtr<IDXGIFactory1> factory;

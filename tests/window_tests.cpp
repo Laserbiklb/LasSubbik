@@ -5,6 +5,7 @@
 #include "app.h"
 #include "awake.h"
 #include "mainwindow.h"
+#include <optional>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QElapsedTimer>
@@ -1071,7 +1072,10 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen(argc, argv);
     if (argc > 1 && (!std::strcmp(argv[1], "--inside") || !std::strcmp(argv[1], "--projects") || !std::strcmp(argv[1], "--large"))) return inside(argc, argv);
     // Свой рабочий стол: окна настоящие, но на экране их не видно. Части идут одновременно, каждая на своём.
-    const Awake awake;
+    // На ПК — только один набор сразу: несколько уже дважды сбивали Дмитрию экран
+    const HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\LasSubbik2.test.window");
+    if (GetLastError() == ERROR_ALREADY_EXISTS && !qEnvironmentVariableIsSet("GITHUB_ACTIONS")) { std::printf("[НЕТ] тесты окон уже идут: второй набор сразу не запускаем\n"); if (single) CloseHandle(single); return 1; }
+    std::optional<Awake> awake;                // только на время замеров
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--erase", "--follow", "--split", "--places", "--better", "--guide", "--walk", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
@@ -1090,7 +1094,7 @@ int main(int argc, char **argv) {
             for (int j = 0; j < i; ++j) if (WaitForSingleObject(run[j], 0) != WAIT_OBJECT_0) busy.push_back(run[j]);
             if (int(busy.size()) < limit || WaitForMultipleObjects(DWORD(busy.size()), busy.data(), FALSE, 90000) == WAIT_TIMEOUT) break;
         }
-        if (i >= kTogether) WaitForMultipleObjects(DWORD(i), run, TRUE, 90000);
+        if (i >= kTogether) { WaitForMultipleObjects(DWORD(i), run, TRUE, 90000); if (!awake) awake.emplace(); }
         if (only.isEmpty() ? !std::strcmp(parts[i], "--long") : only != parts[i]) { run[i] = CreateEventW(nullptr, TRUE, TRUE, nullptr); continue; }
         wchar_t name[64];
         swprintf_s(name, L"LasSubbik2Test%lu-%d", GetCurrentProcessId(), i);

@@ -4,6 +4,7 @@
 #include "compound.h"
 #include "files.h"
 #include "stage.h"
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -97,7 +98,8 @@ int main(int argc, char **argv) {
     dir = fs::temp_directory_path() / ("lassubbik-fills-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=640x360:r=30 -frames:v 90 -c:v libopenh264 -g 30 -b:v 4M a.mp4"));
-    const Awake awake;
+    std::optional<Awake> awake;
+    if (argc > 1 && !std::strcmp(argv[1], "--card")) awake.emplace();      // без видеокарты будить нечего
     const bool card = argc > 1 && !std::strcmp(argv[1], "--card");
     const Eye e = eye(card);
     const core::Project p = project();

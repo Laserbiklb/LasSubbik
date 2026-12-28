@@ -5,6 +5,7 @@
 #include "files.h"
 #include "paints.h"
 #include "stage.h"
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -132,7 +133,8 @@ int main(int argc, char **argv) {
     dir = fs::temp_directory_path() / ("lassubbik-paints-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     CHECK(ffmpeg("-f lavfi -i testsrc2=s=640x360:r=30 -frames:v 90 -c:v libopenh264 -g 30 -b:v 4M a.mp4"));
-    const Awake awake;
+    std::optional<Awake> awake;
+    if (argc > 1 && !std::strcmp(argv[1], "--card")) awake.emplace();      // без видеокарты будить нечего
     const Eye e = eye(argc > 1 && !std::strcmp(argv[1], "--card"));
     const core::Project p = project();
     const core::Grid g(p);

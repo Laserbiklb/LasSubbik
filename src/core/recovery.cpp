@@ -165,12 +165,16 @@ Error Journal::openAt(const fs::path &target, bool full, const std::string &tail
     if (full) text += seal(fullJson(m_state));
     text += tail;
     // Сначала запись в списке, потом сам журнал: иначе при сбое между ними работа не найдётся
-    if (const fs::path stub = stubPath(m_data, target); !fs::exists(stub, ec)) {
+    const fs::path stub = stubPath(m_data, target);
+    const auto list = [&] {
+        std::error_code no;
+        if (fs::exists(stub, no)) { fs::last_write_time(stub, fs::file_time_type::clock::now(), no); if (!no) return Error::None; }     // свежую запись не уберут
         Json s{Json::Object()};
         s.set("journal", toUtf8(target));
-        fs::create_directories(stubFolder(m_data), ec);
-        if (const Error e = writeFile(stub, s.dump()); e != Error::None) return e;     // без неё работу после сбоя не предложат
-    }
+        fs::create_directories(stubFolder(m_data), no);
+        return writeFile(stub, s.dump());
+    };
+    if (const Error e = list(); e != Error::None) return e;     // без неё работу после сбоя не предложат
     fs::path tmp = target;
     tmp += ".tmp";
     m_file.close();
@@ -179,6 +183,8 @@ Error Journal::openAt(const fs::path &target, bool full, const std::string &tail
     if (e == Error::None) e = m_file.flush();
     // Открытый файл Windows переименовать даёт: он открыт с правом удаления
     if (e == Error::None) e = replaceFile(tmp, target);
+    // Список как раз читали и приняли запись за лишнюю — возвращаем
+    if (e == Error::None && !fs::exists(stub, ec)) e = list();
     if (e != Error::None) { m_file.close(); fs::remove(tmp, ec); return e; }
     const fs::path old = m_path;
     m_path = target;
@@ -337,9 +343,12 @@ std::vector<Pending> findPending(const fs::path &data) {
         const fs::path journal = fromUtf8(j["journal"].toString());
         Pending p;
         if (!look(journal, p)) {
-            // Журнала больше нет, а диск на месте — забываем о нём
+            // Журнала больше нет, а диск на месте — забываем о нём. Запись появляется раньше журнала, поэтому свежую не трогаем
             std::error_code gone;
-            if (!fs::exists(journal, gone) && fs::exists(journal.root_path(), gone)) old.push_back(it->path());
+            if (!fs::exists(journal, gone) && fs::exists(journal.root_path(), gone)) {
+                const auto t = fs::last_write_time(it->path(), gone);
+                if (!gone && fs::file_time_type::clock::now() - t > std::chrono::hours(1)) old.push_back(it->path());
+            }
             continue;
         }
         // У одного проекта два журнала — берём тот, где правки позже

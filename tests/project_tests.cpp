@@ -641,6 +641,43 @@ static void busy() {
 #endif
 }
 
+// Список несохранённого читают, пока программа только заводит журнал: запись о нём не должна пропасть
+static void looking() {
+    const fs::path data = folder("looking");
+    std::atomic<bool> stop = false;
+    std::vector<std::thread> eyes;
+    for (int i = 0; i < 3; ++i) eyes.emplace_back([&] { while (!stop) findPending(data); });
+    int lost = 0;
+    constexpr int kTimes = 60;
+    for (int i = 0; i < kTimes; ++i) {
+        Loop l;
+        Session s(data, "2.0.0", 100, l.post());
+        s.doc.commit(withFps(s.doc.project(), 25, 1), "fps", 5);
+        CHECK(s.drain(10000));
+        Pending mine;
+        bool there = false;
+        for (const Pending &p : findPending(data)) if (p.id == s.id()) { there = true; mine = p; }
+        lost += !there;
+        s.close();
+    }
+    stop = true;
+    for (auto &t : eyes) t.join();
+    if (lost) std::printf("Потеряно записей о несохранённом: %d из %d\n", lost, kTimes);
+    CHECK(lost == 0);
+    // Давняя запись без журнала — лишняя, её убирают; свежую не трогают
+    fs::create_directories(data / "recovery");
+    const auto stub = [&](const char *n, int hours) {
+        const fs::path p = data / "recovery" / n;
+        Json j{Json::Object()};
+        j.set("journal", toUtf8(data / "нет такого" / "project.lsub-recovery"));
+        CHECK(writeFile(p, j.dump()) == Error::None);
+        fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(hours));
+        return p;
+    };
+    const fs::path fresh = stub("a.json", 0), old = stub("b.json", 2);
+    CHECK(findPending(data).empty() && fs::exists(fresh) && !fs::exists(old));
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     int n = 0;
@@ -662,7 +699,7 @@ int main(int argc, char **argv) {
     if (!only) {
         std::vector<std::thread> t;
         std::atomic<unsigned> seed = 1;
-        for (void (*f)() : {json, history, rate, file, session, torn, sequence, busy}) t.emplace_back(f);
+        for (void (*f)() : {json, history, rate, file, session, torn, sequence, busy, looking}) t.emplace_back(f);
         for (int i = 0; i < 4; ++i) t.emplace_back([&] { for (unsigned s; (s = seed++) <= 60;) killOne(self, s); });
         for (auto &x : t) x.join();
     }

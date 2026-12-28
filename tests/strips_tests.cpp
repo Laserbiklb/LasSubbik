@@ -266,11 +266,11 @@ static void drawing() {
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    const Awake awake;
     if (argc > 1) shots = argv[1];
     dir = fs::temp_directory_path() / ("lassubbik-strips-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
-    pictures(); waves(); drawing();
+    pictures(); waves();
+    { const Awake awake; drawing(); }
     std::error_code ec;
     fs::remove_all(dir, ec);
     CHECK(!fs::exists(dir, ec));
