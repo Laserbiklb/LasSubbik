@@ -1,6 +1,7 @@
 // Вкладка «Звук»: что считается выбранным и правки сразу многим.
 #include "soundpick.h"
 #include "sequence.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -25,6 +26,17 @@ int main() {
     CHECK(soundsOf(p, {film, sound}, film) == Ids{sound} && soundsOf(p, {film, sound}, sound) == Ids{sound});     // сцеплённые — это один
     CHECK(soundsOf(p, {late, pair}, pair) == Ids{pair});                                                         // и соединённые
     CHECK((soundsOf(p, {film, sound, song}, song) == Ids{song, sound}));
+    {   // Выделено всё в большом проекте: время растёт вместе с числом клипов, а не с его квадратом
+        Project big = p;
+        Picked all;
+        const Clip seen = *p.get<Clip>(film), loud = *p.get<Clip>(sound);
+        for (std::uint64_t i = 0; i < 4000; ++i) for (const bool heard : {false, true}) { Clip k = heard ? loud : seen; k.id = {77, i * 2 + heard + 1}; k.link = {78, i + 1}; k.start += std::int64_t(i) * kFlicks; big.put(k); if (!heard) all.insert(k.id); }
+        const auto began = std::chrono::steady_clock::now();
+        const auto got = soundsOf(big, all, {});
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        std::printf("  звук четырёх тысяч видео: %.0f мс\n", ms);
+        CHECK(got.size() == 4000 && got[0] == (Id{77, 2}) && got[3999] == (Id{77, 8000}) && ms < 1000);
+    }
     CHECK(soundsOf(p, {mute}, mute).empty() && soundsOf(p, {}, {}).empty() && soundsOf(p, {song}, {}) == Ids{song});
     CHECK((soundsOn(p, b) == Ids{song, late}));
     Project q = p;

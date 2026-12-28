@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <csignal>
+#include <iterator>
 #include <cstdio>
 #include <exception>
 #include <cstring>
@@ -1067,11 +1068,12 @@ int main(int argc, char **argv) {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--erase", "--follow", "--split", "--places", "--better", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
-    constexpr int kParts = 20, kTogether = 16;   // последние три меряют время: идут после остальных, каждая одна
+    constexpr int kParts = int(std::size(parts)), kTogether = kParts - 3;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};
     for (HANDLE h : {GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     const QByteArray only = qgetenv("LAS_PART");
+    if (!only.isEmpty() && std::none_of(std::begin(parts), std::end(parts), [&](const char *x) { return only == x; })) { std::printf("[НЕТ] нет такой части: %s\n", only.constData()); return 1; }
     std::fflush(stdout);
     // Сразу — по одной на три ядра: иначе в облаке, где их четыре, замеры меряют тесноту
     const int limit = qMax(2, int(std::thread::hardware_concurrency()) / 3);

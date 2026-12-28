@@ -14,16 +14,26 @@ std::shared_ptr<const Track> soundTrack(const Project &p, const Id &id) { const 
 
 std::vector<Id> soundsOf(const Project &p, const Picked &picked, const Id &clicked) {
     std::vector<Id> r;
-    const auto add = [&](const Id &id) { if (std::find(r.begin(), r.end(), id) == r.end()) r.push_back(id); };
+    std::set<Id> have;
+    const auto add = [&](const Id &id) { if (have.insert(id).second) r.push_back(id); };
+    // Звук, сцепленный с видео: один перебор на всё выделение. Отделённый голос — последним: у видео настраивается его фон
+    std::map<Id, std::vector<Id>> linked;
+    bool listed = false;
+    const auto list = [&] {
+        listed = true;
+        for (const bool voice : {false, true}) p.each<Clip>([&](const Clip &o) {
+            if (!o.link || !soundTrack(p, o.track)) return;
+            const EditStep *s = splitOf(o.edits);
+            if ((s && s->voice) == voice) linked[o.link].push_back(o.id);
+        });
+    };
     const auto take = [&](const Id &id) {
         const auto c = p.get<Clip>(id);
         if (!c) return;
         if (soundTrack(p, c->track)) return add(id);
-        // Отделённый голос — последним: у видео настраивается его фон
-        if (c->link) for (const bool voice : {false, true}) p.each<Clip>([&](const Clip &o) {
-            const EditStep *s = splitOf(o.edits);
-            if (o.link == c->link && !(o.id == id) && soundTrack(p, o.track) && (s && s->voice) == voice) add(o.id);
-        });
+        if (!c->link) return;
+        if (!listed) list();
+        if (const auto i = linked.find(c->link); i != linked.end()) for (const Id &o : i->second) add(o);
     };
     const bool one = !clicked ? picked.size() == 1 : picked.contains(clicked) && together(p, {clicked}) == picked;
     if (clicked && picked.contains(clicked)) take(clicked);
