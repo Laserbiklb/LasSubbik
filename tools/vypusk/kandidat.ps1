@@ -11,8 +11,8 @@ $version = if ([IO.File]::ReadAllText("$root\CMakeLists.txt") -match 'set\(LAS_V
 if ($Prev) {
     if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Метка $env:GITHUB_REF_NAME, а версия в коде $version" }
     if (-not [IO.File]::ReadAllText("$root\res\whatsnew.md").StartsWith("# $version")) { throw "В «Что нового» первой должна быть версия $version" }
-    # Предварительные выпуски (модели нейросетей) не в счёт
-    $last = & gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName'
+    # Пробные версии — тоже: от них обновятся те, кто пробовал. Модели нейросетей (neuro-1) — не версия
+    $last = & gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | Where-Object { $_ -match '^v2\.\d+\.\d+$' } | Sort-Object { [version]$_.Substring(1) } | Select-Object -Last 1
     if ($LASTEXITCODE) { throw 'Список выпусков не прочитался' }
     if (-not $last) { 'Прошлых выпусков нет: этот — первый'; exit 0 }
     if ([version]$last.Substring(1) -ge [version]$version) { throw "Уже выложена версия $last" }

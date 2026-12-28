@@ -1,7 +1,8 @@
 ﻿# Выкладывает проверенного кандидата в выпуски GitHub. Только по слову Дмитрия «публикуй».
 #   vylozhit.ps1 -From папка [-Gh gh.exe]             — только проверить
 #   vylozhit.ps1 -From папка [-Gh gh.exe] -Vylozhit   — проверить и выложить
-param([Parameter(Mandatory)][string]$From, [string]$Gh = 'gh', [string]$Build = "$PSScriptRoot\..\..\build", [switch]$Vylozhit)
+#   -Proba — пробная версия для друзей: на странице выпусков видна, но сама ни у кого не ставится
+param([Parameter(Mandatory)][string]$From, [string]$Gh = 'gh', [string]$Build = "$PSScriptRoot\..\..\build", [switch]$Vylozhit, [switch]$Proba)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $From = (Resolve-Path $From).Path
@@ -20,10 +21,13 @@ foreach ($f in $list.files | Where-Object { $_.version -eq $version }) {
 }
 if (-not (Test-Path "$From\LasSubbik2-Setup.exe")) { throw 'Нет установщика' }
 $page = [IO.File]::ReadAllText("$PSScriptRoot\stranica.md").Replace('{что нового}', (($list.notes -split '(?m)^# ')[1] -split "`n", 2)[1].Trim())
+if ($Proba) { $page = [IO.File]::ReadAllText("$PSScriptRoot\proba.md") + "`n" + $page }
 $text = Join-Path $env:TEMP "lassubbik-$version.md"
 [IO.File]::WriteAllText($text, $page, (New-Object Text.UTF8Encoding $false))
 "Версия $version, страница: $text"
 if (-not $Vylozhit) { 'Проверено. Ничего не выложено.'; exit 0 }
+$kind = if ($Proba) { '--prerelease', '--latest=false' } else { , '--latest' }
+$title = if ($Proba) { "LasSubbik $version — пробная версия" } else { "LasSubbik $version" }
 $files = @(Get-ChildItem $From -File | ForEach-Object FullName)
-& $Gh release create "v$version" @files -R Laserbiklb/LasSubbik --verify-tag --latest --title "LasSubbik $version" --notes-file $text
+& $Gh release create "v$version" @files -R Laserbiklb/LasSubbik --verify-tag @kind --title $title --notes-file $text
 if ($LASTEXITCODE) { throw 'GitHub не принял выпуск' }
