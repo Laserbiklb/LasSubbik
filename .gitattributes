@@ -2,3 +2,4 @@
 *.png binary
 third_party/** -text
 *.onnx binary
+*.lsub binary

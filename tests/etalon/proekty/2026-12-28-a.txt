@@ -1,0 +1,13 @@
+settings 1
+media 6
+track 28
+clip 37
+cue 14
+mask 21
+marker 5
+person 0
+drawing 3
+end 17188416000
+places 9951628933
+letters 3199
+steps 109 109

@@ -191,6 +191,7 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
     Loaded back;
     back = loadProject(file);
     CHECK(back.error == Error::None && same(back.state.project, last));
+    if (const QString keep = qEnvironmentVariable("LAS_KEEP"); !keep.isEmpty()) QFile::copy(QString::fromStdWString(file.wstring()), keep);      // в эталоны старых проектов
     // Отменить всё и вернуть всё
     int n = 0;
     const bool kept = doc.state().steps.size() < std::size_t(doc.limit());      // история помнит не больше стольких шагов
