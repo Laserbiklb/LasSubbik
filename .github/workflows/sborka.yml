@@ -14,6 +14,13 @@ env:
   LASSUBBIK_FFMPEG: ${{ github.workspace }}/oblako/ffmpeg
   LASSUBBIK_WINML: ${{ github.workspace }}/oblako/winml
   LASSUBBIK_LLAMA: ${{ github.workspace }}/oblako/llama
+  # Собранное раньше берётся готовым. Выпуск (vypusk.yml) всегда собирается с нуля
+  LASSUBBIK_CCACHE: ${{ github.workspace }}/oblako/ccache/ccache.exe
+  CCACHE_DIR: ${{ github.workspace }}/zapas
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_NOHASHDIR: '1'
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 700M
 
 jobs:
   windows:
@@ -21,7 +28,7 @@ jobs:
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      matrix: { chast: [всё, окна] }
+      matrix: { chast: [всё-1, всё-2, всё-3, окна-1, окна-1.25, окна-1.5, окна-2] }
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,9 +41,16 @@ jobs:
       - name: Qt и FFmpeg
         shell: powershell
         run: .\tools\oblako\vzyat.ps1 -To oblako
+      - name: Собранное раньше
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: zapas, key: "sobrano-${{ github.sha }}", restore-keys: sobrano- }
       - name: Сборка
         shell: powershell
         run: .\tools\oblako\sborka.ps1
+      - name: Запомнить собранное
+        if: matrix.chast == 'всё-1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: zapas, key: "sobrano-${{ github.sha }}-${{ github.run_attempt }}" }
       - name: Экран 1920×1080 и отчёты Windows
         shell: powershell
         run: .\tools\oblako\ekran.ps1
@@ -62,6 +76,9 @@ jobs:
       - name: Qt, FFmpeg и Velopack
         shell: powershell
         run: .\tools\oblako\vzyat.ps1 -To oblako -Vpk
+      - name: Собранное раньше
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: zapas, key: "sobrano-${{ github.sha }}", restore-keys: sobrano- }
       - name: Сборка и упаковка
         shell: powershell
         run: .\tools\oblako\vypusk.ps1 -Tools oblako -Out out\proba

@@ -48,6 +48,13 @@ if (-not (Test-Path "$To\winml\bin\DirectML.dll")) {
     if (-not (Test-Path "$To\winml\bin\DirectML.dll")) { throw 'Не распаковался Windows ML' }
     Remove-Item "$To\winml.zip"
 }
+if (-not (Test-Path "$To\ccache\ccache.exe")) {
+    # Помнит уже собранные части: одинаковый код второй раз не собирается
+    Get-Checked 'https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip' "$To\ccache.zip" 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e'
+    & 7z e -y "-o$To\ccache" "$To\ccache.zip" ccache.exe -r | Out-Null
+    if (-not (Test-Path "$To\ccache\ccache.exe")) { throw 'Не распаковался ccache' }
+    Remove-Item "$To\ccache.zip"
+}
 if (-not (Test-Path "$To\llama\bin\llama.dll")) {
     Get-Checked 'https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-vulkan-x64.zip' "$To\llama.zip" '5d23e70dfc05201518b05ec7d5b3f475c8a068febf9faf86e79d6d717597f5af'
     & 7z e -y "-o$To\llama\bin" "$To\llama.zip" llama.dll mtmd.dll ggml.dll ggml-base.dll ggml-vulkan.dll libomp.dll 'ggml-cpu-*.dll' -r | Out-Null

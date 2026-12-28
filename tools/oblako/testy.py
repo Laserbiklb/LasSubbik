@@ -1,13 +1,22 @@
 # Прогоняет тесты в облаке: независимые — одновременно, окна — по одному масштабу.
 # Непройденное видно прямо на странице сборки.
-#   testy.py папка_сборки общие | всё | окна  [папка_снимков]      всё — кроме окон: вместе с ними не укладывается в час
+#   testy.py папка_сборки общие | всё | окна  [папка_снимков]      всё — кроме окон
+#   всё-1 … всё-3 — треть от «всё», окна-1.25 — окна одного размера: каждая часть на своей машине, вместе — то же самое
+#   testy.py - части — сверить, что в частях есть всё и ничего дважды
 import os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 build, what = os.path.abspath(sys.argv[1]), sys.argv[2]
-shots = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
+whole, _, part = what.partition('-')
+shots = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] != '--spisok' else None
 win = os.name == 'nt'
 sys.stdout.reconfigure(encoding='utf8')
+if what == 'части':
+    def spisok(w): return subprocess.run([sys.executable, __file__, '-', w, '--spisok'], capture_output=True, check=True).stdout.decode('utf8').split('\n')[:-1]
+    all_ = [x.strip() for x in spisok('всё')]
+    parts = [x.strip() for k in '123' for x in spisok('всё-' + k)]
+    print(f'Работ {len(all_)}, в частях {len(parts)}')
+    sys.exit(0 if sorted(all_) == sorted(parts) and len(set(all_)) == len(all_) else 1)
 bad = []
 
 
@@ -49,33 +58,54 @@ if os.environ.get('LASSUBBIK_QT') and win:
 exe = lambda n: [os.path.join(build, n + '_tests' + ('.exe' if win else ''))]
 names = ['core', 'project', 'speed', 'level', 'effect', 'edit', 'duck', 'voice', 'tracks', 'arrange', 'montage', 'tools', 'files', 'grip', 'soundpick', 'cuefile', 'person', 'cuestyle', 'sheet', 'cueanim', 'text', 'placing', 'keyrules', 'drawing', 'decor', 'render', 'cutout', 'spell', 'fontshelf', 'fontlater', 'compound', 'psd', 'bank', 'report', 'storage', 'update', 'setup',
          'autosubs', 'frametext', 'burned', 'erasing', 'painting', 'refining', 'splitting', 'paintgroups', 'voices', 'translate', 'hear', 'voicegroup', 'voicesplit', 'cleanvoice', 'services', 'follow', 'surface', 'mask', 'lead'] + (['unzip', 'fonts', 'frames', 'media', 'light', 'sound', 'fx', 'bake', 'separate', 'place', 'better', 'strips', 'compose', 'caption', 'picture', 'ink', 'app', 'guard',
-         'veil', 'fills', 'paints', 'neuro', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if what == 'всё' else [])
-jobs = [(n, exe(n)) for n in names] if what != 'окна' else []
-if what == 'всё':
-    jobs.append(('посредник', ['node', 'tools/posrednik/test.mjs']))
-with ThreadPoolExecutor(4) as pool:
-    raw = list(pool.map(lambda j: run(*j), jobs))
-    done = [show(r) for r in raw]
-if what == 'всё':
-    # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно
-    done.append(show(run('engine', exe('engine'))))
-    done.append(show(run('speech', exe('speech'))))
-    done.append(show(run('mix', exe('mix'))))       # считает звук вовремя: рядом с другими не успевает
-    done.append(show(run('record', exe('record'))))
-    done.append(show(run('vst', exe('vst'))))       # и здесь меряется время ответа плагинов
+         'veil', 'fills', 'paints', 'neuro', 'spoken', 'dictation', 'online', 'tongue', 'eyes', 'burnedfind', 'who', 'follower', 'holder'] if whole == 'всё' else [])
+THIRDS = 3
+# Сколько секунд идут самые долгие: по ним работа делится поровну. Устареет — части станут неровными, но ничего не пропадёт
+LONG = {'player 7': 117, 'player 4': 112, 'vst': 100, 'light': 97, 'transport 1': 82, 'strips': 72, 'caption': 61, 'player 14': 54, 'player 0': 52, 'player 19': 49, 'record': 46, 'paints': 43, 'mask': 42,
+        'compose': 39, 'veil': 36, 'media': 34, 'fx': 31, 'рендер кадров': 28, 'engine': 27, 'project': 25, 'place': 25, 'better': 23, 'player 3': 22, 'fills': 21, 'transport 0': 20, 'рендер целиком': 17}
+
+
+def mine(all_, k):                          # работы части k: самые долгие раздаются первыми — той части, где пока меньше
+    load, to = [0.] * THIRDS, {}
+    for n, w in sorted(((n, w) for n, _, w in all_), key=lambda x: (-x[1], x[0])):
+        to[n] = min(range(THIRDS), key=lambda q: load[q])
+        load[to[n]] += w
+    return [x for x in all_ if to[x[0]] == k]
+
+
+together = [(n, exe(n), LONG.get(n, 4) / 4) for n in names] if whole != 'окна' else []       # идут по четыре сразу
+alone = []
+if whole == 'всё':
+    together.append(('посредник', ['node', 'tools/posrednik/test.mjs'], 1))
+    # Движок проверяет время кадров, а media и compose без видеокарты занимают весь процессор: он — отдельно.
+    # mix, record и vst считают звук вовремя: рядом с другими не успевают
+    alone = [(n, exe(n)) for n in ('engine', 'speech', 'mix', 'record', 'vst')]
     # Воспроизведение и просмотр — по частям: у каждой свой предел времени
-    for part in range(3):
-        done.append(show(run(f'transport {part}', exe('transport') + ['--part', str(part)])))
-    for part in range(26):
-        done.append(show(run(f'player {part}', exe('player') + ['--part', str(part)])))
-    done.append(show(run('рендер кадров', exe('film'))))
-    done.append(show(run('звук рендера', exe('soundtrack'))))
-    done.append(show(run('рендер целиком', exe('take'))))
-if what == 'окна':
+    alone += [(f'transport {k}', exe('transport') + ['--part', str(k)]) for k in range(3)]
+    alone += [(f'player {k}', exe('player') + ['--part', str(k)]) for k in range(26)]
+    alone += [('рендер кадров', exe('film')), ('звук рендера', exe('soundtrack')), ('рендер целиком', exe('take'))]
+    alone = [(n, line, LONG.get(n, 8)) for n, line in alone]
+if part and whole == 'всё':
+    if part not in [str(k + 1) for k in range(THIRDS)]:
+        sys.exit(f'Нет такой части: {what}')
+    ours = {x[0] for x in mine(together + alone, int(part) - 1)}
+    together, alone = [x for x in together if x[0] in ours], [x for x in alone if x[0] in ours]
+if len(sys.argv) > 3 and sys.argv[3] == '--spisok':
+    print('\n'.join(x[0] for x in together + alone))
+    sys.exit(0)
+with ThreadPoolExecutor(4) as pool:
+    done = [show(r) for r in pool.map(lambda j: run(*j[:2]), together)]
+for n, line, _ in alone:
+    done.append(show(run(n, line)))
+SCALES = ('1', '1.25', '1.5', '2')
+if whole == 'окна' and part and part not in SCALES:
+    sys.exit(f'Нет такого размера: {what}')
+if whole == 'окна' and part in ('', SCALES[0]):
     # Имя папки — латиницей: в облаке русские буквы в параметрах программы пропадают
     done.append(show(run('панель реплики', exe('app') + [os.path.join(shots or 'snimki', 'replika'), '--cue'])))
     done.append(show(run('окно «Шрифты»', exe('app') + [os.path.join(shots or 'snimki', 'shrifty'), '--fonts'])))
-    for scale in ('1', '1.25', '1.5', '2'):
+if whole == 'окна':
+    for scale in [part] if part else SCALES:
         line = exe('window') + ([os.path.join(shots, scale)] if shots else [])
         done.append(show(run(f'окна, масштаб {scale}', line, {'QT_SCALE_FACTOR': scale}, 480)))         # облачные машины бывают в полтора раза медленнее
 note('notice', '\n'.join(done))

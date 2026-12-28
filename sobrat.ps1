@@ -19,6 +19,8 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
 }
 $build = "$PSScriptRoot\build"
 $own = @(); $targets = @()
+# В облаке: собранное раньше берётся готовым. Отладочные сведения тогда — внутри каждого файла, иначе их не разделить
+$quick = @(if ($env:LASSUBBIK_CCACHE) { "-DCMAKE_C_COMPILER_LAUNCHER=$env:LASSUBBIK_CCACHE", "-DCMAKE_CXX_COMPILER_LAUNCHER=$env:LASSUBBIK_CCACHE", '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' })
 if ($Proba) {
     $build = "$PSScriptRoot\build-proba"
     $own = '-DLAS_ID=LasSubbik2Proba', '-DLAS_NAME=LasSubbik 2 Proba', "-DLAS_VERSION=$Proba", '-DLAS_UPDATE_BASE=http://127.0.0.1:8791/'
@@ -26,7 +28,7 @@ if ($Proba) {
 }
 if ($Proba -or -not (Test-Path "$build\build.ninja")) {
     & "$cm\CMake\bin\cmake.exe" -S $PSScriptRoot -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$cm\Ninja\ninja.exe" `
-        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$qt" @own
+        -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$qt" @own @quick
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 & "$cm\CMake\bin\cmake.exe" --build $build @targets
