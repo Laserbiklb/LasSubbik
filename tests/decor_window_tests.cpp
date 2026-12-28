@@ -337,6 +337,22 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             drag(at(sees.cx, sees.cy), at(sees.cx, sees.cy));
             CHECK(w.timeline()->picked().contains(pic) && !w.timeline()->picked().contains(cue));
             saveWhole(w, "Профи-надпись-под-картинкой");
+            // Слева картинка прозрачная: там щелчок достаётся надписи под ней, справа — самой картинке
+            {
+                QImage half(400, 250, QImage::Format_ARGB32);
+                half.fill(Qt::transparent);
+                { QPainter brush_(&half); brush_.fillRect(200, 0, 200, 250, QColor(20, 90, 160)); }
+                CHECK(half.save(dir + "/дыра.png"));
+                Project z = now();
+                Media hole; hole.id = Id::make(); hole.type = int(MediaType::Image); hole.path = (dir + "/дыра.png").toStdString(); z.put(hole);
+                Clip c = *z.get<Clip>(pic); c.media = hole.id; z.put(c);
+                CHECK(w.workspace().edit(z, "Дыра"));
+                w.timeline()->setPicked({});
+                const auto pick = [&](int by) { w.timeline()->setPicked({}); drag(at(sees.cx, sees.cy) + QPoint(by, 0), at(sees.cx, sees.cy) + QPoint(by, 0)); return w.timeline()->picked(); };
+                CHECK(until([&] { return pick(-25).contains(cue); }, 5000));
+                CHECK(pick(25).contains(pic));
+                fire("undo");
+            }
             fire("undo");
             w.timeline()->setPicked({pic});
         }

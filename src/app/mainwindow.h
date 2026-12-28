@@ -527,6 +527,7 @@ private:
     bool bent(const core::Project &p, const core::Id &id) const;
     static bool straighten(core::Project &p, const core::Id &id, bool mesh);
     void formGrips(const core::Project &p, engine::PreviewScene::Grips &g);    // углы или сетка того, чью форму тянут
+    bool seeThrough(const core::Project &p, const core::Clip &c, std::int64_t at, const QPointF &px);          // здесь картинка прозрачная: щелчок достаётся тому, что под ней
     std::optional<core::FrameBox> clipBox(const core::Project &p, const core::Clip &c, std::int64_t at);       // рамка клипа на кадре; пусто — не видно
     core::Ride rideOfCue(const core::Project &p, const core::Id &id) const;
     QPointF toView(const letters::Point &q) const;                             // точка кадра — на экране

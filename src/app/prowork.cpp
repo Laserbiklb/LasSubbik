@@ -301,6 +301,26 @@ core::GripHit MainWindow::gripAt(const core::FrameBox &b, const QPointF &px) con
     return core::gripHit(core::boxInView(b, *m_workspace->project().settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k), s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
 }
 
+// По маленькой копии: она читается в стороне, а пока её нет, картинка считается сплошной
+bool MainWindow::seeThrough(const core::Project &p, const core::Clip &c, std::int64_t at, const QPointF &px) {
+    const auto m = p.get<core::Media>(c.media);
+    const double shape = shapeOf(c.media);
+    if (!m || m->type != int(core::MediaType::Image) || !m_decor || shape <= 0) return false;
+    const QImage i = m_decor->pictures().get(*m, 256);
+    if (i.isNull() || !i.hasAlphaChannel()) return false;
+    const core::Ride ride = core::rideNow(p, c.bind, at);
+    const core::Rect f = m_player->frameRect();
+    if (ride.flat() || f.w <= 0) return false;
+    const core::Spot q = ride.back({(px.x() - f.x) * p.settings()->width / f.w, (px.y() - f.y) * p.settings()->height / f.h});
+    const core::Placement z = core::placementAt(c, core::Grid(p).snap(at));
+    double u = 0, v = 0;
+    if (!letters::pictureForm(p, c, shape, at).at(q.x, q.y, u, v)) return false;
+    const int x = int((z.left + std::clamp(u, 0., 1.) * (1 - z.left - z.right)) * i.width()), y = int((z.top + std::clamp(v, 0., 1.) * (1 - z.top - z.bottom)) * i.height());
+    // Рядом с краем — ещё сама картинка: в тонкое иначе не попасть
+    for (int b = std::max(0, y - 2); b <= std::min(i.height() - 1, y + 2); ++b) for (int a = std::max(0, x - 2); a <= std::min(i.width() - 1, x + 2); ++a) if (qAlpha(i.pixel(a, b)) > 20) return false;
+    return true;
+}
+
 // Верхнее видео или картинка под мышью; пусто — нет
 core::Id MainWindow::clipUnder(const QPointF &px) {
     const core::Project &p = m_workspace->project();
@@ -309,7 +329,7 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->clip->track);
         const auto box = clipBox(p, *i->clip, at);
-        if (!t || !box || (t->locked && m_tab != Tab::Decor) || !gripAt(*box, px).what) continue;
+        if (!t || !box || (t->locked && m_tab != Tab::Decor) || !gripAt(*box, px).what || seeThrough(p, *i->clip, at, px)) continue;
         // В «Оформлении» берут только картинки: видео над ней её закрывает
         if (m_tab == Tab::Decor && t->type != int(core::TrackType::Image)) return {};
         if (!t->locked) return i->clip->id;
