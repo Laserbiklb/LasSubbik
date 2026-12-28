@@ -10,6 +10,7 @@ namespace core {
 namespace {
 constexpr int kEven = 28, kNear = 34;                      // отличие от фона: у края картинки и при заливке
 constexpr double kShare = .6, kMost = .97, kLeast = .01;
+constexpr double kFaint = 16, kFaintMost = .2;             // цвет через границу выреза почти не меняется; столько таких мест — фон не одноцветный, а плавный
 constexpr int kSoft = 2;                                   // ширина плавного края
 const std::string &place() { static const std::string s = dataName("cut/"); return s; }
 bool locked(const Project &p, const Clip &c) { const auto t = p.get<Track>(c.track); return t && t->locked; }
@@ -55,10 +56,28 @@ bool cutFlat(std::span<std::uint8_t> dots, int w, int h) {
         if (i + std::size_t(w) < all) touch(i + std::size_t(w));
     }
     if (double(taken) > kMost * double(opaque) || double(taken) < kLeast * double(opaque)) return false;
+    const auto around = [&](int x, int y, int r, const auto &f) { for (int v = std::max(0, y - r); v <= std::min(h - 1, y + r); ++v) for (int u = std::max(0, x - r); u <= std::min(w - 1, x + r); ++u) f(std::size_t(v) * std::size_t(w) + std::size_t(u)); };
+    // Фон переходит из цвета в цвет — заливка остановилась посреди него, а не у предмета: пусть смотрит нейросеть
+    {
+        std::vector<std::uint32_t> line;
+        for (std::size_t i = 0; i < all; ++i) if (!gone[i] && solid(i)) {
+            const std::size_t x = i % std::size_t(w);
+            if ((x && gone[i - 1]) || (x + 1 < std::size_t(w) && gone[i + 1]) || (i >= std::size_t(w) && gone[i - std::size_t(w)]) || (i + std::size_t(w) < all && gone[i + std::size_t(w)])) line.push_back(std::uint32_t(i));
+        }
+        const std::size_t step = std::max<std::size_t>(1, line.size() / 20000);
+        std::size_t faint = 0, looked = 0;
+        for (std::size_t n = 0; n < line.size(); n += step) {
+            double in = 0, out = 0;
+            int ins = 0, outs = 0;
+            around(int(line[n] % std::uint32_t(w)), int(line[n] / std::uint32_t(w)), 4, [&](std::size_t k) { if (!solid(k)) return; if (gone[k]) { out += away(k); ++outs; } else { in += away(k); ++ins; } });
+            ++looked;
+            faint += in / std::max(1, ins) - out / std::max(1, outs) < kFaint;
+        }
+        if (double(faint) > kFaintMost * double(looked)) return false;
+    }
     // Плавный край: точка у границы — смесь фона и предмета. Предмет — самая непохожая на фон точка рядом
     struct Soft { std::size_t at; std::array<std::uint8_t, 4> dot; };
     std::vector<Soft> soft;
-    const auto around = [&](int x, int y, int r, const auto &f) { for (int v = std::max(0, y - r); v <= std::min(h - 1, y + r); ++v) for (int u = std::max(0, x - r); u <= std::min(w - 1, x + r); ++u) f(std::size_t(v) * std::size_t(w) + std::size_t(u)); };
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
         const std::size_t i = std::size_t(y) * std::size_t(w) + std::size_t(x);
         if (gone[i] || !solid(i)) continue;

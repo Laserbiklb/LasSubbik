@@ -169,7 +169,8 @@ public:
     // На видеокартах слабее 8 ГБ тяжёлая работа занимает видеокарту одна. Light — не ждёт: занято — считает процессором.
     // Heavy — ждёт своей очереди с самого начала, Cuda — только когда дойдёт до cuda(): без дополнения ей видеокарта не нужна
     enum class Use { Light, Cuda, Heavy };
-    Done work(std::stop_token stop, const std::function<void(Room &)> &job, Use use = Use::Light);
+    // big — эта работа знает про большую модель, оставленную brief(); перед любой другой помощник её выгружает
+    Done work(std::stop_token stop, const std::function<void(Room &)> &job, Use use = Use::Light, bool big = false);
     void release();                                // память нужна просмотру: выгрузить, если сейчас не считает
     bool loaded() const;
     std::vector<Card> cards(std::stop_token stop = {});

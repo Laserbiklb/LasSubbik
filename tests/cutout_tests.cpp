@@ -77,6 +77,14 @@ static void motley() {
         for (int y = 0; y < 100; ++y) for (int x = part; x < 100; ++x) half.set(x, y, {(x * 37 + y * 91) % 200, (x * 53) % 200, (y * 29) % 200});
         CHECK(half.cut() == (part == 70));
     }
+    // Плавный фон: край почти весь похож, но заливка остановилась бы посреди фона. Тот же предмет на лёгком затемнении — режется
+    for (const int fall : {12, 70}) {
+        Pic g(300, 200, {});
+        for (int y = 0; y < 200; ++y) for (int x = 0; x < 300; ++x) { const int v = 210 - int(fall * std::hypot((x - 150) / 150., (y - 100) / 100.)); g.set(x, y, {v, v, v + 5}); }
+        g.ball(150, 110, 45, {200, 60, 40});
+        const auto before = g.d;
+        CHECK(g.cut() == (fall == 12) && (fall == 12 || g.d == before));
+    }
     std::vector<std::uint8_t> none;
     CHECK(!cutFlat(none, 0, 0) && !cutFlat(none, 10, 10));
 }
@@ -252,10 +260,23 @@ static void thing() {
     CHECK(!cutThing(same, W, H, std::vector<float>(10), n, where));
 }
 
-int main() {
+// cutout_tests <вход> <выход>: ровный фон у настоящей картинки; вход — ширина, высота (int32) и RGBA
+static int real(char **argv) {
+    std::ifstream f(argv[1], std::ios::binary);
+    std::int32_t z[2]{};
+    f.read(reinterpret_cast<char *>(z), 8);
+    std::vector<std::uint8_t> d(std::size_t(z[0]) * std::size_t(z[1]) * 4);
+    f.read(reinterpret_cast<char *>(d.data()), std::streamsize(d.size()));
+    std::printf("%s\n", cutFlat(d, z[0], z[1]) ? "вырезано" : "фон не одноцветный");
+    std::ofstream(argv[2], std::ios::binary).write(reinterpret_cast<const char *>(d.data()), std::streamsize(d.size()));
+    return 0;
+}
+
+int main(int argc, char **argv) {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
+    if (argc > 2) return real(argv);
     flat(); motley(); holes(); clips(); outlines(); looks(); files(); fast(); thing();
     std::printf("«Убрать фон»: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

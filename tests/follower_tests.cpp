@@ -213,6 +213,26 @@ static void spare() {
     CHECK(look(*plain(9), {{{.3, .5}, 1}, {{.1, .1}, 0}}, {}).size() == std::size_t(kFormMask) * kFormMask && other == 3);
 }
 
+// follower_tests <помощник> <папка sam3> --pair <папка edgetam>: слежение, SAM 3 и снова слежение — вместе в видеопамяти не лежат
+static int pairUp(char **argv) {
+    Bench::setHelper(argv[1]);
+    auto bench = std::make_shared<Bench>();
+    auto eye = std::make_shared<SharpEye>(bench, argv[2]);
+    const auto used = [](const char *what) { std::printf("%s: ", what); std::fflush(stdout); std::system("nvidia-smi --query-gpu=memory.used --format=csv,noheader"); };
+    const std::vector<FormPoint> q{{{230. / 960, 300. / 540}, 1}};
+    for (int k = 0; k < 2; ++k) {
+        FormMemory m(bench, argv[4]);
+        for (int i = 0; i < 6; ++i) CHECK(!m.step(formPixels(*scene(i / 15.)), i ? std::vector<FormPoint>{} : q, {}).empty());
+        CHECK(m.how().gpu && !m.how().fellBack);
+        used("слежение");
+        const auto y = eye->look(*scene(k / 15.), q, {});
+        CHECK(y && !y->empty() && eye->looked() == k + 1);
+        used("SAM 3");
+    }
+    std::printf("Проверок %d, не прошло %d\n", total, failed);
+    return failed;
+}
+
 // follower_tests <помощник> <папка sam3> --sharp: видеокарта против процессора по числам, потом кот щелчком и рамкой
 static int sharp(char **argv) {
     Bench::setHelper(argv[1]);
@@ -280,6 +300,7 @@ static int cutReal(char **argv, int argc) {
 
 int main(int argc, char **argv) {
     if (argc > 7 && !std::strcmp(argv[3], "--cut")) return cutReal(argv, argc);
+    if (argc > 4 && !std::strcmp(argv[3], "--pair")) return pairUp(argv);
     if (argc > 3 && !std::strcmp(argv[3], "--sharp")) try { return sharp(argv); } catch (const std::exception &e) { std::printf("не вышло: %s\n", e.what()); return 1; }
     if (argc > 2) return real(argc, argv);
     steps(); things(); spare();

@@ -208,7 +208,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
     t.ask = way;
     t.text = {tx(way ? "track.task" : "object.task"), {}, tx("track.task.stop"), tx("track.task.stop.text"), tx("track.task.busy"), tx("track.task.busy.text")};
     const std::function<neuro::FormNet()> make = formNet;
-    t.work = [l, make, look = form && !way ? formLook() : neuro::FormLook{}, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
+    t.work = [l, make, look = form && !way ? formLook() : neuro::FormLook{}, eye = m_eye, points = dotNet, way, form, bench = m_bench, folder = m_library->file(m_library->find(form ? "edgetam" : "tapnext"), ""), indexes = &m_player->stage().indexes(), card = m_player->stage().baker() ? m_player->stage().baker()->card() : std::nullopt](TaskControl &c) {
         const std::int64_t began = core::nowMs();
         try {
             // Точкам нужна вся чёткость, но больше 1920 она уже ничего не даёт
@@ -263,7 +263,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
                 l->halted = e.stopped;
             } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), look, c.stop());
             else if (!c.stopped()) throw std::runtime_error("no frame");
-            l->gpu = memory->how().gpu;
+            l->gpu = memory->how().gpu || (look && eye && eye->looked());
         } catch (const neuro::Stopped &) {
         } catch (const std::exception &) { if (!c.stopped()) { l->broken = true; core::warn("follow.failed"); } }
         l->ms = core::nowMs() - began;

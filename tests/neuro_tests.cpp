@@ -179,6 +179,15 @@ static void troubles() {
         b.setCpuOnly(false);
         Bench::setCuda({});
     }
+    // Большая модель остаётся только для своей же работы: перед чужой помощник начинает заново
+    {
+        b.work({}, [&](Room &r) { r.clear(); r.talk("text", "sound", 100); r.brief(); }, Bench::Use::Light, true);
+        bool same = false, other = true, later = false;
+        b.work({}, [&](Room &r) { same = r.has("text"); }, Bench::Use::Light, true);
+        b.work({}, [&](Room &r) { other = r.has("text"); r.talk("text", "sound", 100); });
+        b.work({}, [&](Room &r) { later = r.has("text"); r.clear(); });      // обычная лежит и дальше
+        CHECK(same && !other && later);
+    }
     // Разговор: вопрос по кускам, ответ порциями, ход только вперёд; видеокарта потерялась — всё сначала на процессоре
     for (const bool lost : {false, true}) {
         std::string s;

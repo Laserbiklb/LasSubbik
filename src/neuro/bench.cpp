@@ -372,7 +372,7 @@ void Bench::open(std::stop_token stop, bool gpu) {
     m_room->m_cudaUsed = false;
 }
 
-Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job, Use use) {
+Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> &job, Use use, bool big) {
     {
         std::unique_lock l(m_lock);
         if (!m_wake.wait(l, stop, [&] { return !m_busy; })) throw Stopped{};
@@ -394,6 +394,7 @@ Bench::Done Bench::work(std::stop_token stop, const std::function<void(Room &)> 
         try {
             open(stop, gpu);
             m_room->m_cudaOff = !cuda;
+            if (m_room->m_brief && !big) m_room->clear();
             const Card *c = m_room->card() >= 0 ? bestCard(m_room->m_cards) : nullptr;
             const bool roomy = c && levelOf(*c) == Level::Strong;          // от 8 ГБ хватает всем сразу
             if (c && !roomy) {
