@@ -687,7 +687,9 @@ static void frame(MainWindow &w, Settings &s, const QString &dir) {
     // Не вышло: папки нет, файл проекта
     answer = dir + "/нет такой/кадр.png";
     w.commands().trigger("save.frame");
-    CHECK(said("Не получилось сохранить кадр") && QString::fromStdU32String(last().text) == "Такой папки больше нет.");
+    const bool told = said("Не получилось сохранить кадр") && QString::fromStdU32String(last().text) == "Такой папки больше нет.";
+    if (!told) std::printf("[НЕТ] сказано: «%s» — «%s»\n", qPrintable(QString::fromStdU32String(last().title)), qPrintable(QString::fromStdU32String(last().text)));
+    CHECK(told);
     answer = dir + "/готовое/второй.png";
     w.commands().trigger("save.frame");
     CHECK(said("Кадр сохранён: второй.png"));
