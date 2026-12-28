@@ -1,0 +1,6 @@
+Дополнение «FFmpeg» — отдельная программа ffmpeg.exe 9.1 с кодировщиками x264 и x265.
+Она скачивается по вашему согласию, работает отдельно от LasSubbik 2 и распространяется под GNU GPL версии 3.
+
+Полный текст GPL лежит рядом с ней, в папке дополнения: файл LICENSE.
+Сборка и ссылки на исходники: https://www.gyan.dev/ffmpeg/builds/ и https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+Исходники FFmpeg: https://ffmpeg.org, x264: https://code.videolan.org/videolan/x264, x265: https://bitbucket.org/multicoreware/x265_git

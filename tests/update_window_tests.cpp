@@ -1,5 +1,6 @@
 // Обновления: проверка, скачивание, сообщения, окна «Что нового» и «О программе», запускающий файл.
 // Шестая часть window_tests, на своём невидимом рабочем столе. Сеть — поддельная.
+#include "library.h"
 #include "app.h"
 #include "identity.h"
 #include "json.h"
@@ -9,6 +10,8 @@
 #include "sha256.h"
 #include "sign.h"
 #include "single.h"
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -268,10 +271,32 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
         save(*w.licensesWindow(), "licenses");
         click(w.licensesWindow()->textsButton());
         CHECK(opened.last().endsWith("/licenses"));
+        // Щелчок по строке — полный текст; файла нет (программа не из установщика) — папка
+        const auto rows = w.licensesWindow()->rows();
+        CHECK(rows.size() == licenses().size() && rows[0]->accessibleName() == "Qt 6.12.1");
+        rows[0]->click();
+        CHECK(opened.last().endsWith("/licenses"));
+        const QString folder = QApplication::applicationDirPath() + "/licenses";
+        QDir().mkpath(folder);
+        { QFile f(folder + "/Qt-LGPL-3.0.txt"); CHECK(f.open(QIODevice::WriteOnly)); f.write("текст"); }
+        rows[0]->click();
+        CHECK(QDir::fromNativeSeparators(opened.last()).endsWith("/licenses/Qt-LGPL-3.0.txt"));
+        QDir(folder).removeRecursively();
+        for (QScrollArea *a : w.licensesWindow()->findChildren<QScrollArea *>()) a->verticalScrollBar()->setValue(a->verticalScrollBar()->maximum() * 6 / 10);
+        QTest::qWait(30);
+        save(*w.licensesWindow(), "licenses-models");
         QTest::keyClick(w.licensesWindow(), Qt::Key_Return);
         CHECK(until([&] { return !w.licensesWindow(); }));
     }
-    CHECK(licenses().size() == 22);
+    // Ничего не забыто: у каждой нейросети и каждого дополнения, что программа скачивает, есть своя строка
+    for (const ModelInfo &m : modelCatalogue()) {
+        if (m.files.empty()) continue;
+        const QString name = m.tech.section(u' ', 0, 0);
+        bool there = false;
+        for (const LicenseEntry &e : licenses()) there = there || (e.name.contains(name, Qt::CaseInsensitive) && (e.section == (m.addon ? "Дополнения" : "Нейросети")));
+        if (!there) std::printf("    нет лицензии: %s\n", qPrintable(m.tech));
+        CHECK(there);
+    }
     for (const LicenseEntry &e : licenses()) CHECK(!e.name.isEmpty() && !e.site.isEmpty() && QFile::exists(QStringLiteral(LAS_SOURCE "/res/licenses/") + e.file));
 
     // «Что нового» до обновления — из самой программы; Escape закрывает

@@ -1,0 +1,100 @@
+Нейросети, которые LasSubbik 2 скачивает по вашему согласию. Спасибо их авторам.
+Полный текст Apache 2.0 — в файле Apache-2.0.txt рядом.
+
+========================================================================
+Qwen3-ASR 1.7B
+Авторы: Alibaba Cloud, команда Qwen. Перевод в GGUF — ggml-org.
+Лицензия: Apache 2.0
+Страница: https://huggingface.co/Qwen/Qwen3-ASR-1.7B
+Что изменено: Не менялась.
+
+========================================================================
+Qwen3-ForcedAligner-Ultra
+Авторы: 17slever17, на основе Qwen3-ForcedAligner-0.6B (Alibaba Cloud, команда Qwen).
+Лицензия: Apache 2.0
+Страница: https://huggingface.co/17slever17/Qwen3-ForcedAligner-Ultra
+Что изменено: Переведена в ONNX для LasSubbik 2, веса те же.
+
+========================================================================
+pyannote speaker-diarization community-1
+Авторы: pyannoteAI и авторы pyannote.audio. Перевод в ONNX — Younicorn.
+Лицензия: Creative Commons Attribution 4.0 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/legalcode
+Страница: https://huggingface.co/pyannote/speaker-diarization-community-1
+Что изменено: Используется перевод в ONNX: https://huggingface.co/Younicorn/pyannote-speaker-diarization-community-1-ONNX
+
+========================================================================
+PP-OCRv6
+Авторы: PaddlePaddle (Baidu).
+Лицензия: Apache 2.0
+Страница: https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx
+Что изменено: Не менялась.
+
+========================================================================
+Hy-MT3: 1.8B, 7B, 30B-A3B
+Авторы: Tencent.
+Лицензия: Apache 2.0
+Страница: https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+Что изменено: Не менялись.
+
+========================================================================
+LaMa
+Авторы: Roman Suvorov и соавторы. Перевод в ONNX — Carve.
+Лицензия: Apache 2.0
+Страница: https://github.com/advimman/lama
+Что изменено: Используется перевод в ONNX: https://huggingface.co/Carve/LaMa-ONNX
+
+========================================================================
+ProPainter
+Авторы: S-Lab, Nanyang Technological University: Shangchen Zhou, Chongyi Li, Kelvin C.K. Chan, Chen Change Loy.
+Лицензия: S-Lab License 1.0: только некоммерческое использование. Полный текст — ProPainter.txt
+Страница: https://github.com/sczhou/ProPainter
+Что изменено: Переведена в ONNX частями для LasSubbik 2, веса те же. Поэтому LasSubbik 2 — бесплатная программа.
+
+========================================================================
+DiffuEraser
+Авторы: Xiaowen Li и соавторы. Перевод в ONNX — moonbox-dev.
+Лицензия: Apache 2.0
+Страница: https://github.com/lixiaowen-xw/DiffuEraser
+Что изменено: Используется перевод в ONNX. В неё входят части Stable Diffusion 1.5 под лицензией CreativeML OpenRAIL-M: https://huggingface.co/spaces/CompVis/stable-diffusion-license
+
+========================================================================
+EdgeTAM
+Авторы: Meta Platforms. Перевод в ONNX — jax-image-tools.
+Лицензия: Apache 2.0
+Страница: https://github.com/facebookresearch/EdgeTAM
+Что изменено: Используется перевод в ONNX: https://huggingface.co/jax-image-tools/edgetam-video-onnx
+
+========================================================================
+TAPNext++
+Авторы: Google LLC (Google DeepMind). Copyright 2022-2026.
+Лицензия: Apache 2.0
+Страница: https://github.com/google-deepmind/tapnet
+Что изменено: Переведена в ONNX для LasSubbik 2, часть чисел — половинной точности.
+
+========================================================================
+BandIt v2
+Авторы: Karn N. Watcharasupat, Chih-Wei Wu, Iroro Orife. Перевод в ONNX — Rostrum.
+Лицензия: Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/legalcode
+Страница: https://huggingface.co/rostrumstudios/bandit-v2
+Что изменено: Используется перевод в ONNX, только голос. Сведения об авторах лежат и рядом с самой моделью.
+
+========================================================================
+DPDFNet
+Авторы: Ceva.
+Лицензия: Apache 2.0
+Страница: https://huggingface.co/Ceva-IP/DPDFNet
+Что изменено: Не менялась.
+
+========================================================================
+MossFormer2 SE 48K
+Авторы: Alibaba, Tongyi Lab (ClearerVoice-Studio).
+Лицензия: Apache 2.0
+Страница: https://github.com/modelscope/ClearerVoice-Studio
+Что изменено: Переведена в ONNX для LasSubbik 2, веса те же.
+
+========================================================================
+Voice Isolator 1.5
+Авторы: Inworld AI.
+Лицензия: Apache 2.0
+Страница: https://github.com/inworld-ai
+Что изменено: Переведена в ONNX для LasSubbik 2, веса те же.

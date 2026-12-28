@@ -1,5 +1,8 @@
+# Библиотеки
 Qt 6.12.1 | LGPL 3 | qt.io | Qt-LGPL-3.0.txt
+Части внутри Qt: libpng, libjpeg-turbo, PCRE2 и другие | свободные | qt.io | Qt-parts.txt
 FFmpeg 9.1 | LGPL 3 | ffmpeg.org | FFmpeg.txt
+Библиотеки внутри FFmpeg: dav1d, libvpx, Opus и ещё 32 | свободные | ffmpeg.org | FFmpeg-parts.txt
 SQLite 3.55.0 | общественное достояние | sqlite.org | SQLite.txt
 FreeType 2.15.0 | FreeType License | freetype.org | FreeType.txt
 HarfBuzz 15.2.0 | Old MIT | harfbuzz.github.io | HarfBuzz.txt
@@ -20,3 +23,22 @@ Hunspell 1.7.6 | MPL 1.1 | hunspell.github.io | Hunspell.txt
 Английский словарь (SCOWL) | свободная | wordlist.aspell.net | Dictionary-en.txt
 llama.cpp b13718 | MIT | github.com/ggml-org/llama.cpp | llama.cpp.txt
 LLVM OpenMP | Apache 2.0 с исключениями LLVM | openmp.llvm.org | LLVM-OpenMP.txt
+# Нейросети
+Qwen3-ASR 1.7B | Apache 2.0 | huggingface.co/Qwen/Qwen3-ASR-1.7B | Models.txt
+Qwen3-ForcedAligner-Ultra | Apache 2.0 | huggingface.co/17slever17/Qwen3-ForcedAligner-Ultra | Models.txt
+pyannote community-1 | CC BY 4.0 | huggingface.co/pyannote/speaker-diarization-community-1 | Models.txt
+PP-OCRv6 | Apache 2.0 | huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx | Models.txt
+Hy-MT3: 1.8B, 7B, 30B-A3B | Apache 2.0 | huggingface.co/tencent/Hy-MT3-7B-GGUF | Models.txt
+LaMa | Apache 2.0 | github.com/advimman/lama | Models.txt
+ProPainter | S-Lab License 1.0 | github.com/sczhou/ProPainter | ProPainter.txt
+DiffuEraser | Apache 2.0 | github.com/lixiaowen-xw/DiffuEraser | Models.txt
+EdgeTAM | Apache 2.0 | github.com/facebookresearch/EdgeTAM | Models.txt
+TAPNext++ | Apache 2.0 | github.com/google-deepmind/tapnet | Models.txt
+BandIt v2 | CC BY-SA 4.0 | huggingface.co/rostrumstudios/bandit-v2 | Models.txt
+DPDFNet | Apache 2.0 | huggingface.co/Ceva-IP/DPDFNet | Models.txt
+MossFormer2 SE 48K | Apache 2.0 | github.com/modelscope/ClearerVoice-Studio | Models.txt
+Voice Isolator 1.5 | Apache 2.0 | github.com/inworld-ai | Models.txt
+# Дополнения
+CUDA 12.9, cuBLAS и cuDNN 9.29 | NVIDIA | docs.nvidia.com/cuda/eula | NVIDIA.txt
+Модуль CUDA для ONNX Runtime 0.4.0 | MIT | github.com/microsoft/onnxruntime | NVIDIA.txt
+ffmpeg.exe 9.1 с x264 и x265 | GPL 3 | gyan.dev/ffmpeg/builds | FFmpeg-GPL.txt

@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QPainter>
 #include <QScrollArea>
 
 using namespace theme;
@@ -128,12 +129,33 @@ QList<LicenseEntry> licenses() {
     QList<LicenseEntry> r;
     QFile f(QStringLiteral(":/licenses/list.txt"));
     if (!f.open(QIODevice::ReadOnly)) return r;
+    QString section;                                           // «# Нейросети»
     for (const QString &line : QString::fromUtf8(f.readAll()).split(u'\n')) {
+        if (line.startsWith(u'#')) { section = line.mid(1).trimmed(); continue; }
         const QStringList p = line.trimmed().split(u'|');
-        if (p.size() == 4) r << LicenseEntry{p[0].trimmed(), p[1].trimmed(), p[2].trimmed(), p[3].trimmed()};
+        if (p.size() == 4) r << LicenseEntry{p[0].trimmed(), p[1].trimmed(), p[2].trimmed(), p[3].trimmed(), section};
     }
     return r;
 }
+
+namespace {
+class LicenseRow : public Control {
+public:
+    LicenseRow(const LicenseEntry &e, QWidget *parent) : Control(parent), m_entry(e) { setAccessibleName(e.name); setToolTip(tx("licenses.open")); setCursor(Qt::PointingHandCursor); setAttribute(Qt::WA_Hover); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        if (underMouse() || hasFocus()) { p.setRenderHint(QPainter::Antialiasing); p.setPen(Qt::NoPen); p.setBrush(QColor(0x34, 0x34, 0x34)); p.drawRoundedRect(QRectF(rect()), 5, 5); }
+        const QFont a = inter(13, 600), b = inter(12.5);
+        theme::text(p, QRectF(8, 4, width() - 16, 19), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(a).elidedText(m_entry.name, Qt::ElideRight, width() - 16), a, QColor(kText));
+        theme::text(p, QRectF(8, 24, width() - 16, 18), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(b).elidedText(m_entry.license + QStringLiteral(" · ") + m_entry.site, Qt::ElideRight, width() - 16), b, QColor(kGray));
+    }
+
+private:
+    const LicenseEntry m_entry;
+};
+}  // namespace
 
 LicensesWindow::LicensesWindow(QWidget *owner) : PageWindow(owner, tx("about.licenses"), tx("window.close")) {
     auto *page = new NotesPage;
@@ -142,16 +164,23 @@ LicensesWindow::LicensesWindow(QWidget *owner) : PageWindow(owner, tx("about.lic
     int y = head->heightForWidth(kPage);
     head->setGeometry(0, 0, kPage, y);
     y += 14;
+    QString section;
     for (const LicenseEntry &e : licenses()) {
-        auto *a = new Label(e.name, 13, 600, kText, page), *b = new Label(e.license + QStringLiteral(" · ") + e.site, 12.5, 400, kGray, page);
-        a->setGeometry(0, y, kPage, 19);
-        b->setElide(true);
-        b->setGeometry(0, y + 20, kPage, 18);
-        y += 38 + 12;
+        if (e.section != section) {
+            section = e.section;
+            auto *t = new Label(section, 12, 400, kGray, page);
+            t->setGeometry(0, y, kPage, 24);
+            y += 26;
+        }
+        auto *r = new LicenseRow(e, page);
+        r->setGeometry(0, y, kPage, 46);
+        connect(r, &QAbstractButton::clicked, this, [this, file = e.file] { if (onText) onText(file); });
+        m_rows << r;
+        y += 46 + 4;
     }
     m_left = plain(tx("licenses.texts"), this);
     connect(m_left, &QAbstractButton::clicked, this, [this] { if (onTexts) onTexts(); });
-    setPage(page, qMax(0, y - 12));
+    setPage(page, qMax(0, y - 4));
 }
 
 // ---------------------------------------------------------------- «О программе»

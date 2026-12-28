@@ -36,7 +36,7 @@ private:
 };
 QString versionDay(const std::string &date);       // «20 января», прошлый год — с годом
 
-struct LicenseEntry { QString name, license, site, file; };
+struct LicenseEntry { QString name, license, site, file, section; };
 QList<LicenseEntry> licenses();                    // res/licenses/list.txt
 
 class LicensesWindow : public PageWindow {
@@ -44,6 +44,11 @@ public:
     explicit LicensesWindow(QWidget *owner);
     Button *textsButton() const { return m_left; }
     std::function<void()> onTexts;
+    std::function<void(const QString &file)> onText;           // щелчок по строке — полный текст
+    const QList<Control *> &rows() const { return m_rows; }
+
+private:
+    QList<Control *> m_rows;
 };
 
 class AboutWindow : public Dialog {

@@ -2153,7 +2153,8 @@
 <message id="about.name"><source></source><translation>LasSubbik</translation></message>
 <message id="about.version"><source></source><translation>Версия %1</translation></message>
 <message id="about.licenses"><source></source><translation>Лицензии</translation></message>
-<message id="licenses.text"><source></source><translation>В LasSubbik 2 работают эти свободные библиотеки и шрифт. Спасибо их авторам.</translation></message>
+<message id="licenses.text"><source></source><translation>В LasSubbik 2 работают эти библиотеки и нейросети. Спасибо их авторам.</translation></message>
+<message id="licenses.open"><source></source><translation>Открыть полный текст</translation></message>
 <message id="licenses.texts"><source></source><translation>Тексты лицензий</translation></message>
 <message id="update.latest"><source></source><translation>У вас последняя версия (%1)</translation></message>
 <message id="update.arrived"><source></source><translation>Вышла версия %1, скачиваю</translation></message>

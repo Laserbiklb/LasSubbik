@@ -1610,6 +1610,11 @@ void MainWindow::openAbout() {
         m_about->close();
         m_licenses = new LicensesWindow(this);
         m_licenses->onTexts = [this] { if (showFolder) showFolder(QApplication::applicationDirPath() + QStringLiteral("/licenses")); };
+        m_licenses->onText = [this](const QString &f) {
+            const QString file = QApplication::applicationDirPath() + QStringLiteral("/licenses/") + f;
+            if (QFile::exists(file) && openUrl) openUrl(QDir::toNativeSeparators(file));
+            else if (m_licenses && m_licenses->onTexts) m_licenses->onTexts();
+        };
         m_licenses->open(92, true, true);
     };
     m_about->onTelegram = [this] { if (openUrl) openUrl(QStringLiteral("https://t.me/laserbik")); };

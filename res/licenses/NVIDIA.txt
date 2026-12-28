@@ -1,0 +1,8 @@
+Дополнение «CUDA» скачивается по вашему согласию прямо с серверов Microsoft, GitHub и Python Package Index.
+
+Библиотеки NVIDIA CUDA Runtime 12.9, cuBLAS 12.4 и cuDNN 9.29 — собственность NVIDIA Corporation.
+Условия: https://docs.nvidia.com/cuda/eula/index.html и https://docs.nvidia.com/deeplearning/cudnn/latest/eula.html
+Их полные тексты скачиваются вместе с библиотеками и лежат в папке дополнения.
+
+Модуль CUDA для ONNX Runtime 0.4.0 — Microsoft Corporation, лицензия MIT (текст — Common.txt).
+https://github.com/microsoft/onnxruntime

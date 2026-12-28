@@ -69,7 +69,7 @@ static Project base(int w = 640, int h = 360) {
     s.width = w; s.height = h; s.fpsNum = 30; s.fpsDen = 1;
     p.put(s);
     Track t; t.id = {1, 1}; p.put(t);
-    Track lane; lane.id = {1, 2}; lane.type = int(TrackType::Subs); lane.order = 1; p.put(lane);
+    Track lane; lane.id = {1, 2}; lane.type = int(TrackType::Subs); lane.order = -1; p.put(lane);
     return p;
 }
 static Clip clip(Project &p, int n, const char *file, std::int64_t from, std::int64_t frames, std::int64_t in, int type = int(MediaType::Video)) {
