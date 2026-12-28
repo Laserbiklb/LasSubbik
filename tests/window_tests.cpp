@@ -1033,6 +1033,7 @@ int readPart(int argc, char **argv);          // read_window_tests.cpp
 int burnedPart(int argc, char **argv);        // burned_window_tests.cpp
 int erasePart(int argc, char **argv);        // erase_window_tests.cpp
 int followPart(int argc, char **argv);       // follow_window_tests.cpp
+int walkPart(int argc, char **argv);         // walk_window_tests.cpp
 int guidePart(int argc, char **argv);        // guide_window_tests.cpp
 int betterPart(int argc, char **argv);       // better_window_tests.cpp
 int splitPart(int argc, char **argv);        // split_window_tests.cpp
@@ -1054,6 +1055,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--erase")) return erasePart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--follow")) return followPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--split")) return splitPart(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--walk")) return walkPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--guide")) return guidePart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--better")) return betterPart(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--places")) return placesPart(argc, argv);
@@ -1069,7 +1071,7 @@ int main(int argc, char **argv) {
     const Awake awake;
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--erase", "--follow", "--split", "--places", "--better", "--guide", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
+    const char *const parts[] = {"--inside", "--projects", "--reports", "--settings", "--updates", "--decor", "--clean", "--spell", "--autosubs", "--read", "--burned", "--erase", "--follow", "--split", "--places", "--better", "--guide", "--walk", "--render", "--tasks", "--player", "--large", "--long"};       // --long — только по просьбе: LAS_PART=--long
     constexpr int kParts = int(std::size(parts)), kTogether = kParts - 3;   // последние три меряют время: идут после остальных, каждая одна
     HANDLE run[kParts]{};
     HDESK desks[kParts]{};

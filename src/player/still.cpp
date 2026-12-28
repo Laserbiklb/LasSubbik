@@ -15,6 +15,11 @@ void Still::ask(Shot s, Done done) {
     m_wake.notify_all();
 }
 
+void Still::rest() {
+    { std::lock_guard g(m_lock); m_next.reset(); m_rest = true; }
+    m_wake.notify_all();
+}
+
 void Still::run(std::stop_token stop) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     ComPtr<ID3D11Device> device;
@@ -29,7 +34,7 @@ void Still::run(std::stop_token stop) {
         {
             std::unique_lock g(m_lock);
             // Полминуты ничего не просят — видеопамять отдаём
-            if (!m_wake.wait_for(g, stop, std::chrono::seconds(30), [&] { return m_next.has_value(); })) {
+            if (!m_wake.wait_for(g, stop, std::chrono::seconds(30), [&] { return m_next.has_value() || m_rest; }) || std::exchange(m_rest, false)) {
                 if (stop.stop_requested()) break;
                 g.unlock();
                 stage.reset(); captions.reset(); context.Reset(); device.Reset(); version.reset();

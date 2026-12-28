@@ -34,6 +34,7 @@ public:
     using Done = std::function<void(int width, int height, std::vector<std::uint32_t> bgra)>;
     Still(Indexes &indexes, std::function<std::optional<LUID>()> card) : m_indexes(indexes), m_card(std::move(card)) {}
     ~Still();
+    void rest();                                           // больше не нужен: просьба снята, видеопамять отдаётся. Не ждёт
     void ask(Shot s, Done done);                           // прежняя просьба, до которой не дошло, снимается
 
 private:
@@ -44,7 +45,7 @@ private:
     std::mutex m_lock;
     std::condition_variable_any m_wake;
     std::optional<std::pair<Shot, Done>> m_next;
-    bool m_ready = false;
+    bool m_ready = false, m_rest = false;
     std::jthread m_thread;
 };
 

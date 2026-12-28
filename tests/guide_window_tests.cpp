@@ -2,6 +2,8 @@
 // С LAS_GUIDE=папка снимает ещё и картинки глав с самой программы: запускать так, чтобы окно 1366×720 заняло почти весь экран
 // (на экране 1920 точек с масштабом 125 % — QT_SCALE_FACTOR=1.1), класть в res/guide.
 #include "app.h"
+#include "colorpopup.h"
+#include "effect.h"
 #include "cueplace.h"
 #include "decor.h"
 #include "mask.h"
@@ -199,6 +201,42 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             CHECK(w.commands().trigger("second.screen") && until([&] { return !w.second(); }));
         }
         w.screens = nullptr;
+    }
+
+    // Эффект «Убрать цвет фона»: цвет выбирается в окне цвета
+    {
+        core::Project p = w.workspace().project();
+        core::Id film;
+        p.each<core::Clip>([&](const core::Clip &c) { if (p.get<core::Track>(c.track)->type == int(core::TrackType::Video)) film = c.id; });
+        core::Clip c = *p.get<core::Clip>(film);
+        core::Effect e = core::usualEffect(core::EffectType::Key);
+        e.id = 1;
+        c.effects = {e};
+        p.put(c);
+        w.workspace().edit(p, "Эффект");
+        s.set("pro", true);
+        s.set("proOpen", QJsonArray{"effects"});
+        w.setTab(Tab::Pro);
+        w.timeline()->setPicked({film});
+        QTest::qWait(80);
+        const auto button = [&]() -> ColorButton * { for (QWidget *o : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ColorButton *>(o); b && b->isVisible() && b->accessibleName() == tx("vfx.tint")) return b; return nullptr; };
+        if (auto *head = dynamic_cast<Control *>(w.findChild<QWidget *>("fxHead")); head && !button()) { head->click(); QTest::qWait(80); }
+        ColorButton *tint = button();
+        save(whole(w), "профи-цвет");
+        CHECK(tint && tint->isEnabled());
+        if (tint) {
+            tint->click();
+            ColorPopup *pick = nullptr;
+            for (QWidget *o : QApplication::topLevelWidgets()) if (auto *x = dynamic_cast<ColorPopup *>(o); x && x->isVisible()) pick = x;
+            CHECK(pick && pick->color() == "#23b14d");
+            if (pick) {
+                pick->take(QColor(12, 200, 90));
+                pick->close();
+                CHECK(until([&] { const auto k = w.workspace().project().get<core::Clip>(film)->effects[0].color; return qRound(k[0]) == 12 && qRound(k[1]) == 200 && qRound(k[2]) == 90; }));
+            }
+        }
+        w.setTab(Tab::Sound);
+        s.set("pro", false);
     }
 
     // Перенос из старого LasSubbik: придуманная старая программа, плашка, галочки, итог

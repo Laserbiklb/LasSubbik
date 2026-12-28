@@ -590,7 +590,7 @@ void MainWindow::cardFrame() {
             QImage(reinterpret_cast<const uchar *>(dots.data()), w, h, w * 4, QImage::Format_RGB32).save(file, "JPG", 88);
         }
         QMetaObject::invokeMethod(this, [this, of] {
-            if (of == m_cardOf) m_cardShot.reset();        // видеопамять — тем, кто работает
+            if (of == m_cardOf) m_cardShot->rest();        // видеопамять — тем, кто работает
             if (!m_workspace->hasProject()) m_workspace->refreshStart();
         }, Qt::QueuedConnection);
     });

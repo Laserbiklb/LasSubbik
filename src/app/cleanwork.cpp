@@ -96,7 +96,7 @@ void MainWindow::showClean() {
         setMaskPen(CleanTab::Pen::None);
         setMaskPull(CleanTab::Pull::None);
         setDots(false);
-        if (m_smalls) { ++m_smallsOf; m_smalls.reset(); m_clean->framesLost(); }                 // видеопамять — тем, кто работает
+        if (m_smalls) { ++m_smallsOf; m_smalls->rest(); m_clean->framesLost(); }                 // видеопамять — тем, кто работает
         m_timeline->strip()->setMaskKeys(false);
         return;
     }
@@ -662,7 +662,7 @@ void MainWindow::takeMaskColor(const QPointF &px) {
         const QString color = n ? QColor(int(std::lround(sum[0] / n)), int(std::lround(sum[1] / n)), int(std::lround(sum[2] / n))).name() : QString();
         QMetaObject::invokeMethod(this, [this, masks, color, of, id] {
             if (of != m_colorOf) return;
-            m_colorShot.reset();                                    // видеопамять — тем, кто работает
+            m_colorShot->rest();                                    // видеопамять — тем, кто работает
             if (!(m_workspace->session().id() == id)) return;
             if (color.isEmpty()) { m_messages->show(core::MessageKind::Info, tx("vfx.take.failed")); return; }
             m_voice->later([this, masks, color] { editMask("step.mask.color", [&](core::Project &q) { for (const core::Id &m : masks) core::changeMask(q, m, [&](core::MaskLook &l) { l.color = color.toStdString(); }); }); });

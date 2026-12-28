@@ -1,4 +1,5 @@
 #include "protab.h"
+#include "colorpopup.h"
 #include "procue.h"
 #include "propicture.h"
 #include "compound.h"
@@ -718,7 +719,19 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
         const std::string row = core::effectRow(id, "color");
         auto *h = line(v, tx("vfx.tint"));
         auto *color = new ColorButton(tx("vfx.tint"), QColor());
-        color->setNotReady();                                  // окошко выбора цвета придёт с «Оформлением»
+        color->setProperty("edits", true);
+        connect(color, &QAbstractButton::clicked, this, [this, color, clip, row] {
+            if (refuse && refuse()) return;
+            const auto c = m_project.get<core::Clip>(clip);
+            const auto x = c ? core::valueNow(*c, row, at()) : core::Value();
+            if (x.n.size() != 3) return;
+            auto *pick = new ColorPopup(color->window(), m_settings, QColor(qBound(0, qRound(x.n[0]), 255), qBound(0, qRound(x.n[1]), 255), qBound(0, qRound(x.n[2]), 255)).name());
+            pick->onDone = [this, clip, row](const QString &s) {
+                const QColor q(s.left(7));
+                if (q.isValid()) edit("step.fx.set", [&](core::Project &p) { core::changePlace(p, clip, row, {{double(q.red()), double(q.green()), double(q.blue())}, {}}, at(), recording()); });
+            };
+            pick->openAt(color);
+        });
         h->addWidget(color);
         auto *take = new Button(Button::Normal, tx("vfx.take"));
         take->setFill(QColor(kButton));
