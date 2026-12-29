@@ -858,6 +858,7 @@
 <message id="track.masks"><source></source><translation>Маски</translation></message>
 <message id="track.images"><source></source><translation>Картинки</translation></message>
 <message id="track.drawings"><source></source><translation>Рисунки</translation></message>
+<message id="text.here"><source></source><translation>Добавить текст здесь</translation></message>
 <message id="marker.here"><source></source><translation>Поставить маркер здесь</translation></message>
 <message id="marker.drop"><source></source><translation>Удалить маркер</translation></message>
 <message id="range.start.here"><source></source><translation>Начало отрезка здесь</translation></message>
@@ -1255,7 +1256,8 @@
 <message id="subs.translate"><source></source><translation>Перевести</translation></message>
 <message id="subs.none"><source></source><translation>Субтитров пока нет</translation></message>
 <message id="subs.none.text"><source></source><translation>Нажмите «Автосубтитры»: программа распознает речь и расставит текст по времени.</translation></message>
-<message id="subs.have"><source></source><translation>Уже есть готовый файл?</translation></message>
+<message id="subs.have"><source></source><translation>Есть готовый файл или свой текст?</translation></message>
+<message id="subs.own"><source></source><translation>Добавить текст</translation></message>
 <message id="subs.load"><source></source><translation>Загрузить файл</translation></message>
 <message id="cue.one"><source></source><translation>%1 реплика</translation></message>
 <message id="cue.few"><source></source><translation>%1 реплики</translation></message>

@@ -943,7 +943,16 @@ static void montage(MainWindow &w, Settings &s) {
     CHECK(now().get<core::Clip>({40, 6})->off);
     w.commands().trigger("undo");
     menu = t.menuAt(at(2, subs));
-    CHECK(menu.size() == 2 && find("Вставить").run && find("Поставить маркер здесь").run);
+    CHECK(menu.size() == 3 && menu[0].text == "Добавить текст здесь" && menu[0].run && find("Вставить").run && find("Поставить маркер здесь").run);
+    {
+        auto *m = new Menu(&t);
+        m->set(menu);
+        m->popupAt(v->mapToGlobal(at(2, subs)), 0);
+        QTest::qWait(30);
+        save(*m, "меню_пусто");
+        m->close();
+        delete m;
+    }
     QMouseEvent right(QEvent::MouseButtonPress, QPointF(at(1, v1)), v->mapToGlobal(QPointF(at(1, v1))), Qt::RightButton, Qt::RightButton, {});
     QApplication::sendEvent(v, &right);
     QTest::qWait(30);
@@ -2968,10 +2977,35 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         w.addCue();
         QTest::qWait(60);
         CHECK(list.count() == 3 && list.editor() && list.editor()->field()->textCursor().selectedText() == "Текст" && list.textAt(2) == "Текст" && title() == "Новая реплика");
+        // «Добавить текст здесь»: где щёлкнули, курсор там же
+        w.commands().trigger("undo");
+        w.timeline()->onText(9 * core::kFlicks, {});
+        QTest::qWait(60);
+        CHECK(list.count() == 3 && list.editor() && w.player().cursor() == 9 * core::kFlicks && now().get<core::Cue>(list.idAt(2))->start == 9 * core::kFlicks && title() == "Новая реплика");
         // Реплику удалили со стороны — строка закрылась
         w.commands().trigger("undo");
         CHECK(list.count() == 2 && !list.editor());
         while (pos() > step0) w.commands().trigger("undo");
+        // Реплик нет: «Добавить текст» на пустом месте списка
+        {
+            core::Project p = now();
+            std::vector<core::Id> all;
+            p.each<core::Cue>([&](const core::Cue &c) { all.push_back(c.id); });
+            for (const core::Id &id : all) p.erase<core::Cue>(id);
+            w.workspace().edit(std::move(p), "Без реплик");
+            QTest::qWait(60);
+            auto *own = w.findChild<QAbstractButton *>("own"), *load = w.findChild<QAbstractButton *>("load");
+            CHECK(own && own->isVisible() && load->isVisible() && load->mapToGlobal(QPoint(0, 0)).y() == own->mapToGlobal(QPoint(0, 0)).y() && own->width() >= own->sizeHint().width() && load->width() >= load->sizeHint().width());
+            saveWhole(w, "субтитры_пусто");
+            w.player().go(3 * core::kFlicks, false);
+            own->click();
+            QTest::qWait(60);
+            CHECK(!own->isVisible() && list.count() == 1 && list.editor() && now().get<core::Cue>(list.idAt(0))->start == 3 * core::kFlicks && title() == "Новая реплика");
+            saveWhole(w, "субтитры_первый_текст");
+            while (pos() > step0) w.commands().trigger("undo");
+            QTest::qWait(60);
+            CHECK(list.count() == 2 && !own->isVisible());
+        }
     }
     w.timeline()->setPicked({});
     // Персонажи: «Кто говорит», цвет в списке и на таймлайне, окно

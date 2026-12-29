@@ -273,6 +273,7 @@ public:
     TranslateWindow *translateWindow() const { return m_translateWindow; }
     ChatWindow *translateChatWindow() const { return m_translateChat; }
     void addCue();
+    void addCueAt(std::int64_t at, const core::Id &lane);     // lane — на какую дорожку, если там свободно
     CueList *cueList() const { return m_cues; }
     QList<MenuItem> cueMenu(const core::Id &id); // правая кнопка по реплике в списке
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»

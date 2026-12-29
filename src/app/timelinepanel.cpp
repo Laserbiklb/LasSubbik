@@ -1273,6 +1273,8 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     }
     const Hit h = hitAt(p);
     if (!h.bar || m_rows->rows[std::size_t(h.row)]->track->locked) {
+        const core::Id lane = h.row >= 0 && std::size_t(h.row) < m_rows->rows.size() ? m_rows->rows[std::size_t(h.row)]->track->id : core::Id();
+        item("text.here", onText ? [this, at, lane] { onText(at, lane); } : std::function<void()>());
         item("menu.paste", m_clipboard.empty() ? std::function<void()>() : [this, at] { paste(core::Grid(m_project).snap(at)); }, "paste");
         if (m_clipboard.empty()) l.last().hint = tx("paste.empty");
         item("marker.here", [this, at] { markAt(at); });

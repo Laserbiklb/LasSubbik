@@ -55,14 +55,16 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
     return r;
 }
 
-Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names, std::int64_t length) {
+Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names, std::int64_t length, const Id &lane) {
     const Grid g(p);
     Cue c;
     c.id = Id::make();
     c.start = g.snap(std::max<std::int64_t>(0, at));
     c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + length));
     c.text = text;
-    for (const auto &t : lanesUp(p)) {
+    auto lanes = lanesUp(p);
+    std::stable_partition(lanes.begin(), lanes.end(), [&](const auto &t) { return t->id == lane; });
+    for (const auto &t : lanes) {
         if (t->locked || !t->visible || c.track) continue;
         bool free = true;
         p.each<Cue>([&](const Cue &x) { if (x.track == t->id && x.start < c.end && c.start < x.end) free = false; });

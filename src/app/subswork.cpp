@@ -135,6 +135,8 @@ void MainWindow::makeSubs() {
         return std::pair{f, kind == tx("subs.save.vtt")};
     };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("load"))) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger(QStringLiteral("subs.load")); });
+    if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("own"))) connect(b, &QAbstractButton::clicked, this, [this] { addCue(); });
+    m_timeline->onText = [this](std::int64_t at, const core::Id &lane) { addCueAt(at, lane); };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("source"))) connect(b, &QAbstractButton::pressed, this, [this, b] {
         auto *m = new Menu(b);
         m->setAttribute(Qt::WA_DeleteOnClose);
@@ -349,11 +351,16 @@ QList<MenuItem> MainWindow::subsMenu() {
 }
 
 // «+ Реплика»: на месте курсора, сразу в правке. Воспроизведение не останавливается
-void MainWindow::addCue() {
+void MainWindow::addCue() { addCueAt(m_player->playing() ? m_player->place() : m_player->cursor(), {}); }
+
+// «Добавить текст здесь»: курсор переходит туда же, иначе надпись не видно, пока её пишут
+void MainWindow::addCueAt(std::int64_t at, const core::Id &lane) {
     if (m_voice->refuse()) return;
     core::Project p = m_workspace->project();
-    const core::Id id = core::addCue(p, m_player->playing() ? m_player->place() : m_player->cursor(), tx("cue.new").toStdString());
+    const core::Id id = core::addCue(p, at, tx("cue.new").toStdString(), {}, 2 * core::kFlicks, lane);
+    const std::int64_t start = p.get<core::Cue>(id)->start;
     if (!m_workspace->edit(std::move(p), tx("step.cue.add"))) return;
+    if (!m_player->playing() && m_player->cursor() != start) m_player->go(start, false);
     setTab(Tab::Subs);
     m_timeline->setPicked({id});
     m_cues->edit(id);

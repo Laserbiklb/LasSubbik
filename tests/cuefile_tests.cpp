@@ -179,6 +179,15 @@ static void timing() {
     CHECK(get(a).start == sec(1) && get(a).end == sec(3) && !(get(a).track == get(b).track) && get(c).track == get(a).track && p.table(Kind::Track).size() == 2);
     { Track t = *p.get<Track>(get(a).track); t.locked = true; p.put(t); }
     CHECK(get(addCue(p, sec(10), "Текст")).track == get(b).track);                       // на запертую не ложится
+    {   // Просили дорожку: свободна — на неё, занята, заперта или не субтитров — как обычно
+        Project q;
+        const Id x = addCue(q, 0, "низ"), y = addCue(q, 0, "верх");
+        const Id low = q.get<Cue>(x)->track, high = q.get<Cue>(y)->track;
+        const auto lane = [&](std::int64_t at, const Id &want) { return q.get<Cue>(addCue(q, at, "Текст", {}, 2 * kFlicks, want))->track; };
+        CHECK(lane(sec(5), high) == high && lane(sec(5), high) == low && lane(sec(20), {7, 7}) == low);
+        { Track t = *q.get<Track>(high); t.locked = true; q.put(t); }
+        CHECK(lane(sec(30), high) == low);
+    }
     // a: 1–3, c: 3–5 на одной дорожке
     CHECK(retime(p, a, sec(1), sec(3)) == Retimed::Same && retime(p, a, sec(2), sec(4)) == Retimed::NoRoom && get(a).start == sec(1));
     CHECK(retime(p, a, sec(5), sec(7)) == Retimed::Done && get(a).start == sec(5) && retime(p, a, -sec(3), -sec(1)) == Retimed::Done && get(a).start == 0 && get(a).end == sec(2));

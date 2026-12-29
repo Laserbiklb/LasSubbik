@@ -157,6 +157,7 @@ public:
     std::function<void(const core::Id &clip)> onSplit;         // «Отделить голос от музыки»: звуковой клип
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
     std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
+    std::function<void(std::int64_t at, const core::Id &lane)> onText;      // «Добавить текст здесь»
     std::function<MenuItem()> whoSpeaks;      // «Кто говорит ▸» для выделенных реплик
     CompTabs *tabs() const { return m_tabs; }
     void setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now);        // пусто — полоски нет
