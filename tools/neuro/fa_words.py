@@ -1,7 +1,7 @@
 # Полный образец времени слов: модель из transformers + уточнение qwen_fa_ultra. Сравнение с ответом программы.
 # python fa_words.py <ответ spoken_tests --times>
 import sys,types,importlib.util,torch,numpy as np; torch.set_grad_enabled(False)
-B=__import__('os').environ.get('LASSUBBIK_NEURO','D:/ByLaserbik/LasSubbik2-tools/neuro')+'/'; d=torch.load(B+'rech/fa_etalon.pt',weights_only=False)
+B=__import__('os').environ.get('LASSUBBIK_NEURO','D:/ByLaserbik/klod_braucht/LasSubbik2-tools/neuro')+'/'; d=torch.load(B+'rech/fa_etalon.pt',weights_only=False)
 sys.path.insert(0,B+'aligner'); sys.modules['qwen_fa_ultra']=types.ModuleType('qwen_fa_ultra'); sys.modules['qwen_fa_ultra'].__path__=[B+'aligner/qwen_fa_ultra']
 def mod(n):
     s=importlib.util.spec_from_file_location('qwen_fa_ultra.'+n,B+'aligner/qwen_fa_ultra/'+n+'.py'); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); return m
