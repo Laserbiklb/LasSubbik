@@ -20,7 +20,7 @@
 #include <cstdio>
 #include <exception>
 #include <cstring>
-#include <dbghelp.h>
+#include "crashes.h"
 #include <thread>
 
 static int failed = 0, total = 0;
@@ -206,7 +206,7 @@ static void menus(MainWindow &w) {
         QTest::qWait(20);
         save(*m, names[i]);
         if (i == 2) {  // «Панели»
-            for (int k = 0; k < m->items().size(); ++k) if (m->items()[k].sub) m->setCurrent(k, true);
+            for (int k = 0; k < m->items().size(); ++k) if (m->items()[k].sub) { m->setCurrent(k, true); break; }
             QTest::qWait(20);
             CHECK(m->subMenu() && m->subMenu()->isVisible() && m->subMenu()->items().size() == 5);
             if (m->subMenu()) {
@@ -251,7 +251,9 @@ static void panels(MainWindow &w) {
         const Panel p = Panel(i);
         const QRect before = inWindow(w, w.panel(p));
         CHECK(w.home(p) == before);
-        CHECK(w.panelTopAt(w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 2))) == i);
+        const QPoint top_ = w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 2));
+        if (w.panelTopAt(top_) != i) std::printf("   панель %d, а под мышью %d, %s\n", i, w.panelTopAt(top_), QApplication::widgetAt(top_) ? QApplication::widgetAt(top_)->metaObject()->className() : "ничего");
+        CHECK(w.panelTopAt(top_) == i);
         CHECK(w.panelTopAt(w.panel(p)->mapToGlobal(QPoint(before.width() / 2, 60))) == -1);
         w.detach(p);
         QTest::qWait(60);
@@ -847,6 +849,8 @@ static void projects() {
         if (!one_) std::printf("[НЕТ] несохранённых %d, на диске %d, последняя ошибка Windows %u\n", int(w.workspace().work().size()), int(core::findPending(data.toStdWString()).size()), core::lastSystemError());
         CHECK(one_ && w.workspace().work().value(0).name == "Новый проект");
         click(w.startScreen()->discardButtons().value(0));
+        for (QWidget *x : QApplication::topLevelWidgets()) if (auto *q = dynamic_cast<Question *>(x); q && q->isVisible()) { q->buttons()[1]->click(); break; }       // «Точно убрать?»
+        QTest::qWait(60);
         CHECK(w.workspace().work().isEmpty() && core::findPending(data.toStdWString()).empty());
     }
 }
@@ -899,33 +903,7 @@ static void large() {
     finish(w);
 }
 
-// Отказ внутри Qt или стандартной библиотеки завершает программу мимо ловли исключений: превращаем его в исключение
-static void abortHere(int) { RaiseException(0xE0000001, 0, 0, nullptr); }
-
-void showCrashes() {
-    std::signal(SIGABRT, abortHere);
-    std::set_terminate([] { abortHere(0); });
-    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS *e) -> LONG {
-        const HANDLE me = GetCurrentProcess();
-        SymInitialize(me, nullptr, TRUE);
-        std::printf("[НЕТ] падение %08lx\n", e->ExceptionRecord->ExceptionCode);
-        CONTEXT c = *e->ContextRecord;
-        STACKFRAME64 f{};
-        f.AddrPC = {c.Rip, 0, AddrModeFlat};
-        f.AddrStack = {c.Rsp, 0, AddrModeFlat};
-        f.AddrFrame = {c.Rbp, 0, AddrModeFlat};
-        for (int n = 0; n < 25 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, me, GetCurrentThread(), &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++n) {
-            alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256]{};
-            auto *s = reinterpret_cast<SYMBOL_INFO *>(buf);
-            s->SizeOfStruct = sizeof(SYMBOL_INFO);
-            s->MaxNameLen = 255;
-            IMAGEHLP_LINE64 l{sizeof l};
-            DWORD d = 0;
-            if (SymFromAddr(me, f.AddrPC.Offset, nullptr, s)) std::printf("   %s:%lu\n", s->Name, SymGetLineFromAddr64(me, f.AddrPC.Offset, &d, &l) ? l.LineNumber : 0);
-        }
-        return EXCEPTION_EXECUTE_HANDLER;
-    });
-}
+void showCrashes() { traceCrashes(); }
 
 static int inside(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);

@@ -358,7 +358,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(title() == "Место картинки" && !(place() == before));
         fire("undo");
         CHECK(place() == before);
-        all->openSection("outline", true);
+        all->openSection("fx:stroke0", true);
         const std::int64_t here = pl.place(), later = here + kFlicks;
         Project q = now();
         restyleLook(q, {pic}, {here}, [](CueStyle &s) { s.outline = {true, 1, "#ff00ff", {}}; });
@@ -372,13 +372,13 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(!pink(dot()));
         pl.go(later, false);
         CHECK(until([&] { return pink(dot()); }));
-        CHECK(std::abs(all->control<NumberField>("Толщина")->value() - 40) < .1);
+        CHECK(std::abs(all->control<NumberField>("Обводка")->value() - 40) < .1);
         all->openSection("points", true);
         CHECK(keyRows(*all).size() == 1);
         saveWhole(w, "Профи-картинка");
         fire("undo");
         pl.go(here, false);
-        all->openSection("outline", false);
+        all->openSection("fx:stroke0", false);
         // Углы: ручки по углам, угол идёт за мышью, картинка ложится туда же; сетка: точка, линия с Alt, «Вернуть ровную»
         all->openSection("form", true);
         const auto level = *now().get<Clip>(pic);
@@ -434,7 +434,13 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             stack(mine - .5);
             CHECK(until([&] { return white(); }));
             drag(at(sees.cx, sees.cy), at(sees.cx, sees.cy));
-            CHECK(w.timeline()->picked().contains(cue) && !w.timeline()->picked().contains(pic));
+            CHECK(w.timeline()->picked().contains(pic) && !w.timeline()->picked().contains(cue));       // здесь берут картинки, даже под надписью
+            w.setTab(Tab::Subs);
+            w.timeline()->setPicked({});
+            QTest::qWait(60);
+            drag(at(sees.cx, sees.cy), at(sees.cx, sees.cy));
+            CHECK(w.timeline()->picked().contains(cue) && !w.timeline()->picked().contains(pic));       // а на «Субтитрах» — надписи
+            w.setTab(Tab::Decor);
             fire("undo");
             stack(mine + .5);
             CHECK(until([&] { return !white(); }));
@@ -453,7 +459,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
                 CHECK(w.workspace().edit(z, "Дыра"));
                 w.timeline()->setPicked({});
                 const auto pick = [&](int by) { w.timeline()->setPicked({}); drag(at(sees.cx, sees.cy) + QPoint(by, 0), at(sees.cx, sees.cy) + QPoint(by, 0)); return w.timeline()->picked(); };
-                CHECK(until([&] { return pick(-25).contains(cue); }, 5000));
+                CHECK(until([&] { return !pick(-25).contains(pic); }, 5000));
                 CHECK(until([&] { return pick(25).contains(pic); }, 5000));
                 fire("undo");
             }

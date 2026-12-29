@@ -542,7 +542,8 @@ void CleanTab::followGo(QBoxLayout *b) {
 
 void CleanTab::leadBoxes(QBoxLayout *v) {
     using Way = core::MaskWay;
-    auto *lead = new CheckBox(tx("clean.lead"));
+    auto *lead = new CheckBox(tx("mask.lead"));
+    lead->setToolTip(tx("clean.lead"));
     const auto leads = [this] { return same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }) == int(Way::Lead); };
     lead->setChecked(leads());
     // Сняли — способ прежний, каким был до неё; не помнится — «Размытие». Состав панели меняется — поэтому не из самого нажатия

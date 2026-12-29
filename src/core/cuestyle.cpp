@@ -65,7 +65,7 @@ void Out::operator()(const char *n, Gradient &g) {
     o.j.set("dots", std::move(dots));
     j.set(n, std::move(o.j));
 }
-void Out::operator()(const char *n, Outline &v) { Out o; fields(o, v); j.set(n, std::move(o.j)); }
+void Out::operator()(const char *n, Outline &v) { Out o; fields(o, v); if (v.kept) o.j.set("kept", true); j.set(n, std::move(o.j)); }
 void In::operator()(const char *n, Gradient &g) {
     In i{j[n]};
     fields(i, g);
@@ -74,7 +74,7 @@ void In::operator()(const char *n, Gradient &g) {
     std::stable_sort(g.dots.begin(), g.dots.end(), [](const GradientDot &a, const GradientDot &b) { return a.at < b.at; });
     if (g.dots.size() < 2) { g.dots.clear(); g.on = false; }
 }
-void In::operator()(const char *n, Outline &o) { In i{j[n]}; fields(i, o); }
+void In::operator()(const char *n, Outline &o) { In i{j[n]}; fields(i, o); o.kept = i.j["kept"].toBool(false); }
 
 // Каждое поле — настройкой, у которой бывают ключи
 struct Leaves {
@@ -162,12 +162,50 @@ std::set<Id> speakers(const Project &p, const Picked &cues) {
 void eachLeaf(CueStyle &s, const std::function<void(const CueLeaf &)> &f) {
     Leaves l{f, {}};
     fields(l, s);
+    for (std::size_t i = 0; i < s.rings.size(); ++i) l(strokeName(int(i) + 2).c_str(), s.rings[i]);
     f({"place", Blend::Number, {-6000, 6000}, [&s] { return Value{{s.side, s.offset}, {}}; }, [&s](const Value &v) { if (v.n.size() == 2) { s.side = std::clamp(v.n[0], -6000., 6000.); s.offset = std::clamp(v.n[1], -2000., 4000.); } }});
 }
 
 bool CueStyle::operator==(const CueStyle &o) const { return toJson(*this).dump() == toJson(o).dump(); }
-Json toJson(const CueStyle &s) { Out o; CueStyle c = s; fields(o, c); return std::move(o.j); }
-CueStyle styleFrom(const Json &j) { CueStyle s; if (j.isObject()) { In i{j}; fields(i, s); } return s; }
+Json toJson(const CueStyle &s) {
+    Out o;
+    CueStyle c = s;
+    fields(o, c);
+    // Пишется, только когда есть: у прежних проектов запись прежняя
+    if (!c.rings.empty()) { Json::Array a; for (Outline &r : c.rings) { Out x; x("r", r); a.push_back(x.j["r"]); } o.j.set("rings", std::move(a)); }
+    if (!c.kept.empty()) { Json::Array a; for (const std::string &k : c.kept) a.push_back(k); o.j.set("kept", std::move(a)); }
+    return std::move(o.j);
+}
+CueStyle styleFrom(const Json &j) {
+    CueStyle s;
+    if (!j.isObject()) return s;
+    In i{j};
+    fields(i, s);
+    for (const Json &x : j["rings"].array()) if (x.isObject() && s.rings.size() + 2 < std::size_t(kMostStrokes)) { Json one; one.set("r", x); Outline r; In{one}("r", r); s.rings.push_back(std::move(r)); }
+    for (const Json &x : j["kept"].array()) if (const std::string &k = x.toString(); !k.empty() && k.size() < 40 && s.kept.size() < 40) s.kept.insert(k);
+    return s;
+}
+
+int strokeCount(const CueStyle &s) { return 2 + int(s.rings.size()); }
+Outline &strokeOf(CueStyle &s, int i) {
+    i = std::clamp(i, 0, kMostStrokes - 1);
+    if (i < 2) return i ? s.second : s.outline;
+    if (s.rings.size() < std::size_t(i - 1)) s.rings.resize(std::size_t(i - 1));
+    return s.rings[std::size_t(i - 2)];
+}
+const Outline *strokeAt(const CueStyle &s, int i) { return i < 0 || i >= strokeCount(s) ? nullptr : i == 0 ? &s.outline : i == 1 ? &s.second : &s.rings[std::size_t(i - 2)]; }
+bool drawn(const Outline &o) { return o.on && o.width > 0; }
+double strokesWide(const CueStyle &s) { double r = 0; for (int i = 0; i < strokeCount(s); ++i) if (const Outline &o = *strokeAt(s, i); drawn(o)) r += o.width; return r; }
+std::string strokeName(int i) { return i == 0 ? "outline" : i == 1 ? "second" : "outline" + std::to_string(i + 1); }
+int strokeOfName(const std::string &row) {
+    const std::string head = row.substr(0, row.find('.'));
+    if (head == row) return -1;
+    if (head == "outline") return 0;
+    if (head == "second") return 1;
+    if (!head.starts_with("outline") || head.size() > 9 || !std::all_of(head.begin() + 7, head.end(), [](unsigned char x) { return std::isdigit(x); })) return -1;
+    const int n = std::atoi(head.c_str() + 7);
+    return n >= 3 && n <= kMostStrokes ? n - 1 : -1;
+}
 
 void turnOn(Gradient &g, const std::string &from, const std::string &to) {
     if (g.dots.size() < 2) g.dots = {{from, 0}, {to, 1}};
@@ -194,7 +232,7 @@ void resize(CueStyle &s, double size) {
 }
 CueStyle painted(const CueStyle &was, const CueStyle &look) {
     CueStyle r = was;
-    r.color = look.color; r.gradient = look.gradient; r.outline = look.outline; r.second = look.second;
+    r.color = look.color; r.gradient = look.gradient; r.outline = look.outline; r.second = look.second; r.rings = look.rings; r.kept = look.kept;
     r.shadow = look.shadow; r.shadowShift = look.shadowShift; r.shadowBlur = look.shadowBlur; r.shadowAngle = look.shadowAngle; r.shadowSpread = look.shadowSpread; r.shadowColor = look.shadowColor;
     r.box = look.box; r.boxOpacity = look.boxOpacity; r.boxPad = look.boxPad; r.boxRadius = look.boxRadius; r.boxColor = look.boxColor;
     r.glow = look.glow; r.glowPower = look.glowPower; r.glowWidth = look.glowWidth; r.glowSpread = look.glowSpread; r.glowColor = look.glowColor;

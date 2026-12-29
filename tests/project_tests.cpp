@@ -675,6 +675,8 @@ static void looking() {
         return p;
     };
     const fs::path fresh = stub("a.json", 0), old = stub("b.json", 2);
+    // Только что записанный файл может миг держать антивирус: тогда запись уходит в следующий раз
+    for (int i = 0; i < 40 && fs::exists(old); ++i) { CHECK(findPending(data).empty()); if (fs::exists(old)) std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
     CHECK(findPending(data).empty() && fs::exists(fresh) && !fs::exists(old));
 }
 

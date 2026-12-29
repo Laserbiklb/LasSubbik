@@ -87,12 +87,13 @@ static void laying() {
 }
 
 // Одновременные реплики: верхняя дорожка поднимается над нижней, у «Верх» — опускается
+static Id plainCue(Project &p, std::int64_t at, const std::string &text) { const Id id = addCue(p, at, text); Cue c = *p.get<Cue>(id); c.style = {}; p.put(c); return id; }       // без своего вида, как из файла
 static void stacking() {
     One f;
     Project p;
     CueStyle s = inter();
     { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
-    const Id a = addCue(p, 0, "нижняя\nв две строки"), b = addCue(p, 0, "верхняя"), c = addCue(p, 0, "третья");
+    const Id a = plainCue(p, 0, "нижняя\nв две строки"), b = plainCue(p, 0, "верхняя"), c = plainCue(p, 0, "третья");
     const auto shown = [&] { return letters::shownAt(p, letters::cuesAt(p, kFlicks), kFlicks, f); };
     const auto place = [&](const letters::Shown &x) { return letters::lay(x.text, x.style, 1920, 1080, f).frame; };
     auto r = shown();
@@ -134,7 +135,7 @@ static void forms() {
         s.wide = wide;
         s.offset = 400;
         { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
-        const Id a = addCue(p, 0, "Проверим звук"), far = addCue(p, 10 * kFlicks, "Потом");
+        const Id a = plainCue(p, 0, "Проверим звук"), far = plainCue(p, 10 * kFlicks, "Потом");
         const auto form = [&](const Project &q) { const auto c = q.get<Cue>(a); const CueStyle x = styleAt(q, *c, 0); return letters::Form(letters::lay({c->text, {}}, x, 1920, 1080, *f), x); };
         const auto drag = [&](const Project &q, const H &h, double x, double y) { return letters::CaptionDrag(q, {a}, a, h, false, x, y, 0, f); };
         const letters::Form was = form(p);
@@ -218,7 +219,7 @@ static void bent() {
     const auto f = std::make_shared<One>();
     Project p;
     { ProjectSettings n = *p.settings(); n.subs = toJson(inter()); p.put(n); }
-    const Id a = addCue(p, 0, "Проверим звук"), b = addCue(p, 0, "Второй");
+    const Id a = plainCue(p, 0, "Проверим звук"), b = plainCue(p, 0, "Второй");
     const auto style = [&](const Project &q, const Id &id, std::int64_t t = 0) { return styleAt(q, *q.get<Cue>(id), t); };
     const auto laid = [&](const Project &q, const Id &id, std::int64_t t = 0) { return letters::lay({q.get<Cue>(id)->text, {}}, style(q, id, t), 1920, 1080, *f); };
     const auto form = [&](const Project &q, const Id &id, std::int64_t t = 0) { return letters::Form(laid(q, id, t), style(q, id, t)); };
@@ -285,7 +286,7 @@ static void dragging() {
     Project p;
     CueStyle s = inter();
     { ProjectSettings n = *p.settings(); n.subs = toJson(s); p.put(n); }
-    const Id a = addCue(p, 0, "Проверим звук"), far = addCue(p, 10 * kFlicks, "Потом");
+    const Id a = plainCue(p, 0, "Проверим звук"), far = plainCue(p, 10 * kFlicks, "Потом");
     const auto style = [&](const Project &q, const Id &id) { return styleOf(q, *q.get<Cue>(id)); };
     const auto box = [&](const Project &q, const Id &id) { const auto all = letters::shownAt(q, letters::cuesAt(q, q.get<Cue>(id)->start), q.get<Cue>(id)->start, *f); for (const auto &x : all) if (x.cue->id == id) return letters::captionBox(x, 1920, 1080, *f); return FrameBox{}; };
     const auto drag = [&](const Project &q, const Picked &who, H::What what, int corner, bool shift, double x, double y) { return letters::CaptionDrag(q, who, a, {what, corner}, shift, x, y, 0, f); };
@@ -364,7 +365,7 @@ static void dragging() {
     // Две на одном месте: взятая получает свой вид и едет одна
     {
         Project q = p;
-        const Id over = addCue(q, 0, "Верхняя");
+        const Id over = plainCue(q, 0, "Верхняя");
         const FrameBox w = box(q, over);
         letters::CaptionDrag d(q, {over}, over, {H::Body, -1}, false, 0, 0, 0, f);
         CHECK(d.parted() && near_(box(d.to({50, -90, false, false}), over).cy, w.cy - 90) && levelOf(d.now(), *d.now().get<Cue>(over)) == Level::Cue && near_(box(d.now(), a).cy, b.cy));

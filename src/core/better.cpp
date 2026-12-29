@@ -64,9 +64,9 @@ BetterFix usualFix(const BetterFound &f, Style s, double seconds) {
 StyleShape styleShape(Style s) {
     switch (s) {
     // «Сила» сначала 70 %, поэтому отличия крупные: при 1–3 дБ варианты на слух не различались
-    case Style::Announcer: return {70, 6, -4, 4, 3, 9};
-    case Style::Dub: return {95, -3, -2, 2, 0, 3, true};
-    case Style::Podcast: return {80, 1, -5, 7, 3, 10};
+    case Style::Announcer: return {60, 6, -4, 4, 3, 9};
+    case Style::Dub: return {80, -3, -2, 2, 0, 3, true};
+    case Style::Podcast: return {60, 1, -5, 7, 3, 7};
     case Style::Narrator: return {50, 6, 2, -4, -6, 5, true, Place::Room, 60};
     case Style::Trailer: return {35, 11, -4, 4, 2, 13, false, Place::Hall, 80};
     default: return {};

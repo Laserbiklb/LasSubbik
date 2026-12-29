@@ -303,7 +303,7 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
     CHECK(!all.empty() && persons(now()).empty());
 
     // Модели нет — вопрос; пункт меню живой
-    CHECK(item("Определить в готовых субтитрах").enabled && item("Определять при распознавании").enabled);
+    CHECK(item("Определить в готовых субтитрах").enabled && item("Отмечать, кто говорит").enabled);
     item("Определить в готовых субтитрах").run();
     CHECK(until([&] { return w.library().asking() != nullptr; }));
     if (auto *a = w.library().asking()) {
@@ -375,8 +375,8 @@ static void naming(MainWindow &w, Settings &s, const QString &models) {
     }
     // При распознавании: всё одним шагом. Не вышло — реплики без персонажей
     auto *button = dynamic_cast<Button *>(w.findChild<QWidget *>(QStringLiteral("auto")));
-    item("Определять при распознавании").run();
-    CHECK(s.value("asrWho").toBool() && item("Определять при распознавании").checked);
+    item("Отмечать, кто говорит").run();
+    CHECK(s.value("asrWho").toBool() && item("Отмечать, кто говорит").checked);
     { Project p = now(); for (const Id &x : all) p.erase<Cue>(x); w.workspace().edit(p, "Пусто"); }
     CHECK(!item("Определить в готовых субтитрах").enabled);
     QTest::mouseClick(button, Qt::LeftButton);
@@ -500,7 +500,7 @@ static void services(MainWindow &w, Settings &s) {
     w.commands().trigger("undo");
     // Галочка «Определять, кто говорит»: сервис отметил двоих — два персонажа, всё одним шагом
     s.set("asrWords", false);
-    pick("Определять при распознавании");
+    pick("Отмечать, кто говорит");
     CHECK(s.value("asrWho").toBool());
     forget();
     { Project p = now(); clearRange(p); setRangeStart(p, 5 * kFlicks); setRangeEnd(p, 15 * kFlicks); w.workspace().edit(p, "Другой отрезок"); }       // у прежнего текст уже есть, без меток

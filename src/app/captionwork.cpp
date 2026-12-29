@@ -101,22 +101,13 @@ QPointF MainWindow::toView(const letters::Point &q) const {
 }
 
 bool MainWindow::captionTab() const { return m_tab == Tab::Subs; }
+bool MainWindow::pictureForm() const { return m_tab == Tab::Decor && m_forming != Forming::None && bool(m_workspace->project().get<core::Clip>(m_formed)); }
 LookTab *MainWindow::lookNow() const { return m_look; }
-// В «Профи» под мышью и видео, и надписи: надпись сверху, а ручки выбранного видео главнее
+// На «Субтитрах» мышь берёт надписи, на «Видео и картинках» — углы и сетку картинки, которую правят
 bool MainWindow::captionFirst(const QPointF &px) {
-    if (m_take || !captionTab()) return false;
-    if (m_tab == Tab::Subs) return true;
-    if (m_forming != Forming::None && m_workspace->project().get<core::Clip>(m_formed)) { const auto [id, hit] = captionAt(px); return id == m_formed && hit.what; }       // лист картинки — раньше всего
-    if (const auto b = gripBox(m_workspace->project())) if (const auto h = gripAt(*b, px); h.what && h.what != core::GripHit::Body) return false;
-    const auto [id, hit] = captionAt(px);
-    if (!hit.what) return false;
-    if (hit.what != letters::CaptionHit::Body && (id == m_captionOver || m_timeline->picked().contains(id))) return true;        // её ручки видны
-    // Над надписью лежит картинка или видео — берётся то, что сверху
-    const core::Project &p = m_workspace->project();
-    const auto cue = p.get<core::Cue>(id);
-    const auto clip = p.get<core::Clip>(clipUnder(px));
-    const auto a = cue ? p.get<core::Track>(cue->track) : nullptr, b = clip ? p.get<core::Track>(clip->track) : nullptr;
-    return !(a && b && b->order < a->order);
+    if (m_take) return false;
+    if (pictureForm()) { const auto [id, hit] = captionAt(px); return id == m_formed && hit.what; }
+    return captionTab();
 }
 
 void MainWindow::setForming(const core::Id &id, Forming f) {
@@ -163,7 +154,7 @@ void MainWindow::placeFormBar() {
 }
 void MainWindow::checkForming(const core::Project &p) {
     if (m_forming == Forming::None) return;
-    const bool mark = m_formed == core::kMark, here = mark ? m_tab == Tab::Decor && !m_pencil && m_decor->what() == DecorTab::What::Mark : captionTab() && m_timeline->picked().contains(m_formed);
+    const bool mark = m_formed == core::kMark, here = mark ? m_tab == Tab::Decor && !m_pencil && m_decor->what() == DecorTab::What::Mark : (p.get<core::Clip>(m_formed) ? m_tab == Tab::Decor : captionTab()) && m_timeline->picked().contains(m_formed);
     if (!here || previewFull() || m_player->empty() || m_player->recording() || m_videoText || !formOf(p, m_formed)) return setForming({}, Forming::None);
     m_formBar->flat()->setEnabled(m_forming == Forming::Mesh ? bent(p, m_formed) : leans(p, m_formed));
 }
@@ -338,13 +329,14 @@ std::optional<letters::CaptionHit> MainWindow::formHit(const core::Project &p, c
 // Выбрана другая — эту можно взять только целиком. Запертых мышь не замечает
 std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px) {
     using H = letters::CaptionHit;
-    if (!captionTab() || previewFull() || m_player->empty() || m_player->recording()) return {};
+    if (!(captionTab() || pictureForm()) || previewFull() || m_player->empty() || m_player->recording()) return {};
     const core::Project &p = m_workspace->project();
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     const double k = m_preview->devicePixelRatioF();
     const QSize s = m_player->pixels();
     const core::Picked &picked = m_timeline->picked();
     if (const auto h = formHit(p, px)) return h->what == H::Body && p.get<core::Clip>(m_formed) ? std::pair<core::Id, H>() : std::pair<core::Id, H>(m_formed, *h);      // сначала — та, чей лист тянут
+    if (!captionTab()) return {};                  // надписи берут на «Субтитрах»
     const bool any = std::any_of(all.begin(), all.end(), [&](const auto &x) { return picked.contains(x.cue->id); });
     std::pair<core::Id, H> best, held;
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
@@ -401,7 +393,7 @@ core::FrameBox MainWindow::leanBox(const core::Project &p, const letters::Form &
 }
 
 bool MainWindow::pressCaption(const QPointF &px, Qt::KeyboardModifiers k) {
-    if (!captionTab() || previewFull()) return false;
+    if (!(captionTab() || pictureForm()) || previewFull()) return false;
     using H = letters::CaptionHit;
     finishText(true);
     auto [id, hit] = captionAt(px);

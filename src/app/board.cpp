@@ -1,5 +1,7 @@
 #include "board.h"
 #include <QJsonArray>
+#include <QAbstractScrollArea>
+#include <QCoreApplication>
 #include <QPainter>
 #include <cmath>
 
@@ -48,6 +50,13 @@ void clear(QLayout *l) {
 
 void Rule::paintEvent(QPaintEvent *) { QPainter(this).fillRect(0, height() / 2, width(), 1, QColor(kLine)); }
 }  // namespace board
+
+void board::settle(QWidget *page) {
+    for (QWidget *w = page; w && !qobject_cast<QAbstractScrollArea *>(w); w = w->parentWidget()) {
+        if (w->layout()) { w->layout()->invalidate(); w->layout()->activate(); }
+        QCoreApplication::sendPostedEvents(w, QEvent::LayoutRequest);      // прокрутка узнаёт новую высоту
+    }
+}
 
 class Board::Section : public Control {
 public:

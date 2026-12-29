@@ -394,6 +394,7 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
         j.start({}, m, st, 0, true);
         j.drain(3000);
     };
+    const auto agree = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *q = dynamic_cast<Question *>(x); q && q->isVisible()) { q->buttons()[1]->click(); break; } QTest::qWait(60); };       // «Точно убрать?»
     leaveWork();
     leaveWork();
     CHECK(core::findPending(data).size() == 2);
@@ -407,10 +408,10 @@ static void windows(MainWindow &w, Settings &set, const QString &root) {
     CHECK(until([&] { return !w.pendingWindow(); }) && launched == 0 && core::findPending(data).size() == 2);   // передумали
     w.restartToUpdate();
     CHECK(until([&] { return w.pendingWindow() != nullptr; }));
-    click(w.pendingWindow()->discardButtons()[0]);
+    click(w.pendingWindow()->discardButtons()[0]); agree();
     CHECK(until([&] { return w.pendingWindow() && w.pendingWindow()->discardButtons().size() == 1; }) && core::findPending(data).size() == 1);
     // Последнюю решили — перезапуск сам. Запускающий файл не открылся: окно остаётся
-    click(w.pendingWindow()->discardButtons()[0]);
+    click(w.pendingWindow()->discardButtons()[0]); agree();
     CHECK(until([&] { return launched == 1; }) && w.isVisible() && titles(w).contains(tx("update.norestart")) && core::findPending(data).empty());
     // «Восстановить» — открывается проект, обновление ждёт
     leaveWork();

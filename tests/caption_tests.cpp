@@ -301,6 +301,13 @@ int main(int argc, char **argv) {
         x.outline.on = false;
         q = drawn(c, big, x);
         CHECK(q.at(from - 5, row)[1] > .99f && q.at(from - 14, row)[3] < .01f);
+        // Четыре обводки: каждая вокруг прежней; выключенная места не занимает
+        x.outline = {true, 5, "#ff0000", {}};
+        x.second = {true, 5, "#00ff00", {}};
+        x.rings = {{true, 5, "#0000ff", {}}, {false, 50, "#ffffff", {}}, {true, 5, "#ffff00", {}}};
+        q = look("четыре_обводки", x, big);
+        CHECK(q.at(from - 3, row)[0] > .99f && q.at(from - 8, row)[1] > .99f && q.at(from - 8, row)[0] < .01f && q.at(from - 13, row)[2] > .99f && q.at(from - 13, row)[1] < .01f && q.at(from - 18, row)[0] > .99f && q.at(from - 18, row)[1] > .99f && q.at(from - 18, row)[2] < .01f && q.at(from - 24, row)[3] < .01f);
+        x.rings.clear();
         // Всё вместе, со словом своего цвета, поворотом и перспективой
         x = o;
         x.size = 150;

@@ -131,7 +131,19 @@ Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &nam
     c.start = g.snap(std::max<std::int64_t>(0, at));
     c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + length));
     c.text = text;
-    c.style = toJson(generalStyle(p));                     // его двигают и красят отдельно от всех субтитров
+    // Его двигают и красят отдельно от всех субтитров. Место уже занято другой надписью — встаёт рядом, а не поверх неё
+    CueStyle own = generalStyle(p);
+    for (int tries = 0; tries < 12; ++tries) {
+        bool busy = false;
+        p.each<Cue>([&](const Cue &x) {
+            if (busy || x.start >= c.end || c.start >= x.end) return;
+            const CueStyle s = styleOf(p, x);
+            busy = s.edge == own.edge && std::abs(s.side - own.side) < 1 && std::abs(s.offset - own.offset) < own.size * .6;
+        });
+        if (!busy) break;
+        own.offset += own.size * 1.3;
+    }
+    c.style = toJson(own);
     auto lanes = lanesUp(p);
     std::stable_partition(lanes.begin(), lanes.end(), [&](const auto &t) { return t->id == lane; });
     for (const auto &t : lanes) {

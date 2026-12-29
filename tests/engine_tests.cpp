@@ -1,5 +1,6 @@
 // Проверка движка без показа на экране: окно создаётся, но остаётся невидимым.
 #include "engine.h"
+#include "crashes.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -321,6 +322,7 @@ static int onScreen() {
 int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    traceCrashes();
     if (argc > 4 && !std::strcmp(argv[1], "--load")) return load(std::atoi(argv[2]), std::atoi(argv[3]), std::atof(argv[4]));
     if (argc > 1 && !std::strcmp(argv[1], "--screen")) return onScreen();
     if (argc > 1) shots = argv[1];

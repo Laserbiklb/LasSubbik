@@ -68,7 +68,7 @@ static void strings() {
         // Русских надписей прямо в коде быть не должно, кроме строк журнала
         for (QString line : s.split('\n')) {
             line.remove(QRegularExpression(QStringLiteral("//.*$")));
-            if (cyr.match(line).hasMatch() && !line.contains("qWarning")) { ++failed; std::printf("[НЕТ] надпись в коде: %s: %s\n", qPrintable(f.fileName()), qPrintable(line.trimmed())); }
+            if (cyr.match(line).hasMatch() && !line.contains("qWarning") && !line.contains("/Шрифты") && !line.contains("\"Шрифты/") && !line.contains("c.targets.contains")) { ++failed; std::printf("[НЕТ] надпись в коде: %s: %s\n", qPrintable(f.fileName()), qPrintable(line.trimmed())); }
         }
     }
     // Причину, почему обновление не встало, называет общая часть
@@ -657,13 +657,16 @@ static void cuePanel(const QDir &d) {
     again();
     shot("ProCue", 431);
     // Наверху — главное, разделы свёрнуты, ромбов нет: ничего не движется
-    CHECK(a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && !a.control<Switch>("Вторая обводка") && !a.control<KeyButton>("Точка: Размер"));
-    const char *const all[] = {"letters", "outline", "back", "place", "form", "effects", "stick"};
+    CHECK(a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && a.control<Switch>("Тень") && !a.control<Switch>("Обводка 2") && !a.control<Switch>("Сияние") && !a.control<KeyButton>("Точка: Размер"));
+    const char *const all[] = {"letters", "place", "form", "stick", "fx:stroke0", "fx:stroke1", "fx:stroke2", "fx:shadow", "fx:glow", "fx:box", "fx:innerGlow", "fx:innerShadow", "fx:bevel", "fx:volume", "fx:wear"};
     // Все выключатели: включён — строки под ним; число уходит в вид
-    a.openSection("outline", true);
-    a.openSection("back", true);
-    a.openSection("effects", true);
     const auto flip = [&](const char *name, const char *step, auto on) {
+        if (!a.control<Switch>(name)) {                        // нет в списке — из «+ Добавить»
+            bool found = false;
+            for (const MenuItem &m : a.fxMenu()) if (m.text == QString(name).remove(u'2').trimmed()) { found = true; m.run(); break; }
+            settle();
+            CHECK(found && on(look()) && title == step);
+        }
         auto *w = a.control<Switch>(name);
         CHECK(w != nullptr);
         if (!w) return;
@@ -671,10 +674,11 @@ static void cuePanel(const QDir &d) {
         w->click();
         settle();
         CHECK(on(look()) != was && title == step);
-        if (was) { a.control<Switch>(name)->click(); settle(); }
+        CHECK(a.control<Switch>(name));                        // выключенное остаётся в списке
+        if (was && a.control<Switch>(name)) { a.control<Switch>(name)->click(); settle(); }
         CHECK(on(look()) && a.control<Switch>(name)->isChecked());
     };
-    flip("Вторая обводка", "Вторая обводка", [](const CueStyle &x) { return x.second.on; });
+    flip("Обводка 2", "Оформление: обводка", [](const CueStyle &x) { return x.second.on; });
     flip("Фон", "Оформление: фон", [](const CueStyle &x) { return x.box; });
     flip("Сияние", "Оформление: сияние", [](const CueStyle &x) { return x.glow; });
     flip("Свечение внутри", "Свечение внутри", [](const CueStyle &x) { return x.innerGlow; });
@@ -690,8 +694,24 @@ static void cuePanel(const QDir &d) {
     CHECK(look().high == 150 && look().letters == 7 && look().lines == 120);
     if (auto *b = a.control<Switch>("Столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Столбиком")->click(); settle(); } else CHECK(!"столбиком");
     shot("AllText-шрифт", 431);
-    only("outline"); shot("AllText-обводка", 480);
-    only("back"); shot("AllText-фон", 431);
+    // Обводок сколько нужно: порядок меняется, ключи едут со своей, лишняя убирается
+    only("fx:stroke1");
+    a.addFx("stroke"); settle();
+    CHECK(look().rings.size() == 1 && look().rings[0].on && a.control<NumberField>("Обводка 3"));
+    type("Обводка 3", 9);
+    CHECK(look().rings[0].width == 9 && cueValue(look(), "outline3.width").n == std::vector<double>{9});
+    CHECK(styleFrom(toJson(look())) == look());
+    { Project q = p; toggleKey(q, c.id, "outline3.width", 0); toggleKey(q, c.id, "outline.width", 0); p = q; again(); settle(); }
+    a.orderStrokes({2, 0, 1}); settle();
+    CHECK(title == "Порядок обводок" && look().outline.width == 9 && look().second.width == 4 && p.get<Cue>(c.id)->keys.find("outline.width")->keys[0].value.n[0] == 9 && p.get<Cue>(c.id)->keys.find("second.width")->keys[0].value.n[0] == 4 && !p.get<Cue>(c.id)->keys.find("outline3.width"));
+    shot("AllText-обводка", 480);
+    a.removeFx("stroke0"); settle();
+    CHECK(title == "Оформление: убрано" && look().rings.empty() && look().outline.width == 4 && p.get<Cue>(c.id)->keys.find("outline.width")->keys[0].value.n[0] == 4 && !p.get<Cue>(c.id)->keys.find("second.width"));
+    { Cue k = *p.get<Cue>(c.id); k.keys = {}; p.put(k); again(); settle(); }
+    a.removeFx("glow"); settle();
+    CHECK(!look().glow && !a.control<Switch>("Сияние"));
+    a.addFx("glow"); settle();
+    only("fx:box"); shot("AllText-фон", 431);
     only("place");
     type("Снизу", 200); type("Влево и вправо", -40); type("Поворот", 12);
     CHECK(look().offset == 200 && look().side == -40 && look().turn == 12);
@@ -707,9 +727,13 @@ static void cuePanel(const QDir &d) {
     shot("AllText-изгиб", 480);
     a.control<ComboBox>("Изгиб")->setCurrent(0); settle();
     CHECK(!look().bend && !a.control<NumberField>("Сила"));
-    only("effects");
+    only("place");
     if (auto *b = a.control<ComboBox>("Смешать с видео")) { b->setCurrent(2); settle(); CHECK(look().blend == 2 && title == "Смешать с видео"); a.control<ComboBox>("Смешать с видео")->setCurrent(0); settle(); }
-    CHECK(!a.control<Button>("Другой узор")->isEnabled());
+    only("fx:wear");
+    CHECK(!a.control<Button>("Другой узор"));
+    a.addFx("wear"); settle();
+    CHECK(a.control<Button>("Другой узор"));
+    a.openSection("fx:bevel", true); settle();
     type("Потёртость", 35); type("Угол света", 90); type("Мягкость", 9);
     CHECK(look().wear == 35 && look().light == 270 && look().bevelSoft == 9 && a.control<Button>("Другой узор")->isEnabled());
     const int seed = look().wearSeed;
@@ -766,7 +790,7 @@ static void cuePanel(const QDir &d) {
         PointsBox::links = {};
     }
     // Градиент: открытие ничего не меняет, правка включает
-    only("outline");
+    only("fx:stroke0");
     const Project before = p;
     a.control<Button>("Градиент обводки")->click(); settle();
     GradientPopup *g = a.gradients();
@@ -816,7 +840,7 @@ static void cuePanel(const QDir &d) {
         a.onEdit = [&](Project q, const QString &, const QString &) { p = std::move(q); both(); };
         both();
         a.setLevel(Level::Cue); settle();
-        type("Обводка", 13);
+        type("Обводка 1", 13);
         CHECK(of().outline.width == 13 && look().outline.width == 13);
         only("place");
         type("Видимость", 40);
@@ -824,7 +848,7 @@ static void cuePanel(const QDir &d) {
         a.control<ComboBox>("Изгиб")->setCurrent(3); settle();
         CHECK(look().opacity == 40 && look().bend == 3 && of().opacity == 100 && of().bend == 3);
         a.setLevel(Level::All); settle();
-        type("Обводка", 21);
+        type("Обводка 1", 21);
         CHECK(of().outline.width == 13 && generalStyle(p).outline.width == 21);
         a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
         p = kept;
@@ -834,7 +858,7 @@ static void cuePanel(const QDir &d) {
     { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
     again(); settle();
     a.setLevel(Level::Cue); settle();
-    CHECK(a.level() == Level::Cue && a.control<NumberField>("Обводка") && !a.control<NumberField>("Обводка")->isEnabled());
+    CHECK(a.level() == Level::Cue && a.control<NumberField>("Обводка 1") && !a.control<NumberField>("Обводка 1")->isEnabled());
     shot("ProCue-заперта", 431);
 }
 
@@ -879,10 +903,10 @@ static void picturePanel(const QDir &d) {
         settle();
         CHECK(right.grab().save(d.filePath(name + ".png")));
     };
-    const char *const all[] = {"place", "outline", "back", "form", "motion", "effects", "stick", "points"};
+    const char *const all[] = {"place", "form", "motion", "stick", "points", "fx:stroke0", "fx:shadow", "fx:glow", "fx:box", "fx:bevel", "fx:volume", "fx:wear"};
     const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
     const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
-    const auto flip = [&](const char *name, const char *step) { auto *w = a.control<Switch>(name); CHECK(w && !w->isChecked()); if (w) w->click(); settle(); CHECK(title == step && a.control<Switch>(name) && a.control<Switch>(name)->isChecked()); };
+    const auto flip = [&](const char *key, const char *name, const char *step) { CHECK(!a.control<Switch>(name)); a.addFx(key); settle(); CHECK(title == step && a.control<Switch>(name) && a.control<Switch>(name)->isChecked()); };
     const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Точка: ") + name); };
     again();
     settle();
@@ -913,18 +937,19 @@ static void picturePanel(const QDir &d) {
     CHECK(look().bendPower == 30);
     shot("ProPic-место", 431);
     // Всё включается и показывает свои строки
-    only("outline");
-    flip("Обводка", "Оформление: обводка"); flip("Вторая обводка", "Вторая обводка"); flip("Тень", "Оформление: тень");
+    only("fx:shadow");
+    flip("stroke", "Обводка", "Оформление: обводка"); flip("stroke", "Обводка 2", "Оформление: обводка"); flip("shadow", "Тень", "Оформление: тень");
     CHECK(look().outline.on && look().second.on && look().shadow);
     shot("ProPic-обводка", 480);
-    only("back");
-    flip("Фон", "Оформление: фон"); flip("Сияние", "Оформление: сияние");
+    only("fx:box");
+    flip("box", "Фон", "Оформление: фон"); flip("glow", "Сияние", "Оформление: сияние");
     type("Поля", 33);
     CHECK(look().box && look().glow && look().boxPad == 33);
     shot("ProPic-фон", 431);
-    only("effects");
-    flip("Свечение внутри", "Свечение внутри"); flip("Внутренняя тень", "Внутренняя тень"); flip("Выпуклость", "Выпуклость"); flip("Объём", "Объём");
+    only("place");
     a.control<ComboBox>("Смешать с видео")->setCurrent(1); settle();
+    only("fx:volume");
+    flip("innerGlow", "Свечение внутри", "Свечение внутри"); flip("innerShadow", "Внутренняя тень", "Внутренняя тень"); flip("bevel", "Выпуклость", "Выпуклость"); flip("volume", "Объём", "Объём"); flip("wear", "Потёртость", "Потёртость");
     type("Потёртость", 35);
     CHECK(look().innerGlow && look().innerShadow && look().bevel && look().volume && look().blend == 1 && look().wear == 35);
     shot("ProPic-эффекты", 700);

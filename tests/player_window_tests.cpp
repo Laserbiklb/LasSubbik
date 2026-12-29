@@ -3101,24 +3101,29 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(size && size->text() == "56");
         size->setValue(80.5);
         CHECK(title() == "Оформление: размер" && styleAt(two).size == 80.5 && size->text() == "80,5");
-        auto *slider = look.control<Slider>("Обводка");
+        auto *slider = look.control<Slider>("Размер");
         const auto steps = doc.state().pos;
         slider->setSliderDown(true);
         for (const int v : {200, 400, 500}) slider->setValue(v);
-        CHECK(doc.state().pos == steps && styleAt(one).outline.width == 4);          // пока тянут, шага нет
+        CHECK(doc.state().pos == steps && styleAt(one).size == 80.5);                // пока тянут, шага нет
         slider->setSliderDown(false);
-        CHECK(doc.state().pos == steps + 1 && styleAt(one).outline.width == 20 && title() == "Оформление: обводка");
-        look.control<NumberField>("Обводка")->setValue(0);
-        CHECK(!styleAt(one).outline.on && styleAt(one).outline.width == 20);         // толщина помнится
+        CHECK(doc.state().pos == steps + 1 && styleAt(one).size != 80.5 && title() == "Оформление: размер");
         w.commands().trigger("undo");
+        look.control<NumberField>("Обводка")->setValue(20);
+        CHECK(styleAt(one).outline.width == 20 && title() == "Оформление: обводка");
+        look.control<Switch>("Обводка")->click();
+        QTest::qWait(60);
+        CHECK(!styleAt(one).outline.on && styleAt(one).outline.width == 20 && look.control<Switch>("Обводка"));       // выключена, но в списке, и толщина помнится
+        w.commands().trigger("undo");
+        QTest::qWait(60);
         CHECK(styleAt(one).outline.on && look.control<NumberField>("Обводка")->text() == "20");
         look.control<ComboBox>("Жирный и курсив")->setCurrent(3);
         CHECK(styleAt(one).bold && styleAt(one).italic);
         look.control<Segmented>("Место")->setCurrent(0);
         CHECK(styleAt(one).edge == core::CueStyle::Top && look.control<Segmented>("Место")->current() == 0);
-        // Фон: в строке появляются ползунок, число и цвет
-        CHECK(!look.control<NumberField>("Фон"));
-        QTest::mouseClick(look.control<Switch>("Фон"), Qt::LeftButton);
+        // Фон: из «Добавить» — строкой с выключателем, числом и цветом
+        CHECK(!look.control<NumberField>("Фон") && look.control<Button>("Добавить"));
+        for (const MenuItem &m : static_cast<ProCue &>(look).fxMenu()) if (m.text == "Фон") m.run();
         QTest::qWait(60);
         CHECK(styleAt(one).box && look.control<NumberField>("Фон") && look.control<ColorButton>("Цвет фона") && look.control<Switch>("Фон")->isChecked());
         saveWhole(w, "субтитры_панель");
@@ -3549,14 +3554,14 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             drag(in, in + QPoint(30, -40));
             CHECK(title() == "Перенос надписи" && doc.state().pos == from + 1 && (middle(one) - in - QPoint(30, -40)).manhattanLength() <= 3);
             // Включили эффект — кадр другой, число дошло до надписи
-            a.openSection("effects", true);
+            a.openSection("fx:bevel", true);
             QTest::qWait(300);
             const QImage plain = engineShot(*w.preview());
-            if (auto *x = a.control<Switch>("Выпуклость")) x->click(); else CHECK(!"выпуклость");
+            a.addFx("bevel");
             CHECK(until([&] { return title() == "Выпуклость" && engineShot(*w.preview()) != plain; }, 3000));
             saveWhole(w, "профи_эффекты");
-            a.openSection("effects", false);
-            a.openSection("outline", true);
+            a.openSection("fx:bevel", false);
+            a.openSection("fx:stroke0", true);
             CHECK(a.control<Button>("Градиент обводки") && !a.control<Button>("Градиент букв"));
             a.control<Button>("Градиент обводки")->click();
             QTest::qWait(60);
@@ -3568,7 +3573,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
                 save(*g, "профи_градиент_окно");
                 g->close();
             }
-            a.openSection("outline", false);
+            a.openSection("fx:stroke0", false);
             // «Перспектива» и «Сделать ровной»
             a.openSection("form", true);
             CHECK(!a.control<Button>("Сделать ровной")->isEnabled());

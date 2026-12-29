@@ -76,7 +76,10 @@ def tree(p,deep=2):
     r=[]
     for d,ds,fs in os.walk(p):
         if d[len(p):].count(os.sep)>=deep: ds[:]=[]
-        r+= [f'{os.path.relpath(os.path.join(d,f),p)} {os.path.getsize(os.path.join(d,f))}' for f in fs]
+        for f in fs:
+            # временный файл программа могла уже переименовать
+            try: r.append(f'{os.path.relpath(os.path.join(d,f),p)} {os.path.getsize(os.path.join(d,f))}')
+            except FileNotFoundError: pass
     return r
 def reg():
     import winreg as R; o=[]

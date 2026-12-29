@@ -342,7 +342,7 @@ static void attach(MainWindow &w, Settings &) {
     sub = w.bindMenu().sub();
     CHECK(sub.size() == 3 && sub[0].text == "Маски" && !sub[0].enabled);
     run(item(sub, "Размытие, 00:00"));
-    CHECK(title() == "Ехать за маской" && bindOf(now(), cue).mask == mask && w.hintBar()->shown().startsWith("Прицеплено"));
+    CHECK(title() == "Ехать за маской" && bindOf(now(), cue).mask == mask && w.hintBar()->shown().startsWith("Готово: теперь объект"));
     sub = w.bindMenu().sub();
     CHECK(item(sub, "Размытие").checked && item(sub, "Место").checked && item(sub, "Перспективу").checked && item(sub, "Не ехать за маской").run);
     const auto pos = doc.state().pos;

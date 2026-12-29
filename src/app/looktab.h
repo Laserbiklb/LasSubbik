@@ -58,6 +58,7 @@ public:
 
 protected:
     void buildRight() override;
+    virtual void adorn(QBoxLayout *) {}                        // «Оформление букв»: обводки, тень, фон и остальное
     virtual void more(QBoxLayout *) {}                         // разделы под главным: свёрнуты
     virtual void diamond(QHBoxLayout *, const QString &, const std::vector<std::string> &) {}       // точка движения у главных строк
     virtual QString shape() const;                             // от чего зависит состав панели

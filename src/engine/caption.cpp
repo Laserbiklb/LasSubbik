@@ -603,7 +603,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         }
         if (!std::isfinite(most)) most = shown;
         if (quick) most = std::min(most, shown * 6);
-        const double room = 2 * l.px + 2 * (s.outline.width + s.second.width) * u, wide = spread.right - spread.left + room, high = spread.bottom - spread.top + room;
+        const double room = 2 * l.px + 2 * core::strokesWide(s) * u, wide = spread.right - spread.left + room, high = spread.bottom - spread.top + room;
         k = std::clamp(most * (quick ? 1 : 1.5), .05, std::min(std::sqrt((quick ? 3e6 : 24e6) / (wide * high)), 15000 / std::max(wide, high)));
         t = {};
     }
@@ -671,10 +671,10 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     }
     if (rest.empty()) rest = ink;
     const UINT plain = UINT(all.size());
-    const bool one_ = s.outline.on && s.outline.width > 0, two_ = s.second.on && s.second.width > 0, outlined = one_ || two_;
+    const bool one_ = core::drawn(s.outline), outlined = core::strokesWide(s) > 0;
     // Обводка снаружи края, на нём или внутри букв
     const double firstIn = one_ ? s.outline.width * u * s.outline.place / 2 : 0;
-    const double firstLine = one_ ? s.outline.width * u - firstIn : 0, line = firstLine + (two_ ? s.second.width * u : 0), drop = s.shadowShift * u, haze = s.shadowBlur * u, shine = s.glowWidth * u;
+    const double firstLine = one_ ? s.outline.width * u - firstIn : 0, line = firstLine + (core::strokesWide(s) - (one_ ? s.outline.width : 0)) * u, drop = s.shadowShift * u, haze = s.shadowBlur * u, shine = s.glowWidth * u;
     const bool shadowed = s.shadow && (drop > 0 || haze > 0) && !all.empty(), shining = s.glow && s.glowPower > 0 && shine > 0 && !all.empty();
 
     // Тень падает от света; «Сдвиг» — как при 45°: так он записан у прежних проектов
@@ -871,7 +871,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         };
         Look inkLook = look;
         const double inked = paint(inkLook, s.gradient, s.color, rest), thin = m_figure ? (m_figure->glass ? 0 : 1) : inked;
-        // ---- бока, вторая обводка, первая. Под полупрозрачными буквами их не видно
+        // ---- бока, обводки от дальней к ближней. Под полупрозрачными буквами их не видно
         if (deep) {
             Look q = wide;
             q.mode = 1;
@@ -889,15 +889,20 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
         ring.part = thin < 1;                      // полупрозрачные буквы: обводка только снаружи
         const double clear_ = one_ ? paint(ring, s.outline.gradient, s.outline.color, grown(rest, firstLine, firstLine)) : 1;
         const auto stroke = [&](const Look &q) { fill(paper, m_paint.Get(), m_over.Get(), q, {m_cover.view.Get(), m_near.view.Get(), nullptr, nullptr, m_cover.view.Get()}); };
-        if (two_) {
+        std::vector<Look> outer;
+        bool through = clear_ < 1;                 // ближняя прозрачна: дальняя сквозь неё не видна
+        double edge = firstLine;
+        for (int i = 1; i < core::strokeCount(s); ++i) if (const core::Outline &o = *core::strokeAt(s, i); core::drawn(o)) {
             Look q = wide;
             q.mode = 1;
             q.part = ring.part;
-            q.power = float(b);
-            if (clear_ < 1) q.plus = float(firstLine * k);         // сквозь первую вторая не видна
-            paint(q, s.second.gradient, s.second.color, grown(rest, line, line));
-            stroke(q);
+            if (through) q.plus = float(edge * k);
+            edge += o.width * u;
+            q.power = float(edge * k);
+            through = paint(q, o.gradient, o.color, grown(rest, edge, edge)) < 1 || through;
+            outer.push_back(q);
         }
+        for (auto i = outer.rbegin(); i != outer.rend(); ++i) stroke(*i);
         if (firstLine > 0) { ring.power = float(firstLine * k); stroke(ring); }
         // ---- эффекты на самих буквах
         if (s.innerGlow && s.innerGlowPower > 0 && s.innerGlowWidth > 0) {
@@ -1015,7 +1020,7 @@ bool Captions::make(Ready &r, const std::string &text, const letters::Laid &l, c
     Look curtain = look;
     const bool half = m.open < 1;
     if (half) {                                    // шторка: видна только открытая полоса, она лежит и крутится вместе с надписью
-        const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift * 1.5 : 0)) * u;
+        const double more = (s.size * .25 + line / u + (s.shadow ? s.shadowShift * std::max(std::abs(std::cos(s.shadowAngle * kPi / 180)), std::abs(std::sin(s.shadowAngle * kPi / 180))) * std::sqrt(2.) : 0)) * u;
         const letters::Bounds whole = grown(spread, more, more);
         const letters::Bounds b = opened(whole, m);
         curtain.mode = 4;
@@ -1238,7 +1243,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
             if (i < n) { const letters::Point q = spot(i + 1, j); most = std::max(most, std::hypot(q.x - p.x, q.y - p.y) / (flat.wide() / n)); }
             if (j < n) { const letters::Point q = spot(i, j + 1); most = std::max(most, std::hypot(q.x - p.x, q.y - p.y) / (flat.high() / n)); }
         }
-        const double room = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift * 1.5 + s.shadowBlur * 2.5 : 0) + (s.glow || m.glow >= 0 ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0) + m.blur * 3) * u + 2
+        const double room = (core::strokesWide(s) + (s.shadow ? s.shadowShift * 1.5 + s.shadowBlur * 2.5 : 0) + (s.glow || m.glow >= 0 ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0) + m.blur * 3) * u + 2
             + (s.bend ? std::max(w, h) : 0), wide = w + 2 * room, high = h + 2 * room;
         const double zoom = std::clamp(most, .05, std::min(std::sqrt((m_hurry && moves ? 3e6 : 24e6) / (wide * high)), 15000 / std::max(wide, high)));
         double kx, ky;
@@ -1332,6 +1337,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         one.padY = canvas.padY;
         if (!lie(one)) return false;
         core::CueStyle own = bared;
+        own.rings.clear();
         own.outline.on = own.second.on = own.shadow = own.box = own.glow = own.volume = false;
         const Ready *now = ready(own, {}, "поверх картинки ", &one);
         if (!now || !stamped(*now, one, -1)) return false;
@@ -1361,7 +1367,7 @@ bool Captions::dress(Composer &composer, const Composer::Image &canvas, const Co
         m_context->OMSetRenderTargets(1, &off, nullptr);
     }
     if (half) {
-        const double line = ((s.outline.on ? s.outline.width : 0) + (s.second.on ? s.second.width : 0) + (s.shadow ? s.shadowShift * 1.5 + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0)) * u;
+        const double line = (core::strokesWide(s) + (s.shadow ? s.shadowShift * 1.5 + s.shadowBlur * 2.5 : 0) + (s.glow ? s.glowWidth * 2.2 : 0) + (s.box ? s.boxPad : 0) + (s.volume ? s.volumeDepth : 0)) * u;
         const letters::Bounds b = opened(grown(arched ? letters::bentFrame(visible, s) : l.frame, line, line), m);
         Look q = across;
         q.mode = 4;

@@ -18,9 +18,16 @@ bool has(const Cue &c, const std::string &name) { const Row *r = c.keys.find(nam
 
 Value cueValue(const CueStyle &s, const std::string &name) { CueStyle c = s; Value v; eachLeaf(c, [&](const CueLeaf &l) { if (l.name == name) v = l.get(); }); return v; }
 void setCueValue(CueStyle &s, const std::string &name, const Value &v) { eachLeaf(s, [&](const CueLeaf &l) { if (l.name == name) l.set(v); }); }
-Blend cueBlend(const std::string &name) { const auto i = kinds().find(name); return i == kinds().end() ? Blend::Step : i->second.blend; }
-Limits cueLimits(const std::string &name) { const auto i = kinds().find(name); return i == kinds().end() ? Limits{} : i->second.limits; }
-bool canKeyCue(const std::string &name) { return kinds().contains(name); }
+namespace {
+// У третьей обводки и дальше настройки те же, что у первой
+const Kind_ *kindOf(const std::string &name) {
+    const auto i = kinds().find(strokeOfName(name) > 1 ? "outline" + name.substr(name.find('.')) : name);
+    return i == kinds().end() ? nullptr : &i->second;
+}
+}  // namespace
+Blend cueBlend(const std::string &name) { const Kind_ *k = kindOf(name); return k ? k->blend : Blend::Step; }
+Limits cueLimits(const std::string &name) { const Kind_ *k = kindOf(name); return k ? k->limits : Limits{}; }
+bool canKeyCue(const std::string &name) { return kindOf(name); }
 
 CueStyle withKeys(CueStyle s, const Cue &c, std::int64_t time) {
     if (!c.keys.empty()) eachLeaf(s, [&](const CueLeaf &l) { if (const Row *r = c.keys.find(l.name); r && !r->keys.empty()) l.set(valueAt(*r, time - c.start)); });
@@ -72,7 +79,8 @@ bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, 
         bool keyed = false;
         eachLeaf(next, [&](const CueLeaf &l) {
             const Value v = l.get();
-            if (v == values[l.name] || !toKeys(was, *c, l.name, at)) return;
+            const auto old = values.find(l.name);  // только что добавленной обводки раньше не было: ключам не от чего идти
+            if (old == values.end() || v == old->second || !toKeys(was, *c, l.name, at)) return;
             if (l.name == "corners" && next.size != now.size && has(*c, l.name)) { mine.insert(l.name); keyed = true; return; }       // ниже: у каждого ключа — по своему размеру
             Value base = values[l.name];
             change(n.keys, l.name, l.blend, base, v, e, l.limits);
@@ -99,7 +107,7 @@ bool restyleAt(Project &p, Level level, const Picked &cues, const KeyPlace &at, 
     return restyle(p, level, cues, rest(keep)) || any;
 }
 
-Gradient &gradientOf(CueStyle &s, Paint what) { return what == Paint::Letters ? s.gradient : what == Paint::Outline ? s.outline.gradient : s.second.gradient; }
+Gradient &gradientOf(CueStyle &s, Paint what) { return what == Paint::Letters ? s.gradient : strokeOf(s, int(what) - 1).gradient; }
 
 namespace {
 constexpr std::size_t kDot = 5;                    // точка в ключе: четыре числа цвета и место
@@ -130,7 +138,7 @@ std::vector<double> refit(std::vector<double> k, const std::vector<double> &now,
 }  // namespace
 
 bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Paint what, const Gradient &to) {
-    const std::string name = what == Paint::Letters ? "gradient." : what == Paint::Outline ? "outline.gradient." : "second.gradient.";
+    const std::string name = what == Paint::Letters ? "gradient." : strokeName(int(what) - 1) + ".gradient.";
     CueStyle s;
     gradientOf(s, what) = to;
     const std::vector<double> dots = cueValue(s, name + "dots").n;
@@ -179,6 +187,31 @@ bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Pa
     for (const Id &id : settled) rest.erase(id);
     if (!settled.empty()) put(settled, true);
     if (settled.empty() || !rest.empty()) put(rest, false);
+    return any;
+}
+
+bool arrangeStrokes(Project &p, Level level, const Picked &cues, const std::vector<int> &order, const Outline *add) {
+    // Чьи обводки с ключами: ключи едут вместе со своей обводкой. Реплика могла и не измениться — у неё другой вид
+    std::vector<std::pair<Id, std::string>> keyed;
+    p.each<Cue>([&](const Cue &c) { for (const std::string &n : c.keys.names()) if (strokeOfName(n) >= 0) { keyed.emplace_back(c.id, toJson(styleOf(p, c)).dump()); break; } });
+    const Restyle f = [&](CueStyle &s) {
+        std::vector<Outline> r;
+        for (const int i : order) if (const Outline *o = strokeAt(s, i)) r.push_back(*o);
+        if (add && r.size() < std::size_t(kMostStrokes)) r.push_back(*add);
+        s.rings.clear();
+        s.outline = s.second = Outline();
+        for (std::size_t i = 0; i < r.size(); ++i) strokeOf(s, int(i)) = std::move(r[i]);
+    };
+    const bool any = restyle(p, level, cues, f);
+    for (const auto &[id, was] : keyed) {
+        const auto c = p.get<Cue>(id);
+        if (!c || toJson(styleOf(p, *c)).dump() == was) continue;
+        Cue n = *c;
+        for (const std::string &name : c->keys.names()) if (strokeOfName(name) >= 0) n.keys.set(name, {});
+        for (const std::string &name : c->keys.names()) if (const int at = strokeOfName(name); at >= 0)
+            if (const auto to = std::find(order.begin(), order.end(), at); to != order.end()) n.keys.set(strokeName(int(to - order.begin())) + name.substr(name.find('.')), *c->keys.find(name));
+        p.put(std::move(n));
+    }
     return any;
 }
 

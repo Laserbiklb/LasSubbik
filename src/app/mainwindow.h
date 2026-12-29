@@ -596,6 +596,7 @@ private:
     std::optional<letters::Shown> captionShown(const core::Project &p, const core::Id &id);
     core::FrameBox captionBox(const core::Project &p, const letters::Shown &s) const;
     std::pair<core::Id, letters::CaptionHit> captionAt(const QPointF &px);
+    bool pictureForm() const;                                  // у картинки тянут углы или сетку
     bool captionTab() const;                                   // вкладка, где надпись берут мышью
     bool captionFirst(const QPointF &px);
     LookTab *lookNow() const;                                  // панель, в которой меняют вид надписи

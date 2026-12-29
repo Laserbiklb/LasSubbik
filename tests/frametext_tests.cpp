@@ -41,7 +41,7 @@ int main() {
 
     const auto put = [&](double at, const Part &box) { Project q = p; const Id id = addRead(q, std::int64_t(at * kFlicks), "HELLO", box); return *q.get<Cue>(id); };
     const Part usual{.3, .8, .7, .9};
-    CHECK(put(1, usual).start == kFlicks && put(1, usual).end == 4 * kFlicks && put(1, usual).style.isNull() && put(1, usual).text == "HELLO");
+    CHECK(put(1, usual).start == kFlicks && put(1, usual).end == 4 * kFlicks && styleFrom(put(1, usual).style).edge == CueStyle::Bottom && styleFrom(put(1, usual).style).offset > generalStyle(p).offset && put(1, usual).text == "HELLO");
     CHECK(put(5, usual).end == 6 * kFlicks);               // верхний клип кончается раньше
     CHECK(put(9.8, usual).end - put(9.8, usual).start == 3 * kFlicks);     // до конца меньше полсекунды
     CHECK(put(1, {.1, .1, .3, .25}).style["offset"].toDouble() == 810);

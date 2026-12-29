@@ -433,6 +433,7 @@ const char *fxLabel(core::EffectType t, std::size_t i) {
 }  // namespace
 
 QString keyName(const core::Cue &, const std::string &row) {
+    if (const int n = core::strokeOfName(row); n > 1) return keyName(core::Cue{}, "outline" + row.substr(row.find('.'))) + QStringLiteral(" %1").arg(n + 1);
     static const std::map<std::string, const char *> own{{"face", "look.font"}, {"color", "color.text"}, {"size", "look.size"}, {"bold", "look.bold"}, {"italic", "look.italic"}, {"column", "look.column"}, {"high", "key.high"}, {"wide", "key.wide"}, {"letters", "look.between"}, {"lines", "key.lines"},
         {"outline.on", "look.outline"}, {"outline.width", "key.outline.width"}, {"outline.color", "color.outline"}, {"second.on", "look.second"}, {"second.width", "key.second.width"}, {"second.color", "color.second"},
         {"shadow", "look.shadow"}, {"shadowShift", "key.shadow.shift"}, {"shadowBlur", "key.shadow.blur"}, {"shadowColor", "color.shadow"}, {"shadowAngle", "key.shadow.angle"}, {"shadowSpread", "key.shadow.spread"}, {"outline.place", "key.outline.place"}, {"second.place", "key.second.place"},

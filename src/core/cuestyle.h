@@ -2,6 +2,7 @@
 // Оформление надписи и три уровня: общий вид, вид персонажа, свой вид реплики. Главы «Субтитры», «Вкладка «Субтитры»», «Уточнения».
 // Длины — для кадра с меньшей стороной 1080, цвета — #RRGGBB или #RRGGBBAA.
 #include "person.h"
+#include <set>
 
 namespace core {
 
@@ -14,7 +15,7 @@ struct Gradient {
     std::vector<GradientDot> dots;                 // пусто — ещё ни разу не включали
     bool operator==(const Gradient &) const = default;
 };
-struct Outline { bool on = false; double width = 4; std::string color = "#ffffff"; Gradient gradient; int place = 0; bool operator==(const Outline &) const = default; };
+struct Outline { bool on = false; double width = 4; std::string color = "#ffffff"; Gradient gradient; int place = 0; bool kept = false; bool operator==(const Outline &) const = default; };
 
 struct CueStyle {
     // Буквы
@@ -24,7 +25,9 @@ struct CueStyle {
     double high = 100, wide = 100, letters = 0, lines = 100;   // высота и ширина букв, %; между буквами; между строками, %
     Gradient gradient;
     // Обводки, тень, фон, сияние
-    Outline outline{true, 4, "#000000", {}}, second;     // place: 0 — снаружи, 1 — по центру края, 2 — внутри; у второй — всегда снаружи
+    Outline outline{true, 4, "#000000", {}}, second;     // kept — выключена, но в списке; place: 0 — снаружи, 1 — по центру края, 2 — внутри; у второй — всегда снаружи
+    std::vector<Outline> rings;                    // третья обводка и дальше: каждая вокруг прежней
+    std::set<std::string> kept;                    // остальное, что выключено, но осталось в списке: shadow, box, glow…
     bool shadow = true;
     double shadowShift = 3, shadowBlur = 0;
     double shadowAngle = 225, shadowSpread = 0;    // откуда светит, как light; размах, % — сколько размытия становится сплошным
@@ -69,6 +72,15 @@ struct CueStyle {
     double inMs = 400, outMs = 300, loopSpeed = 100;
     bool operator==(const CueStyle &o) const;
 };
+// Обводки по порядку от букв: outline, second, rings. Нет такой — появляется выключенной
+inline constexpr int kMostStrokes = 32;
+int strokeCount(const CueStyle &s);
+Outline &strokeOf(CueStyle &s, int i);
+const Outline *strokeAt(const CueStyle &s, int i);
+bool drawn(const Outline &o);                      // включена и не нулевая
+double strokesWide(const CueStyle &s);             // вместе, у включённых
+std::string strokeName(int i);                     // имя среди настроек: outline, second, outline3…
+int strokeOfName(const std::string &row);          // к какой обводке настройка; −1 — ни к какой
 Json toJson(const CueStyle &s);
 CueStyle styleFrom(const Json &j);                 // чего нет — исходное; испорченное — в пределах
 void turnOn(Gradient &g, const std::string &from, const std::string &to);      // первое включение ставит две точки

@@ -23,12 +23,12 @@ protected:
     QString shape() const override;
     void buildRight() override;
     void head(QBoxLayout *v);
-    bool joined() const override { return false; }
     void sections(QBoxLayout *v) override;
     core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const override;
     bool under(const core::Id &id, std::int64_t at) const override;
     void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const override { core::toggleKey(p, id, rowOf(row), at); }
     void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const override { core::repaintLook(p, m_clips, place(), what, g); }
+    void arrange(core::Project &p, const std::vector<int> &order, const core::Outline *add) const override { core::editAsCues(p, m_clips, [&](core::Project &q, const core::Picked &all) { return core::arrangeStrokes(q, core::Level::Cue, all, order, add); }); }
     void bend(core::Project &p, int shape, bool *replaced) const override { letters::choosePictureBend(p, m_clips, place(), shape, replaced); }
     QString away() const override { return tx("pro.key.away.picture"); }
 

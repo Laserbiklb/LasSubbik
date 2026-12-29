@@ -18,14 +18,19 @@ public:
     BindEdit onBind;
     BindBox *binding() const { return m_bind; }
     GradientPopup *gradients() const { return m_gradient; }
+    // Список «Оформление букв». key — stroke0, stroke1… или shadow, box, glow, innerGlow, innerShadow, bevel, volume, wear
+    void addFx(const QString &key);                            // stroke — ещё одна обводка снаружи всех
+    void removeFx(const QString &key);
+    void turnFx(const QString &key, bool on);                  // выключенное остаётся в списке
+    void orderStrokes(const std::vector<int> &order);
+    QList<MenuItem> fxMenu();
 
 protected:
     using Names = std::vector<std::string>;
+    void adorn(QBoxLayout *v) override;
     void more(QBoxLayout *v) override;
     void diamond(QHBoxLayout *h, const QString &name, const Names &rows) override { key(h, name, [rows](const core::CueStyle &) { return rows; }); }
-    virtual bool joined() const { return true; }               // главное уже есть наверху панели — в разделах не повторяется
     bool points() const;                                       // раздел «Движение по точкам» открыт или точки есть: у чисел видны ромбы
-    void words(QBoxLayout *v, const char *name);               // подзаголовок внутри раздела
     void moving(QBoxLayout *v);
     QString shape() const override;
     virtual void sections(QBoxLayout *v);
@@ -54,15 +59,18 @@ protected:
     void fade(QBoxLayout *v, const char *title, std::function<std::string &(core::CueStyle &)> at);         // непрозрачность — у самого цвета
     void choice(QBoxLayout *v, const char *name, const std::string &key, const char *title, const QStringList &all, std::function<int(const core::CueStyle &)> get, std::function<void(core::CueStyle &, int)> set);
     QHBoxLayout *toggle(QBoxLayout *v, const char *name, const char *title, std::function<bool &(core::CueStyle &)> at);
-    void paint(QBoxLayout *v, const char *name, const char *title, core::Paint what, std::function<std::string &(core::CueStyle &)> at);
+    void paint(QBoxLayout *v, const char *name, core::Paint what, std::function<std::string &(core::CueStyle &)> at);
     QBoxLayout *part(QBoxLayout *v, const QString &key_, const QString &name, std::function<QString(const core::Project &)> right);
     void letters(QBoxLayout *v);
-    void outlines(QBoxLayout *v);
-    void back(QBoxLayout *v);
     void spot(QBoxLayout *v);
     void shaped(QBoxLayout *v);                                // изгиб, углы и сетка
     void motion(QBoxLayout *v);
-    void effects(QBoxLayout *v);
+    void blending(QBoxLayout *v);                              // «Смешать с видео»
+    void details(QBoxLayout *v, const QString &key);           // подробности строки списка
+    QString listed() const;                                    // что в списке и включено: от этого зависит состав панели
+    void dropKeys(core::Project &p, const std::vector<std::string> &rows) const;
+    virtual void arrange(core::Project &p, const std::vector<int> &order, const core::Outline *add) const;
+    void figure(QHBoxLayout *h, const QString &name, const std::string &row, const char *title, const QString &unit, std::function<double &(core::CueStyle &)> at);
     void stick(QBoxLayout *v);
     core::CueStyle in(const core::Project &p) const { return styleIn(p); }
 

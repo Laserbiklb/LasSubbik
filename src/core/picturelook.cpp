@@ -16,7 +16,7 @@ CueStyle lookOf(const Clip &c) { return c.look.isObject() ? styleFrom(c.look) : 
 void setLook(Clip &c, const CueStyle &s) { c.look = s == pictureStyle() ? Json() : toJson(s); }
 
 bool dressed(const CueStyle &s) {
-    return (s.outline.on && s.outline.width > 0) || (s.second.on && s.second.width > 0) || (s.shadow && (s.shadowShift > 0 || s.shadowBlur > 0)) || s.box || (s.glow && s.glowPower > 0 && s.glowWidth > 0)
+    return strokesWide(s) > 0 || (s.shadow && (s.shadowShift > 0 || s.shadowBlur > 0)) || s.box || (s.glow && s.glowPower > 0 && s.glowWidth > 0)
         || (s.volume && s.volumeDepth > 0) || s.loop == int(Around::Glow);
 }
 
@@ -37,10 +37,15 @@ const std::vector<std::string> &rows() {
 }
 }  // namespace
 
-bool isLook(const std::string &row) { return std::find(rows().begin(), rows().end(), row) != rows().end(); }
+bool isLook(const std::string &row) {
+    if (!row.starts_with(kLook)) return false;
+    const std::string own = row.substr(kLook.size());
+    return std::find(rows().begin(), rows().end(), strokeOfName(own) > 1 ? std::string(kLook) + "outline" + own.substr(own.find('.')) : row) != rows().end();
+}
 std::vector<std::string> lookRows(const Clip &c) {
     std::vector<std::string> r;
     if (!c.keys.empty()) for (const std::string &n : rows()) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back(n);
+    if (!c.keys.empty()) for (const std::string &n : c.keys.names()) if (n.starts_with(kLook) && strokeOfName(n.substr(kLook.size())) > 1 && isLook(n)) if (const Row *k = c.keys.find(n); k && !k->keys.empty()) r.push_back(n);
     return r;
 }
 // Правила ключей у картинки те же, что у реплики: она на время становится репликой с этим видом и этими ключами
@@ -87,7 +92,7 @@ Restyle sharedOnly(const Restyle &f) {
     return [f](CueStyle &s) {
         CueStyle n = s;
         f(n);
-        s.outline = n.outline; s.second = n.second;
+        s.outline = n.outline; s.second = n.second; s.rings = n.rings; s.kept = n.kept;
         s.shadow = n.shadow; s.shadowShift = n.shadowShift; s.shadowBlur = n.shadowBlur; s.shadowAngle = n.shadowAngle; s.shadowSpread = n.shadowSpread; s.shadowColor = n.shadowColor;
         s.box = n.box; s.boxOpacity = n.boxOpacity; s.boxPad = n.boxPad; s.boxRadius = n.boxRadius; s.boxColor = n.boxColor;
         s.glow = n.glow; s.glowPower = n.glowPower; s.glowWidth = n.glowWidth; s.glowSpread = n.glowSpread; s.glowColor = n.glowColor;

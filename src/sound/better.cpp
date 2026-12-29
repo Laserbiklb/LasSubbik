@@ -375,6 +375,7 @@ void settleGain(core::BetterUse &u, const std::vector<float> &sample) {
     if (sample.size() < std::size_t(kSounds) * 2) return;
     const double goal = core::loudGoal(u.style, u.manner), own = u.found.lufs, want = u.fix.loud ? own + (goal - own) * u.loudness / 100. : own;
     u.gain = 0;
+    double before = 0, had = 0;                // громкость и усиление прошлого прохода
     // Второй проход — уже с ограничителем: он съедает часть громкости
     for (int pass = 0; pass < 3; ++pass) {
         const auto unit = makeBetter();
@@ -384,7 +385,11 @@ void settleGain(core::BetterUse &u, const std::vector<float> &sample) {
         for (std::size_t at = 0; at < s.size() / 2; at += kStep) unit->process(s.data() + at * 2, int(std::min<std::size_t>(kStep, s.size() / 2 - at)));
         Loudness l;
         l.add(s.data() + unit->delay() * 2, int(sample.size() / 2));
-        const double miss = want - l.whole().value_or(want);
+        const double now = l.whole().value_or(want), miss = want - now;
+        // Ограничитель съел больше половины прибавки: дальше громче становились бы только паузы
+        if (pass && u.gain > had && now - before < (u.gain - had) / 2) { u.gain = (u.gain + had) / 2; break; }
+        before = now;
+        had = u.gain;
         u.gain = std::clamp(u.gain + miss, -30., 36.);
         if (std::abs(miss) < .3) break;
     }

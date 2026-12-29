@@ -101,7 +101,7 @@ QString LookTab::shape() const {
     if (who) r += QString::fromStdString(who->name) + QStringLiteral(" %1 %2 ").arg(who->color).arg(same);
     const core::CueStyle s = style();
     r += s.box ? u'1' : u'0';
-    return r + (m_lettersOn ? QStringLiteral("буквы") : m_lettersSome ? QStringLiteral("есть буквы") : QString());
+    return r + (m_lettersOn ? QStringLiteral("L") : m_lettersSome ? QStringLiteral("l") : QString());
 }
 
 void LookTab::show(const core::Project &p, const core::Picked &picked, const core::Id &current) {
@@ -425,7 +425,7 @@ void LookTab::pickFont(ComboBox *font) {
 void LookTab::settle() {
     static_cast<QVBoxLayout *>(m_page->layout())->insertWidget(0, m_body);
     m_body->show();                                            // сразу, а не через миг: панель не мигает
-    m_page->layout()->activate();
+    board::settle(m_page);
 }
 
 void LookTab::buildRight() {
@@ -491,24 +491,7 @@ void LookTab::buildRight() {
     color(h, "color.text", "step.look.color", [](core::CueStyle &s) -> std::string & { return s.color; });
     diamond(h, tx("look.size"), {"size", "color"});
     v->addWidget(new board::Rule(4));
-    h = number("look.outline", 0, 300, 0, 40, "step.look.outline", [](const core::CueStyle &s) { return s.outline.on ? s.outline.width : 0; }, [](core::CueStyle &s, double x) { s.outline.on = x > 0; if (x > 0) s.outline.width = x; });
-    color(h, "color.outline", "step.look.outline.color", [](core::CueStyle &s) -> std::string & { return s.outline.color; });
-    diamond(h, tx("look.outline"), {"outline.width", "outline.color"});
-    h = number("look.shadow", 0, 300, 0, 40, "step.look.shadow", [](const core::CueStyle &s) { return s.shadow ? s.shadowShift : 0; }, [](core::CueStyle &s, double x) { s.shadow = x > 0; if (x > 0) s.shadowShift = x; });
-    color(h, "color.shadow", "step.look.shadow.color", [](core::CueStyle &s) -> std::string & { return s.shadowColor; });
-    diamond(h, tx("look.shadow"), {"shadowShift", "shadowColor"});
-    // ---- фон: включён — в той же строке ползунок, число и цвет
-    const bool box = style().box;
-    if (box) {
-        h = number("look.back", 0, 100, 0, 100, "step.look.back", [](const core::CueStyle &s) { return s.boxOpacity; }, [](core::CueStyle &s, double x) { s.boxOpacity = x; }, false, QStringLiteral("%"));
-        color(h, "color.back", "step.look.back.color", [](core::CueStyle &s) -> std::string & { return s.boxColor; });
-    } else { h = line(v, tx("look.back")); h->addStretch(); }
-    auto *on = new Switch(tx("look.back"));
-    on->setCheckable(true);
-    on->setChecked(box);
-    connect(on, &QAbstractButton::clicked, this, [this, box] { QMetaObject::invokeMethod(this, [this, box] { set("step.look.back", [&](core::CueStyle &s) { s.box = !box; }); }, Qt::QueuedConnection); });
-    h->addWidget(on);
-    if (box) diamond(h, tx("look.back"), {"boxOpacity", "boxColor"});
+    adorn(v);
     v->addWidget(new board::Rule(4));
     // ---- место
     h = line(v, tx("look.place"));

@@ -1099,7 +1099,7 @@
 <message id="clean.eraser.how"><source></source><translation>Стирайте лишнее у маски.</translation></message>
 <message id="clean.motion"><source></source><translation>Движение</translation></message>
 <message id="clean.follow"><source></source><translation>Следить за предметом</translation></message>
-<message id="clean.lead"><source></source><translation>Невидимая маска: только ведёт за собой</translation></message>
+<message id="clean.lead"><source></source><translation>Ничего не закрывает, только ведёт за собой</translation></message>
 <message id="clean.lead.how"><source></source><translation>За этой маской могут ехать текст, картинка или рисунок: они поедут за предметом.</translation></message>
 <message id="clean.hides"><source></source><translation>Текст проходит позади предмета</translation></message>
 <message id="clean.hides.tip"><source></source><translation>Текст, картинки и рисунки на дорожках ниже маски под ней не видны</translation></message>
@@ -1354,7 +1354,7 @@
 <message id="caption.copies"><source></source><translation>Копии созданы на отдельных дорожках над оригиналами.</translation></message>
 <message id="form.corners"><source></source><translation>Тяните углы</translation></message>
 <message id="form.mesh"><source></source><translation>Тяните сетку</translation></message>
-<message id="form.flat"><source></source><translation>Вернуть ровную</translation></message>
+<message id="form.flat"><source></source><translation>Сделать ровной</translation></message>
 <message id="form.done"><source></source><translation>Готово</translation></message>
 <message id="form.corners.pull"><source></source><translation>Тянуть углы</translation></message>
 <message id="form.mesh.pull"><source></source><translation>Тянуть сетку</translation></message>
@@ -1372,8 +1372,6 @@
 <message id="step.caption.turn"><source></source><translation>Поворот надписи</translation></message>
 <message id="step.caption.stretch"><source></source><translation>Ширина и высота букв</translation></message>
 <message id="step.caption.frame"><source></source><translation>Рамка надписи</translation></message>
-<message id="mouse.nudge"><source></source><translation>Alt + стрелки</translation></message>
-<message id="mouse.nudge.what"><source></source><translation>Сдвинуть надпись на видео чуть-чуть, с Shift — сильнее</translation></message>
 <message id="subs.pick"><source></source><translation>Загрузить субтитры</translation></message>
 <message id="subs.filter.short"><source></source><translation>Субтитры</translation></message>
 <message id="subs.filter"><source></source><translation>Субтитры (*.srt *.vtt *.ass *.ssa);;Все файлы (*)</translation></message>
@@ -1537,8 +1535,6 @@
 <message id="step.picture.size"><source></source><translation>Размер картинки</translation></message>
 <message id="step.picture.turn"><source></source><translation>Поворот картинки</translation></message>
 <message id="step.picture.opacity"><source></source><translation>Видимость картинки</translation></message>
-<message id="step.picture.outline"><source></source><translation>Обводка картинки</translation></message>
-<message id="step.picture.shadow"><source></source><translation>Тень картинки</translation></message>
 <message id="step.picture.appear"><source></source><translation>Появление картинки</translation></message>
 <message id="step.picture.vanish"><source></source><translation>Исчезание картинки</translation></message>
 <message id="step.picture.around"><source></source><translation>Движение картинки</translation></message>
@@ -1625,7 +1621,6 @@
 <message id="cover.wrong"><source></source><translation>Обложкой может быть только картинка.</translation></message>
 <message id="decor.right"><source></source><translation>Здесь появятся настройки видео, картинки, рисунка, вотермарки или обложки</translation></message>
 <message id="sound.record"><source></source><translation>Записать озвучку</translation></message>
-<message id="record.stop"><source></source><translation>Остановить, %1:%2</translation></message>
 <message id="record.hint"><source></source><translation>Идёт запись. %1, %2 или Esc — остановить</translation></message>
 <message id="record.track"><source></source><translation>Запись</translation></message>
 <message id="step.record"><source></source><translation>Запись</translation></message>
@@ -1673,10 +1668,18 @@
 <message id="points.each.tip"><source></source><translation>Каждая перемена запоминается точкой на том кадре, где стоит курсор</translation></message>
 <message id="points.row.tip"><source></source><translation>Показать, с какой скоростью это меняется</translation></message>
 <message id="look.letters.more"><source></source><translation>Буквы и строки</translation></message>
-<message id="look.outline.more"><source></source><translation>Обводка и тень подробнее</translation></message>
-<message id="look.outline.both"><source></source><translation>Обводка и тень</translation></message>
-<message id="look.outline.first"><source></source><translation>Сначала включите обводку или тень выше</translation></message>
-<message id="look.back.more"><source></source><translation>Фон и сияние</translation></message>
+<message id="adorn.letters"><source></source><translation>Оформление букв</translation></message>
+<message id="adorn.title"><source></source><translation>Оформление</translation></message>
+<message id="adorn.add"><source></source><translation>Добавить</translation></message>
+<message id="adorn.remove"><source></source><translation>Убрать</translation></message>
+<message id="adorn.remove.one"><source></source><translation>Убрать: %1</translation></message>
+<message id="adorn.more"><source></source><translation>%1: подробнее</translation></message>
+<message id="adorn.more.tip"><source></source><translation>Подробнее</translation></message>
+<message id="adorn.less.tip"><source></source><translation>Свернуть</translation></message>
+<message id="adorn.grip"><source></source><translation>%1: перенести</translation></message>
+<message id="adorn.grip.tip"><source></source><translation>Потяните: верхняя обводка ближе к буквам</translation></message>
+<message id="step.adorn.remove"><source></source><translation>Оформление: убрано</translation></message>
+<message id="step.adorn.order"><source></source><translation>Порядок обводок</translation></message>
 <message id="look.place.more"><source></source><translation>Точное место</translation></message>
 <message id="look.form.more"><source></source><translation>Перспектива и изгиб</translation></message>
 <message id="grad.set"><source></source><translation>Настроить…</translation></message>
@@ -2342,7 +2345,6 @@
 <message id="step.video.crop"><source></source><translation>Обрезка краёв</translation></message>
 <message id="step.video.speed"><source></source><translation>Скорость видео</translation></message>
 <message id="step.video.replace"><source></source><translation>Замена видео</translation></message>
-<message id="pro.keys"><source></source><translation>Что движется</translation></message>
 <message id="key.high"><source></source><translation>Высота букв</translation></message>
 <message id="key.wide"><source></source><translation>Ширина букв</translation></message>
 <message id="key.lines"><source></source><translation>Между строками</translation></message>
@@ -2561,8 +2563,6 @@
 <message id="pro.stick.to"><source></source><translation>За какой</translation></message>
 <message id="pro.key.away.picture"><source></source><translation>Поставьте курсор времени на выбранную картинку.</translation></message>
 <message id="pro.key.away.cue"><source></source><translation>Поставьте курсор времени на выбранную реплику.</translation></message>
-<message id="look.b"><source></source><translation>Ж</translation></message>
-<message id="look.i"><source></source><translation>К</translation></message>
 <message id="look.column"><source></source><translation>Столбиком</translation></message>
 <message id="look.high"><source></source><translation>Растянуть вверх</translation></message>
 <message id="look.wide"><source></source><translation>Растянуть вширь</translation></message>
@@ -2632,7 +2632,6 @@
 <message id="place.at.middle"><source></source><translation>в центре</translation></message>
 <message id="place.at.bottom"><source></source><translation>внизу</translation></message>
 <message id="step.look.gradient"><source></source><translation>Градиент</translation></message>
-<message id="step.look.second"><source></source><translation>Вторая обводка</translation></message>
 <message id="step.look.glow"><source></source><translation>Оформление: сияние</translation></message>
 <message id="step.look.between"><source></source><translation>Оформление: между буквами</translation></message>
 <message id="step.look.lines"><source></source><translation>Оформление: между строками</translation></message>

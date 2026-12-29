@@ -35,7 +35,8 @@ QString ProPicture::shape() const {
     const core::CueStyle s = style();
     QString r;
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) r += QString::fromStdString(id.text() + c->media.text()) + (lockedAt(m_project, *c) ? u'-' : u'+');
-    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, s.bend != 0, s.innerShadowOwn, closed(), points()}) r += x ? u'1' : u'0';
+    r += listed();
+    for (const bool x : {s.bend != 0, s.innerShadowOwn, closed(), points()}) r += x ? u'1' : u'0';
     const auto z = m_project.settings();
     return r + QStringLiteral(" %1 %2").arg(z->width).arg(z->height);
 }
@@ -99,6 +100,9 @@ void ProPicture::buildRight() {
     v->setSpacing(6);
     head(v);
     v->addSpacing(4);
+    v->addWidget(new board::Rule(4));
+    adorn(v);
+    v->addSpacing(4);
     auto *all = new QVBoxLayout;                               // разделы идут вплотную, между ними только черта
     all->setSpacing(0);
     v->addLayout(all);
@@ -113,11 +117,8 @@ void ProPicture::buildRight() {
 
 void ProPicture::sections(QBoxLayout *v) {
     where_(v);
-    outlines(v);
     motion(v);
-    back(v);
     shaped(v);
-    effects(v);
     moving(v);
     stick(v);
 }
@@ -159,4 +160,5 @@ void ProPicture::where_(QBoxLayout *v) {
     number("pro.x", {-6000, 6000, 1, 1, {}, share(-wide, wide), whole(-wide, wide)}, "step.picture.place", "place", 0, same(1));
     number("pro.y", {-6000, 6000, 1, 1, {}, share(-tall, tall), whole(-tall, tall)}, "step.picture.place", "place", 1, same(1));
     number("pro.opacity", {0, 100, 1, 1, tx("unit.percent"), {}, whole(0, 100)}, "step.picture.opacity", "opacity", 0, same(100));
+    blending(b);
 }

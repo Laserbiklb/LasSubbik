@@ -376,7 +376,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         const int dx = k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, dy = k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0;
         return nudgeInk(dx, dy, repeat) || nudgeMask(dx, dy, repeat) || nudgeCaption(dx, dy, repeat) || nudgeClip(dx, dy, repeat) || nudgeMark(dx, dy, repeat);
     };
-    m_keys.onModifier = [this] { if (captionTab() || m_tab == Tab::Clean) m_player->keysChanged(); };
+    m_keys.onModifier = [this] { if (captionTab() || pictureForm() || m_tab == Tab::Clean) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
     m_keys.onEscape = [this] {
         if (m_second && m_second->isActiveWindow()) { setSecond(nullptr); return true; }

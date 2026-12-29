@@ -23,6 +23,10 @@ protected:
 };
 }  // namespace board
 
+namespace board {
+void settle(QWidget *page);      // строки сразу на местах: без этого новая панель на миг сжата
+}
+
 class Board : public QObject {
 public:
     std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;
