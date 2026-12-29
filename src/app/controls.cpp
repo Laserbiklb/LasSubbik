@@ -81,6 +81,8 @@ void Control::setNotReady() {
 }
 
 bool Control::event(QEvent *e) {
+    // Щелчок по кнопке открытого окошка закрывает его и заново не открывает
+    if ((e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) && Popup::closedBy(static_cast<QMouseEvent *>(e))) { e->accept(); return true; }
     switch (e->type()) {
     case QEvent::HoverEnter: m_hover = true; update(); break;
     case QEvent::HoverLeave: case QEvent::Hide: m_hover = false; update(); break;
@@ -496,6 +498,7 @@ void NumberField::show() {
     s.replace(u'.', u',').replace(u'-', u'−');
     if (m_plus && !hasFocus() && s != QStringLiteral("0") && !s.startsWith(u'−')) s.prepend(u'+');
     setText(m_mixed ? QStringLiteral("—") : m_unit.isEmpty() || hasFocus() ? s : m_unit == QStringLiteral("°") || m_unit == QStringLiteral("×") ? s + m_unit : s + u' ' + m_unit);
+    m_shown = text();
 }
 
 void NumberField::setValue(double v) {
@@ -515,6 +518,7 @@ void NumberField::setQuiet(double v) {
 }
 
 void NumberField::commit() {
+    if (text() == m_shown) return;                 // не печатали: на экране число округлено, и записалось бы не то
     bool ok = false;
     QString s = text().trimmed().toLower();
     if (!m_unit.isEmpty() && s.endsWith(m_unit.toLower())) s = s.chopped(m_unit.size()).trimmed();

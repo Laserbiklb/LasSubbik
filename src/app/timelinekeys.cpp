@@ -213,6 +213,8 @@ void TimelinePanel::keysChanged() {
         owner(m_project, m_curve.clip, [&](const auto &c) { alive = c.keys.find(m_curve.row); });
         if (!alive) m_curve = {};
     }
+    if (m_key.clip && shut(m_key.clip)) m_key = {};        // дорожку заперли
+    if (m_join && shut(m_join)) m_join = {};
     m_seam = {};
     m_joins = joinsOf(m_project, *m_rows);
     placesOf(*m_rows);
@@ -258,7 +260,7 @@ bool TimelinePanel::pressKeys(QMouseEvent *e) {
         m_grab = j.edge ? Grab::Join : Grab::None;
         m_joinEdge = j.edge;
         tellJoint();
-        if (twice && !j.place) { m_grab = Grab::None; joinMenu(j.left, m_view->mapToGlobal(p).toPoint()); }
+        if (twice && !j.place && !shut(j.left)) { m_grab = Grab::None; joinMenu(j.left, m_view->mapToGlobal(p).toPoint()); }
         return true;
     }
     if (m_plusHot && m_seam.left) { m_grab = Grab::Plus; return true; }
@@ -420,8 +422,15 @@ bool TimelinePanel::hoverKeys(const QPointF &p) {
 
 // ---------------------------------------------------------------- меню
 
+bool TimelinePanel::shut(const core::Id &piece) const {
+    bool r = true;
+    owner(m_project, piece, [&](const auto &c) { const auto t = m_project.get<core::Track>(c.track); r = !t || t->locked; });
+    return r;
+}
+
 bool TimelinePanel::eraseKeys() {
     if (!m_key.clip && !m_join) return false;
+    if (shut(m_key.clip ? m_key.clip : m_join)) return true;
     if (refuse && refuse()) return true;
     core::Project q = m_project;
     if (m_join && placeJoint(m_join)) edit(core::withJoint(std::move(q), m_join, 0), "step.place.length");       // у места перехода нет — смена резкая
@@ -439,7 +448,7 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
         owner(m_project, m_curve.clip, [&](const auto &c) { k = {m_curve.clip, core::curveStrip(c, only).dots[std::size_t(dot)].at}; });
     } else k = keyAt(p);
     QList<MenuItem> l;
-    if (!k.clip) return l;
+    if (!k.clip || shut(k.clip)) return l;
     m_key = k;
     m_join = {};
     push();

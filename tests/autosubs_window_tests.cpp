@@ -184,6 +184,24 @@ static void work(MainWindow &w, Settings &s, const QString &dir, const QString &
         w.commands().trigger("undo");
         CHECK(until([&] { return cues() == 4; }));
     }
+    {   // Остановили, пока ждали видеокарту
+        std::atomic<bool> hold{true};
+        TaskSpec z;
+        z.lane = TaskLane::Gpu;
+        z.kind = "speech";
+        z.window = false;
+        z.work = [&](TaskControl &c) { while (hold && !c.stopped()) Sleep(2); };
+        w.tasks().start(std::move(z));
+        f.name = "очередь";
+        press();
+        CHECK(until([&] { return w.tasks().list().size() == 2; }));
+        const auto all = w.tasks().list().ordered();
+        for (const auto *x : all) if (x->waiting) { w.tasks().stop(x->id); break; }
+        CHECK(until([&] { return w.tasks().list().size() == 1; }) && !told("Автосубтитры остановлены").isEmpty() && cues() == 4);
+        hold = false;
+        CHECK(idle());
+        forget();
+    }
     {   // Пока распознавалось, видео сдвинули
         f.name = "третья";
         f.texts = 0;
@@ -636,6 +654,29 @@ static void translating(MainWindow &w, Settings &s) {
     wait = false;
     CHECK(began && idle() && until([&] { return told("Бесплатные 500 000 знаков DeepL"); }) && text(39) == "RU Line 40" && text(40) == "Line 41");
     w.commands().trigger("undo");
+    // Перевод пришёл в открытую реплику: текст не меняли — остаётся перевод
+    code = 200;
+    count = 0;
+    wait = true;
+    fill(6);
+    CHECK(deepl(nullptr));
+    w.cueList()->edit(ids[0]);
+    wait = false;
+    CHECK(idle() && until([&] { return text(0) == "RU Line 1"; }) && !w.cueList()->editor());
+    w.cueList()->finish(true);
+    CHECK(text(0) == "RU Line 1");
+    w.commands().trigger("undo");
+    {   // Связь пропала: «Перевести без интернета?»
+        w.wire = [](const hear::Ask &, std::stop_token) -> hear::Answer { return {0}; };
+        QTest::mouseClick(button, Qt::LeftButton);
+        QPointer<TranslateWindow> v = w.translateWindow();
+        CHECK(v);
+        if (v) { QTest::mouseClick(v->card(TranslateWindow::DeepL), Qt::LeftButton); QTest::mouseClick(v->okButton(), Qt::LeftButton); }
+        Question *q = nullptr;
+        CHECK(until([&] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *z = dynamic_cast<Question *>(x); z && z->isVisible() && z->title().startsWith("Нет связи с DeepL")) q = z; return q != nullptr; }, 30000));
+        if (q) q->buttons()[0]->click();
+        QTest::qWait(60);
+    }
     // Без интернета: модели нет — вопрос с размером
     s.set("offlineModel", "hy-mt3-1.8b");
     fill(6);

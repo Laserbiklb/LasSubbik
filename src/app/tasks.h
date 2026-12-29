@@ -96,6 +96,7 @@ public:
     TaskWindow *windowOf(int id) const;
     TaskPopup *popup() const { return m_popup; }
     Question *question() const { return m_question; }
+    std::function<bool()> hasStrip;                           // есть ли куда свернуть окно хода
     std::function<bool(const QString &command)> command;      // общие клавиши из окна хода: при нём можно работать дальше
 
 signals:

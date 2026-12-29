@@ -39,6 +39,8 @@ public:
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
     std::function<void(const QString &)> onBad;                // почему время не записано
     std::function<void(const core::Id &, const core::RichText &)> onLive;      // печатают: показать на видео, шага нет. Без номера — вернуть как было
+    void toEdge(bool last, bool shift);                        // Home и End
+    std::function<void()> onBegin;                             // правку вот-вот откроют
     std::function<void()> onEditing;                           // открыли или закрыли
 
     void setSpelling(TextCheck *t) { m_spelling = t; }         // подчёркивать ошибки

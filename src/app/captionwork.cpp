@@ -179,6 +179,7 @@ CueEditor *MainWindow::videoText() const { return m_videoText ? m_videoText->edi
 void MainWindow::editOnVideo(const core::Id &id) {
     if (m_voice->refuse()) return;
     finishText(true);
+    m_cues->finish(true);                          // реплику правят в одном месте: из двух полей второе стёрло бы первое
     const auto c = m_workspace->project().get<core::Cue>(id);
     const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
     if (!t || t->locked || !t->visible || !captionShown(m_workspace->project(), id)) return;       // надписи на кадре нет
@@ -229,6 +230,18 @@ void MainWindow::placeText() {
     const QRect at(m_preview->mapToGlobal(QPoint(x, y)), QSize(w, h));
     if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
 }
+
+void MainWindow::writeOpen() {
+    if (m_cues && m_cues->editor()) m_cues->writeText();
+    if (m_videoText) if (const core::RichText t = m_videoText->editor->text(); !t.text.empty()) m_cues->onText(m_videoText->editor->id(), t);
+}
+void MainWindow::settleField(bool keep) {
+    const QPointer<QLineEdit> f = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+    if (!f || !f->isModified() || dynamic_cast<Dialog *>(f->window())) return;
+    f->clearFocus();
+    if (keep && f && f->isVisible()) f->setFocus(Qt::OtherFocusReason);
+}
+void MainWindow::closeText() { if (m_cues) m_cues->finish(true); finishText(true); }
 
 void MainWindow::finishText(bool write) {
     if (!m_videoText) return;
@@ -301,7 +314,8 @@ std::pair<core::Id, letters::CaptionHit> MainWindow::captionAt(const QPointF &px
         const auto t = p.get<core::Track>(i->cue->track);
         if (!t || t->locked || (i->ride && i->ride->flat()) || (m_forming != Forming::None && i->cue->id == m_formed)) continue;
         const auto b = core::boxInView(captionBox(p, *i), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
-        H h = letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
+        const auto sides = core::boxInView(captionBox(p, *i), *p.settings(), m_player->frameRect(), s.width(), s.height(), core::kFree);
+        H h = letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k, &sides);
         if (!h.what) continue;
         const bool mine = picked.contains(i->cue->id), over = i->cue->id == m_captionOver;
         if (h.what != H::Body && mine) return {i->cue->id, h};
@@ -325,8 +339,8 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
             formGrips(p, g);
         }
         else if (m_forming != Forming::None && s.cue->id == shown) g.more.push_back(captionBox(p, s));
-        else if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = true; }
-        else if (picked > 1 && m_timeline->picked().contains(s.cue->id)) g.more.push_back(captionBox(p, s));       // у нескольких рамки видны всегда
+        else if (s.cue->id == shown) { g.box = captionBox(p, s); g.handles = g.free = true; }
+        else if (picked > 1 && m_timeline->picked().contains(s.cue->id)) g.more.push_back(captionBox(p, s)), g.free = true;       // у нескольких рамки видны всегда
     }
     if (m_caption && m_caption->drag) { g.lineX = m_caption->drag->lineX(); g.lineY = m_caption->drag->lineY(); }
 }
@@ -446,7 +460,7 @@ std::optional<QCursor> MainWindow::overCaption(const QPointF &px, Qt::KeyboardMo
     const auto s = captionShown(m_workspace->project(), id);
     if (!s) return {};
     const core::FrameBox b = captionBox(m_workspace->project(), *s);
-    if (hit.what == H::Corner) return sized(b.x[hit.corner] - b.cx, b.y[hit.corner] - b.cy);
+    if (hit.what == H::Corner) { const core::Way w = core::cornerWay({b.x[0], b.x[1], b.x[2], b.x[3]}, {b.y[0], b.y[1], b.y[2], b.y[3]}, hit.corner); return sized(w.x, w.y); }
     const int k = (hit.corner + 1) % 4;            // поперёк стороны
     return sized(b.y[k] - b.y[hit.corner], b.x[hit.corner] - b.x[k]);
 }

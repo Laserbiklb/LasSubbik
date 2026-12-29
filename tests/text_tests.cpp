@@ -296,6 +296,12 @@ static void dragging() {
     const auto hit = [&](double x, double y) { return letters::captionHit(b, 1920, 1080, x, y, 9, 22); };
     CHECK(!letters::captionHit(b, 1920, 1080, 6, 1074, 0, 0).what && !letters::captionHit(b, 1920, 1080, 6, 6, 0, 0).what);      // без ручек: мимо — это мимо
     CHECK(hit(960, b.y[0] - 22).what == H::Turn && hit(b.x[2] + 8, b.y[2] + 8).corner == 2 && hit(b.x[1] + 3, b.cy).what == H::Side && hit(b.x[1] + 3, b.cy).corner == 1 && hit(960, b.cy).what == H::Body && hit(960, b.y[0] - 10).what == H::Body && hit(960, b.y[0] - 60).what == H::None && hit(b.x[1] + 12, b.cy).what == H::None);
+    {   // Надпись ушла за левый край: ручки у края, стороны и середина — где сама надпись
+        FrameBox own = b, held = b;
+        for (const int i : {0, 3}) { own.x[i] = -300; held.x[i] = 8; }
+        const auto at = [&](double x, double y) { return letters::captionHit(held, 1920, 1080, x, y, 9, 22, &own); };
+        CHECK(at(8, b.y[0]).what == H::Corner && at(2, b.cy).what == H::Body && at(12, b.cy).what == H::Body && at(100, b.y[0]).what == H::Side);
+    }
     // Едет за маской: рамка — там, где её видно, и на экране всё идёт за мышью
     {
         Project q = p;

@@ -47,6 +47,15 @@ static void boxes() {
     CHECK(gripHit(b, 1920, 1080, 700, 500, 12, 40).what == Hit::Body && gripHit(b, 1920, 1080, 300, 500, 12, 40).what == Hit::None);
 }
 
+static void corners() {
+    // Широкая низкая рамка: углы наискосок, а не вбок; повёрнута на 45° — вдоль осей
+    const std::array<double, 4> x{0, 900, 900, 0}, y{0, 0, 40, 40};
+    const Way a = cornerWay(x, y, 0), c = cornerWay(x, y, 1);
+    CHECK(close(a.x, -1) && close(a.y, -1) && close(c.x, 1) && close(c.y, -1));
+    const Way t = cornerWay({0, 10, 0, -10}, {-10, 0, 10, 0}, 1);
+    CHECK(t.x > 1 && close(t.y, 0));
+}
+
 static void views() {
     ProjectSettings s;
     const Rect whole{100, 0, 960, 540};                    // кадр вдвое мельче, по бокам пусто
@@ -55,6 +64,7 @@ static void views() {
     b = boxInView(frameBox(s, {3}, 16. / 9), s, whole, 1160, 540, 8);
     CHECK(close(b.x[0], 8) && close(b.x[2], 1152) && gripHit(b, 1160, 540, 9, 9, 9, 22).corner == 0);
     b = boxInView(frameBox(s, {1, 30}, 16. / 9), s, whole, 1160, 540, 8);
+    { const FrameBox free = boxInView(frameBox(s, {3}, 16. / 9), s, whole, 1160, 540, kFree); CHECK(close(free.x[0], 580 - 1440) && close(free.y[2], 270 + 810)); }
     CHECK(b.y[1] > 270 - 540 && b.y[0] < 0);               // повёрнутая не сплющивается
 }
 
@@ -184,7 +194,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    boxes(); views(); edges(); pacing(); drags(); changing(); replacing(); anything();
+    boxes(); corners(); views(); edges(); pacing(); drags(); changing(); replacing(); anything();
     std::printf("Место в кадре: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

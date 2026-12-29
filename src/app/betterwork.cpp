@@ -128,7 +128,11 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     }
     if (ids.empty() || m_voice->refuse()) return;
     if (m_betterTask.lock()) return void(m_messages->show(core::MessageKind::Info, tx("better.busy")));
-    if (m_betterWindow) m_betterWindow->close();
+    if (m_betterWindow) {
+        const bool same = m_bettering && m_bettering->pick.what == pick.what && m_bettering->pick.track == pick.track && m_bettering->pick.clips == pick.clips;
+        m_betterWindow->close();
+        if (same) return;                                      // второй щелчок по той же кнопке закрывает
+    }
     auto b = std::make_shared<Bettering>();
     b->pick = pick;
     std::vector<BetterWindow::Voice> rows;
@@ -154,7 +158,7 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     all.style = advice;
     if (had) for (const auto &v : rows) if (p.get<core::Clip>(v.clip)->better) { all = v.use; all.found = {}; all.fix = {}; break; }
     for (auto &v : rows) if (p.get<core::Clip>(v.clip)->better) {
-        v.touched = 0xff;                                      // выбранное прежде остаётся
+        v.touched = 0x1ff;                                     // выбранное прежде остаётся
         v.own = rows.size() > 1 && !(v.use.style == all.style && v.use.own == all.own && v.use.strength == all.strength);
     }
     const QString what = rows.size() > 1 ? tx("voice.at.clips").arg(rows.size()) : rows.front().name;

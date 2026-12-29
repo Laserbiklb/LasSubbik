@@ -26,6 +26,7 @@ class Board : public QObject {
 public:
     std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;
     std::function<void(const core::Project &)> onLive;     // пока тянут
+    std::function<void()> before;              // сейчас возьмётся проект: набранное в открытом поле — в него
     std::function<bool()> refuse;
     std::function<void(const QString &title, const QString &text)> say;
 

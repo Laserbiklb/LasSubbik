@@ -197,6 +197,13 @@ static void work(MainWindow &w, Settings &set, const QString &dir, const QString
     grab(b, "Улучшить-трейлер");
     if (auto *n = b->field("Сила")) { n->setText("90"); QTest::keyClick(n, Qt::Key_Return); }
     CHECK(b->useOf(0).strength == 90);
+    {   // «Дыхание»: выбранное держится
+        const int was = b->breathBox()->current();
+        b->breathBox()->setCurrent(2);
+        CHECK(b->breathBox()->current() == 2 && b->useOf(0).fix.how == Breath::Keep);
+        b->breathBox()->setCurrent(was);
+        CHECK(b->breathBox()->current() == was);
+    }
     CHECK(pickItem("Сохранить как набор…") && b->nameDialog());
     if (b->nameDialog()) { b->nameDialog()->onName("Мой"); b->nameDialog()->close(); }
     CHECK(set.value("betterSets").toObject().contains("Мой") && b->useOf(0).own == "Мой" && betterWords(b->useOf(0)) == "Мой");

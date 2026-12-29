@@ -407,7 +407,8 @@ void ProTab::speed(QBoxLayout *v) {
     const bool one = m_clips.size() == 1;
     length->setEnabled(one);
     length->onChange = [this, change](std::int64_t to) {
-        const auto c = m_project.get<core::Clip>(m_clips.front());
+        const auto c = m_clips.empty() ? nullptr : m_project.get<core::Clip>(m_clips.front());
+        if (!c) return;
         const core::Speed x = core::speedFor(m_project, *c, to);
         change([x](core::Pace &p) { p.speed = x; });
     };

@@ -87,9 +87,10 @@ void Tasks::tick() {
         double part;
         { std::lock_guard l(r.control->m_mutex); part = r.control->m_part; r.doing = r.control->m_doing; }
         if (!m_list.find(id)->waiting) m_list.progress(id, part, t);
-        if (r.shown || t - r.since < kShowAfter) continue;
+        const bool strip = !hasStrip || hasStrip();                      // на стартовом экране полоски нет: ход виден только в окне
+        if ((r.shown && (strip || r.window)) || t - r.since < kShowAfter) continue;
         r.shown = appeared = true;
-        const bool small = m_settings.value(QStringLiteral("tasksCollapsed")).toObject().value(QLatin1String(r.spec.kind)).toBool();
+        const bool small = strip && m_settings.value(QStringLiteral("tasksCollapsed")).toObject().value(QLatin1String(r.spec.kind)).toBool();
         // Поверх вопроса окно не лезет; ждущая очереди — тоже только в полоске
         if (r.spec.window && !small && !r.stopping && !m_list.find(id)->waiting && !QApplication::activeModalWidget()) {
             r.window = new TaskWindow(m_window, *this, id);
@@ -175,7 +176,7 @@ void Tasks::openWindow(int id) {
 
 void Tasks::collapse(int id) {
     const auto at = m_runs.find(id);
-    if (at == m_runs.end() || !at->second.window) return;
+    if (at == m_runs.end() || !at->second.window || (hasStrip && !hasStrip())) return;
     QJsonObject o = m_settings.value(QStringLiteral("tasksCollapsed")).toObject();
     o.insert(QLatin1String(at->second.spec.kind), true);
     m_settings.set(QStringLiteral("tasksCollapsed"), o);
@@ -286,6 +287,7 @@ void TaskWindow::arrange() {
 }
 
 void TaskWindow::refresh() {
+    m_min->setVisible(!m_tasks.hasStrip || m_tasks.hasStrip());
     const double p = m_tasks.part(m_id);
     m_percent->setText(p < 0 ? QStringLiteral("…") : percentOf(p));
     m_left->setText(m_tasks.leftText(m_id));

@@ -96,6 +96,16 @@ void turnGrip(const FrameBox &b, double w, double h, double far_, double &x, dou
     if (x < 0 || y < 0 || x > w || y > h) { x = mx - std::cos(a) * far_; y = my - std::sin(a) * far_; }
 }
 
+Way cornerWay(const std::array<double, 4> &x, const std::array<double, 4> &y, int corner) {
+    Way w;
+    for (const int k : {(corner + 1) % 4, (corner + 3) % 4}) {
+        const double dx = x[std::size_t(corner)] - x[std::size_t(k)], dy = y[std::size_t(corner)] - y[std::size_t(k)], n = std::max(1e-9, std::hypot(dx, dy));
+        w.x += dx / n;
+        w.y += dy / n;
+    }
+    return w;
+}
+
 GripHit gripHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_) {
     double tx, ty;
     turnGrip(b, w, h, far_, tx, ty);

@@ -16,7 +16,8 @@ SecondView::SecondView(engine::Engine &engine, std::shared_ptr<player::Stage> st
     m_view = new EngineView(engine, scene, this);
     m_stage->setPainted([v = m_view] { v->refresh(); });
 }
-SecondView::~SecondView() { m_stage->setPainted({}); }
+SecondView::~SecondView() { leave(); }
+void SecondView::leave() { if (m_stage) m_stage->setPainted({}); m_stage.reset(); }
 
 void SecondView::setFrame(const core::ProjectSettings &s) {
     auto scene = std::get<engine::PreviewScene>(m_view->scene());
@@ -37,7 +38,7 @@ QList<QScreen *> MainWindow::otherScreens() const {
 }
 
 void MainWindow::setSecond(QScreen *to) {
-    if (m_second) { m_second->close(); m_second = nullptr; if (!to) return; }
+    if (m_second) { m_second->leave(); m_second->close(); m_second = nullptr; if (!to) return; }
     if (!to || !m_editing) return;
     m_second = new SecondView(m_engine, m_player->stagePtr(), *m_workspace->project().settings(), this);
     m_second->setScreen(to);

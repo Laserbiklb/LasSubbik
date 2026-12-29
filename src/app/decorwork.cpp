@@ -1,4 +1,5 @@
 // Окно программы и вкладка «Оформление»: карандаш и ластик на видео, рисунки и водяной знак мышью, обложка.
+#include "burnwindow.h"
 #include "captiondrag.h"
 #include "coverwindow.h"
 #include "decortab.h"
@@ -13,6 +14,8 @@
 #include <QFileDialog>
 #include <QStandardPaths>
 #include <cmath>
+#include <QApplication>
+#include <QLineEdit>
 
 namespace {
 constexpr double kReach = 9, kPad = 5;
@@ -93,9 +96,6 @@ void MainWindow::makeDecor() {
         m_player->playDemo(d, letters::demoLength(*s, d));
     };
     k->onDemoEnd = m_look->onDemoEnd;
-    k->fonts = m_fonts;
-    k->onFontMenu = [this] { m_player->pause(); };
-    k->onFonts = [this, k] { openFonts(k); };
     // ---- обложка
     m_decor->onCoverTurn = [this, edit](bool on) {
         if (m_voice->refuse()) return showDecor();
@@ -162,6 +162,7 @@ void MainWindow::setPencil(bool on) {
     if (on) {
         if (m_voice->refuse()) return;
         if (m_player->empty()) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
+        if (m_burn) m_burn->close();               // иначе мышь на видео забирает оно
         stopFrameBox();
         m_player->pause();
         finishText(true);
@@ -300,7 +301,8 @@ letters::CaptionHit MainWindow::markHit(const QPointF &px) {
     const double k = m_preview->devicePixelRatioF();
     const QSize z = m_player->pixels();
     const auto b = core::boxInView(captionBox(p, *s), *p.settings(), m_player->frameRect(), z.width(), z.height(), engine::PreviewScene::kGripInset * k);
-    H h = letters::captionHit(b, z.width(), z.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k);
+    const auto sides = core::boxInView(captionBox(p, *s), *p.settings(), m_player->frameRect(), z.width(), z.height(), core::kFree);
+    H h = letters::captionHit(b, z.width(), z.height(), px.x(), px.y(), kReach * k, engine::PreviewScene::kTurnFar * k, &sides);
     if (h.what == H::Side) h = {H::Body, -1};                  // стороны у знака не тянут
     if (core::markOf(p).corners && h.what == H::Turn) h = {};
     if (m_decor->what() != DecorTab::What::Mark && !m_markOver && h.what != H::Body) h = {};   // рамки ещё не видно
@@ -323,7 +325,7 @@ void MainWindow::decorGrips(const core::Project &p, std::optional<engine::Previe
             any = true;
         } else if (!g || m_markPress) {
             own.box = captionBox(p, *s);
-            own.handles = any = true;
+            own.handles = own.free = any = true;
             if (m_markPress && m_markPress->drag) { own.lineX = m_markPress->drag->lineX(); own.lineY = m_markPress->drag->lineY(); }
         }
     }

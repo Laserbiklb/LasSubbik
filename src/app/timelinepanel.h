@@ -131,7 +131,7 @@ public:
     bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
     bool busy() const { return m_grab != Grab::None || m_heads->busy(); }      // мышью что-то держат
     const core::Picked &picked() const { return m_picked; }
-    void setPicked(core::Picked s);
+    void setPicked(core::Picked s, const core::Id &main = {});      // main — по какому щёлкнули
     core::Picked unit(const core::Id &id) const;
     void pickAll() { setPicked(core::everything(m_project)); }
     // Дорожки, маркеры, отрезок
@@ -158,6 +158,7 @@ public:
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
     std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
     std::function<void(std::int64_t at, const core::Id &lane)> onText;      // «Добавить текст здесь»
+    std::function<void(const core::Id &cue)> onCueText;                     // двойной щелчок по субтитру
     std::function<MenuItem()> whoSpeaks;      // «Кто говорит ▸» для выделенных реплик
     CompTabs *tabs() const { return m_tabs; }
     void setTabs(std::vector<CompTabs::Tab> tabs, const core::Id &now);        // пусто — полоски нет
@@ -178,6 +179,7 @@ public:
     Tool tool() const { return m_tool; }
     // Действия над выделенным: из меню, с клавиш и правой кнопкой
     void cutAtCursor();                        // Ctrl+B
+    void erasePicked();                        // только выделенные куски, даже если выбран ключ или переход
     void eraseMarked();
     void copyMarked();
     void cutMarked();                          // «Вырезать»
@@ -238,6 +240,7 @@ private:
     bool dropKeys(Grab was);
     bool cancelKeys();
     bool hoverKeys(const QPointF &p);
+    bool shut(const core::Id &piece) const;    // на запертой дорожке
     bool eraseKeys();
     void showPiece(core::Project p, std::optional<std::int64_t> at);
     MenuItem joinItem(const core::Id &clip, std::int64_t at);
@@ -258,6 +261,7 @@ private:
     struct Hit { const core::Bar *bar = nullptr; int row = -1; bool left = false, right = false; core::LevelHit level; core::ClipBox box; };    // left, right — за край; level — громкость на звуковом клипе
     Hit hitAt(const QPointF &p) const;
     void grabLine(const QPointF &at);
+    bool m_rangePulled = false;                // край отрезка тянули, а не просто щёлкнули
     int lanesOver() const;                     // тянут у верхнего или нижнего края: листать дорожки
     void arrange(const QPointF &p, Qt::KeyboardModifiers m);   // мышь тянет клип, край или рамку
     void show(const core::Arranged &a, bool copy);
@@ -280,7 +284,7 @@ private:
     void rangeAt(bool start, std::int64_t at);
     std::int64_t here() const { return m_player->playing() ? m_player->place() : m_cursor; }
     void showRange();                          // отрезок и маркеры — в рисование
-    void popup(const QList<MenuItem> &items, const QPoint &global, int otherY = -1);
+    void popup(const QList<MenuItem> &items, const QPoint &global, int otherY = Menu::kNoOther);
     void contextMenu(const QPointF &p, const QPoint &global);
     void measureApart(const core::Project &p);
     void press(QMouseEvent *e);

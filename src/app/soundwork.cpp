@@ -116,7 +116,8 @@ void MainWindow::measureFilm() {
     s.text = {tx("measure.task"), tx("measure.note"), tx("fit.stop"), tx("measure.stop.text"), tx("fit.busy"), tx("fit.busy.text"), {}};
     s.work = [out, p, from, to, edits = m_player->edits(), speech = m_player->speech()](TaskControl &c) { *out = sound::measure(p, from, to, c.stop(), [&](double v) { c.part(v); }, {edits, speech}); };
     s.done = [this, out, state, part](bool stopped) {
-        if (stopped || out->stopped || m_workspace->session().doc.state().id() != state) return;
+        if (stopped || out->stopped) return;
+        if (m_workspace->session().doc.state().id() != state) { if (m_editing) m_messages->show(core::MessageKind::Info, tx("measure.changed")); return; }
         if (out->broken) { m_messages->show(core::MessageKind::Error, tx("measure.failed")); return; }
         m_measuredAt = state;
         m_sound->setMeasured(out->lufs, out->truePeak, part);

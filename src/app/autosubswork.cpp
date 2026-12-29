@@ -213,6 +213,9 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
         }
         l->began = core::nowMs() - l->began;       // дальше — сколько заняло
     };
+    // Остановить могут, пока задача ждёт видеокарту: тогда итог — пустой, но на все клипы
+    l->got.words.resize(l->clips.size());
+    for (const core::HeardClip &c : l->clips) l->got.all += c.to - c.from;
     t.done = [this, l](bool stopped) {
         l->hold.reset();
         m_listening.reset();

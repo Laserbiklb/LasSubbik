@@ -13,6 +13,8 @@
 #include <QPainterPath>
 #include <QScrollArea>
 #include <cmath>
+#include <QApplication>
+#include <QLineEdit>
 
 using namespace theme;
 using namespace board;
@@ -104,6 +106,7 @@ SoundStrip::Part SoundStrip::at(const QPoint &p) const {
 void SoundStrip::mousePressEvent(QMouseEvent *e) {
     if (e->button() == Qt::RightButton && onMenu) return onMenu(e->globalPosition().toPoint());
     if (e->button() != Qt::LeftButton) return e->ignore();
+    if (QWidget *f = QApplication::focusWidget()) f->clearFocus();         // набранное число — тому, что выбрано сейчас
     m_down = at(e->position().toPoint());
     m_lastX = e->position().toPoint().x();
     if (m_down == Slide) {
@@ -639,7 +642,7 @@ void SoundTab::openPlaces(ComboBox *box, PlacePopup::Tab tab) {
     const auto lit = [this](int t) { for (const char *n : {"sound.where", "sound.who"}) if (auto *c = control<ComboBox>(tx(n))) c->setOpen(t == (qstrcmp(n, "sound.who") ? PlacePopup::Where : PlacePopup::Who)); };
     w->onTab = lit;
     lit(tab);
-    connect(w, &Popup::closed, this, [this, lit] { m_places = nullptr; lit(-1); if (onTryEnd) onTryEnd(); if (onHint) onHint(); });
+    connect(w, &Popup::closed, this, [this, lit] { m_places = nullptr; lit(-1); if (onTryEnd) onTryEnd(); if (onLive) onLive(m_project); if (onHint) onHint(); });
     w->openAt(box);
     if (onHint) onHint();
 }
@@ -898,8 +901,8 @@ void SoundTab::trackPage(QBoxLayout *v) {
     const core::Id id = m_pick.track;
     const auto track = m_project.get<core::Track>(id);
     m_title = QString::fromStdString(track->name);
+    m_fill.push_back([this, id] { if (const auto t = m_project.get<core::Track>(id)) m_title = QString::fromStdString(t->name); });      // раньше надписи: она берёт имя отсюда
     head(v, false, track->locked);
-    m_fill.push_back([this, id] { if (const auto t = m_project.get<core::Track>(id)) m_title = QString::fromStdString(t->name); });
     const auto get = [id](auto f) { return [id, f](const core::Project &p) -> std::optional<double> { const auto t = p.get<core::Track>(id); return t ? std::optional(double(f(*t))) : std::nullopt; }; };
     const auto set = [id](std::function<void(core::Track &, double)> f) { return [id, f](core::Project &p, double x) { if (const auto t = p.get<core::Track>(id)) { core::Track n = *t; f(n, x); p.put(n); } }; };
     if (pro() || track->balance) amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 58, tx("sound.balance.tip"));

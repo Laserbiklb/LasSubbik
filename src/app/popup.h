@@ -17,7 +17,10 @@ public:
     static constexpr int kShadow = 24;  // поле вокруг под тень
     QRect body() const { return rect().adjusted(kShadow, kShadow, -kShadow, -kShadow); }
     void placeBody(const QPoint &topLeft) { move(topLeft - QPoint(kShadow, kShadow)); }
+    static bool closedBy(const QMouseEvent *e);      // это же нажатие только что закрыло всплывающее окно
     void setBodySize(const QSize &s) { resize(s + QSize(2 * kShadow, 2 * kShadow)); }
+
+    void setAside(bool on) { m_aside = on; setVisible(!on); }       // спрятать на время: окно не закрыто
 
 signals:
     void closed();
@@ -31,6 +34,7 @@ protected:
 
 private:
     QPixmap m_shadow;
+    bool m_aside = false;
 };
 
 struct MenuItem {
@@ -57,7 +61,8 @@ public:
     void setMinWidth(int w) { m_minWidth = w; }
     void setChecks(bool on) { m_checks = on; }  // оставить место под галочки у всех пунктов
     // Не помещается вниз — открывается вверх от otherY
-    void popupAt(const QPoint &pos, int otherY = -1);
+    void popupAt(const QPoint &pos, int otherY = kNoOther);
+    static constexpr int kNoOther = -1000000;  // на мониторе выше главного координаты бывают и меньше нуля
     // Мышь вне меню при открытом меню: строка меню переключается наведением
     std::function<void(const QPoint &)> onOutsideMove;
     std::function<void(int)> onSideKey;  // стрелки влево и вправо в строке меню
@@ -75,6 +80,7 @@ protected:
     void mousePressEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void hideEvent(QHideEvent *e) override;
     void timerEvent(QTimerEvent *e) override;
@@ -87,7 +93,10 @@ private:
     void closeAll();
     QList<MenuItem> m_items;
     QPointer<Menu> m_sub, m_parentMenu;
-    int m_current = -1, m_subOf = -1, m_minWidth = 0, m_timer = 0;
+    void scrollTo(int y);
+    QPoint m_openAt;                           // где была мышь, когда меню открылось
+    int m_current = -1, m_subOf = -1, m_minWidth = 0, m_timer = 0, m_scroll = 0, m_most = 0;
+    bool m_armed = false;
     bool m_checks = false;
 };
 

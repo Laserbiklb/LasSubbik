@@ -5,6 +5,7 @@
 #include "layout.h"
 #include "sequence.h"
 #include "speed.h"
+#include <array>
 #include <optional>
 
 namespace core {
@@ -19,6 +20,7 @@ FrameBox frameBox(const ProjectSettings &s, const Placement &p, double shape);
 // Та же рамка в точках окна просмотра: view — где на экране кадр целиком (zoomedFrame). Ровная рамка не вылезает за окно:
 // её ручки всегда под рукой, inset — сколько до края
 FrameBox boxInView(FrameBox b, const ProjectSettings &s, const Rect &view, int w, int h, double inset);
+constexpr double kFree = -1e9;                            // inset: рамка как есть, хоть вся за краем
 double fillSize(const ProjectSettings &s, double shape);   // «Заполнить»; «Целиком» — всегда 1
 enum class Fit { Whole, Fill, Own };                       // Own — стоит другой размер, поворот или сдвиг
 Fit fitOf(const ProjectSettings &s, const Placement &p, double shape);
@@ -27,6 +29,9 @@ Fit fitOf(const ProjectSettings &s, const Placement &p, double shape);
 Edit editAt(const Project &p, const Clip &c, std::int64_t time, bool record = false);
 void changePlace(Project &p, const Id &clip, const std::string &name, const Value &v, std::int64_t time, bool record = false);
 void changeFit(Project &p, const Id &clip, Fit f, double shape, std::int64_t time, bool record = false);
+// Куда смотрит угол рамки: между своими сторонами. От середины широкой рамки он почти сбоку, а тянут его наискосок
+struct Way { double x = 0, y = 0; };
+Way cornerWay(const std::array<double, 4> &x, const std::array<double, 4> &y, int corner);
 struct GripHit { enum What { None, Corner, Turn, Body } what = None; int corner = -1; };
 // Ручка поворота: над серединой верхней стороны, на far_ точек; там уже не видно (место — w × h) — внутри
 void turnGrip(const FrameBox &b, double w, double h, double far_, double &x, double &y);

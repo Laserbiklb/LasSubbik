@@ -75,12 +75,13 @@ private:
 
 void Board::edit(const char *title, const std::function<void(core::Project &)> &f, const QString &merge) {
     if (refuse && refuse()) return fill();
+    if (before) before();
     core::Project p = m_project;
     f(p);
     if (onEdit) onEdit(std::move(p), tx(title), merge);
     else fill();
 }
-void Board::live(const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onLive) onLive(p); }
+void Board::live(const std::function<void(core::Project &)> &f) { if (before) before(); core::Project p = m_project; f(p); if (onLive) onLive(p); }
 
 void Board::fill() { for (const auto &f : m_fill) f(); }
 

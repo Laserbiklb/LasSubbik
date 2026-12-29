@@ -60,6 +60,7 @@ class MarkTab : public LookTab {
 public:
     MarkTab(QWidget *page, Settings &settings, QObject *parent) : LookTab(page, settings, parent, QStringLiteral("markOpen")) {}
     void showMark(const core::Project &p);
+    core::WaterMark typed(core::WaterMark m) const;            // с текстом, который ещё печатают
     void focusText();
     TextField *text() const { return m_text; }
     std::function<void(core::WaterMark, const QString &title, const QString &merge)> onMark;

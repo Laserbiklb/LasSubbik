@@ -452,33 +452,39 @@ void RenderWindow::refresh() {
     arrange();
 }
 
+// На низком экране (крупный масштаб) строки чуть ближе: «Начать рендер» всегда видно
 void RenderWindow::arrange() {
-    const int left = body().left(), x = left + kField, right = left + kWide - kSide, half = (kFieldWide - kGap) / 2;
+    arrange(false);
+    if (const QWidget *o = parentWidget(); o && body().height() > o->screen()->availableGeometry().height()) arrange(true);
+}
+void RenderWindow::arrange(bool tight) {
+    const int row = tight ? 24 : kRow, gap = tight ? 4 : kGap;
+    const int left = body().left(), x = left + kField, right = left + kWide - kSide, half = (kFieldWide - gap) / 2;
     int y = body().top() + kHeader + 4;
-    const auto name = [&](Label *l) { l->setGeometry(left + kSide, y, kName, kRow); };
+    const auto name = [&](Label *l) { l->setGeometry(left + kSide, y, kName, row); };
     name(m_names[0]);
-    m_preset->setGeometry(x, y, kFieldWide - 28 - kGap, kRow);
-    m_sets->setGeometry(right - 28, y, 28, kRow);
-    y += kRow + kGap;
+    m_preset->setGeometry(x, y, kFieldWide - 28 - gap, row);
+    m_sets->setGeometry(right - 28, y, 28, row);
+    y += row + gap;
     name(m_names[1]);
-    m_size->setGeometry(x, y, kFieldWide, kRow);
-    y += kRow + kGap;
+    m_size->setGeometry(x, y, kFieldWide, row);
+    y += row + gap;
     name(m_names[2]);
-    m_quality->setGeometry(x, y, kFieldWide, kRow);
-    y += kRow + kGap;
+    m_quality->setGeometry(x, y, kFieldWide, row);
+    y += row + gap;
     if (m_range) {
         m_part->setGeometry(x, y, qMin(kFieldWide, m_part->sizeHint().width()), 26);
-        y += 26 + kGap;
+        y += 26 + gap;
     }
-    y += 3 + kGap;
+    y += 3 + gap;
     name(m_names[3]);
-    m_name->setGeometry(x, y, kFieldWide, kRow);
-    y += kRow + kGap;
+    m_name->setGeometry(x, y, kFieldWide, row);
+    y += row + gap;
     name(m_names[4]);
     const int browse = m_browse->sizeHint().width();
-    m_browse->setGeometry(right - browse, y, browse, kRow);
-    m_folder->setGeometry(x, y, kFieldWide - browse - kGap, kRow);
-    y += kRow + kGap;
+    m_browse->setGeometry(right - browse, y, browse, row);
+    m_folder->setGeometry(x, y, kFieldWide - browse - gap, row);
+    y += row + gap;
 
     for (QWidget *w : std::initializer_list<QWidget *>{m_box, m_codec, m_fps, m_maker, m_sound, m_norm}) w->setVisible(m_open);
     for (Label *l : m_rare) l->setVisible(m_open);
@@ -489,25 +495,25 @@ void RenderWindow::arrange() {
         m_line = y;
         y += 1 + 13;
         name(m_rare[0]);
-        m_box->setGeometry(x, y, half, kRow);
-        m_codec->setGeometry(right - half, y, half, kRow);
-        y += kRow + 7;
+        m_box->setGeometry(x, y, half, row);
+        m_codec->setGeometry(right - half, y, half, row);
+        y += row + 7;
         name(m_rare[1]);
-        m_fps->setGeometry(x, y, kFieldWide, kRow);
-        y += kRow + 7;
+        m_fps->setGeometry(x, y, kFieldWide, row);
+        y += row + 7;
         name(m_rare[2]);
-        m_maker->setGeometry(x, y, kFieldWide, kRow);
-        y += kRow + 7;
+        m_maker->setGeometry(x, y, kFieldWide, row);
+        y += row + 7;
         name(m_rare[3]);
-        m_sound->setGeometry(x, y, half, kRow);
-        m_norm->setGeometry(right - half, y, half, kRow);
-        y += kRow + 7 + 3;
+        m_sound->setGeometry(x, y, half, row);
+        m_norm->setGeometry(right - half, y, half, row);
+        y += row + 7 + 3;
         const int second = left + kSide + qRound((kWide - 2 * kSide - 14) * 1.25 / 2.25) + 14;
         for (int i = 0; i < int(m_checks.size()); ++i) {
             CheckBox *c = m_checks[std::size_t(i)];
             c->setGeometry(i % 2 ? second : left + kSide, y + i / 2 * 26, c->sizeHint().width(), 26);
         }
-        y += 3 * 26 + kGap;
+        y += 3 * 26 + gap;
     }
     y += 6;
     // Числа в ряд, под ними — предупреждение, если есть о чём
@@ -529,13 +535,13 @@ void RenderWindow::arrange() {
     m_plate = QRect(left + kSide, y, wide, high);
     y += high + 18;
     const int start = m_start->sizeHint().width(), cancel = m_cancel->sizeHint().width(), more = m_more->sizeHint().width();
-    m_start->setGeometry(right - start, y, start, kRow);
-    m_cancel->setGeometry(right - start - kGap - cancel, y, cancel, kRow);
-    m_more->setGeometry(left + kSide, y, more, kRow);
-    m_extra->setGeometry(left + kSide + more + kGap, y, qMax(0, m_cancel->x() - kGap - (left + kSide + more + kGap)), kRow);
+    m_start->setGeometry(right - start, y, start, row);
+    m_cancel->setGeometry(right - start - gap - cancel, y, cancel, row);
+    m_more->setGeometry(left + kSide, y, more, row);
+    m_extra->setGeometry(left + kSide + more + gap, y, qMax(0, m_cancel->x() - gap - (left + kSide + more + gap)), row);
     m_extra->setToolTip(m_extra->sizeHint().width() > m_extra->width() ? m_extra->text() : QString());
     const int was = height();
-    setBodyHeight(y + kRow + 18 - body().top());
+    setBodyHeight(y + row + 18 - body().top());
     // «Ещё» открыли — окно растёт вниз, но не за край программы
     if (isVisible() && height() != was && parentWidget()) {
         const int bottom = parentWidget()->mapToGlobal(QPoint(0, parentWidget()->height())).y(), top = parentWidget()->mapToGlobal(QPoint()).y();

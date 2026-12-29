@@ -365,6 +365,12 @@ void FxWindow::addLine(const char *name, int setting, const char *unit, double s
     m_lines << l;
 }
 
+// Двойной щелчок по ползунку — обычное значение
+bool FxWindow::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseButtonDblClick) for (const Line &l : m_lines) if (l.slider == o && l.slider->isEnabled()) { set(l.setting, core::soundFxKind(m_e.type).settings[std::size_t(l.setting)].usual, true); return true; }
+    return Dialog::eventFilter(o, e);
+}
+
 NumberField *FxWindow::field(const QString &name) const { for (const Line &l : m_lines) if (l.show && l.field->accessibleName() == name) return l.field; return nullptr; }
 
 void FxWindow::set(int setting, double value, bool last) {

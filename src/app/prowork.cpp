@@ -414,7 +414,8 @@ std::optional<QCursor> MainWindow::overFrame(const QPointF &px) {
     if (h.what == core::GripHit::Body) return QCursor(Qt::SizeAllCursor);
     if (h.what != core::GripHit::Corner) return {};
     // Куда смотрит угол на экране: у повёрнутого видео — по-своему
-    const double a = std::remainder(std::atan2(b->y[h.corner] - b->cy, b->x[h.corner] - b->cx) * 180 / 3.14159265358979, 180);
+    const core::Way way = core::cornerWay({b->x[0], b->x[1], b->x[2], b->x[3]}, {b->y[0], b->y[1], b->y[2], b->y[3]}, h.corner);
+    const double a = std::remainder(std::atan2(way.y, way.x) * 180 / 3.14159265358979, 180);
     return QCursor(std::abs(a) < 22.5 || std::abs(a) > 67.5 ? (std::abs(a) < 22.5 ? Qt::SizeHorCursor : Qt::SizeVerCursor) : a > 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
 }
 

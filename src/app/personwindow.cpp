@@ -41,7 +41,7 @@ PersonWindow::PersonWindow(QWidget *owner) : Dialog(owner, tx("people.title"), k
     m_merge = button("people.merge");
     m_drop = button("people.drop");
     connect(m_merge, &QAbstractButton::clicked, this, [this] { closeName(true); open(mergeMenu(), m_merge->mapToGlobal(QPoint(0, m_merge->height() + 4)), m_merge->mapToGlobal(QPoint(0, -4)).y()); });
-    connect(m_drop, &QAbstractButton::clicked, this, [this] { closeName(false); if (onDrop && m_current) onDrop(m_current); });
+    connect(m_drop, &QAbstractButton::clicked, this, [this] { dropNow(); });
 }
 
 QRect PersonWindow::listRect() const { return {body().left() + 12, body().top() + m_top, kWide - 24, qMax(1, qMin(rows(), kMaxRows)) * kRow}; }
@@ -185,6 +185,8 @@ void PersonWindow::paintEvent(QPaintEvent *e) {
         round(p, QRectF(body().right() - 7, l.top() + (l.height() - h) * m_scroll / m, 4, h), 2, QColor(kOff));
     }
 }
+
+void PersonWindow::dropNow() { closeName(false); if (onDrop && m_current) onDrop(m_current); }
 
 void PersonWindow::mousePressEvent(QMouseEvent *e) {
     const int r = e->button() == Qt::LeftButton ? rowAt(e->position().toPoint()) : -1;

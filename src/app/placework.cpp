@@ -21,11 +21,13 @@ void MainWindow::makePlaces() {
     m_sound->onTryEnd = [this] { tryEnd(); };
     m_sound->onHint = [this] { showHint(); };
     makeScene();
+    connect(m_player, &Player::stateChanged, this, [this] { if (m_player->playing() && m_listen && m_listen->playing()) m_listen->stop(); });       // двух звуков разом не бывает
     m_sound->onTune = [this](const core::SoundPick &pick) { tuneVoice(pick); };
     m_sound->onHearJoint = [this](const core::Id &left) {
         const core::Project &p = m_workspace->project();
         const auto j = core::jointAt(p, left);
         if (!j) return;
+        if (m_listen && m_listen->playing()) return m_listen->stop();      // второй щелчок останавливает
         if (m_player->playing()) m_player->pause();
         if (!m_listen) m_listen = new OneListen(this);
         m_listen->onEnd = {};
@@ -99,6 +101,7 @@ void MainWindow::tuneVoice(const core::SoundPick &pick) {
         [this](const char *c) { m_commands.trigger(QString::fromLatin1(c)); },
         [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); }};
     m_voiceWindow = new VoiceWindow(this, now, place, std::move(l));
+    connect(m_voiceWindow, &Dialog::closed, this, [this] { m_player->showLive(m_workspace->project()); });
     m_voiceWindow->open();
 }
 

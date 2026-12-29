@@ -6,6 +6,8 @@
 #include "timecode.h"
 #include <QPainterPath>
 #include <cmath>
+#include <QApplication>
+#include <QLineEdit>
 
 using namespace theme;
 
@@ -119,9 +121,9 @@ void MarkTab::showMark(const core::Project &p) {
     onEdit = [this](core::Project stage, const QString &title, const QString &merge) {
         // Шрифт и анимации пишет общая панель надписи: у знака свои названия шагов
         const QString own = tx("decor.mark");
-        if (onMark) onMark(core::markFrom(stage, m_mark), title.startsWith(own) ? title : title == tx("step.look.font") ? tx("step.mark.font") : tx("step.mark.anim"), merge);
+        if (onMark) onMark(typed(core::markFrom(stage, m_mark)), title.startsWith(own) ? title : title == tx("step.look.font") ? tx("step.mark.font") : tx("step.mark.anim"), merge);
     };
-    onLive = [this](const core::Project &stage) { if (onMarkLive) onMarkLive(core::markFrom(stage, m_mark)); };
+    onLive = [this](const core::Project &stage) { if (onMarkLive) onMarkLive(typed(core::markFrom(stage, m_mark))); };
     m_project = core::markStage(p, m_mark);
     m_picked = {core::kMark};
     m_current = core::kMark;
@@ -139,11 +141,13 @@ void MarkTab::follow(const core::Id &mask) {
         m.bind = core::markOf(p).bind;
     });
 }
+// Текст печатают, а меняют размер: на видео остаётся то, что в поле
+core::WaterMark MarkTab::typed(core::WaterMark m) const { if (m_text && m_text->isModified()) m.text = m_text->text().trimmed().toStdString(); return m; }
 void MarkTab::focusText() { if (m_text) { m_text->setFocus(); m_text->selectAll(); } }
 
 void MarkTab::change(const char *title, const std::function<void(core::WaterMark &)> &f, const QString &merge) {
     if (refuse && refuse()) return fill();
-    core::WaterMark m = m_mark;
+    core::WaterMark m = typed(m_mark);
     f(m);
     if (m == m_mark) return fill();
     if (onMark) onMark(m, tx(title), merge);
@@ -401,6 +405,7 @@ void DecorTab::setTime(std::int64_t time) {
 
 void DecorTab::choose(What w) {
     if (w == m_what || !m_markRow->isEnabled()) return;
+    if (auto *f = qobject_cast<QLineEdit *>(QApplication::focusWidget())) f->clearFocus();       // набранное — прежнему выделению
     m_what = w;
     m_picked.clear();
     m_clips.clear();

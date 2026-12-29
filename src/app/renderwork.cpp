@@ -867,6 +867,8 @@ void MainWindow::turnOffSoon() {
 }
 
 void MainWindow::turnOff() {
+    closeText();
+    settleField(false);
     // Несохранённое — в файл восстановления; не записалось — компьютер остаётся включённым
     if (m_workspace->hasProject() && !m_workspace->session().drain(5000)) return tell(core::MessageKind::Error, tx("off.failed"), tx("off.unsaved"), {}, true, false, 0);
     savePlaces();

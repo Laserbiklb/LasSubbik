@@ -253,6 +253,7 @@ private:
     double m_step = 1;
     QString m_unit;
     bool m_mixed = false, m_plus = false;
+    QString m_shown;                           // что показали сами: другое — напечатали
 };
 
 class ListRow : public Control {

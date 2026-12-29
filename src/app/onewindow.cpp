@@ -84,8 +84,8 @@ void OneWindow::addLine(const char *name, int setting, const char *unit, double 
     if (*unit) l.field->setUnit(tx(unit));
     l.field->setStep(step);
     const double d = std::pow(10., decimals);
-    connect(l.slider, &QSlider::valueChanged, this, [this, k, d, setting](int at) { m_step.v[std::size_t(setting)] = std::round((k.min + (k.max - k.min) * at / 1000.) * d) / d; changed(); });
-    l.field->onChange = [this, setting](double x) { m_step.v[std::size_t(setting)] = x; changed(); };
+    connect(l.slider, &QSlider::valueChanged, this, [this, k, d, setting](int at) { m_step.v[std::size_t(setting)] = std::round((k.min + (k.max - k.min) * at / 1000.) * d) / d; m_touched = true; changed(); });
+    l.field->onChange = [this, setting](double x) { m_step.v[std::size_t(setting)] = x; m_touched = true; changed(); };
     m_lines << l;
 }
 
@@ -93,8 +93,13 @@ NumberField *OneWindow::field(const QString &name) const { for (const Line &l : 
 
 void OneWindow::setLevels(const core::EditLevels &l) {
     m_levels = l;
-    if (m_step.type == core::SoundEdit::Amplify) m_step.v[0] = core::usualGain(l);
+    const bool mine = m_touched;
+    const double was = m_step.v[0];
+    if (m_step.type == core::SoundEdit::Amplify && !mine) m_step.v[0] = core::usualGain(l);       // тронули сами — остаётся как поставили
+    if (m_step.v[0] != was) return changed();
+    const auto stop = std::exchange(onStop, {});               // число прежнее — послушать не мешаем
     changed();
+    onStop = stop;
 }
 
 void OneWindow::changed() {

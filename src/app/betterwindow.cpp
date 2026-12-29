@@ -83,7 +83,10 @@ BetterWindow::BetterWindow(QWidget *owner, Settings &settings, std::vector<Voice
         connect(r.box, &QAbstractButton::clicked, this, [this, k](bool on) { toggle(Kind(k), on); });
     }
     m_breath = new ComboBox(tx("better.breath"), {tx("breath.softer"), tx("breath.cut"), tx("breath.keep")}, 0, this);
-    m_breath->onChange = [this](int i) { change([i](core::BetterUse &u) { u.fix.how = core::Breath(i); }, true); };
+    m_breath->onChange = [this](int i) {
+        if (m_now < 0 || !many()) { m_allTouched |= 1u << kKinds; for (Voice &v : m_voices) if (!v.own) v.touched &= ~(1u << kKinds); }
+        change([i](core::BetterUse &u) { u.fix.how = core::Breath(i); }, true);
+    };
     m_none = label(nullptr, 12, 400, kGray);
     m_none->setWrap(1.35);
     m_cleanerName = label("better.cleaner", 13, 400, kGray);
@@ -168,7 +171,7 @@ core::BetterUse BetterWindow::useOf(std::size_t i) const {
         // Галочки — свои у каждой записи: что нашлось. Тронутое рукой главнее, сначала у голоса, потом у всех
         const auto one = [&](Kind k, bool core::BetterFix::*m) { if (!(mine >> k & 1)) u.fix.*m = (m_allTouched >> k & 1) ? a.fix.*m && usual.*m : usual.*m; };
         one(Noise, &core::BetterFix::noise); one(Echo, &core::BetterFix::echo); one(Hum, &core::BetterFix::hum); one(Clipped, &core::BetterFix::clipped); one(Hiss, &core::BetterFix::hiss); one(Clicks, &core::BetterFix::clicks); one(Loud, &core::BetterFix::loud); one(Breathing, &core::BetterFix::breath);
-        u.fix.how = m_allTouched >> kKinds & 1 ? a.fix.how : usual.how;
+        if (!(mine >> kKinds & 1)) u.fix.how = m_allTouched >> kKinds & 1 ? a.fix.how : usual.how;
     }
     if (!u.byHand) u.manner = u.style == core::Style::Dub ? v.use.found.manner : core::Manner::Usual;
     return u;

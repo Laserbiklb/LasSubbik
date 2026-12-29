@@ -26,6 +26,7 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <future>
+#include <QLineEdit>
 
 using namespace theme;
 
@@ -60,6 +61,9 @@ private:
 class Splitter : public QWidget {
 public:
     explicit Splitter(QWidget *p) : QWidget(p) { setCursor(Qt::SizeVerCursor); }
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override { e->accept(); }      // меняют высоту: выделение ни при чём
 };
 
 // Жёлтая точка перед именем проекта: есть несохранённые правки
@@ -193,7 +197,13 @@ void PanelWindow::closeEvent(QCloseEvent *e) { e->ignore(); emit backRequested()
 
 bool PanelWindow::event(QEvent *e) {
     switch (e->type()) {
-    case QEvent::DragEnter: case QEvent::DragMove: case QEvent::DragLeave: case QEvent::Drop: return QCoreApplication::sendEvent(parentWidget(), e);
+    case QEvent::DragEnter: case QEvent::DragMove: case QEvent::DragLeave: case QEvent::Drop: {
+        auto *w = static_cast<MainWindow *>(parentWidget());
+        w->dropFrom = this;                    // точка в событии — от этого окна
+        const bool r = QCoreApplication::sendEvent(w, e);
+        w->dropFrom = nullptr;
+        return r;
+    }
     default: return FrameWindow::event(e);
     }
 }
@@ -225,6 +235,7 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_empty = new EmptyPlace(this, [this] { resetPanels(); });
     m_hint = new HintBar(*m_messages, this);
     m_tasks = new Tasks(this, m_settings);
+    m_tasks->hasStrip = [this] { return m_editing; };
     m_tasks->command = [this](const QString &c) { return m_commands.trigger(c); };
     m_strip = new TaskStrip(*m_tasks, m_hint);
     m_hint->setSide(m_strip, [this] { return m_strip->need(); });
@@ -263,6 +274,12 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_keys.first = [this](const core::Key &k, bool repeat) {
         if (m_pencil && k.vk == VK_RETURN) return true;
         if (m_clean && cleanKey(k)) return true;
+        if ((k.vk == VK_HOME || k.vk == VK_END) && !k.ctrl && !k.alt && m_cues && m_cues->hasFocus()) { m_cues->toEdge(k.vk == VK_END, k.shift); return true; }
+        // В «Персонажах» выделены реплики, но удаляют здесь персонажа
+        if (m_people && m_people->isActiveWindow() && !qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+            if (!k.ctrl && !k.alt && (k.vk == VK_DELETE || k.vk == VK_BACK)) { if (!repeat) m_people->dropNow(); return true; }
+            if (k.ctrl && !k.alt && k.vk == 'X') return true;
+        }
         // Кнопка мыши ещё зажата: отмена, удаление и пробел подождут
         if ((m_ink || (m_shift && m_shift->on) || (m_markPress && m_markPress->on)) && (k.vk == VK_SPACE || k.vk == VK_DELETE || (k.ctrl && (k.vk == 'Z' || k.vk == 'Y')))) return true;
         if (k.vk == VK_RETURN && !k.alt && !k.ctrl && !k.shift && forming() != Forming::None) { setForming({}, Forming::None); return true; }
@@ -899,7 +916,7 @@ void MainWindow::endDrag(bool cancel) {
     const QRect at(m_ghost->pos(), m_ghost->size());
     m_ghost->hide();
     m_shade->hide();
-    hideGrip();
+    if (was || cancel) hideGrip();                 // просто щёлкнули — полоска ждёт второго щелчка
     if (!was || cancel) return;
     const Panel p = Panel(m_gripPanel);
     const QRect h = home(p);
@@ -1057,7 +1074,7 @@ void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"magnet") m_timeline->strip()->setMagnet(optionOn(m_settings, "magnet"));
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key == u"timeInFrames" || key == u"paceTogether") showPro();
-    if (key.isEmpty() || key == u"timeInFrames" || key == u"showOriginal" || key == u"motion") { m_cuesIn = {}; showSubs(); }
+    if (key.isEmpty() || key == u"timeInFrames" || key == u"showOriginal" || key == u"motion") { m_cuesAgain = true; showSubs(); }
     if (key.isEmpty() || key == u"pro") {
         m_timeline->strip()->setPro(proOn());
         if (!proOn()) {
@@ -1073,6 +1090,9 @@ void MainWindow::settingChanged(const QString &key) {
         for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
     }
     if (key.isEmpty() || key == u"audioOut") m_player->transport().setDevice(m_settings.value("audioOut").toObject()["id"].toString().toStdWString());
+    if (key.isEmpty() || key == u"quality") m_player->setQuality(option(m_settings, "quality").toString());
+    if (key.isEmpty() || key == u"volume") m_timeline->strip()->setVolume(option(m_settings, "volume").toInt());
+    if ((key.isEmpty() || key == u"guideFirst") && m_settingsWindow) m_settingsWindow->help()->setGuideFirst(optionOn(m_settings, "guideFirst"));
     if (key == u"undoSteps") m_workspace->undoLimitChanged();
     if (key == u"serviceLimit") { m_library->refresh(); m_player->setStoreLimit(storeLimit()); }
     if (key.isEmpty() || key == u"updateAuto") {
@@ -1140,6 +1160,8 @@ void MainWindow::makeWorkspace(const QString &folder) {
             m_workspace->session().drain(1500);
             return s.cancel();
         }
+        closeText();
+        settleField(false);
         m_tasks->stopAll();
         m_workspace->session().drain(1500);
         savePlaces();
@@ -1149,6 +1171,8 @@ void MainWindow::makeWorkspace(const QString &folder) {
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
     m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
+        closeText();                               // проект меняют и мимо команд: «Последние», Проводник, обновление
+        settleField(false);
         if (m_voice->active()) { m_voice->stop(std::move(again)); return true; }    // запись сначала дописывается
         m_player->pause();
         if (keepChat(again)) return true;
@@ -1317,7 +1341,8 @@ void MainWindow::makeVoice() {
     // Остальное, что меняет проект, останавливает сама правка; перемотку — просмотр
     m_commands.refuse = [this](const QString &id) {
         // Напечатанное не теряется и не спорит с отменой: сначала записывается своим шагом
-        static const QSet<QString> keep{"save", "save.as", "save.frame"}, close{"undo", "redo", "new", "open", "quit", "collect", "render", "import", "subs.load", "subs.save"};
+        static const QSet<QString> keep{"save", "save.as", "save.frame"}, close{"undo", "redo", "new", "open", "quit", "collect", "render", "import", "subs.load", "subs.save", "compound", "unpack", "split", "duplicate", "copy", "cut"};
+        if (keep.contains(id) || close.contains(id)) settleField(true);
         if (m_cues && m_cues->editor()) { if (keep.contains(id)) m_cues->writeText(); else if (close.contains(id)) m_cues->finish(true); }
         if (m_videoText && (keep.contains(id) || close.contains(id))) finishText(true);
         static const QSet<QString> no{"import", "subs.load", "save", "save.as", "collect", "render", "save.frame", "undo", "redo"};
@@ -1381,10 +1406,16 @@ void MainWindow::projectChanged() {
     if (m_library && m_library->serviceFolder().empty() && w.hasProject() && w.project().table(core::Kind::Media).size()) m_library->refresh();
     // Открыт составной клип — для таймлайна и просмотра это другой проект
     const core::Id shown = w.at() ? w.at() : w.hasProject() ? w.session().id() : core::Id{};
+    // Отменили само сворачивание, пока смотрели внутрь: снова весь ролик, и на том же месте
+    const bool out = m_viewed.second && !w.at() && w.hasProject() && m_viewed.first == w.session().id();
+    const auto was = m_compPlaces.find({});
+    const auto back = out && was != m_compPlaces.end() ? std::optional(was->second) : std::nullopt;
+    m_viewed = {w.hasProject() ? w.session().id() : core::Id{}, w.at()};
     showCompounds();
     m_timeline->setProject(w.project(), shown);      // раньше просмотра: курсору нужен новый конец
     if (m_viewBack && w.hasProject()) m_timeline->setView(*std::exchange(m_viewBack, {}));
     m_player->setProject(w.project(), shown);
+    if (back) { m_timeline->setView(back->second); m_player->go(back->first, false); }
     if (m_second) m_second->setFrame(*w.project().settings());
     if (m_lights) m_lights->setProject(w.hasProject() ? w.whole() : core::Project());
     if (m_paints) m_paints->setCursor(w.at(), m_player->place());
@@ -1521,7 +1552,10 @@ void MainWindow::loadSettingsFile() {
             const QJsonObject all = m_settings.value("panels").toObject();
             const int height = m_settings.value("timelineHeight").toInt();
             resetPanels();
+            m_loading = true;                      // место — из файла, а не то, где панель сейчас
             loadPanels(all);
+            m_loading = false;
+            if (m_editing) for (Slot &s : m_panel) if (s.floating && !s.hidden) s.window->showPlaced();
             m_timelineHeight = height;
             refreshPanels();
             savePlaces();
@@ -1814,7 +1848,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
     QWidget *over = m_preview->isVisible() ? static_cast<QWidget *>(m_preview) : m_timeline->isVisible() ? static_cast<QWidget *>(m_timeline) : this;
     m_drop->showOver({over->mapToGlobal(QPoint()), over->size()}, files);
     m_reading = read(files);
-    dragOver(mapToGlobal(e->position()).toPoint());
+    dragOver((dropFrom ? dropFrom : this)->mapToGlobal(e->position()).toPoint());
 }
 void MainWindow::dragOver(const QPoint &global) {
     m_dragAt = global;
@@ -1825,12 +1859,12 @@ void MainWindow::dragOver(const QPoint &global) {
 }
 void MainWindow::dragMoveEvent(QDragMoveEvent *e) {
     e->acceptProposedAction();
-    dragOver(mapToGlobal(e->position()).toPoint());
+    dragOver((dropFrom ? dropFrom : this)->mapToGlobal(e->position()).toPoint());
 }
 void MainWindow::dragLeaveEvent(QDragLeaveEvent *) { m_start->setDropHot(false); m_drop->hideAll(); m_timeline->dropLeave(); m_reading.reset(); }
 void MainWindow::dropEvent(QDropEvent *e) {
     m_start->setDropHot(false);
-    const auto at = m_reading && m_drop->names()->isVisible() ? m_timeline->dropOver(mapToGlobal(e->position()).toPoint(), {}) : std::nullopt;
+    const auto at = m_reading && m_drop->names()->isVisible() ? m_timeline->dropOver((dropFrom ? dropFrom : this)->mapToGlobal(e->position()).toPoint(), {}) : std::nullopt;
     m_timeline->dropLeave();
     m_drop->hideAll();
     const QStringList files = droppedFiles(e->mimeData());
@@ -1866,7 +1900,10 @@ bool MainWindow::event(QEvent *e) {
     const bool r = FrameWindow::event(e);
     if (e->type() == QEvent::MouseButtonPress) {
         if (QApplication::focusWidget()) QApplication::focusWidget()->clearFocus();
-        if (m_built) m_timeline->setPicked({});        // щелчок по пустому месту панелей
+        // Пустое место кадра и таймлайна снимает выделение. В боковых панелях правят выбранное: щелчок мимо поля его не трогает
+        const QPoint at = static_cast<QMouseEvent *>(e)->position().toPoint();
+        const auto in = [&](QWidget *w) { return w && w->window() == this && w->isVisible() && QRect(w->mapTo(this, QPoint(0, 0)), w->size()).contains(at); };
+        if (m_built && static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton && (in(m_preview) || in(m_timeline))) m_timeline->setPicked({});
     }
     return r;
 }

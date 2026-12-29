@@ -176,6 +176,9 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(tab.mark()->text() && tab.mark()->text()->hasFocus());
     tab.mark()->text()->clear();
     QTest::keyClicks(tab.mark()->text(), "@laserbik");
+    CHECK(tab.mark()->fonts != nullptr);               // «Шрифт» знака открывается
+    w.commands().refuse("save");                       // Ctrl+S: набранное записано, курсор остался в поле
+    CHECK(markOf(now()).text == "@laserbik" && tab.mark()->text()->hasFocus());
     emit tab.mark()->text()->editingFinished();
     CHECK(markOf(now()).text == "@laserbik" && title() == "Водяной знак: текст");
     CHECK(until([&] { return w.hintBar()->shown().startsWith("Тяните знак"); }));      // после сообщения об отмене

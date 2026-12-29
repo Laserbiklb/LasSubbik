@@ -80,11 +80,14 @@ void Popup::paintEvent(QPaintEvent *) {
     round(p, body(), m_radius, m_back);
 }
 
+namespace { quint64 g_closedBy = 0; }
+bool Popup::closedBy(const QMouseEvent *e) { return e->timestamp() && e->timestamp() == g_closedBy; }
+
 void Popup::mousePressEvent(QMouseEvent *e) {
-    if (isWindow() && (windowFlags() & Qt::WindowType_Mask) == Qt::Popup && !body().contains(e->position().toPoint())) close();
+    if (isWindow() && (windowFlags() & Qt::WindowType_Mask) == Qt::Popup && !body().contains(e->position().toPoint())) { g_closedBy = e->timestamp(); close(); }
 }
 
-void Popup::hideEvent(QHideEvent *e) { QWidget::hideEvent(e); emit closed(); }
+void Popup::hideEvent(QHideEvent *e) { QWidget::hideEvent(e); if (!m_aside) emit closed(); }
 
 // ---------------------------------------------------------------- Menu
 
@@ -96,12 +99,13 @@ Menu::Menu(QWidget *parent) : Popup(parent, parent && qobject_cast<Menu *>(paren
 
 QRect Menu::itemRect(int i) const {
     const QRect b = body();
-    int y = b.y() + kPad;
+    int y = b.y() + kPad - m_scroll;
     for (int k = 0; k < i; ++k) y += m_items[k].line ? kLineRow : kRow;
     return {b.x() + kPad, y, b.width() - 2 * kPad, m_items[i].line ? kLineRow : kRow};
 }
 
 int Menu::at(const QPoint &p) const {
+    if (!body().contains(p)) return -1;
     for (int i = 0; i < m_items.size(); ++i) if (!m_items[i].line && itemRect(i).contains(p)) return i;
     return -1;
 }
@@ -115,10 +119,15 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
         const qreal right = m.sub ? 12 : m.right.isEmpty() ? 0 : textWidth(m.right, inter(12));
         w = qMax(w, 24 + 2 * kPad + (m.words ? 0 : textWidth(m.text, inter())) + 10 + right + (m_checks ? 20 : 0) + (m.picture ? 30 : 0));
     }
-    setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
     QPoint at = pos;
     const QRect area = workArea(pos);
-    if (at.y() + h > area.bottom() + 1) at.setY(otherY >= 0 && otherY - h >= area.top() ? otherY - h : area.bottom() + 1 - h);
+    m_most = h;                                    // длиннее экрана — листается колёсиком и стрелками
+    h = qMin(h, area.height());
+    m_scroll = 0;
+    m_armed = false;
+    m_openAt = QCursor::pos();
+    setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
+    if (at.y() + h > area.bottom() + 1) at.setY(otherY != kNoOther && otherY - h >= area.top() ? otherY - h : area.bottom() + 1 - h);
     at.setX(qMax(area.left(), qMin(at.x(), area.right() + 1 - body().width())));
     at.setY(qMax(area.top(), at.y()));
     placeBody(at);
@@ -127,10 +136,34 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
     if (!m_parentMenu) setFocus();
 }
 
+void Menu::scrollTo(int y) {
+    const int to = qBound(0, y, qMax(0, m_most - body().height()));
+    if (to == m_scroll) return;
+    closeSub();
+    m_scroll = to;
+    update();
+}
+
+void Menu::wheelEvent(QWheelEvent *e) {
+    const QPoint g = e->globalPosition().toPoint();
+    Menu *deep = this;
+    for (Menu *m = this; m; m = m->m_sub) if (m->body().contains(m->mapFromGlobal(g))) deep = m;
+    deep->scrollTo(deep->m_scroll - e->angleDelta().y() * 3 * kRow / 120);
+    deep->m_current = deep->at(deep->mapFromGlobal(g));
+    deep->update();
+    e->accept();
+}
+
 void Menu::paintEvent(QPaintEvent *e) {
     Popup::paintEvent(e);
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    if (m_most > body().height()) {
+        const QRect b = body();
+        const double k = double(b.height()) / m_most, high = qMax(24., (b.height() - 8) * k);
+        round(p, QRectF(b.right() - 4, b.top() + 4 + (b.height() - 8 - high) * m_scroll / (m_most - b.height()), 3, high), 1.5, QColor(0x5a, 0x5a, 0x5a));
+        p.setClipRect(b);
+    }
     for (int i = 0; i < m_items.size(); ++i) {
         const MenuItem &m = m_items[i];
         const QRectF r = itemRect(i);
@@ -218,13 +251,20 @@ void Menu::step(int d) {
     int i = m_current;
     for (int n = 0; n < m_items.size(); ++n) {
         i = i < 0 ? (d > 0 ? 0 : int(m_items.size()) - 1) : (i + d + int(m_items.size())) % int(m_items.size());
-        if (!m_items[i].line && m_items[i].enabled) { setCurrent(i); return; }
+        if (!m_items[i].line && m_items[i].enabled) {
+            const QRect r = itemRect(i), b = body();
+            if (r.top() < b.top() + kPad) scrollTo(m_scroll + r.top() - b.top() - kPad);
+            else if (r.bottom() > b.bottom() - kPad) scrollTo(m_scroll + r.bottom() - b.bottom() + kPad);
+            setCurrent(i);
+            return;
+        }
     }
 }
 
 // Мышь и клавиши получает корневое меню, а отдаёт тому, что под мышью
 void Menu::mouseMoveEvent(QMouseEvent *e) {
     const QPoint g = e->globalPosition().toPoint();
+    if ((g - m_openAt).manhattanLength() > 4) m_armed = true;
     for (Menu *m = this, *deep = nullptr; m; m = m->m_sub) {
         deep = m->body().contains(m->mapFromGlobal(g)) ? m : deep;
         if (m->m_sub) continue;
@@ -260,12 +300,15 @@ void Menu::timerEvent(QTimerEvent *) {
 }
 
 void Menu::mousePressEvent(QMouseEvent *e) {
+    m_armed = true;
     const QPoint g = e->globalPosition().toPoint();
     for (Menu *m = this; m; m = m->m_sub) if (m->body().contains(m->mapFromGlobal(g))) return;
+    g_closedBy = e->timestamp();
     closeAll();
 }
 
 void Menu::mouseReleaseEvent(QMouseEvent *e) {
+    if (!m_armed) return;                          // это отпустили кнопку, что открыла меню, а не выбрали пункт
     const QPoint g = e->globalPosition().toPoint();
     Menu *deep = nullptr;
     for (Menu *m = this; m; m = m->m_sub) if (m->body().contains(m->mapFromGlobal(g))) deep = m;

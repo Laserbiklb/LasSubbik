@@ -115,13 +115,14 @@ void MainWindow::makeSubs() {
     m_cues->who = [this] { const MenuItem m = whoItem(); return m.sub ? m.sub() : QList<MenuItem>(); };
     m_timeline->whoSpeaks = [this] { return whoItem(); };
     m_timeline->stick = [this] { return bindMenu(); };
+    m_cues->onBegin = [this] { finishText(true); };
     m_cues->onEditing = [this] { showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
         core::Picked units;                                    // вместе с соединёнными, как щелчок по таймлайну
         for (const core::Id &x : s) for (const core::Id &u : m_timeline->unit(x)) units.insert(u);
-        m_timeline->setPicked(units);
+        m_timeline->setPicked(units, id);
         const auto c = id ? m_workspace->project().get<core::Cue>(id) : nullptr;
         if (c && !m_player->playing()) m_player->go(c->start, false);
     };
@@ -136,6 +137,7 @@ void MainWindow::makeSubs() {
     };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("load"))) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger(QStringLiteral("subs.load")); });
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("own"))) connect(b, &QAbstractButton::clicked, this, [this] { addCue(); });
+    m_timeline->onCueText = [this](const core::Id &id) { QTimer::singleShot(0, this, [this, id] { setTab(Tab::Subs); m_cues->edit(id); }); };
     m_timeline->onText = [this](std::int64_t at, const core::Id &lane) { addCueAt(at, lane); };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("source"))) connect(b, &QAbstractButton::pressed, this, [this, b] {
         auto *m = new Menu(b);
@@ -155,12 +157,11 @@ void MainWindow::showSubs() {
     const core::Project &p = m_workspace->project();
     const core::Id shown = m_workspace->at() ? m_workspace->at() : m_workspace->session().id();
     const bool other = !(shown == m_cuesIn);
-    bool changed = other;
+    bool changed = std::exchange(m_cuesAgain, false) || other;
     const auto differs = [&](const core::ObjectPtr &, const core::ObjectPtr &) { changed = true; };
     for (const core::Kind k : {core::Kind::Cue, core::Kind::Track, core::Kind::Person}) if (!changed) core::Table::diff(m_cuesOf.table(k), p.table(k), differs);
     if (changed) {
-        const bool first = other && m_cuesIn && m_cuesOf.table(core::Kind::Cue).size();      // сменились настройки, а не проект
-        m_cues->show(p, {optionOn(m_settings, "timeInFrames"), optionOn(m_settings, "showOriginal"), optionOn(m_settings, "motion")}, other || first);
+        m_cues->show(p, {optionOn(m_settings, "timeInFrames"), optionOn(m_settings, "showOriginal"), optionOn(m_settings, "motion")}, other);
         m_cuesOf = p;
         m_cuesIn = shown;
         const int n = m_cues->count();

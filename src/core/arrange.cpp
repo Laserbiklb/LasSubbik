@@ -269,7 +269,11 @@ const Arranged &Move::to(const Where &w) {
     if (good) {
         m_now = std::move(out);
         m_changed = w.copy || m_moved;
+    } else if (w.copy != m_copied) {               // копию передумали, а сюда не встаёт: всё как до тяги
+        m_now = {m_base, m_rows, {}, -1, m_all, {}};
+        m_changed = m_moved = false;
     }
+    m_copied = w.copy;
     return m_now;
 }
 

@@ -251,7 +251,7 @@ void MainWindow::burnedFound(const Burning &l, bool stopped) {
     const std::vector<core::Burned> none;
     const auto &all = l.find ? l.find->done() : none;
     core::note("burned", {{"ms", l.began}, {"gpu", l.gpu}, {"found", std::int64_t(all.size())}, {"frames", std::int64_t(l.find ? l.find->looked() : 0)}});
-    if (m_cues) { m_cues->finish(true); finishText(true); }
+    closeText();
     const core::Project now = viewAt(l.at);
     const core::Grid g(l.was);
     std::vector<core::Burned> keep;

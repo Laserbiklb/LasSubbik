@@ -34,12 +34,20 @@ void MainWindow::collect() {
     QString to = folder + u'/' + name + QStringLiteral(".zip");
     for (int i = 2; QFileInfo::exists(to); ++i) to = folder + u'/' + name + QStringLiteral(" (%1).zip").arg(i);
     m_collect = new CollectWindow(this, to);
-    m_collect->pick = [this](const QString &now) { return pickCollect(now); };
+    auto sure = std::make_shared<QString>();       // про эту замену уже спросил сам Windows
+    m_collect->pick = [this, sure](const QString &now) { const QString f = pickCollect(now); *sure = QDir::fromNativeSeparators(f); return f; };
     auto plan = std::make_shared<core::PackPlan>();
-    m_collect->onGo = [this, plan, name](QString f) {
+    m_collect->onGo = [this, plan, name, sure](QString f) {
         if (!f.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) f += QStringLiteral(".zip");
         if (!QDir::isAbsolutePath(f)) f = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u'/' + f;
-        pack(plan, name, QDir::fromNativeSeparators(f));
+        f = QDir::fromNativeSeparators(f);
+        if (f == *sure || !QFileInfo::exists(f)) return pack(plan, name, f);
+        // Окно «Собрать» закрывается само, вопрос — после него
+        QTimer::singleShot(0, this, [this, plan, name, f] {
+            auto *q = new Question(this, tx("render.there").arg(QFileInfo(f).fileName()), tx("render.there.text"), {{tx("cancel"), {}}, {tx("render.replace"), [this, plan, name, f](bool) { pack(plan, name, f); }}});
+            q->setAttribute(Qt::WA_DeleteOnClose);
+            q->ask();
+        });
     };
     report::background(this, [plan, state, name, data = m_workspace->session().dataFolder()] { *plan = core::packPlan(state, name.toStdString(), data); },
                        [plan, w = QPointer<CollectWindow>(m_collect)] { if (w) w->setPlan(*plan); });
@@ -55,12 +63,14 @@ void MainWindow::pack(std::shared_ptr<core::PackPlan> plan, const QString &name,
     TaskSpec s;
     s.kind = "collect";
     s.text = {tx("collect.task"), tx("collect.note"), tx("collect.stop"), tx("collect.stop.text"), tx("collect.busy"), tx("collect.busy.text"), tx("collect.title")};
+    auto hold = std::make_shared<decltype(m_workspace->session().holdData())>(m_workspace->session().holdData());       // сохранят в другое место — файлы дождутся
     s.work = [plan, name, to, out](TaskControl &c) {
         const core::fs::path file = fp(to);
         if (core::freeSpace(file.parent_path()) < plan->size + 50'000'000) { out->error = core::Error::NoSpace; return; }
         out->error = core::packProject(*plan, name.toStdString(), LAS_VERSION, file, c.stop(), [&c](double p) { c.part(p); });
     };
-    s.done = [this, plan, to, out, t](bool stopped) {
+    s.done = [this, plan, to, out, t, hold](bool stopped) {
+        *hold = {};
         if (stopped) return;
         core::note("project.collect", {{"ms", t.elapsed()}, {"error", int(out->error)}});
         if (out->error != core::Error::None) return tell(core::MessageKind::Error, tx("collect.failed"), out->error == core::Error::NoSpace ? tx("collect.space").arg(sizeText(plan->size, 2)) : reasonText(out->error, to), {}, false, false, t.elapsed());
@@ -75,6 +85,8 @@ void MainWindow::pack(std::shared_ptr<core::PackPlan> plan, const QString &name,
 // ---------------------------------------------------------------- архив с проектом
 
 void MainWindow::openArchive(const QString &zip) {
+    if (m_unpacking.contains(zip)) return void(m_messages->show(core::MessageKind::Info, tx("unpack.already")));
+    m_unpacking.insert(zip);
     auto out = std::make_shared<Unpacked>();
     QElapsedTimer t;
     t.start();
@@ -84,6 +96,7 @@ void MainWindow::openArchive(const QString &zip) {
     s.text = {tx("unpack.task"), tx("unpack.note"), tx("unpack.stop"), tx("unpack.stop.text"), tx("unpack.busy"), tx("unpack.busy.text"), {}};
     s.work = [zip, out](TaskControl &c) { *out = unpackProject(fp(zip), c.stop(), [&c](double p) { c.part(p); }); };
     s.done = [this, zip, out, t](bool stopped) {
+        m_unpacking.remove(zip);
         if (stopped) return;
         core::note("project.unpack", {{"ms", t.elapsed()}, {"error", int(out->error)}});
         if (out->error == core::Error::None) return m_workspace->open(qs(out->project));

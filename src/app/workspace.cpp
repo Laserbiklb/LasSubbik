@@ -192,6 +192,7 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
     if (m_question || (onLeave && onLeave(how, [this, then, how] { leave(then, how); }))) return;
     // Сначала дописывается то, что уже пишется
     if (m_session->saving()) return whenIdle([this, then = std::move(then), how] { leave(then, how); });
+    const auto done = then;
     auto go = [this, then = std::move(then)] {
         remember();
         // Записи, которых нет в сохранённом проекте, без него не нужны: посчитать их заново нельзя, но и найти уже нечем
@@ -211,14 +212,15 @@ void Workspace::leave(std::function<void()> then, Leaving how) {
         then();
     };
     if (!hasProject() || !m_session->dirty()) return go();
+    const auto again = [this, done, how] { leave(done, how); };      // пока писалось, могли поправить ещё
     // «Сохранять без вопроса» — только для уже сохранённого проекта
     const bool saved = !m_session->file().empty() && !m_session->readOnly();
-    if (saved && m_settings.value(QStringLiteral("saveSilently")).toBool()) return save(go);
+    if (saved && m_settings.value(QStringLiteral("saveSilently")).toBool()) return save(again);
     const std::int64_t last = m_session->lastEdit();
     const int voices = unsavedRecordings();
     ask(tx("ask.save"), tx("ask.save.text").arg(name(), timeText(last ? last : core::nowMs())) + (voices ? QStringLiteral("\n") + tx("ask.save.voices").arg(voices) : QString()),
         {{tx("ask.save.no"), [go](bool) { go(); }}, {tx("cancel"), {}},
-         {tx("menu.save"), [this, go](bool always) { if (always) m_settings.set(QStringLiteral("saveSilently"), true); save(go); }}},
+         {tx("menu.save"), [this, again](bool always) { if (always) m_settings.set(QStringLiteral("saveSilently"), true); save(again); }}},
         tx("ask.save.always"));
 }
 
@@ -443,12 +445,14 @@ void Workspace::removeRecent(int i) {
     const RecentProject r = m_recent.takeAt(i);
     storeRecent();
     emit startChanged();
-    m_messages.show(core::MessageKind::Info, tx("recent.removed").arg(r.name()), {}, {{tx("recent.back"), [this, r, i] {
+    const auto back = [this, path = r.path] { return std::any_of(m_recent.begin(), m_recent.end(), [&](const RecentProject &x) { return x.path == path; }); };       // уже вернули или открыли сами
+    m_messages.show(core::MessageKind::Info, tx("recent.removed").arg(r.name()), {}, {{tx("recent.back"), [this, r, i, back] {
+        if (back()) return;
         m_recent.insert(qMin(qsizetype(i), m_recent.size()), r);
         while (m_recent.size() > kRecent) m_recent.removeLast();
         storeRecent();
         emit startChanged();
-    }, {}}});
+    }, [back] { return !back(); }}});
 }
 
 void Workspace::remember() {

@@ -224,6 +224,7 @@ public:
     std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
+    QSet<QString> m_unpacking;                 // эти архивы уже распаковываются
     void openArchive(const QString &zip);
     void lookForLost(bool opening, std::function<void()> after = {});            // нет всех на месте — окно со списком
     CollectWindow *collectWindow() const { return m_collect; }
@@ -322,6 +323,7 @@ public:
     SecondView *second() const { return m_second; }
     CardWindow *cardWindow() const { return m_cardWindow; }
     QList<MenuItem> secondMenu();
+    QWidget *dropFrom = nullptr;               // с какой оторванной панели пришло перетаскивание
     std::function<QList<QScreen *>()> screens;                 // автотест подставляет свои
     void openGuide(int chapter = -1);                          // −1 — где остановились
     void allowGuides();                                        // программа запущена: главы открываются сами при первом заходе
@@ -398,6 +400,7 @@ private:
     void showSubs();                          // список реплик слева
     CueList *m_cues = nullptr;
     core::Project m_cuesOf;                   // что в нём уже показано
+    bool m_cuesAgain = false;                  // сменились настройки списка
     core::Id m_cuesIn;
     QString subsFolder() const;
     QString firstVideo() const;
@@ -495,8 +498,11 @@ private:
     core::Id m_chatProject;
     void translateChat(bool gemini);
     void translateDeepl();
-    void translateHere();
-    std::shared_ptr<Translating> beginTranslate();
+    void translateHere(const std::set<core::Id> &only = {});          // only — пусто: все
+    std::shared_ptr<Translating> beginTranslate(const std::set<core::Id> &only = {});
+    void writeOpen();                          // то же, но поле остаётся открытым
+    void settleField(bool keep);               // набранное в поле с числом или текстом — в проект; keep — курсор остаётся в нём
+    void closeText();                          // записать открытую правку реплики, где бы она ни шла
     void runTranslate(const std::shared_ptr<Translating> &l, bool gpu, std::function<void(TaskControl &)> work);
     void translatedBy(const Translating &l, bool stopped);
     bool keepChat(std::function<void()> again);
@@ -628,6 +634,7 @@ private:
     void needFollow(std::shared_ptr<Follow> l, const QString &button);
     void runFollow(std::shared_ptr<Follow> l);
     bool followStale(const Follow &l, core::Project &now, bool &gone) const;
+    bool watchingMasks() const;
     void followEnded(const Follow &l, bool stopped);
     void formFound(const Follow &l);
     bool putFollowed(const Follow &l, const core::Id &mask, core::Project p, const QString &title);
@@ -732,6 +739,7 @@ private:
     void replaceClip(const core::Id &clip);
     // Составные клипы
     std::vector<core::Id> m_compTabs;         // открытые вкладки, по порядку
+    std::pair<core::Id, core::Id> m_viewed;    // какой проект и что в нём было открыто
     std::map<core::Id, std::pair<std::int64_t, core::TimeView>> m_compPlaces;      // где стоял курсор и какой был вид; пустой номер — весь ролик
     QPointer<NameDialog> m_nameDialog;
     void makeCompounds();
@@ -798,6 +806,7 @@ private:
     void sayOne(sound::EditMade::Result r, core::SoundEdit type);
     // Окна эффектов: по одному на эффект
     std::map<std::pair<core::Id, int>, QPointer<FxWindow>> m_fx;
+    bool fxShut(const core::Id &owner) const;
     void openFx(const core::Id &owner, int id);
     void showFx();                            // проект изменился: новые числа, пропавшие эффекты закрываются
     void learnNoise(const core::Id &owner, int id, bool on);
@@ -904,7 +913,7 @@ private:
     std::uint64_t m_shotsOf = 0;
     // Шрифт качается, а нажали «Применить»: ляжет на те же надписи или слова сам
     struct Later { core::FontLater what; core::Id at; QPointer<FontWindow> window; };
-    struct LaterWords { QString font; QPointer<CueField> field; QString text; int from = 0, to = 0; QPointer<FontWindow> window; };
+    struct LaterWords { core::Id cue; QString font; QPointer<CueField> field; QString text; int from = 0, to = 0; QPointer<FontWindow> window; };
     std::vector<Later> m_later;
     std::vector<LaterWords> m_laterWords;
     QTimer m_laterTimer;

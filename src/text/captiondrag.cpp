@@ -27,7 +27,7 @@ FrameBox captionBox(const Shown &s, int w, int h, Fonts &fonts, double pad) {
     return carried(Form(lay(s.text, s.style, w, h, fonts), s.style).box(d.flat() ? 0 : pad / d.size), d);
 }
 
-CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_) {
+CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y, double reach, double far_, const FrameBox *sides) {
     double tx, ty;
     turnGrip(b, w, h, far_, tx, ty);
     const auto close = [&](double px, double py) { return std::max(std::abs(x - px), std::abs(y - py)); };
@@ -39,9 +39,10 @@ CaptionHit captionHit(const FrameBox &b, double w, double h, double x, double y,
     least = reach * .6;
     bool in = true;
     for (int i = 0; i < 4; ++i) {
+        const FrameBox &s = sides ? *sides : b;
         const int k = (i + 1) % 4;
-        const double ex = b.x[k] - b.x[i], ey = b.y[k] - b.y[i], n = std::max(1e-6, std::hypot(ex, ey));
-        const double along = ((x - b.x[i]) * ex + (y - b.y[i]) * ey) / n, off = (ex * (y - b.y[i]) - ey * (x - b.x[i])) / n;
+        const double ex = s.x[k] - s.x[i], ey = s.y[k] - s.y[i], n = std::max(1e-6, std::hypot(ex, ey));
+        const double along = ((x - s.x[i]) * ex + (y - s.y[i]) * ey) / n, off = (ex * (y - s.y[i]) - ey * (x - s.x[i])) / n;
         in = in && off >= 0;
         if (along >= 0 && along <= n && std::abs(off) <= least) { least = std::abs(off); best = i; }
     }

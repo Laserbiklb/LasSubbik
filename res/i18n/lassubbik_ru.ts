@@ -858,6 +858,10 @@
 <message id="track.masks"><source></source><translation>Маски</translation></message>
 <message id="track.images"><source></source><translation>Картинки</translation></message>
 <message id="track.drawings"><source></source><translation>Рисунки</translation></message>
+<message id="range.inside"><source></source><translation>Отрезок задаётся у всего ролика — откройте вкладку «Весь ролик»</translation></message>
+<message id="measure.changed"><source></source><translation>Пока шёл замер, ролик изменился — измерьте ещё раз.</translation></message>
+<message id="track.show"><source></source><translation>Показать</translation></message>
+<message id="unpack.already"><source></source><translation>Этот архив уже распаковывается</translation></message>
 <message id="text.here"><source></source><translation>Добавить текст здесь</translation></message>
 <message id="marker.here"><source></source><translation>Поставить маркер здесь</translation></message>
 <message id="marker.drop"><source></source><translation>Удалить маркер</translation></message>
@@ -971,6 +975,9 @@
 <message id="subs.lost.title"><source></source><translation>Нет связи с %1 — похоже, интернета нет</translation></message>
 <message id="subs.lost.rest"><source></source><translation>Распознать остальное на этом компьютере?</translation></message>
 <message id="subs.lost.all"><source></source><translation>Распознать на этом компьютере?</translation></message>
+<message id="trans.lost.rest"><source></source><translation>Перевести остальное без интернета?</translation></message>
+<message id="trans.lost.all"><source></source><translation>Перевести без интернета?</translation></message>
+<message id="trans.lost.here"><source></source><translation>Перевести без интернета</translation></message>
 <message id="subs.lost.here"><source></source><translation>Распознать на компьютере</translation></message>
 <message id="subs.bad.key"><source></source><translation>%1 не принял ключ. Проверьте его в «Настройках», раздел «Перевод и автосубтитры».</translation></message>
 <message id="subs.bad.money"><source></source><translation>На счёте AssemblyAI закончились деньги. Пополните счёт на сайте или распознайте на компьютере или через Groq.</translation></message>

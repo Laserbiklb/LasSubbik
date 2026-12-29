@@ -1,6 +1,7 @@
 #include "timelinepanel.h"
 #include "cleantab.h"
 #include "compound.h"
+#include "dialog.h"
 #include "protab.h"
 #include "timecode.h"
 #include "onewindow.h"
@@ -9,6 +10,7 @@
 #include <QLocale>
 #include <QApplication>
 #include <QEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
 
 using namespace theme;
@@ -689,11 +691,18 @@ core::Picked TimelinePanel::unit(const core::Id &id) const {
     return s;
 }
 
-void TimelinePanel::setPicked(core::Picked s) {
+void TimelinePanel::setPicked(core::Picked s, const core::Id &main) {
     s = core::prune(m_project, s);
     if (!s.empty()) m_marker = {};
+    if (main && s.contains(main) && s == m_picked && !(m_taken == main)) { m_taken = main; push(); if (onPicked) onPicked(); return; }
     if (s == m_picked) return;
+    // Набранное в поле без Enter — тому, кого выделяли, пока печатали
+    if (auto *f = qobject_cast<QLineEdit *>(QApplication::focusWidget()); f && !dynamic_cast<Dialog *>(f->window())) { f->clearFocus(); s = core::prune(m_project, s); }
+    // Ключ и переход, выбранные раньше, к новому выделению не относятся: «Удалить» — про него
+    if (m_key.clip && !s.contains(m_key.clip)) m_key = {};
+    if (m_join && !s.empty()) { m_join = {}; tellJoint(); }
     m_picked = std::move(s);
+    if (main && m_picked.contains(main)) m_taken = main;
     push();
     if (onPicked) onPicked();
 }
@@ -827,6 +836,7 @@ void TimelinePanel::press(QMouseEvent *e) {
         m_grab = Grab::Lanes;
         return;
     }
+    if (m_marker) { m_marker = {}; push(); }           // щёлкнули не по нему — уже не выбран
     if (p.y() < kRuler) {
         if (const core::Id m = markerAt(p.x())) {      // щелчок по маркеру: выбран, и курсор на нём
             setPicked({});
@@ -842,6 +852,7 @@ void TimelinePanel::press(QMouseEvent *e) {
                 if (refuse && refuse()) return;
                 m_grab = std::abs(p.x() - a - 2) < std::abs(p.x() - b + 2) ? Grab::RangeIn : Grab::RangeOut;
                 m_magnet = core::Magnet(m_project, {}, m_cursor);
+                m_rangePulled = false;
                 return;
             }
         }
@@ -857,6 +868,10 @@ void TimelinePanel::press(QMouseEvent *e) {
     if (e->type() == QEvent::MouseButtonDblClick && h.bar && h.bar->look == core::Look::Compound && !h.level.what && onCompound) {
         m_grab = Grab::None;
         return onCompound(Comp::Open, h.bar->id);
+    }
+    if (e->type() == QEvent::MouseButtonDblClick && h.bar && h.bar->look == core::Look::Subs && !m_rows->rows[std::size_t(h.row)]->track->locked && onCueText) {
+        m_grab = Grab::None;
+        return onCueText(h.bar->id);
     }
     const bool free = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
     m_taken = free ? h.bar->id : core::Id{};
@@ -1206,7 +1221,8 @@ void TimelinePanel::copyMarked() {
     m_clipboard = core::copyOut(m_project, m_picked);
     if (onCopy) onCopy();
 }
-void TimelinePanel::cutMarked() { if (m_picked.empty() || (refuse && refuse())) return; copyMarked(); eraseMarked(); }
+void TimelinePanel::cutMarked() { if (m_picked.empty() || (refuse && refuse())) return; copyMarked(); erasePicked(); }
+void TimelinePanel::erasePicked() { m_marker = {}; m_key = {}; m_join = {}; tellJoint(); eraseMarked(); }
 
 void TimelinePanel::paste(std::int64_t at) {
     if (m_clipboard.empty() || (refuse && refuse())) return;
@@ -1266,8 +1282,11 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         }
         item("marker.here", [this, at] { markAt(at); }, "marker");
         l << MenuItem::separator();
-        item("range.start.here", [this, at] { rangeAt(true, at); });
-        item("range.end.here", [this, at] { rangeAt(false, at); });
+        const bool inside = bool(m_project.at);            // отрезок — у всего ролика, не у составного клипа
+        item("range.start.here", inside ? std::function<void()>() : [this, at] { rangeAt(true, at); });
+        if (inside) l.last().hint = tx("range.inside");
+        item("range.end.here", inside ? std::function<void()>() : [this, at] { rangeAt(false, at); });
+        if (inside) l.last().hint = tx("range.inside");
         if (core::hasRange(m_project)) item("range.clear", [this] { clearRange(); }, "range.clear");
         return l;
     }
@@ -1352,7 +1371,7 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
         if (stick && (look == core::Look::Subs || look == core::Look::Image || look == core::Look::Mask || look == core::Look::Drawing)) l << stick();
     }
     l << MenuItem::separator();
-    item("menu.delete", [this] { m_marker = {}; eraseMarked(); }, "delete");
+    item("menu.delete", [this] { erasePicked(); }, "delete");
     ranged();
     return l;
 }
@@ -1520,6 +1539,7 @@ void TimelinePanel::release(QMouseEvent *e) {
         m_player->showLive(m_project, m_player->cursor());
     } else if (was == Grab::RangeIn || was == Grab::RangeOut) {
         m_caught = -1;
+        if (!m_rangePulled) return m_player->go(qMax<std::int64_t>(0, flicks(m_pressed.x())), true);        // просто щёлкнули по линейке
         core::Project p = m_project;
         const auto t = [](double s) { return std::int64_t(std::llround(s * double(core::kFlicks))); };
         if (was == Grab::RangeIn) core::setRangeStart(p, t(m_rangeFrom)); else core::setRangeEnd(p, t(m_rangeTo));
@@ -1540,6 +1560,8 @@ bool TimelinePanel::eventFilter(QObject *, QEvent *e) {
         auto *m = static_cast<QMouseEvent *>(e);
         const QPointF p = m->position();
         const bool pulled = (p - m_pressed).manhattanLength() >= 4;
+        if (pulled) m_rangePulled = true;
+        else if (!m_rangePulled && (m_grab == Grab::RangeIn || m_grab == Grab::RangeOut)) return true;      // ещё щелчок, а не тяга
         if (m_grab == Grab::Near && std::abs(p.x() - m_pressed.x()) >= 3) {
             // Тянут линию: расстояние до неё сохраняется, она не прыгает
             const auto s = scene();

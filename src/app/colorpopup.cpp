@@ -174,12 +174,18 @@ void ColorPopup::openAt(QWidget *b, const QRect &part) {
 void ColorPopup::pipette() {
     m_picking = true;
     if (onHint) onHint(tx("color.pipette.hint"));
+    // Окна, из которых открыли цвет, тоже уходят: иначе щелчок по экрану достался бы им и закрыл их вместе с этим
+    QList<QPointer<Popup>> over;
+    for (QWidget *w = parentWidget(); w; w = w->parentWidget()) if (auto *p = dynamic_cast<Popup *>(w); p && p->isVisible()) over.prepend(p);
     hide();
+    for (qsizetype i = over.size(); i-- > 0;) over[i]->setAside(true);
     // Окно успевает исчезнуть с экрана, и только потом — снимок
-    QTimer::singleShot(150, this, [this] {
+    QTimer::singleShot(150, this, [this, over] {
         auto all = std::make_shared<QList<QPointer<QWidget>>>();
-        const auto done = [this, all](const QColor &c) {
+        const auto done = [this, all, over, me = QPointer<ColorPopup>(this)](const QColor &c) {
             for (const auto &w : *all) if (w) w->close();
+            if (!me) return;
+            for (const auto &w : over) if (w) w->setAside(false);
             m_picking = false;
             if (onHint) onHint({});
             show();

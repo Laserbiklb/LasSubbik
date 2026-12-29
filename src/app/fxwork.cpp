@@ -4,7 +4,16 @@
 #include <QFileInfo>
 #include <QJsonArray>
 
+// Замок дорожки закрывает и эффекты её клипов; свои эффекты у дорожки остаются
+bool MainWindow::fxShut(const core::Id &owner) const {
+    const core::Project &p = m_workspace->project();
+    const auto c = p.get<core::Clip>(owner);
+    const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+    return t && t->locked;
+}
+
 void MainWindow::openFx(const core::Id &owner, int id) {
+    if (fxShut(owner)) return void(m_messages->show(core::MessageKind::Info, tx("sound.locked.title"), tx("sound.locked")));
     if (FxWindow *w = fxWindow(owner, id)) { w->raise(); w->activateWindow(); return; }
     const core::Project &p = m_workspace->project();
     core::SoundChain chain = core::chainOf(p, owner);
@@ -33,6 +42,7 @@ void MainWindow::openFx(const core::Id &owner, int id) {
         [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); }};
     auto *w = new FxWindow(this, *e, place, std::move(l));
     m_fx[{owner, id}] = w;
+    connect(w, &Dialog::closed, this, [this] { m_player->showLive(m_workspace->project()); });       // закрыли, не отпустив ползунок
     w->open();
     if (e->type != core::SoundFx::Plugin) return;
     w->onMoved = [this, owner, id] { placePlug(owner, id, true); };
@@ -144,8 +154,9 @@ void MainWindow::showFx() {
         if (!w) { i = m_fx.erase(i); continue; }
         core::SoundChain chain = core::chainOf(p, i->first.first);
         const core::SoundEffect *e = core::soundOf(chain, i->first.second);
+        const core::Id owner = i->first.first;
         ++i;
-        if (e && e->type == w->effect().type) w->update(*e); else w->close();      // эффект удалили или открыли другой проект
+        if (e && e->type == w->effect().type && !fxShut(owner)) w->update(*e); else w->close();      // эффект удалили или открыли другой проект
     }
 }
 

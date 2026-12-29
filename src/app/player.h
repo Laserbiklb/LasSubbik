@@ -145,6 +145,7 @@ private:
     std::atomic<int> m_opened{0};                      // который проект по счёту
     core::Grid m_grid{30, 1};
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
+    bool m_showing = false;                        // идёт показ того, что ещё не правка
     bool m_playing = false, m_return = true, m_recording = false;
     const std::shared_ptr<std::atomic<bool>> m_busy = std::make_shared<std::atomic<bool>>(false);    // играет: тяжёлое в стороне ждёт
     bool m_grab = false, m_resume = false;             // курсор держат мышью; до этого играло

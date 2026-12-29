@@ -34,6 +34,8 @@ void MainWindow::makeClean() {
         if (more && s.contains(id)) for (const core::Id &x : unit) s.erase(x); else s.insert(unit.begin(), unit.end());
         m_maskMain = id;
         m_timeline->setPicked(s);
+        // Маска в другом месте ролика: курсор — к её началу, иначе на видео её нет
+        if (const auto m = m_workspace->project().get<core::Mask>(id); m && s.contains(id) && !m_player->playing() && (m_player->cursor() < m->start || m_player->cursor() >= m->end)) m_player->go(m->start, false);
         showClean();                                           // выбор мог и не поменяться, а текущая — другая
     };
     m_clean->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
@@ -210,6 +212,8 @@ void MainWindow::setMaskPull(CleanTab::Pull pull) {
         const auto m = m_workspace->project().get<core::Mask>(m_clean->main());
         if (!m || m_voice->refuse()) return;
         if (followed(m->id)) return void(m_messages->show(core::MessageKind::Info, tx("track.busy")));
+        if (!core::lookOf(*m).on) return void(m_messages->show(core::MessageKind::Info, tx("mask.pen.off")));
+        if (m_player->place() < m->start || m_player->place() >= m->end) return void(m_messages->show(core::MessageKind::Info, tx("mask.pen.away")));
         if (m_player->playing()) m_player->pause();
         setPencil(false);
         setMaskDraw({});
@@ -530,7 +534,7 @@ std::optional<QCursor> MainWindow::overClean(const QPointF &px, Qt::KeyboardModi
     const auto m = p.get<core::Mask>(id);
     const core::MaskBox b = seen(p, *m, core::lookOf(*m), m_player->place());
     const std::size_t i = std::size_t(hit.corner), n = (i + 1) % 4;
-    if (hit.what == H::Corner) return sized(b.at[i].x - b.cx, b.at[i].y - b.cy);
+    if (hit.what == H::Corner) { const core::Way w = core::cornerWay({b.at[0].x, b.at[1].x, b.at[2].x, b.at[3].x}, {b.at[0].y, b.at[1].y, b.at[2].y, b.at[3].y}, hit.corner); return sized(w.x, w.y); }
     return sized(b.at[n].y - b.at[i].y, b.at[i].x - b.at[n].x);
 }
 
@@ -630,6 +634,9 @@ bool MainWindow::nudgeMask(int dx, int dy, bool repeat) {
 bool MainWindow::cleanKey(const core::Key &k) {
     const bool bare = !k.alt && !k.ctrl && !k.shift;
     if ((m_stroke || (m_mask && m_mask->on) || (m_drawn && m_drawn->from)) && (k.vk == VK_SPACE || k.vk == VK_DELETE || k.vk == VK_BACK || (k.ctrl && (k.vk == 'Z' || k.vk == 'Y')))) return true;
+    const bool line = m_drawn && m_drawn->form == core::MaskForm::Poly && !m_drawn->dots.empty();
+    if (line && k.vk == VK_SPACE) return true;                 // начатый контур просмотр бы сбросил
+    if (line && k.ctrl && !k.alt && !k.shift && k.vk == 'Z') { m_drawn->dots.pop_back(); showGrips(m_workspace->project()); return true; }
     if (m_drawn && bare && k.vk == VK_RETURN) { if (m_drawn->form == core::MaskForm::Poly) finishDraw(); return true; }
     if (m_drawn && bare && (k.vk == VK_BACK || k.vk == VK_DELETE)) {       // последняя точка контура
         if (!m_drawn->dots.empty()) { m_drawn->dots.pop_back(); showGrips(m_workspace->project()); }

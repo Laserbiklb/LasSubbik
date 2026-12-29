@@ -6,6 +6,8 @@
 #include "translatewindow.h"
 #include "voiceover.h"
 #include "tongue.h"
+#include <QApplication>
+#include <QLineEdit>
 
 namespace {
 QString ending(int n, const char *one, const char *few, const char *many) { const int a = n % 10, b = n % 100; return tx(a == 1 && b != 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many).arg(n); }
@@ -36,7 +38,7 @@ void MainWindow::translate() {
     if (!m_editing || m_voice->refuse()) return;
     if (m_translateChat) { m_translateChat->raise(); m_translateChat->activateWindow(); return; }
     if (m_translating.lock()) return void(m_messages->show(core::MessageKind::Info, tx("trans.busy")));
-    if (m_cues) { m_cues->finish(true); finishText(true); }
+    closeText();
     const int n = int(core::toTranslate(m_workspace->project()).cues.size());
     if (!n) return void(m_messages->show(core::MessageKind::Info, tx("trans.nothing")));
     int now = 0;
@@ -72,7 +74,7 @@ void MainWindow::translateChat(bool gemini) {
     w->onSite = [this, gemini] { if (openUrl) openUrl(gemini ? QStringLiteral("https://gemini.google.com/app") : QStringLiteral("https://chatgpt.com/")); };
     w->onApply = [this, at](const std::vector<core::Translated> &all) {
         if (m_voice->refuse()) return -1;
-        if (m_cues) { m_cues->finish(true); finishText(true); }
+        closeText();
         core::PlacedTranslation r = core::placeTranslated(viewAt(at), all);
         if (r.done && !editAt(at, std::move(r.project), tx("step.translate").arg(ending(r.done, "trans.of.one", "trans.of.many", "trans.of.many")))) return -1;
         m_hint->flash(tx("trans.done").arg(r.done) + skipped(r.skipped) + (r.done ? QStringLiteral(". ") + tx("trans.done.text") : QString()), 6000);
@@ -82,12 +84,14 @@ void MainWindow::translateChat(bool gemini) {
     w->ask();
 }
 
-std::shared_ptr<MainWindow::Translating> MainWindow::beginTranslate() {
+std::shared_ptr<MainWindow::Translating> MainWindow::beginTranslate(const std::set<core::Id> &only) {
     if (!m_editing || m_translating.lock()) return nullptr;
+    closeText();
     auto l = std::make_shared<Translating>();
     l->project = m_workspace->session().id();
     l->at = m_workspace->at();
     l->what = core::toTranslate(m_workspace->project());
+    if (!only.empty()) std::erase_if(l->what.cues, [&](const core::CueToTranslate &c) { return !only.contains(c.id); });
     if (l->what.cues.empty()) return nullptr;
     m_translating = l;
     return l;
@@ -107,13 +111,13 @@ void MainWindow::runTranslate(const std::shared_ptr<Translating> &l, bool gpu, s
     m_tasks->start(std::move(t));
 }
 
-void MainWindow::translateHere() {
+void MainWindow::translateHere(const std::set<core::Id> &only) {
     const int size = offlineModel(m_settings), model = m_library->find(kOffline[size]);
     if (model < 0) return;
     // Пока модель скачивалась, проект мог измениться: что переводить, смотрится заново
-    m_library->need(tx("trans.need"), tx("trans.need.note"), {model}, {tx("subs.translate"), [this, size, model] {
+    m_library->need(tx("trans.need"), tx("trans.need.note"), {model}, {tx("subs.translate"), [this, size, model, only] {
         if (m_voice->refuse()) return;
-        const auto l = beginTranslate();
+        const auto l = beginTranslate(only);
         if (!l) return;
         const neuro::Tongue say = tongue ? tongue() : neuro::realTongue(m_library->file(model, m_library->models()[std::size_t(model)].files[0].name.c_str()), neuro::Hunyuan(size));
         runTranslate(l, true, [l, say, bench = m_bench](TaskControl &c) {
@@ -165,6 +169,7 @@ void MainWindow::translateDeepl() {
 void MainWindow::translatedBy(const Translating &l, bool stopped) {
     using K = core::MessageKind;
     using T = hear::ServiceTrouble;
+    closeText();                                   // открытое поле помнит прежний текст и записало бы его поверх перевода
     core::PlacedTranslation r = core::placeTranslated(viewAt(l.at), l.got);
     if (r.done && !editAt(l.at, std::move(r.project), tx("step.translate").arg(ending(r.done, "trans.of.one", "trans.of.many", "trans.of.many")))) return;
     const QString part = (r.done ? tx("trans.part.ready").arg(r.done).arg(l.what.cues.size()) : QString()) + (r.done ? skipped(r.skipped) : QString());
@@ -181,6 +186,17 @@ void MainWindow::translatedBy(const Translating &l, bool stopped) {
     core::warn("translate.online");
     const T &t = *l.trouble;
     const QString name = tx("trans.deepl"), why = QString::fromUtf8(t.what()).simplified();
+    if (t.kind == T::NoLink && !QApplication::activeModalWidget()) {
+        if (!part.isEmpty()) m_messages->show(K::Info, part);
+        std::set<core::Id> left;
+        for (const auto &c : l.what.cues) left.insert(c.id);
+        for (const auto &c : l.got) left.erase(c.id);
+        auto go = [this, left, id = l.project, at = l.at](bool) { if (m_workspace->session().id() == id && m_workspace->at() == at) translateHere(left); };
+        m_subsQuestion = new Question(this, tx("subs.lost.title").arg(name), tx(l.got.empty() ? "trans.lost.all" : "trans.lost.rest"), {{tx("cancel"), {}}, {tx("trans.lost.here"), std::move(go)}});
+        m_subsQuestion->setAttribute(Qt::WA_DeleteOnClose);
+        m_subsQuestion->ask();
+        return;
+    }
     QString title;
     QList<MessageAction> actions;
     switch (t.kind) {

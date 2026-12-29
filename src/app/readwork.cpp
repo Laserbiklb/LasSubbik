@@ -30,13 +30,13 @@ std::int64_t MainWindow::frameSeen() const {
 
 void MainWindow::readFrame() {
     if (!m_editing || m_voice->refuse()) return;
-    if (m_burn) m_burn->close();
     if (m_readingFrame.lock()) return void(m_messages->show(core::MessageKind::Info, tx("read.busy")));
     if (m_player->empty() || !core::clipOnTop(m_workspace->project(), frameSeen())) return void(m_messages->show(core::MessageKind::Info, tx("read.no.video"), tx("read.no.video.text")));
     aimBox({});
 }
 
 void MainWindow::aimBox(const core::Id &cut) {
+    if (m_burn) m_burn->close();
     if (m_player->playing()) m_player->pause();
     setPencil(false);
     finishText(true);
@@ -180,7 +180,7 @@ void MainWindow::frameRead(ReadingFrame &l) {
     if (l.why == R::NoVideo) return void(m_messages->show(core::MessageKind::Info, tx("read.nothing.under")));
     if (l.why != R::Fine) return void(m_messages->show(core::MessageKind::Error, tx(l.why == R::NoShot ? "read.no.shot" : "read.no.net"), l.why == R::NoNet ? tx("read.no.net.text") : QString()));
     if (l.text.empty()) return void(m_messages->show(core::MessageKind::Info, tx("read.empty"), tx("read.empty.text")));
-    if (m_cues) { m_cues->finish(true); finishText(true); }
+    closeText();
     core::Project p = viewAt(l.at);
     if (!p.settings()) return;                     // составной клип удалили
     const core::Id id = core::addRead(p, l.time, l.text, l.box);

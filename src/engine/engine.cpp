@@ -318,6 +318,9 @@ void Engine::draw(View &v, const PreviewScene &s) {
         const float k = float(s.scale);
         const core::FrameBox b = core::boxInView(g.box, g.frame, f, int(v.w), int(v.h), PreviewScene::kGripInset * s.scale);
         const auto at = [&](int i) { return D2D1::Point2F(float(b.x[i]), float(b.y[i])); };
+        const double sides = g.free ? core::kFree : PreviewScene::kGripInset * s.scale;
+        const core::FrameBox whole = core::boxInView(g.box, g.frame, f, int(v.w), int(v.h), sides);
+        const auto side = [&](int i) { return D2D1::Point2F(float(whole.x[i]), float(whole.y[i])); };
         double tx, ty;
         core::turnGrip(b, v.w, v.h, PreviewScene::kTurnFar * s.scale, tx, ty);
         m_d2d->SetTarget(v.bitmap.Get());
@@ -327,7 +330,7 @@ void Engine::draw(View &v, const PreviewScene &s) {
         if (g.lineY) { const float y = float(f.y + *g.lineY * f.h / g.frame.height); m_d2d->DrawLine(D2D1::Point2F(float(f.x), y), D2D1::Point2F(float(f.x + f.w), y), m_brush.Get(), 1.5f * k); }
         m_brush->SetColor(color(0x4d94ff));
         for (const core::FrameBox &z : g.more) {
-            const core::FrameBox q = core::boxInView(z, g.frame, f, int(v.w), int(v.h), PreviewScene::kGripInset * s.scale);
+            const core::FrameBox q = core::boxInView(z, g.frame, f, int(v.w), int(v.h), sides);
             for (int i = 0; i < 4; ++i) m_d2d->DrawLine(D2D1::Point2F(float(q.x[i]), float(q.y[i])), D2D1::Point2F(float(q.x[(i + 1) % 4]), float(q.y[(i + 1) % 4])), m_brush.Get(), 1.5f * k);
         }
         const auto there = [&](const core::Spot &q) { return D2D1::Point2F(float(f.x + std::clamp(q.x, -1e5, 1e5) * f.w / g.frame.width), float(f.y + std::clamp(q.y, -1e5, 1e5) * f.h / g.frame.height)); };
@@ -378,7 +381,7 @@ void Engine::draw(View &v, const PreviewScene &s) {
         if (!g.draft.line.empty()) draft(g, there, k);
         if (g.brush) brush(g, there, float(f.w) / float(g.frame.width), k);
         m_brush->SetColor(color(0x4d94ff));
-        if (g.handles) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(at(i), at((i + 1) % 4), m_brush.Get(), 1.5f * k);
+        if (g.handles) for (int i = 0; i < 4; ++i) m_d2d->DrawLine(side(i), side((i + 1) % 4), m_brush.Get(), 1.5f * k);
         if (g.handles && g.corners) for (int i = 0; i < 4; ++i) {
             const D2D1_RECT_F spot = D2D1::RectF(at(i).x - 5 * k, at(i).y - 5 * k, at(i).x + 5 * k, at(i).y + 5 * k);
             m_brush->SetColor(D2D1::ColorF(1, 1, 1));

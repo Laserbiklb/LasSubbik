@@ -17,6 +17,7 @@ public:
     Button *fullButton() const { return m_full; }
     void setPlayer(Player &p, Settings &s);
     void setTool(int i);                      // 0 — «Курсор», 1 — «Обрезка»
+    void setVolume(int percent);
     void setMagnet(bool on);                  // магнит включён — синий
     void setMaskKeys(bool on) { if (on != m_maskKeys) { m_maskKeys = on; setTab(m_tab); } }      // у выбранной маски есть ключи: кнопка видна и без «Профи»
     void setKeys(bool on);     // «Запись ключей»: включена — кнопка красная и видна на всех вкладках

@@ -9,7 +9,7 @@ core::FrameBox captionBox(const Shown &s, int width, int height, Fonts &fonts, d
 // Side: corner — сторона: 0 верх, 1 право, 2 низ, 3 лево
 // Lean — угол перспективы (corner), Pin — точка сетки (corner — её номер), Leaf — сам лист за место (u, v)
 struct CaptionHit { enum What { None, Turn, Corner, Side, Body, Lean, Pin, Leaf } what = None; int corner = -1; double u = 0, v = 0; bool shape() const { return what >= Lean; } };
-CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, double y, double reach, double far_);
+CaptionHit captionHit(const core::FrameBox &b, double w, double h, double x, double y, double reach, double far_, const core::FrameBox *sides = nullptr);      // sides — сама рамка, если ручки сдвинуты от края окна внутрь
 
 // Лист потянули из одного места в другое: новые углы или сетка. unit — точек кадра в единице углов
 struct FormPull { core::Spot from, to; bool even = false; };

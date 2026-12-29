@@ -69,6 +69,7 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
     void resizeEvent(QResizeEvent *) override { arrange(); }
     void moveEvent(QMoveEvent *) override { if (onMoved) onMoved(); }

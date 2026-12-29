@@ -49,6 +49,7 @@ private:
     void addLine(const char *name, int setting, const char *unit, double step, int decimals);
     void changed();
     void arrange();
+    bool m_touched = false;                    // число уже меняли рукой
     core::EditStep m_step;
     const bool m_part;
     std::optional<core::EditLevels> m_levels;

@@ -2,6 +2,8 @@
 #include "files.h"
 #include "options.h"
 #include "timecode.h"
+#include <QApplication>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <cmath>
@@ -98,7 +100,7 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     m_edits->want(p);
     m_speech->want(p);
     if (m_playing && empty() && !m_recording) stop();
-    if (!m_playing) place(m_cursor, false, true);
+    if (!m_playing) { if (m_showing) { m_stage->show(std::clamp<std::int64_t>(m_cursor, 0, m_end), false); m_view->refresh(); } else place(m_cursor, false, true); }
     if (other || resized) { updateScene(); emit zoomChanged(); }
     m_view->refresh();
     emit moved();
@@ -134,7 +136,9 @@ bool Player::grabCursor() {
 }
 
 void Player::showLive(const core::Project &p, std::optional<std::int64_t> at) {
+    m_showing = true;                              // это ещё не правка: стал короче — курсор ждёт на своём месте
     setProject(p, m_id);
+    m_showing = false;
     if (m_playing || !at) return;
     m_stage->show(std::clamp<std::int64_t>(*at, 0, std::max<std::int64_t>(0, m_end)), true);
     m_view->refresh();
@@ -416,6 +420,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         e->ignore();
         return false;
     case QEvent::MouseButtonPress: case QEvent::MouseButtonDblClick: {
+        if (auto *f = qobject_cast<QLineEdit *>(QApplication::focusWidget())) f->clearFocus();        // число — тому, что выделено сейчас
         auto *m = static_cast<QMouseEvent *>(e);
         const QPointF px = m->position() * ratio;
         if (m->button() == Qt::LeftButton && onMap(px)) { m_mapDrag = true; mapTo(px); return true; }

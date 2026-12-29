@@ -32,6 +32,7 @@ public:
     std::function<void(const core::Id &, int)> onColor;
     std::function<void(QWidget *at, const QRect &where, int now, std::function<void(int)> set)> pickColor;
     std::function<void(const core::Id &from, const core::Id &into)> onMerge;
+    void dropNow();                            // удалить выбранного; его реплики остаются
     std::function<void(const core::Id &)> onDrop;
 
 protected:

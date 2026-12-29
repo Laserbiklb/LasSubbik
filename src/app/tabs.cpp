@@ -161,13 +161,8 @@ QWidget *leftPage(Tab t) {
         auto *own = new Button(Button::Normal, tx("subs.own"));     // первую реплику пишут сами: «+ Реплика» ещё не видна
         own->setObjectName(QStringLiteral("own"));
         own->setToolTip(tx("cue.add.tip"));
-        auto *two = new QHBoxLayout;
-        two->setSpacing(6);
-        two->addStretch();
-        two->addWidget(load);
-        two->addWidget(own);
-        two->addStretch();
-        m->addLayout(two);
+        m->addWidget(load, 0, Qt::AlignHCenter);   // друг под другом: рядом в узкой панели не помещаются
+        m->addWidget(own, 0, Qt::AlignHCenter);
         m->addStretch();
         break;
     }

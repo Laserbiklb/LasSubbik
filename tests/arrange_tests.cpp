@@ -93,6 +93,15 @@ static void lanes_() {
     Move::Where w = where(0, 0);
     w.lower = true;
     CHECK(m.to(w).line == 1);
+    {   // Ctrl отпустили там, где клип не встаёт: копии нет, всё как до тяги
+        Project z = p;
+        clip(z, 9, 3, kFilm, 10, 60);
+        Move k(z, rowsOf(z), {}, C(1), 0);
+        const std::size_t n = z.table(Kind::Clip).size();
+        CHECK(k.to(where(-1000, 3, true)).project.table(Kind::Clip).size() >= n);
+        const Arranged back = k.to(where(30, 3));
+        CHECK(back.project.table(Kind::Clip).size() == n);
+    }
     // Звук нельзя поднять к видео, а картинку опустить к звуку: встают на границе
     Move s(p, rows, {}, C(5), 0);
     CHECK(s.to(where(0, 2)).line == 4 && rowsOf(s.drop()).rows[4]->bars.size() == 1);

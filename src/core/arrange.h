@@ -68,6 +68,7 @@ private:
     const Names m_names;
     Picked m_all;                                  // двигаются
     std::vector<Piece> m_pieces;                   // они же, взятый — первый
+    bool m_copied = false;                         // прошлый раз держали Ctrl
     bool m_single = false, m_exact = false;        // тянут один клип; одиночный звук
     std::int64_t m_first = 0;                      // самое раннее начало
     std::map<Id, Id> m_copies, m_links, m_groups;            // копии получают номера один раз

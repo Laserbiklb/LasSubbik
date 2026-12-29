@@ -342,6 +342,7 @@ void CueList::placeEditor() {
 }
 
 void CueList::edit(const core::Id &id, bool time) {
+    if (onBegin) onBegin();
     if (m_editor && m_editor->id() == id) return time ? m_editor->beginTime() : m_editor->begin();
     finish(true);
     const int row = rowOf(id);
@@ -439,15 +440,18 @@ bool CueList::viewportEvent(QEvent *e) {
 }
 
 void CueList::contextMenuEvent(QContextMenuEvent *e) {
-    const int row = rowAt(viewport()->mapFromGlobal(e->globalPos()).y() + verticalScrollBar()->value());
+    const bool key = e->reason() == QContextMenuEvent::Keyboard;       // меню — у выбранной строки
+    const int row = key ? rowOf(m_current) : rowAt(viewport()->mapFromGlobal(e->globalPos()).y() + verticalScrollBar()->value());
     if (row < 0 || !menu) return finish(true);
     const core::Id id = idAt(row);
     pick(row, {}, true);                           // внутри выделения оно остаётся
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
     m->set(menu(id));
-    m->popupAt(e->globalPos());
+    m->popupAt(key ? viewport()->mapToGlobal(rectAt(row).bottomLeft() + QPoint(8, 2)) : e->globalPos());
 }
+
+void CueList::toEdge(bool last, bool shift) { if (count()) pick(last ? count() - 1 : 0, shift ? Qt::ShiftModifier : Qt::NoModifier); }
 
 void CueList::keyPressEvent(QKeyEvent *e) {
     int now = -1;

@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QLineEdit>
 
 void MainWindow::makeFonts() {
     m_fonts = new FontShop(m_settings, this);
@@ -62,9 +63,11 @@ void MainWindow::makeFonts() {
         }
         return l;
     };
-    for (LookTab *t : {m_look, static_cast<LookTab *>(m_pro->cues)}) {
+    // Знак тоже здесь: вкладка «Оформление» делается раньше шрифтов
+    for (LookTab *t : {m_look, static_cast<LookTab *>(m_pro->cues), static_cast<LookTab *>(m_decor->mark())}) {
         if (!t) continue;
         t->fonts = m_fonts;
+        t->before = [this] { writeOpen(); };
         t->onFontMenu = [this] { m_player->pause(); };
         t->onFonts = [this, t] { openFonts(t); };
     }
@@ -91,6 +94,27 @@ void MainWindow::giveFonts() {
     };
     for (std::size_t i = 0; i < m_laterWords.size();) {
         const LaterWords l = m_laterWords[i];
+        if (!l.field && here(l.font)) {                        // правку закрыли раньше: слова — в самой реплике
+            if (!free(l.window)) { ++i; wait = true; continue; }
+            m_laterWords.erase(m_laterWords.begin() + std::ptrdiff_t(i));
+            closeText();
+            const core::Project &p = m_workspace->project();
+            const auto c = p.get<core::Cue>(l.cue);
+            const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+            CueEditor e(c ? *c : core::Cue(), core::Grid(p), false, false, nullptr, true);
+            if (!t || t->locked || e.field()->toPlainText() != l.text) continue;       // реплику изменили или удалили
+            QTextCursor q = e.field()->textCursor();
+            q.setPosition(l.from);
+            q.setPosition(l.to, QTextCursor::KeepAnchor);
+            e.field()->setTextCursor(q);
+            e.field()->setFace(l.font);
+            if (l.window) l.window->close();
+            m_cues->onText(l.cue, e.text());
+            m_fonts->used(l.font);
+            m_hint->flash(tx("font.applied").arg(l.font));
+            continue;
+        }
+        if (!l.field) { ++i; continue; }                       // ещё качается
         const auto same = [&] { const QTextCursor c = l.field ? l.field->textCursor() : QTextCursor(); return l.field && l.field->toPlainText() == l.text && c.selectionStart() == l.from && c.selectionEnd() == l.to; };
         if (same() && !here(l.font)) { ++i; continue; }
         if (same() && !free(l.window)) { ++i; wait = true; continue; }
@@ -132,6 +156,7 @@ void MainWindow::openWordFonts(CueField *field) {
     const QTextCursor c = field->textCursor();
     const int from = c.selectionStart(), to = c.selectionEnd();
     const QString text = field->toPlainText();
+    const core::Id cue = videoText() && videoText()->field() == field ? videoText()->id() : m_cues->editor() ? m_cues->editor()->id() : core::Id();
     const auto same = [f, from, to, text] { return f && f->toPlainText() == text && f->textCursor().selectionStart() == from && f->textCursor().selectionEnd() == to; };
     FontWindow::Links l;
     const std::string own = field->look().face;
@@ -148,9 +173,9 @@ void MainWindow::openWordFonts(CueField *field) {
         m_fonts->used(font);
         m_hint->flash(tx("font.applied").arg(font));
     };
-    l.later = [this, f, text, from, to, w](const QString &font) {
+    l.later = [this, f, text, from, to, w, cue](const QString &font) {
         std::erase_if(m_laterWords, [&](const LaterWords &x) { return x.field == f; });
-        m_laterWords.push_back({font, f, text, from, to, *w});
+        m_laterWords.push_back({cue, font, f, text, from, to, *w});
     };
     l.waits = [this, f, from, to](const QString &font) { return std::any_of(m_laterWords.begin(), m_laterWords.end(), [&](const LaterWords &x) { return x.field == f && x.from == from && x.to == to && x.font == font; }); };
     *w = new FontWindow(this, *m_fonts, std::move(l));

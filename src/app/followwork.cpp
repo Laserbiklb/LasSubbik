@@ -10,6 +10,8 @@
 #include "timecode.h"
 #include "voiceover.h"
 #include <cmath>
+#include <QApplication>
+#include <QLineEdit>
 
 namespace {
 constexpr int kTrace = 300;                                    // контур «прорисовывается», мс
@@ -305,6 +307,9 @@ bool MainWindow::putFollowed(const Follow &l, const core::Id &mask, core::Projec
     return m_workspace->at() == l.at;
 }
 
+// Открыта «Чистка кадра», и ничего не печатают: можно выделять маску и двигать курсор
+bool MainWindow::watchingMasks() const { return m_tab == Tab::Clean && !m_videoText && !(m_cues && m_cues->editor()) && !qobject_cast<QLineEdit *>(QApplication::focusWidget()); }
+
 void MainWindow::followEnded(const Follow &l, bool stopped) {
     using K = core::MessageKind;
     const bool form = l.how == CleanTab::Track::Form;
@@ -325,7 +330,8 @@ void MainWindow::followEnded(const Follow &l, bool stopped) {
     const int n = form ? core::putForms(p, mask, l.forms, l.way.from) : core::putPath(p, mask, l.path, l.way.from, l.how == CleanTab::Track::Plane);
     if (n < 1 || !putFollowed(l, mask, std::move(p), tx("step.track"))) return;
     m_maskMain = mask;
-    m_timeline->setPicked(m_timeline->unit(mask));
+    const bool here = watchingMasks();
+    if (here) m_timeline->setPicked(m_timeline->unit(mask));
     if (stopped || l.halted) return m_hint->flash(tx("track.stopped").arg(n), 6000);
     QString said = tx("track.done").arg(n);
     if (l.missed > 0) said += QStringLiteral(" ") + tx("track.missed").arg(l.missed);
@@ -334,8 +340,11 @@ void MainWindow::followEnded(const Follow &l, bool stopped) {
     if (l.broken) m_messages->show(K::Error, tx("track.failed"), tx("read.no.net.text"));
     if (l.lost < 0) return;
     const std::int64_t where = core::Grid(m_workspace->project()).time(l.lost);
-    m_player->go(where, false);
-    m_messages->show(K::Info, tx("track.lost").arg(mark(where)), tx("track.lost.text"));
+    const auto see = [this, where, mask] { setTab(Tab::Clean); m_maskMain = mask; m_timeline->setPicked(m_timeline->unit(mask)); m_player->go(where, false); };
+    if (here) m_player->go(where, false);
+    QList<MessageAction> show;
+    if (!here) show << MessageAction{tx("track.show"), see, [this, at, mask, id = l.project] { return m_editing && m_workspace->hasProject() && m_workspace->session().id() == id && m_workspace->at() == at && m_workspace->project().get<core::Mask>(mask); }};
+    m_messages->show(K::Info, tx("track.lost").arg(mark(where)), tx("track.lost.text"), show);
 }
 
 void MainWindow::formFound(const Follow &l) {
@@ -360,7 +369,7 @@ void MainWindow::formFound(const Follow &l) {
     }
     if (!putFollowed(l, id, std::move(p), tx(test ? "step.track.try" : l.mask ? "step.mask.form" : "step.mask.new"))) return;
     m_maskMain = id;
-    m_timeline->setPicked(m_timeline->unit(id));
+    if (watchingMasks()) m_timeline->setPicked(m_timeline->unit(id));
     const auto s = m_workspace->project().settings();
     m_trace.emplace();
     for (const core::Spot &q : l.line) m_trace->line.push_back({q.x * s->width, q.y * s->height});

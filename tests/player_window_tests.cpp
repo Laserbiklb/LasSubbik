@@ -1111,6 +1111,11 @@ static void manage(MainWindow &w, Settings &s) {
     CHECK(std::abs(scene().rangeTo - 2) < .05 && core::rangeOf(now())->to == second(3));
     QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, 14));
     CHECK(core::rangeOf(now())->to == second(2));
+    {   // Просто щёлкнули у края отрезка: курсор туда, правки нет
+        const auto steps0 = doc.state().pos;
+        QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(200, 14));
+        CHECK(doc.state().pos == steps0 && core::rangeOf(now())->to == second(2) && std::abs(double(p.cursor() - second(2))) < double(second(.05)));
+    }
     menu = t.menuAt({50, 10});
     CHECK(find(menu, "Начало отрезка здесь").run && find(menu, "Конец отрезка здесь").run && find(menu, "Убрать отрезок").right == "Ctrl+Shift+X");
     CHECK(find(t.menuAt(QPointF(150, 24 + y(1))), "Убрать отрезок для рендера").run);
@@ -2210,6 +2215,26 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     CHECK(w.cancelMouse());
     QTest::mouseRelease(lanes, Qt::LeftButton, {}, onLane(1.6, 8));
     CHECK(core::keyFrames(now(), clip(film)).front() == sec(1));
+    {   // Выбран ключ, а «Удалить» нажали в меню клипа: уходит клип. Заперли дорожку — ключ не удалить
+        const auto &doc = w.workspace().session().doc;
+        const auto steps0 = doc.state().pos;
+        QTest::mouseClick(lanes, Qt::LeftButton, {}, onLane(1, 8));
+        CHECK(t.key().clip == film);
+        t.erasePicked();
+        CHECK(!now().get<core::Clip>(film) && title() == "Удаление");
+        w.commands().trigger("undo");
+        settle();
+        QTest::mouseClick(lanes, Qt::LeftButton, {}, onLane(1, 8));
+        { core::Project q = now(); core::Track z = *q.get<core::Track>(clip(film).track); z.locked = true; q.put(z); w.workspace().edit(q, "Замок"); }
+        settle();
+        CHECK(!t.key().clip && t.keyMenu(onLane(1, 8)).isEmpty());
+        t.eraseMarked();
+        CHECK(core::keyFrames(now(), clip(film)).size() == 2);
+        while (doc.state().pos > steps0) w.commands().trigger("undo");
+        settle();
+        t.setPicked({film});
+        settle();
+    }
     // Меню ключа и своя кривая
     auto items = t.keyMenu(onLane(1, 8));
     CHECK(items.size() == 10 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Убрать ключ");
@@ -2995,7 +3020,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             w.workspace().edit(std::move(p), "Без реплик");
             QTest::qWait(60);
             auto *own = w.findChild<QAbstractButton *>("own"), *load = w.findChild<QAbstractButton *>("load");
-            CHECK(own && own->isVisible() && load->isVisible() && load->mapToGlobal(QPoint(0, 0)).y() == own->mapToGlobal(QPoint(0, 0)).y() && own->width() >= own->sizeHint().width() && load->width() >= load->sizeHint().width());
+            CHECK(own && own->isVisible() && load->isVisible() && load->mapToGlobal(QPoint(0, load->height())).y() <= own->mapToGlobal(QPoint(0, 0)).y() && own->width() >= own->sizeHint().width() && load->width() >= load->sizeHint().width());
             saveWhole(w, "субтитры_пусто");
             w.player().go(3 * core::kFlicks, false);
             own->click();
@@ -3373,6 +3398,22 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::keyClick(e->field(), Qt::Key_Return);
         QTest::qWait(30);
         CHECK(!w.videoText() && list.textAt(0) == "Новый текст" && title() == "Текст реплики");
+        // Правка одна: открыли на видео — в списке закрылась, и наоборот; набранное сохранено
+        list.edit(one);
+        list.editor()->field()->selectAll();
+        list.editor()->field()->insertPlainText("Из списка");
+        w.editOnVideo(one);
+        QTest::qWait(30);
+        CHECK(!list.editor() && w.videoText() && w.videoText()->field()->toPlainText() == "Из списка");
+        if (w.videoText()) { w.videoText()->field()->selectAll(); w.videoText()->field()->insertPlainText("С видео"); }
+        list.edit(one);
+        QTest::qWait(30);
+        CHECK(!w.videoText() && list.editor() && list.editor()->field()->toPlainText() == "С видео" && list.textAt(0) == "С видео");
+        list.finish(true);
+        CHECK(list.textAt(0) == "С видео");
+        w.commands().trigger("undo");
+        w.commands().trigger("undo");
+        CHECK(list.textAt(0) == "Новый текст");
         w.editOnVideo(one);
         w.videoText()->field()->insertPlainText("не то");
         QTest::keyClick(w.videoText()->field(), Qt::Key_Escape);
@@ -3662,12 +3703,64 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         auto *box = look.control<ComboBox>("Появление");
         CHECK(box && box->isEnabled() && box->shown() == "Нет");
         if (!box) return;
+        {   // Число без Enter — той реплике, для которой печатали; просто зашли в поле и вышли — ничего
+            const core::CueStyle was1 = style(one), was2 = style(two);
+            { core::Project q = now(); core::restyle(q, core::Level::Cue, {one}, [](core::CueStyle &x) { x.size = 57.348; }); core::restyle(q, core::Level::Cue, {two}, [](core::CueStyle &x) { x.size = 40; }); w.workspace().edit(q, "Размеры"); }
+            QTest::qWait(60);
+            const auto n = doc.state().pos;
+            auto *f = look.control<NumberField>("Размер");
+            CHECK(f != nullptr);
+            if (f) {
+                f->setFocus();
+                QTest::qWait(30);
+                f->clearFocus();
+                CHECK(doc.state().pos == n && style(one).size == 57.348);
+                f = look.control<NumberField>("Размер");
+                f->setFocus();
+                QTest::qWait(30);
+                f->selectAll();
+                QTest::keyClicks(f, "80");
+                w.timeline()->setPicked({two});
+                QTest::qWait(60);
+                CHECK(style(one).size == 80 && style(two).size == 40 && doc.state().pos == n + 1);
+            }
+            while (doc.state().pos > step0) w.commands().trigger("undo");
+            CHECK(style(one) == was1 && style(two) == was2);
+            w.timeline()->setPicked({one});
+            QTest::qWait(60);
+        }
         const auto open = [&] { look.control<ComboBox>("Появление")->onOpen(); QTest::qWait(60); return look.anims(); };
         const auto over = [](AnimTile *t, bool on) { if (on) { QEnterEvent e(QPointF(20, 20), QPointF(20, 20), t->mapToGlobal(QPointF(20, 20))); QApplication::sendEvent(t, &e); } else { QEvent e(QEvent::Leave); QApplication::sendEvent(t, &e); } };
         const auto tile = [&](AnimPopup *a, const char *name) { for (AnimTile *t : a->tiles()) if (t->accessibleName() == QString::fromUtf8(name)) return t; CHECK(false); return a->tiles().first(); };
         AnimPopup *a = open();
         CHECK(a && a->tiles().size() == 25 && a->tiles()[0]->on() && !a->slider()->isEnabled() && !a->field()->isEnabled() && a->body().size() == QSize(356, 521));
         if (!a) return;
+        {   // Мышью, как у человека: щелчок открывает, второй закрывает и заново не открывает
+            a->close();
+            QTest::qWait(60);
+            const auto press = [&] {
+                auto *c = look.control<ComboBox>("Появление");
+                const QPoint at = c->mapTo(c->window(), c->rect().center());
+                QTest::mouseClick(c->window()->windowHandle(), Qt::LeftButton, {}, at);
+                QTest::qWait(80);
+            };
+            press();
+            CHECK(look.anims() && look.anims()->isVisible());
+            press();
+            CHECK(!look.anims() || !look.anims()->isVisible());
+            QTest::qWait(500);                                 // дальше — отдельный щелчок, а не двойной
+            press();
+            CHECK(look.anims() && look.anims()->isVisible());
+            if (look.anims()) look.anims()->close();
+            QTest::qWait(60);
+            // Мимо полей панели и по серому: реплика остаётся выбранной
+            auto *page = look.right();
+            QTest::mouseClick(w.windowHandle(), Qt::LeftButton, {}, page->mapTo(&w, QPoint(3, page->height() - 6)));
+            QTest::qWait(30);
+            CHECK(w.timeline()->picked() == core::Picked{one});
+            a = open();
+            if (!a) return;
+        }
         // Стоит слева от панели, не заходя на неё
         CHECK(a->mapToGlobal(a->body().topRight()).x() + 6 <= look.right()->mapToGlobal(QPoint(0, 0)).x() + 1);
         QTest::qWait(500);

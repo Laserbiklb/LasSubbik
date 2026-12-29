@@ -9,6 +9,7 @@ public:
     ~SecondView() override;
     void setFrame(const core::ProjectSettings &s);             // сменился размер кадра проекта
     EngineView *view() const { return m_view; }
+    void leave();                                              // больше не следит за просмотром: его место займёт другое окно
 
 protected:
     void resizeEvent(QResizeEvent *) override;

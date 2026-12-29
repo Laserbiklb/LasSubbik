@@ -43,6 +43,7 @@ int SettingsWindow::evenSide(double v) { const int n = qBound(16, int(v), 8192);
 
 SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter, const SettingsLinks &links) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
     const QPoint o = body().topLeft();
+    const int high = qBound(545, owner->screen()->availableGeometry().height(), kH);       // при крупном масштабе экран ниже окна
     int y = kHeader;
     auto group = [&](const QString &t, int top) {
         auto *l = new Label(t, 12, 400, kGray, this);
@@ -69,13 +70,13 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
     group(tx("settings.project"), 16);
     row(Frame, "frame", tx("settings.frame"));
     m_row[Frame]->setChecked(true);
-    y = kH - 14 - 32;
+    y = high - 14 - 32;
     row(Help, "help", tx("settings.help"));
     m_help = new HelpPage(this);
     m_page[Help] = m_help;
 
     // Прокрутка идёт до правого и нижнего края окна
-    const QRect wide(o.x() + kLeft, o.y() + kHeader, kW - kLeft - 1, kH - kHeader - 1), plain(wide.topLeft(), QSize(kW - kLeft - kRight, kH - kHeader));
+    const QRect wide(o.x() + kLeft, o.y() + kHeader, kW - kLeft - 1, high - kHeader - 1), plain(wide.topLeft(), QSize(kW - kLeft - kRight, high - kHeader));
     m_help->setGeometry(plain);
     m_help->hide();
     const auto make = [this, &library, &tasks, adapter, links](Section s) -> QWidget * {
@@ -117,7 +118,7 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
     m_w->onChange = [this](double v) { setFrame(evenSide(v), m_workspace.whole().settings()->height); };
     m_h->onChange = [this](double v) { setFrame(m_workspace.whole().settings()->width, evenSide(v)); };
     connect(&w, &Workspace::changed, this, [this] { refresh(); });
-    setBodyHeight(kH);
+    setBodyHeight(high);
     refresh();
 }
 
