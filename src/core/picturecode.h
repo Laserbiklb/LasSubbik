@@ -14,6 +14,7 @@ inline constexpr int kPictureVersion = 1;
 
 // Размер и дата файла; пусто — файла нет
 using Stamp = std::function<std::string(const std::string &path)>;
+inline constexpr const char *kFontStamp = "шрифт:";            // с этого начинается вопрос не о файле, а о шрифте с таким именем
 // Пусто — готового кадра быть не может: пустое место или файл пропал
 // paint — куски «Хорошо»: от них зависит и картинка. Нет их — в коде только сам выбор качества
 std::string pictureCode(const Project &p, std::int64_t frame, const Grid &g, const Stamp &stamp, PaintPlans *paint = nullptr);

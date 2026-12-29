@@ -4,6 +4,7 @@
 #include "drawing.h"
 #include "reframe.h"
 #include "sequence.h"
+#include "tracktools.h"
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -45,6 +46,28 @@ static void keeping() {
     Project q;
     q.putObject(back);
     CHECK(markOf(q) == m);
+    // Своя узкая дорожка: сначала под субтитрами; двигается как любая; выключили — нет её, включили — на прежнем месте
+    {
+        Project w;
+        const Id subs = addTrack(w, TrackType::Subs, "Субтитры"), video = addTrack(w, TrackType::Video, "Видео", true);
+        WaterMark k; k.on = true; k.text = "знак"; setMark(w, k);
+        auto lane = w.get<Track>(kMarkTrack);
+        CHECK(lane && lane->height == kMarkHeight && w.get<Track>(subs)->order < lane->order && lane->order < w.get<Track>(video)->order && markLane(w) == lane->order);
+        Rows r = rowsOf(w);
+        CHECK(r.rows.size() == 3 && r.rows[1]->track->id == kMarkTrack && r.rows[1]->note == "знак" && r.rows[1]->bars.empty());
+        k.text = "другой"; Project z = w; setMark(z, k);
+        CHECK(rowsOf(z, w, r).rows[1]->note == "другой");
+        CHECK(moveTrack(z, rowsOf(z), kMarkTrack, 0) && markLane(z) < z.get<Track>(subs)->order);
+        const double top = markLane(z);
+        turnMark(z, false);
+        CHECK(!z.get<Track>(kMarkTrack) && markLane(z) == kOnTop);
+        turnMark(z, true);
+        CHECK(markLane(z) == top);
+        Track eye = *z.get<Track>(kMarkTrack); eye.visible = false; z.put(eye);
+        CHECK(markOf(z).on && !markOf(z).seen());
+        CHECK(removeTrack(z, kMarkTrack) && !markOf(z).on && markOf(z).text == "другой");
+        CHECK(rankOf(int(TrackType::Mark)) == 1);
+    }
     turnMark(p, false);
     CHECK(!markOf(p).on && markOf(p).text == "@laserbik");
     m.style.side = 100;

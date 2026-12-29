@@ -51,7 +51,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
 
     // Модели нет: предлагается скачать, один раз; место пока размыто
     Segmented *ways = nullptr;
-    CHECK(until([&] { for (auto *b : w.findChildren<QWidget *>()) if (auto *z = dynamic_cast<Segmented *>(b); z && z->isVisible() && z->accessibleName() == QString::fromUtf8("Способ")) ways = z; return ways; }, 3000));
+    CHECK(until([&] { for (auto *b : w.findChildren<QWidget *>()) if (auto *z = dynamic_cast<Segmented *>(b); z && z->isVisible() && z->accessibleName() == QString::fromUtf8("Что сделать")) ways = z; return ways; }, 3000));
     if (!ways) return;
     ways->onChange(0);
     CHECK(lookOf(*now().get<Mask>(mask)).way == MaskWay::Erase && lookOf(*now().get<Mask>(mask)).quality == 0);

@@ -4,9 +4,13 @@
 #include "theme.h"
 #include <QAbstractButton>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QSlider>
 #include <QWheelEvent>
+#include <array>
 #include <functional>
+#include <optional>
 
 // Состояние, нарисованное без мыши и клавиатуры, — для сверки с листом макета
 enum class Look { Auto, Normal, Hover, Down, Focus, Disabled };
@@ -124,6 +128,7 @@ public:
     QString shown() const { return m_shown.isEmpty() ? currentText() : m_shown; }
     std::function<QList<MenuItem>()> more;     // пункты после списка
     std::function<bool(int)> can;              // какие пункты можно выбрать; пусто — все
+    std::function<void(int)> onOver;           // мышь над пунктом меню; −1 — меню закрылось
     std::function<void()> onOpen;              // открывает своё окошко вместо меню
     std::function<void(int)> onStep;           // стрелки, если список не свой
     std::function<void(int)> onChange;
@@ -181,8 +186,10 @@ public:
     void setLook(Look l) { m_look = l; update(); }
     void setGray(bool on) { m_gray = on; }  // громкость дорожек: серая дорожка
     void setNotReady();
+    std::function<void()> onTwice;          // двойной щелчок: вернуть обычное
 
 protected:
+    void mouseDoubleClickEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && onTwice) onTwice(); else mousePressEvent(e); }
     void paintEvent(QPaintEvent *) override;
     bool event(QEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
@@ -217,6 +224,7 @@ public:
 protected:
     void initPainter(QPainter *p) const override { QLineEdit::initPainter(p); p->setOpacity(theme::kGrayText); }
     void paintEvent(QPaintEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
     bool event(QEvent *e) override;
     bool m_number = false;
 
@@ -225,6 +233,10 @@ private:
     QColor m_fill;
     bool m_hover = false, m_error = false;
 };
+
+// Вырезать, Копировать, Вставить, Выделить всё; пустое — серое
+void editMenu(QWidget *of, const QPoint &global, const std::array<std::function<void()>, 4> &run, const QList<MenuItem> &first = {});
+void editMenu(class QTextEdit *e, const QPoint &global);
 
 class NumberField : public TextField {
 public:
@@ -239,9 +251,12 @@ public:
     void setLimits(double min, double max) { m_min = min; m_max = max; }
     void setPlus(bool on) { m_plus = on; show(); }             // «+12»
     void commit();            // записать напечатанное
+    void setUsual(double v) { m_usual = v; }                   // «Вернуть обычное» в меню правой кнопки
+    int held() const { return m_held; }                        // меняют стрелкой: номер нажатия, пока её держат; 0 — набрали
     std::function<void(double)> onChange;
 
 protected:
+    void contextMenuEvent(QContextMenuEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
     void focusOutEvent(QFocusEvent *e) override;
@@ -253,6 +268,8 @@ private:
     double m_step = 1;
     QString m_unit;
     bool m_mixed = false, m_plus = false;
+    int m_held = 0;
+    std::optional<double> m_usual;
     QString m_shown;                           // что показали сами: другое — напечатали
 };
 
@@ -292,6 +309,7 @@ public:
     void setElide(bool on) { m_elide = on; }
     void setBold(int first) { m_bold = first; }                // первые буквы — жирные; только с переносом
     void setColor(QRgb c) { m_color = c; update(); }
+    void setFor(QAbstractButton *b) { m_for = b; }             // щелчок по слову нажимает выключатель рядом
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return m_wrap > 0 ? QSize(0, 0) : m_elide ? QSize(0, sizeHint().height()) : sizeHint(); }
     bool hasHeightForWidth() const override { return m_wrap > 0; }
@@ -300,8 +318,11 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override { if (!m_for || e->button() != Qt::LeftButton) e->ignore(); }
+    void mouseReleaseEvent(QMouseEvent *e) override { if (m_for && m_for->isEnabled() && e->button() == Qt::LeftButton && rect().contains(e->position().toPoint())) m_for->click(); else e->ignore(); }
 
 private:
+    QPointer<QAbstractButton> m_for;
     qreal layoutText(class QTextLayout &l, int width) const;
     QString m_text;
     QFont m_font;

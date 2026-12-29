@@ -58,6 +58,12 @@ void MainWindow::makeScene() {
         m_sceneWindow->setPlaying(m_player->playing());
         if (!m_player->playing() && std::exchange(m_fitting->live, false)) m_player->showLive(m_workspace->project(), m_player->cursor());
     });
+    connect(m_player, &Player::moved, this, [this] {
+        if (!m_sceneWindow || !m_fitting || !m_fitting->live || !m_player->playing() || m_fitting->pick.what == core::SoundPick::Track) return;
+        std::int64_t last = 0;                                 // озвучка кончилась — слушать больше нечего
+        for (const core::Id &id : m_fitting->own) if (const auto c = m_workspace->project().get<core::Clip>(id)) last = std::max(last, c->start + c->length);
+        if (last && m_player->place() >= last) QTimer::singleShot(0, this, [this] { if (m_player->playing()) m_player->pause(); });
+    });
 }
 
 core::Project MainWindow::withScene(core::Project p, const Fitting &f) const {

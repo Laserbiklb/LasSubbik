@@ -27,6 +27,8 @@ static void dropping() {
     const NewFile film = file(MediaType::Video, 4, true, "а.mp4"), quiet = file(MediaType::Video, 2, false, "б.mp4"), song = file(MediaType::Audio, 3, false, "в.mp3"), pic = file(MediaType::Image, 0, false, "г.png");
     const NewFile first[] = {film};
     Added a = addFiles({}, first, 0);
+    CHECK(rowsOf(a.project).rows.size() == 2);                 // в новом проекте — только «Видео 1» и «Аудио 1»
+    addTrack(a.project, TrackType::Video, "Видео");
     std::vector<Id> video;
     for (const auto &r : rowsOf(a.project).rows) if (r->track->type == 0) video.push_back(r->track->id);
     CHECK(video.size() == 2);
@@ -43,7 +45,7 @@ static void dropping() {
     b = addFilesAt(a.project, one, {sec(1), video[1]});
     CHECK(at(0).track == video[0] && at(0).start == sec(1));
     b = addFilesAt(b.project, one, {sec(1), video[1]});
-    CHECK(rowsOf(b.project).rows.size() == 5 && at(0).start == sec(1));
+    CHECK(rowsOf(b.project).rows.size() == 4 && at(0).start == sec(1));
     const NewFile sound[] = {song};
     b = addFilesAt(a.project, sound, {sec(6) + 14700 * 7, video[0]});
     CHECK(b.project.get<Track>(at(0).track)->type == int(TrackType::Audio) && at(0).start == sec(6) + 14700 * 7);     // одиночный звук — до отсчёта
@@ -52,7 +54,10 @@ static void dropping() {
     CHECK(at(0).track == video[1]);
     // Пустой проект: дорожки, размер и частота — по видео
     b = addFilesAt({}, one, {sec(2), {}});
-    CHECK(b.project.settings()->fpsNum == 25 && rowsOf(b.project).rows.size() == 4 && at(0).start == sec(2));
+    CHECK(b.project.settings()->fpsNum == 25 && rowsOf(b.project).rows.size() == 2 && at(0).start == sec(2));
+    // Размер выбрали рукой раньше: первое видео его не меняет, а частоту — меняет
+    { Project q; ProjectSettings s = *q.settings(); s.width = 1080; s.height = 1920; s.sized = true; q.put(s); b = addFilesAt(q, one, {0, {}}); }
+    CHECK(b.project.settings()->width == 1080 && b.project.settings()->height == 1920 && b.project.settings()->fpsNum == 25);
 }
 
 // Лист Photoshop: слои на своих местах, каждый на своей дорожке, снизу вверх

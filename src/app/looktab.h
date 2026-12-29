@@ -5,8 +5,8 @@
 #include "cuekeys.h"
 #include "stack.h"
 #include <QPointer>
+#include <map>
 
-class StyleTile;
 class FontShop;
 
 class LookTab : public Board {
@@ -18,13 +18,26 @@ public:
     core::Level level() const { return m_level; }
     const core::Picked &picked() const { return m_picked; }
     void setLevel(core::Level l);
-    core::CueStyle style() const { return styleIn(m_project); }            // что показывают поля
-    QList<StyleTile *> tiles() const { return m_tiles; }
-    QList<MenuItem> menu();                                    // «…» справа от стилей
-    void put(const core::CueStyle &s);                         // выбрать стиль
-    void allStyles(QWidget *at);
+    core::CueStyle style() const {                             // что показывают поля; пока панель заполняется, считается один раз
+        if (!m_filling) return styleIn(m_project);
+        if (m_styleNo != m_fillNo) { m_styleNow = styleIn(m_project); m_styleNo = m_fillNo; }
+        return m_styleNow;
+    }
+    QString styleName() const;
+    void pickStyle(int i);                                     // 0 — «Свой стиль»: каким было оформление до выбора; дальше — сохранённые по имени
+    QList<MenuItem> menu();                                    // «…» справа от списка стилей
+    void put(const core::CueStyle &s);
+    // Правят текст, и в нём выделены буквы: в переключателе появляется «Буквы», и панель меняет только их
+    std::function<class CueField *()> field;                   // открытое поле правки; пусто — не правят
+    std::function<void(class CueField *)> onLetterFont;        // окно «Шрифты» для выделенных букв
+    void lettersChanged();
+    bool lettersOn() const { return m_lettersOn; }
     virtual void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
     AnimPopup *anims() const { return m_anims; }
+    mutable core::CueStyle m_styleNow;
+    mutable int m_styleNo = -1;
+    void resize(core::CueStyle &s, double size) const;         // рамка растёт вместе с буквами; размер в ключах — рамка одна на всю реплику и стоит
+    std::function<QRect()> shownAt;                            // где на экране выбранная надпись; пусто — не видна
     core::Id current() const { return m_current; }
     core::Project withFont(const QString &name) const;         // проект, каким он станет с этим шрифтом
     bool setFont(const QString &name, bool recent = true);     // шаг отмены; ложь — сейчас нельзя
@@ -45,7 +58,10 @@ public:
 
 protected:
     void buildRight() override;
+    virtual void more(QBoxLayout *) {}                         // разделы под главным: свёрнуты
+    virtual void diamond(QHBoxLayout *, const QString &, const std::vector<std::string> &) {}       // точка движения у главных строк
     virtual QString shape() const;                             // от чего зависит состав панели
+    void lettersPage(QBoxLayout *v);                           // шрифт, размер, цвет, черта и маркер выделенных букв
     void whose(QBoxLayout *v);                                 // «Все», «Персонаж», «Реплика»
     void settle();                                             // готовую панель — на страницу
     void pickFont(ComboBox *box);
@@ -58,9 +74,8 @@ protected:
     void openAnims(ComboBox *box, core::AnimPart part = core::AnimPart::In);
     void set(const char *title, const core::Restyle &f, const QString &merge = {});
     void color(QHBoxLayout *h, const char *name, const char *title, std::function<std::string &(core::CueStyle &)> at);
-    std::vector<core::NamedStyle> row() const;                 // четыре в ряду: последние свои, потом готовые
+    QString whose_() const;
     void keep(const std::vector<core::NamedStyle> &all);
-    void remember(const QString &name);
     std::shared_ptr<const core::Person> person(bool *all = nullptr) const;     // чей персонаж показать; all — все выбранные его
     QWidget *m_page;
     core::Picked m_picked;                                     // незапертые
@@ -71,24 +86,7 @@ protected:
     int m_all = 0;                                             // выбрано всего
 
 private:
-    QList<StyleTile *> m_tiles;
+    std::map<QString, core::CueStyle> m_before;
+    bool m_lettersOn = false, m_lettersSome = false, m_lettersPart = false;
     QPointer<AnimPopup> m_anims;
-};
-
-// Образец стиля «Аа»
-class StyleTile : public Control {
-public:
-    StyleTile(const core::CueStyle &s, const QString &name, QWidget *parent = nullptr);
-    QSize sizeHint() const override { return {36, 28}; }
-    void setOn(bool on) { m_on = on; update(); }
-    bool on() const { return m_on; }
-    std::function<void(const QPoint &)> onMenu;
-
-protected:
-    void paintEvent(QPaintEvent *) override;
-    void contextMenuEvent(QContextMenuEvent *e) override { if (onMenu) onMenu(e->globalPos()); }
-
-private:
-    core::CueStyle m_style;
-    bool m_on = false;
 };

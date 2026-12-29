@@ -221,9 +221,8 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         c.effects = {e};
         p.put(c);
         w.workspace().edit(p, "Эффект");
-        s.set("pro", true);
-        s.set("proOpen", QJsonArray{"effects"});
-        w.setTab(Tab::Pro);
+        s.set("videoOpen", QJsonArray{"effects"});
+        w.setTab(Tab::Decor);
         w.timeline()->setPicked({film});
         QTest::qWait(80);
         const auto button = [&]() -> ColorButton * { for (QWidget *o : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ColorButton *>(o); b && b->isVisible() && b->accessibleName() == tx("vfx.tint")) return b; return nullptr; };
@@ -243,7 +242,6 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             }
         }
         w.setTab(Tab::Sound);
-        s.set("pro", false);
     }
 
     // Перенос из старого LasSubbik: придуманная старая программа, плашка, галочки, итог
@@ -419,10 +417,9 @@ static void scene(const QString &file) {
     CHECK(i.save(file));
 }
 
-static void photos(MainWindow &w, Settings &s, const QString &to, const QString &dir) {
+static void photos(MainWindow &w, Settings &, const QString &to, const QString &dir) {
     using namespace core;
     QDir().mkpath(to);
-    s.set("pro", false);
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
     const auto rest = [&](int ms = 250) { QTest::qWait(ms); };
     // Всё, что открыто над окном, тоже попадает на картинку
@@ -515,7 +512,7 @@ static void photos(MainWindow &w, Settings &s, const QString &to, const QString 
     QTest::mouseRelease(w.preview(), Qt::LeftButton, {}, spot(.21, .44));
     w.commands().trigger("pencil");
     shot(11, {0, 40});
-    press("Водяной знак");
+    press("Вотермарка");
     shot(12, {766, 40});
     w.setTab(Tab::Sound);
     Id voice;

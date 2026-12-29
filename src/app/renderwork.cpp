@@ -584,7 +584,7 @@ void MainWindow::resumeRender(RenderOrder o, AnswersPtr a) {
     const double was = double(std::max<std::int64_t>(1, o.clock.frames));
     o.part = part.has_value();
     o.span = part ? *part : core::renderWhole(p);
-    o.frame = core::renderFrame(o.setup.size, p.settings()->width, p.settings()->height);
+    o.frame = core::renderFrame(o.setup, p.settings()->width, p.settings()->height);
     o.clock = core::renderClock(p, o.setup, o.span);
     o.bytes *= double(o.clock.frames) / was;
     auto got = std::make_shared<Checked>();

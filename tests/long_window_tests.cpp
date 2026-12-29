@@ -90,7 +90,6 @@ int longPart(int argc, char **argv) {
     engine.setFont(theme::fontFiles());
     Settings s(dir + "/set");
     s.set("serviceFolder", dir + "/кэш");
-    s.set("pro", true);
     MainWindow w(engine, s, dir + "/set-data");
     w.open();
     w.resize(1366, 768);

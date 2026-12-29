@@ -85,6 +85,7 @@ GradientPopup::GradientPopup(QWidget *parent, Settings &settings, const QString 
 }
 
 void GradientPopup::pair(Slider *s, NumberField *f, double max, std::function<void(double)> put) {
+    s->setSingleStep(int(std::ceil(1000 / max + .5)));
     connect(s, &QSlider::valueChanged, this, [this, s, max, put](int v) { put(std::round(v * max / 1000)); if (s->isSliderDown()) live(); else done(); });
     connect(s, &QSlider::sliderReleased, this, [this] { done(); });
     f->onChange = [this, put](double v) { put(v); done(); };
@@ -159,6 +160,7 @@ void GradientPopup::paintEvent(QPaintEvent *e) {
 }
 
 void GradientPopup::mousePressEvent(QMouseEvent *e) {
+    if (QWidget *f = focusWidget()) f->clearFocus();       // набранное место — той точке, для которой его печатали
     const QPoint q = e->position().toPoint();
     if (e->button() != Qt::LeftButton || !strip().adjusted(-8, 0, 8, 24).contains(q)) return Popup::mousePressEvent(e);
     m_was = m_now;

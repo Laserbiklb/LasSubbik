@@ -98,6 +98,7 @@ static void ranges() {
     CHECK(!hasRange(p));
     // Едет вместе с роликом: удаление, сдвиг, скорость, другая частота кадров
     setRangeStart(p, sec(5)); setRangeEnd(p, sec(10));
+    p.erase<Clip>({3, 4});                                     // второе видео над всеми держало бы дырку открытой
     Project q = erase(p, {{3, 1}}, {}).project;
     CHECK(rangeOf(q)->from == sec(1) && rangeOf(q)->to == sec(6));
     q = erase(p, {{3, 2}}, {}).project;                                            // начало было внутри вырезанного

@@ -26,6 +26,8 @@ Transport::~Transport() {
     m_output->stop();
 }
 
+void Transport::reread(std::set<std::string> files) { std::lock_guard g(m_lock); m_renewed.merge(files); }
+
 void Transport::setProject(core::Project p) {
     if (!m_mixer.plugs().onEvent) {                // загрузился или сломался — цепочка собирается заново
         m_mixer.plugs().onEvent = [this, own = std::weak_ptr<int>(m_life)](const PlugEvent &e) {
@@ -46,6 +48,7 @@ void Transport::play(std::int64_t from) {
         m_start = std::max<std::int64_t>(0, from);
         ++m_turn;
         m_heard.clear();
+        m_stale = m_running;                       // доигрывает прежнее: курсору оно не указ
         if (!m_playing) m_fresh = true;
         m_playing = true;
     }
@@ -111,9 +114,11 @@ void Transport::fill(float *out, int frames) {
         const int n = std::min(frames - done, kBlock - m_used);
         std::memcpy(out + done * 2, b.s + m_used * 2, std::size_t(n) * 8);
         const double at = double(b.from) + m_used * b.rate;
+        if (!m_stale) {
         Part *last = m_heard.empty() ? nullptr : &m_heard.back();
         if (last && last->rate == b.rate && std::abs(last->from + last->count * b.rate - at) < .01 && last->at + last->count == m_sent + done) last->count += n;
         else m_heard.push_back({m_sent + done, at, n, b.rate});
+        }
         done += n;
         m_used += n;
         if (m_used == kBlock) { m_old.push_back(std::move(m_queue.front())); m_queue.pop_front(); m_used = 0; }
@@ -219,6 +224,7 @@ void Transport::run(std::stop_token stop) {
     int seen = 0;
     double used = 1;                               // скорость последних кусков
     for (;;) {
+        std::set<std::string> renewed;
         core::Project project;
         bool edited = false, changed = false;      // пересчитать звук; правка в проекте
         int turn;
@@ -233,7 +239,7 @@ void Transport::run(std::stop_token stop) {
             });
             if (stop.stop_requested()) return;
             m_old.clear();
-            if (m_edited) { project = m_project; edited = changed = true; m_edited = false; }
+            if (m_edited) { project = m_project; edited = changed = true; m_edited = false; renewed = std::exchange(m_renewed, {}); }
             if (m_rated) { edited = true; m_rated = false; }
             turn = m_turn;
             mode = m_mode;
@@ -244,10 +250,11 @@ void Transport::run(std::stop_token stop) {
         }
         if (mode == Mode::Play && turn == seen) follow(now());
         // Плагин может задуматься, пока есть запас готового звука
-        m_mixer.plugs().setPatience(double(ready) * 10 - 60, mode == Mode::Play && !edited && turn == seen);
+        m_mixer.setPatience(double(ready) * 10 - 60, mode == Mode::Play && !edited && turn == seen);
         // Чем продолжился бы звук без правки: если переделывать уже готовое поздно, новое плавно сменит это
         BlockPtr tail;
         if (edited && mode == Mode::Play && turn == seen) tail = make(next, used);
+        if (!renewed.empty()) m_mixer.reread(std::exchange(renewed, {}));
         if (changed) { m_mixer.setProject(std::move(project)); m_follow = -1; }
         used = rate;
         if (turn != seen) {                        // пуск, стоп, переход или отрывок
@@ -255,7 +262,7 @@ void Transport::run(std::stop_token stop) {
             if (mode == Mode::Idle) {
                 m_output->stop();
                 std::lock_guard g(m_lock);
-                m_running = false;
+                m_running = m_stale = false;
                 m_queue.clear();
                 m_used = 0;
                 continue;
@@ -268,7 +275,7 @@ void Transport::run(std::stop_token stop) {
             }
             const std::int64_t from = core::scaled(start, 1, kSample);
             m_mixer.forget();
-            m_mixer.plugs().setPatience(1000, false);
+            m_mixer.setPatience(1000, false);
             m_mixer.prepare(from, from + kRate * 5);
             std::deque<BlockPtr> fresh;
             const std::size_t count = mode == Mode::Scrub ? kScrub : 6;
@@ -298,6 +305,7 @@ void Transport::run(std::stop_token stop) {
                 m_used = 0;
                 m_next = from + std::int64_t(count) * span(rate);
                 m_heard.clear();
+                m_stale = false;
                 run = m_running;
                 m_running = true;
                 if (!run) m_sent = 0;

@@ -143,6 +143,11 @@ void SpeedPopup::apply() {
     close();
     if (now && done) done(*now);
 }
+// Щёлкнули мимо — число записывается, как в любом другом поле
+void SpeedPopup::mousePressEvent(QMouseEvent *e) {
+    if (body().contains(e->position().toPoint()) || ((m_length->isModified()) && !m_length->read())) return Popup::mousePressEvent(e);
+    apply();
+}
 bool SpeedPopup::eventFilter(QObject *o, QEvent *e) {
     if (e->type() == QEvent::KeyPress) {
         const int k = static_cast<QKeyEvent *>(e)->key();
@@ -159,19 +164,17 @@ void SpeedPopup::paintEvent(QPaintEvent *e) {
 
 // ---------------------------------------------------------------- вкладка
 
-ProTab::ProTab(SidePanel &left, SidePanel &right, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("proOpen"), right.page(Tab::Pro), parent) {
-    auto *v = static_cast<QVBoxLayout *>(left.page(Tab::Pro)->layout());
-    m_list = new QWidget;
-    auto *l = new QVBoxLayout(m_list);
-    l->setContentsMargins(0, 0, 0, 0);
-    l->setSpacing(6);
-    v->insertWidget(1, m_list);
-    m_keys = new QWidget;
-    auto *k = new QVBoxLayout(m_keys);
-    k->setContentsMargins(0, 6, 0, 0);
-    k->setSpacing(6);
-    v->insertWidget(2, m_keys);
-    m_keys->hide();
+ProTab::ProTab(SidePanel &right, Settings &settings, QObject *parent) : Board(settings, QStringLiteral("videoOpen"), [&right] {
+    auto *w = new QWidget;
+    w->setObjectName(QStringLiteral("clips"));
+    auto *v = new QVBoxLayout(w);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(6);
+    w->hide();
+    static_cast<QVBoxLayout *>(right.page(Tab::Decor)->layout())->addWidget(w, 1);
+    return w;
+}(), parent) {
+    m_usual = {QStringLiteral("place")};
     buildRight();
 }
 
@@ -185,7 +188,7 @@ std::optional<double> ProTab::same(const core::Project &p, const std::function<d
     return r;
 }
 
-void ProTab::show(const core::Project &p, const core::Rows &rows, const core::Picked &picked, std::int64_t time) {
+void ProTab::show(const core::Project &p, const core::Picked &picked, std::int64_t time) {
     m_project = p;
     m_picked = picked;
     m_at = time;
@@ -194,71 +197,43 @@ void ProTab::show(const core::Project &p, const core::Rows &rows, const core::Pi
     std::sort(order.begin(), order.end());
     m_clips.clear();
     for (const auto &x : order) m_clips.push_back(x.second);
-    // Картинки — когда не выбрано ни видео, ни реплик
-    const bool texts = cues && m_clips.empty() && std::any_of(picked.begin(), picked.end(), [&p](const core::Id &id) { return bool(p.get<core::Cue>(id)); });
+    // Картинки — когда не выбрано видео
     order.clear();
-    if (pictures && m_clips.empty() && !texts) for (const core::Id &id : picked) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) order.push_back({c->start, c->id});
+    if (pictures && m_clips.empty()) for (const core::Id &id : picked) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) order.push_back({c->start, c->id});
     std::sort(order.begin(), order.end());
     m_images.clear();
     for (const auto &x : order) m_images.push_back(x.second);
-    buildLeft(rows);
-    buildKeys();
-    const Shown now = texts ? Shown::Cues : m_images.empty() ? Shown::Videos : Shown::Pictures;
+    const Shown now = m_images.empty() ? Shown::Videos : Shown::Pictures;
     if (now != m_shown) {                                      // страница одна на всех
-        if (m_shown == Shown::Cues) cues->leave();
         if (m_shown == Shown::Pictures) pictures->leave();
         m_shown = now;
         m_built.clear();
         if (now != Shown::Videos) { m_fill.clear(); board::clear(m_right->layout()); m_body = nullptr; m_title.clear(); }
     }
-    if (now == Shown::Cues) cues->show(p, picked, taken);
-    else if (now == Shown::Pictures) pictures->showPictures(p, m_images);
+    if (now == Shown::Pictures) pictures->showPictures(p, m_images);
     else if (signature() != m_built) buildRight();
     else fill();
 }
 
-void ProTab::setTime(std::int64_t time, const core::Rows &rows) {
+void ProTab::setTime(std::int64_t time) {
     if (time == m_at) return;
     m_at = time;
-    buildLeft(rows);
-    if (onCues()) cues->timeMoved(); else if (onPictures()) pictures->timeMoved(); else fill();
+    if (onPictures()) pictures->timeMoved(); else fill();
 }
 
-void ProTab::buildLeft(const core::Rows &rows) {
-    // Сверху вниз по слоям; масок в списке нет: это не то, что видно, а то, чем прячут
-    std::vector<std::pair<core::Id, QString>> seen;
-    std::vector<std::pair<QString, bool>> looks;
-    for (const auto &r : rows.rows) {
-        if (!r->track->visible || r->track->type == int(core::TrackType::Audio) || r->track->type == int(core::TrackType::Mask)) continue;
-        const core::Bar *b = r->at(m_at);
-        if (!b) continue;
-        seen.push_back({b->id, QString::fromStdString(core::barName(*b))});
-        looks.push_back({b->look == core::Look::Subs ? QStringLiteral("sub") : b->look == core::Look::Image ? QStringLiteral("frm") : b->look == core::Look::Compound ? QStringLiteral("lay") : QStringLiteral("film"), r->track->locked});
-    }
-    if (seen != m_seen || m_rows.size() != qsizetype(seen.size())) {
-        m_seen = seen;
-        m_rows.clear();
-        auto *l = static_cast<QVBoxLayout *>(m_list->layout());
-        board::clear(l);
-        for (std::size_t i = 0; i < seen.size(); ++i) {
-            auto *row = new FrameRow(looks[i].first, seen[i].second, seen[i].first);
-            connect(row, &QAbstractButton::clicked, this, [this, id = seen[i].first] { if (onPick) onPick(id); });
-            auto *h = new QHBoxLayout;
-            h->setContentsMargins(-4, 0, -4, 0);
-            h->addWidget(row);
-            l->addLayout(h);
-            m_rows << row;
-        }
-    }
-    for (int i = 0; i < m_rows.size(); ++i) { m_rows[i]->setPicked(m_picked.contains(m_rows[i]->id())); m_rows[i]->setEnabled(!looks[std::size_t(i)].second); }
+void ProTab::refresh() { if (onPictures()) pictures->refresh(); else fill(); }
+
+bool ProTab::points() const {
+    for (const QJsonValue &x : opened()) if (x.toString() == u"points") return true;
+    return PointsBox::count(m_project, m_clips) > 0;
 }
 
 std::string ProTab::signature() const {
     std::string s = std::to_string(m_picked.size()) + (m_picked.empty() ? std::string() : m_picked.begin()->text());
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += "|" + id.text() + c->media.text() + (m_project.get<core::Media>(c->media) ? m_project.get<core::Media>(c->media)->name : std::string()) + (locked(m_project, *c) ? "L" : "l");
     if (m_clips.size() == 1) if (const auto c = m_project.get<core::Clip>(m_clips.front())) for (const core::Effect &e : c->effects) s += "/" + std::to_string(e.id) + (e.on ? "+" : "-") + e.file;
-    for (const QJsonValue &v : m_settings.value(m_key).toArray()) s += "o" + v.toString().toStdString();
-    return s;
+    for (const QJsonValue &v : opened()) s += "o" + v.toString().toStdString();
+    return s + (points() ? "*" : "");
 }
 
 KeyButton *ProTab::keyButton(const QString &name, const std::string &row) {
@@ -290,7 +265,7 @@ void ProTab::setting(QBoxLayout *v, const QString &name, const Range &r, const c
                 core::changePlace(p, id, part.row, now, at(), recording());
             }
         }, 50);
-    h->addWidget(keyButton(name, part.row));
+    if (points()) h->addWidget(keyButton(name, part.row));
 }
 
 void ProTab::place(QBoxLayout *v) {
@@ -460,14 +435,14 @@ const char *fxLabel(core::EffectType t, std::size_t i) {
 QString keyName(const core::Cue &, const std::string &row) {
     static const std::map<std::string, const char *> own{{"face", "look.font"}, {"color", "color.text"}, {"size", "look.size"}, {"bold", "look.bold"}, {"italic", "look.italic"}, {"column", "look.column"}, {"high", "key.high"}, {"wide", "key.wide"}, {"letters", "look.between"}, {"lines", "key.lines"},
         {"outline.on", "look.outline"}, {"outline.width", "key.outline.width"}, {"outline.color", "color.outline"}, {"second.on", "look.second"}, {"second.width", "key.second.width"}, {"second.color", "color.second"},
-        {"shadow", "look.shadow"}, {"shadowShift", "key.shadow.shift"}, {"shadowBlur", "key.shadow.blur"}, {"shadowColor", "color.shadow"},
+        {"shadow", "look.shadow"}, {"shadowShift", "key.shadow.shift"}, {"shadowBlur", "key.shadow.blur"}, {"shadowColor", "color.shadow"}, {"shadowAngle", "key.shadow.angle"}, {"shadowSpread", "key.shadow.spread"}, {"outline.place", "key.outline.place"}, {"second.place", "key.second.place"},
         {"box", "look.back"}, {"boxOpacity", "key.box.opacity"}, {"boxPad", "key.box.pad"}, {"boxRadius", "key.box.radius"}, {"boxColor", "color.back"},
-        {"glow", "look.glow"}, {"glowPower", "key.glow.power"}, {"glowWidth", "key.glow.width"}, {"glowColor", "color.glow"},
+        {"glow", "look.glow"}, {"glowPower", "key.glow.power"}, {"glowWidth", "key.glow.width"}, {"glowColor", "color.glow"}, {"glowSpread", "key.glow.spread"},
         {"place", "look.place"}, {"turn", "pro.turn"}, {"opacity", "pro.opacity"}, {"corners", "step.form.corners"}, {"mesh", "step.form.mesh"}, {"bend", "look.bend"}, {"bendPower", "key.bend.power"}, {"bendUpright", "key.bend.upright"},
         {"blend", "look.blend"}, {"wear", "look.wear"}, {"wearSeed", "key.wear.seed"},
-        {"innerGlow", "look.inner.glow"}, {"innerGlowPower", "key.inner.glow.power"}, {"innerGlowWidth", "key.inner.glow.width"}, {"innerGlowColor", "color.inner.glow"},
-        {"innerShadow", "look.inner.shadow"}, {"innerShadowShift", "key.inner.shadow.shift"}, {"innerShadowBlur", "key.inner.shadow.blur"}, {"innerShadowColor", "color.inner.shadow"},
-        {"bevel", "look.bevel"}, {"bevelSize", "key.bevel.size"}, {"bevelDepth", "key.bevel.depth"}, {"bevelSoft", "key.bevel.soft"}, {"bevelLight", "color.bevel.light"}, {"bevelDark", "color.bevel.dark"},
+        {"innerGlow", "look.inner.glow"}, {"innerGlowPower", "key.inner.glow.power"}, {"innerGlowWidth", "key.inner.glow.width"}, {"innerGlowColor", "color.inner.glow"}, {"innerGlowChoke", "key.inner.glow.choke"}, {"innerGlowCenter", "key.inner.glow.source"},
+        {"innerShadow", "look.inner.shadow"}, {"innerShadowShift", "key.inner.shadow.shift"}, {"innerShadowBlur", "key.inner.shadow.blur"}, {"innerShadowColor", "color.inner.shadow"}, {"innerShadowChoke", "key.inner.shadow.choke"}, {"innerShadowOwn", "key.inner.shadow.from"}, {"innerShadowAngle", "key.inner.shadow.angle"},
+        {"bevel", "look.bevel"}, {"bevelSize", "key.bevel.size"}, {"bevelDepth", "key.bevel.depth"}, {"bevelSoft", "key.bevel.soft"}, {"bevelHigh", "look.high.light"}, {"bevelDown", "key.bevel.direction"}, {"bevelLight", "color.bevel.light"}, {"bevelDark", "color.bevel.dark"},
         {"volume", "look.volume"}, {"volumeDepth", "key.volume.depth"}, {"volumeColor", "color.volume"}, {"light", "look.light"}};
     if (const auto i = own.find(row); i != own.end()) return tx(i->second);
     static const std::map<std::string, const char *> parts{{"on", "key.grad.on"}, {"kind", "grad.kind"}, {"angle", "grad.angle"}, {"scale", "grad.scale"}, {"reversed", "grad.back"}};
@@ -486,7 +461,7 @@ QString keyName(const core::Mask &, const std::string &row) {
 
 // Как называется настройка с ключами: «Размер», «Обрезка: слева», «Размытие: Сила»
 QString keyName(const core::Clip &c, const std::string &row) {
-    static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "pro.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
+    static const std::map<std::string, const char *> own{{"size", "pro.size"}, {"turn", "pro.turn"}, {"place", "look.place"}, {"opacity", "pro.opacity"}, {"left", "pro.crop.left"}, {"right", "pro.crop.right"}, {"top", "pro.crop.top"}, {"bottom", "pro.crop.bottom"}};
     if (const auto i = own.find(row); i != own.end()) return tx(i->second);
     if (core::isLook(row)) return keyName(core::Cue{}, row.substr(core::kLook.size()));
     int id;
@@ -520,13 +495,14 @@ public:
     Switch *onOff() const { return m_switch; }
     Button *more() const { return m_more; }
     std::function<void(int by)> onDrag;                       // на сколько точек утащили
+    std::function<void(int by)> onOver;                       // тащат; 0 — отпустили
 
 protected:
     void resizeEvent(QResizeEvent *) override { if (m_more) m_more->setGeometry(width() - 22 - 24, 1, 24, 28); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        if (m_by) round(p, rect(), 5, QColor(kButtonHover));
+        if (m_by) { round(p, rect(), 5, QColor(0x3a, 0x3a, 0x3a)); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
         theme::text(p, QRectF(34, 0, width() - 34 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);
         p.translate(width() - 6.5, 15);
         if (m_open) p.rotate(180);
@@ -543,12 +519,14 @@ protected:
         m_by = by;
         raise();
         update();
+        if (onOver) onOver(by);
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
         const int by = std::exchange(m_by, 0);
         m_from = INT_MIN;
         if (!by) return Control::mouseReleaseEvent(e);
         move(x(), y() - by);
+        if (onOver) onOver(0);
         update();
         if (onDrag) onDrag(by);
     }
@@ -561,40 +539,67 @@ private:
 };
 }  // namespace
 
-void ProTab::buildKeys() {
-    std::vector<std::pair<QString, int>> seen;
-    std::vector<std::string> names;
-    core::Id owner;
-    const auto read = [&](const auto &c) { owner = c.id; for (const core::KeyedSetting &k : core::keyedSettings(c)) { seen.push_back({keyName(c, k.name), k.count}); names.push_back(k.name); } };
-    if (m_clips.size() == 1) { if (const auto c = m_project.get<core::Clip>(m_clips.front())) read(*c); }
-    else if (m_images.size() == 1) { if (const auto c = m_project.get<core::Clip>(m_images.front())) read(*c); }
-    else if (m_clips.empty() && m_picked.size() == 1) { if (const auto c = m_project.get<core::Cue>(*m_picked.begin())) read(*c); }
-    if (seen == m_seenKeys && owner == m_keysOf) return curveChanged();
-    m_seenKeys = seen;
-    m_keysOf = owner;
-    m_keyNames = names;
-    m_keyRows.clear();
-    auto *l = static_cast<QVBoxLayout *>(m_keys->layout());
-    board::clear(l);
-    m_keys->setVisible(!seen.empty());
-    if (seen.empty()) return;
-    auto *title = new Label(tx("pro.keys"), 12, 400, kGray);
-    title->setFixedHeight(24);
-    l->addWidget(title);
-    for (std::size_t i = 0; i < seen.size(); ++i) {
-        auto *row = new FrameRow(QStringLiteral("key"), seen[i].first, owner, QString::number(seen[i].second));
-        connect(row, &QAbstractButton::clicked, this, [this, id = owner, name = names[i]] { if (onCurve) onCurve(id, name); });
-        auto *h = new QHBoxLayout;
-        h->setContentsMargins(-4, 0, -4, 0);
-        h->addWidget(row);
-        l->addLayout(h);
-        m_keyRows << row;
-    }
-    curveChanged();
+// ---------------------------------------------------------------- движение по точкам
+
+PointsBox::PointsBox(QWidget *parent) : QWidget(parent) {
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(6);
+    auto *how = new Label(tx("points.how"), 12.5, 400, kGray);
+    how->setWrap(1.45);
+    v->addWidget(how);
+    auto *here = new Button(Button::Normal, tx("points.here"));
+    here->setToolTip(tx("points.here.tip"));
+    connect(here, &QAbstractButton::clicked, this, [] { if (links.here) links.here(); });
+    v->addWidget(here, 0, Qt::AlignLeft);
+    m_each = new CheckBox(tx("points.each"));
+    m_each->setToolTip(tx("points.each.tip"));
+    connect(m_each, &QAbstractButton::clicked, this, [](bool on) { if (links.each) links.each(on); });
+    v->addWidget(m_each, 0, Qt::AlignLeft);
+    m_list = new QWidget;
+    auto *l = new QVBoxLayout(m_list);
+    l->setContentsMargins(0, 4, 0, 0);
+    l->setSpacing(4);
+    v->addWidget(m_list);
+    m_list->hide();
 }
-void ProTab::curveChanged() {
-    const std::string open = curveOf && m_keysOf ? curveOf(m_keysOf) : std::string();
-    for (int i = 0; i < m_keyRows.size(); ++i) m_keyRows[i]->setPicked(!open.empty() && m_keyNames[std::size_t(i)] == open);
+
+namespace {
+template <class F> void keyedOf(const core::Project &p, const core::Id &id, F f) {
+    if (const auto c = p.get<core::Clip>(id)) return f(*c);
+    if (const auto c = p.get<core::Cue>(id)) f(*c);
+}
+}  // namespace
+
+int PointsBox::count(const core::Project &p, const std::vector<core::Id> &ids) {
+    int n = 0;
+    for (const core::Id &id : ids) keyedOf(p, id, [&](const auto &c) { n += int(c.keys.frames().size()); });
+    return n;
+}
+
+void PointsBox::show(const core::Project &p, const std::vector<core::Id> &ids) {
+    { const QSignalBlocker quiet(m_each); m_each->setChecked(links.eachOn && links.eachOn()); }
+    std::vector<std::pair<std::string, int>> seen;
+    QStringList names;
+    const core::Id owner = ids.size() == 1 ? ids.front() : core::Id();
+    if (owner) keyedOf(p, owner, [&](const auto &c) { for (const core::KeyedSetting &k : core::keyedSettings(c)) { seen.push_back({k.name, k.count}); names << keyName(c, k.name); } });
+    if (seen != m_seen || !(owner == m_owner)) {
+        m_seen = seen;
+        m_owner = owner;
+        m_rows.clear();
+        auto *l = m_list->layout();
+        board::clear(l);
+        for (std::size_t i = 0; i < seen.size(); ++i) {
+            auto *row = new FrameRow(QStringLiteral("key"), names[int(i)], owner, QString::number(seen[i].second));
+            row->setToolTip(tx("points.row.tip"));
+            connect(row, &QAbstractButton::clicked, this, [owner, name = seen[i].first] { if (links.curve) links.curve(owner, name); });
+            l->addWidget(row);
+            m_rows << row;
+        }
+        m_list->setVisible(!seen.empty());
+    }
+    const std::string open = links.curveOf && owner ? links.curveOf(owner) : std::string();
+    for (int i = 0; i < m_rows.size(); ++i) m_rows[i]->setPicked(!open.empty() && m_seen[std::size_t(i)].first == open);
 }
 
 void ProTab::changeFx(const char *title, const std::function<void(core::Clip &)> &f) {
@@ -666,6 +671,30 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
     connect(head, &QAbstractButton::clicked, this, [this, id, open] { openEffect(id, !open); });
     connect(head->onOff(), &QAbstractButton::clicked, this, [this, id] { changeFx("step.fx.toggle", [id](core::Clip &c) { if (auto *x = core::effectOf(c, id)) x->on = !x->on; }); });
     const auto moveTo = [this, id](int to) { changeFx("step.fx.order", [id, to](core::Clip &c) { core::moveEffect(c, id, to); }); };
+    // Синяя черта — куда эффект встанет, если отпустить сейчас
+    head->onOver = [this, head, index](int by) {
+        if (!by) { delete m_dropLine; return; }
+        QList<QWidget *> others;
+        for (QWidget *o : m_body->findChildren<QWidget *>(QStringLiteral("fxHead"))) if (o != head) others << o;
+        const auto top = [this](const QWidget *o) { return o->mapTo(m_body, QPoint(0, 0)).y(); };
+        std::sort(others.begin(), others.end(), [&](const QWidget *a, const QWidget *b) { return top(a) < top(b); });
+        const int y = top(head) + head->height() / 2;          // заголовок уже сдвинут за мышью
+        int to = 0;
+        for (const QWidget *o : others) if (top(o) + o->height() / 2 < y) ++to;
+        if (to == index) { delete m_dropLine; return; }
+        if (!m_dropLine) {
+            m_dropLine = new QWidget(m_body);
+            m_dropLine->setAttribute(Qt::WA_TransparentForMouseEvents);
+            m_dropLine->setAutoFillBackground(true);
+            QPalette c;
+            c.setColor(QPalette::Window, QColor(kAccent));
+            m_dropLine->setPalette(c);
+        }
+        const int at = to < others.size() ? top(others[to]) - 3 : top(others.last()) + others.last()->height() + 1;
+        m_dropLine->setGeometry(head->mapTo(m_body, QPoint(0, 0)).x(), at, head->width(), 2);
+        m_dropLine->show();
+        m_dropLine->raise();
+    };
     head->onDrag = [this, head, moveTo, index](int by) {
         // Встаёт туда, сколько чужих заголовков прошла его середина
         int to = 0;
@@ -727,6 +756,10 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
             const auto x = c ? core::valueNow(*c, row, at()) : core::Value();
             if (x.n.size() != 3) return;
             auto *pick = new ColorPopup(color->window(), m_settings, QColor(qBound(0, qRound(x.n[0]), 255), qBound(0, qRound(x.n[1]), 255), qBound(0, qRound(x.n[2]), 255)).name());
+            pick->onLive = [this, clip, row](const QString &s) {
+                const QColor q(s.left(7));
+                if (q.isValid()) live([&](core::Project &p) { core::changePlace(p, clip, row, {{double(q.red()), double(q.green()), double(q.blue())}, {}}, at(), recording()); });
+            };
             pick->onDone = [this, clip, row](const QString &s) {
                 const QColor q(s.left(7));
                 if (q.isValid()) edit("step.fx.set", [&](core::Project &p) { core::changePlace(p, clip, row, {{double(q.red()), double(q.green()), double(q.blue())}, {}}, at(), recording()); });
@@ -737,6 +770,9 @@ void ProTab::effect(QBoxLayout *v, const core::Effect &e, int index, int count) 
         auto *take = new Button(Button::Normal, tx("vfx.take"));
         take->setFill(QColor(kButton));
         take->setProperty("edits", true);
+        take->setPadding(6, 6);
+        take->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        take->setMinimumWidth(60);
         connect(take, &QAbstractButton::clicked, this, [this, clip, id] { if (onPickColor && !(refuse && refuse())) onPickColor(clip, id); });
         h->addWidget(take);
         h->addStretch();
@@ -773,21 +809,7 @@ void ProTab::buildRight() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(page->spacing());
     std::erase_if(m_clips, [this](const core::Id &id) { return !m_project.get<core::Clip>(id); });
-    const auto words = [v](const QString &text) {
-        auto *l = new Label(text, 13, 400, kGray);
-        l->setAlignment(Qt::AlignCenter);
-        l->setWrap(1.45);
-        v->addStretch();
-        auto *h = new QHBoxLayout;
-        h->setContentsMargins(30, 0, 30, 0);
-        h->addWidget(l);
-        v->addLayout(h);
-        v->addStretch();
-    };
-    // Звук настраивается в своей вкладке
-    const bool sound = !m_picked.empty() && std::all_of(m_picked.begin(), m_picked.end(), [this](const core::Id &id) { const auto c = m_project.get<core::Clip>(id); const auto t = c ? m_project.get<core::Track>(c->track) : nullptr; return t && t->type == int(core::TrackType::Audio); });
-    if (m_clips.empty()) words(tx(m_picked.empty() ? "pro.right" : sound ? "pro.sound" : "pro.later"));
-    else {
+    if (!m_clips.empty()) {
         const auto first = m_project.get<core::Clip>(m_clips.front());
         const auto media = m_project.get<core::Media>(first->media);
         const bool one = m_clips.size() == 1;
@@ -817,8 +839,8 @@ void ProTab::buildRight() {
         all->setSpacing(0);
         v->addLayout(all);
         place(all);
-        crop(all);
         speed(all);
+        crop(all);
         if (one) effects(all);
         else {
             auto *l = new Label(tx("pro.effects.one"), 12.5, 400, kGray);
@@ -826,6 +848,11 @@ void ProTab::buildRight() {
             all->addWidget(new board::Rule(0));
             all->addSpacing(8);
             all->addWidget(l);
+        }
+        if (QBoxLayout *in = section(all, QStringLiteral("points"), tx("points"), [this](const core::Project &p) { const int n = PointsBox::count(p, m_clips); return n ? QString::number(n) : tx("sound.no"); })) {
+            auto *box = new PointsBox;
+            in->addWidget(box);
+            m_fill.push_back([this, box] { box->show(m_project, m_clips); });
         }
         v->addStretch();
         if (closed) m_fill.push_back([this] {

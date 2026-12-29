@@ -72,7 +72,7 @@ std::optional<Original> originalOf(const core::Project &p, const core::RenderSet
     if (std::error_code ec; !std::filesystem::is_regular_file(o.file, ec) || reader.open(o.file) != media::Fail::None) return {};
     const media::Info &i = reader.info();
     const auto set = p.settings();
-    const core::RenderFrame f = core::renderFrame(s.size, set->width, set->height);
+    const core::RenderFrame f = core::renderFrame(s, set->width, set->height);
     if (i.codec != (s.codec == core::RenderCodec::H264 ? "h264" : "hevc") || i.bits != 8 || i.alpha || i.still || i.interlaced || i.turn || i.mirror || !(i.color == media::Color{})
         || i.width != f.w || i.height != f.h || i.showWidth != f.w || i.showHeight != f.h) return {};
     o.index = indexes.get(o.file, stop);

@@ -66,6 +66,20 @@ static void pairs() {
 }
 
 static void sizes() {
+    {                                                      // «Свой…»
+        RenderSetup s; s.size = RenderSize::Own; s.ownW = 1000; s.ownH = 1000;
+        const RenderFrame f = renderFrame(s, 1920, 1080);
+        CHECK(f.w == 1000 && f.h == 1000 && f.picW == 1000 && f.picH == 562 && f.bars());
+        Json j; Json::parse(renderJson(s).dump(), j);
+        CHECK(renderSetup(j) == s);
+        s.ownW = 3; CHECK(renderFit(s, RenderCan{}, 1920, 1080).size == RenderSize::Project);
+        std::int64_t n = 0, d = 0;
+        renderRate(23.976, n, d); CHECK(n == 24000 && d == 1001);
+        renderRate(59.94, n, d); CHECK(n == 60000 && d == 1001);
+        renderRate(24, n, d); CHECK(n == 24 && d == 1);
+        renderRate(12.5, n, d); CHECK(n == 25 && d == 2);
+        renderRate(999, n, d); CHECK(n == 240 && d == 1);
+    }
     CHECK(renderFrame(RenderSize::Project, 1919, 1081) == RenderFrame{1918, 1080, 0, 0, 1918, 1080});
     CHECK(renderFrame(RenderSize::P1080, 1080, 1920) == RenderFrame{1080, 1920, 0, 0, 1080, 1920});     // меньшая сторона, а не высота
     CHECK(renderFrame(RenderSize::P720, 1920, 1080) == RenderFrame{1280, 720, 0, 0, 1280, 720});

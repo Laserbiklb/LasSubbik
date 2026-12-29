@@ -37,7 +37,7 @@ VoiceOver::VoiceOver(QWidget *window, Player &player, Workspace &workspace, Mess
 }
 VoiceOver::~VoiceOver() { ++m_turn; if (m_recorder) m_recorder->finish(); }
 
-bool VoiceOver::canStart() const { return m_player.transport().output().alive(); }
+bool VoiceOver::canStart() const { return !(blocked && blocked()) && m_player.transport().output().alive(); }
 double VoiceOver::seconds() const { return m_state == State::Rolling ? std::max(0., double(m_player.place() - m_player.recordFrom()) / double(core::kFlicks)) : 0; }
 void VoiceOver::set(State s) { m_state = s; if (s == State::Rolling) m_tick.start(); else m_tick.stop(); emit changed(); }
 void VoiceOver::tell(const char *title, const QString &detail) { m_messages.show(core::MessageKind::Error, detail.isEmpty() ? tx(title) : tx(title).arg(detail)); }
@@ -154,7 +154,9 @@ bool VoiceOver::put(const sound::Recording &r, const core::RecordPlace &place) {
     const core::Voiced v = core::withRecording(m_workspace.project(), place, m, start, length);
     m_last = v.track;
     core::note("record.done", {{"ms", std::int64_t(m.duration / (core::kFlicks / 1000))}, {"clock", int(r.drift)}});
-    return m_workspace.edit(v.project, tx("step.record"));
+    if (!m_workspace.edit(v.project, tx("step.record"))) return false;
+    if (onPut) onPut(v.clip, v.track);
+    return true;
 }
 
 void VoiceOver::rescue() {

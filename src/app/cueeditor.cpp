@@ -8,12 +8,13 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QTextBlock>
+#include <cmath>
 #include <windows.h>
 
 using namespace theme;
 
 namespace {
-constexpr int kSide = 8, kRow = 26, kGap = 6, kTextLine = 20, kSmallLine = 16;
+constexpr int kRow = 26, kGap = 6, kTextLine = 20, kSmallLine = 16;
 enum Prop { Color = QTextFormat::UserProperty + 1, Back, Face, Size };
 
 QTextCharFormat formatOf(const core::WordLook &k) {
@@ -46,9 +47,6 @@ core::WordLook lookOf(const QTextCharFormat &f) {
     k.size = f.property(Size).toInt();
     return k;
 }
-constexpr int kSizes[] = {50, 75, 100, 125, 150, 200, 250};
-struct Paint { const char *name, *color; };
-constexpr Paint kBacks[] = {{"mark.yellow", "#ffe14d"}, {"mark.green", "#7dff8a"}, {"mark.pink", "#ff8fd1"}, {"mark.blue", "#7fc8ff"}, {"mark.orange", "#ffb347"}, {"mark.white", "#ffffff"}, {"mark.black", "#000000"}};
 }  // namespace
 
 // ---------------------------------------------------------------- поле
@@ -137,7 +135,7 @@ void CueField::apply(const std::function<void(core::WordLook &)> &f, bool all) {
     else if (!c.hasSelection()) c.select(QTextCursor::WordUnderCursor);        // как в Word: слово под курсором и дальше
     const int a = c.selectionStart(), b = c.selectionEnd();
     QTextCursor w(document());
-    w.beginEditBlock();
+    if (std::exchange(m_join, false)) w.joinPreviousEditBlock(); else w.beginEditBlock();
     for (int i = a; i < b;) {
         w.setPosition(i + 1);
         const core::WordLook k = lookOf(w.charFormat());
@@ -165,6 +163,23 @@ void CueField::setBack(const QString &color) { apply([s = color.toStdString()](c
 void CueField::setFace(const QString &face) { apply([s = face.toStdString()](core::WordLook &k) { k.face = s; }); }
 void CueField::plain() { apply([](core::WordLook &k) { k = {}; }, !textCursor().hasSelection()); }
 
+void CueField::paintEvent(QPaintEvent *e) {
+    if (!textCursor().hasSelection()) return QTextEdit::paintEvent(e);
+    QPainter p(viewport());
+    const int y = verticalScrollBar()->value();
+    p.setClipRect(e->rect());
+    p.translate(0, -y);
+    QAbstractTextDocumentLayout::PaintContext all;
+    all.palette = palette();
+    all.clip = QRectF(e->rect().translated(0, y));
+    for (const QTextEdit::ExtraSelection &x : extraSelections()) all.selections.push_back({x.cursor, x.format});
+    QAbstractTextDocumentLayout::Selection s;
+    s.cursor = textCursor();
+    s.format.setBackground(palette().brush(QPalette::Highlight));
+    all.selections.push_back(s);
+    document()->documentLayout()->draw(&p, all);
+}
+
 int CueField::wantedHeight() const {
     const int text = int(std::ceil(document()->size().height()));
     return std::clamp(text, kTextLine, 5 * kTextLine) + 16;
@@ -190,6 +205,7 @@ void CueField::keyPressEvent(QKeyEvent *e) {
     }
 }
 
+bool CueField::canInsertFromMimeData(const QMimeData *m) const { return !m->hasUrls() && m->hasText(); }      // файл из Проводника достаётся окну
 // Только текст: чужое оформление не переносится
 void CueField::insertFromMimeData(const QMimeData *m) {
     QString s = m->text();
@@ -272,6 +288,13 @@ QList<MenuItem> CueField::mending(int at) {
     return l;
 }
 
+std::size_t CueField::byteAt(int position) const {
+    const QString all = toPlainText();
+    qsizetype lead = 0;                                        // пробелы в начале не записываются
+    while (lead < all.size() && all[lead].isSpace()) ++lead;
+    return std::min(std::size_t(QStringView(all).mid(lead, std::max<qsizetype>(0, position - lead)).toUtf8().size()), rich().text.size());
+}
+
 void CueField::contextMenuEvent(QContextMenuEvent *e) {
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
@@ -287,6 +310,7 @@ void CueField::contextMenuEvent(QContextMenuEvent *e) {
     static const char *const names[] = {"mark.bold", "mark.italic", "mark.under", "mark.strike"}, *const keys[] = {"Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+Shift+X"};
     for (int i = 0; i < 4; ++i) item(names[i], true, [this, i] { toggle(Mark(i)); }, keys[i], marked(Mark(i)));
     item("mark.clear", true, [this] { plain(); });
+    if (onSplit) { l << MenuItem::separator(); const int at = e->reason() == QContextMenuEvent::Keyboard || textCursor().hasSelection() ? textCursor().selectionStart() : cursorForPosition(e->pos()).position(); const std::size_t byte = byteAt(at); item("cue.split.here", byte > 0 && byte < rich().text.size(), [this, byte] { onSplit(byte); }); }
     m->set(l);
     m->popupAt(e->globalPos());
 }
@@ -297,59 +321,6 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
     : QWidget(parent), m_id(c.id), m_grid(grid), m_frames(frames), m_video(video), m_start(c.start), m_end(c.end) {
     if (original) m_original = QString::fromStdString(c.original).trimmed().replace(u'\n', u' ');
     if (m_original == QString::fromStdString(c.text).trimmed().replace(u'\n', u' ')) m_original.clear();
-    static const char *const letters[] = {"mark.b", "mark.i", "mark.u", "mark.s"}, *const tips[] = {"mark.bold.tip", "mark.italic.tip", "mark.under.tip", "mark.strike.tip"}, *const names[] = {"mark.bold", "mark.italic", "mark.under", "mark.strike"};
-    // Кнопки фокус не забирают: выделение и правка остаются
-    class MarkButton : public Button {
-    public:
-        MarkButton(const QString &letter, int kind, QWidget *p) : Button(Tool, {}, {}, p), m_letter(letter), m_kind(kind) {}
-
-    protected:
-        void paintEvent(QPaintEvent *) override {
-            QPainter p(this);
-            p.setRenderHint(QPainter::Antialiasing);
-            if (isChecked()) round(p, rect(), 4, QColor(0x3b, 0x56, 0x86)); else if (hot() || down()) round(p, rect(), 4, QColor(0x2c, 0x43, 0x6a));
-            QFont f = inter(12.5, m_kind == 0 ? 700 : 400);
-            f.setItalic(m_kind == 1);
-            f.setUnderline(m_kind == 2);
-            f.setStrikeOut(m_kind == 3);
-            theme::text(p, rect(), Qt::AlignCenter, m_letter, f, QColor(kText));
-        }
-
-    private:
-        const QString m_letter;
-        const int m_kind;
-    };
-    for (int i = 0; i < 4; ++i) {
-        auto *b = new MarkButton(tx(letters[i]), i, this);
-        b->setCheckable(true);
-        b->setAccessibleName(tx(names[i]));
-        b->setToolTip(tx(tips[i]));
-        connect(b, &QAbstractButton::clicked, this, [this, i] { m_field->toggle(CueField::Mark(i)); refresh(); });
-        m_marks << b;
-    }
-    m_color = new ColorButton(tx("mark.color"), Qt::white, this);
-    m_color->setToolTip(tx("mark.color.tip"));
-    connect(m_color, &QAbstractButton::clicked, this, [this] {
-        const std::string now = m_field->look().color;
-        if (pickColor) pickColor(m_color, now.empty() ? QStringLiteral("#ffffff") : QString::fromStdString(now), [f = QPointer<CueField>(m_field)](const QString &c) { if (f) f->setColor(c); });
-    });
-    m_back = new Button(Button::Tool, tx("mark.letter"), {}, this);
-    m_back->setAccessibleName(tx("mark.back"));
-    m_back->setToolTip(tx("mark.back.tip"));
-    m_font = new Button(Button::Tool, tx("mark.font"), {}, this);
-    m_font->setAccessibleName(tx("mark.font"));
-    m_font->setToolTip(tx("mark.font.tip"));
-    connect(m_font, &QAbstractButton::clicked, this, [this] { if (pickFont) pickFont(m_field); });
-    m_size = new Button(Button::Tool, QStringLiteral("100 %"), {}, this);
-    m_size->setAccessibleName(tx("mark.size"));
-    m_size->setToolTip(tx("mark.size.tip"));
-    m_clear = new Button(Button::Tool, {}, QStringLiteral("x"), this);
-    m_clear->setIconSize(13);
-    m_clear->setAccessibleName(tx("mark.clear"));
-    m_clear->setToolTip(tx("mark.clear.tip"));
-    for (Button *b : {m_font, m_size}) { b->setFontSize(12.5, 400); b->setPadding(2, 2); }
-    m_back->setFontSize(11.5, 700);
-    m_back->setPadding(0, 0);
     m_field = new CueField(this);
     m_field->setRich({c.text, core::wordsFrom(c.words, c.text.size())});
     for (int i = 0; i < 2; ++i) {
@@ -399,43 +370,14 @@ CueEditor::CueEditor(const core::Cue &c, const core::Grid &grid, bool frames, bo
             m->popupAt(b->mapToGlobal(QPoint(0, b->height() + 4)), b->mapToGlobal(QPoint(0, -4)).y());
         });
     };
-    menu(m_size, [this] {
-        QList<MenuItem> l;
-        const int now = m_field->look().size ? m_field->look().size : 100;
-        for (const int k : kSizes) { MenuItem m; m.text = k == 100 ? tx("mark.size.usual") : QStringLiteral("%1 %").arg(k); m.checked = k == now; m.run = [this, k] { m_field->setSize(k); refresh(); }; l << m; }
-        return l;
-    });
-    menu(m_back, [this] {
-        QList<MenuItem> l;
-        const std::string now = m_field->look().back;
-        for (const Paint &x : kBacks) {
-            MenuItem m;
-            m.text = tx(x.name);
-            m.checked = now == x.color;
-            m.picture = [c = QColor(QLatin1String(x.color))](QPainter &p, const QRectF &r, const QColor &) { const QRectF b(r.center().x() - 7, r.center().y() - 7, 14, 14); round(p, b, 3, c); innerLine(p, b, 3, 1, QColor(255, 255, 255, 90)); };
-            m.run = [this, s = QString::fromLatin1(x.color)] { m_field->setBack(s); refresh(); };
-            l << m;
-        }
-        l << MenuItem::separator();
-        MenuItem own, none;
-        own.text = tx("mark.own");
-        own.run = [this, now] { if (pickColor) pickColor(m_back, now.empty() ? QStringLiteral("#ffe14d") : QString::fromStdString(now), [f = QPointer<CueField>(m_field)](const QString &c) { if (f) f->setBack(c); }); };
-        none.text = tx("mark.none");
-        none.enabled = !now.empty();
-        none.run = [this] { m_field->setBack({}); refresh(); };
-        l << own << none;
-        return l;
-    });
     menu(m_who, [this] { return who ? who() : QList<MenuItem>(); });
-    connect(m_clear, &QAbstractButton::clicked, this, [this] { m_field->plain(); refresh(); });
-    connect(m_field, &QTextEdit::currentCharFormatChanged, this, [this] { refresh(); });
-    connect(m_field, &QTextEdit::selectionChanged, this, [this] { refresh(); });
+    connect(m_field, &QTextEdit::currentCharFormatChanged, this, [this] { if (onLetters) onLetters(); });
+    connect(m_field, &QTextEdit::selectionChanged, this, [this] { if (onLetters) onLetters(); });
     connect(m_field, &QTextEdit::textChanged, this, [this, last = 0]() mutable { if (onLive) onLive(); if (const int h = wantedHeight(); h != last) { last = h; if (onResize) onResize(); } });
     m_field->onEnter = [this] { if (onDone) onDone(0); };
     m_field->onEscape = [this] { if (onCancel) onCancel(); };
     m_field->onTab = [this](bool back) { if (onDone) onDone(back ? 0 : 1); };
     if (m_video) for (TextField *f : m_time) f->hide();
-    refresh();
 }
 
 void CueEditor::begin() { m_field->setFocus(); m_field->selectAll(); }
@@ -455,17 +397,6 @@ void CueEditor::setWho(const QString &name, int color) {
     m_who->setToolTip(name.isEmpty() ? QString() : tx("cue.who") + QStringLiteral(": ") + name);
     resizeEvent(nullptr);
     m_who->update();
-}
-
-void CueEditor::refresh() {
-    for (int i = 0; i < 4; ++i) m_marks[i]->setChecked(m_field->marked(CueField::Mark(i)));
-    const core::WordLook k = m_field->look();
-    m_color->setColor(k.color.empty() ? QColor(Qt::white) : QColor(QString::fromStdString(k.color.substr(0, 7))));
-    const QColor back = k.back.empty() ? QColor() : QColor(QString::fromStdString(k.back.substr(0, 7)));
-    m_back->setFill(back);
-    m_back->setColor(!back.isValid() ? QColor(kText) : qGray(back.rgb()) > 128 ? QColor(0x11, 0x11, 0x11) : QColor(Qt::white));
-    m_size->setText(QStringLiteral("%1 %").arg(k.size ? k.size : 100));
-    update();
 }
 
 // Enter в поле времени: оба значения сразу. «+» и «−» — от нынешнего
@@ -501,29 +432,16 @@ bool CueEditor::eventFilter(QObject *o, QEvent *e) {
     return QWidget::eventFilter(o, e);
 }
 
-int CueEditor::wantedHeight() const { return kSide + kRow + kGap + m_field->wantedHeight() + (m_original.isEmpty() ? 0 : kGap + kSmallLine) + (m_video ? 0 : kGap + kRow) + kSide; }
+int CueEditor::wantedHeight() const { return side() + m_field->wantedHeight() + (m_original.isEmpty() ? 0 : kGap + kSmallLine) + (m_video ? 0 : kGap + kRow) + side(); }
 
 void CueEditor::resizeEvent(QResizeEvent *) {
-    int x = kSide;
-    const int y = kSide, right = width() - kSide;
-    const bool tight = width() < 270;              // панель 240: промежутки меньше
-    for (Button *b : m_marks) { b->setGeometry(x, y, tight ? 21 : 25, kRow); x += b->width() + 1; }
-    x += tight ? 2 : 6;
-    m_color->setGeometry(x, y + 3, 20, 20);
-    x += 20 + (tight ? 3 : 6);
-    m_back->setGeometry(x, y + 3, 20, 20);
-    x += 20 + (tight ? 1 : 4);
-    m_font->setGeometry(x, y, tight ? 42 : 46, kRow);
-    x += m_font->width() + 1;
-    m_size->setGeometry(x, y, tight ? 40 : 44, kRow);
-    m_clear->setGeometry(right - 22, y, 22, kRow);
-    const int top = kSide + kRow + kGap, bottom = height() - kSide;
+    const int right = width() - kSide, bottom = height() - side();
     m_time[0]->setGeometry(kSide, bottom - kRow, 88, kRow);
     m_time[1]->setGeometry(kSide + 88 + 17, bottom - kRow, 88, kRow);
     const int left = m_time[1]->geometry().right() + 1 + 4;
     const int need = std::min(right - left, int(std::ceil(textWidth(m_name, inter(12.5)))) + 6 + 13 + 4 + 13 + 2);
     m_who->setGeometry(right - need, bottom - kRow, need, kRow);
-    m_field->setGeometry(kSide, top, width() - 2 * kSide, bottom - (m_video ? 0 : kRow + kGap) - (m_original.isEmpty() ? 0 : kGap + kSmallLine) - top);
+    m_field->setGeometry(side(), side(), width() - 2 * side(), bottom - (m_video ? 0 : kRow + kGap) - (m_original.isEmpty() ? 0 : kGap + kSmallLine) - side());
 }
 
 void CueEditor::paintEvent(QPaintEvent *) {
@@ -532,7 +450,6 @@ void CueEditor::paintEvent(QPaintEvent *) {
     round(p, rect(), 6, QColor(0x1f, 0x33, 0x54));
     round(p, m_field->geometry(), 5, QColor(kTop));
     innerLine(p, m_field->geometry(), 5, 1.5, QColor(kAccent));
-    if (m_field->look().back.empty()) innerLine(p, QRectF(m_back->geometry()), 4, 1, QColor(0x6f, 0x88, 0xb3));
     const QColor gray(0xb3, 0xc6, 0xe8);
     if (!m_original.isEmpty()) theme::text(p, QRectF(kSide + 2, m_field->geometry().bottom() + 1 + kGap, width() - 2 * kSide - 4, kSmallLine), Qt::AlignLeft | Qt::AlignVCenter, m_original, inter(12), gray, true);
     if (m_video) { innerLine(p, rect(), 6, 1, QColor(0x2f, 0x4d, 0x7d)); return; }

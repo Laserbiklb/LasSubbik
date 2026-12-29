@@ -17,11 +17,16 @@ bool dir(const fs::path &p) { std::error_code ec; return !p.empty() && fs::is_di
 // Переименовать; кто-то держит файл — подождать, а потом перенести всё, что отдают
 bool carry(const fs::path &from, const fs::path &to, int waitMs) {
     std::error_code ec;
-    for (int t = 0;; t += 100) {
+    const bool twice = !dir(from) && fs::exists(to, ec);
+    for (int t = 0; !twice || fs::last_write_time(from, ec) > fs::last_write_time(to, ec); t += 100) {
         fs::rename(from, to, ec);
         if (!ec) return true;
         if (t >= waitMs) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!dir(from) && fs::exists(to, ec) && !dir(to)) {        // сливаются две половины: остаётся то, что новее
+        const auto a = fs::last_write_time(from, ec), b = fs::last_write_time(to, ec);
+        if (!ec && a <= b) return fs::remove(from, ec);
     }
     if (isLink(from) || !dir(from)) return false;
     fs::create_directories(to, ec);
@@ -79,6 +84,22 @@ Error adoptOld(const HomeWays &w, const std::function<void(const char *)> &step)
     // Скачанное обновление не нужно: оно уже стоит, а следующее скачается заново
     if (dir(w.oldData)) if (const Error e = copyInto(w.oldData, stage / "Data", "update"); e != Error::None) return fail(e);
     at("data");
+    // Модели и кэш могли лежать внутри прежних папок: в настройках — уже новое место
+    for (const char *name : {"settings.json", "settings.copy.json"}) {
+        std::string s;
+        Json set;
+        if (readFile(stage / name, s) != Error::None || !Json::parse(s, set)) continue;
+        bool any = false;
+        for (const char *key : {"modelsFolder", "serviceFolder"}) {
+            const fs::path p = fromUtf8(set[key].toString());
+            if (p.empty()) continue;
+            const bool data = !w.oldData.empty() && insideOf(p, w.oldData);
+            if (!data && (w.oldSettings.empty() || !insideOf(p, w.oldSettings))) continue;
+            set.set(key, toUtf8((data ? own / "Data" / p.lexically_relative(w.oldData) : own / p.lexically_relative(w.oldSettings)).lexically_normal().make_preferred()));
+            any = true;
+        }
+        if (any) if (const Error e = writeFile(stage / name, set.dump()); e != Error::None) return fail(e);
+    }
     Json j{Json::Object()};
     j.set("settings", toUtf8(w.oldSettings));
     j.set("data", toUtf8(w.oldData));
@@ -127,6 +148,41 @@ bool homeBack(const fs::path &root, const fs::path &at, const Note &note, int wa
     fs::remove(own, ec);
     const bool ok = carry(at, own, waitMs);
     if (ok && note) note(own);                // не всё вернулось — записано прежнее место, оно ещё есть
+    return ok;
+}
+
+namespace {
+bool programs(const fs::path &p) {
+    std::string n = toUtf8(p.filename());
+    for (char &c : n) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    const std::string e = n.size() > 4 ? n.substr(n.size() - 4) : std::string();
+    return n == "current" || n == "packages" || n == "update.exe" || n == kHomeMove || n == "desktop.ini" || n.starts_with(".") || n.starts_with("velopack") || (n.starts_with("lassubbik") && e == ".exe") || p.filename() == fromUtf8(kHomeName) || p.filename() == fromUtf8(kStage);
+}
+}  // namespace
+
+Aside othersAside(const fs::path &root, bool some) {
+    std::error_code ec;
+    std::vector<fs::path> all;
+    if (dir(root)) for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) if (!programs(it->path())) all.push_back(it->path());
+    if (all.empty()) return {};
+    fs::path to = in(root.parent_path(), kHomeOthers);
+    for (int n = 2; fs::exists(to, ec); ++n) to = in(root.parent_path(), (std::string(kHomeOthers) + " (" + std::to_string(n) + ")").c_str());
+    fs::create_directories(to, ec);
+    Aside r{!ec, to};
+    for (const fs::path &p : all) if (r.ok || some) r.ok = carry(p, to / p.filename(), 1000) && r.ok;
+    if (!r.ok && !some) othersBack(root, to);                       // заняты — ничего не трогаем
+    return r;
+}
+
+bool othersBack(const fs::path &root, const fs::path &at) {
+    if (at.empty() || !dir(at)) return true;
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    std::vector<fs::path> all;
+    for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
+    bool ok = true;
+    for (const fs::path &p : all) ok = carry(p, root / p.filename(), 1000) && ok;
+    fs::remove(at, ec);
     return ok;
 }
 

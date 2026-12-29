@@ -89,7 +89,12 @@ void Paints::Seat::order(std::vector<Order> list, ID3D11Device *shown) {
 // ---------------------------------------------------------------- что просит окно
 
 void Paints::setProject(const core::Project &p) {
-    { std::lock_guard g(m_lock); m_project = p; ++m_version; }
+    {
+        std::lock_guard g(m_lock);
+        if (!p.table(core::Kind::Mask).size()) { m_refused.clear(); m_failed.clear(); }       // проект закрыли: «Остановить» было про него
+        m_project = p;
+        ++m_version;
+    }
     m_wake.notify_all();
 }
 void Paints::setCursor(const core::Id &at, std::int64_t time) { std::lock_guard g(m_lock); m_at = at; m_cursor = time; }

@@ -49,6 +49,7 @@ public:
 
     void refresh();                           // пересчитать всё в стороне; потом changed()
     // Окно «Для автосубтитров нужно скачать модели»; всё уже есть — действие начинается сразу
+    void whenKnown(std::function<void()> f);           // когда посчитано, что уже скачано
     void need(const QString &title, const QString &note, const QList<int> &which, const Wanted &w);
     int download(const QList<int> &which, const QString &note = {}, const Wanted &w = {});
     void askRemove(int i);

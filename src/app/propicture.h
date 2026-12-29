@@ -1,5 +1,5 @@
 #pragma once
-// Вкладка «Профи», выбрана картинка: место, обводка и тень, фон и сияние, анимация, эффекты, привязка. Листы TabProPic и AllPic.
+// Вкладка «Видео и картинки», выбрана картинка: место, обводка и тень, фон и свечение, анимация, эффекты, движение.
 // Строки и правила — те же, что у реплики; вид и ключи — у самой картинки
 #include "pictureform.h"
 #include "picturelook.h"
@@ -7,7 +7,10 @@
 
 class ProPicture : public ProCue {
 public:
-    using ProCue::ProCue;
+    ProPicture(QWidget *page, Settings &settings, QObject *parent) : ProCue(page, settings, parent, QStringLiteral("pictureOpen")) { m_usual = {QStringLiteral("place")}; }
+    void leave();                                              // страницу забирает видео
+    std::function<void()> onCut;                               // «Убрать фон» или «Вернуть фон»
+    std::function<bool()> cutting;                             // фон как раз убирается
     void showPictures(const core::Project &p, const std::vector<core::Id> &clips);
     void timeMoved() override;
     std::function<void(const core::Id &)> onReplace;
@@ -18,7 +21,9 @@ protected:
     void restyle(core::Project &p, const core::Restyle &f) const override { core::restyleLook(p, m_clips, place(), f); }
     std::vector<core::Id> pictures() const override { return m_clips; }
     QString shape() const override;
-    void head(QBoxLayout *v) override;
+    void buildRight() override;
+    void head(QBoxLayout *v);
+    bool joined() const override { return false; }
     void sections(QBoxLayout *v) override;
     core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const override;
     bool under(const core::Id &id, std::int64_t at) const override;

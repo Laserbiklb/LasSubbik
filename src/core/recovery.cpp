@@ -1,5 +1,6 @@
 #include "recovery.h"
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <charconv>
 
@@ -104,7 +105,7 @@ std::uint64_t Journal::push(Op op) {
     return n;
 }
 
-void Journal::start(const fs::path &project, const Meta &m, const State &s, std::int64_t savedId, bool full) { push({Op::Start, project, m, s, nullptr, savedId, full}); }
+void Journal::start(const fs::path &project, const Meta &m, const State &s, std::int64_t savedId, bool full, bool near_) { push({Op::Start, project, m, s, nullptr, savedId, full, near_}); }
 void Journal::step(const State &a, StepPtr s, bool amended) { push({Op::Record, {}, {}, a, std::move(s), 0, amended}); }
 void Journal::go(const State &a) { push({Op::Record, {}, {}, a, nullptr, 0, false}); }
 std::uint64_t Journal::mark(const Id &mark) { Meta m; m.mark = mark; return push({Op::Mark, {}, m, {}, nullptr, 0, false}); }
@@ -195,7 +196,7 @@ Error Journal::openAt(const fs::path &target, bool full, const std::string &tail
 
 void Journal::open(bool full, const std::string &tail) {
     Error e = Error::NotFound;
-    if (!m_project.empty()) e = openAt(nearPath(m_project), full, tail);
+    if (m_near && !m_project.empty()) e = openAt(nearPath(m_project), full, tail);
     // Рядом с проектом нельзя — полная копия в папке данных: диск с проектом может и не вернуться
     if (e != Error::None) {
         const bool all = full || !m_project.empty();
@@ -232,6 +233,7 @@ void Journal::handle(Op &op) {
         m_meta = op.meta;
         m_state = op.state;
         m_savedId = op.savedId;
+        m_near = op.near_;
         m_marks.clear();
         m_tail.clear();
         m_saving = false;
@@ -263,6 +265,7 @@ void Journal::handle(Op &op) {
         m_project = op.project;
         m_meta = op.meta;
         m_savedId = op.savedId;
+        m_near = true;                             // сохранили — файл теперь наш
         m_marks.clear();
         m_saving = false;
         trouble(Error::None);
@@ -276,7 +279,7 @@ void Journal::handle(Op &op) {
     case Op::Finish:
         m_file.close();
         if (!m_path.empty()) remove(m_path);
-        if (!m_project.empty()) remove(nearPath(m_project));
+        if (m_near && !m_project.empty()) remove(nearPath(m_project));
         m_path.clear();
         m_saving = m_failed = m_unflushed = false;
         m_state = State();
@@ -422,10 +425,13 @@ Recovered recover(const Pending &p, int limit) {
         else if (const bool amend = !j["amend"].isNull(); amend || !j["step"].isNull()) {
             StepPtr s = stepFrom(j[amend ? "amend" : "step"]);
             if (s->broken()) break;
-            addStep(r.state, std::move(s), amend, limit);
+            addStep(r.state, std::move(s), amend, INT_MAX);        // обрезать — в конце: дальше могут вернуться к раннему шагу
         } else if (!goToId(r.state, j["go"].toInt()))
             break;  // дальше действия опираются на то, чего нет: берём, что успели
     }
+    Document whole(limit);
+    whole.reset(std::move(r.state));
+    r.state = whole.state();
     return r;
 }
 

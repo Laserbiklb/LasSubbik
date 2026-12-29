@@ -101,45 +101,54 @@ static void cutting() {
     CHECK(!q.get<Clip>(C(1))->joinTo);
 }
 
+// Дырка закрывается, только если над ней и под ней ничего чужого; остальное удаление не трогает
+static void neighbours() {
+    const Project full = base();
+    Erased e = erase(full, {C(3)}, {});
+    CHECK(!pieceOf(e.project, C(3)) && !pieceOf(e.project, C(4)) && !e.shifted && near_(at(e.project, 5), 8));
+    CHECK(pieceOf(e.project, C(13)) && near_(till(e.project, 12), 5) && near_(at(e.project, 14), 9) && near_(till(e.project, 30), 12) && e.project.table(Kind::Mask).size() == 1 && count(e.project) == count(full) - 2);
+    e = erase(full, {C(1)}, {});
+    CHECK(pieceOf(e.project, C(11)) && near_(at(e.project, 3), 4) && !e.shifted);
+    // Копия — на то же время, видео и его звук снова пара
+    const Pasted d = duplicate(full, {C(3)});
+    CHECK(d.pieces.size() == 2 && clean(d.project));
+    Id link;
+    for (const Id &id : d.pieces) { const auto c = d.project.get<Clip>(id); CHECK(c && c->start == sec(4) && c->length == sec(4) && c->link && !(c->link == full.get<Clip>(C(3))->link) && (!link || link == c->link)); link = c->link; }
+    for (const Id &id : d.pieces) if (const auto t = d.project.get<Track>(d.project.get<Clip>(id)->track); t->type == int(TrackType::Video)) CHECK(t->order < full.get<Track>(T(4))->order);
+}
+
 static void erasing() {
-    const Project p = base();
+    Project p_ = base();                                       // без субтитров, маски и музыки: закрывать дырку ничто не мешает
+    for (const int n : {11, 12, 13, 14}) p_.erase<Cue>(C(n));
+    p_.erase<Mask>(C(20));
+    p_.erase<Clip>(C(30));
+    const Project p = p_;
     // Середина: всё правее подъехало, лежавшее над куском ушло, края подрезаны
     Erased e = erase(p, {C(3)}, {});
     CHECK(near_(at(e.project, 5), 4) && near_(at(e.project, 6), 4) && !pieceOf(e.project, C(3)) && !pieceOf(e.project, C(4)) && e.shifted == sec(4) && clean(e.project));
-    CHECK(near_(till(e.project, 12), 4) && !pieceOf(e.project, C(13)) && near_(at(e.project, 14), 5) && near_(till(e.project, 11), 2));
     CHECK((marks(e.project) == std::vector<double>{1, 5}));
     CHECK(e.moved(sec(2)) == sec(2) && e.moved(sec(6)) == sec(4) && e.moved(sec(10)) == sec(6));
-    double song = 0;
-    e.project.each<Clip>([&](const Clip &c) { if (c.track == T(6)) song += double(c.length) / double(kFlicks); });
-    CHECK(near_(song, 8));
-    // Маска поперёк: движение после выреза то же
-    std::vector<Mask> m;
-    e.project.each<Mask>([&](const Mask &x) { m.push_back(x); });
-    std::sort(m.begin(), m.end(), [](const Mask &a, const Mask &b) { return a.start < b.start; });
-    CHECK(m.size() == 2 && m[1].start == sec(4) && m[1].end == sec(6) && near_(valueAt(*m[1].keys.find("x"), 0).n[0], valueAt(*p.get<Mask>(C(20))->keys.find("x"), sec(6)).n[0]));
     // Выключено — дырка остаётся
     e = erase(p, {C(3)}, {false, false});
-    CHECK(near_(at(e.project, 5), 8) && !e.shifted && near_(till(e.project, 12), 5));
+    CHECK(near_(at(e.project, 5), 8) && !e.shifted);
     // Место занято другим видео — тоже
     Project q = p;
     clip(q, 40, 3, kFilm, 5, 1);
     CHECK(near_(at(erase(q, {C(3)}, {}).project, 5), 8) && near_(at(erase(q, {C(40)}, {}).project, 5), 8));
     // Начало: к нулю; только «Сдвигать к началу»
     e = erase(p, {C(1)}, {false, true});
-    CHECK(near_(at(e.project, 3), 0) && near_(at(e.project, 12), 0) && !pieceOf(e.project, C(11)) && e.shifted == sec(4));
+    CHECK(near_(at(e.project, 3), 0) && e.shifted == sec(4));
     CHECK(near_(at(erase(p, {C(1)}, {false, false}).project, 3), 4));
-    // Не видео — ничего не едет
-    CHECK(near_(at(erase(p, {C(12)}, {}).project, 5), 8) && near_(at(erase(p, {C(30)}, {}).project, 5), 8) && rowsOf(erase(p, {C(30)}, {}).project).rows.size() == 5);
     // Несколько: справа налево
     e = erase(p, {C(1), C(5)}, {});
-    CHECK(near_(at(e.project, 3), 0) && e.shifted == sec(8) && clean(e.project) && near_(at(e.project, 13), 1.2));
+    CHECK(near_(at(e.project, 3), 0) && e.shifted == sec(8) && clean(e.project));
     e = erase(p, {C(1), C(3), C(5)}, {});
     CHECK(!e.project.table(Kind::Cue).size() && !e.project.table(Kind::Mask).size() && e.shifted == sec(12));
     // Запертое стоит и не режется
-    q = p;
+    q = base();
     lock(q, 1); lock(q, 5);
-    e = erase(q, {C(3), C(13)}, {});
-    CHECK(near_(at(e.project, 13), 5.2) && near_(at(e.project, 4), 4) && near_(at(e.project, 6), 8) && near_(at(e.project, 5), 4));
+    e = erase(q, {C(3), C(13)}, {});                           // запертая реплика на этом месте осталась — дырка тоже
+    CHECK(near_(at(e.project, 13), 5.2) && near_(at(e.project, 4), 4) && near_(at(e.project, 6), 8) && near_(at(e.project, 5), 8) && !e.shifted);
 }
 
 static void rippling() {
@@ -224,9 +233,6 @@ static void clipboard() {
     Project has; has.put(m);
     r = pasteIn(has, copyOut(p, {C(1)}), 0);
     CHECK(r.project.table(Kind::Media).size() == 1 && r.project.get<Clip>(*r.pieces.begin())->media == m.id);
-    // Дублировать — встык за выделенным
-    r = duplicate(p, {C(5), C(14)});
-    CHECK(clean(r.project) && std::any_of(r.pieces.begin(), r.pieces.end(), [&](const Id &id) { return pieceOf(r.project, id)->start == sec(12) && pieceOf(r.project, id)->track == T(4); }));
 }
 
 static void groups() {
@@ -292,6 +298,7 @@ static void chaos() {
     Project p = base();
     for (int i = 0; i < 30000; ++i) { Cue q; q.id = {4, std::uint64_t(i)}; q.track = T(1); q.start = sec(20 + i); q.end = q.start + sec(.5); p.put(q); }
     const auto t0 = std::chrono::steady_clock::now();
+    p.erase<Cue>(C(12)); p.erase<Cue>(C(13)); p.erase<Mask>(C(20)); p.erase<Clip>(C(30));       // чужого на этом месте нет — дырка закрывается
     const Erased e = erase(p, {C(3)}, {});
     std::printf("  30 000 реплик: удалить кусок и сдвинуть всё правее — %.0f мс\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     CHECK(e.shifted == sec(4));
@@ -301,7 +308,7 @@ int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    cutting(); erasing(); rippling(); clipboard(); groups(); chaos();
+    cutting(); neighbours(); erasing(); rippling(); clipboard(); groups(); chaos();
     std::printf("Разрез и сдвиг: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

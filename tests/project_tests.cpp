@@ -131,7 +131,7 @@ static void history() {
     p.put(s);
     CHECK(!d.commit(p, "То же самое", 1) && !d.canUndo());
     for (int w = 100; w < 110; ++w) { s.width = w; Project q = d.project(); q.put(s); d.preview(q); CHECK(d.project().settings()->width == w && d.state().steps.empty()); }
-    CHECK(d.commit(d.project(), "Ширина", 2) && d.state().steps.size() == 1);  // жест — один шаг
+    CHECK(d.commit(d.project(), "Растянуть вширь", 2) && d.state().steps.size() == 1);  // жест — один шаг
     CHECK(d.undo() && d.project().settings()->width == 1920 && d.state().id() == 0 && d.redo() && d.project().settings()->width == 109);
     d.preview(Project());
     d.cancelPreview();
@@ -575,7 +575,7 @@ static void sequence() {
     const Added a = addFiles({}, two, 0);
     const Project &p = a.project;
     CHECK(p.settings()->width == 1082 && p.settings()->height == 1920 && p.settings()->fpsNum == 30000);
-    CHECK(p.table(Kind::Track).size() == 4 && p.table(Kind::Clip).size() == 3 && p.table(Kind::Media).size() == 2 && a.clips.size() == 2);
+    CHECK(p.table(Kind::Track).size() == 2 && p.table(Kind::Clip).size() == 3 && p.table(Kind::Media).size() == 2 && a.clips.size() == 2);
     const auto c0 = p.get<Clip>(a.clips[0]), c1 = p.get<Clip>(a.clips[1]);
     const Grid g(p);
     CHECK(c0->start == 0 && c1->start == c0->length && g.snap(c0->length) == c0->length && g.snap(c1->start + c1->length) == c1->start + c1->length);
@@ -583,7 +583,7 @@ static void sequence() {
     std::vector<Track> t;
     p.each<Track>([&](const Track &x) { t.push_back(x); });
     std::sort(t.begin(), t.end(), [](const Track &x, const Track &y) { return x.order < y.order; });
-    CHECK(t[0].name == "Видео 2" && t[1].name == "Видео 1" && t[2].name == "Аудио 1" && t[3].name == "Аудио 2");
+    CHECK(t.size() == 2 && t[0].name == "Видео 1" && t[1].name == "Аудио 1");
     const auto s = soundsIn(p, 0, kFlicks);
     CHECK(s.size() == 1 && s[0].clip->link == c0->link && c0->link && s[0].clip->length == c0->length && !c1->link);
     CHECK(soundsIn(p, c1->start, c1->start + 1).empty());

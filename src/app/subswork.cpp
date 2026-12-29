@@ -1,4 +1,5 @@
 // Окно программы и файлы субтитров: загрузить, вместе с видео и без, сохранить. Меню «Автосубтитры ▾».
+#include "procue.h"
 #include "bindmenu.h"
 #include "board.h"
 #include "cueplace.h"
@@ -101,22 +102,19 @@ void MainWindow::makeSubs() {
         const core::Retimed r = core::retime(p, id, a, b);
         if (r == core::Retimed::NoRoom) return tx("cue.time.room");
         if (r == core::Retimed::Short) return tx("cue.time.short");
-        if (r == core::Retimed::Done) m_workspace->edit(std::move(p), tx("step.cue.time"));
+        if (r == core::Retimed::Done && m_workspace->edit(std::move(p), tx("step.cue.time")) && !m_player->playing())
+            if (const auto c = m_workspace->project().get<core::Cue>(id); c && (m_player->cursor() < c->start || m_player->cursor() >= c->end)) m_player->go(c->start, false);       // реплика уехала из-под курсора — её всё равно видно
         return QString();
     };
     makeSpelling();
     makeLook();
-    m_cues->pickColor = [this](QWidget *at, const QString &now, std::function<void(const QString &)> set) {
-        auto *c = new ColorPopup(this, m_settings, now);
-        c->onLive = c->onDone = std::move(set);
-        c->onHint = m_look->onHint;
-        c->openAt(at);
-    };
+    m_cues->onLetters = [this] { showLetters(); };
     m_cues->who = [this] { const MenuItem m = whoItem(); return m.sub ? m.sub() : QList<MenuItem>(); };
     m_timeline->whoSpeaks = [this] { return whoItem(); };
     m_timeline->stick = [this] { return bindMenu(); };
+    m_cues->onSplit = [this](const core::Id &id, std::size_t byte) { splitCue(id, byte); };
     m_cues->onBegin = [this] { finishText(true); };
-    m_cues->onEditing = [this] { showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
+    m_cues->onEditing = [this] { showLetters(); showHint(); if (!m_cues->editor()) m_hint->flash({}, 0); };      // закрыли — сообщение о правке больше не нужно
     m_cues->onBad = [this](const QString &s) { m_hint->flash(s); };
     m_cues->menu = [this](const core::Id &id) { return cueMenu(id); };
     m_cues->onPick = [this](const core::Picked &s, const core::Id &id) {
@@ -137,7 +135,8 @@ void MainWindow::makeSubs() {
     };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("load"))) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger(QStringLiteral("subs.load")); });
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("own"))) connect(b, &QAbstractButton::clicked, this, [this] { addCue(); });
-    m_timeline->onCueText = [this](const core::Id &id) { QTimer::singleShot(0, this, [this, id] { setTab(Tab::Subs); m_cues->edit(id); }); };
+    m_timeline->onCueText = [this](const core::Id &id) { QTimer::singleShot(0, this, [this, id] { setTab(Tab::Subs); editOnLane(id); }); };
+    m_timeline->onPress = [this] { finishText(true); };       // щёлкнули мимо поля — записано
     m_timeline->onText = [this](std::int64_t at, const core::Id &lane) { addCueAt(at, lane); };
     if (auto *b = m_left->page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("source"))) connect(b, &QAbstractButton::pressed, this, [this, b] {
         auto *m = new Menu(b);
@@ -190,11 +189,30 @@ void MainWindow::showSubs() {
     if (m_look) showGrips(p);
 }
 
+CueField *MainWindow::typing() const { return videoText() ? videoText()->field() : m_cues && m_cues->editor() ? m_cues->editor()->field() : nullptr; }
+void MainWindow::showLetters() {
+    if (m_look) m_look->lettersChanged();
+}
+
 void MainWindow::makeLook() {
-    m_look = new LookTab(m_right->page(Tab::Subs), m_settings, this);
+    m_look = new ProCue(m_right->page(Tab::Subs), m_settings, this);
+    m_look->field = [this] { return typing(); };
+    m_look->onLetterFont = [this](CueField *f) { openWordFonts(f); };
     m_look->refuse = [this] { return m_voice->refuse(); };
     m_look->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showSubs(); } };
-    m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); };
+    m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };
+    m_look->shownAt = [this] {
+        const core::Project &p = m_workspace->project();
+        for (const auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts())) if (s.cue->id == m_timeline->taken()) {
+            const core::FrameBox b = captionBox(p, s);
+            const core::Rect f = m_player->frameRect();
+            const double k = m_preview->devicePixelRatioF(), x = double(f.w) / p.settings()->width / k, y = double(f.h) / p.settings()->height / k;
+            const auto [l, r] = std::minmax({b.x[0], b.x[1], b.x[2], b.x[3]});
+            const auto [t, d] = std::minmax({b.y[0], b.y[1], b.y[2], b.y[3]});
+            return QRect(m_preview->mapToGlobal(QPoint(qRound(f.x / k + l * x), qRound(f.y / k + t * y))), QSize(qRound((r - l) * x), qRound((d - t) * y)));
+        }
+        return QRect();
+    };
     m_look->where = [this] { return core::KeyPlace{m_player->place(), m_autokey}; };
     m_look->onDemo = [this](const core::Project &p, const letters::Demo &d) {
         if (m_player->playing()) return;
@@ -210,6 +228,7 @@ void MainWindow::makeLook() {
         auto *w = new NameDialog(this, tx("style.save.title"), tx("style.save.name"));
         w->setAttribute(Qt::WA_DeleteOnClose);
         w->field()->setMaxLength(40);
+        w->field()->setText(m_look->styleName());          // стоит сохранённый — его и перезаписать
         w->onName = std::move(then);
         m_nameDialog = w;
         w->ask();
@@ -217,6 +236,19 @@ void MainWindow::makeLook() {
     m_look->onNewStyle = [this] { m_workspace->session().subs = LookTab::forNew(m_settings); };
     m_look->onNewStyle();
     m_look->show({}, {}, {});
+}
+
+void MainWindow::splitCue(const core::Id &id, std::size_t byte) {
+    if (m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    const core::Split r = core::splitCue(p, id, byte);
+    if (r != core::Split::Done) return void(m_messages->show(core::MessageKind::Info, tx("cue.split.no"), tx(r == core::Split::Short ? "cue.split.short" : "cue.split.word")));
+    m_workspace->edit(std::move(p), tx("cue.split"));
+}
+void MainWindow::joinCue(const core::Id &id) {
+    if (m_voice->refuse()) return;
+    core::Project p = m_workspace->project();
+    if (core::joinCue(p, id) && m_workspace->edit(std::move(p), tx("cue.join"))) m_timeline->setPicked({id});
 }
 
 QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
@@ -234,6 +266,9 @@ QList<MenuItem> MainWindow::cueMenu(const core::Id &id) {
     item("cue.look.copy", [this, id] { copyLook(id); });
     item("cue.look.paste", open && m_lookCopied ? std::function<void()>([this] { pasteLook(); }) : nullptr);
     l << MenuItem::separator();
+    item("cue.split", open ? std::function<void()>([this, id] { splitCue(id, core::kMiddle); }) : nullptr);
+    l.last().hint = tx("cue.split.tip");
+    item("cue.join", open && core::nextCue(p, id) ? std::function<void()>([this, id] { joinCue(id); }) : nullptr);
     item("menu.duplicate", open ? std::function<void()>([this] { m_timeline->duplicateMarked(); }) : nullptr);
     item("menu.delete", open ? std::function<void()>([this] { m_timeline->eraseMarked(); }) : nullptr);
     return l;
@@ -324,7 +359,7 @@ void MainWindow::openPeople() {
     m_people->refresh(m_workspace->project());
     // Выбрана реплика с персонажем — он и выбран
     if (const auto c = m_workspace->project().get<core::Cue>(m_cues->current())) if (core::speakerOf(m_workspace->project(), *c)) m_people->setCurrent(c->speaker);
-    m_people->openAt({qMin(m_left->width() + 18, qMax(8, width() - 388)), 120}, false, false);
+    m_people->openAt({qBound(8, m_left->window() != this ? 8 : m_left->x() < width() / 2 ? m_left->geometry().right() + 18 : m_left->x() - 388, qMax(8, width() - 388)), 120}, false, false);
 }
 
 QList<MenuItem> MainWindow::subsMenu() {
@@ -336,13 +371,24 @@ QList<MenuItem> MainWindow::subsMenu() {
     place("subs.here", nullptr, "here");
     place("subs.groq", "subs.groq.how", "groq");
     place("subs.assembly", "subs.assembly.how", "assemblyai");
-    item("subs.keys", nullptr, [this] { openSettings(SettingsWindow::Translate); });
     head("subs.from.picture");
     item("subs.burned", "subs.burned.how", [this] { findBurned(); });
     item("subs.frame", "subs.frame.how", [this] { readFrame(); });
+    // Оба считаются на этом компьютере. Включили при онлайн-сервисе, а модели нет — предложить её сразу, а не посреди распознавания
+    head("subs.during");
+    const bool away = asrWhere() != QStringLiteral("here");
+    const auto flip = [&](const char *text, const char *key, const char *model, const char *title) {
+        item(text, nullptr, [this, away, key, model, title] {
+            const bool on = !optionOn(m_settings, key);
+            m_settings.set(QString::fromLatin1(key), on);
+            if (on && away) m_library->need(tx(title), tx("subs.during.note"), {m_library->find(model)}, {});
+        });
+        l.last().checked = optionOn(m_settings, key);
+    };
+    flip("subs.who.now", "asrWho", "community-1", "who.need");
+    flip("subs.words.now", "asrWords", "aligner-ultra", "subs.need.words");
+    if (!away) { l.last().checked = true; l.last().enabled = false; l.last().hint = tx("subs.words.here"); }       // на этом компьютере время слов и так считается точно
     head("subs.who");
-    item("subs.who.now", nullptr, [this] { m_settings.set(QStringLiteral("asrWho"), !optionOn(m_settings, "asrWho")); });
-    l.last().checked = optionOn(m_settings, "asrWho");
     item("subs.who.later", nullptr, [this] { nameVoices(); });
     if (!canName()) { l.last().enabled = false; l.last().hint = tx("who.empty"); }
     head("subs.file");
@@ -460,21 +506,22 @@ void MainWindow::takeInside(const subsin::Track &t, const core::Id &clip, std::i
         out->fail = media::readSubs(t.path.toStdWString(), t.stream, raw, c.stop(), [&c](double p) { c.part(p); });
         if (out->fail == media::Fail::None) out->file = core::readTrack(raw.cues, raw.kind, raw.header);
     };
-    s.done = [this, out, clip, at, name = nameOf(t.path), id = m_workspace->session().id()](bool stopped) {
+    s.done = [this, out, clip, at, open = m_workspace->at(), name = nameOf(t.path), id = m_workspace->session().id()](bool stopped) {
         if (stopped || m_workspace->session().id() != id) return;
         if (out->fail != media::Fail::None) { m_messages->show(core::MessageKind::Error, tx("subs.in.failed"), name); return; }
         if (out->file.state != core::CueFile::Good) { m_messages->show(core::MessageKind::Info, tx("subs.in.empty"), name); return; }
         const int count = int(out->file.cues.size());
-        const auto put = [this, out, clip, at, count](bool replace) {
-            m_voice->later([this, out, clip, at, count, replace] {
-                const core::Project &p = m_workspace->project();
+        const auto put = [this, out, clip, at, open, count](bool replace) {
+            m_voice->later([this, out, clip, at, open, count, replace] {
+                const core::Project p = viewAt(open);
+                if (!p.settings()) return;
                 const auto now = p.get<core::Clip>(clip);          // пока доставали, клип могли передвинуть
                 const core::LaidCues r = core::loadCues(p, {{out->file.cues, now ? now->start : at}}, replace);
-                m_workspace->edit(r.project, tx("step.subs.in").arg(count));
+                if (!editAt(open, r.project, tx("step.subs.in").arg(count))) return;
                 m_hint->flash(r.tracks > 1 ? tx("subs.loaded.tracks").arg(r.cues).arg(r.tracks) : tx("subs.loaded").arg(r.cues), 5000);
             });
         };
-        if (!core::hasCues(m_workspace->project())) return put(false);
+        if (!core::hasCues(viewAt(open))) return put(false);
         m_subsQuestion = new Question(this, tx("subs.in.count").arg(count), tx("subs.ask.text"),
                                       {{tx("cancel"), {}}, {tx("subs.ask.over"), [put](bool) { put(false); }}, {tx("subs.ask.replace"), [put](bool) { put(true); }}});
         m_subsQuestion->ask();

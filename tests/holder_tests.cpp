@@ -159,6 +159,9 @@ static void steps() {
     e = holdOn(j, [&](const auto &x, const auto &p, std::stop_token t) { if (calls == 6) stop.request_stop(); return net(x, p, t); }, stop.get_token());
     CHECK(e.stopped && e.found.size() >= 7 && e.found.size() <= 8);
     j.picture = [&](std::int64_t n) { return n > 5 ? nullptr : still; };
+    e = holdOn(j, net, {});
+    CHECK(e.broken && e.found.size() >= 2 && !e.stopped);          // найденное до сбоя остаётся
+    j.picture = [&](std::int64_t) { return std::shared_ptr<const core::Dots>(); };
     bool threw = false;
     try { holdOn(j, net, {}); } catch (const Trouble &) { threw = true; }
     CHECK(threw);

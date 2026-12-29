@@ -29,7 +29,7 @@ struct PackPlan {
     std::vector<PackItem> items;                   // кроме самого .lsub
     std::vector<std::string> missing;              // чего нет на месте: в архив не попадут
     std::uint64_t size = 0;
-    struct Part { int count = 0; std::uint64_t size = 0; } video, sound, picture, rest;    // для окна; rest — папка данных
+    struct Part { int count = 0; std::uint64_t size = 0; } video, sound, picture, rest, fonts;    // для окна; rest — папка данных
 };
 // project — имя без расширения; data — папка данных (может не быть). Одинаковые имена получают « (2)»
 PackPlan packPlan(const State &s, const std::string &project, const fs::path &data);

@@ -88,14 +88,14 @@ Restyle sharedOnly(const Restyle &f) {
         CueStyle n = s;
         f(n);
         s.outline = n.outline; s.second = n.second;
-        s.shadow = n.shadow; s.shadowShift = n.shadowShift; s.shadowBlur = n.shadowBlur; s.shadowColor = n.shadowColor;
+        s.shadow = n.shadow; s.shadowShift = n.shadowShift; s.shadowBlur = n.shadowBlur; s.shadowAngle = n.shadowAngle; s.shadowSpread = n.shadowSpread; s.shadowColor = n.shadowColor;
         s.box = n.box; s.boxOpacity = n.boxOpacity; s.boxPad = n.boxPad; s.boxRadius = n.boxRadius; s.boxColor = n.boxColor;
-        s.glow = n.glow; s.glowPower = n.glowPower; s.glowWidth = n.glowWidth; s.glowColor = n.glowColor;
+        s.glow = n.glow; s.glowPower = n.glowPower; s.glowWidth = n.glowWidth; s.glowSpread = n.glowSpread; s.glowColor = n.glowColor;
         s.bend = n.bend; s.bendPower = n.bendPower; s.bendUpright = n.bendUpright;
         s.blend = n.blend; s.wear = n.wear; s.wearSeed = n.wearSeed; s.light = n.light;
-        s.innerGlow = n.innerGlow; s.innerGlowPower = n.innerGlowPower; s.innerGlowWidth = n.innerGlowWidth; s.innerGlowColor = n.innerGlowColor;
-        s.innerShadow = n.innerShadow; s.innerShadowShift = n.innerShadowShift; s.innerShadowBlur = n.innerShadowBlur; s.innerShadowColor = n.innerShadowColor;
-        s.bevel = n.bevel; s.bevelSize = n.bevelSize; s.bevelDepth = n.bevelDepth; s.bevelSoft = n.bevelSoft; s.bevelLight = n.bevelLight; s.bevelDark = n.bevelDark;
+        s.innerGlow = n.innerGlow; s.innerGlowPower = n.innerGlowPower; s.innerGlowWidth = n.innerGlowWidth; s.innerGlowChoke = n.innerGlowChoke; s.innerGlowCenter = n.innerGlowCenter; s.innerGlowColor = n.innerGlowColor;
+        s.innerShadow = n.innerShadow; s.innerShadowShift = n.innerShadowShift; s.innerShadowBlur = n.innerShadowBlur; s.innerShadowChoke = n.innerShadowChoke; s.innerShadowOwn = n.innerShadowOwn; s.innerShadowAngle = n.innerShadowAngle; s.innerShadowColor = n.innerShadowColor;
+        s.bevel = n.bevel; s.bevelSize = n.bevelSize; s.bevelDepth = n.bevelDepth; s.bevelSoft = n.bevelSoft; s.bevelHigh = n.bevelHigh; s.bevelDown = n.bevelDown; s.bevelLight = n.bevelLight; s.bevelDark = n.bevelDark;
         s.volume = n.volume; s.volumeDepth = n.volumeDepth; s.volumeColor = n.volumeColor;
     };
 }

@@ -48,17 +48,20 @@ public:
     void show(const core::Project &p, std::vector<core::Id> ids);
     const std::vector<core::Id> &ids() const { return m_ids; }
     std::function<void(const core::Id &)> onPick;
+    std::function<void(const core::Id &)> onFree;              // крестик справа: отцепить
+    QRect cross(int row) const { return {width() - 26, row * kRow + (kRow - 22) / 2, 22, 22}; }
     QSize sizeHint() const override { return {200, int(m_ids.size()) * kRow}; }
 
 protected:
     void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
-    void leaveEvent(QEvent *) override { m_hot = -1; update(); }
+    void leaveEvent(QEvent *) override { m_hot = -1; m_crossHot = false; update(); }
 
 private:
     int at(const QPoint &p) const { const int i = p.y() < 0 ? -1 : p.y() / kRow; return i < int(m_ids.size()) ? i : -1; }
     core::Project m_project;
     std::vector<core::Id> m_ids;
     int m_hot = -1;
+    bool m_crossHot = false;
 };

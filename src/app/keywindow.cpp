@@ -38,9 +38,9 @@ KeyWindow::KeyWindow(QWidget *owner, const QString &service, const QString &now)
         y += 17 + 9;
     };
     if (groq) step("key.groq.1", "key.groq.1.link", "key.groq.1.end", "https://console.groq.com/keys");
-    else step("key.assembly.1", "key.assembly.1.link", "key.assembly.1.end", "https://www.assemblyai.com/dashboard/signup");
+    else step("key.assembly.1", "key.assembly.1.link", "key.assembly.1.end", "https://www.assemblyai.com/dashboard/get-started?product=tts");
     if (groq) step("key.groq.2", nullptr, nullptr, nullptr);
-    else step("key.assembly.2", "key.assembly.2.link", "key.assembly.2.end", "https://www.assemblyai.com/dashboard/home");
+    else step("key.assembly.2", "key.assembly.2.link", "key.assembly.2.end", "https://www.assemblyai.com/dashboard/get-started?product=tts");
     step("key.3", nullptr, nullptr, nullptr);
     y += 12 - 9;
     m_field = new TextField(tx(groq ? "set.key.groq" : "set.key.assembly"), this);

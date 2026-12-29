@@ -283,7 +283,15 @@ void AnimPopup::place() {
     m_slider->setGeometry(m_name->geometry().right() + 11, y, m_field->x() - 10 - m_name->geometry().right() - 11, 28);
     // Как на листах: правый край — в 6 точках от панели, список — против нижней трети окна
     const QRect area = (parentWidget() ? parentWidget()->screen() : screen())->availableGeometry();
-    placeBody({qBound(area.left(), m_box.x() - 106 - kWide, area.right() + 1 - kWide), qBound(area.top(), m_box.y() - (part() == core::AnimPart::Loop ? 237 : 317), area.bottom() + 1 - size.height())});
+    QPoint to(qBound(area.left(), m_box.x() - 106 - kWide, area.right() + 1 - kWide), qBound(area.top(), m_box.y() - (part() == core::AnimPart::Loop ? 237 : 317), area.bottom() + 1 - size.height()));
+    if (avoid.isValid() && QRect(to, size).intersects(avoid)) {
+        // Над надписью, под ней или рядом с полем справа — где помещается
+        if (avoid.top() - 8 - size.height() >= area.top()) to.setY(avoid.top() - 8 - size.height());
+        else if (avoid.bottom() + 8 + size.height() <= area.bottom()) to.setY(avoid.bottom() + 9);
+        else if (avoid.right() + 8 + kWide <= area.right()) to.setX(avoid.right() + 9);
+        else if (avoid.left() - 8 - kWide >= area.left()) to.setX(avoid.left() - 8 - kWide);
+    }
+    placeBody(to);
     update();
 }
 void AnimPopup::openAt(QWidget *box) { m_box = box->mapToGlobal(QPoint(0, 0)); place(); show(); }

@@ -1,10 +1,12 @@
 // Окно программы и вкладка «Оформление»: карандаш и ластик на видео, рисунки и водяной знак мышью, обложка.
 #include "burnwindow.h"
 #include "captiondrag.h"
+#include "captionwork.h"
 #include "coverwindow.h"
 #include "decortab.h"
 #include "picturelook.h"
 #include "mainwindow.h"
+#include "montage.h"
 #include "markplace.h"
 #include "penbar.h"
 #include "pick.h"
@@ -39,26 +41,26 @@ void MainWindow::makeDecor() {
     m_decor->onEdit = edit;
     m_decor->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
     m_decor->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
-    m_decor->record = [this] { return m_autokey; };
     m_decor->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
-    m_decor->pictureShape = [this](const core::Id &media) { return shapeOf(media); };
-    m_decor->onPick = [this](const core::Id &id) { m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{}); };
+    m_decor->onPick = [this](const core::Id &id) {
+        m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
+        // Как в «Чистке кадра»: выбранное видно сразу
+        if (const auto x = id ? core::pieceOf(m_workspace->project(), id) : std::nullopt; x && !m_player->playing() && (m_player->place() < x->start || m_player->place() >= x->end)) m_player->go(x->start, false);
+    };
     m_decor->onPicture = [this] { importFiles(pickPictures()); };
+    m_decor->drawingNow = [this] { return m_pencil; };
     m_decor->onPencil = [this] { m_commands.trigger(QStringLiteral("pencil")); };
-    m_decor->onAll = [this] { openAllSettings(); };
-    m_decor->onDemo = [this](const core::Project &p, letters::Demo d) {
+    m_pro->pictures->onDemo = [this](const core::Project &p, letters::Demo d) {
         if (m_player->playing()) return;
         double length = 0;
         for (const core::Id &id : d.clips) if (const auto c = p.get<core::Clip>(id); c && m_player->place() >= c->start && m_player->place() < c->start + c->length) length = std::max(length, core::demoLength(*c, core::lookOf(*c), d.parts, d.still));
         if (length <= 0) return m_hint->flash(tx("appear.no.picture"));
         m_player->playDemo(d, length);
     };
-    m_decor->onDemoEnd = m_look->onDemoEnd;
-    m_decor->onReplace = [this](const core::Id &id) { replaceClip(id); };
-    m_decor->onCut = [this] { cutBack(); };
-    m_decor->cutting = [this] { return m_cutting; };
+    m_pro->pictures->onCut = [this] { cutBack(); };
+    m_pro->pictures->cutting = [this] { return m_cutting; };
     m_timeline->cutBack = [this] { return cutItem(); };
-    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) { if (s == Qt::ApplicationActive) checkCuts(); });
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) { if (s == Qt::ApplicationActive) checkCuts(); checkFiles(); });      // уходя — запомнить, вернувшись — сравнить
     m_decor->onWhat = [this] { showGrips(m_workspace->project()); showHint(); };
     m_decor->onMenu = [this](const core::Id &id, const QPoint &at) {
         if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
@@ -75,7 +77,9 @@ void MainWindow::makeDecor() {
     MarkTab *k = m_decor->mark();
     k->onMark = [this, edit](core::WaterMark m, const QString &title, const QString &merge) {
         core::Project p = m_workspace->project();
+        const core::WaterMark was = core::markOf(p);
         core::setMark(p, m);
+        if (!was.on && was.text.empty() && !m.text.empty()) core::turnMark(p, true);        // вписали текст — знак и нужен
         edit(std::move(p), title, merge);
     };
     k->onMarkLive = [this](const core::WaterMark &m) {
@@ -137,6 +141,7 @@ void MainWindow::makeDecor() {
     };
     connect(m_player, &Player::stateChanged, this, [this] { if (m_player->playing()) setPencil(false); });      // рисуют на паузе
     connect(m_player, &Player::moved, this, [this] {
+        if (previewFull() || m_player->showing()) return;
         if (m_pencil) { showBin(); showHint(); }
         if (m_tab == Tab::Decor && !m_press && !m_ink && !m_shift && !m_markPress) { m_decor->setTime(m_player->place()); showGrips(m_workspace->project()); }
     });
@@ -145,7 +150,10 @@ void MainWindow::makeDecor() {
 
 void MainWindow::showDecor() {
     if (!m_decor) return;
-    if (m_tab == Tab::Decor) m_decor->show(m_workspace->project(), m_timeline->picked(), m_timeline->taken(), m_player->place());
+    if (m_tab == Tab::Decor) {
+        m_decor->show(m_workspace->project(), m_timeline->picked(), m_timeline->taken(), m_player->place());
+        m_pro->show(m_workspace->project(), m_timeline->picked(), m_player->place());
+    }
     if (m_pencil) {
         if (m_player->empty() || m_player->recording()) setPencil(false);
         showBin();
@@ -261,7 +269,7 @@ void MainWindow::overInk(const QPointF &px) {
 // ---------------------------------------------------------------- рисунок и знак без карандаша
 
 // Где берут рисунки: «Оформление» и «Профи»
-bool MainWindow::inkTab() const { return (m_tab == Tab::Decor || m_tab == Tab::Pro) && !previewFull() && !m_player->empty() && !m_player->recording(); }
+bool MainWindow::inkTab() const { return m_tab == Tab::Decor && !previewFull() && !m_player->empty() && !m_player->recording(); }
 
 QPointF MainWindow::inFrame(const QPointF &px) const {
     const core::Rect f = m_player->frameRect();
@@ -297,6 +305,7 @@ letters::CaptionHit MainWindow::markHit(const QPointF &px) {
     const core::Project &p = m_workspace->project();
     const auto s = markShown(p);
     if (!s) return {};
+    if (const auto lane = p.get<core::Track>(core::kMarkTrack); lane && lane->locked) return {};        // заперт — мышью не сдвинуть
     if (m_forming != Forming::None && m_formed == core::kMark) return formHit(p, px).value_or(H{});
     const double k = m_preview->devicePixelRatioF();
     const QSize z = m_player->pixels();
@@ -374,7 +383,7 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_shift) {
         const QPointF from = inFrame(m_shift->px);
         if (!m_shift->on) {
-            if (std::abs(q.x() - from.x()) + std::abs(q.y() - from.y()) < 2) return true;
+            if ((px - m_shift->px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return true;
             if (m_voice->refuse()) { m_shift.reset(); return true; }
             m_shift->on = true;
         }
@@ -414,7 +423,7 @@ bool MainWindow::pullDecor(const QPointF &px, Qt::KeyboardModifiers k) {
     m.now = p;
     core::setMark(m.now, now);
     m_player->showLive(m.now, m_player->cursor());
-    m_decor->mark()->showMark(m.now);
+    if (!restPanel()) m_decor->mark()->showMark(m.now);
     showGrips(m.now);
     return true;
 }
@@ -458,7 +467,12 @@ std::optional<QCursor> MainWindow::overDecor(const QPointF &px) {
     if (h.what == H::Lean || h.what == H::Pin) return QCursor(Qt::CrossCursor);
     if (h.what == H::Leaf) return QCursor(Qt::SizeAllCursor);
     if (h.what == H::Body) return core::markOf(m_workspace->project()).corners ? QCursor(Qt::ArrowCursor) : QCursor(Qt::SizeAllCursor);
-    if (h.what == H::Corner) return QCursor(h.corner % 2 ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor);
+    if (h.what == H::Corner) {                     // повёрнутый знак — по-своему
+        const auto s = markShown(m_workspace->project());
+        const core::FrameBox b = s ? captionBox(m_workspace->project(), *s) : core::FrameBox();
+        const core::Way w = core::cornerWay({b.x[0], b.x[1], b.x[2], b.x[3]}, {b.y[0], b.y[1], b.y[2], b.y[3]}, h.corner);
+        return wayCursor(w.x, w.y);
+    }
     const core::InkHit i = inkAt(px);
     if (!i.drawing) return {};
     return i.corner < 0 ? QCursor(Qt::SizeAllCursor) : QCursor(i.corner == 0 || i.corner == 3 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
@@ -511,6 +525,47 @@ void MainWindow::inkMenu(const QPoint &global) {
     drop.run = [this] { m_timeline->eraseMarked(); };
     QList<MenuItem> l{readItem(), MenuItem::separator(), bindMenu(), twice};
     if (cutCan() != CutCan::No) l << cutItem();
+    core::Id picture;
+    for (const core::Id &id : m_timeline->picked()) if (const auto c = m_workspace->project().get<core::Clip>(id)) if (const auto t = m_workspace->project().get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) picture = id;
+    if (picture) {
+        MenuItem copy, paste;
+        copy.text = tx("cue.look.copy");
+        copy.run = [this, picture] { copyLook(picture); };
+        paste.text = tx("cue.look.paste");
+        paste.enabled = m_lookCopied.has_value();
+        paste.run = [this] { pasteLook(); };
+        l << MenuItem::separator() << copy << paste << MenuItem::separator();
+    }
+    MenuItem film;
+    film.text = tx("film.whole");
+    film.run = [this] {
+        if (m_voice->refuse()) return;
+        core::Project p = m_workspace->project();
+        const core::Names names{.image = tx("track.images").toStdString(), .drawings = tx("track.drawings").toStdString()};
+        bool any = false;
+        for (const core::Id &id : m_timeline->picked()) {
+            const auto c = p.get<core::Clip>(id);
+            const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+            if (p.get<core::Drawing>(id) || (t && t->type == int(core::TrackType::Image))) any = core::wholeFilm(p, id, names) || any;
+        }
+        if (any) m_workspace->edit(std::move(p), tx("film.whole"));
+    };
+    l << film;
+    // Как встала при добавлении: по центру и не крупнее, чем есть
+    const core::Project &now = m_workspace->project();
+    std::vector<core::Id> pictures;
+    for (const core::Id &id : m_timeline->picked()) if (const auto c = now.get<core::Clip>(id)) if (const auto t = now.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image) && !t->locked) pictures.push_back(id);
+    if (!pictures.empty()) {
+        MenuItem home;
+        home.text = tx("picture.home");
+        home.run = [this, pictures] {
+            if (m_voice->refuse()) return;
+            core::Project p = m_workspace->project();
+            for (const core::Id &id : pictures) for (const auto &[row, v] : {std::pair<const char *, core::Value>{"place", {{0, 0}, {}}}, {"turn", {{0}, {}}}, {"size", {{.5}, {}}}}) core::changePlace(p, id, row, v, m_player->place(), m_autokey);
+            m_workspace->edit(std::move(p), tx("picture.home"));
+        };
+        l << home;
+    }
     m->set(l << MenuItem::separator() << drop);
     m->popupAt(global);
 }

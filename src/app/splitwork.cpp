@@ -91,7 +91,11 @@ void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
     t.lane = core::TaskLane::Gpu;
     t.kind = "split";
     t.text = {tx("split.task"), tx("split.task.note"), tx("split.task.stop"), tx("split.task.stop.text"), tx("split.task.busy"), tx("split.task.busy.text"), tx("sound.split")};
-    t.work = [l, tool = splitter(), saved = !s.file().empty()](TaskControl &c) {
+    const auto part_ = std::make_shared<std::atomic<double>>(0);
+    auto *tick = new QTimer(this);
+    connect(tick, &QTimer::timeout, this, [this, tick, part_, w = std::weak_ptr<Splitting>(l)] { if (w.expired() || !m_splitting.lock()) { m_sound->setSplitting(-1); return tick->deleteLater(); } m_sound->setSplitting(*part_); });
+    tick->start(200);
+    t.work = [l, part_, tool = splitter(), saved = !s.file().empty()](TaskControl &c) {
         l->began = core::nowMs();
         double all = 0, done = 0;
         for (const core::SplitJob &j : l->jobs) all += double(j.part.to - j.part.from);
@@ -99,7 +103,7 @@ void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
             for (const core::SplitJob &j : l->jobs) {
                 const double part = double(j.part.to - j.part.from);
                 l->got.push_back(sound::separate(j, l->data / "audio" / "separated", [&](std::int64_t length, const sound::SplitRead &read, const sound::SplitWrite &write, const std::function<void(double)> &say) { return tool(length, read, write, say, c.stop(), l->made); },
-                                                 c.stop(), [&](double v) { c.part((done + v * part) / all); }, [&] { if (saved) core::markDataFolder(l->data, l->project); }));
+                                                 c.stop(), [&](double v) { *part_ = (done + v * part) / all; c.part(*part_); }, [&] { if (saved) core::markDataFolder(l->data, l->project); }));
                 done += part;
                 if (l->got.back().result != sound::Baked::Done) break;
             }
@@ -110,6 +114,7 @@ void MainWindow::startSplit(const std::vector<core::Id> &clips, bool many) {
     t.done = [this, l](bool stopped) {
         l->hold.reset();
         m_splitting.reset();
+        m_sound->setSplitting(-1);
         if (stopped || !(m_workspace->session().id() == l->project)) return;
         m_voice->later([this, l] { if (m_workspace->session().id() == l->project) splitDone(*l); });
     };

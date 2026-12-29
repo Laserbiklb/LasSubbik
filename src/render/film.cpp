@@ -450,7 +450,7 @@ int copied(AVPixelFormat format, int width, int height, media::FramePtr &f, cons
 struct Set {
     Set(const FilmJob &job) : stage(*job.indexes) {
         const core::Grid grid = core::renderGrid(job.clock, first);
-        stage.setFilm({job.frame, grid, job.setup.clear}, job.setup.subs);
+        stage.setFilm({job.frame, grid, job.setup.clear}, job.setup.subs, job.setup.subs);
         stage.setHooks([this] { { std::lock_guard g(lock); fresh = true; } wake.notify_all(); }, [this](const core::Id &media, bool) { suspects.push_back(media); });
         stage.setProject(job.project);
     }

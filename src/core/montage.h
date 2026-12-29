@@ -49,7 +49,7 @@ struct Clipboard {
 Clipboard copyOut(const Project &p, const Picked &picked);
 struct Pasted { Project project; Picked pieces; };
 // Взаимное положение сохраняется; место занято на всех дорожках вида — появится новая
-Pasted pasteIn(const Project &p, const Clipboard &c, std::int64_t at, const Names &names = {});
+Pasted pasteIn(const Project &p, const Clipboard &c, std::int64_t at, const Names &names = {}, bool above = false);      // above — не ниже своей дорожки: копию не должно закрыть видео
 Pasted duplicate(const Project &p, const Picked &picked, const Names &names = {});     // встык за выделенным
 
 // ---------- «Соединить» и «Разъединить»
@@ -58,6 +58,10 @@ bool canUngroup(const Project &p, const Picked &picked);
 void group(Project &p, const Picked &picked);
 void ungroup(Project &p, const Picked &picked);                    // убирает и соединение, и сцепку со звуком
 void settleLinks(Project &p);                      // и у пары видео со звуком: половины больше нет
+// Начало и конец маски, рисунка, картинки или реплики числом. carry — кусок едет целиком вместе с ключами, иначе двигаются его края.
+// Место на дорожке занято — кусок уходит на другую своего вида. Ложь — ничего не изменилось
+bool timePiece(Project &p, const Id &id, std::int64_t start, std::int64_t end, bool carry, const Names &names = {});
+bool wholeFilm(Project &p, const Id &id, const Names &names = {});         // от начала ролика до конца
 void settleGroups(Project &p);                     // в группе остался один — метка снимается
 
 }  // namespace core

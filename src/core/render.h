@@ -12,7 +12,7 @@ namespace core {
 
 enum class RenderBox { Mp4, Mov, Mkv, WebM };
 enum class RenderCodec { H264, H265, Av1, Vp9, ProRes422, ProRes4444 };
-enum class RenderSize { Project, P720, P1080, P1440, P2160, Hd, Uhd, Tall };       // Hd, Uhd, Tall — ровно 1920×1080, 3840×2160, 1080×1920
+enum class RenderSize { Project, P720, P1080, P1440, P2160, Hd, Uhd, Tall, Own };  // Hd, Uhd, Tall — ровно 1920×1080, 3840×2160, 1080×1920; Own — вписали сами
 enum class RenderQuality { High, Usual, Small };
 enum class RenderSound { Aac, Opus, Plain };
 enum class RenderNorm { Keep, Net, Tv };                       // не трогать, −14, −23 LUFS
@@ -23,6 +23,7 @@ struct RenderSetup {
     RenderCodec codec = RenderCodec::H264;
     RenderSize size = RenderSize::Project;
     RenderQuality quality = RenderQuality::Usual;
+    int ownW = 0, ownH = 0;                                    // «Свой…»
     std::int64_t fpsNum = 0, fpsDen = 1;                       // 0 — как в проекте
     bool cpu = false, quick = false, ten = false, clear = false;   // clear — прозрачный фон
     RenderSound sound = RenderSound::Aac;
@@ -59,8 +60,10 @@ struct RenderFrame {
     bool bars() const { return picW != w || picH != h; }
     bool operator==(const RenderFrame &) const = default;
 };
-RenderFrame renderFrame(RenderSize s, int projectW, int projectH);
+RenderFrame renderFrame(RenderSize s, int projectW, int projectH, int ownW = 0, int ownH = 0);
+RenderFrame renderFrame(const RenderSetup &s, int projectW, int projectH);
 bool renderSizeFits(RenderSize s, RenderCodec c, int projectW, int projectH);
+void renderRate(double fps, std::int64_t &num, std::int64_t &den);     // «23,976» — это 24000/1001
 
 // Что рендерится: весь ролик или отрезок. Кадр to не входит
 struct RenderSpan {

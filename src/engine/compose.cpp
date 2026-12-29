@@ -335,9 +335,20 @@ void Composer::add(const Image &c, const Image &p, const Place &at) {
 }
 
 void Composer::show(const Image &c, ID3D11RenderTargetView *target, const D3D11_RECT &r) {
-    if (!c) return;
+    if (!c || !target) return;
+    // Только то, что попадает в окно: в сильном приближении кадр целиком шире, чем видеокарта умеет держать картинку, и выходила чернота
+    Microsoft::WRL::ComPtr<ID3D11Resource> all;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    target->GetResource(&all);
+    D3D11_RECT seen = r;
+    if (SUCCEEDED(all.As(&texture))) {
+        D3D11_TEXTURE2D_DESC d;
+        texture->GetDesc(&d);
+        seen = {std::max(r.left, 0L), std::max(r.top, 0L), std::min(r.right, LONG(d.Width)), std::min(r.bottom, LONG(d.Height))};
+    }
+    if (seen.left >= seen.right || seen.top >= seen.bottom) return;
     const double crop[4]{0, 0, double(c.width), double(c.height)};
-    straight(target, r, c, crop, r.left, r.top, double(r.right - r.left) / c.width, double(r.bottom - r.top) / c.height, 1, false, true);
+    straight(target, seen, c, crop, r.left, r.top, double(r.right - r.left) / c.width, double(r.bottom - r.top) / c.height, 1, false, true);
 }
 
 bool Composer::save(const Image &c, const std::function<bool(const void *, std::size_t)> &to) {

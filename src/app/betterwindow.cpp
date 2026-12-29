@@ -85,6 +85,7 @@ BetterWindow::BetterWindow(QWidget *owner, Settings &settings, std::vector<Voice
     m_breath = new ComboBox(tx("better.breath"), {tx("breath.softer"), tx("breath.cut"), tx("breath.keep")}, 0, this);
     m_breath->onChange = [this](int i) {
         if (m_now < 0 || !many()) { m_allTouched |= 1u << kKinds; for (Voice &v : m_voices) if (!v.own) v.touched &= ~(1u << kKinds); }
+        else m_voices[std::size_t(m_now)].touched |= 1u << kKinds;
         change([i](core::BetterUse &u) { u.fix.how = core::Breath(i); }, true);
     };
     m_none = label(nullptr, 12, 400, kGray);
@@ -96,7 +97,7 @@ BetterWindow::BetterWindow(QWidget *owner, Settings &settings, std::vector<Voice
         const QString words = tx(name);
         Line l{new Label(words, 13, 400, kGray, this), new Slider(words, 0, most, this), new NumberField(words, 100, 0, most, 0, this), value, most};
         l.field->setUnit(QStringLiteral("%"));
-        connect(l.slider, &QSlider::valueChanged, this, [this, s = l.slider, value](int v) { change([&](core::BetterUse &u) { u.*value = v; }, !s->isSliderDown()); });
+        connect(l.slider, &QSlider::valueChanged, this, [this, s = l.slider, value](int v) { change([&](core::BetterUse &u) { u.*value = v; }, true); });
         connect(l.slider, &QSlider::sliderReleased, this, [this] { if (onChange) onChange(); });
         l.field->onChange = [this, value](double v) { change([&](core::BetterUse &u) { u.*value = qRound(v); }, true); };
         return l;
@@ -218,6 +219,7 @@ void BetterWindow::applyStyle(core::Style s, const QString &own) {
         Voice &v = m_voices[std::size_t(m_now)];
         const core::BetterFix x = core::usualFix(v.use.found, v.use.style, v.seconds), was = v.use.fix;
         v.use.fix = x;
+        if (v.touched >> kKinds & 1) v.use.fix.how = was.how;
         const auto keep = [&](Kind k, bool core::BetterFix::*m) { if (v.touched >> k & 1) v.use.fix.*m = was.*m; };
         keep(Noise, &core::BetterFix::noise); keep(Echo, &core::BetterFix::echo); keep(Hum, &core::BetterFix::hum); keep(Clipped, &core::BetterFix::clipped); keep(Hiss, &core::BetterFix::hiss); keep(Clicks, &core::BetterFix::clicks); keep(Loud, &core::BetterFix::loud); keep(Breathing, &core::BetterFix::breath);
     }

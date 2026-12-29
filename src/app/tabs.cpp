@@ -83,8 +83,7 @@ QString tabName(Tab t) {
     case Tab::Subs: return tx("tab.subs");
     case Tab::Clean: return tx("tab.clean");
     case Tab::Decor: return tx("tab.decor");
-    case Tab::Sound: return tx("tab.sound");
-    default: return tx("tab.pro");
+    default: return tx("tab.sound");
     }
 }
 
@@ -93,30 +92,21 @@ QString tabHint(Tab t) {
     case Tab::Subs: return tx("hint.subs");
     case Tab::Clean: return tx("hint.clean");
     case Tab::Decor: return tx("hint.decor");
-    case Tab::Sound: return tx("hint.sound");
-    default: return tx("hint.pro");
+    default: return tx("hint.sound");
     }
 }
 
-// Две кнопки в одну строку: в узкой панели поля кнопок меньше
-static void pressable(Button *b) { b->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed); b->setMinimumWidth(b->sizeHint().width() - 12); }
-RecordButton::RecordButton() : Button(Normal, tx("sound.record"), QStringLiteral("mic")) { setRecording(false, 0); }
+RecordButton::RecordButton(QWidget *parent) : Button(Tool, {}, QStringLiteral("mic"), parent) { setRecording(false, 0); }
+// Идёт запись — кнопка красная, и на ней видно, сколько уже записано
 void RecordButton::setRecording(bool on, double seconds) {
     const int s = int(seconds);
-    setText(on ? tx("record.stop").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')) : tx("sound.record"));
-    setAccessibleName(text());
+    setText(on ? QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0')) : QString());
+    setAccessibleName(tx(on ? "track.record.stop" : "sound.record"));
     setIconName(on ? QStringLiteral("stop") : QStringLiteral("mic"));
-    setIconSize(on ? 10 : 15);
-    setPadding(on ? 10 : 8, on ? 12 : 11);
-    setGap(on ? 8 : 6);
-    setFontSize(13, on ? 600 : 400);
-    setIconColor(on ? QColor() : QColor(0xf2, 0x55, 0x5a));
-    setKind(on ? Stop : Normal);
-    pressable(this);
-}
-RecordButton *SidePanel::recordButton() const {
-    for (QScrollArea *p : m_pages) if (p) for (QAbstractButton *b : p->findChildren<QAbstractButton *>()) if (auto *r = dynamic_cast<RecordButton *>(b)) return r;
-    return nullptr;
+    setIconSize(on ? 10 : 16);
+    setPadding(on ? 8 : 7, on ? 8 : 7);
+    setGap(6);
+    setKind(on ? Stop : Tool);
 }
 
 QWidget *leftPage(Tab t) {
@@ -233,27 +223,12 @@ QWidget *leftPage(Tab t) {
         break;
     }
     case Tab::Sound: {
-        h->addWidget(new RecordButton);
-        auto *music = new Button(Button::Normal, tx("sound.add.music"), QStringLiteral("plus"));
-        music->setObjectName(QStringLiteral("music"));
-        music->setIconSize(15);
-        music->setPadding(8, 11);
-        pressable(music);
-        h->addWidget(music);
-        h->addStretch();
         auto *none = new QWidget;                 // пока звука нет; дорожки поставит SoundTab
         none->setObjectName(QStringLiteral("empty"));
         auto *nv = new QVBoxLayout(none);
         nv->setContentsMargins(0, 0, 0, 0);
         middle(nv, tx("sound.none"), tx("sound.none.text"), 18, 40)->addStretch();
         v->addWidget(none, 1);
-        break;
-    }
-    case Tab::Pro: {
-        auto *l = new Label(tx("pro.frame"), 12, 400, kGray);
-        l->setFixedHeight(24);
-        h->addWidget(l);
-        v->addStretch();
         break;
     }
     }
@@ -271,15 +246,11 @@ QWidget *rightPage(Tab t) {
         return w;
     }
     case Tab::Sound: return hintOnly(tx("sound.right"));
-    case Tab::Pro: return hintOnly(tx("pro.right"));
     default: break;
     }
     QWidget *w;
     auto *v = page(w);
     v->addStretch();
-    auto *all = new Button(Button::Link, tx("look.all"));
-    all->setObjectName(QStringLiteral("all"));
-    v->addWidget(all, 0, Qt::AlignLeft);
     return w;
 }
 
@@ -294,7 +265,6 @@ SidePanel::SidePanel(bool left, QWidget *parent) : QWidget(parent) {
         s->setVisible(i == 0);
         m_pages[i] = s;
     }
-    if (!left) m_all = dynamic_cast<Button *>(page(Tab::Subs)->findChild<QAbstractButton *>(QStringLiteral("all")));
 }
 
 QWidget *SidePanel::page(Tab t) const { return m_pages[int(t)]->widget(); }

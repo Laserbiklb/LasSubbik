@@ -1,4 +1,5 @@
 #include "timelineart.h"
+#include "level.h"
 #include "levelgrip.h"
 #include "person.h"
 #include "failure.h"
@@ -17,6 +18,7 @@
 namespace engine {
 namespace {
 constexpr UINT kBack = 0x1b1b1b, kPanel = 0x232323;
+constexpr UINT kMarkFill = 0x2f4b4a;                   // полоска водяного знака
 
 struct Paint { UINT fill, edge = 0, ink = 0; };
 // Цвета — с листов «Таймлайн: как выглядят куски» и «Звук: выбран кусок»
@@ -377,7 +379,21 @@ void TimelineArt::waves(Strips &s, const core::Bar &b, const float bar[4], doubl
         a.count = std::int32_t(w->count(level));
         a.radius = radius;
         a.single = fine && perDot < 2;
-        m_waves.push_back(std::move(j));
+        if (c.levels.empty()) { a.gain = float(c.volume); m_waves.push_back(std::move(j)); return; }
+        // Точки громкости: волна идёт за линией кусочками
+        const core::ClipLevel level_(c);
+        const double whole_ = head + (c.reversed ? -1 : 1) * (from - x) * perDot;
+        for (double at_ = from; at_ < to; at_ += 6) {
+            WaveJob piece = j;
+            const double wide = std::min(6., to - at_), skip = (c.reversed ? -1 : 1) * (at_ - from) * perDot;
+            piece.args.place[0] = float(at_);
+            piece.args.place[2] = float(wide);
+            const double begin = at + skip, low = std::floor(begin);
+            piece.args.start = std::int32_t(low);
+            piece.args.part = float(begin - low);
+            piece.args.gain = float(level_.line(whole_ + skip + (c.reversed ? -1 : 1) * wide / 2 * perDot));
+            m_waves.push_back(std::move(piece));
+        }
     };
     if (perDot >= core::Wave(1, 256).first()) { if (whole) job(whole, left, right, 0, false); return; }
     // Крупно: куски по отсчётам; пока кусок считается — то, что есть, погрубее
@@ -406,6 +422,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
 
     struct Label { const core::Bar *bar; float x, y, w, h, alpha; bool locked, lost, low = false, quiet = false; };    // low — в нижней строке; quiet — только значки
     std::vector<Label> labels;
+    struct Note { const std::string *what; float x, y, right, h, alpha; };
+    std::vector<Note> notes;
     struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
     std::vector<Outline> outlines;
     struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover; };
@@ -423,6 +441,21 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         const double top = ruler + std::round((lane.y - s.scroll + 1) * k), bottom = ruler + std::round((lane.y - s.scroll + lane.h - 1) * k);
         if (bottom <= ruler || top >= height) continue;
         const bool sound = row.track->type == int(core::TrackType::Audio), shown = sound ? !row.track->muted : row.track->visible;
+        // Водяной знак: полоска во весь ролик
+        if (row.track->type == int(core::TrackType::Mark)) {
+            const double x = std::max(flick(0), -64.), end = std::min(flick(s.rows->end), width + 64.);
+            if (end <= x) continue;
+            Quad q{};
+            q.rect[0] = float(x); q.rect[1] = float(top); q.rect[2] = float(end - x); q.rect[3] = float(bottom - top);
+            const double alpha = (shown ? 1. : .4) * (row.track->locked ? .7 : 1.);
+            put(q.a, kMarkFill, 1, alpha);
+            put(q.b, kMarkFill, .886, alpha);
+            q.stripe = float(row.track->locked ? 8 * k : 0);
+            q.radius = float(std::min({4 * k, (end - x) / 2, (bottom - top) / 2}));
+            m_quads.push_back(q);
+            notes.push_back({&row.note, float(std::max(flick(0), 0.)), float(top), float(end), float(bottom - top), float(alpha)});
+            continue;
+        }
         double last = -1e18;                           // докуда уже закрашено: клипы мельче точки не повторяются
         for (std::size_t i = row.from(from); i < row.bars.size(); ++i) {
             const core::Bar &b = row.bars[i];
@@ -623,6 +656,14 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(float(x), float(y), float(std::min(x + w.width + 12 * k, right)), float(y + 16 * k)), float(3 * k), float(3 * k)), t.brush);
         color(0xf0dcdc, l.alpha);
         d->DrawTextLayout(D2D1::Point2F(float(x + 6 * k), float(std::round(y + (16 * k - w.height) / 2))), w.layout.Get(), t.brush);
+        d->PopAxisAlignedClip();
+    }
+    if (t.fonts) for (const Note &n : notes) {
+        if (n.what->empty() || n.h < 11 * k) continue;
+        const Text &z = text(t, shortened(*n.what), 11 * k, false);
+        d->PushAxisAlignedClip(D2D1::RectF(n.x, std::max(n.y, float(ruler)), float(std::max(n.x, n.right - 4 * float(k))), n.y + n.h), D2D1_ANTIALIAS_MODE_ALIASED);
+        color(0xffffff, n.alpha);
+        d->DrawTextLayout(D2D1::Point2F(float(std::round(n.x + 7 * k)), std::round(n.y + (n.h - z.height) / 2)), z.layout.Get(), t.brush);
         d->PopAxisAlignedClip();
     }
     if (t.fonts) for (const Label &l : labels) {

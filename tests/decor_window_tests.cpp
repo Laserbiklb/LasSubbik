@@ -17,6 +17,9 @@
 #include <cstdio>
 
 extern void showCrashes();
+// Строки «Движения по точкам»: что уже движется
+static QList<FrameRow *> keyRows(const Board &b) { for (QWidget *x : b.right()->findChildren<QWidget *>()) if (auto *k = dynamic_cast<PointsBox *>(x); k && k->isVisibleTo(b.right())) return k->rows(); return {}; }
+
 static int failed = 0, total = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 
@@ -172,7 +175,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
 
     // Водяной знак: включили — фокус в тексте; берётся мышью
     tab.markRow()->toggle()->click();
-    CHECK(tab.what() == DecorTab::What::Mark && markOf(now()).on && title() == "Водяной знак вкл.");
+    CHECK(tab.what() == DecorTab::What::Mark && markOf(now()).on && title() == "Вотермарка вкл.");
     CHECK(tab.mark()->text() && tab.mark()->text()->hasFocus());
     tab.mark()->text()->clear();
     QTest::keyClicks(tab.mark()->text(), "@laserbik");
@@ -180,7 +183,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     w.commands().refuse("save");                       // Ctrl+S: набранное записано, курсор остался в поле
     CHECK(markOf(now()).text == "@laserbik" && tab.mark()->text()->hasFocus());
     emit tab.mark()->text()->editingFinished();
-    CHECK(markOf(now()).text == "@laserbik" && title() == "Водяной знак: текст");
+    CHECK(markOf(now()).text == "@laserbik" && title() == "Вотермарка: текст");
     CHECK(until([&] { return w.hintBar()->shown().startsWith("Тяните знак"); }));      // после сообщения об отмене
     QTest::qWait(60);
     const auto markBox = [&] { const auto m = letters::markAt(now(), markOf(now()), pl.place(), pl.end(), *letters::systemFonts()); return m ? letters::captionBox(*m, now().settings()->width, now().settings()->height, *letters::systemFonts()) : FrameBox(); };
@@ -189,10 +192,10 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     saveWhole(w, "Оформление-знак");
     const CueStyle was = markOf(now()).style;
     drag(at(m.cx, m.cy), at(m.cx, m.cy) + QPoint(-60, -50));
-    CHECK(title() == "Водяной знак: место" && markOf(now()).style.side < was.side && markOf(now()).style.offset > was.offset);
+    CHECK(title() == "Вотермарка: место" && markOf(now()).style.side < was.side && markOf(now()).style.offset > was.offset);
     m = markBox();
     drag(at(m.x[2], m.y[2]) + QPoint(3, 3), at(m.x[2], m.y[2]) + QPoint(43, 20));
-    CHECK(title() == "Водяной знак: размер" && markOf(now()).style.size > was.size + 2);
+    CHECK(title() == "Вотермарка: размер" && markOf(now()).style.size > was.size + 2);
     // Углы и сетка знака: правая кнопка, полоска сверху, тяга, «Вернуть ровную»
     {
         const auto look = [&] { const auto k = letters::markAt(now(), markOf(now()), pl.place(), pl.end(), *letters::systemFonts()); return letters::Form(letters::lay(k->text, k->style, now().settings()->width, now().settings()->height, *letters::systemFonts()), k->style); };
@@ -235,7 +238,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(w.formBar()->flat()->isEnabled());
         saveWhole(w, "Оформление-знак-углы");
         drag(here(), here() + QPoint(-10, -10));               // тело переносит, режим остаётся
-        CHECK(title() == "Водяной знак: место" && w.forming() == Forming::Corners && look().leans());
+        CHECK(title() == "Вотермарка: место" && w.forming() == Forming::Corners && look().leans());
         CHECK(pick(here(), "Тянуть сетку"));
         CHECK(w.forming() == Forming::Mesh && grips() && grips()->pins.size() == 16 && !grips()->handles);
         const auto pins = look().pins();
@@ -338,20 +341,17 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(until([&] { return pink(dot()); }));
         saveWhole(w, "Оформление-обводка");
         letters::Demo d{kIn, 0, 600, false, {pic}};
-        tab.onDemo(now(), d);
+        w.pro().pictures->onDemo(now(), d);
         CHECK(!pink(dot()));                               // начало появления: ещё не видно
         CHECK(until([&] { return pink(dot()); }, 8000));
         fire("undo");
         CHECK(until([&] { return !pink(dot()); }));
         pl.go(kFlicks + kFlicks / 5, false);
     }
-    // «Все настройки»: «Профи», своя панель, рамка на видео и перенос; ключ обводки виден на кадре
+    // Панель картинки, рамка на видео и перенос; точка обводки видна на кадре
     {
-        const bool early = w.pro().onPictures();
-        tab.onAll();
-        QTest::qWait(100);
         ProPicture *all = w.pro().pictures;
-        CHECK(!early && w.pro().onPictures() && w.pro().images() == std::vector<Id>{pic} && until([&] { return grips() && grips()->handles; }));
+        CHECK(w.pro().onPictures() && w.pro().images() == std::vector<Id>{pic} && until([&] { return grips() && grips()->handles; }));
         CHECK(all->control<Button>("Заменить"));
         const Placement before = place();
         if (grips()) drag(at(grips()->box.cx, grips()->box.cy), at(grips()->box.cx, grips()->box.cy) + QPoint(-30, 10));
@@ -373,15 +373,16 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         pl.go(later, false);
         CHECK(until([&] { return pink(dot()); }));
         CHECK(std::abs(all->control<NumberField>("Толщина")->value() - 40) < .1);
-        CHECK(w.pro().keyRows().size() == 1);
+        all->openSection("points", true);
+        CHECK(keyRows(*all).size() == 1);
         saveWhole(w, "Профи-картинка");
         fire("undo");
         pl.go(here, false);
         all->openSection("outline", false);
         // Углы: ручки по углам, угол идёт за мышью, картинка ложится туда же; сетка: точка, линия с Alt, «Вернуть ровную»
-        all->openSection("place", true);
+        all->openSection("form", true);
         const auto level = *now().get<Clip>(pic);
-        all->control<Button>("Углы")->click();
+        all->control<Button>("Перспектива")->click();
         CHECK(w.forming() == Forming::Corners && until([&] { return grips() && grips()->corners; }));
         if (grips()) {
             const auto g = grips()->box;
@@ -397,7 +398,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             QTest::qWait(150);
             saveWhole(w, "Профи-картинка-углы");
         }
-        all->control<Button>("Сетка")->click();
+        all->control<Button>("Изогнуть")->click();
         CHECK(w.forming() == Forming::Mesh && until([&] { return grips() && grips()->pins.size() == 16; }));
         if (grips() && grips()->pins.size() == 16) {
             const Spot pin = grips()->pins[5];
@@ -407,8 +408,8 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             saveWhole(w, "Профи-картинка-сетка");
         }
         w.setForming({}, Forming::None);
-        CHECK(all->control<Button>("Вернуть ровную")->isEnabled());
-        all->control<Button>("Вернуть ровную")->click();
+        CHECK(all->control<Button>("Сделать ровной")->isEnabled());
+        all->control<Button>("Сделать ровной")->click();
         CHECK(!letters::pictureBent(now(), pic) && !letters::pictureLeans(now(), pic));
         while (!(now().get<Clip>(pic)->look.dump() == level.look.dump()) || title() != "Место картинки") { fire("undo"); if (!w.workspace().session().doc.canUndo()) break; }
         all->openSection("place", false);
@@ -475,7 +476,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     }
 
     // «Убрать фон»: у пёстрой картинки не выходит, у ровной — выходит, и её можно вернуть
-    tab.onCut();
+    w.pro().pictures->onCut();
     CHECK(until([&] { return toasts().contains("Фон не одноцветный"); }) && title() == "Место картинки");
     // Пёстрый: программа ждёт щелчок или рамку. Мимо картинки — ждёт дальше; Esc — отмена
     CHECK(until([&] { return w.framing(); }) && w.hintBar()->shown().startsWith("Обведите предмет рамкой"));
@@ -492,7 +493,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
             if (!mode) for (int j = 20; j < 236; ++j) for (int i = 20; i < 236; ++i) v[std::size_t(j) * neuro::kFormMask + std::size_t(i)] = 6;
             return v;
         }; };
-        const auto start = [&] { tab.onCut(); return until([&] { return w.framing(); }); };
+        const auto start = [&] { w.pro().pictures->onCut(); return until([&] { return w.framing(); }); };
         const auto point = [&](double x, double y) { return at(x, y); };
         CHECK(start());
         const FrameBox sees = frameBox(*now().settings(), placementAt(*now().get<Clip>(pic), pl.place()), 1.6);

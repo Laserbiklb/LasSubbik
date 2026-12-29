@@ -2,6 +2,9 @@
 #include "arrange.h"
 #include "frameindex.h"
 #include "join.h"
+#include "cuestyle.h"
+#include "presets.h"
+#include "soundfx.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -47,8 +50,22 @@ static void moving() {
     Move m(p, rows, {}, C(1), sec(9.08));
     // Вместе со своим звуком, по кадрам
     CHECK(near_(at(m.to(where(4.01, 3)).project, 1), 4) && near_(at(m.now().project, 2), 4) && m.changed() && m.now().pieces.size() == 2);
-    // Занято — остаётся последнее хорошее место
-    CHECK(near_(at(m.to(where(8, 3)).project, 1), 4) && near_(at(m.now().project, 2), 4));
+    // Занято — кто мешает, уступает: видео — на дорожку ниже, а сцеплённому звуку находится другая. Соседи по звуку стоят
+    {
+        const Project d = (m.to(where(8, 3)), m.drop());
+        CHECK(near_(at(d, 1), 8) && on(d, 1, 4) && near_(at(d, 3), 10) && !on(d, 3, 4) && near_(at(d, 2), 8) && !on(d, 2, 5) && on(d, 4, 5) && clean(d));
+        // Задели только краем, а магнит включён — чужой не двигается
+        CHECK(on(m.to(where(6.1, 3, false, .5)).project, 3, 4) && clean(m.now().project));
+    }
+    {   // Как на снимке: видео подняли на другую дорожку и двигают, а звук зажат соседями
+        Project z = p;
+        clip(z, 11, 5, kFilm, 4, 4);
+        Move k(z, rowsOf(z), {}, C(1), 0);
+        const Project d = (k.to(where(2, 2)), k.drop());
+        CHECK(on(d, 1, 3) && near_(at(d, 1), 2) && near_(at(d, 2), 2) && !on(d, 2, 5) && on(d, 11, 5) && near_(at(d, 11), 4) && clean(d));
+        // Вернули обратно — звук опять на своей дорожке
+        CHECK(on(k.to(where(0, 3)).project, 2, 5) && !k.changed());
+    }
     CHECK(near_(at(m.to(where(-5, 3)).project, 1), 0) && !m.changed());
     // На другую видеодорожку: звук едет только по времени
     CHECK(on(m.to(where(1, 2)).project, 1, 3) && on(m.now().project, 2, 5) && near_(at(m.now().project, 1), 1) && near_(at(m.now().project, 2), 1));
@@ -124,9 +141,26 @@ static void lanes_() {
     d = up.drop();
     const Rows u = rowsOf(d);
     CHECK(u.rows[0]->bars.size() == 1 && u.rows[0]->bars[0].id == C(6) && near_(at(d, 1), 1) && near_(at(d, 2), 1) && clean(d));
-    // Несколько клипов на другую дорожку не переходят
+    // Несколько клипов переходят на другую дорожку вместе, их звук — только по времени
     Move two(p, rows, {C(1), C(3)}, C(1), 0);
-    CHECK(on(two.to(where(2, 2)).project, 1, 4) && near_(at(two.now().project, 3), 12) && near_(at(two.now().project, 4), 12));
+    CHECK(on(two.to(where(2, 2)).project, 1, 3) && on(two.now().project, 3, 3) && on(two.now().project, 2, 5) && near_(at(two.now().project, 3), 12) && near_(at(two.now().project, 4), 12) && clean(two.drop()));
+    {   // Несколько реплик — на новую дорожку между видео и звуком: на одну, а прежняя остаётся пустой
+        Project z = p;
+        Cue more = *z.get<Cue>(C(6)); more.id = C(10); more.start = sec(4); more.end = sec(6); z.put(more);
+        Move k(z, rowsOf(z), {C(6), C(10)}, C(6), 0);
+        CHECK(k.to(where(0, 4)).line == 4 && k.now().rows.rows.size() == rowsOf(z).rows.size());
+        const Rows r2 = rowsOf(k.drop());
+        CHECK(r2.rows.size() == 7 && r2.rows[4]->track->type == int(TrackType::Subs) && r2.rows[4]->bars.size() == 2 && r2.rows[0]->bars.empty());
+        // Последний клип с неосновной дорожки — на новую: прежняя тоже остаётся
+        Move o(z, rowsOf(z), {}, C(5), 0);
+        o.to(where(0, 2));
+        CHECK(rowsOf(o.drop()).rows.size() == 7);
+        // Стояли на разных дорожках — так и едут: нижнему дорожки не хватило, для него новая
+        Project y = p;
+        clip(y, 8, 3, kFilm, 0, 4);
+        Move v(y, rowsOf(y), {C(8), C(1)}, C(8), 0);
+        CHECK(on(v.to(where(0, 3)).project, 8, 4) && !on(v.now().project, 1, 4) && !on(v.now().project, 1, 3) && clean(v.drop()));
+    }
     // Запертая: туда нельзя, оттуда не берётся, пара на ней стоит
     q = p;
     { Track t = *q.get<Track>(T(5)); t.locked = true; q.put(t); }
@@ -306,11 +340,40 @@ static void chaos() {
     std::printf("  все 30 000 сразу: движение %.1f мс\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 10);
 }
 
+// Пресеты: настройки переходят на другой кусок, время и файл — нет
+static void presets() {
+    Project p = base();
+    Clip a = *p.get<Clip>(C(5));
+    a.volume = .5; a.fadeIn = sec(1); addSound(a.sounds, SoundFx::Compressor);
+    p.put(a);
+    CHECK(presetKind(p, C(5)) == PresetKind::Sound && presetKind(p, C(1)) == PresetKind::Video && presetKind(p, C(6)) == PresetKind::Text && presetKind(p, T(6)) == PresetKind::Track && !presetKind(p, T(3)) && !presetKind(p, C(7)));
+    const Json set = presetOf(p, C(5));
+    const Clip was = *p.get<Clip>(C(4));
+    CHECK(usePreset(p, {C(4), C(1), C(6)}, PresetKind::Sound, set));
+    const Clip now = *p.get<Clip>(C(4));
+    CHECK(now.volume == .5 && now.fadeIn == sec(1) && now.sounds == a.sounds && now.start == was.start && now.length == was.length && now.media == was.media && p.get<Clip>(C(1))->volume == 1);
+    CHECK(!usePreset(p, {C(4)}, PresetKind::Sound, set));
+    // Обычные настройки тоже переносятся: эффект и громкость снимаются
+    Project q = base();
+    CHECK(usePreset(p, {C(4)}, PresetKind::Sound, presetOf(q, C(4))) && p.get<Clip>(C(4))->sounds.empty() && p.get<Clip>(C(4))->volume == 1);
+    // На запертую дорожку не ставится; дорожка целиком
+    { Track t = *p.get<Track>(T(5)); t.locked = true; p.put(t); }
+    CHECK(!usePreset(p, {C(4)}, PresetKind::Sound, set));
+    { Track t = *p.get<Track>(T(6)); t.volume = .25; t.balance = 40; p.put(t); t = *p.get<Track>(T(5)); t.locked = false; p.put(t); }
+    CHECK(usePreset(p, {T(5)}, PresetKind::Track, presetOf(p, T(6))) && p.get<Track>(T(5))->balance == 40 && p.get<Track>(T(5))->name != p.get<Track>(T(6))->name);
+    // Видео и текст
+    { Clip c = *p.get<Clip>(C(1)); c.size = 2; c.x = 30; p.put(c); }
+    CHECK(usePreset(p, {C(3)}, PresetKind::Video, presetOf(p, C(1))) && p.get<Clip>(C(3))->size == 2 && p.get<Clip>(C(3))->x == 30);
+    Cue c = *p.get<Cue>(C(6)); CueStyle s = styleOf(p, c); s.size = 90; c.style = toJson(s); p.put(c);
+    Cue d = c; d.id = C(10); d.start = sec(5); d.end = sec(6); d.style = {}; d.text = "другая"; p.put(d);
+    CHECK(usePreset(p, {C(10)}, PresetKind::Text, presetOf(p, C(6))) && styleOf(p, *p.get<Cue>(C(10))).size == 90 && p.get<Cue>(C(10))->text == "другая");
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); chaos();
+    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); presets(); chaos();
     std::printf("Перенос и подрезка: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

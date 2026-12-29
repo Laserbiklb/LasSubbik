@@ -1,5 +1,6 @@
 #include "decortab.h"
 #include "picturelook.h"
+#include "colorpopup.h"
 #include "cutout.h"
 #include "keyrules.h"
 #include "options.h"
@@ -201,11 +202,11 @@ void MarkTab::buildRight() {
     pickFont(font);
     h->addWidget(font, 1);
     auto *weight = new ComboBox(tx("look.weight"), {tx("look.plain"), tx("look.bold"), tx("look.italic"), tx("look.bold.italic")});
-    weight->setFixedWidth(88);
+    weight->setFixedWidth(102);
     weight->onChange = [this](int i) { set("step.mark.weight", [&](S &s) { s.bold = i & 1; s.italic = i & 2; }); };
     m_fill.push_back([this, weight] { const S s = style(); weight->setCurrentQuiet((s.bold ? 1 : 0) + (s.italic ? 2 : 0)); weight->setToolTip(weight->currentText()); });
     h->addWidget(weight);
-    h = number(v, "look.size", .1, 2000, 8, 200, "step.mark.size", [](const S &s) { return s.size; }, [](S &s, double x) { S n = s; n.size = x; s = core::dressed(s, n); });
+    h = number(v, "look.size", .1, 2000, 8, 200, "step.mark.size", [](const S &s) { return s.size; }, [](S &s, double x) { core::resize(s, x); });
     color(h, "color.mark", "step.mark.color", [](S &s) -> std::string & { return s.color; });
     number(v, "pro.opacity", 0, 100, 0, 100, "step.mark.opacity", [](const S &s) { return s.opacity; }, [](S &s, double x) { s.opacity = x; }, tx("unit.percent"));
     v->addWidget(new board::Rule(4));
@@ -364,28 +365,24 @@ DecorTab::DecorTab(SidePanel &left, SidePanel &right, Settings &settings, QObjec
     fillWhole();
 }
 
-double DecorTab::unitHigh(const core::Clip &c) const {
-    const auto s = m_project.settings();
-    const double unit = 1080. / std::min(s->width, s->height), shape = pictureShape ? pictureShape(c.media) : 0;
-    return shape > 0 ? std::min(s->height * unit, s->width * unit / shape) : s->height * unit;
-}
-
 void DecorTab::show(const core::Project &p, const core::Picked &picked, const core::Id &taken, std::int64_t time) {
     m_project = p;
     m_at = time;
     m_clips.clear();
     m_drawing = {};
+    m_videos = 0;
     std::vector<std::pair<std::int64_t, core::Id>> order;
     for (const core::Id &id : picked) {
+        if (const auto c = p.get<core::Clip>(id)) if (const auto k = p.get<core::Track>(c->track); k && k->type == int(core::TrackType::Video) && !isPicture(p, *c)) ++m_videos;
         if (const auto c = p.get<core::Clip>(id); c && isPicture(p, *c)) order.push_back({c->start, id});
         if (p.get<core::Drawing>(id) && (!m_drawing || id == taken)) m_drawing = id;
     }
     std::sort(order.begin(), order.end());
     for (const auto &x : order) m_clips.push_back(x.second);
-    if (p.get<core::Drawing>(taken) && picked.contains(taken)) m_clips.clear();
+    if (p.get<core::Drawing>(taken) && picked.contains(taken)) { m_clips.clear(); m_videos = 0; }
     const What was = m_what;
     // Знак и обложка остаются открытыми, пока не выбрали клип
-    if (!m_clips.empty() && (picked != m_picked || (m_what != What::Mark && m_what != What::Cover))) m_what = What::Clips;
+    if ((!m_clips.empty() || m_videos) && (picked != m_picked || (m_what != What::Mark && m_what != What::Cover))) m_what = What::Clips;
     else if (m_drawing && (picked != m_picked || (m_what != What::Mark && m_what != What::Cover))) m_what = What::Drawing;
     else if (m_what == What::Clips || m_what == What::Drawing) m_what = What::None;
     if (p.at && (m_what == What::Mark || m_what == What::Cover)) m_what = What::None;       // внутри составного их нет
@@ -400,7 +397,6 @@ void DecorTab::show(const core::Project &p, const core::Picked &picked, const co
 void DecorTab::setTime(std::int64_t time) {
     if (time == m_at) return;
     m_at = time;
-    if (m_what == What::Clips) fill();
 }
 
 void DecorTab::choose(What w) {
@@ -409,6 +405,7 @@ void DecorTab::choose(What w) {
     m_what = w;
     m_picked.clear();
     m_clips.clear();
+    m_videos = 0;
     m_drawing = {};
     if (onPick) onPick({});
     for (DecorRow *r : m_rows) r->setPicked(false);
@@ -470,7 +467,6 @@ void DecorTab::buildLeft() {
 
 std::string DecorTab::signature() const {
     std::string s = std::to_string(int(m_what)) + (m_pencil ? "p" : "");
-    if (m_what == What::Clips) for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) s += id.text() + c->media.text() + (lockedOn(m_project, c->track) ? "-" : "+");
     if (m_what == What::Drawing) if (const auto d = m_project.get<core::Drawing>(m_drawing)) s += m_drawing.text() + d->name + (lockedOn(m_project, d->track) ? "-" : "+") + (optionOn(m_settings, "timeInFrames") ? "f" : "");
     return s;
 }
@@ -482,149 +478,20 @@ void DecorTab::buildRight() {
     for (QWidget *w : m_right->findChildren<QWidget *>(QStringLiteral("hint"), Qt::FindDirectChildrenOnly)) w->setVisible(m_what == What::None && !m_pencil);
     if (m_body) { m_body->hide(); m_body->deleteLater(); m_body = nullptr; }
     m_markPage->setVisible(m_what == What::Mark);
+    if (auto *clips = m_right->findChild<QWidget *>(QStringLiteral("clips"), Qt::FindDirectChildrenOnly)) clips->setVisible(m_what == What::Clips);       // панель видео и картинок — своя: protab.h, propicture.h
+    if (m_what == What::Clips) return;
     if (m_what == What::Mark) return m_mark->showMark(m_project);
     if (m_what == What::None && !m_pencil) return;
     m_body = new QWidget;
     auto *v = new QVBoxLayout(m_body);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
-    if (m_what == What::Clips) picture(v);
-    else if (m_what == What::Cover) cover(v);
+    if (m_what == What::Cover) cover(v);
     else drawing(v);
     page->addWidget(m_body, 1);
     m_body->show();
     page->activate();
     fill();
-}
-
-void DecorTab::picture(QBoxLayout *v) {
-    const bool one = m_clips.size() == 1;
-    bool closed = false;
-    for (const core::Id &id : m_clips) closed = closed || lockedOn(m_project, m_project.get<core::Clip>(id)->track);
-    const QString name = one ? nameOf(m_project, *m_project.get<core::Clip>(m_clips[0])) : tx("decor.many").arg(m_clips.size());
-    auto *title = new Label(name, 13, 600);
-    title->setFixedHeight(28);
-    title->setElide(true);
-    title->setToolTip(name);
-    v->addWidget(title);
-    auto *h = new QHBoxLayout;
-    h->setSpacing(6);
-    auto *cut = plain(tx("decor.cut"));
-    connect(cut, &QAbstractButton::clicked, this, [this] { if (onCut) onCut(); });
-    m_fill.push_back([this, cut] {
-        bool can = false, back = false;
-        for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) { can = can || core::canCut(m_project, *c); back = back || core::canUncut(m_project, *c); }
-        const bool busy = can && cutting && cutting();
-        cut->setText(tx(!can && back ? "decor.uncut" : "decor.cut"));
-        cut->setEnabled((can || back) && !busy);
-        cut->setToolTip(busy ? tx("cut.busy") : QString());
-    });
-    auto *swap = plain(tx("pro.replace"));
-    swap->setEnabled(one && !closed);
-    connect(swap, &QAbstractButton::clicked, this, [this] { if (onReplace && !(refuse && refuse())) onReplace(m_clips.front()); });
-    h->addWidget(cut);
-    h->addWidget(swap);
-    h->addStretch();
-    v->addLayout(h);
-    v->addWidget(new board::Rule(4));
-    // Числа с ключами правятся по общим правилам: в ключах, если они есть
-    const auto row = [&](const char *text, const Range &r, const char *step, const std::string &key, std::function<double(const core::Clip &)> k) {
-        amount(v, tx(text), r, step, [this, key, k, d = r.decimals](const core::Project &p) -> std::optional<double> {
-            std::optional<double> x;
-            for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) { const double p10 = std::pow(10., d), y = std::round(core::valueNow(*c, key, at()).n.at(0) * k(*c) * p10) / p10; if (x && std::abs(*x - y) > 1e-9) return {}; x = y; }
-            return x;
-        }, [this, key, k](core::Project &p, double x) {
-            for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id)) core::changePlace(p, id, key, {{x / k(*c)}, {}}, at(), record && record());
-        }, 46);
-    };
-    const auto sizeAt = [](double x) { return std::sqrt(qBound(0., (x - 8) / (2160 - 8), 1.)); };
-    const auto sizeOf = [](double k) { return std::round(8 + k * k * (2160 - 8)); };
-    row("look.size", {8, 6000, 1, 0, {}, sizeAt, sizeOf}, "step.picture.size", "size", [this](const core::Clip &c) { return unitHigh(c); });
-    row("pro.turn", {-180, 180, 1, 1, QStringLiteral("°"), {}, [](double k) { return std::round(-180 + k * 360); }}, "step.picture.turn", "turn", [](const core::Clip &) { return 1.; });
-    row("pro.opacity", {0, 100, 1, 0, tx("unit.percent"), {}, [](double k) { return std::round(k * 100); }}, "step.picture.opacity", "opacity", [](const core::Clip &) { return 100.; });
-    v->addWidget(new board::Rule(4));
-    // Обводка и тень: включаются с исходными числами, остальное — во «Всех настройках»
-    struct Toggle { const char *text, *step; bool (*on)(const core::CueStyle &); void (*set)(core::CueStyle &, bool); };
-    static const Toggle toggles[] = {
-        {"look.outline", "step.picture.outline", [](const core::CueStyle &s) { return s.outline.on && s.outline.width > 0; }, [](core::CueStyle &s, bool x) { s.outline.on = x; if (x && s.outline.width <= 0) s.outline.width = core::pictureStyle().outline.width; }},
-        {"look.shadow", "step.picture.shadow", [](const core::CueStyle &s) { return s.shadow && (s.shadowShift > 0 || s.shadowBlur > 0); }, [](core::CueStyle &s, bool x) { s.shadow = x; if (x && s.shadowShift <= 0 && s.shadowBlur <= 0) s.shadowShift = core::pictureStyle().shadowShift; }}};
-    const auto first = [this] { const auto c = m_project.get<core::Clip>(m_clips.front()); return c ? core::lookOf(*c) : core::pictureStyle(); };
-    for (const Toggle &t : toggles) {
-        h = line(v, tx(t.text));
-        h->addStretch();
-        auto *s = new Switch(tx(t.text));
-        s->setCheckable(true);
-        s->setEnabled(!closed);
-        connect(s, &QAbstractButton::clicked, this, [this, t](bool on) { edit(t.step, [&](core::Project &p) { dress(p, [&](core::CueStyle &x) { t.set(x, on); }); }); });
-        m_fill.push_back([this, s, t] {                        // включена, если есть у всех выделенных
-            bool on = !m_clips.empty();
-            for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) on = on && t.on(core::lookOf(*c));
-            const QSignalBlocker quiet(s);
-            s->setChecked(on);
-        });
-        h->addWidget(s);
-    }
-    h = line(v, tx("look.appear"));
-    auto *appear = new ComboBox(tx("look.appear"), {});
-    appear->setEnabled(!closed);
-    appear->onOpen = [this, appear] { openAnims(appear); };
-    m_fill.push_back([appear, first] {
-        core::CueStyle s = first();
-        QString shown = animName(core::AnimPart::In, 0);
-        for (const auto part : {core::AnimPart::Loop, core::AnimPart::Out, core::AnimPart::In}) if (const int k = core::animOf(s, part); k) shown = animName(part, k);
-        appear->setShown(shown, 0, false);
-    });
-    h->addWidget(appear, 1);
-    v->addStretch();
-    auto *all = new Button(Button::Link, tx("look.all"));
-    connect(all, &QAbstractButton::clicked, this, [this] { if (onAll) onAll(); });
-    v->addWidget(all, 0, Qt::AlignLeft);
-    if (closed) m_fill.push_back([this] { for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w)) w->setEnabled(false); });
-}
-
-void DecorTab::dress(core::Project &p, const Restyle &f) const {
-    for (const core::Id &id : m_clips) if (const auto c = p.get<core::Clip>(id); c && !lockedOn(p, c->track)) {
-        core::CueStyle s = core::lookOf(*c);
-        f(s);
-        core::Clip n = *c;
-        core::setLook(n, s);
-        p.put(std::move(n));
-    }
-}
-
-void DecorTab::openAnims(ComboBox *box) {
-    if ((refuse && refuse()) || m_clips.empty()) return;
-    const auto c = m_project.get<core::Clip>(m_clips.front());
-    if (!c) return;
-    using Part = core::AnimPart;
-    auto *w = new AnimPopup(box->window(), core::lookOf(*c), true);
-    m_anims = w;
-    const auto demoOf = [](Part part) { return part == Part::In ? letters::Demo{core::kIn, 0, 600, false, {}} : part == Part::Out ? letters::Demo{core::kOut, 0, 500, false, {}} : letters::Demo{core::kLoop, 0, 2500, false, {}}; };
-    const auto play = [this](const core::Project &p, letters::Demo d) { d.clips = m_clips; if (onDemo) onDemo(p, d); };
-    const auto stop = [this] { if (onDemoEnd) onDemoEnd(); if (onLive) onLive(m_project); };
-    w->onTry = [this, demoOf, play, stop](Part part, int kind) {
-        if (kind < 0) return stop();
-        core::Project p = m_project;
-        dress(p, [&](core::CueStyle &s) { core::animOf(s, part) = kind; });
-        if (onLive) onLive(p);
-        play(p, demoOf(part));
-    };
-    w->onPick = [this, demoOf, play](Part part, int kind) {
-        edit(part == Part::In ? "step.picture.appear" : part == Part::Out ? "step.picture.vanish" : "step.picture.around", [&](core::Project &p) { dress(p, [&](core::CueStyle &s) { core::animOf(s, part) = kind; }); });
-        play(m_project, demoOf(part));
-    };
-    w->onAmount = [this](Part part, double x, bool on) {
-        const auto f = [&](core::Project &p) { dress(p, [&](core::CueStyle &s) { (part == Part::In ? s.inMs : part == Part::Out ? s.outMs : s.loopSpeed) = x; }); };
-        if (on) live(f);
-        else edit(part == Part::Loop ? "step.around.speed" : "step.appear.lasts", f, QStringLiteral("anim picture %1").arg(int(part)));
-    };
-    w->onPlay = [this, play] {
-        const auto now = m_clips.empty() ? nullptr : m_project.get<core::Clip>(m_clips.front());
-        play(m_project, {core::kAllParts, 0, now && core::lookOf(*now).loop ? 2000. : 600., false, {}});
-    };
-    box->setOpen(true);
-    connect(w, &Popup::closed, this, [stop, b = QPointer<ComboBox>(box)] { stop(); if (b) b->setOpen(false); });
-    w->openAt(box);
 }
 
 void DecorTab::drawing(QBoxLayout *v) {
@@ -633,11 +500,30 @@ void DecorTab::drawing(QBoxLayout *v) {
     title->setFixedHeight(28);
     title->setElide(true);
     v->addWidget(title);
-    auto *tip = new Label(tx("draw.tip"), 13, 400, kGray);
+    auto *tip = new Label(tx(d ? "draw.tip.ready" : "draw.tip"), 13, 400, kGray);
     tip->setWrap(1.45);
+    m_fill.push_back([this, tip, d = bool(d)] { tip->setText(tx(d && !(drawingNow && drawingNow()) ? "draw.tip.ready" : "draw.tip")); });
     v->addWidget(tip);
     if (d) {
         v->addWidget(new board::Rule(4));
+        auto *paint = line(v, tx("pro.color"));
+        auto *color = new ColorButton(tx("pro.color"), QColor());
+        color->setProperty("edits", true);
+        const auto now = [this]() -> std::string { const auto x = m_project.get<core::Drawing>(m_drawing); return x && !x->strokes->empty() ? x->strokes->front().color : std::string("#101010"); };
+        connect(color, &QAbstractButton::clicked, this, [this, color, now] {
+            if (refuse && refuse()) return;
+            auto *c = new ColorPopup(color->window(), m_settings, QString::fromStdString(now()));
+            const auto write = [this](const QString &s) { return [this, s](core::Project &p) { core::changeStrokes(p, m_drawing, [&](core::Strokes &all) { for (core::Stroke &x : all) x.color = s.toStdString(); }); }; };
+            c->onLive = [this, write](const QString &s) { live(write(s)); };
+            c->onDone = [this, write](const QString &s) { edit("step.draw.color", write(s)); };
+            c->openAt(color);
+        });
+        paint->addWidget(color);
+        paint->addStretch();
+        m_fill.push_back([this, color, now] { color->setColor(QColor(QString::fromStdString(now().substr(0, 7)))); const auto x = m_project.get<core::Drawing>(m_drawing); color->setEnabled(x && !lockedOn(m_project, x->track)); });
+        amount(v, tx("draw.width"), {1, 200, 1, 0, {}, [](double x) { return std::sqrt((x - 1) / 199); }, [](double k) { return std::round(1 + k * k * 199); }}, "step.draw.width",
+               [this](const core::Project &p) -> std::optional<double> { const auto x = p.get<core::Drawing>(m_drawing); if (!x) return {}; for (const core::Stroke &s : *x->strokes) if (!s.fill) return s.width; return {}; },
+               [this](core::Project &p, double w) { core::changeStrokes(p, m_drawing, [&](core::Strokes &all) { for (core::Stroke &x : all) if (!x.fill) x.width = w; }); }, 46);
         const bool frames = optionOn(m_settings, "timeInFrames");
         auto *h = line(v, tx("draw.start"));
         auto *start = new LengthField(tx("draw.start"), true);

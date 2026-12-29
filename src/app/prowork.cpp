@@ -1,4 +1,5 @@
 // Окно программы и вкладка «Профи»: место видео мышью на кадре, скорость, «Заменить».
+#include "settingswindow.h"
 #include "captionform.h"
 #include "mainwindow.h"
 #include "mixer.h"
@@ -35,17 +36,16 @@ QCursor MainWindow::turnCursor() {
 }
 
 void MainWindow::makePro() {
-    m_pro = new ProTab(*m_left, *m_right, m_settings, this);
+    m_pro = new ProTab(*m_right, m_settings, this);
     m_pro->refuse = [this] { return m_voice->refuse(); };
     m_pro->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) showPro(); };
     m_pro->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
     m_pro->shape = [this](const core::Id &media) { return shapeOf(media); };
-    m_pro->onPick = [this](const core::Id &id) { m_timeline->setPicked(m_timeline->unit(id)); };
     m_pro->onPace = [this](const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) { changePace(clips, f, drop, merge); };
     m_pro->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
-    m_pro->onCurve = [this](const core::Id &clip, const std::string &row) { m_timeline->openCurve(clip, row); };
-    m_pro->curveOf = [this](const core::Id &id) { return m_timeline->curveOf(id); };
-    m_timeline->onCurve = [this] { m_pro->curveChanged(); };
+    PointsBox::links = {[this] { keyHere(); }, [this](bool on) { setEach(on); }, [this] { return m_autokey; },
+                        [this](const core::Id &id, const std::string &row) { m_timeline->openCurve(id, row); }, [this](const core::Id &id) { return m_timeline->curveOf(id); }};
+    m_timeline->onCurve = [this] { m_pro->refresh(); if (m_look) m_look->refresh(); };
     m_pro->record = [this] { return m_autokey; };
     m_pro->onPickColor = [this](const core::Id &clip, int effect) { m_take = Take{clip, effect}; m_hint->setHint(tx("vfx.take.hint")); };
     m_pro->onCube = [this](std::function<void(const core::Media &)> done) { askCube(std::move(done)); };
@@ -63,9 +63,10 @@ void MainWindow::makePro() {
     m_pro->onReplace = [this](const core::Id &id) { replaceClip(id); };
     pickReplace = [this](const QString &was) { return QFileDialog::getOpenFileName(this, tx(fileimport::kindOf(was) == fileimport::Kind::Image ? "pro.replace.pick.picture" : "pro.replace.pick"), QFileInfo(was).path(), fileimport::kindOf(was) == fileimport::Kind::Image ? fileimport::imageFilter() : fileimport::videoFilter()); };
     connect(m_player, &Player::moved, this, [this] {
+        if (previewFull() || m_player->showing()) return;      // показ правки рисует рамки сам, по новому проекту
         if (m_tab == Tab::Subs && !m_caption) { if (m_look) m_look->timeMoved(); return showGrips(m_workspace->project()); }
-        if (m_tab != Tab::Pro || (m_press && m_press->drag)) return;
-        m_pro->setTime(m_player->place(), m_timeline->rows());
+        if (m_tab != Tab::Decor || m_caption || (m_press && m_press->drag) || restPanel()) return;
+        m_pro->setTime(m_player->place());
         showGrips(m_workspace->project());
     });
     m_timeline->onSpeed = [this](const core::Id &clip, core::Speed s) { changePace({clip}, [s](core::Pace &p) { p.speed = s; }, true, {}); };
@@ -86,12 +87,13 @@ void MainWindow::makePro() {
         if (m_burn) { pressBurn(px); return true; }
         if (m_frameBox) { frameBoxPull(px, true); return true; }
         if (m_pencil) return pressInk(px, k);
-        if (m_tab == Tab::Clean) { if (!m_take) return pressClean(px, k, false); takeColor(px); return true; }
-        if (m_tab == Tab::Pro) finishText(true);
-        return captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px, k) ? true : pressFrame(px);
+        // Взяли на видео — стрелки двигают это, пока не увели курсор времени и не выбрали другое
+        const auto took = [this](bool on) { m_heldOn = on ? std::optional(std::pair(m_timeline->picked(), m_player->cursor())) : std::nullopt; return on; };
+        if (m_tab == Tab::Clean) { if (!m_take) return took(pressClean(px, k, false)); takeColor(px); return true; }
+        return took(captionFirst(px) ? pressCaption(px, k) : !m_take && pressDecor(px, k) ? true : pressFrame(px));
     };
     m.pull = [this](const QPointF &px, Qt::KeyboardModifiers k) { if (m_burn) pullBurn(px); else if (m_frameBox) frameBoxPull(px, false); else if (m_pencil) pullInk(px, k); else if (m_tab == Tab::Clean) pullClean(px, k); else if (m_caption) pullCaption(px, k); else if (!pullDecor(px, k)) pullFrame(px, k); };
-    m.drop = [this](const QPointF &px) { if (m_burn) dropBurn(px); else if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); };
+    m.drop = [this](const QPointF &px) { const bool took = m_heldOn.has_value(); if (m_burn) dropBurn(px); else if (m_frameBox) frameBoxDrop(px); else if (m_pencil) dropInk(px); else if (m_tab == Tab::Clean) dropClean(px); else if (m_caption) dropCaption(); else if (!dropDecor()) dropFrame(px); if (took) m_heldOn = std::pair(m_timeline->picked(), m_player->cursor()); };        // новая маска или нижняя под верхней выделяются только сейчас
     m.over = [this](const QPointF &px, Qt::KeyboardModifiers k) -> std::optional<QCursor> {
         if (m_burn) return overBurn(px);
         if (m_frameBox) return QCursor(Qt::CrossCursor);
@@ -102,7 +104,13 @@ void MainWindow::makePro() {
         if (!m_take) if (const auto c = overDecor(px)) return c;
         return overFrame(px);
     };
-    m.twice = [this](const QPointF &px) { if (m_frameBox || m_burn) return false; if (m_tab == Tab::Clean) return !m_pencil && twiceClean(); return !m_pencil && captionFirst(px) && twiceCaption(px); };
+    m.wheel = [this](double turn, Qt::KeyboardModifiers k) { if (!previewFull() || k & Qt::ControlModifier || m_player->zoom().k > 1) return false; fullWheel(turn); return true; };
+    m.twice = [this](const QPointF &px) { if (previewFull()) { QTimer::singleShot(0, this, [this] { setPreviewFull(false); }); return true; } if (m_frameBox || m_burn || m_pencil || m_take || m_player->empty()) return false;
+        if (m_tab == Tab::Clean ? twiceClean() : captionFirst(px) && twiceCaption(px)) return true;
+        if (m_drawn || m_maskPen != CleanTab::Pen::None || m_forming != Forming::None || m_player->recording() || (m_tab != Tab::Clean && captionFirst(px))) return false;
+        QTimer::singleShot(0, this, [this] { setPreviewFull(true); });        // по пустому месту и по самому видео — во весь экран
+        return true;
+    };
     m.pressRight = [this](const QPointF &px, Qt::KeyboardModifiers k) { return !m_burn && !m_frameBox && !m_pencil && m_maskPen != CleanTab::Pen::None && pressClean(px, k, true); };
     m.menu = [this](const QPointF &px, const QPoint &global) {
         if (m_burn) { dropBurnBox(); return true; }
@@ -122,15 +130,8 @@ void MainWindow::makePro() {
 
 // Панель реплики: те же связи, что у панели «Субтитров»
 void MainWindow::makeCues() {
-    auto *c = new ProCue(m_right->page(Tab::Pro), m_settings, this);
-    c->refuse = m_pro->refuse;
+    ProCue *c = m_look;
     c->say = m_pro->say;
-    c->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showPro(); } };
-    c->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };
-    c->where = m_look->where;
-    c->onDemo = m_look->onDemo;
-    c->onDemoEnd = m_look->onDemoEnd;
-    c->onHint = m_look->onHint;
     c->onBind = [this](const char *title, const std::function<void(core::Project &)> &f, const char *said) { editBind(title, f, said); };
     const auto one = [this] { return m_timeline->picked().size() == 1 ? *m_timeline->picked().begin() : core::Id(); };
     c->onShape = [this, one](bool mesh) {
@@ -143,23 +144,23 @@ void MainWindow::makeCues() {
     c->onFlat = [this, one] {
         changeForm([id = one()](core::Project &p) { const bool lean = straighten(p, id, false); return straighten(p, id, true) || lean; }, "step.form.flat");
     };
-    m_pro->cues = c;
-    auto *i = new ProPicture(m_right->page(Tab::Pro), m_settings, this);
+    auto *i = new ProPicture(m_pro->page(), m_settings, this);
     i->refuse = c->refuse;
     i->say = c->say;
-    i->onEdit = c->onEdit;
-    i->onLive = c->onLive;
+    i->onEdit = m_pro->onEdit;
+    i->onLive = m_pro->onLive;
     i->where = c->where;
-    i->onDemo = [this](const core::Project &p, const letters::Demo &d) { if (m_decor && m_decor->onDemo) m_decor->onDemo(p, d); };
     i->onDemoEnd = c->onDemoEnd;
     i->onHint = c->onHint;
     i->onBind = c->onBind;
     i->onShape = c->onShape;
     i->bent = c->bent;
+    c->pulling = i->pulling = [this] { return m_forming == Forming::Corners ? 1 : m_forming == Forming::Mesh ? 2 : 0; };
     i->onFlat = c->onFlat;
     i->onReplace = [this](const core::Id &id) { replaceClip(id); };
     i->shapeOf = [this](const core::Id &media) { return shapeOf(media); };
     m_pro->pictures = i;
+    linkPresets();
 }
 
 void MainWindow::knowShapes(std::function<void()> then) {
@@ -195,7 +196,7 @@ core::FrameTools MainWindow::frameTools() {
 
 void MainWindow::resizeFrame(int w, int h) {
     knowShapes([this, w, h, id = m_workspace->session().id()] {
-        if (m_workspace->session().id() == id) m_workspace->editWhole(core::withFrame(m_workspace->whole(), w, h, frameTools()), tx("step.size"));
+        if (m_workspace->session().id() == id) m_workspace->editWhole(SettingsWindow::chosen(core::withFrame(m_workspace->whole(), w, h, frameTools()), true), tx("step.size"));
     });
 }
 
@@ -222,17 +223,25 @@ double MainWindow::shapeOf(const core::Id &media) {
 
 void MainWindow::showPro() {
     if (!m_pro) return;
-    m_pro->taken = m_timeline->taken();
-    if (m_tab == Tab::Pro) m_pro->show(m_workspace->project(), m_timeline->rows(), m_timeline->picked(), m_player->place());
+    showDecor();
     showGrips(m_workspace->project());
 }
 
-// Чья рамка: одно выбранное видео или одна картинка в «Профи», одна картинка в «Оформлении»
+// «Ставить точку при каждой правке»
+void MainWindow::setEach(bool on) {
+    m_autokey = on;
+    m_timeline->strip()->setKeys(on);
+    m_pro->refresh();
+    if (m_look) m_look->refresh();
+}
+
+// Чья рамка: одно выбранное видео или одна картинка на вкладке «Видео и картинки»
 core::Id MainWindow::gripClip() const {
     if (m_pencil) return {};
-    if (m_tab == Tab::Pro && m_pro->clips().size() == 1) return m_pro->clips().front();
-    if (m_tab == Tab::Pro && m_pro->images().size() == 1) return m_pro->images().front();
-    if (m_tab == Tab::Decor && m_decor && m_decor->what() == DecorTab::What::Clips && m_decor->clips().size() == 1) return m_decor->clips().front();
+    if (m_tab != Tab::Decor || !m_decor || m_decor->what() != DecorTab::What::Clips) return {};
+    if (m_gripOf && m_timeline->picked().contains(m_gripOf) && ((m_pro->clips().size() == 1 && m_pro->clips().front() == m_gripOf) || (m_pro->images().size() == 1 && m_pro->images().front() == m_gripOf))) return m_gripOf;
+    if (m_pro->clips().size() == 1) return m_pro->clips().front();
+    if (m_pro->clips().empty() && m_pro->images().size() == 1) return m_pro->images().front();
     return {};
 }
 
@@ -329,9 +338,7 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
     for (auto i = all.rbegin(); i != all.rend(); ++i) {
         const auto t = p.get<core::Track>(i->clip->track);
         const auto box = clipBox(p, *i->clip, at);
-        if (!t || !box || (t->locked && m_tab != Tab::Decor) || !gripAt(*box, px).what || seeThrough(p, *i->clip, at, px)) continue;
-        // В «Оформлении» берут только картинки: видео над ней её закрывает
-        if (m_tab == Tab::Decor && t->type != int(core::TrackType::Image)) return {};
+        if (!t || !box || t->locked || !gripAt(*box, px).what || seeThrough(p, *i->clip, at, px)) continue;
         if (!t->locked) return i->clip->id;
     }
     return {};
@@ -339,15 +346,20 @@ core::Id MainWindow::clipUnder(const QPointF &px) {
 
 bool MainWindow::pressFrame(const QPointF &px) {
     if (m_take) { takeColor(px); return true; }
-    if ((m_tab != Tab::Pro && m_tab != Tab::Decor) || previewFull() || m_player->empty() || m_player->recording()) return false;
+    if (m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return false;
     core::GripHit hit;
     if (const auto b = gripBox(m_workspace->project())) hit = gripAt(*b, px);
     const bool mine = hit.what;
     if (m_forming != Forming::None && mine) hit = {core::GripHit::Body, -1};       // пока тянут форму, рамка только переносит
     if (!mine) {
         const core::Id id = clipUnder(px);
+        m_gripOf = id;
         m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
         if (!id) return false;
+        // Видео первым щелчком только выбирается: иначе его легко сдвинуть нечаянно
+        const auto c = m_workspace->project().get<core::Clip>(id);
+        const auto t = m_workspace->project().get<core::Track>(c->track);
+        if (t->type == int(core::TrackType::Video)) return true;
         if (gripBox(m_workspace->project())) hit = {core::GripHit::Body, -1};
     }
     m_press = FramePress{px, hit, mine && hit.what == core::GripHit::Body, nullptr};
@@ -372,8 +384,9 @@ void MainWindow::pullFrame(const QPointF &px, Qt::KeyboardModifiers k) {
     const QPointF q = inFrame(px);
     const core::Project &now = m_press->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
     m_player->showLive(now, m_player->cursor());
-    if (m_tab == Tab::Pro) m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place());
-    else m_decor->show(now, m_timeline->picked(), m_timeline->taken(), m_player->place());
+    if (restPanel()) return showGrips(now);
+    m_pro->show(now, m_timeline->picked(), m_player->place());
+    m_decor->show(now, m_timeline->picked(), m_timeline->taken(), m_player->place());
     showGrips(now);
 }
 
@@ -381,7 +394,7 @@ void MainWindow::dropFrame(const QPointF &px) {
     auto press = std::exchange(m_press, {});
     if (!press) return;
     if (!press->drag) {                                        // щелчок внутри выбранного: берётся то, что сверху
-        if (press->click) if (const core::Id id = clipUnder(px); id && !m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
+        if (press->click) if (const core::Id id = clipUnder(px); id && !(id == gripClip())) { m_gripOf = id; m_timeline->setPicked(m_timeline->unit(id)); showGrips(m_workspace->project()); }
         return;
     }
     const core::Id id = gripClip();
@@ -389,8 +402,45 @@ void MainWindow::dropFrame(const QPointF &px) {
     const std::int64_t at = m_player->place();
     if (!was || !now || core::placementAt(*was, at) == core::placementAt(*now, at)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showDecor(); return showPro(); }
     using H = core::GripHit;
-    const bool picture = m_tab == Tab::Decor || m_pro->onPictures();
+    const bool picture = m_pro->onPictures();
     if (!m_workspace->edit(press->drag->now(), tx(press->hit.what == H::Corner ? (picture ? "step.picture.size" : "step.video.size") : press->hit.what == H::Turn ? (picture ? "step.picture.turn" : "step.video.turn") : picture ? "step.picture.place" : "step.video.place"))) { showPro(); showDecor(); }
+}
+
+bool MainWindow::nudgeClip(int dx, int dy, bool repeat) {
+    if (m_tab != Tab::Decor || previewFull() || m_player->empty() || m_player->recording()) return false;
+    core::Project p = m_workspace->project();
+    const std::int64_t at = m_player->place();
+    bool any = false, picture = true;
+    for (const core::Id &id : m_timeline->picked()) {
+        const auto c = p.get<core::Clip>(id);
+        const auto t = c ? p.get<core::Track>(c->track) : nullptr;
+        if (!t || t->locked || !t->visible || at < c->start || at >= c->start + c->length) continue;
+        if (t->type != int(core::TrackType::Image) && t->type != int(core::TrackType::Video)) continue;
+        picture = picture && t->type == int(core::TrackType::Image);
+        const core::Placement now = core::placementAt(*c, at);
+        core::changePlace(p, id, "place", {{now.x + dx, now.y + dy}, {}}, at, m_autokey);
+        any = true;
+    }
+    if (!any || m_voice->refuse()) return any;
+    if (m_player->playing()) m_player->pause();
+    if (!repeat) ++m_nudge;
+    m_workspace->edit(std::move(p), tx(picture ? "step.picture.place" : "step.video.place"), QStringLiteral("nudge clip %1").arg(m_nudge));
+    return true;
+}
+
+bool MainWindow::nudgeMark(int dx, int dy, bool repeat) {
+    if (m_tab != Tab::Decor || !m_decor || m_decor->what() != DecorTab::What::Mark || previewFull() || m_player->empty()) return false;
+    core::Project p = m_workspace->project();
+    core::WaterMark w = core::markOf(p);
+    if (!w.on || w.text.empty()) return false;
+    if (w.corners) { m_hint->flash(tx("mark.moves.itself"), 5000); return true; }      // «Из угла в угол»: место выбирает программа
+    if (m_voice->refuse()) return true;
+    w.style.side += dx;
+    w.style.offset += w.style.edge == core::CueStyle::Bottom ? -dy : dy;
+    core::setMark(p, w);
+    if (!repeat) ++m_nudge;
+    m_workspace->edit(std::move(p), tx("step.mark.place"), QStringLiteral("nudge mark %1").arg(m_nudge));
+    return true;
 }
 
 bool MainWindow::cancelFrame() {

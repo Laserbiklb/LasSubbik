@@ -163,7 +163,7 @@ static void timeline() {
     const Rows after = rowsOf(q, p, rows);
     CHECK(after.rows.size() == rows.rows.size() && [&] { for (const auto &r : after.rows) if (r->track->id == p.get<Drawing>(a)->track) return r->bars.size() == 2; return false; }());
     const Pasted copy = duplicate(p, {a});
-    CHECK(copy.pieces.size() == 1 && copy.project.get<Drawing>(*copy.pieces.begin())->start == sec(5));
+    CHECK(copy.pieces.size() == 1 && copy.project.get<Drawing>(*copy.pieces.begin())->start == p.get<Drawing>(a)->start);
     const Clipboard c = copyOut(p, {a});
     CHECK(!c.empty() && pasteIn(p, c, sec(7)).project.table(Kind::Drawing).size() == 2);
     CHECK(erase(p, {a}, {}).project.table(Kind::Drawing).size() == 0);
@@ -215,8 +215,29 @@ static void times() {
     CHECK(timeDrawing(p, a, sec(3), sec(2)) && !(p.get<Drawing>(a)->track == track) && p.get<Drawing>(b.id)->track == track);      // место занято — другая дорожка
 }
 
+// Время маски, рисунка и картинки числом, «На весь ролик»
+static void spans() {
+    Project p = project(10);
+    const Grid g(p);
+    const auto put = [&](const Id &id, double a, double b, const Id &track) { Mask m; m.id = id; m.track = track; m.start = g.snap(sec(a)); m.end = g.snap(sec(b)); p.put(m); };
+    const Id lane = addTrack(p, TrackType::Mask, "Маски", true), A{7, 1}, B{7, 2};
+    put(A, 1, 4, lane);
+    put(B, 5, 6, lane);
+    CHECK(timePiece(p, A, sec(2), sec(5), true) && p.get<Mask>(A)->start == g.snap(sec(2)) && p.get<Mask>(A)->end == g.snap(sec(5)) && p.get<Mask>(A)->track == lane);
+    CHECK(!timePiece(p, A, sec(2), sec(5), true));
+    CHECK(timePiece(p, A, sec(2), sec(3), false) && p.get<Mask>(A)->end == g.snap(sec(3)));
+    CHECK(wholeFilm(p, A) && p.get<Mask>(A)->start == 0 && p.get<Mask>(A)->end == projectEnd(p) && !(p.get<Mask>(A)->track == lane) && p.get<Mask>(B)->track == lane);       // место занято — другая дорожка
+    CHECK(p.get<Track>(p.get<Mask>(A)->track)->type == int(TrackType::Mask) && !wholeFilm(p, A));
+    { Track t = *p.get<Track>(lane); t.locked = true; p.put(t); }
+    CHECK(!wholeFilm(p, B));
+    const Id image = addTrack(p, TrackType::Image, "Картинки", true);
+    Media m; m.id = {3, 9}; m.type = int(MediaType::Image); m.path = "a.png"; p.put(m);
+    Clip c; c.id = {4, 9}; c.track = image; c.media = m.id; c.start = g.snap(sec(3)); c.length = g.snap(sec(2)); p.put(c);
+    CHECK(wholeFilm(p, c.id) && p.get<Clip>(c.id)->start == 0 && p.get<Clip>(c.id)->length == projectEnd(p) && p.get<Clip>(c.id)->in >= 0);
+}
+
 int main() {
-    times(); shapes(); eraser(); places(); lands(); mouse(); timeline(); saved();
+    times(); shapes(); eraser(); places(); lands(); mouse(); timeline(); saved(); spans();
     std::printf("Проверок: %d, не прошло: %d\n", total, failed);
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

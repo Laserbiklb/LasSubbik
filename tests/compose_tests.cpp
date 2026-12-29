@@ -248,6 +248,18 @@ static void places(Card &card) {
     w = 0;
     for (int y = 0; y < 108; ++y) for (int x = 42; x < 150; ++x) for (int k = 0; k < 3; ++k) w = std::max(w, std::abs(double(q.at(x, y)[k]) - orig.at(y + 42, 107 - (x - 42))[k]) * 255);
     CHECKF(w < .3, n + " четверть оборота");
+    // Приближение в 12 раз: кадр целиком шире 16384 точек, на экран попадает только его часть, и она не чёрная
+    {
+        const auto flat = c.convert(make.source(192, 108, [](int x, int) { return x < 96 ? std::array<double, 4>{.8, .2, .1, 1.} : std::array<double, 4>{.1, .3, .9, 1.}; }));
+        const auto frame = c.canvas(192, 108), screen = c.canvas(400, 200);
+        c.add(frame, flat, {});
+        const int wide = 23040, high = 12960;
+        c.show(frame, screen.target.Get(), {200 - wide / 2, 100 - high / 2, 200 + wide / 2, 100 + high / 2});
+        const Pic near_ = grab(c, screen), was = grab(c, frame);
+        double off = 0;
+        for (int k = 0; k < 3; ++k) off = std::max({off, std::abs(double(near_.at(5, 100)[k]) - was.at(94, 54)[k]), std::abs(double(near_.at(395, 100)[k]) - was.at(97, 54)[k])});
+        CHECKF(off < .02 && was.at(94, 54)[0] > .5, n + " сильное приближение не чёрное");
+    }
     // Почти нулевой поворот не отличается от нулевого
     for (const double size : {1., 1.7}) {
         const double d = worstOf(draw(pic, 192, 108, {size, .0005}), draw(pic, 192, 108, {size}), 2);

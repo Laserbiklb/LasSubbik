@@ -2,9 +2,6 @@
 #include "fit.h"
 #include "mainwindow.h"
 #include "reader.h"
-#include <QDir>
-#include <QFileDialog>
-#include <QStandardPaths>
 
 namespace {
 QString language(const std::string &code) {
@@ -19,7 +16,12 @@ void MainWindow::makeSound() {
     m_sound = new SoundTab(*m_left, *m_right, m_settings, this);
     m_sound->refuse = [this] { return m_voice->refuse(); };
     m_sound->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) showSound(); };
-    m_sound->onLive = [this](const core::Project &p) { m_player->showLive(p); };
+    m_sound->onLive = [this](const core::Project &p) {
+        // Открыто «Улучшить голос»: пока тянут громкость, слышно по-прежнему улучшенное
+        const bool better = betterLive();
+        m_player->showLive(better ? withBetter(p, m_betterWindow->after()) : p);
+        m_timeline->showLevels(p);
+    };
     m_sound->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_sound->onPick = [this](const core::SoundPick &p) {
         m_pick = p;
@@ -32,15 +34,8 @@ void MainWindow::makeSound() {
     makeBetter();
     m_sound->onMeasure = [this] { measureFilm(); };
     m_sound->onOpenFx = [this](const core::Id &owner, int id) { openFx(owner, id); };
-    pickMusic = [this] {
-        QString folder = m_settings.value(QStringLiteral("musicFolder")).toString();
-        if (folder.isEmpty() || !QDir(folder).exists()) folder = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
-        const QStringList f = QFileDialog::getOpenFileNames(this, tx("sound.pick"), folder, fileimport::soundFilter());
-        if (!f.isEmpty()) m_settings.set(QStringLiteral("musicFolder"), QFileInfo(f[0]).path());
-        return f;
-    };
     makePlugs();
-    m_sound->onMusic = [this] { if (const QStringList f = pickMusic(); !f.isEmpty()) importFiles(f); };
+    m_sound->onPlay = [this] { m_player->toggle(false); };
     m_sound->onStreams = [this](const core::Media &m) {
         struct Got { QStringList names; int channels = 0; };
         auto got = std::make_shared<Got>();

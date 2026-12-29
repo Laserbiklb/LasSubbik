@@ -1,12 +1,13 @@
 #include "render.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <string_view>
 
 namespace core {
 namespace {
 constexpr const char *kBox[] = {"mp4", "mov", "mkv", "webm"}, *kCodec[] = {"h264", "h265", "av1", "vp9", "prores422", "prores4444"};
-constexpr const char *kSize[] = {"project", "720p", "1080p", "1440p", "2160p", "1920x1080", "3840x2160", "1080x1920"};
+constexpr const char *kSize[] = {"project", "720p", "1080p", "1440p", "2160p", "1920x1080", "3840x2160", "1080x1920", "own"};
 constexpr const char *kQuality[] = {"high", "usual", "small"}, *kSound[] = {"aac", "opus", "pcm"}, *kNorm[] = {"keep", "-14", "-23"};
 constexpr const char *kPart = "_отрезок";
 
@@ -31,6 +32,7 @@ Json renderJson(const RenderSetup &s) {
     j.set("box", kBox[int(s.box)]);
     j.set("codec", kCodec[int(s.codec)]);
     j.set("size", kSize[int(s.size)]);
+    if (s.size == RenderSize::Own) { j.set("ownW", s.ownW); j.set("ownH", s.ownH); }
     j.set("quality", kQuality[int(s.quality)]);
     j.set("fpsNum", s.fpsNum);
     j.set("fpsDen", s.fpsDen);
@@ -49,6 +51,9 @@ RenderSetup renderSetup(const Json &j) {
     s.box = named(kBox, j["box"], s.box);
     s.codec = named(kCodec, j["codec"], s.codec);
     s.size = named(kSize, j["size"], s.size);
+    s.ownW = int(std::clamp<std::int64_t>(j["ownW"].toInt(), 0, 16384));
+    s.ownH = int(std::clamp<std::int64_t>(j["ownH"].toInt(), 0, 16384));
+    if (s.size == RenderSize::Own && (s.ownW < 16 || s.ownH < 16)) s.size = RenderSize::Project;
     s.quality = named(kQuality, j["quality"], s.quality);
     s.fpsNum = j["fpsNum"].toInt();
     s.fpsDen = j["fpsDen"].toInt(1);
@@ -111,13 +116,25 @@ RenderSetup renderFit(RenderSetup s, const RenderCan &can, int projectW, int pro
     if (!renderCanClear(s.box, s.codec)) s.clear = false;
     if (const TenBits t = renderTen(s); t != TenBits::Free) s.ten = t == TenBits::Always;
     if (s.codec == RenderCodec::ProRes4444) s.quick = false;
-    if (!renderSizeFits(s.size, s.codec, projectW, projectH)) s.size = RenderSize::Project;
-    const RenderFrame f = renderFrame(s.size, projectW, projectH);
+    if (s.size == RenderSize::Own) { if (s.ownW < 16 || s.ownH < 16 || std::max(s.ownW, s.ownH) > renderMost(s.codec)) s.size = RenderSize::Project; } else { s.ownW = s.ownH = 0; if (!renderSizeFits(s.size, s.codec, projectW, projectH)) s.size = RenderSize::Project; }
+    const RenderFrame f = renderFrame(s, projectW, projectH);
     if (renderGpu(s, can, f.w, f.h) != GpuNo::Fine) s.cpu = true;
     return s;
 }
 
-RenderFrame renderFrame(RenderSize size, int projectW, int projectH) {
+RenderFrame renderFrame(const RenderSetup &s, int projectW, int projectH) { return renderFrame(s.size, projectW, projectH, s.ownW, s.ownH); }
+
+void renderRate(double fps, std::int64_t &num, std::int64_t &den) {
+    fps = std::clamp(fps, 1., 240.);
+    for (const int whole : {24, 30, 48, 60, 120}) if (std::abs(fps - whole * 1000. / 1001) < .006) { num = whole * 1000; den = 1001; return; }
+    num = std::llround(fps * 1000);
+    den = 1000;
+    const std::int64_t g = std::gcd(num, den);
+    num /= g;
+    den /= g;
+}
+
+RenderFrame renderFrame(RenderSize size, int projectW, int projectH, int ownW, int ownH) {
     const double w = std::max(1, projectW), h = std::max(1, projectH);
     RenderFrame f;
     int exactW = 0, exactH = 0, less = 0;
@@ -130,6 +147,7 @@ RenderFrame renderFrame(RenderSize size, int projectW, int projectH) {
     case RenderSize::Hd: exactW = 1920; exactH = 1080; break;
     case RenderSize::Uhd: exactW = 3840; exactH = 2160; break;
     case RenderSize::Tall: exactW = 1080; exactH = 1920; break;
+    case RenderSize::Own: if (ownW >= 16 && ownH >= 16) { exactW = even(ownW); exactH = even(ownH); } break;
     }
     if (!exactW) {
         const double k = less ? less / std::min(w, h) : 1;

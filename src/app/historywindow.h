@@ -25,6 +25,6 @@ private:
     int maxScroll() const;
     void show(int row);
     std::vector<core::StepPtr> m_steps;
-    int m_pos = 0, m_hot = -1, m_scroll = 0;
+    int m_pos = 0, m_hot = -1, m_scroll = 0, m_barAt = -1, m_barFrom = 0;
     Label *m_hint;
 };

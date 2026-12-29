@@ -128,6 +128,7 @@ int main() {
         clip(*lanes[1], "b.mp4");
         addMask(p, {MaskForm::Rect, {.1, .1}, {.4, .4}, {}}, 0);
         CHECK(!one.empty() && videoCode(p, 5, g, stamp, mid) == one && videoCode(p, 5, g, stamp, -1e300) != one && videoCode(p, 6, g, stamp, mid) != one && videoCode(p, 5, g, stamp, 1e300).empty());
+        { Project signed_ = p; ProjectSettings own = *signed_.settings(); own.mark = Json(Json::Object()); signed_.put(std::move(own)); CHECK(videoUnder(signed_, mid).settings()->mark.isNull()); }
         const Project u = videoUnder(p, mid);
         CHECK(u.table(Kind::Clip).size() == 1 && u.table(Kind::Mask).size() == 0 && videoUnder(p, -1e300).table(Kind::Clip).size() == 2);
     }

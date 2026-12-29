@@ -71,7 +71,7 @@ void Still::run(std::stop_token stop) {
         if (version != s.version || time != s.time || over != std::pair(s.captions, s.mark)) {
             if (version != s.version) stage->setProject(s.project);
             stage->show(s.time);
-            stage->setOver({s.captions, s.mark, s.captions});
+            stage->setOver({s.captions, s.mark, s.captions, true, s.mark});
             version = s.version;
             time = s.time;
             over = {s.captions, s.mark};
@@ -106,7 +106,7 @@ void Still::film(const Shot &s, const Done &done, ID3D11Device *device, ID3D11De
     const int w = set->width, h = set->height;
     const core::Grid grid(s.project);
     Stage stage(m_indexes);
-    stage.setFilm({{w, h, 0, 0, w, h}, grid, s.clear}, s.captions);
+    stage.setFilm({{w, h, 0, 0, w, h}, grid, s.clear}, s.captions, s.captions);
     stage.setHooks([this] { { std::lock_guard g(m_lock); m_ready = true; } m_wake.notify_all(); }, {});
     stage.setProject(s.project);
     // В самом конце виден последний кадр, как в просмотре

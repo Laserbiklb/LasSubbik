@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "guide.h"
+#include "timecode.h"
 #include "computer.h"
 #include "bench.h"
 #include "burnwindow.h"
@@ -119,18 +120,20 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
     void setTitle(const QString &t) { m_title = t; update(); }
+    void setFree(bool on) { m_free = on; update(); }           // ни к чему не прицепится: станет отдельным окном
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        round(p, rect(), 6, QColor(43, 111, 232, 41));
-        innerLine(p, rect(), 6, 2, QColor(kAccent));
+        round(p, rect(), 6, m_free ? QColor(140, 140, 140, 41) : QColor(43, 111, 232, 41));
+        innerLine(p, rect(), 6, 2, m_free ? QColor(0x8a, 0x8a, 0x8a) : QColor(kAccent));
         theme::text(p, QRectF(16, 11, width() - 32, 17), Qt::AlignLeft | Qt::AlignVCenter, m_title, inter(13, 600), QColor(kText), true);
     }
 
 private:
     QString m_title;
+    bool m_free = false;
 };
 
 // Затемнение прежнего места панели
@@ -164,6 +167,82 @@ protected:
 
 private:
     QString m_text;
+};
+
+// Внизу полного экрана: пуск, место в ролике, время. Видна, пока двигают мышь, и ещё 2 секунды; вместе с ней прячется и указатель
+class FullBar : public QWidget {
+public:
+    FullBar(QWidget *owner, QWidget *video, Player &player, Commands &commands)
+        : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::WindowDoesNotAcceptFocus), m_player(player), m_video(video) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        const QRect r = owner->screen()->geometry();
+        resize(qMin(860, r.width() - 80), 44);
+        move(r.center().x() - width() / 2, r.bottom() - height() - 24);
+        m_play = new Button(Button::Tool, {}, QStringLiteral("play"), this);
+        m_play->setAccessibleName(tx("play.play"));
+        m_play->setFocusPolicy(Qt::NoFocus);
+        m_play->setGeometry(10, 8, 28, 28);
+        connect(m_play, &QAbstractButton::clicked, this, [&commands] { commands.trigger(QStringLiteral("play")); });
+        m_seek = new Slider(tx("full.seek"), 0, 100000, this);
+        m_seek->setFocusPolicy(Qt::NoFocus);
+        m_time = new Label({}, 13, 500, kText, this);
+        m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_time->setGeometry(width() - 14 - 150, 8, 150, 28);
+        m_seek->setGeometry(50, 8, width() - 50 - 14 - 150 - 8, 28);
+        const auto place = [this](int v) { return std::int64_t(double(m_player.end()) * v / m_seek->maximum()); };
+        connect(m_seek, &QSlider::sliderPressed, this, [this] { m_player.grabCursor(); });
+        connect(m_seek, &QSlider::sliderMoved, this, [this, place](int v) { m_player.dragCursor(place(v), false); });
+        connect(m_seek, &QSlider::sliderReleased, this, [this] { m_player.dropCursor(); });
+        connect(&player, &Player::moved, this, [this] { if (isVisible()) refresh(); });
+        connect(&player, &Player::stateChanged, this, [this] { refresh(); });
+        // Мышь слушаем по месту указателя: над видео её забирает само видео
+        m_at = QCursor::pos();
+        m_still.start();
+        m_watch.setInterval(80);
+        connect(&m_watch, &QTimer::timeout, this, [this] {
+            const QPoint now = QCursor::pos();
+            if (now != std::exchange(m_at, now) || m_seek->isSliderDown() || geometry().contains(now)) wake();
+            else if (m_still.elapsed() > 2000 && isVisible()) { hide(); m_video->setCursor(Qt::BlankCursor); }
+        });
+        m_watch.start();
+        wake();
+    }
+    ~FullBar() override { if (m_video) m_video->unsetCursor(); }
+    void tell(const QString &s) { m_say = s; m_said.start(); wake(); QTimer::singleShot(1100, this, [this] { refresh(); }); }
+    Slider *seek() const { return m_seek; }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        round(p, rect(), 10, QColor(20, 20, 20, 205));
+    }
+
+private:
+    void wake() {
+        m_still.start();
+        if (isVisible()) return;
+        m_video->unsetCursor();
+        refresh();
+        show();
+    }
+    void refresh() {
+        m_play->setIconName(m_player.playing() ? QStringLiteral("pause") : QStringLiteral("play"));
+        if (!m_seek->isSliderDown() && m_player.end() > 0) { const QSignalBlocker quiet(m_seek); m_seek->setValue(int(double(m_player.place()) / double(m_player.end()) * m_seek->maximum())); }
+        const auto say = [](std::int64_t t) { return QString::fromStdString(core::formatTime(double(t) / double(core::kFlicks))); };
+        const bool said = !m_say.isEmpty() && m_said.elapsed() < 1000;
+        m_time->setText(said ? m_say : say(m_player.place()) + QStringLiteral(" / ") + say(m_player.end()));
+    }
+    Player &m_player;
+    QPointer<QWidget> m_video;
+    Button *m_play;
+    Slider *m_seek;
+    Label *m_time;
+    QTimer m_watch;
+    QElapsedTimer m_still, m_said;
+    QPoint m_at;
+    QString m_say;
 };
 
 QSize panelMinimum(Panel p) {
@@ -246,12 +325,15 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
     m_notifier->onClick = [this] { raiseFromOther(); };
     m_splitter = new Splitter(this);
     m_splitter->installEventFilter(this);
+    for (QWidget *&w : m_sideSplit) { w = new Splitter(this); w->setCursor(Qt::SizeHorCursor); w->installEventFilter(this); w->hide(); }
+    m_stackSplit = new Splitter(this);
+    m_stackSplit->installEventFilter(this);
+    m_stackSplit->hide();
     m_grip = new Grip(this);
     m_grip->installEventFilter(this);
     m_ghost = new Ghost(this);
     m_shade = new Shade(this);
     m_hint->setHint(tabHint(m_tab));
-    connect(m_right->allSettings(), &QAbstractButton::clicked, this, [this] { openAllSettings(); });
 
     m_watch.setInterval(50);
     connect(&m_watch, &QTimer::timeout, this, [this] { watchGrip(); });
@@ -269,7 +351,9 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
         if (m_second && h == quintptr(m_second->internalWinId())) return R::All;
         if (m_people && h == quintptr(m_people->internalWinId())) return R::All;
         if (videoText() && h == quintptr(videoText()->window()->internalWinId())) return R::All;
-        return m_settingsWindow && h == quintptr(m_settingsWindow->internalWinId()) ? R::Few : R::None;
+        // Другие свои окна, что не мешают работать: отмена, повтор, сохранение и список клавиш
+        for (QWidget *w : QApplication::topLevelWidgets()) if (auto *d = qobject_cast<Dialog *>(w); d && h == quintptr(d->internalWinId())) return d->isModal() || d->windowModality() != Qt::NonModal ? R::None : R::Few;
+        return R::None;
     };
     m_keys.first = [this](const core::Key &k, bool repeat) {
         if (m_pencil && k.vk == VK_RETURN) return true;
@@ -281,12 +365,16 @@ MainWindow::MainWindow(engine::Engine &engine, Settings &settings, const QString
             if (k.ctrl && !k.alt && k.vk == 'X') return true;
         }
         // Кнопка мыши ещё зажата: отмена, удаление и пробел подождут
-        if ((m_ink || (m_shift && m_shift->on) || (m_markPress && m_markPress->on)) && (k.vk == VK_SPACE || k.vk == VK_DELETE || (k.ctrl && (k.vk == 'Z' || k.vk == 'Y')))) return true;
+        const bool pulling = m_ink || (m_shift && m_shift->on) || (m_markPress && m_markPress->on) || (m_mask && m_mask->on) || (m_press && m_press->drag) || (m_caption && (m_caption->drag || m_caption->shape));
+        if (pulling && (k.vk == VK_SPACE || k.vk == VK_DELETE || k.vk == VK_BACK || (k.vk >= VK_LEFT && k.vk <= VK_DOWN) || (k.ctrl && (k.vk == 'Z' || k.vk == 'Y' || k.vk == 'X' || k.vk == 'V')))) return true;
         if (k.vk == VK_RETURN && !k.alt && !k.ctrl && !k.shift && forming() != Forming::None) { setForming({}, Forming::None); return true; }
-        if (!k.alt || k.ctrl || k.vk < VK_LEFT || k.vk > VK_DOWN) return false;
+        const QWidget *active = QApplication::activeWindow();
+        const bool here = active == this || (m_second && active == m_second) || std::any_of(std::begin(m_panel), std::end(m_panel), [&](const Slot &s) { return s.window && active == s.window; });
+        const bool held = here && m_heldOn && (!m_heldOn->first.empty() || (m_decor && m_tab == Tab::Decor && m_decor->what() == DecorTab::What::Mark)) && m_heldOn->first == m_timeline->picked() && m_heldOn->second == m_player->cursor() && !previewFull() && !(m_cues && m_cues->hasFocus());
+        if ((!k.alt && !held) || k.ctrl || k.vk < VK_LEFT || k.vk > VK_DOWN) return false;
         const int by = k.shift ? 10 : 1;
         const int dx = k.vk == VK_LEFT ? -by : k.vk == VK_RIGHT ? by : 0, dy = k.vk == VK_UP ? -by : k.vk == VK_DOWN ? by : 0;
-        return nudgeInk(dx, dy, repeat) || nudgeMask(dx, dy, repeat) || nudgeCaption(dx, dy, repeat);
+        return nudgeInk(dx, dy, repeat) || nudgeMask(dx, dy, repeat) || nudgeCaption(dx, dy, repeat) || nudgeClip(dx, dy, repeat) || nudgeMark(dx, dy, repeat);
     };
     m_keys.onModifier = [this] { if (captionTab() || m_tab == Tab::Clean) m_player->keysChanged(); };
     m_keys.onMenuKey = [this] { toggleMenu(); };
@@ -329,7 +417,9 @@ void MainWindow::makePlayer() {
     m_timeline->setPlayer(*m_player, m_settings);
     strip->onBadTime = [this] { m_messages->show(core::MessageKind::Info, tx("time.bad"), tx("time.bad.text")); };
     connect(m_player, &Player::pressed, this, [this] { m_timeline->setPicked({}); });
+    m_timeline->onFind = [this] { lookForLost(false); };
     m_timeline->refuse = [this] { return m_workspace->refuse && m_workspace->refuse(); };
+    Board::whose = [w = QPointer<MainWindow>(this)] { QString s; if (w && w->m_timeline) for (const core::Id &id : w->m_timeline->picked()) s += QString::fromStdString(id.text()); return s; };
     m_timeline->onEdit = [this](core::Project p, const QString &title, const QString &merge) {
         const bool past = core::stretchedPast(m_workspace->project(), p);
         if (m_workspace->edit(std::move(p), title, merge) && past) m_messages->show(core::MessageKind::Info, tx("split.stretched"));
@@ -352,13 +442,13 @@ void MainWindow::makePlayer() {
     };
     m_timeline->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
     m_timeline->keyOf = [this](const char *id) { return m_commands.key(QString::fromLatin1(id)); };
-    m_timeline->pro = [this] { return proOn(); };
     m_timeline->beforePaste = [this](core::Project part) { return ownRecordings(std::move(part)); };
+    m_timeline->onMarkLane = [this] { setTab(Tab::Decor); if (m_decor) m_decor->choose(DecorTab::What::Mark); };
     m_timeline->onOpen = [this](core::Look l) {
         // Щелчок по клипу открывает его вкладку; «Профи» остаётся, кроме масок и звука
         if (l == core::Look::Mask) setTab(Tab::Clean);
         else if (l == core::Look::Voice || l == core::Look::Music || l == core::Look::Record) setTab(Tab::Sound);
-        else if (l != core::Look::Video && l != core::Look::Compound && m_tab != Tab::Pro) setTab(l == core::Look::Subs ? Tab::Subs : Tab::Decor);
+        else if (l != core::Look::Video && l != core::Look::Compound ) setTab(l == core::Look::Subs ? Tab::Subs : Tab::Decor);
     };
     connect(m_player, &Player::storedChanged, this, [this] {
         std::vector<engine::TimelineScene::Stripe> s;
@@ -485,6 +575,9 @@ void MainWindow::makeCommands() {
     second.enabled = [this] { return m_editing && (m_second || !otherScreens().isEmpty()); };
     second.checked = [this] { return !m_second.isNull(); };
     c.add("panels", tx("view.panels")).sub = [this] { return m_commands.menu("panel.left panel.right panel.timeline panel.preview panel.history"); };
+    c.add("arrange", tx("view.arrange")).sub = [this] { return arrangeMenu(); };
+    c.get("arrange")->subWidth = 220;
+    c.get("arrange")->enabled = editing;
     c.get("panels")->subWidth = 200;
     c.get("panels")->enabled = editing;
     c.add("panels.back", tx("view.panels.back"), {}, [this] { resetPanels(); }).enabled = editing;
@@ -528,8 +621,8 @@ void MainWindow::makeCommands() {
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
-    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { m_autokey = !m_autokey; m_timeline->strip()->setKeys(m_autokey); }).enabled = [this] { return m_editing && (proOn() || m_autokey || (m_tab == Tab::Clean && m_clean && m_clean->keyed())); };
-    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing && proOn(); };
+    c.add("autokey", tx("points.each"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this] { return m_editing && (m_autokey || !m_timeline->picked().empty()); };
+    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing; };
     c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
@@ -587,7 +680,47 @@ void MainWindow::open() {
 
 core::LayoutIn MainWindow::layoutIn() const {
     auto here = [&](int i) { return !m_panel[i].floating && !m_panel[i].hidden; };
-    return {width(), height(), here(0), here(1), here(2), here(3), m_timelineHeight};
+    return {width(), height(), here(0), here(1), here(2), here(3), m_timelineHeight, m_arrangement};
+}
+
+std::optional<core::Docked> MainWindow::dockSpot(Panel p) const {
+    if (p == Panel::Preview || isMinimized() || !m_editing) return {};
+    const QPoint at = mapFromGlobal(QCursor::pos());
+    return core::dockAt(layoutIn(), p == Panel::Left ? core::DockPart::List : p == Panel::Right ? core::DockPart::Look : core::DockPart::Timeline, at.x(), at.y());
+}
+
+void MainWindow::setArrangement(const core::Arrangement &a) {
+    m_arrangement = a;
+    refreshPanels();
+    savePlaces();
+}
+
+QList<MenuItem> MainWindow::arrangeMenu() {
+    QList<MenuItem> l;
+    const auto item = [&](const char *text, bool on, std::function<void(core::Arrangement &)> f) {
+        MenuItem m;
+        m.text = tx(text);
+        m.checked = on;
+        m.run = [this, f] {
+            // Готовое расположение ставит блоки в главное окно, даже если они были отдельно
+            for (const Panel p : {Panel::Left, Panel::Right}) { m_panel[int(p)].hidden = false; dock(p); }
+            core::Arrangement a = m_arrangement;
+            f(a);
+            setArrangement(a);
+        };
+        l << m;
+    };
+    const core::Arrangement &a = m_arrangement;
+    item("arrange.usual", a.left == 0 && a.right == 1, [](core::Arrangement &x) { x.left = 0; x.right = 1; });
+    item("arrange.right", a.left == 1 && a.right == 1, [](core::Arrangement &x) { x.left = x.right = 1; });
+    item("arrange.left", a.left == 0 && a.right == 0, [](core::Arrangement &x) { x.left = x.right = 0; });
+    l << MenuItem::separator();
+    MenuItem top;
+    top.text = tx("arrange.timeline");
+    top.checked = a.timelineTop;
+    top.run = [this] { core::Arrangement x = m_arrangement; x.timelineTop = !x.timelineTop; setArrangement(x); };
+    l << top;
+    return l;
 }
 
 void MainWindow::arrange() {
@@ -598,10 +731,9 @@ void MainWindow::arrange() {
     }
     if (m_start) m_start->setVisible(!m_editing);
     for (QWidget *w : std::initializer_list<QWidget *>{m_project, m_undo, m_redo, m_render, m_tabs[0], m_tabs[1], m_tabs[2], m_tabs[3]}) w->setVisible(m_editing);
-    m_tabs[int(Tab::Pro)]->setVisible(m_editing && proOn());
     if (!m_editing) {
         for (const Slot &s : m_panel) if (!s.floating) s.widget->hide();
-        for (QWidget *w : {m_empty, static_cast<QWidget *>(m_hint), m_splitter, m_dot}) w->hide();
+        for (QWidget *w : {m_empty, static_cast<QWidget *>(m_hint), m_splitter, m_sideSplit[0], m_sideSplit[1], m_stackSplit, m_dot}) w->hide();
         m_start->setGeometry(0, core::kTop, width(), height() - core::kTop);
         m_top->setGeometry(0, 0, width() - 132, core::kTop);
         m_top->show();
@@ -623,9 +755,13 @@ void MainWindow::arrange() {
     m_hint->setGeometry(q(o.hint));
     m_hint->show();
     // Границу держим на стороне таймлайна: там её не закроет окно просмотра
-    m_splitter->setGeometry(o.splitter.x, o.timeline.y, o.splitter.w, 4);
+    m_splitter->setGeometry(o.splitter.x, m_arrangement.timelineTop ? o.timeline.y + o.timeline.h - 4 : o.timeline.y, o.splitter.w, 4);
     m_splitter->setVisible(layoutIn().preview && layoutIn().timeline);
     m_splitter->raise();
+    for (int c = 0; c < 2; ++c) { m_sideSplit[c]->setGeometry(q(o.side[c])); m_sideSplit[c]->setVisible(o.side[c].w > 0); m_sideSplit[c]->raise(); }
+    m_stackSplit->setGeometry(q(o.stack));
+    m_stackSplit->setVisible(o.stack.w > 0);
+    m_stackSplit->raise();
 
     m_top->setGeometry(0, 0, width() - 132, core::kTop);
     m_top->show();
@@ -638,7 +774,7 @@ void MainWindow::arrange() {
     left(m_redo, 28, 0);
     left(m_undo, 28, 8);
     int tabs = 0;
-    const int count = proOn() ? kTabs : kTabs - 1;               // «Профи» — последняя
+    const int count = kTabs;
     for (int i = 0; i < count; ++i) tabs += m_tabs[i]->sizeHint().width();
     int t = (width() - tabs) / 2;
     // Имени проекта может не хватить места, а точке «не сохранено» — всегда: вкладки чуть сжимаются
@@ -664,18 +800,7 @@ void MainWindow::paintEvent(QPaintEvent *) {
     p.fillRect(rect(), QColor(theme::kTop));
 }
 
-bool MainWindow::proOn() const { return optionOn(m_settings, "pro"); }
-
-// «Все настройки»: «Профи» выключен — включается сам
-void MainWindow::openAllSettings() {
-    const bool first = !proOn();
-    if (first) m_settings.set(QStringLiteral("pro"), true);
-    setTab(Tab::Pro);
-    if (first) m_messages->show(core::MessageKind::Info, tx("pro.on"), tx("pro.on.text"));
-}
-
 void MainWindow::setTab(Tab t) {
-    if (t == Tab::Pro && !proOn()) t = Tab::Subs;
     for (int i = 0; i < kTabs; ++i) m_tabs[i]->setChecked(i == int(t));
     if (t == m_tab) return;
     if (m_cues) { m_cues->finish(true); finishText(true); }
@@ -701,7 +826,7 @@ Menu *MainWindow::buildMenu(int i) {
     static const char *const lists[] = {
         "new open recent | import subs.load | save save.as collect | render save.frame | project.settings settings | quit",
         "undo redo history | cut copy paste duplicate delete select.all | split compound unpack",
-        "full second.screen | panels panels.back | timeline.fit magnet",
+        "full second.screen | panels arrange panels.back | timeline.fit magnet",
         "guide keys | news update | gpu.check computer report | about"};
     static constexpr int widths[] = {270, 300, 290, 250};
     auto *m = new Menu(this);
@@ -840,6 +965,7 @@ void MainWindow::setPanelVisible(Panel p, bool on) {
 
 void MainWindow::resetPanels() {
     m_timelineHeight = 0;
+    m_arrangement = {};
     for (int i = 0; i < kPanels; ++i) { m_panel[i].hidden = false; dock(Panel(i)); }
     refreshPanels();
     savePlaces();
@@ -905,6 +1031,12 @@ void MainWindow::dragPanel(const QPoint &g) {
     }
     // Рамка держится за мышь тем же местом, за которое взяли панель
     const QRect h = home(Panel(m_gripPanel));
+    m_docking = dockSpot(Panel(m_gripPanel));
+    static_cast<Ghost *>(m_ghost)->setFree(!m_docking);
+    if (m_docking) {                               // синим — куда встанет
+        const QRect to = q(m_docking->place);
+        return showGhost(QRect(mapToGlobal(to.topLeft()), to.size()), panelTitle(Panel(m_gripPanel)), false);
+    }
     showGhost(QRect(mapToGlobal(h.topLeft()) + g - m_pressAt, h.size()), panelTitle(Panel(m_gripPanel)), false);
 }
 
@@ -917,8 +1049,10 @@ void MainWindow::endDrag(bool cancel) {
     m_ghost->hide();
     m_shade->hide();
     if (was || cancel) hideGrip();                 // просто щёлкнули — полоска ждёт второго щелчка
+    const auto spot = std::exchange(m_docking, {});
     if (!was || cancel) return;
     const Panel p = Panel(m_gripPanel);
+    if (spot) { if (!(spot->at == m_arrangement)) setArrangement(spot->at); return; }
     const QRect h = home(p);
     if (QRect(mapToGlobal(h.topLeft()), h.size()).contains(QCursor::pos())) return;  // отпустили над прежним местом
     detach(p, at);
@@ -926,9 +1060,13 @@ void MainWindow::endDrag(bool cancel) {
 
 void MainWindow::windowMoving(Panel p) {
     // Окно панели ведут за заголовок: над прежним местом оно подсвечивается синим
-    const QRect h = home(p), global(mapToGlobal(h.topLeft()), h.size());
-    const bool over = !isMinimized() && global.contains(QCursor::pos());
-    if (over == (m_target == int(p))) return;
+    const auto spot = dockSpot(p);
+    const QRect h = spot ? q(spot->place) : home(p), global(mapToGlobal(h.topLeft()), h.size());
+    const bool over = !isMinimized() && (spot || (p == Panel::Preview && global.contains(QCursor::pos())));
+    const bool same = spot.has_value() == m_docking.has_value() && (!spot || spot->at == m_docking->at);
+    m_docking = spot;
+    static_cast<Ghost *>(m_ghost)->setFree(false);
+    if (over == (m_target == int(p)) && same) return;
     m_target = over ? int(p) : -1;
     if (over) showGhost(global, panelTitle(p), true);
     else m_ghost->hide();
@@ -938,7 +1076,8 @@ void MainWindow::windowDropped(Panel p) {
     if (m_target != int(p)) return;
     m_target = -1;
     m_ghost->hide();
-    QTimer::singleShot(0, this, [this, p] { dock(p); });
+    const auto spot = std::exchange(m_docking, {});
+    QTimer::singleShot(0, this, [this, p, spot] { if (spot) m_arrangement = spot->at; dock(p); });
 }
 
 void MainWindow::timerEvent(QTimerEvent *e) { if (e->timerId() == m_textPlace.timerId()) { placeText(); placeFormBar(); } else FrameWindow::timerEvent(e); }
@@ -972,8 +1111,27 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     if (o == m_splitter && (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonDblClick)) {
         auto *m = static_cast<QMouseEvent *>(e);
         // Двойной щелчок возвращает обычную высоту
-        m_timelineHeight = e->type() == QEvent::MouseButtonDblClick ? 0 : height() - core::kHint - mapFromGlobal(m->globalPosition().toPoint()).y();
+        const int at = mapFromGlobal(m->globalPosition().toPoint()).y();
+        m_timelineHeight = e->type() == QEvent::MouseButtonDblClick ? 0 : m_arrangement.timelineTop ? at - core::kTop : height() - core::kHint - at;
         if (m_timelineHeight) m_timelineHeight = qBound(core::kTimelineMin, m_timelineHeight, height());
+        arrange();
+        savePlaces();
+        return true;
+    }
+    if ((o == m_sideSplit[0] || o == m_sideSplit[1] || o == m_stackSplit) && (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonDblClick)) {
+        auto *m = static_cast<QMouseEvent *>(e);
+        const bool usual = e->type() == QEvent::MouseButtonDblClick;           // двойной щелчок — обычный размер
+        if (!usual && !(m->buttons() & Qt::LeftButton)) return true;
+        const QPoint at = mapFromGlobal(m->globalPosition().toPoint());
+        if (o == m_stackSplit) {
+            const core::LayoutOut now = core::layout(layoutIn());
+            const int from = std::min(now.left.y, now.right.y), all = now.left.h + now.right.h;
+            m_arrangement.share = usual || all <= 0 ? .5 : qBound(.05, double(at.y() - from) / all, .95);
+        } else {
+            const int c = o == m_sideSplit[1];
+            const int most = qMax(core::kSideMin, qMin(core::kSideMost, width() - core::kMiddleMin - m_sideSplit[1 - c]->isVisible() * core::sideWidth(width())));
+            m_arrangement.wide[c] = usual ? 0 : qBound(core::kSideMin, c ? width() - at.x() : at.x(), most);
+        }
         arrange();
         savePlaces();
         return true;
@@ -983,6 +1141,12 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
 
 // ---------------------------------------------------------------- полный экран
 
+void MainWindow::fullWheel(double turn) {
+    Slider *v = m_timeline->strip()->volume();
+    v->setValue(qBound(0, v->value() + qRound(turn * 5), 100));
+    if (m_fullBar) static_cast<FullBar *>(m_fullBar.data())->tell(tx("full.volume").arg(v->value()));
+}
+
 void MainWindow::setPreviewFull(bool on) {
     if (on == previewFull()) return;
     Slot &s = m_panel[int(Panel::Preview)];
@@ -991,7 +1155,7 @@ void MainWindow::setPreviewFull(bool on) {
         hideGrip();
         m_fullWindow = s.floating ? static_cast<FrameWindow *>(s.window) : this;
         if (m_fullWindow == this) {
-            for (QWidget *w : {static_cast<QWidget *>(m_left), static_cast<QWidget *>(m_right), static_cast<QWidget *>(m_timeline), m_empty, m_splitter, static_cast<QWidget *>(m_hint), m_top})
+            for (QWidget *w : {static_cast<QWidget *>(m_left), static_cast<QWidget *>(m_right), static_cast<QWidget *>(m_timeline), m_empty, m_splitter, m_sideSplit[0], m_sideSplit[1], m_stackSplit, static_cast<QWidget *>(m_hint), m_top})
                 if (w->parentWidget() == this) w->hide();
             m_preview->show();
             m_preview->raise();
@@ -1006,14 +1170,21 @@ void MainWindow::setPreviewFull(bool on) {
         m_fullHint->move(r.center().x() - m_fullHint->width() / 2, r.y() + 34);
         m_fullHint->show();
         QTimer::singleShot(2500, m_fullHint, [this] { m_fullHint->hide(); });
+        m_fullBar = new FullBar(m_fullWindow, m_preview, *m_player, m_commands);
         return;
     }
     delete m_fullHint;
+    delete m_fullBar;
     FrameWindow *w = m_fullWindow;
     m_fullWindow = nullptr;
+    m_captionOver = {};                        // мышь сама не двигалась: рамка надписи под ней не нужна
+    setUpdatesEnabled(false);
     w->setFullScreen(false);
     if (m_fullTemp) { m_fullTemp = false; s.hidden = true; if (s.floating) s.window->hide(); }
     arrange();
+    setUpdatesEnabled(true);
+    m_preview->refresh();
+    showGrips(m_workspace->project());
 }
 
 // ---------------------------------------------------------------- память и закрытие
@@ -1046,6 +1217,8 @@ void MainWindow::savePlaces() {
         o["hidden"] = s.hidden;
         all[QLatin1String(kPanelKeys[i])] = o;
     }
+    const core::Arrangement &a = m_arrangement;
+    all[QStringLiteral("arrange")] = QJsonObject{{"left", a.left}, {"right", a.right}, {"below", a.leftBelow}, {"top", a.timelineTop}, {"wide0", a.wide[0]}, {"wide1", a.wide[1]}, {"share", a.share}};
     m_settings.set("panels", all);
 }
 
@@ -1059,6 +1232,16 @@ void MainWindow::loadPlaces() {
 }
 
 void MainWindow::loadPanels(const QJsonObject &all) {
+    const QJsonObject x = all[QStringLiteral("arrange")].toObject();
+    core::Arrangement a;
+    a.left = qBound(0, x["left"].toInt(0), 1);
+    a.right = qBound(0, x["right"].toInt(1), 1);
+    a.leftBelow = x["below"].toBool();
+    a.timelineTop = x["top"].toBool();
+    a.wide[0] = qBound(0, x["wide0"].toInt(), core::kSideMost);
+    a.wide[1] = qBound(0, x["wide1"].toInt(), core::kSideMost);
+    a.share = qBound(.05, x["share"].toDouble(.5), .95);
+    m_arrangement = a;
     for (int i = 0; i < kPanels; ++i) {
         const QJsonObject o = all[QLatin1String(kPanelKeys[i])].toObject();
         Slot &s = m_panel[i];
@@ -1075,16 +1258,6 @@ void MainWindow::settingChanged(const QString &key) {
     if (key.isEmpty() || key == u"timeInFrames") m_timeline->strip()->setFrames(optionOn(m_settings, "timeInFrames"));
     if (key == u"timeInFrames" || key == u"paceTogether") showPro();
     if (key.isEmpty() || key == u"timeInFrames" || key == u"showOriginal" || key == u"motion") { m_cuesAgain = true; showSubs(); }
-    if (key.isEmpty() || key == u"pro") {
-        m_timeline->strip()->setPro(proOn());
-        if (!proOn()) {
-            if (m_autokey) { m_autokey = false; m_timeline->strip()->setKeys(false); }
-            if (m_tab == Tab::Pro) setTab(Tab::Subs);
-        }
-        if (m_sound) m_sound->refresh();
-        showClean();
-        arrange();
-    }
     if (key.isEmpty() || key == u"messageSpot") {
         const QString s = option(m_settings, "messageSpot").toString();
         for (int i = 0; i < int(std::size(kMessageSpots)); ++i) if (s == QLatin1String(kMessageSpots[i])) m_messages->setSpot(Messages::Spot(i));
@@ -1104,9 +1277,16 @@ void MainWindow::settingChanged(const QString &key) {
 
 // ---------------------------------------------------------------- проект
 
+void MainWindow::askDrop(QWidget *owner, const core::Pending &p, std::function<void()> yes) {
+    const QString name = p.name.empty() ? tx("project.new") : QString::fromStdString(p.name);
+    auto *q = new Question(owner, tx("work.drop.ask"), tx("work.drop.text").arg(name), {{tx("cancel"), {}}, {tx("work.drop.yes"), [yes](bool) { yes(); }}});
+    q->setAttribute(Qt::WA_DeleteOnClose);
+    q->ask();
+}
+
 void MainWindow::makeWorkspace(const QString &folder) {
     m_workspace = new Workspace(this, m_settings, *m_messages, folder);
-    m_workspace->placeNow = [this] { const core::TimeView v = m_timeline->shown(); const bool mine = m_renderPlace["id"].toString() == QString::fromStdString(m_workspace->session().id().text()); return QJsonObject{{"render", mine ? m_renderPlace : QJsonObject()}, {"tab", int(m_tab)}, {"cursor", double(m_player->cursor())}, {"start", v.start}, {"scale", v.scale}}; };
+    m_workspace->placeNow = [this] { core::TimeView v = m_timeline->shown(); std::int64_t at = m_player->cursor(); if (m_workspace->at()) if (const auto i = m_compPlaces.find({}); i != m_compPlaces.end()) { at = i->second.first; v = i->second.second; } const bool mine = m_renderPlace["id"].toString() == QString::fromStdString(m_workspace->session().id().text()); return QJsonObject{{"render", mine ? m_renderPlace : QJsonObject()}, {"tab", int(m_tab)}, {"cursor", double(at)}, {"start", v.start}, {"scale", v.scale}}; };
     m_workspace->placeBack = [this](const QJsonObject &o) {
         m_renderPlace = o["render"].toObject();
         setTab(Tab(qBound(0, o["tab"].toInt(), kTabs - 1)));
@@ -1126,7 +1306,15 @@ void MainWindow::makeWorkspace(const QString &folder) {
     };
     m_start->onRemove = [this](int i) { m_workspace->removeRecent(i); };
     m_start->onRestore = [this](int i) { m_workspace->restore(i); };
-    m_start->onDiscard = [this](int i) { m_workspace->discard(i); };
+    m_start->onDiscard = [this](int i) {
+        const auto &all = m_workspace->pending();
+        if (i < 0 || i >= int(all.size())) return;
+        const core::Pending what = all[std::size_t(i)];
+        askDrop(this, what, [this, what] {                     // пока спрашивали, список мог измениться
+            const auto &now = m_workspace->pending();
+            for (std::size_t k = 0; k < now.size(); ++k) if (now[k].journal == what.journal && now[k].id == what.id) return m_workspace->discard(int(k));
+        });
+    };
     connect(m_workspace, &Workspace::changed, this, [this] { projectChanged(); });
     makeVoice();
     makeSound();
@@ -1171,9 +1359,9 @@ void MainWindow::makeWorkspace(const QString &folder) {
         QTimer::singleShot(30000, this, [this] { m_quit = false; });  // выключение отменили
     }, Qt::DirectConnection);
     m_workspace->onLeave = [this](Leaving how, std::function<void()> again) {
+        if (m_voice->active()) { m_voice->stop(std::move(again)); return true; }    // запись сначала дописывается
         closeText();                               // проект меняют и мимо команд: «Последние», Проводник, обновление
         settleField(false);
-        if (m_voice->active()) { m_voice->stop(std::move(again)); return true; }    // запись сначала дописывается
         m_player->pause();
         if (keepChat(again)) return true;
         if (!m_tasks->blocks(how)) return false;
@@ -1208,7 +1396,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
     // Папку сменили или кэш очистили
     connect(m_library, &Library::changed, this, [this] { if (m_library->serviceFolder() != m_storeAt) placeStore(); else m_lights->look(); });
     m_fit = new LoudFit(this);
-    m_fit->free = [this] { return m_editing && !m_voice->active() && !m_timeline->busy() && !m_workspace->session().doc.canRedo() && !m_workspace->busy(); };
+    m_fit->free = [this] { return m_editing && QApplication::mouseButtons() == Qt::NoButton && !m_voice->active() && !m_timeline->busy() && !m_workspace->session().doc.canRedo() && !m_workspace->busy(); };
     m_fit->apply = [this](core::Project p, const core::Project &back) { m_workspace->editWhole(std::move(p), tx("step.loud"), {}, &back); };
     m_fit->told = [this](const QList<LoudFit::File> &files) {
         QStringList quiet, helped;
@@ -1331,7 +1519,8 @@ void MainWindow::placeStore() {
 void MainWindow::makeVoice() {
     m_voice = new VoiceOver(this, *m_player, *m_workspace, *m_messages, m_settings);
     m_voice->openUrl = [this](const QString &u) { if (openUrl) openUrl(u); };
-    m_voice->onStart = [this] { setTab(Tab::Sound); };
+    m_voice->blocked = [this] { return m_tasks && m_tasks->doing("render"); };
+    m_voice->onPut = [this](const core::Id &clip, const core::Id &track) { m_soundTrack = track; m_timeline->setPicked({clip}); };
     connect(m_voice, &VoiceOver::changed, this, [this] { showVoice(); if (!m_voice->rolling()) m_timeline->setTake({}, {}, 0, {}, 1); });
     connect(m_voice, &VoiceOver::heard, this, [this] { m_timeline->setTake(m_voice->place().track, m_voice->place().name, m_player->recordFrom(), m_voice->peaks(), VoiceOver::kPeak); });
     m_voice->current = [this] { return m_soundTrack; };
@@ -1341,7 +1530,7 @@ void MainWindow::makeVoice() {
     // Остальное, что меняет проект, останавливает сама правка; перемотку — просмотр
     m_commands.refuse = [this](const QString &id) {
         // Напечатанное не теряется и не спорит с отменой: сначала записывается своим шагом
-        static const QSet<QString> keep{"save", "save.as", "save.frame"}, close{"undo", "redo", "new", "open", "quit", "collect", "render", "import", "subs.load", "subs.save", "compound", "unpack", "split", "duplicate", "copy", "cut"};
+        static const QSet<QString> keep{"save", "save.as", "save.frame"}, close{"undo", "redo", "new", "open", "quit", "collect", "render", "import", "subs.load", "subs.save", "compound", "unpack", "split", "duplicate", "copy", "cut", "record"};
         if (keep.contains(id) || close.contains(id)) settleField(true);
         if (m_cues && m_cues->editor()) { if (keep.contains(id)) m_cues->writeText(); else if (close.contains(id)) m_cues->finish(true); }
         if (m_videoText && (keep.contains(id) || close.contains(id))) finishText(true);
@@ -1360,13 +1549,15 @@ void MainWindow::showHint() {
 void MainWindow::showVoice() {
     const bool on = m_voice && m_voice->active();
     showHint();
-    RecordButton *b = m_left->recordButton();
+    RecordButton *b = m_timeline->strip()->mic();
     if (!b || !m_voice) return;
     if (std::exchange(m_recordButton, b) != b) connect(b, &QAbstractButton::clicked, this, [this] { m_commands.trigger("record"); });
+    const int wide = b->sizeHint().width();
     b->setRecording(on, m_voice->seconds());
+    if (b->sizeHint().width() != wide) m_timeline->strip()->setTab(m_tab);        // время стало шире — остальные чуть сдвигаются
     const bool can = on || m_voice->canStart();
     b->setEnabled(can);
-    b->setToolTip(can ? QString() : tx("record.nowhere"));
+    b->setToolTip(can ? b->accessibleName() : tx(m_tasks && m_tasks->doing("render") ? "record.rendering" : "record.nowhere"));
     Tooltips::setKey(b, can ? m_commands.key("record") : QString());
 }
 
@@ -1423,6 +1614,8 @@ void MainWindow::projectChanged() {
     if (m_placeBack >= 0 && w.hasProject()) m_player->go(std::exchange(m_placeBack, -1), false);  // где остановились
     if (m_history) m_history->refresh(w.session().doc.state());
     if (m_editing) arrange();
+    m_caption.reset();
+    m_ink.reset();
     m_press.reset();                           // правка пришла со стороны: начатое мышью больше не к месту
     showSound();
     showSubs();
@@ -1454,7 +1647,15 @@ void MainWindow::toggleHistory() {
     if (m_history) { m_history->close(); return; }
     if (previewFull()) setPreviewFull(false);
     m_history = new HistoryWindow(this);
-    m_history->onGo = [this](int n) { m_workspace->goTo(n); };
+    m_history->onGo = [this](int n) {
+        // Набранное в открытом поле ложится своим шагом раньше перехода: номера могли сдвинуться, шаг ищется по себе
+        const auto serial = [this](std::size_t i) { const auto &s = m_workspace->session().doc.state(); return i && i <= s.steps.size() ? s.steps[i - 1]->serial : s.base; };
+        const auto want = serial(std::size_t(n));
+        closeText();
+        settleField(false);
+        const auto &s = m_workspace->session().doc.state();
+        for (std::size_t i = 0; i <= s.steps.size(); ++i) if (serial(i) == want) { m_workspace->goTo(int(i)); return; }
+    };
     m_history->refresh(m_workspace->session().doc.state());
     m_history->openAt({qMax(8, width() - 632), 48}, false, false);
 }
@@ -1621,7 +1822,11 @@ void MainWindow::restartToUpdate() {
         m_pendingWindow = new PendingWindow(this, list());
         // Кнопка, которую нажали, исчезает вместе со строкой, — поэтому не сразу
         m_pendingWindow->onDiscard = [this, list](int i) {
-            QTimer::singleShot(0, this, [this, list, i] {
+            if (i < 0 || i >= int(m_beforeUpdate.size())) return;
+            const core::Id which = m_beforeUpdate[std::size_t(i)].id;
+            askDrop(m_pendingWindow, m_beforeUpdate[std::size_t(i)], [this, list, which] {
+                int i = 0;
+                while (i < int(m_beforeUpdate.size()) && !(m_beforeUpdate[std::size_t(i)].id == which)) ++i;
                 if (!m_pendingWindow || i >= int(m_beforeUpdate.size())) return;
                 core::discard(core::fs::path(QDir::toNativeSeparators(m_data).toStdWString()), m_beforeUpdate[std::size_t(i)]);
                 m_beforeUpdate.erase(m_beforeUpdate.begin() + i);
@@ -1827,7 +2032,8 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
                 core::Picked pictures;                     // картинка после импорта выделена
                 for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
                 if (!pictures.empty()) m_timeline->setPicked(pictures);
-                if (first) setTab(Tab::Subs);
+                if (!pictures.empty()) setTab(Tab::Decor);        // её настройки там
+                else if (first) setTab(Tab::Subs);
                 if (!inside.empty()) offerInside(inside, a);
             });
         }

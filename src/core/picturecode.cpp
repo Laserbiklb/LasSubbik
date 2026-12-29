@@ -10,6 +10,7 @@
 #include "lead.h"
 #include "mask.h"
 #include "paintgroups.h"
+#include "richtext.h"
 #include "picturelook.h"
 #include <algorithm>
 #include <type_traits>
@@ -54,7 +55,8 @@ void ride(Pack &k, const Project &p, const Json &bind, std::int64_t t) {
     if (slow) { k(m->json().dump()); k(t); }
 }
 // Надписи, которые видны в этот миг: на дорожках ниже этой
-void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
+void cues(Pack &k, const Project &p, std::int64_t t, const Stamp &stamp, double under = -1e300) {
+    std::optional<std::vector<double>> tops;               // дорожки картинок, рисунков и масок: сколько их над надписью
     p.each<Cue>([&](const Cue &q) {
         const auto lane = p.get<Track>(q.track);
         if (q.start > t || q.end <= t || !lane || !lane->visible || lane->order <= under) return;
@@ -65,6 +67,16 @@ void cues(Pack &k, const Project &p, std::int64_t t, double under = -1e300) {
         if (animated(s)) { k(t - q.start); k(q.end - q.start); }
         k(int(levelOf(p, q)));
         k(lane->order);
+        if (!tops) {
+            tops.emplace();
+            const auto add = [&](const Id &track) { if (const auto x = p.get<Track>(track)) tops->push_back(x->order); };
+            for (const Layer &l : layersAt(p, t)) add(l.clip->track);
+            for (const auto &d : drawingsAt(p, t)) add(d->track);
+            for (const MaskNow &m : masksAt(p, t)) add(m.mask->track);
+        }
+        k(int(std::count_if(tops->begin(), tops->end(), [&](double o) { return o < lane->order; })));
+        k(stamp(kFontStamp + s.face));
+        for (const auto &w : wordsFrom(q.words, q.text.size())) if (!w.look.face.empty()) k(stamp(kFontStamp + w.look.face));
         ride(k, p, q.bind, t);
     });
 }
@@ -96,7 +108,7 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
             k(std::string("составной"));
             k(code);
             // Надписи внутри попадают на его холст
-            cues(k, *in, g.time(f));
+            cues(k, *in, g.time(f), stamp);
         } else {
             const std::string file = stamp(l.media->path);
             if (file.empty()) return {};
@@ -178,7 +190,22 @@ std::string codeOf(const Project &p, std::int64_t frame, const Grid &g, const St
         const double top = topCover(p, time);
         bool below = false;
         p.each<Track>([&](const Track &t) { below = below || (t.type == int(TrackType::Subs) && t.visible && t.order > top); });
-        if (below) cues(k, p, time, top);
+        if (below) cues(k, p, time, stamp, top);
+        // Водяной знак, над которым что-то есть, — тоже
+        if (const WaterMark mark = markOf(p); mark.seen()) if (const double lane = markLane(p); lane >= top) {
+            k(std::string("знак"));
+            k(mark.text);
+            k(toJson(mark.style).dump());
+            k(stamp(kFontStamp + mark.style.face));
+            k(lane);
+            for (const Layer &l : layers) k(p.get<Track>(l.clip->track)->order > lane);
+            for (const auto &d : drawings) k(p.get<Track>(d->track)->order > lane);
+            for (const MaskNow &m : masks) k(m.order > lane);
+            const MarkSlot slot = markSlot(mark, time, projectEnd(p));
+            k(slot.corner);
+            if (animated(mark.style)) { k(slot.at); k(slot.length); }
+            if (markRides(p, mark, time)) ride(k, p, mark.bind, time);
+        }
     }
     return quickHash(k.s);
 }
@@ -198,7 +225,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
     std::int64_t first = 0;
     const Grid grid = renderGrid(c, first);
     const auto set = p.settings();
-    const RenderFrame frame = renderFrame(s.size, set->width, set->height);
+    const RenderFrame frame = renderFrame(s, set->width, set->height);
     Pack k;
     k(kPictureVersion);
     for (const int v : {frame.w, frame.h, frame.x, frame.y, frame.picW, frame.picH}) k(v);
@@ -217,6 +244,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
         k(toJson(mark.style).dump());
         k(mark.corners);
         k(mark.seconds);
+        if (const double lane = markLane(p); lane > kOnTop) k(lane);
     }
     PaintPlans paint(grid, stamp);
     for (std::int64_t n = first + from; n < first + from + count; ++n) {
@@ -227,7 +255,7 @@ std::string pieceCode(const Project &p, const RenderSetup &s, const RenderClock 
             code = "пусто";
         }
         k(code);
-        if (s.subs) cues(k, p, time);
+        if (s.subs) cues(k, p, time, stamp);
         if (!mark.seen()) continue;
         // Стоит на месте — от времени не зависит, и чужая правка в конце ролика участок не портит
         const MarkSlot slot = markSlot(mark, time, end);

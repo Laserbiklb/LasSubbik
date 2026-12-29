@@ -789,6 +789,7 @@ void FontWindow::hover(const QPoint &at) {
 void FontWindow::mousePressEvent(QMouseEvent *e) {
     const QPoint at = e->position().toPoint();
     if (e->button() == Qt::LeftButton) if (const Qt::Edges d = edgeAt(at); d && windowHandle() && windowHandle()->startSystemResize(d)) return;
+    if (const QRect l = listRect(); e->button() == Qt::LeftButton && listHeight() > l.height() && at.x() >= l.right() - 9 && at.x() <= l.right() + 9 && l.top() <= at.y() && at.y() < l.bottom()) { m_barAt = at.y(); m_barFrom = m_scroll; return; }
     const int r = rowAt(at), s = sectionAt(at);
     if (e->button() == Qt::RightButton) {
         const QPoint g = e->globalPosition().toPoint();
@@ -811,6 +812,12 @@ void FontWindow::mousePressEvent(QMouseEvent *e) {
 
 void FontWindow::mouseMoveEvent(QMouseEvent *e) {
     const QPoint at = e->position().toPoint();
+    if (m_barAt >= 0 && e->buttons() & Qt::LeftButton) {      // тянут полоску прокрутки
+        const int seen = listRect().height(), all = listHeight();
+        m_scroll = qBound(0, m_barFrom + (at.y() - m_barAt) * all / qMax(1, seen), qMax(0, all - seen));
+        return update();
+    }
+    m_barAt = -1;
     if (m_press && e->buttons() & Qt::LeftButton) {
         if (!m_drag && (at - *m_press).manhattanLength() < QApplication::startDragDistance()) return;
         m_drag = true;

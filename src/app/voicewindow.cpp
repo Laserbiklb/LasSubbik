@@ -66,6 +66,7 @@ void VoiceWindow::addLine(const char *name, const char *unit, double min, double
     Line l{new Label(words, 13, 400, kGray, this), new Slider(words, 0, 1000, this), new NumberField(words, 0, min, max, decimals, this), std::move(read), min, max};
     if (qstrcmp(unit, "unit.none")) l.field->setUnit(tx(unit));
     l.field->setStep(step);
+    l.slider->setSingleStep(qBound(1, int(std::ceil(1000 * step / (max - min) + .5)), 100));
     const double k = std::pow(10., decimals);
     connect(l.slider, &QSlider::valueChanged, this, [this, s = l.slider, min, max, k, write](int at) { change([&](core::VoiceTune &t) { write(t, std::round((min + (max - min) * at / 1000.) * k) / k); }, !s->isSliderDown()); });
     connect(l.slider, &QSlider::sliderReleased, this, [this] { if (m_l.edit) m_l.edit(m_v); });

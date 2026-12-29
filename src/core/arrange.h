@@ -51,15 +51,16 @@ public:
         std::int64_t reach = 0;                    // магнит: с какого расстояния, 0 — выключен
         bool fine = false;                         // одиночный звук — до отсчёта, а не до кадра
     };
-    // Туда нельзя — остаётся последнее место, где было можно
+    // Место занято — мешающий кусок уходит на свою дорожку; звуку, что едет вместе с видео, тесно — на другую дорожку уходит он сам.
+    // Туда совсем нельзя (заперто) — остаётся последнее место, где было можно
     const Arranged &to(const Where &w);
     const Arranged &now() const { return m_now; }
-    // Отпустили: пустые дорожки убраны, переходы без соседа — тоже
+    // Отпустили: переходы без соседа убраны, пустые дорожки — тоже, если не появилась новая
     Project drop() const;
     bool changed() const { return m_changed; }
 
 private:
-    struct Try { std::int64_t by; int row; bool own; std::optional<std::int64_t> caught; };
+    struct Try { std::int64_t by; int row; bool own; std::optional<std::int64_t> caught; bool push = false; };        // push — кто мешает, уходит на дорожку ниже
     bool attempt(const Try &t, const Where &w, Arranged &out);
     bool taken(const Id &track, std::int64_t from, std::int64_t to, const Picked &except) const;
     std::int64_t onGrid(std::int64_t by, bool fine) const;

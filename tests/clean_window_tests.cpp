@@ -53,7 +53,7 @@ static void saveWhole(MainWindow &w, const char *name) {
     all.save(shots + "/" + name + ".png");
 }
 
-static void work(MainWindow &w, Settings &s, const QString &dir) {
+static void work(MainWindow &w, Settings &, const QString &dir) {
     using namespace core;
     Player &pl = w.player();
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
@@ -188,7 +188,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(look(one).soft == 12 && title() == "Мягкий край");
     {
         Segmented *ways = nullptr;
-        for (auto *x : w.findChildren<QWidget *>()) if (auto *g = dynamic_cast<Segmented *>(x); g && g->isVisible() && g->accessibleName() == "Способ") ways = g;
+        for (auto *x : w.findChildren<QWidget *>()) if (auto *g = dynamic_cast<Segmented *>(x); g && g->isVisible() && g->accessibleName() == "Что сделать") ways = g;
         CHECK(ways != nullptr);
         if (ways) ways->onChange(2);
         QTest::qWait(20);
@@ -245,18 +245,16 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(title() == "Сетка маски: новая линия" && look(poly).mesh.cols() == 7);
     }
     CHECK(key(VK_RETURN) && w.maskPull() == CleanTab::Pull::None && !w.formBar()->isVisible());
-    push("Вернуть ровную");
+    push("Сделать ровной");
     CHECK(look(poly).mesh == Mesh() && title() == "Ровная форма");
     field("Поворот", 30);
     CHECK(std::abs(box(poly).turn - 30) < .01 && title() == "Поворот маски");
 
-    // Ключи: «Профи» выключен — раздела нет, у маски с ключами он есть
-    CHECK(!button("Ключ здесь"));
-    s.set("pro", true);
-    QTest::qWait(30);
-    if (!button("Ключ здесь")) push("Ключи");
-    push("Ключ здесь");
-    CHECK(!now().get<Mask>(poly)->keys.empty() && title() == "Ключ");
+    // «Движение по точкам»: раздел виден всегда, сначала свёрнут
+    CHECK(!button("Точка здесь") && button("Движение по точкам"));
+    if (!button("Точка здесь")) push("Движение по точкам");
+    push("Точка здесь");
+    CHECK(!now().get<Mask>(poly)->keys.empty() && title() == "Точка движения");
     pl.go(kFlicks * 2, false);
     QTest::qWait(60);
     drag(middle(poly), middle(poly) + QPoint(-20, -10));
@@ -267,11 +265,9 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     CHECK(keyFrames(now(), *now().get<Mask>(poly)).size() == 2);
     QTest::qWait(60);
     saveWhole(w, "Чистка-ключи");
-    s.set("pro", false);
-    QTest::qWait(30);
-    CHECK(button("Ключ здесь"));
+    CHECK(button("Точка здесь"));
     push("Убрать все");
-    CHECK(now().get<Mask>(poly)->keys.empty() && title() == "Убрать все ключи");
+    CHECK(now().get<Mask>(poly)->keys.empty() && title() == "Убрать все точки");
 
     // Меню на видео: дублировать — над оригиналом на то же время; удалить
     CHECK(pl.frameMouse.menu(QPointF(middle(poly)) * w.preview()->devicePixelRatioF(), w.preview()->mapToGlobal(middle(poly))));
@@ -282,7 +278,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     if (menu) {
         QStringList names;
         for (const MenuItem &i : menu->items()) if (!i.line) names << i.text;
-        CHECK(names == QStringList({"Чем закрыть", "Привязать к маске", "Прочитать текст в рамке…", "Тянуть сетку", "Дублировать", "Удалить"}));
+        CHECK(names == QStringList({"Чем закрыть", "Ехать за маской", "Прочитать текст в рамке…", "Тянуть сетку", "Дублировать", "Удалить"}));
         for (const MenuItem &i : menu->items()) if (i.text == "Дублировать") { const auto run = i.run; menu->close(); run(); break; }
     }
     CHECK(masks().size() == 3 && title() == "Дублирование");
@@ -297,7 +293,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
 }
 
 // «Привязать к маске»: меню, панели, перенос привязанного мышью
-static void attach(MainWindow &w, Settings &s) {
+static void attach(MainWindow &w, Settings &) {
     using namespace core;
     Player &pl = w.player();
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
@@ -346,9 +342,9 @@ static void attach(MainWindow &w, Settings &s) {
     sub = w.bindMenu().sub();
     CHECK(sub.size() == 3 && sub[0].text == "Маски" && !sub[0].enabled);
     run(item(sub, "Размытие, 00:00"));
-    CHECK(title() == "Прицепить к маске" && bindOf(now(), cue).mask == mask && w.hintBar()->shown().startsWith("Прицеплено"));
+    CHECK(title() == "Ехать за маской" && bindOf(now(), cue).mask == mask && w.hintBar()->shown().startsWith("Прицеплено"));
     sub = w.bindMenu().sub();
-    CHECK(item(sub, "Размытие").checked && item(sub, "Место").checked && item(sub, "Перспективу").checked && item(sub, "Отцепить").run);
+    CHECK(item(sub, "Размытие").checked && item(sub, "Место").checked && item(sub, "Перспективу").checked && item(sub, "Не ехать за маской").run);
     const auto pos = doc.state().pos;
     run(item(sub, "Размытие"));
     CHECK(doc.state().pos == pos);
@@ -365,38 +361,36 @@ static void attach(MainWindow &w, Settings &s) {
     CHECK(grips() && grips()->handles && std::abs(grips()->box.cx - b.cx) < 1 && !grips()->lineX);
     QTest::qWait(80);
     saveWhole(w, "Привязка-надпись");
-    // «Профи»: раздел «Привязка»
-    s.set("pro", true);
-    w.setTab(Tab::Pro);
+    // Раздел «Ехать за маской»
+    w.setTab(Tab::Subs);
     QTest::qWait(30);
-    if (!w.pro().cues->binding() || !w.pro().cues->binding()->isVisible()) if (auto *k = button("Привязка")) { k->click(); QTest::qWait(30); }
-    BindBox *box = w.pro().cues->binding();
+    if (!w.look()->binding() || !w.look()->binding()->isVisible()) if (auto *k = button("Ехать за маской")) { k->click(); QTest::qWait(30); }
+    BindBox *box = w.look()->binding();
     CHECK(box && box->isVisible() && box->full() && box->mask()->shown() == "Размытие, 00:00" && box->part(1)->isChecked());
     if (box) {
         for (QWidget *x = box->parentWidget(); x; x = x->parentWidget()) if (auto *area = qobject_cast<QScrollArea *>(x)) area->ensureWidgetVisible(box);
         box->part(1)->click();
         QTest::qWait(30);
         CHECK(title() == "Повторять за маской" && !bindOf(now(), cue).turn && std::abs(shown().turn) < .1);
-        box = w.pro().cues->binding();
+        box = w.look()->binding();
         box->calm()->onChange(2);
         QTest::qWait(30);
-        CHECK(title() == "Сглаживание дрожания" && bindOf(now(), cue).calm == 50 && w.pro().cues->binding()->calm()->shown() == "Сгладить средне");
+        CHECK(title() == "Сглаживание дрожания" && bindOf(now(), cue).calm == 50 && w.look()->binding()->calm()->shown() == "Сгладить средне");
         QTest::qWait(80);
         saveWhole(w, "Привязка-профи");
-        w.pro().cues->binding()->free()->click();
+        w.look()->binding()->free()->click();
         QTest::qWait(30);
-        CHECK(title() == "Отцепить от маски" && !bindOf(now(), cue) && !w.pro().cues->binding()->full());
+        CHECK(title() == "Не ехать за маской" && !bindOf(now(), cue) && !w.look()->binding()->full());
         w.commands().trigger("undo");
         QTest::qWait(30);
     }
-    s.set("pro", false);
     // «Чистка кадра»: «Прицепить» и список
     w.setTab(Tab::Clean);
     CleanTab &tab = w.clean();
     tab.list()->onPick(mask, false);
     QTest::qWait(30);
-    if (!button("Прицепить")) if (auto *k = button("Прицеплено к маске")) { k->click(); QTest::qWait(30); }
-    CHECK(button("Прицепить") && button("Прицепить")->isEnabled() && tab.riders() && tab.riders()->ids() == std::vector<Id>{cue});
+    if (!button("Добавить")) if (auto *k = button("Едут за этой маской")) { k->click(); QTest::qWait(30); }
+    CHECK(button("Добавить") && button("Добавить")->isEnabled() && tab.riders() && tab.riders()->ids() == std::vector<Id>{cue});
     QList<MenuItem> more = tab.attachMenu();
     CHECK(!item(more, "Рисунок").text.isEmpty() && !item(more, "Цвет").text.isEmpty() && more.size() == 2);
     run(item(more, "Рисунок"));
@@ -427,10 +421,10 @@ static void attach(MainWindow &w, Settings &s) {
     w.setTab(Tab::Decor);
     w.timeline()->setPicked({ink});
     QTest::qWait(60);
-    if (auto *c = w.decor().control<ComboBox>("Привязка")) {
+    if (auto *c = w.decor().control<ComboBox>("Ехать за маской")) {
         CHECK(c->isEnabled() && c->shown() == "Размытие, 00:00" && c->more && c->more().size() == 3 && !c->more()[0].checked);
         run(c->more()[0]);
-        CHECK(title() == "Отцепить от маски" && !bindOf(now(), ink));
+        CHECK(title() == "Не ехать за маской" && !bindOf(now(), ink));
         w.commands().trigger("undo");
     } else CHECK(!"список привязки рисунка есть");
     // Водяной знак: «За предметом», строка «За маской»; отцепить — «Стоит на месте»
@@ -441,9 +435,9 @@ static void attach(MainWindow &w, Settings &s) {
         CHECK(c->more && c->more().size() == 1 && c->more()[0].enabled && !c->more()[0].checked);
         run(c->more()[0]);
         QTest::qWait(60);
-        CHECK(title() == "Водяной знак: за маской" && bindOf(now(), kMark));
+        CHECK(title() == "Вотермарка: за маской" && bindOf(now(), kMark));
         auto *behind = w.decor().mark()->control<ComboBox>("За маской");
-        CHECK(behind && behind->shown().contains("00:00") && w.decor().mark()->control<ComboBox>("Где")->shown() == "За предметом");
+        CHECK(behind && behind->shown().contains("00:00") && w.decor().mark()->control<ComboBox>("Где")->shown() == "За предметом целиком");
         QTest::qWait(80);
         saveWhole(w, "Привязка-знак");
         w.decor().mark()->control<ComboBox>("Где")->onChange(0);

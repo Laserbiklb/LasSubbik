@@ -33,6 +33,7 @@ public:
     explicit Mixer(bool film = false, std::shared_ptr<Plugs> plugs = {}, bool nested = false);
     ~Mixer();
     void setProject(core::Project p);
+    void reread(const std::set<std::string> &files);                   // эти файлы на диске другие: открыть заново
     // count отсчётов таймлайна с отсчёта from. Громче 0 дБ не обрезается.
     // peaks — уровни дорожек; тогда считаются и выключенные, если на них сейчас есть звук
     void mix(std::int64_t from, float *out, int count, std::vector<TrackPeak> *peaks = nullptr);
@@ -42,6 +43,13 @@ public:
     void prepare(std::int64_t from, std::int64_t to);                  // открыть в стороне файлы этого отрезка
     int opened() const;
     Plugs &plugs() { return *m_plugs; }
+    // Плагины вместе с теми, что внутри составных клипов. Зовутся из потока сведения, cancelPlugs — из любого
+    bool waitPlugs(const std::stop_token &stop, const std::function<void()> &slow = {});
+    void settlePlugs();
+    std::optional<PlugFailure> failure();
+    void setPatience(double ms, bool strict);
+    void cancelPlugs();
+    void startAt(std::int64_t from) { m_place = from; }                // до setProject: какие плагины понадобятся первыми
     void lost(std::set<std::string> &names);                           // чьих плагинов сейчас нет, и внутри составных тоже
     void forget();                                                     // пуск или переход: плагинам — с чистого листа
     // Прочитать нельзя: какой файл. Зовётся из чужого потока
@@ -74,6 +82,8 @@ private:
     const bool m_film, m_nested;
     bool m_solo = false;                                               // где-то включена «только эта»
     const std::shared_ptr<Plugs> m_plugs;
+    struct Kin { std::mutex lock; std::vector<std::weak_ptr<Plugs>> all; bool cancelled = false; };
+    std::shared_ptr<Kin> m_kin = std::make_shared<Kin>();              // плагины всех вложенных: остановить могут из другого потока
     std::int64_t m_place = 0;                                          // где играет: ближние плагины нужнее
     core::Project m_project;
     core::Audible m_audible{m_project};

@@ -6,9 +6,10 @@ namespace player {
 
 Reel::Reel(Indexes &indexes, std::optional<LUID> card, core::Project p) : m_project(std::move(p)) {
     if (!card || !quietDevice(*card, m_device, m_context)) return;
+    if (core::ProjectSettings x = *m_project.settings(); !x.mark.isNull()) { x.mark = {}; m_project.put(std::move(x)); }      // вшитое ищется в самом видео
     const auto s = m_project.settings();
     m_stage = std::make_unique<Stage>(indexes);
-    m_stage->setFilm({{s->width, s->height, 0, 0, s->width, s->height}, core::Grid(m_project), false}, false);
+    m_stage->setFilm({{s->width, s->height, 0, 0, s->width, s->height}, core::Grid(m_project), false}, false, false);
     m_stage->setHooks([this] { { std::lock_guard g(m_lock); m_ready = true; } m_wake.notify_all(); }, {});
     m_stage->setProject(m_project);
 }

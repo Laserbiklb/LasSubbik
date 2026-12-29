@@ -52,6 +52,7 @@ struct Unpacked {
     enum class Result { Done, Nothing, Fast, Slow } result = Result::Nothing;      // у клипа внутри вышла бы скорость больше 10× или меньше 0,1×
     Project project;
     Picked pieces;
+    bool plain = false;                                    // место в кадре, эффекты, ключи и переход самого составного тоже пропали
     bool lost = false;                                     // «Настройки звука составного клипа не перенесены.»
 };
 Unpacked unpack(const Project &view, const Id &clip, const Names &names = {});

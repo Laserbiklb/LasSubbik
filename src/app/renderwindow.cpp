@@ -1,9 +1,13 @@
 #include "renderwindow.h"
 #include "fxwindow.h"
+#include <climits>
 #include <QDir>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QPainter>
+#include <QScreen>
+#include <QTimer>
+#include <cmath>
 
 using namespace theme;
 using core::RenderBox;
@@ -33,6 +37,55 @@ QString builtName(core::BuiltIn b) {
     constexpr const char *n[] = {"render.set.youtube", "render.set.youtube4k", "render.set.shorts", "render.set.telegram"};
     return tx(n[int(b)]);
 }
+// Два числа или одно, вписанные самим. Enter или щелчок мимо — записать, Esc — нет
+class NumbersPopup : public Popup {
+public:
+    struct Number { QString name; double now, min, max; int decimals; };
+    NumbersPopup(QWidget *parent, const QList<Number> &all, std::function<void(const QList<double> &)> done) : Popup(parent), m_done(std::move(done)) {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setBodySize({220, 12 + int(all.size()) * 34 + 6});
+        const QPoint o = body().topLeft();
+        for (int i = 0; i < all.size(); ++i) {
+            auto *l = new Label(all[i].name, 13, 400, kGray, this);
+            l->setGeometry(o.x() + 14, o.y() + 12 + i * 34, 90, 28);
+            auto *f = new NumberField(all[i].name, all[i].now, all[i].min, all[i].max, all[i].decimals, this);
+            f->setGeometry(o.x() + 108, o.y() + 12 + i * 34, 98, 28);
+            f->installEventFilter(this);
+            m_fields << f;
+        }
+    }
+    void openAt(QWidget *box) {
+        const QRect screen = box->screen()->availableGeometry();
+        const QPoint at = box->mapToGlobal(QPoint(0, box->height() + 4));
+        placeBody({qBound(screen.left() + 4, at.x(), screen.right() - body().width() - 4), at.y() + body().height() > screen.bottom() ? box->mapToGlobal(QPoint(0, -4)).y() - body().height() : at.y()});
+        show();
+        m_fields.first()->setFocus();
+        m_fields.first()->selectAll();
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override { if (body().contains(e->position().toPoint())) return Popup::mousePressEvent(e); apply(); }
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::KeyPress) {
+            const int k = static_cast<QKeyEvent *>(e)->key();
+            if (k == Qt::Key_Escape) { close(); return true; }
+            if (k == Qt::Key_Return || k == Qt::Key_Enter) { apply(); return true; }
+        }
+        return Popup::eventFilter(o, e);
+    }
+
+private:
+    void apply() {
+        QList<double> r;
+        for (NumberField *f : m_fields) { f->commit(); r << f->value(); }
+        const auto done = std::move(m_done);
+        close();
+        if (done) done(r);
+    }
+    std::function<void(const QList<double> &)> m_done;
+    QList<NumberField *> m_fields;
+};
+
 QString joined(int w, int h) { return QStringLiteral("%1×%2").arg(w).arg(h); }
 
 Button *plain(const QString &t, QWidget *p) {
@@ -133,6 +186,17 @@ RenderWindow::RenderWindow(QWidget *owner, RenderAsk ask) : Dialog(owner, tx("to
         });
     };
     m_fps->onChange = [this](int i) { change([i](RenderSetup &s) { s.fpsNum = kFps[i]; s.fpsDen = 1; }); };
+    m_fps->more = [this] {
+        MenuItem m;
+        m.text = tx("size.own");
+        m.checked = m_fps->current() < 0;
+        m.run = [this] {
+            const auto own = m_ask.project.settings();
+            const double now = m_s.fpsNum ? double(m_s.fpsNum) / double(m_s.fpsDen) : double(own->fpsNum) / double(own->fpsDen);
+            QTimer::singleShot(0, this, [this, now] { (new NumbersPopup(this, {{tx("render.fps"), std::round(now * 1000) / 1000, 1, 240, 3}}, [this](const QList<double> &v) { change([&](RenderSetup &s) { core::renderRate(v[0], s.fpsNum, s.fpsDen); }); }))->openAt(m_fps); });
+        };
+        return QList<MenuItem>{m};
+    };
     m_maker->onChange = [this](int i) { change([this, i](RenderSetup &s) { s.cpu = m_cpu = i == 1; }); };
     m_sound->onChange = [this](int i) { change([i](RenderSetup &s) { s.sound = core::renderSounds(s.box)[std::size_t(i)]; }); };
     m_norm->onChange = [this](int i) { change([i](RenderSetup &s) { s.norm = RenderNorm(i); }); };
@@ -196,7 +260,7 @@ void RenderWindow::fit(RenderSetup want) {
 }
 
 bool RenderWindow::gpuCan(RenderSetup s) const {
-    const core::RenderFrame f = core::renderFrame(s.size, m_w, m_h);
+    const core::RenderFrame f = core::renderFrame(s, m_w, m_h);
     return !core::renderCpuOnly(s.codec) && core::renderGpu(s, m_ask.can, f.w, f.h) == core::GpuNo::Fine;
 }
 
@@ -238,7 +302,7 @@ RenderOrder RenderWindow::order() const {
     o.setup = m_s;
     o.span = span();
     o.part = m_part && !m_part->isHidden() && m_part->isChecked();
-    o.frame = core::renderFrame(m_s.size, m_w, m_h);
+    o.frame = core::renderFrame(m_s, m_w, m_h);
     o.clock = core::renderClock(m_ask.project, m_s, o.span);
     o.preset = presetName();
     o.off = m_checks[Off]->isChecked();
@@ -293,6 +357,17 @@ QList<MenuItem> RenderWindow::sizeItems() {
         if (!m.enabled) m.hint = tx("render.size.no").arg(codecName(m_s.codec)).arg(core::renderMost(m_s.codec));
         r << m;
     }
+    const bool own = m_s.size == RenderSize::Own;
+    r << MenuItem{own ? tx("size.own") + QStringLiteral(" ") + joined(m_s.ownW, m_s.ownH) : tx("size.own"), {}, true, own, [this] {
+        const core::RenderFrame f = core::renderFrame(m_s, m_w, m_h);
+        const double most = core::renderMost(m_s.codec);
+        // Меню ещё закрывается: своё окошко — сразу после него
+        QTimer::singleShot(0, this, [this, f, most] {
+            (new NumbersPopup(this, {{tx("size.width"), double(f.w), 16, most, 0}, {tx("size.height"), double(f.h), 16, most, 0}}, [this](const QList<double> &v) {
+                change([&](RenderSetup &x) { x.size = RenderSize::Own; x.ownW = int(v[0]) / 2 * 2; x.ownH = int(v[1]) / 2 * 2; });
+            }))->openAt(m_size);
+        });
+    }};
     return r;
 }
 
@@ -383,7 +458,8 @@ void RenderWindow::refresh() {
     const bool best = m_s.codec == RenderCodec::ProRes4444, only = core::renderCpuOnly(m_s.codec);
     const QString set = presetName();
     m_preset->setShown(set.isEmpty() ? tx("render.set.own") : set, -1, false);
-    for (const MenuItem &m : sizeItems()) if (m.checked) m_size->setShown(m.text, -1, false);
+    if (m_s.size == RenderSize::Own) m_size->setShown(joined(m_s.ownW, m_s.ownH), -1, false);
+    else for (const MenuItem &m : sizeItems()) if (m.checked) m_size->setShown(m.text, -1, false);
     m_codec->setShown(codecName(m_s.codec), -1, false);
     m_quality->setCurrentQuiet(int(m_s.quality));
     m_quality->setEnabled(!best);
@@ -402,7 +478,7 @@ void RenderWindow::refresh() {
     m_norm->setCurrentQuiet(int(m_s.norm));
 
     // «Кодирует»: чего нельзя — серое, почему — в подсказке
-    const core::RenderFrame f = core::renderFrame(m_s.size, m_w, m_h);
+    const core::RenderFrame f = core::renderFrame(m_s, m_w, m_h);
     const bool gpu = gpuCan(m_s);
     m_maker->setEnabled(!only);
     m_maker->setCurrentQuiet(m_s.cpu || only);
@@ -454,11 +530,20 @@ void RenderWindow::refresh() {
 
 // На низком экране (крупный масштаб) строки чуть ближе: «Начать рендер» всегда видно
 void RenderWindow::arrange() {
-    arrange(false);
-    if (const QWidget *o = parentWidget(); o && body().height() > o->screen()->availableGeometry().height()) arrange(true);
+    const int was = height(), most = parentWidget() ? parentWidget()->screen()->availableGeometry().height() : INT_MAX;
+    int high = 0;
+    for (int tight = 0; tight < 3; ++tight) if ((high = arrange(tight)) <= most) break;
+    setBodyHeight(high);
+    // «Ещё» открыли — окно растёт вниз, но не за край программы
+    if (isVisible() && height() != was && parentWidget()) {
+        const int bottom = parentWidget()->mapToGlobal(QPoint(0, parentWidget()->height())).y(), top = parentWidget()->mapToGlobal(QPoint()).y();
+        const int over = pos().y() + kMargin + body().height() - bottom;
+        if (over > 0) move(pos().x(), qMax(top - kMargin, pos().y() - over));
+    }
+    update();
 }
-void RenderWindow::arrange(bool tight) {
-    const int row = tight ? 24 : kRow, gap = tight ? 4 : kGap;
+int RenderWindow::arrange(int tight) {
+    const int row = tight ? 24 : kRow, gap = tight ? 4 : kGap, line = tight > 1 ? 22 : 26, under = tight > 1 ? 10 : 18;
     const int left = body().left(), x = left + kField, right = left + kWide - kSide, half = (kFieldWide - gap) / 2;
     int y = body().top() + kHeader + 4;
     const auto name = [&](Label *l) { l->setGeometry(left + kSide, y, kName, row); };
@@ -511,9 +596,9 @@ void RenderWindow::arrange(bool tight) {
         const int second = left + kSide + qRound((kWide - 2 * kSide - 14) * 1.25 / 2.25) + 14;
         for (int i = 0; i < int(m_checks.size()); ++i) {
             CheckBox *c = m_checks[std::size_t(i)];
-            c->setGeometry(i % 2 ? second : left + kSide, y + i / 2 * 26, c->sizeHint().width(), 26);
+            c->setGeometry(i % 2 ? second : left + kSide, y + i / 2 * line, c->sizeHint().width(), line);
         }
-        y += 3 * 26 + gap;
+        y += 3 * line + gap;
     }
     y += 6;
     // Числа в ряд, под ними — предупреждение, если есть о чём
@@ -527,28 +612,21 @@ void RenderWindow::arrange(bool tight) {
     }
     m_note->setVisible(!m_note->text().isEmpty());
     if (!m_note->text().isEmpty()) {
-        const int h = m_note->heightForWidth(wide - 28);
+        const int h = tight > 1 ? qMin(18, m_note->heightForWidth(wide - 28)) : m_note->heightForWidth(wide - 28);
+        m_note->setToolTip(tight > 1 ? m_note->text() : QString());
         m_note->setGeometry(left + kSide + 14, y + high + 6, wide - 28, h);
         high += 6 + h;
     }
     high += 10;
     m_plate = QRect(left + kSide, y, wide, high);
-    y += high + 18;
+    y += high + under;
     const int start = m_start->sizeHint().width(), cancel = m_cancel->sizeHint().width(), more = m_more->sizeHint().width();
     m_start->setGeometry(right - start, y, start, row);
     m_cancel->setGeometry(right - start - gap - cancel, y, cancel, row);
     m_more->setGeometry(left + kSide, y, more, row);
     m_extra->setGeometry(left + kSide + more + gap, y, qMax(0, m_cancel->x() - gap - (left + kSide + more + gap)), row);
     m_extra->setToolTip(m_extra->sizeHint().width() > m_extra->width() ? m_extra->text() : QString());
-    const int was = height();
-    setBodyHeight(y + row + 18 - body().top());
-    // «Ещё» открыли — окно растёт вниз, но не за край программы
-    if (isVisible() && height() != was && parentWidget()) {
-        const int bottom = parentWidget()->mapToGlobal(QPoint(0, parentWidget()->height())).y(), top = parentWidget()->mapToGlobal(QPoint()).y();
-        const int over = pos().y() + kMargin + body().height() - bottom;
-        if (over > 0) move(pos().x(), qMax(top - kMargin, pos().y() - over));
-    }
-    update();
+    return y + row + under - body().top();
 }
 
 void RenderWindow::paintEvent(QPaintEvent *e) {

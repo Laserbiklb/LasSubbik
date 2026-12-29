@@ -1,4 +1,7 @@
 #pragma once
+#include <QCursor>
+
+QCursor wayCursor(double dx, double dy);
 // Полоска поверх видео, пока тянут углы или сетку надписи. Листы StCorners, StGrid.
 #include "controls.h"
 #include "popup.h"

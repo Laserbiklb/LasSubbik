@@ -12,7 +12,7 @@ cbuffer Look : register(b0) {
     float4 shape;              // рамка градиента или прямоугольник плашки
     float2 round_, turn;       // скругление; направление градиента
     float power, plus_, half_, scale;
-    float2 lean; float2 unused;     // наименьшее и наибольшее растяжение
+    float2 lean; float2 choke;      // наименьшее и наибольшее растяжение; крутизна спада внутри букв
     float4 color[10];          // умножены на прозрачность
     float4 at[3];
     // Эффекты на самих буквах: свечение, тень внутрь, выпуклость
@@ -129,8 +129,8 @@ float melted_(Texture2D<float> t, int i, float2 q) { float2 n = i == 0 ? innerDo
 float4 dressed(float4 c, float2 q, float2 p, float seen = 1) {      // seen — какая доля точки внутри контура: у картинки край свой
     float have = c.a;
     float3 base = have > 0 ? c.rgb / have : 0;
-    [branch] if (glowOn) lay(base, have, glowed, (1 - melted_(Glow, 0, q)) * seen, true);
-    [branch] if (shadeOn) lay(base, have, shaded, (1 - (shadeOn == 2 ? saturate(abs(Shade.Load(int3(p, 0)))) : melted_(Shade, 1, q))) * seen, false);
+    [branch] if (glowOn) { float m = melted_(Glow, 0, q); lay(base, have, glowed, saturate((glowOn == 2 ? 2 * m - 1 : 1 - m) * choke.x) * seen, true); }
+    [branch] if (shadeOn) lay(base, have, shaded, saturate((1 - (shadeOn == 2 ? saturate(abs(Shade.Load(int3(p, 0)))) : melted_(Shade, 1, q))) * choke.y) * seen, false);
     [branch] if (bevelOn) {
         float2 one = innerAt[2].zw / innerDots[1].xy;    // точка картинки высот в надписи
         float gx = (melted_(Height, 2, q + float2(one.x, 0)) - melted_(Height, 2, q - float2(one.x, 0))) / (2 * one.x) * sun.w;
@@ -148,6 +148,11 @@ float4 paint(Full i) : SV_Target {
     [branch] if (mode == 5) {                        // сама картинка с эффектами: прозрачность — её собственная
         float4 c = Layer.Load(int3(d, 0));
         return c.a > 0 ? float4(dressed(float4(c.rgb / c.a, 1), q, p, covering(p)).rgb, 1) * c.a : 0;
+    }
+    [branch] if (mode == 6) {                        // обводка внутри букв
+        float d_ = far(p), g = 1;
+        if (uneven > 0) g = clamp(length(float2(far(p + float2(.5, 0)) - far(p - float2(.5, 0)), far(p + float2(0, .5)) - far(p - float2(0, .5)))), 1 / lean.y, 1 / lean.x);
+        return paintAt(q) * covering(p) * saturate((power - d_) / g + .5);
     }
     [branch] if (mode == 1) return paintAt(q) * (plus_ > 0 ? max(0, with(p, power) - with(p, plus_)) : with(p, power)) * (part > 0 ? 1 - saturate(abs(Letters.Load(int3(p, 0)))) : 1);     // обводка и бока
     [branch] if (mode == 2) return color[0] * with(p - shift, power);              // чёткая тень

@@ -70,6 +70,7 @@ struct ProjectSettings : Object {
     static constexpr Id kId{0, 1};
     int width = 1920, height = 1080;
     std::int64_t fpsNum = 30, fpsDen = 1;
+    bool sized = false, rated = false;        // размер и частоту выбрал человек: первое видео их не меняет
     double volume = 1;                        // громкость общего выхода
     SoundChain sounds;                        // эффекты общего выхода
     Json subs;                                // общий вид субтитров, см. cuestyle.h; пусто — исходный
@@ -100,7 +101,7 @@ struct Track : Object {
     static constexpr Kind kKind = Kind::Track;
     Id inside;                                // лежит внутри этого составного; пусто — в самом ролике, см. compound.h
     Id origin;                                // внутри составного: с какой дорожки ушли клипы
-    int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски, 5 рисунки
+    int type = 0;                             // 0 видео, 1 звук, 2 субтитры, 3 картинки, 4 маски, 5 рисунки, 6 водяной знак
     std::string name, given;                  // given — имя от программы, если человек дал своё
     double order = 0, volume = 1;
     int height = 0;                           // 0 — обычная

@@ -70,8 +70,7 @@ void Stage::again(ID3D11RenderTargetView *target, const D3D11_RECT &rect) { std:
     core::Project p;
     Over over;
     { std::lock_guard k(m_lock); p = m_project; over = m_over; }
-    if (over.captions) write(target, rect);
-    if (over.mark && m_frame >= 0) writeMark(p, core::Grid(p).time(m_frame), target, rect);
+    overlay(p, m_frame >= 0 ? core::Grid(p).time(m_frame) : -1, over, target, rect);
 } }
 void Stage::setPainted(std::function<void()> f) { std::lock_guard g(m_lock); m_painted = std::move(f); }
 void Stage::run(std::function<std::int64_t()> now, double rate) { std::lock_guard g(m_lock); m_now = std::move(now); m_rate = rate; }
@@ -173,6 +172,7 @@ Stage &Stage::nest(Open &o, const core::Layer &l, const core::Project &p) {
     n.m_running = m_running;
     n.m_film = m_film;
     n.m_strict = m_strict;
+    n.m_inside = m_inside;
     n.m_counts = m_counts;
     n.m_hurt = m_hurt;
     n.m_filmMs = m_filmMs;
@@ -433,7 +433,7 @@ std::int64_t Stage::held(const core::Project &p, const core::Grid &grid, std::in
 }
 std::optional<core::Ride> Stage::ride(const core::Project &p, const core::Json &bind, std::int64_t time) const {
     if (bind.isNull()) return {};
-    const core::Grid grid(p);
+    const core::Grid grid = m_gridNow ? *m_gridNow : core::Grid(p);       // та же сетка, по которой стоит сама маска
     auto d = core::rideOf(p, core::bindFrom(bind), time, p.settings()->width, p.settings()->height, [&](std::int64_t t, double order) { return held(p, grid, t, order); });
     if (d && d->still()) d.reset();
     return d;
@@ -621,6 +621,12 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         m_plansOf = m_seen;
     }
     if (m_outer.chain.empty()) m_counts = bool(m_baker);
+    m_gridNow = grid;
+    // Файл открылся — форма маски берётся по настоящему кадру видео под ней
+    int works = 0;
+    for (const auto &x : m_open) works += x.second.feed && x.second.feed->state() == Feed::State::Works;
+    if (m_layersAt == frame && works != m_worked && !m_masks.empty()) m_masks = masksOn(p, grid, frame);
+    m_worked = works;
     if (m_layersAt != frame) {
         m_layers = core::layersAt(p, grid.time(frame));
         m_drawings = core::drawingsAt(p, grid.time(frame));
@@ -752,10 +758,17 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (!all && !running && m_canvas && !(moving && ready.size() == m_layers.size())) return;
     const int w = m_film ? m_film->frame.picW : (s->width + less - 1) / less, h = m_film ? m_film->frame.picH : (s->height + less - 1) / less;
     // Надписи, над которыми есть картинка, рисунок, видео или маска, лежат на холсте, а не на экране
-    if (!m_outer.chain.empty() || (m_seam < 1e300 && m_below)) captions(p, grid.time(frame));
+    if (m_outer.chain.empty() ? m_seam < 1e300 && m_below : m_inside) captions(p, grid.time(frame));
     std::vector<std::shared_ptr<const core::Cue>> written;
-    if (!m_outer.chain.empty()) written = m_cues;
+    if (!m_outer.chain.empty()) { if (m_inside) written = m_cues; }
     else if (m_seam < 1e300 && m_below) for (std::size_t i = 0; i < m_shown.size(); ++i) if (m_lanes[i] > m_seam) written.push_back(m_shown[i].cue);
+    // Так же и водяной знак, если его положили ниже чего-то, что есть на кадре
+    Marked mark;
+    if (m_outer.chain.empty() && m_sunk && markSunk()) {
+        const std::int64_t time = grid.time(frame);
+        mark = {true, core::markSlot(m_mark, time, m_end).corner, core::markRides(p, m_mark, time), -1};
+        if (core::animated(m_mark.style) || mark.rides || m_demoNow) mark.at = time;
+    }
     const auto below = [&](double order) { return std::size_t(std::count_if(now.begin(), now.end(), [&](const Drawn &x) { const auto c = p.get<core::Clip>(x.clip); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t && t->order > order; })); };
     std::vector<Laid> laid;
     for (std::size_t i = 0; i < m_masks.size(); ++i) { const core::MaskNow &m = m_masks[i]; laid.push_back({{m.look, boxOf(p, grid, grid.time(frame), m, w, h)}, patched[i], below(m.order), m.order}); }
@@ -771,12 +784,12 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         }
         inked.push_back({std::move(strokes), below(order), order});
     }
-    if (m_canvas && now == m_drawn && inked == m_inkedDrawn && laid == m_laidDrawn && written == m_cuesDrawn && !(!written.empty() && ((m_cuesMove && m_cuesAt != m_cuesDrawnAt) || m_demoNow)) && m_canvas.width == w && m_canvas.height == h) { if (!m_spent) return; }
+    if (m_canvas && now == m_drawn && inked == m_inkedDrawn && laid == m_laidDrawn && written == m_cuesDrawn && mark == m_markDrawn && !(mark.on && m_demoNow) && !(!written.empty() && ((m_cuesMove && m_cuesAt != m_cuesDrawnAt) || m_demoNow)) && m_canvas.width == w && m_canvas.height == h) { if (!m_spent) return; }
     else m_fresh = true;                                   // кадр и так сменился
     m_spent = false;
     // Рендер, один клип ровно во весь кадр, без эффектов и оформления: его картинка и есть холст, второй проход не нужен
     const auto full = [&](const engine::Composer::Image &x) { return x.solid && x.width == w && x.height == h && x.showWidth == w && x.showHeight == h; };
-    const bool whole = m_film && m_outer.chain.empty() && inked.empty() && laid.empty() && written.empty() && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
+    const bool whole = m_film && m_outer.chain.empty() && inked.empty() && laid.empty() && written.empty() && !mark.on && ready.size() == 1 && !ready[0]->nest && ready[0]->ready.texture == ready[0]->image.texture && full(ready[0]->image)
                        && now[0].join < 0 && now[0].look.empty() && !now[0].lean && now[0].place == core::Placement{};
     m_sole = whole;
     auto canvas = whole ? ready[0]->image : m_composer->canvas(w, h, !m_outer.chain.empty() || (m_film && m_film->clear));
@@ -799,7 +812,15 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         else m_exact = false;
     };
     // Сейчас ляжет то, что на дорожке order: сначала надписи с дорожек под ней
+    bool pending = mark.on;                                // знак ещё не лёг
     const auto lettered = [&](double order) {
+        if (pending && order <= m_markLane) {              // надписи под знаком, потом он сам
+            pending = false;
+            aside();
+            if (!written.empty()) write(m_canvas.target.Get(), {0, 0, w, h}, m_markLane, sunk);
+            sunk = std::min(sunk, m_markLane);
+            writeMark(p, grid.time(frame), m_canvas.target.Get(), {0, 0, w, h});
+        }
         if (!written.empty() && std::any_of(m_lanes.begin(), m_lanes.end(), [&](double lane) { return lane > order && lane <= sunk; })) { aside(); write(m_canvas.target.Get(), {0, 0, w, h}, order, sunk); }
         sunk = std::min(sunk, order);
     };
@@ -875,9 +896,11 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
         }
     }
     draw(ready.size());
+    if (pending) lettered(m_seam);                         // то, что над ним, не открылось — сам знак не пропадает
+    m_markDrawn = mark;
     m_inkedDrawn = std::move(inked);
     m_laidDrawn = std::move(laid);
-    if (!m_outer.chain.empty()) write(m_canvas.target.Get(), {0, 0, w, h}, -1e300, sunk);
+    if (!m_outer.chain.empty() && m_inside) write(m_canvas.target.Get(), {0, 0, w, h}, -1e300, sunk);
     m_cuesDrawn = std::move(written);
     m_cuesDrawnAt = m_cuesAt;
     m_drawn = std::move(now);
@@ -892,7 +915,7 @@ void Stage::captions(const core::Project &p, std::int64_t time) {
         if (!same || std::any_of(now.begin(), now.end(), [](const auto &c) { return !c->keys.empty(); })) m_shown = letters::shownAt(p, now, time, m_captions->fonts());
         else letters::moveTo(m_shown, time);
         if (std::any_of(m_shown.begin(), m_shown.end(), [](const letters::Shown &x) { return !x.cue->bind.isNull(); })) {
-            const core::Grid grid(p);
+            const core::Grid grid = m_gridNow ? *m_gridNow : core::Grid(p);
             letters::rideTo(m_shown, p, time, [&](std::int64_t t, double order) { return held(p, grid, t, order); });
         }
         m_cuesMove = std::any_of(m_shown.begin(), m_shown.end(), [](const letters::Shown &x) { return x.moves; });
@@ -920,6 +943,14 @@ void Stage::write(ID3D11RenderTargetView *target, const D3D11_RECT &frame, doubl
     if (acts) { demo = m_shown; letters::Demo now = m_demoNow->what; now.ms = m_demoNow->ms(); letters::moveTo(demo, now); }
     const std::vector<letters::Shown> &all = acts ? demo : m_shown;
     for (std::size_t i = 0; i < all.size() && i < m_lanes.size(); ++i) if (const letters::Shown &x = all[i]; m_lanes[i] > from && m_lanes[i] <= to) m_captions->draw(target, frame, int(d.Width), int(d.Height), x.text, x.style, m_wide, m_tall, x.motion, x.moves, x.ride ? &*x.ride : nullptr);
+}
+
+void Stage::overlay(const core::Project &p, std::int64_t time, const Over &over, ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
+    const bool mark = over.mark && m_mark.seen() && !markSunk() && time >= 0;
+    const double lane = mark ? m_markLane : core::kOnTop;
+    if (over.captions) write(target, frame, lane, m_seam);
+    if (mark) writeMark(p, time, target, frame);
+    if (over.captions && lane > core::kOnTop) write(target, frame, core::kOnTop, lane);
 }
 
 void Stage::writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
@@ -966,18 +997,47 @@ void Stage::begin(ID3D11Device *device, ID3D11DeviceContext *context) {
     }
 }
 
+// Новые буквы: надписи внутри составного — на его холсте, и он собирается заново
+void Stage::relook() {
+    m_layersAt = -1;
+    m_drawn.assign(1, {});
+    m_cues.clear();
+    for (auto &x : m_open) if (x.second.nest) x.second.nest->relook();
+}
+
+void Stage::reread(std::set<std::string> files) {
+    if (m_baker) m_baker->reread(files);
+    { std::lock_guard g(m_lock); m_reread.merge(files); }
+    ready();
+}
+// Файл вернулся на место или его пересохранили: читается заново
+void Stage::reopen(const std::set<std::string> &files) {
+    std::erase_if(m_open, [&](auto &x) {
+        if (x.second.nest) { x.second.nest->reopen(files); return false; }
+        if (!files.contains(x.second.path)) { x.second.ready = {}; x.second.whole = false; return false; }
+        close(x.second);
+        return true;
+    });
+    m_layersAt = -1;
+    m_drawn.assign(1, {});
+}
+
 void Stage::renew(const core::Project &p, std::uint64_t version) {
+    std::set<std::string> files;
+    { std::lock_guard g(m_lock); files.swap(m_reread); }
+    if (!files.empty()) { if (m_luts) m_luts->forget(); reopen(files); }
     const bool edited = version != m_seen;
     if (edited) {
         m_layersAt = -1;
         m_end = core::projectEnd(p);
         m_mark = core::markOf(p);
+        m_markLane = core::markLane(p);
         std::erase_if(m_open, [&](auto &x) { if (p.get<core::Clip>(x.first)) return false; close(x.second); return true; });
         m_drawn.clear();
         if (m_seen) m_drawn.emplace_back();                // холст устарел
     }
     if (const int f = m_captions->fonts().version(); f != m_fontsSeen) {
-        if (m_fontsSeen >= 0) { m_drawn.clear(); m_drawn.emplace_back(); m_cues.clear(); }
+        if (m_fontsSeen >= 0) { m_drawn.clear(); m_drawn.emplace_back(); m_cues.clear(); for (auto &x : m_open) if (x.second.nest) x.second.nest->relook(); }
         m_fontsSeen = f;
     }
     m_seen = version;
@@ -1000,13 +1060,15 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     { std::lock_guard g(m_lock); over = m_over; m_use = m_lights; quality = m_quality; p = m_project; now = m_now; time = m_time; version = m_version; moving = m_moving; rate = m_rate; m_demoNow = now ? nullptr : m_demo; }
     const bool running = bool(now);
     m_below = over.below;
+    m_sunk = over.sunk;
+    m_inside = over.inside;
     m_running = running;
     if (running) time = now() + std::int64_t(std::clamp(at - engine::nowMs(), 0., 200.) / 1000 * rate * double(kFlicks));
     renew(p, version);
     const core::Grid grid(p);
     // В самом конце виден последний кадр, а не пустота
     std::int64_t frame = std::max<std::int64_t>(0, grid.frame(time));
-    if (m_end > 0) frame = std::min(frame, std::max<std::int64_t>(0, grid.frame(m_end - 1)));
+    if (m_end > 0 && (running || time <= m_end)) frame = std::min(frame, std::max<std::int64_t>(0, grid.frame(m_end - 1)));       // а курсор, уведённый за конец, показывает пустоту
     const double budget = double(grid.time(frame + 1) - grid.time(frame)) / double(kFlicks) * 1000 / rate;
     if (m_baker && running) m_baker->touch(time, true);
     if (!running) { m_ran = 0; m_slow.clear(); } else if (!m_ran) m_ran = engine::nowMs();
@@ -1019,8 +1081,8 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     if (!stored) compose(p, frame, grid, running, moving, less);
     m_composer->show(m_canvas, target, rect);
     if (m_captions) m_captions->hurry(running || moving || m_demoNow);
-    if (over.captions) { captions(p, grid.time(frame)); write(target, rect); }
-    if (over.mark) writeMark(p, grid.time(frame), target, rect);
+    if (over.captions) captions(p, grid.time(frame));
+    overlay(p, grid.time(frame), over, target, rect);
     if (count) m_composer->end();
     if (running && !stored && m_frame >= 0 && m_frame != frame && (frame > m_frame + 1 || !m_exact))
         m_lates.insert(m_lates.end(), std::size_t(std::clamp<std::int64_t>(frame - m_frame - 1 + !m_exact, 1, 10)), engine::nowMs());
@@ -1064,6 +1126,8 @@ bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_
     Over over;
     { std::lock_guard g(m_lock); p = m_project; version = m_version; over = m_over; }
     m_below = over.below;
+    m_sunk = over.sunk;
+    m_inside = over.inside;
     renew(p, version);
     const core::Grid &grid = m_film->grid;
     const std::int64_t time = grid.time(frame);
@@ -1077,7 +1141,7 @@ bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_
     if (!m_exact || !m_canvas) return false;
     if (over.captions) captions(p, time);
     const core::RenderFrame &f = m_film->frame;
-    if (!f.bars() && !m_mark.seen() && (!over.captions || m_shown.empty())) { out = m_canvas; return true; }
+    if (!f.bars() && (!m_mark.seen() || markSunk()) && (!over.captions || m_shown.empty())) { out = m_canvas; return true; }
     // Клипы стоят — холст нужен и следующему кадру, рисуем на копии. Идут — он всё равно соберётся заново
     // Холст — сам кадр клипа: портить его выгодно, только когда клип меняется каждый кадр, иначе переводить цвет придётся дважды
     const bool own = m_fresh && !f.bars() && (!m_sole || m_lately);
@@ -1087,8 +1151,7 @@ bool Stage::film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_
     m_spent = own;
     if (!own) context->CopySubresourceRegion(whole.texture.Get(), 0, UINT(f.x), UINT(f.y), 0, m_canvas.texture.Get(), 0, nullptr);
     const D3D11_RECT place{f.x, f.y, f.x + f.picW, f.y + f.picH};
-    if (over.captions) write(whole.target.Get(), place);
-    if (over.mark) writeMark(p, time, whole.target.Get(), place);
+    overlay(p, time, over, whole.target.Get(), place);
     out = whole;
     return true;
 }

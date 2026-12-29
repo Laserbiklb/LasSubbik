@@ -57,7 +57,7 @@ jobs:
       - name: Тесты
         run: python tools/oblako/testy.py build ${{ matrix.chast }} snimki
       - name: Снимки окон
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "snimki-${{ strategy.job-index }}", path: snimki, retention-days: 1, if-no-files-found: ignore }
 

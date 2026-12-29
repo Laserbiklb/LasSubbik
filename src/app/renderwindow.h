@@ -92,7 +92,7 @@ private:
     void askOriginal();
     void refresh();                                // всё, что видно, — по нынешним настройкам
     void arrange();
-    void arrange(bool tight);
+    int arrange(int tight);                    // 0 — обычно, 2 — теснее некуда; ответ — нужная высота
     void start();
     void usePreset(const QString &name, const core::RenderSetup &s);
     bool gpuCan(core::RenderSetup s) const;

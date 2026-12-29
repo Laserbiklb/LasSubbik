@@ -8,6 +8,7 @@
 namespace core {
 
 inline constexpr const char *kHomeName = "Данные", *kHomeOut = "LasSubbik 2 Данные", *kHomeAside = "LasSubbik 2 Данные (идёт установка)", *kHomeLeft = "LasSubbik 2 Данные (программа удалена)";
+inline constexpr const char *kHomeOthers = "LasSubbik 2 Ваши файлы";
 inline constexpr const char *kHomeModels = "Модели", *kHomeCache = "Кэш", *kHomeTemp = "Временные";
 inline constexpr const char *kHomeMove = "files-move.log";            // дневник переноса «Данных» в другое место: лежит вне их
 
@@ -35,6 +36,10 @@ struct Aside { bool ok = true; fs::path at; };                        // at пу
 using Note = std::function<void(const fs::path &)>;
 Aside homeAside(const fs::path &root, const char *name, const Note &note, int waitMs = 5000);
 bool homeBack(const fs::path &root, const fs::path &at, const Note &note, int waitMs = 5000);
+// Чужое в папке программы — проекты и ролики, которые человек сохранил прямо туда: их стёрли бы вместе с ней.
+// Встаёт рядом, в «LasSubbik 2 Ваши файлы»; установка поверх возвращает на место
+Aside othersAside(const fs::path &root, bool some = false);        // some — занятое остаётся, остальное всё равно выносится: папку сейчас сотрут
+bool othersBack(const fs::path &root, const fs::path &at);
 bool movedAside(const fs::path &noted);        // вынесены нами, а не выбраны человеком: следующий запуск вернёт
 bool onlyHome(const fs::path &dir);           // в папке ничего, кроме «Данных», оставшихся от удалённой программы
 

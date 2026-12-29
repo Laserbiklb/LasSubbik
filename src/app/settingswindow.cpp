@@ -39,6 +39,13 @@ private:
 };
 }  // namespace
 
+// Выбрано рукой: первое видео этого уже не поменяет
+core::Project SettingsWindow::chosen(core::Project p, bool size) {
+    core::ProjectSettings s = *p.settings();
+    (size ? s.sized : s.rated) = true;
+    p.put(s);
+    return p;
+}
 int SettingsWindow::evenSide(double v) { const int n = qBound(16, int(v), 8192); return n - n % 2; }
 
 SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, Tasks &tasks, const QString &adapter, const SettingsLinks &links) : Dialog(owner, tx("settings.title"), kW), m_workspace(w) {
@@ -114,7 +121,7 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
         if (m_custom) { refresh(); m_w->setFocus(Qt::OtherFocusReason); }
         else setFrame(kSizes[i].w, kSizes[i].h);
     };
-    m_fps->onChange = [this](int i) { m_workspace.editWhole(core::withFps(m_workspace.whole(), kRates[i].num, kRates[i].den), tx("step.fps")); };
+    m_fps->onChange = [this](int i) { m_workspace.editWhole(chosen(core::withFps(m_workspace.whole(), kRates[i].num, kRates[i].den), false), tx("step.fps")); };
     m_w->onChange = [this](double v) { setFrame(evenSide(v), m_workspace.whole().settings()->height); };
     m_h->onChange = [this](double v) { setFrame(m_workspace.whole().settings()->width, evenSide(v)); };
     connect(&w, &Workspace::changed, this, [this] { refresh(); });
@@ -124,7 +131,7 @@ SettingsWindow::SettingsWindow(QWidget *owner, Workspace &w, Library &library, T
 
 void SettingsWindow::setFrame(int w, int h) {
     if (onFrame) return onFrame(w, h);
-    m_workspace.editWhole(core::withFrame(m_workspace.whole(), w, h), tx("step.size"));
+    m_workspace.editWhole(chosen(core::withFrame(m_workspace.whole(), w, h), true), tx("step.size"));
 }
 
 void SettingsWindow::refresh() {

@@ -3,6 +3,7 @@
 #include "guide.h"
 #include "secondview.h"
 #include "reframe.h"
+#include "presets.h"
 #include "about.h"
 #include "collect.h"
 #include "burned.h"
@@ -181,12 +182,14 @@ public:
     bool unsavedDot() const { return m_dot->isVisible(); }
     Tab tab() const { return m_tab; }
     void setTab(Tab t);
-    bool proOn() const;                         // «Настройки → Общее → Вид → Профи»
-    void openAllSettings();
+    void setEach(bool on);                      // «Ставить точку при каждой правке»
     void showHint();                          // строка внизу окна
     Button *tabButton(int i) const { return m_tabs[i]; }
     Button *menuButton(int i) const { return m_menuButtons[i]; }
-    void checkCuts();                          // картинку без фона переписали снаружи — фон вернуть
+    void checkCuts();
+    void checkFiles();                         // не сменились ли файлы проекта на диске, пока были в другой программе
+    std::map<core::Id, std::string> m_fileMarks;
+    bool m_checkingFiles = false;                          // картинку без фона переписали снаружи — фон вернуть
     void resizeFrame(int w, int h);                            // размер кадра проекта: всё остаётся на местах
     Menu *openedMenu() const { return m_menu; }
     Menu *buildMenu(int i);  // 0 — «Файл» … 3 — «Справка»
@@ -221,7 +224,6 @@ public:
     std::function<QString()> pickCover;                        // «Своя картинка»
     OneWindow *oneWindow() const { return m_one; }
     FxWindow *fxWindow(const core::Id &owner, int id) const { const auto i = m_fx.find({owner, id}); return i == m_fx.end() ? nullptr : i->second.data(); }
-    std::function<QStringList()> pickMusic;     // окно «Музыка и звук»
     // «Собрать проект», архив с проектом, пропавшие файлы
     void collect();
     QSet<QString> m_unpacking;                 // эти архивы уже распаковываются
@@ -280,11 +282,16 @@ public:
     QList<MenuItem> subsMenu();                  // «Автосубтитры ▾»
     Question *subsQuestion() const { return m_subsQuestion; }
     SubsInWindow *subsInWindow() const { return m_subsIn; }
-    LookTab *look() const { return m_look; }
+    ProCue *look() const { return m_look; }
     KeyFilter &keyFilter() { return m_keys; }
     TextCheck &text() { return *m_text; }
     void openSpelling();                      // окно «Проверка текста»
     SpellWindow *spellWindow() const { return m_spell; }
+    void openText(const core::Id &id, bool lane);
+    void editOnLane(const core::Id &id);       // текст правится прямо на таймлайне, поверх реплики
+    class CueField *typing() const;            // поле, в котором сейчас правят реплику
+    void showLetters();                        // панель справа — о выделенных буквах
+    bool m_textLane = false;                   // поле — на таймлайне, а не на видео
     CueEditor *videoText() const;             // открытая правка на видео
     void editOnVideo(const core::Id &id);
     QList<MenuItem> captionMenu(const core::Id &id);
@@ -304,6 +311,8 @@ public:
     QRect home(Panel p) const;  // где панель стоит, когда она в главном окне
 
     void setPreviewFull(bool on);
+    QWidget *fullBar() const { return m_fullBar; }
+    void fullWheel(double turn);              // громкость колесом в полном экране
     bool previewFull() const { return m_fullWindow != nullptr; }
     void raiseFromOther();  // вторая копия программы попросила показать окно
     void openFromOther(const QString &file);  // …и открыть файл: когда закроются вопросы
@@ -454,6 +463,7 @@ private:
     void startNaming();
     void voicesNamed(const Naming &l);
     void needModels(const QString &where, bool who, std::function<void()> run);
+    bool m_skipWords = false, m_skipWho = false;               // с сервисом: модели нет — без уточнения времени слов и без имён
     void listen(const QString &where, std::vector<core::HeardClip> only = {}, const core::Id &into = {});
     void failedOnline(const Listening &l, const core::Id &track, const QString &part);
     QPointer<KeyWindow> m_keyWindow;
@@ -496,10 +506,11 @@ private:
     QPointer<TranslateWindow> m_translateWindow;
     QPointer<ChatWindow> m_translateChat;
     core::Id m_chatProject;
-    void translateChat(bool gemini);
-    void translateDeepl();
+    void translateChat(bool gemini, const std::set<core::Id> &only);
+    void translateDeepl(const std::set<core::Id> &only);
     void translateHere(const std::set<core::Id> &only = {});          // only — пусто: все
     std::shared_ptr<Translating> beginTranslate(const std::set<core::Id> &only = {});
+    void putTyped(core::Project &p) const;     // текст открытого поля — в копию проекта
     void writeOpen();                          // то же, но поле остаётся открытым
     void settleField(bool keep);               // набранное в поле с числом или текстом — в проект; keep — курсор остаётся в нём
     void closeText();                          // записать открытую правку реплики, где бы она ни шла
@@ -517,7 +528,7 @@ private:
     void showErrors();                        // «3 ошибки» над списком
     void rememberWord(const QString &w);
     void checkText(bool all);
-    LookTab *m_look = nullptr;                // правая панель «Субтитров»
+    ProCue *m_look = nullptr;                // правая панель «Субтитров»
     void makeLook();
     void makeFonts();
     void openFonts(LookTab *tab);             // окно «Шрифты» для этой панели
@@ -541,6 +552,7 @@ private:
     std::map<std::string, double> m_shapes;   // ширина на высоту картинки файла; 0 — ещё читается
     struct FramePress { QPointF px; core::GripHit hit; bool click = false; std::unique_ptr<core::PlaceDrag> drag; };   // click — нажали внутри уже выбранного
     std::optional<FramePress> m_press;
+    core::Id m_gripOf;                                         // картинка, сцепленная с видео: рамка у того, что взяли
     // Надпись на видео, captionwork.cpp
     struct CaptionPress { QPointF px; core::Id id; letters::CaptionHit hit; bool shift = false; std::unique_ptr<letters::CaptionDrag> drag; std::unique_ptr<letters::PictureDrag> shape{}; };      // shape — лист картинки
     std::optional<CaptionPress> m_caption;
@@ -567,6 +579,16 @@ private:
     bool changeForm(const std::function<bool(core::Project &)> &f, const char *title, const char *refused = nullptr);
     core::Id m_captionOver;                   // над какой надписью мышь
     std::optional<core::CueStyle> m_lookCopied;
+    // Пресеты настроек, см. presetwork.cpp
+    void linkPresets();
+    MenuItem presetItem(core::PresetKind kind, const core::Id &from, const std::vector<core::Id> &to);
+    std::vector<std::pair<QString, core::Json>> presetsOf(core::PresetKind kind) const;
+    void keepPreset(core::PresetKind kind, const QString &name, const core::Json &set);
+    void putPreset(const std::vector<core::Id> &to, core::PresetKind kind, const core::Json &set, const char *title);
+    std::optional<std::pair<core::PresetKind, core::Json>> m_presetCopied;
+    bool m_lookPicture = false;                                // скопировано с картинки
+    std::optional<std::pair<core::Picked, std::int64_t>> m_heldOn;      // что взяли мышью на видео и где стоял курсор времени
+    QElapsedTimer m_panelAt;                   // когда панель обновлялась во время тяги
     class VideoText *m_videoText = nullptr;
     QMetaObject::Connection m_textFocus;
     QBasicTimer m_textPlace;
@@ -582,6 +604,9 @@ private:
     bool pressCaption(const QPointF &px, Qt::KeyboardModifiers k);
     void pullCaption(const QPointF &px, Qt::KeyboardModifiers k);
     void dropCaption();
+    bool nudgeClip(int dx, int dy, bool repeat);               // стрелки: картинки, а в «Профи» и видео
+    bool nudgeMark(int dx, int dy, bool repeat);
+    bool restPanel();                                          // панель справа пересчитана только что: пока тянут или идёт ролик, хватает 15 раз в секунду
     bool cancelCaption();
     std::optional<QCursor> overCaption(const QPointF &px, Qt::KeyboardModifiers k);
     bool twiceCaption(const QPointF &px);
@@ -592,6 +617,9 @@ private:
     void finishText(bool write);
     void copyLook(const core::Id &id);
     void pasteLook();
+    void askDrop(QWidget *owner, const core::Pending &p, std::function<void()> yes);       // «Не нужно»: переспросить
+    void splitCue(const core::Id &id, std::size_t byte);
+    void joinCue(const core::Id &id);
     void copyAbove();
     // Вкладка «Чистка кадра», cleanwork.cpp
     CleanTab *m_clean = nullptr;
@@ -714,6 +742,7 @@ private:
     void cutAround(const core::Id &clip, const core::Spot &from, const core::Spot &to, bool click);
     void aimBox(const core::Id &cut);
     bool m_cutting = false, m_checkingCuts = false;
+    std::set<std::string> m_cutsTold;                          // об этих сменах исходника уже сказали
     bool nudgeInk(int dx, int dy, bool repeat);
     void coverFrame(bool chat);
     void openChat(const QImage &frame);
@@ -788,6 +817,7 @@ private:
     void listenBetter();
     void settleBetter();
     void hearBetter();
+    bool betterLive() const;                                   // слушают улучшенный голос, и он готов
     void playBetter();
     void tryClean();
     void cleanPiece(std::size_t i, core::Span at);
@@ -893,6 +923,12 @@ private:
     EngineView *m_preview;
     TimelinePanel *m_timeline;
     QWidget *m_empty, *m_splitter;
+    QWidget *m_sideSplit[2]{}, *m_stackSplit = nullptr;        // границы столбцов и блоков в столбце
+    core::Arrangement m_arrangement;                           // где стоят блоки
+    std::optional<core::Docked> dockSpot(Panel p) const;       // куда встанет блок под мышью
+    std::optional<core::Docked> m_docking;
+    void setArrangement(const core::Arrangement &a);
+    QList<MenuItem> arrangeMenu();
     int m_timelineHeight = 0;
 
     QWidget *m_grip = nullptr, *m_ghost = nullptr, *m_shade = nullptr;
@@ -975,7 +1011,7 @@ private:
     bool m_editing = true, m_quit = false;
 
     FrameWindow *m_fullWindow = nullptr;
-    QPointer<QWidget> m_fullHint;
+    QPointer<QWidget> m_fullHint, m_fullBar;
     bool m_built = false;                     // всё окно собрано: до этого размер может прийти раньше панелей
     bool m_fullTemp = false, m_loading = true;
 };

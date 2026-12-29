@@ -6,6 +6,7 @@
 #include "storage.h"
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -136,6 +137,42 @@ int main() {
         CloseHandle(f);
         CHECK(findHome(p.w).settings == p.own && whole(findHome(p.w), id));
 #endif
+    }
+    {   // Проекты, сохранённые прямо в папку программы: выносятся рядом и возвращаются
+        Stand p = place("чужое");
+        put(p.w.root / "current" / "a.dll", "x");
+        put(p.w.root / "Update.exe", "x");
+        put(p.w.root / "LasSubbik 2.exe", "x");
+        put(p.own / "settings.json", "{}");
+        CHECK(othersAside(p.w.root).at.empty());
+        put(p.w.root / ru("Мой ролик.lsub"), "проект");
+        put(p.w.root / ru("Видео") / "1.mp4", "кино");
+        const Aside a = othersAside(p.w.root);
+        CHECK(a.ok && a.at == p.base / ru(kHomeOthers) && get(a.at / ru("Мой ролик.lsub")) == "проект" && get(a.at / ru("Видео") / "1.mp4") == "кино");
+        CHECK(!fs::exists(p.w.root / ru("Мой ролик.lsub")) && fs::exists(p.w.root / "Update.exe") && fs::exists(p.w.root / "LasSubbik 2.exe") && fs::exists(p.own / "settings.json"));
+        CHECK(othersBack(p.w.root, a.at) && !fs::exists(a.at) && get(p.w.root / ru("Мой ролик.lsub")) == "проект" && get(p.w.root / ru("Видео") / "1.mp4") == "кино");
+    }
+    {   // Модели лежали внутри прежней папки данных: в настройках — новое место
+        const Stand p = place("внутри");
+        oldLife(p);
+        Json j{Json::Object()};
+        j.set("modelsFolder", toUtf8(p.w.oldData / "M"));
+        j.set("serviceFolder", toUtf8(p.base / ru("Отдельно")));
+        put(p.w.oldSettings / "settings.json", j.dump());
+        put(p.w.oldData / "M" / "1.txt", "модель");
+        CHECK(adoptOld(p.w) == Error::None && dropOld(p.w));
+        Json now;
+        CHECK(Json::parse(get(p.own / "settings.json"), now) && get(fromUtf8(now["modelsFolder"].toString()) / "1.txt") == "модель" && fromUtf8(now["serviceFolder"].toString()) == p.base / ru("Отдельно"));
+    }
+    {   // Вернулось не всё: следующий запуск сливает половины, новое не затирается
+        Stand p = place("половины");
+        const auto note = [&](const fs::path &x) { p.w.noted = x; };
+        const fs::path at = p.base / ru(kHomeAside);
+        put(at / "Data" / "1.txt", "осталось");
+        put(at / "settings.json", "старые");
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        put(p.own / "settings.json", "новые");
+        CHECK(homeBack(p.w.root, at, note, 0) && !fs::exists(at) && get(p.own / "settings.json") == "новые" && get(p.own / "Data" / "1.txt") == "осталось");
     }
     {   // Выбранное место: диск на месте, папку стёрли, диска нет
         Stand p = place("место");

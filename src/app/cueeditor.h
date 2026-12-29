@@ -1,5 +1,5 @@
 #pragma once
-// Раскрытая строка правки в списке реплик: оформление слов, текст, английский, начало и конец. Лист TabSubsEdit.
+// Раскрытая строка правки в списке реплик: текст, английский, начало и конец; оформление букв — в панели справа (looktab.h).
 #include "checker.h"
 #include "controls.h"
 #include "project.h"
@@ -23,6 +23,7 @@ public:
     bool marked(Mark m) const;                                 // всё выделенное, без выделения — буква перед курсором
     void toggle(Mark m);
     void setSize(int percent);                                 // 100 — как у строки
+    void joinNext() { m_join = true; }                         // следующая правка — продолжение прежней: одна отмена на весь подбор цвета
     void setColor(const QString &color);                       // пусто — как у строки
     void setBack(const QString &color);                        // пусто — без маркера
     void setFace(const QString &face);                         // пусто — как у строки
@@ -33,12 +34,16 @@ public:
     std::function<void(bool back)> onTab;
     void setSpelling(TextCheck *t);                            // подчёркивать ошибки и предлагать замены
     std::function<void(const QString &)> onRemember;           // «Это не ошибка — запомнить слово»
+    std::function<void(std::size_t byte)> onSplit;             // «Разделить здесь»: место в тексте реплики
+    std::size_t byteAt(int position) const;                    // место в поле — в байтах того, что запишется
     const std::vector<core::Slip> &slips() const { return m_slips; }
     QList<MenuItem> mending(int at);                           // пункты об ошибке в этом месте; пусто — ошибки нет
 
 protected:
     void initViewport();
+    void paintEvent(QPaintEvent *e) override;                  // выделенное — своими цветами, а не белым
     void keyPressEvent(QKeyEvent *e) override;
+    bool canInsertFromMimeData(const QMimeData *m) const override;
     void insertFromMimeData(const QMimeData *m) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
 
@@ -49,6 +54,7 @@ private:
     QPointer<TextCheck> m_spelling;
     std::string m_text;                                        // для какого текста ошибки
     std::vector<core::Slip> m_slips;
+    bool m_join = false;
     bool m_typing = false;                                     // слово у курсора ещё не дописано
     QTimer m_pause;
 };
@@ -64,17 +70,12 @@ public:
     void setWho(const QString &name, int color);               // пусто — имени нет
     Button *whoButton() const { return m_who; }
     std::function<QList<MenuItem>()> who;
-    // Окно цвета: set зовётся на каждую перемену
-    std::function<void(QWidget *at, const QString &now, std::function<void(const QString &)> set)> pickColor;
-    std::function<void(CueField *)> pickFont;                  // окно «Шрифты» для выделенных слов
-    Button *fontButton() const { return m_font; }
-    ColorButton *colorButton() const { return m_color; }
+    std::function<void()> onLetters;                           // выделили другие буквы или сменилось их оформление: панель справа — о них
     core::RichText text() const { return m_field->rich(); }
     int wantedHeight() const;
     CueField *field() const { return m_field; }
     TextField *start() const { return m_time[0]; }
     TextField *end() const { return m_time[1]; }
-    QList<Button *> buttons() const { return m_marks; }
 
     std::function<void()> onLive;                              // текст или оформление меняются прямо сейчас
     std::function<void()> onResize;                            // текст стал выше или ниже
@@ -93,7 +94,8 @@ protected:
     bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
-    void refresh();                                            // кнопки — по курсору
+    int side() const { return m_video ? 4 : kSide; }           // поле вокруг: на видео и таймлайне — поуже
+    static constexpr int kSide = 8;
     void writeTimes();
     QString shown(std::int64_t t) const;
     const core::Id m_id;
@@ -102,10 +104,7 @@ private:
     QString m_original;
     std::int64_t m_start, m_end;
     CueField *m_field;
-    QList<Button *> m_marks;
-    Button *m_back, *m_size, *m_clear;
-    ColorButton *m_color;
-    Button *m_font, *m_who;
+    Button *m_who;
     QString m_name;
     int m_tint = -1;
     TextField *m_time[2];

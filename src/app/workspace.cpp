@@ -301,6 +301,15 @@ void Workspace::openCopy(std::shared_ptr<Opening> o) {
 }
 
 void Workspace::openWork(std::shared_ptr<Opening> o) {
+    // Проект открыт на другом компьютере: правки рядом с ним — его живая работа, а не остаток сбоя
+    if (o->hasWork && o->pending.journal == core::Journal::nearPath(o->file)) {
+        core::LockFile probe;
+        core::fs::path l = o->file;
+        l += "-lock";
+        std::string owner;
+        if (probe.acquire(l, owner) == Error::Busy) o->hasWork = false;
+        probe.release();
+    }
     if (!o->hasWork) return openLock(o);
     if (o->resume && !o->pending.otherVersion) return openRestored(o);
     if (o->pending.otherVersion)

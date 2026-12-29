@@ -56,8 +56,8 @@ Player::Player(EngineView *view, Settings &settings, QObject *parent)
     m_hold.setTimerType(Qt::PreciseTimer);
     connect(&m_hold, &QTimer::timeout, this, [this] {
         const bool still = isDown(m_holdKey) && m_view->window()->isActiveWindow();
-        if (!still) { m_hold.stop(); return place(m_cursor); }
-        if (m_held.elapsed() >= kHoldAfter) place(m_grid.time(m_grid.frame(m_cursor) + m_holdStep * kHoldFrames), true);
+        if (!still) { m_hold.stop(); return place(m_cursor, false, false, true); }
+        if (m_held.elapsed() >= kHoldAfter) place(m_grid.time(m_grid.frame(m_cursor) + m_holdStep * kHoldFrames), true, false, true);
     });
 }
 
@@ -86,9 +86,12 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
             const auto was = m_project.get<core::Media>(m.id);
             if (was && was->path != m.path) { m_bad.remove(QString::fromStdString(m.id.text())); m_missing.erase(m.id); }
         });
+    const auto kept = [&](core::Kind k) { return m_project.table(k).shared(p.table(k)); };
+    const bool sounds = other || !m_showing || !kept(core::Kind::Clip) || !kept(core::Kind::Track) || !kept(core::Kind::Media) || !kept(core::Kind::Settings) || m_project.whole != p.whole;
     m_id = id;
     m_project = p;
     m_grid = core::Grid(p);
+    const std::int64_t was = m_end;
     m_end = core::projectEnd(p);
     const auto size = p.settings();
     const auto &now = std::get<engine::PreviewScene>(m_view->scene());
@@ -96,14 +99,31 @@ void Player::setProject(const core::Project &p, const core::Id &id) {
     if (resized) m_zoom = {};
     m_stage->setProject(p);
     if (other) m_stage->forget();                      // после нового проекта: иначе прежний успел бы открыться снова
-    m_transport->setProject(p);
-    m_edits->want(p);
-    m_speech->want(p);
+    if (sounds) {
+        m_transport->setProject(p);
+        m_edits->want(p);
+        m_speech->want(p);
+    }
     if (m_playing && empty() && !m_recording) stop();
-    if (!m_playing) { if (m_showing) { m_stage->show(std::clamp<std::int64_t>(m_cursor, 0, m_end), false); m_view->refresh(); } else place(m_cursor, false, true); }
+    if (!m_playing) { if (m_showing) { m_stage->show(std::clamp<std::int64_t>(m_cursor, 0, m_end), false); m_view->refresh(); } else place(m_cursor, false, true, m_cursor > was && was > 0); }        // курсор уже стоял за концом — там и остаётся
     if (other || resized) { updateScene(); emit zoomChanged(); }
     m_view->refresh();
     emit moved();
+}
+
+// Файлы на диске другие: вернулись на место или их пересохранили
+void Player::reread(const std::vector<core::Id> &media) {
+    std::set<std::string> files;
+    for (const core::Id &id : media) {
+        m_bad.remove(QString::fromStdString(id.text()));
+        m_missing.erase(id);
+        if (const auto m = m_project.get<core::Media>(id)) files.insert(core::toUtf8(core::realPath(m->path)));
+    }
+    m_transport->reread(files);
+    m_stage->reread(std::move(files));
+    if (m_strips) m_strips->forget();                          // миниатюры и волна — тоже новые
+    m_transport->setProject(m_project);
+    if (!m_playing) place(m_cursor, false, true, true);
 }
 
 void Player::bad(const core::Id &media, bool missing) {
@@ -116,8 +136,9 @@ void Player::bad(const core::Id &media, bool missing) {
 
 std::int64_t Player::place() const { return m_playing ? std::clamp<std::int64_t>(m_transport->now(), 0, m_recording ? INT64_MAX : m_end) : m_cursor; }
 
-void Player::place(std::int64_t t, bool moving, bool exact) {
-    m_cursor = std::clamp<std::int64_t>(exact ? t : m_grid.snap(t), 0, m_end);
+void Player::place(std::int64_t t, bool moving, bool exact, bool beyond) {
+    if (m_peek) { m_peek.reset(); auto s = std::get<engine::PreviewScene>(m_view->scene()); s.grips = m_grips; m_view->setScene(s); }
+    m_cursor = std::clamp<std::int64_t>(exact ? t : m_grid.snap(t), 0, beyond ? std::max(m_end, kFarthest) : m_end);
     m_stage->show(m_cursor, moving);
     m_view->refresh();
     emit moved();
@@ -165,7 +186,7 @@ void Player::stopDemo() {
 void Player::dragCursor(std::int64_t to, bool exact) {
     if (!m_grab) return;
     const std::int64_t was = m_cursor;
-    place(to, true, exact);
+    place(to, true, exact, true);
     if (m_cursor != was) m_transport->scrub(m_cursor);
 }
 
@@ -175,7 +196,7 @@ void Player::dropCursor() {
         m_back = m_cursor;
         m_playing = true;
         start(m_cursor);
-    } else place(m_cursor, false, true);               // точный кадр
+    } else place(m_cursor, false, true, true);         // точный кадр
     emit stateChanged();
 }
 
@@ -223,6 +244,7 @@ void Player::setQuality(const QString &q) {
 }
 
 void Player::start(std::int64_t from) {
+    peek({});
     *m_busy = true;
     m_transport->play(from);
     runStage();
@@ -265,14 +287,14 @@ void Player::stop() {
     if (!m_playing || m_recording) return;
     const std::int64_t at = m_return ? m_back : place();
     halt();
-    place(at);
+    place(at, false, false, true);
     emit stateChanged();
 }
 
 void Player::tick() {
     if (!m_recording && m_transport->now() >= m_end) {
         halt();
-        place(m_return ? m_back : m_end);
+        place(m_return ? m_back : m_end, false, false, true);
         emit stateChanged();
         return;
     }
@@ -286,7 +308,7 @@ void Player::step(int direction, int vk) {
     pause();
     const std::int64_t f = m_grid.frame(m_cursor);
     // Курсор бывает и посреди кадра — у края одиночного звука
-    place(m_grid.time(direction > 0 ? f + 1 : m_grid.time(f) < m_cursor ? f : f - 1));
+    place(m_grid.time(direction > 0 ? f + 1 : m_grid.time(f) < m_cursor ? f : f - 1), false, false, true);
     m_transport->scrub(m_cursor);
     m_holdKey = vk;
     m_holdStep = direction;
@@ -298,7 +320,7 @@ void Player::go(std::int64_t to, bool sound) {
     if (m_recording) { emit recordRefused(); return; }
     if (empty() || m_grab) return;
     m_hold.stop();
-    if (!m_playing) { place(to); if (sound) m_transport->scrub(m_cursor); return; }
+    if (!m_playing) { place(to, false, false, true); if (sound) m_transport->scrub(m_cursor); return; }
     m_cursor = m_back = std::clamp<std::int64_t>(m_grid.snap(to), 0, m_end);
     start(m_cursor);
     emit moved();
@@ -313,7 +335,7 @@ bool Player::goTo(const QString &text) {
     std::int64_t to = t->frame >= 0 ? m_grid.time(t->frame) : std::int64_t(std::llround(t->seconds * double(core::kFlicks)));
     if (t->relative && t->frame >= 0) to = m_grid.time(m_grid.frame(m_cursor) + t->relative * t->frame);
     else if (t->relative) to = m_cursor + t->relative * to;
-    place(to);
+    place(to, false, false, true);
     return true;
 }
 
@@ -341,7 +363,21 @@ void Player::keysChanged() {
     overAt(m_view->mapFromGlobal(QPointF(QCursor::pos())) * m_view->devicePixelRatioF(), QGuiApplication::queryKeyboardModifiers());
 }
 
+void Player::peek(std::optional<std::int64_t> t) {
+    if (t) t = m_grid.time(m_grid.frame(std::clamp<std::int64_t>(*t, 0, m_end)));
+    if (t == m_peek || (t && (m_playing || m_recording || m_grab || empty()))) return;
+    const bool was = m_peek.has_value();
+    m_peek = t;
+    // Рамки и ручки — от кадра курсора: над чужим кадром их нет
+    if (was != t.has_value()) { auto s = std::get<engine::PreviewScene>(m_view->scene()); s.grips = t ? std::nullopt : m_grips; m_view->setScene(s); }
+    if (m_playing) return;
+    m_stage->show(t.value_or(m_cursor), t.has_value());
+    m_view->refresh();
+}
+
 void Player::setGrips(const std::optional<engine::PreviewScene::Grips> &g) {
+    m_grips = g;
+    if (m_peek) return;
     auto s = std::get<engine::PreviewScene>(m_view->scene());
     if (!g && !s.grips) return;
     s.grips = g;
@@ -402,6 +438,7 @@ bool Player::eventFilter(QObject *, QEvent *e) {
         const QPoint d = w->angleDelta();
         const double turn = (d.y() ? d.y() : d.x()) / 120.;
         if (empty() || !turn) return true;
+        if (frameMouse.wheel && frameMouse.wheel(turn, w->modifiers())) return true;
         const bool map = onMap(px);
         if (w->modifiers() & Qt::ControlModifier || map) {
             const double k = m_zoom.k * std::pow(1.25, turn);

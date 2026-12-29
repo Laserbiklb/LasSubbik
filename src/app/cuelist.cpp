@@ -1,4 +1,5 @@
 #include "cuelist.h"
+#include <QTimer>
 #include "personwindow.h"
 #include "richtext.h"
 #include "sequence.h"
@@ -363,9 +364,9 @@ void CueList::edit(const core::Id &id, bool time) {
         setFocus();
         if (step && now >= 0 && count()) pick(now + 1 < count() ? now + 1 : 0, {});      // за последней — первая
     };
-    m_editor->pickColor = pickColor;
-    m_editor->pickFont = pickFont;
+    m_editor->onLetters = [this] { if (onLetters) onLetters(); };
     m_editor->field()->onRemember = [this](const QString &w) { if (onRemember) onRemember(w); };
+    m_editor->field()->onSplit = [this](std::size_t byte) { const core::Id id = m_editor->id(); QTimer::singleShot(0, this, [this, id, byte] { finish(true); if (onSplit) onSplit(id, byte); }); };
     m_editor->field()->setSpelling(m_spelling);
     m_editor->who = [this] { return who ? who() : QList<MenuItem>(); };
     showWho();

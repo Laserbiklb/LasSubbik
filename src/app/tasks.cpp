@@ -89,12 +89,15 @@ void Tasks::tick() {
         if (!m_list.find(id)->waiting) m_list.progress(id, part, t);
         const bool strip = !hasStrip || hasStrip();                      // на стартовом экране полоски нет: ход виден только в окне
         if ((r.shown && (strip || r.window)) || t - r.since < kShowAfter) continue;
-        r.shown = appeared = true;
+        appeared = appeared || !r.shown;
+        r.shown = true;
         const bool small = strip && m_settings.value(QStringLiteral("tasksCollapsed")).toObject().value(QLatin1String(r.spec.kind)).toBool();
         // Поверх вопроса окно не лезет; ждущая очереди — тоже только в полоске
         if (r.spec.window && !small && !r.stopping && !m_list.find(id)->waiting && !QApplication::activeModalWidget()) {
             r.window = new TaskWindow(m_window, *this, id);
+            r.window->setAttribute(Qt::WA_ShowWithoutActivating);     // открылось само: печатать не мешает
             r.window->openAt({(m_window->width() - r.window->body().width()) / 2, qMax(0, qRound(m_window->height() * 230 / 768.))}, false, false);
+            r.window->setAttribute(Qt::WA_ShowWithoutActivating, false);
         }
     }
     for (auto &[id, r] : m_runs) if (r.window) r.window->refresh();
@@ -346,7 +349,8 @@ void TaskPopup::rebuild() {
     for (const core::Task *t : m_tasks.list().ordered()) {
         const int id = t->id;
         auto *box = new RowBox(this);
-        box->run = [this, id] { Tasks &a = m_tasks; close(); a.openWindow(id); };
+        if (m_tasks.hasWindow(id)) box->setCursor(Qt::PointingHandCursor);
+        if (m_tasks.hasWindow(id)) box->run = [this, id] { Tasks &a = m_tasks; close(); a.openWindow(id); };
         Row r{id, box, new Label(m_tasks.name(id), 13, 400, kText, box), new Label({}, 12.5, 400, kGray, box), nullptr, new Button(Button::Link, tx("task.stop"), {}, box)};
         r.name->setElide(true);
         r.state->setElide(true);
@@ -453,6 +457,6 @@ void TaskStrip::mousePressEvent(QMouseEvent *e) {
     else open();
 }
 void TaskStrip::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Space) { if (m_many) m_tasks.openList(); else open(); }
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space) { if (m_many) m_tasks.openList(); else open(); }
     else QWidget::keyPressEvent(e);
 }

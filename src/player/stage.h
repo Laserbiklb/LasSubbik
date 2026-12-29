@@ -50,8 +50,9 @@ public:
     void setHooks(std::function<void()> ready, Bad bad) { std::lock_guard g(m_readyLock); m_ready = std::move(ready); m_onBad = std::move(bad); }
 
     // Что ложится поверх холста: надписи и водяной знак. У сборщика в стороне сначала — ничего
-    struct Over { bool captions = true, mark = true, below = true; bool operator==(const Over &) const = default; };
+    struct Over { bool captions = true, mark = true, below = true, inside = true, sunk = true; bool operator==(const Over &) const = default; };      // below и sunk — то же, но под картинками и вторым видео
     void setOver(Over o) { { std::lock_guard g(m_lock); m_over = o; } ready(); }
+    void reread(std::set<std::string> files);              // эти файлы на диске другие: настоящие пути
     void refresh() { ready(); }                            // нарисовать заново: сменились шрифты
 
     // Лёгкие копии: путь файла → путь копии. Работают и на ходу, и на паузе, но на паузе следом встаёт кадр оригинала.
@@ -92,7 +93,8 @@ public:
 
     // Рендер: каждый кадр полный и точный, холст — сразу в размере ролика. Один раз, до первого кадра; только у сцены в стороне
     struct Film { core::RenderFrame frame; core::Grid grid{30, 1}; bool clear = false; };      // clear — прозрачный фон
-    void setFilm(Film f, bool captions) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true, captions}; }
+    // inside — реплики внутри составных клипов: в ролике «без субтитров» их тоже нет, а для «Стереть» они часть видео
+    void setFilm(Film f, bool captions, bool inside = true) { m_film = f; std::lock_guard g(m_lock); m_over = {captions, true, captions, inside, true}; }
     // Кадр сетки ролика вместе с надписями и полями. Ложь — что-то ещё читается: ждать ready и звать снова
     bool film(ID3D11Device *device, ID3D11DeviceContext *context, std::int64_t frame, engine::Composer::Image &out);
     // Испорченные кадры исходников, попавшие в ролик: файл и номер кадра в нём; вместо каждого показан соседний
@@ -149,6 +151,8 @@ private:
     Open &open(const core::Layer &l);
     // Внутри составного: какие клипы снаружи, от ролика внутрь. Файл читается по времени ролика — с учётом всех скоростей
     struct Outer { std::vector<std::shared_ptr<const core::Clip>> chain; std::int64_t frame = 0; };
+    void relook();
+    void reopen(const std::set<std::string> &files);
     Stage &nest(Open &o, const core::Layer &l, const core::Project &p);
     std::int64_t gather(Open &o, const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid, bool running, bool moving, int less, std::size_t room);   // номер холста
     void warm(const core::Layer &l, const core::Project &p, std::int64_t frame, const core::Grid &grid);      // открыть заранее: этот кадр покажут скоро
@@ -211,7 +215,14 @@ private:
     void captions(const core::Project &p, std::int64_t time);   // какие видны сейчас
     // Какие надписи: их дорожка между from (не входит) и to, счёт сверху вниз. По умолчанию — те, что не ушли под маску
     void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame, double from, double to);
-    void write(ID3D11RenderTargetView *target, const D3D11_RECT &frame) { write(target, frame, -1e300, m_seam); }
+    // Поверх холста: надписи и водяной знак на своём месте между ними
+    void overlay(const core::Project &p, std::int64_t time, const Over &over, ID3D11RenderTargetView *target, const D3D11_RECT &frame);
+    bool markSunk() const { return m_mark.seen() && m_markLane >= m_seam; }        // над знаком что-то есть: он лежит на холсте
+    double m_markLane = core::kOnTop;
+    bool m_sunk = true;
+    // Каким знак лёг на холст: угол, едет ли за маской, время (если меняется) и примерка анимации
+    struct Marked { bool on = false; int corner = -1; bool rides = false; std::int64_t at = -1; bool operator==(const Marked &) const = default; };
+    Marked m_markDrawn;
     void writeMark(const core::Project &p, std::int64_t time, ID3D11RenderTargetView *target, const D3D11_RECT &frame);
     std::vector<std::shared_ptr<const core::Cue>> m_cues, m_cuesDrawn;
     std::vector<letters::Shown> m_shown;
@@ -221,9 +232,13 @@ private:
     std::vector<Laid> m_laidDrawn;
     std::vector<core::MaskNow> m_masks;                    // маски этого кадра, снизу вверх
     double m_seam = 1e300;
+    bool m_inside = true;                                  // реплики внутри составных — рисовать
+    std::optional<core::Grid> m_gridNow;                   // сетка, по которой собирается кадр: у ролика она своя
+    int m_worked = 0;                                      // сколько файлов уже читалось, когда считали формы масок
+    std::set<std::string> m_reread;                        // эти файлы сменились на диске
     bool m_below = true;                                   // «Без субтитров» — и под масками их нет
     letters::CueTimes m_times;
-    core::WaterMark m_mark;                                // водяной знак — поверх всего, внутри составных его нет
+    core::WaterMark m_mark;                                // водяной знак: сначала поверх всего, внутри составных его нет
     std::uint64_t m_cuesOf = 0;
     int m_fontsSeen = -1;                                  // какими шрифтами нарисовано
     std::int64_t m_cuesAt = -1, m_cuesDrawnAt = -1;        // время, на которое посчитаны надписи и с которым лежат на холсте

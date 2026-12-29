@@ -48,7 +48,7 @@ Settings::Settings(const QString &folder) : m_folder(folder) {
         QFile::rename(path(), path() + QStringLiteral(".bad"));
         m_start = read(copyPath(), m_data, copy) ? FromCopy : Broken;
         m_change = m_start == FromCopy;
-    }
+    } else if (read(copyPath(), m_data, copy)) { m_start = FromCopy; m_change = true; }        // файла нет, а запасной цел
     m_timer.setSingleShot(true);
     m_timer.setInterval(500);
     connect(&m_timer, &QTimer::timeout, this, [this] { saveSoon(); });

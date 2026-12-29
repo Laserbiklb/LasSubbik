@@ -7,7 +7,7 @@
 
 namespace {
 // Какая глава у вкладки, от нуля
-int chapterOf(Tab t) { return t == Tab::Clean ? 8 : t == Tab::Decor ? 11 : t == Tab::Sound ? 12 : t == Tab::Pro ? 7 : 3; }
+int chapterOf(Tab t) { return t == Tab::Clean ? 8 : t == Tab::Decor ? 11 : t == Tab::Sound ? 12 : 3; }
 std::optional<Tab> tabOf(const QString &s) {
     if (s == u"subs") return Tab::Subs;
     if (s == u"clean") return Tab::Clean;
@@ -56,7 +56,8 @@ void MainWindow::tryGuide(int chapter) {
     if (!m_guide) return;
     const GuideChapter c = m_guide->now();
     if (c.film && (!m_editing || m_player->empty())) { m_messages->show(core::MessageKind::Info, tx("pen.no.video")); return; }
-    if (m_player->recording()) return;
+    if (m_player->recording()) return void(m_voice->refuse());
+    if (m_player->playing()) m_player->pause();
     if (m_settingsWindow) m_settingsWindow->close();
     m_guide->hide();
     if (m_editing) {
@@ -74,6 +75,10 @@ void MainWindow::tryGuide(int chapter) {
             w = guideTarget(this, c.targets);
         }
         if (!w) return openGuide(chapter);
+        if (!w->isEnabled()) {                                  // показывать на кнопку, которую не нажать, незачем
+            openGuide(chapter);
+            return void(m_messages->show(core::MessageKind::Info, tx("guide.not.now"), c.targets.contains(QStringLiteral("Перевести")) ? tx("guide.no.subs") : QString()));
+        }
         m_light = new GuideLight(this, w, c.head, c.text);
         m_light->onBack = [this, chapter] { openGuide(chapter); };
         m_light->open();

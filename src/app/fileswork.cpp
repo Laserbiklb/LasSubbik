@@ -1,5 +1,8 @@
 // Окно программы: «Собрать проект», открытие архива, пропавшие файлы.
+#include "beforerender.h"
 #include "collect.h"
+#include "face.h"
+#include "fontshop.h"
 #include "download.h"
 #include "frames.h"
 #include "log.h"
@@ -10,6 +13,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <set>
 
 namespace {
 core::fs::path fp(const QString &s) { return core::fs::path(QDir::toNativeSeparators(s).toStdWString()); }
@@ -49,7 +53,25 @@ void MainWindow::collect() {
             q->ask();
         });
     };
-    report::background(this, [plan, state, name, data = m_workspace->session().dataFolder()] { *plan = core::packPlan(state, name.toStdString(), data); },
+    report::background(this, [plan, state, name, data = m_workspace->session().dataFolder()] {
+        *plan = core::packPlan(state, name.toStdString(), data);
+        // Шрифты, которые человек поставил сам: у другого их нет, и надписи вышли бы другими. Шрифты самого Windows есть у всех
+        const auto fonts = letters::systemFonts();
+        QDir windows(qEnvironmentVariable("WINDIR") + QStringLiteral("/Fonts"));
+        std::set<std::string> used;
+        for (const std::string &family : core::renderNeeds(state.project, 0, INT64_MAX, true, true).fonts) {
+            if (!fonts->known(family)) continue;
+            for (int k = 0; k < 4; ++k) if (const auto f = fonts->face({family, bool(k & 1), bool(k & 2)})) {
+                const std::string path = f->file().path;
+                const QFileInfo i(QString::fromStdString(path));
+                if (path.empty() || !i.exists() || i.absoluteDir() == windows || !used.insert(path).second) continue;
+                plan->items.push_back({fp(i.absoluteFilePath()), "Шрифты/" + i.fileName().toStdString(), std::uint64_t(i.size())});
+                ++plan->fonts.count;
+                plan->fonts.size += std::uint64_t(i.size());
+                plan->size += std::uint64_t(i.size());
+            }
+        }
+    },
                        [plan, w = QPointer<CollectWindow>(m_collect)] { if (w) w->setPlan(*plan); });
     m_collect->open();
 }
@@ -99,7 +121,13 @@ void MainWindow::openArchive(const QString &zip) {
         m_unpacking.remove(zip);
         if (stopped) return;
         core::note("project.unpack", {{"ms", t.elapsed()}, {"error", int(out->error)}});
-        if (out->error == core::Error::None) return m_workspace->open(qs(out->project));
+        if (out->error == core::Error::None) {
+            QStringList fonts;
+            for (const QFileInfo &i : QDir(qs(out->project.parent_path()) + QStringLiteral("/Шрифты")).entryInfoList(QDir::Files)) fonts << i.absoluteFilePath();
+            if (fonts.isEmpty() || !m_fonts) return m_workspace->open(qs(out->project));
+            // Шрифты из архива — в папку LasSubbik 2, и только потом проект: надписи сразу такие, как были
+            return m_fonts->takeQuiet(fonts, [this, project = qs(out->project)](int, const QStringList &) { m_workspace->open(project); });
+        }
         const QString why = out->error == core::Error::NotProject ? tx("unpack.none") : out->error == core::Error::NoSpace ? tx("collect.space").arg(sizeText(out->need, 2))
                           : out->error == core::Error::Broken ? tx("unpack.broken") : reasonText(out->error, zip);
         tell(core::MessageKind::Error, tx("open.failed").arg(QFileInfo(zip).completeBaseName()), why, {}, false, false, t.elapsed());

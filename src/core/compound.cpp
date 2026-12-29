@@ -3,12 +3,14 @@
 #include "frameindex.h"
 #include "join.h"
 #include "level.h"
+#include "mask.h"
 #include "montage.h"
 #include "speed.h"
 #include "splitting.h"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <type_traits>
 
 namespace core {
 namespace {
@@ -235,7 +237,10 @@ Compounded compound(const Project &view, const Picked &picked, const std::string
     m.name = name + " " + std::to_string(number + 1);
     w.put(m);
     // Дорожки внутри — такие же; звук с одной дорожки остаётся на ней, и её настройки дважды не применяются
-    const bool plain = sound && from.size() == 1;
+    // Между взятыми стоит чужой клип — составной на ту же дорожку не ляжет
+    bool between = false;
+    if (sound) view.each<Clip>([&](const Clip &c) { between = between || (from.contains(c.track) && !all.contains(c.id) && c.start < b && c.start + c.length > a); });
+    const bool plain = sound && from.size() == 1 && !between;
     std::map<Id, Id> tracks;
     for (const Id &id : from) tracks[id] = Id::make();
     std::vector<std::shared_ptr<const Track>> list;
@@ -249,7 +254,7 @@ Compounded compound(const Project &view, const Picked &picked, const std::string
         t.origin = old->id;
         t.solo = false;
         t.main = main.insert(t.type).second;
-        if (plain) { t.volume = 1; t.balance = 0; t.muted = false; t.sounds.clear(); t.duck = {}; }
+        if (plain) { t.volume = 1; t.balance = 0; t.muted = false; t.sounds.clear(); t.duck = {}; t.place = {}; t.voice = {}; }
         else if (t.duck.under) {
             const auto i = tracks.find(t.duck.under);
             if (i == tracks.end()) if (const auto lead = view.get<Track>(t.duck.under)) r.parted.push_back({old->name, lead->name});
@@ -395,6 +400,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
         if (a >= right || b <= left) return;
         const Id track = c.track;
         ids[c.id] = c.id = Id::make();
+        if constexpr (std::is_same_v<decltype(c), Mask>) if (const MaskLook l = lookOf(c); l.hints) shiftHints(c, l.hints->at - scaled(o->reversed ? c.end - c.start - l.hints->at : l.hints->at, b - a, std::max<std::int64_t>(1, c.end - c.start)));
         retime(c.keys, c.end - c.start, b - a, o->reversed);
         c.start = a;
         c.end = b;
@@ -443,6 +449,8 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
             n.height = like.height;
             n.visible = like.visible;
             n.duck = like.duck;
+            n.place = like.place;
+            n.voice = like.voice;
             if (!old) n.duck.under = {};
             n.inside = view.at;
             p.put(n);
@@ -476,6 +484,7 @@ Unpacked unpack(const Project &view, const Id &clip, const Names &names) {
     }
     // Громкость и эффекты самого составного распаковать некуда
     r.lost = r.lost || o->volume != 1 || !o->levels.empty() || o->fadeIn || o->fadeOut || !o->sounds.empty() || o->off || !(o->place == PlaceUse()) || !(o->voice == VoiceUse()) || o->better;
+    r.plain = o->size != 1 || o->turn || o->x || o->y || o->opacity != 1 || o->left || o->right || o->top || o->bottom || !o->effects.empty() || !o->look.isNull() || o->joinTo || !o->keys.empty();
     settleJoins(p);
     settleLinks(p);
     settleGroups(p);

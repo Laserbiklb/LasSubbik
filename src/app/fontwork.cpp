@@ -27,6 +27,7 @@ void MainWindow::makeFonts() {
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) { if (s == Qt::ApplicationActive) m_fonts->look(); });
     connect(m_fonts, &FontShop::changed, this, [this] {
         m_player->stage().refresh();                           // надписи — новыми буквами
+        if (auto *b = m_player->stage().baker()) b->replan();
         showSubs();
         showPro();
         giveFonts();
@@ -39,10 +40,9 @@ void MainWindow::makeFonts() {
         std::erase_if(m_later, [&](const Later &l) { return names.contains(QString::fromStdString(l.what.font), Qt::CaseInsensitive); });
         std::erase_if(m_laterWords, [&](const LaterWords &l) { return names.contains(l.font, Qt::CaseInsensitive); });
     });
-    connect(m_workspace, &Workspace::openedProject, this, [this] { m_later.clear(); });
+    connect(m_workspace, &Workspace::openedProject, this, [this] { m_later.clear(); m_laterWords.clear(); });
     m_laterTimer.setInterval(100);
     connect(&m_laterTimer, &QTimer::timeout, this, [this] { giveFonts(); });
-    m_cues->pickFont = [this](CueField *f) { openWordFonts(f); };
     m_library->fontSets = [this] {
         // Нужен проекту: шрифт надписи, персонажа, общего вида или слов — по файлу, которым программа рисует
         const core::Project &p = m_workspace->whole();
@@ -64,10 +64,12 @@ void MainWindow::makeFonts() {
         return l;
     };
     // Знак тоже здесь: вкладка «Оформление» делается раньше шрифтов
-    for (LookTab *t : {m_look, static_cast<LookTab *>(m_pro->cues), static_cast<LookTab *>(m_decor->mark())}) {
+    for (LookTab *t : {static_cast<LookTab *>(m_look), static_cast<LookTab *>(m_decor->mark())}) {
         if (!t) continue;
         t->fonts = m_fonts;
         t->before = [this] { writeOpen(); };
+        // Показ без правки: на видео остаётся то, что сейчас в открытом поле
+        t->onLive = [this, show = t->onLive](const core::Project &p) { core::Project q = p; putTyped(q); if (show) show(q); };
         t->onFontMenu = [this] { m_player->pause(); };
         t->onFonts = [this, t] { openFonts(t); };
     }
@@ -95,9 +97,8 @@ void MainWindow::giveFonts() {
     for (std::size_t i = 0; i < m_laterWords.size();) {
         const LaterWords l = m_laterWords[i];
         if (!l.field && here(l.font)) {                        // правку закрыли раньше: слова — в самой реплике
-            if (!free(l.window)) { ++i; wait = true; continue; }
+            if (!free(l.window) || videoText() || m_cues->editor()) { ++i; wait = true; continue; }       // печатают — подождёт
             m_laterWords.erase(m_laterWords.begin() + std::ptrdiff_t(i));
-            closeText();
             const core::Project &p = m_workspace->project();
             const auto c = p.get<core::Cue>(l.cue);
             const auto t = c ? p.get<core::Track>(c->track) : nullptr;
@@ -164,6 +165,37 @@ void MainWindow::openWordFonts(CueField *field) {
     l.sample = (c.hasSelection() ? c.selectedText().replace(QChar(0x2029), u' ') : text.section(u'\n', 0, 0)).trimmed();
     l.bold = m_look->style().bold;
     l.italic = m_look->style().italic;
+    l.live = [this, f, cue](const QString &font) {
+        core::Project p = m_workspace->project();
+        const auto was = p.get<core::Cue>(cue);
+        if (!f || !was) return m_player->showLive(p);
+        core::Cue c = *was;
+        core::RichText t = f->rich();
+        if (!font.isEmpty()) {
+            // Выделенное, а без выделения — слово под курсором; места в поле считаются буквами, в реплике — байтами
+            QTextCursor k = f->textCursor();
+            if (!k.hasSelection()) k.select(QTextCursor::WordUnderCursor);
+            const QString all = f->toPlainText();
+            qsizetype lead = 0;
+            while (lead < all.size() && all[lead].isSpace()) ++lead;
+            const auto byte = [&](int at) { return std::size_t(QStringView(all).mid(lead, std::max<qsizetype>(0, at - lead)).toUtf8().size()); };
+            const std::size_t a = byte(k.selectionStart()), b = byte(k.selectionEnd());
+            core::RichText n;
+            for (std::size_t i = 0; i < t.text.size();) {
+                std::size_t e = i + 1;
+                while (e < t.text.size() && (static_cast<unsigned char>(t.text[e]) & 0xC0) == 0x80) ++e;
+                core::WordLook look = t.at(i);
+                if (i >= a && i < b) look.face = font.toStdString();
+                n.add(std::string_view(t.text).substr(i, e - i), look);
+                i = e;
+            }
+            t = std::move(n);
+        }
+        c.text = t.text;
+        c.words = t.words.empty() ? core::Json() : core::toJson(t.words);
+        p.put(std::move(c));
+        m_player->showLive(p);
+    };
     const auto w = std::make_shared<QPointer<FontWindow>>();
     l.apply = [this, same, f](const QString &font) {
         std::erase_if(m_laterWords, [&](const LaterWords &x) { return x.field == f; });

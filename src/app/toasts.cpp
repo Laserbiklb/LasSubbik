@@ -32,7 +32,7 @@ void badge(QPainter &p, const QRectF &r, core::MessageKind k) {
 
 class Toast : public Popup {
 public:
-    Toast(Messages &owner, const core::Message &m) : Popup(owner.m_window, Qt::Tool), m_owner(owner), m_id(m.id), m_kind(m.kind), m_card(m.card) {
+    Toast(Messages &owner, const core::Message &m) : Popup(owner.m_window, Qt::Tool | Qt::WindowDoesNotAcceptFocus), m_owner(owner), m_id(m.id), m_kind(m.kind), m_card(m.card) {
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_Hover);
         setFocusPolicy(Qt::NoFocus);

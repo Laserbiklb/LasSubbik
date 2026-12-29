@@ -10,18 +10,21 @@ namespace neuro {
 namespace {
 constexpr std::size_t kCells = 64 * 64, kDeep = 256, kThin = 64, kNear = 6, kNames = 16;      // кадров в памяти: шесть последних и первый
 constexpr int kLostAfter = 12;
-constexpr double kSame = .6;
+constexpr double kSame = .6;                               // среднее отличие уменьшенных кадров, из 255
+constexpr int kSameCell = 12;                              // и наибольшее у одной клетки
 constexpr std::int64_t kBlock = 24;                        // назад кадры берутся пачкой по порядку: так читать быстрее
 
 std::vector<float> floats(const Tensor &t, std::size_t n, const char *what) {
     if (t.type != Type::Float || t.count() != n) throw std::runtime_error(std::string("слежение: не та таблица — ") + what);
     return {t.as<float>(), t.as<float>() + n};
 }
-double unlike(const core::Dots &a, const core::Dots &b) {
-    if (a.rgb.size() != b.rgb.size() || a.rgb.empty()) return 255;
+// Отличие уменьшенных кадров. Небольшой предмет на неподвижном фоне среднего почти не меняет: смотрим и на самую другую клетку
+bool same(const core::Dots &a, const core::Dots &b) {
+    if (a.rgb.size() != b.rgb.size() || a.rgb.empty()) return false;
+    int most = 0;
     std::int64_t s = 0;
-    for (std::size_t i = 0; i < a.rgb.size(); ++i) s += std::abs(int(a.rgb[i]) - int(b.rgb[i]));
-    return double(s) / double(a.rgb.size());
+    for (std::size_t i = 0; i < a.rgb.size(); ++i) { const int d = std::abs(int(a.rgb[i]) - int(b.rgb[i])); s += d; most = std::max(most, d); }
+    return double(s) / double(a.rgb.size()) < kSame && most < kSameCell;
 }
 }  // namespace
 
@@ -248,7 +251,7 @@ FollowEnd followForm(const FollowJob &job, const FormNet &net, std::stop_token s
     const std::int64_t way = job.to < job.from ? -1 : 1;
     const int count = int(std::llabs(job.to - job.from)) + 1;
     std::map<std::int64_t, std::shared_ptr<const core::Dots>> block;
-    core::Dots before;                                     // кадр, на который смотрела подготовка: одинаковый готовить незачем
+    core::Dots before;                                     // последний кадр, что видела нейросеть: такой же ей незачем. Мелкие сдвиги копятся
     const auto prepare = [&](std::int64_t frame) {
         Ready r;
         std::shared_ptr<const core::Dots> p;
@@ -260,8 +263,7 @@ FollowEnd followForm(const FollowJob &job, const FormNet &net, std::stop_token s
         if (!p || stop.stop_requested()) return r;
         r.there = true;
         r.little = core::resized(*p, 96, 54);
-        if (unlike(r.little, before) >= kSame) r.pixels = formPixels(*p);
-        before = r.little;
+        if (!same(r.little, before)) { r.pixels = formPixels(*p); before = r.little; }
         return r;
     };
     FollowEnd end;
@@ -297,6 +299,7 @@ FollowEnd followForm(const FollowJob &job, const FormNet &net, std::stop_token s
             if (progress) progress(i + 1, count, &end.found.back());
         }
     } catch (const Stopped &) { end.stopped = true; }
+    catch (const std::exception &) { if (end.found.size() < 2) { if (ahead.valid()) ahead.wait(); throw; } end.broken = true; }      // найденное не пропадает
     if (ahead.valid()) ahead.wait();
     if (end.lost < 0) end.missed += misses;
     return end;

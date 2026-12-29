@@ -14,6 +14,9 @@ using namespace core;
 static int total = 0, failed = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 static std::int64_t sec(double s) { return std::int64_t(s * double(kFlicks)); }
+
+// Реплика на общем виде: добавленная рукой получает свой, а здесь проверяется общий
+static Id plainCue(Project &p, std::int64_t at, const std::string &text) { const Id id = addCue(p, at, text); Cue c = *p.get<Cue>(id); c.style = {}; p.put(c); return id; }
 static void lock(Project &p, const Id &cue, bool on) { Track t = *p.get<Track>(p.get<Cue>(cue)->track); t.locked = on; p.put(t); }
 
 static void naming() {
@@ -35,7 +38,7 @@ static void naming() {
 
 static void assigning() {
     Project p;
-    const Id x = addCue(p, sec(1), "а"), y = addCue(p, sec(1), "б"), z = addCue(p, sec(5), "в");
+    const Id x = plainCue(p, sec(1), "а"), y = plainCue(p, sec(1), "б"), z = plainCue(p, sec(5), "в");
     const Id ivan = newPerson(p), anna = newPerson(p);
     const auto who = [&](const Id &c) { return p.get<Cue>(c)->speaker; };
     const Project was = p;
@@ -59,7 +62,7 @@ static void assigning() {
 
 static void joining() {
     Project p;
-    const Id x = addCue(p, sec(1), "а"), y = addCue(p, sec(1), "б");
+    const Id x = plainCue(p, sec(1), "а"), y = plainCue(p, sec(1), "б");
     const Id ivan = newPerson(p), anna = newPerson(p);
     setSpeaker(p, {x, y}, ivan);
     Person n = *p.get<Person>(ivan);
@@ -84,7 +87,7 @@ static void joining() {
 static void carrying() {
     // Копия, «Дублировать» и вставка в другой проект: тот же персонаж узнаётся по номеру
     Project p;
-    const Id x = addCue(p, sec(1), "а"), ivan = newPerson(p);
+    const Id x = plainCue(p, sec(1), "а"), ivan = newPerson(p);
     setSpeaker(p, {x}, ivan);
     const Pasted twice = duplicate(p, {x});
     CHECK(twice.pieces.size() == 1 && twice.project.get<Cue>(*twice.pieces.begin())->speaker == ivan && twice.project.table(Kind::Person).size() == 1);

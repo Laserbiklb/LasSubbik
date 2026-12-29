@@ -75,7 +75,7 @@ struct StyleShape {                                            // числа в�
     int room = 0;                                              // и его «Сила»
 };
 StyleShape styleShape(Style s);
-// Поправка тембра по полосам: не больше 6 дБ, и только то, чего записи не хватает до обычной речи с этим характером
+// Поправка тембра по полосам: не больше 12 дБ, и только то, чего записи не хватает до обычной речи с этим характером
 std::array<double, 8> styleTone(const BetterUse &u);
 double styleDensity(const BetterUse &u);
 PlaceUse stylePlace(const BetterUse &u);                       // Plain — нет

@@ -144,8 +144,8 @@ void MainWindow::sweepPaints() {
 }
 
 void MainWindow::holdPaint() {
-    bool busy = m_voice->active();
-    for (const core::Task *t : m_tasks->list().ordered()) busy = busy || t->group == core::TaskGroup::Render || (t->group == core::TaskGroup::Hand && t->lane == core::TaskLane::Gpu);
+    bool busy = m_voice->active() || m_cutting;
+    for (const core::Task *t : m_tasks->list().ordered()) busy = busy || t->group == core::TaskGroup::Render || (t->group == core::TaskGroup::Hand && (t->lane == core::TaskLane::Gpu || t->kind == "follow" || t->kind == "read" || t->kind == "better"));
     m_paints->setHold(busy);
 }
 

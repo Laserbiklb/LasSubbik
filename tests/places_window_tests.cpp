@@ -76,7 +76,7 @@ static void work(MainWindow &w, const QString &dir) {
     t.setPicked({});
     t.setPicked({a});
     QTest::qWait(60);
-    CHECK(box("Где звучит") && box("Где звучит")->isEnabled() && box("Где звучит")->shown() == "Как есть" && box("Чей голос") && box("Чей голос")->shown() == "Свой");
+    CHECK(box("Где звучит") && box("Где звучит")->isEnabled() && box("Где звучит")->shown() == "Как есть" && box("Изменить голос") && box("Изменить голос")->shown() == "Свой");
     // Плитки: «Как у дорожки» нет — у дорожки ничего не выбрано; «Как в сцене…» серая
     PlacePopup *p = open("Где звучит");
     CHECK(p && p->isVisible() && p->tiles().size() == 19 && !p->tile("Как у дорожки") && p->tile("Как в сцене…") && p->tile("Как в сцене…")->isEnabled() && p->tile("Как есть")->on());
@@ -109,14 +109,14 @@ static void work(MainWindow &w, const QString &dir) {
     QTest::qWait(30);
     CHECK(p->tiles().size() == 12 && p->tile("Свой")->on() && p->tune()->isVisible());
     press(p, "Робот");
-    CHECK(now().get<Clip>(a)->voice.kind == Whose::Robot && step() == "Чей голос" && box("Чей голос")->shown() == "Робот");
+    CHECK(now().get<Clip>(a)->voice.kind == Whose::Robot && step() == "Изменить голос" && box("Изменить голос")->shown() == "Робот");
     if (!shots.isEmpty()) p->grab().save(shots + "/Голоса.png");
     shut();
     whole(w, "Окно");
     CHECK(!tab.placePopup() && now().get<Clip>(a)->place.kind == Place::Wall);
 
     // «Высота голоса»
-    p = open("Чей голос");
+    p = open("Изменить голос");
     CHECK(p && p->tabs()->current() == 1);
     press(p, "Монстр");
     if (p) QTest::mouseClick(p->tune(), Qt::LeftButton);
@@ -129,7 +129,7 @@ static void work(MainWindow &w, const QString &dir) {
         shot(*v, "Высота-голоса");
         v->field("Выше или ниже")->onChange(-6.5);
         QTest::qWait(30);
-        CHECK(now().get<Clip>(a)->voice.changed && now().get<Clip>(a)->voice.tune.pitch == -6.5 && v->setBox()->shown() == "Монстр, изменён" && box("Чей голос")->shown() == "Монстр, изменён");
+        CHECK(now().get<Clip>(a)->voice.changed && now().get<Clip>(a)->voice.tune.pitch == -6.5 && v->setBox()->shown() == "Монстр, изменён" && box("Изменить голос")->shown() == "Монстр, изменён");
         undo();
         CHECK(v->field("Выше или ниже")->value() == -7 && v->setBox()->shown() == "Монстр");
         QTest::mouseClick(v->onSwitch(), Qt::LeftButton);
@@ -217,7 +217,7 @@ static void work(MainWindow &w, const QString &dir) {
     // Заперта — строки серые
     { Project q = now(); Track x = *q.get<Track>(track); x.locked = true; q.put(x); w.workspace().edit(q, "Замок"); }
     QTest::qWait(40);
-    CHECK(box("Где звучит") && !box("Где звучит")->isEnabled() && !box("Чей голос")->isEnabled());
+    CHECK(box("Где звучит") && !box("Где звучит")->isEnabled() && !box("Изменить голос")->isEnabled());
 }
 
 // «Подогнать под сцену»: видео с эхом и озвучка. Отделяет голос подставной: голос — quiet от всего звука

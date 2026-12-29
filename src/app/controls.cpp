@@ -1,6 +1,11 @@
 #include "controls.h"
 #include "popup.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QTextEdit>
 #include <QEvent>
+#include <QLineEdit>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointer>
@@ -82,7 +87,10 @@ void Control::setNotReady() {
 
 bool Control::event(QEvent *e) {
     // Щелчок по кнопке открытого окошка закрывает его и заново не открывает
-    if ((e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) && Popup::closedBy(static_cast<QMouseEvent *>(e))) { e->accept(); return true; }
+    if ((e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick) && Popup::closedBy(static_cast<QMouseEvent *>(e), this)) { e->accept(); return true; }
+    if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick || e->type() == QEvent::KeyPress) Popup::pressed(this);
+    // Окошки сами фокус не забирают: набранное в их поле записывается до того, как кнопка что-то поменяет
+    if (e->type() == QEvent::MouseButtonPress) if (auto *f = qobject_cast<QLineEdit *>(QApplication::focusWidget()); f && f->window() == window() && dynamic_cast<Popup *>(window())) f->clearFocus();
     switch (e->type()) {
     case QEvent::HoverEnter: m_hover = true; update(); break;
     case QEvent::HoverLeave: case QEvent::Hide: m_hover = false; update(); break;
@@ -99,7 +107,7 @@ void Control::focusInEvent(QFocusEvent *e) {
 }
 
 void Control::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { click(); return; }
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) { if (!e->isAutoRepeat()) click(); return; }
     QAbstractButton::keyPressEvent(e);
 }
 
@@ -276,22 +284,27 @@ void ComboBox::open() {
     if (onOpen) { setDown(false); return onOpen(); }
     auto *m = new ::Menu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    for (int i = 0; i < m_items.size(); ++i) m->add({m_items[i], {}, !can || can(i), i == m_current, [this, i] { setCurrent(i); }});
+    for (int i = 0; i < m_items.size(); ++i) {
+        MenuItem x{m_items[i], {}, !can || can(i), i == m_current, [this, i] { setCurrent(i); }};
+        if (onOver) x.over = [this, i] { onOver(i); };
+        m->add(x);
+    }
     if (more) for (const MenuItem &x : more()) m->add(x);
     m->setChecks(true);
     m->setMinWidth(width());
-    connect(m, &::Menu::closed, this, [this] { setDown(false); });
+    connect(m, &::Menu::closed, this, [this] { setDown(false); if (onOver) onOver(-1); });
     m->popupAt(mapToGlobal(QPoint(0, height() + 4)), mapToGlobal(QPoint(0, -4)).y());
 }
 
 void ComboBox::keyPressEvent(QKeyEvent *e) {
     if (e->key() == Qt::Key_F4 || (e->key() == Qt::Key_Down && e->modifiers() & Qt::AltModifier)) return open();
     if (onStep && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) return onStep(e->key() == Qt::Key_Up ? -1 : 1);
+    const auto go = [this](int i, int by) { while (i >= 0 && i < m_items.size() && can && !can(i)) i += by; setCurrent(i); };
     switch (e->key()) {
-    case Qt::Key_Up: setCurrent(m_current - 1); break;
-    case Qt::Key_Down: setCurrent(m_current + 1); break;
-    case Qt::Key_Home: setCurrent(0); break;
-    case Qt::Key_End: setCurrent(int(m_items.size()) - 1); break;
+    case Qt::Key_Up: go(m_current - 1, -1); break;
+    case Qt::Key_Down: go(m_current + 1, 1); break;
+    case Qt::Key_Home: go(0, 1); break;
+    case Qt::Key_End: go(int(m_items.size()) - 1, -1); break;
     case Qt::Key_Space: case Qt::Key_Return: case Qt::Key_Enter: open(); break;
     default: Control::keyPressEvent(e);
     }
@@ -444,7 +457,27 @@ TextField::TextField(const QString &name, QWidget *parent) : QLineEdit(parent) {
     pal.setColor(QPalette::Base, Qt::transparent);
     setPalette(pal);
     setFont(theme::inter());
-    setContextMenuPolicy(Qt::NoContextMenu);
+}
+
+void TextField::contextMenuEvent(QContextMenuEvent *e) {
+    const bool some = hasSelectedText(), open = echoMode() == QLineEdit::Normal, write = isEnabled() && !isReadOnly();
+    editMenu(this, e->globalPos(), {some && open && write ? std::function<void()>([this] { cut(); }) : nullptr, some && open ? std::function<void()>([this] { copy(); }) : nullptr,
+                                    write && !QGuiApplication::clipboard()->text().isEmpty() ? std::function<void()>([this] { paste(); }) : nullptr, text().isEmpty() ? nullptr : std::function<void()>([this] { selectAll(); })});
+}
+
+void editMenu(QWidget *of, const QPoint &global, const std::array<std::function<void()>, 4> &run, const QList<MenuItem> &first) {
+    auto *m = new ::Menu(of->window());
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    static const char *const names[] = {"menu.cut", "menu.copy", "menu.paste", "menu.select.all"}, *const keys[] = {"Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"};
+    QList<MenuItem> l = first;
+    if (!l.isEmpty()) l << MenuItem::separator();
+    for (int i = 0; i < 4; ++i) { MenuItem x; x.text = tx(names[i]); x.right = QString::fromLatin1(keys[i]); x.enabled = bool(run[std::size_t(i)]); x.run = run[std::size_t(i)]; l << x; }
+    m->set(l);
+    m->popupAt(global);
+}
+void editMenu(QTextEdit *e, const QPoint &global) {
+    const bool some = e->textCursor().hasSelection(), write = e->isEnabled() && !e->isReadOnly();
+    editMenu(e, global, {some && write ? std::function<void()>([e] { e->cut(); }) : nullptr, some ? std::function<void()>([e] { e->copy(); }) : nullptr, write && e->canPaste() ? std::function<void()>([e] { e->paste(); }) : nullptr, std::function<void()>([e] { e->selectAll(); })});
 }
 
 void TextField::setNotReady() {
@@ -518,7 +551,7 @@ void NumberField::setQuiet(double v) {
 }
 
 void NumberField::commit() {
-    if (text() == m_shown) return;                 // не печатали: на экране число округлено, и записалось бы не то
+    if (text() == m_shown) return show();                 // не печатали: на экране число округлено, и записалось бы не то
     bool ok = false;
     QString s = text().trimmed().toLower();
     if (!m_unit.isEmpty() && s.endsWith(m_unit.toLower())) s = s.chopped(m_unit.size()).trimmed();
@@ -530,16 +563,32 @@ void NumberField::commit() {
     else show();  // не число — остаётся прежнее
 }
 
+void NumberField::contextMenuEvent(QContextMenuEvent *e) {
+    if (!m_usual || !isEnabled() || (!m_mixed && std::abs(*m_usual - m_value) < 1e-6)) return TextField::contextMenuEvent(e);
+    MenuItem back;
+    QString s = QString::number(*m_usual, 'f', m_decimals);
+    if (m_decimals) { while (s.endsWith(u'0')) s.chop(1); if (s.endsWith(u'.')) s.chop(1); }
+    back.text = tx("number.usual").arg(s.replace(u'.', u',').replace(u'-', u'−') + (m_unit.isEmpty() ? QString() : u' ' + m_unit));
+    back.run = [this] { setValue(*m_usual); };
+    const bool some = hasSelectedText();
+    editMenu(this, e->globalPos(), {some ? std::function<void()>([this] { cut(); }) : nullptr, some ? std::function<void()>([this] { copy(); }) : nullptr, std::function<void()>([this] { paste(); }), std::function<void()>([this] { selectAll(); })}, {back});
+}
+
 void NumberField::keyPressEvent(QKeyEvent *e) {
-    const double step = m_step * (e->modifiers() & Qt::ShiftModifier ? 10 : 1);
+    const double step = m_step * (e->modifiers() & Qt::ShiftModifier ? 10 : e->modifiers() & Qt::AltModifier && m_decimals ? .1 : 1);
     switch (e->key()) {
     case Qt::Key_Return: case Qt::Key_Enter: commit(); selectAll(); break;
     case Qt::Key_Escape: show(); clearFocus(); break;
     case Qt::Key_Up: case Qt::Key_Down:
         commit();
+        {
+            static int turns = 0, last = 0;
+            m_held = last = e->isAutoRepeat() && last ? last : ++turns;
+        }
         // У громкости ниже −60 дБ — сразу тишина, и обратно так же
         if (!m_unit.isEmpty() && m_unit == tx("unit.db") && m_min < -100 && (m_value < -60 || (m_value <= -60 && e->key() == Qt::Key_Down))) setValue(e->key() == Qt::Key_Up ? -60 : m_min);
         else setValue(m_value + (e->key() == Qt::Key_Up ? step : -step));
+        m_held = 0;
         selectAll();
         break;
     default: TextField::keyPressEvent(e);

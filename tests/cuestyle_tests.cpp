@@ -11,6 +11,9 @@ static int total = 0, failed = 0;
 #define CHECK(x) do { ++total; if (!(x)) { ++failed; std::printf("[НЕТ] %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
 static std::int64_t sec(double s) { return std::int64_t(s * double(kFlicks)); }
 
+
+// Реплика на общем виде: добавленная рукой получает свой, а здесь проверяется общий
+static Id plainCue(Project &p, std::int64_t at, const std::string &text) { const Id id = addCue(p, at, text); Cue c = *p.get<Cue>(id); c.style = {}; p.put(c); return id; }
 static void writing() {
     CueStyle s;
     CHECK(styleFrom(Json()) == s && styleFrom(toJson(s)) == s && s.outline.on && s.shadowColor == "#000000bf");
@@ -53,7 +56,7 @@ static void placing() {
 
 static void levels() {
     Project p;
-    const Id a = addCue(p, sec(1), "а"), b = addCue(p, sec(1), "б"), c = addCue(p, sec(4), "в"), d = addCue(p, sec(4), "г");
+    const Id a = plainCue(p, sec(1), "а"), b = plainCue(p, sec(1), "б"), c = plainCue(p, sec(4), "в"), d = plainCue(p, sec(4), "г");
     const Id ivan = newPerson(p);                  // a и b — на разных дорожках, c и d — тоже
     setSpeaker(p, {a, b}, ivan);
     { Track t = *p.get<Track>(p.get<Cue>(b)->track); t.locked = true; p.put(t); }

@@ -314,7 +314,7 @@ FxWindow::FxWindow(QWidget *owner, const core::SoundEffect &e, const QString &pl
     case SoundFx::Denoise:
         for (int i = 0; i < 2; ++i) m_step[i] = new Label(tx(i ? "fx.noise.hold" : "fx.noise.play"), 13, 400, kText, this);
         m_learn = plain({}, this);
-        m_learn->setIconName(QStringLiteral("krec"));
+        m_learn->setIconName(QStringLiteral("rec"));
         connect(m_learn, &QAbstractButton::clicked, this, [this] { if (m_l.learn) m_l.learn(!m_learning); });
         m_graph = new Noise(*this);
         m_state = new Label({}, 12.5, 400, kGray, this);
@@ -355,6 +355,7 @@ void FxWindow::addLine(const char *name, int setting, const char *unit, double s
     l.field = new NumberField(words, k.usual, k.min, k.max, decimals, this);
     l.field->setUnit(tx(unit));
     l.field->setStep(step);
+    l.slider->setSingleStep(log ? 10 : qBound(1, int(std::ceil(1000 * step / (k.max - k.min) + .5)), 100));
     const auto value = [k, log, decimals](int at) { const double x = log ? k.min * std::pow(k.max / k.min, at / 1000.) : k.min + (k.max - k.min) * at / 1000., d = std::pow(10., decimals); return std::round(x * d) / d; };
     connect(l.slider, &QSlider::valueChanged, this, [this, s = l.slider, value, setting](int at) { set(setting, value(at), !s->isSliderDown()); });
     connect(l.slider, &QSlider::sliderReleased, this, [this] { done(); });
@@ -530,6 +531,23 @@ void FxWindow::closeEvent(QCloseEvent *e) {
     m_l.settings.set(QStringLiteral("fxPlace"), all);
     if (onClosed) onClosed();
     Dialog::closeEvent(e);
+}
+
+void FxWindow::paintEvent(QPaintEvent *e) {
+    Dialog::paintEvent(e);
+    if (m_e.type != core::SoundFx::Denoise || !m_step[0]) return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < 2; ++i) {
+        const QRect s = m_step[i]->geometry();
+        const QRectF r(s.left() - 33, s.top() + (s.height() - 20) / 2., 20, 20);
+        const bool done = i ? bool(m_e.noise) : m_wasPlaying || m_learning || m_e.noise;
+        round(p, r, 10, done ? QColor(0x2f, 0xbf, 0x71) : QColor(kButton));
+        if (!done) { theme::text(p, r, Qt::AlignCenter, QString::number(i + 1), inter(12, 600), QColor(kText)); continue; }
+        p.setPen(QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(QPolygonF({QPointF(r.x() + 5.6, r.y() + 10.4), QPointF(r.x() + 8.8, r.y() + 13.4), QPointF(r.x() + 14.4, r.y() + 7)}));
+    }
 }
 
 void FxWindow::keyPressEvent(QKeyEvent *e) {

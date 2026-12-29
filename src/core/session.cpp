@@ -69,7 +69,7 @@ Error Session::open(const fs::path &file, Loaded l, bool force, std::string &own
     m_savedId = l.state.id();
     m_lastEdit = l.state.pos ? l.state.steps[l.state.pos - 1]->time : 0;
     doc.reset(std::move(l.state));
-    m_journal.start(m_file, m_meta, doc.state(), m_savedId, false);
+    m_journal.start(m_file, m_meta, doc.state(), m_savedId, false, !m_readOnly);      // чужой журнал рядом с проектом не трогаем
     return Error::None;
 }
 
@@ -93,10 +93,10 @@ Error Session::openRecovered(const Pending &p, Recovered r, std::string &owner) 
     m_savedId = there ? r.savedId : -1;
     m_lastEdit = p.time;
     doc.reset(std::move(r.state));
-    m_journal.start(m_file, m_meta, doc.state(), m_savedId, true);
+    m_journal.start(m_file, m_meta, doc.state(), m_savedId, true, !m_readOnly);
     m_journal.drain(3000);
     // Журнал теперь один; прежний в другом месте больше не нужен
-    const fs::path now = m_file.empty() ? Journal::dataPath(m_data, m_meta.project) : Journal::nearPath(m_file);
+    const fs::path now = m_file.empty() || m_readOnly ? Journal::dataPath(m_data, m_meta.project) : Journal::nearPath(m_file);
     if (p.journal != now && fs::exists(now, ec)) fs::remove(p.journal, ec);
     return Error::None;
 }

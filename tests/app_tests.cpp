@@ -292,18 +292,16 @@ static void soundPanels(const QDir &d) {
     a.onEdit = [&](Project q, const QString &, const QString &) { p = q; a.show(p, a.pick()); };
     a.show(p, track);
     QCoreApplication::processEvents();
-    { auto *w = a.control<Switch>("Тише под речь"); CHECK(w && w->isEnabled()); if (w) w->click(); }
+    { auto *w = a.control<Switch>("Тише, когда говорят"); CHECK(w && w->isEnabled()); if (w) w->click(); }
     CHECK(bool(p.get<Track>(music)->duck.under));
     shot("SoundMusic", track);
     shot("SoundOut", {P::Output, {}, {}});
-    s.set("pro", true);
     shot("SoundPro", clip);
     for (const char *k : {"clipFx", "fades", "channels", "duck"}) a.openSection(k, true);
     { SoundChain c; addSound(c, SoundFx::Equalizer); addSound(c, SoundFx::Compressor); p = withChain(p, said, c); }
     shot("SoundAll-кусок", clip, 700);
     shot("SoundAll-дорожка", track, 700);
     { Track t = *p.get<Track>(own); t.locked = true; t.solo = true; p.put(t); t = *p.get<Track>(voice); t.muted = true; p.put(t); }
-    s.remove("pro");
     for (const char *k : {"clipFx", "fades", "channels", "duck"}) a.openSection(k, false);
     shot("SoundAll-заперта", clip);
     for (int i = 4; i < 12; ++i) lane(i, "Ещё дорожка", 0);
@@ -313,11 +311,9 @@ static void soundPanels(const QDir &d) {
     for (SidePanel *x : {&left, &right}) x->setFixedWidth(300);
     p = {};
     shot("SoundNone", {});
-    left.recordButton()->setRecording(true, 7);
-    shot("SoundRec", {});
 }
 
-// «Профи», выбрана реплика: снимки для сверки с листами TabPro, AllText и WinGrad
+// Панель реплики: снимки для сверки с листами TabPro, AllText и WinGrad
 // Окно «Шрифты»: разделы, поиск, выделение, категории, примерка, применение. Окошки не показываются
 static void fontsWindow(const QDir &d) {
     struct Hide : QObject {
@@ -636,13 +632,13 @@ static void cuePanel(const QDir &d) {
     SidePanel right(false);
     right.setAttribute(Qt::WA_DontShowOnScreen);
     right.resize(300, 431);
-    right.setTab(Tab::Pro);
+    right.setTab(Tab::Subs);
     right.show();
-    board::clear(right.page(Tab::Pro)->layout());
+    board::clear(right.page(Tab::Subs)->layout());
     Project p;
     Track t; t.id = {2, 1}; t.type = int(TrackType::Subs); p.put(t);
     Cue c; c.id = {3, 1}; c.track = t.id; c.end = 3 * kFlicks; c.text = "Сначала проверим звук"; p.put(c);
-    ProCue a(right.page(Tab::Pro), s, nullptr);
+    ProCue a(right.page(Tab::Subs), s, nullptr);
     QString title;
     std::int64_t time = kFlicks;
     const auto again = [&] { a.show(p, {c.id}, c.id); };
@@ -660,8 +656,9 @@ static void cuePanel(const QDir &d) {
     };
     again();
     shot("ProCue", 431);
-    CHECK(a.control<Segmented>("Чей вид меняется") && !a.control<Switch>("Обводка"));
-    const char *const all[] = {"font", "outline", "back", "place", "motion", "effects", "stick"};
+    // Наверху — главное, разделы свёрнуты, ромбов нет: ничего не движется
+    CHECK(a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && !a.control<Switch>("Вторая обводка") && !a.control<KeyButton>("Точка: Размер"));
+    const char *const all[] = {"letters", "outline", "back", "place", "form", "effects", "stick"};
     // Все выключатели: включён — строки под ним; число уходит в вид
     a.openSection("outline", true);
     a.openSection("back", true);
@@ -677,9 +674,7 @@ static void cuePanel(const QDir &d) {
         if (was) { a.control<Switch>(name)->click(); settle(); }
         CHECK(on(look()) && a.control<Switch>(name)->isChecked());
     };
-    flip("Обводка", "Оформление: обводка", [](const CueStyle &x) { return x.outline.on; });
     flip("Вторая обводка", "Вторая обводка", [](const CueStyle &x) { return x.second.on; });
-    flip("Тень", "Оформление: тень", [](const CueStyle &x) { return x.shadow; });
     flip("Фон", "Оформление: фон", [](const CueStyle &x) { return x.box; });
     flip("Сияние", "Оформление: сияние", [](const CueStyle &x) { return x.glow; });
     flip("Свечение внутри", "Свечение внутри", [](const CueStyle &x) { return x.innerGlow; });
@@ -689,16 +684,19 @@ static void cuePanel(const QDir &d) {
     // По одному разделу: числа, списки, ромбы
     const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
     const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
-    only("font");
-    type("Высота", 150); type("Между букв", 7); type("Строки", 120);
+    { Project q = p; restyle(q, Level::All, {}, [](CueStyle &x) { x.outline.on = x.shadow = true; }); p = q; again(); settle(); }
+    only("letters");
+    type("Растянуть вверх", 150); type("Между буквами", 7); type("Между строками", 120);
     CHECK(look().high == 150 && look().letters == 7 && look().lines == 120);
-    if (auto *b = a.control<Button>("Столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Button>("Столбиком")->click(); settle(); } else CHECK(!"столбиком");
+    if (auto *b = a.control<Switch>("Столбиком")) { b->click(); settle(); CHECK(look().column); a.control<Switch>("Столбиком")->click(); settle(); } else CHECK(!"столбиком");
     shot("AllText-шрифт", 431);
     only("outline"); shot("AllText-обводка", 480);
     only("back"); shot("AllText-фон", 431);
     only("place");
-    type("Снизу", 200); type("Вбок", -40); type("Поворот", 12);
+    type("Снизу", 200); type("Влево и вправо", -40); type("Поворот", 12);
     CHECK(look().offset == 200 && look().side == -40 && look().turn == 12);
+    shot("AllText-место", 480);
+    only("form");
     // Изгиб: форма, сила, по вертикали; сетка им заменяется
     CHECK(!a.control<NumberField>("Сила") && a.control<ComboBox>("Изгиб")->items().size() == 11);
     a.control<ComboBox>("Изгиб")->setCurrent(4); settle();
@@ -709,65 +707,63 @@ static void cuePanel(const QDir &d) {
     shot("AllText-изгиб", 480);
     a.control<ComboBox>("Изгиб")->setCurrent(0); settle();
     CHECK(!look().bend && !a.control<NumberField>("Сила"));
-    shot("AllText-место", 480);
-    only("motion");
-    CHECK(!a.control<NumberField>("Длится")->isEnabled());
-    { Project q = p; restyle(q, Level::All, {}, [](CueStyle &x) { x.in = int(Enter::Up); }); p = q; again(); settle(); }
-    type("Длится", .6);
-    CHECK(std::abs(look().inMs - 600) < 1e-6);
-    shot("AllText-анимация", 431);
     only("effects");
-    if (auto *b = a.control<ComboBox>("Наложение")) { b->setCurrent(2); settle(); CHECK(look().blend == 2 && title == "Наложение"); a.control<ComboBox>("Наложение")->setCurrent(0); settle(); }
+    if (auto *b = a.control<ComboBox>("Смешать с видео")) { b->setCurrent(2); settle(); CHECK(look().blend == 2 && title == "Смешать с видео"); a.control<ComboBox>("Смешать с видео")->setCurrent(0); settle(); }
     CHECK(!a.control<Button>("Другой узор")->isEnabled());
     type("Потёртость", 35); type("Угол света", 90); type("Мягкость", 9);
-    CHECK(look().wear == 35 && look().light == 90 && look().bevelSoft == 9 && a.control<Button>("Другой узор")->isEnabled());
+    CHECK(look().wear == 35 && look().light == 270 && look().bevelSoft == 9 && a.control<Button>("Другой узор")->isEnabled());
     const int seed = look().wearSeed;
     a.control<Button>("Другой узор")->click(); settle();
     CHECK(look().wearSeed != seed && look().wear == 35);
     shot("AllText-эффекты", 700);
     // Ромб: ключ реплики, а не общего вида; правка дальше идёт в него
-    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Ключ: ") + name); };
-    CHECK(gem("Угол света") && gem("Угол света")->mark() == KeyMark::None);
+    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Точка: ") + name); };
+    CHECK(!gem("Угол света"));
+    a.openSection("points", true); settle();                    // открыли «Движение по точкам» — у чисел появились ромбы
+    CHECK(gem("Угол света") && gem("Угол света")->mark() == KeyMark::None && gem("Размер"));
     gem("Угол света")->click(); settle();
     CHECK(gem("Угол света")->mark() == KeyMark::Here && p.get<Cue>(c.id)->keys.find("light"));
     type("Угол света", 180);
-    CHECK(look().light == 180 && generalStyle(p).light == 90);
+    CHECK(look().light == 180 && generalStyle(p).light == 270);
     time = 2 * kFlicks; a.timeMoved(); settle();
     CHECK(gem("Угол света")->mark() == KeyMark::Elsewhere);
     gem("Выпуклость")->click(); settle();
     CHECK(p.get<Cue>(c.id)->keys.find("bevelLight") && p.get<Cue>(c.id)->keys.find("bevelDark") && gem("Выпуклость")->mark() == KeyMark::Here);
-    // Слева — «Ключи у выбранного»
+    // «Движение по точкам»: что уже движется
     {
         std::set<QString> names;
         std::size_t count = 0;
         CueStyle style;
         eachLeaf(style, [&](const CueLeaf &l) { ++count; const QString n = keyName(c, l.name); CHECK(!n.isEmpty() && n != QString::fromStdString(l.name)); names.insert(n); });
         CHECK(names.size() == count);                          // у каждой настройки имя, и все разные
-        SidePanel left(true), other(false);
-        for (SidePanel *x : {&left, &other}) { x->setAttribute(Qt::WA_DontShowOnScreen); x->resize(300, 431); x->setTab(Tab::Pro); x->show(); }
-        ProTab list(left, other, s, nullptr);
+        PointsBox list;
+        list.setAttribute(Qt::WA_DontShowOnScreen);
+        list.resize(300, 300);
+        list.setVisible(true);
         std::string open;
-        list.curveOf = [&](const Id &id) { return id == c.id ? open : std::string(); };
-        list.onCurve = [&](const Id &id, const std::string &n) { CHECK(id == c.id); open = open == n ? "" : n; list.curveChanged(); };
         Project q = p;
+        PointsBox::links = {};
+        PointsBox::links.curveOf = [&](const Id &id) { return id == c.id ? open : std::string(); };
+        PointsBox::links.curve = [&](const Id &id, const std::string &n) { CHECK(id == c.id); open = open == n ? "" : n; list.show(q, {c.id}); };
         for (const char *n : {"outline.width", "place"}) for (const int at : {0, 1, 2}) if (at < 2 || n[0] == 'o') toggleKey(q, c.id, n, at * kFlicks);
-        list.show(q, rowsOf(q), {c.id}, kFlicks);
+        list.show(q, {c.id});
         settle();
         QStringList rows;
-        for (FrameRow *r : list.keyRows()) rows << r->text();
-        CHECK(rows == QStringList({"Толщина обводки", "Место", "Цвет света", "Цвет тени выпуклости", "Угол света"}));
+        for (FrameRow *x : list.rows()) rows << x->text();
+        CHECK(rows == QStringList({"Толщина обводки", "Место", "Цвет света", "Цвет тени выпуклости", "Угол света"}) && PointsBox::count(q, {c.id}) > 0);
         if (rows.size() == 5) {
-            list.keyRows()[0]->click();
-            CHECK(open == "outline.width" && list.keyRows()[0]->picked() && !list.keyRows()[1]->picked());
-            settle(); left.grab(); settle();
-            CHECK(left.grab().save(d.filePath("ProCue-ключи.png")));
-            list.keyRows()[1]->click();
-            CHECK(open == "place" && !list.keyRows()[0]->picked() && list.keyRows()[1]->picked());
-            list.keyRows()[1]->click();
-            CHECK(open.empty() && !list.keyRows()[1]->picked());
+            list.rows()[0]->click();
+            CHECK(open == "outline.width" && list.rows()[0]->picked() && !list.rows()[1]->picked());
+            settle(); list.grab(); settle();
+            CHECK(list.grab().save(d.filePath("ProCue-ключи.png")));
+            list.rows()[1]->click();
+            CHECK(open == "place" && !list.rows()[0]->picked() && list.rows()[1]->picked());
+            list.rows()[1]->click();
+            CHECK(open.empty() && !list.rows()[1]->picked());
         }
-        list.show(q, rowsOf(q), {}, kFlicks);
-        CHECK(list.keyRows().isEmpty());
+        list.show(q, {});
+        CHECK(list.rows().isEmpty() && !PointsBox::count(q, {}));
+        PointsBox::links = {};
     }
     // Градиент: открытие ничего не меняет, правка включает
     only("outline");
@@ -820,16 +816,15 @@ static void cuePanel(const QDir &d) {
         a.onEdit = [&](Project q, const QString &, const QString &) { p = std::move(q); both(); };
         both();
         a.setLevel(Level::Cue); settle();
-        only("outline");
-        type("Толщина", 13);
+        type("Обводка", 13);
         CHECK(of().outline.width == 13 && look().outline.width == 13);
         only("place");
         type("Видимость", 40);
+        only("form");
         a.control<ComboBox>("Изгиб")->setCurrent(3); settle();
         CHECK(look().opacity == 40 && look().bend == 3 && of().opacity == 100 && of().bend == 3);
         a.setLevel(Level::All); settle();
-        only("outline");
-        type("Толщина", 21);
+        type("Обводка", 21);
         CHECK(of().outline.width == 13 && generalStyle(p).outline.width == 21);
         a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
         p = kept;
@@ -839,7 +834,7 @@ static void cuePanel(const QDir &d) {
     { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
     again(); settle();
     a.setLevel(Level::Cue); settle();
-    CHECK(a.level() == Level::Cue && !a.control<Switch>("Обводка")->isEnabled() && !a.control<NumberField>("Толщина")->isEnabled());
+    CHECK(a.level() == Level::Cue && a.control<NumberField>("Обводка") && !a.control<NumberField>("Обводка")->isEnabled());
     shot("ProCue-заперта", 431);
 }
 
@@ -857,14 +852,14 @@ static void picturePanel(const QDir &d) {
     SidePanel right(false);
     right.setAttribute(Qt::WA_DontShowOnScreen);
     right.resize(300, 431);
-    right.setTab(Tab::Pro);
+    right.setTab(Tab::Subs);
     right.show();
-    board::clear(right.page(Tab::Pro)->layout());
+    board::clear(right.page(Tab::Subs)->layout());
     Project p;
     Track t; t.id = {2, 1}; t.type = int(TrackType::Image); p.put(t);
     Media m; m.id = {4, 1}; m.type = int(MediaType::Image); m.path = "C:/к/стрелка.png"; p.put(m);
     Clip c; c.id = {3, 1}; c.track = t.id; c.media = m.id; c.length = 3 * kFlicks; c.size = .4; p.put(c);
-    ProPicture a(right.page(Tab::Pro), s, nullptr);
+    ProPicture a(right.page(Tab::Subs), s, nullptr);
     QString title, said;
     std::int64_t time = kFlicks;
     core::Id swapped;
@@ -884,33 +879,36 @@ static void picturePanel(const QDir &d) {
         settle();
         CHECK(right.grab().save(d.filePath(name + ".png")));
     };
-    const char *const all[] = {"place", "outline", "back", "motion", "effects", "stick"};
+    const char *const all[] = {"place", "outline", "back", "form", "motion", "effects", "stick", "points"};
     const auto only = [&](const char *k) { for (const char *x : all) a.openSection(x, !std::strcmp(x, k)); settle(); };
     const auto type = [&](const char *name, double v) { auto *f = a.control<NumberField>(name); CHECK(f && f->isEnabled()); if (f) f->setValue(v); settle(); };
     const auto flip = [&](const char *name, const char *step) { auto *w = a.control<Switch>(name); CHECK(w && !w->isChecked()); if (w) w->click(); settle(); CHECK(title == step && a.control<Switch>(name) && a.control<Switch>(name)->isChecked()); };
-    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Ключ: ") + name); };
+    const auto gem = [&](const char *name) { return a.control<KeyButton>(QStringLiteral("Точка: ") + name); };
     again();
     settle();
     if (auto *b = a.control<Button>("Заменить")) b->click(); else CHECK(!"заменить");
-    CHECK(swapped == c.id && !a.control<Segmented>("Чей вид меняется"));
+    CHECK(swapped == c.id && !a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Размер") && a.control<Button>("Убрать фон"));       // «Размер и место» открыто сразу
     // Место: числа и ромбы самого клипа
     only("place");
     CHECK(a.control<NumberField>("Размер") && std::abs(a.control<NumberField>("Размер")->value() - 432) < .1);
-    type("Размер", 540); type("Поворот", 15); type("Вбок", -260); type("Вниз", -90); type("Видимость", 80);
+    type("Размер", 540); type("Поворот", 15); type("Влево и вправо", -260); type("Вверх и вниз", -90); type("Видимость", 80);
     CHECK(std::abs(placed().size - .5) < 1e-9 && placed().turn == 15 && placed().x == -260 && placed().y == -90 && std::abs(placed().opacity - .8) < 1e-9);
-    gem("Вбок")->click(); settle();
-    CHECK(gem("Вбок")->mark() == KeyMark::Here && gem("Вниз")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
+    CHECK(!gem("Влево и вправо"));
+    a.openSection("points", true); settle();
+    gem("Влево и вправо")->click(); settle();
+    CHECK(gem("Влево и вправо")->mark() == KeyMark::Here && gem("Вверх и вниз")->mark() == KeyMark::Here && p.get<Clip>(c.id)->keys.find("place"));
+    only("form");
     int asked = -1;
     bool crooked = false;
     a.onShape = [&](bool mesh) { asked = mesh; };
     a.bent = [&] { return crooked; };
-    a.control<Button>("Углы")->click();
-    CHECK(asked == 0 && !a.control<Button>("Вернуть ровную")->isEnabled());
-    a.control<Button>("Сетка")->click();
+    a.control<Button>("Перспектива")->click();
+    CHECK(asked == 0 && !a.control<Button>("Сделать ровной")->isEnabled());
+    a.control<Button>("Изогнуть")->click();
     CHECK(asked == 1);
     crooked = true;
     a.control<ComboBox>("Изгиб")->setCurrent(1); settle();
-    CHECK(look().bend == 1 && look().bendPower == 50 && a.control<NumberField>("Сила") && a.control<Button>("Вернуть ровную")->isEnabled());
+    CHECK(look().bend == 1 && look().bendPower == 50 && a.control<NumberField>("Сила") && a.control<Button>("Сделать ровной")->isEnabled());
     type("Сила", 30);
     CHECK(look().bendPower == 30);
     shot("ProPic-место", 431);
@@ -926,7 +924,7 @@ static void picturePanel(const QDir &d) {
     shot("ProPic-фон", 431);
     only("effects");
     flip("Свечение внутри", "Свечение внутри"); flip("Внутренняя тень", "Внутренняя тень"); flip("Выпуклость", "Выпуклость"); flip("Объём", "Объём");
-    a.control<ComboBox>("Наложение")->setCurrent(1); settle();
+    a.control<ComboBox>("Смешать с видео")->setCurrent(1); settle();
     type("Потёртость", 35);
     CHECK(look().innerGlow && look().innerShadow && look().bevel && look().volume && look().blend == 1 && look().wear == 35);
     shot("ProPic-эффекты", 700);
@@ -993,17 +991,22 @@ static void decorPanel(const QDir &d) {
     Project p;
     const auto media = [&](Id id, const QString &file) { Media m; m.id = id; m.type = int(MediaType::Image); m.path = toUtf8(fs::path(file.toStdWString())); return m; };
     DecorTab a(left, right, s, nullptr);
+    ProTab clips(right, s, nullptr);                           // видео и картинки — своя страница той же вкладки
+    ProPicture pic(clips.page(), s, nullptr);
+    clips.pictures = &pic;
     Picked picked;
     Id taken;
     QString title;
     std::int64_t at = 32 * kFlicks;
     int pencils = 0, menus = 0, pictures = 0;
-    const auto again = [&] { a.show(p, picked, taken, at); };
+    const auto again = [&] { a.show(p, picked, taken, at); if (a.what() == DecorTab::What::Clips) clips.show(p, picked, at); };
     const auto settle = [] { for (int i = 0; i < 4; ++i) QCoreApplication::processEvents(); };
     const auto shot = [&](SidePanel &w, const QString &name) { settle(); w.grab(); settle(); CHECK(w.grab().save(d.filePath(name + ".png"))); };
     a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+    pic.onEdit = a.onEdit;
+    pic.shapeOf = [](const Id &) { return 1.6; };
+    pic.where = [&] { return KeyPlace{at, false}; };
     a.onPick = [&](const Id &id) { picked = id ? Picked{id} : Picked{}; taken = id; again(); };
-    a.pictureShape = [](const Id &) { return 1.6; };
     a.onPencil = [&] { ++pencils; };
     a.onPicture = [&] { ++pictures; };
     a.onMenu = [&](const Id &, const QPoint &) { ++menus; };
@@ -1016,7 +1019,7 @@ static void decorPanel(const QDir &d) {
     again();
     shot(left, "TabDecorEmpty-слева");
     shot(right, "TabDecorEmpty-справа");
-    CHECK(a.rows().isEmpty() && a.what() == DecorTab::What::None && !a.markRow()->toggle()->isChecked() && a.markRow()->state() == "выключен" && a.coverRow()->state() == "выключена");
+    CHECK(a.rows().isEmpty() && a.what() == DecorTab::What::None && !a.markRow()->toggle()->isChecked() && a.markRow()->state() == "выключена" && a.coverRow()->state() == "выключена");
     a.pictureButton()->click();
     a.drawButton()->click();
     CHECK(pencils == 1 && pictures == 1);
@@ -1056,35 +1059,12 @@ static void decorPanel(const QDir &d) {
     number("Видимость")->setValue(40);
     CHECK(title == "Видимость картинки" && std::abs(placementAt(*p.get<Clip>(c.id), at).opacity - .4) < 1e-9);
 
-    // Обводка, тень и появление: сначала ничего нет
-    const auto toggle = [&](const char *name) { return a.control<Switch>(name); };
-    const auto look = [&] { return lookOf(*p.get<Clip>(c.id)); };
-    CHECK(p.get<Clip>(c.id)->look.isNull() && toggle("Обводка") && toggle("Обводка")->isEnabled() && !toggle("Обводка")->isChecked() && toggle("Тень") && !toggle("Тень")->isChecked());
-    toggle("Обводка")->click();
-    CHECK(title == "Обводка картинки" && look().outline.on && look().outline.width > 0 && !look().shadow && toggle("Обводка")->isChecked());
-    toggle("Тень")->click();
-    CHECK(title == "Тень картинки" && look().shadow && look().outline.on && toggle("Тень")->isChecked());
-    std::vector<letters::Demo> demos;
-    a.onDemo = [&](const Project &, const letters::Demo &x) { demos.push_back(x); };
-    auto *appear = a.control<ComboBox>("Появление");
-    CHECK(appear && appear->isEnabled() && appear->shown() == "Нет");
-    if (appear) appear->onOpen();
-    CHECK(a.anims() && a.anims()->tiles().size() == int(pictureAnims(AnimPart::In).size()));
-    if (a.anims()) {
-        for (AnimTile *x : a.anims()->tiles()) if (x->kind() == int(Enter::Fade)) x->click();
-        CHECK(title == "Появление картинки" && look().in == int(Enter::Fade) && demos.size() == 1 && demos[0].clips == std::vector<Id>{c.id} && !demos[0].mark);
-        settle();
-        CHECK(a.anims()->grab().save(d.filePath("Появление-картинки.png")));
-        a.anims()->close();
-    }
-    if (auto *x = a.control<ComboBox>("Появление")) CHECK(x->shown() == animName(AnimPart::In, int(Enter::Fade)));
-    shot(right, "TabDecor-обводка-справа");
-    t.locked = true; p.put(t); again();
-    CHECK(!toggle("Обводка")->isEnabled() && !a.control<ComboBox>("Появление")->isEnabled());
-    t.locked = false; p.put(t); again();
-    toggle("Обводка")->click();
-    toggle("Тень")->click();
-    CHECK(!look().outline.on && !look().shadow);
+    // Знак и обложка закрывают панель картинки, картинка — их
+    CHECK(clips.page()->isVisibleTo(&right));
+    a.choose(DecorTab::What::Mark); settle();
+    CHECK(!clips.page()->isVisibleTo(&right));
+    a.rows()[0]->click(); settle();
+    CHECK(clips.page()->isVisibleTo(&right) && clips.onPictures() && clips.images() == std::vector<Id>{c.id});
 
     // Рисунок: начало и длина
     a.rows()[1]->click();
@@ -1116,17 +1096,17 @@ static void decorPanel(const QDir &d) {
     QTest::keyClicks(k.text(), "abc");
     CHECK(lately.text == "abc" && markOf(p).text == "@laserbik");
     emit k.text()->editingFinished();
-    CHECK(markOf(p).text == "abc" && title == "Водяной знак: текст");
+    CHECK(markOf(p).text == "abc" && title == "Вотермарка: текст");
     k.control<NumberField>("Размер")->setValue(48);
-    CHECK(markOf(p).style.size == 48 && title == "Водяной знак: размер");
+    CHECK(markOf(p).style.size == 48 && title == "Вотермарка: размер");
     k.control<NumberField>("Видимость")->setValue(70);
-    CHECK(markOf(p).style.opacity == 70 && title == "Водяной знак: видимость");
+    CHECK(markOf(p).style.opacity == 70 && title == "Вотермарка: видимость");
     k.control<ComboBox>("Где")->setCurrent(1); settle();
-    CHECK(markOf(p).corners && title == "Водяной знак: где" && k.control<NumberField>("Каждые"));
+    CHECK(markOf(p).corners && title == "Вотермарка: где" && k.control<NumberField>("Каждые"));
     if (auto *n = k.control<NumberField>("Каждые")) n->setValue(25);
     CHECK(markOf(p).seconds == 25);
     k.setFont("Verdana");
-    CHECK(markOf(p).style.face == "Verdana" && title == "Водяной знак: шрифт");
+    CHECK(markOf(p).style.face == "Verdana" && title == "Вотермарка: шрифт");
     for (const char *x : {"outline", "shadow", "back", "turn"}) k.openSection(x, true);
     settle();
     k.control<NumberField>("Толщина")->setValue(6);
@@ -1141,7 +1121,7 @@ static void decorPanel(const QDir &d) {
     shot(right, "TabDecorMark-всё");
     right.resize(300, 431);
     a.markRow()->toggle()->click();
-    CHECK(!markOf(p).on && a.markRow()->state() == "выключен" && a.what() == DecorTab::What::Mark);
+    CHECK(!markOf(p).on && a.markRow()->state() == "выключена" && a.what() == DecorTab::What::Mark);
 
     // Обложка
     a.coverRow()->toggle()->click();

@@ -115,7 +115,7 @@ private:
     struct Text { Com<IDWriteTextLayout> layout; float width = 0, height = 0; };
     const Text &text(const Tools &t, const std::string &s, double px, bool bold);
     struct Tile { float rect[4], bar[4], uv[4], radius, alpha, slice, level; };
-    struct Sound { float place[4], whole[4], ink[4]; std::int32_t start; float part, step; std::int32_t first, offset, count; float radius; std::int32_t single; };
+    struct Sound { float place[4], whole[4], ink[4]; std::int32_t start; float part, step; std::int32_t first, offset, count; float radius; std::int32_t single; float gain = 1, spare[3]{}; };
     struct Cell { std::shared_ptr<const Strips::Picture> picture; std::uint64_t used = 0; };
     struct Peaks { std::shared_ptr<const core::Wave> wave; Com<ID3D11Buffer> buffer; Com<ID3D11ShaderResourceView> view; std::uint64_t used = 0; };
     struct WaveJob { std::shared_ptr<const core::Wave> wave; Sound args; };

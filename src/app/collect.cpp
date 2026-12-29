@@ -47,6 +47,7 @@ void CollectWindow::setPlan(const core::PackPlan &p) {
     add(iconOf(0), "collect.video", p.video, true);
     add(iconOf(1), "collect.sound", p.sound, true);
     add(iconOf(2), "collect.pictures", p.picture, true);
+    add(QStringLiteral("aa"), "collect.fonts", p.fonts, true);
     add(iconOf(3), "collect.rest", p.rest, false);
     m_total->setText(tx("collect.total").arg(sizeText(p.size, 2)));
     if (!p.missing.empty()) {

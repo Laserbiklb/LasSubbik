@@ -42,6 +42,7 @@ public:
     void dragCursor(std::int64_t to, bool exact = false);     // exact — магнит: точно туда, а не на кадр
     void dropCursor();
     // Правка мышью ещё не закончена: просмотр уже по новой версии; at — показать этот миг, курсор стоит
+    void reread(const std::vector<core::Id> &media);
     void showLive(const core::Project &p, std::optional<std::int64_t> at = {});
     bool returns() const { return m_return || m_recording; }    // после остановки курсор вернётся: бегущая линия отдельно
     std::function<double()> clock() const;             // секунда, которую слышно сейчас; из любого потока
@@ -57,6 +58,8 @@ public:
     double speed() const { return m_transport->rate(); }
 
     const core::Zoom &zoom() const { return m_zoom; }
+    void peek(std::optional<std::int64_t> t);          // показать другой кадр, курсор стоит на месте; пусто — снова кадр курсора
+    bool showing() const { return m_showing; }         // показывают правку, пока тянут: проект ещё прежний
     void setZoom(double k);                            // вокруг середины
     void setZoom(const core::Zoom &z);
 
@@ -74,6 +77,7 @@ public:
         std::function<bool(const QPointF &)> twice;                                 // двойной щелчок; ложь — обычное нажатие
         std::function<bool(const QPointF &, const QPoint &global)> menu;            // правая кнопка
         std::function<bool(const QPointF &, Qt::KeyboardModifiers)> pressRight;     // ею тоже ведут: ластик маски; ложь — меню
+        std::function<bool(double turn, Qt::KeyboardModifiers)> wheel;              // правда — колесо занято: в полном экране это громкость
         std::function<void()> leave;
         std::function<void(const QPointF &, Qt::KeyboardModifiers)> pull;
         std::function<void(const QPointF &)> drop;
@@ -125,7 +129,7 @@ private:
     void runStage();
     void halt();
     void tick();
-    void place(std::int64_t t, bool moving = false, bool exact = false);
+    void place(std::int64_t t, bool moving = false, bool exact = false, bool far = false);     // far — можно и дальше конца ролика
     void updateScene();
     core::Rect map() const;
     void mapTo(const QPointF &px);
@@ -144,6 +148,7 @@ private:
     core::Id m_id;
     std::atomic<int> m_opened{0};                      // который проект по счёту
     core::Grid m_grid{30, 1};
+    static constexpr std::int64_t kFarthest = 24 * 3600 * core::kFlicks;      // дальше суток курсор не уводят
     std::int64_t m_cursor = 0, m_back = 0, m_end = 0;
     bool m_showing = false;                        // идёт показ того, что ещё не правка
     bool m_playing = false, m_return = true, m_recording = false;
@@ -156,6 +161,8 @@ private:
     double m_demoEnd = 0;
     QElapsedTimer m_held;
     int m_holdKey = 0, m_holdStep = 0;
+    std::optional<std::int64_t> m_peek;                // какой кадр подсмотрен
+    std::optional<engine::PreviewScene::Grips> m_grips;
     core::Zoom m_zoom;
     std::optional<QPointF> m_drag;                     // средняя кнопка: где была мышь
     bool m_mapDrag = false, m_frameDrag = false;

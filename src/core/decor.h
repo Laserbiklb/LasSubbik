@@ -14,12 +14,15 @@ struct WaterMark {
     bool corners = false;                          // «Из угла в угол»
     Json bind;                                     // привязка к маске, см. lead.h
     int seconds = 10;                              // сколько стоит в одном углу
+    bool hidden = false;                           // у его дорожки закрыт глаз
     bool operator==(const WaterMark &m) const { return on == m.on && text == m.text && style == m.style && bind.dump() == m.bind.dump() && corners == m.corners && seconds == m.seconds; }
-    bool seen() const;                             // включён, и текст не пустой
+    bool seen() const;                             // включён, виден, и текст не пустой
 };
 CueStyle markStyle();
 WaterMark markOf(const Project &p);
-void setMark(Project &p, const WaterMark &m);
+void setMark(Project &p, const WaterMark &m);       // вместе с его дорожкой: включён — есть, выключен — нет
+inline constexpr double kOnTop = -1e300;
+double markLane(const Project &p);                         // место его дорожки: что выше неё, закрывает знак, что ниже — закрывает он; дорожки нет — поверх всего
 // Первое включение ставит знак вправо, если его ещё не двигали
 void turnMark(Project &p, bool on);
 

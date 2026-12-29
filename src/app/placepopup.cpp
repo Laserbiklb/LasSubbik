@@ -73,11 +73,15 @@ void PlacePopup::send(int line, int value, bool live) {
         core::PlaceUse &u = *m_now.place;
         (line == 0 ? u.strength : core::hasNoise(u.kind) ? u.noise : u.away) = value;
         show_();
-        if (onPlace) onPlace(core::PlaceUse(u), live);
+        const core::PlaceUse now = u;
+        if (onPlace) onPlace(now, live);
+        if (!live && onTryPlace) onTryPlace(now);
     } else if (m_now.voice) {
         m_now.voice->strength = value;
         show_();
-        if (onVoice) onVoice(core::VoiceUse(*m_now.voice), live);
+        const core::VoiceUse now = *m_now.voice;
+        if (onVoice) onVoice(now, live);
+        if (!live && onTryVoice) onTryVoice(now);
     }
 }
 
@@ -185,6 +189,7 @@ void PlacePopup::paintEvent(QPaintEvent *e) {
 // Стрелки ходят по плиткам
 bool PlacePopup::eventFilter(QObject *o, QEvent *e) {
     if (e->type() == QEvent::KeyPress) {
+        if (static_cast<QKeyEvent *>(e)->key() == Qt::Key_Space && !dynamic_cast<TextField *>(o) && onPlay) { if (!static_cast<QKeyEvent *>(e)->isAutoRepeat()) onPlay(); return true; }
         const int key = static_cast<QKeyEvent *>(e)->key(), by = key == Qt::Key_Left ? -1 : key == Qt::Key_Right ? 1 : key == Qt::Key_Up ? -4 : key == Qt::Key_Down ? 4 : 0;
         if (by) for (int i = 0; i < m_tiles.size(); ++i) if (m_tiles[i] == o) {
             for (int k = i + by; k >= 0 && k < m_tiles.size(); k += by) if (m_tiles[k]->isEnabled()) { m_tiles[k]->setFocus(Qt::TabFocusReason); break; }

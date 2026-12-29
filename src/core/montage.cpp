@@ -175,6 +175,37 @@ Cut cutOne(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right, Le
     return Cut::Done;
 }
 }  // namespace
+bool timePiece(Project &p, const Id &id, std::int64_t start, std::int64_t end, bool carry, const Names &names) {
+    const auto x = pieceOf(p, id);
+    if (const auto t = x ? p.get<Track>(x->track) : nullptr; !t || t->locked) return false;
+    const Grid g(p);
+    start = g.snap(std::max<std::int64_t>(0, start));
+    end = std::max(g.snap(end), g.time(g.nearest(start) + 1));
+    if (start == x->start && end == x->end) return false;
+    Project q = p;
+    if (carry) { shift(q, id, start - x->start); if (end - start != x->end - x->start) shiftEdge(q, id, false, end - (start + x->end - x->start)); }
+    else {
+        // Сначала край, что отодвигается: кусок не схлопывается по дороге
+        if (start < x->start) { shiftEdge(q, id, true, start - x->start); shiftEdge(q, id, false, end - x->end); }
+        else { shiftEdge(q, id, false, end - x->end); shiftEdge(q, id, true, start - x->start); }
+    }
+    const auto now = pieceOf(q, id);
+    std::set<Id> busy;
+    for (const Kind k : {Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing}) q.table(k).each([&](const ObjectPtr &o) { if (const auto y = pieceOf(q, o->id); y && !(y->id == id) && y->start < now->end && y->end > now->start) busy.insert(y->track); });
+    if (busy.contains(now->track)) {
+        const int type = q.get<Track>(now->track)->type;
+        const double order = q.get<Track>(now->track)->order;
+        std::shared_ptr<const Track> to;                       // ближайшая свободная: слои почти не меняются местами
+        q.each<Track>([&](const Track &t) { if (t.type == type && !t.locked && t.visible && !busy.contains(t.id) && (!to || std::abs(t.order - order) < std::abs(to->order - order))) to = q.get<Track>(t.id); });
+        const Id track = to ? to->id : addTrack(q, TrackType(type), names.of(TrackType(type)));
+        change(q, id, [&](auto &c) { c.track = track; });
+    }
+    settleJoins(q);
+    p = std::move(q);
+    return true;
+}
+bool wholeFilm(Project &p, const Id &id, const Names &names) { return timePiece(p, id, 0, projectEnd(p), false, names); }
+
 Cut cutPiece(Project &p, const Id &id, std::int64_t at, std::vector<Id> *right) {
     Leads leads;
     const Cut r = cutOne(p, id, at, right, leads);
@@ -235,7 +266,13 @@ Erased erase(const Project &was, const Picked &picked, const EraseRules &rules) 
     std::sort(cut.begin(), cut.end());
     for (const Id &id : all) drop(p, id);
     std::vector<std::pair<std::int64_t, std::int64_t>> closed;
-    const auto close = [&](std::int64_t a, std::int64_t b) { removeTime(p, a, b); r.shifted += b - a; closed.push_back({a, b}); };
+    // Вместе с дыркой не уходит ничего чужого: лежит там субтитр, маска, картинка или музыка — место остаётся пустым
+    const auto clear = [&](std::int64_t a, std::int64_t b) {
+        bool r = true;
+        for (const Kind k : {Kind::Clip, Kind::Cue, Kind::Mask, Kind::Drawing}) p.table(k).each([&](const ObjectPtr &o) { if (const auto x = pieceOf(p, o->id); x->start < b && x->end > a) r = false; });
+        return r;
+    };
+    const auto close = [&](std::int64_t a, std::int64_t b) { if (!clear(a, b)) return; removeTime(p, a, b); r.shifted += b - a; closed.push_back({a, b}); };
     const auto videos = [&](auto f) { p.each<Clip>([&](const Clip &c) { if (isVideo(p, c.track)) f(c); }); };
     if (rules.closeGaps) {
         // Пересекающиеся куски — одно место; справа налево: сдвиг не трогает ещё не закрытое левее
@@ -411,7 +448,7 @@ Clipboard copyOut(const Project &p, const Picked &picked) {
     return c;
 }
 
-Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Names &names) {
+Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Names &names, bool above) {
     Pasted r{was, {}};
     if (c.empty()) return r;
     Project &p = r.project;
@@ -461,7 +498,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         for (int i = 0; i < int(rows.rows.size()); ++i) if (rows.rows[std::size_t(i)]->track->id == from) own = i;
         if (own < int(rows.rows.size()) && fits(*rows.rows[std::size_t(own)])) to = from;
         for (int i = std::min(own, int(rows.rows.size())) - 1; i >= 0 && !to; --i) if (fits(*rows.rows[std::size_t(i)])) to = rows.rows[std::size_t(i)]->track->id;
-        for (int i = own + 1; i < int(rows.rows.size()) && !to; ++i) if (fits(*rows.rows[std::size_t(i)])) to = rows.rows[std::size_t(i)]->track->id;
+        if (!above || type == int(TrackType::Audio)) for (int i = own + 1; i < int(rows.rows.size()) && !to; ++i) if (fits(*rows.rows[std::size_t(i)])) to = rows.rows[std::size_t(i)]->track->id;
         if (!to) {
             bool first = true;
             p.each<Track>([&](const Track &t) { if (t.type == type) first = false; });
@@ -477,7 +514,7 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
         if (const auto l = last.find(track); l != last.end()) a = std::max(a, l->second);
         if (b <= a) b = a + (exact ? x.end - x.start : g.time(g.nearest(a) + 1) - a);
         last[track] = b;
-        const auto common = [&](auto n) { n.id = fresh; n.track = track; n.start = a; n.group = mark(n.group); rebind(n.bind, ids); return n; };
+        const auto common = [&](auto n) { n.id = fresh; n.track = track; n.inside = was.at; n.start = a; n.group = mark(n.group); rebind(n.bind, ids); return n; };
         if (x.kind == Kind::Clip) {
             Clip n = common(*c.part.get<Clip>(x.id));
             n.length = b - a;
@@ -518,9 +555,9 @@ Pasted pasteIn(const Project &was, const Clipboard &c, std::int64_t at, const Na
 }
 
 Pasted duplicate(const Project &p, const Picked &picked, const Names &names) {
-    std::int64_t end = 0;
-    for (const Id &id : together(p, picked)) end = std::max(end, pieceOf(p, id)->end);
-    return pasteIn(p, copyOut(p, picked), end, names);
+    // На то же время, что и оригинал: на дорожку выше, звук — на соседнюю
+    const Clipboard c = copyOut(p, picked);
+    return pasteIn(p, c, c.start, names, true);
 }
 
 // ---------------------------------------------------------------- «Соединить»

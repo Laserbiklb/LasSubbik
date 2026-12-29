@@ -78,6 +78,8 @@ cbuffer Sound : register(b1) {
     int first, offset, count;  // длина отрезка уровня, где он в списке, сколько их
     float radius_;
     int single;                // крупно: отсчёты соединены линией
+    float gain;                // громкость клипа здесь: тише звук — ниже волна
+    float3 spare_;
 };
 Buffer<float2> peaks : register(t2);
 
@@ -87,7 +89,7 @@ Out wave(uint v : SV_VertexID) {
     o.i = 0;
     return o;
 }
-float2 sampleAt(int i) { return i < 0 || i >= count ? 0 : peaks[offset + i]; }
+float2 sampleAt(int i) { return i < 0 || i >= count ? 0 : clamp(peaks[offset + i] * gain, -1, 1); }
 float4 waved(Out o) : SV_Target {
     const float x = o.at.x - .5 - place.x, a = part + x * step_, b = a + step_, mid = whole.y + whole.w / 2, high = whole.w / 2 - 1;
     float2 p;

@@ -316,6 +316,18 @@ static void order(Card &card) {
     st.setProject(m);
     const Dots first = shot(card, st, 3), later = shot(card, st, 25);
     CHECK(!green(first, .44) && green(later, .44) && !green(later, .54));
+    // Водяной знак на своём слое: под надписью, над ней, под картинкой
+    {
+        const auto marked = [&](Project w, double order) { WaterMark x = markOf(w); x.on = true; x.text = "Знак"; x.style = s; x.style.color = x.style.boxColor = "#ff0000"; setMark(w, x); Track t = *w.get<Track>(kMarkTrack); t.order = order; w.put(t); return w; };
+        const auto red = [&](const Dots &d, double x) { return dot(d, x, .5, 0) > .95f && dot(d, x, .5, 1) < .05f; };
+        const Dots upper = shot(card, marked(p, 0)), low = shot(card, marked(p, 1.5));
+        CHECK(red(upper, .44) && green(low, .44) && green(low, .54));
+        const Dots above = shot(card, marked(q, 3)), sunk = shot(card, marked(q, 4.5));
+        CHECK(red(above, .44) && red(above, .54) && !red(sunk, .54) && !green(sunk, .54));
+        const Stamp own = [](const std::string &x) { return x; };
+        const auto code = [&](const Project &w) { return pictureCode(w, 5, Grid(w), own); };
+        CHECK(code(marked(q, 3)) == code(q) && code(marked(q, 4.5)) != code(q));
+    }
     // Отпечаток кадра: надпись под картинкой в нём есть, над картинкой — нет
     const Stamp stamp = [](const std::string &x) { return x; };
     const auto code = [&](Project w, double at, const char *text) { put(w, at); Cue c = *w.get<Cue>(cue.id); c.text = text; w.put(c); return pictureCode(w, 5, Grid(w), stamp); };

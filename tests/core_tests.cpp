@@ -69,6 +69,39 @@ static void window() {
     CHECK((layout(in).timeline == Rect{300, 40, 766, 706}));
     in.preview = true, in.left = false;
     CHECK(layout(in).preview.x == 0 && layout(in).preview.w == 1066);
+    // Блоки переставлены
+    LayoutIn mine{1366, 768};
+    mine.at.left = 1;                                      // список — к настройкам, слева пусто
+    o = layout(mine);
+    CHECK((o.preview.x == 0 && o.preview.w == 1066 && o.left.x == 1066 && o.right.x == 1066 && o.left.y == 40 && o.right.y == o.left.y + o.left.h && o.left.h + o.right.h == o.preview.h && !o.side[0].w && o.side[1].w && o.stack.w == 300));
+    mine.at.leftBelow = true;
+    mine.at.share = .3;
+    o = layout(mine);
+    CHECK(o.right.y == 40 && o.left.y == 40 + o.right.h && o.right.h < o.left.h);
+    mine.at = {};
+    mine.at.timelineTop = true;
+    o = layout(mine);
+    CHECK(o.timeline.y == 40 && o.preview.y == o.timeline.y + o.timeline.h && o.preview.y + o.preview.h == o.hint.y && o.left.y == o.preview.y);
+    for (int w = 800; w < 3000; w += 131) for (int a = 0; a < 4; ++a) for (const int wide : {0, 100, 500, 5000}) for (const double share : {0., .5, 1.}) {
+        LayoutIn x{w, 700};
+        x.at.left = a & 1; x.at.right = a >> 1; x.at.wide[0] = x.at.wide[1] = wide; x.at.share = share;
+        o = layout(x);
+        const int l = std::max(o.left.x == 0 ? o.left.w : 0, o.right.x == 0 ? o.right.w : 0), r = w - o.preview.x - o.preview.w;
+        CHECK(o.preview.x == l && o.preview.w >= std::min(kMiddleMin, w - 2 * sideWidth(w)) && r >= 0 && o.left.h > 0 && o.right.h > 0);
+    }
+    // Куда встанет: край окна, половина соседа, середина — никуда
+    const LayoutIn usual{1366, 768};
+    auto d = dockAt(usual, DockPart::List, 1200, 60);
+    CHECK(d && d->at.left == 1 && !d->at.leftBelow && d->place.x == 1066 && d->place.y == 40);
+    d = dockAt(usual, DockPart::List, 1200, 460);
+    CHECK(d && d->at.left == 1 && d->at.leftBelow && d->place.y > 40);
+    d = dockAt(usual, DockPart::List, 30, 200);
+    CHECK(d && d->at == usual.at);
+    CHECK(!dockAt(usual, DockPart::List, 683, 200) && !dockAt(usual, DockPart::List, -5, 200) && !dockAt(usual, DockPart::Timeline, 683, 380));
+    d = dockAt(usual, DockPart::Look, 100, 60);
+    CHECK(d && d->at.right == 0 && d->at.leftBelow && d->place.y == 40);
+    d = dockAt(usual, DockPart::Timeline, 683, 60);
+    CHECK(d && d->at.timelineTop && d->place.y == 40);
     CHECK((fitFrame(766, 431, 1920, 1080) == Rect{0, 0, 766, 431}));
     CHECK((fitFrame(766, 431, 1080, 1920) == Rect{262, 0, 242, 431}));
     CHECK((fitFrame(0, 431, 1080, 1920) == Rect{}));

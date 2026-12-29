@@ -101,7 +101,10 @@ bool Leftover::dropSettings() const {
     for (fs::directory_iterator it(settings, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
     for (const fs::path &p : all) {
         std::error_code e;
+        const std::string n = toUtf8(p.filename());
         if (p == models || p == cache) fs::remove(p, e);      // пустая — не нужна
+        // Стирается только своё, по именам: рядом человек мог сохранить что угодно
+        else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) continue;
         else ok = removeTree(p) && ok;
     }
     std::error_code e;

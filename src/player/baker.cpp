@@ -2,6 +2,8 @@
 #include "frames.h"
 #include "paints.h"
 #include "stage.h"
+#include "face.h"
+#include "picturecode.h"
 #include <algorithm>
 
 namespace player {
@@ -27,6 +29,15 @@ void Baker::setProject(const core::Project &p) {
         m_touched = engine::nowMs();
     }
     m_wake.notify_all();
+}
+
+void Baker::replan() {
+    { std::lock_guard g(m_lock); ++m_version; m_parts.clear(); m_touched = engine::nowMs(); }
+    m_wake.notify_all();
+}
+void Baker::reread(const std::set<std::string> &files) {
+    { std::lock_guard g(m_lock); m_reread.insert(files.begin(), files.end()); }
+    replan();
 }
 
 void Baker::setCard(ID3D11Device *shown) {
@@ -67,6 +78,12 @@ std::vector<std::string> Baker::codes(std::int64_t frame, int count) const {
 std::string Baker::stamp(const std::string &path) {
     const auto [i, fresh] = m_stamps.try_emplace(path);
     if (fresh) {
+        // Шрифт: другой файл — другие буквы
+        if (path.starts_with(core::kFontStamp)) {
+            const auto fonts = letters::systemFonts();
+            for (const bool bold : {false, true}) if (const auto f = fonts ? fonts->face({path.substr(std::char_traits<char>::length(core::kFontStamp)), bold, false}) : nullptr) { i->second += f->file().path; if (const auto there = core::stampOf(core::fromUtf8(f->file().path))) i->second += there->text(); }
+            return i->second;
+        }
         if (const auto there = core::stampOf(core::realPath(path))) i->second = there->text();
     }
     return i->second;
@@ -201,6 +218,11 @@ bool Baker::bake(const Task &task, std::stop_token stop) {
     int version;
     { std::lock_guard g(m_lock); p = m_project; version = m_version; }
     if (version != m_planned) return false;
+    {
+        std::set<std::string> files;
+        { std::lock_guard g(m_lock); files.swap(m_reread); }
+        if (!files.empty()) m_stage->reread(std::move(files));
+    }
     if (m_shown != version) { m_stage->setProject(p); m_shown = version; }
     m_stage->show(core::Grid(p).time(task.frame));
     for (const double end = engine::nowMs() + 20000; engine::nowMs() < end;) {

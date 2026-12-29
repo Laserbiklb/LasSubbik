@@ -11,7 +11,8 @@ QString animName(core::AnimPart part, int kind);
 class AnimPopup : public Popup {
 public:
     AnimPopup(QWidget *parent, const core::CueStyle &now, bool picture = false);     // picture — без тех, что по буквам
-    void openAt(QWidget *box);                                 // слева от панели, в которой этот список
+    void openAt(QWidget *box);
+    QRect avoid;                                               // надпись на экране: окно её не заслоняет                                 // слева от панели, в которой этот список
     void setStyle(const core::CueStyle &s);                    // вид после правки
     std::function<void(core::AnimPart, int kind)> onPick;
     std::function<void(core::AnimPart, double value, bool live)> onAmount;     // мс или %; live — пока тянут

@@ -1,4 +1,5 @@
 #include "lsub.h"
+#include "sequence.h"
 #include "sqlite3.h"
 #include <algorithm>
 #include <set>
@@ -147,6 +148,30 @@ Error readMeta(Db &db, Meta &m, State *s) {
 }
 }  // namespace
 
+// Кусок записан не там, где его дорожка (одно в составном, другое снаружи): встаёт туда же, где она
+static void mendInside(Project &all) {
+    const auto mend = [&](auto of) {
+        using T = decltype(of);
+        std::vector<T> wrong;
+        all.each<T>([&](const T &x) { if (const auto t = all.get<Track>(x.track); t && !(t->inside == x.inside)) { wrong.push_back(x); wrong.back().inside = t->inside; } });
+        for (T &x : wrong) all.put(std::move(x));
+    };
+    mend(Clip()); mend(Cue()); mend(Mask()); mend(Drawing());
+}
+
+// До 2.0.4 у водяного знака не было дорожки, и он лежал поверх всего: там и остаётся
+static void mendMark(Project &all) {
+    const Json &mark = all.settings()->mark;
+    if (!mark.isObject() || !mark["on"].toBool() || all.get<Track>(kMarkTrack)) return;
+    Track t;
+    t.id = kMarkTrack;
+    t.type = int(TrackType::Mark);
+    t.name = "Вотермарка";
+    t.height = kMarkHeight;
+    all.each<Track>([&](const Track &x) { t.order = std::min(t.order, x.order - 1); });
+    all.put(std::move(t));
+}
+
 Loaded loadProject(const fs::path &file) {
     Loaded r;
     std::error_code ec;
@@ -173,6 +198,8 @@ Loaded loadProject(const fs::path &file) {
     while (q.row()) r.state.steps.push_back(std::make_shared<const Step>(q.integer(0), q.text(1), q.integer(2), q.text(3)));
     if (q.rc()) { r.error = mapError(q.rc()); return r; }
     if (r.state.pos > r.state.steps.size()) { r.error = Error::Broken; return r; }
+    mendMark(r.state.project);
+    mendInside(r.state.project);                           // 2.0.3 теряла вставленное в другой составной
     if (!r.state.steps.empty()) r.state.next = std::max(r.state.next, r.state.steps.back()->serial + 1);
     return r;
 }
@@ -226,7 +253,7 @@ Error updateProject(const fs::path &file, const State &before, const Id &markBef
     if (!rc && test::maxPages) rc = db.exec("PRAGMA max_page_count=" + std::to_string(test::maxPages));
     if (!rc) rc = db.exec("BEGIN IMMEDIATE");
     if (rc) return mapError(rc);
-    rc = db.exec(tableOf(Kind::Person));
+    for (int i = 0; !rc && i < kKinds; ++i) rc = db.exec(tableOf(Kind(i)));       // проект из прежней версии: новых видов в нём ещё нет
     if (!rc) rc = writeDiff(db, before, s);
     if (!rc) rc = writeMeta(db, s, m);
     if (!rc) rc = db.exec("COMMIT");

@@ -131,7 +131,17 @@ void MainWindow::autosubs() {
 // Сервису модели не нужны, а чтобы уточнить время слов — только одна
 void MainWindow::needModels(const QString &where, bool who, std::function<void()> run) {
     const bool words = !online(where) || optionOn(m_settings, "asrWords");
+    m_skipWords = m_skipWho = false;
     if (!words && !who) return run();
+    // Выбран сервис — ничего скачивать не просим: чего нет, без того и обойдёмся, а сказать скажем
+    if (online(where)) return m_library->whenKnown([this, where, who, words, run = std::move(run)] {
+        const auto lacks = [this](const char *id) { return m_library->item(m_library->find(id)).state != Library::State::Ready; };
+        m_skipWords = words && lacks("aligner-ultra");
+        m_skipWho = who && lacks("community-1");
+        run();
+        if (m_skipWho) m_messages->show(core::MessageKind::Info, tx("who.skipped"), tx("who.skipped.text").arg(called(where)), {{tx("who.skipped.get"), [this] { m_library->need(tx("who.need"), QString(), {m_library->find("community-1")}, {}); }, {}}});
+        else if (m_skipWords) m_messages->show(core::MessageKind::Info, tx("words.skipped"), tx("words.skipped.text").arg(called(where)));
+    });
     QList<int> which;
     if (!online(where)) which << m_library->find("qwen3-asr");
     if (words) which << m_library->find("aligner-ultra");
@@ -155,7 +165,7 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     l->project = s.id();
     l->at = m_workspace->at();
     l->ranged = range.has_value();
-    l->who = optionOn(m_settings, "asrWho");
+    l->who = optionOn(m_settings, "asrWho") && !(online(where) && m_skipWho);
     if (l->who) { l->net = voices(); l->ask = neuro::voicesToKnow(m_workspace->project()); }
     l->hold = s.holdData();
     m_listening = l;
@@ -169,7 +179,7 @@ void MainWindow::listen(const QString &where, std::vector<core::HeardClip> only,
     way.wire = wire;
     way.secondMs = serviceSecond;
     way.speakers = l->who;
-    t.work = [l, way, keep = keepOf(dataPlace()), bench = m_bench, hear = ears(), exact = optionOn(m_settings, "asrWords")](TaskControl &c) mutable {
+    t.work = [l, way, keep = keepOf(dataPlace()), bench = m_bench, hear = ears(), exact = optionOn(m_settings, "asrWords") && !(online(where) && m_skipWords)](TaskControl &c) mutable {
         l->began = core::nowMs();
         const double most = l->who ? .85 : 1;      // дальше — кто говорит
         if (online(l->where)) {

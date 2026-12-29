@@ -59,12 +59,14 @@ void MainWindow::findBurned() {
     setMaskPull(CleanTab::Pull::None);
     stopFrameBox();
     if (!m_burnSetup) m_burnSetup = std::make_unique<BurnSetup>();
+    m_burnSetup->look.cues = !core::hasCues(m_workspace->project());       // уже есть — вторая пачка не нужна
     m_burnBox.reset();
     m_burnPull.reset();
     m_burnOf = {m_workspace->session().id(), m_workspace->at()};
     auto *w = new BurnWindow(this, m_settings, *m_burnSetup);
     w->setAttribute(Qt::WA_DeleteOnClose);
-    w->onWhere = [this] { *m_burnSetup = m_burn->setup(); if (m_burnSetup->where == BurnSetup::Box && m_player->playing()) m_player->pause(); showGrips(m_workspace->project()); showHint(); };
+    w->onWhere = [this] { *m_burnSetup = m_burn->setup(); if (m_burnSetup->where == BurnSetup::Box) { if (m_player->playing()) m_player->pause(); m_burn->move(mapToGlobal(QPoint(width() - m_burn->width() - 8, 48))); }        // не заслоняет то, что обводят
+        showGrips(m_workspace->project()); showHint(); };
     w->onEscape = [this] { return dropBurnBox(); };
     w->onRun = [this] {
         *m_burnSetup = m_burn->setup();
@@ -251,7 +253,7 @@ void MainWindow::burnedFound(const Burning &l, bool stopped) {
     const std::vector<core::Burned> none;
     const auto &all = l.find ? l.find->done() : none;
     core::note("burned", {{"ms", l.began}, {"gpu", l.gpu}, {"found", std::int64_t(all.size())}, {"frames", std::int64_t(l.find ? l.find->looked() : 0)}});
-    closeText();
+    writeOpen();                                   // надписи встают рядом: печатать не мешают
     const core::Project now = viewAt(l.at);
     const core::Grid g(l.was);
     std::vector<core::Burned> keep;

@@ -568,6 +568,24 @@ static void translating(MainWindow &w, Settings &s) {
     if (!shots.isEmpty()) t->grab(t->body()).save(shots + "/Перевести-DeepL.png");
     QTest::mouseClick(t->cancelButton(), Qt::LeftButton);
     CHECK(until([&] { return !t; }) && s.value("translateWay").isUndefined());
+    {   // Выделены реплики — переводятся только они, даже одна; сняли выделение — все
+        w.timeline()->setPicked({ids[4], ids[7], ids[50]});
+        QTest::mouseClick(button, Qt::LeftButton);
+        QPointer<TranslateWindow> v = w.translateWindow();
+        CHECK(v && v->title() == "Перевести 3 реплики на русский");
+        if (v) QTest::mouseClick(v->okButton(), Qt::LeftButton);
+        CHECK(until([&] { return w.translateChatWindow() != nullptr; }));
+        if (QPointer<ChatWindow> k = w.translateChatWindow()) { CHECK(k->parts() == 1 && k->head() == "Часть 1 из 1, выделенных реплик: 3"); k->close(); }
+        CHECK(until([&] { return !w.translateChatWindow(); }));
+        w.timeline()->setPicked({ids[4]});
+        QTest::mouseClick(button, Qt::LeftButton);
+        v = w.translateWindow();
+        CHECK(v && v->title() == "Перевести 1 реплику на русский");
+        if (v) QTest::mouseClick(v->cancelButton(), Qt::LeftButton);
+        CHECK(until([&] { return !v; }));
+        w.timeline()->setPicked({});
+        s.remove("translateWay");
+    }
     // Чат: 102 реплики — две части
     QTest::mouseClick(button, Qt::LeftButton);
     t = w.translateWindow();

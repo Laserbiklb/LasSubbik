@@ -174,7 +174,7 @@ core::Home settle() {
     if (w.root.empty()) return core::findHome(w);
     const auto note = [&](const fs::path &p) { if (core::noteHome(LAS_WIDE(LAS_ID), p)) w.noted = p; };
     core::FolderMove::recover(w.root / core::kHomeMove, w.noted.empty() ? core::homeIn(w.root) : w.noted);
-    if (core::movedAside(w.noted) && w.noted.root_path() == w.root.root_path() && !core::isHome(core::homeIn(w.root))) core::homeBack(w.root, w.noted, note, 1000);
+    if (core::movedAside(w.noted) && w.noted.root_path() == w.root.root_path()) core::homeBack(w.root, w.noted, note, 1000);
     if (core::findHome(w).state == core::HomeState::Old) core::adoptOld(w);
     core::dropOld(w);
     const core::Home h = core::findHome(w);
@@ -248,6 +248,7 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int) {
             fs::remove_all(core::findHome(w).data / "update", ec);
             // Сейчас папку программы сотрут целиком: «Данные» — в сторону
             const bool here = w.noted.empty() || core::insideOf(w.noted, w.root);
+            core::othersAside(w.root, true);        // и то, что человек сохранил прямо сюда
             core::homeAside(w.root, core::kHomeLeft, [&](const fs::path &p) { if (here) core::noteHome(LAS_WIDE(LAS_ID), p); });
         }
         return 0;

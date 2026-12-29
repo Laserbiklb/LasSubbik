@@ -232,8 +232,35 @@ void RiderList::paintEvent(QPaintEvent *e) {
         const core::Id &id = m_ids[std::size_t(i)];
         if (i == m_hot) round(p, box, 5, QColor(kButton));
         drawIcon(p, riderIcon(m_project, id), QRectF(4, box.top() + (kRow - 16) / 2., 16, 16), QColor(kGray));
-        theme::text(p, QRectF(29, box.top(), width() - 33, kRow), Qt::AlignLeft | Qt::AlignVCenter, riderName(m_project, id), inter(), QColor(kText), true);
+        theme::text(p, QRectF(29, box.top(), width() - 59, kRow), Qt::AlignLeft | Qt::AlignVCenter, riderName(m_project, id), inter(), QColor(kText), true);
+        const QRect x = cross(i);
+        const bool on = i == m_hot && m_crossHot;
+        if (on) round(p, x, 4, QColor(kButtonHover));
+        drawIcon(p, QStringLiteral("x"), QRectF(x.center().x() - 5.5, x.center().y() - 5.5, 13, 13), QColor(on ? kText : kGray));
     }
 }
-void RiderList::mousePressEvent(QMouseEvent *e) { if (const int i = at(e->position().toPoint()); i >= 0 && e->button() == Qt::LeftButton && onPick) onPick(core::Id(m_ids[std::size_t(i)])); }
-void RiderList::mouseMoveEvent(QMouseEvent *e) { if (const int i = at(e->position().toPoint()); i != m_hot) { m_hot = i; update(); } }
+void RiderList::mousePressEvent(QMouseEvent *e) {
+    const QPoint at_ = e->position().toPoint();
+    const int i = at(at_);
+    if (i < 0) return;
+    const core::Id id = m_ids[std::size_t(i)];                 // список сейчас сменится
+    if (e->button() == Qt::LeftButton) { if (cross(i).contains(at_)) { if (onFree) onFree(id); } else if (onPick) onPick(id); return; }
+    if (e->button() != Qt::RightButton || !onFree) return;
+    MenuItem free;
+    free.text = tx("bind.free");
+    free.run = [this, id] { if (onFree) onFree(id); };
+    auto *m = new Menu(this);
+    m->setAttribute(Qt::WA_DeleteOnClose);
+    m->set({free});
+    m->popupAt(e->globalPosition().toPoint());
+}
+void RiderList::mouseMoveEvent(QMouseEvent *e) {
+    const QPoint p = e->position().toPoint();
+    const int i = at(p);
+    const bool over = i >= 0 && cross(i).contains(p);
+    if (i == m_hot && over == m_crossHot) return;
+    m_hot = i;
+    m_crossHot = over;
+    setToolTip(over ? tx("bind.free") : QString());
+    update();
+}

@@ -104,7 +104,7 @@ private:
     FontShop &m_shop;
     const Links m_links;
     QList<Row> m_rows;
-    int m_section = core::kAllFonts, m_scroll = 0, m_ownScroll = 0;
+    int m_section = core::kAllFonts, m_scroll = 0, m_ownScroll = 0, m_barAt = -1, m_barFrom = 0;
     QString m_current, m_anchor;
     QSet<QString> m_picked;
     int m_hot = -1, m_hotSection = -1, m_dropTo = -1;

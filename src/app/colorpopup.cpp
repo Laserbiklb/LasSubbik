@@ -27,7 +27,7 @@ public:
     Pipette(QScreen *screen, std::function<void(const QColor &)> done) : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint), m_done(std::move(done)) {
         setAttribute(Qt::WA_DeleteOnClose);
         setMouseTracking(true);
-        setCursor(Qt::BlankCursor);
+        setCursor(Qt::CrossCursor);
         setGeometry(screen->geometry());
         m_shot = screen->grabWindow(0).toImage();
         m_at = mapFromGlobal(QCursor::pos());

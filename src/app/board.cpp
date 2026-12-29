@@ -78,15 +78,15 @@ void Board::edit(const char *title, const std::function<void(core::Project &)> &
     if (before) before();
     core::Project p = m_project;
     f(p);
-    if (onEdit) onEdit(std::move(p), tx(title), merge);
+    if (onEdit) onEdit(std::move(p), tx(title), merge.isEmpty() || !whose ? merge : merge + QLatin1Char(' ') + whose());
     else fill();
 }
-void Board::live(const std::function<void(core::Project &)> &f) { if (before) before(); core::Project p = m_project; f(p); if (onLive) onLive(p); }
+void Board::live(const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onLive) onLive(p); }
 
-void Board::fill() { for (const auto &f : m_fill) f(); }
+void Board::fill() { const bool was = std::exchange(m_filling, true); if (!was) ++m_fillNo; for (const auto &f : m_fill) f(); m_filling = was; }
 
 void Board::openSection(const QString &key, bool on) {
-    QJsonArray a = m_settings.value(m_key).toArray();
+    QJsonArray a = opened();
     for (qsizetype i = a.size(); i-- > 0;) if (a[i].toString() == key) a.removeAt(i);
     if (on) a.append(key);
     m_settings.set(m_key, a);
@@ -98,8 +98,13 @@ QHBoxLayout *Board::line(QBoxLayout *v, const QString &name) {
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(8);
     auto *l = new Label(name, 13, 400, kGray);
-    l->setFixedSize(80, 28);
-    l->setObjectName(QStringLiteral("name"));
+    // Длинное название видно целиком: ползунку рядом хватит и меньшего
+    const int need = int(std::ceil(theme::textWidth(name, inter(13)))) + 2;
+    if (need > 80) l->setFixedSize(qMin(need, 122), 28);
+    else {
+        l->setFixedSize(m_right && m_right->window()->isVisible() && m_right->width() < 240 ? 72 : 80, 28);
+        l->setObjectName(QStringLiteral("name"));
+    }
     h->addWidget(l);
     v->addLayout(h);
     return h;
@@ -118,6 +123,10 @@ QHBoxLayout *Board::amount(QBoxLayout *v, const QString &name, const Range &r, c
     h->addWidget(f);
     const auto place = r.place ? r.place : [r](double x) { return (x - r.min) / (r.max - r.min); };
     const auto value = r.value ? r.value : [r](double k) { return r.min + k * (r.max - r.min); };
+    {
+        const double middle = (r.min + r.max) / 2, one = std::max(r.step, std::pow(10., -r.decimals));
+        s->setSingleStep(qBound(1, int(std::ceil(1000 * std::abs(place(middle + one) - place(middle)) + .5)), 100));
+    }
     const auto rounded = [r](double x) { const double k = std::pow(10., r.decimals); return std::round(x * k) / k; };
     connect(s, &QSlider::valueChanged, this, [this, s, f, value, rounded, write, title, name](int at) {
         const double x = rounded(value(at / 1000.));
@@ -129,7 +138,8 @@ QHBoxLayout *Board::amount(QBoxLayout *v, const QString &name, const Range &r, c
         if (const auto was = read(m_project); was && std::abs(*was - x) < 1e-9) { if (onLive) onLive(m_project); return fill(); }
         edit(title, [&](core::Project &p) { write(p, x); });
     });
-    f->onChange = [this, write, title](double x) { edit(title, [&](core::Project &p) { write(p, x); }); };
+    if (r.usual) { f->setUsual(*r.usual); s->onTwice = [f, usual = *r.usual] { f->setValue(usual); }; }
+    f->onChange = [this, write, title, f, name](double x) { edit(title, [&](core::Project &p) { write(p, x); }, f->held() ? QStringLiteral("number %1 ").arg(f->held()) + name : QString()); };
     m_fill.push_back([this, s, f, place, read] {
         const auto x = read(m_project);
         if (!s->isSliderDown()) { const QSignalBlocker quiet(s); s->setValue(qRound(qBound(0., place(x.value_or(0)), 1.) * 1000)); }
@@ -140,7 +150,7 @@ QHBoxLayout *Board::amount(QBoxLayout *v, const QString &name, const Range &r, c
 
 QBoxLayout *Board::section(QBoxLayout *v, const QString &key, const QString &name, std::function<QString(const core::Project &)> right) {
     bool open = false;
-    for (const QJsonValue &x : m_settings.value(m_key).toArray()) open = open || x.toString() == key;
+    for (const QJsonValue &x : opened()) open = open || x.toString() == key;
     auto *head = new Section(name, open);
     connect(head, &QAbstractButton::clicked, this, [this, key, open] { openSection(key, !open); });
     v->addWidget(head);

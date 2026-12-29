@@ -222,7 +222,7 @@ Baked EditStore::bake(const core::Media &m, const core::Edits &e, core::Span nee
                 n = int(std::min<std::int64_t>(n, r->to - at));
                 if ((done = r->file->read(at - r->from, s.data(), n))) break;
             } else if (r->from > at) n = int(std::min<std::int64_t>(n, r->from - at));
-            if (!done && !count.chain->read(at, s.data(), n)) { w.close(); return drop(Baked::Stopped); }
+            if (!done && !count.chain->read(at, s.data(), n)) { w.close(); return drop(stop.stop_requested() ? Baked::Stopped : Baked::NoSource); }      // не прочиталось — файл испорчен
             if (const core::Error err = w.add(s.data(), n); err != core::Error::None) { w.close(); return drop(of(err)); }
             at += n;
             if (progress) progress(double(at - need.from) / double(need.to - need.from));
@@ -379,7 +379,7 @@ EditMade makeEdit(const core::Media &m, const core::Clip &c, core::EditStep e, E
         bool same = true;
         for (std::int64_t at = e.from; same && at < e.to;) {
             const int n = int(std::min<std::int64_t>(kPart, e.to - at));
-            if (stop.stop_requested() || !count.chain->read(at, a.data(), n) || !count.chain->before(at, b.data(), n)) return {R::Stopped, e};
+            if (stop.stop_requested() || !count.chain->read(at, a.data(), n) || !count.chain->before(at, b.data(), n)) return {stop.stop_requested() ? R::Stopped : R::NoSource, e};
             same = std::equal(a.begin(), a.begin() + n * 2, b.begin());
             at += n;
             tell(double(at - e.from) / double(e.to - e.from));

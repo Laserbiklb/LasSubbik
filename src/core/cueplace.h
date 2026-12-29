@@ -15,6 +15,12 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
 std::vector<SavedCue> cuesToSave(const Project &p);
 // «+ Реплика»: две секунды (или length) от этого места на первой свободной дорожке снизу; занято — на новой.
 // lane — сначала попробовать эту дорожку субтитров
+// Разделить реплику: текст — у этого байта или, если он не задан, у пробела ближе к середине; время — в той же доле
+constexpr std::size_t kMiddle = std::size_t(-1);
+enum class Split { Done, Short, OneWord };         // Short — по времени не делится; OneWord — делить нечего
+Split splitCue(Project &p, const Id &id, std::size_t byte = kMiddle, Id *right = nullptr);
+Id nextCue(const Project &p, const Id &id);        // следующая на той же дорожке; пусто — нет
+bool joinCue(Project &p, const Id &id);            // со следующей: текст через пробел, время до её конца
 Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names = {}, std::int64_t length = 2 * kFlicks, const Id &lane = {});
 // Копия на то же время на новой дорожке прямо над своей; запертые не трогаются. Номера копий
 std::set<Id> copyAbove(Project &p, const std::set<Id> &cues, const Names &names = {});

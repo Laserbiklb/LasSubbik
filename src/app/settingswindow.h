@@ -37,6 +37,7 @@ public:
     Control *diskRow() const { return m_row[Disk]; }
     Control *helpRow() const { return m_row[Help]; }
     Control *frameRow() const { return m_row[Frame]; }
+    static core::Project chosen(core::Project p, bool size);
     static int evenSide(double v);            // 16…8192, нечётное уменьшается на 1
 
 protected:

@@ -12,7 +12,6 @@ namespace fileimport {
 
 enum class Kind { Video, Audio, Image, Subs, Project, Other };
 Kind kindOf(const QString &path);              // по расширению — для слов, пока файл держат над окном
-QString soundFilter();                         // «Добавить музыку»
 QString videoFilter();                         // «Заменить»
 QString imageFilter();
 QString filter();                              // для окна «Импорт»

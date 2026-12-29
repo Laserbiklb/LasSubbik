@@ -77,7 +77,9 @@ void Chain::pull(const core::SoundChain &fx, const Read &read, std::int64_t at, 
     if (!m_ready) {
         fresh();
         // Шумодав делит звук на куски: начало — по сетке, чтобы просмотр и готовое видео делили одинаково
-        const std::int64_t from = std::max(at - kRunUp, begin);
+        // «Улучшить голос» привыкает к громкости дольше секунды
+        const bool slow = std::any_of(fx.begin(), fx.end(), [](const core::SoundEffect &e) { return e.type == core::SoundFx::Better; });
+        const std::int64_t from = std::max(at - (slow ? kRunUp * 12 : kRunUp), begin);
         m_next = (from >= 0 ? from / kHop : -((-from + kHop - 1) / kHop)) * kHop - m_delay;
         m_ready = true;
     }

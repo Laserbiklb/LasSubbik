@@ -99,6 +99,7 @@ void Dialog::openAt(const QPoint &p, bool dark, bool modal) {
     move(o->mapToGlobal(p) - QPoint(kMargin, kMargin));
     show();
     raise();
+    if (testAttribute(Qt::WA_ShowWithoutActivating)) return;
     activateWindow();
     setFocus();  // обводка появляется только после Tab
 }
@@ -248,6 +249,7 @@ void Question::answer(int i) {
 
 void Question::keyPressEvent(QKeyEvent *e) {
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+        if (e->isAutoRepeat()) return;                     // Enter держали ещё до вопроса
         auto *f = dynamic_cast<Button *>(focusWidget());
         const auto at = m_buttons.indexOf(f);
         answer(at < 0 ? int(m_buttons.size()) - 1 : int(at));

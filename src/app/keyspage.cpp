@@ -24,7 +24,7 @@ const std::vector<Section> &sections() {
     return all;
 }
 constexpr Row kMouse[] = {{"mouse.f2", "mouse.f2.what"}, {"mouse.esc", "mouse.esc.what"}, {"mouse.range", "mouse.range.what"}, {"mouse.zoom", "mouse.zoom.what"}, {"mouse.scroll", "mouse.scroll.what"},
-                          {"mouse.height", "mouse.height.what"}, {"mouse.copy", "mouse.copy.what"}, {"mouse.move", "mouse.move.what"}, {"mouse.erase", "mouse.erase.what"}, {"mouse.line", "mouse.line.what"}, {"mouse.nudge", "mouse.nudge.what"}};
+                          {"mouse.height", "mouse.height.what"}, {"mouse.copy", "mouse.copy.what"}, {"mouse.move", "mouse.move.what"}, {"mouse.erase", "mouse.erase.what"}, {"mouse.line", "mouse.line.what"}};
 
 class FindField : public TextField {
 public:
@@ -106,7 +106,7 @@ KeysPage::KeysPage(const SettingsLinks &l, QWidget *parent) : QWidget(parent), m
         QList<KeyCell *> two;
         for (int i = 0; i < int(core::KeyMap::kSlots); ++i) {
             auto *k = new KeyCell(id, i, m_scroll->page());
-            connect(k, &QAbstractButton::clicked, this, [this, k] { if (m_listening == k) stop(); else listen(k); });
+            connect(k, &QAbstractButton::clicked, this, [this, k] { if (m_listening != k) listen(k); });      // второй щелчок двойного ожидание не снимает
             k->onClear = [this, id, i] { stop(); m_l.commands.map().clear(id.toStdString(), size_t(i)); tellNote({}); m_l.commands.apply(); };
             m_scroll->page()->pin(k);
             two << k;

@@ -151,7 +151,8 @@ bool Move::taken(const Id &track, std::int64_t from, std::int64_t to, const Pick
 }
 
 std::int64_t Move::onGrid(std::int64_t by, bool fine) const {
-    const std::int64_t start = m_pieces[0].start;
+    std::int64_t start = m_pieces[0].start;
+    if (!m_exact) for (const Piece &x : m_pieces) if (!isSound(m_base, x.track)) { start = x.start; break; }
     by = std::max(by, -m_first);
     if (fine && m_exact) return std::max<std::int64_t>(scaled(start + by, 1, kSample) * kSample, 0) - start;
     const Grid g(m_base);
@@ -173,7 +174,7 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     std::map<Id, std::map<std::int64_t, std::int64_t>> placed;     // куда уже встали другие из этой же правки
     bool planned = false;
     // Все едут по своим дорожкам: друг на друга не наедут, раз не стояли друг на друге
-    const bool plain = !w.copy && t.own;
+    bool plain = !w.copy && t.own && !t.push;
     const auto crowded = [&](const Id &track, std::int64_t from, std::int64_t to) {
         const auto t = placed.find(track);
         if (t == placed.end()) return false;
@@ -187,6 +188,43 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         fresh[type].push_back(insertTrack(out.project, m_rows, TrackType(type), line, m_names));
         return fresh[type].back();
     };
+    // Несколько сразу: за взятым едут все того же вида, и сколько дорожек было между ними, столько и останется
+    const int lead = m_base.get<Track>(m_pieces[0].track)->type;
+    std::vector<int> same;                                 // строки этого вида
+    int shift = 0;
+    if (!t.own && t.row >= 0) {
+        int was = 0, to = 0;
+        for (int i = 0; i < int(m_rows.rows.size()); ++i) {
+            const Track &z = *m_rows.rows[std::size_t(i)]->track;
+            if (z.type != lead) continue;
+            if (z.id == m_pieces[0].track) was = int(same.size());
+            if (i == t.row) to = int(same.size());
+            same.push_back(i);
+        }
+        shift = to - was;
+    }
+    // Дорожка этого вида, где свободно всем этим кускам: от строки at вниз; нет — новая под ней
+    const auto roomy = [&](const std::vector<const Piece *> &who, std::int64_t by, int type, int at) {
+        for (int i = at + 1; i < int(m_rows.rows.size()); ++i) {
+            const Track &z = *m_rows.rows[std::size_t(i)]->track;
+            if (z.type == type && !z.locked && std::none_of(who.begin(), who.end(), [&](const Piece *q) { return taken(z.id, q->start + by, q->end + by, except) || crowded(z.id, q->start + by, q->end + by); })) return z.id;
+        }
+        planned = true;
+        if (out.line < 0) out.line = at + 1;
+        fresh[type].push_back(insertTrack(out.project, m_rows, TrackType(type), at + 1, m_names));
+        return fresh[type].back();
+    };
+    const auto rowAt = [&](const Id &track) { int i = 0; while (i < int(m_rows.rows.size()) && !(m_rows.rows[std::size_t(i)]->track->id == track)) ++i; return i; };
+    // Едущим вместе со взятым (звуку видео) на своей дорожке тесно — все они с этой дорожки уходят на другую
+    std::map<Id, Id> aside;
+    if (!w.copy) {
+        std::map<Id, std::vector<const Piece *>> along;
+        for (const Piece &x : m_pieces) if (m_base.get<Track>(x.track)->type != lead) along[x.track].push_back(&x);
+        for (const auto &[track, who] : along) if (std::any_of(who.begin(), who.end(), [&](const Piece *q) { return taken(track, q->start + t.by, q->end + t.by, except); })) aside[track] = roomy(who, t.by, m_base.get<Track>(track)->type, rowAt(track));
+    }
+    if (!aside.empty()) plain = false;
+    std::set<Id> pushed;
+    std::vector<std::pair<Piece, Id>> moved;               // уступившие место: куда встали
     for (const Piece &x : m_pieces) {
         const bool main = &x == &m_pieces[0];
         const auto own = m_base.get<Track>(x.track);
@@ -200,9 +238,21 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
                 to = anew(own->type, line, from, end);
                 if (main) out.line = line;
             }
-        } else if (m_single && main && !t.own) {
+        } else if (!t.own && (m_single ? main : own->type == lead)) {
             const Track &over = *m_rows.rows[std::size_t(t.row)]->track;
-            if (over.type == own->type) { if (over.locked) return false; to = over.id; }
+            if (over.type == own->type) {
+                int k = 0;
+                while (!(m_rows.rows[std::size_t(same[std::size_t(k)])]->track->id == x.track)) ++k;
+                k += shift;
+                if (k < 0 || k >= int(same.size())) {      // этому дорожки уже не хватило
+                    out.line = k < 0 ? same.front() : same.back() + 1;
+                    to = anew(own->type, out.line, from, end);
+                } else {
+                    const Track &z = *m_rows.rows[std::size_t(same[std::size_t(k)])]->track;
+                    if (z.locked) return false;
+                    to = z.id;
+                }
+            }
             else {
                 int line = t.row + (w.lower ? 1 : 0);
                 const int sounds = firstSound(m_rows);     // звук — под остальными, остальное — над звуком
@@ -211,8 +261,25 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
                 to = anew(own->type, line, from, end);
             }
         }
+        if (const auto i = aside.find(x.track); i != aside.end() && to == x.track) to = i->second;
         const bool isNew = !m_base.get<Track>(to);
-        if (!isNew && (taken(to, from, end, except) || crowded(to, from, end))) {
+        // Кто стоит на этом месте, уступает: сам остаётся в то же время, но на дорожке ниже — взятый виден поверх него
+        if (!isNew && t.push && !w.copy && own->type == lead) {
+            const int at = rowAt(to);
+            const TrackRow &row = *m_rows.rows[std::size_t(at)];
+            for (std::size_t i = row.from(from); i < row.bars.size() && row.bars[i].start < end; ++i) {
+                const Bar &b = row.bars[i];
+                if (except.contains(b.id) || !pushed.insert(b.id).second) continue;
+                if (w.reach > 0 && std::min(end, b.end) - std::max(from, b.start) < w.reach) return false;       // задели краем — просто встают рядом
+                const Piece z = *pieceOf(m_base, b.id);
+                const Id low = roomy({&z}, 0, own->type, at);
+                place(out.project, z, low, 0, z.id, z.link, z.group);
+                placed[low][z.start] = z.end;
+                if (m_base.get<Track>(low)) moved.push_back({z, low});
+                m_moved = true;
+            }
+        }
+        if (!isNew && ((taken(to, from, end, except) && !(t.push && !w.copy && own->type == lead)) || crowded(to, from, end))) {
             // Копия легла поверх своего оригинала — на свободную дорожку того же вида, выше
             if (!w.copy || taken(to, from, end, m_all)) return false;
             Id free;
@@ -242,8 +309,9 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     if (planned) {
         Project shown = m_base;
         for (const Put &k : puts) place(shown, *k.x, k.to, t.by, k.as, k.link, k.group);
-        out.rows = shownRows(shown, m_base, m_rows, m_pieces.size());
-    } else out.rows = shownRows(out.project, m_base, m_rows, m_pieces.size());
+        for (const auto &[z, low] : moved) place(shown, z, low, 0, z.id, z.link, z.group);
+        out.rows = shownRows(shown, m_base, m_rows, m_pieces.size() + moved.size());
+    } else out.rows = shownRows(out.project, m_base, m_rows, m_pieces.size() + moved.size());
     return true;
 }
 
@@ -261,11 +329,11 @@ const Arranged &Move::to(const Where &w) {
                 if (const auto n = m.near_(e + w.by, best)) if (const std::int64_t d = std::abs(*n - e - w.by); d < best) { best = d; caught = *n - e; place = *n; }
         if (place) caught = m_exact ? std::max(caught, -m_first) : onGrid(caught, false);
     }
-    const bool lane = m_single && w.row >= 0 && w.row < int(m_rows.rows.size()) && !(m_rows.rows[std::size_t(w.row)]->track->id == m_pieces[0].track);
+    const bool lane = w.row >= 0 && w.row < int(m_rows.rows.size()) && !(m_rows.rows[std::size_t(w.row)]->track->id == m_pieces[0].track);
     const bool elsewhere = w.row < 0 || lane;
     Arranged out;
-    const auto go = [&](std::int64_t by, bool own, bool magnet) { return attempt({by, w.row, own, magnet ? place : std::nullopt}, w, out); };
-    const bool good = (elsewhere && ((place && go(caught, false, true)) || go(raw, false, false))) || (place && go(caught, true, true)) || go(raw, true, false);
+    const auto go = [&](std::int64_t by, bool own, bool magnet, bool push = false) { return attempt({by, w.row, own, magnet ? place : std::nullopt, push}, w, out); };
+    const bool good = (elsewhere && ((place && go(caught, false, true)) || go(raw, false, false) || (!w.copy && go(raw, false, false, true)))) || (place && go(caught, true, true)) || go(raw, true, false) || (!w.copy && go(raw, true, false, true));
     if (good) {
         m_now = std::move(out);
         m_changed = w.copy || m_moved;
@@ -280,7 +348,10 @@ const Arranged &Move::to(const Where &w) {
 Project Move::drop() const {
     Project p = m_now.project;
     settleJoins(p);
-    tidy(p, m_base);
+    // Сами попросили новую дорожку — прежняя остаётся, даже пустая: иначе с виду ничего не произошло бы
+    bool added = false;
+    p.each<Track>([&](const Track &t) { added = added || !m_base.get<Track>(t.id); });
+    if (!added) tidy(p, m_base);
     return p;
 }
 
@@ -373,6 +444,11 @@ const Arranged &Trim::to(std::int64_t by, std::int64_t reach, bool fine) {
         while (g.time(f) < low) f += std::max<std::int64_t>(1, g.frame(low) - f);
         while (g.time(f) > high) f -= std::max<std::int64_t>(1, f - g.frame(high));
         to = g.time(f) < low ? edge : g.time(f);
+    }
+    if (!m_exact && isSound(m_base, m_pieces[0].track)) for (const Piece &x : m_pieces) if (!isSound(m_base, x.track)) {
+        const std::int64_t e = m_left ? x.start : x.end, by_ = g.time(g.nearest(e + to - edge)) - e;
+        if (by_ >= m_low && by_ <= m_high) to = edge + by_;
+        break;
     }
     if (caught && std::abs(to - *caught) > g.time(1)) caught.reset();       // предел не пустил
     m_by = to - edge;

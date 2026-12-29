@@ -244,6 +244,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
                 l->missed = e.missed;
                 l->lost = e.lost;
                 l->halted = e.stopped;
+                l->broken = e.broken;
                 l->looked = int(l->found) + e.missed;
                 l->gpu = dots->how().gpu;
                 l->ms = core::nowMs() - began;
@@ -263,6 +264,7 @@ void MainWindow::runFollow(std::shared_ptr<Follow> l) {
                 l->lost = e.lost;
                 l->looked = e.looked;
                 l->halted = e.stopped;
+                l->broken = e.broken;
             } else if (const auto picture = reel.frame(l->way.from, c.stop())) l->line = neuro::findForm(*picture, neuro::formPoints(l->start, !l->mask), look, c.stop());
             else if (!c.stopped()) throw std::runtime_error("no frame");
             l->gpu = memory->how().gpu || (look && eye && eye->looked());

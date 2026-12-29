@@ -116,7 +116,7 @@ TakeResult takeAll(const TakeJob &job, std::stop_token stop) {
     FilmJob film;
     film.project = job.project;
     film.setup = job.setup;
-    film.frame = core::renderFrame(job.setup.size, set->width, set->height);
+    film.frame = core::renderFrame(job.setup, set->width, set->height);
     film.clock = core::renderClock(job.project, job.setup, job.span);
     film.indexes = job.indexes;
     film.wait = job.wait;

@@ -68,18 +68,18 @@ void MainWindow::applyOne(const core::Clip &was, const core::Media &media, const
     const QString name = tx("step.one").arg(oneName(step.type));
     s.text = {name, tx("one.note"), tx("one.stop.ask"), tx("one.stop.text"), tx("one.busy"), tx("fit.busy.text"), {}};
     s.work = [made, was, media, step, store = m_player->edits()](TaskControl &c) { *made = sound::makeEdit(media, was, step, *store, c.stop(), [&c](double v) { c.part(v); }); };
-    s.done = [this, made, was, name, id = m_workspace->session().id()](bool stopped) {
+    s.done = [this, made, was, name, at = m_workspace->at(), id = m_workspace->session().id()](bool stopped) {
         if (stopped || !(m_workspace->session().id() == id)) return;
         if (made->result != sound::EditMade::Result::Done) return sayOne(made->result, made->step.type);
-        m_voice->later([this, made, was, name] {
-            core::Project p = m_workspace->project();
+        m_voice->later([this, made, was, name, at] {
+            core::Project p = viewAt(at);
             const auto now = p.get<core::Clip>(was.id);
             const auto t = now ? p.get<core::Track>(now->track) : nullptr;
             const auto n = t && !t->locked ? core::withEdit(*now, was, made->step) : std::nullopt;
             if (!n) { m_messages->show(core::MessageKind::Info, tx("one.changed"), tx("one.changed.text")); return; }
             m_timeline->clearSegment();
             p.put(*n);
-            m_workspace->edit(std::move(p), name);
+            editAt(at, std::move(p), name);
         });
     };
     m_tasks->start(std::move(s));

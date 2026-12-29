@@ -32,8 +32,7 @@ public:
     CueEditor *editor() const { return m_editor; }
     void finish(bool write);                                   // закрыть строку; write — записать напечатанное
     void writeText();                                          // записать, строка остаётся
-    std::function<void(QWidget *, const QString &, std::function<void(const QString &)>)> pickColor;
-    std::function<void(class CueField *)> pickFont;
+    std::function<void()> onLetters;                           // в поле выделили другие буквы
     std::function<QList<MenuItem>()> who;                      // «Кто говорит»: щелчок по имени в раскрытой строке
     std::function<bool(const core::Id &, const core::RichText &)> onText;      // ложь — писать нечего
     std::function<QString(const core::Id &, std::int64_t start, std::int64_t end)> onTime;
@@ -44,6 +43,7 @@ public:
     std::function<void()> onEditing;                           // открыли или закрыли
 
     void setSpelling(TextCheck *t) { m_spelling = t; }         // подчёркивать ошибки
+    std::function<void(const core::Id &, std::size_t byte)> onSplit;           // «Разделить здесь» из поля
     std::function<void(const QString &)> onRemember;           // «Это не ошибка»
     int numberOf(const core::Id &id) const { return rowOf(id) + 1; }
     std::vector<TextCheck::Line> lines() const { std::vector<TextCheck::Line> r; r.reserve(m_rows.size()); for (const Row &x : m_rows) r.push_back({x.cue->id, x.cue->text}); return r; }

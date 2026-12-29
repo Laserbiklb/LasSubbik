@@ -6,7 +6,7 @@
 
 namespace core {
 
-bool WaterMark::seen() const { return on && text.find_first_not_of(" \t\r\n") != std::string::npos; }
+bool WaterMark::seen() const { return on && !hidden && text.find_first_not_of(" \t\r\n") != std::string::npos; }
 
 CueStyle markStyle() {
     CueStyle s;
@@ -30,11 +30,14 @@ WaterMark markOf(const Project &p) {
     m.bind = j["bind"];
     m.corners = j["corners"].toBool();
     m.seconds = int(std::clamp<std::int64_t>(j["seconds"].toInt(10), 1, 3600));
+    if (const auto lane = p.get<Track>(kMarkTrack)) m.hidden = !lane->visible;
     return m;
 }
 
 void setMark(Project &p, const WaterMark &m) {
-    if (markOf(p) == m) return;
+    if (p.at || markOf(p) == m) return;                    // внутри составного знака нет
+    const auto lane = p.get<Track>(kMarkTrack);
+    const Json before = p.settings()->mark;
     Json j{Json::Object()};
     j.set("on", m.on);
     j.set("text", m.text);
@@ -42,10 +45,26 @@ void setMark(Project &p, const WaterMark &m) {
     j.set("corners", m.corners);
     j.set("seconds", m.seconds);
     if (!m.bind.isNull()) j.set("bind", m.bind);
+    // Выключили — место помнится до следующего раза
+    const bool known = lane || (before.isObject() && !before["place"].isNull());
+    const double place = lane ? lane->order : known ? before["place"].toDouble() : 0;
+    if (!m.on && known) j.set("place", place);
     ProjectSettings s = *p.settings();
     s.mark = std::move(j);
     p.put(std::move(s));
+    if (!m.on) { if (lane) p.erase<Track>(kMarkTrack); return; }
+    if (lane) return;
+    const Id fresh = addTrack(p, TrackType::Mark, {});     // сначала — под субтитрами, над остальным
+    Track n = *p.get<Track>(fresh);
+    p.erase<Track>(fresh);
+    n.id = kMarkTrack;
+    n.name = "Вотермарка";
+    n.height = kMarkHeight;
+    if (known) n.order = place;
+    p.put(std::move(n));
 }
+
+double markLane(const Project &p) { const auto t = p.get<Track>(kMarkTrack); return t ? t->order : kOnTop; }
 
 void turnMark(Project &p, bool on) {
     WaterMark m = markOf(p);

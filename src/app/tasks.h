@@ -78,10 +78,12 @@ public:
     bool running(int id) const { return m_list.find(id); }
     bool busy() const;                        // идёт рендер, ручная задача или загрузка: «Дождитесь конца задачи»
     void openWindow(int id);
+    bool hasWindow(int id) const { const auto i = m_runs.find(id); return i != m_runs.end() && i->second.spec.window; }
     void collapse(int id);
     void openList();
     // Для полоски: задачи без открытого окна
     QList<int> inStrip() const;
+    bool doing(const char *kind) const { for (const auto &[id, r] : m_runs) if (!qstrcmp(r.spec.kind, kind)) return true; return false; }
     QString line(int id) const;               // «Распознаю речь, 43 %, осталось 2 мин»
     QString state(int id) const;              // «43 %, осталось 2 мин» или «Ждёт видеокарту»
     QString name(int id) const;

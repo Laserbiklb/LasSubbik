@@ -218,7 +218,8 @@ void ChatWindow::check() {
     m_status->setColor(color);
     m_buttons[0]->setText(tx(m_copied ? "trans.copy.again" : "trans.copy"));
     m_buttons[4]->setEnabled(n > 0);
-    if (!t.cues.empty()) m_head->setText(tx("trans.part").arg(m_at + 1).arg(parts()).arg(t.cues.front().number).arg(t.cues.back().number) + (t.done ? tx("trans.part.done") : QString()));
+    const bool row = !t.cues.empty() && t.cues.back().number - t.cues.front().number + 1 == int(t.cues.size());        // выделенные бывают вразброс
+    if (!t.cues.empty()) m_head->setText((row ? tx("trans.part").arg(m_at + 1).arg(parts()).arg(t.cues.front().number).arg(t.cues.back().number) : tx("trans.part.some").arg(m_at + 1).arg(parts()).arg(t.cues.size())) + (t.done ? tx("trans.part.done") : QString()));
     m_buttons[5]->setEnabled(m_at > 0);
     m_buttons[6]->setEnabled(m_at + 1 < parts());
     place();

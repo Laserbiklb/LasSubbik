@@ -125,7 +125,30 @@ static void styles() {
         CHECK(std::abs(loud(y) - loudGoal(u.style, m)) < (m == Manner::Shout ? 3.5 : 1) && peak <= .8914f);
         if (u.fix.noise) CHECK(listen(y).noise < f.noise - 5);
         CHECK(listen(y).noise < f.noise + (m == Manner::Shout ? 16 : 11));
-        for (const double v : tone) CHECK(std::abs(v) <= 6 && (u.style != Style::Clean || v == 0));
+        for (const double v : tone) CHECK(std::abs(v) <= 12 && (u.style != Style::Clean || v == 0));
+    }
+    // Копия на ходу звучит так же: стиль в ней не теряется, даже если его ставят ещё раз
+    {
+        BetterUse u; u.found = f; u.style = Style::Trailer; u.fix = usualFix(f, u.style, 16);
+        const auto e = betterEffect(std::make_shared<const BetterUse>(u));
+        const auto a = makeBetter();
+        a->set(e);
+        std::vector<float> head(s.begin(), s.begin() + kRate * 2);
+        a->process(head.data(), int(head.size() / 2));
+        const auto b = a->clone();
+        b->set(e);
+        std::vector<float> x(s.begin() + kRate * 2, s.begin() + kRate * 6), y = x;
+        a->process(x.data(), int(x.size() / 2));
+        b->process(y.data(), int(y.size() / 2));
+        CHECK(x == y);
+    }
+    // Варианты слышно друг от друга: при обычной «Силе» хоть одна полоса отличается не меньше чем на 2,5 дБ
+    for (int i = 1; i < kStyles; ++i) for (int k = i + 1; k < kStyles; ++k) {
+        BetterUse x, y; x.found = y.found = f; x.style = Style(i); y.style = Style(k);
+        const auto p = styleTone(x), q = styleTone(y);
+        double most = 0;
+        for (std::size_t n = 0; n < p.size(); ++n) most = std::max(most, std::abs(p[n] - q[n]));
+        CHECK(most >= 2.5);
     }
     // Снята «Голос тихий» — громкость прежняя; «Сила» 0 — характера нет
     { BetterUse u; u.found = f; u.style = Style::Announcer; settleGain(u, part); CHECK(std::abs(loud(through(u, s)) - f.lufs) < 1); u.strength = 0; for (const double v : styleTone(u)) CHECK(v == 0); CHECK(styleDensity(u) == 0); }
@@ -176,7 +199,7 @@ int main(int argc, char **argv) {
             say(std::filesystem::path(core::fromUtf8(argv[i])).stem().string().c_str(), r);
             std::vector<float> piece;
             const auto x = listen(s, &piece);
-            if (x.speech) for (const core::Style k : {core::Style::Announcer, core::Style::Dub, core::Style::Podcast}) { core::BetterUse u; u.found = x; u.style = k; u.fix = core::usualFix(x, k, 30); settleGain(u, piece); const auto y = through(u, s); std::printf("    %-9s %.1f LUFS, паузы %.1f, усиление %+.1f\n", core::styleName(k), loud(y), listen(y).noise, u.gain); }
+            if (x.speech) for (const core::Style k : {core::Style::Announcer, core::Style::Dub, core::Style::Podcast, core::Style::Narrator, core::Style::Trailer}) { core::BetterUse u; u.found = x; u.style = k; u.fix = core::usualFix(x, k, 30); settleGain(u, piece); const auto y = through(u, s); std::printf("    %-9s %.1f LUFS, паузы %.1f, усиление %+.1f\n", core::styleName(k), loud(y), listen(y).noise, u.gain); }
             std::printf("    %.0f мс на %.0f с\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(), double(s.size()) / 96000);
         }
         return 0;

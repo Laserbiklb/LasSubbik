@@ -1,5 +1,6 @@
 #pragma once
-// Вкладка «Профи», выбрана реплика: все настройки надписи по разделам. Листы TabPro и AllText; градиент — WinGrad.
+// Панель реплики на вкладке «Субтитры»: наверху главное (looktab.h), под ним остальное свёрнутыми разделами.
+// Градиент — лист WinGrad.
 #include "bindmenu.h"
 #include "pictureform.h"
 #include "gradientpopup.h"
@@ -8,19 +9,25 @@
 
 class ProCue : public LookTab {
 public:
-    ProCue(QWidget *page, Settings &settings, QObject *parent) : LookTab(page, settings, parent, QStringLiteral("proCueOpen")) {}
-    void leave();                                              // страницу забирает видео
+    ProCue(QWidget *page, Settings &settings, QObject *parent, const QString &key) : LookTab(page, settings, parent, key) {}
+    ProCue(QWidget *page, Settings &settings, QObject *parent) : LookTab(page, settings, parent, QStringLiteral("cueOpen")) {}
     std::function<void(bool mesh)> onShape;                    // «Углы», «Сетка»
     std::function<void()> onFlat;                              // «Вернуть ровную»
+    std::function<int()> pulling;                              // что тянут на видео: 1 — углы, 2 — сетку
     std::function<bool()> bent;                                // есть ли перспектива или сетка
     BindEdit onBind;
     BindBox *binding() const { return m_bind; }
     GradientPopup *gradients() const { return m_gradient; }
 
 protected:
-    void buildRight() final;
+    using Names = std::vector<std::string>;
+    void more(QBoxLayout *v) override;
+    void diamond(QHBoxLayout *h, const QString &name, const Names &rows) override { key(h, name, [rows](const core::CueStyle &) { return rows; }); }
+    virtual bool joined() const { return true; }               // главное уже есть наверху панели — в разделах не повторяется
+    bool points() const;                                       // раздел «Движение по точкам» открыт или точки есть: у чисел видны ромбы
+    void words(QBoxLayout *v, const char *name);               // подзаголовок внутри раздела
+    void moving(QBoxLayout *v);
     QString shape() const override;
-    virtual void head(QBoxLayout *v) { whose(v); }
     virtual void sections(QBoxLayout *v);
     // Ключи и градиент: у картинки — свои
     virtual core::KeyMark markOf(const core::Id &id, const std::string &row, std::int64_t at) const;
@@ -38,11 +45,14 @@ protected:
     }
     virtual QString away() const { return tx("pro.key.away.cue"); }
 
-    using Names = std::vector<std::string>;
-    struct Num { double low, high; QString unit; bool curved = false; int decimals = 1; double k = 1; };      // пределы ползунка; k — во сколько раз показанное больше
+    struct Num { double low, high; QString unit; bool curved = false; int decimals = 1; double k = 1; bool dial = false; };      // пределы ползунка; k — во сколько раз показанное больше
     QHBoxLayout *number(QBoxLayout *v, const char *name, const std::string &key, const Num &n, const char *title, std::function<double &(core::CueStyle &)> at, const char *tip = nullptr);
     void key(QHBoxLayout *h, const QString &name, std::function<Names(const core::CueStyle &)> rows);
     void space(QHBoxLayout *h);                                // место ромба у строк без ключа
+    // Угол, как в Photoshop: 90° — свет сверху, −90° — снизу
+    QHBoxLayout *angle(QBoxLayout *v, const char *name, const std::string &key, const char *title, std::function<double &(core::CueStyle &)> at, const char *tip) { Num n{-180, 180, QStringLiteral("°")}; n.dial = true; return number(v, name, key, n, title, std::move(at), tip); }
+    void fade(QBoxLayout *v, const char *title, std::function<std::string &(core::CueStyle &)> at);         // непрозрачность — у самого цвета
+    void choice(QBoxLayout *v, const char *name, const std::string &key, const char *title, const QStringList &all, std::function<int(const core::CueStyle &)> get, std::function<void(core::CueStyle &, int)> set);
     QHBoxLayout *toggle(QBoxLayout *v, const char *name, const char *title, std::function<bool &(core::CueStyle &)> at);
     void paint(QBoxLayout *v, const char *name, const char *title, core::Paint what, std::function<std::string &(core::CueStyle &)> at);
     QBoxLayout *part(QBoxLayout *v, const QString &key_, const QString &name, std::function<QString(const core::Project &)> right);

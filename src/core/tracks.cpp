@@ -1,4 +1,5 @@
 #include "tracks.h"
+#include "decor.h"
 #include "files.h"
 #include "mask.h"
 #include <algorithm>
@@ -43,6 +44,8 @@ bool barOf(const Project &p, Kind k, const ObjectPtr &o, Id &track, Bar &b) {
     return true;
 }
 
+std::string noteOf(const Project &p, const Track &t) { return t.id == kMarkTrack ? markOf(p).text : std::string(); }
+
 bool earlier(const Bar &a, const Bar &b) { return a.start != b.start ? a.start < b.start : a.id < b.id; }
 
 void close(TrackRow &r) {
@@ -59,6 +62,7 @@ std::map<Id, std::shared_ptr<TrackRow>> build(const Project &p, const std::set<I
         if (only && !only->count(t.id)) return;
         auto row = std::make_shared<TrackRow>();
         row->track = p.get<Track>(t.id);
+        row->note = noteOf(p, t);
         r.emplace(t.id, std::move(row));
     });
     // Соседние клипы обычно с одной дорожки: ищем её один раз
@@ -146,6 +150,7 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
     const auto trackOf = [](const ObjectPtr &o) { return o->kind() == Kind::Clip ? static_cast<const Clip &>(*o).track : o->kind() == Kind::Cue ? static_cast<const Cue &>(*o).track : static_cast<const Block &>(*o).track; };
     for (const Change &c : all) {
         if (c.kind == Kind::Media || c.kind == Kind::Person) return rowsOf(p);
+        if (c.kind == Kind::Settings && p.get<Track>(kMarkTrack)) heads.insert(kMarkTrack);      // сменился текст
         if (c.kind == Kind::Track) heads.insert(c.after ? c.after->id : c.before->id);
         if (c.kind != Kind::Clip && c.kind != Kind::Cue && c.kind != Kind::Mask && c.kind != Kind::Drawing) continue;
         if (c.before) touched[trackOf(c.before)].out.push_back(&c);
@@ -162,6 +167,7 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before) {
         if (i == now.end() || i->second->track->type != t->type) { anew.insert(id); continue; }
         auto r = std::make_shared<TrackRow>(*i->second);
         r->track = t;
+        r->note = noteOf(p, *t);
         i->second = std::move(r);
     }
     for (auto &[id, c] : touched) {
@@ -201,7 +207,7 @@ std::vector<Lane> lanes(const Rows &r, int height) {
     for (const auto &x : r.rows) {
         int h = std::clamp(x->track->height, kLaneMin, kLaneMax);
         if (x->track->height <= 0) {
-            h = std::clamp(left / free, kLaneLow, kLaneHigh);    // остаток от деления достаётся нижним: пустой полоски нет
+            h = std::clamp(left / free, x->track->type == int(TrackType::Audio) ? kLaneSound : kLaneLow, kLaneHigh);    // остаток от деления достаётся нижним: пустой полоски нет
             left -= h;
             --free;
         }
@@ -218,6 +224,12 @@ void openCurve(std::vector<Lane> &l, int row) {
 }
 
 int lanesHeight(const std::vector<Lane> &l) { return l.empty() ? 0 : l.back().y + l.back().h + l.back().below; }
+
+int lineAt(const std::vector<Lane> &l, int y) {
+    int n = 0;
+    while (n < int(l.size()) && y > l[std::size_t(n)].y + l[std::size_t(n)].h / 2) ++n;
+    return n;
+}
 
 int laneAt(const std::vector<Lane> &l, int y) {
     if (y < 0) return -1;

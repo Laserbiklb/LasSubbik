@@ -38,6 +38,7 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     pen->setToolTip(tx("tool.pen.tip"));
     m_tools = {cursor, cutter, pen, magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
     m_keys->hide();
+    m_mic = new RecordButton(this);
     m_prev = tool("prev", tx("play.prev"), "frame.prev");
     m_next = tool("next", tx("play.next"), "frame.next");
     m_full = tool("full", tx("view.full"), "full");
@@ -52,8 +53,12 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_length = new Label(zero, 13, 400, kGray, this);
     m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
+    m_near = new Slider(tx("zoom.name"), 0, 1000, this);
+    m_near->setToolTip(tx("zoom.slider.tip"));
     m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("0,25×"), QStringLiteral("0,5×"), QStringLiteral("0,75×"), QStringLiteral("1×"), QStringLiteral("1,25×"), QStringLiteral("1,5×"), QStringLiteral("2×")}, 3, this);
     m_volume = new Slider(tx("volume.name"), 62, 100, this);
+    setMouseTracking(true);
+    for (Label *l : {m_time, m_length}) { l->setCursor(Qt::PointingHandCursor); l->setToolTip(tx("time.tip")); }
 }
 
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
@@ -65,7 +70,7 @@ void ToolStrip::setPencil(bool on) {
     m_tools[0]->setChecked(!on);
     m_tools[1]->setChecked(false);
     m_tools[2]->setChecked(on);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_tools[3], m_tools[4], m_prev, m_next, m_full, m_zoom}) w->setVisible(!on);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_tools[3], m_tools[4], m_mic, m_prev, m_next, m_full, m_zoom, m_near}) w->setVisible(!on);
     m_penBar->setVisible(on);
     setTab(m_tab);
 }
@@ -103,8 +108,11 @@ void ToolStrip::setPlayer(Player &p, Settings &s) {
     connect(&p, &Player::stateChanged, this, state);
     static constexpr double steps[] = {1, 2, 4, 8, 12};
     m_zoom->onChange = [&p](int i) { if (i == 0) p.setZoom(core::Zoom{}); else p.setZoom(steps[i]); };
+    // По ощущению ровно: каждая четверть пути — примерно вдвое ближе
+    connect(m_near, &QSlider::valueChanged, this, [&p](int v) { if (v <= 0) p.setZoom(core::Zoom{}); else p.setZoom(std::pow(core::Zoom::kMax, v / 1000.)); });
     connect(&p, &Player::zoomChanged, this, [this, &p] {
         const double k = p.zoom().k;
+        if (!m_near->isSliderDown()) { const QSignalBlocker quiet(m_near); m_near->setValue(k <= 1 ? 0 : qRound(1000 * std::log(k) / std::log(core::Zoom::kMax))); }
         int at = -1;
         for (int i = 0; i < 5; ++i) if (std::abs(steps[i] - k) < .005) at = i;
         m_zoom->setShown(k <= 1 ? QString() : QString::number(qRound(k * 100)) + QStringLiteral(" %"), at, k > 1);
@@ -119,6 +127,8 @@ void ToolStrip::setPlayer(Player &p, Settings &s) {
     m_volume->setValue(option(s, "volume").toInt());
     p.setVolume(m_volume->value());
     connect(m_volume, &QSlider::valueChanged, this, [&p, &s](int v) { p.setVolume(v); s.set(QStringLiteral("volume"), v); });
+    connect(m_volume, &QSlider::valueChanged, this, [this](int v) { m_volume->setToolTip(QString::number(v) + QStringLiteral(" %")); update(); });
+    m_volume->setToolTip(QString::number(m_volume->value()) + QStringLiteral(" %"));
     p.setQuality(option(s, "quality").toString());
     m_zoom->more = [&p, &s] {
         QList<MenuItem> l{MenuItem::separator()};
@@ -180,10 +190,22 @@ bool ToolStrip::eventFilter(QObject *o, QEvent *e) {
 }
 
 void ToolStrip::mousePressEvent(QMouseEvent *e) {
+    // Значок выключает звук просмотра и возвращает прежнюю громкость
+    if (e->button() == Qt::LeftButton && m_spkX >= 0 && QRect(m_spkX - 4, height() / 2 - 14, 24, 28).contains(e->pos())) {
+        if (m_volume->value() > 0) { m_loud = m_volume->value(); m_volume->setValue(0); } else m_volume->setValue(m_loud > 0 ? m_loud : 62);
+        update();
+        return e->accept();
+    }
     QRect seen = m_time->geometry();           // только сами цифры, а не пустое место слева
     if (!m_pencil) seen.setLeft(seen.right() - 80);
     if (e->button() == Qt::LeftButton && (seen.contains(e->pos()) || (m_length->isVisible() && m_length->geometry().contains(e->pos())))) return openTime();
-    QWidget::mousePressEvent(e);
+    e->accept();                               // промежуток между кнопками — не пустое место таймлайна
+}
+
+void ToolStrip::mouseMoveEvent(QMouseEvent *e) {
+    const bool on = m_spkX >= 0 && QRect(m_spkX - 4, height() / 2 - 14, 24, 28).contains(e->pos());
+    setCursor(on ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    setToolTip(on ? tx(m_volume->value() > 0 ? "volume.off.tip" : "volume.on.tip") : QString());
 }
 
 void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
@@ -192,7 +214,7 @@ void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
 
 void ToolStrip::setTab(Tab t) {
     m_tab = t;
-    m_keys->setVisible(!m_pencil && ((m_pro && (t == Tab::Clean || t == Tab::Pro)) || (m_maskKeys && t == Tab::Clean) || m_recording));
+    m_keys->setVisible(!m_pencil && ((m_maskKeys && t == Tab::Clean) || m_recording));
     arrange();
 }
 
@@ -223,7 +245,13 @@ void ToolStrip::arrange() {
     m_speed->show();
     int x = 10;
     for (int i = 0; i < 6; ++i) {
-        if (i == 3) { m_lineX = x + 6; x += 13; }
+        if (i == 3) {                              // курсор, обрезка, карандаш и микрофон, потом черта
+            const int mic = qMax(30, m_mic->sizeHint().width());
+            put(m_mic, x, mic, 28);
+            x += mic;
+            m_lineX = x + 6;
+            x += 13;
+        }
         put(m_tools[i], x, 30, 28);
         if (!m_tools[i]->isHidden()) x += 30;
     }
@@ -248,6 +276,9 @@ void ToolStrip::arrange() {
     put(m_speed, x, speed, 28);
     x -= 6 + 104;
     put(m_zoom, x, 104, 28);
+    // Ползунок приближения прячется самым первым: у поля рядом то же самое
+    m_near->setVisible(w >= 1000);
+    if (w >= 1000) { x -= 8 + 84; put(m_near, x, 84, 28); }
     const int right = x;
     // Посередине: время 150, назад 28, пуск 32, вперёд 28, длина 150, между ними по 6
     int c = w / 2 - 206;
@@ -272,6 +303,6 @@ void ToolStrip::paintEvent(QPaintEvent *) {
     p.fillRect(0, height() - 1, width(), 1, QColor(kTop));
     if (!m_pencil) p.fillRect(m_lineX, height() / 2 - 9, 1, 18, QColor(0x3c, 0x3c, 0x3c));
     if (m_spkX >= 0) {
-        drawIcon(p, QStringLiteral("spk"), QRectF(m_spkX, height() / 2 - 8, 16, 16), QColor(kGray));
+        drawIcon(p, m_volume->value() > 0 ? QStringLiteral("spk") : QStringLiteral("spkx"), QRectF(m_spkX, height() / 2 - 8, 16, 16), m_volume->value() > 0 ? QColor(kGray) : QColor(0xff, 0x8a, 0x80));
     }
 }

@@ -37,7 +37,7 @@ bool pictureBent(const Project &p, const Id &clip) {
     const CueStyle s = lookOf(*c);
     if (!s.mesh.isNull() || s.bend || c->keys.find("look.mesh")) return true;
     const core::Row *r = c->keys.find("look.bend");
-    return r && std::any_of(r->keys.begin(), r->keys.end(), [](const AnimKey &k) { return !k.value.n.empty() && k.value.n[0] != 0; });
+    return r && std::any_of(r->keys.begin(), r->keys.end(), [](const AnimKey &k) { return (!k.value.n.empty() && k.value.n[0] != 0) || (!k.value.word.empty() && k.value.word != "0"); });
 }
 bool straightenPicture(Project &p, const Id &clip, bool mesh) { return one(p, clip, [mesh](Project &q, const Id &id) { return straighten(q, id, mesh); }); }
 bool splitPicture(Project &p, const Id &clip, std::int64_t time, double u, double v) { return one(p, clip, [=](Project &q, const Id &id) { return splitMesh(q, id, time, u, v); }); }

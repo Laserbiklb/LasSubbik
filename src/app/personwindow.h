@@ -53,7 +53,7 @@ private:
     std::vector<std::shared_ptr<const core::Person>> m_people;
     std::vector<int> m_counts;
     core::Id m_current, m_naming;
-    int m_hot = -1, m_scroll = 0, m_top = 0;
+    int m_hot = -1, m_scroll = 0, m_top = 0, m_barAt = -1, m_barFrom = 0;
     Label *m_hint;
     TextField *m_field = nullptr;
     Button *m_merge, *m_drop;

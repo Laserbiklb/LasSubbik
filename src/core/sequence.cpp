@@ -274,7 +274,7 @@ std::vector<TrackPtr> tracks(const Project &p, TrackType type) {  // сверх�
 
 const std::string &Names::of(TrackType t) const { return t == TrackType::Video ? video : t == TrackType::Audio ? audio : t == TrackType::Subs ? subs : t == TrackType::Image ? image : t == TrackType::Drawing ? drawings : masks; }
 
-int rankOf(int type) { static constexpr int rank[] = {4, 5, 0, 1, 3, 2}; return rank[std::clamp(type, 0, 5)]; }
+int rankOf(int type) { static constexpr int rank[] = {5, 6, 0, 2, 4, 3, 1}; return rank[std::clamp(type, 0, 6)]; }
 Id addTrack(Project &p, TrackType type, const std::string &name, bool main) {
     double above = -1e6, below = 1e6;              // между чем встать
     int number = 1;
@@ -312,11 +312,11 @@ Id place(Project &p, TrackType type, const std::string &name, std::int64_t from,
 
 static Added added(Project p, std::span<const NewFile> files, std::int64_t cursor, const Names &names, const DropAt *drop) {
     Added r;
-    if (!p.table(Kind::Track).size()) {
-        addTrack(p, TrackType::Video, names.video, true);
-        addTrack(p, TrackType::Video, names.video);
+    bool bare = true;                                      // водяной знак могли включить и до первого файла
+    p.each<Track>([&](const Track &t) { bare = bare && t.type == int(TrackType::Mark); });
+    if (bare) {
+        addTrack(p, TrackType::Video, names.video, true);      // остальные появятся, когда понадобятся
         addTrack(p, TrackType::Audio, names.audio, true);
-        addTrack(p, TrackType::Audio, names.audio);
     }
     bool video = false;
     p.each<Media>([&](const Media &m) { video |= m.type == int(MediaType::Video); });
@@ -325,8 +325,8 @@ static Added added(Project p, std::span<const NewFile> files, std::int64_t curso
             if (f.media.type == int(MediaType::Video)) {
                 std::int64_t num, den;
                 standardFps(f.fpsNum, f.fpsDen, num, den);
-                p = withFps(std::move(p), num, den);
-                if (f.width > 0 && f.height > 0) {
+                if (!p.settings()->rated) p = withFps(std::move(p), num, den);
+                if (!p.settings()->sized && f.width > 0 && f.height > 0) {
                     const int w = (f.width + 1) / 2 * 2, h = (f.height + 1) / 2 * 2;
                     if (names.frame) p = names.frame(std::move(p), w, h);
                     ProjectSettings s = *p.settings();

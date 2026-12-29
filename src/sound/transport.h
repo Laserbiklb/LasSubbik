@@ -26,6 +26,7 @@ class Transport {
 public:
     explicit Transport(std::unique_ptr<Output> output);
     ~Transport();
+    void reread(std::set<std::string> files);                          // файлы пересохранили; следом — setProject
     void setProject(core::Project p);                                  // правка слышна и на ходу
     void setVolume(double v) { m_volume = float(v); }                  // громкость просмотра, 0–1; в ролик не попадает
     void setRate(double r);                                            // скорость просмотра 0,25–2, высота голоса прежняя; и на ходу
@@ -83,7 +84,8 @@ private:
     enum class Mode { Idle, Play, Scrub } m_mode = Mode::Idle;
     int m_turn = 0;                                                    // растёт с каждой командой
     double m_rate = 1;
-    bool m_edited = false, m_rated = false, m_running = false;
+    std::set<std::string> m_renewed;
+    bool m_edited = false, m_rated = false, m_running = false, m_stale = false;     // stale — играет очередь прежнего места
     core::Project m_project;
 
     struct Record { std::int64_t from; int count; std::vector<float> s; std::vector<TrackPeak> tracks; std::vector<Squeeze> squeezes; };

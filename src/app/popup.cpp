@@ -80,11 +80,13 @@ void Popup::paintEvent(QPaintEvent *) {
     round(p, body(), m_radius, m_back);
 }
 
-namespace { quint64 g_closedBy = 0; }
-bool Popup::closedBy(const QMouseEvent *e) { return e->timestamp() && e->timestamp() == g_closedBy; }
+namespace { quint64 g_closedBy = 0; QPointer<QWidget> g_pressed, g_opener; }
+void Popup::pressed(QWidget *button) { g_pressed = button; }
+bool Popup::closedBy(const QMouseEvent *e, const QWidget *button) { return e->timestamp() && e->timestamp() == g_closedBy && g_opener == button; }
+void Popup::showEvent(QShowEvent *e) { if (!m_aside && !m_opener) m_opener = std::exchange(g_pressed, nullptr); QWidget::showEvent(e); }
 
 void Popup::mousePressEvent(QMouseEvent *e) {
-    if (isWindow() && (windowFlags() & Qt::WindowType_Mask) == Qt::Popup && !body().contains(e->position().toPoint())) { g_closedBy = e->timestamp(); close(); }
+    if (isWindow() && (windowFlags() & Qt::WindowType_Mask) == Qt::Popup && !body().contains(e->position().toPoint())) { g_closedBy = e->timestamp(); g_opener = m_opener; close(); }
 }
 
 void Popup::hideEvent(QHideEvent *e) { QWidget::hideEvent(e); if (!m_aside) emit closed(); }
@@ -126,7 +128,7 @@ void Menu::popupAt(const QPoint &pos, int otherY) {
     m_scroll = 0;
     m_armed = false;
     m_openAt = QCursor::pos();
-    setBodySize({qMax(int(std::ceil(w)), m_minWidth), h});
+    setBodySize({qMin(qMax(int(std::ceil(w)), m_minWidth), area.width()), h});
     if (at.y() + h > area.bottom() + 1) at.setY(otherY != kNoOther && otherY - h >= area.top() ? otherY - h : area.bottom() + 1 - h);
     at.setX(qMax(area.left(), qMin(at.x(), area.right() + 1 - body().width())));
     at.setY(qMax(area.top(), at.y()));
@@ -185,7 +187,7 @@ void Menu::paintEvent(QPaintEvent *e) {
             t.adjust(20, 0, 0, 0);
         }
         if (m.picture) { m.picture(p, QRectF(t.x(), r.center().y() - 8.5, 18, 18), fg); t.adjust(30, 0, 0, 0); }
-        if (m.words) m.words(p, t, fg); else theme::text(p, t, Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg);
+        if (m.words) m.words(p, t, fg); else theme::text(p, t.adjusted(0, 0, m.sub ? -14 : m.right.isEmpty() ? 0 : -10 - textWidth(m.right, inter(12)), 0), Qt::AlignLeft | Qt::AlignVCenter, m.text, inter(), fg, true);
         if (m.sub) {
             const QPointF c(t.right() - 3, r.center().y());
             p.setPen(Qt::NoPen);
@@ -304,6 +306,7 @@ void Menu::mousePressEvent(QMouseEvent *e) {
     const QPoint g = e->globalPosition().toPoint();
     for (Menu *m = this; m; m = m->m_sub) if (m->body().contains(m->mapFromGlobal(g))) return;
     g_closedBy = e->timestamp();
+    g_opener = m_opener;
     closeAll();
 }
 
@@ -377,9 +380,22 @@ public:
         m_key = key;
         m_area = QRect(owner->mapToGlobal(QPoint()), owner->size());
         const QFont f = inter(12.5);
-        const int w = int(std::ceil(textWidth(text, f) + (key.isEmpty() ? 0 : 8 + textWidth(key, f)))) + 20;
-        resize(w + 2, 30);
         const QRect area = workArea(cursor);
+        // Длинная — в несколько строк по словам
+        const double most = qMin(440, area.width() - 40);
+        m_lines.clear();
+        for (const QString &part : text.split(u'\n')) {
+            QString now;
+            for (const QString &word : part.split(u' ')) {
+                const QString more = now.isEmpty() ? word : now + u' ' + word;
+                if (!now.isEmpty() && textWidth(more, f) > most) { m_lines << now; now = word; } else now = more;
+            }
+            m_lines << now;
+        }
+        double wide = 0;
+        for (const QString &l : m_lines) wide = qMax(wide, textWidth(l, f));
+        if (!key.isEmpty()) wide = qMax(wide, textWidth(m_lines.last(), f) + 8 + textWidth(key, f));
+        resize(int(std::ceil(wide)) + 22, 30 + 18 * int(m_lines.size() - 1));
         QPoint at(cursor.x() + 2, cursor.y() + 20);
         if (at.y() + height() > area.bottom()) at.setY(cursor.y() - height() - 6);
         at.setX(qMax(area.left(), qMin(at.x(), area.right() - width())));
@@ -400,13 +416,14 @@ protected:
         round(p, QRectF(rect()).adjusted(1, 1, -1, -1), 6, QColor(kButtonHover));
         const QFont f = inter(12.5);
         const QRectF r = QRectF(rect()).adjusted(11, 0, -10, 0);
-        theme::text(p, r, Qt::AlignLeft | Qt::AlignVCenter, m_text, f, QColor(kText));
-        if (!m_key.isEmpty()) theme::text(p, r, Qt::AlignRight | Qt::AlignVCenter, m_key, f, QColor(kGray));
+        for (int i = 0; i < m_lines.size(); ++i) theme::text(p, QRectF(r.left(), 18 * i, r.width(), 30), Qt::AlignLeft | Qt::AlignVCenter, m_lines[i], f, QColor(kText));
+        if (!m_key.isEmpty()) theme::text(p, QRectF(r.left(), r.bottom() - 30, r.width(), 30), Qt::AlignRight | Qt::AlignVCenter, m_key, f, QColor(kGray));
     }
 
 private:
     QPointer<QWidget> m_owner;
     QString m_text, m_key;
+    QStringList m_lines;
     QRect m_area;
     QTimer m_timer;
 };

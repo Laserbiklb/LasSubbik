@@ -13,6 +13,7 @@
 #include <QPainterPath>
 #include <QScrollArea>
 #include <cmath>
+#include <limits>
 #include <QApplication>
 #include <QLineEdit>
 
@@ -91,16 +92,54 @@ bool SoundStrip::step(double left, double right, double seconds, bool playing) {
 }
 
 QString SoundStrip::text() const {
-    if (m_drag || !m_output) return decibels(m_drag ? m_live : core::decibels(m_volume));
-    return tx("sound.lufs").arg(m_lufs ? number(*m_lufs, 1) : QStringLiteral("—"));
+    return decibels(m_drag ? m_live : core::decibels(m_volume));
 }
+
+QString SoundStrip::loudness() const { return tx("sound.lufs").arg(m_lufs ? number(*m_lufs, 1) : QStringLiteral("—")); }
 
 QRect SoundStrip::button(Part p) const { return {width() - kSide - kButtonW - (p == Solo ? kButtonW + 6 : 0), 7, kButtonW, 22}; }
 
 SoundStrip::Part SoundStrip::at(const QPoint &p) const {
     if (!rect().contains(p)) return None;
     if (!m_output) for (const Part b : {Solo, Mute}) if (button(b).contains(p)) return b;
+    if (valueRect().adjusted(-6, 0, 6, 0).contains(p)) return Value;
     return p.y() >= kSlide ? Slide : Name;
+}
+
+QRect SoundStrip::valueRect() const {
+    const int right = m_output ? width() - kSide : button(Solo).left() - 10, w = int(std::ceil(textWidth(text(), inter(12.5)))) + 2;
+    return {right - w, 5, w, 24};
+}
+
+void SoundStrip::askValue() {
+    if (m_field || (refuse && refuse())) return;
+    const double db = core::decibels(m_volume);
+    m_field = new NumberField(tx("sound.volume"), std::isfinite(db) ? db : -100.1, -100.1, core::kLoudest, 1, this);
+    m_field->setUnit(tx("unit.db"));
+    m_field->setStep(.5);
+    const QRect r = valueRect();
+    m_field->setGeometry(r.right() - 65, 3, 70, 24);
+    m_field->onChange = [this](double v) { if (onVolume) onVolume(v <= -100.05 ? -std::numeric_limits<double>::infinity() : v, true); };
+    m_field->installEventFilter(this);
+    m_field->setVisible(true);
+    m_field->setFocus();
+    m_field->selectAll();
+}
+
+bool SoundStrip::eventFilter(QObject *o, QEvent *e) {
+    if (o != m_field) return QWidget::eventFilter(o, e);
+    const int key = e->type() == QEvent::KeyPress ? static_cast<QKeyEvent *>(e)->key() : 0;
+    const bool enter = key == Qt::Key_Return || key == Qt::Key_Enter, out = e->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(e)->reason() != Qt::PopupFocusReason;
+    if (!enter && !out && key != Qt::Key_Escape) return false;
+    NumberField *f = m_field;
+    m_field = nullptr;                                         // уход фокуса придёт сюда же
+    f->removeEventFilter(this);
+    if (key != Qt::Key_Escape) f->commit();
+    f->onChange = {};
+    f->hide();
+    f->deleteLater();
+    update();
+    return key != 0;
 }
 
 void SoundStrip::mousePressEvent(QMouseEvent *e) {
@@ -114,6 +153,16 @@ void SoundStrip::mousePressEvent(QMouseEvent *e) {
         update();
         m_wheel = true;
         m_place = core::sliderPlace(core::decibels(m_volume));
+        // Нажали мимо бегунка — он встаёт под мышь; за сам бегунок — едет от своего места
+        const double wide = qMax(1, width() - 2 * kIn), want = qBound(0., (m_lastX - kIn) / wide, 1.);
+        if (std::abs(want - m_place) * wide > 9 && !(refuse && refuse())) {
+            m_drag = true;
+            m_place = want;
+            m_live = core::sliderDb(m_place);
+            if (onPick) onPick();
+            if (onVolume) onVolume(m_live, false);
+            return;
+        }
     }
     if (onPick) onPick();                                      // тронули — она и текущая
 }
@@ -134,7 +183,8 @@ void SoundStrip::mouseMoveEvent(QMouseEvent *e) {
     if (now != Slide) m_wheel = false;
     if (now == m_over) return;
     m_over = now;
-    setToolTip(now == Solo ? tx("track.solo") : now == Mute ? tx(m_muted ? "track.muted" : "track.mute.here") : now == Slide ? decibels(core::decibels(m_volume)) : now == Name ? m_name : QString());
+    setCursor(now == Value ? Qt::IBeamCursor : Qt::ArrowCursor);
+    setToolTip(now == Solo ? tx("track.solo") : now == Mute ? tx(m_muted ? "track.muted" : "track.mute.here") : now == Slide ? decibels(core::decibels(m_volume)) : now == Value ? tx("sound.value.tip") : now == Name && m_output ? tx("sound.lufs.tip") : now == Name ? m_name : QString());
     update();
 }
 
@@ -143,6 +193,7 @@ void SoundStrip::mouseReleaseEvent(QMouseEvent *e) {
     const Part was = std::exchange(m_down, None);
     if (std::exchange(m_drag, false)) { if (onVolume) onVolume(m_live, true); update(); return; }
     if (was != at(e->position().toPoint())) return;
+    if (was == Value) return askValue();
     if (was == Mute && onMute) onMute();
     if (was == Solo && onSolo) onSolo(e->modifiers());
 }
@@ -169,12 +220,14 @@ void SoundStrip::paintEvent(QPaintEvent *) {
     const qreal w = textWidth(value, inter(12.5));
     theme::text(p, QRectF(kSide, 5, right - w - 6 - kSide, 26), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(13, m_output ? 600 : 400), QColor(kText), true);
     theme::text(p, QRectF(right - w - 1, 5, w + 2, 26), Qt::AlignRight | Qt::AlignVCenter, value, inter(12.5), QColor(kGray));
+    // Измеренная громкость — рядом и тише: место у децибел своё, числа не подменяют друг друга
+    if (m_output && m_lufs) theme::text(p, QRectF(kSide, 5, right - w - 12 - kSide, 26), Qt::AlignRight | Qt::AlignVCenter, loudness(), inter(11.5), QColor(0x8a, 0x8a, 0x8a));
     if (!m_output) for (const Part b : {Solo, Mute}) {
         const QRect r = button(b);
         const bool on = b == Solo ? m_solo : m_muted;
         const QColor fill = !on ? QColor(kButton) : b == Solo ? QColor(0xff, 0xd1, 0x5c) : QColor(0x7a, 0x2d, 0x30), ink = !on ? QColor(kText) : b == Solo ? QColor(0x1b, 0x1b, 0x1b) : QColor(0xff, 0xc9, 0xc9);
         round(p, r, 4, m_over == b ? fill.lighter(on ? 108 : 130) : fill);
-        if (b == Mute) iconCentered(p, QStringLiteral("spk"), r, 14, ink);
+        if (b == Mute) iconCentered(p, m_muted ? QStringLiteral("spkx") : QStringLiteral("spk"), r, 14, ink);
         else if (m_letter) theme::text(p, r, Qt::AlignCenter, QStringLiteral("S"), inter(12, 600), ink);
         else iconCentered(p, QStringLiteral("head"), r, 15, ink);
     }
@@ -192,7 +245,7 @@ void SoundStrip::paintEvent(QPaintEvent *) {
         p.save();
         p.setClipPath(shape);
         const double level = n.level(), stops[] = {sound::Needle::kFloor, -12, -3, sound::Needle::kTop};
-        const QColor colors[] = {QColor(0x3e, 0xcf, 0x8e), QColor(0xff, 0xd1, 0x5c), QColor(0xf2, 0x55, 0x5a)};
+        const QColor dull(0x6a, 0x6a, 0x6a), colors[] = {m_heard ? QColor(0x3e, 0xcf, 0x8e) : dull, m_heard ? QColor(0xff, 0xd1, 0x5c) : dull, m_heard ? QColor(0xf2, 0x55, 0x5a) : dull};
         for (int k = 0; k < 3; ++k) if (level > stops[k]) p.fillRect(QRectF(QPointF(x(stops[k]), y), QPointF(x(std::min(level, stops[k + 1])), y + 3)), colors[k]);
         if (n.over()) p.fillRect(QRectF(kIn + wide - 6, y, 6, 3), colors[2]);
         p.restore();
@@ -257,14 +310,13 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        if (m_by) p.setOpacity(.6);
-        if (m_hot) {
-            round(p, rect(), 5, QColor(kButton));
+        if (m_hot || m_held) {
+            round(p, rect(), 5, m_held ? QColor(0x3a, 0x3a, 0x3a) : QColor(kButton));
             p.setBrush(QColor(0x8a, 0x8a, 0x8a));
             p.setPen(Qt::NoPen);
             for (int i = 0; i < 6; ++i) p.drawEllipse(QPointF(kPad + 1 + i % 2 * 4, height() / 2. - 4 + i / 2 * 4), 1, 1);
         }
-        if (m_by) innerLine(p, rect(), 4, 1, QColor(kAccent));
+        if (m_held) innerLine(p, rect(), 4, 1.5, QColor(kAccent));
         const double left = shift() + 26 + 8, wide = width() - left - kPad - (m_retry ? m_retry->width() + 8 : m_hot ? 16 + 8 + 22 + 4 : 16 + 8);
         if (m_locked) p.setOpacity(kDisabled);
         if (m_trouble.isEmpty()) theme::text(p, QRectF(left, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, m_name, inter(), QColor(kText), true);
@@ -280,19 +332,38 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && !m_retry && onOpen) onOpen(); else if (m_retry && onRetry) onRetry(); }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (m_from < 0) return;
-        const int by = qRound((e->globalPosition().toPoint().y() - m_from) / 33.);
-        if (by == m_by) return;
-        m_by = by;
-        move(x(), y() + (by - m_shift) * 33);
-        m_shift = by;
-        raise();
+        const int by = e->globalPosition().toPoint().y() - m_from;
+        if (!m_held) {
+            if (std::abs(by) < 5) return;
+            m_rows.clear();
+            for (QObject *o : parentWidget()->children()) if (auto *r = dynamic_cast<EffectRow *>(o); r && r->isVisible()) m_rows << r;
+            std::sort(m_rows.begin(), m_rows.end(), [](const EffectRow *a, const EffectRow *b) { return a->y() < b->y(); });
+            m_tops.clear();
+            for (const EffectRow *r : m_rows) m_tops << r->y();
+            m_mine = m_to = int(m_rows.indexOf(this));
+            m_held = true;
+            raise();
+        }
+        const int top = m_tops[m_mine], low = m_tops.last() + m_rows.last()->height() - height();
+        move(x(), qBound(m_tops.first(), top + by, qMax(top, low)));
+        const int middle = y() + height() / 2;
+        int to = 0;
+        for (int i = 0; i < m_rows.size(); ++i) if (i != m_mine && m_tops[i] + m_rows[i]->height() / 2 < middle) ++to;
+        if (to != m_to) {
+            m_to = to;
+            const int step = height() + 5;
+            for (int i = 0; i < m_rows.size(); ++i) if (i != m_mine) m_rows[i]->move(m_rows[i]->x(), m_tops[i] + (i > m_mine && i <= to ? -step : i < m_mine && i >= to ? step : 0));
+        }
         update();
     }
     void mouseReleaseEvent(QMouseEvent *) override {
-        const int by = std::exchange(m_by, 0);
         m_from = -1;
-        if (by) { move(x(), y() - m_shift * 33); m_shift = 0; if (onMove) onMove(by); }
+        if (!std::exchange(m_held, false)) return;
+        for (int i = 0; i < m_rows.size(); ++i) m_rows[i]->move(m_rows[i]->x(), m_tops[i]);
+        const int by = m_to - m_mine;
+        m_rows.clear();
         update();
+        if (by && onMove) onMove(by);
     }
 
 private:
@@ -300,8 +371,10 @@ private:
     Button *m_gear, *m_cross, *m_retry = nullptr;
     const QString m_name, m_trouble;
     const bool m_locked;
-    bool m_hot = false;
-    int m_from = -1, m_by = 0, m_shift = 0;
+    bool m_hot = false, m_held = false;                        // held — строку несут
+    int m_from = -1, m_mine = 0, m_to = 0;                     // где стояла и куда встанет
+    QList<EffectRow *> m_rows;
+    QList<int> m_tops;
 };
 
 void setVoice(core::Project &p, const core::SoundPick &pick, const core::VoiceUse &u) {
@@ -320,7 +393,6 @@ SoundTab::SoundTab(SidePanel &left, SidePanel &right, Settings &settings, QObjec
 void SoundTab::buildLeft() {
     // Кнопки уже стоят первыми; под ними — либо «Звука пока нет», либо дорожки и общий выход
     auto *v = static_cast<QVBoxLayout *>(m_left->layout());
-    connect(m_left->findChild<QAbstractButton *>(QStringLiteral("music")), &QAbstractButton::clicked, this, [this] { if (onMusic) onMusic(); });
     m_empty = m_left->findChild<QWidget *>(QStringLiteral("empty"));
     m_list = new QWidget;
     auto *l = new QVBoxLayout(m_list);
@@ -360,7 +432,6 @@ void SoundTab::buildLeft() {
     m_list->hide();
 }
 
-bool SoundTab::pro() const { return optionOn(m_settings, "pro"); }
 
 std::optional<core::SoundKind> SoundTab::content() const {
     if (m_pick.what == core::SoundPick::Track) return core::trackContent(m_project, m_pick.track, speechIn);
@@ -383,7 +454,7 @@ QString SoundTab::hint() const {
 
 // Из чего сейчас сложена правая панель: то же — строить заново не нужно
 std::string SoundTab::signature() const {
-    std::string s = std::to_string(int(m_pick.what)) + (pro() ? "p" : "-");
+    std::string s = std::to_string(int(m_pick.what));
     const auto chain = [&](const core::SoundChain &c) { for (const auto &e : c) s += "/" + std::to_string(e.id) + ":" + std::to_string(int(e.type)) + (e.on ? "+" : "-"); };
     const auto kind = [&] { const auto k = content(); s += "k" + std::to_string(k ? int(*k) : 0); };
     if (m_pick.what == core::SoundPick::Clips) {
@@ -448,7 +519,7 @@ void SoundTab::show(const core::Project &p, const core::SoundPick &pick) {
         }
         l->addStretch();
     }
-    for (int i = 0; i < m_strips.size(); ++i) if (const auto t = p.get<core::Track>(m_tracks[std::size_t(i)])) { m_strips[i]->set(*t, pick.what == core::SoundPick::Track && pick.track == t->id); m_strips[i]->setLetter(pro()); }
+    for (int i = 0; i < m_strips.size(); ++i) if (const auto t = p.get<core::Track>(m_tracks[std::size_t(i)])) { m_strips[i]->set(*t, pick.what == core::SoundPick::Track && pick.track == t->id); bool alone = false; p.each<core::Track>([&](const core::Track &x) { alone = alone || (x.solo && x.type == int(core::TrackType::Audio)); }); m_strips[i]->setHeard(!t->muted && (!alone || t->solo)); }
     m_output->setOutput(p.settings()->volume, pick.what == core::SoundPick::Output);
     // Справа: те же строки — только новые числа
     if (const std::string now = signature(); now != m_built) buildRight(); else fill();
@@ -508,6 +579,7 @@ QHBoxLayout *SoundTab::head(QBoxLayout *v, bool clip, bool locked) {
         connect(speaker, &QAbstractButton::clicked, this, [this, off, shut] { if (!shut()) edit("step.mute", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [on = off()](core::Clip &c) { c.off = !on; }); }); });
         m_fill.push_back([speaker, off] {
             const bool on = off();
+            speaker->setIconName(on ? QStringLiteral("spkx") : QStringLiteral("spk"));
             speaker->setFill(on ? QColor(0x7a, 0x2d, 0x30) : QColor());
             speaker->setColor(on ? QColor(0xff, 0xc9, 0xc9) : QColor());
             speaker->setToolTip(tx(on ? "sound.clip.on" : "sound.clip.off"));
@@ -559,7 +631,8 @@ void SoundTab::buttons(QBoxLayout *v, bool locked) {
         m_fill.push_back([this, b, on, locked, one] {
             const auto all = on();
             const bool can = std::any_of(all.begin(), all.end(), [&](const core::Id &id) { return core::canSplit(m_project, id) == core::SplitCan::Yes; });
-            b->setEnabled(can && !(one && locked));
+            b->setText(m_splitting >= 0 ? tx("split.now").arg(qRound(m_splitting * 100)) : tx("sound.split"));
+            b->setEnabled(can && m_splitting < 0 && !(one && locked));
             b->setToolTip(can && !(one && locked) ? QString() : tx(locked ? "sound.locked" : "split.compound"));
         });
     }
@@ -633,6 +706,7 @@ void SoundTab::openPlaces(ComboBox *box, PlacePopup::Tab tab) {
     const auto hear = [this](const std::function<void(core::Project &)> &f) { core::Project p = m_project; f(p); if (onTry) onTry(p, m_pick); };
     w->onPlace = [this, place](const core::PlaceUse &u, bool on) { if (on) live(place(u)); else edit("step.place", place(u)); };
     w->onVoice = [this, voice](const core::VoiceUse &u, bool on) { if (on) live(voice(u)); else edit("step.voice", voice(u)); };
+    w->onPlay = [this] { if (onPlay) onPlay(); };
     w->onTryPlace = [place, hear](const core::PlaceUse &u) { hear(place(u)); };
     w->onTryVoice = [voice, hear](const core::VoiceUse &u) { hear(voice(u)); };
     w->onTryEnd = [this] { if (onTryEnd) onTryEnd(); };
@@ -736,7 +810,6 @@ QBoxLayout *SoundTab::sections(QBoxLayout *v) {
 // Без «Профи» — только если эффект уже стоит
 void SoundTab::effects(QBoxLayout *v, const QString &key, const core::Id &owner) {
     const core::SoundChain chain = core::chainOf(m_project, owner);
-    if (chain.empty() && !pro()) return;
     QBoxLayout *in = section(v, key, tx("sound.fx"), [owner](const core::Project &p) { const auto n = core::chainOf(p, owner).size(); return n ? QString::number(n) : tx("sound.no"); });
     if (!in) return;
     const auto c = m_project.get<core::Clip>(owner);
@@ -809,13 +882,13 @@ void SoundTab::clipPage(QBoxLayout *v) {
         return r;
     }; };
     const auto all = [this](std::function<void(core::Clip &, double)> f) { return [this, f](core::Project &p, double x) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { f(c, x); }); }; };
-    const Range volume{-100.1, core::kLoudest, .5, 1, tx("unit.db"), [](double db) { return core::sliderPlace(db); }, [](double k) { const double db = core::sliderDb(k); return std::isfinite(db) ? db : -100.1; }};
+    const Range volume{-100.1, core::kLoudest, .5, 1, tx("unit.db"), [](double db) { return core::sliderPlace(db); }, [](double k) { const double db = core::sliderDb(k); return std::isfinite(db) ? db : -100.1; }, false, 0.};
     amount(v, tx("sound.volume"), volume, "step.volume", same([](const core::Clip &c) { const double db = core::decibels(c.volume); return std::isfinite(db) ? std::round(db * 10) / 10 : -100.1; }), all([](core::Clip &c, double db) { c.volume = core::gainOf(db); }));
     v->addWidget(new Rule(4));
     buttons(v, locked);
     v = sections(v);
     if (one) effects(v, QStringLiteral("clipFx"), first->id);
-    else if (pro()) {
+    else {
         auto *l = new Label(tx("sound.one.fx"), 12.5, 400, kGray);
         l->setWrap(1.45);
         v->addWidget(l);
@@ -861,7 +934,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
     // Без «Профи» — только если уже выбрано не «оба» или в видео несколько звуковых дорожек
     bool changed = false;
     for (const core::Id &id : ids) if (const auto c = m_project.get<core::Clip>(id)) changed = changed || c->channels != core::Channels::Both;
-    const bool shown = !comp && (pro() || changed || (file && inside.names.size() > 1));
+    const bool shown = !comp;
     if (!shown) {} else if (auto *in = section(v, QStringLiteral("channels"), tx("sound.channels"), [same](const core::Project &p) { const auto k = same([](const core::Clip &c) { return double(int(c.channels)); })(p); static const char *const brief[] = {"channels.both.s", "channels.left.s", "channels.right.s", "channels.center.s", "channels.mono.s"}; return k ? tx(brief[int(*k)]) : QStringLiteral("—"); })) {
         auto *r = line(in, tx("channels.heard"));
         QList<int> kinds{0, 1, 2};
@@ -905,7 +978,7 @@ void SoundTab::trackPage(QBoxLayout *v) {
     head(v, false, track->locked);
     const auto get = [id](auto f) { return [id, f](const core::Project &p) -> std::optional<double> { const auto t = p.get<core::Track>(id); return t ? std::optional(double(f(*t))) : std::nullopt; }; };
     const auto set = [id](std::function<void(core::Track &, double)> f) { return [id, f](core::Project &p, double x) { if (const auto t = p.get<core::Track>(id)) { core::Track n = *t; f(n, x); p.put(n); } }; };
-    if (pro() || track->balance) amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 58, tx("sound.balance.tip"));
+    amount(v, tx("sound.balance"), {-100, 100, 1, 0, {}, {}, {}, false, 0.}, "step.track.balance", get([](const core::Track &t) { return t.balance; }), set([](core::Track &t, double x) { t.balance = int(x); }), 58, tx("sound.balance.tip"));
     v->addWidget(new Rule(4));
     // «Тише под речь» — у музыки; уже включено — видно у любой
     if (content() == core::SoundKind::Music || core::leadOf(m_project, *track)) {

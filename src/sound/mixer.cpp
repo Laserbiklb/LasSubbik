@@ -15,6 +15,7 @@ struct Mixer::Source {
     std::filesystem::path where;               // откуда на самом деле: папка проекта могла переехать
     core::Clip took;                           // каким был клип, когда файл открывали: важны дорожка, каналы, разовые эффекты
     std::int64_t first = 0;                    // с какого отсчёта файла понадобится
+    std::int64_t last = 0;                     // и до какого — у составного клипа
     std::mutex lock;                           // открывает один поток, читает другой
     ClipFile file;
     std::unique_ptr<Mixer> inner;              // составной клип: вместо файла — сведение того, что внутри
@@ -36,9 +37,45 @@ struct Mixer::Source {
 Mixer::Mixer(bool film, std::shared_ptr<Plugs> plugs, bool nested) : m_film(film), m_nested(nested), m_plugs(plugs ? std::move(plugs) : std::make_shared<Plugs>()), m_opener([this](std::stop_token s) { opener(s); }) {}
 Mixer::~Mixer() { m_opener.request_stop(); m_wake.notify_all(); }
 int Mixer::opened() const { return m_count; }
+bool Mixer::waitPlugs(const std::stop_token &stop, const std::function<void()> &slow) {
+    if (!m_plugs->wait(stop, slow)) return false;
+    for (auto &x : m_open) if (Source &s = *x.second; s.inner) {
+        std::lock_guard g(s.lock);
+        if (!s.tried) open(s);                             // до него ещё не дошла очередь, а плагины внутри нужны сейчас
+        if (!s.inner->waitPlugs(stop, slow)) return false;
+    }
+    return true;
+}
+void Mixer::settlePlugs() {
+    m_plugs->settle();
+    for (auto &x : m_open) if (x.second->inner) { std::lock_guard g(x.second->lock); x.second->inner->settlePlugs(); }
+}
+std::optional<PlugFailure> Mixer::failure() {
+    if (auto f = m_plugs->failure()) return f;
+    for (auto &x : m_open) if (x.second->inner) { std::lock_guard g(x.second->lock); if (auto f = x.second->inner->failure()) return f; }
+    return {};
+}
+void Mixer::setPatience(double ms, bool strict) {
+    m_plugs->setPatience(ms, strict);
+    for (auto &x : m_open) if (x.second->inner) if (std::unique_lock g(x.second->lock, std::try_to_lock); g) x.second->inner->setPatience(ms, strict);
+}
+void Mixer::cancelPlugs() {
+    m_plugs->cancel();
+    std::lock_guard g(m_kin->lock);
+    m_kin->cancelled = true;
+    for (const auto &w : m_kin->all) if (const auto p = w.lock()) p->cancel();
+}
 void Mixer::lost(std::set<std::string> &names) {
     for (std::string &n : m_plugs->missing()) names.insert(std::move(n));
-    for (auto &x : m_open) if (x.second->inner) x.second->inner->lost(names);
+    for (auto &x : m_open) if (x.second->inner) { std::lock_guard g(x.second->lock); x.second->inner->lost(names); }
+}
+
+void Mixer::reread(const std::set<std::string> &files) {
+    std::erase_if(m_open, [&](auto &x) {
+        std::lock_guard g(x.second->lock);
+        if (x.second->inner) { x.second->inner->reread(files); x.second->sound = ClipSound(); return false; }
+        return files.contains(core::toUtf8(x.second->where));
+    });
 }
 
 void Mixer::setProject(core::Project p) {
@@ -54,6 +91,8 @@ void Mixer::setProject(core::Project p) {
         const auto m = c ? m_project.get<core::Media>(c->media) : nullptr;
         return !m || (core::isCompound(*m) ? !x.second->inner || !(x.second->media->id == m->id) : x.second->inner || !x.second->fits(*c, *m));
     });
+    // Не открылся: вдруг файл вернулся на место
+    std::erase_if(m_open, [&](auto &x) { std::lock_guard g(x.second->lock); return !x.second->inner && x.second->tried && !x.second->good; });
     // Внутри составного могли что-то изменить: запомненный звук — прежний
     for (auto &x : m_open) if (x.second->inner) {
         std::lock_guard g(x.second->lock);
@@ -140,11 +179,19 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
         s->took = *l.clip;
         if (core::isCompound(*l.media)) {
             s->inner = std::make_unique<Mixer>(m_film, std::make_shared<Plugs>(m_plugs->offline()), true);
+            s->inner->m_kin = m_kin;
+            {
+                std::lock_guard g(m_kin->lock);
+                std::erase_if(m_kin->all, [](const auto &w) { return w.expired(); });
+                m_kin->all.push_back(s->inner->m_plugs);
+                if (m_kin->cancelled) s->inner->m_plugs->cancel();
+            }
             s->inner->edits = edits;
             s->inner->speech = speech;
             s->inner->onBad = onBad;
             s->inner->plugs().onEvent = [outer = std::weak_ptr<Plugs>(m_plugs)](const PlugEvent &e) { if (const auto p = outer.lock(); p && p->onEvent) p->onEvent(e); };
             const auto in = core::contentOf(m_project, l.media->id);
+            s->inner->startAt(std::max<std::int64_t>(0, l.at / kSample));
             s->inner->setProject(in ? *in : core::Project());
         } else s->where = core::realPath(l.media->path);
         s->chain.seats = [this, owner = l.clip->id](int id) { return m_plugs->seat(owner, id); };
@@ -157,7 +204,7 @@ std::shared_ptr<Mixer::Source> Mixer::source(const core::Layer &l) {
 
 void Mixer::open(Source &s) {
     if (s.inner) {                                         // открывать нечего, но его файлы пусть готовятся
-        s.inner->prepare(s.first, s.first + kRate);
+        s.inner->prepare(std::max<std::int64_t>(0, s.first), std::max(s.last, s.first + kRate));
         s.good = s.tried = true;
         return;
     }
@@ -198,7 +245,7 @@ Chain &Mixer::chain(const core::Id &owner) {
 
 void Mixer::prepare(std::int64_t from, std::int64_t to) {
     m_place = from;
-    m_plugs->want(m_project, from * kSample);
+    m_plugs->want(m_project, from * kSample, to * kSample);
     std::vector<core::Id> need;
     const auto near_ = [&](const core::Layer &l) {
         need.push_back(l.clip->id);
@@ -212,6 +259,12 @@ void Mixer::prepare(std::int64_t from, std::int64_t to) {
             return;
         }
         auto s = source(l);
+        if (s->inner) {                                    // назад и быстро: внутри нужен весь отрезок, а не секунда от начала
+            const core::Clip &c = *l.clip;
+            const std::int64_t a = core::insideFile(c, std::max(from * kSample, c.start)) / kSample, b = core::insideFile(c, std::min(to * kSample, c.start + c.length)) / kSample;
+            s->first = std::min(a, b);
+            s->last = std::max(a, b) + 1;
+        }
         { std::lock_guard g(m_lock); m_wait.push_back(std::move(s)); }
         m_wake.notify_all();
     };
@@ -258,7 +311,7 @@ void Mixer::raw(const Piece &p, Source &s, std::int64_t at, float *out, int coun
 void Mixer::whole(const Piece &p, Source &s, std::int64_t at, float *out, int count) {
     const Chain::Read bettered = [&](std::int64_t a, float *o, int n) {
         if (p.better.empty()) raw(p, s, a, o, n);
-        else s.better.pull(p.better, [&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, a, o, n, 0, !m_film);
+        else s.better.pull(p.better, [&](std::int64_t t, float *to, int k) { raw(p, s, t, to, k); }, a, o, n, 0, !m_film || !(p.voice == VoiceLook()));       // «Чей голос» читает и назад: без памяти каждый шаг начинал бы разгон заново
     };
     const Chain::Read voiced = [&](std::int64_t a, float *o, int n) { if (p.voice == VoiceLook()) bettered(a, o, n); else s.voice.play(bettered, p.voice, a, o, n); };
     if (p.clip->sounds.empty()) return voiced(at, out, count);

@@ -28,6 +28,7 @@ public:
     std::function<void(const core::VoiceUse &, bool live)> onVoice;
     std::function<void(const core::PlaceUse &)> onTryPlace;    // мышь над плиткой
     std::function<void(const core::VoiceUse &)> onTryVoice;
+    std::function<void()> onPlay;                              // пробел: пуск и пауза, окошко остаётся
     std::function<void()> onTryEnd, onTune, onScene;           // ушла; «Тонкая настройка…»; «Как в сцене…»
     // Для проверок
     Segmented *tabs() const { return m_tabs; }

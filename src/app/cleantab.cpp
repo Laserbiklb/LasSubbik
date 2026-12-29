@@ -2,6 +2,7 @@
 #include "colorpopup.h"
 #include "keyrules.h"
 #include "keywindows.h"
+#include "montage.h"
 #include "options.h"
 #include "timecode.h"
 #include <QKeyEvent>
@@ -183,7 +184,6 @@ void CleanTab::setFollowing(std::optional<Following> f) {
     if (signature() != m_built) buildRight(); else fill();
 }
 void CleanTab::setPull(Pull p) { if (p != m_pull) { m_pull = p; fill(); } }
-void CleanTab::setPro(bool on) { if (on != m_pro) { m_pro = on; if (signature() != m_built) buildRight(); } }
 
 void CleanTab::buildLeft() {
     const auto numbers = core::maskNumbers(m_project);
@@ -208,7 +208,7 @@ void CleanTab::buildLeft() {
 std::string CleanTab::signature() const {
     if (m_draw) return "draw" + std::to_string(m_object ? 3 : int(*m_draw));
     if (m_masks.empty()) return "empty";
-    std::string s = m_pro ? "p" : "-";
+    std::string s;
     s += std::to_string(int(trackWay()));
     s += m_pen == Pen::None ? "" : "pen";
     s += busy() ? "go" : "";
@@ -284,7 +284,7 @@ void CleanTab::settings(QBoxLayout *v) {
     ways->onChange = [this](int i) { change("step.mask.way", [i](core::MaskLook &l) { l.way = Way(i); }); };
     m_fill.push_back([this, ways] { const auto w = same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }); ways->setCurrentQuiet(w && *w < int(Way::Lead) ? *w : -1); });
     h->addWidget(ways, 1);
-    if (way == int(Way::Lead)) leadBoxes(v);
+    leadBoxes(v);                                          // всегда здесь: ниже строки меняются, и галочка уезжала бы из-под мыши
     if (way == int(Way::Erase)) {
         h = line(v, tx("clean.quality"));
         auto *q = new ComboBox(tx("clean.quality"), {tx("quality.fast"), tx("quality.good"), tx("quality.best")});
@@ -364,6 +364,38 @@ void CleanTab::settings(QBoxLayout *v) {
         m_fill.push_back([this, tip] { tip->setText(tx(m_pen == Pen::Eraser ? "clean.eraser.how" : "clean.pencil.how")); });
         v->addWidget(tip);
     }
+    if (one) {
+        const bool frames = optionOn(m_settings, "timeInFrames");
+        const auto field = [&](const char *name) {
+            auto *r = line(v, tx(name));
+            auto *f = new NumberField(tx(name), 0, 0, frames ? 1e7 : 1e6, frames ? 0 : 3);
+            f->setUnit(tx(frames ? "unit.frames" : "unit.s"));
+            f->setStep(frames ? 1 : .1);
+            f->setFixedSize(88, 28);
+            r->addWidget(f);
+            return std::pair(f, r);
+        };
+        const auto flicks = [this, frames](double x) { return frames ? core::Grid(m_project).time(std::int64_t(x)) : std::int64_t(std::llround(x * double(core::kFlicks))); };
+        const auto [start, first] = field("draw.start");
+        first->addStretch();
+        const auto [length, second] = field("pro.length");
+        auto *whole = plain(tx("film.whole"));
+        whole->setProperty("edits", true);
+        second->addWidget(whole);
+        second->addStretch();
+        const core::Names names{.masks = tx("track.masks").toStdString()};
+        start->onChange = [this, flicks, names](double x) { if (const auto m = main_()) edit("step.mask.time", [&](core::Project &p) { const std::int64_t at = flicks(x); core::timePiece(p, m->id, at, at + m->end - m->start, true, names); }); };
+        length->onChange = [this, flicks, names](double x) { if (const auto m = main_()) edit("step.mask.time", [&](core::Project &p) { core::timePiece(p, m->id, m->start, m->start + flicks(x), false, names); }); };
+        connect(whole, &QAbstractButton::clicked, this, [this, names] { if (const auto m = main_()) edit("film.whole", [&](core::Project &p) { core::wholeFilm(p, m->id, names); }); });
+        m_fill.push_back([this, start, length, frames] {
+            const auto m = main_();
+            if (!m) return;
+            const core::Grid g(m_project);
+            const auto shown = [&](std::int64_t t) { return frames ? double(g.nearest(t)) : std::round(double(t) / double(core::kFlicks) * 1000) / 1000; };
+            start->setQuiet(shown(m->start));
+            length->setQuiet(frames ? double(g.nearest(m->end) - g.nearest(m->start)) : shown(m->end - m->start));
+        });
+    }
     const bool section_ = followed || (one && m_asked == m_main);
     if (!section_) {
         h = line(v, tx("clean.motion"));
@@ -380,7 +412,7 @@ void CleanTab::settings(QBoxLayout *v) {
     bool any = false;
     for (const core::Id &id : m_masks) any = any || !m_project.get<core::Mask>(id)->keys.empty();
     if (section_) tracking(box);
-    if (m_pro || any) keys(box);
+    keys(box);
     corners(box);
     attached(box);
     m_fill.push_back([this] {                                  // запертые не меняются
@@ -511,9 +543,22 @@ void CleanTab::followGo(QBoxLayout *b) {
 void CleanTab::leadBoxes(QBoxLayout *v) {
     using Way = core::MaskWay;
     auto *lead = new CheckBox(tx("clean.lead"));
-    lead->setChecked(true);
-    connect(lead, &QAbstractButton::clicked, this, [this] { change("step.mask.way", [](core::MaskLook &l) { l.way = Way::Blur; }); });
+    const auto leads = [this] { return same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }) == int(Way::Lead); };
+    lead->setChecked(leads());
+    // Сняли — способ прежний, каким был до неё; не помнится — «Размытие». Состав панели меняется — поэтому не из самого нажатия
+    connect(lead, &QAbstractButton::clicked, this, [this](bool on) {
+        QMetaObject::invokeMethod(this, [this, on] {
+            edit("step.mask.way", [&](core::Project &p) {
+                for (const core::Id &id : m_masks) core::changeMask(p, id, [&](core::MaskLook &l) {
+                    if (on && l.way != Way::Lead) { m_before[id] = l.way; l.way = Way::Lead; }
+                    else if (!on && l.way == Way::Lead) { const auto was = m_before.find(id); l.way = was == m_before.end() ? Way::Blur : was->second; }
+                });
+            });
+        }, Qt::QueuedConnection);
+    });
+    m_fill.push_back([lead, leads] { const QSignalBlocker quiet(lead); lead->setChecked(leads()); });
     v->addWidget(lead, 0, Qt::AlignLeft);
+    if (!leads()) return;
     auto *tip = new Label(tx("clean.lead.how"), 12.5, 400, kGray);
     tip->setWrap(1.45);
     v->addWidget(tip);
@@ -647,18 +692,13 @@ void CleanTab::corners(QBoxLayout *v) {
 void CleanTab::attached(QBoxLayout *v) {
     QBoxLayout *b = section(v, QStringLiteral("attached"), tx("clean.attached"), [this](const core::Project &p) { std::size_t n = 0; for (const core::Id &id : m_masks) n += core::ridersOf(p, id).size(); return n ? QString::number(n) : tx("clean.none.right"); });
     if (!b) return;
-    if (same<int>(m_project, [](const core::MaskLook &l) { return int(l.way); }) != int(core::MaskWay::Lead)) {
-        auto *lead = new CheckBox(tx("clean.lead"));
-        connect(lead, &QAbstractButton::clicked, this, [this] { change("step.mask.way", [](core::MaskLook &l) { l.way = core::MaskWay::Lead; }); });
-        m_fill.push_back([lead] { const QSignalBlocker quiet(lead); lead->setChecked(false); });
-        b->addWidget(lead, 0, Qt::AlignLeft);
-    }
     auto *add = new Button(Button::Link, tx("clean.attach"), QStringLiteral("plus"));
     add->setIconSize(15);
     const bool one = m_masks.size() == 1;
     if (!one) { add->setEnabled(false); add->setToolTip(tx("clean.one.only")); }
     m_riders = new RiderList;
     m_riders->onPick = [this](const core::Id &id) { if (onRider) onRider(id); };
+    m_riders->onFree = [this](const core::Id &id) { QMetaObject::invokeMethod(this, [this, id] { if (onBind) follow(onBind, {id}, {}, at()); }, Qt::QueuedConnection); };
     m_fill.push_back([this, one] { if (m_riders) m_riders->show(m_project, one ? core::ridersOf(m_project, m_main) : std::vector<core::Id>()); });
     board::addWide(b, m_riders, 4);
     connect(add, &QAbstractButton::clicked, this, [this, add] {

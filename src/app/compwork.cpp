@@ -28,7 +28,7 @@ void MainWindow::unpackCompounds(const std::vector<core::Id> &clips) {
     if (m_voice->refuse()) return;
     core::Project p = m_workspace->project();
     core::Picked pieces;
-    bool any = false, lost = false;
+    bool any = false, lost = false, plain = false;
     for (const core::Id &id : clips) {
         const auto c = p.get<core::Clip>(id);
         if (!c || !core::isCompound(p, *c)) continue;
@@ -38,11 +38,13 @@ void MainWindow::unpackCompounds(const std::vector<core::Id> &clips) {
         if (u.result != R::Done) continue;
         any = true;
         lost = lost || u.lost;
+        plain = plain || u.plain;
         pieces.insert(u.pieces.begin(), u.pieces.end());
         p = std::move(u.project);
     }
     if (!any || !m_workspace->edit(std::move(p), tx("step.comp.unpack"))) return;
     m_timeline->setPicked(pieces);
+    if (plain) m_messages->show(core::MessageKind::Info, tx("comp.lost.look"), tx("comp.lost.look.text"));
     if (lost) m_messages->show(core::MessageKind::Info, tx("comp.lost"));
 }
 

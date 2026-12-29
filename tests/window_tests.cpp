@@ -128,7 +128,7 @@ static void sizes(MainWindow &w) {
         if (s.width() > a.width() + 20 || s.height() > a.height() + 20) continue;
         size(w, s.width(), s.height());
         for (int i = 0; i < kPanels; ++i) CHECK(inWindow(w, w.panel(Panel(i))) == expected(w, Panel(i)));
-        for (const Tab t : {Tab::Subs, Tab::Pro}) { w.setTab(t); tidy(w); }
+        for (const Tab t : {Tab::Subs, Tab::Decor}) { w.setTab(t); tidy(w); }
         w.setTab(Tab::Subs);
         save(w, qPrintable(QString("size%1").arg(s.width())));
     }
@@ -187,7 +187,7 @@ static void layoutAndTabs(MainWindow &w) {
         CHECK(inWindow(w, w.panel(Panel::Timeline)) == QRect(0, 471, 1366, 275));
         CHECK(w.hintBar()->geometry() == QRect(0, 746, 1366, 22));
     }
-    const char *names[] = {"subs", "clean", "decor", "sound", "pro"};
+    const char *names[] = {"subs", "clean", "decor", "sound"};
     for (int i = kTabs - 1; i >= 0; --i) {              // скорость меряет часть --player: она идёт одна
         QTest::mousePress(w.tabButton(i), Qt::LeftButton);
         w.repaint();
@@ -409,10 +409,10 @@ static void withMouse(MainWindow &w) {
     screenShot(w, "menu_view");
     if (w.openedMenu()) w.openedMenu()->close();
     // Вкладка щелчком
-    glide(pixels(*w.tabButton(4), {20, 20}));
+    glide(pixels(*w.tabButton(3), {20, 20}));
     mouse(MOUSEEVENTF_LEFTDOWN);
     mouse(MOUSEEVENTF_LEFTUP);
-    CHECK(w.tab() == Tab::Pro);
+    CHECK(w.tab() == Tab::Sound);
     w.setTab(Tab::Subs);
     // Подсказка
     glide(pixels(*w.timeline()->strip()->fullButton(), {14, 14}));
@@ -530,7 +530,6 @@ static int onScreen(int argc, char **argv) {
     engine.setFont(theme::fontFiles());
     QTemporaryDir dir;
     Settings s(dir.path());
-    s.set("pro", true);
     MainWindow w(engine, s, s.path() + "-data");
     w.open();
     QTest::qWait(500);
@@ -690,7 +689,7 @@ static void projects() {
         CHECK(w.isVisible() && !w.editing() && !w.workspace().question() && w.startScreen()->cards().size() == 1 && !w.workspace().firstTime());
         CHECK(!QFile::exists(one + "-lock") && !QFile::exists(one + "-recovery"));
         // Щелчок по карточке: всё вернулось вместе с историей
-        w.setTab(Tab::Pro);
+        w.setTab(Tab::Sound);
         click(w.startScreen()->cards()[0]);
         CHECK(until([&] { return w.editing(); }) && wide(w) == 2058 && w.workspace().session().doc.state().steps.size() == 34 && !w.unsavedDot());
         CHECK(w.tab() == Tab::Subs);                                   // где остановились
@@ -955,7 +954,6 @@ static int inside(int argc, char **argv) {
     QSize lastSize;
     {
         Settings s(dir.path());
-        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(300);
@@ -981,7 +979,6 @@ static int inside(int argc, char **argv) {
     }
     {
         Settings s(dir.path());
-        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(200);
@@ -1001,7 +998,6 @@ static int inside(int argc, char **argv) {
         Settings s(dir2.path());
         s.set("window", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 1500}, {"h", 900}, {"max", false}});
         s.set("panels", QJsonObject{{"left", QJsonObject{{"x", 9000}, {"y", 9000}, {"w", 400}, {"h", 500}, {"floating", true}}}});
-        s.set("pro", true);
         MainWindow w(engine, s, s.path() + "-data");
         w.open();
         QTest::qWait(100);

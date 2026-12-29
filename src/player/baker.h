@@ -26,6 +26,8 @@ public:
     core::Bank &bank() { return m_bank; }
 
     void setProject(const core::Project &p);
+    void reread(const std::set<std::string> &files);        // файлы на диске другие
+    void replan();                                          // сменились шрифты: коды кадров считаются заново
     std::optional<LUID> card() const { std::lock_guard g(m_lock); return m_known ? std::optional(m_card) : std::nullopt; }
     void setCard(ID3D11Device *shown);                     // считать на той же видеокарте, что рисует просмотр
     // В программе что-то делают: счёт прерывается и начнётся снова через kCalm
@@ -82,6 +84,7 @@ private:
     LUID m_made{};
     std::unique_ptr<Stage> m_stage;
     int m_shown = -1;                                      // какой проект у m_stage
+    std::set<std::string> m_reread;            // файлы сменились на диске: своей сцене тоже открыть заново
     std::set<std::string> m_failed;
     std::map<std::string, std::vector<std::string>> m_unfilled;        // кадр — каких кусков «Стереть» ему не хватает
     std::map<std::string, std::string> m_stamps;

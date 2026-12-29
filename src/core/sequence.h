@@ -8,8 +8,10 @@
 namespace core {
 
 enum class MediaType { Video, Audio, Image, Cube, Compound };
-enum class TrackType { Video, Audio, Subs, Image, Mask, Drawing };
-int rankOf(int type);                              // место группы сверху вниз: субтитры, картинки, рисунки, маски, видео, звук
+enum class TrackType { Video, Audio, Subs, Image, Mask, Drawing, Mark };
+inline constexpr int kMarkHeight = 18;                     // её высота сначала
+inline constexpr Id kMarkTrack{0x6d61726b, 3};     // узкая дорожка водяного знака: одна на ролик и есть, пока он включён, см. decor.h
+int rankOf(int type);                              // место группы сверху вниз: субтитры, водяной знак, картинки, рисунки, маски, видео, звук
 
 // Сетка кадров проекта всегда начинается с нуля. Время кадра считается от его номера: ошибка не копится.
 struct Grid {

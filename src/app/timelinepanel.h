@@ -31,6 +31,7 @@ public:
     TextField *field() const { return m_field; }
     bool busy() const { return m_grab == Grab::Move || m_grab == Grab::Height || m_grab == Grab::Volume; }
     bool cancel();                             // Esc: ложь — отменять нечего
+    void letGo() { if (m_grab == Grab::Move) { m_grab = Grab::No; m_line = -1; unsetCursor(); } }      // проект сменился: прежний порядок уже не к месту
     std::function<void(QWheelEvent *)> onWheel;
     std::function<void(const core::Id &, bool lock)> onToggle;         // глаз с динамиком или замок
     std::function<void(const core::Id &, const QString &)> onRename;
@@ -81,8 +82,8 @@ private:
     QString m_curveName;
     QRect curveCross() const;                  // крестик полоски
     bool m_crossHot = false;
-    std::shared_ptr<const core::Rows> m_rows;
-    std::vector<core::Lane> m_lanes;
+    std::shared_ptr<const core::Rows> m_rows, m_baseRows;      // base — какими были, когда дорожку взяли: сама она уже стоит на новом месте
+    std::vector<core::Lane> m_lanes, m_baseLanes;
     int m_scroll = 0;
 };
 
@@ -93,9 +94,11 @@ public:
     void set(double from, double to);          // какая доля видна, 0–1; вся — полоски нет
     QRectF thumb() const;
     std::function<void(double from)> onMove;   // левый край, доля
+    std::function<void(QWheelEvent *)> onWheel;
     bool dragging() const { return m_drag >= 0; }
 
 protected:
+    void wheelEvent(QWheelEvent *e) override { if (onWheel) onWheel(e); }
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
@@ -145,6 +148,8 @@ public:
     // Идёт запись: на какую дорожку (пусто — новая, с этим именем), откуда и громкости. peaks пуст — записи нет
     void setPaints(std::shared_ptr<const engine::TimelineScene::Paints> p) { m_paints = std::move(p); push(); }     // что из «Хорошо» посчитано
     const std::shared_ptr<const engine::TimelineScene::Paints> &paints() const { return m_paints; }
+    std::function<void()> onFind;              // «Найти файл…» у пропавшего
+    void showLevels(const core::Project &p);   // громкость тянут справа: линия на куске едет вместе с числом
     void setTake(const core::Id &track, const std::string &name, std::int64_t from, std::shared_ptr<const std::vector<float>> peaks, double step);
     // Отрезок звука для эффекта: Alt и протяжка по клипу; пусто — нет
     struct Segment { core::Id clip; std::int64_t from = 0, to = 0; };
@@ -156,6 +161,7 @@ public:
     std::function<void(Comp what, const core::Id &clip)> onCompound;
     std::function<void(const core::Id &clip)> onSplit;         // «Отделить голос от музыки»: звуковой клип
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
+    std::function<std::optional<MenuItem>(const core::Id &)> presets;       // «Пресет ▸» у куска или дорожки; пусто — нет
     std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
     std::function<void(std::int64_t at, const core::Id &lane)> onText;      // «Добавить текст здесь»
     std::function<void(const core::Id &cue)> onCueText;                     // двойной щелчок по субтитру
@@ -190,7 +196,6 @@ public:
     bool canPaste() const { return !m_clipboard.empty(); }
     const core::Clipboard &clipboard() const { return m_clipboard; }
     std::function<void(const core::Id &clip, core::SoundEdit type, bool part)> onOne;      // разовый эффект
-    std::function<bool()> pro;                 // «Профи» включён: в меню звука есть «Эффект»
     std::function<void(const core::Id &clip, core::Speed)> onSpeed;                        // Ctrl и правый край видео
     std::function<core::PaceRules()> paceRules;
     std::function<void(const std::vector<core::Id> &clips, const QPoint &global)> onSpeedMenu;     // «Скорость…»
@@ -213,6 +218,10 @@ public:
     std::function<Qt::KeyboardModifiers()> heldKeys = [] { return QGuiApplication::queryKeyboardModifiers(); };     // автотест подменяет
     std::function<bool()> refuse;              // правда — править нельзя: идёт запись
     std::function<void(core::Project, const QString &title, const QString &merge)> onEdit;   // отпустили — один шаг отмены
+    std::function<void()> onPress;             // нажали на таймлайн
+    QRect barRect(const core::Id &id) const;   // где на экране видна эта реплика; пусто — не видна
+    QRect viewRect() const { return {m_view->mapToGlobal(QPoint(0, 0)), m_view->size()}; }
+    std::function<void()> onMarkLane;          // щёлкнули по полоске водяного знака
     std::function<void(core::Look)> onOpen;    // щёлкнули по клипу: открыть его вкладку
 
 protected:
@@ -223,7 +232,7 @@ protected:
 
 private:
     // Near — нажали у линии, Body — на клипе, Click — на пустом месте; но ещё не потянули
-    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Level, Segment, Key, Dot, Join, Plus };     // Dot — ключ в полоске кривой
+    enum class Grab { None, Near, Click, Cursor, Lanes, Body, Move, Trim, Frame, RangeIn, RangeOut, Mark, Level, Segment, Key, Dot, Join, Plus, Lane };     // Dot — ключ в полоске кривой
     struct JoinSpot { core::Id left; int edge = 0; bool place = false; };              // edge: −1 и 1 — за край
     struct Seam { core::Id left; int row = -1; double at = 0; bool taken = false; };
     KeySpot keyAt(const QPointF &p) const;
@@ -266,6 +275,11 @@ private:
     void arrange(const QPointF &p, Qt::KeyboardModifiers m);   // мышь тянет клип, край или рамку
     void show(const core::Arranged &a, bool copy);
     void click(const QPointF &p, Qt::KeyboardModifiers m);
+    // Дорожку тянут: она уже стоит там, где останется. line — выше какой строки прежнего порядка, −1 — на своём месте
+    void order(const core::Id &id, int line, bool drop);
+    int m_order = -1;
+    bool markLane(int row) const { return row >= 0 && row < int(m_rows->rows.size()) && m_rows->rows[std::size_t(row)]->track->id == core::kMarkTrack; }
+    std::vector<core::Lane> m_orderLanes;      // за полоску водяного знака берутся прямо на таймлайне
     void restore();                            // таймлайн и просмотр — как было до правки
     std::int64_t flicks(double x) const { return std::int64_t(std::llround(shown().at(x) * double(core::kFlicks))); }
     std::int64_t reach() const;                // магнит: 12 точек, во времени
@@ -345,6 +359,14 @@ private:
     Tool m_tool = Tool::Cursor;
     double m_cut = -1;                         // где пройдёт разрез, секунда
     core::Clipboard m_clipboard;               // переживает открытие другого проекта
+    bool m_still = false;                      // отпустили кусок, новое место ещё не пришло
+    core::Picked m_lit;                        // для какого выделения посчитано, что подсвечено
+    int m_litOf = -1;
+    std::shared_ptr<const std::set<core::Id>> m_litAll;
+    double m_markAt = -1;                      // маркер в руке: где он сейчас, с
+    void peek(const QPointF &p);               // кадр под мышью
+    bool m_peeking = false;
+    int m_sets = 0;                            // сколько раз пришёл проект: правка встала или нет
     bool m_undone = false, m_quiet = false;    // quiet — клипы и так были на глазах: без появления
     std::shared_ptr<const std::map<core::Id, engine::TimelineScene::Fade>> m_fades;
     std::shared_ptr<const std::vector<engine::TimelineScene::Gone>> m_gone;

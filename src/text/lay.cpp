@@ -62,9 +62,17 @@ struct Pen {
             const bool own = fits(all[i]);
             std::size_t e = i + 1;
             while (e < all.size() && !all[e].emoji && fits(all[e]) == own) ++e;
-            const std::u32string run = p.text.substr(all[i].from, all[e - 1].to - all[i].from);
+            std::u32string run = p.text.substr(all[i].from, all[e - 1].to - all[i].from);
             auto f = face;
-            if (!own) if (const auto o = fonts.other(run, wish(p.look))) f = o;
+            if (!own) if (const auto o = fonts.other(run, wish(p.look))) {
+                f = o;
+                // Подобранный шрифт знает не все письменности: остальному подберётся свой
+                const auto known = [&](const Sign &g) { for (std::size_t c = g.from; c < g.to; ++c) if (!core::isSpace(p.text[c]) && p.text[c] != 0xFE0E && p.text[c] != 0x200D && !f->has(p.text[c])) return false; return true; };
+                std::size_t k = i + 1;
+                const bool first = known(all[i]);
+                while (k < e && known(all[k]) == first) ++k;
+                if (k < e) { e = k; run = p.text.substr(all[i].from, all[e - 1].to - all[i].from); if (!first) if (const auto other = fonts.other(run, wish(p.look))) f = other; }
+            }
             const std::vector<Placed> set = f->shape(run, size, extra == 0);
             for (std::size_t g = 0; g < set.size(); ++g) {
                 if (out && !core::isSpace(run[set[g].at])) out->letters.push_back({f, set[g].glyph, x + set[g].x, base + set[g].y, size, piece, p.at[all[i].from + set[g].at], set[g].advance});

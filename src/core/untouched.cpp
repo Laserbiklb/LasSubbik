@@ -8,7 +8,7 @@ namespace core {
 std::optional<Untouched> untouched(const Project &p, const RenderSetup &s, const RenderSpan &span) {
     if ((s.codec != RenderCodec::H264 && s.codec != RenderCodec::H265) || s.ten || s.clear || s.quality == RenderQuality::Small) return {};
     const auto set = p.settings();
-    if (renderFrame(s.size, set->width, set->height).bars() || markOf(p).seen() || (!span.part && coverOf(p).on)) return {};
+    if (renderFrame(s, set->width, set->height).bars() || markOf(p).seen() || (!span.part && coverOf(p).on)) return {};
     const auto seen = [&](const Id &track) { const auto t = p.get<Track>(track); return t && t->visible; };
     const auto now = [&](std::int64_t from, std::int64_t to) { return from < span.to && to > span.from; };
     bool clean = true;

@@ -114,6 +114,9 @@ static void steps() {
     e = followForm(j, [&](const std::vector<float> &, const std::vector<FormPoint> &, std::stop_token) { if (++seen == 4) stop.request_stop(); return disc(.3); }, stop.get_token());
     CHECK(e.stopped && e.found.size() == 4);
     j.picture = [&](std::int64_t f) { return f > 12 ? nullptr : plain(int(f) * 5); };
+    e = followForm(j, good, {});
+    CHECK(e.broken && e.found.size() >= 2 && !e.stopped);          // найденное до сбоя остаётся
+    j.picture = [&](std::int64_t) { return std::shared_ptr<const core::Dots>(); };
     bool threw = false;
     try { followForm(j, good, {}); } catch (const Trouble &) { threw = true; }
     CHECK(threw);

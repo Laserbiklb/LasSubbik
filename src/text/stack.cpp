@@ -24,7 +24,19 @@ std::vector<std::shared_ptr<const Cue>> CueTimes::at(std::int64_t time) const {
     for (const One *x : r) out.push_back(x->cue);
     return out;
 }
-std::vector<std::shared_ptr<const Cue>> cuesAt(const Project &p, std::int64_t time) { return CueTimes(p).at(time); }
+std::vector<std::shared_ptr<const Cue>> cuesAt(const Project &p, std::int64_t time) {
+    struct One { std::shared_ptr<const Cue> cue; double order; };
+    std::vector<One> r;
+    p.table(core::Kind::Cue).each([&](const core::ObjectPtr &o) {
+        const auto &c = static_cast<const Cue &>(*o);
+        if (c.start > time || c.end <= time) return;
+        if (const auto t = p.get<core::Track>(c.track); t && t->visible) r.push_back({std::static_pointer_cast<const Cue>(o), t->order});
+    });
+    std::sort(r.begin(), r.end(), [](const One &a, const One &b) { return a.order != b.order ? a.order > b.order : a.cue->id < b.cue->id; });
+    std::vector<std::shared_ptr<const Cue>> out;
+    for (One &x : r) out.push_back(std::move(x.cue));
+    return out;
+}
 
 std::vector<Shown> shownAt(const Project &p, const std::vector<std::shared_ptr<const Cue>> &cues, std::int64_t time, Fonts &fonts) {
     std::vector<Shown> r;

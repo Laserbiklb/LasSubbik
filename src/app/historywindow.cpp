@@ -66,12 +66,19 @@ void HistoryWindow::paintEvent(QPaintEvent *e) {
 }
 
 void HistoryWindow::mousePressEvent(QMouseEvent *e) {
+    if (const QPoint at = e->position().toPoint(); e->button() == Qt::LeftButton && maxScroll() && at.x() >= body().right() - 12 && at.y() >= listRect().top() && at.y() < listRect().bottom()) { m_barAt = at.y(); m_barFrom = m_scroll; return; }
     const int r = e->button() == Qt::LeftButton ? rowAt(e->position().toPoint()) : -1;
     if (r >= 0) { if (onGo && r != m_pos) onGo(r); }
     else Dialog::mousePressEvent(e);
 }
 
 void HistoryWindow::mouseMoveEvent(QMouseEvent *e) {
+    if (m_barAt >= 0 && e->buttons() & Qt::LeftButton) {      // тянут полоску прокрутки
+        const double h = listRect().height(), thumb = qMax(24., h * h / (rows() * kRow));
+        m_scroll = qBound(0, m_barFrom + qRound((e->position().y() - m_barAt) * maxScroll() / qMax(1., h - thumb)), maxScroll());
+        return update();
+    }
+    m_barAt = -1;
     if (const int r = e->buttons() ? -1 : rowAt(e->position().toPoint()); r != m_hot) { m_hot = r; update(); }
     Dialog::mouseMoveEvent(e);
 }

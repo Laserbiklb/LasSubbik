@@ -53,8 +53,9 @@ public:
     bool commit(Project p, std::string title, std::int64_t time, const std::string &mergeKey = {}, const Project *back = nullptr);
     bool canUndo() const { return m_state.pos > 0; }
     bool canRedo() const { return m_state.pos < m_state.steps.size(); }
-    bool undo() { return canUndo() && goTo(m_state.pos - 1); }
-    bool redo() { return canRedo() && goTo(m_state.pos + 1); }
+    // Шаги, что ничего не меняют (увели и вернули), перешагиваются
+    bool undo() { if (!canUndo()) return false; std::size_t n = m_state.pos - 1; while (n > 0 && m_state.steps[n]->changes().empty()) --n; return goTo(n); }
+    bool redo() { if (!canRedo()) return false; std::size_t n = m_state.pos + 1; while (n < m_state.steps.size() && m_state.steps[n - 1]->changes().empty()) ++n; return goTo(n); }
     bool goTo(std::size_t pos);              // false — шаг не прочитался, проект не изменён
 
     // Для журнала восстановления

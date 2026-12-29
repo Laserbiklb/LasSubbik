@@ -66,7 +66,7 @@ static std::string trouble(const Project &p) {
     return r;
 }
 
-static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, int steps) {
+static void walk(MainWindow &w, Settings &, const QString &dir, unsigned seed, int steps) {
     std::mt19937 rnd(seed);
     const auto dice = [&](int n) { return int(rnd() % unsigned(n)); };
     const auto now = [&]() -> const Project & { return w.workspace().project(); };
@@ -141,9 +141,6 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
             const Tab t = Tab(dice(kTabs));
             what = QStringLiteral("вкладка %1").arg(int(t));
             w.setTab(t);
-        } else if (kind < 92) {
-            what = "«Профи»";
-            s.set("pro", !s.value("pro").toBool());
         } else if (kind < 95) {
             what = "реплика";
             Project p = now();
@@ -180,7 +177,6 @@ static void walk(MainWindow &w, Settings &s, const QString &dir, unsigned seed, 
         }
     }
     if (w.player().playing()) w.player().pause();
-    s.set("pro", true);
     // Сохранение и чтение: то же самое
     const Project last = w.workspace().whole();
     const fs::path file = fs::path((dir + "/путь.lsub").toStdWString());

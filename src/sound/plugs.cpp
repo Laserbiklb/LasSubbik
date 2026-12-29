@@ -39,7 +39,8 @@ void Plugs::start(const Key &k, Entry &e) {
     e.plug->setPatience(&m_patience);
 }
 
-void Plugs::want(const core::Project &p, std::int64_t place) {
+void Plugs::want(const core::Project &p, std::int64_t place, std::int64_t to) {
+    to = std::max(to, place);
     struct Need { Key key; const core::SoundEffect *e; std::int64_t away; };
     std::vector<Need> need;
     const auto take = [&](const core::Id &owner, const core::SoundChain &c, std::int64_t away) { for (const core::SoundEffect &e : c) if (e.type == core::SoundFx::Plugin && e.plugin) need.push_back({{owner, e.id}, &e, away}); };
@@ -48,7 +49,7 @@ void Plugs::want(const core::Project &p, std::int64_t place) {
     p.each<core::Track>([&](const core::Track &t) { take(t.id, t.sounds, -1); });
     p.each<core::Clip>([&](const core::Clip &c) {
         if (c.sounds.empty()) return;
-        const std::int64_t end = c.start + c.length, away = place < c.start ? c.start - place : place >= end ? place - end + 1 : 0;
+        const std::int64_t end = c.start + c.length, away = to < c.start ? c.start - to : place >= end ? place - end + 1 : 0;
         // Готовому видео нужны только те, что сейчас зазвучат
         if (!m_offline || (place < end && away <= 10 * core::kFlicks && !c.off)) take(c.id, c.sounds, away);
     });

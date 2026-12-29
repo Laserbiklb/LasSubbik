@@ -63,11 +63,12 @@ BetterFix usualFix(const BetterFound &f, Style s, double seconds) {
 
 StyleShape styleShape(Style s) {
     switch (s) {
-    case Style::Announcer: return {60, 3, -3, 3, 2, 6};
-    case Style::Dub: return {90, -2, -1, 1, 0, 3, true};
-    case Style::Podcast: return {60, 2, -3, 4, 2, 7};
-    case Style::Narrator: return {50, 3, 0, 0, -1, 4, true, Place::Room, 35};
-    case Style::Trailer: return {40, 5, -2, 2, 1, 8, false, Place::Hall, 45};
+    // «Сила» сначала 70 %, поэтому отличия крупные: при 1–3 дБ варианты на слух не различались
+    case Style::Announcer: return {70, 6, -4, 4, 3, 9};
+    case Style::Dub: return {95, -3, -2, 2, 0, 3, true};
+    case Style::Podcast: return {80, 1, -5, 7, 3, 10};
+    case Style::Narrator: return {50, 6, 2, -4, -6, 5, true, Place::Room, 60};
+    case Style::Trailer: return {35, 11, -4, 4, 2, 13, false, Place::Hall, 80};
     default: return {};
     }
 }
@@ -83,7 +84,7 @@ std::array<double, 8> styleTone(const BetterUse &u) {
         const double want = s.warm * hill(hz, 150 * up, .8) + s.box * hill(hz, 350 * std::sqrt(up), .6) + s.clear * hill(hz, 3500, .8) + (hz >= 10000 ? s.air : 0);
         const double miss = kSpeech[i] - u.found.tone[i];
         // Характер — целиком, а разница с обычной речью — наполовину: у каждого голоса она своя
-        r[i] = std::round(std::clamp((want + .5 * std::clamp(miss, -8., 8.)) * k, -6., 6.) * 2) / 2;
+        r[i] = std::round(std::clamp((want + .5 * std::clamp(miss, -8., 8.)) * k, -12., 12.) * 2) / 2;
     }
     return r;
 }

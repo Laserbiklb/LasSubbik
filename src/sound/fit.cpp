@@ -13,7 +13,7 @@ constexpr int kPart = kRate / 10;
 // Весь отрезок кусками по 0,1 с. Ложь — остановлено
 template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_t b, std::stop_token stop, Take take, Use use, const Progress &progress, const std::function<void(Doing)> &doing = {}, std::set<std::string> *lost = nullptr) {
     const NoDust clean;
-    std::stop_callback leave(stop, [&] { m.plugs().cancel(); });
+    std::stop_callback leave(stop, [&] { m.cancelPlugs(); });
     std::vector<float> s(std::size_t(kPart) * 2);
     for (std::int64_t at = a; at < b;) {
         if (stop.stop_requested()) return false;
@@ -21,13 +21,13 @@ template <class Take, class Use> bool walk(Mixer &m, std::int64_t a, std::int64_
         if ((at - a) % (kRate * 5) == 0) {
             m.prepare(at, at + kRate * 10);
             bool slow = false;
-            if (!m.plugs().wait(stop, [&] { slow = true; if (doing) doing(Doing::Plugin); })) return false;
+            if (!m.waitPlugs(stop, [&] { slow = true; if (doing) doing(Doing::Plugin); })) return false;
             if (slow && doing) doing(Doing::Mix);
-            m.plugs().settle();
+            m.settlePlugs();
         }
         m.plugs().at(at * kSample);
         take(at, s.data(), n);
-        if (m.plugs().failure()) return false;
+        if (m.failure()) return false;
         use(at, s.data(), n);
         at += n;
         // Дальше ненужные плагины закрываются: кого не было, записать пора сейчас
@@ -46,8 +46,9 @@ Mixed mixdown(const core::Project &p, std::int64_t a, std::int64_t b, const std:
     Mixer m(true, std::make_shared<Plugs>(true));
     m.edits = have.edits;
     m.speech = have.speech;
+    m.startAt(std::max<std::int64_t>(0, a - kRate * 10));
     m.setProject(p);
-    const auto broken = [&] { const auto f = m.plugs().failure(); return Mixed{f ? How::Plugin : How::Stopped, {}, f}; };
+    const auto broken = [&] { const auto f = m.failure(); return Mixed{f ? How::Plugin : How::Stopped, {}, f}; };
     if (a >= b) return {};
     std::set<std::string> lost;
     const auto take = [&](std::int64_t at, float *s, int n) { m.mix(at, s, n); };
@@ -88,12 +89,13 @@ Fitted fitClip(const core::Project &p, const core::Id &id, std::stop_token stop,
         q.put(t);
         Mixer m(true, plugs);
         m.edits = have.edits;
+        m.startAt(a);
         m.setProject(q);
         m.forget();
         const double done = 1 - std::pow(.5, pass), part = std::pow(.5, ++pass);
         const bool whole = walk(m, a, b, stop, [&](std::int64_t at, float *s, int n) { m.tap(id, at, s, n); }, [&](std::int64_t, const float *s, int n) { loud.add(s, n); },
                     progress ? Progress([&](double v) { progress(done + part * v); }) : Progress());
-        f.broken = plugs->failure();
+        f.broken = m.failure();
         f.without = plugs->missing();
         return whole;
     };

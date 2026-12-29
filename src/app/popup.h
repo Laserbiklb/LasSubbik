@@ -17,7 +17,8 @@ public:
     static constexpr int kShadow = 24;  // поле вокруг под тень
     QRect body() const { return rect().adjusted(kShadow, kShadow, -kShadow, -kShadow); }
     void placeBody(const QPoint &topLeft) { move(topLeft - QPoint(kShadow, kShadow)); }
-    static bool closedBy(const QMouseEvent *e);      // это же нажатие только что закрыло всплывающее окно
+    static void pressed(QWidget *button);            // эту кнопку нажали: откроется окошко — оно её
+    static bool closedBy(const QMouseEvent *e, const QWidget *button);      // это же нажатие только что закрыло всплывающее окно
     void setBodySize(const QSize &s) { resize(s + QSize(2 * kShadow, 2 * kShadow)); }
 
     void setAside(bool on) { m_aside = on; setVisible(!on); }       // спрятать на время: окно не закрыто
@@ -28,7 +29,9 @@ signals:
 protected:
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *e) override;
+    void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    QPointer<QWidget> m_opener;                // какая кнопка открыла
     qreal m_radius = 8;
     QColor m_back{0x2d, 0x2d, 0x2d}, m_edge{theme::kPopupEdge};
 

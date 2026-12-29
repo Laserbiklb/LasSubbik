@@ -100,12 +100,16 @@ void MainWindow::cutBack() {
 void MainWindow::runCuts(std::shared_ptr<std::vector<CutJob>> jobs, std::function<void(CutJob &)> work) {
     core::Session &s = m_workspace->session();
     m_cutting = true;
+    m_hint->flash(tx("cut.busy"), 60000);
+    holdPaint();
     showDecor();
-    report::background(this, [jobs, work] { for (CutJob &j : *jobs) work(j); }, [this, jobs, id = s.id(), data = s.dataFolder()] {
+    report::background(this, [jobs, work] { for (CutJob &j : *jobs) work(j); }, [this, jobs, hold = s.holdData(), at = m_workspace->at(), id = s.id(), data = s.dataFolder()] {
         m_cutting = false;
+        holdPaint();
         if (!(m_workspace->session().id() == id) || m_workspace->session().dataFolder() != data) return showDecor();
-        m_voice->later([this, jobs] {
-            core::Project q = m_workspace->project();
+        m_voice->later([this, jobs, hold, at] {
+            core::Project q = viewAt(at);
+            if (!q.settings()) return showDecor();
             bool any = false;
             QStringList flat, lost;
             for (CutJob &j : *jobs) {
@@ -113,7 +117,7 @@ void MainWindow::runCuts(std::shared_ptr<std::vector<CutJob>> jobs, std::functio
                 else (j.lost ? lost : flat) << named(j.source.path);
             }
             m_hint->unflash();
-            if (any) m_workspace->edit(std::move(q), tx("decor.cut"));
+            if (any) editAt(at, std::move(q), tx("decor.cut"));
             else showDecor();
             if (!lost.isEmpty()) m_messages->show(core::MessageKind::Error, tx("cut.failed"), lost.join(QStringLiteral(", ")));
             if (flat.isEmpty()) return;
@@ -200,6 +204,27 @@ void MainWindow::cutAround(const core::Id &clip, const core::Spot &from, const c
 }
 
 // Файл картинки переписали снаружи — вырезанное больше не о нём
+void MainWindow::checkFiles() {
+    if (m_checkingFiles || !m_editing) return;
+    auto files = std::make_shared<std::map<core::Id, std::string>>();
+    m_workspace->project().each<core::Media>([&](const core::Media &m) { if (!core::isCompound(m)) files->emplace(m.id, m.path); });
+    if (files->empty()) return;
+    m_checkingFiles = true;
+    auto now = std::make_shared<std::map<core::Id, std::string>>();
+    report::background(this, [files, now] { for (const auto &[id, path] : *files) { const auto there = core::stampOf(core::realPath(path)); now->emplace(id, there ? there->text() : std::string()); } }, [this, now, id = m_workspace->session().id()] {
+        m_checkingFiles = false;
+        if (!(m_workspace->session().id() == id)) return;
+        std::vector<core::Id> other;
+        for (const auto &[media, mark] : *now) {
+            if (mark.empty()) { m_fileMarks[media] = mark; continue; }
+            const auto was = m_fileMarks.find(media);
+            if (was != m_fileMarks.end() ? was->second != mark : m_player->missing().contains(media)) other.push_back(media);
+            m_fileMarks[media] = mark;
+        }
+        if (!other.empty()) m_player->reread(other);
+    });
+}
+
 void MainWindow::checkCuts() {
     if (m_checkingCuts || !m_editing || m_workspace->session().readOnly()) return;
     auto list = std::make_shared<std::vector<core::CutSource>>(core::cutSources(m_workspace->project()));
@@ -219,6 +244,8 @@ void MainWindow::checkCuts() {
         m_checkingCuts = false;
         if (found->empty() || !(m_workspace->session().id() == id)) return;
         m_voice->later([this, found] {
+            if (m_workspace->session().doc.canRedo()) return;      // шаг стёр бы отменённое
+            std::erase_if(*found, [this](const New &n) { return !m_cutsTold.insert(n.print).second; });     // предложили и отменили
             core::Project q = m_workspace->project();
             QStringList names;
             for (const New &n : *found) if (core::renewSource(q, n.media, n.size, n.print)) names << named(n.path);

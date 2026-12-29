@@ -1,9 +1,15 @@
 #include "cueplace.h"
+#include "compound.h"
+#include "cuestyle.h"
+#include "montage.h"
+#include "richtext.h"
 #include "lead.h"
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace core {
+static bool lockedTrack(const Project &p, const Id &track) { const auto t = p.get<Track>(track); return !t || t->locked; }
 namespace {
 // Дорожки субтитров снизу вверх
 std::vector<std::shared_ptr<const Track>> lanesUp(const Project &p) {
@@ -55,6 +61,69 @@ LaidCues loadCues(const Project &p, const std::vector<CueSource> &files, bool re
     return r;
 }
 
+Split splitCue(Project &p, const Id &id, std::size_t byte, Id *right) {
+    const auto was = p.get<Cue>(id);
+    if (!was || lockedTrack(p, was->track)) return Split::Short;
+    const std::string &t = was->text;
+    const auto space = [&](std::size_t i) { return t[i] == ' ' || t[i] == '\n' || t[i] == '\t'; };
+    if (byte == kMiddle) {
+        for (std::size_t i = 1; i + 1 < t.size(); ++i) if (space(i) && (byte == kMiddle || std::max(i, t.size() - i) < std::max(byte, t.size() - byte))) byte = i;
+        if (byte == kMiddle) return Split::OneWord;
+    }
+    while (byte < t.size() && (static_cast<unsigned char>(t[byte]) & 0xC0) == 0x80) ++byte;       // не посреди буквы
+    std::size_t a = std::min(byte, t.size()), b = a;
+    while (a > 0 && space(a - 1)) --a;
+    while (b < t.size() && space(b)) ++b;
+    if (!a || b >= t.size()) return Split::OneWord;
+    const Grid g(p);
+    const std::int64_t first = g.nearest(was->start), last = g.nearest(was->end);
+    if (last - first < 2) return Split::Short;
+    const std::int64_t at = g.time(std::clamp(first + std::int64_t(std::llround(double(last - first) * double(a) / double(t.size()))), first + 1, last - 1));
+    Project q = p;
+    std::vector<Id> r;
+    if (cutPiece(q, id, at, &r) != Cut::Done || r.empty()) return Split::Short;
+    const auto all = wordsFrom(was->words, t.size());
+    const auto part = [&](const Id &to, std::size_t from, std::size_t end, bool original) {
+        Cue c = *q.get<Cue>(to);
+        c.text = t.substr(from, end - from);
+        std::vector<WordSpan> words;
+        for (WordSpan w : all) { w.from = std::max(w.from, from); w.to = std::min(w.to, end); if (w.from < w.to) words.push_back({w.from - from, w.to - from, w.look}); }
+        c.words = words.empty() ? Json() : toJson(words);
+        if (!original) c.original.clear();
+        q.put(std::move(c));
+    };
+    part(id, 0, a, true);
+    part(r.front(), b, t.size(), false);
+    if (right) *right = r.front();
+    p = std::move(q);
+    return Split::Done;
+}
+
+Id nextCue(const Project &p, const Id &id) {
+    const auto c = p.get<Cue>(id);
+    std::shared_ptr<const Cue> next;
+    if (c) p.each<Cue>([&](const Cue &x) { if (x.track == c->track && !(x.id == id) && x.start >= c->end && (!next || x.start < next->start)) next = p.get<Cue>(x.id); });
+    return next ? next->id : Id{};
+}
+
+bool joinCue(Project &p, const Id &id) {
+    const auto a = p.get<Cue>(id);
+    const auto b = a ? p.get<Cue>(nextCue(p, id)) : nullptr;
+    if (!b || lockedTrack(p, a->track)) return false;
+    Cue n = *a;
+    const std::string gap = a->text.empty() || b->text.empty() ? "" : " ";
+    n.text = a->text + gap + b->text;
+    auto words = wordsFrom(a->words, a->text.size());
+    for (WordSpan w : wordsFrom(b->words, b->text.size())) { w.from += a->text.size() + gap.size(); w.to += a->text.size() + gap.size(); words.push_back(w); }
+    n.words = words.empty() ? Json() : toJson(words);
+    if (!b->original.empty()) n.original = a->original.empty() ? b->original : a->original + " " + b->original;
+    n.end = b->end;
+    p.erase<Cue>(b->id);
+    p.put(std::move(n));
+    settleGroups(p);
+    return true;
+}
+
 Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &names, std::int64_t length, const Id &lane) {
     const Grid g(p);
     Cue c;
@@ -62,6 +131,7 @@ Id addCue(Project &p, std::int64_t at, const std::string &text, const Names &nam
     c.start = g.snap(std::max<std::int64_t>(0, at));
     c.end = std::max(g.time(g.nearest(c.start) + 1), g.snap(c.start + length));
     c.text = text;
+    c.style = toJson(generalStyle(p));                     // его двигают и красят отдельно от всех субтитров
     auto lanes = lanesUp(p);
     std::stable_partition(lanes.begin(), lanes.end(), [&](const auto &t) { return t->id == lane; });
     for (const auto &t : lanes) {
@@ -145,17 +215,44 @@ Retimed retime(Project &p, const Id &id, std::int64_t start, std::int64_t end) {
     return Retimed::Done;
 }
 
-std::vector<SavedCue> cuesToSave(const Project &p) {
-    struct One { SavedCue cue; std::size_t lane; };
-    std::vector<One> all;
+namespace {
+struct OneCue { SavedCue cue; std::size_t lane; };
+// Реплики вида и всего, что внутри видимых составных клипов, своим временем снаружи
+void gather(const Project &p, std::vector<OneCue> &all, int depth) {
     const auto lanes = lanesUp(p);
     p.each<Cue>([&](const Cue &c) {
         for (std::size_t i = 0; i < lanes.size(); ++i)
             if (lanes[i]->id == c.track && lanes[i]->visible) all.push_back({{c.start, c.end, {c.text, wordsFrom(c.words, c.text.size())}}, i});
     });
-    std::sort(all.begin(), all.end(), [](const One &a, const One &b) { return a.cue.start != b.cue.start ? a.cue.start < b.cue.start : a.lane != b.lane ? a.lane < b.lane : a.cue.end < b.cue.end; });
+    if (depth > 16) return;
+    const Grid g(p);
+    p.each<Clip>([&](const Clip &c) {
+        const auto t = p.get<Track>(c.track);
+        if (!t || !t->visible || c.off || t->type == int(TrackType::Audio) || !isCompound(p, c)) return;
+        const auto in = contentOf(p, c.media);
+        if (!in) return;
+        std::vector<OneCue> inner;
+        gather(*in, inner, depth + 1);
+        for (OneCue &x : inner) {
+            std::int64_t a = outside(c, x.cue.start), b = outside(c, x.cue.end);
+            if (a > b) std::swap(a, b);
+            a = g.snap(std::max(a, c.start));
+            b = g.snap(std::min(b, c.start + c.length));
+            if (a >= b) continue;
+            x.cue.start = a;
+            x.cue.end = b;
+            all.push_back(std::move(x));
+        }
+    });
+}
+}  // namespace
+
+std::vector<SavedCue> cuesToSave(const Project &p) {
+    std::vector<OneCue> all;
+    gather(p, all, 0);
+    std::sort(all.begin(), all.end(), [](const OneCue &a, const OneCue &b) { return a.cue.start != b.cue.start ? a.cue.start < b.cue.start : a.lane != b.lane ? a.lane < b.lane : a.cue.end < b.cue.end; });
     std::vector<SavedCue> r;
-    for (One &x : all) r.push_back(std::move(x.cue));
+    for (OneCue &x : all) r.push_back(std::move(x.cue));
     return r;
 }
 

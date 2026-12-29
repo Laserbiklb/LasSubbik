@@ -292,7 +292,7 @@ namespace {
 class BetterUnit final : public Unit {
 public:
     BetterUnit() : m_noise(makeUnit(core::SoundFx::Denoise)), m_ess(makeUnit(core::SoundFx::Deess)), m_limit(makeUnit(core::SoundFx::Limiter)) { m_limit->set(core::usualSound(core::SoundFx::Limiter)); }
-    BetterUnit(const BetterUnit &o) : m_u(o.m_u), m_noise(o.m_noise->clone()), m_ess(o.m_ess->clone()), m_limit(o.m_limit->clone()), m_cut(o.m_cut), m_dense(o.m_dense), m_boost(o.m_boost), m_breath(o.m_breath) {
+    BetterUnit(const BetterUnit &o) : m_u(o.m_u), m_noise(o.m_noise->clone()), m_ess(o.m_ess->clone()), m_limit(o.m_limit->clone()), m_use(o.m_use), m_cut(o.m_cut), m_cutHz(o.m_cutHz), m_most(o.m_most), m_calm(o.m_calm), m_soft(o.m_soft), m_dense(o.m_dense), m_boost(o.m_boost), m_breath(o.m_breath) {
         std::copy(std::begin(o.m_hum), std::end(o.m_hum), m_hum);
         std::copy(std::begin(o.m_tone), std::end(o.m_tone), m_tone);
     }
@@ -309,13 +309,16 @@ public:
         // Свист — выше обычной речи на столько-то: это и убавляется
         core::SoundEffect s = core::usualSound(core::SoundFx::Deess);
         s.v[core::fx::EssThreshold] = std::clamp(u.found.lufs - 4, -60., 0.);
-        s.v[core::fx::EssDepth] = u.fix.hiss ? std::clamp(u.found.hiss, 4., 14.) * u.ess / 100. : 0;
+        // Разборчивость поднимает и «с»: сколько прибавил сам характер, столько же с них и снимается
+        const auto tone = core::styleTone(u);
+        const double sharp = std::max(0., tone[6]);
+        s.v[core::fx::EssDepth] = std::min(20., (u.fix.hiss ? std::clamp(u.found.hiss, 4., 14.) * u.ess / 100. : 0) + sharp);
+        m_soft = u.fix.hiss || sharp > 0;
         m_ess->set(s);
         const core::StyleShape shape = core::styleShape(u.style);
         m_cutHz = std::max(shape.cut * std::min(1., u.strength / 70.), u.fix.hum ? 75. : 0.);
         if (m_cutHz >= 20) m_cut.set(m_cutHz, true, 4);
         if (u.fix.hum && u.found.hum > 1) for (int i = 0; i < kNotes; ++i) m_hum[i].bell(u.found.hum * (i + 1), -30, .12 / (i + 1));
-        const auto tone = core::styleTone(u);
         for (std::size_t i = 0; i < tone.size(); ++i) {
             m_use[i] = tone[i] != 0;
             if (i == 0 || i + 1 == tone.size()) m_tone[i].shelf(core::kSceneBands[i] * (i ? .8 : 1.3), tone[i], i != 0); else m_tone[i].bell(core::kSceneBands[i], tone[i], 1.3);
@@ -347,7 +350,7 @@ private:
         }
         m_noise->process(s, n);
         for (std::size_t b = 0; b < 8; ++b) if (m_use[b]) for (int i = 0; i < n * 2; ++i) s[i] = float(m_tone[b].step(i & 1, s[i]));
-        if (u.fix.hiss) m_ess->process(s, n);
+        if (m_soft) m_ess->process(s, n);
         m_dense.step(s, n, m_most, m_calm, true);
         const double want = std::pow(10., u.gain / 20);
         for (int i = 0; i < n; ++i) { m_boost += (want - m_boost) * .002; s[i * 2] *= float(m_boost); s[i * 2 + 1] *= float(m_boost); }
@@ -359,7 +362,7 @@ private:
     std::array<bool, 8> m_use{};
     Cut m_cut;
     double m_cutHz = 0, m_most = 0;
-    bool m_calm = false;
+    bool m_calm = false, m_soft = false;
     Dense m_dense;
     double m_boost = 1, m_breath = 0;
 };

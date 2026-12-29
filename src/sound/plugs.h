@@ -25,7 +25,7 @@ public:
     static void setFinder(std::function<std::string(const std::string &cid)> f);
 
     std::function<void(const PlugEvent &)> onEvent;    // из чужого потока; задать до первого want
-    void want(const core::Project &p, std::int64_t place);
+    void want(const core::Project &p, std::int64_t place, std::int64_t to = -1);     // to — до какого места понадобится; −1 — одно место
     // Дождаться загрузки всех; ложь — остановлено
     bool wait(const std::stop_token &stop, const std::function<void()> &slow = {});     // slow — придётся ждать
     std::vector<std::string> missing() const;          // включённые, но не загрузившиеся: имена

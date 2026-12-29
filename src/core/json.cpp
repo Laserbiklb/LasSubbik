@@ -176,7 +176,9 @@ const Json &Json::operator[](std::string_view key) const {
 
 void Json::set(std::string key, Json v) {
     if (!isObject()) m_v = Object();
-    std::get<Object>(m_v).emplace_back(std::move(key), std::move(v));
+    Object &all = std::get<Object>(m_v);
+    for (auto &[k, old] : all) if (k == key) { old = std::move(v); return; }       // такое имя уже есть — новое значение вместо прежнего
+    all.emplace_back(std::move(key), std::move(v));
 }
 
 std::string Json::dump() const { std::string s; dump(s); return s; }

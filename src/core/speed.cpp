@@ -1,5 +1,6 @@
 #include "speed.h"
 #include "join.h"
+#include "mask.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -283,7 +284,7 @@ Paced setPace(Project p, std::span<const Id> clips, const Pace &pace, const Pace
                 return true;
             };
             was.each<Cue>([&](const Cue &c) { if (locked(was, c.track)) return; Cue n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
-            was.each<Mask>([&](const Mask &c) { if (locked(was, c.track)) return; Mask n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
+            was.each<Mask>([&](const Mask &c) { if (locked(was, c.track)) return; Mask n = c; if (spanOf(n.start, n.end, n.keys)) { if (const MaskLook l = lookOf(c); l.hints) shiftHints(n, l.hints->at - std::clamp<std::int64_t>(g.snap(f.at(c.start + l.hints->at)) - n.start, 0, n.end - n.start)); p.put(n); moved.insert(c.id); } });
             was.each<Drawing>([&](const Drawing &c) { if (locked(was, c.track)) return; Drawing n = c; if (spanOf(n.start, n.end, n.keys)) { p.put(n); moved.insert(c.id); } });
             was.each<Marker>([&](const Marker &m) {
                 const std::int64_t t = f.together || m.time >= f.b ? g.snap(f.at(m.time)) : m.time;

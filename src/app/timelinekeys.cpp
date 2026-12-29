@@ -343,7 +343,11 @@ bool TimelinePanel::dropKeys(Grab was) {
     const KeySpot moved{m_key.clip, m_keyNow};
     m_range.reset();
     m_caught = -1;
-    if (!q) return true;                                   // просто щёлкнули
+    if (!q) {                                              // просто щёлкнули: курсор — на ключ
+        if (was != Grab::Join) if (const auto x = core::pieceOf(m_project, m_key.clip)) m_player->go(x->start + m_key.at, true);
+        return true;
+    }
+    m_still = true;
     restore();
     m_joins = joinsOf(m_project, *m_rows);
     m_quiet = true;
@@ -354,6 +358,7 @@ bool TimelinePanel::dropKeys(Grab was) {
         if (onEdit) onEdit(std::move(*q), title, {});
         m_key = moved;
     }
+    m_still = false;
     m_player->showLive(m_project, m_player->cursor());
     push();
     return true;

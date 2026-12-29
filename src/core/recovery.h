@@ -18,7 +18,7 @@ public:
     Journal &operator=(const Journal &) = delete;
 
     // Начать для проекта. Сам файл появляется с первым действием; full — сразу, с полной копией (после восстановления).
-    void start(const fs::path &project, const Meta &m, const State &s, std::int64_t savedId, bool full);
+    void start(const fs::path &project, const Meta &m, const State &s, std::int64_t savedId, bool full, bool near_ = true);       // near_ — писать рядом с проектом; ложь — он открыт только для чтения
     void step(const State &after, StepPtr step, bool amended);
     void go(const State &after);
     std::uint64_t mark(const Id &mark);       // перед записью .lsub; вернуть номер — для wait
@@ -42,6 +42,7 @@ private:
         StepPtr step;
         std::int64_t savedId = 0;
         bool flag = false;
+        bool near_ = true;
     };
     std::uint64_t push(Op op);
     void run();
@@ -61,6 +62,7 @@ private:
 
     // Только поток журнала
     AppendFile m_file;
+    bool m_near = true;                       // журнал рядом с проектом — наш
     fs::path m_path, m_project;
     Meta m_meta;
     State m_state;

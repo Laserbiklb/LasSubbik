@@ -1,4 +1,5 @@
 #include "tracktools.h"
+#include "decor.h"
 #include "arrange.h"
 #include <algorithm>
 
@@ -49,6 +50,7 @@ Removal canRemove(const Project &p, const Id &id) {
 
 bool removeTrack(Project &p, const Id &id) {
     if (canRemove(p, id) != Removal::Yes) return false;
+    if (id == kMarkTrack) { WaterMark m = markOf(p); m.on = false; setMark(p, m); if (p.get<Track>(id)) p.erase<Track>(id); return true; }
     const Track t = *p.get<Track>(id);
     std::vector<Id> clips, cues, masks, drawings;
     p.each<Clip>([&](const Clip &c) { if (c.track == id) clips.push_back(c.id); });

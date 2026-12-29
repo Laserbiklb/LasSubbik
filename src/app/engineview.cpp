@@ -28,16 +28,20 @@ void EngineView::bind() {
 
 void EngineView::setRunning(bool on) {
     m_running = on;
-    m_engine.setRunning(m_hwnd, on);
+    m_engine.setRunning(m_hwnd, on && isVisible());
 }
 
 void EngineView::setScene(const engine::Scene &scene) {
     m_scene = scene;
-    m_engine.setScene(m_hwnd, scene);
+    if (!m_hidden) m_engine.setScene(m_hwnd, scene);         // покажут — отдадим
 }
 
 bool EngineView::event(QEvent *e) {
     const bool r = QWidget::event(e);
+    // Спрятанное (таймлайн в полном экране) не рисуется: иначе каждый кадр ждёт и его
+    if (m_hwnd && (e->type() == QEvent::Hide || e->type() == QEvent::Show)) {
+        m_hidden = e->type() == QEvent::Hide;
+        m_engine.setRunning(m_hwnd, m_running && isVisible()); if (isVisible()) m_engine.setScene(m_hwnd, m_scene); }
     if (e->type() == QEvent::WinIdChange && m_hwnd && internalWinId()) bind();
     return r;
 }

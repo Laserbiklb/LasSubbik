@@ -168,8 +168,8 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     const Id id = masks()[0];
     CHECK(button("Следить за предметом"));
     push("Следить за предметом");
-    CHECK(!button("Следить за предметом") && button("Точки") && button("Назад от линии") && button("Вперёд от линии"));
-    CHECK(button("Проверить на кадре") && !button("Проверить на кадре")->isEnabled() && !button("Назад от линии")->isEnabled() && !button("Убрать слежение"));
+    CHECK(!button("Следить за предметом") && button("Точки") && button("Назад от курсора") && button("Вперёд от курсора"));
+    CHECK(button("Проверить на кадре") && !button("Проверить на кадре")->isEnabled() && !button("Назад от курсора")->isEnabled() && !button("Убрать слежение"));
     snap("Слежение-раздел");
 
     // Точки
@@ -189,7 +189,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     // Слежение: идёт, маска занята, видно ход
     forget();
     wait = 25;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     if (real.isEmpty()) {
         CHECK(until([&] { return calls > 20 && button("Остановить"); }));
         CHECK(!button("Карандаш") && w.hintBar()->shown().startsWith("Маска занята"));
@@ -226,13 +226,13 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     // Другой кадр, чем у точек; назад до начала маски — ничего нового
     forget();
     wait = 0;
-    push("Назад от линии");
+    push("Назад от курсора");
     CHECK(told("Точки стоят на кадре") && until([&] { return w.hintBar()->shown().startsWith("Слежение готово, ключей: 26."); }));
     // Остановили рукой: найденное остаётся
     wait = 40;
     calls = 0;
     pl.go(kFlicks, false);
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return calls > 8; }));
     push("Остановить");
     CHECK(until([&] { return w.hintBar()->shown().startsWith("Слежение остановлено, ключей: "); }));
@@ -240,7 +240,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     forget();
     calls = 0;
     const auto deep = doc.state().pos;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return calls > 4; }));
     w.commands().trigger("undo");
     push("Остановить");
@@ -249,11 +249,11 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     forget();
     wait = 0;
     blind = true;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return told("Нейросеть не нашла предмет в рамке."); }));
     blind = false;
     broken = true;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return told("Слежение не получилось."); }) && doc.state().pos == deep - 1);
     broken = false;
     // «Убрать слежение»: форма этого кадра
@@ -273,7 +273,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     const auto forget = [&] { const_cast<MessageCenter &>(w.messages().center()).clear(); };
     const auto button = [&](const char *text) -> QAbstractButton * { for (auto *b : w.findChildren<QAbstractButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(text)) return b; return nullptr; };
     const auto push = [&](const char *text) { auto *b = button(text); CHECK(b && b->isEnabled()); if (b) b->click(); QTest::qWait(20); };
-    const auto way = [&]() -> ComboBox * { for (auto *c : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ComboBox *>(c); b && b->isVisible() && b->items().contains(QStringLiteral("За поверхностью"))) return b; return nullptr; };
+    const auto way = [&]() -> ComboBox * { for (auto *c : w.findChildren<QWidget *>()) if (auto *b = dynamic_cast<ComboBox *>(c); b && b->isVisible() && b->items().contains(QStringLiteral("За плоской вещью"))) return b; return nullptr; };
     const auto pick = [&](int i) { if (auto *b = way()) b->setCurrent(i); QTest::qWait(60); CHECK(way() && way()->current() == i); };
     // Углы карточки на самом деле, точки кадра
     const auto truth = [](double t) { Corners r; const double a = .3 * t, c = std::cos(a), d = std::sin(a); const Spot v[]{{-80, -60}, {80, -60}, {80, 60}, {-80, 60}}; for (std::size_t i = 0; i < 4; ++i) r[i] = {150 + 70 * t + v[i].x * c - v[i].y * d, 180 + v[i].x * d + v[i].y * c}; return r; };
@@ -324,7 +324,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
         QTest::qWait(60);
     }
     push("Следить за предметом");
-    CHECK(way() && way()->currentText() == "За предметом" && !button("Точки") && !button("Проверить на кадре") && button("Вперёд от линии"));
+    CHECK(way() && way()->currentText() == "За предметом целиком" && !button("Точки") && !button("Проверить на кадре") && button("Вперёд от курсора"));
     snap("Слежение-за-предметом");
     pick(2);
     CHECK(button("Точки") && button("Проверить на кадре"));
@@ -332,7 +332,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     CHECK(!button("Точки"));
 
     // Модели нет — спрашивает
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { const auto *q = w.library().asking(); return q && q->isVisible(); }));
     if (auto *q = w.library().asking()) { if (!shots.isEmpty()) q->grab(q->body()).save(shots + "/Слежение-скачать-точки.png"); q->close(); }
     QTest::qWait(50);
@@ -357,7 +357,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
         forget();
         pick(i);
         pl.go(0, false);
-        push("Вперёд от линии");
+        push("Вперёд от курсора");
         if (!i && real.isEmpty()) {
             wait = 20;
             CHECK(until([&] { return calls > 10 && button("Остановить"); }));
@@ -377,7 +377,7 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
         pl.go(kFlicks * 2, false);
         snap(i ? "Слежение-за-поверхностью-готово" : "Слежение-за-предметом-готово");
         // Назад с середины: уже стоит верно
-        push("Назад от линии");
+        push("Назад от курсора");
         CHECK(until([&] { return !button("Остановить") && w.hintBar()->shown().startsWith("Слежение готово"); }, 60000) && wrong(id, .5) < 1.5 && wrong(id, 1.4) < 1.5);
         while (title() == "Слежение маски") { w.commands().trigger("undo"); QTest::qWait(20); }
     }
@@ -388,18 +388,18 @@ static void hold(MainWindow &w, const QString &dir, const QString &real) {
     pick(0);
     pl.go(0, false);
     { Project p = now(); placeMask(p, id, "place", {{.85, .2}, {}}, 0); CHECK(w.workspace().edit(std::move(p), "Перенос")); }
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return told("Не получилось зацепиться за предмет"); }) && title() == "Перенос");
     w.commands().trigger("undo");
     // Нейросеть сломалась; остановили рукой
     forget();
     broken = true;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     CHECK(until([&] { return told("Слежение не получилось."); }) && title() == "Маска");
     broken = false;
     wait = 40;
     calls = 0;
-    push("Вперёд от линии");
+    push("Вперёд от курсора");
     QElapsedTimer spent;
     spent.start();
     const bool ran = until([&] { return calls > 12; });

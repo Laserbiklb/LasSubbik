@@ -441,6 +441,12 @@ void Library::startMove(const fs::path &to, std::uint64_t reserve) {
 
 // ---------------------------------------------------------------- скачать
 
+void Library::whenKnown(std::function<void()> f) {
+    if (m_counted && !m_counting && !m_again) return f();
+    connect(this, &Library::changed, this, [this, f] { whenKnown(f); }, Qt::ConnectionType(Qt::SingleShotConnection));
+    if (!m_counting && !m_again) refresh();
+}
+
 void Library::need(const QString &title, const QString &note, const QList<int> &which, const Wanted &w) {
     // Что уже есть, видно только после счёта: он идёт в стороне, прежний мог устареть
     if (!m_counted || m_counting || m_again) {

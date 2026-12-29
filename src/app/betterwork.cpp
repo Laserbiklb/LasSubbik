@@ -207,6 +207,11 @@ void MainWindow::betterVoice(const core::SoundPick &pick) {
     auto *tick = new QTimer(&w);
     connect(tick, &QTimer::timeout, &w, [this, b] { if (!b->live || !m_player->playing()) return;
         if (b->end >= 0 && m_player->place() >= b->end) return m_player->pause();          // дальше ещё не готово
+        // Голос кончился — слушать больше нечего, и с роликом тоже
+        std::int64_t last = 0;
+        const int now = m_betterWindow ? m_betterWindow->current() : -1;
+        for (std::size_t i = 0; i < b->all.size(); ++i) if (now < 0 || std::size_t(now) == i) if (const auto c = m_workspace->project().get<core::Clip>(b->all[i].id)) last = std::max(last, c->start + c->length);
+        if (last && m_player->place() >= last) return m_player->pause();
         tryClean();
     });
     tick->start(40);
@@ -339,6 +344,8 @@ core::Project MainWindow::withBetter(core::Project p, bool after) const {
     }
     return p;
 }
+
+bool MainWindow::betterLive() const { return m_bettering && m_betterWindow && m_bettering->live && !m_bettering->ready.empty(); }
 
 void MainWindow::hearBetter() {
     if (!m_bettering || !m_betterWindow || m_bettering->ready.empty()) return;
@@ -582,4 +589,5 @@ void MainWindow::showBetter() {
         const auto t = c ? p.get<core::Track>(c->track) : nullptr;
         if (!t || t->locked || !sameClip(*c, o.was)) return void(m_betterWindow->close());
     }
+    if (m_bettering->live && m_player->playing()) hearBetter();              // правка со стороны вернула прежний звук
 }

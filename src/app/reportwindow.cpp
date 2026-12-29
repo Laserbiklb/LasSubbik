@@ -51,7 +51,11 @@ TextArea::TextArea(const QString &name, int limit, QWidget *parent) : QPlainText
     setFrameShape(QFrame::NoFrame);
     setTabChangesFocus(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setContextMenuPolicy(Qt::NoContextMenu);
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &p) {
+        const bool some = textCursor().hasSelection();
+        editMenu(this, viewport()->mapToGlobal(p), {some ? std::function<void()>([this] { cut(); }) : nullptr, some ? std::function<void()>([this] { copy(); }) : nullptr, canPaste() ? std::function<void()>([this] { paste(); }) : nullptr, std::function<void()>([this] { selectAll(); })});
+    });
     setFont(inter());
     document()->setDocumentMargin(0);
     QPalette p = palette();

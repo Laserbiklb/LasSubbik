@@ -30,6 +30,7 @@ struct TrackRow {
     std::shared_ptr<const Track> track;
     std::vector<Bar> bars;                         // по началу
     std::int64_t end = 0;
+    std::string note;                              // дорожка водяного знака: его текст — полоска во весь ролик, клипов на ней нет
     const Bar *at(std::int64_t time) const;        // клип в этом месте; двоичный поиск
     std::size_t from(std::int64_t time) const;     // первый, кто кончается позже
 };
@@ -43,11 +44,13 @@ Rows rowsOf(const Project &p, const Project &was, const Rows &before);
 
 // Место дорожки по высоте, точки от верха первой. Нерастянутые делят свободное место поровну
 struct Lane { int y = 0, h = 0, below = 0; };              // below — полоска кривой под дорожкой
+inline constexpr int kLaneSound = 34;                          // ниже на звуке не помещается линия громкости
 inline constexpr int kLaneLow = 22, kLaneHigh = 54, kLaneMin = 16, kLaneMax = 240;
 std::vector<Lane> lanes(const Rows &r, int height);
 inline constexpr int kCurveHeight = 40;
 void openCurve(std::vector<Lane> &l, int row);     // раздвинуть под этой дорожкой место для полоски
 int lanesHeight(const std::vector<Lane> &l);
+int lineAt(const std::vector<Lane> &l, int y);     // между какими встанет то, что сюда принесли: номер строки под этим местом
 int laneAt(const std::vector<Lane> &l, int y);     // −1 — ниже последней или на полоске кривой
 
 // Что видно по времени: секунда у левого края и точек в секунде

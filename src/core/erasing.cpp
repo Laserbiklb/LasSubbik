@@ -269,6 +269,8 @@ Project videoUnder(const Project &p, double order) {
         const auto t = p.get<Track>(c.track);
         if (t && (t->type == int(TrackType::Image) || (t->type == int(TrackType::Video) && t->order <= order))) r.erase<Clip>(c.id);
     });
+    // Водяной знак — не видео: иначе он попал бы и в стёртое место, и в слежение
+    if (ProjectSettings s = *r.settings(); !s.mark.isNull()) { s.mark = {}; r.put(std::move(s)); }
     return r;
 }
 

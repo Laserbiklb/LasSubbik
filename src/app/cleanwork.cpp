@@ -63,7 +63,7 @@ void MainWindow::makeClean() {
         maskMenu(at, true);
     };
     m_clean->shoot = [this](const core::Project &p, std::int64_t at, int w, int h, std::function<void(const QImage &)> done) {
-        if (m_tab != Tab::Clean || m_player->playing() || m_player->recording()) return false;
+        if (m_tab != Tab::Clean || m_player->playing() || m_player->recording() || (m_mask && m_mask->on)) return false;       // пока тянут, миниатюра подождёт
         if (!m_smalls) m_smalls = std::make_unique<player::Still>(m_player->stage().indexes(), [this]() -> std::optional<LUID> { const auto *b = m_player->stage().baker(); return b ? b->card() : std::nullopt; });
         player::Still::Shot s;
         s.project = p;
@@ -83,7 +83,7 @@ void MainWindow::makeClean() {
         else m_clean->framesReady();
     });
     connect(m_player, &Player::moved, this, [this] {
-        if (m_tab != Tab::Clean || (m_mask && m_mask->on)) return;
+        if (m_tab != Tab::Clean || (m_mask && m_mask->on) || previewFull() || m_player->showing()) return;
         m_clean->setTime(m_player->place());
         showGrips(m_workspace->project());
     });
@@ -92,7 +92,6 @@ void MainWindow::makeClean() {
 
 void MainWindow::showClean() {
     if (!m_clean) return;
-    m_clean->setPro(proOn());
     if (m_tab != Tab::Clean) {
         setMaskDraw({});
         setMaskPen(CleanTab::Pen::None);
@@ -162,7 +161,14 @@ bool MainWindow::finishDraw() {
     core::NewMask n;
     n.form = d.form;
     if (d.form == core::MaskForm::Poly) { for (const core::Spot &q : d.dots) n.points.push_back(part(q)); }
-    else if (d.from && d.to) { n.from = part(*d.from); n.to = part(*d.to); }
+    else if (d.from && d.to) { 
+        n.from = part(*d.from);
+        n.to = part(*d.to);
+        // Тоньше сотой доли кадра маски не бывает: в сильном приближении такую легко обвести
+        const auto widen = [](double &a, double &b) { if (std::abs(a - b) >= .0101) return; const double m = std::clamp((a + b) / 2, .00505, .99495); a = m - .00505; b = m + .00505; };
+        widen(n.from.x, n.to.x);
+        widen(n.from.y, n.to.y);
+    }
     const bool enough = d.form == core::MaskForm::Poly ? d.dots.size() >= 3 : d.from && d.to;
     setMaskDraw({});
     if (!enough || m_voice->refuse()) return true;             // точек мало — ничего не создано
@@ -359,7 +365,7 @@ bool MainWindow::pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool rig
         q = {std::clamp(q.x, 0., w), std::clamp(q.y, 0., h)};
         if (m_drawn->form != core::MaskForm::Poly) { m_drawn->from = q; m_drawn->to.reset(); return true; }
         auto &d = m_drawn->dots;
-        if (d.size() >= 3 && std::abs(q.x - d[0].x) + std::abs(q.y - d[0].y) < .04 * h) { finishDraw(); return true; }
+        if (d.size() >= 3 && std::abs(q.x - d[0].x) + std::abs(q.y - d[0].y) < std::min(.04 * h, 12 * m_preview->devicePixelRatioF() * w / std::max(1, m_player->frameRect().w))) { finishDraw(); return true; }
         if (d.empty() || !(d.back() == q)) d.push_back(q);
         m_drawn->next = q;
         showGrips(p);
@@ -433,6 +439,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         if ((px - m_mask->px).manhattanLength() < 4 * m_preview->devicePixelRatioF()) return;
         if (m_voice->refuse()) { m_mask.reset(); return; }
         m_mask->on = true;
+        m_mask->now = p;                                       // пока ничего не сдвинулось, отпускать нечего
         const core::Spot from = spotAt(m_mask->px);
         if (m_mask->hit.what != core::MaskHit::Pin) m_mask->drag = std::make_unique<core::MaskDrag>(p, m_timeline->picked(), m_mask->mask, m_mask->hit, from.x, from.y, m_player->place(), m_autokey);
     }
@@ -450,7 +457,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         core::changeMask(m_mask->now, m_mask->mask, [&](core::MaskLook &z) { z.mesh = mesh; });
     }
     m_player->showLive(m_mask->now, m_player->cursor());
-    m_clean->show(m_mask->now, m_timeline->picked(), m_maskMain, m_player->place());
+    if (!restPanel()) m_clean->show(m_mask->now, m_timeline->picked(), m_maskMain, m_player->place());
     showGrips(m_mask->now);
 }
 

@@ -22,6 +22,7 @@
 #include <d2d1.h>
 #include <dwmapi.h>
 #include <dwrite_3.h>
+#include <restartmanager.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
@@ -81,6 +82,34 @@ bool running(const fs::path &root) {          // программа из это�
     CloseHandle(snap);
     return r;
 }
+// Кто держит файлы программы: названия, как в «Диспетчере задач». Пусто — не нашлось
+std::wstring holders(const fs::path &root) {
+    std::vector<std::wstring> files;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && files.size() < 3000; it.increment(ec)) { std::error_code e; if (it->is_regular_file(e)) files.push_back(it->path().wstring()); }
+    if (files.empty()) return {};
+    std::vector<const wchar_t *> names;
+    for (const auto &f : files) names.push_back(f.c_str());
+    DWORD session = 0;
+    wchar_t key[CCH_RM_SESSION_KEY + 1]{};
+    if (RmStartSession(&session, 0, key)) return {};
+    std::wstring r;
+    std::vector<std::wstring> seen;
+    UINT need = 0, count = 16;
+    RM_PROCESS_INFO all[16];
+    DWORD why = 0;
+    if (!RmRegisterResources(session, UINT(names.size()), names.data(), 0, nullptr, 0, nullptr)) {
+        const DWORD e = RmGetList(session, &need, &count, all, &why);
+        if (e == ERROR_SUCCESS || e == ERROR_MORE_DATA) for (UINT i = 0; i < std::min<UINT>(count, 16); ++i) {
+            const std::wstring n = all[i].strAppName;
+            if (n.empty() || all[i].Process.dwProcessId == GetCurrentProcessId() || std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
+            seen.push_back(n);
+            if (seen.size() <= 2) r += (r.empty() ? L"" : L", ") + n;
+        }
+    }
+    RmEndSession(session);
+    return r;
+}
 bool start(std::wstring line, HANDLE &process) {
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
@@ -116,11 +145,13 @@ struct Work {
     fs::path root;
     bool desktop = true, again = false;       // again — поверх стоящей: прерывать нельзя
     bool undone = false;                      // звали удаление: папку программы ещё могут дочищать
-    core::Aside aside;                        // «Данные» на время установки: Velopack ставит в пустую папку
+    core::Aside aside, others;                // «Данные» и чужое на время установки: Velopack ставит в пустую папку
     std::atomic<double> part = 0;
     std::atomic<bool> stop = false;
+    std::wstring why;                         // почему не вышло, словами
 
     End run() {
+        why.clear();
         std::error_code ec;
         // Распаковать установщик: сначала во временную папку, нет места — рядом с будущей программой
         fs::path temp = fs::temp_directory_path(ec);
@@ -128,13 +159,31 @@ struct Work {
         fs::create_directories(temp, ec);
         const fs::path inner = temp / (L"lassubbik-setup-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
         struct Clean { const fs::path &p; ~Clean() { std::error_code e; for (int i = 0; i < 40 && !fs::remove(p, e) && fs::exists(p, e); ++i) Sleep(50); } } clean{inner};
-        if (!core::takeCargo(self(), cargo, inner, [&](double k) { part = k * .15; return !stop; })) return stop ? End::Stopped : fs::space(temp, ec).available < cargo.size ? End::NoSpace : End::Failed;
+        if (!core::takeCargo(self(), cargo, inner, [&](double k) { part = k * .15; return !stop; })) return stop ? End::Stopped : fs::space(temp, ec).available < cargo.size ? End::NoSpace : (why = L"Не вышло распаковать установщик: скачайте его заново", End::Failed);
         const auto note = noteIf(inside(root));
         aside = core::homeAside(root, core::kHomeAside, note);
-        struct Back { Work &w; core::Note n; ~Back() { if (!w.undone) core::homeBack(w.root, w.aside.at, n); } } back{*this, note};
-        if (!aside.ok) return End::Failed;
+        struct Back { Work &w; core::Note n; ~Back() { if (!w.undone) { core::homeBack(w.root, w.aside.at, n); core::othersBack(w.root, w.others.at); } } } back{*this, note};
+        if (!aside.ok) return why = busy(L"Папка «Данные» занята"), End::Failed;
+        others = core::othersAside(root);
+        if (!others.ok) return why = busy(L"Ваши файлы в папке программы заняты"), End::Failed;
+        // Файлы часто заняты на секунды: их проверяет антивирус или ещё закрывается сама программа. Пробуем до трёх раз
+        for (int go = 0; go < 3; ++go) {
+            const End e = once(inner);
+            if (e != End::Failed) return e;
+            if (go < 2 && !stop) Sleep(2000);
+        }
+        return End::Failed;
+    }
+    std::wstring busy(const wchar_t *what) const { const std::wstring who = holders(root); return std::wstring(what) + (who.empty() ? L": закройте окна и программы, где она открыта" : L". Закройте: " + who); }
+    End once(const fs::path &inner) {
+        std::error_code ec;
+        undone = false;
         HANDLE p = nullptr;
-        if (!start(L"\"" + inner.wstring() + L"\" --silent --installto \"" + root.wstring() + L"\"", p)) return End::Failed;
+        if (!start(L"\"" + inner.wstring() + L"\" --silent --installto \"" + root.wstring() + L"\"", p)) {
+            const DWORD e = GetLastError();
+            why = e == ERROR_VIRUS_INFECTED || e == ERROR_VIRUS_DELETED || e == ERROR_ACCESS_DENIED || e == ERROR_FILE_NOT_FOUND ? L"Антивирус не дал запустить установку: разрешите в нём LasSubbik 2" : L"Windows не запустила установку, ошибка " + std::to_wstring(e);
+            return End::Failed;
+        }
         while (WaitForSingleObject(p, 100) == WAIT_TIMEOUT) {
             if (stop) { TerminateProcess(p, 1); WaitForSingleObject(p, 5000); break; }
             if (!again) part = std::max(part.load(), .15 + .83 * std::min(1., double(core::folderSize(root)) / double(std::max<std::uint64_t>(1, cargo.need))));
@@ -145,6 +194,7 @@ struct Work {
         CloseHandle(p);
         if (stop || code || !core::isProgram(root)) {
             const bool full = fs::space(root.parent_path(), ec).available < (32u << 20);
+            if (const std::wstring who = holders(root); !stop && !full) why = !who.empty() ? L"Файлы программы заняты. Закройте: " + who : again ? L"Не вышло заменить старую версию. Закройте окна с её папкой или перезагрузите компьютер и попробуйте ещё раз" : L"Не вышло поставить: возможно, мешает антивирус. Разрешите в нём LasSubbik 2 и попробуйте ещё раз";       // кто держит — пока не убрали
             if (!again) undo();
             return stop ? End::Stopped : full ? End::NoSpace : End::Failed;
         }
@@ -177,12 +227,15 @@ struct Off {
         HANDLE p = nullptr;
         part = .1;
         const bool mine = inside(root);
-        if (!start(L"\"" + (root / "Update.exe").wstring() + L"\" --uninstall --silent", p)) return false;
+        const core::Aside others = core::othersAside(root);
+        if (!others.ok) return false;                         // проекты в папке программы заняты: стирать её нельзя
+        const auto stay = [&] { core::othersBack(root, others.at); return false; };        // программа осталась — и проекты её остаются на местах
+        if (!start(L"\"" + (root / "Update.exe").wstring() + L"\" --uninstall --silent", p)) return stay();
         WaitForSingleObject(p, 120000);
         CloseHandle(p);
         std::error_code ec;
         for (int i = 0; i < 100 && fs::exists(root / "current", ec); ++i) Sleep(100);
-        if (core::isProgram(root)) return false;
+        if (core::isProgram(root)) return stay();
         part = .5;
         rest = false;
         // Удаляя программу, запускающий файл вынес «Данные» из её папки
@@ -368,7 +421,7 @@ struct Window {
             box(f, 6, 0x151515);
             if (red) line(f, 6, 0xf2555a, 1.5f);
             text(root.wstring(), f.left + 11, 146, 13, 400, 0xececec, f.right - f.left - 22);
-            text(say, kEdge, 180, 13, 400, red ? 0xf2555a : 0xa6a6a6);
+            text(say, kEdge, 177, 13, 400, red ? 0xf2555a : 0xa6a6a6, right - kEdge, red);      // причина бывает длинной — в две строки
             check(Tick, 218, desktop, L"Ярлык на рабочем столе", L"", L"");
             text(L"Права администратора не нужны", kEdge, foot + 9, 13, 400, 0xa6a6a6);
             button(Main, L"Установить", right, foot, true, place.bad == core::SetupBad::None);
@@ -467,7 +520,7 @@ struct Window {
         }
         page = end == End::Done ? Page::Done : Page::Choose;
         look();
-        if (end == End::Failed) trouble = L"Не вышло: файлы, возможно, держит антивирус. Попробуйте ещё раз";
+        if (end == End::Failed) trouble = !work.why.empty() ? work.why : L"Не вышло поставить. Перезагрузите компьютер и попробуйте ещё раз";
         if (end == End::NoSpace && place.bad == core::SetupBad::None) trouble = L"Не хватило места на диске";
         if (GetForegroundWindow() != hwnd) FlashWindow(hwnd, TRUE);
     }

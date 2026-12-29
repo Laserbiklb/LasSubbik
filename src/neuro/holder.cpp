@@ -259,6 +259,7 @@ HoldEnd holdOn(const HoldJob &job, const DotNet &net, std::stop_token stop, cons
         if (end.lost < 0 && bad && double(bad) / job.fps > .3) end.lost = end.found.back().frame;
         else if (end.lost < 0) end.missed += bad;
     } catch (const Stopped &) { end.stopped = true; }
+    catch (const std::exception &) { if (end.found.size() < 2) { if (ahead.valid()) ahead.wait(); throw; } end.broken = true; }      // найденное не пропадает
     if (ahead.valid()) ahead.wait();
     // Обратно в точки кадра проекта
     core::Plane big, small_;

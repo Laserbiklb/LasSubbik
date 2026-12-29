@@ -34,12 +34,23 @@ bool MainWindow::editAt(const core::Id &at, core::Project p, const QString &titl
     return m_workspace->at() == at ? m_workspace->edit(std::move(p), title) : m_workspace->editWhole(core::wholeOf(p), title);
 }
 
+namespace {
+core::ToTranslate chosenOf(const core::Project &p, const std::set<core::Id> &only) {
+    core::ToTranslate r = core::toTranslate(p);
+    if (!only.empty()) std::erase_if(r.cues, [&](const core::CueToTranslate &c) { return !only.contains(c.id); });
+    return r;
+}
+}  // namespace
+
 void MainWindow::translate() {
     if (!m_editing || m_voice->refuse()) return;
     if (m_translateChat) { m_translateChat->raise(); m_translateChat->activateWindow(); return; }
     if (m_translating.lock()) return void(m_messages->show(core::MessageKind::Info, tx("trans.busy")));
     closeText();
-    const int n = int(core::toTranslate(m_workspace->project()).cues.size());
+    // Выделены реплики, хотя бы одна, — переводятся только они
+    std::set<core::Id> only;
+    for (const core::Id &id : m_timeline->picked()) if (m_workspace->project().get<core::Cue>(id)) only.insert(id);
+    const int n = int(chosenOf(m_workspace->project(), only).cues.size());
     if (!n) return void(m_messages->show(core::MessageKind::Info, tx("trans.nothing")));
     int now = 0;
     for (int i = 0; i < 4; ++i) if (option(m_settings, "translateWay").toString() == QLatin1String(kWays[i])) now = i;
@@ -49,21 +60,21 @@ void MainWindow::translate() {
                                   have ? tx("trans.here.ready") : tx("trans.here.text").arg(sizeText(model < 0 ? 0 : m_library->models()[std::size_t(model)].size())));
     w->setAttribute(Qt::WA_DeleteOnClose);
     w->onWhere = [this] { if (openUrl) openUrl(QStringLiteral("https://www.deepl.com/pro-api")); };
-    w->onRun = [this](TranslateWindow::Way way, const QString &key) {
+    w->onRun = [this, only](TranslateWindow::Way way, const QString &key) {
         if (way == TranslateWindow::DeepL && !m_settings.setSecret(QStringLiteral("deepl"), key)) return false;
         m_settings.set(QStringLiteral("translateWay"), QLatin1String(kWays[way]));
         m_settings.saveSoon();
         // Сначала закроется окно выбора
-        QTimer::singleShot(0, this, [this, way] { if (way == TranslateWindow::DeepL) translateDeepl(); else if (way == TranslateWindow::Here) translateHere(); else translateChat(way == TranslateWindow::Gemini); });
+        QTimer::singleShot(0, this, [this, way, only] { if (way == TranslateWindow::DeepL) translateDeepl(only); else if (way == TranslateWindow::Here) translateHere(only); else translateChat(way == TranslateWindow::Gemini, only); });
         return true;
     };
     m_translateWindow = w;
     w->ask();
 }
 
-void MainWindow::translateChat(bool gemini) {
+void MainWindow::translateChat(bool gemini, const std::set<core::Id> &only) {
     if (!m_editing || m_translateChat) return;
-    const core::ToTranslate what = core::toTranslate(m_workspace->project());
+    const core::ToTranslate what = chosenOf(m_workspace->project(), only);
     if (what.cues.empty()) return;
     const core::ChatRules rules{PromptsPage::prompt(m_settings, 0).toStdString(), tx("trans.rules.format").toStdString(), tx("trans.rules.tags").toStdString(), tx("trans.rules.part").toStdString()};
     auto *w = new ChatWindow(this, tx(gemini ? "trans.gemini" : "trans.gpt"), what, rules);
@@ -90,8 +101,7 @@ std::shared_ptr<MainWindow::Translating> MainWindow::beginTranslate(const std::s
     auto l = std::make_shared<Translating>();
     l->project = m_workspace->session().id();
     l->at = m_workspace->at();
-    l->what = core::toTranslate(m_workspace->project());
-    if (!only.empty()) std::erase_if(l->what.cues, [&](const core::CueToTranslate &c) { return !only.contains(c.id); });
+    l->what = chosenOf(m_workspace->project(), only);
     if (l->what.cues.empty()) return nullptr;
     m_translating = l;
     return l;
@@ -133,8 +143,8 @@ void MainWindow::translateHere(const std::set<core::Id> &only) {
     }});
 }
 
-void MainWindow::translateDeepl() {
-    const auto l = beginTranslate();
+void MainWindow::translateDeepl(const std::set<core::Id> &only) {
+    const auto l = beginTranslate(only);
     if (!l) return;
     hear::Call call;
     call.wire = wire;
@@ -169,7 +179,9 @@ void MainWindow::translateDeepl() {
 void MainWindow::translatedBy(const Translating &l, bool stopped) {
     using K = core::MessageKind;
     using T = hear::ServiceTrouble;
-    closeText();                                   // открытое поле помнит прежний текст и записало бы его поверх перевода
+    // Открытое поле помнит прежний текст и записало бы его поверх перевода; правят другую реплику — печатать не мешаем
+    const core::Id open = videoText() ? videoText()->id() : m_cues->editor() ? m_cues->editor()->id() : core::Id();
+    if (open && std::any_of(l.got.begin(), l.got.end(), [&](const core::Translated &t) { return t.id == open; })) closeText(); else writeOpen();
     core::PlacedTranslation r = core::placeTranslated(viewAt(l.at), l.got);
     if (r.done && !editAt(l.at, std::move(r.project), tx("step.translate").arg(ending(r.done, "trans.of.one", "trans.of.many", "trans.of.many")))) return;
     const QString part = (r.done ? tx("trans.part.ready").arg(r.done).arg(l.what.cues.size()) : QString()) + (r.done ? skipped(r.skipped) : QString());

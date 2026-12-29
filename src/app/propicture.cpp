@@ -1,4 +1,5 @@
 #include "propicture.h"
+#include "cutout.h"
 #include <cmath>
 
 using namespace theme;
@@ -34,7 +35,7 @@ QString ProPicture::shape() const {
     const core::CueStyle s = style();
     QString r;
     for (const core::Id &id : m_clips) if (const auto c = m_project.get<core::Clip>(id)) r += QString::fromStdString(id.text() + c->media.text()) + (lockedAt(m_project, *c) ? u'-' : u'+');
-    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, s.bend != 0, closed()}) r += x ? u'1' : u'0';
+    for (const bool x : {s.outline.on, s.second.on, s.shadow, s.box, s.glow, s.innerGlow, s.innerShadow, s.bevel, s.volume, s.bend != 0, s.innerShadowOwn, closed(), points()}) r += x ? u'1' : u'0';
     const auto z = m_project.settings();
     return r + QStringLiteral(" %1 %2").arg(z->width).arg(z->height);
 }
@@ -71,14 +72,53 @@ void ProPicture::head(QBoxLayout *v) {
         h->addWidget(b);
     }
     v->addLayout(h);
+    auto *cut = new Button(Button::Normal, tx("decor.cut"));
+    connect(cut, &QAbstractButton::clicked, this, [this] { if (onCut) onCut(); });
+    m_fill.push_back([this, cut] {
+        bool can = false, back = false;
+        for (const core::Id &id : m_clips) if (const auto k = m_project.get<core::Clip>(id)) { can = can || core::canCut(m_project, *k); back = back || core::canUncut(m_project, *k); }
+        const bool busy = can && cutting && cutting();
+        cut->setText(tx(!can && back ? "decor.uncut" : "decor.cut"));
+        cut->setEnabled((can || back) && !busy);
+        cut->setToolTip(busy ? tx("cut.busy") : QString());
+    });
+    v->addWidget(cut, 0, Qt::AlignLeft);
+}
+
+void ProPicture::leave() {
+    m_fill.clear();
+    m_body = nullptr;                                          // саму панель убирает страница
+}
+
+void ProPicture::buildRight() {
+    m_fill.clear();
+    if (m_body) { m_body->hide(); m_body->deleteLater(); }
+    m_body = new QWidget;
+    auto *v = new QVBoxLayout(m_body);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(6);
+    head(v);
+    v->addSpacing(4);
+    auto *all = new QVBoxLayout;                               // разделы идут вплотную, между ними только черта
+    all->setSpacing(0);
+    v->addLayout(all);
+    sections(all);
+    v->addStretch();
+    if (closed()) m_fill.push_back([this] {                    // запертая: разделы открываются, вид не меняется
+        for (QWidget *w : m_body->findChildren<QWidget *>()) if (dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<KeyButton *>(w) || dynamic_cast<Switch *>(w) || dynamic_cast<ColorButton *>(w) || dynamic_cast<ComboBox *>(w) || w->property("edits").toBool()) w->setEnabled(false);
+    });
+    settle();
+    fill();
 }
 
 void ProPicture::sections(QBoxLayout *v) {
     where_(v);
     outlines(v);
-    back(v);
     motion(v);
+    back(v);
+    shaped(v);
     effects(v);
+    moving(v);
     stick(v);
 }
 
@@ -95,7 +135,7 @@ void ProPicture::where_(QBoxLayout *v) {
         return r;
     };
     const auto high = [this](const core::Clip &c) { return unitHigh(c); };
-    QBoxLayout *b = part(v, QStringLiteral("place"), tx("look.place"), [common, high](const core::Project &p) { const auto x = common(p, "size", 0, high); return x ? QString::number(std::round(*x)) : QStringLiteral("—"); });
+    QBoxLayout *b = part(v, QStringLiteral("place"), tx("pro.place"), [common, high](const core::Project &p) { const auto x = common(p, "size", 0, high); return x ? QString::number(std::round(*x)) : QStringLiteral("—"); });
     if (!b) return;
     const auto number = [&](const char *name, const Range &r, const char *step, const std::string &row, std::size_t n, std::function<double(const core::Clip &)> k) {
         auto *h = amount(b, tx(name), r, step, [common, row, n, k](const core::Project &p) { return common(p, row, n, k); },
@@ -119,5 +159,4 @@ void ProPicture::where_(QBoxLayout *v) {
     number("pro.x", {-6000, 6000, 1, 1, {}, share(-wide, wide), whole(-wide, wide)}, "step.picture.place", "place", 0, same(1));
     number("pro.y", {-6000, 6000, 1, 1, {}, share(-tall, tall), whole(-tall, tall)}, "step.picture.place", "place", 1, same(1));
     number("pro.opacity", {0, 100, 1, 1, tx("unit.percent"), {}, whole(0, 100)}, "step.picture.opacity", "opacity", 0, same(100));
-    shaped(b);
 }

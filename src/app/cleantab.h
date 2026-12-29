@@ -62,7 +62,6 @@ public:
     void setDots(bool on);                                     // включены «Точки»
     void setPen(Pen p);
     void setPull(Pull p);
-    void setPro(bool on);
     double brush() const;                                      // радиус, единицы
     const std::vector<core::Id> &masks() const { return m_masks; }     // выбранные, текущая — m_main
     const core::Id &main() const { return m_main; }
@@ -115,6 +114,7 @@ private:
     void corners(QBoxLayout *v);
     void attached(QBoxLayout *v);
     void leadBoxes(QBoxLayout *v);
+    std::map<core::Id, core::MaskWay> m_before;                // каким был способ до «Не закрывать, только вести»
     std::string signature() const;
     std::shared_ptr<const core::Mask> main_() const { return m_project.get<core::Mask>(m_main); }
     core::MaskLook look() const { const auto m = main_(); return m ? core::lookOf(*m) : core::MaskLook{}; }
@@ -132,7 +132,7 @@ private:
     std::optional<core::MaskForm> m_draw;
     Pen m_pen = Pen::None;
     Pull m_pull = Pull::None;
-    bool m_pro = false, m_keyed = false, m_asking = false;
+    bool m_keyed = false, m_asking = false;
     std::string m_built;
     std::optional<Following> m_following;
     core::Id m_asked;                                          // нажали «Следить за предметом»: раздел виден и до слежения

@@ -149,7 +149,7 @@ bool ever(const Project &p, const Id &cue, const char *name) {
     const CueStyle s = styleOf(p, *c);
     const bool mesh = std::string_view(name) == "mesh";
     if (mesh ? !s.mesh.isNull() || s.bend : !s.corners.isNull()) return true;
-    if (mesh) if (const core::Row *r = c->keys.find("bend")) for (const AnimKey &k : r->keys) if (!k.value.n.empty() && k.value.n[0] != 0) return true;
+    if (mesh) if (const core::Row *r = c->keys.find("bend")) for (const AnimKey &k : r->keys) if ((!k.value.n.empty() && k.value.n[0] != 0) || (!k.value.word.empty() && k.value.word != "0")) return true;
     return c->keys.find(name) != nullptr;
 }
 Mesh meshFrom(const Value &v) {

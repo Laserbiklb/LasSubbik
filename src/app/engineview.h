@@ -9,7 +9,7 @@ public:
     EngineView(engine::Engine &engine, engine::Scene scene, QWidget *parent = nullptr);
     ~EngineView() override;
     HWND hwnd() const { return m_hwnd; }
-    void refresh() { m_engine.refresh(m_hwnd); }      // из любого потока
+    void refresh() { if (!m_hidden) m_engine.refresh(m_hwnd); }      // из любого потока
     void setRunning(bool on);                         // рисовать без остановки
     int recreated() const { return m_recreated; }
     void setScene(const engine::Scene &scene);
@@ -28,5 +28,6 @@ private:
     engine::Scene m_scene;
     std::atomic<HWND> m_hwnd = nullptr;
     bool m_running = false;
+    std::atomic<bool> m_hidden = false;               // было на экране и спрятано
     int m_recreated = 0;
 };

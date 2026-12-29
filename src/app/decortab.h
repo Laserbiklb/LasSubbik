@@ -92,18 +92,12 @@ public:
     const std::vector<core::Id> &clips() const { return m_clips; }
 
     std::function<void(const core::Id &)> onPick;              // пусто — снять выделение
-    std::function<void()> onPicture, onPencil, onAll;          // «Картинка», «Рисунок», «Все настройки»
-    std::function<void(const core::Id &)> onReplace;
-    std::function<void()> onCut;                               // «Убрать фон» или «Вернуть фон» у выделенных
+    std::function<bool()> drawingNow;                          // карандаш в руке
+    std::function<void()> onPicture, onPencil;                 // «Картинка», «Рисунок»
     BindEdit onBind;
-    std::function<bool()> cutting;                             // фон как раз убирается
     std::function<void(bool)> onMarkTurn, onCoverTurn;
     std::function<void()> onFrame, onOwn, onChat;              // обложка: «Текущий кадр», «Своя картинка», «Нарисовать в ChatGPT»
     std::function<void(const core::Id &, const QPoint &)> onMenu;
-    std::function<double(const core::Id &media)> pictureShape;
-    std::function<void(const core::Project &, const letters::Demo &)> onDemo;  // сыграть появление выделенных картинок
-    std::function<void()> onDemoEnd;
-    std::function<bool()> record;
     std::function<void()> onWhat;                              // выбрали другое: рамка на видео
 
     // Для проверок
@@ -112,7 +106,6 @@ public:
     void fillMark(const core::WaterMark &m);       // строка знака в списке; текст печатают — меняется вместе с ним
     WholeRow *coverRow() const { return m_coverRow; }
     MarkTab *mark() const { return m_mark; }
-    AnimPopup *anims() const { return m_anims; }
     SmallPictures &pictures() { return m_small; }
     Button *pictureButton() const { return m_picture; }
     Button *drawButton() const { return m_draw; }
@@ -121,21 +114,17 @@ private:
     void buildLeft();
     void buildRight() override;
     void fillWhole();
-    void picture(QBoxLayout *v);
-    using Restyle = std::function<void(core::CueStyle &)>;
-    void dress(core::Project &p, const Restyle &f) const;      // оформление выделенных незапертых картинок
-    void openAnims(ComboBox *box);
     void drawing(QBoxLayout *v);
     void cover(QBoxLayout *v);
     std::string signature() const;
     std::int64_t at() const { return core::Grid(m_project).snap(m_at); }
-    double unitHigh(const core::Clip &c) const;                // высота «Целиком» в единицах
     core::Picked m_picked;
     core::Id m_taken;
     std::int64_t m_at = 0;
     What m_what = What::None;
     bool m_pencil = false;
     std::vector<core::Id> m_clips;                             // выбранные картинки
+    int m_videos = 0;                                          // сколько выбрано видео
     core::Id m_drawing;
     std::string m_built, m_listed;
     SmallPictures m_small;
@@ -145,7 +134,6 @@ private:
     QList<DecorRow *> m_rows;
     WholeRow *m_markRow, *m_coverRow;
     MarkTab *m_mark;
-    QPointer<AnimPopup> m_anims;
 };
 
 void paintStrokes(QPainter &p, const QRectF &r, const core::Strokes &s, double aspect);      // рисунок в маленьком кадре, целиком и по середине

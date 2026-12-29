@@ -44,8 +44,6 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
     flag(m_gaps, "set.gaps", "closeGaps");
     flag(m_start, "set.start", "toStart");
     flag(m_motion, "set.motion", "motion");
-    m_pro = toggle(tx("tab.pro"), false, p);
-    connect(m_pro, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("pro"), on); });
     m_touchpad = toggle(tx("set.touchpad"), false, p);
     connect(m_touchpad, &QAbstractButton::toggled, this, [&s](bool on) { s.set(QStringLiteral("touchpad"), on); });
     QStringList n;
@@ -85,7 +83,6 @@ GeneralPage::GeneralPage(const SettingsLinks &l, QWidget *parent) : ScrollPage(p
                                        row("set.space", "set.space.text", {m_play}),
                                        row("set.steps", nullptr, {m_steps})}},
                  {tx("set.look"), {}, {row("set.time", nullptr, {m_time}),
-                                       row("tab.pro", "set.pro.text", {m_pro}),
                                        row("set.motion", "set.motion.text", {m_motion}),
                                        row("set.spot", nullptr, {m_spot}),
                                        row("set.notify", "set.notify.text", {m_try, m_notify})}},
@@ -102,7 +99,6 @@ void GeneralPage::refresh() {
     m_start->setChecked(optionOn(s, "toStart"));
     m_motion->setChecked(optionOn(s, "motion"));
     m_touchpad->setChecked(optionOn(s, "touchpad"));
-    m_pro->setChecked(optionOn(s, "pro"));
     m_notify->setChecked(optionOn(s, "windowsNotify"));
     m_try->setEnabled(m_notify->isChecked());
     m_time->setCurrentQuiet(optionOn(s, "timeInFrames"));
@@ -198,7 +194,7 @@ static constexpr const char *kAsr[] = {"here", "groq", "assemblyai"};
 TranslatePage::TranslatePage(const SettingsLinks &l, QWidget *parent) : ScrollPage(parent), m_l(l) {
     static const struct { const char *service, *name, *sub, *hint, *url; } keys[] = {
         {"groq", "set.key.groq", "set.key.groq.text", "set.key.groq.hint", "https://console.groq.com/keys"},
-        {"assemblyai", "set.key.assembly", "set.key.assembly.text", "set.key.hint", "https://www.assemblyai.com/"},
+        {"assemblyai", "set.key.assembly", "set.key.assembly.text", "set.key.hint", "https://www.assemblyai.com/dashboard/get-started?product=tts"},
         {"deepl", "set.key.deepl", "set.key.deepl.text", "set.key.hint", "https://www.deepl.com/pro-api"}};
     CardPage::Row rows[3];
     for (int i = 0; i < 3; ++i) {
@@ -253,7 +249,8 @@ PromptField::PromptField(const QString &name, QWidget *parent) : QTextEdit(paren
     setAcceptRichText(false);
     setFrameShape(QFrame::NoFrame);
     setTabChangesFocus(true);
-    setContextMenuPolicy(Qt::NoContextMenu);
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &p) { editMenu(this, viewport()->mapToGlobal(p)); });
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setFont(inter());
     document()->setDocumentMargin(0);

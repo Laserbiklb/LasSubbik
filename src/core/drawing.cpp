@@ -317,6 +317,9 @@ InkHit hitDrawing(const Project &p, const Picked &picked, const Id &main, std::i
     for (const auto &d : all) {
         if (rideNow(p, d->bind, time).flat()) continue;
         const InkBox b = shownInk(p, *d, time);
+        // У маленького рисунка уголки сошлись бы в середине: там он переносится
+        const double inX = (b.right - b.left) / 4, inY = (b.bottom - b.top) / 4;
+        if (x > b.left + inX && x < b.right - inX && y > b.top + inY && y < b.bottom - inY) return {d->id, -1};
         if (rank(d->id) < 2) for (int i = 0; i < 4; ++i) if (const Dot k = cornerOf(b, i); std::abs(x - k.x) <= grab && std::abs(y - k.y) <= grab) return {d->id, i};
         if (b.holds(x, y, c.dots(6))) return {d->id, -1};
     }

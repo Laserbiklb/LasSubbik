@@ -37,21 +37,21 @@ struct In {
 };
 
 template <class F> void fields(F &f, Gradient &g) { f("on", g.on); f("reversed", g.reversed); f("kind", g.kind, 0, 4); f("angle", g.angle, 0, 360); f("scale", g.scale, 10, 200); }
-template <class F> void fields(F &f, Outline &o) { f("on", o.on); f("width", o.width, 0, 300); f("color", o.color, true); f("gradient", o.gradient); }
+template <class F> void fields(F &f, Outline &o) { f("on", o.on); f("place", o.place, 0, 2); f("width", o.width, 0, 300); f("color", o.color, true); f("gradient", o.gradient); }
 template <class F> void fields(F &f, CueStyle &s) {
     f("face", s.face, false); f("color", s.color, true); f("size", s.size, .1, 2000); f("bold", s.bold); f("italic", s.italic); f("column", s.column);
     f("high", s.high, 5, 1000); f("wide", s.wide, 5, 1000); f("letters", s.letters, -50, 500); f("lines", s.lines, 10, 500); f("gradient", s.gradient);
     f("outline", s.outline); f("second", s.second);
-    f("shadow", s.shadow); f("shadowShift", s.shadowShift, 0, 300); f("shadowBlur", s.shadowBlur, 0, 300); f("shadowColor", s.shadowColor, true);
+    f("shadow", s.shadow); f("shadowShift", s.shadowShift, 0, 300); f("shadowBlur", s.shadowBlur, 0, 300); f("shadowAngle", s.shadowAngle, 0, 360); f("shadowSpread", s.shadowSpread, 0, 100); f("shadowColor", s.shadowColor, true);
     f("box", s.box); f("boxOpacity", s.boxOpacity, 0, 100); f("boxPad", s.boxPad, 0, 600); f("boxRadius", s.boxRadius, 0, 600); f("boxColor", s.boxColor, true);
-    f("glow", s.glow); f("glowPower", s.glowPower, 0, 100); f("glowWidth", s.glowWidth, 0, 500); f("glowColor", s.glowColor, true);
+    f("glow", s.glow); f("glowPower", s.glowPower, 0, 100); f("glowWidth", s.glowWidth, 0, 500); f("glowSpread", s.glowSpread, 0, 100); f("glowColor", s.glowColor, true);
     f("edge", s.edge, 0, 2); f("offset", s.offset, -2000, 4000); f("side", s.side, -6000, 6000); f("turn", s.turn, -180, 180); f("opacity", s.opacity, 0, 100);
     f("frameWide", s.frameWide, 0, 12000); f("frameHigh", s.frameHigh, 0, 12000); f("corners", s.corners); f("mesh", s.mesh);
     f("bend", s.bend, 0, 10); f("bendPower", s.bendPower, -100, 100); f("bendUpright", s.bendUpright);
     f("blend", s.blend, 0, 4); f("wear", s.wear, 0, 100); f("wearSeed", s.wearSeed, 0, INT32_MAX);
-    f("innerGlow", s.innerGlow); f("innerGlowPower", s.innerGlowPower, 0, 100); f("innerGlowWidth", s.innerGlowWidth, 0, 500); f("innerGlowColor", s.innerGlowColor, true);
-    f("innerShadow", s.innerShadow); f("innerShadowShift", s.innerShadowShift, 0, 300); f("innerShadowBlur", s.innerShadowBlur, 0, 300); f("innerShadowColor", s.innerShadowColor, true);
-    f("bevel", s.bevel); f("bevelSize", s.bevelSize, 0, 250); f("bevelDepth", s.bevelDepth, 1, 1000); f("bevelSoft", s.bevelSoft, 0, 50); f("bevelLight", s.bevelLight, true); f("bevelDark", s.bevelDark, true);
+    f("innerGlow", s.innerGlow); f("innerGlowPower", s.innerGlowPower, 0, 100); f("innerGlowWidth", s.innerGlowWidth, 0, 500); f("innerGlowChoke", s.innerGlowChoke, 0, 100); f("innerGlowCenter", s.innerGlowCenter); f("innerGlowColor", s.innerGlowColor, true);
+    f("innerShadow", s.innerShadow); f("innerShadowShift", s.innerShadowShift, 0, 300); f("innerShadowBlur", s.innerShadowBlur, 0, 300); f("innerShadowChoke", s.innerShadowChoke, 0, 100); f("innerShadowOwn", s.innerShadowOwn); f("innerShadowAngle", s.innerShadowAngle, 0, 360); f("innerShadowColor", s.innerShadowColor, true);
+    f("bevel", s.bevel); f("bevelSize", s.bevelSize, 0, 250); f("bevelDepth", s.bevelDepth, 1, 1000); f("bevelSoft", s.bevelSoft, 0, 50); f("bevelHigh", s.bevelHigh, 0, 90); f("bevelDown", s.bevelDown); f("bevelLight", s.bevelLight, true); f("bevelDark", s.bevelDark, true);
     f("volume", s.volume); f("volumeDepth", s.volumeDepth, 0, 300); f("volumeColor", s.volumeColor, true); f("light", s.light, 0, 360);
     f("in", s.in, 0, 1000); f("out", s.out, 0, 1000); f("loop", s.loop, 0, 1000); f("inMs", s.inMs, 0, 60000); f("outMs", s.outMs, 0, 60000); f("loopSpeed", s.loopSpeed, 1, 1000);
 }
@@ -182,6 +182,22 @@ CueStyle dressed(const CueStyle &was, const CueStyle &look) {
     r.edge = was.edge; r.offset = was.offset; r.side = was.side; r.turn = was.turn; r.frameWide = was.frameWide; r.frameHigh = was.frameHigh;
     r.mesh = look.bend ? Json() : was.mesh;        // изгиб и сетка вместе не бывают
     r.corners = grownCorners(was.corners, was.size, look.size);
+    return r;
+}
+void resize(CueStyle &s, double size) {
+    if (size <= 0 || s.size <= 0) return;
+    const double k = size / s.size;
+    s.corners = grownCorners(s.corners, s.size, size);
+    s.frameWide = std::min(12000., s.frameWide * k);
+    s.frameHigh = std::min(12000., s.frameHigh * k);
+    s.size = size;
+}
+CueStyle painted(const CueStyle &was, const CueStyle &look) {
+    CueStyle r = was;
+    r.color = look.color; r.gradient = look.gradient; r.outline = look.outline; r.second = look.second;
+    r.shadow = look.shadow; r.shadowShift = look.shadowShift; r.shadowBlur = look.shadowBlur; r.shadowAngle = look.shadowAngle; r.shadowSpread = look.shadowSpread; r.shadowColor = look.shadowColor;
+    r.box = look.box; r.boxOpacity = look.boxOpacity; r.boxPad = look.boxPad; r.boxRadius = look.boxRadius; r.boxColor = look.boxColor;
+    r.glow = look.glow; r.glowPower = look.glowPower; r.glowWidth = look.glowWidth; r.glowSpread = look.glowSpread; r.glowColor = look.glowColor;
     return r;
 }
 Json grownCorners(const Json &c, double from, double to) {

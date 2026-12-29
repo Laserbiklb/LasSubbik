@@ -10,11 +10,12 @@
 
 namespace {
 constexpr double kReach = 9, kPad = 5;             // ручка ловится с 9 точек экрана; поле рамки вокруг текста
-QCursor sized(double dx, double dy) {              // двусторонняя стрелка вдоль этого направления
+}  // namespace
+
+QCursor wayCursor(double dx, double dy) {          // двусторонняя стрелка вдоль этого направления
     const double a = std::remainder(std::atan2(dy, dx) * 180 / 3.14159265358979, 180);
     return QCursor(std::abs(a) < 22.5 ? Qt::SizeHorCursor : std::abs(a) > 67.5 ? Qt::SizeVerCursor : a > 0 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
 }
-}  // namespace
 
 // ---------------------------------------------------------------- поле правки поверх видео
 
@@ -99,8 +100,8 @@ QPointF MainWindow::toView(const letters::Point &q) const {
     return {f.x + q.x * f.w / s->width, f.y + q.y * f.h / s->height};
 }
 
-bool MainWindow::captionTab() const { return m_tab == Tab::Subs || (m_tab == Tab::Pro && m_pro); }
-LookTab *MainWindow::lookNow() const { return m_tab == Tab::Pro && m_pro && m_pro->onCues() ? m_pro->cues : m_look; }
+bool MainWindow::captionTab() const { return m_tab == Tab::Subs; }
+LookTab *MainWindow::lookNow() const { return m_look; }
 // В «Профи» под мышью и видео, и надписи: надпись сверху, а ручки выбранного видео главнее
 bool MainWindow::captionFirst(const QPointF &px) {
     if (m_take || !captionTab()) return false;
@@ -130,6 +131,7 @@ void MainWindow::setForming(const core::Id &id, Forming f) {
     if (f == m_forming && (f == Forming::None || id == m_formed)) return;
     m_forming = f;
     m_formed = f == Forming::None ? core::Id() : id;
+    QTimer::singleShot(0, this, [this] { if (m_look) m_look->refresh(); showPro(); });      // кнопка «Углы» или «Сетка» нажата
     if (f == Forming::None) {
         if (m_formBar) m_formBar->hide();
         if (!m_videoText) m_textPlace.stop();
@@ -176,20 +178,29 @@ bool MainWindow::changeForm(const std::function<bool(core::Project &)> &f, const
 
 CueEditor *MainWindow::videoText() const { return m_videoText ? m_videoText->editor : nullptr; }
 
-void MainWindow::editOnVideo(const core::Id &id) {
+void MainWindow::editOnLane(const core::Id &id) {
     if (m_voice->refuse()) return;
+    const auto c = m_workspace->project().get<core::Cue>(id);
+    if (!c) return;
+    m_player->pause();
+    if (m_player->cursor() < c->start || m_player->cursor() >= c->end) m_player->go(c->start, false);       // печатают — видно и на кадре
+    openText(id, true);
+}
+void MainWindow::editOnVideo(const core::Id &id) { if (!m_voice->refuse()) openText(id, false); }
+
+void MainWindow::openText(const core::Id &id, bool lane) {
     finishText(true);
     m_cues->finish(true);                          // реплику правят в одном месте: из двух полей второе стёрло бы первое
     const auto c = m_workspace->project().get<core::Cue>(id);
     const auto t = c ? m_workspace->project().get<core::Track>(c->track) : nullptr;
-    if (!t || t->locked || !t->visible || !captionShown(m_workspace->project(), id)) return;       // надписи на кадре нет
+    if (!t || t->locked || (!lane && (!t->visible || !captionShown(m_workspace->project(), id)))) return;       // надписи на кадре нет
+    m_textLane = lane;
     m_player->pause();
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
     m_videoText = new VideoText(this, *c, core::Grid(m_workspace->project()), optionOn(m_settings, "showOriginal"));
     CueEditor *e = m_videoText->editor;
     m_videoText->onPlace = [this] { placeText(); };
-    e->pickColor = m_cues->pickColor;
-    e->pickFont = m_cues->pickFont;
+    e->onLetters = [this] { showLetters(); };
     e->field()->onRemember = [this](const QString &w) { rememberWord(w); };
     e->field()->setSpelling(m_text);
     e->onLive = [this, id] { if (m_videoText) m_cues->onLive(id, m_videoText->editor->text()); };
@@ -202,6 +213,7 @@ void MainWindow::editOnVideo(const core::Id &id) {
     // Щёлкнули мимо — записано. Меню и окно цвета поле не закрывают
     m_textFocus = connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
         if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || m_fontWindow || QApplication::activePopupWidget()) return;
+        if (now && m_right->isAncestorOf(now)) return;         // панель справа правит выделенные буквы
         if (now && now->window() == this) finishText(true);
     });
     m_textPlace.start(40, this);
@@ -214,6 +226,17 @@ void MainWindow::placeText() {
     if (!m_videoText) return;
     CueEditor *e = m_videoText->editor;
     const core::Project &p = m_workspace->project();
+    if (m_textLane) {                              // поверх реплики на таймлайне: не уже её видимой части и удобное для текста
+        const QRect bar = m_timeline->barRect(e->id()), area = m_timeline->viewRect();
+        if (bar.isNull()) return;
+        const int w = qBound(200, qMax(260, bar.width()), qMax(200, area.width() - 8));
+        e->resize(w, 100);
+        const int high = e->wantedHeight();
+        e->resize(w, high);
+        const QRect at(qBound(area.left() + 4, bar.left(), qMax(area.left() + 4, area.right() - w - 3)), qBound(area.top(), bar.center().y() - high / 2, qMax(area.top(), area.bottom() - high)), w, high);
+        if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
+        return;
+    }
     const auto s = captionShown(p, e->id());
     if (!s) return;
     const double k = m_preview->devicePixelRatioF();
@@ -224,13 +247,25 @@ void MainWindow::placeText() {
     const int w = qBound(200, qMax(320, qRound(r - l) + 48), qMax(200, m_preview->width() - 8));
     e->resize(w, 100);                             // высота зависит от ширины
     const int h = e->wantedHeight();
-    // Поле — на месте текста, кнопки над ним; за край окна не выходит
-    const int x = qBound(4, qRound((l + r) / 2) - w / 2, qMax(4, m_preview->width() - w - 4)), y = qBound(4, qRound((t + d) / 2) - 40 - e->field()->wantedHeight() / 2, qMax(4, m_preview->height() - h - 4));
+    // Поле — на месте текста; за край окна не выходит
+    const int x = qBound(4, qRound((l + r) / 2) - w / 2, qMax(4, m_preview->width() - w - 4)), y = qBound(4, qRound((t + d) / 2) - 4 - e->field()->wantedHeight() / 2, qMax(4, m_preview->height() - h - 4));
     e->resize(w, h);
     const QRect at(m_preview->mapToGlobal(QPoint(x, y)), QSize(w, h));
     if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
 }
 
+void MainWindow::putTyped(core::Project &p) const {
+    const CueEditor *e = m_videoText ? m_videoText->editor : m_cues ? m_cues->editor() : nullptr;
+    const auto was = e ? p.get<core::Cue>(e->id()) : nullptr;
+    if (!was) return;
+    const core::RichText t = e->text();
+    if (t.text.empty()) return;
+    core::Cue c = *was;
+    c.text = t.text;
+    c.words = t.words.empty() ? core::Json() : core::toJson(t.words);
+    if (c.text == was->text && c.words.dump() == was->words.dump()) return;
+    p.put(std::move(c));
+}
 void MainWindow::writeOpen() {
     if (m_cues && m_cues->editor()) m_cues->writeText();
     if (m_videoText) if (const core::RichText t = m_videoText->editor->text(); !t.text.empty()) m_cues->onText(m_videoText->editor->id(), t);
@@ -254,6 +289,7 @@ void MainWindow::finishText(bool write) {
     m_cues->onLive({}, {});
     old->hide();
     old->deleteLater();
+    showLetters();
     showGrips(m_workspace->project());
     showHint();
 }
@@ -292,7 +328,8 @@ std::optional<letters::CaptionHit> MainWindow::formHit(const core::Project &p, c
         const auto b = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), engine::PreviewScene::kGripInset * k);
         for (int i = 0; i < 4; ++i) pin({b.x[i], b.y[i]}, i);
         if (near_ >= 0) return H{H::Lean, near_};
-        if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0).what == H::Body) return H{H::Body, -1};
+        const auto sides = core::boxInView(core::carried(leanBox(p, *form), ride), *p.settings(), m_player->frameRect(), s.width(), s.height(), core::kFree);
+        if (letters::captionHit(b, s.width(), s.height(), px.x(), px.y(), 0, 0, &sides).what == H::Body) return H{H::Body, -1};
     }
     return {};
 }
@@ -330,7 +367,7 @@ void MainWindow::captionGrips(const core::Project &p, engine::PreviewScene::Grip
     g.handles = false;
     if (!captionTab() || previewFull() || m_player->empty() || m_player->recording() || m_videoText) return;
     core::Id shown = m_caption ? m_caption->id : m_captionOver;
-    if (m_tab == Tab::Pro && !shown && m_timeline->picked().size() == 1) shown = *m_timeline->picked().begin();      // в «Профи» рамка выбранного видна всегда
+    if (!shown && m_timeline->picked().size() == 1 && !m_player->playing()) shown = *m_timeline->picked().begin();      // рамка выбранного видна всегда, а на «Субтитрах» — пока ролик стоит
     int picked = 0;
     const auto all = letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts());
     for (const auto &s : all) picked += m_timeline->picked().contains(s.cue->id);
@@ -349,7 +386,7 @@ void MainWindow::formGrips(const core::Project &p, engine::PreviewScene::Grips &
     const auto form = formOf(p, m_formed);
     if (!form) return;
     const core::Ride ride = rideOfCue(p, m_formed);
-    if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = true; return; }
+    if (m_forming == Forming::Corners) { g.box = core::carried(leanBox(p, *form), ride); g.handles = g.corners = g.free = true; return; }
     for (const auto &l : form->lines()) { auto &to = g.lines.emplace_back(); for (const auto &q : l) to.push_back(ride.plane(q.x, q.y)); }
     for (const auto &q : form->pins()) g.pins.push_back(ride.plane(q.x, q.y));
 }
@@ -415,9 +452,16 @@ void MainWindow::pullCaption(const QPointF &px, Qt::KeyboardModifiers k) {
     const bool even = (k & Qt::ControlModifier) && (k & Qt::AltModifier) && (k & Qt::ShiftModifier);
     const core::Project &now = m_caption->shape ? m_caption->shape->to(q.x(), q.y(), even) : m_caption->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier), even});
     m_player->showLive(now, m_player->cursor());
-    if (m_tab == Tab::Pro) { m_pro->taken = m_timeline->taken(); m_pro->show(now, m_timeline->rows(), m_timeline->picked(), m_player->place()); }
+    // Числа в панели догоняют мышь чуть реже: на каждое движение она пересчитывалась дольше самого кадра
+    if (restPanel()) return showGrips(now);
     else m_look->show(now, m_timeline->picked(), m_timeline->taken());
     showGrips(now);
+}
+
+bool MainWindow::restPanel() {
+    if (m_panelAt.isValid() && m_panelAt.elapsed() < 66) return true;
+    m_panelAt.start();
+    return false;
 }
 
 void MainWindow::dropCaption() {
@@ -460,9 +504,9 @@ std::optional<QCursor> MainWindow::overCaption(const QPointF &px, Qt::KeyboardMo
     const auto s = captionShown(m_workspace->project(), id);
     if (!s) return {};
     const core::FrameBox b = captionBox(m_workspace->project(), *s);
-    if (hit.what == H::Corner) { const core::Way w = core::cornerWay({b.x[0], b.x[1], b.x[2], b.x[3]}, {b.y[0], b.y[1], b.y[2], b.y[3]}, hit.corner); return sized(w.x, w.y); }
+    if (hit.what == H::Corner) { const core::Way w = core::cornerWay({b.x[0], b.x[1], b.x[2], b.x[3]}, {b.y[0], b.y[1], b.y[2], b.y[3]}, hit.corner); return wayCursor(w.x, w.y); }
     const int k = (hit.corner + 1) % 4;            // поперёк стороны
-    return sized(b.y[k] - b.y[hit.corner], b.x[hit.corner] - b.x[k]);
+    return wayCursor(b.y[k] - b.y[hit.corner], b.x[hit.corner] - b.x[k]);
 }
 
 // Двойной щелчок: по стороне со своим размером — вернуть по тексту, иначе — правка текста
@@ -499,13 +543,21 @@ bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
 // ---------------------------------------------------------------- меню
 
 void MainWindow::copyLook(const core::Id &id) {
-    if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleAt(m_workspace->project(), *c, m_player->place()); m_hint->flash(tx("cue.look.copied")); }
+    if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleAt(m_workspace->project(), *c, m_player->place()); m_lookPicture = false; m_hint->flash(tx("cue.look.copied")); }
+    else if (const auto k = m_workspace->project().get<core::Clip>(id)) { m_lookCopied = core::lookAt(*k, m_player->place()); m_lookPicture = true; m_hint->flash(tx("cue.look.copied")); }
 }
 void MainWindow::pasteLook() {
     if (!m_lookCopied || m_voice->refuse()) return;
     core::Project p = m_workspace->project();
     if (m_lookCopied->bend) letters::dropMesh(p, core::Level::Cue, m_timeline->picked());       // изгиб и сетка вместе не бывают
-    if (core::restyleAt(p, core::Level::Cue, m_timeline->picked(), {m_player->place(), false, true}, [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); })) m_workspace->edit(std::move(p), tx("cue.look.paste"));
+    // Между надписью и картинкой переходит общее: обводки, тень, фон, сияние, эффекты и изгиб
+    const core::Restyle all = [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); }, some = core::sharedOnly(all);
+    std::vector<core::Id> pictures;
+    for (const core::Id &id : m_timeline->picked()) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) pictures.push_back(id);
+    const core::KeyPlace at{m_player->place(), false, true};
+    bool any = core::restyleAt(p, core::Level::Cue, m_timeline->picked(), at, m_lookPicture ? some : all);
+    if (!pictures.empty()) any = core::restyleLook(p, pictures, at, m_lookPicture ? all : some) || any;
+    if (any) m_workspace->edit(std::move(p), tx("cue.look.paste"));
 }
 
 void MainWindow::copyAbove() {

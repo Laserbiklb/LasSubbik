@@ -59,6 +59,7 @@ public:
     void refreshStart();                      // перечитать, что восстановить и какие файлы пропали
 
     const QList<RecentProject> &recent() const { return m_recent; }
+    const std::vector<core::Pending> &pending() const { return m_pending; }          // несохранённая работа после сбоя
     QList<PendingWork> work() const;
     bool firstTime() const;                   // проектов ещё не было
     Question *question() const { return m_question; }

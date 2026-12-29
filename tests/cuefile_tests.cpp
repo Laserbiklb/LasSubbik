@@ -1,5 +1,7 @@
 // Файлы субтитров: кодировки, разбор .srt, .vtt, .ass, раскладка по дорожкам, запись и обратное чтение.
 #include "cueplace.h"
+#include "cuestyle.h"
+#include "richtext.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -251,11 +253,54 @@ static void hard() {
     CHECK(f.cues.size() == 20000 && ms < 2000);
 }
 
+// Разделить и объединить; свой вид у вписанной руками; готовый стиль меняет только краски
+static void halves() {
+    Project p;
+    { ProjectSettings s = *p.settings(); s.fpsNum = 25; s.fpsDen = 1; p.put(s); }
+    const Grid g(p);
+    const auto sec = [&](double s) { return g.snap(std::int64_t(s * double(kFlicks))); };
+    const Id a = addCue(p, sec(1), "Привет, мой друг", {}, sec(4));
+    CHECK(!p.get<Cue>(a)->style.isNull() && levelOf(p, *p.get<Cue>(a)) == Level::Cue);
+    { Cue c = *p.get<Cue>(a); RichText t; t.add("Привет, мой ", {}); WordLook k; k.bold = true; t.add("друг", k); c.text = t.text; c.words = toJson(t.words); c.original = "Hi"; p.put(c); }
+    const Project whole = p;
+    Id b;
+    CHECK(splitCue(p, a, kMiddle, &b) == Split::Done && b);
+    const auto x = p.get<Cue>(a), y = p.get<Cue>(b);
+    CHECK(x && y && x->text == "Привет," && y->text == "мой друг" && x->end == y->start && x->start == sec(1) && y->end == sec(5) && x->end == g.snap(x->end));
+    CHECK(x->words.isNull() && x->original == "Hi" && y->original.empty());
+    const auto w = wordsFrom(y->words, y->text.size());
+    CHECK(w.size() == 1 && y->text.substr(w[0].from, w[0].to - w[0].from) == "друг" && w[0].look.bold);
+    CHECK(nextCue(p, a) == b && !nextCue(p, b) && joinCue(p, a) && !joinCue(p, a));
+    const auto z = p.get<Cue>(a);
+    CHECK(z->text == "Привет, мой друг" && z->start == sec(1) && z->end == sec(5) && !p.get<Cue>(b) && wordsFrom(z->words, z->text.size()).size() == 1);
+    // У заданного места, не посреди буквы; одно слово и пара кадров не делятся
+    Project q = whole;
+    CHECK(splitCue(q, a, std::string("Привет, мой").size(), &b) == Split::Done && q.get<Cue>(a)->text == "Привет, мой" && q.get<Cue>(b)->text == "друг");
+    q = whole;
+    CHECK(splitCue(q, a, 3) == Split::Done && q.get<Cue>(a)->text == "Пр");
+    q = whole;
+    CHECK(splitCue(q, a, 0) == Split::OneWord && splitCue(q, a, 9999) == Split::OneWord);
+    { Cue c = *q.get<Cue>(a); c.text = "слово"; c.words = {}; q.put(c); }
+    CHECK(splitCue(q, a) == Split::OneWord);
+    { Cue c = *whole.get<Cue>(a); c.end = c.start + g.time(1); q.put(c); }
+    CHECK(splitCue(q, a) == Split::Short);
+    { Track t = *whole.get<Track>(whole.get<Cue>(a)->track); t.locked = true; q = whole; q.put(t); }
+    CHECK(splitCue(q, a) != Split::Done && !joinCue(q, a));
+
+    CueStyle was, look;
+    was.face = "Impact"; was.size = 90; was.side = 100; was.edge = CueStyle::Top; was.turn = 12; was.in = 3; was.bend = 2;
+    look.color = "#ffe14d"; look.box = true; look.size = 40; look.in = 1; look.face = "Arial";
+    was.frameWide = 400; was.frameHigh = 50;
+    { CueStyle big = was; resize(big, 180); CHECK(big.size == 180 && big.frameWide == 800 && big.frameHigh == 100 && big.side == 100); }
+    const CueStyle now = painted(was, look);
+    CHECK(now.face == "Impact" && now.size == 90 && now.side == 100 && now.edge == CueStyle::Top && now.turn == 12 && now.in == 3 && now.bend == 2 && now.color == "#ffe14d" && now.box);
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); inside(); copying(); hard();
+    codes(); times(); srt(); web(); script(); laying(); saving(); placing(); timing(); inside(); copying(); hard(); halves();
     std::printf("Файлы субтитров: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }
