@@ -2,7 +2,7 @@
 # Звук считается окнами по 8 секунд, текст — кусками с памятью: память видеокарты не растёт с квадратом длины.
 import math,torch,torch.nn as nn,torch.nn.functional as F
 from safetensors.torch import load_file
-B=__import__('os').environ.get('LASSUBBIK_NEURO','D:/ByLaserbik/klod_braucht/LasSubbik2-tools/neuro')+'/'
+B=__import__('os').environ.get('LASSUBBIK_NEURO','D:/ByLaserbik/LasSubbik2-tools/neuro')+'/'
 W=104  # меток звука в окне: 8 кусков по 13
 class AudioLayer(nn.Module):
     def __init__(s,d,h,f):
