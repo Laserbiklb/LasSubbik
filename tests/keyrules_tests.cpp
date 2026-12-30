@@ -209,10 +209,26 @@ static void looks() {
     CHECK(!restyleLook(p, {c.id}, {sec(2)}, [](CueStyle &s) { s.box = true; }));
 }
 
+// Все точки сразу: остаётся то, что видно на этом кадре
+static void droppingAll() {
+    Project p;
+    Track lane; lane.id = {9, 1}; lane.type = int(TrackType::Image); p.put(lane);
+    Clip c; c.id = {9, 2}; c.track = lane.id; c.length = 4 * kFlicks; p.put(c);
+    CHECK(toggleKey(p, c.id, "size", 0) && toggleKey(p, c.id, "turn", 0) && toggleKey(p, c.id, "size", 2 * kFlicks));
+    { Clip z = *p.get<Clip>(c.id); Row r = *z.keys.find("size"); r.keys[0].value.n[0] = 1; r.keys[1].value.n[0] = 3; z.keys.set("size", r); p.put(z); }
+    const double seen = valueNow(*p.get<Clip>(c.id), "size", kFlicks).n[0];
+    dropAllKeys(p, c.id, kFlicks);
+    CHECK(p.get<Clip>(c.id)->keys.empty() && seen > 1 && seen < 3 && std::abs(valueNow(*p.get<Clip>(c.id), "size", 3 * kFlicks).n[0] - seen) < 1e-6);
+    const Project was = p;
+    dropAllKeys(p, c.id, kFlicks);
+    CHECK(same(was, p));
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
+    droppingAll();
     marks(); here(); effects(); moving(); eases(); strips(); joins(); cues(); looks();
     std::printf("Ключи клипа: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;

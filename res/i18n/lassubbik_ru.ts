@@ -1091,14 +1091,8 @@
 <message id="clean.lead.how"><source></source><translation>За этой маской могут ехать текст, картинка или рисунок: они поедут за предметом.</translation></message>
 <message id="clean.hides"><source></source><translation>Текст проходит позади предмета</translation></message>
 <message id="clean.hides.tip"><source></source><translation>Текст, картинки и рисунки на дорожках ниже маски под ней не видны</translation></message>
-<message id="clean.keys"><source></source><translation>Движение по точкам</translation></message>
 <message id="clean.none.right"><source></source><translation>нет</translation></message>
 <message id="clean.one.only"><source></source><translation>Настраивается у одной маски</translation></message>
-<message id="clean.key.drop"><source></source><translation>Убрать</translation></message>
-<message id="clean.key.drop.all"><source></source><translation>Убрать все</translation></message>
-<message id="clean.key.ease"><source></source><translation>Движение</translation></message>
-<message id="clean.key.every"><source></source><translation>Так у всех точек</translation></message>
-<message id="clean.corners"><source></source><translation>Поворот</translation></message>
 <message id="clean.attached"><source></source><translation>Едут за этой маской</translation></message>
 <message id="clean.attach"><source></source><translation>Добавить</translation></message>
 <message id="mask.erase"><source></source><translation>Стереть</translation></message>

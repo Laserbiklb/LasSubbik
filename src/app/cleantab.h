@@ -107,9 +107,7 @@ private:
     void settings(QBoxLayout *v);
     void tracking(QBoxLayout *v);
     void followGo(QBoxLayout *b);
-    void keys(QBoxLayout *v);
     bool busy() const { return m_following && m_following->mask == m_main; }
-    void corners(QBoxLayout *v);
     void attached(QBoxLayout *v);
     void leadBoxes(QBoxLayout *v);
     std::map<core::Id, core::MaskWay> m_before;                // каким был способ до «Не закрывать, только вести»
@@ -120,7 +118,6 @@ private:
     template <class T> std::optional<T> same(const core::Project &p, const std::function<T(const core::MaskLook &)> &get) const;
     void change(const char *title, const std::function<void(core::MaskLook &)> &f, const QString &merge = {});
     void every(core::Project &p, const std::function<void(core::MaskLook &)> &f) const;
-    std::int64_t segment(const core::Mask &m) const;           // ключ, от которого идёт отрезок под курсором
     QImage smallOf(const core::Id &id);
 
     core::Picked m_picked;

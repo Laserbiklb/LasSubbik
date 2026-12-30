@@ -529,6 +529,17 @@ QList<MenuItem> TimelinePanel::keyMenu(const QPointF &p) {
         l << curve;
     }
     l << drop;
+    if (only.empty()) {
+        MenuItem all;
+        all.text = tx("step.keys.drop");
+        all.run = [this, id = k.clip] {
+            if (refuse && refuse()) return;
+            core::Project q = m_project;
+            core::dropAllKeys(q, id, m_player->playing() ? m_player->place() : m_cursor);
+            edit(std::move(q), "step.keys.drop");
+        };
+        l << all;
+    }
     return l;
 }
 

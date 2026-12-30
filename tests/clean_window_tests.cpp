@@ -261,12 +261,8 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     CHECK(key(VK_RETURN) && w.maskPull() == CleanTab::Pull::None && !w.formBar()->isVisible());
     CHECK(shape("Сделать ровной"));
     CHECK(look(poly).mesh == Mesh() && title() == "Ровная форма");
-    field("Поворот", 30);
-    CHECK(std::abs(box(poly).turn - 30) < .01 && title() == "Поворот маски");
+    CHECK(!button("Поворот") && !button("Движение по точкам"));      // поворот — ручкой на видео, точки — на таймлайне
 
-    // «Движение по точкам»: раздел виден всегда, сначала свёрнут
-    CHECK(button("Движение по точкам") && !button("Точка здесь"));
-    push("Движение по точкам");
     fire("key.add");
     CHECK(!now().get<Mask>(poly)->keys.empty() && title() == "Точка движения");
     pl.go(kFlicks * 2, false);
@@ -279,7 +275,16 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     CHECK(keyFrames(now(), *now().get<Mask>(poly)).size() == 2);
     QTest::qWait(60);
     saveWhole(w, "Чистка-ключи");
-    push("Убрать все");
+    {   // «Убрать все точки» — в меню ромбика
+        TimelinePanel &tl = *w.timeline();
+        const auto m = now().get<Mask>(poly);
+        int row = -1;
+        for (int i = 0; i < int(tl.rows().rows.size()); ++i) if (tl.rows().rows[std::size_t(i)]->track->id == m->track) row = i;
+        const Lane lane = tl.lanes()[std::size_t(qMax(0, row))];
+        const auto items = tl.keyMenu(QPointF(tl.shown().x(double(m->start + keyFrames(now(), *m)[0]) / double(kFlicks)), 24 + lane.y + lane.h - 8));
+        CHECK(!items.isEmpty() && items.last().text == "Убрать все точки");
+        if (!items.isEmpty()) items.last().run();
+    }
     CHECK(now().get<Mask>(poly)->keys.empty() && title() == "Убрать все точки");
 
     // Меню на видео: дублировать — над оригиналом на то же время; удалить

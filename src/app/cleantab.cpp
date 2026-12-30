@@ -16,7 +16,6 @@ using namespace theme;
 namespace {
 constexpr QRgb kRowPick = 0xff1f3354, kRowTime = 0xffb3c6e8, kSmall = 0xff2c3a43, kRowOver = 0xff2b2b2b;
 constexpr const char *kForms[] = {"rect", "oval", "poly", "obj"};
-constexpr const char *kEases[] = {"ease.linear", "ease.smooth", "ease.in", "ease.out", "ease.hold", "ease.custom"};
 
 Button *plain(const QString &text, const QString &icon = {}) {
     auto *b = new Button(Button::Normal, text, icon);
@@ -330,8 +329,6 @@ void CleanTab::settings(QBoxLayout *v) {
         box->setSpacing(0);
         v->addLayout(box);
         tracking(box);
-        keys(box);
-        corners(box);
         attached(box);
         m_fill.push_back([this] { for (QWidget *w : m_body->findChildren<QWidget *>()) if (w->property("edits").toBool() || dynamic_cast<Slider *>(w) || dynamic_cast<TextField *>(w) || dynamic_cast<Segmented *>(w) || dynamic_cast<ComboBox *>(w) || dynamic_cast<CheckBox *>(w) || dynamic_cast<ColorButton *>(w)) w->setEnabled(false); });
         return;
@@ -376,11 +373,7 @@ void CleanTab::settings(QBoxLayout *v) {
     auto *box = new QVBoxLayout;                               // разделы вплотную, каждый со своей чертой
     box->setSpacing(0);
     v->addLayout(box);
-    bool any = false;
-    for (const core::Id &id : m_masks) any = any || !m_project.get<core::Mask>(id)->keys.empty();
     if (section_) tracking(box);
-    keys(box);
-    corners(box);
     attached(box);
     m_fill.push_back([this] {                                  // запертые не меняются
         bool open = false;
@@ -535,97 +528,6 @@ void CleanTab::leadBoxes(QBoxLayout *v) {
     connect(hides, &QAbstractButton::clicked, this, [this](bool on) { change("step.mask.hides", [on](core::MaskLook &l) { l.hides = on; }); });
     m_fill.push_back([this, hides] { const QSignalBlocker quiet(hides); hides->setChecked(same<bool>(m_project, [](const core::MaskLook &l) { return l.hides; }).value_or(false)); });
     v->addWidget(hides, 0, Qt::AlignLeft);
-}
-
-// Начало отрезка, на котором стоит курсор: плавность записана у ключа перед ним
-std::int64_t CleanTab::segment(const core::Mask &m) const {
-    const std::vector<std::int64_t> all = core::keyFrames(m_project, m);
-    const std::int64_t here = core::keyPlace(m_project, m, at() - m.start);
-    std::int64_t r = all.empty() ? 0 : all.front();
-    for (const std::int64_t x : all) if (x <= here) r = x;
-    return r;
-}
-
-void CleanTab::keys(QBoxLayout *v) {
-    const bool one = m_masks.size() == 1;
-    QBoxLayout *b = section(v, QStringLiteral("keys"), tx("clean.keys"), [this, one](const core::Project &p) {
-        const auto m = p.get<core::Mask>(m_main);
-        const int n = m && one ? int(core::keyFrames(p, *m).size()) : 0;
-        return !one ? QString() : n ? QString::number(n) : tx("clean.none.right");
-    });
-    if (!b) return;
-    if (!one) {
-        auto *l = new Label(tx("clean.one.only"), 12.5, 400, kGray);
-        l->setWrap(1.45);
-        b->addWidget(l);
-        return;
-    }
-    auto *h = new QHBoxLayout;
-    h->setSpacing(6);
-    auto *drop = plain(tx("clean.key.drop"));
-    connect(drop, &QAbstractButton::clicked, this, [this] { if (const auto m = main_()) edit("step.key.drop", [&](core::Project &p) { core::dropKeysAt(p, m_main, core::keyPlace(p, *m, at() - m->start)); }); });
-    auto *all = new Button(Button::Link, tx("clean.key.drop.all"));
-    all->setProperty("edits", true);
-    connect(all, &QAbstractButton::clicked, this, [this] { edit("step.keys.drop", [this](core::Project &p) { core::dropMaskKeys(p, m_main, at()); }); });
-    h->addWidget(drop);
-    h->addStretch();
-    h->addWidget(all);
-    b->addLayout(h);
-    QStringList names;
-    for (const char *n : kEases) names << tx(n);
-    h = line(b, tx("clean.key.ease"));
-    auto *ease = new ComboBox(tx("clean.key.ease"), names);
-    const auto put = [this](core::Ease e, const core::Curve &c, bool every) { if (const auto m = main_()) { const std::int64_t k = segment(*m); edit("step.ease", [&](core::Project &p) { core::setEase(p, m_main, k, e, c, every); }); } };
-    ease->onChange = [this, put, ease](int i) {
-        const auto m = main_();
-        if (!m) return;
-        if (core::Ease(i) != core::Ease::Custom) return put(core::Ease(i), core::Curve{.25, .25, .75, .75}, false);
-        fill();                                                // до «Готово» кривая ещё прежняя
-        if (refuse && refuse()) return;
-        const core::EaseNow now = core::easeAt(m_project, *m, segment(*m));
-        auto *w = new CurveWindow(ease->window(), now.ease == core::Ease::Custom ? now.curve : core::Curve{.5, 0, .5, 1});
-        w->onLive = [this, k = segment(*m)](const core::Curve &z) { live([&](core::Project &p) { core::setEase(p, m_main, k, core::Ease::Custom, z, false); }); };
-        w->onCancel = [this] { if (onLive) onLive(m_project); };
-        w->onDone = [put](const core::Curve &z) { put(core::Ease::Custom, z, false); };
-        w->open();
-    };
-    h->addWidget(ease, 1);
-    h = line(b, {});
-    auto *every = plain(tx("clean.key.every"));
-    connect(every, &QAbstractButton::clicked, this, [this, put] { if (const auto m = main_()) if (const core::EaseNow now = core::easeAt(m_project, *m, segment(*m)); now.ease) put(*now.ease, now.curve, true); });
-    h->addWidget(every);
-    h->addStretch();
-    m_fill.push_back([=, this] {
-        const auto m = main_();
-        if (!m) return;
-        const bool here = core::keyedHere(m_project, *m, at()), any = !m->keys.empty();
-        const auto now = any ? core::easeAt(m_project, *m, segment(*m)) : core::EaseNow{};
-        drop->setEnabled(here);
-        all->setEnabled(any);
-        ease->setEnabled(any);
-        every->setEnabled(any && now.ease);
-        if (now.ease) ease->setCurrentQuiet(int(*now.ease)); else ease->setShown(any ? QStringLiteral("—") : names[0], -1, false);
-        if (now.ease) ease->setShown({}, int(*now.ease), false);
-    });
-}
-
-void CleanTab::corners(QBoxLayout *v) {
-    const auto turn = [this](const core::Project &p) -> std::optional<double> {
-        std::optional<double> x;
-        for (const core::Id &id : m_masks) if (const auto m = p.get<core::Mask>(id)) {
-            double y = std::remainder(core::maskBox(*m, core::lookOf(*m), at(), p.settings()->width, p.settings()->height).turn, 360);
-            y = std::round(y * 10) / 10 + 0.;
-            if (x && *x != y) return {};
-            x = y;
-        }
-        return x;
-    };
-    bool open = false;
-    QBoxLayout *b = section(v, QStringLiteral("corners"), tx("clean.corners"), [turn](const core::Project &p) { const auto x = turn(p); return x ? QLocale(QLocale::Russian).toString(*x, 'f', *x == std::round(*x) ? 0 : 1) + QStringLiteral("°") : QStringLiteral("—"); });
-    open = b;
-    if (!open) return;
-    amount(b, tx("pro.turn"), {-180, 180, 1, 1, QStringLiteral("°"), {}, [](double k) { return std::round(-180 + k * 360); }}, "step.mask.turn", turn,
-           [this](core::Project &p, double x) { for (const core::Id &id : m_masks) core::turnMask(p, id, x, at(), record && record()); }, 58);
 }
 
 void CleanTab::attached(QBoxLayout *v) {

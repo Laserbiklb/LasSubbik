@@ -2192,8 +2192,8 @@ static void proTab(engine::Engine &engine, const QString &dir) {
     }
     // Меню ключа и своя кривая
     auto items = t.keyMenu(onLane(1, 8));
-    CHECK(items.size() == 11 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Показать кривую" && items[10].text == "Убрать точку");
-    if (items.size() == 11) {
+    CHECK(items.size() == 12 && items[1].text == "Ровно" && items[1].checked && items[6].text == "Своя кривая…" && items[9].text == "Показать кривую" && items[10].text == "Убрать точку" && items[11].text == "Убрать все точки");
+    if (items.size() == 12) {
         items[2].run();
         CHECK(core::easeAt(now(), clip(film), sec(1)).ease == core::Ease::Smooth && title() == "Плавность движения");
         t.keyMenu(onLane(1, 8))[6].run();

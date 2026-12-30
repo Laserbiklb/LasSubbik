@@ -24,6 +24,7 @@ bool keyedHere(const Project &p, const Clip &c, std::int64_t time);        // н
 bool keyedHere(const Project &p, const Cue &c, std::int64_t time);
 bool keyedHere(const Project &p, const Mask &c, std::int64_t time);
 void dropKeysAt(Project &p, const Id &id, std::int64_t at, const std::string &only = {});      // at — от начала: ключи этого кадра, все или одной настройки
+void dropAllKeys(Project &p, const Id &id, std::int64_t time);      // все точки сразу: остаётся то, что видно на этом кадре
 // «Ключи у выбранного»: по порядку панели — место, обрезка, эффекты сверху вниз
 struct KeyedSetting { std::string name; int count = 0; };
 std::vector<KeyedSetting> keyedSettings(const Clip &c);

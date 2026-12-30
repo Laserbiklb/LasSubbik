@@ -1,4 +1,5 @@
 #include "keyrules.h"
+#include "mask.h"
 #include "picturelook.h"
 #include <algorithm>
 
@@ -180,6 +181,18 @@ void placeKey(Project &p, const Id &id, const std::string &name, std::int64_t fr
         if (const int j = keyAt(row, k.at, half(p)); j >= 0) row.keys.erase(row.keys.begin() + j);
         row.keys.insert(std::upper_bound(row.keys.begin(), row.keys.end(), k.at, [](std::int64_t t, const AnimKey &x) { return t < x.at; }), k);
         c.keys.set(name, std::move(row));
+        return true;
+    });
+}
+
+void dropAllKeys(Project &p, const Id &id, std::int64_t time) {
+    if (p.get<Mask>(id)) return dropMaskKeys(p, id, time);
+    with(p, id, [&](auto &c) {
+        const std::vector<std::string> names = c.keys.names();
+        if (names.empty()) return false;
+        std::vector<std::pair<std::string, Value>> seen;
+        for (const std::string &n : names) seen.push_back({n, now_(p, c, n, std::clamp(time, c.start, lastKey(Grid(p), c)))});
+        for (const auto &[n, v] : seen) { c.keys.set(n, {}); setBase(p, c, n, v); }
         return true;
     });
 }
