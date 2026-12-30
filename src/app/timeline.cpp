@@ -64,6 +64,11 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     for (Label *l : {m_time, m_length}) { l->setCursor(Qt::PointingHandCursor); l->setToolTip(tx("time.tip")); }
 }
 
+void ToolStrip::showWorks(Commands &c, bool film) {
+    for (const auto &[b, id] : m_withKey) b->setEnabled(c.item(id).enabled);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_zoom, m_near, m_speed}) w->setEnabled(film);
+}
+
 void ToolStrip::updateKeys(Commands &c) { for (const auto &[b, id] : m_withKey) Tooltips::setKey(b, c.key(id)); }
 
 void ToolStrip::setTool(int tool) { for (int i = 0; i < 2; ++i) m_tools[i]->setChecked(i == tool && !m_pencil); }

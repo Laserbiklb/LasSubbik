@@ -85,8 +85,9 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     w.setTab(Tab::Clean);
     CleanTab &tab = w.clean();
     // Пустой проект: сначала видео
+    CHECK(!tab.shapeButton(MaskForm::Rect)->isEnabled());
     tab.shapeButton(MaskForm::Rect)->click();
-    CHECK(!tab.drawing() && toasts().contains("Сначала добавьте видео."));
+    CHECK(!tab.drawing());
     w.importFiles({dir + "/видео.mp4"});
     CHECK(until([&] { return !w.importing() && now().table(Kind::Clip).size() == 2; }));
     w.setTab(Tab::Clean);

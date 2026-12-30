@@ -54,7 +54,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         none.each<Clip>([&](const Clip &c) { all.push_back(c.id); });
         for (const Id &id : all) none.eraseObject(Kind::Clip, id);
         w.workspace().editWhole(none, "Пусто");
-        CHECK(!open() && toasts().contains("Сначала добавьте видео."));
+        CHECK(!w.commands().item("render").enabled && !open());
         w.commands().trigger("undo");
         CHECK(until([&] { return !w.player().empty(); }));
     }

@@ -67,7 +67,7 @@ static void work(MainWindow &w, const QString &dir, const QString &real) {
     CleanTab &tab = w.clean();
     w.setTab(Tab::Clean);
     tab.objectButton()->click();
-    CHECK(!tab.drawing() && told("Сначала добавьте видео"));
+    CHECK(!tab.drawing() && !tab.objectButton()->isEnabled());
     w.importFiles({dir + "/видео.mp4"});
     CHECK(until([&] { return !w.importing() && !pl.empty() && now().table(Kind::Clip).size() >= 1; }));
     w.setTab(Tab::Clean);

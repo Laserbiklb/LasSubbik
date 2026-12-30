@@ -47,14 +47,53 @@ QString LookTab::whose_() const {
     const auto who = c && m_level == core::Level::Person ? core::speakerOf(m_project, *c) : nullptr;
     return m_level == core::Level::Cue && c ? QString::fromStdString(c->id.text()) : who ? QString::fromStdString(who->id.text()) : QStringLiteral("all");
 }
+// Верх списка: общий вид автосубтитров, персонаж, только эта надпись. У букв — только сами буквы
+QList<core::Level> LookTab::scopes() const {
+    if (m_lettersOn) return {core::Level::Cue};
+    bool same = false;
+    const auto who = person(&same);
+    QList<core::Level> l{core::Level::All};
+    if (who && same) l << core::Level::Person;
+    return l << core::Level::Cue;
+}
+// Общий ли вид у выбранных; у разных — каждая надпись правится сама
+core::Level LookTab::scopeOf(const core::Project &p) const {
+    const auto c = m_current ? p.get<core::Cue>(m_current) : nullptr;
+    if (!c) return core::Level::All;
+    const core::Level l = core::levelOf(p, *c);
+    if (!m_along.empty()) return core::Level::Cue;             // вместе с картинками: общего вида у них нет
+    for (const core::Id &id : m_picked) if (const auto x = p.get<core::Cue>(id); x && (core::levelOf(p, *x) != l || (l == core::Level::Person && !(x->speaker == c->speaker)))) return core::Level::Cue;
+    return l;
+}
 void LookTab::pickStyle(int i) {
     const auto mine = own(m_settings);
-    if (i > 0 && i <= int(mine.size())) {
+    const auto all = scopes();
+    const int saved = i - int(all.size());
+    if (saved >= int(mine.size()) || i < 0) return fill();
+    const auto apart = [this](core::Project &p) {              // вид тот же, но теперь свой
+        for (const core::Id &id : m_picked) if (const auto c = p.get<core::Cue>(id); c && c->style.isNull()) { core::Cue n = *c; n.style = core::toJson(core::styleOf(p, *c)); p.put(std::move(n)); }
+    };
+    if (saved >= 0) {                                          // сохранённый — только выбранным надписям
         if (styleName().isEmpty()) m_before[whose_()] = style();       // было своё оформление — к нему можно вернуться
-        return put(mine[std::size_t(i - 1)].style);
+        const core::CueStyle s = mine[std::size_t(saved)].style;
+        if (m_lettersOn) return put(s);
+        return edit("step.look.style", [&](core::Project &p) {
+            apart(p);
+            if (s.bend) letters::dropMesh(p, core::Level::Cue, m_picked);
+            core::restyleAt(p, core::Level::Cue, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; });
+        });
     }
-    if (const auto was = m_before.find(whose_()); was != m_before.end() && !(was->second == style())) return put(was->second);
-    fill();
+    if (all[i] == core::Level::Cue) {
+        if (const auto was = m_before.find(whose_()); (m_lettersOn || m_level == core::Level::Cue) && was != m_before.end() && !(was->second == style())) return put(was->second);
+        if (m_lettersOn || m_level == core::Level::Cue) return fill();
+        return edit("step.look.style", apart);
+    }
+    const auto who = person();
+    if (all[i] == core::Level::Person && who) return edit("step.look.style", [&](core::Project &p) {
+        if (who->style.isNull()) { core::Person n = *who; const auto c = p.get<core::Cue>(m_current); n.style = core::toJson(c ? core::styleOf(p, *c) : core::generalStyle(p)); p.put(std::move(n)); }
+        core::giveBack(p, core::Level::Cue, m_picked);
+    });
+    edit("step.look.style", [&](core::Project &p) { core::giveBack(p, core::Level::Cue, m_picked); core::giveBack(p, core::Level::Person, m_picked); });
 }
 
 // Чей вид выбран, и поверх него — ключи реплики на этом кадре: правка этих настроек уйдёт в них же
@@ -120,15 +159,13 @@ void LookTab::show(const core::Project &p, const core::Picked &picked, const cor
     for (const core::Id &id : picked) if (const auto c = p.get<core::Cue>(id)) { ++all; if (const auto t = p.get<core::Track>(c->track); t && !t->locked) open.insert(id); }
     core::Id now = p.get<core::Cue>(current) && picked.contains(current) ? current : core::Id{};
     if (!now && all) for (const core::Id &id : picked) if (p.get<core::Cue>(id)) { now = id; break; }
-    // Выбрали другое — переключатель встаёт туда, откуда реплика берёт вид
     if (open != m_picked || !(now == m_current) || all != m_all) {
         m_picked = open;
         m_all = all;
         m_current = now;
-        const auto c = now ? p.get<core::Cue>(now) : nullptr;
-        m_level = !c || open.empty() ? core::Level::All : all > 1 ? core::Level::Cue : core::levelOf(p, *c);
     }
-    if (m_level == core::Level::Person && (!m_current || !core::speakerOf(p, *p.get<core::Cue>(m_current)))) m_level = core::Level::All;
+    m_level = scopeOf(p);
+    m_shut = open.empty();
     if (const QString s = shape(); s != m_shape || !m_body) { m_shape = s; buildRight(); } else fill();
 }
 
@@ -306,37 +343,12 @@ void LookTab::words(QBoxLayout *v) {
     h->addWidget(back, 1);
 }
 
+// Ничего не выбрано: панель серая, и видно почему
 void LookTab::whose(QBoxLayout *v) {
-    bool same = false;
-    const auto who = person(&same);
-    if (!m_project.table(core::Kind::Cue).size()) {
-        auto *title = new Label(tx("look.title"), 13, 600);
-        title->setFixedHeight(28);
-        title->setElide(true);
-        v->addWidget(title);
-    } else {
-        using L = core::Level;
-        QStringList names{tx("look.all.cues")};
-        QList<L> levels{L::All};
-        if (who) { names << tx("look.person"); levels << L::Person; }
-        names << (m_all > 1 ? tx("look.picked").arg(m_all) : tx("look.cue"));
-        levels << L::Cue;
-        const int cue = int(levels.size()) - 1;
-        auto *s = new Segmented(tx("look.whose"), names, m_lettersOn ? cue : int(levels.indexOf(m_level)));
-        if (who) { s->setDot(1, people::edge(who->color)); s->setItemEnabled(1, same); s->setToolTip(tx("look.person.tip").arg(QString::fromStdString(who->name))); }
-        s->setItemEnabled(cue, !m_picked.empty());
-        // Состав панели меняется, а переключатель в ней — поэтому не из его же нажатия
-        s->onChange = [this, levels](int i) {
-            QMetaObject::invokeMethod(this, [this, l = levels[i]] {
-                if (!m_lettersOn) return setLevel(l);
-                m_lettersOn = false;                           // передумали: теперь о целой реплике или обо всех
-                m_level = l;
-                m_shape = shape();
-                buildRight();
-            }, Qt::QueuedConnection);
-        };
-        v->addWidget(s);
-    }
+    if (m_all || m_lettersOn) return;
+    auto *l = new Label(tx("look.pick"), 13, 400, kWhite);
+    l->setWrap(1.35);
+    v->addWidget(l);
 }
 
 core::Project LookTab::withFont(const QString &name) const {
@@ -437,24 +449,28 @@ void LookTab::buildRight() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(6);
     whose(v);
-    v->addSpacing(4);
     if (m_lettersOn) onlyLetters(v);
     // ---- стиль
     auto *h = line(v, tx("look.style"));
     auto *pick = new ComboBox(tx("look.style"), {});
     pick->setMinimumWidth(40);
-    pick->setToolTip(tx("style.tip"));
     pick->onChange = [this](int i) { QMetaObject::invokeMethod(this, [this, i] { pickStyle(i); }, Qt::QueuedConnection); };
     pick->onOver = [this](int i) {                             // мышь над стилем: видно на видео
         const auto mine = own(m_settings);
-        if (i < 1 || i > int(mine.size())) { if (onLive) onLive(m_project); return; }
-        live([&](core::Project &p) { restyle(p, [&](core::CueStyle &x) { x = mine[std::size_t(i - 1)].style; }); });
+        const int at = i - int(scopes().size());
+        if (at < 0 || at >= int(mine.size())) { if (onLive) onLive(m_project); return; }
+        live([&](core::Project &p) { if (m_lettersOn) restyle(p, [&](core::CueStyle &x) { x = mine[std::size_t(at)].style; }); else core::restyle(p, core::Level::Cue, m_picked, [&](core::CueStyle &x) { x = mine[std::size_t(at)].style; }); });
     };
     m_fill.push_back([this, pick] {
-        QStringList names{tx("style.own")};
+        QStringList names;
+        const auto all = scopes();
+        const auto who = person();
+        for (const core::Level l : all) names << (l == core::Level::All ? tx("style.auto") : l == core::Level::Person ? QString::fromStdString(who->name) : tx("style.own"));
         const auto mine = own(m_settings);
         for (const auto &s : mine) names << QString::fromStdString(s.name);
-        pick->setItems(names, core::indexOf(mine, style()) + 1);
+        const int saved = m_lettersOn || m_level == core::Level::Cue ? core::indexOf(mine, style()) : -1;
+        pick->setItems(names, saved >= 0 ? int(all.size()) + saved : m_lettersOn ? 0 : int(qMax(qsizetype(0), all.indexOf(m_level))));
+        pick->setToolTip(m_lettersOn ? tx("style.tip") : m_level == core::Level::All ? tx("style.tip.auto") : m_level == core::Level::Person && who ? tx("style.tip.person").arg(QString::fromStdString(who->name)) : tx("style.tip.own"));
     });
     h->addWidget(pick, 1);
     auto *more = new Button(Button::Tool, {}, QStringLiteral("more"));
@@ -585,12 +601,14 @@ QList<MenuItem> LookTab::menu() {
     item("style.new", name.isEmpty() ? std::function<void()>() : [this, name, fresh] { m_settings.set(QStringLiteral("cueStyleNew"), fresh ? QString() : name); if (onNewStyle) onNewStyle(); });
     l.last().checked = fresh;
     if (name.isEmpty()) l.last().hint = tx("style.none");
-    const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
-    if (core::canReturn(m_project, m_level, m_picked)) {
-        const auto who = c ? core::speakerOf(m_project, *c) : nullptr;
-        const bool person = m_level == core::Level::Cue && who && !who->style.isNull();
+    // Вид этой надписи — всем автосубтитрам, и она снова среди них
+    if (!m_lettersOn && m_level == core::Level::Cue && m_current && !m_picked.empty()) {
         l << MenuItem::separator();
-        item(person ? "style.back.person" : "style.back.all", [this] { edit("step.look.back.to", [this](core::Project &p) { core::giveBack(p, m_level, m_picked); }); });
+        item("style.to.auto", [this] { edit("step.look.style", [this](core::Project &p) {
+            const core::CueStyle s = core::styleOf(p, *p.get<core::Cue>(m_current));
+            core::restyle(p, core::Level::All, {}, [&](core::CueStyle &x) { x = s; });
+            core::giveBack(p, core::Level::Cue, m_picked);
+        }); });
     }
     return l;
 }

@@ -25,7 +25,8 @@ public:
         return m_styleNow;
     }
     QString styleName() const;
-    void pickStyle(int i);                                     // 0 — «Свой стиль»: каким было оформление до выбора; дальше — сохранённые по имени
+    QList<core::Level> scopes() const;
+    void pickStyle(int i);                                     // номер в списке стилей: сначала чей вид, потом сохранённые
     QList<MenuItem> menu();                                    // «…» справа от списка стилей
     void put(const core::CueStyle &s);
     // Правят текст, и в нём выделены буквы: панель та же, но меняет только их; чего буквам не бывает — серое
@@ -70,10 +71,10 @@ protected:
     void relook(const char *title, const std::function<void(core::WordLook &)> &f, const QString &merge = {});
     core::CueStyle lineStyle(const core::Project &p, const core::Id &cue) const;          // вид реплики, поверх которого — буквы
     bool onLetters(core::Project &p, const std::function<void(core::Project &, const core::Id &, std::size_t, std::size_t)> &f) const;      // f — над выделенным, набранное уже в проекте
-    void whose(QBoxLayout *v);                                 // «Все», «Персонаж», «Реплика»
+    void whose(QBoxLayout *v);                                 // «Выберите надпись…»
     void settle();                                             // готовую панель — на страницу
     void pickFont(ComboBox *box);
-    bool closed() const { return m_all && m_picked.empty() && m_level != core::Level::All; }      // выбранное заперто
+    bool closed() const { return m_shut || (m_all && m_picked.empty() && m_level != core::Level::All); }      // выбранное заперто
     virtual core::CueStyle styleIn(const core::Project &p) const;
     virtual void restyle(core::Project &p, const core::Restyle &f) const;
     std::vector<core::Id> along() const { return m_level == core::Level::Cue ? m_along : std::vector<core::Id>(); }      // картинки, выбранные вместе с надписями: вид персонажа и общий их не касаются
@@ -90,6 +91,8 @@ protected:
     core::Id m_current;
     std::vector<core::Id> m_along;
     core::Level m_level = core::Level::All;
+    bool m_shut = false;                                       // менять нечего: не выбрано или заперто
+    core::Level scopeOf(const core::Project &p) const;
     QString m_shape;
     int m_all = 0;                                             // выбрано всего
 

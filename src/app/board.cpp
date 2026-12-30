@@ -66,6 +66,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         p.fillRect(0, 0, width(), 1, QColor(kLine));
         const QRectF r(0, 1, width(), 31);

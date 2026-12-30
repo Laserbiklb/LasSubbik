@@ -50,6 +50,7 @@ void MainWindow::makeSound() {
         }, [this, got, path = m.path] { m_sound->setStreams(path, got->names, got->channels); });
     };
     m_timeline->onPicked = [this] {
+        showWorks();
         const auto clips = core::soundsOf(m_workspace->project(), m_timeline->picked(), m_timeline->taken());
         if (!clips.empty()) {
             m_pick = {core::SoundPick::Clips, clips, {}};

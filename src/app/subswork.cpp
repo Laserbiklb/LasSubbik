@@ -384,7 +384,9 @@ QList<MenuItem> MainWindow::subsMenu() {
     place("subs.assembly", "subs.assembly.how", "assemblyai");
     head("subs.from.picture");
     item("subs.burned", "subs.burned.how", [this] { findBurned(); });
+    l.last().enabled = !m_player->empty();
     item("subs.frame", "subs.frame.how", [this] { readFrame(); });
+    l.last().enabled = !m_player->empty();
     // Оба считаются на этом компьютере. Включили при онлайн-сервисе, а модели нет — предложить её сразу, а не посреди распознавания
     head("subs.during");
     const bool away = asrWhere() != QStringLiteral("here");
@@ -405,6 +407,7 @@ QList<MenuItem> MainWindow::subsMenu() {
     head("subs.file");
     item("subs.file.load", nullptr, [this] { m_commands.trigger(QStringLiteral("subs.load")); });
     item("subs.file.save", nullptr, [this] { m_commands.trigger(QStringLiteral("subs.save")); });
+    l.last().enabled = m_commands.item(QStringLiteral("subs.save")).enabled;
     return l;
 }
 
@@ -417,6 +420,9 @@ void MainWindow::addCueAt(std::int64_t at, const core::Id &lane) {
     core::Project p = m_workspace->project();
     const core::Id id = core::addCue(p, at, tx("cue.new").toStdString(), {}, 2 * core::kFlicks, lane);
     const std::int64_t start = p.get<core::Cue>(id)->start;
+    bool beside = false;
+    p.each<core::Cue>([&](const core::Cue &c) { beside = beside || (!(c.id == id) && c.track == p.get<core::Cue>(id)->track && c.style.isNull()); });
+    if (!beside) { core::Cue c = *p.get<core::Cue>(id); c.style = core::toJson(core::generalStyle(p)); p.put(std::move(c)); }
     if (!m_workspace->edit(std::move(p), tx("step.cue.add"))) return;
     if (!m_player->playing() && m_player->cursor() != start) m_player->go(start, false);
     setTab(Tab::Subs);

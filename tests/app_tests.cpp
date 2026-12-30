@@ -658,7 +658,7 @@ static void cuePanel(const QDir &d) {
     again();
     shot("ProCue", 431);
     // Наверху — главное, разделы свёрнуты, ромбов нет: ничего не движется
-    CHECK(a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && a.control<Switch>("Тень") && !a.control<Switch>("Обводка 2") && !a.control<Switch>("Сияние") && !a.control<KeyButton>("Точка: Размер"));
+    CHECK(a.control<ComboBox>("Стиль")->shown() == "Автосубтитры" && a.control<NumberField>("Обводка") && a.control<NumberField>("Размер") && a.control<Switch>("Тень") && !a.control<Switch>("Обводка 2") && !a.control<Switch>("Сияние") && !a.control<KeyButton>("Точка: Размер"));
     const char *const all[] = {"letters", "place", "form", "stick", "fx:stroke0", "fx:stroke1", "fx:stroke2", "fx:shadow", "fx:glow", "fx:box", "fx:innerGlow", "fx:innerShadow", "fx:bevel", "fx:volume", "fx:wear"};
     // Все выключатели: включён — строки под ним; число уходит в вид
     const auto flip = [&](const char *name, const char *step, auto on) {
@@ -890,6 +890,32 @@ static void cuePanel(const QDir &d) {
         p = kept;
         again(); settle();
     }
+    {   // Чей вид — в списке стилей: «Автосубтитры», «Свой стиль»; ничего не выбрано — всё серое
+        const Project kept = p;
+        Cue two = *p.get<Cue>(c.id); two.id = {3, 2}; two.start = 4 * kFlicks; two.end = 5 * kFlicks; two.style = {}; two.keys = {}; p.put(two);
+        { Cue one = *p.get<Cue>(c.id); one.style = {}; one.keys = {}; p.put(one); }
+        again(); settle();
+        const auto styles = [&] { return a.control<ComboBox>("Стиль"); };
+        const auto size = [&](const Id &id) { return styleOf(p, *p.get<Cue>(id)).size; };
+        CHECK(styles()->items() == QStringList({"Автосубтитры", "Свой стиль"}) && styles()->shown() == "Автосубтитры" && a.level() == Level::All);
+        type("Размер", 70);
+        CHECK(size(c.id) == 70 && size(two.id) == 70 && p.get<Cue>(c.id)->style.isNull());
+        a.pickStyle(1); settle();
+        CHECK(a.level() == Level::Cue && styles()->shown() == "Свой стиль" && !p.get<Cue>(c.id)->style.isNull());
+        type("Размер", 33);
+        CHECK(size(c.id) == 33 && size(two.id) == 70 && a.menu().last().text == "Сделать таким вид автосубтитров");
+        a.menu().last().run(); settle();
+        CHECK(size(two.id) == 33 && p.get<Cue>(c.id)->style.isNull() && a.level() == Level::All);
+        a.pickStyle(1); settle();
+        type("Размер", 44);
+        a.pickStyle(0); settle();
+        CHECK(p.get<Cue>(c.id)->style.isNull() && size(c.id) == 33);
+        a.show(p, {}, {}); settle();
+        CHECK(!styles()->isEnabled() && !a.control<NumberField>("Размер")->isEnabled() && !a.control<Button>("Добавить")->isEnabled());
+        shot("ProCue-не-выбрано", 431);
+        p = kept;
+        again(); settle();
+    }
     // Запертая: разделы открываются, вид не меняется
     { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
     again(); settle();
@@ -947,7 +973,7 @@ static void picturePanel(const QDir &d) {
     again();
     settle();
     if (auto *b = a.control<Button>("Заменить")) b->click(); else CHECK(!"заменить");
-    CHECK(swapped == c.id && !a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Размер") && a.control<Button>("Убрать фон"));       // «Размер и место» открыто сразу
+    CHECK(swapped == c.id && a.control<NumberField>("Размер") && a.control<Button>("Убрать фон"));       // «Размер и место» открыто сразу
     // Место: числа и ромбы самого клипа
     only("place");
     CHECK(a.control<NumberField>("Размер") && std::abs(a.control<NumberField>("Размер")->value() - 432) < .1);

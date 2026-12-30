@@ -1548,7 +1548,8 @@ static void fourTabs(MainWindow &w, Settings &) {
     // Посередине, а в узком окне — левее, чтобы поместилось имя проекта
     CHECK(kTabs == 4 && (w.width() < 1200 ? middle() <= w.width() / 2 + 2 : std::abs(middle() - w.width() / 2) <= 2));
     w.timeline()->setPicked({});
-    CHECK(w.commands().item("autokey").enabled && w.commands().item("key.add").enabled);      // обе кнопки — среди инструментов, всегда
+    CHECK(!w.commands().item("autokey").enabled && !w.commands().item("key.add").enabled);    // обе кнопки — среди инструментов; ничего не выбрано — серые
+    for (Button *b : w.timeline()->strip()->findChildren<Button *>()) if (b->accessibleName() == "Точка здесь") CHECK(b->isVisible() && !b->isEnabled());
     const auto rows = w.timeline()->rows();
     for (const auto &r : rows.rows) if (!r->bars.empty()) { w.timeline()->setPicked({r->bars[0].id}); break; }
     CHECK(w.commands().item("autokey").enabled && w.commands().trigger("autokey") && w.autokey());
@@ -3071,14 +3072,14 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         const core::Id one = list.idAt(0), two = list.idAt(1);
         const auto styleAt = [&](const core::Id &id) { return core::styleOf(now(), *now().get<core::Cue>(id)); };
         const auto level = [&](const core::Id &id) { return core::levelOf(now(), *now().get<core::Cue>(id)); };
-        const auto whose = [&] { return look.control<Segmented>("Чей вид меняется"); };
+        const auto styles = [&] { return look.control<ComboBox>("Стиль"); };
         using L = core::Level;
         QTest::qWait(30);
-        CHECK(whose() && whose()->items() == QStringList({"Все", "Реплика"}) && !whose()->itemEnabled(1) && look.level() == L::All);
+        CHECK(styles() && !styles()->isEnabled() && !look.control<NumberField>("Размер")->isEnabled() && !look.control<Segmented>("Чей вид меняется"));      // ничего не выбрано — серая
         w.player().go(5 * core::kFlicks + core::kFlicks / 5, false);
         w.timeline()->setPicked({one});
         QTest::qWait(60);
-        CHECK(whose()->itemEnabled(1) && look.level() == L::All && look.control<ComboBox>("Стиль") && look.control<ComboBox>("Стиль")->items() == QStringList({"Свой стиль"}) && look.styleName().isEmpty());
+        CHECK(styles()->isEnabled() && look.level() == L::All && styles()->items() == QStringList({"Автосубтитры", "Свой стиль"}) && styles()->shown() == "Автосубтитры" && look.styleName().isEmpty());
         // Стиль, числа, цвет
         look.put(core::readyStyles()[1].style);
         QTest::qWait(20);
@@ -3113,10 +3114,10 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         QTest::qWait(60);
         CHECK(styleAt(one).box && look.control<NumberField>("Фон") && look.control<ColorButton>("Цвет фона") && look.control<Switch>("Фон")->isChecked());
         saveWhole(w, "субтитры_панель");
-        // «Реплика»: своя копия, другие не меняются; «Вернуть общий вид»
-        whose()->setCurrent(1);
+        // «Свой стиль»: своя копия, другие не меняются; «Автосубтитры» — снова вместе
+        styles()->setCurrent(1);
         QTest::qWait(30);
-        CHECK(look.level() == L::Cue && level(one) == L::All);
+        CHECK(look.level() == L::Cue && level(one) == L::Cue && styleAt(one) == styleAt(two) && styles()->shown() == "Свой стиль");
         look.control<NumberField>("Размер")->setValue(40);
         CHECK(level(one) == L::Cue && styleAt(one).size == 40 && styleAt(two).size == 80.5);
         w.timeline()->setPicked({two});
@@ -3124,15 +3125,17 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         CHECK(look.level() == L::All && look.style().size == 80.5);
         w.timeline()->setPicked({one});
         QTest::qWait(30);
-        CHECK(look.level() == L::Cue && look.style().size == 40 && look.menu().last().text == "Вернуть общий вид");
-        look.menu().last().run();
+        CHECK(look.level() == L::Cue && look.style().size == 40 && look.menu().last().text == "Сделать таким вид автосубтитров");
+        styles()->setCurrent(0);
+        QTest::qWait(30);
         CHECK(level(one) == L::All && styleAt(one).size == 80.5);
         // Персонаж
         { core::Project q = now(); const core::Id who = core::newPerson(q); core::setSpeaker(q, {one}, who); w.workspace().edit(q, "Персонаж"); }
         QTest::qWait(30);
-        CHECK(whose()->items() == QStringList({"Все", "Персонаж", "Реплика"}));
-        whose()->setCurrent(1);
+        CHECK(styles()->items().size() == 3 && styles()->items().first() == "Автосубтитры" && styles()->items().last() == "Свой стиль");
+        styles()->setCurrent(1);
         QTest::qWait(30);
+        CHECK(look.level() == L::Person);
         look.put(core::readyStyles()[3].style);
         QTest::qWait(20);
         CHECK(level(one) == L::Person && styleAt(one).glow && !styleAt(two).glow);
@@ -3141,7 +3144,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         // Несколько выбранных
         w.timeline()->setPicked({one, two});
         QTest::qWait(30);
-        CHECK(look.level() == L::Cue && whose()->items().last() == "Выбранные, 2" && !whose()->itemEnabled(1));
+        CHECK(look.level() == L::Cue && styles()->shown() == "Свой стиль" && styles()->items().size() == 2);
         // Окно цвета: живой показ, один шаг после закрытия
         const auto pop = [] { for (QWidget *x : QApplication::topLevelWidgets()) if (auto *c = dynamic_cast<ColorPopup *>(x); c && c->isVisible()) return c; return static_cast<ColorPopup *>(nullptr); };
         const auto before = doc.state().pos;
@@ -3535,7 +3538,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
             slide(w.preview(), QPoint(20, 20));
             QTest::qWait(60);
             ProCue &a = *w.look();
-            CHECK(grips() && a.control<Segmented>("Чей вид меняется") && a.control<NumberField>("Размер"));
+            CHECK(grips() && a.control<ComboBox>("Стиль") && a.control<NumberField>("Размер"));
             const QPoint in = middle(one);
             slide(w.preview(), in);
             CHECK(w.preview()->cursor().shape() == Qt::SizeAllCursor);
@@ -3893,7 +3896,7 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
     CHECK(w.hintBar()->shown() == "Субтитры сохранены");
     while (cues()) w.commands().trigger("undo");
     w.commands().trigger("subs.save");
-    CHECK(toasts(w).contains("Нет субтитров для сохранения") && engine.error().empty());
+    CHECK(!w.commands().item("subs.save").enabled && engine.error().empty());
     // Субтитры внутри видео: список дорожек, «Не нужно», вставка от начала этого клипа
     { QFile f(dir + "/внутри.srt"); CHECK(f.open(QIODevice::WriteOnly)); f.write("1\n00:00:00,400 --> 00:00:00,800\n<b>Внутри</b> видео\n"); }
     CHECK(make(dir, "-f lavfi -i testsrc2=s=320x180:r=25 -i внутри.srt -i внутри.srt -t 1 -map 0 -map 1 -map 2 -c:v libopenh264 -c:s:0 ass -c:s:1 srt -metadata:s:s:0 language=eng \"свои субтитры.mkv\""));

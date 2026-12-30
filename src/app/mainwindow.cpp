@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "montage.h"
 #include "guide.h"
 #include "timecode.h"
 #include "computer.h"
@@ -531,6 +532,18 @@ void MainWindow::makeCommands() {
     Commands &c = m_commands;
     // Без действия — функция ещё не готова: пункт серый
     const auto editing = [this] { return m_editing; };
+    const auto filmed = [this] { return m_editing && !m_player->empty(); };
+    const auto pointed = [this] {                              // есть чему двигаться: звук и запертое — нет
+        if (!m_editing) return false;
+        const core::Project &p = m_workspace->project();
+        const auto open = [&](const core::Id &track) { const auto t = p.get<core::Track>(track); return t && !t->locked && t->type != int(core::TrackType::Audio); };
+        for (const core::Id &id : m_timeline->picked()) {
+            if (const auto c = p.get<core::Cue>(id); c && open(c->track)) return true;
+            if (const auto m = p.get<core::Mask>(id); m && open(m->track)) return true;
+            if (const auto c = p.get<core::Clip>(id); c && open(c->track)) return true;
+        }
+        return false;
+    };
     c.add("new", tx("menu.new"), {}, [this] { m_workspace->leave([this] { showStart(); }); }).enabled = editing;
     c.add("open", tx("menu.open"), {"Ctrl+O"}, [this] { m_workspace->open(); });
     Command &recent = c.add("recent", tx("menu.recent"));
@@ -539,12 +552,12 @@ void MainWindow::makeCommands() {
     recent.subWidth = 260;
     c.add("import", tx("menu.import"), {"Ctrl+I"}, [this] { importFiles(pickFiles()); });
     c.add("subs.load", tx("menu.subs.load"), {}, [this] { loadSubs(pickSubs()); });
-    c.add("subs.save", tx("subs.file.save"), {}, [this] { saveSubs(); }).enabled = editing;
+    c.add("subs.save", tx("subs.file.save"), {}, [this] { saveSubs(); }).enabled = [this] { return m_editing && m_workspace->project().table(core::Kind::Cue).size() > 0; };
     c.add("save", tx("menu.save"), {"Ctrl+S"}, [this] { m_workspace->save(); }).enabled = editing;
     c.add("save.as", tx("menu.save.as"), {"Ctrl+Shift+S"}, [this] { m_workspace->saveAs(); }).enabled = editing;
-    c.add("collect", tx("menu.collect"), {}, [this] { collect(); }).enabled = editing;
-    c.add("render", tx("menu.render"), {"Ctrl+M"}, [this] { openRender(); }).enabled = editing;
-    c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"}, [this] { saveFrame(); }).enabled = editing;
+    c.add("collect", tx("menu.collect"), {}, [this] { collect(); }).enabled = [this] { return m_editing && m_workspace->whole().table(core::Kind::Media).size() > 0; };
+    c.add("render", tx("menu.render"), {"Ctrl+M"}, [this] { openRender(); }).enabled = [this] { return m_editing && core::projectEnd(m_workspace->project()) > 0; };
+    c.add("save.frame", tx("menu.save.frame"), {"Ctrl+Shift+E"}, [this] { saveFrame(); }).enabled = filmed;
     c.add("project.settings", tx("menu.project.settings"), {}, [this] { openSettings(SettingsWindow::Frame); });
     c.add("settings", tx("menu.settings"), {}, [this] { openSettings(); });
     c.add("quit", tx("menu.quit"), {}, [this] { quit(); });
@@ -562,7 +575,11 @@ void MainWindow::makeCommands() {
     c.add("duplicate", tx("menu.duplicate"), {}, [this] { m_timeline->duplicateMarked(); }).enabled = marked;
     c.add("delete", tx("menu.delete"), {"Delete", "Backspace"}, [this] { m_timeline->eraseMarked(); }).enabled = [this, marked] { return marked() || (m_editing && (m_timeline->marker() || m_timeline->key().clip || m_timeline->join())); };
     c.add("select.all", tx("menu.select.all"), {"Ctrl+A"}, [this] { m_timeline->pickAll(); }).enabled = [this] { return m_editing && !m_player->empty(); };
-    c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this] { return m_editing && !m_player->empty(); };
+    c.add("split", tx("menu.split"), {"Ctrl+B"}, [this] { m_timeline->cutAtCursor(); }).enabled = [this, filmed] {
+        if (!filmed()) return false;
+        core::Project q = m_workspace->project();
+        return core::cutAt(q, m_timeline->picked(), m_player->playing() ? m_player->place() : m_player->cursor()) != core::Cut::Nothing;
+    };
     c.add("compound", tx("menu.compound"), {"Alt+G"}, [this] { foldPicked(); }).enabled = marked;
     c.add("unpack", tx("menu.unpack"), {}, [this] { unpackCompounds({m_timeline->picked().begin(), m_timeline->picked().end()}); }).enabled = [this, marked] {
         if (!marked()) return false;
@@ -615,15 +632,15 @@ void MainWindow::makeCommands() {
     c.add("go.end", tx("play.end"), {"End"}, [this] { m_player->go(m_player->end(), true); }).enabled = watch;
     c.add("record", tx("sound.record"), {"Ctrl+R"}, [this] { m_voice->toggle(); }).enabled = [this] { return m_editing && m_voice && (m_voice->active() || m_voice->canStart()); };
     c.add("cursor", tx("tool.cursor"), {"V"}, [this] { setPencil(false); m_timeline->setTool(TimelinePanel::Tool::Cursor); }).enabled = editing;
-    c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { setPencil(false); m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = editing;
-    c.add("pencil", tx("tool.pen"), {"P"}, [this] { setPencil(!m_pencil); }).enabled = editing;
+    c.add("cut.tool", tx("tool.cut"), {"C"}, [this] { setPencil(false); m_timeline->setTool(TimelinePanel::Tool::Cut); }).enabled = filmed;
+    c.add("pencil", tx("tool.pen"), {"P"}, [this] { setPencil(!m_pencil); }).enabled = [this, filmed] { return m_pencil || filmed(); };
     c.add("marker", tx("tool.marker"), {"M"}, [this] { m_timeline->markHere(); }).enabled = watch;
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
-    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this] { return m_editing; };
-    c.add("key.add", tx("points.here"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing; };
-    c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
+    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this, pointed] { return m_autokey || pointed(); };
+    c.add("key.add", tx("points.here"), {}, [this] { keyHere(); }).enabled = pointed;
+    c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = [this, marked] { if (!marked()) return false; for (const core::Id &id : m_timeline->picked()) if (m_workspace->project().get<core::Clip>(id)) return true; return false; };
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();
     c.onKeys = [this] {
@@ -1573,6 +1590,16 @@ void MainWindow::placeData() {
     m_player->setEdits(folder.empty() ? folder : folder / "audio" / "edits", [folder, now] { if (!now.second.empty()) core::markDataFolder(folder, now.first); });
 }
 
+// Кнопки, которые сейчас ничего не сделают, — серые: по проекту и по тому, что выбрано
+void MainWindow::showWorks() {
+    if (!m_timeline || !m_player || !m_workspace) return;
+    const bool film = m_editing && !m_player->empty();
+    m_timeline->strip()->showWorks(m_commands, film);
+    m_render->setEnabled(m_commands.item(QStringLiteral("render")).enabled || (m_tasks && m_tasks->doing("render")));
+    for (const auto &[tab, names] : {std::pair(Tab::Subs, QStringList{"auto"}), {Tab::Clean, {"burned", "rect", "oval", "poly", "obj"}}, {Tab::Decor, {"draw"}}})
+        for (const QString &n : names) if (auto *b = m_left->page(tab)->findChild<QAbstractButton *>(n)) b->setEnabled(film);
+}
+
 void MainWindow::projectChanged() {
     Workspace &w = *m_workspace;
     keepFonts();
@@ -1627,6 +1654,7 @@ void MainWindow::projectChanged() {
     showDecor();
     showClean();
     showPro();
+    showWorks();
 }
 
 QList<MenuItem> MainWindow::recentMenu() {

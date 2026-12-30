@@ -373,6 +373,7 @@ private:
     void makeTop();
     void makeWorkspace(const QString &data);
     void projectChanged();
+    void showWorks();
     std::uint64_t storeLimit() const;
     void placeStore();
     void placeData();

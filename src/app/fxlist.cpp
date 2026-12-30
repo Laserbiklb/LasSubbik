@@ -55,6 +55,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         const QColor c(hot() ? kWhite : m_arrow || m_off ? kGray : kText);
         if (!m_arrow) { const QFont f = inter(13, m_open ? 600 : 400); theme::text(p, rect(), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(f).elidedText(text(), Qt::ElideRight, width() + 2), f, c); return; }
@@ -104,6 +105,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(hot() || m_held ? kText : kGray));

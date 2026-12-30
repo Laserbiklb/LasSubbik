@@ -502,6 +502,7 @@ protected:
     void resizeEvent(QResizeEvent *) override { if (m_more) m_more->setGeometry(width() - 22 - 24, 1, 24, 28); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (dim()) p.setOpacity(theme::kDisabled);
         p.setRenderHint(QPainter::Antialiasing);
         if (m_by) { round(p, rect(), 5, QColor(0x3a, 0x3a, 0x3a)); innerLine(p, rect(), 4, 1.5, QColor(kAccent)); }
         theme::text(p, QRectF(34, 0, width() - 34 - 50, height()), Qt::AlignLeft | Qt::AlignVCenter, text(), inter(13, m_open ? 600 : 400), QColor(hot() ? kWhite : kText), true);

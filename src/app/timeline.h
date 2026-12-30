@@ -20,6 +20,7 @@ public:
     void setVolume(int percent);
     int m_loud = 0;                           // громкость до выключения значком
     void setMagnet(bool on);                  // магнит включён — синий
+    void showWorks(Commands &c, bool film);              // что сейчас не сработает — серое
     void setKeys(bool on);     // «Ставить точку при каждой правке» включено — кнопка красная
     void setFrames(bool on);                  // время кадрами
     TextField *timeField() const { return m_field; }  // «перейти ко времени»; пусто — закрыто
