@@ -625,6 +625,7 @@ private:
     void finishText(bool write);
     void copyLook(const core::Id &id);
     void pasteLook();
+    void pasteLook(const core::Picked &to);
     void askDrop(QWidget *owner, const core::Pending &p, std::function<void()> yes);       // «Не нужно»: переспросить
     void splitCue(const core::Id &id, std::size_t byte);
     void joinCue(const core::Id &id);
@@ -742,6 +743,7 @@ private:
     std::optional<QCursor> overDecor(const QPointF &px, Qt::KeyboardModifiers k);
     bool menuDecor(const QPointF &px, const QPoint &global);
     void inkMenu(const core::Id &id, const QPoint &global);
+    std::vector<core::Id> alongside(const core::Project &p, const core::Id &id);       // выделены вместе с ним и того же вида: видны сейчас и не заперты
     bool shiftClips(core::Project &p, int dx, int dy, bool &pictures);
     enum class CutCan { No, Cut, Return, Busy, Locked };
     CutCan cutCan() const;                     // «Убрать фон» у выделенных картинок

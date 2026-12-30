@@ -115,6 +115,14 @@ void MainWindow::makePro() {
     m.twice = [this](const QPointF &px) { if (previewFull()) { QTimer::singleShot(0, this, [this] { setPreviewFull(false); }); return true; } if (m_frameBox || m_burn || m_pencil || m_take || m_player->empty()) return false;
         if (m_tab == Tab::Clean ? twiceClean() : captionFirst(px) && twiceCaption(px)) return true;
         if (m_drawn || m_maskPen != CleanTab::Pen::None || m_forming != Forming::None || m_player->recording() || (m_tab != Tab::Clean && captionFirst(px))) return false;
+        if (m_tab == Tab::Decor && m_decor && markHit(px).what) {              // по вотермарке — её текст, как у надписи
+            QTimer::singleShot(0, this, [this] {
+                if (m_panel[int(Panel::Right)].hidden) setPanelVisible(Panel::Right, true);
+                m_decor->choose(DecorTab::What::Mark);
+                m_decor->mark()->focusText();
+            });
+            return true;
+        }
         QTimer::singleShot(0, this, [this] { setPreviewFull(true); });        // по пустому месту и по самому видео — во весь экран
         return true;
     };
@@ -240,6 +248,20 @@ core::Id MainWindow::gripClip() const {
     return {};
 }
 
+std::vector<core::Id> MainWindow::alongside(const core::Project &p, const core::Id &id) {
+    std::vector<core::Id> r;
+    const auto typeOf = [&](const core::Id &x) { const auto c = p.get<core::Clip>(x); const auto t = c ? p.get<core::Track>(c->track) : nullptr; return t ? t->type : -1; };
+    const int type = id ? typeOf(id) : int(core::TrackType::Image);
+    const std::int64_t at = m_player->place();
+    if (type == int(core::TrackType::Video) || type == int(core::TrackType::Image)) for (const core::Id &x : m_timeline->picked()) {
+        if (x == id || typeOf(x) != type) continue;
+        const auto c = p.get<core::Clip>(x);
+        const auto t = p.get<core::Track>(c->track);
+        if (t->visible && !t->locked && at >= c->start && at < c->start + c->length) r.push_back(x);
+    }
+    return r;
+}
+
 // Рамка — пока клип видно
 std::optional<core::FrameBox> MainWindow::gripBox(const core::Project &p) {
     const core::Id id = gripClip();
@@ -268,6 +290,12 @@ void MainWindow::showGrips(const core::Project &p) {
         g = engine::PreviewScene::Grips{*b, *p.settings(), {}, {}};
         if (m_press && m_press->drag) { g->lineX = m_press->drag->lineX(); g->lineY = m_press->drag->lineY(); }
     }
+    // Выделено несколько — рамки у всех, ручки у той, которую взяли последней
+    if (m_pro && m_tab == Tab::Decor && !previewFull() && !m_player->recording() && m_forming == Forming::None)
+        for (const core::Id &id : alongside(p, g ? gripClip() : core::Id())) if (const auto c = p.get<core::Clip>(id)) if (const auto b = clipBox(p, *c, m_player->place())) {
+            if (!g) { g = engine::PreviewScene::Grips{{}, *p.settings(), {}, {}}; g->handles = false; }
+            g->more.push_back(*b);
+        }
     if (m_forming != Forming::None && p.get<core::Clip>(m_formed)) {
         g = engine::PreviewScene::Grips{{}, *p.settings(), {}, {}};
         g->handles = false;
@@ -356,7 +384,10 @@ bool MainWindow::pressFrame(const QPointF &px, Qt::KeyboardModifiers k) {
     if (!mine) {
         const core::Id id = clipUnder(px);
         m_gripOf = id;
-        m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
+        // Взяли одну из выделенных — остальные остаются выделены и едут вместе
+        const bool among = id && m_timeline->picked().contains(id) && !alongside(m_workspace->project(), id).empty();
+        if (among) showGrips(m_workspace->project());
+        else m_timeline->setPicked(id ? m_timeline->unit(id) : core::Picked{});
         if (!id) return false;
         // Видео первым щелчком только выбирается: иначе его легко сдвинуть нечаянно
         const auto c = m_workspace->project().get<core::Clip>(id);
@@ -369,7 +400,7 @@ bool MainWindow::pressFrame(const QPointF &px, Qt::KeyboardModifiers k) {
         m_caption.emplace(CaptionPress{px, gripClip(), {letters::CaptionHit::Lean, hit.corner}, false, nullptr, nullptr});
         return true;
     }
-    m_press = FramePress{px, hit, mine && hit.what == core::GripHit::Body, nullptr};
+    m_press = FramePress{px, hit, hit.what == core::GripHit::Body && (mine || !alongside(m_workspace->project(), gripClip()).empty()), nullptr};
     return true;
 }
 
@@ -386,7 +417,7 @@ void MainWindow::pullFrame(const QPointF &px, Qt::KeyboardModifiers k) {
         if (!b) { m_press.reset(); return; }
         const QPointF q = inFrame(m_press->px);
         const core::Id id = gripClip();
-        m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place(), m_autokey);
+        m_press->drag = std::make_unique<core::PlaceDrag>(p, id, m_press->hit, shapeOf(p.get<core::Clip>(id)->media), q.x(), q.y(), m_player->place(), m_autokey, m_press->hit.what == core::GripHit::Body ? alongside(p, id) : std::vector<core::Id>());
     }
     const QPointF q = inFrame(px);
     const core::Project &now = m_press->drag->to({q.x(), q.y(), bool(k & Qt::ShiftModifier), optionOn(m_settings, "magnet") != bool(k & Qt::ControlModifier)});
@@ -401,7 +432,7 @@ void MainWindow::dropFrame(const QPointF &px) {
     auto press = std::exchange(m_press, {});
     if (!press) return;
     if (!press->drag) {                                        // щелчок внутри выбранного: берётся то, что сверху
-        if (press->click) if (const core::Id id = clipUnder(px); id && !(id == gripClip())) { m_gripOf = id; m_timeline->setPicked(m_timeline->unit(id)); showGrips(m_workspace->project()); }
+        if (press->click) if (const core::Id id = clipUnder(px); id && (!(id == gripClip()) || !alongside(m_workspace->project(), id).empty())) { m_gripOf = id; m_timeline->setPicked(m_timeline->unit(id)); showGrips(m_workspace->project()); }
         return;
     }
     const core::Id id = gripClip();

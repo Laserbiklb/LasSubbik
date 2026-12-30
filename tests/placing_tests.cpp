@@ -116,6 +116,17 @@ static void drags() {
         c = get(small.to({960 + 415, 540}));                // квадрат 1080: правый край к краю кадра
         CHECK(close(c.x, 420) && small.lineX() == 1920.);
     }
+    {   // Выделенные вместе едут на столько же, магнит — по той, которую тянут; размер меняется у одной
+        Project q = p;
+        Clip k = get(q); k.id = {1, 77}; k.x = -100; k.y = 40; k.size = .3; q.put(k);
+        PlaceDrag d(q, kClip, {Hit::Body}, shape, 500, 500, sec(11), false, {k.id, kClip});
+        const Project now = d.to({800, 560, false, false});
+        CHECK(close(get(now).x, 300) && close(get(now).y, 60) && close(get(now, k.id).x, 200) && close(get(now, k.id).y, 100));
+        const Project pulled = d.to({509, 700});
+        CHECK(get(pulled).x == 0 && close(get(pulled, k.id).x, -100) && close(get(pulled, k.id).y, 240));
+        PlaceDrag size(q, kClip, {Hit::Corner, 2}, shape, 1920, 1080, sec(11), false, {k.id});
+        CHECK(get(size.to({1440, 810, false, false}), k.id).json().dump() == k.json().dump());
+    }
     {
         PlaceDrag d(p, kClip, {Hit::Corner, 2}, shape, 1920, 1080, sec(11));
         CHECK(close(get(d.to({1440, 810, false, false})).size, .5) && close(get(d.to({1925, 1083})).size, 1) && close(get(d.to({960, 540})).size, .01) && get(d.to({99999, 99999})).size == 10);

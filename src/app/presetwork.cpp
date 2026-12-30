@@ -14,12 +14,16 @@ void MainWindow::putPreset(const std::vector<core::Id> &to, core::PresetKind kin
 QList<MenuItem> MainWindow::presetItems(core::PresetKind kind, const core::Id &from, const std::vector<core::Id> &to) {
     MenuItem copy, paste;
     copy.text = tx("preset.copy");
-    copy.run = [this, kind, from] { m_presetCopied = std::pair(kind, core::presetOf(m_workspace->project(), from)); m_hint->flash(tx("preset.copied")); };
+    copy.run = [this, kind, from] { m_lookCopied.reset(); if (kind == core::PresetKind::Text || kind == core::PresetKind::Picture) copyLook(from); m_presetCopied = std::pair(kind, core::presetOf(m_workspace->project(), from)); m_hint->flash(tx("preset.copied")); };
     const bool here = m_presetCopied && m_presetCopied->first == kind;
     paste.text = tx(from ? "preset.paste" : "preset.lane");
-    paste.enabled = here && !to.empty();
-    if (!here) paste.hint = tx(m_presetCopied ? "preset.paste.other" : "preset.paste.empty");
-    paste.run = [this, kind, to] { if (m_presetCopied) putPreset(to, kind, m_presetCopied->second); };
+    // Надпись и картинка: общее у них — обводки, тень, фон и эффекты, оно и переходит
+    const auto dressy = [](core::PresetKind k) { return k == core::PresetKind::Text || k == core::PresetKind::Picture; };
+    const bool look = !here && m_presetCopied && m_lookCopied && dressy(kind) && dressy(m_presetCopied->first);
+    paste.enabled = (here || look) && !to.empty();
+    if (!here && !look) paste.hint = tx(m_presetCopied ? "preset.paste.other" : "preset.paste.empty");
+    if (look) paste.run = [this, to] { pasteLook({to.begin(), to.end()}); };
+    else paste.run = [this, kind, to] { if (m_presetCopied) putPreset(to, kind, m_presetCopied->second); };
     return from ? QList<MenuItem>{copy, paste} : QList<MenuItem>{paste};
 }
 

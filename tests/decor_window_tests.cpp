@@ -357,6 +357,30 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
         CHECK(title() == "Место картинки" && !(place() == before));
         fire("undo");
         CHECK(place() == before);
+        // Вторая картинка выделена вместе с ней: тянут одну — едут обе; щелчок без тяги оставляет одну
+        {
+            Project two = now();
+            Track lane = *two.get<Track>(two.get<Clip>(pic)->track);
+            lane.id = {2, 7701}; lane.order += .25; two.put(lane);
+            Clip mate = *two.get<Clip>(pic);
+            mate.id = {3, 7701}; mate.track = lane.id; mate.x += 40; mate.keys = {}; two.put(mate);
+            CHECK(w.workspace().edit(two, "Вторая"));
+            w.timeline()->setPicked({pic, mate.id});
+            CHECK(until([&] { return grips() && !grips()->more.empty(); }));
+            const auto mine = place();
+            const double other = now().get<Clip>(mate.id)->x;
+            const QPoint c = at(grips()->more[0].cx, grips()->more[0].cy);
+            drag(c, c + QPoint(-30, 10));
+            CHECK(w.timeline()->picked().size() == 2 && place().x < mine.x && now().get<Clip>(mate.id)->x < other && std::abs((place().x - mine.x) - (now().get<Clip>(mate.id)->x - other)) < .01);
+            fire("undo");
+            CHECK(place() == mine);
+            send(QEvent::MouseButtonPress, c);
+            send(QEvent::MouseButtonRelease, c);
+            CHECK(until([&] { return w.timeline()->picked().size() == 1; }));
+            fire("undo");
+            w.timeline()->setPicked({pic});
+            QTest::qWait(30);
+        }
         all->openSection("fx:stroke0", true);
         const std::int64_t here = pl.place(), later = here + kFlicks;
         Project q = now();

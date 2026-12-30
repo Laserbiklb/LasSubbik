@@ -3432,6 +3432,11 @@ static void subtitles(engine::Engine &engine, const QString &dir) {
         entry("Вставить оформление").run();
         CHECK(level(two) == core::Level::Cue && look(two).size == look(one).size && title() == "Вставить оформление");
         w.commands().trigger("undo");
+        {   // Скопированное на видео вставляется и в таймлайне
+            bool can = false;
+            for (const MenuItem &m : w.timeline()->presets(two)) can = can || (m.text == "Вставить настройки" && m.enabled);
+            CHECK(can);
+        }
         w.commands().trigger("undo");
         w.timeline()->setPicked({one});
         entry("Дублировать").run();

@@ -5,6 +5,7 @@
 #include "letterlook.h"
 #include "cueplace.h"
 #include "mainwindow.h"
+#include "presets.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QLineEdit>
@@ -667,19 +668,21 @@ bool MainWindow::nudgeCaption(int dx, int dy, bool repeat) {
 // ---------------------------------------------------------------- меню
 
 void MainWindow::copyLook(const core::Id &id) {
+    if (const auto kind = core::presetKind(m_workspace->project(), id)) m_presetCopied = std::pair(*kind, core::presetOf(m_workspace->project(), id));      // вставится и в таймлайне
     if (const auto c = m_workspace->project().get<core::Cue>(id)) { m_lookCopied = core::styleAt(m_workspace->project(), *c, m_player->place()); m_lookPicture = false; m_hint->flash(tx("cue.look.copied")); }
     else if (const auto k = m_workspace->project().get<core::Clip>(id)) { m_lookCopied = core::lookAt(*k, m_player->place()); m_lookPicture = true; m_hint->flash(tx("cue.look.copied")); }
 }
-void MainWindow::pasteLook() {
+void MainWindow::pasteLook() { pasteLook(m_timeline->picked()); }
+void MainWindow::pasteLook(const core::Picked &to) {
     if (!m_lookCopied || m_voice->refuse()) return;
     core::Project p = m_workspace->project();
-    if (m_lookCopied->bend) letters::dropMesh(p, core::Level::Cue, m_timeline->picked());       // изгиб и сетка вместе не бывают
+    if (m_lookCopied->bend) letters::dropMesh(p, core::Level::Cue, to);       // изгиб и сетка вместе не бывают
     // Между надписью и картинкой переходит общее: обводки, тень, фон, сияние, эффекты и изгиб
     const core::Restyle all = [&](core::CueStyle &s) { s = core::dressed(s, *m_lookCopied); }, some = core::sharedOnly(all);
     std::vector<core::Id> pictures;
-    for (const core::Id &id : m_timeline->picked()) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) pictures.push_back(id);
+    for (const core::Id &id : to) if (const auto c = p.get<core::Clip>(id)) if (const auto t = p.get<core::Track>(c->track); t && t->type == int(core::TrackType::Image)) pictures.push_back(id);
     const core::KeyPlace at{m_player->place(), false, true};
-    bool any = core::restyleAt(p, core::Level::Cue, m_timeline->picked(), at, m_lookPicture ? some : all);
+    bool any = core::restyleAt(p, core::Level::Cue, to, at, m_lookPicture ? some : all);
     if (!pictures.empty()) any = core::restyleLook(p, pictures, at, m_lookPicture ? all : some) || any;
     if (any) m_workspace->edit(std::move(p), tx("cue.look.paste"));
 }

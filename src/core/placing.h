@@ -41,7 +41,7 @@ GripHit gripHit(const FrameBox &b, double w, double h, double x, double y, doubl
 struct Ride;                                               // едет за маской, lead.h
 class PlaceDrag {
 public:
-    PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record = false);
+    PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record = false, std::vector<Id> with = {});      // with — едут следом, когда переносят
     struct Where { double x = 0, y = 0; bool straight = false, magnet = true; };       // straight — Shift: по одной оси, поворот по 15°
     const Project &to(const Where &w);
     const Project &now() const { return m_now; }
@@ -53,6 +53,7 @@ public:
 private:
     const Project m_base;
     const Id m_id;
+    const std::vector<Id> m_with;
     const GripHit m_hit;
     const double m_shape, m_x, m_y;
     const std::int64_t m_time;

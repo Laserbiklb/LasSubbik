@@ -119,8 +119,8 @@ GripHit gripHit(const FrameBox &b, double w, double h, double x, double y, doubl
     return {in ? GripHit::Body : GripHit::None, -1};
 }
 
-PlaceDrag::PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record)
-    : m_base(p), m_id(clip), m_hit(hit), m_shape(shape), m_x(x), m_y(y), m_time(time), m_record(record), m_now(p) {
+PlaceDrag::PlaceDrag(const Project &p, const Id &clip, const GripHit &hit, double shape, double x, double y, std::int64_t time, bool record, std::vector<Id> with)
+    : m_base(p), m_id(clip), m_with(std::move(with)), m_hit(hit), m_shape(shape), m_x(x), m_y(y), m_time(time), m_record(record), m_now(p) {
     m_was = placementAt(*p.get<Clip>(clip), Grid(p).snap(time));
     m_box = frameBox(*p.settings(), m_was, shape);
     m_ride = std::make_shared<const Ride>(rideNow(p, p.get<Clip>(clip)->bind, time));
@@ -166,6 +166,15 @@ const Project &PlaceDrag::to(const Where &w) {
         const Limits l = clipLimits("place");
         const Spot by = m_ride->shift(was, {dx, dy});
         changePlace(m_now, m_id, "place", {{std::clamp(m_was.x + by.x / k, l.min, l.max), std::clamp(m_was.y + by.y / k, l.min, l.max)}, {}}, m_time, m_record);
+        for (const Id &id : m_with) {              // каждая — на столько же точек кадра, даже если едет за своей маской
+            const auto c = m_base.get<Clip>(id);
+            if (!c || id == m_id) continue;
+            const Ride ride = rideNow(m_base, c->bind, m_time);
+            if (ride.flat()) continue;
+            const Placement at = placementAt(*c, Grid(m_base).snap(m_time));
+            const Spot step = ride.shift(ride.back({m_x, m_y}), {dx, dy});
+            changePlace(m_now, id, "place", {{std::clamp(at.x + step.x / k, l.min, l.max), std::clamp(at.y + step.y / k, l.min, l.max)}, {}}, m_time, m_record);
+        }
     }
     return m_now;
 }
