@@ -3,6 +3,7 @@
 #include "cueplace.h"
 #include "files.h"
 #include "captiondrag.h"
+#include "caret.h"
 #include "unicode.h"
 #include <cmath>
 #include <cstdio>
@@ -455,6 +456,27 @@ static RichText sample(const std::string &name, const std::string &s) {
     CHECK(seen > 30);
 }
 
+// Курсор ввода прямо в надписи: между буквами, на пробелах, по строкам, вместе с поворотом
+static void carets() {
+    One f;
+    CueStyle s = inter();
+    const core::RichText t{"Да нет\nвот", {}};
+    const letters::Laid l = letters::lay(t, s, 1920, 1080, f);
+    const letters::CaretMap m(t, l, s);
+    const auto x = [&](std::size_t b) { return m.caret(b)->top.x; };
+    CHECK(!m.empty() && x(0) < x(2) && x(2) < x(4) && x(4) < x(5) && x(5) < x(7) && x(7) < x(11));
+    CHECK(m.caret(0)->bottom.y > m.caret(0)->top.y + l.px * .5 && m.caret(12)->top.y > m.caret(0)->top.y + l.px * .5);       // вторая строка ниже
+    CHECK(m.caret(18, " ")->top.x > m.caret(18)->top.x && m.caret(18, "\n")->top.y > m.caret(18)->top.y);      // набранное в конце
+    for (const std::size_t b : {0u, 2u, 5u, 7u, 9u, 12u, 14u, 18u}) { const auto c = *m.caret(b); CHECK(m.at({(c.top.x + c.bottom.x) / 2, (c.top.y + c.bottom.y) / 2}) == b); }
+    CHECK(m.marks(0, 4).size() == 1 && m.marks(0, t.text.size()).size() == 2 && m.marks(3, 3).empty());
+    s.turn = 90;
+    const letters::CaretMap turned(t, letters::lay(t, s, 1920, 1080, f), s);
+    CHECK(turned.caret(4)->top.y > turned.caret(0)->top.y + 5 && std::abs(turned.caret(4)->top.x - turned.caret(0)->top.x) < 1);
+    s.turn = 0; s.bend = 1; s.bendPower = 60;
+    const letters::CaretMap curved(t, letters::lay(t, s, 1920, 1080, f), s);
+    CHECK(curved.marks(0, 11).size() > 3 && curved.at(curved.caret(7)->bottom) == 7);
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
@@ -463,6 +485,7 @@ int main() {
 #ifdef _WIN32
     etalon(*letters::systemFonts());
 #endif
+    carets();
     std::printf("Раскладка надписей: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

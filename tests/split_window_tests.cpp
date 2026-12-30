@@ -6,6 +6,7 @@
 #include "montage.h"
 #include "splitting.h"
 #include "theme.h"
+#include <set>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QProcess>
@@ -140,7 +141,7 @@ static void work(MainWindow &w, const QString &dir, const QString &models) {
     t.setPicked(together(now(), {film}));
     w.commands().trigger("duplicate");
     QTest::qWait(50);
-    CHECK(halves(true).size() == 2 && halves(true)[0].edits[0].pair != halves(true)[1].edits[0].pair && halves(true)[1].edits[0].pair == halves(false)[1].edits[0].pair);
+    CHECK(halves(true).size() == 2 && halves(true)[0].edits[0].pair != halves(true)[1].edits[0].pair && std::set<Id>{halves(true)[0].edits[0].pair, halves(true)[1].edits[0].pair} == std::set<Id>{halves(false)[0].edits[0].pair, halves(false)[1].edits[0].pair});      // копия — на то же время
     undo();
     undo();
     CHECK(halves(true).size() == 1 && halves(true)[0].edits[0].file == was);

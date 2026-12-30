@@ -17,6 +17,9 @@ double lineDb(const Clip &c, std::int64_t time);          // уровень ли
 struct LevelDot { int index = 0; double x = 0, y = 0; };
 std::vector<LevelDot> levelDots(const Clip &c, const ClipBox &b);  // видимые точки
 double cornerX(const Clip &c, const ClipBox &b, bool out);         // середина уголка; не ближе 10 точек к краю
+double cornerY(const Clip &c, const ClipBox &b, bool out);         // уголок стоит на линии
+double fadePart(const Clip &c, std::int64_t time);                 // вход и выход в этом месте: 0…1
+double seenY(const Clip &c, std::int64_t time, const ClipBox &b);  // линия вместе со входом и выходом: поднимается снизу и опускается вниз
 
 struct LevelHit {
     enum What { None, Point, In, Out, Line } what = None;

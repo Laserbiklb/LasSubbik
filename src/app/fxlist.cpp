@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
+#include <cstring>
 #include <random>
 
 using namespace theme;
@@ -178,11 +179,13 @@ QString ProCue::listed() const {
 }
 
 void ProCue::arrange(core::Project &p, const std::vector<int> &order, const core::Outline *add) const {
+    if (m_lettersOn) return restyle(p, core::strokesArranged(order, add));
     core::arrangeStrokes(p, m_level, m_picked, order, add);
     if (!along().empty()) core::editAsCues(p, along(), [&](core::Project &q, const core::Picked &all) { return core::arrangeStrokes(q, core::Level::Cue, all, order, add); });
 }
 
 void ProCue::dropKeys(core::Project &p, const std::vector<std::string> &rows) const {
+    if (m_lettersOn) return;
     std::vector<core::Id> ids(m_picked.begin(), m_picked.end());
     for (const core::Id &id : along()) ids.push_back(id);
     for (const core::Id &id : ids) {
@@ -229,7 +232,10 @@ QList<MenuItem> ProCue::fxMenu() {
     QList<MenuItem> l;
     const auto item = [&](const QString &text, const QString &key) { MenuItem m; m.text = text; m.run = [this, key] { QMetaObject::invokeMethod(this, [this, key] { addFx(key); }, Qt::QueuedConnection); }; l << m; };
     if (strokes(s).size() < std::size_t(core::kMostStrokes)) item(tx("look.outline"), QStringLiteral("stroke"));
-    for (const Fx &f : kinds()) if (!inList(s, f)) item(tx(f.name), QLatin1StringView(f.key));
+    for (const Fx &f : kinds()) if (!inList(s, f)) {
+        item(tx(f.name), QLatin1StringView(f.key));
+        if (m_lettersOn && (!std::strcmp(f.key, "box") || !std::strcmp(f.key, "wear"))) { l.last().enabled = false; l.last().hint = tx("letters.whole"); }
+    }
     return l;
 }
 
@@ -314,8 +320,9 @@ void ProCue::adorn(QBoxLayout *v) {
         h->addWidget(arrow);
         in->addLayout(h);
         list->addWidget(w);
+        if (wide) details(in, key);
+        if (key == u"box" || key == u"wear") wholeOnly(in);     // под буквами вместо фона — маркер
         if (!wide) return;
-        details(in, key);
         auto *off = new Button(Button::Link, tx("adorn.remove"));
         off->setAccessibleName(tx("adorn.remove.one").arg(name));
         off->setPadding(0, 0);

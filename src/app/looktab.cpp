@@ -1,4 +1,5 @@
 #include "looktab.h"
+#include "letterlook.h"
 #include "cueeditor.h"
 #include "picturelook.h"
 #include "animpopup.h"
@@ -58,6 +59,10 @@ void LookTab::pickStyle(int i) {
 
 // Чей вид выбран, и поверх него — ключи реплики на этом кадре: правка этих настроек уйдёт в них же
 core::CueStyle LookTab::styleIn(const core::Project &p) const {
+    if (m_lettersOn) if (const CueField *f = field ? field() : nullptr) {
+        const core::RichText t = f->rich();
+        return core::letterStyle(lineStyle(p, typed ? typed() : core::Id()), t.at(f->byteAt(f->textCursor().selectionStart())));
+    }
     const auto c = m_current ? p.get<core::Cue>(m_current) : nullptr;
     if (!c) return core::generalStyle(p);
     const auto who = m_level == core::Level::Person ? core::speakerOf(p, *c) : nullptr;
@@ -65,6 +70,7 @@ core::CueStyle LookTab::styleIn(const core::Project &p) const {
     return c->keys.empty() ? s : core::withKeys(s, *c, place().time);
 }
 void LookTab::resize(core::CueStyle &s, double size) const {
+    if (m_lettersOn) { s.size = size; return; }
     const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
     if (!place().record && !(c && c->keys.find("size"))) return core::resize(s, size);
     core::CueStyle n = s;
@@ -78,12 +84,13 @@ void LookTab::timeMoved() {
 }
 
 void LookTab::restyle(core::Project &p, const core::Restyle &f) const {
+    if (m_lettersOn && onLetters(p, [&](core::Project &q, const core::Id &id, std::size_t a, std::size_t b) { core::restyleLetters(q, id, a, b, lineStyle(q, id), f); })) return;
     core::restyleAt(p, m_level, m_picked, place(), f);
     if (const auto also = along(); !also.empty()) core::restyleLook(p, also, place(), core::sharedOnly(f));
 }
 void LookTab::set(const char *title, const core::Restyle &f, const QString &merge) { edit(title, [&](core::Project &p) { restyle(p, f); }, merge); }
 // Стиль — всё оформление целиком. Ключей он не ставит, а движение, что уже есть, остаётся
-void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { if (s.bend) letters::dropMesh(p, m_level, m_picked); core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
+void LookTab::put(const core::CueStyle &s) { edit("step.look.style", [&](core::Project &p) { if (m_lettersOn) return restyle(p, [&](core::CueStyle &x) { x = s; }); if (s.bend) letters::dropMesh(p, m_level, m_picked); core::restyleAt(p, m_level, m_picked, {place().time, false, true}, [&](core::CueStyle &x) { x = s; }); }); }
 void LookTab::setLevel(core::Level l) { if (l == m_level) return; m_level = l; m_shape = shape(); buildRight(); }
 
 std::shared_ptr<const core::Person> LookTab::person(bool *all) const {
@@ -174,118 +181,119 @@ void LookTab::lettersChanged() {
     const CueField *f = field ? field() : nullptr;
     const bool some = f && f->textCursor().hasSelection(), part = some && f->textCursor().selectionEnd() - f->textCursor().selectionStart() < f->toPlainText().size();
     if (some == m_lettersSome && part == m_lettersPart) { if (m_lettersOn) fill(); return; }
-    // Выделили часть — панель сразу о ней. Выделено всё, как при открытии, — вид пока у всей реплики
+    // Выделили часть — панель сразу о ней. Выделено всё, как при открытии поля, — вид пока у всей реплики
     if (part != m_lettersPart || !some) m_lettersOn = part;
+    if (some && placed && placed()) m_lettersOn = true;        // прямо в надписи всё сразу выделяет только сам человек
     m_lettersSome = some;
     m_lettersPart = part;
     if (!m_body) return;
     if (const QString s = shape(); s != m_shape) { m_shape = s; buildRight(); } else fill();
 }
 
-void LookTab::lettersPage(QBoxLayout *v) {
-    const auto now = [this] { return QPointer<CueField>(field ? field() : nullptr); };
-    const auto look = [now] { const auto f = now(); return f ? f->look() : core::WordLook(); };
-    // После кнопки печатают дальше: фокус возвращается в поле
-    const auto put = [now](const std::function<void(CueField &)> &run) { const auto f = now(); if (!f) return; run(*f); f->activateWindow(); f->setFocus(); };
-    // ---- шрифт
-    auto *h = line(v, tx("look.font"));
-    auto *font = new ComboBox(tx("look.font"), {});
-    font->setMinimumWidth(40);
-    font->setToolTip(tx("mark.font.tip"));
-    font->more = [this, now, put] {
-        QList<MenuItem> l;
-        const auto f = now();
-        const QString own = f ? QString::fromStdString(f->look().face) : QString();
-        MenuItem same, all;
-        same.text = tx("letters.same");
-        same.checked = own.isEmpty();
-        same.run = [put] { put([](CueField &x) { x.setFace({}); }); };
-        l << same;
-        if (fonts) for (const QString &n : fonts->recent()) { MenuItem m; m.text = n; m.checked = n == own; m.run = [put, n] { put([&](CueField &x) { x.setFace(n); }); }; l << m; }
-        all.text = tx("font.window");
-        all.run = [this, now] { if (const auto x = now(); x && onLetterFont) onLetterFont(x); };
-        return l << MenuItem::separator() << all;
+core::CueStyle LookTab::lineStyle(const core::Project &p, const core::Id &cue) const {
+    const auto c = cue ? p.get<core::Cue>(cue) : nullptr;
+    return c ? core::styleAt(p, *c, place().time) : core::generalStyle(p);
+}
+
+bool LookTab::onLetters(core::Project &p, const std::function<void(core::Project &, const core::Id &, std::size_t, std::size_t)> &f) const {
+    const CueField *e = field ? field() : nullptr;
+    const core::Id id = typed ? typed() : core::Id();
+    const auto was = e && id ? p.get<core::Cue>(id) : nullptr;
+    if (!was) return false;
+    const core::RichText now = e->rich();
+    core::Cue c = *was;
+    c.text = now.text;
+    c.words = now.words.empty() ? core::Json() : core::toJson(now.words);
+    if (c.text != was->text || c.words.dump() != was->words.dump()) p.put(std::move(c));
+    const QTextCursor s = e->textCursor();
+    f(p, id, e->byteAt(s.selectionStart()), e->byteAt(s.selectionEnd()));
+    return true;
+}
+
+// Черта и маркер: у выделенных букв, а без выделения — у всего текста выбранных реплик
+void LookTab::relook(const char *title, const std::function<void(core::WordLook &)> &f, const QString &merge) {
+    edit(title, [&](core::Project &p) {
+        if (m_lettersOn && onLetters(p, [&](core::Project &q, const core::Id &id, std::size_t a, std::size_t b) { core::relook(q, id, a, b, f); })) return;
+        for (const core::Id &id : m_picked) core::relook(p, id, 0, std::string::npos, f);
+    }, merge);
+}
+
+void LookTab::wholeOnly(QLayout *l) {
+    if (!m_lettersOn || !l) return;
+    for (int i = 0; i < l->count(); ++i) {
+        if (QLayout *in = l->itemAt(i)->layout()) wholeOnly(in);
+        if (QWidget *w = l->itemAt(i)->widget()) {
+            m_fill.push_back([w = QPointer<QWidget>(w)] { if (w) w->setEnabled(false); });
+            w->setEnabled(false);
+            w->setToolTip(tx("letters.whole"));
+        }
+    }
+}
+
+void LookTab::onlyLetters(QBoxLayout *v) {
+    auto *h = new QHBoxLayout;
+    h->setSpacing(8);
+    auto *l = new Label(tx("letters.now"), 13, 600);
+    l->setFixedHeight(28);
+    h->addWidget(l, 1);
+    auto *clear = new Button(Button::Link, tx("letters.clear"));
+    clear->setPadding(0, 0);
+    clear->setToolTip(tx("letters.clear.tip"));
+    connect(clear, &QAbstractButton::clicked, this, [this] { QMetaObject::invokeMethod(this, [this] { edit("mark.clear", [this](core::Project &p) { onLetters(p, [](core::Project &q, const core::Id &id, std::size_t a, std::size_t b) { core::plainLetters(q, id, a, b); }); }); }, Qt::QueuedConnection); });
+    h->addWidget(clear);
+    v->addLayout(h);
+}
+
+void LookTab::words(QBoxLayout *v) {
+    // Как у всех: у выделенных букв — первая из них, у реплик — первая буква текста
+    const auto look = [this]() -> core::WordLook {
+        if (const CueField *f = m_lettersOn && field ? field() : nullptr) {
+            const core::RichText t = f->rich();
+            return t.at(f->byteAt(f->textCursor().selectionStart()));
+        }
+        const auto c = m_current ? m_project.get<core::Cue>(m_current) : nullptr;
+        return c ? core::richOf(*c).at(0) : core::WordLook();
     };
-    font->onStep = [](int) {};
-    m_fill.push_back([font, look] { const QString f = QString::fromStdString(look().face); font->setShown(f.isEmpty() ? tx("letters.same") : f, -1, false); });
-    h->addWidget(font, 1);
-    auto *weight = new ComboBox(tx("look.weight"), {tx("look.plain"), tx("look.bold"), tx("look.italic"), tx("look.bold.italic")});
-    weight->setFixedWidth(102);
-    weight->onChange = [put](int i) { put([i](CueField &f) { if (f.marked(CueField::Bold) != bool(i & 1)) f.toggle(CueField::Bold); if (f.marked(CueField::Italic) != bool(i & 2)) f.toggle(CueField::Italic); }); };
-    m_fill.push_back([weight, now] { if (const auto f = now()) weight->setCurrentQuiet((f->marked(CueField::Bold) ? 1 : 0) + (f->marked(CueField::Italic) ? 2 : 0)); });
-    h->addWidget(weight);
-    // ---- размер — от размера всей строки
-    h = line(v, tx("look.size"));
-    auto *slider = new Slider(tx("mark.size"), 0, 1000);
-    auto *number = new NumberField(tx("mark.size"), 100, 10, 1000, 0);
-    slider->setToolTip(tx("mark.size.tip"));
-    number->setUnit(tx("unit.percent"));
-    number->setStep(5);
-    number->setFixedSize(56, 28);
-    slider->setMinimumWidth(40);
-    const auto going = std::make_shared<bool>(false);          // тянут — вся тяга одной отменой
-    connect(slider, &QSlider::sliderPressed, this, [going] { *going = false; });
-    connect(slider, &QSlider::sliderReleased, this, [going] { *going = false; });
-    connect(slider, &QSlider::valueChanged, this, [now, slider, going](int x) {
-        const auto f = now();
-        if (!f) return;
-        if (*going) f->joinNext();
-        *going = slider->isSliderDown();
-        f->setSize(qRound(kLetterLow * std::pow(double(kLetterHigh) / kLetterLow, x / 1000.)));
-    });
-    number->onChange = [now](double x) { if (const auto f = now()) f->setSize(qRound(x)); };
-    m_fill.push_back([slider, number, look] {
-        const int x = look().size ? look().size : 100;
-        const QSignalBlocker quiet(slider);
-        if (!slider->isSliderDown()) slider->setValue(qRound(1000 * std::log(double(qBound(kLetterLow, x, kLetterHigh)) / kLetterLow) / std::log(double(kLetterHigh) / kLetterLow)));
-        number->setQuiet(x);
-    });
-    h->addWidget(slider, 1);
-    h->addWidget(number);
-    // ---- цвет
-    const auto dye = [this, now](QWidget *at, const QString &from, void (CueField::*set)(const QString &)) {
-        auto *c = new ColorPopup(at->window(), m_settings, from);
-        c->onHint = onHint;
-        c->onLive = c->onDone = [now, set, first = std::make_shared<bool>(true)](const QString &s) { const auto f = now(); if (!f) return; if (!std::exchange(*first, false)) f->joinNext(); (f->*set)(s); };
-        c->openAt(at);
-    };
-    auto *ink = new ColorButton(tx("mark.color"), QColor(Qt::white));
-    ink->setToolTip(tx("mark.color.tip"));
-    connect(ink, &QAbstractButton::clicked, this, [this, ink, look, dye] { const std::string own = look().color; dye(ink, QString::fromStdString(own.empty() ? style().color : own), &CueField::setColor); });
-    m_fill.push_back([this, ink, look] { const std::string own = look().color; ink->setColor(colorOf(own.empty() ? style().color : own)); });
-    h->addWidget(ink);
-    v->addWidget(new board::Rule(4));
-    // ---- черта и маркер
-    h = line(v, tx("letters.line"));
+    const bool can = m_lettersOn || (m_level == core::Level::Cue && !m_picked.empty());
+    auto *h = line(v, tx("letters.line"));
     for (const auto m : {CueField::Under, CueField::Strike}) {
-        auto *b = new LineButton(tx(m == CueField::Under ? "mark.under.tip" : "mark.strike.tip"), m == CueField::Strike);
-        connect(b, &QAbstractButton::clicked, this, [this, put, m] { put([m](CueField &f) { f.toggle(m); }); fill(); });
-        m_fill.push_back([b, now, m] { if (const auto f = now()) b->setChecked(f->marked(m)); });
+        const bool strike = m == CueField::Strike;
+        auto *b = new LineButton(tx(strike ? "mark.strike.tip" : "mark.under.tip"), strike);
+        connect(b, &QAbstractButton::clicked, this, [this, strike, look] { const core::WordLook k = look(); const bool on = !(strike ? k.strike : k.under); relook(strike ? "mark.strike" : "mark.under", [strike, on](core::WordLook &x) { (strike ? x.strike : x.under) = on; }); fill(); });
+        m_fill.push_back([b, strike, look] { const core::WordLook k = look(); b->setChecked(strike ? k.strike : k.under); });
+        b->setEnabled(can);
         h->addWidget(b);
     }
     h->addStretch();
     h = line(v, tx("mark.back"));
     auto *back = new ComboBox(tx("mark.back"), {});
     back->setMinimumWidth(40);
-    back->setToolTip(tx("mark.back.tip"));
-    back->more = [back, look, put, dye] {
+    back->setToolTip(tx(can ? "mark.back.tip" : "letters.cue.only"));
+    back->setEnabled(can);
+    const auto put = [this](const std::string &color, const QString &merge = {}) { relook("mark.back", [color](core::WordLook &x) { x.back = color; }, merge); };
+    back->more = [this, back, look, put] {
         QList<MenuItem> l;
         const std::string own = look().back;
         MenuItem none, mine;
         none.text = tx("letters.none");
         none.checked = own.empty();
-        none.run = [put] { put([](CueField &f) { f.setBack({}); }); };
+        none.run = [put] { put({}); };
         l << none;
         for (const Marker &x : kMarkers) {
             MenuItem m;
             m.text = tx(x.name);
             m.checked = own == x.color;
             m.picture = [c = QColor(QLatin1String(x.color))](QPainter &p, const QRectF &r, const QColor &) { const QRectF b(r.center().x() - 7, r.center().y() - 7, 14, 14); round(p, b, 3, c); innerLine(p, b, 3, 1, QColor(255, 255, 255, 90)); };
-            m.run = [put, s = QString::fromLatin1(x.color)] { put([&](CueField &f) { f.setBack(s); }); };
+            m.run = [put, s = std::string(x.color)] { put(s); };
             l << m;
         }
         mine.text = tx("mark.own");
-        mine.run = [back, own, dye] { dye(back, own.empty() ? QStringLiteral("#ffe14d") : QString::fromStdString(own), &CueField::setBack); };
+        mine.run = [this, back, own, put] {
+            auto *c = new ColorPopup(back->window(), m_settings, own.empty() ? QStringLiteral("#ffe14d") : QString::fromStdString(own));
+            c->onHint = onHint;
+            c->onDone = [put](const QString &s) { put(s.toStdString()); };
+            c->openAt(back);
+        };
         return l << MenuItem::separator() << mine;
     };
     back->onStep = [](int) {};
@@ -296,12 +304,6 @@ void LookTab::lettersPage(QBoxLayout *v) {
         back->setShown(s, -1, false);
     });
     h->addWidget(back, 1);
-    v->addSpacing(4);
-    auto *clear = new Button(Button::Normal, tx("mark.clear"));
-    clear->setToolTip(tx("letters.clear.tip"));
-    clear->setFocusPolicy(Qt::NoFocus);
-    connect(clear, &QAbstractButton::clicked, this, [put] { put([](CueField &f) { f.plain(); }); });
-    v->addWidget(clear);
 }
 
 void LookTab::whose(QBoxLayout *v) {
@@ -319,16 +321,15 @@ void LookTab::whose(QBoxLayout *v) {
         if (who) { names << tx("look.person"); levels << L::Person; }
         names << (m_all > 1 ? tx("look.picked").arg(m_all) : tx("look.cue"));
         levels << L::Cue;
-        const int cue = int(levels.size()) - 1, words = m_lettersSome ? cue + 1 : -1;
-        if (words > 0) names << tx("look.letters");
-        auto *s = new Segmented(tx("look.whose"), names, m_lettersOn ? words : int(levels.indexOf(m_level)));
+        const int cue = int(levels.size()) - 1;
+        auto *s = new Segmented(tx("look.whose"), names, m_lettersOn ? cue : int(levels.indexOf(m_level)));
         if (who) { s->setDot(1, people::edge(who->color)); s->setItemEnabled(1, same); s->setToolTip(tx("look.person.tip").arg(QString::fromStdString(who->name))); }
         s->setItemEnabled(cue, !m_picked.empty());
         // Состав панели меняется, а переключатель в ней — поэтому не из его же нажатия
-        s->onChange = [this, levels, words](int i) {
-            QMetaObject::invokeMethod(this, [this, on = i == words, l = i == words ? m_level : levels[i]] {
-                if (on == m_lettersOn) return setLevel(l);
-                m_lettersOn = on && m_lettersSome;
+        s->onChange = [this, levels](int i) {
+            QMetaObject::invokeMethod(this, [this, l = levels[i]] {
+                if (!m_lettersOn) return setLevel(l);
+                m_lettersOn = false;                           // передумали: теперь о целой реплике или обо всех
                 m_level = l;
                 m_shape = shape();
                 buildRight();
@@ -340,14 +341,14 @@ void LookTab::whose(QBoxLayout *v) {
 
 core::Project LookTab::withFont(const QString &name) const {
     core::Project p = m_project;
-    core::restyleAt(p, m_level, m_picked, place(), [&](core::CueStyle &s) { s.face = name.toStdString(); });
+    restyle(p, [&](core::CueStyle &s) { s.face = name.toStdString(); });
     return p;
 }
 bool LookTab::setFont(const QString &name, bool recent) {
     if (refuse && refuse()) return false;
     // Тот же шрифт у всех — шага отмены нет
     bool other = name.toStdString() != style().face;
-    if (m_level == core::Level::Cue) for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) other = other || core::styleOf(m_project, *c).face != name.toStdString();
+    if (m_level == core::Level::Cue && !m_lettersOn) for (const core::Id &id : m_picked) if (const auto c = m_project.get<core::Cue>(id)) other = other || core::styleOf(m_project, *c).face != name.toStdString();
     if (other) set("step.look.font", [&](core::CueStyle &s) { s.face = name.toStdString(); });
     if (recent && fonts) fonts->used(name);
     return true;
@@ -437,7 +438,7 @@ void LookTab::buildRight() {
     v->setSpacing(6);
     whose(v);
     v->addSpacing(4);
-    if (m_lettersOn) { lettersPage(v); settle(); return fill(); }
+    if (m_lettersOn) onlyLetters(v);
     // ---- стиль
     auto *h = line(v, tx("look.style"));
     auto *pick = new ComboBox(tx("look.style"), {});
@@ -501,6 +502,7 @@ void LookTab::buildRight() {
     m_fill.push_back([this, spot, kEdges] { const core::CueStyle s = style(); int at = -1; for (int i = 0; i < 3; ++i) if (core::placedAt(s, kEdges[i])) at = i; spot->setCurrentQuiet(at); });
     h->addWidget(spot, 1);
     diamond(h, tx("look.place"), {"place"});
+    wholeOnly(h);
     h = line(v, tx("look.motion"));
     auto *appear = new ComboBox(tx("look.motion"), {});
     appear->onOpen = [this, appear] { openAnims(appear); };
@@ -512,10 +514,11 @@ void LookTab::buildRight() {
         appear->setShown(name, 0, false);
     });
     h->addWidget(appear, 1);
+    wholeOnly(h);
     v->addSpacing(4);
     this->more(v);
     settle();
-    if (closed()) m_body->setEnabled(false);                   // запертая реплика: её вид не меняется
+    if (closed() && !m_lettersOn) m_body->setEnabled(false);                   // запертая реплика: её вид не меняется
     fill();
 }
 

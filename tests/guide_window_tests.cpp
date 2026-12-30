@@ -134,7 +134,7 @@ static void work(MainWindow &w, Settings &s, const QString &dir) {
     for (int i = 0; i < 14; ++i) {
         w.openGuide(i);
         w.guide()->tryButton()->click();
-        if (i == 4) { CHECK(until([&] { return w.guide() && !w.guideLight(); })); continue; }      // «Перевести» без реплик серая: на неё не показывают, гайд остаётся
+        if (i == 4) { CHECK(until([&] { return w.guide() && !w.guideLight(); })); QTest::qWait(60); w.guide()->close(); CHECK(until([&] { return !w.guide(); })); continue; }      // «Перевести» без реплик серая: на неё не показывают, гайд остаётся
         const bool lit = until([&] { return w.guideLight() && w.guideLight()->isVisible(); }, 3000);
         if (!lit) std::printf("    не нашлась кнопка главы %d\n", i + 1);
         CHECK(lit);

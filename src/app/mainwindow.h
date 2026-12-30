@@ -581,10 +581,8 @@ private:
     std::optional<core::CueStyle> m_lookCopied;
     // Пресеты настроек, см. presetwork.cpp
     void linkPresets();
-    MenuItem presetItem(core::PresetKind kind, const core::Id &from, const std::vector<core::Id> &to);
-    std::vector<std::pair<QString, core::Json>> presetsOf(core::PresetKind kind) const;
-    void keepPreset(core::PresetKind kind, const QString &name, const core::Json &set);
-    void putPreset(const std::vector<core::Id> &to, core::PresetKind kind, const core::Json &set, const char *title);
+    QList<MenuItem> presetItems(core::PresetKind kind, const core::Id &from, const std::vector<core::Id> &to);
+    void putPreset(const std::vector<core::Id> &to, core::PresetKind kind, const core::Json &set);
     std::optional<std::pair<core::PresetKind, core::Json>> m_presetCopied;
     bool m_lookPicture = false;                                // скопировано с картинки
     std::optional<std::pair<core::Picked, std::int64_t>> m_heldOn;      // что взяли мышью на видео и где стоял курсор времени
@@ -615,6 +613,9 @@ private:
     bool nudgeCaption(int dx, int dy, bool repeat);
     static QCursor turnCursor();
     void placeText();
+    void followTyped(const core::Project &p);                  // реплику, чей текст открыт, изменили со стороны
+    core::RichText m_typedWas;                                 // какой она была в проекте
+    core::Id m_typedOf;
     void finishText(bool write);
     void copyLook(const core::Id &id);
     void pasteLook();

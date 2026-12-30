@@ -39,6 +39,7 @@ protected:
     virtual bool under(const core::Id &id, std::int64_t at) const;      // курсор на ней
     virtual void toggleKey(core::Project &p, const core::Id &id, const std::string &row, std::int64_t at) const { core::toggleKey(p, id, row, at); }
     virtual void repaint(core::Project &p, core::Paint what, const core::Gradient &g) const {
+        if (m_lettersOn) return restyle(p, [&](core::CueStyle &s) { core::gradientOf(s, what) = g; });
         core::repaint(p, m_level, m_picked, place(), what, g);
         if (what != core::Paint::Letters && !along().empty()) core::repaintLook(p, along(), place(), what, g);
     }

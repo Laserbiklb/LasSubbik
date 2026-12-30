@@ -1,6 +1,8 @@
 // Окно программы и надпись на видео: рамка под мышью, тяга, меню, текст на месте. Лист WinCtxText.
 #include "captionwork.h"
 #include "captiondrag.h"
+#include "caret.h"
+#include "letterlook.h"
 #include "cueplace.h"
 #include "mainwindow.h"
 #include <QApplication>
@@ -19,15 +21,103 @@ QCursor wayCursor(double dx, double dy) {          // двусторонняя �
 
 // ---------------------------------------------------------------- поле правки поверх видео
 
+// На таймлайне это поле с рамкой, а на видео — прозрачный лист поверх просмотра: поле спрятано, печатают прямо в надписи,
+// видны только курсор ввода и выделение. Щелчок мимо надписи проходит сквозь лист
 class VideoText : public QWidget {
 public:
-    VideoText(QWidget *owner, const core::Cue &c, const core::Grid &g, bool original) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+    VideoText(QWidget *owner, const core::Cue &c, const core::Grid &g, bool original, bool lane) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint), m_lane(lane) {
         setAttribute(Qt::WA_TranslucentBackground);
         editor = new CueEditor(c, g, false, original, this, true);
         editor->onResize = [this] { if (onPlace) onPlace(); };
+        if (lane) return;
+        editor->resize(300, 100);
+        editor->move(-5000, 0);                    // за краем окна: клавиши получает, а не виден
+        connect(editor->field(), &QTextEdit::cursorPositionChanged, this, [this] { wake(); });
+        connect(editor->field(), &QTextEdit::selectionChanged, this, [this] { wake(); });
+        m_blink.setInterval(qMax(200, QApplication::cursorFlashTime() / 2));
+        connect(&m_blink, &QTimer::timeout, this, [this] { m_on = !m_on; update(); });
+        m_blink.start();
     }
+    // Где надпись: всё — в точках этого окна
+    struct View { std::shared_ptr<letters::CaretMap> map; QPolygonF sheet; double x = 0, y = 0, kx = 1, ky = 1; };
+    void show(View v) { m_view = std::move(v); layOut(); }
+    void at(const QPointF &p) { if (const auto b = byteAt(p)) put(*b, false); }
     CueEditor *editor;
     std::function<void()> onPlace;
+    using QWidget::show;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (m_lane) return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 1));            // почти прозрачное: мышь попадает сюда, а не в просмотр
+        p.drawPolygon(m_view.sheet);
+        p.setBrush(QColor(0x4a, 0x90, 0xff, 105));
+        for (const QPolygonF &q : m_marks) p.drawPolygon(q);
+        if (!m_on || m_marks.size() || m_bar.isNull()) return;
+        // Светлая черта в тёмной кайме: видна и на белых буквах, и на чёрных
+        p.setPen(QPen(QColor(0, 0, 0, 170), 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(m_bar);
+        p.setPen(QPen(QColor(theme::kWhite), 2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(m_bar);
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (m_lane) return QWidget::mousePressEvent(e);
+        const auto b = byteAt(e->position());
+        if (!b) return;
+        editor->field()->setFocus();
+        if (e->button() == Qt::RightButton) return editor->field()->openMenu(e->globalPosition().toPoint(), editor->field()->positionAt(*b));
+        if (e->button() == Qt::LeftButton) put(*b, e->modifiers() & Qt::ShiftModifier);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override { if (!m_lane && e->buttons() & Qt::LeftButton && !m_word) if (const auto b = byteAt(e->position())) put(*b, true); }
+    void mouseReleaseEvent(QMouseEvent *) override { m_word = false; }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if (m_lane || e->button() != Qt::LeftButton) return;
+        if (const auto b = byteAt(e->position())) put(*b, false);
+        QTextCursor c = editor->field()->textCursor();
+        c.select(QTextCursor::WordUnderCursor);
+        editor->field()->setTextCursor(c);
+        m_word = true;                             // рука дрогнула — слово остаётся выделенным
+    }
+
+private:
+    std::optional<std::size_t> byteAt(const QPointF &p) const {
+        if (!m_view.map || m_view.map->empty()) return {};
+        return m_view.map->at({(p.x() - m_view.x) / m_view.kx, (p.y() - m_view.y) / m_view.ky});
+    }
+    void put(std::size_t byte, bool on) {
+        QTextCursor c = editor->field()->textCursor();
+        c.setPosition(editor->field()->positionAt(byte), on ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor);
+        editor->field()->setTextCursor(c);
+    }
+    void wake() { m_on = true; m_blink.start(); layOut(); }
+    void layOut() {
+        const auto here = [this](const letters::Point &q) { return QPointF(m_view.x + q.x * m_view.kx, m_view.y + q.y * m_view.ky); };
+        QList<QPolygonF> marks;
+        QLineF bar;
+        if (m_view.map) {
+            const CueField *f = editor->field();
+            const QTextCursor c = f->textCursor();
+            if (const auto b = m_view.map->caret(f->byteAt(c.position()), f->tail())) bar = {here(b->top), here(b->bottom)};
+            if (c.hasSelection()) for (const auto &q : m_view.map->marks(f->byteAt(c.selectionStart()), f->byteAt(c.selectionEnd()))) marks << QPolygonF({here(q[0]), here(q[1]), here(q[2]), here(q[3])});
+        }
+        if (marks == m_marks && bar == m_bar && m_view.sheet == m_sheet && m_on) { if (!m_fresh) return; }
+        m_fresh = false;
+        m_marks = std::move(marks);
+        m_bar = bar;
+        m_sheet = m_view.sheet;
+        setCursor(Qt::IBeamCursor);
+        update();
+    }
+    const bool m_lane;
+    bool m_on = true, m_word = false, m_fresh = true;
+    View m_view;
+    QTimer m_blink;
+    QList<QPolygonF> m_marks;
+    QPolygonF m_sheet;
+    QLineF m_bar;
 };
 
 // ---------------------------------------------------------------- углы и сетка: листы StCorners, StGrid
@@ -188,19 +278,21 @@ void MainWindow::openText(const core::Id &id, bool lane) {
     m_textLane = lane;
     m_player->pause();
     if (!m_timeline->picked().contains(id)) m_timeline->setPicked(m_timeline->unit(id));
-    m_videoText = new VideoText(this, *c, core::Grid(m_workspace->project()), optionOn(m_settings, "showOriginal"));
+    m_videoText = new VideoText(this, *c, core::Grid(m_workspace->project()), optionOn(m_settings, "showOriginal"), lane);
+    m_typedOf = id;
+    m_typedWas = core::richOf(*c);
     CueEditor *e = m_videoText->editor;
     m_videoText->onPlace = [this] { placeText(); };
     e->onLetters = [this] { showLetters(); };
     e->field()->onRemember = [this](const QString &w) { rememberWord(w); };
     e->field()->setSpelling(m_text);
-    e->onLive = [this, id] { if (m_videoText) m_cues->onLive(id, m_videoText->editor->text()); };
+    e->onLive = [this, id] { if (!m_videoText) return; m_cues->onLive(id, m_videoText->editor->text()); if (!m_textLane) placeText(); };
     e->onDone = [this](int) { finishText(true); m_preview->setFocus(); };
     e->onCancel = [this] { finishText(false); m_preview->setFocus(); };
     placeText();
     m_videoText->show();
     m_videoText->activateWindow();
-    e->begin();
+    if (lane) e->begin(); else { e->field()->setFocus(); e->field()->moveCursor(QTextCursor::End); e->onLive(); }       // анимации на время правки стоят
     // Щёлкнули мимо — записано. Меню и окно цвета поле не закрывают
     m_textFocus = connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
         if (!m_videoText || (now && m_videoText->isAncestorOf(now)) || m_fontWindow || QApplication::activePopupWidget()) return;
@@ -228,21 +320,27 @@ void MainWindow::placeText() {
         if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
         return;
     }
-    const auto s = captionShown(p, e->id());
-    if (!s) return;
-    const double k = m_preview->devicePixelRatioF();
-    const core::Rect f = m_player->frameRect();
-    const core::FrameBox b = letters::captionBox(*s, p.settings()->width, p.settings()->height, *letters::systemFonts());
-    double l = 1e9, t = 1e9, r = -1e9, d = -1e9;
-    for (int i = 0; i < 4; ++i) { const double x = (f.x + b.x[i] * f.w / p.settings()->width) / k, y = (f.y + b.y[i] * f.h / p.settings()->height) / k; l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); d = std::max(d, y); }
-    const int w = qBound(200, qMax(320, qRound(r - l) + 48), qMax(200, m_preview->width() - 8));
-    e->resize(w, 100);                             // высота зависит от ширины
-    const int h = e->wantedHeight();
-    // Поле — на месте текста; за край окна не выходит
-    const int x = qBound(4, qRound((l + r) / 2) - w / 2, qMax(4, m_preview->width() - w - 4)), y = qBound(4, qRound((t + d) / 2) - 4 - e->field()->wantedHeight() / 2, qMax(4, m_preview->height() - h - 4));
-    e->resize(w, h);
-    const QRect at(m_preview->mapToGlobal(QPoint(x, y)), QSize(w, h));
-    if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
+    {   // лист — на весь просмотр, а надпись — какой она стала от набранного
+        core::Project now = p;
+        putTyped(now);
+        const auto s = captionShown(now, e->id());
+        if (!s) return;
+        const double k = m_preview->devicePixelRatioF();
+        const core::Rect f = m_player->frameRect();
+        const int w = p.settings()->width, h = p.settings()->height;
+        core::RichText t = s->text;
+        const bool none = e->text().text.empty();
+        if (none) t = {"x", {}};                                // всё стёрли: курсор стоит там, где будет первая буква
+        VideoText::View v{std::make_shared<letters::CaretMap>(t, letters::lay(t, s->style, w, h, *letters::systemFonts()), s->style, s->ride ? &*s->ride : nullptr), {}, f.x / k, f.y / k, double(f.w) / w / k, double(f.h) / h / k};
+        letters::Shown shown = *s;
+        shown.text = t;
+        const core::FrameBox b = captionBox(p, shown);
+        for (int i = 0; i < 4; ++i) v.sheet << QPointF(v.x + b.x[i] * v.kx, v.y + b.y[i] * v.ky);
+        const QRect at(m_preview->mapToGlobal(QPoint(0, 0)), m_preview->size());
+        if (m_videoText->geometry() != at) m_videoText->setGeometry(at);
+        m_videoText->show(std::move(v));
+        return;
+    }
 }
 
 void MainWindow::putTyped(core::Project &p) const {
@@ -251,6 +349,8 @@ void MainWindow::putTyped(core::Project &p) const {
     if (!was) return;
     const core::RichText t = e->text();
     if (t.text.empty()) return;
+    // В этом проекте буквы уже изменили — панель показывает, что выйдет
+    if (const auto own = m_workspace->project().get<core::Cue>(e->id()); own && own->words.dump() != was->words.dump()) return;
     core::Cue c = *was;
     c.text = t.text;
     c.words = t.words.empty() ? core::Json() : core::toJson(t.words);
@@ -266,6 +366,17 @@ void MainWindow::settleField(bool keep) {
     if (!f || !f->isModified() || dynamic_cast<Dialog *>(f->window())) return;
     f->clearFocus();
     if (keep && f && f->isVisible()) f->setFocus(Qt::OtherFocusReason);
+}
+void MainWindow::followTyped(const core::Project &p) {
+    CueEditor *e = m_videoText ? m_videoText->editor : m_cues ? m_cues->editor() : nullptr;
+    const auto c = e ? p.get<core::Cue>(e->id()) : nullptr;
+    if (!c) { m_typedOf = {}; return; }
+    const core::RichText now = core::richOf(*c);
+    if (!(m_typedOf == e->id())) { m_typedOf = e->id(); m_typedWas = now; return; }
+    if (now == m_typedWas) return;
+    m_typedWas = now;
+    e->field()->follow(now);
+    if (m_videoText && !m_textLane) placeText();
 }
 void MainWindow::closeText() { if (m_cues) m_cues->finish(true); finishText(true); }
 
@@ -513,6 +624,7 @@ bool MainWindow::twiceCaption(const QPointF &px) {
         if (letters::resetSide(p, id, hit.corner % 2)) { m_workspace->edit(std::move(p), tx("step.caption.frame")); showGrips(m_workspace->project()); return true; }
     }
     editOnVideo(id);
+    if (m_videoText) m_videoText->at(px / m_preview->devicePixelRatioF());     // курсор — куда щёлкнули
     return true;
 }
 

@@ -21,13 +21,23 @@ std::int64_t timeOfSample(const Clip &c, std::int64_t at) { return c.start + std
 std::int64_t sampleOfTime(const Clip &c, std::int64_t time) { return std::int64_t(std::llround(firstSample(c) + double(time - c.start) * stepOf(c))); }
 double lineDb(const Clip &c, std::int64_t time) { return decibels(ClipLevel(c).line(firstSample(c) + double(time - c.start) * stepOf(c))); }
 
+double fadePart(const Clip &c, std::int64_t time) {
+    const Fades f = fadesOf(c);
+    const double from = double(time - c.start), left = double(c.start + c.length - time);
+    double k = 1;
+    if (f.in > 0) k = std::min(k, from / double(f.in));
+    if (f.out > 0) k = std::min(k, left / double(f.out));
+    return std::clamp(k, 0., 1.);
+}
+double seenY(const Clip &c, std::int64_t time, const ClipBox &b) { const double low = b.y + b.h; return low - (low - levelY(lineDb(c, time), b)) * fadePart(c, time); }
+
 std::vector<LevelDot> levelDots(const Clip &c, const ClipBox &b) {
     std::vector<LevelDot> r;
     if (b.h < kLineHeight || c.length <= 0 || !(c.volume > 0)) return r;
     for (int i = 0; i < int(c.levels.size()); ++i) {
         const std::int64_t t = timeOfSample(c, c.levels[std::size_t(i)].at);
         if (t < c.start || t > c.start + c.length) continue;       // за краем после подрезки: не видно и не схватить
-        r.push_back({i, b.x + double(t - c.start) / double(c.length) * b.w, levelY(pointDb(c, i), b)});
+        r.push_back({i, b.x + double(t - c.start) / double(c.length) * b.w, b.y + b.h - (b.y + b.h - levelY(pointDb(c, i), b)) * fadePart(c, t)});
     }
     return r;
 }
@@ -38,6 +48,11 @@ double cornerX(const Clip &c, const ClipBox &b, bool out) {
     return out ? b.x + b.w - off : b.x + off;
 }
 
+double cornerY(const Clip &c, const ClipBox &b, bool out) {
+    const Fades f = fadesOf(c);
+    return std::clamp(levelY(lineDb(c, out ? c.start + c.length - f.out : c.start + f.in), b), b.y + 5, std::max(b.y + 5, b.y + b.h - 5));
+}
+
 LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double edge) {
     if (b.h < kLineHeight || x < b.x || x > b.x + b.w || y < b.y || y > b.y + b.h) return {};
     LevelHit r;
@@ -45,15 +60,16 @@ LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double ed
     for (const LevelDot &d : levelDots(c, b))              // точки рядом — ближайшая
         if (const double far_ = std::max(std::abs(x - d.x), std::abs(y - d.y)); far_ <= 4 && far_ < best) { best = far_; r = {LevelHit::Point, d.index}; }
     if (r.what) return r;
-    if (b.w > kCornerWidth && y <= b.y + 10) {
-        const double in = std::abs(x - cornerX(c, b, false)), out = std::abs(x - cornerX(c, b, true));
-        if (std::min(in, out) <= 5) return {in <= out ? LevelHit::In : LevelHit::Out, -1};
+    if (b.w > kCornerWidth) {
+        const auto far_ = [&](bool end) { return std::max(std::abs(x - cornerX(c, b, end)), std::abs(y - cornerY(c, b, end))); };
+        const double in = far_(false), out = far_(true);
+        if (std::min(in, out) <= 6) return {in <= out ? LevelHit::In : LevelHit::Out, -1};
     }
     if (x - b.x < edge || b.x + b.w - x < edge) return {};
     const std::int64_t t = c.start + std::int64_t((x - b.x) / b.w * double(c.length));
     // На крутом отрезке — расстояние до самой линии, а не по вертикали
-    const double dt = double(c.length) / b.w, up = levelY(lineDb(c, t), b) - y;
-    const double lean = (levelY(lineDb(c, t + std::int64_t(dt)), b) - levelY(lineDb(c, t - std::int64_t(dt)), b)) / 2;
+    const double dt = double(c.length) / b.w, up = seenY(c, t, b) - y;
+    const double lean = (seenY(c, t + std::int64_t(dt), b) - seenY(c, t - std::int64_t(dt), b)) / 2;
     if (std::abs(up) / std::sqrt(1 + lean * lean) <= 4) return {LevelHit::Line, -1};
     return {};
 }

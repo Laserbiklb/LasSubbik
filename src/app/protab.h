@@ -94,9 +94,6 @@ private:
 class PointsBox : public QWidget {
 public:
     struct Links {
-        std::function<void()> here;                            // «Точка здесь»
-        std::function<void(bool)> each;                        // «Ставить точку при каждой правке»
-        std::function<bool()> eachOn;
         std::function<void(const core::Id &, const std::string &row)> curve;       // щёлкнули по строке: полоска скорости
         std::function<std::string(const core::Id &)> curveOf;
     };
@@ -107,7 +104,6 @@ public:
     static int count(const core::Project &p, const std::vector<core::Id> &ids);        // сколько точек у выбранного
 
 private:
-    CheckBox *m_each;
     QWidget *m_list;
     QList<FrameRow *> m_rows;
     std::vector<std::pair<std::string, int>> m_seen;

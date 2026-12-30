@@ -134,6 +134,8 @@ public:
     bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
     bool busy() const { return m_grab != Grab::None || m_heads->busy(); }      // мышью что-то держат
     const core::Picked &picked() const { return m_picked; }
+    void showLevels(const std::vector<core::Id> &clips, bool on);      // «Переход» в меню звука: линия громкости, точки и уголки
+    bool levelsShown(const core::Id &clip) const { return m_levels.contains(clip); }
     void setPicked(core::Picked s, const core::Id &main = {});      // main — по какому щёлкнули
     core::Picked unit(const core::Id &id) const;
     void pickAll() { setPicked(core::everything(m_project)); }
@@ -161,7 +163,7 @@ public:
     std::function<void(Comp what, const core::Id &clip)> onCompound;
     std::function<void(const core::Id &clip)> onSplit;         // «Отделить голос от музыки»: звуковой клип
     std::function<MenuItem()> cutBack;        // «Убрать фон» у выделенных картинок
-    std::function<std::optional<MenuItem>(const core::Id &)> presets;       // «Пресет ▸» у куска или дорожки; пусто — нет
+    std::function<QList<MenuItem>(const core::Id &)> presets;       // «Скопировать настройки» и «Вставить» у куска или дорожки; пусто — нет
     std::function<MenuItem()> stick;           // «Привязать к маске ▸» для выделенных
     std::function<void(std::int64_t at, const core::Id &lane)> onText;      // «Добавить текст здесь»
     std::function<void(const core::Id &cue)> onCueText;                     // двойной щелчок по субтитру
@@ -299,6 +301,7 @@ private:
     std::int64_t here() const { return m_player->playing() ? m_player->place() : m_cursor; }
     void showRange();                          // отрезок и маркеры — в рисование
     void popup(const QList<MenuItem> &items, const QPoint &global, int otherY = Menu::kNoOther);
+    std::set<core::Id> m_levels;                               // у каких звуков видна линия громкости
     void contextMenu(const QPointF &p, const QPoint &global);
     void measureApart(const core::Project &p);
     void press(QMouseEvent *e);
@@ -373,7 +376,7 @@ private:
     QTimer m_fading;
     std::shared_ptr<const std::map<core::Id, std::string>> m_apart;
     // Пока тянут, рисуется это, а не m_rows
-    struct Live { std::shared_ptr<const core::Rows> rows; core::Picked picked, ghosts; double caught = -1; int insert = -1; } m_live;
+    struct Live { std::shared_ptr<const core::Rows> rows; core::Picked picked, ghosts; double caught = -1; int insert = -1; std::vector<core::Lane> lanes; } m_live;      // lanes — когда среди строк есть новые; под мышью строки прежние
     engine::TimelineScene::Box m_frame;
     core::Magnet m_magnet;                     // для курсора
     double m_caught = -1;

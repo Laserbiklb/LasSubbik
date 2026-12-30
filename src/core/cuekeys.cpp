@@ -3,6 +3,7 @@
 #include "tracks.h"
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace core {
@@ -190,18 +191,21 @@ bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Pa
     return any;
 }
 
-bool arrangeStrokes(Project &p, Level level, const Picked &cues, const std::vector<int> &order, const Outline *add) {
-    // Чьи обводки с ключами: ключи едут вместе со своей обводкой. Реплика могла и не измениться — у неё другой вид
-    std::vector<std::pair<Id, std::string>> keyed;
-    p.each<Cue>([&](const Cue &c) { for (const std::string &n : c.keys.names()) if (strokeOfName(n) >= 0) { keyed.emplace_back(c.id, toJson(styleOf(p, c)).dump()); break; } });
-    const Restyle f = [&](CueStyle &s) {
+Restyle strokesArranged(const std::vector<int> &order, const Outline *add) {
+    return [order, one = add ? std::optional(*add) : std::nullopt](CueStyle &s) {
         std::vector<Outline> r;
         for (const int i : order) if (const Outline *o = strokeAt(s, i)) r.push_back(*o);
-        if (add && r.size() < std::size_t(kMostStrokes)) r.push_back(*add);
+        if (one && r.size() < std::size_t(kMostStrokes)) r.push_back(*one);
         s.rings.clear();
         s.outline = s.second = Outline();
         for (std::size_t i = 0; i < r.size(); ++i) strokeOf(s, int(i)) = std::move(r[i]);
     };
+}
+bool arrangeStrokes(Project &p, Level level, const Picked &cues, const std::vector<int> &order, const Outline *add) {
+    // Чьи обводки с ключами: ключи едут вместе со своей обводкой. Реплика могла и не измениться — у неё другой вид
+    std::vector<std::pair<Id, std::string>> keyed;
+    p.each<Cue>([&](const Cue &c) { for (const std::string &n : c.keys.names()) if (strokeOfName(n) >= 0) { keyed.emplace_back(c.id, toJson(styleOf(p, c)).dump()); break; } });
+    const Restyle f = strokesArranged(order, add);
     const bool any = restyle(p, level, cues, f);
     for (const auto &[id, was] : keyed) {
         const auto c = p.get<Cue>(id);

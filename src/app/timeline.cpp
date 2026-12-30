@@ -32,12 +32,15 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     cutter->setCheckable(true);
     auto *magnet = tool("mag", tx("tool.magnet"), "magnet");
     magnet->setColor(QColor(kAccent));
+    // Движение по точкам: поставить точку и ставить их самому при каждой правке
+    auto *point = tool("key", tx("points.here"), "key.add");
+    point->setToolTip(tx("points.here.tip"));
     m_keys = tool("krec", tx("tool.autokey"), "autokey");
+    m_keys->setToolTip(tx("points.each.tip"));
     auto *pen = tool("pen", tx("tool.pen"), "pencil");
     pen->setCheckable(true);
     pen->setToolTip(tx("tool.pen.tip"));
-    m_tools = {cursor, cutter, pen, magnet, tool("mrk", tx("tool.marker"), "marker"), m_keys};
-    m_keys->hide();
+    m_tools = {cursor, cutter, pen, magnet, tool("mrk", tx("tool.marker"), "marker"), point, m_keys};
     m_mic = new RecordButton(this);
     m_prev = tool("prev", tx("play.prev"), "frame.prev");
     m_next = tool("next", tx("play.next"), "frame.next");
@@ -70,7 +73,7 @@ void ToolStrip::setPencil(bool on) {
     m_tools[0]->setChecked(!on);
     m_tools[1]->setChecked(false);
     m_tools[2]->setChecked(on);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_tools[3], m_tools[4], m_mic, m_prev, m_next, m_full, m_zoom, m_near}) w->setVisible(!on);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_tools[3], m_tools[4], m_tools[5], m_keys, m_mic, m_prev, m_next, m_full, m_zoom, m_near}) w->setVisible(!on);
     m_penBar->setVisible(on);
     setTab(m_tab);
 }
@@ -214,13 +217,12 @@ void ToolStrip::contextMenuEvent(QContextMenuEvent *e) {
 
 void ToolStrip::setTab(Tab t) {
     m_tab = t;
-    m_keys->setVisible(!m_pencil && ((m_maskKeys && t == Tab::Clean) || m_recording));
     arrange();
 }
 
 QRect ToolStrip::gripPlace() const {
     // На листе «Ручка у края панели» — 336 от левого края
-    const int left = (m_keys->isHidden() ? m_tools[4] : m_keys)->geometry().right() + 1, right = m_time->geometry().right() - 70;
+    const int left = m_keys->geometry().right() + 1, right = m_time->geometry().right() - 70;
     return {qBound(left, right >= 550 ? 336 : (left + right) / 2 - 24, qMax(left, right - 48)), 0, 48, 6};
 }
 
@@ -244,7 +246,7 @@ void ToolStrip::arrange() {
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_speed->show();
     int x = 10;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         if (i == 3) {                              // курсор, обрезка, карандаш и микрофон, потом черта
             const int mic = qMax(30, m_mic->sizeHint().width());
             put(m_mic, x, mic, 28);

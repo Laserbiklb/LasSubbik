@@ -621,8 +621,8 @@ void MainWindow::makeCommands() {
     c.add("range.in", tx("range.in"), {"I"}, [this] { m_timeline->setRange(true); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.out", tx("range.out"), {"O"}, [this] { m_timeline->setRange(false); }).enabled = [this, watch] { return watch() && !m_workspace->at(); };
     c.add("range.clear", tx("range.clear"), {"Ctrl+Shift+X"}, [this] { m_timeline->clearRange(); }).enabled = [this] { return m_editing && core::hasRange(m_workspace->project()); };
-    c.add("autokey", tx("points.each"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this] { return m_editing && (m_autokey || !m_timeline->picked().empty()); };
-    c.add("key.add", tx("tool.key"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing; };
+    c.add("autokey", tx("tool.autokey"), {"R"}, [this] { setEach(!m_autokey); }).enabled = [this] { return m_editing; };
+    c.add("key.add", tx("points.here"), {}, [this] { keyHere(); }).enabled = [this] { return m_editing; };
     c.add("clip.mute", tx("clip.mute"), {}, [this] { m_timeline->muteMarked(); }).enabled = marked;
     c.map().load(settingsfile::keysFrom(m_settings.value("shortcuts").toObject()));
     c.apply();

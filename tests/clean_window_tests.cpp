@@ -251,9 +251,9 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     CHECK(std::abs(box(poly).turn - 30) < .01 && title() == "Поворот маски");
 
     // «Движение по точкам»: раздел виден всегда, сначала свёрнут
-    CHECK(!button("Точка здесь") && button("Движение по точкам"));
-    if (!button("Точка здесь")) push("Движение по точкам");
-    push("Точка здесь");
+    CHECK(button("Движение по точкам") && !button("Точка здесь"));
+    push("Движение по точкам");
+    fire("key.add");
     CHECK(!now().get<Mask>(poly)->keys.empty() && title() == "Точка движения");
     pl.go(kFlicks * 2, false);
     QTest::qWait(60);
@@ -265,7 +265,6 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     CHECK(keyFrames(now(), *now().get<Mask>(poly)).size() == 2);
     QTest::qWait(60);
     saveWhole(w, "Чистка-ключи");
-    CHECK(button("Точка здесь"));
     push("Убрать все");
     CHECK(now().get<Mask>(poly)->keys.empty() && title() == "Убрать все точки");
 

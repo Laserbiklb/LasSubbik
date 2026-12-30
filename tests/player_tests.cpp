@@ -172,9 +172,11 @@ static void one(Card &c, bool strict) {
         s.show(g.time(3));
         CHECK(exact() && number(s) == 3);
     }
-    // За концом — последний кадр
-    s.show(g.time(400));
+    s.show(g.time(249));
     CHECK(exact() && number(s) == expected(249));
+    // За концом пусто: туда ставят курсор, чтобы вставить
+    s.show(g.time(400));
+    CHECK(exact() && number(s) == 0);
     // Воспроизведение: часы идут сами, каждый показанный кадр — нужный
     // Первый раз — только ход: чтение картинки обратно само задерживает. Второй — что на картинке
     player::Stage::Stats stats;

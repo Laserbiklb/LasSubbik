@@ -549,14 +549,6 @@ PointsBox::PointsBox(QWidget *parent) : QWidget(parent) {
     auto *how = new Label(tx("points.how"), 12.5, 400, kGray);
     how->setWrap(1.45);
     v->addWidget(how);
-    auto *here = new Button(Button::Normal, tx("points.here"));
-    here->setToolTip(tx("points.here.tip"));
-    connect(here, &QAbstractButton::clicked, this, [] { if (links.here) links.here(); });
-    v->addWidget(here, 0, Qt::AlignLeft);
-    m_each = new CheckBox(tx("points.each"));
-    m_each->setToolTip(tx("points.each.tip"));
-    connect(m_each, &QAbstractButton::clicked, this, [](bool on) { if (links.each) links.each(on); });
-    v->addWidget(m_each, 0, Qt::AlignLeft);
     m_list = new QWidget;
     auto *l = new QVBoxLayout(m_list);
     l->setContentsMargins(0, 4, 0, 0);
@@ -579,7 +571,6 @@ int PointsBox::count(const core::Project &p, const std::vector<core::Id> &ids) {
 }
 
 void PointsBox::show(const core::Project &p, const std::vector<core::Id> &ids) {
-    { const QSignalBlocker quiet(m_each); m_each->setChecked(links.eachOn && links.eachOn()); }
     std::vector<std::pair<std::string, int>> seen;
     QStringList names;
     const core::Id owner = ids.size() == 1 ? ids.front() : core::Id();

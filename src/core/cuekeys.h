@@ -38,6 +38,7 @@ Gradient &gradientOf(CueStyle &s, Paint what);
 bool repaint(Project &p, Level level, const Picked &cues, const KeyPlace &at, Paint what, const Gradient &to);
 
 // Обводки в новом порядке: order — прежние номера от букв, кого нет — убрана; add — ещё одна, снаружи всех. Ключи едут со своей обводкой
+Restyle strokesArranged(const std::vector<int> &order, const Outline *add = nullptr);
 bool arrangeStrokes(Project &p, Level level, const Picked &cues, const std::vector<int> &order, const Outline *add = nullptr);
 
 }  // namespace core

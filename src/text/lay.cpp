@@ -17,6 +17,8 @@ core::WordLook common(const core::WordLook &a, const core::WordLook &b) {
     if (a.back == b.back) r.back = a.back;
     if (a.face == b.face) r.face = a.face;
     if (a.size == b.size) r.size = a.size;
+    r.thin = a.thin && b.thin; r.upright = a.upright && b.upright;
+    if (a.style == b.style) r.style = a.style;
     return r;
 }
 void join(Line &to, const Part &p) {
@@ -39,7 +41,7 @@ struct Pen {
     Fonts &fonts;
     double px, gap;                                // размер строки и «Между буквами» в точках кадра
     double factor(const core::WordLook &k) const { return k.size ? std::clamp(k.size, 30, 300) / 100. : 1; }
-    FontWish wish(const core::WordLook &k) const { return {k.face.empty() ? s.face : k.face, s.bold || k.bold, s.italic || k.italic}; }
+    FontWish wish(const core::WordLook &k) const { return {k.face.empty() ? s.face : k.face, k.bold || (s.bold && !k.thin), k.italic || (s.italic && !k.upright)}; }
 
     // Кусок строки одного вида. last — он в строке последний: после последней буквы интервала нет
     double set(const Part &p, bool last, double x, double base, int piece, Laid *out) const {

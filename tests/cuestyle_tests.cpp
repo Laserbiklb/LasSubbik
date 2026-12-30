@@ -2,6 +2,8 @@
 #include "compound.h"
 #include "cueplace.h"
 #include "cuestyle.h"
+#include "cuekeys.h"
+#include "letterlook.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -100,11 +102,46 @@ static void presets() {
     CHECK(Json::parse(toJson(own).dump(), j) && stylesFrom(j).size() == 2 && stylesFrom(j)[1].style == s);
 }
 
+// Свой вид выделенных букв: только отличия, остальное идёт за строкой
+static void letters_() {
+    Project p;
+    const Id id = plainCue(p, 0, "Красное слово");
+    CueStyle line = styleOf(p, *p.get<Cue>(id));
+    const std::size_t word = std::string("Красное").size();
+    const auto look = [&](std::size_t at) { return richOf(*p.get<Cue>(id)).at(at); };
+    CHECK(restyleLetters(p, id, 0, word, line, [](CueStyle &s) { s.outline.color = "#ff0000"; s.outline.width = 9; s.shadow = false; }));
+    CueStyle s = letterStyle(line, look(0));
+    CHECK(s.outline.width == 9 && s.outline.color == "#ff0000" && !s.shadow && s.offset == line.offset && look(word).plain());
+    CHECK(richOf(*p.get<Cue>(id)).words.size() == 1 && look(0).color.empty() && !look(0).size);
+    // Строку перекрасили — у букв меняется то, что не своё
+    line.glow = true; line.outline.width = 2;
+    s = letterStyle(line, look(0));
+    CHECK(s.glow && s.outline.width == 9);
+    line = styleOf(p, *p.get<Cue>(id));
+    // Шрифт, размер, цвет, снятая жирность
+    CHECK(line.bold && restyleLetters(p, id, 0, word, line, [&](CueStyle &x) { x.bold = false; x.size = line.size * 1.5; x.color = "#00ff00"; x.face = "Impact"; }));
+    CHECK(look(0).thin && look(0).size == 150 && look(0).color == "#00ff00" && look(0).face == "Impact" && !letterStyle(line, look(0)).bold && letterStyle(line, look(0)).size == line.size * 1.5);
+    // Ещё обводка — только этим буквам; запись и чтение
+    const Outline more{true, 5, "#0000ff", {}};
+    CHECK(restyleLetters(p, id, 0, word, line, strokesArranged({0}, &more)) && letterStyle(line, look(0)).second == more);
+    const RichText t = richOf(*p.get<Cue>(id));
+    CHECK(wordsFrom(toJson(t.words), t.text.size()) == t.words);
+    // Градиент — свой, цвет его не гасит
+    CHECK(restyleLetters(p, id, 0, 2, line, [](CueStyle &x) { turnOn(x.gradient, "#ff0000", "#0000ff"); }) && ownGradient(look(0)) && letterStyle(line, look(0)).gradient.on && !ownGradient(look(2)));
+    // Вернули как у строки — своего не осталось
+    CHECK(restyleLetters(p, id, 0, word, line, [&](CueStyle &x) { x = line; }) && p.get<Cue>(id)->words.isNull());
+    CHECK(!restyleLetters(p, id, 0, word, line, [](CueStyle &) {}));
+    CHECK(relook(p, id, 0, word, [](WordLook &k) { k.under = true; }) && look(0).under);
+    plainLetters(p, id, 0, 4);
+    CHECK(look(0).plain() && look(4).under);
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
     writing(); placing(); levels(); presets();
+    letters_();
     std::printf("Оформление надписи: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

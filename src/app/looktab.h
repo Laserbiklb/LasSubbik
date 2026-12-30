@@ -3,6 +3,7 @@
 #include "animpopup.h"
 #include "board.h"
 #include "cuekeys.h"
+#include "letterlook.h"
 #include "stack.h"
 #include <QPointer>
 #include <map>
@@ -27,9 +28,10 @@ public:
     void pickStyle(int i);                                     // 0 — «Свой стиль»: каким было оформление до выбора; дальше — сохранённые по имени
     QList<MenuItem> menu();                                    // «…» справа от списка стилей
     void put(const core::CueStyle &s);
-    // Правят текст, и в нём выделены буквы: в переключателе появляется «Буквы», и панель меняет только их
+    // Правят текст, и в нём выделены буквы: панель та же, но меняет только их; чего буквам не бывает — серое
     std::function<class CueField *()> field;                   // открытое поле правки; пусто — не правят
-    std::function<void(class CueField *)> onLetterFont;        // окно «Шрифты» для выделенных букв
+    std::function<bool()> placed;                              // правят прямо в надписи: и выделенное целиком — буквы
+    std::function<core::Id()> typed;                           // чей текст в поле
     void lettersChanged();
     bool lettersOn() const { return m_lettersOn; }
     virtual void timeMoved();                                          // курсор времени: у надписи с ключами другие числа
@@ -62,7 +64,12 @@ protected:
     virtual void more(QBoxLayout *) {}                         // разделы под главным: свёрнуты
     virtual void diamond(QHBoxLayout *, const QString &, const std::vector<std::string> &) {}       // точка движения у главных строк
     virtual QString shape() const;                             // от чего зависит состав панели
-    void lettersPage(QBoxLayout *v);                           // шрифт, размер, цвет, черта и маркер выделенных букв
+    void onlyLetters(QBoxLayout *v);                           // «Меняются выделенные буквы» и «Убрать оформление»
+    void wholeOnly(QLayout *l);                                // буквам этого не бывает: пока они выделены — серое
+    void words(QBoxLayout *v);                                 // черта и маркер
+    void relook(const char *title, const std::function<void(core::WordLook &)> &f, const QString &merge = {});
+    core::CueStyle lineStyle(const core::Project &p, const core::Id &cue) const;          // вид реплики, поверх которого — буквы
+    bool onLetters(core::Project &p, const std::function<void(core::Project &, const core::Id &, std::size_t, std::size_t)> &f) const;      // f — над выделенным, набранное уже в проекте
     void whose(QBoxLayout *v);                                 // «Все», «Персонаж», «Реплика»
     void settle();                                             // готовую панель — на страницу
     void pickFont(ComboBox *box);
@@ -86,8 +93,10 @@ protected:
     QString m_shape;
     int m_all = 0;                                             // выбрано всего
 
+    bool m_lettersOn = false;                                  // меняются только выделенные буквы
+
 private:
     std::map<QString, core::CueStyle> m_before;
-    bool m_lettersOn = false, m_lettersSome = false, m_lettersPart = false;
+    bool m_lettersSome = false, m_lettersPart = false;
     QPointer<AnimPopup> m_anims;
 };

@@ -426,7 +426,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
     std::vector<Note> notes;
     struct Outline { float x, y, w, h, radius; bool ghost, chosen; const std::string *badge; };
     std::vector<Outline> outlines;
-    struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover; };
+    struct Level { const core::Clip *clip; core::ClipBox box; float alpha; bool hover, line; };        // line — линию показали: «Переход» в меню звука
     std::vector<Level> levels;
     m_quads.clear();
     m_tiles.clear();
@@ -501,7 +501,7 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
                 else if (b.look == core::Look::Video || b.look == core::Look::Image) pictures(t, *s.strips, b, q.rect, x, end, dots, float(alpha), q.radius, width);
             }
             if (sound && !lost && b.kind == core::Kind::Clip && bottom - top >= core::kLineHeight * k && end - x > 3 * k)
-                levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked});
+                levels.push_back({static_cast<const core::Clip *>(b.what.get()), {x, top, end - x, bottom - top}, float(mute ? .5 * alpha : alpha), b.id == s.hover && !row.track->locked, s.leveled && s.leveled->contains(b.id)});
             if (b.look != core::Look::Voice && b.look != core::Look::Music && b.look != core::Look::Record && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k)
                 labels.push_back({&b, float(x), float(top), float(end - x), float(bottom - top), float(alpha), row.track->locked, lost});
             else if ((lost || b.off || groupOf(b)) && end - std::max(x, 0.) > 22 * k && bottom - top >= 14 * k) {
@@ -597,6 +597,8 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             Com<ID2D1GeometrySink> sink;
             if (FAILED(t.shapes->CreatePathGeometry(g.GetAddressOf())) || FAILED(g->Open(sink.GetAddressOf()))) continue;
             sink->BeginFigure(D2D1::Point2F(float(edge), float(b.y + b.h)), D2D1_FIGURE_BEGIN_FILLED);
+            const double top_ = core::levelY(core::lineDb(*l.clip, out ? l.clip->start + l.clip->length - f.out : l.clip->start + f.in), b);
+            sink->AddLine(D2D1::Point2F(float(to), float(top_)));      // тёмное — над линией
             sink->AddLine(D2D1::Point2F(float(to), float(b.y)));
             sink->AddLine(D2D1::Point2F(float(edge), float(b.y)));
             sink->EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -606,14 +608,15 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
         }
         // Ровные отрезки — одной чертой, наклонные — кусками по две точки: шкала кривая
         const auto timeAt = [&](double x) { return l.clip->start + std::int64_t((x - b.x) / b.w * length); };
-        const auto yAt = [&](double x) { return std::min(core::levelY(core::lineDb(*l.clip, timeAt(x)), b), b.y + b.h - .75 * k); };
+        const auto yAt = [&](double x) { return std::min(core::seenY(*l.clip, timeAt(x), b), b.y + b.h - .75 * k); };
         const float thick = float(1.5 * k);
         color(0xe3bd55, l.alpha);
         std::vector<double> stops{left, right};
         const std::vector<core::LevelDot> dots_ = core::levelDots(*l.clip, b);
         for (const core::LevelDot &p : dots_) if (p.x > left && p.x < right) stops.push_back(p.x);
+        for (const double x : {b.x + double(f.in) / length * b.w, b.x + b.w - double(f.out) / length * b.w}) if (x > left && x < right) stops.push_back(x);
         std::sort(stops.begin(), stops.end());
-        for (std::size_t i = 0; i + 1 < stops.size(); ++i) {
+        for (std::size_t i = 0; l.line && i + 1 < stops.size(); ++i) {
             double x = stops[i], y = yAt(x);
             const double to = stops[i + 1];
             const bool even = std::abs(yAt(to) - y) < .01 && std::abs(yAt((x + to) / 2) - y) < .01;
@@ -630,14 +633,14 @@ void TimelineArt::draw(const Tools &t, ID3D11RenderTargetView *target, ID2D1Bitm
             fill(a, b.y, one, b.h, 0x6fb7ff);
             fill(z - one, b.y, one, b.h, 0x6fb7ff);
         }
-        for (const core::LevelDot &p : dots_) {
+        if (l.line) for (const core::LevelDot &p : dots_) {
             const double side = 4 * k;
             fill(p.x - side, p.y - side, side * 2, side * 2, 0x262d2a, l.alpha);
             fill(p.x - side + k, p.y - side + k, side * 2 - 2 * k, side * 2 - 2 * k, 0xffd15c, l.alpha);
         }
-        if (l.hover && b.w > core::kCornerWidth * k) for (const bool out : {false, true}) {
+        if (l.line && b.w > core::kCornerWidth * k) for (const bool out : {false, true}) {
             const core::ClipBox one{b.x / k, b.y / k, b.w / k, b.h / k};
-            fill(std::round((core::cornerX(*l.clip, one, out) - 5) * k), b.y, std::round(10 * k), std::round(10 * k), 0xffffff);
+            fill(std::round((core::cornerX(*l.clip, one, out) - 5) * k), std::round((core::cornerY(*l.clip, one, out) - 5) * k), std::round(10 * k), std::round(10 * k), 0xffffff);
         }
         d->PopAxisAlignedClip();
     }

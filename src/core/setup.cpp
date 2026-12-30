@@ -90,6 +90,18 @@ bool Leftover::dropModels() const {
     if (!cache.empty()) ok = Cache(cache).clearAll() && ok;
     return ok;
 }
+namespace {
+// Пустое дерево папок уходит целиком; где есть хоть один файл — остаётся
+bool dropEmpty(const fs::path &p) {
+    std::error_code ec;
+    if (!fs::is_directory(p, ec) || isLink(p)) return false;
+    std::vector<fs::path> all;
+    for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) all.push_back(it->path());
+    bool bare = true;
+    for (const fs::path &x : all) bare = dropEmpty(x) && bare;
+    return bare && fs::remove(p, ec);
+}
+}  // namespace
 bool Leftover::dropSettings() const {
     bool ok = true;
     std::error_code ec;
@@ -104,11 +116,10 @@ bool Leftover::dropSettings() const {
         const std::string n = toUtf8(p.filename());
         if (p == models || p == cache) fs::remove(p, e);      // пустая — не нужна
         // Стирается только своё, по именам: рядом человек мог сохранить что угодно
-        else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) { if (fs::is_directory(p, e)) fs::remove(p, e); }      // чужое цело; пустая папка не нужна, с файлами — не удалится
+        else if (const bool own = p == data || n == kHomeTemp || n.starts_with("settings.") || n.starts_with("fonts.json") || n.starts_with("plugins.json") || n.starts_with("moved.json"); !own) dropEmpty(p);      // чужое цело, а пустые папки не нужны
         else ok = removeTree(p) && ok;
     }
-    std::error_code e;
-    fs::remove(settings, e);
+    dropEmpty(settings);
     return ok;
 }
 

@@ -36,6 +36,10 @@ public:
     std::function<void(const QString &)> onRemember;           // «Это не ошибка — запомнить слово»
     std::function<void(std::size_t byte)> onSplit;             // «Разделить здесь»: место в тексте реплики
     std::size_t byteAt(int position) const;                    // место в поле — в байтах того, что запишется
+    int positionAt(std::size_t byte) const;                    // и обратно
+    std::string tail() const;                                  // пробелы и переносы в конце: не записываются, но курсор их проходит
+    void openMenu(const QPoint &global, int at);               // at < 0 — с клавиатуры
+    void follow(const core::RichText &t);                      // реплику изменили со стороны: выделение остаётся
     const std::vector<core::Slip> &slips() const { return m_slips; }
     QList<MenuItem> mending(int at);                           // пункты об ошибке в этом месте; пусто — ошибки нет
 

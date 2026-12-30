@@ -854,6 +854,41 @@ static void cuePanel(const QDir &d) {
         p = kept;
         again(); settle();
     }
+    // Выделены буквы: та же панель, но меняются только они; чего буквам не бывает — серое
+    {
+        const Project kept = p;
+        CueField f(nullptr);
+        f.setRich(richOf(*p.get<Cue>(c.id)));
+        a.field = [&] { return &f; };
+        a.typed = [&] { return c.id; };
+        a.placed = [] { return true; };
+        a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; f.follow(richOf(*p.get<Cue>(c.id))); again(); };
+        const auto mine = [&](std::size_t at) { return letterStyle(styleAt(p, *p.get<Cue>(c.id), time), richOf(*p.get<Cue>(c.id)).at(at)); };
+        const double was = generalStyle(p).outline.width;
+        QTextCursor part = f.textCursor();
+        part.setPosition(0);
+        part.setPosition(7, QTextCursor::KeepAnchor);
+        f.setTextCursor(part);
+        a.lettersChanged(); settle();
+        CHECK(a.lettersOn() && !a.control<Segmented>("Место")->isEnabled() && !a.control<ComboBox>("Анимация")->isEnabled() && a.control<NumberField>("Размер")->isEnabled());
+        type("Обводка 1", 12);
+        CHECK(mine(0).outline.width == 12 && generalStyle(p).outline.width == was && std::abs(mine(14).outline.width - 12) > .5 && f.textCursor().selectedText() == "Сначала");
+        a.addFx("stroke"); settle();
+        CHECK(strokesWide(mine(0)) > strokesWide(mine(14)) && richOf(*p.get<Cue>(c.id)).at(14).style.empty());
+        type("Размер", mine(14).size * 2);
+        CHECK(richOf(*p.get<Cue>(c.id)).at(0).size == 200);
+        if (auto *b = a.control<Switch>("Фон")) CHECK(!b->isEnabled());
+        shot("ProCue-буквы", 700);
+        part.clearSelection();
+        f.setTextCursor(part);
+        a.lettersChanged(); settle();
+        CHECK(!a.lettersOn() && a.control<Segmented>("Место")->isEnabled());
+        a.field = {}; a.typed = {}; a.placed = {};
+        a.lettersChanged();
+        a.onEdit = [&](Project q, const QString &x, const QString &) { p = std::move(q); title = x; again(); };
+        p = kept;
+        again(); settle();
+    }
     // Запертая: разделы открываются, вид не меняется
     { Track x = *p.get<Track>(t.id); x.locked = true; p.put(x); Cue k = *p.get<Cue>(c.id); k.style = toJson(generalStyle(p)); p.put(k); }
     again(); settle();
@@ -1091,22 +1126,12 @@ static void decorPanel(const QDir &d) {
     a.rows()[0]->click(); settle();
     CHECK(clips.page()->isVisibleTo(&right) && clips.onPictures() && clips.images() == std::vector<Id>{c.id});
 
-    // Рисунок: начало и длина
+    // Рисунок
     a.rows()[1]->click();
     CHECK(a.what() == DecorTab::What::Drawing);
     shot(left, "TabDecorDraw-слева");
     shot(right, "TabDecorDraw-справа");
-    CHECK(number("Длина") && number("Длина")->value() == 7);
-    number("Длина")->setValue(4);
-    CHECK(title == "Время рисунка" && std::abs(double(p.get<Drawing>({5, 2})->end - p.get<Drawing>({5, 2})->start) / double(kFlicks) - 4) < .02);
-    auto *start = a.control<LengthField>("Начало");
-    CHECK(start && start->text() == "00:30.400");
-    if (start) { start->selectAll(); QTest::keyClicks(start, "0"); QTest::keyClick(start, Qt::Key_Return); }
-    CHECK(p.get<Drawing>({5, 2})->start == 0);
-    // Заперта дорожка — поля серые
-    w.locked = true; p.put(w); again();
-    CHECK(!number("Длина")->isEnabled());
-    w.locked = false; p.put(w); again();
+    CHECK(!number("Длина") && !a.control<LengthField>("Начало"));        // это — на таймлайне
     a.setPencil(true);
     CHECK(a.what() == DecorTab::What::Drawing);
     a.setPencil(false);
@@ -1161,7 +1186,7 @@ static void decorPanel(const QDir &d) {
     for (int i = 0; i < 200 && a.coverRow()->state() != "Файл картинки не найден"; ++i) { right.grab(); left.grab(); QThread::msleep(5); QCoreApplication::processEvents(); again(); }
     CHECK(a.coverRow()->state() == "Файл картинки не найден");
     // Щелчок по картинке уводит от обложки; внутри составного знака и обложки нет
-    a.rows()[1]->click();                          // рисунок теперь с нуля, картинка — вторая
+    a.rows()[0]->click();
     CHECK(a.what() == DecorTab::What::Clips);
 
     // Окно «Обложка через ChatGPT»

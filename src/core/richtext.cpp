@@ -30,6 +30,9 @@ Json toJson(const std::vector<WordSpan> &words) {
         if (!k.back.empty()) j.set("back", k.back);
         if (!k.face.empty()) j.set("face", k.face);
         if (k.size) j.set("size", k.size);
+        if (k.thin) j.set("nb", true);
+        if (k.upright) j.set("ni", true);
+        if (Json own; !k.style.empty() && Json::parse(k.style, own)) j.set("style", std::move(own));
         all.push_back(std::move(j));
     }
     return Json(std::move(all));
@@ -41,6 +44,9 @@ std::vector<WordSpan> wordsFrom(const Json &j, std::size_t length) {
         const std::int64_t from = x["from"].toInt(-1), to = x["to"].toInt(-1);
         if (from < 0 || to <= from || std::size_t(to) > length || (!r.empty() && std::size_t(from) < r.back().to)) continue;
         WordSpan w{std::size_t(from), std::size_t(to), {x["b"].toBool(), x["i"].toBool(), x["u"].toBool(), x["s"].toBool(), x["color"].toString(), x["back"].toString(), x["face"].toString(), int(std::clamp<std::int64_t>(x["size"].toInt(), 0, 1000))}};
+        w.look.thin = x["nb"].toBool();
+        w.look.upright = x["ni"].toBool();
+        if (x["style"].isObject()) w.look.style = x["style"].dump();
         if (!w.look.plain()) r.push_back(std::move(w));
     }
     return r;

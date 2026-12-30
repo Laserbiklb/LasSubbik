@@ -23,6 +23,7 @@ core::KeyMark ProCue::markOf(const core::Id &id, const std::string &row, std::in
 bool ProCue::under(const core::Id &id, std::int64_t at) const { const auto c = m_project.get<core::Cue>(id); return c && core::editAt(m_project, *c, at).inside; }
 
 bool ProCue::points() const {
+    if (m_lettersOn) return false;                             // у букв своего движения нет
     for (const QJsonValue &x : opened()) if (x.toString() == u"points") return true;
     return PointsBox::count(m_project, {m_picked.begin(), m_picked.end()}) > 0;
 }
@@ -166,12 +167,18 @@ void ProCue::letters(QBoxLayout *v) {
     QBoxLayout *b = part(v, QStringLiteral("letters"), tx("look.letters.more"), [this](const core::Project &p) { const auto s = in(p), usual = core::CueStyle(); return yes(s.high != usual.high || s.wide != usual.wide || s.letters != usual.letters || s.lines != usual.lines || s.column || s.gradient.on); });
     if (!b) return;
     paint(b, "color.text", core::Paint::Letters, [](core::CueStyle &s) -> std::string & { return s.color; });
+    words(b);
+    auto *whole = new QVBoxLayout;
+    whole->setSpacing(b->spacing());
+    b->addLayout(whole);
+    b = whole;
     const QString percent = tx("unit.percent");
     number(b, "look.between", "letters", {-20, 100, {}}, "step.look.between", [](core::CueStyle &s) -> double & { return s.letters; }, "look.between.tip");
     number(b, "look.lines", "lines", {50, 300, percent}, "step.look.lines", [](core::CueStyle &s) -> double & { return s.lines; }, "look.lines.tip");
     number(b, "look.high", "high", {20, 300, percent}, "step.caption.stretch", [](core::CueStyle &s) -> double & { return s.high; });
     number(b, "look.wide", "wide", {20, 300, percent}, "step.caption.stretch", [](core::CueStyle &s) -> double & { return s.wide; });
     toggle(b, "look.column", "step.look.weight", [](core::CueStyle &s) -> bool & { return s.column; });
+    wholeOnly(whole);
 }
 
 void ProCue::spot(QBoxLayout *v) {
@@ -286,10 +293,14 @@ void ProCue::moving(QBoxLayout *v) {
 
 void ProCue::sections(QBoxLayout *v) {
     letters(v);
-    spot(v);
-    shaped(v);
-    moving(v);
-    stick(v);
+    auto *rest = new QVBoxLayout;                              // место, изгиб и движение — у всей надписи
+    rest->setSpacing(0);
+    v->addLayout(rest);
+    spot(rest);
+    shaped(rest);
+    moving(rest);
+    stick(rest);
+    wholeOnly(rest);
 }
 
 void ProCue::more(QBoxLayout *v) {

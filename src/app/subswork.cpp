@@ -93,7 +93,14 @@ void MainWindow::makeSubs() {
         const auto was = id ? p.get<core::Cue>(id) : nullptr;
         if (!id) { if (m_cuesLive) m_player->showLive(p); m_cuesLive = false; return; }
         if (!was) return;
-        if (!t.text.empty()) { core::Cue c = *was; c.text = t.text; c.words = t.words.empty() ? core::Json() : core::toJson(t.words); p.put(std::move(c)); }
+        const bool placed = videoText() && m_look && m_look->placed && m_look->placed();
+        if (placed) {
+            core::Cue c = *was;
+            c.text = t.text.empty() ? " " : t.text;
+            c.words = t.words.empty() ? core::Json() : core::toJson(t.words);
+            if (core::CueStyle look = core::styleOf(p, c); look.in || look.out || look.loop) { look.in = look.out = look.loop = 0; c.style = core::toJson(look); }
+            p.put(std::move(c));
+        } else if (!t.text.empty()) { core::Cue c = *was; c.text = t.text; c.words = t.words.empty() ? core::Json() : core::toJson(t.words); p.put(std::move(c)); }
         m_player->showLive(p, m_player->cursor());
         m_cuesLive = true;
     };
@@ -183,6 +190,7 @@ void MainWindow::showSubs() {
         for (const char *name : {"auto", "source"}) if (auto *b = dynamic_cast<Button *>(part(name))) b->setKind(n ? Button::Normal : Button::Primary);
         if (auto *b = dynamic_cast<Button *>(part("translate"))) { b->setKind(foreign ? Button::Primary : Button::Normal); b->setEnabled(n > 0); }
     }
+    followTyped(p);
     m_cues->setPicked(m_timeline->picked(), m_timeline->taken());
     if (m_look) m_look->show(p, m_timeline->picked(), m_timeline->taken());
     if (videoText() && !p.get<core::Cue>(videoText()->id())) finishText(false);      // реплику удалили
@@ -197,7 +205,8 @@ void MainWindow::showLetters() {
 void MainWindow::makeLook() {
     m_look = new ProCue(m_right->page(Tab::Subs), m_settings, this);
     m_look->field = [this] { return typing(); };
-    m_look->onLetterFont = [this](CueField *f) { openWordFonts(f); };
+    m_look->placed = [this] { return m_videoText && !m_textLane; };
+    m_look->typed = [this] { return videoText() ? videoText()->id() : m_cues && m_cues->editor() ? m_cues->editor()->id() : core::Id(); };
     m_look->refuse = [this] { return m_voice->refuse(); };
     m_look->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project()); showSubs(); } };
     m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };

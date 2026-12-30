@@ -71,7 +71,7 @@ void MainWindow::makeFonts() {
         // Показ без правки: на видео остаётся то, что сейчас в открытом поле
         t->onLive = [this, show = t->onLive](const core::Project &p) { core::Project q = p; putTyped(q); if (show) show(q); };
         t->onFontMenu = [this] { m_player->pause(); };
-        t->onFonts = [this, t] { openFonts(t); };
+        t->onFonts = [this, t] { if (t->lettersOn() && typing()) openWordFonts(typing()); else openFonts(t); };
     }
 }
 

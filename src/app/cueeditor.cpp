@@ -15,7 +15,7 @@ using namespace theme;
 
 namespace {
 constexpr int kRow = 26, kGap = 6, kTextLine = 20, kSmallLine = 16;
-enum Prop { Color = QTextFormat::UserProperty + 1, Back, Face, Size };
+enum Prop { Color = QTextFormat::UserProperty + 1, Back, Face, Size, Thin, Upright, Style };
 
 QTextCharFormat formatOf(const core::WordLook &k) {
     QTextCharFormat f;
@@ -33,6 +33,9 @@ QTextCharFormat formatOf(const core::WordLook &k) {
     f.setProperty(Back, QString::fromStdString(k.back));
     f.setProperty(Face, QString::fromStdString(k.face));
     f.setProperty(Size, k.size);
+    f.setProperty(Thin, k.thin);
+    f.setProperty(Upright, k.upright);
+    f.setProperty(Style, QString::fromStdString(k.style));
     return f;
 }
 core::WordLook lookOf(const QTextCharFormat &f) {
@@ -45,6 +48,9 @@ core::WordLook lookOf(const QTextCharFormat &f) {
     k.back = f.property(Back).toString().toStdString();
     k.face = f.property(Face).toString().toStdString();
     k.size = f.property(Size).toInt();
+    k.thin = f.property(Thin).toBool();
+    k.upright = f.property(Upright).toBool();
+    k.style = f.property(Style).toString().toStdString();
     return k;
 }
 }  // namespace
@@ -295,12 +301,41 @@ std::size_t CueField::byteAt(int position) const {
     return std::min(std::size_t(QStringView(all).mid(lead, std::max<qsizetype>(0, position - lead)).toUtf8().size()), rich().text.size());
 }
 
-void CueField::contextMenuEvent(QContextMenuEvent *e) {
+int CueField::positionAt(std::size_t byte) const {
+    const QString all = toPlainText();
+    qsizetype lead = 0;
+    while (lead < all.size() && all[lead].isSpace()) ++lead;
+    const std::string s = rich().text;
+    return int(lead + QString::fromUtf8(s.data(), qsizetype(std::min(byte, s.size()))).size());
+}
+std::string CueField::tail() const {
+    const QString before = toPlainText().left(textCursor().position());
+    qsizetype n = before.size();
+    while (n > 0 && before[n - 1].isSpace()) --n;
+    return byteAt(textCursor().position()) < rich().text.size() ? std::string() : before.mid(n).toStdString();
+}
+void CueField::follow(const core::RichText &t) {
+    if (rich() == t) return;
+    const QTextCursor was = textCursor();
+    const bool same = rich().text == t.text;
+    const std::size_t a = byteAt(was.anchor()), b = byteAt(was.position());
+    const QSignalBlocker quiet(this);
+    setRich(t);
+    QTextCursor c = textCursor();
+    c.setPosition(same ? positionAt(a) : std::min(was.anchor(), int(toPlainText().size())));
+    c.setPosition(same ? positionAt(b) : std::min(was.position(), int(toPlainText().size())), QTextCursor::KeepAnchor);
+    setTextCursor(c);
+    m_text.clear();
+    viewport()->update();
+}
+
+void CueField::contextMenuEvent(QContextMenuEvent *e) { openMenu(e->globalPos(), e->reason() == QContextMenuEvent::Keyboard ? -1 : cursorForPosition(e->pos()).position()); }
+void CueField::openMenu(const QPoint &global, int at) {
     auto *m = new Menu(window());
     m->setAttribute(Qt::WA_DeleteOnClose);
     QList<MenuItem> l;
     const auto item = [&](const char *text, bool on, std::function<void()> run, const char *right = "", bool checked = false) { MenuItem x; x.text = tx(text); x.enabled = on; x.run = std::move(run); x.right = QString::fromLatin1(right); x.checked = checked; l << x; };
-    l << mending(e->reason() == QContextMenuEvent::Keyboard ? textCursor().position() : cursorForPosition(e->pos()).position());
+    l << mending(at < 0 ? textCursor().position() : at);
     const bool some = textCursor().hasSelection();
     item("menu.cut", some, [this] { cut(); }, "Ctrl+X");
     item("menu.copy", some, [this] { copy(); }, "Ctrl+C");
@@ -310,9 +345,9 @@ void CueField::contextMenuEvent(QContextMenuEvent *e) {
     static const char *const names[] = {"mark.bold", "mark.italic", "mark.under", "mark.strike"}, *const keys[] = {"Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+Shift+X"};
     for (int i = 0; i < 4; ++i) item(names[i], true, [this, i] { toggle(Mark(i)); }, keys[i], marked(Mark(i)));
     item("mark.clear", true, [this] { plain(); });
-    if (onSplit) { l << MenuItem::separator(); const int at = e->reason() == QContextMenuEvent::Keyboard || textCursor().hasSelection() ? textCursor().selectionStart() : cursorForPosition(e->pos()).position(); const std::size_t byte = byteAt(at); item("cue.split.here", byte > 0 && byte < rich().text.size(), [this, byte] { onSplit(byte); }); }
+    if (onSplit) { l << MenuItem::separator(); const int place = at < 0 || textCursor().hasSelection() ? textCursor().selectionStart() : at; const std::size_t byte = byteAt(place); item("cue.split.here", byte > 0 && byte < rich().text.size(), [this, byte] { onSplit(byte); }); }
     m->set(l);
-    m->popupAt(e->globalPos());
+    m->popupAt(global);
 }
 
 // ---------------------------------------------------------------- строка

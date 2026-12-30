@@ -485,7 +485,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     dropLeave();
     if (m_grab == Grab::Level || m_level) { m_grab = Grab::None; m_level.reset(); m_live = {}; m_tip = {}; }
     if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_pace.reset(); m_tip = {}; m_ripple.reset(); m_live = {}; m_frame = {}; }
-    if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_grab = Grab::None; m_edge.stop(); }
+    if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_levels.clear(); m_grab = Grab::None; m_edge.stop(); }
     // В пустой проект добавили ролик — он виден целиком; дальше масштаб выбирает человек
     if (m_fresh && (other || before <= 0) && end() > 0) m_aim = core::fitView(end(), viewWidth());
     m_aim = core::boundView(m_aim, end(), viewWidth());
@@ -560,9 +560,10 @@ void TimelinePanel::push() {
     s.rangeTo = m_rangeTo;
     s.fades = m_fades;
     s.gone = m_gone;
-    s.lanes = m_lanes;
+    s.lanes = m_live.rows && m_live.lanes.size() == m_live.rows->rows.size() ? m_live.lanes : m_lanes;
     s.scroll = m_scroll;
     s.hover = m_hover;
+    s.leveled = m_levels.empty() ? nullptr : std::make_shared<const std::set<core::Id>>(m_levels);
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
     s.led = m_led;
@@ -689,7 +690,7 @@ TimelinePanel::Hit TimelinePanel::hitAt(const QPointF &p) const {
     if (h.bar->kind == core::Kind::Clip && row.track->type == int(core::TrackType::Audio) && m_tool == Tool::Cursor) {
         const core::Lane &lane = m_lanes[std::size_t(h.row)];
         h.box = {a, double(kRuler + lane.y - m_scroll + 1), b - a, double(lane.h - 2)};
-        h.level = core::levelHit(static_cast<const core::Clip &>(*h.bar->what), h.box, p.x(), p.y(), b - a > 21 ? 7 : 0);
+        if (m_levels.contains(h.bar->id)) h.level = core::levelHit(static_cast<const core::Clip &>(*h.bar->what), h.box, p.x(), p.y(), b - a > 21 ? 7 : 0);
         if (h.level.what) h.left = h.right = false;
     }
     return h;
@@ -1027,6 +1028,21 @@ void TimelinePanel::show(const core::Arranged &a, bool copy) {
     if (copy) for (const core::Id &id : core::together(m_project, m_picked)) m_live.ghosts.insert(id);
     m_live.caught = a.caught ? double(*a.caught) / double(core::kFlicks) : -1;
     m_live.insert = a.line < 0 ? -1 : a.line < int(m_lanes.size()) ? m_lanes[std::size_t(a.line)].y : core::lanesHeight(m_lanes);
+    // Уехавшее вниз видно на своей новой дорожке: прежние строки той же высоты, новая — между ними
+    const bool had = !m_live.lanes.empty();
+    m_live.lanes.clear();
+    if (a.rows.rows.size() > m_rows->rows.size()) {
+        int y = 0;
+        std::size_t was = 0;
+        for (const auto &row : a.rows.rows) {
+            const bool old = was < m_rows->rows.size() && was < m_lanes.size() && m_rows->rows[was]->track->id == row->track->id;
+            core::Lane l = old ? m_lanes[was++] : core::Lane{0, core::kLaneSound};
+            l.y = y;
+            y += l.h;
+            m_live.lanes.push_back(l);
+        }
+    }
+    if (had || !m_live.lanes.empty()) m_heads->set(m_live.lanes.empty() ? m_rows : m_live.rows, m_live.lanes.empty() ? m_lanes : m_live.lanes, m_scroll);
     measureApart(a.project);
     placesOf(*m_live.rows);                                // хвост эха едет вместе с куском
     m_joins = joinsOf(a.project, *m_live.rows);
@@ -1062,6 +1078,7 @@ void TimelinePanel::order(const core::Id &id, int line, bool drop) {
 }
 
 void TimelinePanel::restore() {
+    if (!m_live.lanes.empty()) m_heads->set(m_rows, m_lanes, m_scroll);
     m_live = {};
     m_frame = {};
     m_move.reset();
@@ -1445,6 +1462,15 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             l << MenuItem::separator();
         }
         joined();
+        {   // Линия громкости, её точки, плавное начало и конец
+            std::vector<core::Id> clips;
+            for (const core::Id &k : m_picked) if (const auto c = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(c->track); t && t->type == int(core::TrackType::Audio)) clips.push_back(k);
+            if (clips.empty()) clips.push_back(id);
+            const bool on = m_levels.contains(id);
+            item("clip.join", [this, clips, on] { showLevels(clips, !on); });
+            l.last().checked = on;
+            l.last().hint = tx("clip.level.tip");
+        }
     } else {
         joined();
         if (look == core::Look::Video || comp) {
@@ -1464,15 +1490,31 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             });
             l << joinItem(id, at);
         } else item("menu.duplicate", [this] { duplicateMarked(); }, "duplicate");
+        if (look == core::Look::Image || look == core::Look::Mask || look == core::Look::Drawing) item("film.whole", [this] {
+            core::Project q = m_project;
+            const core::Names names{.image = tx("track.images").toStdString(), .masks = tx("track.masks").toStdString(), .drawings = tx("track.drawings").toStdString()};
+            bool any = false;
+            for (const core::Id &k : m_picked) {
+                const auto clip = q.get<core::Clip>(k);
+                const auto lane = clip ? q.get<core::Track>(clip->track) : nullptr;
+                if (q.get<core::Drawing>(k) || q.get<core::Mask>(k) || (lane && lane->type == int(core::TrackType::Image))) any = core::wholeFilm(q, k, names) || any;
+            }
+            if (any) edit(std::move(q), "film.whole");
+        });
         if (look == core::Look::Image && cutBack) l << cutBack();
         if (look == core::Look::Subs && whoSpeaks) l << whoSpeaks();
         if (stick && (look == core::Look::Subs || look == core::Look::Image || look == core::Look::Mask || look == core::Look::Drawing)) l << stick();
     }
-    if (presets) if (const auto m = presets(id)) l << *m;
+    if (presets) if (const auto m = presets(id); !m.isEmpty()) l << MenuItem::separator() << m;
     l << MenuItem::separator();
     item("menu.delete", [this] { erasePicked(); }, "delete");
     ranged();
     return l;
+}
+
+void TimelinePanel::showLevels(const std::vector<core::Id> &clips, bool on) {
+    for (const core::Id &id : clips) if (on) m_levels.insert(id); else m_levels.erase(id);
+    push();
 }
 
 void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) {
@@ -1532,7 +1574,7 @@ QList<MenuItem> TimelinePanel::trackMenu(const core::Id &id) {
     if (can == core::Removal::Locked) drop.hint = tx("track.remove.locked");
     if (can == core::Removal::Last) drop.hint = tx("track.remove.last");
     l << name << add;
-    if (presets) if (const auto m = presets(id)) l << *m;
+    if (presets) if (const auto m = presets(id); !m.isEmpty()) l << MenuItem::separator() << m;
     return l << MenuItem::separator() << drop;
 }
 

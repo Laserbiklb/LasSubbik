@@ -43,7 +43,7 @@ void MainWindow::makePro() {
     m_pro->shape = [this](const core::Id &media) { return shapeOf(media); };
     m_pro->onPace = [this](const std::vector<core::Id> &clips, const ProTab::Change &f, bool drop, const QString &merge) { changePace(clips, f, drop, merge); };
     m_pro->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
-    PointsBox::links = {[this] { keyHere(); }, [this](bool on) { setEach(on); }, [this] { return m_autokey; },
+    PointsBox::links = {
                         [this](const core::Id &id, const std::string &row) { m_timeline->openCurve(id, row); }, [this](const core::Id &id) { return m_timeline->curveOf(id); }};
     m_timeline->onCurve = [this] { m_pro->refresh(); if (m_look) m_look->refresh(); };
     m_pro->record = [this] { return m_autokey; };

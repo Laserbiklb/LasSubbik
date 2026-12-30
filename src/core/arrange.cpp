@@ -173,6 +173,7 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
     std::map<int, std::vector<Id>> fresh;          // вид — новые дорожки
     std::map<Id, std::map<std::int64_t, std::int64_t>> placed;     // куда уже встали другие из этой же правки
     bool planned = false;
+    std::set<Id> below;                            // новые дорожки под взятым куском: они видны сразу — строки над ними не прыгают
     // Все едут по своим дорожкам: друг на друга не наедут, раз не стояли друг на друге
     bool plain = !w.copy && t.own && !t.push;
     const auto crowded = [&](const Id &track, std::int64_t from, std::int64_t to) {
@@ -210,8 +211,8 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
             if (z.type == type && !z.locked && std::none_of(who.begin(), who.end(), [&](const Piece *q) { return taken(z.id, q->start + by, q->end + by, except) || crowded(z.id, q->start + by, q->end + by); })) return z.id;
         }
         planned = true;
-        if (out.line < 0) out.line = at + 1;
         fresh[type].push_back(insertTrack(out.project, m_rows, TrackType(type), at + 1, m_names));
+        below.insert(fresh[type].back());
         return fresh[type].back();
     };
     const auto rowAt = [&](const Id &track) { int i = 0; while (i < int(m_rows.rows.size()) && !(m_rows.rows[std::size_t(i)]->track->id == track)) ++i; return i; };
@@ -275,7 +276,7 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
                 const Id low = roomy({&z}, 0, own->type, at);
                 place(out.project, z, low, 0, z.id, z.link, z.group);
                 placed[low][z.start] = z.end;
-                if (m_base.get<Track>(low)) moved.push_back({z, low});
+                moved.push_back({z, low});
                 m_moved = true;
             }
         }
@@ -301,16 +302,17 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         const Id link = w.copy && m_links.contains(x.link) ? m_links[x.link] : Id{};
         const Id group = !w.copy ? x.group : m_groups.contains(x.group) ? m_groups[x.group] : Id{};
         place(out.project, x, to, t.by, as, link, group);
-        puts.push_back({&x, isNew ? x.track : to, as, link, group});
+        puts.push_back({&x, isNew && !below.contains(to) ? x.track : to, as, link, group});
         if (w.copy) out.pieces.insert(as);
     }
     if (!w.copy) out.pieces = m_all;
     if (w.copy) { rebind(out.project, m_copies); newPairs(out.project, out.pieces); }
     if (planned) {
         Project shown = m_base;
+        for (const Id &id : below) shown.put(*out.project.get<Track>(id));
         for (const Put &k : puts) place(shown, *k.x, k.to, t.by, k.as, k.link, k.group);
         for (const auto &[z, low] : moved) place(shown, z, low, 0, z.id, z.link, z.group);
-        out.rows = shownRows(shown, m_base, m_rows, m_pieces.size() + moved.size());
+        out.rows = shownRows(shown, m_base, m_rows, m_pieces.size() + moved.size() + below.size());
     } else out.rows = shownRows(out.project, m_base, m_rows, m_pieces.size() + moved.size());
     return true;
 }

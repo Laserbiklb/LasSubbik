@@ -524,39 +524,8 @@ void DecorTab::drawing(QBoxLayout *v) {
         amount(v, tx("draw.width"), {1, 200, 1, 0, {}, [](double x) { return std::sqrt((x - 1) / 199); }, [](double k) { return std::round(1 + k * k * 199); }}, "step.draw.width",
                [this](const core::Project &p) -> std::optional<double> { const auto x = p.get<core::Drawing>(m_drawing); if (!x) return {}; for (const core::Stroke &s : *x->strokes) if (!s.fill) return s.width; return {}; },
                [this](core::Project &p, double w) { core::changeStrokes(p, m_drawing, [&](core::Strokes &all) { for (core::Stroke &x : all) if (!x.fill) x.width = w; }); }, 46);
-        const bool frames = optionOn(m_settings, "timeInFrames");
-        auto *h = line(v, tx("draw.start"));
-        auto *start = new LengthField(tx("draw.start"), true);
-        start->setZero(true);
-        start->setFixedSize(88, 28);
-        h->addWidget(start);
-        h->addStretch();
-        h = line(v, tx("pro.length"));
-        auto *length = new NumberField(tx("pro.length"), 1, frames ? 1 : .001, frames ? 1e7 : 1e6, frames ? 0 : 3);
-        length->setUnit(tx(frames ? "unit.frames" : "unit.s"));
-        length->setStep(frames ? 1 : .1);
-        length->setFixedSize(88, 28);
-        h->addWidget(length);
-        h->addStretch();
-        start->onChange = [this](std::int64_t t) { if (const auto x = m_project.get<core::Drawing>(m_drawing)) edit("step.draw.time", [&](core::Project &p) { core::timeDrawing(p, m_drawing, t, x->end - x->start); }); };
-        length->onChange = [this, frames](double n) {
-            if (const auto x = m_project.get<core::Drawing>(m_drawing)) edit("step.draw.time", [&](core::Project &p) {
-                const core::Grid g(p);
-                core::timeDrawing(p, m_drawing, x->start, frames ? g.time(g.nearest(x->start) + std::int64_t(n)) - x->start : std::int64_t(std::llround(n * double(core::kFlicks))));
-            });
-        };
-        m_fill.push_back([=, this] {
-            const auto x = m_project.get<core::Drawing>(m_drawing);
-            if (!x) return;
-            const core::Grid g(m_project);
-            start->set(g, frames);
-            start->setLength(0, x->start);
-            length->setQuiet(frames ? double(g.nearest(x->end) - g.nearest(x->start)) : std::round(double(x->end - x->start) / double(core::kFlicks) * 1000) / 1000);
-            const bool open = !lockedOn(m_project, x->track);
-            start->setEnabled(open);
-            length->setEnabled(open);
-        });
-        h = line(v, tx("draw.stick"));
+        // Начало и длина — на таймлайне: полоску тянут за края
+        auto *h = line(v, tx("draw.stick"));
         auto *stick = new ComboBox(tx("draw.stick"), {});
         stick->setMinimumWidth(40);
         stick->more = [this] {

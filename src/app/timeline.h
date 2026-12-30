@@ -20,8 +20,7 @@ public:
     void setVolume(int percent);
     int m_loud = 0;                           // громкость до выключения значком
     void setMagnet(bool on);                  // магнит включён — синий
-    void setMaskKeys(bool on) { if (on != m_maskKeys) { m_maskKeys = on; setTab(m_tab); } }      // у выбранной маски есть точки движения: кнопка видна
-    void setKeys(bool on);     // «Ставить точку при каждой правке»: включена — кнопка красная и видна на всех вкладках
+    void setKeys(bool on);     // «Ставить точку при каждой правке» включено — кнопка красная
     void setFrames(bool on);                  // время кадрами
     TextField *timeField() const { return m_field; }  // «перейти ко времени»; пусто — закрыто
     void openTime();
@@ -60,7 +59,7 @@ private:
     void closeTime();
     Player *m_player = nullptr;
     QPointer<TextField> m_field;
-    bool m_frames = false, m_recording = false, m_maskKeys = false;
+    bool m_frames = false, m_recording = false;
     Tab m_tab = Tab::Subs;
     RecordButton *m_mic;
 };

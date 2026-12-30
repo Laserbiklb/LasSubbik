@@ -11,6 +11,8 @@ struct WordLook {
     bool bold = false, italic = false, under = false, strike = false;
     std::string color, back, face;                 // «#rrggbb» или «#rrggbbaa»; back — маркер; пусто — как у строки
     int size = 0;                                  // проценты от размера строки; 0 — как у строки
+    bool thin = false, upright = false;            // строка жирная или наклонная, а эти буквы — нет
+    std::string style;                             // остальное, что у букв своё: обводки, тень, сияние… — запись, см. letterlook.h
     bool plain() const { return *this == WordLook{}; }
     bool operator==(const WordLook &) const = default;
 };

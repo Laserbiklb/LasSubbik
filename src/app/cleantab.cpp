@@ -364,39 +364,6 @@ void CleanTab::settings(QBoxLayout *v) {
         m_fill.push_back([this, tip] { tip->setText(tx(m_pen == Pen::Eraser ? "clean.eraser.how" : "clean.pencil.how")); });
         v->addWidget(tip);
     }
-    if (one) {
-        const bool frames = optionOn(m_settings, "timeInFrames");
-        const auto field = [&](const char *name) {
-            auto *r = line(v, tx(name));
-            auto *f = new NumberField(tx(name), 0, 0, frames ? 1e7 : 1e6, frames ? 0 : 3);
-            f->setUnit(tx(frames ? "unit.frames" : "unit.s"));
-            f->setStep(frames ? 1 : .1);
-            f->setFixedSize(72, 28);
-            r->addWidget(f);
-            return std::pair(f, r);
-        };
-        const auto flicks = [this, frames](double x) { return frames ? core::Grid(m_project).time(std::int64_t(x)) : std::int64_t(std::llround(x * double(core::kFlicks))); };
-        const auto [start, first] = field("draw.start");
-        first->addStretch();
-        const auto [length, second] = field("pro.length");
-        auto *whole = plain(tx("film.whole"));
-        whole->setProperty("edits", true);
-        whole->setPadding(6, 6);                   // строка помещается и в узкой панели
-        second->addWidget(whole);
-        second->addStretch();
-        const core::Names names{.masks = tx("track.masks").toStdString()};
-        start->onChange = [this, flicks, names](double x) { if (const auto m = main_()) edit("step.mask.time", [&](core::Project &p) { const std::int64_t at = flicks(x); core::timePiece(p, m->id, at, at + m->end - m->start, true, names); }); };
-        length->onChange = [this, flicks, names](double x) { if (const auto m = main_()) edit("step.mask.time", [&](core::Project &p) { core::timePiece(p, m->id, m->start, m->start + flicks(x), false, names); }); };
-        connect(whole, &QAbstractButton::clicked, this, [this, names] { if (const auto m = main_()) edit("film.whole", [&](core::Project &p) { core::wholeFilm(p, m->id, names); }); });
-        m_fill.push_back([this, start, length, frames] {
-            const auto m = main_();
-            if (!m) return;
-            const core::Grid g(m_project);
-            const auto shown = [&](std::int64_t t) { return frames ? double(g.nearest(t)) : std::round(double(t) / double(core::kFlicks) * 1000) / 1000; };
-            start->setQuiet(shown(m->start));
-            length->setQuiet(frames ? double(g.nearest(m->end) - g.nearest(m->start)) : shown(m->end - m->start));
-        });
-    }
     const bool section_ = followed || (one && m_asked == m_main);
     if (!section_) {
         h = line(v, tx("clean.motion"));
@@ -596,16 +563,11 @@ void CleanTab::keys(QBoxLayout *v) {
     }
     auto *h = new QHBoxLayout;
     h->setSpacing(6);
-    auto *add = plain(tx("clean.key.add"), QStringLiteral("key"));
-    add->setIconSize(15);
-    add->setPadding(8, 11);
-    connect(add, &QAbstractButton::clicked, this, [this] { edit("step.key", [this](core::Project &p) { core::keyHere(p, m_main, at()); }); });
     auto *drop = plain(tx("clean.key.drop"));
     connect(drop, &QAbstractButton::clicked, this, [this] { if (const auto m = main_()) edit("step.key.drop", [&](core::Project &p) { core::dropKeysAt(p, m_main, core::keyPlace(p, *m, at() - m->start)); }); });
     auto *all = new Button(Button::Link, tx("clean.key.drop.all"));
     all->setProperty("edits", true);
     connect(all, &QAbstractButton::clicked, this, [this] { edit("step.keys.drop", [this](core::Project &p) { core::dropMaskKeys(p, m_main, at()); }); });
-    h->addWidget(add);
     h->addWidget(drop);
     h->addStretch();
     h->addWidget(all);
@@ -637,9 +599,8 @@ void CleanTab::keys(QBoxLayout *v) {
     m_fill.push_back([=, this] {
         const auto m = main_();
         if (!m) return;
-        const bool inside = at() >= m->start && at() <= m->end, here = core::keyedHere(m_project, *m, at()), any = !m->keys.empty();
+        const bool here = core::keyedHere(m_project, *m, at()), any = !m->keys.empty();
         const auto now = any ? core::easeAt(m_project, *m, segment(*m)) : core::EaseNow{};
-        add->setEnabled(inside && !here);
         drop->setEnabled(here);
         all->setEnabled(any);
         ease->setEnabled(any);

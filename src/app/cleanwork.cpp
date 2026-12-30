@@ -98,11 +98,9 @@ void MainWindow::showClean() {
         setMaskPull(CleanTab::Pull::None);
         setDots(false);
         if (m_smalls) { ++m_smallsOf; m_smalls->rest(); m_clean->framesLost(); }                 // видеопамять — тем, кто работает
-        m_timeline->strip()->setMaskKeys(false);
         return;
     }
     m_clean->show(m_workspace->project(), m_timeline->picked(), m_timeline->picked().contains(m_maskMain) ? m_maskMain : m_timeline->taken(), m_player->place());
-    m_timeline->strip()->setMaskKeys(m_clean->keyed());
     if (m_drawn && (m_player->empty() || m_player->recording())) setMaskDraw({});
     checkMaskModes();
 }
