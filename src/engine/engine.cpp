@@ -313,6 +313,14 @@ void Engine::draw(View &v, const PreviewScene &s) {
         s.painter->paint(m_device.Get(), m_context.Get(), v.target.Get(), r, v.at);
         m_context->ClearState();
     }
+    if (s.zoom.k < 1) {                            // где кончается кадр: за чертой — то, чего в готовом видео нет
+        m_d2d->SetTarget(v.bitmap.Get());
+        m_d2d->BeginDraw();
+        m_brush->SetColor(D2D1::ColorF(1, 1, 1, .45f));
+        m_d2d->DrawRectangle(D2D1::RectF(float(f.x) - .5f, float(f.y) - .5f, float(f.x + f.w) + .5f, float(f.y + f.h) + .5f), m_brush.Get(), 1);
+        check("EndDraw", m_d2d->EndDraw());
+        m_d2d->SetTarget(nullptr);
+    }
     if (s.grips) {
         const PreviewScene::Grips &g = *s.grips;
         const float k = float(s.scale);

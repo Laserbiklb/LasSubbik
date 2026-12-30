@@ -80,6 +80,7 @@ void Stage::lost() { std::lock_guard g(m_painting); reset(); }
 
 void Stage::reset() {
     closeAll();
+    m_outs.clear();
     m_canvas = {};
     m_pictures.reset();
     m_luts.reset();
@@ -904,7 +905,37 @@ void Stage::compose(const core::Project &p, std::int64_t frame, const core::Grid
     if (!m_outer.chain.empty() && m_inside) write(m_canvas.target.Get(), {0, 0, w, h}, -1e300, sunk);
     m_cuesDrawn = std::move(written);
     m_cuesDrawnAt = m_cuesAt;
+    m_outs.clear();
+    if (m_far) for (std::size_t i = 0; i < ready.size(); ++i) if (!now[i].lean) m_outs.push_back({ready[i]->ready, place(i)});
     m_drawn = std::move(now);
+}
+
+// Кадр отдалили: всё, что стоит за его краем, — бледно вокруг. Сам кадр ложится сверху
+void Stage::outside(ID3D11RenderTargetView *target, const D3D11_RECT &frame) {
+    Microsoft::WRL::ComPtr<ID3D11Resource> r;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+    target->GetResource(&r);
+    if (m_outs.empty() || FAILED(r.As(&t))) return;
+    D3D11_TEXTURE2D_DESC d;
+    t->GetDesc(&d);
+    const double w = frame.right - frame.left, h = frame.bottom - frame.top, k = std::max(d.Width / w, d.Height / h) * 1.01;
+    const int cw = int(std::ceil(w * k)), ch = int(std::ceil(h * k));
+    if (cw > 16384 || ch > 16384) return;
+    const auto all = m_composer->canvas(cw, ch);
+    if (!all) return;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    m_device->GetImmediateContext(&context);
+    const float back[4]{.082f, .082f, .082f, 1};           // цвет пустого поля просмотра
+    context->ClearRenderTargetView(all.target.Get(), back);
+    for (auto [image, at] : m_outs) {
+        at.size /= k;
+        at.x /= k;
+        at.y /= k;
+        at.opacity *= .35;
+        m_composer->add(all, image, at);
+    }
+    const LONG x = LONG(std::lround((frame.left + frame.right - cw) / 2.)), y = LONG(std::lround((frame.top + frame.bottom - ch) / 2.));
+    m_composer->show(all, target, {x, y, x + cw, y + ch});
 }
 
 void Stage::captions(const core::Project &p, std::int64_t time) {
@@ -1073,13 +1104,23 @@ void Stage::paint(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Rend
     const double budget = double(grid.time(frame + 1) - grid.time(frame)) / double(kFlicks) * 1000 / rate;
     if (m_baker && running) m_baker->touch(time, true);
     if (!running) { m_ran = 0; m_slow.clear(); } else if (!m_ran) m_ran = engine::nowMs();
-    const bool stored = m_baker && baked(frame, running, p, grid);
+    {   // отдалили — готовые кадры не годятся: в них нет того, что за краем
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+        target->GetResource(&r);
+        D3D11_TEXTURE2D_DESC d{};
+        if (SUCCEEDED(r.As(&t))) t->GetDesc(&d);
+        const bool away = rect.right - rect.left < LONG(d.Width) - 2 && rect.bottom - rect.top < LONG(d.Height) - 2;
+        if (away != m_far) { m_far = away; m_outs.clear(); m_drawn.assign(1, {}); }
+    }
+    const bool stored = m_baker && !m_far && baked(frame, running, p, grid);
     if (!stored) m_stored = false;
     else m_seam = core::topCover(p, grid.time(frame));       // надписи, над которыми что-то есть, уже на кадре
     const int wanted = stored ? m_auto : level(quality, running, budget), less = !stored && (running || moving) ? wanted : 1;
     const bool count = running && !stored && m_frame != frame;
     if (count) m_composer->begin();
     if (!stored) compose(p, frame, grid, running, moving, less);
+    if (m_far) outside(target, rect);
     m_composer->show(m_canvas, target, rect);
     if (m_captions) m_captions->hurry(running || moving || m_demoNow);
     if (over.captions) captions(p, grid.time(frame));

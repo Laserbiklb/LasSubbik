@@ -306,7 +306,16 @@ static void frames() {
     CHECK(safe && y == x);
 }
 
+// Отдаление: кадр посередине и меньше окна, рядом с единицей — весь кадр
+static void farZoom() {
+    const Zoom z = zoomAt(1600, 900, 1920, 1080, {}, .5, 10, 10);
+    const Rect f = zoomedFrame(1600, 900, 1920, 1080, z);
+    CHECK(z.k == .5 && z.x == .5 && f.w == 800 && f.h == 450 && f.x == 400 && f.y == 225);
+    CHECK(zoomAt(1600, 900, 1920, 1080, z, .97, 0, 0) == Zoom{} && boundZoom(1600, 900, 1920, 1080, {.01, 0, 0}).k == Zoom::kMin && boundZoom(1600, 900, 1920, 1080, {0, 0, 0}) == Zoom{});
+}
+
 int main() {
+    farZoom();
     frames();
     hotkeys();
     secrets();

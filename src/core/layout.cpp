@@ -98,13 +98,15 @@ Rect fitFrame(int w, int h, int fw, int fh) {
 
 Rect zoomedFrame(int w, int h, int fw, int fh, const Zoom &z) {
     const Rect f = fitFrame(w, h, fw, fh);
-    if (z.k <= 1) return f;
+    if (z.k == 1) return f;
     const double zw = f.w * z.k, zh = f.h * z.k;
     return {int(std::lround(w / 2. - z.x * zw)), int(std::lround(h / 2. - z.y * zh)), int(std::lround(zw)), int(std::lround(zh))};
 }
 
+static bool whole(double k) { return !(k >= Zoom::kWhole) && !(k <= 1 / Zoom::kWhole && k > 0); }
 Zoom boundZoom(int w, int h, int fw, int fh, Zoom z) {
-    if (!(z.k >= Zoom::kWhole)) return {};
+    if (whole(z.k)) return {};
+    if (z.k < 1) return {std::max(z.k, Zoom::kMin), .5, .5};
     z.k = std::min(z.k, Zoom::kMax);
     const Rect f = fitFrame(w, h, fw, fh);
     if (!f.w || !f.h) return z;
@@ -116,7 +118,8 @@ Zoom boundZoom(int w, int h, int fw, int fh, Zoom z) {
 
 Zoom zoomAt(int w, int h, int fw, int fh, const Zoom &z, double k, double px, double py) {
     const Rect f = fitFrame(w, h, fw, fh);
-    if (!f.w || !f.h || !(k >= Zoom::kWhole)) return {};
+    if (!f.w || !f.h || whole(k)) return {};
+    if (k < 1) return boundZoom(w, h, fw, fh, {k, .5, .5});
     k = std::min(k, Zoom::kMax);
     // Точка кадра под мышью
     const double dx = px - w / 2., dy = py - h / 2.;

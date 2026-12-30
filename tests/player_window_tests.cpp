@@ -315,7 +315,17 @@ static void zoom(MainWindow &w, Settings &s) {
         CHECK(s.value("quality").toString() == "half" && strip->zoomBox()->more()[4].checked && !strip->zoomBox()->more()[2].checked);
         l[2].run();
     }
-    strip->zoomBox()->setCurrent(1);
+    // Дальше целого кадра: он посередине, вокруг поле; назад — ровно весь кадр
+    p.setZoom(core::Zoom{});
+    wheel(spot, -120, Qt::ControlModifier);
+    CHECK(std::abs(p.zoom().k - .8) < 1e-9 && strip->zoomBox()->shown() == "80 %");
+    QTest::qWait(120);
+    save(w, "player_zoom_far");
+    wheel(spot, 120, Qt::ControlModifier);
+    CHECK(p.zoom().k == 1 && strip->zoomBox()->shown() == "Весь кадр");
+    strip->zoomBox()->setCurrent(2);
+    CHECK(p.zoom().k == .5);
+    strip->zoomBox()->setCurrent(3);
     CHECK(p.zoom().k == 2 && strip->zoomBox()->shown() == "200 %");
     QTest::keyClick(strip->zoomBox(), Qt::Key_Space);
     QTest::qWait(40);

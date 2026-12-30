@@ -55,8 +55,9 @@ ToolStrip::ToolStrip(Commands &commands, QWidget *parent) : QWidget(parent) {
     m_time = new Label(zero, 13, 600, kText, this);
     m_time->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_length = new Label(zero, 13, 400, kGray, this);
-    m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
+    m_zoom = new ComboBox(tx("zoom.name"), {tx("zoom.fit"), QStringLiteral("25 %"), QStringLiteral("50 %"), QStringLiteral("200 %"), QStringLiteral("400 %"), QStringLiteral("800 %"), QStringLiteral("1200 %")}, 0, this);
     m_near = new Slider(tx("zoom.name"), 0, 1000, this);
+    { const QSignalBlocker quiet(m_near); m_near->setValue(250); }
     m_near->setToolTip(tx("zoom.slider.tip"));
     m_speed = new ComboBox(tx("speed.name"), {QStringLiteral("0,25×"), QStringLiteral("0,5×"), QStringLiteral("0,75×"), QStringLiteral("1×"), QStringLiteral("1,25×"), QStringLiteral("1,5×"), QStringLiteral("2×")}, 3, this);
     m_volume = new Slider(tx("volume.name"), 62, 100, this);
@@ -114,16 +115,17 @@ void ToolStrip::setPlayer(Player &p, Settings &s) {
         m_play->setToolTip(name);
     };
     connect(&p, &Player::stateChanged, this, state);
-    static constexpr double steps[] = {1, 2, 4, 8, 12};
+    static constexpr double steps[] = {1, .25, .5, 2, 4, 8, 12};
+    constexpr int kWhole = 250;                                // это место ползунка — весь кадр: левее дальше, правее ближе
     m_zoom->onChange = [&p](int i) { if (i == 0) p.setZoom(core::Zoom{}); else p.setZoom(steps[i]); };
     // По ощущению ровно: каждая четверть пути — примерно вдвое ближе
-    connect(m_near, &QSlider::valueChanged, this, [&p](int v) { if (v <= 0) p.setZoom(core::Zoom{}); else p.setZoom(std::pow(core::Zoom::kMax, v / 1000.)); });
+    connect(m_near, &QSlider::valueChanged, this, [&p](int v) { if (std::abs(v - kWhole) <= 12) p.setZoom(core::Zoom{}); else p.setZoom(v < kWhole ? std::pow(core::Zoom::kMin, double(kWhole - v) / kWhole) : std::pow(core::Zoom::kMax, double(v - kWhole) / (1000 - kWhole))); });
     connect(&p, &Player::zoomChanged, this, [this, &p] {
         const double k = p.zoom().k;
-        if (!m_near->isSliderDown()) { const QSignalBlocker quiet(m_near); m_near->setValue(k <= 1 ? 0 : qRound(1000 * std::log(k) / std::log(core::Zoom::kMax))); }
+        if (!m_near->isSliderDown()) { const QSignalBlocker quiet(m_near); m_near->setValue(k == 1 ? kWhole : k < 1 ? qRound(kWhole * (1 - std::log(k) / std::log(core::Zoom::kMin))) : qRound(kWhole + (1000 - kWhole) * std::log(k) / std::log(core::Zoom::kMax))); }
         int at = -1;
-        for (int i = 0; i < 5; ++i) if (std::abs(steps[i] - k) < .005) at = i;
-        m_zoom->setShown(k <= 1 ? QString() : QString::number(qRound(k * 100)) + QStringLiteral(" %"), at, k > 1);
+        for (int i = 0; i < 7; ++i) if (std::abs(steps[i] - k) < .005) at = i;
+        m_zoom->setShown(k == 1 ? QString() : QString::number(qRound(k * 100)) + QStringLiteral(" %"), at, k != 1);
     });
     static constexpr double speeds[] = {.25, .5, .75, 1, 1.25, 1.5, 2};
     m_speed->onChange = [&p](int i) { p.setSpeed(speeds[i]); };

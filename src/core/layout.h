@@ -52,7 +52,7 @@ Rect fitFrame(int w, int h, int frameW, int frameH);
 
 // Приближение кадра: во сколько раз и какая точка кадра (доли) посередине окна
 struct Zoom {
-    static constexpr double kMax = 12, kWhole = 1.05;   // меньше 1,05 — весь кадр
+    static constexpr double kMax = 12, kMin = .25, kWhole = 1.05;   // рядом с единицей — весь кадр; меньше — кадр посередине, вокруг пусто
     double k = 1, x = .5, y = .5;
     bool operator==(const Zoom &) const = default;
 };

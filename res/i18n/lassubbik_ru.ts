@@ -2465,7 +2465,7 @@
 <message id="comp.lost"><source></source><translation>Настройки звука составного клипа не перенесены</translation></message>
 <message id="sound.value.tip"><source></source><translation>Щёлкните, чтобы вписать громкость числом</translation></message>
 <message id="sound.lufs.tip"><source></source><translation>LUFS — громкость всего ролика на слух. YouTube и TikTok выравнивают примерно до −14.</translation></message>
-<message id="zoom.slider.tip"><source></source><translation>Приближение кадра. На видео — Ctrl и колесо</translation></message>
+<message id="zoom.slider.tip"><source></source><translation>Ближе и дальше. На видео — Ctrl и колесо. Отдалите — видно и то, что за краем кадра</translation></message>
 <message id="volume.off.tip"><source></source><translation>Громкость в программе, на готовый ролик не влияет. Щёлкните — выключить звук</translation></message>
 <message id="volume.on.tip"><source></source><translation>Звук выключен — щёлкните, чтобы включить</translation></message>
 <message id="time.tip"><source></source><translation>Щёлкните — перейти ко времени, правая кнопка — время в кадрах</translation></message>

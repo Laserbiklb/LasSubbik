@@ -262,6 +262,9 @@ private:
     bool m_paintWait = false;                              // рендер ждёт куска
     struct Mixed { std::vector<core::PixelsPtr> from; core::PixelsPtr dots; };
     std::map<core::Id, Mixed> m_mixed;                     // перекрытие двух кусков: на стоящем кадре — одна и та же картинка
+    std::vector<std::pair<engine::Composer::Image, engine::Place>> m_outs;       // видео и картинки кадра: когда он меньше окна, видно и то, что за краем
+    bool m_far = false;                                    // кадр меньше окна
+    void outside(ID3D11RenderTargetView *target, const D3D11_RECT &frame);
     std::vector<Drawn> m_drawn;                            // из чего собран холст
     struct Inked { std::shared_ptr<const core::Strokes> strokes; std::size_t after = 0; double order = 0; bool operator==(const Inked &) const = default; };    // после скольких клипов снизу
     std::vector<Inked> m_inkedDrawn;
