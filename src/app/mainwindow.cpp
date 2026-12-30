@@ -441,7 +441,7 @@ void MainWindow::makePlayer() {
         m_timeline->clipboard().part.each<core::Media>([&](const core::Media &m) { keep(m.path); });
         all.each<core::Clip>([&](const core::Clip &c) { for (const core::EditStep &e : c.edits) if (!e.file.empty()) keep(e.file); });     // отделённые голос и фон
     };
-    m_timeline->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
+    m_timeline->say = [this](const QString &title, const QString &text) { m_timelineSaid = m_messages->show(core::MessageKind::Info, title, text); };
     m_timeline->keyOf = [this](const char *id) { return m_commands.key(QString::fromLatin1(id)); };
     m_timeline->beforePaste = [this](core::Project part) { return ownRecordings(std::move(part)); };
     m_timeline->onMarkLane = [this] { setTab(Tab::Decor); if (m_decor) m_decor->choose(DecorTab::What::Mark); };
@@ -1196,6 +1196,7 @@ void MainWindow::setPreviewFull(bool on) {
             m_preview->raise();
         }
         m_fullWindow->setFullScreen(true);
+        showGrips(m_workspace->project());                 // рамки и ручки — долой
         // «Esc или F — выйти, пробел — пуск» сверху по центру на 2,5 с, с нынешними клавишами
         delete m_fullHint;
         if (m_player->empty()) return;
@@ -1331,7 +1332,7 @@ void MainWindow::makeWorkspace(const QString &folder) {
         m_placeBack = std::int64_t(qBound(0., o["cursor"].toDouble(), 9e15));
         if (o["scale"].toDouble() > 0) m_viewBack = core::TimeView{qMax(0., o["start"].toDouble()), o["scale"].toDouble()};
     };
-    m_workspace->onUndo = [this] { m_player->pause(); m_timeline->undone(); };
+    m_workspace->onUndo = [this] { m_player->pause(); m_timeline->undone(); if (m_timelineSaid) m_messages->close(std::exchange(m_timelineSaid, 0)); };
     m_start = new StartScreen(this);
     m_start->onOpen = [this] { m_workspace->open(); };
     m_start->onFiles = [this] { importFiles(pickFiles()); };
@@ -2078,6 +2079,7 @@ void MainWindow::importFiles(const QStringList &files, std::optional<core::DropA
             m_voice->later([this, added, first, inside] {
                 const core::Added a = added();
                 m_workspace->edit(a.project, tx("step.add"));
+                if (!a.clips.empty()) if (const auto x = m_workspace->project().get<core::Clip>(a.clips.back())) m_timeline->revealTrack(x->track);      // новое видно сразу
                 core::Picked pictures;                     // картинка после импорта выделена
                 for (const core::Id &c : a.clips) if (const auto x = a.project.get<core::Clip>(c)) if (const auto m = a.project.get<core::Media>(x->media); m && m->type == int(core::MediaType::Image)) pictures.insert(c);
                 if (!pictures.empty()) m_timeline->setPicked(pictures);

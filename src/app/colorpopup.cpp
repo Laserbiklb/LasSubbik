@@ -126,7 +126,8 @@ void ColorPopup::arrange() {
     int y = o.y() + kSquare + 10;
     m_pipette->setGeometry(o.x(), y, 28, 28);
     y += 34;
-    m_seen->setGeometry(o.x() + 78, y, 246 - 78 - 54 - 10, 28);
+    const int word = int(std::ceil(theme::textWidth(tx("color.seen"), inter()))) + 10;        // ползунок — после слова, а не под ним
+    m_seen->setGeometry(o.x() + word, y, 246 - word - 54 - 10, 28);
     m_part->setGeometry(o.x() + 246 - 54, y, 54, 28);
     y += 34;
     m_code->setGeometry(o.x() + 78, y, 246 - 78, 28);
@@ -275,7 +276,7 @@ void ColorPopup::paintEvent(QPaintEvent *e) {
     mark({s.left() + m_s * s.width(), s.top() + (1 - m_v) * s.height()}, 6, 2, solid(color()));
     mark({h.left() + 8 + m_h * (h.width() - 16), h.center().y()}, 8, 2.5, QColor::fromHsvF(float(m_h >= 1 ? 0 : m_h), 1, 1));
     const double x = body().left() + kPad;
-    theme::text(p, QRectF(x, m_seen->y(), 74, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("color.seen"), inter(), QColor(kGray));
+    theme::text(p, QRectF(x, m_seen->y(), m_seen->x() - x, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("color.seen"), inter(), QColor(kGray));
     theme::text(p, QRectF(x, m_code->y(), 68, 28), Qt::AlignLeft | Qt::AlignVCenter, tx("color.code"), inter(), QColor(kGray));
     theme::text(p, QRectF(x, m_code->geometry().bottom() + 1 + 12, 200, 16), Qt::AlignLeft | Qt::AlignVCenter, tx("color.mine"), inter(12), QColor(kGray));
     for (int i = 0; i < cells(); ++i) {

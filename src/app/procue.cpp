@@ -181,7 +181,7 @@ void ProCue::letters(QBoxLayout *v) {
 
 void ProCue::spot(QBoxLayout *v) {
     using S = core::CueStyle;
-    QBoxLayout *b = part(v, QStringLiteral("place"), tx("look.place.more"), [this](const core::Project &p) { const auto s = in(p); return tx(s.edge == S::Top ? "place.at.top" : s.edge == S::Center ? "place.at.middle" : "place.at.bottom"); });
+    QBoxLayout *b = part(v, QStringLiteral("place"), tx("look.place.more"), [this](const core::Project &p) { const auto s = in(p); if (!core::placedAt(s, S::Top) && !core::placedAt(s, S::Center) && !core::placedAt(s, S::Bottom)) return tx("place.at.own"); return tx(s.edge == S::Top ? "place.at.top" : s.edge == S::Center ? "place.at.middle" : "place.at.bottom"); });
     if (!b) return;
     const auto z = m_project.settings();
     const double unit = 1080. / std::min(z->width, z->height), wide = z->width * unit, high = z->height * unit;

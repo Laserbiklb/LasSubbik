@@ -272,7 +272,7 @@
 %1
 Их можно добавить как обычный звук.</translation></message>
 <message id="split.stretched"><source></source><translation>На вытянутой части голос не убран.</translation></message>
-<message id="hint.sound.mix"><source></source><translation>Звук разделится на две дорожки: «Голос» и «Фон». Исходный файл не меняется</translation></message>
+<message id="hint.sound.mix"><source></source><translation>«Отделить голос от музыки» разложит звук на две дорожки: «Голос» и «Фон». Исходный файл не меняется</translation></message>
 <message id="sound.better"><source></source><translation>Улучшить голос</translation></message>
 <message id="sound.where"><source></source><translation>Где звучит</translation></message>
 <message id="sound.who"><source></source><translation>Изменить голос</translation></message>
@@ -2617,6 +2617,7 @@
 <message id="color.volume"><source></source><translation>Цвет боков</translation></message>
 <message id="place.at.top"><source></source><translation>вверху</translation></message>
 <message id="place.at.middle"><source></source><translation>в центре</translation></message>
+<message id="place.at.own"><source></source><translation>своё место</translation></message>
 <message id="place.at.bottom"><source></source><translation>внизу</translation></message>
 <message id="step.look.gradient"><source></source><translation>Градиент</translation></message>
 <message id="step.look.glow"><source></source><translation>Оформление: сияние</translation></message>

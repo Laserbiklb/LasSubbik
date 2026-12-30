@@ -928,6 +928,7 @@ private:
     std::array<Button *, kTabs> m_tabs{};
     QWidget *m_top;
     TabPlate *m_plate = nullptr;
+    int m_timelineSaid = 0;                    // «Вырезано 4 с… Ctrl+Z вернёт»: отменили — сообщение уходит
     Label *m_project;
     QWidget *m_dot;
     Button *m_undo, *m_redo, *m_render;

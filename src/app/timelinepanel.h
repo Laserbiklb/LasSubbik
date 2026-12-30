@@ -267,6 +267,11 @@ private:
     void cursorMoved();
     void wheel(QWheelEvent *e, double x);
     void scrollLanes(int to);
+
+public:
+    void revealTrack(const core::Id &track);               // дорожка за краем — подъехать к ней
+
+private:
     void hover(const QPointF &p);
     bool nearLine(const QPointF &p) const;
     void drag(double x);

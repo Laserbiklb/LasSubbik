@@ -7,7 +7,7 @@
 
 namespace {
 // Какая глава у вкладки, от нуля
-int chapterOf(Tab t) { return t == Tab::Clean ? 8 : t == Tab::Decor ? 11 : t == Tab::Sound ? 12 : 3; }
+int chapterOf(Tab t) { return t == Tab::Clean ? 8 : t == Tab::Decor ? 10 : t == Tab::Sound ? 12 : 3; }
 std::optional<Tab> tabOf(const QString &s) {
     if (s == u"subs") return Tab::Subs;
     if (s == u"clean") return Tab::Clean;

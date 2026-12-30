@@ -292,6 +292,7 @@ std::optional<core::FrameBox> MainWindow::clipBox(const core::Project &p, const 
 }
 
 void MainWindow::showGrips(const core::Project &p) {
+    if (previewFull()) return m_player->setGrips({});         // на весь экран — только ролик
     checkForming(p);
     std::optional<engine::PreviewScene::Grips> g;
     if (const auto b = m_pro ? gripBox(p) : std::nullopt) {

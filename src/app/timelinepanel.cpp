@@ -645,6 +645,16 @@ void TimelinePanel::scrollLanes(int to) {
     push();
 }
 
+void TimelinePanel::revealTrack(const core::Id &track) {
+    for (std::size_t i = 0; m_rows && i < m_rows->rows.size() && i < m_lanes.size(); ++i) {
+        if (!(m_rows->rows[i]->track->id == track)) continue;
+        const int top = m_lanes[i].y, low = top + m_lanes[i].h;
+        if (low - m_scroll > room()) scrollLanes(low - room());
+        else if (top < m_scroll) scrollLanes(top);
+        return;
+    }
+}
+
 void TimelinePanel::wheel(QWheelEvent *e, double x) {
     e->accept();
     const double w = viewWidth();
