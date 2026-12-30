@@ -297,6 +297,7 @@ public:
     MenuItem formItem(const core::Id &id);
     QList<MenuItem> captionMenu(const core::Id &id);
     void setForming(const core::Id &id, Forming f);
+    const core::Project &penShown() const { return m_penShown; }
     Forming forming() const { return m_forming; }
     class FormBar *formBar() const { return m_formBar; }
     std::function<QStringList()> pickFiles;      // окно «Импорт»; автотест подставляет своё
@@ -676,6 +677,8 @@ private:
     bool finishDraw();
     void setMaskPen(CleanTab::Pen pen);
     void setMaskPull(CleanTab::Pull pull);
+    void showMasks(core::Project p);
+    core::Project m_penShown;                                  // что сейчас на видео, пока в руках карандаш маски
     bool editMask(const char *title, const std::function<void(core::Project &)> &f);
     QString cleanHint() const;
     void cleanGrips(const core::Project &p, std::optional<engine::PreviewScene::Grips> &g);

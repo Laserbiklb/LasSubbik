@@ -310,7 +310,24 @@ static void turning() {
     CHECK(wayOf(*p.get<Mask>(c)) == MaskWay::Lead);
 }
 
+// «Стереть» и невидимую маску под карандашом видно цветом, форма та же; остальные — как есть
+static void veils() {
+    Project p;
+    Track lane; lane.id = {8, 1}; lane.type = int(TrackType::Mask); p.put(lane);
+    for (const MaskWay w : {MaskWay::Erase, MaskWay::Lead, MaskWay::Blur, MaskWay::Color}) {
+        Mask m; m.id = {8, 2}; m.track = lane.id; m.end = kFlicks;
+        MaskLook l = lookOf(m); l.way = w; l.soft = 7; setLook(m, l);
+        p.put(m);
+        Project q = p;
+        veilMask(q, m.id);
+        const MaskLook z = lookOf(*q.get<Mask>(m.id));
+        const bool own = w == MaskWay::Erase || w == MaskWay::Lead;
+        CHECK(own ? z.way == MaskWay::Color && z.color == kVeil && z.soft == 7 && z.form == l.form : same(p, q));
+    }
+}
+
 int main() {
+    veils();
     turning();
     record();
     edges();

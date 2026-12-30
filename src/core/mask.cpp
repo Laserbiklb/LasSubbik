@@ -688,6 +688,18 @@ void widen(Mask &m, MaskLook &l, double x0, double y0, double x1, double y1, dou
 }
 }  // namespace
 
+void veilMask(Project &p, const Id &id) {
+    const auto was = p.get<Mask>(id);
+    if (!was) return;
+    MaskLook l = lookOf(*was);
+    if (l.way != MaskWay::Erase && l.way != MaskWay::Lead) return;         // размытие и цвет видно и так
+    Mask m = *was;
+    l.way = MaskWay::Color;
+    l.color = kVeil;
+    setLook(m, l);
+    p.put(std::move(m));
+}
+
 Penned penMask(Project &p, const Id &id, std::int64_t time, const std::vector<Spot> &dots, double radius, bool cut) {
     const auto was = p.get<Mask>(id);
     if (!was || !open(p, *was) || dots.empty()) return Penned::No;

@@ -90,6 +90,9 @@ void straighten(Project &p, const Id &id);                 // «Вернуть �
 
 // ---- карандаш и ластик: dots — точки кадра, radius — единицы. Карандаш за рамкой её расширяет
 enum class Penned { No, Yes, Clipped, Led };               // за рамку не вышло: Clipped — у маски сетка, Led — за ней едут другие
+// Пока в руках карандаш или ластик: «Стереть» и невидимую маску видно полупрозрачным цветом с чертой по краю, как «Быструю маску»
+inline constexpr const char *kVeil = "#ff3d4d70";
+void veilMask(Project &p, const Id &id);
 Penned penMask(Project &p, const Id &id, std::int64_t time, const std::vector<Spot> &dots, double radius, bool cut);
 
 // ---- мышь: точки кадра

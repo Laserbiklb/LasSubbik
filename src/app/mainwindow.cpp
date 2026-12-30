@@ -1655,6 +1655,7 @@ void MainWindow::projectChanged() {
     showClean();
     showPro();
     showWorks();
+    if (m_maskPen != CleanTab::Pen::None) showMasks(w.project());      // просмотр взял новый проект, а маску рисуют дальше
 }
 
 QList<MenuItem> MainWindow::recentMenu() {

@@ -24,8 +24,8 @@ void MainWindow::makeClean() {
     m_clean = new CleanTab(*m_left, *m_right, m_settings, this);
     m_clean->refuse = [this] { return m_voice->refuse(); };
     m_clean->say = [this](const QString &title, const QString &text) { m_messages->show(core::MessageKind::Info, title, text); };
-    m_clean->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { m_player->showLive(m_workspace->project(), m_player->cursor()); showClean(); } };
-    m_clean->onLive = [this](const core::Project &p) { m_player->showLive(p, m_player->cursor()); showGrips(p); };
+    m_clean->onEdit = [this](core::Project p, const QString &title, const QString &merge) { if (!m_workspace->edit(std::move(p), title, merge)) { showMasks(m_workspace->project()); showClean(); } };
+    m_clean->onLive = [this](const core::Project &p) { showMasks(p); showGrips(p); };
     m_clean->onHint = m_look->onHint;
     m_clean->record = [this] { return m_autokey; };
     m_clean->onPick = [this](const core::Id &id, bool more) {
@@ -182,6 +182,16 @@ bool MainWindow::finishDraw() {
 
 // ---------------------------------------------------------------- режимы
 
+// Правка масок сразу на видео; с карандашом или ластиком — вместе с начатым штрихом
+void MainWindow::showMasks(core::Project p) {
+    if (m_maskPen != CleanTab::Pen::None) {
+        if (m_stroke && m_stroke->dots.size()) core::penMask(p, m_modeMask, m_player->place(), m_stroke->dots, m_clean->brush(), m_stroke->cut);
+        core::veilMask(p, m_modeMask);
+        m_penShown = p;
+    }
+    m_player->showLive(p, m_player->cursor());
+}
+
 void MainWindow::setMaskPen(CleanTab::Pen pen) {
     if (pen == m_maskPen) return;
     using P = CleanTab::Pen;
@@ -203,6 +213,8 @@ void MainWindow::setMaskPen(CleanTab::Pen pen) {
     m_stroke.reset();
     m_maskPen = pen;
     m_clean->setPen(pen);
+    showMasks(m_workspace->project());
+    if (pen == P::None) m_penShown = {};
     if (pen == P::None) m_preview->unsetCursor();
     showGrips(m_workspace->project());
     showHint();
@@ -304,7 +316,7 @@ void MainWindow::cleanGrips(const core::Project &p, std::optional<engine::Previe
     if (m_mask && m_mask->drag) { own.lineX = m_mask->drag->lineX(); own.lineY = m_mask->drag->lineY(); }
     if (m_maskPen != CleanTab::Pen::None && m_penAt) {
         const bool cut = m_stroke ? m_stroke->cut : m_maskPen == CleanTab::Pen::Eraser;
-        own.brush = engine::PreviewScene::Grips::Brush{*m_penAt, core::Canvas(p).dots(m_clean->brush()), cut, true, m_stroke ? m_stroke->dots : std::vector<core::Spot>{}};
+        own.brush = engine::PreviewScene::Grips::Brush{*m_penAt, core::Canvas(p).dots(m_clean->brush()), cut, true, {}};
         any = true;
     }
     if (followGrips(p, own)) any = true;
@@ -375,6 +387,7 @@ bool MainWindow::pressClean(const QPointF &px, Qt::KeyboardModifiers k, bool rig
         m_stroke = Stroke{right || m_maskPen == CleanTab::Pen::Eraser, {}, right};
         if ((k & Qt::ShiftModifier) && m_penLast) m_stroke->dots.push_back(*m_penLast);
         m_stroke->dots.push_back(q);
+        showMasks(p);
         showGrips(p);
         return true;
     }
@@ -426,7 +439,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
     if (m_stroke) {
         m_penAt = q;
         const core::Spot &last = m_stroke->dots.back();
-        if (std::hypot(q.x - last.x, q.y - last.y) >= std::max(.5, .2 * core::Canvas(p).dots(m_clean->brush()))) m_stroke->dots.push_back(q);
+        if (std::hypot(q.x - last.x, q.y - last.y) >= std::max(.5, .2 * core::Canvas(p).dots(m_clean->brush()))) { m_stroke->dots.push_back(q); showMasks(p); }
         showGrips(p);
         return;
     }
@@ -452,7 +465,7 @@ void MainWindow::pullClean(const QPointF &px, Qt::KeyboardModifiers k) {
         m_mask->now = p;
         core::changeMask(m_mask->now, m_mask->mask, [&](core::MaskLook &z) { z.mesh = mesh; });
     }
-    m_player->showLive(m_mask->now, m_player->cursor());
+    showMasks(m_mask->now);
     if (!restPanel()) m_clean->show(m_mask->now, m_timeline->picked(), m_maskMain, m_player->place());
     showGrips(m_mask->now);
 }
@@ -482,6 +495,7 @@ void MainWindow::dropClean(const QPointF &px) {
         m_penLast = s.dots.back();
         core::Penned r = core::Penned::No;
         editMask(s.cut ? "step.mask.eraser" : "step.mask.pencil", [&](core::Project &p) { r = core::penMask(p, m_modeMask, m_player->place(), s.dots, m_clean->brush(), s.cut); });
+        if (r == core::Penned::No) showMasks(m_workspace->project());        // мимо: показанное убирается
         if (r == core::Penned::Clipped || r == core::Penned::Led) m_messages->show(core::MessageKind::Info, tx(r == core::Penned::Led ? "mask.pen.led" : "mask.pen.clipped"));
         showGrips(m_workspace->project());
         return;
@@ -496,15 +510,15 @@ void MainWindow::dropClean(const QPointF &px) {
     const auto was = m_workspace->project().get<core::Mask>(press->mask);
     const bool free = was && core::lookOf(*was).corners.has_value();
     const char *title = press->hit.what == H::Pin ? "step.mask.mesh" : press->hit.what == H::Turn ? "step.mask.turn" : press->hit.what == H::Body ? "step.mask.move" : press->hit.what == H::Lean || free ? "step.mask.lean" : "step.mask.size";
-    if (core::same(press->now, m_workspace->project()) || !m_workspace->edit(std::move(press->now), tx(title))) { m_player->showLive(m_workspace->project(), m_player->cursor()); showClean(); }
+    if (core::same(press->now, m_workspace->project()) || !m_workspace->edit(std::move(press->now), tx(title))) { showMasks(m_workspace->project()); showClean(); }
     showGrips(m_workspace->project());
 }
 
 // Esc: сначала начатое мышью, потом режим
 bool MainWindow::cancelClean() {
-    if (m_stroke) { m_stroke.reset(); showGrips(m_workspace->project()); return true; }
+    if (m_stroke) { m_stroke.reset(); showMasks(m_workspace->project()); showGrips(m_workspace->project()); return true; }
     if (auto press = std::exchange(m_mask, {}); press && press->on) {
-        m_player->showLive(m_workspace->project(), m_player->cursor());
+        showMasks(m_workspace->project());
         showClean();
         showGrips(m_workspace->project());
         return true;

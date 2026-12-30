@@ -21,7 +21,15 @@ float soft(float2 p) {
 }
 Out both(float4 add, float off) { Out o; o.add = add; o.off = off; return o; }
 
-Out tinted(float4 at : SV_Position) { float s = soft(at.xy); return both(color * s, color.a * s); }
+Out tinted(float4 at : SV_Position) {
+    const float s = soft(at.xy);
+    if (regionAt.x > 0 && s > 0) {                     // край маски: рядом её уже нет
+        const float r = regionAt.x;
+        const float near_ = min(min(soft(at.xy + float2(r, 0)), soft(at.xy - float2(r, 0))), min(soft(at.xy + float2(0, r)), soft(at.xy - float2(0, r))));
+        if (s >= .5 && near_ < .5) return both(float4(1, 1, 1, 1) * .9, .9);
+    }
+    return both(color * s, color.a * s);
+}
 Out hazed(float4 at : SV_Position) { float s = soft(at.xy); return both(Blurred.Load(int3(int2(at.xy) - regionAt, 0)) * s, s); }
 // Над видео лежит что-то ещё: по чёткой форме оно стирается, а видео под ним меняется и рядом с ней
 Out bared(float4 at : SV_Position) {

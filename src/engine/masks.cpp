@@ -197,6 +197,7 @@ bool Masks::draw(Composer &composer, const Composer::Image &canvas, const Compos
         const double alpha = part(color, 7, 1);
         for (int i = 0; i < 3; ++i) a.color[i] = float(part(color, std::size_t(1 + i * 2), 0) * alpha);
         a.color[3] = float(alpha);
+        a.regionAt[0] = color == core::kVeil ? 1 + h / 1080 : 0;       // черта по краю, толще у больших кадров
         pass(canvas.target.Get(), m_tinted.Get(), w, h, softBox, a, {soft.Get(), nullptr, nullptr, nullptr});
     }
     return SUCCEEDED(m_error);

@@ -218,7 +218,10 @@ static void work(MainWindow &w, Settings &, const QString &dir) {
     const QPoint side = middle(one) + QPoint(60, 0);
     send(QEvent::MouseButtonPress, middle(one));
     for (int i = 1; i <= 8; ++i) send(QEvent::MouseMove, middle(one) + (side - middle(one)) * i / 8);
-    CHECK(grips() && grips()->brush && grips()->brush->trail.size() > 2);
+    {   // штрих виден сразу, ещё до того как отпустили; в проекте его пока нет
+        const auto live = w.penShown().get<Mask>(one);
+        CHECK(grips() && grips()->brush && grips()->brush->trail.empty() && live && lookOf(*live).strokes.size() == 1 && look(one).strokes.empty());
+    }
     QTest::qWait(60);
     saveWhole(w, "Чистка-карандаш");
     send(QEvent::MouseButtonRelease, side);
