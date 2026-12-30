@@ -30,7 +30,6 @@ struct TimelineScene {
     std::vector<core::Lane> lanes;
     int scroll = 0;                // на сколько дорожки прокручены вниз
     core::Id hover;                // клип под мышью
-    std::shared_ptr<const std::set<core::Id>> leveled{};       // у каких звуков видна линия громкости
     std::shared_ptr<const std::set<core::Id>> lost;    // файлы, которых нет
     std::shared_ptr<const std::set<core::Id>> picked;  // выделены
     std::shared_ptr<const std::set<core::Id>> ghosts;  // копируются: на месте оригинала — пунктир

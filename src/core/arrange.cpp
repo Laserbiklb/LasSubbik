@@ -1,4 +1,5 @@
 #include "arrange.h"
+#include "cross.h"
 #include "frameindex.h"
 #include "join.h"
 #include "lead.h"
@@ -280,7 +281,20 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
                 m_moved = true;
             }
         }
-        if (!isNew && ((taken(to, from, end, except) && !(t.push && !w.copy && own->type == lead)) || crowded(to, from, end))) {
+        // Одни звуки, без видео: положили краем на соседний — перекрёстное затухание между ними, а не другая дорожка
+        std::vector<Id> under;
+        if (!isNew && !w.copy && lead == int(TrackType::Audio) && taken(to, from, end, except)) {
+            const TrackRow &row = *m_rows.rows[std::size_t(rowAt(to))];
+            bool edges = true;
+            for (std::size_t i = row.from(from); i < row.bars.size() && row.bars[i].start < end; ++i) {
+                const Bar &b = row.bars[i];
+                if (except.contains(b.id) || b.end <= from) continue;
+                edges = edges && ((b.start < from && b.end < end) || (b.start > from && b.end > end));
+                under.push_back(b.id);
+            }
+            if (!edges || under.empty() || under.size() > 2) under.clear();
+        }
+        if (under.empty() && !isNew && ((taken(to, from, end, except) && !(t.push && !w.copy && own->type == lead)) || crowded(to, from, end))) {
             // Копия легла поверх своего оригинала — на свободную дорожку того же вида, выше
             if (!w.copy || taken(to, from, end, m_all)) return false;
             Id free;
@@ -302,6 +316,8 @@ bool Move::attempt(const Try &t, const Where &w, Arranged &out) {
         const Id link = w.copy && m_links.contains(x.link) ? m_links[x.link] : Id{};
         const Id group = !w.copy ? x.group : m_groups.contains(x.group) ? m_groups[x.group] : Id{};
         place(out.project, x, to, t.by, as, link, group);
+        for (const Id &id : under) if (!crossOver(out.project, as, id)) return false;
+        if (!under.empty()) m_moved = true;
         puts.push_back({&x, isNew && !below.contains(to) ? x.track : to, as, link, group});
         if (w.copy) out.pieces.insert(as);
     }

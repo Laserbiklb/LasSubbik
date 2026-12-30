@@ -1,4 +1,5 @@
 #include "mixer.h"
+#include "cross.h"
 #include "compound.h"
 #include "files.h"
 #include "frameindex.h"
@@ -115,7 +116,9 @@ void Mixer::setProject(core::Project p) {
         if (!d.empty()) m_ducks.emplace(t.id, std::move(d));
     });
     std::map<core::Id, std::size_t> places;
-    for (const core::Layer &l : core::soundsIn(m_project, INT64_MIN, INT64_MAX, !m_film)) {
+    const auto wider = core::heardWider(m_project);        // перекрёстное затухание: куски заходят друг на друга
+    for (core::Layer l : core::soundsIn(m_project, INT64_MIN, INT64_MAX, !m_film)) {
+        if (const auto w = wider.find(l.clip->id); w != wider.end()) l.clip = w->second;
         const auto [i, first] = places.try_emplace(l.clip->track, m_lanes.size());
         if (first) m_lanes.push_back({m_project.get<core::Track>(l.clip->track), {}});
         m_lanes[i->second].pieces.push_back({l.clip, l.media, core::scaled(l.clip->start, 1, kSample), core::scaled(l.clip->start + l.clip->length, 1, kSample)});
@@ -158,14 +161,15 @@ void Mixer::settle(Lane &l) const {
     for (const core::PlaceJoint &j : core::placeJoints(m_project, l.track->id)) joints[j.left] = j.length / kSample;
     for (std::size_t i = 0; i < l.pieces.size(); ++i) {
         const Piece &p = l.pieces[i];
-        const bool touch = i && l.pieces[i - 1].end == p.start;
-        if (touch) {
+        const bool over = i && l.pieces[i - 1].end > p.start, touch = over || (i && l.pieces[i - 1].end == p.start);
+        if (touch && !over) {
             const core::Clip &a = *l.pieces[i - 1].clip, &b = *p.clip;
             const std::int64_t gap = a.reversed ? a.in - core::pieceEnd(b) : core::pieceEnd(a) - b.in;
             if (a.media == b.media && a.stream == b.stream && a.reversed == b.reversed && a.speedNum == b.speedNum && a.speedDen == b.speedDen && std::abs(gap) <= kSample) l.pieces[i - 1].runsOut = l.pieces[i].runsIn = true;
         }
         if (touch && places[i] == places[i - 1]) { l.homes.back().stay.end = p.end; continue; }
         Home h{p.clip->id, {places[i], p.start, p.end}};
+        if (over) h.stay.start = l.homes.back().stay.end = (p.start + l.pieces[i - 1].end) / 2;       // место меняется посередине затухания
         if (touch) if (const auto j = joints.find(l.pieces[i - 1].clip->id); j != joints.end()) h.stay.in = l.homes.back().stay.out = j->second / 2 * 2;
         l.homes.push_back(h);
     }
@@ -322,6 +326,7 @@ void Mixer::dry(const Lane &l, std::int64_t from, float *out, float *gain, int c
     std::fill_n(out, count * 2, 0.f);
     std::fill_n(gain, count, 0.f);
     float level[kBlock * 2];
+    std::int64_t full = INT64_MIN;                 // до сих пор уже звучит прежний кусок
     for (const Piece &p : l.pieces) {
         if (p.start >= from + count) break;
         const std::int64_t begin = std::max(from, p.start), end = std::min(from + count, p.end);
@@ -331,7 +336,6 @@ void Mixer::dry(const Lane &l, std::int64_t from, float *out, float *gain, int c
         const int n = int(end - begin), at = int(begin - from);
         m_part.resize(std::size_t(n) * 2);
         whole(p, *s, begin - p.start, m_part.data(), n);
-        std::copy_n(m_part.data(), std::size_t(n) * 2, out + at * 2);
         std::fill_n(level, n * 2, 1.f);
         // Уголок в 10 мс у разреза — от щелчка; щёлкать нечему, если запись идёт дальше, а провал в голосе был бы слышен
         core::Clip c = *p.clip;
@@ -339,7 +343,15 @@ void Mixer::dry(const Lane &l, std::int64_t from, float *out, float *gain, int c
         if (p.runsIn && c.fadeIn <= corner) c.fadeIn = 0;
         if (p.runsOut && c.fadeOut <= corner) c.fadeOut = 0;
         core::ClipLevel(c).apply(begin - p.start, level, n);
-        for (int i = 0; i < n; ++i) gain[at + i] = level[i * 2];
+        // Где куски заходят друг на друга, они складываются уже со своей громкостью
+        const int both = int(std::clamp<std::int64_t>(full - begin, 0, n));
+        for (int i = 0; i < both; ++i) {
+            for (int side = 0; side < 2; ++side) { float &o = out[(at + i) * 2 + side]; o = o * gain[at + i] + m_part[std::size_t(i * 2 + side)] * level[i * 2]; }
+            gain[at + i] = 1;
+        }
+        std::copy_n(m_part.data() + both * 2, std::size_t(n - both) * 2, out + (at + both) * 2);
+        for (int i = both; i < n; ++i) gain[at + i] = level[i * 2];
+        full = std::max(full, end);
     }
 }
 

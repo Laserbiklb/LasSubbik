@@ -1,6 +1,8 @@
 #include "timelinepanel.h"
 #include "cleantab.h"
 #include "compound.h"
+#include "cross.h"
+#include "join.h"
 #include "dialog.h"
 #include "protab.h"
 #include "timecode.h"
@@ -12,6 +14,8 @@
 #include <QEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 
 using namespace theme;
 
@@ -485,7 +489,7 @@ void TimelinePanel::setProject(const core::Project &p, const core::Id &id) {
     dropLeave();
     if (m_grab == Grab::Level || m_level) { m_grab = Grab::None; m_level.reset(); m_live = {}; m_tip = {}; }
     if (arranging()) { m_grab = Grab::None; m_edge.stop(); m_move.reset(); m_trim.reset(); m_pace.reset(); m_tip = {}; m_ripple.reset(); m_live = {}; m_frame = {}; }
-    if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_levels.clear(); m_grab = Grab::None; m_edge.stop(); }
+    if (other) { m_picked.clear(); m_aim = {}; m_lasts = 0; m_scroll = 0; m_fresh = true; m_hover = {}; m_lost.reset(); m_grab = Grab::None; m_edge.stop(); }
     // В пустой проект добавили ролик — он виден целиком; дальше масштаб выбирает человек
     if (m_fresh && (other || before <= 0) && end() > 0) m_aim = core::fitView(end(), viewWidth());
     m_aim = core::boundView(m_aim, end(), viewWidth());
@@ -563,7 +567,6 @@ void TimelinePanel::push() {
     s.lanes = m_live.rows && m_live.lanes.size() == m_live.rows->rows.size() ? m_live.lanes : m_lanes;
     s.scroll = m_scroll;
     s.hover = m_hover;
-    s.leveled = m_levels.empty() ? nullptr : std::make_shared<const std::set<core::Id>>(m_levels);
     s.lost = m_lost;
     s.lostText = tx("clip.lost").toStdString();
     s.led = m_led;
@@ -690,7 +693,11 @@ TimelinePanel::Hit TimelinePanel::hitAt(const QPointF &p) const {
     if (h.bar->kind == core::Kind::Clip && row.track->type == int(core::TrackType::Audio) && m_tool == Tool::Cursor) {
         const core::Lane &lane = m_lanes[std::size_t(h.row)];
         h.box = {a, double(kRuler + lane.y - m_scroll + 1), b - a, double(lane.h - 2)};
-        if (m_levels.contains(h.bar->id)) h.level = core::levelHit(static_cast<const core::Clip &>(*h.bar->what), h.box, p.x(), p.y(), b - a > 21 ? 7 : 0);
+        h.level = core::levelHit(static_cast<const core::Clip &>(*h.bar->what), h.box, p.x(), p.y(), b - a > 21 ? 7 : 0, false);
+        for (const bool out : {false, true}) if (!h.level.what) if (const auto x = core::crossAt(m_project, static_cast<const core::Clip &>(*h.bar->what), out)) {
+            const double half = double(x->length) / 2 / double(h.bar->end - h.bar->start) * (b - a);
+            if (std::abs(p.x() - (out ? b - half : a + half)) <= 5) h.level.what = out ? core::LevelHit::Out : core::LevelHit::In;
+        }
         if (h.level.what) h.left = h.right = false;
     }
     return h;
@@ -815,7 +822,7 @@ void TimelinePanel::hover(const QPointF &p) {
     if (hoverKeys(p)) return;
     const Hit h = hitAt(p);
     using Level = core::LevelHit;
-    const bool grip = h.level.what == Level::Point || h.level.what == Level::In || h.level.what == Level::Out;
+    const bool grip = h.level.what;
     const bool bright = nearLine(p) && !h.left && !h.right && !grip;      // край клипа, точка и уголок главнее линии
     core::Id at;
     QString name;
@@ -824,7 +831,8 @@ void TimelinePanel::hover(const QPointF &p) {
         name = QString::fromStdString(core::barName(*h.bar, wayNames()));
         if (const int n = core::barKeys(*h.bar)) name += QStringLiteral(" · ") + tx("clip.keys").arg(n);
     }
-    m_view->setCursor(bright || h.left || h.right || h.level.what == Level::In || h.level.what == Level::Out ? Qt::SizeHorCursor : h.level.what == Level::Point ? Qt::PointingHandCursor : h.level.what == Level::Line ? Qt::SizeVerCursor : Qt::ArrowCursor);
+    if (h.level.what == Level::In || h.level.what == Level::Out) m_view->setCursor(fadeCursor(h.level.what == Level::Out));
+    else m_view->setCursor(bright || h.left || h.right ? Qt::SizeHorCursor : Qt::ArrowCursor);
     if (at == m_hover && bright == m_bright) return;
     if (!(at == m_hover)) { Tooltips::hideNow(); m_view->setToolTip(name); }
     m_hover = at;
@@ -943,7 +951,6 @@ void TimelinePanel::press(QMouseEvent *e) {
     const bool free = h.bar && !m_rows->rows[std::size_t(h.row)]->track->locked;
     m_taken = free ? h.bar->id : core::Id{};
     m_left = h.left;
-    const auto fresh = std::exchange(m_freshPoint, {{}, -1});
     if (free && m_held & Qt::AltModifier && h.box.w > 0) {      // Alt — только отрезок, что бы ни было под мышью
         m_grab = Grab::Segment;
         m_levelAt = h;
@@ -953,14 +960,7 @@ void TimelinePanel::press(QMouseEvent *e) {
         return clearSegment();
     }
     if (m_segment.clip && !(m_segment.clip == m_taken)) clearSegment();
-    if (const auto what = h.level.what; free && what && !(what == core::LevelHit::Line && nearLine(p))) {
-        // Второй щелчок двойного: точка убирается, если не он её и поставил
-        if (e->type() == QEvent::MouseButtonDblClick && what == core::LevelHit::Point) {
-            m_grab = Grab::None;
-            if (fresh.first == m_taken && fresh.second == h.level.index) return;
-            if (refuse && refuse()) return;
-            return editClip(m_taken, "step.point.drop", [&](core::Clip &c) { c.levels.erase(c.levels.begin() + h.level.index); });
-        }
+    if (const auto what = h.level.what; free && what) {
         m_grab = Grab::Level;
         m_levelAt = h;
         m_levelAt.bar = nullptr;
@@ -1239,42 +1239,52 @@ void TimelinePanel::dropLevel() {
 }
 
 void TimelinePanel::clickLevel(const QPointF &p) {
-    const core::LevelHit h = m_levelAt.level;
     if (m_held & Qt::ControlModifier) return click(p, m_held);
     const core::Id id = m_taken;
-    if (h.what == core::LevelHit::Line) {
-        if (refuse && refuse()) return;
-        core::Clip c = *m_project.get<core::Clip>(id);
-        const int n = core::addPoint(c, core::sampleOfTime(c, m_from));
-        if (n >= 0) {
-            core::Project now = m_project;
-            now.put(std::move(c));
-            m_quiet = true;
-            edit(std::move(now), "step.point");
-            m_freshPoint = {id, n};
-        }
-    }
     setPicked(unit(id));
     if (onOpen) if (const Hit now = hitAt(p); now.bar) onOpen(now.bar->look);
 }
 
-QList<MenuItem> TimelinePanel::levelMenu(const core::Id &id, const core::LevelHit &h) {
+// Какой переход у края: форма и «Убрать»
+QList<MenuItem> TimelinePanel::fadeItems(const std::vector<core::Id> &clips, bool out) {
     QList<MenuItem> l;
-    const auto clip = m_project.get<core::Clip>(id);
-    const auto item = [&](const char *name, std::function<void()> run, bool checked = false) { MenuItem m; m.text = tx(name); m.run = [this, run = std::move(run)] { if (!refuse || !refuse()) run(); }; m.checked = checked; l << m; };
-    if (h.what == core::LevelHit::Point) {
-        const int i = h.index;
-        item("point.drop", [this, id, i] { editClip(id, "step.point.drop", [i](core::Clip &c) { if (i < int(c.levels.size())) c.levels.erase(c.levels.begin() + i); }); });
-        item("point.drop.all", [this, id] { editClip(id, "step.point.drop.all", [](core::Clip &c) { c.levels.clear(); }); });
-        l << MenuItem::separator();
-        const std::pair<const char *, core::Ease> shapes[] = {{"ease.linear", core::Ease::Linear}, {"ease.smooth", core::Ease::Smooth}, {"ease.in", core::Ease::In}, {"ease.out", core::Ease::Out}, {"ease.hold", core::Ease::Hold}};
-        for (const auto &[name, ease] : shapes) item(name, [this, id, i, ease = ease] { editClip(id, "step.point.shape", [i, ease](core::Clip &c) { if (i < int(c.levels.size())) c.levels[std::size_t(i)].ease = ease; }); }, clip->levels[std::size_t(i)].ease == ease);
-        return l;
+    const auto change = [this, clips, out](const char *title, const std::function<void(core::Clip &)> &f) {
+        if (refuse && refuse()) return;
+        core::Project p = m_project;
+        for (const core::Id &id : clips) if (const auto c = p.get<core::Clip>(id)) if (const auto x = core::crossAt(p, *c, out)) core::dropJoin(p, x->left);
+        core::changeClips(p, clips, f);
+        edit(std::move(p), title);
+    };
+    const auto first = m_project.get<core::Clip>(clips.front());
+    const auto cross = first ? core::crossAt(m_project, *first, out) : std::nullopt;
+    const bool here = first && !cross && core::fadeSeen(*first, out);
+    // Рядом встык другой звук — затухание может быть общим
+    if (const auto other = first && clips.size() == 1 ? core::touching(m_project, *first, out) : nullptr) {
+        MenuItem m;
+        m.text = tx("fade.cross");
+        m.checked = bool(cross);
+        const core::Clip &a = out ? *first : *other, &b = out ? *other : *first;
+        m.enabled = cross || core::crossRoom(m_project, a, b) >= core::kFlicks / 10;
+        if (!m.enabled) m.hint = tx("fade.cross.no");
+        m.run = [this, id = a.id] {
+            if (refuse && refuse()) return;
+            core::Project p = m_project;
+            if (core::setCross(p, id, core::kFlicks)) edit(std::move(p), "fade.cross");
+        };
+        l << m << MenuItem::separator();
     }
-    const bool out = h.what == core::LevelHit::Out;
-    const std::pair<const char *, core::Fade> shapes[] = {{"fade.smooth", core::Fade::Smooth}, {"fade.even", core::Fade::Even}, {"fade.fast", core::Fade::Fast}, {"fade.slow", core::Fade::Slow}};
-    for (const auto &[name, shape] : shapes) item(name, [this, id, out, shape = shape] { editClip(id, out ? "step.fade.out.shape" : "step.fade.in.shape", [out, shape](core::Clip &c) { (out ? c.fadeOutShape : c.fadeInShape) = shape; }); }, (out ? clip->fadeOutShape : clip->fadeInShape) == shape);
-    return l;
+    for (const auto &[name, shape] : {std::pair{"fade.smooth.short", core::Fade::Smooth}, {"fade.even", core::Fade::Even}, {"fade.fast", core::Fade::Fast}, {"fade.slow", core::Fade::Slow}}) {
+        MenuItem m;
+        m.text = tx(name);
+        m.checked = here && (out ? first->fadeOutShape : first->fadeInShape) == shape;
+        m.run = [change, out, shape = shape] { change(out ? "step.fade.out" : "step.fade.in", [out, shape](core::Clip &c) { core::putFade(c, out, shape); }); };
+        l << m;
+    }
+    MenuItem drop;
+    drop.text = tx("fade.drop");
+    drop.enabled = here || cross;
+    drop.run = [change, out] { change("fade.drop", [out](core::Clip &c) { core::dropFade(c, out); }); };
+    return l << MenuItem::separator() << drop;
 }
 
 // ---------------------------------------------------------------- действия
@@ -1416,7 +1426,6 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     }
     const core::Id id = h.bar->id;
     if (!m_picked.contains(id)) setPicked(unit(id));   // внутри выделения оно остаётся
-    if (h.level.what && h.level.what != core::LevelHit::Line) return levelMenu(id, h.level);
     const core::Look look = h.bar->look;
     const bool comp = look == core::Look::Compound;
     const bool sound = look == core::Look::Voice || look == core::Look::Music || look == core::Look::Record || (comp && m_rows->rows[std::size_t(h.row)]->track->type == int(core::TrackType::Audio));
@@ -1462,14 +1471,28 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
             l << MenuItem::separator();
         }
         joined();
-        {   // Линия громкости, её точки, плавное начало и конец
+        {   // Плавное начало и конец
             std::vector<core::Id> clips;
             for (const core::Id &k : m_picked) if (const auto c = m_project.get<core::Clip>(k)) if (const auto t = m_project.get<core::Track>(c->track); t && t->type == int(core::TrackType::Audio)) clips.push_back(k);
             if (clips.empty()) clips.push_back(id);
-            const bool on = m_levels.contains(id);
-            item("clip.join", [this, clips, on] { showLevels(clips, !on); });
-            l.last().checked = on;
-            l.last().hint = tx("clip.level.tip");
+            // У края — сразу форма перехода, посередине — сначала с какой стороны
+            const auto edge = [&](bool out) { const auto c = m_project.get<core::Clip>(id); const core::Fades f = core::fadesOf(*c); return std::max(40., double(out ? f.out : f.in) / double(c->length) * h.box.w + 6); };
+            const double left = p.x() - h.box.x, right = h.box.x + h.box.w - p.x();
+            const bool start = left <= edge(false) && left <= right, end = !start && right <= edge(true);
+            item("clip.join", [] {});
+            l.last().sub = [this, clips, start, end] {
+                if (start || end) return fadeItems(clips, end);
+                QList<MenuItem> k;
+                for (const bool out : {false, true}) { MenuItem m; m.text = tx(out ? "fade.at.end" : "fade.at.start"); m.sub = [this, clips, out] { return fadeItems(clips, out); }; k << m; }
+                return k;
+            };
+            // Точки громкости из прежних проектов: линии больше нет, но звук по ним идёт — их можно только убрать
+            if (const auto c = m_project.get<core::Clip>(id); c && !c->levels.empty()) item("point.drop.all", [this, clips] {
+                if (refuse && refuse()) return;
+                core::Project q = m_project;
+                core::changeClips(q, clips, [](core::Clip &k) { k.levels.clear(); });
+                edit(std::move(q), "point.drop.all");
+            });
         }
     } else {
         joined();
@@ -1512,9 +1535,32 @@ QList<MenuItem> TimelinePanel::menuAt(const QPointF &p) {
     return l;
 }
 
-void TimelinePanel::showLevels(const std::vector<core::Id> &clips, bool on) {
-    for (const core::Id &id : clips) if (on) m_levels.insert(id); else m_levels.erase(id);
-    push();
+// Мышь на краю перехода — не обычная двойная стрелка: под ней блок с кривой, и сразу видно, что тянется переход
+QCursor TimelinePanel::fadeCursor(bool out) {
+    static const auto draw = [](bool end) {
+        constexpr double k = 2;                                // чётко и на крупном масштабе
+        QPixmap m(int(32 * k), int(32 * k));
+        m.setDevicePixelRatio(k);
+        m.fill(Qt::transparent);
+        QPainter p(&m);
+        p.setRenderHint(QPainter::Antialiasing);
+        for (const auto &[ink, wide] : {std::pair(QColor(0, 0, 0, 220), 4.2), {QColor(255, 255, 255), 1.7}}) {
+            p.setPen(QPen(ink, wide, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawLine(QPointF(16, 3), QPointF(16, 15));
+            p.drawPolyline(QPolygonF{QPointF(9.5, 6), QPointF(6, 9), QPointF(9.5, 12)});
+            p.drawPolyline(QPolygonF{QPointF(22.5, 6), QPointF(26, 9), QPointF(22.5, 12)});
+            p.drawLine(QPointF(6, 9), QPointF(12.5, 9));
+            p.drawLine(QPointF(19.5, 9), QPointF(26, 9));
+            p.drawRect(QRectF(9, 18.5, 14, 9.5));
+            QPainterPath bow;
+            if (end) { bow.moveTo(9, 18.5); bow.quadTo(19, 19, 23, 28); } else { bow.moveTo(9, 28); bow.quadTo(13, 19, 23, 18.5); }
+            p.drawPath(bow);
+        }
+        p.end();
+        return QCursor(m, 16, 9);
+    };
+    static const QCursor in = draw(false), last = draw(true);
+    return out ? last : in;
 }
 
 void TimelinePanel::contextMenu(const QPointF &p, const QPoint &global) {

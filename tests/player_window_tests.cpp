@@ -1267,70 +1267,37 @@ static void loudness(MainWindow &w, Settings &s) {
     if (lane.h - 2 < core::kLineHeight) return;
     const core::ClipBox box{0, 24. + lane.y + 1, 400, lane.h - 2.};
     const auto clip = [&] { return *now().get<core::Clip>(id); };
-    // Сначала линии нет: её показывает «Переход» в меню правой кнопки
+    // Линии громкости на куске нет: громкость — ползунком. Точки из прежних проектов звучат, их можно убрать
     {
         const QPointF spot(200, box.y + box.h / 2);
-        const MenuItem on = find(t.menuAt(spot), "Переход");
-        CHECK(!t.levelsShown(id) && !scene().leveled && on.run && !on.checked);
-        if (on.run) on.run();
-        CHECK(t.levelsShown(id) && scene().leveled && scene().leveled->contains(id) && find(t.menuAt(spot), "Переход").checked);
+        CHECK(find(t.menuAt(spot), "Убрать точки громкости").text.isEmpty());
+        core::Project q = now();
+        core::Clip c = clip(); c.levels = {{48000, -10}, {96000, -20}}; q.put(c);
+        w.workspace().edit(std::move(q), "Точки");
+        const MenuItem drop = find(t.menuAt(spot), "Убрать точки громкости");
+        CHECK(drop.run);
+        if (drop.run) drop.run();
+        CHECK(clip().levels.empty());
     }
-    const auto y = [&](double db) { return core::levelY(db, box); };
-    // Линия: число у мыши, просмотр меняется на ходу, один шаг; Esc возвращает
-    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
-    move({200, y(0) + 10});
-    move({200, y(0) + 20});
-    CHECK(scene().tip.text.ends_with(" дБ") && clip().volume == 1 && doc.state().pos == tall);
-    saveWhole(w, "громкость_тянут");
-    CHECK(t.cancel() && scene().tip.text.empty());
-    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 20));
-    CHECK(clip().volume == 1 && doc.state().pos == tall);
-    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0))));
-    move({200, y(0) + 10});
-    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(200, qRound(y(0)) + 10));
-    CHECK(clip().volume < 1 && clip().volume > 0 && title() == "Громкость клипа" && doc.state().pos == tall + 1);
-    w.commands().trigger("undo");
-    CHECK(clip().volume == 1);
-    // Щелчок ставит точку; второй щелчок этого же двойного её не удаляет, следующий двойной — удаляет
-    const QPoint on(150, qRound(y(0)));
-    QTest::mouseClick(v, Qt::LeftButton, {}, on);
-    CHECK(clip().levels.size() == 1 && title() == "Точка громкости" && t.picked().contains(id));
-    // Настоящий двойной: щелчок, второе нажатие, отпускание
-    QTest::mouseClick(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
-    { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(300, y(0)), v->mapToGlobal(QPointF(300, y(0))), Qt::LeftButton, Qt::LeftButton, {}); QApplication::sendEvent(v, &e); }
-    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(300, qRound(y(0))));
-    CHECK(clip().levels.size() == 2);
-    if (clip().levels.size() != 2) return;
-    QTest::qWait(QApplication::doubleClickInterval() + 50);
-    QTest::mousePress(v, Qt::LeftButton, {}, on);
-    move({140, y(0) + 6});
-    move({120, y(0) + 12});
-    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(120, qRound(y(0)) + 12));
-    CHECK(clip().levels.size() == 2 && title() == "Кривая громкости" && clip().levels[0].db < 0 && std::abs(double(clip().levels[0].at) / 48000 - 1.2) < .02);
-    saveWhole(w, "громкость_точки");
-    const QPointF first(120, y(clip().levels[0].db));
-    auto menu = t.menuAt(first);
-    CHECK(menu.size() == 8 && find(menu, "Ровно").checked && find(menu, "Скачком").run);
-    if (find(menu, "Скачком").run) find(menu, "Скачком").run();
-    CHECK(clip().levels[0].ease == core::Ease::Hold && title() == "Форма точки");
-    { QMouseEvent e(QEvent::MouseButtonDblClick, QPointF(300, y(0)), v->mapToGlobal(QPointF(300, y(0))), Qt::LeftButton, Qt::LeftButton, {}); QApplication::sendEvent(v, &e); }
-    CHECK(clip().levels.size() == 1 && title() == "Удалить точку");
-    menu = t.menuAt(first);
-    if (find(menu, "Удалить все точки").run) find(menu, "Удалить все точки").run();
-    CHECK(clip().levels.empty());
-    // Уголок входа
-    const double corner = core::cornerX(clip(), box, false), high = core::cornerY(clip(), box, false);
-    QTest::mousePress(v, Qt::LeftButton, {}, QPoint(qRound(corner), qRound(high)));
-    move({corner + 50, high});
-    move({corner + 100, high});
-    CHECK(scene().tip.text.ends_with(" мс"));
-    saveWhole(w, "вход_клипа");
-    QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(qRound(corner) + 100, qRound(high)));
-    CHECK(std::abs(double(clip().fadeIn) / double(core::kFlicks) - 1.01) < .02 && title() == "Вход клипа");
-    menu = t.menuAt({core::cornerX(clip(), box, false), high});
-    CHECK(menu.size() == 4 && find(menu, "Плавно (по мощности)").checked);
-    if (find(menu, "Ровно").run) find(menu, "Ровно").run();
-    CHECK(clip().fadeInShape == core::Fade::Even && title() == "Форма входа");
+    // Переход: у края — сразу форма; блок тянут за внутренний край, мышь там своя
+    {
+        const auto fade = [&](double x) { const MenuItem m = find(t.menuAt({x, box.y + box.h / 2}), "Переход"); return m.sub ? m.sub() : QList<MenuItem>(); };
+        CHECK(fade(12).size() == 6 && find(fade(12), "Плавно").run && !find(fade(12), "Убрать переход").enabled && fade(200).size() == 2);
+        if (find(fade(12), "Ровно").run) find(fade(12), "Ровно").run();
+        CHECK(clip().fadeInShape == core::Fade::Even && clip().fadeIn == core::kFlicks && title() == "Вход клипа" && find(fade(12), "Ровно").checked);
+        const double corner = core::cornerX(clip(), box, false), high = box.y + box.h / 2;
+        { QMouseEvent e(QEvent::MouseMove, QPointF(corner, high), v->mapToGlobal(QPointF(corner, high)), Qt::NoButton, Qt::NoButton, {}); QApplication::sendEvent(v, &e); }
+        CHECK(v->cursor().shape() == Qt::BitmapCursor);
+        QTest::mousePress(v, Qt::LeftButton, {}, QPoint(qRound(corner), qRound(high)));
+        move({corner + 50, high});
+        move({corner + 100, high});
+        CHECK(scene().tip.text.ends_with(" мс"));
+        saveWhole(w, "вход_клипа");
+        QTest::mouseRelease(v, Qt::LeftButton, {}, QPoint(qRound(corner) + 100, qRound(high)));
+        CHECK(std::abs(double(clip().fadeIn) / double(core::kFlicks) - 2) < .03 && title() == "Вход клипа");
+        if (find(fade(12), "Убрать переход").run) find(fade(12), "Убрать переход").run();
+        CHECK(!core::fadeSeen(clip(), false));
+    }
     // Ползунок в названии дорожки: тяга от нынешнего места, число вместо имени, двойной щелчок — 0 дБ, колесо — после щелчка
     w.setTab(Tab::Subs);                       // во вкладке «Звук» ползунки — слева, а не в названиях
     QTest::qWait(60);
@@ -1470,7 +1437,7 @@ static void soundTab(MainWindow &w, Settings &) {
     } else CHECK(false);
     a.onPick({core::SoundPick::Track, {}, track});
     settle();
-    CHECK(w.hintBar()->shown().startsWith("Правая кнопка по звуку"));
+    CHECK(w.hintBar()->shown().startsWith("Правая кнопка у края звука"));
     if (auto *x = a.control<Switch>("Тише, когда говорят")) { CHECK(!x->isChecked() && !a.control<ComboBox>("Под речь")); x->click(); settle(); } else CHECK(false);
     CHECK(now().get<core::Track>(track)->duck.under && a.control<ComboBox>("Под речь") && a.control<ComboBox>("Под речь")->items().size() == 1 && a.control<NumberField>("Тише на") && !a.control<NumberField>("Быстрота"));
     CHECK(w.hintBar()->shown() == "Музыка сама становится тише, пока звучит голос");
@@ -1523,7 +1490,6 @@ static void soundTab(MainWindow &w, Settings &) {
     for (int i = 0; i < int(t.rows().rows.size()); ++i) if (t.rows().rows[std::size_t(i)]->track->id == track) { const core::Lane z = t.lanes()[std::size_t(i)]; QTest::mouseClick(t.view(), Qt::LeftButton, {}, QPoint(200, 24 + z.y + z.h - 4)); }
     settle();
     CHECK(a.pick().what == core::SoundPick::Clips && a.title() == "видео.mp4");
-    a.openSection("fades", true);
     a.openSection("channels", true);
     settle();
     saveWhole(w, "звук_клип");
@@ -1531,15 +1497,14 @@ static void soundTab(MainWindow &w, Settings &) {
     CHECK(volume && volume->text() == "0 дБ");
     if (volume) { volume->setValue(-6.5); settle(); }
     CHECK(std::abs(core::decibels(now().get<core::Clip>(id)->volume) + 6.5) < 1e-6 && title() == "Громкость клипа" && a.control<NumberField>("Громкость")->text() == "−6,5 дБ");
-    if (auto *f = a.control<NumberField>("Вход")) { f->setValue(.5); settle(); }
-    CHECK(now().get<core::Clip>(id)->fadeIn == core::kFlicks / 2 && title() == "Вход клипа");
+    CHECK(!a.control<NumberField>("Вход"));                  // плавное начало и конец — на таймлайне
     if (auto *b = a.control<ComboBox>("Слышно")) { CHECK(b->items().size() == 4 && b->shown() == "Оба канала"); b->setCurrent(1); settle(); }
     CHECK(now().get<core::Clip>(id)->channels == core::Channels::Left && title() == "Левый и правый звук");
     if (auto *x = a.control<Button>("Выключить кусок")) { x->click(); settle(); }
     CHECK(now().get<core::Clip>(id)->off);
     saveWhole(w, "звук_клип_выключен");
     settle();
-    CHECK(a.control<ComboBox>("Слышно") && a.control<QAbstractButton>("Нарастание и затухание"));      // выбран левый канал — видно
+    CHECK(a.control<ComboBox>("Слышно"));      // выбран левый канал — видно
     while (doc.state().pos > steps) w.commands().trigger("undo");
     settle();
     CHECK(!now().get<core::Clip>(id)->off && a.control<NumberField>("Громкость")->text() == "0 дБ");

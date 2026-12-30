@@ -1,4 +1,5 @@
 #include "join.h"
+#include "cross.h"
 #include "frameindex.h"
 #include <algorithm>
 
@@ -74,6 +75,7 @@ void settleJoins(Project &p) {
     p.each<Clip>([&](const Clip &c) { if (c.joinTo) all.push_back(c.id); });
     for (const Id &id : all) {
         const Clip c = *p.get<Clip>(id);
+        if (const auto x = crossOf(p, c)) { if (x->length != c.joinLength) { Clip n = c; n.joinLength = x->length; p.put(std::move(n)); } continue; }      // у звука — перекрёстное затухание
         const JoinSpan s = joinSpan(p, c);
         if (!s) { clear(p, c); continue; }
         if (const std::int64_t n = Grid(p).time(s.count); n != c.joinLength) { Clip x = c; x.joinLength = n; p.put(std::move(x)); }

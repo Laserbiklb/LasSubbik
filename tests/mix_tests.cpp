@@ -1,4 +1,5 @@
 // Сведение: дорожки, баланс, каналы, общий выход, правки на ходу, уровни; громкость LUFS сверяется с FFmpeg.
+#include "cross.h"
 #include "transport.h"
 #include "fit.h"
 #include "files.h"
@@ -104,6 +105,30 @@ static void tracks() {
     for (const auto &[ch, l, r] : {std::tuple{core::Channels::Left, .5, .5}, {core::Channels::Right, .25, .25}, {core::Channels::Mono, .375, .375}, {core::Channels::Center, .5, .25}, {core::Channels::Both, .5, .25}}) { c.channels = ch; p.put(c); CHECK(is(l, r)); }
     c.off = true; p.put(c);
     CHECK(is(0, 0));
+}
+
+// Перекрёстное затухание: громкость по мощности, без провала и щелчка
+static void crossing() {
+    std::vector<float> a, b;
+    for (int i = 0; i < 2 * kRate; ++i) { a.push_back(.5f); a.push_back(.5f); b.push_back(.25f); b.push_back(.25f); }
+    wav("левый.wav", a);
+    wav("правый.wav", b);
+    core::Project p;
+    track(p, 1); track(p, 2);
+    clip(p, 1, "левый.wav", 0, 1);
+    core::Clip c = clip(p, 2, "правый.wav", .5, 1);
+    c.track = {1, 1}; p.put(c);
+    CHECK(core::crossOver(p, {3, 1}, {3, 2}));
+    for (const bool film : {false, true}) {
+        const auto s = mixed(p, 72000, nullptr, film);
+        const auto at = [&](double t) { return double(s[std::size_t(t * kRate) * 2]); };
+        const double half = std::sqrt(.5);
+        CHECK(close(at(.3), .5, 1e-3) && close(at(.75), (.5 + .25) * half, 2e-3) && close(at(1.2), .25, 1e-3));
+        CHECK(at(.6) > .5 && at(.9) > .25 && at(.9) < at(.75));
+        double jump = 0;
+        for (std::size_t i = std::size_t(.1 * kRate); i < std::size_t(1.4 * kRate); ++i) jump = std::max(jump, double(std::abs(s[i * 2] - s[i * 2 - 2])));
+        CHECK(jump < .001);
+    }
 }
 
 // Каналы 5.1 и вторая дорожка файла
@@ -462,6 +487,7 @@ int main() {
     dir = fs::temp_directory_path() / ("lassubbik-mix-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     tracks();
+    crossing();
     files();
     loudness();
     live();

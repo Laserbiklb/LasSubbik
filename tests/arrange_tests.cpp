@@ -2,6 +2,7 @@
 #include "arrange.h"
 #include "frameindex.h"
 #include "join.h"
+#include "cross.h"
 #include "cuestyle.h"
 #include "presets.h"
 #include "soundfx.h"
@@ -369,11 +370,42 @@ static void presets() {
     CHECK(usePreset(p, {C(10)}, PresetKind::Text, presetOf(p, C(6))) && styleOf(p, *p.get<Cue>(C(10))).size == 90 && p.get<Cue>(C(10))->text == "другая");
 }
 
+// Звук без видео кладут краем на соседний — перекрёстное затухание; вместе с видео — по-прежнему на другую дорожку
+static void crossing() {
+    const Project p = base();
+    const Rows rows = rowsOf(p);
+    Move m(p, rows, {}, C(5), sec(9.08));
+    m.to(where(0, 4));                                     // 2…8 с ложится на 0…4 с
+    const Project d = m.drop();
+    const auto x = crossOf(d, *d.get<Clip>(C(2)));
+    CHECK(on(d, 5, 5) && x && x->right == C(5) && near_(double(x->at) / double(kFlicks), 3) && near_(double(x->length) / double(kFlicks), 2) && clean(d));
+    CHECK(near_(till(d, 2), 3) && near_(at(d, 5), 3) && d.get<Clip>(C(5))->in == sec(11) && m.now().line < 0);
+    CHECK(crossAt(d, *d.get<Clip>(C(5)), false) && !crossAt(d, *d.get<Clip>(C(5)), true) && at(d, 1) == 0 && near_(till(d, 1), 4));
+    // Звучат как до переноса: каждый — на своём полном месте
+    const auto w = heardWider(d);
+    CHECK(w.size() == 2 && w.at(C(2))->length == sec(4) && w.at(C(5))->start == sec(2) && w.at(C(5))->length == sec(6) && w.at(C(5))->in == sec(10) && w.at(C(2))->fadeOut == sec(2) && w.at(C(5))->fadeIn == sec(2));
+    // Увели обратно в той же тяге — всё как было
+    CHECK(!crossOf(m.to(where(6, 4)).project, *m.now().project.get<Clip>(C(2))) && near_(till(m.now().project, 2), 4));
+    // Целиком внутри соседнего — это не наложение краем
+    { Project q = p; Clip c = *q.get<Clip>(C(5)); c.length = sec(1); q.put(c); Move k(q, rowsOf(q), {}, C(5), sec(9.08)); k.to(where(-1, 4)); CHECK(!crossOf(k.now().project, *k.now().project.get<Clip>(C(2)))); }
+    // Кнопкой: сколько есть звука за краями; сосед ушёл — затухания нет
+    {
+        Project q = d;
+        CHECK(setCross(q, C(2), sec(1)) && crossOf(q, *q.get<Clip>(C(2)))->length == sec(1));
+        CHECK(setCross(q, C(2), sec(60)) && crossOf(q, *q.get<Clip>(C(2)))->length <= sec(3));
+        Clip c = *q.get<Clip>(C(5)); c.start += sec(1); q.put(c);
+        settleJoins(q);
+        CHECK(!q.get<Clip>(C(2))->joinTo);
+    }
+    // Видео со звуком едет на занятое место — звук уходит на другую дорожку
+    { Move v(p, rows, {}, C(1), sec(9.08)); v.to(where(8, 3)); const Project q = v.drop(); bool any = false; q.each<Clip>([&](const Clip &c) { any = any || c.joinTo; }); CHECK(!any && !on(q, 2, 5)); }
+}
+
 int main() {
 #ifdef _WIN32
     std::system("chcp 65001 >nul");
 #endif
-    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); presets(); chaos();
+    moving(); lanes_(); copying(); trimming(); speeds(); joins_(); presets(); crossing(); chaos();
     std::printf("Перенос и подрезка: проверок %d, не прошло %d\n", total, failed);
     return failed ? 1 : 0;
 }

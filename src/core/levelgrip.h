@@ -17,8 +17,10 @@ double lineDb(const Clip &c, std::int64_t time);          // уровень ли
 struct LevelDot { int index = 0; double x = 0, y = 0; };
 std::vector<LevelDot> levelDots(const Clip &c, const ClipBox &b);  // видимые точки
 double cornerX(const Clip &c, const ClipBox &b, bool out);         // середина уголка; не ближе 10 точек к краю
-double cornerY(const Clip &c, const ClipBox &b, bool out);         // уголок стоит на линии
-double fadePart(const Clip &c, std::int64_t time);                 // вход и выход в этом месте: 0…1
+bool fadeSeen(const Clip &c, bool out);                            // переход есть: длиннее обычных 10 мс, что стоят от щелчка
+void putFade(Clip &c, bool out, Fade shape);                       // переход этой формы; не было — в секунду, но не длиннее половины клипа
+void dropFade(Clip &c, bool out);
+double fadePart(const Clip &c, std::int64_t time);                 // вход и выход в этом месте, по их форме: 0…1
 double seenY(const Clip &c, std::int64_t time, const ClipBox &b);  // линия вместе со входом и выходом: поднимается снизу и опускается вниз
 
 struct LevelHit {
@@ -26,7 +28,8 @@ struct LevelHit {
     int index = -1;                                       // точка
 };
 // edge — на сколько точек внутрь клипа заходит край подрезки: он главнее линии, но не точек и уголков
-LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double edge);
+// line — линия показана; переход хватают за внутренний край на любой высоте, и без неё
+LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double edge, bool line = true);
 
 // Одна тяга. Каждое движение считается заново от версии, с которой начали
 class LevelDrag {

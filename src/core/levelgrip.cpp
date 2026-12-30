@@ -1,4 +1,5 @@
 #include "levelgrip.h"
+#include "cross.h"
 #include "frameindex.h"
 #include "sequence.h"
 #include <algorithm>
@@ -21,13 +22,22 @@ std::int64_t timeOfSample(const Clip &c, std::int64_t at) { return c.start + std
 std::int64_t sampleOfTime(const Clip &c, std::int64_t time) { return std::int64_t(std::llround(firstSample(c) + double(time - c.start) * stepOf(c))); }
 double lineDb(const Clip &c, std::int64_t time) { return decibels(ClipLevel(c).line(firstSample(c) + double(time - c.start) * stepOf(c))); }
 
+bool fadeSeen(const Clip &c, bool out) { const Fades f = fadesOf(c); return (out ? f.out : f.in) > kFlicks / 50; }
+void putFade(Clip &c, bool out, Fade shape) {
+    if (!fadeSeen(c, out)) {
+        const Fades f = fadesOf(c);
+        const std::int64_t n = std::min({kFlicks, c.length / 2, c.length - (out ? f.in : f.out)});
+        (out ? c.fadeOut : c.fadeIn) = std::max<std::int64_t>(n, 0);
+    }
+    (out ? c.fadeOutShape : c.fadeInShape) = shape;
+}
+void dropFade(Clip &c, bool out) { newFades(c, !out, out); (out ? c.fadeOutShape : c.fadeInShape) = Fade::Smooth; }
 double fadePart(const Clip &c, std::int64_t time) {
     const Fades f = fadesOf(c);
-    const double from = double(time - c.start), left = double(c.start + c.length - time);
     double k = 1;
-    if (f.in > 0) k = std::min(k, from / double(f.in));
-    if (f.out > 0) k = std::min(k, left / double(f.out));
-    return std::clamp(k, 0., 1.);
+    if (f.in > 0) k *= fadeGain(double(time - c.start) / double(f.in), c.fadeInShape);
+    if (f.out > 0) k *= fadeGain(double(c.start + c.length - time) / double(f.out), c.fadeOutShape);
+    return k;
 }
 double seenY(const Clip &c, std::int64_t time, const ClipBox &b) { const double low = b.y + b.h; return low - (low - levelY(lineDb(c, time), b)) * fadePart(c, time); }
 
@@ -48,23 +58,19 @@ double cornerX(const Clip &c, const ClipBox &b, bool out) {
     return out ? b.x + b.w - off : b.x + off;
 }
 
-double cornerY(const Clip &c, const ClipBox &b, bool out) {
-    const Fades f = fadesOf(c);
-    return std::clamp(levelY(lineDb(c, out ? c.start + c.length - f.out : c.start + f.in), b), b.y + 5, std::max(b.y + 5, b.y + b.h - 5));
-}
-
-LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double edge) {
+LevelHit levelHit(const Clip &c, const ClipBox &b, double x, double y, double edge, bool line) {
     if (b.h < kLineHeight || x < b.x || x > b.x + b.w || y < b.y || y > b.y + b.h) return {};
     LevelHit r;
     double best = 1e9;
-    for (const LevelDot &d : levelDots(c, b))              // точки рядом — ближайшая
+    if (line) for (const LevelDot &d : levelDots(c, b))              // точки рядом — ближайшая
         if (const double far_ = std::max(std::abs(x - d.x), std::abs(y - d.y)); far_ <= 4 && far_ < best) { best = far_; r = {LevelHit::Point, d.index}; }
     if (r.what) return r;
     if (b.w > kCornerWidth) {
-        const auto far_ = [&](bool end) { return std::max(std::abs(x - cornerX(c, b, end)), std::abs(y - cornerY(c, b, end))); };
+        const auto far_ = [&](bool out) { return fadeSeen(c, out) ? std::abs(x - cornerX(c, b, out)) : 1e9; };
         const double in = far_(false), out = far_(true);
-        if (std::min(in, out) <= 6) return {in <= out ? LevelHit::In : LevelHit::Out, -1};
+        if (std::min(in, out) <= 5) return {in <= out ? LevelHit::In : LevelHit::Out, -1};
     }
+    if (!line) return {};
     if (x - b.x < edge || b.x + b.w - x < edge) return {};
     const std::int64_t t = c.start + std::int64_t((x - b.x) / b.w * double(c.length));
     // На крутом отрезке — расстояние до самой линии, а не по вертикали
@@ -102,6 +108,11 @@ const Project &LevelDrag::to(const Where &w) {
     Clip c = *m_base.get<Clip>(m_id);
     if (m_step == Step::In || m_step == Step::Out) {
         const bool out = m_step == Step::Out;
+        if (const auto x = crossAt(m_base, c, out)) {          // перекрёстное затухание: край тянут — растёт в обе стороны
+            setCross(m_now, x->left, 2 * (x->length / 2 + (out ? -w.by : w.by)));
+            if (const auto l = m_now.get<Clip>(x->left)) if (const auto n = crossOf(m_now, *l)) m_length = n->length;
+            return m_now;
+        }
         const Fades f = fadesOf(c);
         const std::int64_t want = ((out ? f.out - w.by : f.in + w.by) + kSample / 2) / kSample * kSample;
         const std::int64_t most = std::max<std::int64_t>(0, c.length - (out ? f.in : f.out));

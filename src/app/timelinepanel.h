@@ -134,8 +134,8 @@ public:
     bool arranging() const { return m_grab == Grab::Move || m_grab == Grab::Trim || m_grab == Grab::Frame; }
     bool busy() const { return m_grab != Grab::None || m_heads->busy(); }      // мышью что-то держат
     const core::Picked &picked() const { return m_picked; }
-    void showLevels(const std::vector<core::Id> &clips, bool on);      // «Переход» в меню звука: линия громкости, точки и уголки
-    bool levelsShown(const core::Id &clip) const { return m_levels.contains(clip); }
+    static QCursor fadeCursor(bool out);                       // мышь на краю перехода
+    QList<MenuItem> fadeItems(const std::vector<core::Id> &clips, bool out);
     void setPicked(core::Picked s, const core::Id &main = {});      // main — по какому щёлкнули
     core::Picked unit(const core::Id &id) const;
     void pickAll() { setPicked(core::everything(m_project)); }
@@ -295,13 +295,11 @@ private:
     void dropLevel();
     void clickLevel(const QPointF &p);                                 // щелчок по линии ставит точку
     void editClip(const core::Id &id, const char *title, const std::function<void(core::Clip &)> &f);
-    QList<MenuItem> levelMenu(const core::Id &id, const core::LevelHit &h);
     void markAt(std::int64_t at);
     void rangeAt(bool start, std::int64_t at);
     std::int64_t here() const { return m_player->playing() ? m_player->place() : m_cursor; }
     void showRange();                          // отрезок и маркеры — в рисование
     void popup(const QList<MenuItem> &items, const QPoint &global, int otherY = Menu::kNoOther);
-    std::set<core::Id> m_levels;                               // у каких звуков видна линия громкости
     void contextMenu(const QPointF &p, const QPoint &global);
     void measureApart(const core::Project &p);
     void press(QMouseEvent *e);
@@ -351,7 +349,6 @@ private:
     std::unique_ptr<core::LevelDrag> m_level;
     Hit m_levelAt;                             // за что взялись; bar здесь не хранится
     core::Magnet m_levelMagnet;
-    std::pair<core::Id, int> m_freshPoint{{}, -1};     // точку поставил первый щелчок двойного: второй её не удаляет
     engine::TimelineScene::Tip m_tip;
     engine::TimelineScene::Take m_take;
     std::shared_ptr<const engine::TimelineScene::Paints> m_paints;

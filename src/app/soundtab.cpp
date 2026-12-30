@@ -893,34 +893,7 @@ void SoundTab::clipPage(QBoxLayout *v) {
         l->setWrap(1.45);
         v->addWidget(l);
     }
-    const auto fades = [this](const core::Project &p) {
-        std::optional<core::Fades> all;
-        for (const auto &id : m_pick.clips) if (const auto c = p.get<core::Clip>(id)) { const core::Fades z = core::fadesOf(*c); if (all && (seconds(all->in) != seconds(z.in) || seconds(all->out) != seconds(z.out))) return tx("sound.differs"); all = z; }
-        const QString in = all ? seconds(all->in) : QStringLiteral("0"), out = all ? seconds(all->out) : QStringLiteral("0");
-        return in == u"0" && out == u"0" ? tx("sound.no") : tx("sound.fades.now").arg(in, out);
-    };
-    if (auto *in = section(v, QStringLiteral("fades"), tx("sound.fades"), fades)) {
-        for (const bool out : {false, true}) {
-            auto *r = line(in, tx(out ? "sound.fade.out" : "sound.fade.in"));
-            auto *f = new NumberField(tx(out ? "sound.fade.out" : "sound.fade.in"), 0, 0, 3600, 2);
-            f->setUnit(tx("unit.s"));
-            f->setStep(.01);
-            f->setFixedSize(58, 28);
-            f->setToolTip(tx(out ? "sound.fade.out.tip" : "sound.fade.in.tip"));
-            r->addWidget(f);
-            auto *box = new ComboBox(tx(out ? "step.fade.out.shape" : "step.fade.in.shape"), {tx("fade.smooth.short"), tx("fade.even"), tx("fade.fast"), tx("fade.slow")});
-            r->addWidget(box, 1);
-            const auto write = all([out](core::Clip &c, double s) { core::setFadeLength(c, out, std::int64_t(std::llround(s * 48000)) * (core::kFlicks / 48000)); });
-            const auto read = same([out](const core::Clip &c) { const core::Fades z = core::fadesOf(c); return std::round(double(out ? z.out : z.in) / double(core::kFlicks) * 100) / 100; });
-            const auto shape = same([out](const core::Clip &c) { return double(int(out ? c.fadeOutShape : c.fadeInShape)); });
-            f->onChange = [this, write, out](double x) { edit(out ? "step.fade.out" : "step.fade.in", [&](core::Project &p) { write(p, x); }); };
-            box->onChange = [this, out](int k) { edit(out ? "step.fade.out.shape" : "step.fade.in.shape", [&](core::Project &p) { core::changeClips(p, m_pick.clips, [&](core::Clip &c) { (out ? c.fadeOutShape : c.fadeInShape) = core::Fade(k); }); }); };
-            m_fill.push_back([this, f, box, read, shape] {
-                if (const auto x = read(m_project)) f->setQuiet(*x); else f->setMixed();
-                if (const auto k = shape(m_project)) box->setShown({}, int(*k), false); else box->setShown(QStringLiteral("—"), -1, false);
-            });
-        }
-    }
+    // Плавное начало и конец — на таймлайне: правая кнопка у края звука, «Переход»
     // Каналы: «Центр» — если он в файле есть; дорожки файла — если их несколько
     Inside inside;
     bool file = media != nullptr;

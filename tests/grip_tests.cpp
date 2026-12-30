@@ -56,11 +56,24 @@ static void hits() {
     const auto at = [&](double x, double y) { return levelHit(c, kBox, x, y, 6).what; };
     CHECK(at(500, y0) == Hit::Line && at(500, y0 + 3.9) == Hit::Line && at(500, y0 + 4.5) == Hit::None && at(500, 140) == Hit::None);
     CHECK(at(103, y0) == Hit::None && at(1097, y0) == Hit::None);                    // край подрезки главнее линии
-    CHECK(at(110, y0) == Hit::In && at(1090, y0) == Hit::Out && at(110, 55) == Hit::None);      // коротких входа и выхода уголок — в 10 точках от края
+    CHECK(at(110, y0) == Hit::Line && !fadeSeen(c, false) && !fadeSeen(c, true));      // обычные 10 мс — не переход
     c.fadeIn = sec(2); c.fadeOut = sec(3);
-    CHECK(at(300, y0) == Hit::In && at(800, y0) == Hit::Out && at(110, y0) == Hit::None && at(300, 52) == Hit::None);      // уголки — на линии
+    CHECK(at(300, y0) == Hit::In && at(800, 52) == Hit::Out && at(300, 145) == Hit::In && at(110, y0) == Hit::None);      // край перехода — на любой высоте
+    CHECK(levelHit(c, kBox, 300, 100, 6, false).what == Hit::In && levelHit(c, kBox, 500, y0, 6, false).what == Hit::None);      // линия спрятана — переход всё равно тянется
+    c.fadeInShape = c.fadeOutShape = Fade::Even;
     CHECK(close(seenY(c, c.start, kBox), 150) && close(seenY(c, c.start + sec(1), kBox), 150 - (150 - y0) / 2) && close(seenY(c, c.start + sec(5), kBox), y0) && close(seenY(c, c.start + c.length, kBox), 150));
     CHECK(at(200, 150 - (150 - y0) / 2) == Hit::Line && at(200, y0) == Hit::None);      // линия поднимается вместе со входом
+    const auto half = [&](Fade f) { c.fadeInShape = f; return fadePart(c, c.start + sec(1)); };
+    CHECK(close(half(Fade::Even), .5) && half(Fade::Smooth) > .7 && close(half(Fade::Fast), .75) && close(half(Fade::Slow), .25));
+    {
+        Clip n = get(project(), kA);
+        putFade(n, false, Fade::Slow);
+        CHECK(fadeSeen(n, false) && !fadeSeen(n, true) && n.fadeIn == sec(1) && n.fadeInShape == Fade::Slow);
+        putFade(n, false, Fade::Even);
+        CHECK(n.fadeIn == sec(1) && n.fadeInShape == Fade::Even);
+        dropFade(n, false);
+        CHECK(!fadeSeen(n, false) && n.fadeInShape == Fade::Smooth);
+    }
     CHECK(levelHit(c, {100, 50, 40, 100}, 110, 55, 6).what == Hit::None && levelHit(c, {100, 50, 1000, 30}, 500, 58, 6).what == Hit::None);
     c.levels = {{22 * 48000, 12}, {25 * 48000, -20}, {25 * 48000 + 960, -40}};
     CHECK(levelHit(c, kBox, 301, 53, 6).index == 0 && at(301, 53) == Hit::Point);    // точка главнее уголка
