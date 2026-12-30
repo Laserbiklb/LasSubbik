@@ -220,7 +220,8 @@ void MainWindow::makeLook() {
     m_look->onLive = [this](const core::Project &p) { m_player->showLive(p); showGrips(p); };
     m_look->shownAt = [this] {
         const core::Project &p = m_workspace->project();
-        for (const auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts())) if (s.cue->id == m_timeline->taken()) {
+        const core::Id one = m_timeline->picked().size() == 1 ? *m_timeline->picked().begin() : m_timeline->taken();      // выделили рамкой — щелчка не было
+        for (const auto &s : letters::shownAt(p, letters::cuesAt(p, m_player->place()), m_player->place(), *letters::systemFonts())) if (s.cue->id == one) {
             const core::FrameBox b = captionBox(p, s);
             const core::Rect f = m_player->frameRect();
             const double k = m_preview->devicePixelRatioF(), x = double(f.w) / p.settings()->width / k, y = double(f.h) / p.settings()->height / k;
